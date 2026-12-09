@@ -13,6 +13,7 @@ focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	update(ui)
 	if !focusable(ui, i) do return false
 	set_focus(ui, i, true)
+	scroll_into_view(ui, i)
 	return true
 }
 
@@ -98,4 +99,5 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 		ui.nodes[n].anchor = 0
 		ui.nodes[n].caret = i32(len(ui.nodes[n].text))
 	}
+	scroll_into_view(ui, n)
 }

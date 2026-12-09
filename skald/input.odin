@@ -105,16 +105,22 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		}
 		return
 	}
+	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
 }
 
-// Clicks the center of `node` the way a mouse would: move, press, release.
+// Clicks the center of `node` the way a mouse would: scroll it into view if
+// a scroll container hides it, then move, press, release at the center of its
+// visible part.
 click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	i := index_of(ui, node, loc)
 	update(ui)
 	r := ui.nodes[i].rect
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return .Hidden
-	center := [2]f32{r.x + r.w / 2, r.y + r.h / 2}
+	scroll_into_view(ui, i)
+	v := visible_rect(ui, i)
+	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
+	center := [2]f32{v.x + v.w / 2, v.y + v.h / 2}
 	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
 	pointer_down(ui, center)
 	pointer_up(ui, center)
@@ -123,16 +129,29 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	return .Clicked
 }
 
-// Deepest visible node under `pos`, later siblings on top. 0 if outside the window.
+// The node drawn at window point `pos` (what a click there would press).
+node_at :: proc(ui: ^UI, pos: [2]f32) -> (Node, bool) {
+	update(ui)
+	i := hit_test(ui, pos)
+	if i == 0 do return {}, false
+	return handle(ui, i), true
+}
+
+// Deepest visible node under `pos`, later siblings on top. 0 if outside the
+// window. Content clipped away by a scroll container cannot be hit.
 @(private)
 hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
+	inside :: proc(r: Rect, pos: [2]f32) -> bool {
+		return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
+	}
 	hit_node :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
 		if ui.nodes[i].style.display == .None do return 0
-		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
-			if h := hit_node(ui, c, pos); h != 0 do return h
+		if !clips(ui, i) || inside(padding_box(ui, i), pos) {
+			for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+				if h := hit_node(ui, c, pos); h != 0 do return h
+			}
 		}
-		r := ui.nodes[i].rect
-		if pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h do return i
+		if inside(ui.nodes[i].rect, pos) do return i
 		return 0
 	}
 	return hit_node(ui, ui.root, pos)

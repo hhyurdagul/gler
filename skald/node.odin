@@ -50,6 +50,10 @@ Node_Data :: struct {
 	caret:        i32,
 	anchor:       i32,
 	scroll_x:     f32, // logical px the text is scrolled left by
+	// Scroll containers (overflow other than visible): offset of the content
+	// and how far it can go, in logical px.
+	scroll:       [2]f32,
+	scroll_max:   [2]f32,
 }
 
 root :: proc(ui: ^UI) -> Node {

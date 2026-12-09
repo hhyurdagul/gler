@@ -18,11 +18,15 @@ Snap_Node :: struct {
 	states:      Snap_States,
 	action:      string,
 	caret:       string, // focused input: "caret=N" or "selection=A-B" (in characters); not diffed
-	rect:        [4]i32, // x, y, w, h (rounded)
+	rect:        [4]i32, // x, y, w, h (rounded), in the window
+	layout_rect: [4]i32, // the rect without ancestors' scrolling: what diffs compare
+	scroll:      [2]i32, // scroll containers: offset and how far it can go
+	scroll_max:  [2]i32,
 }
 
 Snap_State :: enum u8 {
 	Hidden,
+	Clipped, // laid out, but scrolled out of view or outside the window
 	Disabled,
 	Hover,
 	Active,
@@ -32,6 +36,7 @@ Snap_States :: bit_set[Snap_State; u8]
 
 SNAP_STATE_NAMES := [Snap_State]string {
 	.Hidden   = "hidden",
+	.Clipped  = "clipped",
 	.Disabled = "disabled",
 	.Hover    = "hover",
 	.Active   = "active",
@@ -60,6 +65,12 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Active in flags && .Active not_in child_flags do states += {.Active}
 	if .Focus in flags do states += {.Focus}
 	r := ui.nodes[i].rect
+	if !is_hidden && r.w > 0 && r.h > 0 {
+		if v := visible_rect(ui, i); v.w <= 0 || v.h <= 0 do states += {.Clipped}
+	}
+	lr := r
+	lr.x += ancestor_scroll(ui, i).x
+	lr.y += ancestor_scroll(ui, i).y
 	classes := make([]string, len(ui.nodes[i].classes), allocator)
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
 	caret: string
@@ -84,7 +95,10 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		states = states,
 		action = ui.nodes[i].action.name,
 		caret = caret,
-		rect = {i32(math.round(r.x)), i32(math.round(r.y)), i32(math.round(r.w)), i32(math.round(r.h))},
+		rect = round_rect(r),
+		layout_rect = round_rect(lr),
+		scroll = {i32(math.round(ui.nodes[i].scroll.x)), i32(math.round(ui.nodes[i].scroll.y))},
+		scroll_max = {i32(math.round(ui.nodes[i].scroll_max.x)), i32(math.round(ui.nodes[i].scroll_max.y))},
 	})
 
 	counts: [Kind]int
@@ -99,6 +113,11 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		counts[kind] += 1
 		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
 	}
+}
+
+@(private)
+round_rect :: proc(r: Rect) -> [4]i32 {
+	return {i32(math.round(r.x)), i32(math.round(r.y)), i32(math.round(r.w)), i32(math.round(r.h))}
 }
 
 // The snapshot as an indented text tree:
@@ -162,6 +181,7 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 		strings.write_string(b, n.caret)
 	}
 	if n.action != "" do fmt.sbprintf(b, " action=%s", n.action)
+	if n.scroll_max != {} do fmt.sbprintf(b, " scroll=%v,%v/%v,%v", n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
 	fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])
 }
 
@@ -191,7 +211,11 @@ diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocato
 			append(&out, fmt.aprintf("%s class %q → %q", n.key, strings.join(o.classes, " ", context.temp_allocator), strings.join(n.classes, " ", context.temp_allocator), allocator = allocator))
 		}
 		if o.action != n.action do append(&out, fmt.aprintf("%s action %s → %s", n.key, o.action, n.action, allocator = allocator))
-		if o.rect != n.rect {
+		if o.scroll != n.scroll {
+			append(&out, fmt.aprintf("%s scroll %v,%v → %v,%v", n.key, o.scroll[0], o.scroll[1], n.scroll[0], n.scroll[1], allocator = allocator))
+		}
+		// Moving because an ancestor scrolled is reported once, as that scroll.
+		if o.layout_rect != n.layout_rect {
 			append(&out, fmt.aprintf("%s rect [%v,%v %vx%v] → [%v,%v %vx%v]", n.key, o.rect[0], o.rect[1], o.rect[2], o.rect[3], n.rect[0], n.rect[1], n.rect[2], n.rect[3], allocator = allocator))
 		}
 	}

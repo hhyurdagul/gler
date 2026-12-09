@@ -93,10 +93,10 @@ caused, so `diff` includes what the app changed in response.
 |---|---|---|
 | `help` | `help` | The command list |
 | `tree [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches |
-| `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, action |
+| `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, scroll, action |
 | `pick X Y` | `frame`, `key`, `node` | The node at a window point |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
-| `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center |
+| `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center; `click SEL` first scrolls SEL into view, as a person would |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
@@ -105,6 +105,8 @@ caused, so `diff` includes what the app changed in response.
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input (replacing its selection); fails when no input has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input SEL, selects its value and types TEXT over it (`""` clears it) |
+| `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
+| `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
 | `screenshot NAME [SEL]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
@@ -146,12 +148,21 @@ touch your system clipboard and stay deterministic.
 
 ### Diffs
 
-`<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `disabled`,
-`hover`, `active`, `focus`), `<key> class "a" → "a b"`,
-`<key> rect [x,y wxh] → [...]`, `added <node line>`, `removed <key>`.
-`<key>` is `#id`, or a path such as `#list/row[2]` for nodes without an id.
-`hover`/`active` are reported on the deepest node only. Caret and selection
-moves are not diffed; `tree` shows them.
+`<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,
+`disabled`, `hover`, `active`, `focus`), `<key> class "a" → "a b"`,
+`<key> scroll x,y → x,y`, `<key> rect [x,y wxh] → [...]`,
+`added <node line>`, `removed <key>`. `<key>` is `#id`, or a path such as
+`#list/row[2]` for nodes without an id. `hover`/`active` are reported on
+the deepest node only. Scrolling is one `scroll` line: nodes that only moved
+because an ancestor scrolled get no `rect` line (only `+clipped`/`-clipped`
+when they leave or enter the view). Caret and selection moves are not
+diffed; `tree` shows them.
+
+### Scrolling in `tree`
+
+A scroll container shows `scroll=X,Y/MAX_X,MAX_Y` (offset and how far it can
+go); a node scrolled out of view, or outside the window, is `clipped`. Rects
+are always in window coordinates.
 
 ### Inputs and selections in `tree`
 

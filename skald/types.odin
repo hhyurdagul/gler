@@ -78,6 +78,14 @@ User_Select :: enum u8 {
 	All,  // a click selects the whole text
 }
 
+// What a box does with content that does not fit.
+Overflow :: enum u8 {
+	Visible, // spills out (default)
+	Hidden,  // clipped; scrolls only programmatically (scroll into view)
+	Auto,    // clipped; the wheel and keyboard scroll it
+	Scroll,  // same as auto (no scrollbars drawn yet)
+}
+
 // Index into the UI's font families; 0 is the bundled Inter.
 Font_Id :: distinct u8
 
@@ -118,4 +126,5 @@ Style :: struct {
 	outline_color:    Color,
 	outline_offset:   f32,
 	user_select:      User_Select,
+	overflow:         [2]Overflow, // x, y; if one is not visible, visible on the other computes to auto
 }

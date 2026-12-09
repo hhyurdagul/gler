@@ -108,6 +108,16 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   focus; `primary+c` copies it when no input takes the key. One selection at
   a time, within one text node (no selection across nodes yet); pressing
   anything else or changing the text drops it.
+- **Scroll containers** (`overflow` not `visible`): layout places content as
+  if unscrolled, then a pass clamps each `scroll` offset to the content's
+  extent and shifts descendants, so rects stay in window coordinates. Paint
+  keeps a clip stack (nested clips intersect; renderers only see the current
+  absolute clip). Hit testing skips clipped content. The wheel
+  (`pointer_wheel`) scrolls the innermost container under the pointer that
+  can move; PageUp/PageDown the one around the focus; focus and `click`
+  scroll their target into view. Snapshots compare unscrolled rects, so a
+  diff reports one `scroll` line instead of every moved descendant.
+  `node_at(ui, pos)` is the public hit test.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.
@@ -225,8 +235,9 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known simplifications: whole-stage recompute on change (and a full redraw
-list per frame), no text wrapping or shaping (caret moves by code point, not
-grapheme cluster), clipping only inside inputs (no `overflow`), no
-transitions, the frame counter advances on every recompute even when nothing
-visible changed. Only the left mouse button is used; no cursor shapes yet;
-single-line inputs only (no text areas).
+list per frame; scrolling relayouts too), no text wrapping or shaping (caret
+moves by code point, not grapheme cluster), rectangular clips only (no
+rounded clipping), no scrollbars or smooth scrolling yet, no transitions, the
+frame counter advances on every recompute even when nothing visible changed.
+Only the left mouse button is used; no cursor shapes yet; single-line inputs
+only (no text areas).

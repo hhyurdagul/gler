@@ -45,11 +45,32 @@ Draw_Cmd :: union {
 @(private)
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
-	paint_node(ui, ui.root, 1, scale, out)
+	clips := make([dynamic]Rect, context.temp_allocator)
+	paint_node(ui, ui.root, 1, scale, out, &clips)
+}
+
+// Nested clips: each one is cut by the clips around it, and the renderers
+// only ever see the current (absolute) clip rect.
+@(private)
+push_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect, r: Rect) {
+	c := snap(r)
+	if len(clips) > 0 do c = intersect(c, clips[len(clips) - 1])
+	append(clips, c)
+	append(out, Draw_Clip{rect = c, on = true})
 }
 
 @(private)
-paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+pop_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
+	pop(clips)
+	if len(clips) > 0 {
+		append(out, Draw_Clip{rect = clips[len(clips) - 1], on = true})
+	} else {
+		append(out, Draw_Clip{on = false})
+	}
+}
+
+@(private)
+paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
 	s := ui.nodes[i].style
 	if s.display == .None do return
 	opacity := parent_opacity * s.opacity
@@ -66,11 +87,15 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, r, border, opacity, scale, out)
 	case .Input:
-		paint_input(ui, i, &s, r, border, opacity, scale, out)
+		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
 	case .Root, .Col, .Row:
 	}
 
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out)
+	// A scroll container clips its children to its padding box.
+	clipping := clips(ui, i) && ui.nodes[i].first_child != 0
+	if clipping do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out, clip_stack)
+	if clipping do pop_clip(out, clip_stack)
 
 	// The outline goes around the border box, over the node's content, and
 	// follows its rounded corners.
@@ -87,7 +112,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 // An input: selection, value (or placeholder), IME composition underline and
 // caret, clipped to the content box and scrolled to keep the caret in view.
 @(private)
-paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
 	pad := s.padding * scale
 	content := Rect {
 		r.x + border[3] + pad[3],
@@ -111,8 +136,8 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
 
-	append(out, Draw_Clip{rect = snap(content), on = true})
-	defer append(out, Draw_Clip{on = false})
+	push_clip(out, clip_stack, content)
+	defer pop_clip(out, clip_stack)
 
 	anchor := int(ui.nodes[i].anchor)
 	if focused && ui.preedit == "" && anchor != caret && s.accent_color[3] > 0 {

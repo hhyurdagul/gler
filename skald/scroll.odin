@@ -1,0 +1,171 @@
+package skald
+
+import "core:math"
+
+// Scroll containers: nodes whose `overflow` is not `visible` clip their
+// content to their padding box and offset it by `scroll`. Layout places the
+// content as if unscrolled; `scroll_pass` then clamps every offset and shifts
+// the content, so node rects stay in window coordinates.
+
+// Logical px one wheel notch scrolls.
+WHEEL_STEP :: 40
+
+@(private)
+clips :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	o := ui.nodes[i].style.overflow
+	return o[0] != .Visible || o[1] != .Visible
+}
+
+// The wheel and keyboard scroll this axis (auto/scroll; hidden only scrolls
+// programmatically).
+@(private)
+user_scrollable :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	o := ui.nodes[i].style.overflow[axis]
+	return (o == .Auto || o == .Scroll) && ui.nodes[i].scroll_max[axis] > 0
+}
+
+// Border box minus borders: what a scroll container clips its content to.
+@(private)
+padding_box :: proc(ui: ^UI, i: u32) -> Rect {
+	r := ui.nodes[i].rect
+	b := ui.nodes[i].style.border_width
+	return Rect{r.x + b[3], r.y + b[0], max(0, r.w - b[1] - b[3]), max(0, r.h - b[0] - b[2])}
+}
+
+@(private)
+intersect :: proc(a, b: Rect) -> Rect {
+	x0, y0 := max(a.x, b.x), max(a.y, b.y)
+	x1, y1 := min(a.x + a.w, b.x + b.w), min(a.y + a.h, b.y + b.h)
+	return Rect{x0, y0, max(0, x1 - x0), max(0, y1 - y0)}
+}
+
+// The part of node `i` that can be seen: its rect cut by every clipping
+// ancestor and the window. Zero size when scrolled out of view.
+@(private)
+visible_rect :: proc(ui: ^UI, i: u32) -> Rect {
+	r := intersect(ui.nodes[i].rect, Rect{0, 0, ui.size.x, ui.size.y})
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
+		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
+	}
+	return r
+}
+
+// Sum of the scroll offsets of `i`'s ancestors: rect + this = where the node
+// would be without scrolling.
+@(private)
+ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	s: [2]f32
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do s += ui.nodes[a].scroll
+	return s
+}
+
+// After arrange: clamps each container's scroll to its content and moves the
+// node by the scroll of its ancestors (`shift`).
+@(private)
+scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
+	if clips(ui, i) {
+		// Extent of the content, from the unshifted child rects.
+		pb := padding_box(ui, i)
+		pad := ui.nodes[i].style.padding
+		far := [2]f32{pb.x, pb.y}
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			if cs.display == .None do continue
+			cr := ui.nodes[c].rect
+			far.x = max(far.x, cr.x + cr.w + cs.margin[1])
+			far.y = max(far.y, cr.y + cr.h + cs.margin[2])
+		}
+		limit := [2]f32{max(0, far.x + pad[1] - (pb.x + pb.w)), max(0, far.y + pad[2] - (pb.y + pb.h))}
+		ui.nodes[i].scroll_max = limit
+		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
+	} else {
+		ui.nodes[i].scroll = {}
+		ui.nodes[i].scroll_max = {}
+	}
+	ui.nodes[i].rect.x -= shift.x
+	ui.nodes[i].rect.y -= shift.y
+	inner := shift + ui.nodes[i].scroll
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do scroll_pass(ui, c, inner)
+}
+
+// Scrolls node `i` by `delta` on the axes the user may scroll. Returns true
+// when it moved.
+@(private)
+scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	moved := false
+	for axis in 0 ..< 2 {
+		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
+		next := clamp(ui.nodes[i].scroll[axis] + delta[axis], 0, ui.nodes[i].scroll_max[axis])
+		if next != ui.nodes[i].scroll[axis] {
+			ui.nodes[i].scroll[axis] = next
+			moved = true
+		}
+	}
+	if moved do ui.dirty += {.Layout, .Paint}
+	return moved
+}
+
+// Mouse wheel (or touchpad) at window point `pos`, `delta` in logical px:
+// positive y scrolls down, positive x right. The innermost scroll container
+// under the pointer that can move takes it. Returns true when something
+// scrolled.
+pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
+	update(ui)
+	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
+		if !clips(ui, n) do continue
+		if scroll_by(ui, n, delta) {
+			update(ui)
+			set_state_chain(ui, .Hover, hit_test(ui, ui.pointer)) // content moved under the pointer
+			return true
+		}
+	}
+	return false
+}
+
+// Scrolls every clipping ancestor of `i` (innermost first) the least amount
+// that brings `i` into view, as browsers do for focus and scrollIntoView.
+// Returns true when anything scrolled.
+@(private)
+scroll_into_view :: proc(ui: ^UI, i: u32) -> bool {
+	changed := false
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
+		if !clips(ui, a) do continue
+		update(ui)
+		r := ui.nodes[i].rect
+		pb := padding_box(ui, a)
+		node := [2][2]f32{{r.x, r.x + r.w}, {r.y, r.y + r.h}}
+		box := [2][2]f32{{pb.x, pb.x + pb.w}, {pb.y, pb.y + pb.h}}
+		for axis in 0 ..< 2 {
+			delta: f32
+			if node[axis][0] < box[axis][0] {
+				delta = node[axis][0] - box[axis][0]
+			} else if node[axis][1] > box[axis][1] {
+				delta = min(node[axis][1] - box[axis][1], node[axis][0] - box[axis][0]) // keep the start visible
+			}
+			next := clamp(ui.nodes[a].scroll[axis] + delta, 0, ui.nodes[a].scroll_max[axis])
+			if next != ui.nodes[a].scroll[axis] {
+				ui.nodes[a].scroll[axis] = next
+				ui.dirty += {.Layout, .Paint}
+				changed = true
+			}
+		}
+	}
+	update(ui)
+	return changed
+}
+
+// PageUp/PageDown: scroll the container around the focused node, else the one
+// under the pointer, by most of its height. Returns true when it scrolled.
+@(private)
+scroll_page :: proc(ui: ^UI, down: bool) -> bool {
+	start := ui.focused if ui.focused != 0 else hit_test(ui, ui.pointer)
+	for n := start; n != 0; n = ui.nodes[n].parent {
+		if !clips(ui, n) || !user_scrollable(ui, n, 1) do continue
+		page := math.max(padding_box(ui, n).h * 0.9, WHEEL_STEP)
+		if scroll_by(ui, n, {0, page if down else -page}) {
+			update(ui)
+			return true
+		}
+	}
+	return false
+}

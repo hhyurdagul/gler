@@ -29,3 +29,16 @@ screenshot selection
 key escape
 expect #entry ""
 expect #add:disabled
+
+# A short window: the list scrolls.
+size 420 260
+fill #entry "Third"
+key enter
+fill #entry "Fourth"
+key enter
+fill #entry "Fifth"
+key enter
+scroll #item-5
+screenshot scrolled
+wheel 200 150 0 -500
+screenshot top

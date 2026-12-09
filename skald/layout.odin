@@ -12,6 +12,7 @@ layout_tree :: proc(ui: ^UI) {
 	measure(ui, ui.root)
 	ui.nodes[ui.root].rect = {0, 0, ui.size.x, ui.size.y}
 	arrange(ui, ui.root)
+	scroll_pass(ui, ui.root, {})
 }
 
 @(private)
@@ -72,7 +73,11 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 @(private)
 measure :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	s := ui.nodes[i].style
-	content: [2]f32
+	// `content` is the preferred size of the content; `min_content` the size
+	// below which it would overflow (the automatic minimum, `content_fit`).
+	// They differ when a scroll container is inside: its content scrolls, so
+	// it adds only its edges to the minimum.
+	content, min_content: [2]f32
 	if is_container(ui.nodes[i].kind) {
 		main := 0 if s.direction == .Row else 1
 		cross := 1 - main
@@ -81,24 +86,38 @@ measure :: proc(ui: ^UI, i: u32) -> [2]f32 {
 			cs := ui.nodes[c].style
 			if cs.display == .None do continue
 			size := measure(ui, c)
+			min_size := [2]f32{min(ui.nodes[c].content_fit.x, size.x), min(ui.nodes[c].content_fit.y, size.y)}
+			for axis in 0 ..< 2 {
+				if _, ok := resolve(size_prop(&cs, axis), -1); ok do min_size[axis] = size[axis]
+				lo, has_lo := resolve(min_prop(&cs, axis), -1)
+				if cs.overflow[axis] != .Visible do min_size[axis] = max(edge_sum(&cs)[axis], lo)
+				if has_lo do min_size[axis] = max(min_size[axis], lo)
+			}
 			mb, ma := margins(&cs, main)
 			cb, ca := margins(&cs, cross)
 			content[main] += size[main] + mb + ma
 			content[cross] = max(content[cross], size[cross] + cb + ca)
+			min_content[main] += min_size[main] + mb + ma
+			min_content[cross] = max(min_content[cross], min_size[cross] + cb + ca)
 			count += 1
 		}
-		if count > 1 do content[main] += main_gap(&s) * f32(count - 1)
+		if count > 1 {
+			content[main] += main_gap(&s) * f32(count - 1)
+			min_content[main] += main_gap(&s) * f32(count - 1)
+		}
 	} else if ui.nodes[i].kind == .Input {
 		// One line tall; the value scrolls inside, so it never widens the box.
 		content = {0, measure_text(ui, "", &s).y}
 		ui.nodes[i].text_size = content
+		min_content = content
 	} else {
 		content = measure_text(ui, ui.nodes[i].text, &s)
 		ui.nodes[i].text_size = content
+		min_content = content
 	}
 	edges := edge_sum(&s)
 	size := content + edges
-	ui.nodes[i].content_fit = size
+	ui.nodes[i].content_fit = min_content + edges
 	for axis in 0 ..< 2 {
 		if v, ok := resolve(size_prop(&s, axis), -1); ok do size[axis] = max(v, edges[axis])
 		if v, ok := resolve(max_prop(&s, axis), -1); ok do size[axis] = min(size[axis], v)
@@ -164,6 +183,8 @@ arrange :: proc(ui: ^UI, i: u32) {
 		it.base = max(it.base, edges)
 		if v, ok := resolve(min_prop(&cs, main), avail[main]); ok {
 			it.lo = v
+		} else if cs.overflow[main] != .Visible {
+			it.lo = 0 // a scroll container's automatic minimum (CSS)
 		} else {
 			it.lo = min(content_fit[main], explicit) if has_explicit else content_fit[main]
 		}

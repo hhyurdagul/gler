@@ -55,6 +55,8 @@ Prop :: enum u8 {
 	Outline_Color,
 	Outline_Offset,
 	User_Select,
+	Overflow_X,
+	Overflow_Y,
 }
 
 PROP_NAMES := [Prop]string {
@@ -107,9 +109,11 @@ PROP_NAMES := [Prop]string {
 	.Outline_Color              = "outline-color",
 	.Outline_Offset             = "outline-offset",
 	.User_Select                = "user-select",
+	.Overflow_X                 = "overflow-x",
+	.Overflow_Y                 = "overflow-y",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -118,7 +122,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"transition", "animation", "box-shadow", "overflow", "position", "top", "left", "right", "bottom",
+	"transition", "animation", "box-shadow", "position", "top", "left", "right", "bottom",
 	"z-index", "flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "white-space", "text-overflow",
 	"cursor", "box-sizing", "font", "background-image", "transform", "visibility",
@@ -216,6 +220,14 @@ USER_SELECT_OPTIONS := []Keyword_Option {
 	{"none", u8(User_Select.None)},
 	{"all", u8(User_Select.All)},
 }
+@(private)
+OVERFLOW_OPTIONS := []Keyword_Option {
+	{"visible", u8(Overflow.Visible)},
+	{"hidden", u8(Overflow.Hidden)},
+	{"clip", u8(Overflow.Hidden)},
+	{"auto", u8(Overflow.Auto)},
+	{"scroll", u8(Overflow.Scroll)},
+}
 
 @(private)
 Named_Color :: struct {
@@ -268,6 +280,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) gap := [?]Prop{.Row_Gap, .Column_Gap}
 	@(static) background := [?]Prop{.Background_Color}
 	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
+	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -279,6 +292,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "gap":           return gap[:]
 	case "background":    return background[:]
 	case "outline":       return outline[:]
+	case "overflow":      return overflow[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -360,6 +374,17 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_flex(comps, out)
 	case "border":
 		return parse_border(comps, name, {.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}, .Border_Style, .Border_Color, out)
+	case "overflow":
+		if len(comps) > 2 do return "'overflow' takes one or two values (x then y)"
+		x, err := parse_keyword(comps[0], name, OVERFLOW_OPTIONS)
+		if err != "" do return err
+		y := x
+		if len(comps) == 2 {
+			y, err = parse_keyword(comps[1], name, OVERFLOW_OPTIONS)
+			if err != "" do return err
+		}
+		append(out, Prop_Value{.Overflow_X, x}, Prop_Value{.Overflow_Y, y})
+		return ""
 	case "outline":
 		return parse_border(comps, name, {.Outline_Width}, .Outline_Style, .Outline_Color, out)
 	case "background":
@@ -388,6 +413,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
 	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
+	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Width, .Height, .Flex_Basis:
 		v, err = parse_length(c, name, {.Auto, .Percent})
 	case .Min_Width, .Min_Height:
@@ -795,6 +821,10 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> St
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if s.border_style == .None do s.border_width = {}
 	if s.outline_style == .None do s.outline_width = 0
+	// CSS: visible next to a non-visible axis computes to auto.
+	for axis in 0 ..< 2 {
+		if s.overflow[axis] == .Visible && s.overflow[1 - axis] != .Visible do s.overflow[axis] = .Auto
+	}
 	return s
 }
 
@@ -868,6 +898,8 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Outline_Color:              s.outline_color = color_value(v, s.color)
 	case .Outline_Offset:             s.outline_offset = px(v, fs)
 	case .User_Select:                s.user_select = User_Select(v.(Keyword))
+	case .Overflow_X:                 s.overflow[0] = Overflow(v.(Keyword))
+	case .Overflow_Y:                 s.overflow[1] = Overflow(v.(Keyword))
 	case .Font_Size:
 		parent_fs := parent.font_size if parent != nil else initial.font_size
 		l := v.(Length)
@@ -947,5 +979,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Outline_Color:              dst.outline_color = src.outline_color
 	case .Outline_Offset:             dst.outline_offset = src.outline_offset
 	case .User_Select:                dst.user_select = src.user_select
+	case .Overflow_X:                 dst.overflow[0] = src.overflow[0]
+	case .Overflow_Y:                 dst.overflow[1] = src.overflow[1]
 	}
 }

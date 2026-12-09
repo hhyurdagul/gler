@@ -82,6 +82,8 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 #card { width: 180px; height: 70px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4px 24px 0 }
 #ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px }
 #label { font-size: 20px }
+#list { height: 40px; width: 120px; overflow: auto; background: #303540; border: 1px solid #f0c040 }
+.row { height: 16px; flex-shrink: 0; background: #c05050; border-radius: 4px; margin: 2px }
 `)
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {
@@ -90,7 +92,11 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.text("Skald GPU, AVA wavy", id = "label"),
 		sk.button("Press", Msg.Inc, id = "btn"),
 		sk.input(value = "a value much wider than the input box", id = "field"),
+		sk.col(id = "list", children = {sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row")}),
 	}))
+	// Rows cut by the list's top and bottom edges (nested clip with the input's).
+	list := sk.rect(ui, sk.find(ui, "list"))
+	sk.pointer_wheel(ui, {list.x + 10, list.y + 10}, {0, 13})
 	// Focused (outline), part selected (accent highlight), scrolled and clipped.
 	field := sk.find(ui, "field")
 	sk.focus(ui, field)

@@ -98,6 +98,7 @@ fallback is reported once and the declaration is skipped.
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it) |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
+| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children to its padding box and becomes a scroll container. `auto`/`scroll` scroll with the wheel and PageUp/PageDown; `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. No scrollbars are drawn yet |
 
 ## Layout model
 
@@ -110,11 +111,16 @@ An `input` is one line tall and its value never widens it: the UA sheet gives
 it `width: 200px`; use `width` or `flex` to size it. Its text is clipped to
 the content box and scrolls to keep the caret in view.
 
+A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
+layout it shrinks to the space left and its content scrolls, instead of
+pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
+
 ## Not yet supported
 
-`transition`, `animation`, `box-shadow`, `overflow`, `position` and offsets,
+`transition`, `animation`, `box-shadow`, `position` and offsets,
 `z-index`, `flex-wrap`, `align-content`, grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`, `white-space`,
 `text-overflow`, `cursor`, `transform`, `visibility`,
 `background-image`, `rem`/`vw`/`vh` units, `::placeholder` and other
-pseudo-elements (use `:placeholder-shown`).
+pseudo-elements (use `:placeholder-shown`), scrollbars, rounded clipping
+(scroll containers clip to a rectangle).

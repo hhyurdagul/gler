@@ -27,7 +27,8 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   type TEXT                type TEXT into the focused input
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
   fill SEL TEXT            focus the input SEL and replace its value with TEXT, as typed
-  screenshot NAME [SEL]    NAME.png (window or SEL's first match) and NAME.json (layout)
+  wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
+  scroll SEL               scroll SEL's first match into view
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
@@ -208,6 +209,28 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		} else if ui.nodes[i].text != "" {
 			replace_selection(ui, i, "", .Other)
 		}
+		return {}, true
+
+	case "wheel":
+		vals: [4]f32
+		ok := len(args) == 4
+		for k in 0 ..< 4 {
+			if !ok do break
+			v: f64
+			v, ok = strconv.parse_f64(args[k])
+			vals[k] = f32(v)
+		}
+		if !ok do return failed("usage: wheel X Y DX DY (DY > 0 scrolls down)"), false
+		p := begin_pending(ui, origin, "")
+		p.result = "scrolled" if pointer_wheel(ui, {vals[0], vals[1]}, {vals[2], vals[3]}) else "nothing to scroll"
+		return {}, true
+
+	case "scroll":
+		if len(args) != 1 do return failed("usage: scroll SEL"), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		p := begin_pending(ui, origin, "")
+		p.result = "scrolled" if scroll_into_view(ui, node.index) else "already in view"
 		return {}, true
 
 	case "screenshot":
@@ -512,6 +535,9 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 		if n.caret != "" {
 			strings.write_string(b, `,"caret":`)
 			write_json_string(b, n.caret)
+		}
+		if n.scroll_max != {} {
+			fmt.sbprintf(b, `,"scroll":[%d,%d],"scroll_max":[%d,%d]`, n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
 		}
 		if n.states != {} {
 			strings.write_string(b, `,"states":[`)

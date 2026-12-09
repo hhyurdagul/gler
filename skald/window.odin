@@ -157,6 +157,10 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		if e.button.button == SDL.BUTTON_LEFT do pointer_up(ui, {e.button.x, e.button.y})
 	case .WINDOW_MOUSE_LEAVE:
 		pointer_move(ui, {-1, -1})
+	case .MOUSE_WHEEL:
+		// y > 0 is away from the user: scroll up. Natural scrolling is already
+		// applied by the system (`direction` only reports it).
+		pointer_wheel(ui, {e.wheel.mouse_x, e.wheel.mouse_y}, {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
 	case .KEY_DOWN:
 		if key := sdl_key(e.key.key); key != .None do key_down(ui, key, sdl_mods(e.key.mod))
 	case .TEXT_INPUT:
