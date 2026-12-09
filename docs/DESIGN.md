@@ -20,7 +20,7 @@ same commit as any change that contradicts it.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
 5. **Agents first, with nothing to install.** Every app binary can be
-   driven from the command line (`APP --headless`, `APP run FILE`, `APP ctl`):
+   driven from the command line (`APP ctl` on a running app, `APP run FILE`):
    stable ids, CSS selectors as targets, a text tree, diffs after every
    action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
@@ -48,7 +48,7 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, stdin, command-line options, window (`window.odin`, SDL3), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend) |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, window (`window.odin`, SDL3), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; `box_geometry` shared with the GPU |
@@ -68,12 +68,12 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
-  a commands file, stdin or the control socket), draws the window if the
+  a commands file or the control socket), draws the window if the
   frame changed, then sleeps until there is input or a command; `poll`
   returns the events produced since the last `wait`. With no window and no
   commands, `wait` returns false at once. Closing the window ends the loop.
 - **Window**: opens by default (SDL3: Wayland, X11, macOS, Windows). No window
-  with `Config.no_window`, `Config.headless`, commands (`run`) or `serve`.
+  with `Config.no_window`, `Config.headless` or commands (`run`).
   SDL mouse events feed `pointer_move/down/up`; window size changes resize
   the layout (the `size` command resizes the window, and the window manager
   has the last word). The control socket works with the window open: a
@@ -195,15 +195,16 @@ draw list (`gpu.odin` is backend-independent).
 
 ## Driving
 
-One text command per line in, one JSON line out, from three places: stdin
-(`APP --headless`: the agent starts the app and talks to it through a pipe),
-a file (`APP run FILE`, `Config.commands`), and the control socket every
-window app opens by default (like Tern), so an agent can drive an app it did
-not start: `<runtime dir>/skald/APP-PID.sock`, readable and writable by the
-user only. The same binary is the client (`APP ctl COMMAND`) and finds the
-running instance itself. Off with `--no-control`, `Config.no_control` or
-`-define:SKALD_CONTROL=false`. No MCP server, no separate CLI. Reference:
-`docs/DRIVING.md`.
+One text command per line in, one JSON line out, two ways in. The control
+socket: every app with a window, and every `--headless` app, listens by
+default (like Tern), so an agent can drive an app it did not start:
+`<runtime dir>/skald/APP-PID.sock`, readable and writable by the user only.
+The same binary is the client (`APP ctl COMMAND`) and finds the running
+instance itself. Off with `--no-control`, `Config.no_control` or
+`-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
+could drive it). And `run`: a batch from a file or a pipe (`APP run [FILE]`,
+`Config.commands`), replies on stdout, exit status for CI. No MCP server, no
+separate CLI. Reference: `docs/DRIVING.md`.
 
 ## Determinism rules
 
@@ -219,7 +220,7 @@ running instance itself. Off with `--no-control`, `Config.no_control` or
 | 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
 | 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
-| 4 | Commands: `wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording; stdin driving with a window open | planned |
+| 4 | Commands: `wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 

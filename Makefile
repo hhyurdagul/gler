@@ -25,10 +25,11 @@ todo:
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/todo -out:$(BUILD)/todo $(VET) -debug $(RPATH)
 
-# Runs each example's commands file without a window; PNGs and layout JSON land in screenshots/.
+# Runs each example's commands file without a window; PNGs and layout JSON land
+# in screenshots/. Replies go to stdout (hidden here); failures to stderr.
 smoke: counter todo
-	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter
-	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo
+	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter >/dev/null
+	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
 
 clean:
 	rm -rf $(BUILD) screenshots

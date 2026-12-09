@@ -4,10 +4,10 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 
-// Commands from a file (`APP run FILE`, Config.commands) or from stdin
-// (`APP --headless`). File lines run in order inside `wait`; blank lines and
-// lines starting with '#' are skipped. Each command runs after the previous
-// one's reply; input commands wait until the app handled their events.
+// Commands from a file or a pipe (`APP run [FILE]`, Config.commands). Lines
+// run in order inside `wait`; blank lines and lines starting with '#' are
+// skipped. Each command runs after the previous one's reply; input commands
+// wait until the app handled their events.
 
 Run :: struct {
 	active:      bool,
@@ -69,10 +69,16 @@ run_ready :: proc(ui: ^UI) -> bool {
 	return ui.run.active && !ui.run.waiting
 }
 
+// Every reply goes to stdout as one JSON line (unless quiet), so a pipe
+// reads them like a socket client does; the first failure stops the run.
 @(private)
 run_reply :: proc(ui: ^UI, reply: Reply) {
 	r := &ui.run
 	r.waiting = false
+	if !ui.config.quiet {
+		os.write_string(os.stdout, format_reply(reply))
+		os.write_string(os.stdout, "\n")
+	}
 	if reply.ok do return
 	r.failed = true
 	r.active = false
@@ -95,33 +101,4 @@ run_next_line :: proc(r: ^Run) -> (string, bool) {
 		return trimmed, true
 	}
 	return "", false
-}
-
-// Reads one command line from stdin (blocking) and runs it. Returns true when
-// the app has events to handle. End of input stops the app.
-@(private)
-stdin_step :: proc(ui: ^UI) -> bool {
-	for {
-		if nl := strings.index_byte(string(ui.stdin_buf[:]), '\n'); nl >= 0 {
-			line := strings.clone(string(ui.stdin_buf[:nl]), context.temp_allocator)
-			remove_range(&ui.stdin_buf, 0, nl + 1)
-			if strings.trim_space(line) == "" do continue
-			reply, deferred := execute(ui, line, FROM_STDIN)
-			if !deferred do stdin_reply(reply)
-			return len(ui.events) > 0
-		}
-		buf: [4096]u8
-		n, err := os.read(os.stdin, buf[:])
-		if n <= 0 || err != nil {
-			ui.quit = true
-			return false
-		}
-		append(&ui.stdin_buf, ..buf[:n])
-	}
-}
-
-@(private)
-stdin_reply :: proc(reply: Reply) {
-	os.write_string(os.stdout, format_reply(reply))
-	os.write_string(os.stdout, "\n")
 }

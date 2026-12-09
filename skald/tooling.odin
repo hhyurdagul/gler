@@ -11,19 +11,17 @@ import "core:strings"
 // Config.ignore_args is set.
 
 OPTIONS_HELP :: `Skald options (every Skald app accepts these):
-  APP --headless [--size WxH] [--out DIR]
-                         no window; read commands from stdin, one per line, and
-                         print one JSON reply per line on stdout
-  APP run FILE [--size WxH] [--out DIR]
-                         run the commands in FILE without a window, then exit
-                         (status 1 if one fails); screenshots go to DIR
-                         (default screenshots/<file name>)
+  APP --headless [--size WxH] [--out DIR] [--control PATH]
+                         no window; driven through its control socket (APP ctl)
+                         until 'quit'. Cannot be combined with --no-control.
+  APP run [FILE] [--size WxH] [--out DIR]
+                         run the commands in FILE, or piped on stdin, without a
+                         window, then exit (status 1 if one fails); screenshots
+                         go to DIR (default screenshots/<file name>)
   APP [--no-control | --control PATH] [--gpu low|high]
                          run the app with its window; it accepts commands on
                          its control socket unless --no-control; --gpu picks
                          the GPU: low = integrated (default), high = discrete
-  APP serve [--control PATH] [--size WxH] [--out DIR]
-                         no window; accept commands on the control socket until 'quit'
   APP ctl [--pid N | --control PATH] [--json] COMMAND...
                          send one command to the running app and print the reply
   APP ctl [--pid N | --control PATH] --file FILE
@@ -38,10 +36,9 @@ with several, pick one with --pid (ctl list shows them).
 @(private)
 Tool_Mode :: enum u8 {
 	None,
-	Headless,
+	Headless, // --headless: no window, socket on
 	Run,
-	Control, // --control PATH on a normal run
-	Serve,
+	Control,  // --control PATH on a normal run
 }
 
 // Applies Skald's command-line options to `cfg`. `ctl` runs the client and
@@ -57,7 +54,6 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 		os.exit(run_ctl(args[1:]))
 	case "--headless": mode = .Headless
 	case "run":        mode = .Run
-	case "serve":      mode = .Serve
 	case:
 		// A normal run (with the window); only --control PATH, --no-control and
 		// --gpu are ours.
@@ -90,12 +86,17 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 			i += 1
 			switch a {
 			case "--out":     cfg.out_dir = args[i]
-			case "--control": cfg.control = args[i]
+			case "--control":
+				if mode == .Run do usage_exit("run reads commands from FILE or stdin; it has no control socket")
+				cfg.control = args[i]
 			case "--size":
 				size, ok := parse_size(args[i])
 				if !ok do usage_exit(fmt.tprintf("bad --size '%s' (expected WxH)", args[i]))
 				cfg.size = size
 			}
+		case "--no-control":
+			if mode == .Headless do usage_exit("--headless needs its control socket: it is the only way to drive a windowless app (use run FILE for commands without one)")
+			usage_exit("run has no control socket; --no-control is not needed")
 		case:
 			if mode == .Run && file == "" && !strings.has_prefix(a, "-") {
 				file = a
@@ -108,19 +109,24 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	#partial switch mode {
 	case .Headless:
 		cfg.headless = true
-	case .Serve:
-		cfg.no_window = true
-		if cfg.control == "" do cfg.control = default_control_path()
 	case .Run:
-		if file == "" do usage_exit("run needs a FILE of commands")
-		data, err := os.read_entire_file(file, context.temp_allocator)
+		// FILE, or everything piped on stdin: `printf 'tree\nquit\n' | APP run`.
+		data: []byte
+		err: os.Error
+		name := file
+		if file != "" {
+			data, err = os.read_entire_file(file, context.temp_allocator)
+		} else {
+			name = "stdin"
+			data, err = os.read_entire_file(os.stdin, context.temp_allocator)
+		}
 		if err != nil {
-			fmt.eprintfln("skald: cannot read %s: %v", file, err)
+			fmt.eprintfln("skald: cannot read %s: %v", name, err)
 			os.exit(1)
 		}
 		cfg.commands = string(data)
-		cfg.commands_name = file
-		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(file))
+		cfg.commands_name = name
+		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(name))
 	}
 	return mode
 }

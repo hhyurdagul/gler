@@ -10,16 +10,16 @@ SKALD_CONTROL :: #config(SKALD_CONTROL, true)
 Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
-	headless:      bool,   // no window; read commands from stdin, reply on stdout
+	headless:      bool,   // no window; driven through the control socket (cannot be combined with no_control)
 	control:       string, // accept commands on a control socket at this path; "" = no socket
 	commands:      string, // commands to run without a window; the app stops when they end
 	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
 	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
-	no_window:     bool,   // never open a window (tests, servers); headless and commands imply it
-	no_control:    bool,   // no control socket for the window (see SKALD_CONTROL)
-	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, serve, ctl) from os.args
+	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
+	no_control:    bool,   // no control socket (see SKALD_CONTROL)
+	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, --no-control, ctl) from os.args
 }
 
 Dirty :: enum u8 {
@@ -70,7 +70,6 @@ UI :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
 	run:             Run,
-	stdin_buf:       [dynamic]u8,
 	exit_on_failure: bool, // `APP run FILE`: a failed command sets the exit status
 	quit:            bool,
 }
@@ -106,7 +105,6 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
 	ui.pending = make([dynamic]Pending)
-	ui.stdin_buf = make([dynamic]u8)
 	ui.var_reported = make(map[rawptr]struct{})
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
@@ -116,16 +114,20 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
+	if ui.config.headless && ui.config.no_control {
+		fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
+		os.exit(2)
+	}
 	if !ui.config.no_window && !ui.config.headless && ui.config.commands == "" {
 		if err := window_open(ui); err != "" {
 			fmt.eprintfln("skald: cannot open a window: %s", err)
 			os.exit(1)
 		}
 	}
-	// A window app listens on its own socket by default, so agents can drive
-	// an app they did not start (like Tern). Windowless runs take commands
-	// from stdin or a file instead.
-	default_socket := ui.config.control == "" && window_is_open(ui) && !ui.config.no_control && SKALD_CONTROL && CONTROL_SUPPORTED
+	// Window and headless apps listen on their own socket by default, so agents
+	// can drive an app they did not start (like Tern). Command runs and tests
+	// (no_window) open none.
+	default_socket := ui.config.control == "" && (window_is_open(ui) || ui.config.headless) && !ui.config.no_control && SKALD_CONTROL && CONTROL_SUPPORTED
 	if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
 	if ui.config.control != "" {
 		if !SKALD_CONTROL {
@@ -133,7 +135,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 		} else if control_open(ui, ui.config.control) {
 			if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
 		} else if mode != .None {
-			os.exit(1) // `--control PATH` / `serve` asked for a socket it cannot have
+			os.exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
 		}
 	}
 	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
@@ -148,7 +150,6 @@ destroy :: proc(ui: ^UI) {
 	control_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)
 	delete(ui.pending)
-	delete(ui.stdin_buf)
 	exit_failed := ui.exit_on_failure && ui.run.failed
 	delete(ui.run.message)
 	for i in 1 ..< len(ui.nodes) {

@@ -7,8 +7,8 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 
-// Commands: one text line in, one JSON line out. They come from stdin
-// (`APP --headless`) or from a commands file (`APP run FILE`).
+// Commands: one text line in, one JSON line out. They come from a commands
+// file or pipe (`APP run [FILE]`) or the control socket (`APP ctl`).
 // Reference: docs/DRIVING.md.
 
 COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
@@ -44,9 +44,7 @@ Origin :: distinct u64
 @(private)
 FROM_FILE :: Origin(0)
 @(private)
-FROM_STDIN :: Origin(1)
-@(private)
-FIRST_CLIENT :: Origin(2)
+FIRST_CLIENT :: Origin(1)
 
 @(private)
 Reply :: struct {
@@ -437,9 +435,8 @@ finish_pending :: proc(ui: ^UI) {
 @(private)
 deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
 	switch origin {
-	case FROM_FILE:  run_reply(ui, reply)
-	case FROM_STDIN: stdin_reply(reply)
-	case:            send_line(ui, origin, format_reply(reply))
+	case FROM_FILE: run_reply(ui, reply)
+	case:           send_line(ui, origin, format_reply(reply))
 	}
 }
 

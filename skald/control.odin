@@ -3,8 +3,9 @@ package skald
 import "core:strings"
 
 // Control: a local socket where every client line is a command and every
-// reply one JSON line. Off unless asked for: `APP --control [PATH]`,
-// `APP serve` or Config.control. Transport lives in control_<platform>.odin.
+// reply one JSON line. On by default for window and --headless apps (see
+// `create`); `--no-control` or Config.no_control turn it off, `--control PATH`
+// or Config.control pick the path. Transport lives in control_<platform>.odin.
 
 Control :: struct {
 	active:      bool,

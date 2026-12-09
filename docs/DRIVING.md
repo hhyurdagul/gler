@@ -2,14 +2,15 @@
 
 Every Skald app binary can be inspected and driven by agents and tests with
 nothing else installed. Commands are plain text, one per line; each gets one
-JSON reply line.
+JSON reply line. There are two ways in: the app's control socket (for a
+running app, with or without a window) and `run` (a batch of commands from a
+file or a pipe).
 
 | Run | Use |
 |---|---|
-| `APP --headless [--size WxH] [--out DIR]` | No window. Reads commands from stdin and prints replies on stdout. An agent starts the app and talks to it through the pipe. |
-| `APP run FILE [--size WxH] [--out DIR]` | No window. Runs the commands in FILE, then exits (status 1 at the first failing command). For repeatable checks and screenshots. |
 | `APP [--no-control \| --control PATH] [--gpu low\|high]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. |
-| `APP serve [--control PATH] [--size WxH] [--out DIR]` | No window, control socket open, until `quit`. |
+| `APP --headless [--size WxH] [--out DIR] [--control PATH]` | No window, control socket open, until `quit`. Cannot be combined with `--no-control` (nothing could drive it). |
+| `APP run [FILE] [--size WxH] [--out DIR]` | No window, no socket. Runs the commands in FILE, or piped on stdin, prints each reply on stdout and exits (status 1 at the first failing command). For repeatable checks, CI and one-shot batches. |
 | `APP ctl [--pid N \| --control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
 | `APP ctl [--pid N \| --control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
 | `APP ctl list` | Running instances of APP (pid and socket). |
@@ -23,31 +24,32 @@ or `Config.gpu` instead.
 
 ## Control socket
 
-On by default for every app with a window, like Tern: an agent can drive an
-app it did not start. Each app listens on
+On by default for every app with a window and for `--headless`, like Tern:
+an agent can drive an app it did not start. Each app listens on
 `<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP-PID.sock`, created readable
 and writable by your user only, and removes it on exit. `ctl` finds it: with
 one instance of APP running no option is needed; with several it lists them
 and `--pid N` picks one (`ctl list` shows them too). Sockets left by a
-crashed app are removed when `ctl` looks. Windowless runs (`--headless`,
-`run`, tests with `Config.no_window`) open no socket; `serve` does.
+crashed app are removed when `ctl` looks. `run` and tests (`Config.no_window`)
+open no socket.
 
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
 with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
 listens at a fixed path instead; it refuses a path a live app already uses.
 
-Any program can connect and speak the same lines as stdin; `ctl` is one such
+Any program can connect and speak the same lines; `ctl` is one such
 client. It prints `tree`/`explain` as text, clicks as their diff and `expect`
 as the node line (`--json` prints the raw reply), quotes arguments with
 spaces, and sends `css` file paths absolute.
 
 ```text
-$ ./build/counter &
+$ ./build/counter --headless &      # or the app you already have open
 $ ./build/counter ctl click '#inc'
 clicked (frame 3)
   #count text "0" → "1"
   #dec -disabled
   #inc +hover
+$ ./build/counter ctl quit
 ```
 
 Windows gets the socket with its window backend.
@@ -57,17 +59,18 @@ reply has the size the window really got (a tiling compositor may refuse).
 Screenshots are always rendered on the CPU at 1 px per CSS px, whatever the
 window's pixel density, so they are identical with or without a window.
 
-## Stdin
+## Batches: `run`
 
-Only replies go to stdout (keep your app's own prints on stderr when running
-`--headless`). Status lines and stylesheet errors go to stderr. End of input
-stops the app, like `quit`.
+`run` reads all of FILE (or stdin when no FILE is given), runs the commands
+in order and exits when they end or one fails. Each reply goes to stdout as
+one JSON line; the summary and the failure go to stderr (keep your app's own
+prints on stderr too).
 
 ```text
-$ printf 'click #inc\nclick #nope\nquit\n' | ./build/counter --headless
+$ printf 'click #inc\nclick #nope\n' | ./build/counter run
 {"ok":true,"frame":3,"result":"clicked","diff":["#count text \"0\" → \"1\"","#dec -disabled","#inc +hover"]}
 {"ok":false,"error":"no node matches '#nope'"}
-{"ok":true}
+skald: stdin:2: click #nope: no node matches '#nope'
 ```
 
 An input command's reply comes after the app has handled the events it
@@ -183,7 +186,8 @@ screenshot two
 ```
 
 `make smoke` runs it. A failure is reported as `FILE:LINE: COMMAND: ERROR`
-and stops the app; programs and tests read it with `sk.run_failure(ui)`.
+(`stdin:LINE` for piped commands) and stops the app with status 1; programs
+and tests read it with `sk.run_failure(ui)`.
 
 Runs without a window are deterministic: bundled fonts, CPU rasterizer, no
 wall clock.

@@ -2,7 +2,7 @@
 
 Skald is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
 changing architecture; `docs/CSS.md` and `docs/DRIVING.md` are the contracts
-for stylesheets and for driving apps (commands from stdin or files).
+for stylesheets and for driving apps (control socket and commands files).
 
 ## Environment
 
@@ -33,16 +33,15 @@ Every Skald app can be driven from the command line, no extra tool:
 
 ```sh
 make counter
-printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\nquit\n' | ./build/counter --headless
+printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\n' | ./build/counter run   # batch, replies on stdout
 ./build/counter run examples/counter/smoke.txt    # commands file, deterministic
 ```
 
-An agent can also start `./build/counter --headless` once and keep writing
-commands to its stdin, reading one JSON reply per line (`help` lists them).
-To drive an app that is already running (one the user started, too), send
-commands with `./build/counter ctl COMMAND`: every window app listens on its
-own socket by default and `ctl` finds it (`ctl list` when several run, then
-`--pid N`). `serve` runs the app without a window, socket open.
+For a session over several steps, start `./build/counter --headless &` (no
+window) and send commands with `./build/counter ctl COMMAND` until `ctl quit`
+(`ctl help` lists them). The same works on an app that is already running,
+one the user started too: every window app listens on its own socket by
+default and `ctl` finds it (`ctl list` when several run, then `--pid N`).
 Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
 `key primary+a backspace`), `fill SEL TEXT`; `examples/todo/smoke.txt` uses
 them all.

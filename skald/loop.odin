@@ -4,7 +4,7 @@ import "core:fmt"
 import "core:os"
 
 // Brings the UI up to date, draws the window, runs commands (from a commands
-// file, stdin or the control socket), and blocks until there are events for
+// file or pipe, or the control socket), and blocks until there are events for
 // the app or the app should exit. Returns false to exit: after `quit`,
 // `request_quit`, closing the window, the end of the commands, or when nothing
 // could ever happen (no window and no commands).
@@ -29,17 +29,13 @@ wait :: proc(ui: ^UI) -> bool {
 			if window_wait(ui) do return true
 			continue
 		}
-		if ui.config.headless {
-			if stdin_step(ui) do return true
-			continue
-		}
 		if ui.control.active {
 			control_io(ui, -1)
 			continue
 		}
 		if !ui.config.quiet {
 			program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
-			fmt.eprintfln("skald: nothing to do: no window and no commands (try `%s --headless`, `%s serve` or `%s run FILE`)", program, program, program)
+			fmt.eprintfln("skald: nothing to do: no window, no control socket and no commands (try `%s --headless` or `%s run FILE`)", program, program)
 		}
 		return false
 	}

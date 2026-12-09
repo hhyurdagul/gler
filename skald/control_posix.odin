@@ -358,7 +358,7 @@ Connection :: struct {
 @(private)
 connect_control :: proc(path: string) -> (conn: Connection, err: string) {
 	fd, ok := dial(path)
-	if !ok do return {}, fmt.tprintf("cannot connect to %s: %s (is the app running with --control or serve?)", path, posix.strerror())
+	if !ok do return {}, fmt.tprintf("cannot connect to %s: %s (is the app running, without --no-control?)", path, posix.strerror())
 	return Connection{fd = fd, pending = make([dynamic]u8, context.temp_allocator)}, ""
 }
 
