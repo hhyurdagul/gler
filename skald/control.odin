@@ -12,6 +12,7 @@ Control :: struct {
 	fd:          i32,
 	clients:     [dynamic]Client,
 	next_client: u64,
+	watcher:     ^Control_Watcher, // set while a window is open
 }
 
 @(private)
@@ -69,6 +70,7 @@ send_line :: proc(ui: ^UI, client: Origin, line: string) {
 		append(&c.outbuf, ..transmute([]u8)line)
 		append(&c.outbuf, '\n')
 		client_flush(&c)
+		if len(c.outbuf) > 0 do control_poke(ui)
 		return
 	}
 }

@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:log"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -69,4 +70,46 @@ render_text_and_screenshots :: proc(t: ^testing.T) {
 	// IHDR width (big endian) matches the button's snapped box.
 	w := int(png1[16]) << 24 | int(png1[17]) << 16 | int(png1[18]) << 8 | int(png1[19])
 	testing.expect_value(t, w, int(btn.w))
+}
+
+// The wgpu renderer must draw the same pixels as the CPU rasterizer (up to
+// rounding at anti-aliased edges). Skipped when no GPU adapter is available.
+@(test)
+render_gpu_matches_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #20242c; color: #e8e8e8 }
+#root { padding: 12px; gap: 8px; align-items: flex-start }
+#card { width: 180px; height: 70px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4px 24px 0 }
+#ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px }
+#label { font-size: 20px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "card"),
+		sk.col(id = "ghost"),
+		sk.text("Skald GPU, AVA wavy", id = "label"),
+		sk.button("Press", Msg.Inc, id = "btn"),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+
+	testing.expect_value(t, gpu.w, cpu.w)
+	testing.expect_value(t, gpu.h, cpu.h)
+	if gpu.w != cpu.w || gpu.h != cpu.h do return
+	worst, at := 0, 0
+	for p, k in cpu.pixels {
+		q := gpu.pixels[k]
+		for c in 0 ..< 4 {
+			if d := abs(int(p[c]) - int(q[c])); d > worst {
+				worst, at = d, k
+			}
+		}
+	}
+	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 }

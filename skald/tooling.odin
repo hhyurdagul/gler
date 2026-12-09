@@ -18,7 +18,8 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          run the commands in FILE without a window, then exit
                          (status 1 if one fails); screenshots go to DIR
                          (default screenshots/<file name>)
-  APP --control [PATH]   run the app and accept commands on a control socket
+  APP --control [PATH]   run the app (with its window) and accept commands on a
+                         control socket
   APP serve [--control PATH] [--size WxH] [--out DIR]
                          no window; accept commands on the control socket until 'quit'
   APP ctl [--control PATH] [--json] COMMAND...
@@ -92,6 +93,7 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	case .Headless:
 		cfg.headless = true
 	case .Serve:
+		cfg.no_window = true
 		if cfg.control == "" do cfg.control = default_control_path()
 	case .Run:
 		if file == "" do usage_exit("run needs a FILE of commands")

@@ -40,21 +40,38 @@ destroy_canvas :: proc(c: ^Canvas, allocator := context.allocator) {
 	c^ = {}
 }
 
+// Geometry every renderer uses for a box: radii clamped so corners never
+// overlap, the inner (padding) edge inside the border and its radii.
+Box_Geometry :: struct {
+	outer_radii: [4]f32,
+	inner:       Rect,
+	inner_radii: [4]f32,
+}
+
+box_geometry :: proc(b: Box) -> Box_Geometry {
+	r := b.rect
+	g: Box_Geometry
+	g.outer_radii = clamp_radii(b.radii, r.w, r.h)
+	g.inner = Rect{r.x + b.border[3], r.y + b.border[0], r.w - b.border[1] - b.border[3], r.h - b.border[0] - b.border[2]}
+	o := g.outer_radii
+	g.inner_radii = [4]f32 {
+		max(0, o[0] - max(b.border[3], b.border[0])),
+		max(0, o[1] - max(b.border[1], b.border[0])),
+		max(0, o[2] - max(b.border[1], b.border[2])),
+		max(0, o[3] - max(b.border[3], b.border[2])),
+	}
+	if g.inner.w > 0 && g.inner.h > 0 do g.inner_radii = clamp_radii(g.inner_radii, g.inner.w, g.inner.h)
+	return g
+}
+
 fill_box :: proc(c: ^Canvas, b: Box) {
 	r := b.rect
 	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 do return
 	has_border := b.border != {} && b.border_color[3] > 0
 	if b.fill[3] == 0 && !has_border do return
 
-	outer_r := clamp_radii(b.radii, r.w, r.h)
-	inner := Rect{r.x + b.border[3], r.y + b.border[0], r.w - b.border[1] - b.border[3], r.h - b.border[0] - b.border[2]}
-	inner_r := [4]f32 {
-		max(0, outer_r[0] - max(b.border[3], b.border[0])),
-		max(0, outer_r[1] - max(b.border[1], b.border[0])),
-		max(0, outer_r[2] - max(b.border[1], b.border[2])),
-		max(0, outer_r[3] - max(b.border[3], b.border[2])),
-	}
-	if inner.w > 0 && inner.h > 0 do inner_r = clamp_radii(inner_r, inner.w, inner.h)
+	geo := box_geometry(b)
+	outer_r, inner, inner_r := geo.outer_radii, geo.inner, geo.inner_radii
 
 	fill := premultiply(b.fill, b.opacity)
 	border := premultiply(b.border_color, b.opacity)
@@ -74,9 +91,10 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 				cov_in = 0
 				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage(inner, inner_r, px, py), cov_out)
 			}
-			dst := &c.pixels[y * c.w + x]
-			if cov_in > 0 && fill[3] > 0 do blend(dst, fill, cov_in)
-			if cov_out > cov_in do blend(dst, border, cov_out - cov_in)
+			// Fill and border meet without a seam: composite them first, then
+			// blend once (the GPU shader does the same).
+			src := fill * cov_in + border * (cov_out - cov_in)
+			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, 1)
 		}
 	}
 }
@@ -127,7 +145,7 @@ pixel :: proc(c: ^Canvas, x, y: int) -> [4]u8 {
 	return unpremultiply(c.pixels[y * c.w + x])
 }
 
-@(private)
+// Straight-alpha color times opacity, as premultiplied floats in 0..1.
 premultiply :: proc(col: [4]u8, opacity: f32) -> [4]f32 {
 	a := f32(col[3]) / 255 * clamp(opacity, 0, 1)
 	return {f32(col[0]) / 255 * a, f32(col[1]) / 255 * a, f32(col[2]) / 255 * a, a}

@@ -2,10 +2,13 @@ package skald
 
 import "base:runtime"
 import "core:math"
-import "core:strings"
 import "core:os"
+import "core:strings"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
+
+// Draw commands are in physical pixels: logical layout times the target's
+// scale (1 for screenshots, the window's pixel density on screen).
 
 Draw_Rect :: struct {
 	rect:         Rect,
@@ -20,7 +23,7 @@ Draw_Rect :: struct {
 Draw_Glyph :: struct {
 	x, y:    i32,
 	w, h:    i32,
-	alpha:   []u8, // owned by the glyph cache
+	alpha:   []u8, // owned by the glyph cache; stable while the UI lives
 	color:   Color,
 	opacity: f32,
 }
@@ -30,50 +33,53 @@ Draw_Cmd :: union {
 	Draw_Glyph,
 }
 
-// Rebuilds the draw list from the laid-out tree.
+// Builds the draw list for the laid-out tree at `scale` physical px per logical px.
 @(private)
-paint_tree :: proc(ui: ^UI) {
-	clear(&ui.draw)
-	paint_node(ui, ui.root, 1)
+paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	clear(out)
+	paint_node(ui, ui.root, 1, scale, out)
 }
 
 @(private)
-paint_node :: proc(ui: ^UI, i: u32, parent_opacity: f32) {
+paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	s := ui.nodes[i].style
 	if s.display == .None do return
 	opacity := parent_opacity * s.opacity
-	r := snap(ui.nodes[i].rect)
+	r := snap(scaled(ui.nodes[i].rect, scale))
+	border := device_borders(s.border_width, scale)
 
-	has_border := s.border_width != {} && s.border_color[3] > 0
+	has_border := border != {} && s.border_color[3] > 0
 	if s.background[3] > 0 || has_border {
-		append(&ui.draw, Draw_Rect{rect = r, radii = s.radius, border = s.border_width, fill = s.background, border_color = s.border_color, opacity = opacity})
+		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
 	}
 
 	kind := ui.nodes[i].kind
 	if (kind == .Text || kind == .Button) && ui.nodes[i].text != "" {
-		paint_text(ui, i, &s, r, opacity)
+		paint_text(ui, i, &s, r, border, opacity, scale, out)
 	}
 
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out)
 }
 
 @(private)
-paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, opacity: f32) {
+paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.color[3] == 0 do return
 	face_index := face_for(ui, s.font, s.font_weight)
 	face := &ui.fonts.faces[face_index]
-	scale := face.em_scale * s.font_size
-	lh := line_height_px(face, s)
-	ascent := face.ascent * scale
-	glyph_h := (face.ascent - face.descent) * scale
+	size := s.font_size * scale
+	font_scale := face.em_scale * size
+	lh := line_height_px(face, s) * scale
+	ascent := face.ascent * font_scale
+	glyph_h := (face.ascent - face.descent) * font_scale
 
+	pad := s.padding * scale
 	content := Rect {
-		r.x + s.border_width[3] + s.padding[3],
-		r.y + s.border_width[0] + s.padding[0],
-		r.w - s.border_width[1] - s.border_width[3] - s.padding[1] - s.padding[3],
-		r.h - s.border_width[0] - s.border_width[2] - s.padding[0] - s.padding[2],
+		r.x + border[3] + pad[3],
+		r.y + border[0] + pad[0],
+		r.w - border[1] - border[3] - pad[1] - pad[3],
+		r.h - border[0] - border[2] - pad[0] - pad[2],
 	}
-	block := ui.nodes[i].text_size
+	block := ui.nodes[i].text_size * scale
 	top := content.y
 	if ui.nodes[i].kind == .Button do top += (content.h - block.y) / 2
 
@@ -82,7 +88,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, opacity: f32) {
 	for {
 		nl := strings.index_byte(rest, '\n')
 		line := rest if nl < 0 else rest[:nl]
-		width := line_width(face, scale, line)
+		width := line_width(face, font_scale, line)
 		pen_x := content.x
 		switch s.text_align {
 		case .Start:
@@ -94,16 +100,16 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, opacity: f32) {
 		prev: i32
 		for ch in line {
 			g := stbtt.FindGlyphIndex(&face.info, ch)
-			if prev != 0 do pen_x += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * scale
+			if prev != 0 do pen_x += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * font_scale
 			x_floor := math.floor(pen_x)
 			sub := u8(math.round((pen_x - x_floor) * 4))
 			if sub == 4 {
 				x_floor += 1
 				sub = 0
 			}
-			glyph := get_glyph(ui, face_index, g, s.font_size, sub)
+			glyph := get_glyph(ui, face_index, g, size, sub)
 			if glyph.w > 0 && glyph.h > 0 {
-				append(&ui.draw, Draw_Glyph {
+				append(out, Draw_Glyph {
 					x = i32(x_floor) + glyph.x0,
 					y = i32(baseline) + glyph.y0,
 					w = glyph.w,
@@ -115,7 +121,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, opacity: f32) {
 			}
 			adv, lsb: i32
 			stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
-			pen_x += f32(adv) * scale
+			pen_x += f32(adv) * font_scale
 			prev = g
 		}
 
@@ -144,6 +150,11 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8) -> Glyph
 	return glyph
 }
 
+@(private)
+scaled :: proc(r: Rect, scale: f32) -> Rect {
+	return Rect{r.x * scale, r.y * scale, r.w * scale, r.h * scale}
+}
+
 // Rounds a rect's edges to whole pixels so borders and fills stay crisp.
 @(private)
 snap :: proc(r: Rect) -> Rect {
@@ -152,12 +163,22 @@ snap :: proc(r: Rect) -> Rect {
 	return Rect{x0, y0, x1 - x0, y1 - y0}
 }
 
-// Rasterizes the current frame into a new canvas the size of the window.
+// Border widths in whole device pixels, at least 1 when set (as browsers do).
+@(private)
+device_borders :: proc(b: [4]f32, scale: f32) -> [4]f32 {
+	out: [4]f32
+	for w, k in b do if w > 0 do out[k] = max(1, math.floor(w * scale))
+	return out
+}
+
+// Rasterizes the current frame on the CPU at 1 physical px per logical px.
 render :: proc(ui: ^UI, allocator := context.allocator) -> raster.Canvas {
 	update(ui)
+	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
+	paint_tree(ui, 1, &draw)
 	w, h := int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y))
 	canvas := raster.make_canvas(w, h, {255, 255, 255, 255}, allocator)
-	for cmd in ui.draw {
+	for cmd in draw {
 		switch d in cmd {
 		case Draw_Rect:
 			raster.fill_box(&canvas, raster.Box {

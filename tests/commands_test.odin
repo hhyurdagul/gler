@@ -60,6 +60,7 @@ counter_ui :: proc(config: sk.Config) -> ^sk.UI {
 	cfg := config
 	cfg.quiet = true
 	cfg.ignore_args = true
+	cfg.no_window = true
 	ui := sk.create(cfg)
 	sk.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: center }`)
 	sk.mount(ui, sk.col(id = "root", children = {

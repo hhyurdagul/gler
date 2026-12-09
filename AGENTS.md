@@ -9,9 +9,13 @@ for stylesheets and for driving apps (commands from stdin or files).
 Everything runs inside the Nix dev shell:
 
 ```sh
-nix develop            # odin, ols, make, python3
+nix develop            # odin (+ wgpu-native), ols, make, SDL3, Vulkan loader
 nix develop -c make check
 ```
+
+The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
+`vendor:wgpu` bindings expect, and `LD_LIBRARY_PATH` for SDL3 and the Vulkan
+loader. Outside the shell, a built app finds no GPU adapter on NixOS.
 
 ## Commands
 
@@ -19,7 +23,7 @@ nix develop -c make check
 |---|---|
 | `make check` | Type-check every package with `-vet -strict-style` |
 | `make test` | Run `tests/` |
-| `make counter` | Build `build/counter` |
+| `make counter` | Build `build/counter` (`./build/counter` opens its window) |
 | `make smoke` | Run `examples/counter/smoke.txt` without a window; PNG + layout JSON in `screenshots/` |
 
 Every Skald app can be driven from the command line, no extra tool:
@@ -37,8 +41,9 @@ To drive an app that is already running, start it with `--control` (or
 
 ## Layout
 
-- `skald/` public API and core stages; `skald/css/` parser; `skald/raster/`
-  CPU rasterizer.
+- `skald/` public API and core stages, `window.odin` (SDL3), `gpu.odin` +
+  `gpu_wgpu.odin` + `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser;
+  `skald/raster/` CPU rasterizer.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts (embedded with `#load`).
 
@@ -59,6 +64,12 @@ To drive an app that is already running, start it with `--control` (or
   `tests/commands_test.odin`.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.
+- Rendering changes go into both renderers (`skald/raster` and
+  `shaders/ui.wgsl`); `render_gpu_matches_cpu` in `tests/render_test.odin`
+  keeps them pixel-equal. Tests create UIs with `no_window = true`.
+- To look at a real window on niri:
+  `niri msg action screenshot-window --id ID --path ABS.png` (ids from
+  `niri msg --json windows`; it also replaces the clipboard).
 
 ## Odin notes (dev-2026-12, verify against `$(odin root)` when unsure)
 
@@ -77,6 +88,9 @@ To drive an app that is already running, start it with `--control` (or
   flags imports used only inside them unless marked `@(require)`.
 - Anything a deferred command reply keeps (pending outcomes) must outlive the
   command's temp memory: use static strings or the pending arena.
+- `vendor:sdl3` procedures returning `bool` must be handled (`_ = SDL.X(...)`).
+- `vendor:wgpu` callbacks with `mode = .AllowSpontaneos` fire synchronously in
+  wgpu-native; `DevicePoll(device, true)` waits for buffer maps.
 - Search the web or read the stdlib source for anything newer than this list.
 
 ## Workflow

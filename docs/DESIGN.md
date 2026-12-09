@@ -33,24 +33,25 @@ flowchart LR
   A[App code / command] --> B[Node store]
   B --> C[Style: cascade + compute]
   C --> D[Layout: flex]
-  D --> E[Paint: draw list]
-  E --> F[CPU raster -> PNG]
-  E -. step 2 .-> G[GPU: wgpu]
+  D --> E[Paint: draw list at a scale]
+  E --> F[CPU raster -> PNG, scale 1]
+  E --> G[GPU: wgpu, window pixel density]
   B --> H[Snapshot text + diff]
 ```
 
 Each stage runs only when its dirty bit is set (`UI.dirty`). Step 1 recomputes
 a whole stage when dirty; per-node invalidation is a later optimization.
-Rasterization is lazy: headless mode rasterizes only when a screenshot is
-requested.
+Painting is lazy too: the window paints when the frame changed (or the
+compositor asks for a redraw), screenshots paint their own list at scale 1.
 
 ## Packages
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, stdin, command-line options |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, stdin, command-line options, window (`window.odin`, SDL3), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend) |
+| `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; `box_geometry` shared with the GPU |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
 
@@ -67,9 +68,17 @@ requested.
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
-  a commands file, stdin or the control socket), then blocks until there is input or a command;
-  `poll` returns the events produced since the last `wait`. With no window
-  and no commands, `wait` returns false at once.
+  a commands file, stdin or the control socket), draws the window if the
+  frame changed, then sleeps until there is input or a command; `poll`
+  returns the events produced since the last `wait`. With no window and no
+  commands, `wait` returns false at once. Closing the window ends the loop.
+- **Window**: opens by default (SDL3: Wayland, X11, macOS, Windows). No window
+  with `Config.no_window`, `Config.headless`, commands (`run`) or `serve`.
+  SDL mouse events feed `pointer_move/down/up`; window size changes resize
+  the layout (the `size` command resizes the window, and the window manager
+  has the last word). The control socket works with the window open: a
+  helper thread waits on the sockets and wakes the event loop; commands run
+  on the main thread.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
   with a real mouse. A `click` command calls the same `click`.
@@ -120,10 +129,28 @@ horizontal subpixel positioning. No shaping, kerning or fallback fonts yet
 
 ## Rendering
 
-Paint produces a flat draw list (`Draw_Rect` with per-corner radii, border and
-fill; `Draw_Glyph` alpha masks). The CPU rasterizer evaluates rounded-rect
-coverage analytically, so output is deterministic and needs no GPU. The GPU
-backend (step 2) consumes the same list.
+Paint produces a flat draw list in physical pixels (`Draw_Rect` with
+per-corner radii, border and fill; `Draw_Glyph` alpha masks), from the
+layout times a scale: 1 for screenshots, the window's pixel density on
+screen. Rects snap to whole pixels, border widths to whole device pixels
+(at least 1), glyphs are rasterized at the scaled size.
+
+- **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
+  pixel centers. Deterministic, needs no GPU; used for every screenshot.
+- **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL and later WebGPU):
+  the whole frame is one instanced draw. Each box or glyph is a 128-byte
+  instance; the shader computes the same coverage as the CPU, glyphs read an
+  R8 atlas (2048², shelf-packed, reset when full). Colors are premultiplied
+  and blended as `One, OneMinusSrcAlpha` into a non-sRGB `BGRA8Unorm`
+  target, so blending happens on gamma-encoded values like browsers and the
+  CPU path. Present mode FIFO; frames are drawn only when something changed.
+- Both renderers composite a box's fill and border before blending, so the
+  seam between them has no background bleed.
+- `render_gpu` draws offscreen and reads back; a test requires it to match
+  `render` within 2 levels per channel.
+
+Native backends (Metal, D3D, Vulkan) can replace wgpu later behind the same
+draw list (`gpu.odin` is backend-independent).
 
 ## Driving
 
@@ -146,13 +173,13 @@ user only. No MCP server, no separate CLI. Reference: `docs/DRIVING.md`.
 | Step | Scope | Status |
 |---|---|---|
 | 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
-| 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
+| 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
 | 3 | Keyboard focus, text input, IME, clipboard | planned |
 | 4 | Commands: `type`/`key`/`wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording; stdin driving with a window open | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
-Known step-1 simplifications: whole-stage recompute on change (and a full
-redraw list per update), no text wrapping or shaping, no `overflow`/clipping,
-no transitions, the frame counter advances on every recompute even when
-nothing visible changed.
+Known simplifications: whole-stage recompute on change (and a full redraw
+list per frame), no text wrapping or shaping, no `overflow`/clipping, no
+transitions, the frame counter advances on every recompute even when nothing
+visible changed. Only the left mouse button is used; no cursor shapes yet.

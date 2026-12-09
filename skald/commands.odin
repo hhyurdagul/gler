@@ -233,7 +233,11 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if ok do w, ok = strconv.parse_f64(args[0])
 		if ok do h, ok = strconv.parse_f64(args[1])
 		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
-		set_window_size(ui, {f32(w), f32(h)})
+		if window_is_open(ui) {
+			window_resize(ui, {f32(w), f32(h)}) // the window manager may pick another size
+		} else {
+			set_window_size(ui, {f32(w), f32(h)})
+		}
 		update(ui)
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v]`, ui.frame, ui.size.x, ui.size.y)
 

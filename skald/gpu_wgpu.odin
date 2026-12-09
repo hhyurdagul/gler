@@ -1,0 +1,343 @@
+package skald
+
+import "base:runtime"
+import "core:fmt"
+import raster "raster"
+import "vendor:wgpu"
+
+// wgpu backend: draws the instances from gpu.odin with one pipeline and one
+// instanced draw per frame. Targets a window surface or an offscreen texture.
+
+@(private)
+UI_SHADER :: #load("shaders/ui.wgsl", string)
+
+// BGRA8Unorm (not sRGB): blending happens on gamma-encoded values, like the
+// CPU rasterizer and browsers, so both renderers produce the same pixels.
+@(private)
+GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
+
+Gpu :: struct {
+	ready:         bool,
+	instance:      wgpu.Instance,
+	adapter:       wgpu.Adapter,
+	device:        wgpu.Device,
+	queue:         wgpu.Queue,
+	surface:       wgpu.Surface,
+	config:        wgpu.SurfaceConfiguration,
+	module:        wgpu.ShaderModule,
+	bind_layout:   wgpu.BindGroupLayout,
+	layout:        wgpu.PipelineLayout,
+	pipeline:      wgpu.RenderPipeline,
+	globals:       wgpu.Buffer,
+	instances:     wgpu.Buffer,
+	instances_cap: int,
+	atlas_texture: wgpu.Texture,
+	atlas_view:    wgpu.TextureView,
+	bind_group:    wgpu.BindGroup,
+	atlas:         Glyph_Atlas,
+	batch:         [dynamic]Gpu_Instance,
+	uploads:       [dynamic]Atlas_Upload,
+	allocator:     runtime.Allocator,
+}
+
+// Creates the device and pipeline. `surface` may be nil for offscreen use.
+@(private)
+gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, allocator: runtime.Allocator) -> string {
+	g.allocator = allocator
+	g.instance = instance
+	g.surface = surface
+
+	Request :: struct {
+		adapter: wgpu.Adapter,
+		device:  wgpu.Device,
+		message: string,
+	}
+	req: Request
+	wgpu.InstanceRequestAdapter(instance, &{compatibleSurface = surface, powerPreference = .HighPerformance}, {
+		mode = .AllowSpontaneos,
+		callback = proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Adapter, message: string, userdata1, userdata2: rawptr) {
+			r := (^Request)(userdata1)
+			if status == .Success do r.adapter = adapter
+		},
+		userdata1 = &req,
+	})
+	if req.adapter == nil do return "no suitable GPU adapter"
+	g.adapter = req.adapter
+
+	device_desc := wgpu.DeviceDescriptor {
+		uncapturedErrorCallbackInfo = {
+			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
+				context = runtime.default_context()
+				fmt.eprintfln("skald: wgpu %v error: %s", type, message)
+			},
+		},
+	}
+	wgpu.AdapterRequestDevice(g.adapter, &device_desc, {
+		mode = .AllowSpontaneos,
+		callback = proc "c" (status: wgpu.RequestDeviceStatus, device: wgpu.Device, message: string, userdata1, userdata2: rawptr) {
+			r := (^Request)(userdata1)
+			if status == .Success do r.device = device
+		},
+		userdata1 = &req,
+	})
+	if req.device == nil do return "cannot create a GPU device"
+	g.device = req.device
+	g.queue = wgpu.DeviceGetQueue(g.device)
+
+	g.module = wgpu.DeviceCreateShaderModule(g.device, &{
+		nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = UI_SHADER},
+	})
+
+	entries := [2]wgpu.BindGroupLayoutEntry {
+		{binding = 0, visibility = {.Vertex, .Fragment}, buffer = {type = .Uniform, minBindingSize = 16}},
+		{binding = 1, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._2D}},
+	}
+	g.bind_layout = wgpu.DeviceCreateBindGroupLayout(g.device, &{entryCount = len(entries), entries = raw_data(entries[:])})
+	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = 1, bindGroupLayouts = &g.bind_layout})
+
+	attributes := [8]wgpu.VertexAttribute {
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner_radii)), shaderLocation = 3},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, fill)), shaderLocation = 4},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, stroke)), shaderLocation = 5},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
+	}
+	vertex_buffer := wgpu.VertexBufferLayout {
+		stepMode = .Instance,
+		arrayStride = size_of(Gpu_Instance),
+		attributeCount = len(attributes),
+		attributes = raw_data(attributes[:]),
+	}
+	blend := wgpu.BlendState {
+		color = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
+		alpha = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
+	}
+	g.pipeline = wgpu.DeviceCreateRenderPipeline(g.device, &{
+		layout = g.layout,
+		vertex = {module = g.module, entryPoint = "vs_main", bufferCount = 1, buffers = &vertex_buffer},
+		fragment = &{
+			module = g.module,
+			entryPoint = "fs_main",
+			targetCount = 1,
+			targets = &wgpu.ColorTargetState{format = GPU_FORMAT, blend = &blend, writeMask = wgpu.ColorWriteMaskFlags_All},
+		},
+		primitive = {topology = .TriangleList},
+		multisample = {count = 1, mask = 0xFFFFFFFF},
+	})
+
+	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = 16})
+	g.atlas_texture = wgpu.DeviceCreateTexture(g.device, &{
+		usage = {.TextureBinding, .CopyDst},
+		dimension = ._2D,
+		size = {ATLAS_SIZE, ATLAS_SIZE, 1},
+		format = .R8Unorm,
+		mipLevelCount = 1,
+		sampleCount = 1,
+	})
+	g.atlas_view = wgpu.TextureCreateView(g.atlas_texture, nil)
+	bind_entries := [2]wgpu.BindGroupEntry {
+		{binding = 0, buffer = g.globals, size = 16},
+		{binding = 1, textureView = g.atlas_view},
+	}
+	g.bind_group = wgpu.DeviceCreateBindGroup(g.device, &{layout = g.bind_layout, entryCount = len(bind_entries), entries = raw_data(bind_entries[:])})
+
+	g.atlas.slots = make(map[rawptr][2]i32, allocator)
+	g.batch = make([dynamic]Gpu_Instance, allocator)
+	g.uploads = make([dynamic]Atlas_Upload, allocator)
+	g.ready = true
+	return ""
+}
+
+@(private)
+gpu_destroy :: proc(g: ^Gpu) {
+	if g.instance == nil do return
+	if g.ready {
+		wgpu.BindGroupRelease(g.bind_group)
+		wgpu.TextureViewRelease(g.atlas_view)
+		wgpu.TextureRelease(g.atlas_texture)
+		if g.instances != nil do wgpu.BufferRelease(g.instances)
+		wgpu.BufferRelease(g.globals)
+		wgpu.RenderPipelineRelease(g.pipeline)
+		wgpu.PipelineLayoutRelease(g.layout)
+		wgpu.BindGroupLayoutRelease(g.bind_layout)
+		wgpu.ShaderModuleRelease(g.module)
+		wgpu.QueueRelease(g.queue)
+		delete(g.atlas.slots)
+		delete(g.batch)
+		delete(g.uploads)
+	}
+	if g.device != nil do wgpu.DeviceRelease(g.device)
+	if g.adapter != nil do wgpu.AdapterRelease(g.adapter)
+	if g.surface != nil do wgpu.SurfaceRelease(g.surface)
+	wgpu.InstanceRelease(g.instance)
+	g^ = {}
+}
+
+@(private)
+gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
+	if g.surface == nil || size.x == 0 || size.y == 0 do return
+	g.config = wgpu.SurfaceConfiguration {
+		device      = g.device,
+		usage       = {.RenderAttachment},
+		format      = GPU_FORMAT,
+		width       = size.x,
+		height      = size.y,
+		presentMode = .Fifo,
+		alphaMode   = .Opaque,
+	}
+	wgpu.SurfaceConfigure(g.surface, &g.config)
+}
+
+// Uploads what the frame needs and records one instanced draw into `view`.
+@(private)
+gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView) -> wgpu.CommandBuffer {
+	build_instances(draw, &g.atlas, &g.batch, &g.uploads)
+	for u in g.uploads {
+		wgpu.QueueWriteTexture(
+			g.queue,
+			&{texture = g.atlas_texture, origin = {u32(u.x), u32(u.y), 0}, aspect = .All},
+			raw_data(u.data),
+			uint(len(u.data)),
+			&{bytesPerRow = u32(u.w), rowsPerImage = u32(u.h)},
+			&{u32(u.w), u32(u.h), 1},
+		)
+	}
+	globals := [4]f32{f32(size.x), f32(size.y), 0, 0}
+	wgpu.QueueWriteBuffer(g.queue, g.globals, 0, &globals, size_of(globals))
+
+	count := len(g.batch)
+	if count > g.instances_cap {
+		if g.instances != nil do wgpu.BufferRelease(g.instances)
+		g.instances_cap = max(g.instances_cap, 256)
+		for g.instances_cap < count do g.instances_cap *= 2
+		g.instances = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Vertex, .CopyDst}, size = u64(g.instances_cap * size_of(Gpu_Instance))})
+	}
+	if count > 0 do wgpu.QueueWriteBuffer(g.queue, g.instances, 0, raw_data(g.batch), uint(count * size_of(Gpu_Instance)))
+
+	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
+	defer wgpu.CommandEncoderRelease(encoder)
+	pass := wgpu.CommandEncoderBeginRenderPass(encoder, &{
+		colorAttachmentCount = 1,
+		colorAttachments = &wgpu.RenderPassColorAttachment {
+			view = view,
+			loadOp = .Clear,
+			storeOp = .Store,
+			depthSlice = wgpu.DEPTH_SLICE_UNDEFINED,
+			clearValue = {1, 1, 1, 1},
+		},
+	})
+	if count > 0 {
+		wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
+		wgpu.RenderPassEncoderSetBindGroup(pass, 0, g.bind_group)
+		wgpu.RenderPassEncoderSetVertexBuffer(pass, 0, g.instances, 0, u64(count * size_of(Gpu_Instance)))
+		wgpu.RenderPassEncoderDraw(pass, 6, u32(count), 0, 0)
+	}
+	wgpu.RenderPassEncoderEnd(pass)
+	wgpu.RenderPassEncoderRelease(pass)
+	return wgpu.CommandEncoderFinish(encoder, nil)
+}
+
+// Draws one frame to the window surface. Returns false when the surface must
+// be reconfigured (the caller redraws next time).
+@(private)
+gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd) -> bool {
+	st := wgpu.SurfaceGetCurrentTexture(g.surface)
+	switch st.status {
+	case .SuccessOptimal, .SuccessSuboptimal:
+	case .Timeout, .Outdated, .Lost:
+		if st.texture != nil do wgpu.TextureRelease(st.texture)
+		gpu_configure(g, {g.config.width, g.config.height})
+		return false
+	case .Occluded:
+		return true
+	case .Error:
+		fmt.eprintln("skald: cannot get the window's surface texture")
+		return false
+	}
+	defer wgpu.TextureRelease(st.texture)
+	view := wgpu.TextureCreateView(st.texture, nil)
+	defer wgpu.TextureViewRelease(view)
+	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view)
+	defer wgpu.CommandBufferRelease(cmd)
+	wgpu.QueueSubmit(g.queue, {cmd})
+	wgpu.SurfacePresent(g.surface)
+	return true
+}
+
+// Renders `draw` into an offscreen texture and reads it back as a canvas
+// (premultiplied RGBA). Used to check the GPU against the CPU rasterizer.
+@(private)
+gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
+	target := wgpu.DeviceCreateTexture(g.device, &{
+		usage = {.RenderAttachment, .CopySrc},
+		dimension = ._2D,
+		size = {size.x, size.y, 1},
+		format = GPU_FORMAT,
+		mipLevelCount = 1,
+		sampleCount = 1,
+	})
+	defer wgpu.TextureRelease(target)
+	view := wgpu.TextureCreateView(target, nil)
+	defer wgpu.TextureViewRelease(view)
+
+	row := (size.x * 4 + 255) &~ 255 // copies need 256-byte aligned rows
+	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
+	defer wgpu.BufferRelease(readback)
+
+	draw_cmd := gpu_encode(g, draw, size, view)
+	defer wgpu.CommandBufferRelease(draw_cmd)
+	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
+	defer wgpu.CommandEncoderRelease(encoder)
+	wgpu.CommandEncoderCopyTextureToBuffer(
+		encoder,
+		&{texture = target, aspect = .All},
+		&{layout = {bytesPerRow = row, rowsPerImage = size.y}, buffer = readback},
+		&{size.x, size.y, 1},
+	)
+	copy_cmd := wgpu.CommandEncoderFinish(encoder, nil)
+	defer wgpu.CommandBufferRelease(copy_cmd)
+	wgpu.QueueSubmit(g.queue, {draw_cmd, copy_cmd})
+
+	mapped := false
+	wgpu.BufferMapAsync(readback, {.Read}, 0, uint(row * size.y), {
+		mode = .AllowSpontaneos,
+		callback = proc "c" (status: wgpu.MapAsyncStatus, message: string, userdata1, userdata2: rawptr) {
+			(^bool)(userdata1)^ = status == .Success
+		},
+		userdata1 = &mapped,
+	})
+	wgpu.DevicePoll(g.device, true)
+	if !mapped do return {}, false
+	defer wgpu.BufferUnmap(readback)
+
+	data := wgpu.BufferGetConstMappedRange(readback, 0, uint(row * size.y))
+	canvas := raster.Canvas{w = int(size.x), h = int(size.y), pixels = make([][4]u8, int(size.x * size.y), allocator)}
+	for y in 0 ..< int(size.y) {
+		src := data[y * int(row):]
+		for x in 0 ..< int(size.x) {
+			b := src[x * 4:]
+			canvas.pixels[y * int(size.x) + x] = {b[2], b[1], b[0], b[3]} // BGRA -> RGBA
+		}
+	}
+	return canvas, true
+}
+
+// Renders the current frame on the GPU without a window, for checks and
+// tests. Returns false when no GPU is available.
+render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, bool) {
+	update(ui)
+	instance := wgpu.CreateInstance(nil)
+	if instance == nil do return {}, false
+	g: Gpu
+	if err := gpu_init(&g, instance, nil, context.temp_allocator); err != "" {
+		gpu_destroy(&g)
+		return {}, false
+	}
+	defer gpu_destroy(&g)
+	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
+	paint_tree(ui, 1, &draw)
+	return gpu_read_pixels(&g, draw[:], {u32(ui.size.x), u32(ui.size.y)}, allocator)
+}

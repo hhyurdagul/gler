@@ -28,6 +28,21 @@ control_close :: proc(ui: ^UI) {}
 control_io :: proc(ui: ^UI, timeout_ms: int) {}
 
 @(private)
+Control_Watcher :: struct {}
+
+@(private)
+control_watch_start :: proc(ui: ^UI, wake: proc "contextless" (data: rawptr), data: rawptr) {}
+
+@(private)
+control_watch_stop :: proc(ui: ^UI) {}
+
+@(private)
+control_wake :: proc(ui: ^UI) {}
+
+@(private)
+control_poke :: proc(ui: ^UI) {}
+
+@(private)
 client_flush :: proc(cl: ^Client) {}
 
 @(private)

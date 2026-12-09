@@ -1,5 +1,6 @@
 package skald
 
+import "core:fmt"
 import "core:mem"
 import "core:os"
 
@@ -12,6 +13,7 @@ Config :: struct {
 	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
+	no_window:     bool,   // never open a window (tests, servers); headless and commands imply it
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, serve, ctl) from os.args
 }
 
@@ -43,7 +45,8 @@ UI :: struct {
 
 	dirty:        Dirty_Set,
 	frame:        u64,
-	draw:         [dynamic]Draw_Cmd,
+	draw:         [dynamic]Draw_Cmd, // the window's last frame, in physical px
+	window:       Window,
 
 	pointer:      [2]f32,
 	pressed:      u32, // node under the pointer when the button went down
@@ -96,15 +99,24 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
+	if !ui.config.no_window && !ui.config.headless && ui.config.commands == "" {
+		if err := window_open(ui); err != "" {
+			fmt.eprintfln("skald: cannot open a window: %s", err)
+			os.exit(1)
+		}
+	}
 	if ui.config.control != "" && !control_open(ui, ui.config.control) && mode != .None {
 		os.exit(1) // `--control` / `serve` asked for a socket it cannot have
 	}
+	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
 	if ui.config.commands != "" do run_begin(ui)
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
+	control_watch_stop(ui)
+	window_close(ui)
 	control_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)
 	delete(ui.pending)
@@ -140,7 +152,6 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty do style_tree(ui)
 	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)
-	paint_tree(ui)
 	ui.dirty = {}
 	ui.frame += 1
 	return true
