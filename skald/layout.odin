@@ -88,6 +88,10 @@ measure :: proc(ui: ^UI, i: u32) -> [2]f32 {
 			count += 1
 		}
 		if count > 1 do content[main] += main_gap(&s) * f32(count - 1)
+	} else if ui.nodes[i].kind == .Input {
+		// One line tall; the value scrolls inside, so it never widens the box.
+		content = {0, measure_text(ui, "", &s).y}
+		ui.nodes[i].text_size = content
 	} else {
 		content = measure_text(ui, ui.nodes[i].text, &s)
 		ui.nodes[i].text_size = content

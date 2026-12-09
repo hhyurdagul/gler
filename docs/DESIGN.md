@@ -60,10 +60,10 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
-  `Button`. CSS type selectors use the lowercase kind name.
+  `Button`, `Input`. CSS type selectors use the lowercase kind name.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
-  `button`; `mount`/`add` turn them into nodes. Slice literals for children
-  live on the caller's stack only for the duration of the call.
+  `button`, `input`; `mount`/`add` turn them into nodes. Slice literals for
+  children live on the caller's stack only for the duration of the call.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
@@ -82,6 +82,27 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
   with a real mouse. A `click` command calls the same `click`.
+- **Events** (`poll`): `Action` (a button), `Key` (a key nothing in the UI
+  used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`), `Change` (the user
+  changed an input's value) and `Submit` (Enter in an input). Input events
+  carry the node; the app reads the value with `get_text`.
+- **Focus**: enabled, visible buttons and inputs. Tab/Shift+Tab walk them in
+  tree order; a click focuses what it presses and blurs otherwise;
+  `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked
+  buttons only `:focus`); removing or disabling the focused node blurs.
+- **Keys**: `key_down(ui, key, mods)` with layout-independent `Key` names and
+  `Mods` (`PRIMARY_MOD` = Cmd on macOS, Ctrl elsewhere). The focused input
+  takes editing keys and printable keys (their text arrives separately
+  through `text_input`, as SDL and IMEs deliver it); Tab moves focus; Enter
+  and Space press the focused button; the rest become Key events.
+- **Inputs**: the value is the node's text; caret and anchor are byte
+  offsets at rune boundaries (`selection`, `set_selection`). Editing: word
+  moves, select all, double/triple click, drag selection, undo/redo
+  (consecutive typing or deleting is one step; history is per focus), copy,
+  cut, paste (system clipboard with a window, an in-memory one without).
+  IME composition (`set_preedit`) is drawn underlined at the caret and is
+  not part of the value until committed; SDL gets the caret rect for the
+  candidate window. The caret does not blink (no timers yet).
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.
@@ -124,26 +145,31 @@ size. Text does not wrap yet (explicit `\n` splits lines).
 
 Fonts are embedded (Inter Regular/SemiBold/Bold, OFL) so headless output is
 identical on every machine. `stb_truetype` measures and rasterizes with 1/4 px
-horizontal subpixel positioning. No shaping, kerning or fallback fonts yet
-(planned: `vendor:kb_text_shape`).
+horizontal subpixel positioning and kerning from the font's `kern` table. No
+shaping or fallback fonts yet, so characters Inter lacks (CJK, emoji) draw as
+missing-glyph boxes (planned: `vendor:kb_text_shape`, fallback fonts).
 
 ## Rendering
 
 Paint produces a flat draw list in physical pixels (`Draw_Rect` with
-per-corner radii, border and fill; `Draw_Glyph` alpha masks), from the
-layout times a scale: 1 for screenshots, the window's pixel density on
-screen. Rects snap to whole pixels, border widths to whole device pixels
-(at least 1), glyphs are rasterized at the scaled size.
+per-corner radii, border and fill; `Draw_Glyph` alpha masks; `Draw_Clip`
+around an input's content), from the layout times a scale: 1 for
+screenshots, the window's pixel density on screen. Rects snap to whole
+pixels, border and outline widths to whole device pixels (at least 1),
+glyphs are rasterized at the scaled size. Outlines are border-only rects
+painted after the node's children.
 
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL and later WebGPU):
   the whole frame is one instanced draw. Each box or glyph is a 128-byte
-  instance; the shader computes the same coverage as the CPU, glyphs read an
-  R8 atlas (2048², shelf-packed, reset when full). Colors are premultiplied
-  and blended as `One, OneMinusSrcAlpha` into a non-sRGB `BGRA8Unorm`
-  target, so blending happens on gamma-encoded values like browsers and the
-  CPU path. Present mode FIFO; frames are drawn only when something changed.
+  instance (with its clip rect); the shader computes the same coverage as the
+  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
+  are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
+  `BGRA8Unorm` target, so blending happens on gamma-encoded values like
+  browsers and the CPU path. Present mode Mailbox when available (presenting
+  never blocks, and a window the compositor hides still shows the latest
+  frame once visible), else FIFO; frames are drawn only when something changed.
 - Both renderers composite a box's fill and border before blending, so the
   seam between them has no background bleed.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
@@ -184,12 +210,14 @@ user only. No MCP server, no separate CLI. Reference: `docs/DRIVING.md`.
 |---|---|---|
 | 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
-| 3 | Keyboard focus, text input, IME, clipboard | planned |
-| 4 | Commands: `type`/`key`/`wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording; stdin driving with a window open | planned |
+| 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
+| 4 | Commands: `wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording; stdin driving with a window open | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known simplifications: whole-stage recompute on change (and a full redraw
-list per frame), no text wrapping or shaping, no `overflow`/clipping, no
+list per frame), no text wrapping or shaping (caret moves by code point, not
+grapheme cluster), clipping only inside inputs (no `overflow`), no
 transitions, the frame counter advances on every recompute even when nothing
-visible changed. Only the left mouse button is used; no cursor shapes yet.
+visible changed. Only the left mouse button is used; no cursor shapes yet;
+single-line inputs only (no text areas).

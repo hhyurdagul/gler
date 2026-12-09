@@ -9,14 +9,16 @@ import css "css"
 // One node as an agent sees it. Strings are copies, so a snapshot stays valid
 // after the tree changes.
 Snap_Node :: struct {
-	key:     string, // "#id", or a path like "#root/row[1]" for nodes without an id
-	depth:   int,
-	kind:    Kind,
-	classes: []string,
-	text:    string,
-	states:  Snap_States,
-	action:  string,
-	rect:    [4]i32, // x, y, w, h (rounded)
+	key:         string, // "#id", or a path like "#root/row[1]" for nodes without an id
+	depth:       int,
+	kind:        Kind,
+	classes:     []string,
+	text:        string, // inputs: the value
+	placeholder: string,
+	states:      Snap_States,
+	action:      string,
+	caret:       string, // focused input: "caret=N" or "selection=A-B" (in characters); not diffed
+	rect:        [4]i32, // x, y, w, h (rounded)
 }
 
 Snap_State :: enum u8 {
@@ -60,14 +62,23 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	r := ui.nodes[i].rect
 	classes := make([]string, len(ui.nodes[i].classes), allocator)
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
+	caret: string
+	if i == ui.focused && ui.nodes[i].kind == .Input {
+		text := ui.nodes[i].text
+		c := strings.rune_count(text[:ui.nodes[i].caret])
+		a := strings.rune_count(text[:ui.nodes[i].anchor])
+		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
+	}
 	append(out, Snap_Node {
 		key = key,
 		depth = depth,
 		kind = ui.nodes[i].kind,
 		classes = classes,
 		text = strings.clone(ui.nodes[i].text, allocator),
+		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
 		states = states,
 		action = ui.nodes[i].action.name,
+		caret = caret,
 		rect = {i32(math.round(r.x)), i32(math.round(r.y)), i32(math.round(r.w)), i32(math.round(r.h))},
 	})
 
@@ -135,10 +146,15 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 		strings.write_string(b, " .")
 		strings.write_string(b, c)
 	}
-	if n.kind == .Text || n.kind == .Button do fmt.sbprintf(b, " %q", n.text)
+	if n.kind == .Text || n.kind == .Button || n.kind == .Input do fmt.sbprintf(b, " %q", n.text)
+	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
 	for s in n.states {
 		strings.write_byte(b, ' ')
 		strings.write_string(b, SNAP_STATE_NAMES[s])
+	}
+	if n.caret != "" {
+		strings.write_byte(b, ' ')
+		strings.write_string(b, n.caret)
 	}
 	if n.action != "" do fmt.sbprintf(b, " action=%s", n.action)
 	fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])

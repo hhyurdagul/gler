@@ -1,5 +1,6 @@
 package skald
 
+import "core:math"
 import raster "raster"
 
 // Backend-independent GPU preparation: the draw list becomes one array of
@@ -15,6 +16,10 @@ Gpu_Preference :: enum u8 {
 	High_Performance, // discrete GPU when there is one; waking it can take seconds
 }
 
+// Clip that never cuts anything.
+@(private)
+NO_CLIP :: [4]f32{-1e9, -1e9, 1e9, 1e9}
+
 GPU_KIND_BOX :: u32(0)
 GPU_KIND_GLYPH :: u32(1)
 
@@ -26,6 +31,7 @@ Gpu_Instance :: struct {
 	inner_radii: [4]f32,
 	fill:        [4]f32, // premultiplied; glyph: text color
 	stroke:      [4]f32, // premultiplied border color
+	clip:        [4]f32, // x0, y0, x1, y1: pixels outside are discarded
 	kind:        u32,
 	has_border:  u32,
 	_:           [2]u32,
@@ -79,8 +85,12 @@ build_instances :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gp
 
 @(private)
 build_pass :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload) -> bool {
+	clip := NO_CLIP
 	for cmd in draw {
 		switch d in cmd {
+		case Draw_Clip:
+			clip = NO_CLIP
+			if d.on do clip = {math.floor(d.rect.x), math.floor(d.rect.y), math.ceil(d.rect.x + d.rect.w), math.ceil(d.rect.y + d.rect.h)}
 		case Draw_Rect:
 			if d.rect.w <= 0 || d.rect.h <= 0 || d.opacity <= 0 do continue
 			box := raster.Box {
@@ -100,6 +110,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Ins
 				inner_radii = geo.inner_radii,
 				fill = raster.premultiply(d.fill, d.opacity),
 				stroke = raster.premultiply(d.border_color, d.opacity),
+				clip = clip,
 				kind = GPU_KIND_BOX,
 				has_border = 1 if has_border else 0,
 			})
@@ -117,6 +128,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Ins
 				rect = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)},
 				inner = {f32(slot.x), f32(slot.y), 0, 0},
 				fill = raster.premultiply(d.color, d.opacity),
+				clip = clip,
 				kind = GPU_KIND_GLYPH,
 			})
 		}

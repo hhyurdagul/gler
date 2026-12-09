@@ -3,13 +3,18 @@ package skald
 import "base:intrinsics"
 
 Event_Kind :: enum u8 {
-	Action, // a button with an action was clicked
+	Action, // a button with an action was clicked (or pressed with Enter/Space)
+	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
+	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
+	Submit, // Enter in an input
 }
 
 Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
-	action: Action,
+	action: Action, // Action events
+	key:    Key,    // Key events
+	mods:   Mods,   // Key events
 }
 
 // Decodes an action event as enum `T`: `msg := sk.action(ev, Msg) or_continue`.
@@ -36,16 +41,30 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	update(ui)
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
+	if ui.selecting != 0 do input_drag(ui, ui.selecting, pos)
 }
 
-pointer_down :: proc(ui: ^UI, pos: [2]f32) {
+// Presses the button at `pos`. `clicks` counts rapid presses at the same spot
+// (2 = double click): in an input they select a word, 3 the whole value.
+// Pressing a button or input focuses it; pressing anything else removes focus.
+pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	pointer_move(ui, pos)
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
+	if target != 0 && focusable(ui, target) {
+		set_focus(ui, target, false)
+		if ui.nodes[target].kind == .Input {
+			input_click(ui, target, pos, clicks)
+			ui.selecting = target
+		}
+	} else {
+		blur(ui)
+	}
 }
 
 pointer_up :: proc(ui: ^UI, pos: [2]f32) {
+	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
 	pointer_move(ui, pos)
 	target := actionable(ui, hit_test(ui, pos))
 	pressed := actionable(ui, ui.pressed)
@@ -54,6 +73,26 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
 		append(&ui.events, Event{kind = .Action, node = handle(ui, target), action = ui.nodes[target].action})
 	}
+}
+
+// A key press from the keyboard or the `key` command. The focused input uses
+// editing keys, Tab and Shift+Tab move focus, Enter and Space press the
+// focused button; any other key becomes a Key event for the app.
+key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
+	update(ui)
+	f := ui.focused
+	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
+	if key == .Tab && mods - {.Shift} == {} {
+		focus_step(ui, .Shift in mods)
+		return
+	}
+	if f != 0 && ui.nodes[f].kind == .Button && mods == {} && (key == .Enter || key == .Space) {
+		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil {
+			append(&ui.events, Event{kind = .Action, node = handle(ui, f), action = ui.nodes[f].action})
+		}
+		return
+	}
+	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
 }
 
 // Clicks the center of `node` the way a mouse would: move, press, release.

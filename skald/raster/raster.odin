@@ -11,10 +11,30 @@ Rect :: struct {
 	x, y, w, h: f32,
 }
 
-// Pixels are premultiplied RGBA8, row-major, top-left origin.
+// Pixels are premultiplied RGBA8, row-major, top-left origin. Drawing is
+// limited to the clip rectangle when one is set.
 Canvas :: struct {
-	w, h:   int,
-	pixels: [][4]u8,
+	w, h:    int,
+	pixels:  [][4]u8,
+	clip:    [4]int, // x0, y0, x1, y1 (exclusive)
+	clipped: bool,
+}
+
+// Limits drawing to `r`, rounded out to whole pixels.
+set_clip :: proc(c: ^Canvas, r: Rect) {
+	c.clip = {int(math.floor(r.x)), int(math.floor(r.y)), int(math.ceil(r.x + r.w)), int(math.ceil(r.y + r.h))}
+	c.clipped = true
+}
+
+clear_clip :: proc(c: ^Canvas) {
+	c.clipped = false
+}
+
+// Drawable area: the canvas, or its intersection with the clip.
+@(private)
+drawable :: proc(c: ^Canvas) -> (x0, y0, x1, y1: int) {
+	if !c.clipped do return 0, 0, c.w, c.h
+	return max(c.clip[0], 0), max(c.clip[1], 0), min(c.clip[2], c.w), min(c.clip[3], c.h)
 }
 
 // Rounded rectangle with an optional inside border.
@@ -76,10 +96,11 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 	fill := premultiply(b.fill, b.opacity)
 	border := premultiply(b.border_color, b.opacity)
 
-	x0 := max(int(math.floor(r.x)), 0)
-	y0 := max(int(math.floor(r.y)), 0)
-	x1 := min(int(math.ceil(r.x + r.w)), c.w)
-	y1 := min(int(math.ceil(r.y + r.h)), c.h)
+	cx0, cy0, cx1, cy1 := drawable(c)
+	x0 := max(int(math.floor(r.x)), cx0)
+	y0 := max(int(math.floor(r.y)), cy0)
+	x1 := min(int(math.ceil(r.x + r.w)), cx1)
+	y1 := min(int(math.ceil(r.y + r.h)), cy1)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
@@ -102,9 +123,10 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 // Composites an 8-bit alpha mask tinted with `color` at integer position (x, y).
 blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32) {
 	col := premultiply(color, opacity)
-	for my in max(0, -y) ..< min(h, c.h - y) {
+	cx0, cy0, cx1, cy1 := drawable(c)
+	for my in max(0, cy0 - y) ..< min(h, cy1 - y) {
 		row := (y + my) * c.w
-		for mx in max(0, -x) ..< min(w, c.w - x) {
+		for mx in max(0, cx0 - x) ..< min(w, cx1 - x) {
 			a := mask[my * w + mx]
 			if a == 0 do continue
 			blend(&c.pixels[row + x + mx], col, f32(a) / 255)

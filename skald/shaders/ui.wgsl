@@ -20,6 +20,7 @@ struct In {
 	@location(5) stroke: vec4f,
 	@location(6) kind: u32,
 	@location(7) has_border: u32,
+	@location(8) clip: vec4f, // x0, y0, x1, y1
 };
 
 struct Out {
@@ -32,6 +33,7 @@ struct Out {
 	@location(5) @interpolate(flat) stroke: vec4f,
 	@location(6) @interpolate(flat) kind: u32,
 	@location(7) @interpolate(flat) has_border: u32,
+	@location(8) @interpolate(flat) clip: vec4f,
 };
 
 @vertex
@@ -51,6 +53,7 @@ fn vs_main(v: In) -> Out {
 	o.stroke = v.stroke;
 	o.kind = v.kind;
 	o.has_border = v.has_border;
+	o.clip = v.clip;
 	return o;
 }
 
@@ -74,6 +77,9 @@ fn coverage(r: vec4f, radii: vec4f, p: vec2f) -> f32 {
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
 	let p = f.pos.xy; // pixel center, physical px, origin top-left
+	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
+		discard;
+	}
 	if (f.kind == 1u) {
 		let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
 		let a = textureLoad(atlas, texel, 0).r;

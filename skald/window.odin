@@ -20,6 +20,8 @@ Window :: struct {
 	needs_redraw:    bool,
 	shown:           bool,
 	wake_event:      u32,
+	text_input_on:   bool,
+	ime_area:        [5]i32, // last input area and cursor sent to the IME
 }
 
 @(private)
@@ -87,6 +89,7 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 @(private)
 window_present :: proc(ui: ^UI) {
 	w := &ui.window
+	window_sync_text_input(ui)
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
 	paint_tree(ui, w.scale, &ui.draw)
 	if gpu_present(&w.gpu, ui.draw[:]) {
@@ -97,6 +100,32 @@ window_present :: proc(ui: ^UI) {
 		SDL.ShowWindow(w.handle)
 		w.shown = true
 	}
+}
+
+// Text input (and the IME) is on while an input has focus; the IME places its
+// candidate window at the caret.
+@(private)
+window_sync_text_input :: proc(ui: ^UI) {
+	w := &ui.window
+	i := focused_input(ui)
+	if (i != 0) != w.text_input_on {
+		w.text_input_on = i != 0
+		if w.text_input_on {
+			_ = SDL.StartTextInput(w.handle)
+		} else {
+			_ = SDL.StopTextInput(w.handle)
+			w.ime_area = {}
+		}
+	}
+	if i == 0 do return
+	c := input_content(ui, i)
+	text, caret := display_text(ui, i)
+	cursor := input_text_x(ui, i, text, caret) - ui.nodes[i].scroll_x
+	area := [5]i32{i32(c.x), i32(c.y), i32(c.w), i32(c.h), i32(cursor)}
+	if area == w.ime_area do return
+	w.ime_area = area
+	rect := SDL.Rect{area[0], area[1], area[2], area[3]}
+	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])
 }
 
 // Sleeps until window input or a control socket wake-up, then handles every
@@ -123,16 +152,94 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .MOUSE_MOTION:
 		pointer_move(ui, {e.motion.x, e.motion.y})
 	case .MOUSE_BUTTON_DOWN:
-		if e.button.button == SDL.BUTTON_LEFT do pointer_down(ui, {e.button.x, e.button.y})
+		if e.button.button == SDL.BUTTON_LEFT do pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
 	case .MOUSE_BUTTON_UP:
 		if e.button.button == SDL.BUTTON_LEFT do pointer_up(ui, {e.button.x, e.button.y})
 	case .WINDOW_MOUSE_LEAVE:
 		pointer_move(ui, {-1, -1})
+	case .KEY_DOWN:
+		if key := sdl_key(e.key.key); key != .None do key_down(ui, key, sdl_mods(e.key.mod))
+	case .TEXT_INPUT:
+		text_input(ui, string(e.text.text))
+	case .TEXT_EDITING:
+		text := string(e.edit.text)
+		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
 		window_sync_size(ui)
 	case .WINDOW_EXPOSED:
 		w.needs_redraw = true
 	}
+}
+
+// Byte offset of the `n`th rune of `s` (-1 and out of range: the end).
+@(private)
+rune_offset :: proc(s: string, n: int) -> int {
+	if n < 0 do return len(s)
+	k := 0
+	for _, off in s {
+		if k == n do return off
+		k += 1
+	}
+	return len(s)
+}
+
+@(private)
+sdl_mods :: proc(m: SDL.Keymod) -> Mods {
+	mods: Mods
+	if m & SDL.KMOD_CTRL != {} do mods += {.Ctrl}
+	if m & SDL.KMOD_SHIFT != {} do mods += {.Shift}
+	if m & SDL.KMOD_ALT != {} do mods += {.Alt}
+	if m & SDL.KMOD_GUI != {} do mods += {.Super}
+	return mods
+}
+
+@(private)
+sdl_key :: proc(k: SDL.Keycode) -> Key {
+	switch k {
+	case SDL.K_A ..= SDL.K_Z: return Key(int(Key.A) + int(k - SDL.K_A))
+	case SDL.K_0 ..= SDL.K_9: return Key(int(Key.Num_0) + int(k - SDL.K_0))
+	case SDL.K_F1 ..= SDL.K_F12: return Key(int(Key.F1) + int(k - SDL.K_F1))
+	case SDL.K_RETURN, SDL.K_KP_ENTER: return .Enter
+	case SDL.K_ESCAPE:       return .Escape
+	case SDL.K_BACKSPACE:    return .Backspace
+	case SDL.K_TAB:          return .Tab
+	case SDL.K_SPACE:        return .Space
+	case SDL.K_DELETE:       return .Delete
+	case SDL.K_INSERT:       return .Insert
+	case SDL.K_HOME:         return .Home
+	case SDL.K_END:          return .End
+	case SDL.K_PAGEUP:       return .Page_Up
+	case SDL.K_PAGEDOWN:     return .Page_Down
+	case SDL.K_LEFT:         return .Left
+	case SDL.K_RIGHT:        return .Right
+	case SDL.K_UP:           return .Up
+	case SDL.K_DOWN:         return .Down
+	case SDL.K_MINUS:        return .Minus
+	case SDL.K_EQUALS:       return .Equals
+	case SDL.K_COMMA:        return .Comma
+	case SDL.K_PERIOD:       return .Period
+	case SDL.K_SLASH:        return .Slash
+	case SDL.K_SEMICOLON:    return .Semicolon
+	case SDL.K_APOSTROPHE:   return .Quote
+	case SDL.K_GRAVE:        return .Backquote
+	case SDL.K_LEFTBRACKET:  return .Bracket_Left
+	case SDL.K_RIGHTBRACKET: return .Bracket_Right
+	case SDL.K_BACKSLASH:    return .Backslash
+	}
+	return .None
+}
+
+@(private)
+window_clipboard_get :: proc() -> string {
+	p := SDL.GetClipboardText()
+	if p == nil do return ""
+	defer SDL.free(p)
+	return strings.clone(string(cstring(rawptr(p))), context.temp_allocator)
+}
+
+@(private)
+window_clipboard_set :: proc(text: string) {
+	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
 // Wakes `window_wait` from another thread (the control socket watcher).

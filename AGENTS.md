@@ -26,8 +26,8 @@ and the Vulkan loader in the Nix store).
 |---|---|
 | `make check` | Type-check every package with `-vet -strict-style` |
 | `make test` | Run `tests/` |
-| `make counter` | Build `build/counter` (`./build/counter` opens its window) |
-| `make smoke` | Run `examples/counter/smoke.txt` without a window; PNG + layout JSON in `screenshots/` |
+| `make counter`, `make todo` | Build `build/counter`, `build/todo` (run without options: they open their window) |
+| `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -41,6 +41,9 @@ An agent can also start `./build/counter --headless` once and keep writing
 commands to its stdin, reading one JSON reply per line (`help` lists them).
 To drive an app that is already running, start it with `--control` (or
 `serve` for no window) and send commands with `./build/counter ctl COMMAND`.
+Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
+`key primary+a backspace`), `fill SEL TEXT`; `examples/todo/smoke.txt` uses
+them all.
 
 ## Layout
 
@@ -56,8 +59,9 @@ To drive an app that is already running, start it with `--control` (or
   `SCREAMING_CASE` constants. Code must pass `-vet -strict-style`.
 - Nodes are `Node` handles into `UI.nodes` (`#soa`). Never store pointers into
   the store; it reallocates.
-- Every tree or state change goes through the procedures in `skald/node.odin`
-  or `skald/input.odin` so dirty bits and command replies stay correct.
+- Every tree or state change goes through the procedures in `skald/node.odin`,
+  `skald/input.odin`, `skald/focus.odin` or `skald/edit.odin` so dirty bits,
+  events and command replies stay correct.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
 - New CSS properties: add parsing and computing in `skald/style.odin`, list

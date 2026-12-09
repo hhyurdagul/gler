@@ -171,7 +171,7 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 	} {
 		{"click #inc\nexpect #count 5\nclick #inc\n", 1, `check.txt:2: expect #count 5: #count shows "1", expected "5"`},
 		{"click #missing\n", 0, `check.txt:1: click #missing: no node matches '#missing'`},
-		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button)`},
+		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input)`},
 		{"frobnicate\n", 0, `check.txt:1: frobnicate: unknown command 'frobnicate' (send 'help' for the list)`},
 		{"click \"#inc\n", 0, `check.txt:1: click "#inc: unclosed quote`},
 	}
@@ -208,4 +208,47 @@ click_reports_hidden_and_covered_nodes :: proc(t: ^testing.T) {
 		msg, ok := sk.action(events[0], Msg)
 		testing.expect(t, ok && msg == .Dec)
 	}
+}
+
+@(test)
+keyboard_commands_drive_inputs :: proc(t: ^testing.T) {
+	commands := `
+fill #name "Ada Lovelace"
+expect #name "Ada Lovelace"
+key ctrl+a backspace
+expect #name ""
+type "Grace"
+key shift+left shift+left
+type "ce!"
+expect #name "Grace!"
+key tab
+expect #save:focus
+key enter
+expect #status "saved Grace!"
+focus #name
+key escape
+expect #status "escape"
+blur
+focus #status
+`
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "keys.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input(id = "name", placeholder = "Name"),
+		sk.button("Save", Msg.Inc, id = "save"),
+		sk.text("", id = "status"),
+	}))
+	name, status := sk.find(ui, "name"), sk.find(ui, "status")
+	for sk.wait(ui) {
+		for ev in sk.poll(ui) {
+			switch {
+			case ev.kind == .Action:
+				sk.set_text(ui, status, strings.concatenate({"saved ", sk.get_text(ui, name)}, context.temp_allocator))
+			case sk.is_key(ev, .Escape):
+				sk.set_text(ui, status, "escape")
+			}
+		}
+	}
+	// Everything up to the last line passes; a text node cannot take focus.
+	testing.expect_value(t, sk.run_failure(ui), `keys.txt:18: focus #status: #status cannot take focus (only enabled, visible buttons and inputs can)`)
 }

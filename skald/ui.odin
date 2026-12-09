@@ -53,6 +53,15 @@ UI :: struct {
 	pressed:      u32, // node under the pointer when the button went down
 	events:       [dynamic]Event,
 
+	selecting:    u32, // input whose text the held mouse button is selecting
+	focused:        u32,    // node with keyboard focus, 0 = none
+	preedit:        string, // IME composition shown in the focused input, not yet in its value
+	preedit_cursor: i32,    // byte offset of the IME cursor in `preedit`
+	clipboard:      string, // used when no window is open (deterministic runs)
+	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
+	redo:           [dynamic]Undo_Step,
+	last_edit:      Edit_Kind,
+
 	control:         Control,
 	pending:         [dynamic]Pending,
 	run:             Run,
@@ -85,6 +94,8 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.nodes = make_soa(#soa[dynamic]Node_Data, 0, 64)
 	ui.free_list = make([dynamic]u32)
 	ui.ids = make(map[string]u32)
+	ui.undo = make([dynamic]Undo_Step)
+	ui.redo = make([dynamic]Undo_Step)
 	ui.sheets = make([dynamic]Sheet)
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
@@ -127,6 +138,11 @@ destroy :: proc(ui: ^UI) {
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive in ui.nodes[i].flags do free_node_data(ui, u32(i))
 	}
+	clear_undo(ui)
+	delete(ui.undo)
+	delete(ui.redo)
+	delete(ui.preedit)
+	delete(ui.clipboard)
 	for &s in ui.sheets do sheet_destroy(&s)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
@@ -153,6 +169,7 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty do style_tree(ui)
 	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)
+	scroll_inputs(ui)
 	ui.dirty = {}
 	ui.frame += 1
 	return true

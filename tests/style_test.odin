@@ -124,3 +124,40 @@ style_pseudo_classes_follow_state :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.25)
 }
+
+@(test)
+style_outline_caret_and_input_states :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { color: #112233; accent-color: #00ff0080 }
+#box { outline: 3px solid; outline-offset: -1px }
+#f { caret-color: red; outline: none }
+#f:placeholder-shown { color: #999999 }
+#form:focus-within { opacity: 0.5 }
+#g { caret-color: auto }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "box"),
+		sk.col(id = "form", children = {sk.input(id = "f", placeholder = "Name")}),
+		sk.input(id = "g"),
+	}))
+	box, form, f, g := sk.find(ui, "box"), sk.find(ui, "form"), sk.find(ui, "f"), sk.find(ui, "g")
+	sk.update(ui)
+	bs := sk.computed_style(ui, box)
+	testing.expect_value(t, bs.outline_width, 3)
+	testing.expect_value(t, bs.outline_offset, -1)
+	testing.expect_value(t, bs.outline_color, sk.Color{0x11, 0x22, 0x33, 255}) // currentcolor
+	fs := sk.computed_style(ui, f)
+	testing.expect_value(t, fs.outline_width, 0) // style none
+	testing.expect_value(t, fs.caret_color, sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, fs.accent_color, sk.Color{0, 255, 0, 128}) // inherited
+	testing.expect_value(t, fs.color, sk.Color{0x99, 0x99, 0x99, 255}) // placeholder shown
+	testing.expect_value(t, sk.computed_style(ui, g).caret_color, sk.Color{0x11, 0x22, 0x33, 255})
+	testing.expect_value(t, sk.computed_style(ui, form).opacity, 1)
+
+	sk.focus(ui, f)
+	sk.text_input(ui, "Ada")
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, form).opacity, 0.5)                   // :focus-within
+	testing.expect_value(t, sk.computed_style(ui, f).color, sk.Color{0x11, 0x22, 0x33, 255}) // value shown
+}

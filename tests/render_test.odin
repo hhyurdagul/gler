@@ -89,7 +89,12 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.col(id = "ghost"),
 		sk.text("Skald GPU, AVA wavy", id = "label"),
 		sk.button("Press", Msg.Inc, id = "btn"),
+		sk.input(value = "a value much wider than the input box", id = "field"),
 	}))
+	// Focused (outline), part selected (accent highlight), scrolled and clipped.
+	field := sk.find(ui, "field")
+	sk.focus(ui, field)
+	sk.set_selection(ui, field, 30, 34)
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
 	gpu, ok := sk.render_gpu(ui)

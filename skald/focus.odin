@@ -1,0 +1,101 @@
+package skald
+
+// Keyboard focus. Enabled, visible buttons and inputs can take focus; Tab and
+// Shift+Tab move through them in tree order, wrapping around. Focus from the
+// keyboard (Tab, `focus`) matches :focus-visible; a mouse click focuses a
+// button without it. A focused input always matches :focus-visible, as in
+// browsers.
+
+// Gives `node` keyboard focus. Returns false when it cannot take focus (not a
+// button or input, disabled, or hidden).
+focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	i := index_of(ui, node, loc)
+	update(ui)
+	if !focusable(ui, i) do return false
+	set_focus(ui, i, true)
+	return true
+}
+
+// Removes keyboard focus.
+blur :: proc(ui: ^UI) {
+	set_focus(ui, 0, false)
+}
+
+// The node with keyboard focus, if any.
+focused :: proc(ui: ^UI) -> (Node, bool) {
+	if ui.focused == 0 do return {}, false
+	return handle(ui, ui.focused), true
+}
+
+@(private)
+focusable :: proc(ui: ^UI, i: u32) -> bool {
+	kind := ui.nodes[i].kind
+	if kind != .Button && kind != .Input do return false
+	if .Disabled in ui.nodes[i].flags do return false
+	r := ui.nodes[i].rect
+	return r.w > 0 && r.h > 0 && !hidden(ui, i)
+}
+
+@(private)
+set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
+	if i != 0 && i == ui.focused {
+		want := visible || ui.nodes[i].kind == .Input
+		if want != (.Focus_Visible in ui.nodes[i].flags) {
+			if want {
+				ui.nodes[i].flags += {.Focus_Visible}
+			} else {
+				ui.nodes[i].flags -= {.Focus_Visible}
+			}
+			ui.dirty += {.Style}
+		}
+		return
+	}
+	if i == ui.focused do return
+	if old := ui.focused; old != 0 {
+		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
+	}
+	end_preedit(ui)
+	clear_undo(ui)
+	ui.focused = i
+	if i != 0 {
+		ui.nodes[i].flags += {.Focus}
+		if visible || ui.nodes[i].kind == .Input do ui.nodes[i].flags += {.Focus_Visible}
+	}
+	ui.dirty += {.Style, .Paint}
+}
+
+// Moves focus to the next (or previous) focusable node in tree order.
+// Tabbing into an input selects its whole value, as browsers do.
+@(private)
+focus_step :: proc(ui: ^UI, backwards: bool) {
+	update(ui)
+	order := make([dynamic]u32, context.temp_allocator)
+	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
+		if ui.nodes[i].style.display == .None do return
+		if focusable(ui, i) do append(out, i)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, out)
+	}
+	collect(ui, ui.root, &order)
+	if len(order) == 0 do return
+
+	at := -1
+	for n, k in order {
+		if n == ui.focused {
+			at = k
+			break
+		}
+	}
+	next: int
+	switch {
+	case at < 0 && backwards: next = len(order) - 1
+	case at < 0:              next = 0
+	case backwards:           next = (at + len(order) - 1) % len(order)
+	case:                     next = (at + 1) % len(order)
+	}
+	n := order[next]
+	set_focus(ui, n, true)
+	if ui.nodes[n].kind == .Input {
+		ui.nodes[n].anchor = 0
+		ui.nodes[n].caret = i32(len(ui.nodes[n].text))
+	}
+}

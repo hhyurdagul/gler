@@ -11,20 +11,25 @@ semantics. Anything not listed here is reported as an error with its
   sheet's errors and prints them to stderr unless `Config.quiet` is set.
 - `sk.remove_stylesheet(ui, name)`, `sk.style_errors(ui)`.
 - The built-in sheet `skald:ua` comes first (see `UA_STYLESHEET` in
-  `skald/cascade.odin`): Inter 14px on white, and a default button look.
+  `skald/cascade.odin`): Inter 14px on white, a default button and input
+  look, and a blue focus ring for buttons focused from the keyboard.
 - Fonts must be added (`sk.add_font`) before sheets that name them.
 
 ## Selectors
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
 | `:root` | The window node |
-| `:hover`, `:active`, `:focus` | Pointer / keyboard state (`:hover` and `:active` also apply to ancestors) |
-| `:disabled`, `:enabled` | Disabled nodes; enabled buttons |
+| `:hover`, `:active` | Pointer state; also apply to ancestors |
+| `:focus` | The node with keyboard focus |
+| `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `sk.focus`) or it is an input; a clicked button is focused but not focus-visible |
+| `:focus-within` | The focused node and its ancestors |
+| `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
+| `:placeholder-shown` | An empty input showing its placeholder (style the placeholder with `color`) |
 | `:first-child`, `:last-child` | Position among siblings |
 | `a b`, `a > b` | Descendant, child |
 | `a, b` | Selector list |
@@ -36,7 +41,8 @@ functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules.
 
 `!important` first, then specificity (ids, classes + pseudo-classes, types),
 then sheet order, then rule order. Inherited properties: `color`,
-`font-family`, `font-size`, `font-weight`, `line-height`, `text-align`.
+`font-family`, `font-size`, `font-weight`, `line-height`, `text-align`,
+`accent-color`.
 Every property accepts `inherit` and `initial`.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
@@ -84,6 +90,13 @@ fallback is reported once and the declaration is skipped.
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
 | `text-align` | `left` `start` `center` `right` `end` | |
+| `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
+| `outline-width` | length \| `thin` `medium` `thick` | |
+| `outline-style` | `none` \| `solid` | Default `none` |
+| `outline-color` | color | Defaults to `currentcolor` |
+| `outline-offset` | length, may be negative | Gap between the border box and the outline |
+| `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it) |
+| `accent-color` | color | Inputs: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 
 ## Layout model
 
@@ -92,10 +105,15 @@ min/max freezing). The automatic minimum size of an item is its content size,
 so text never shrinks below its natural width. Text does not wrap; `\n` in a
 text node starts a new line.
 
+An `input` is one line tall and its value never widens it: the UA sheet gives
+it `width: 200px`; use `width` or `flex` to size it. Its text is clipped to
+the content box and scrolls to keep the caret in view.
+
 ## Not yet supported
 
 `transition`, `animation`, `box-shadow`, `overflow`, `position` and offsets,
 `z-index`, `flex-wrap`, `align-content`, grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`, `white-space`,
-`text-overflow`, `outline`, `cursor`, `transform`, `visibility`,
-`background-image`, `rem`/`vw`/`vh` units.
+`text-overflow`, `cursor`, `transform`, `visibility`,
+`background-image`, `rem`/`vw`/`vh` units, `::placeholder` and other
+pseudo-elements (use `:placeholder-shown`).

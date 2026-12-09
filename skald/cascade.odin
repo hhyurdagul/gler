@@ -27,6 +27,17 @@ button {
 button:hover { background-color: #e9ebef; }
 button:active { background-color: #dfe2e8; }
 button:disabled { opacity: 0.5; }
+button:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+input {
+  width: 200px;
+  padding: 6px 8px;
+  border: 1px solid #c9ccd3;
+  border-radius: 6px;
+  background-color: #ffffff;
+}
+input:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
+input:placeholder-shown { color: #8a8f98; }
+input:disabled { opacity: 0.5; }
 `
 
 Style_Error :: struct {
@@ -57,7 +68,7 @@ Compiled_Decl :: struct {
 }
 
 @(private)
-KIND_LIST :: "window, col, row, text, button"
+KIND_LIST :: "window, col, row, text, button, input"
 
 // The first compound whose type selector names no element kind.
 @(private)
@@ -235,14 +246,17 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 	for p in c.pseudos {
 		ok: bool
 		switch p {
-		case .Hover:       ok = .Hover in flags
-		case .Active:      ok = .Active in flags
-		case .Focus:       ok = .Focus in flags
-		case .Disabled:    ok = .Disabled in flags
-		case .Enabled:     ok = kind == .Button && .Disabled not_in flags
-		case .First_Child: ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
-		case .Last_Child:  ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
-		case .Root:        ok = kind == .Root
+		case .Hover:             ok = .Hover in flags
+		case .Active:            ok = .Active in flags
+		case .Focus:             ok = .Focus in flags
+		case .Focus_Visible:     ok = .Focus_Visible in flags
+		case .Focus_Within:      ok = ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused)
+		case .Disabled:          ok = .Disabled in flags
+		case .Enabled:           ok = (kind == .Button || kind == .Input) && .Disabled not_in flags
+		case .Placeholder_Shown: ok = kind == .Input && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
+		case .First_Child:       ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
+		case .Last_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
+		case .Root:              ok = kind == .Root
 		}
 		if !ok do return false
 	}

@@ -13,6 +13,7 @@ Kind :: enum u8 {
 	Row,
 	Text,
 	Button,
+	Input, // single-line text field
 }
 
 KIND_NAMES := [Kind]string {
@@ -21,6 +22,7 @@ KIND_NAMES := [Kind]string {
 	.Row    = "row",
 	.Text   = "text",
 	.Button = "button",
+	.Input  = "input",
 }
 
 Length_Unit :: enum u8 {
@@ -101,4 +103,10 @@ Style :: struct {
 	font_size:        f32,
 	line_height:      Length, // Auto = normal (font metrics), Px = absolute, Em = factor of font_size
 	text_align:       Text_Align,
+	caret_color:      Color,
+	accent_color:     Color,  // inputs: selection highlight
+	outline_width:    f32,    // 0 when outline_style is none
+	outline_style:    Border_Style,
+	outline_color:    Color,
+	outline_offset:   f32,
 }

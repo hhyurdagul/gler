@@ -28,9 +28,17 @@ Draw_Glyph :: struct {
 	opacity: f32,
 }
 
+// Clips the commands after it to `rect` (whole physical pixels) until a
+// Draw_Clip with `on = false`. Used for the text inside inputs.
+Draw_Clip :: struct {
+	rect: Rect,
+	on:   bool,
+}
+
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,
+	Draw_Clip,
 }
 
 // Builds the draw list for the laid-out tree at `scale` physical px per logical px.
@@ -53,12 +61,80 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
 	}
 
-	kind := ui.nodes[i].kind
-	if (kind == .Text || kind == .Button) && ui.nodes[i].text != "" {
-		paint_text(ui, i, &s, r, border, opacity, scale, out)
+	switch ui.nodes[i].kind {
+	case .Text, .Button:
+		if ui.nodes[i].text != "" do paint_text(ui, i, &s, r, border, opacity, scale, out)
+	case .Input:
+		paint_input(ui, i, &s, r, border, opacity, scale, out)
+	case .Root, .Col, .Row:
 	}
 
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out)
+
+	// The outline goes around the border box, over the node's content, and
+	// follows its rounded corners.
+	if s.outline_width > 0 && s.outline_color[3] > 0 {
+		w := max(1, math.floor(s.outline_width * scale))
+		grow := s.outline_offset * scale + w
+		ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
+		radii: [4]f32
+		for rad, k in s.radius do if rad > 0 do radii[k] = max(0, rad * scale + grow)
+		append(out, Draw_Rect{rect = ring, radii = radii, border = {w, w, w, w}, border_color = s.outline_color, opacity = opacity})
+	}
+}
+
+// An input: selection, value (or placeholder), IME composition underline and
+// caret, clipped to the content box and scrolled to keep the caret in view.
+@(private)
+paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	pad := s.padding * scale
+	content := Rect {
+		r.x + border[3] + pad[3],
+		r.y + border[0] + pad[0],
+		r.w - border[1] - border[3] - pad[1] - pad[3],
+		r.h - border[0] - border[2] - pad[0] - pad[2],
+	}
+	face_index := face_for(ui, s.font, s.font_weight)
+	face := &ui.fonts.faces[face_index]
+	size := s.font_size * scale
+	font_scale := face.em_scale * size
+	lh := line_height_px(face, s) * scale
+	glyph_h := (face.ascent - face.descent) * font_scale
+	top := content.y + (content.h - lh) / 2
+	baseline := math.round(top + (lh - glyph_h) / 2 + face.ascent * font_scale)
+
+	text, caret := display_text(ui, i)
+	focused := i == ui.focused
+	x0 := content.x - ui.nodes[i].scroll_x * scale
+	x_at :: proc(ui: ^UI, i: u32, text: string, offset: int, x0, scale: f32) -> f32 {
+		return x0 + input_text_x(ui, i, text, offset) * scale
+	}
+
+	append(out, Draw_Clip{rect = snap(content), on = true})
+	defer append(out, Draw_Clip{on = false})
+
+	anchor := int(ui.nodes[i].anchor)
+	if focused && ui.preedit == "" && anchor != caret && s.accent_color[3] > 0 {
+		a := x_at(ui, i, text, min(anchor, caret), x0, scale)
+		b := x_at(ui, i, text, max(anchor, caret), x0, scale)
+		append(out, Draw_Rect{rect = snap(Rect{a, top, b - a, lh}), fill = s.accent_color, opacity = opacity})
+	}
+
+	shown := text if text != "" else ui.nodes[i].placeholder
+	if shown != "" && s.color[3] > 0 do paint_line(ui, face_index, size, shown, x0, baseline, s.color, opacity, out)
+	if !focused do return
+
+	thin := max(1, math.floor(scale))
+	if ui.preedit != "" {
+		start := int(ui.nodes[i].caret)
+		a := x_at(ui, i, text, start, x0, scale)
+		b := x_at(ui, i, text, start + len(ui.preedit), x0, scale)
+		append(out, Draw_Rect{rect = snap(Rect{a, baseline + thin, b - a, thin}), fill = s.color, opacity = opacity})
+	}
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 {
+		cx := math.round(x_at(ui, i, text, caret, x0, scale))
+		append(out, Draw_Rect{rect = Rect{cx, math.round(top), thin, math.round(lh)}, fill = s.caret_color, opacity = opacity})
+	}
 }
 
 @(private)
@@ -96,38 +172,47 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity,
 		case .End:    pen_x += content.w - width
 		}
 		baseline := math.round(line_top + (lh - glyph_h) / 2 + ascent)
-
-		prev: i32
-		for ch in line {
-			g := stbtt.FindGlyphIndex(&face.info, ch)
-			if prev != 0 do pen_x += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * font_scale
-			x_floor := math.floor(pen_x)
-			sub := u8(math.round((pen_x - x_floor) * 4))
-			if sub == 4 {
-				x_floor += 1
-				sub = 0
-			}
-			glyph := get_glyph(ui, face_index, g, size, sub)
-			if glyph.w > 0 && glyph.h > 0 {
-				append(out, Draw_Glyph {
-					x = i32(x_floor) + glyph.x0,
-					y = i32(baseline) + glyph.y0,
-					w = glyph.w,
-					h = glyph.h,
-					alpha = glyph.alpha,
-					color = s.color,
-					opacity = opacity,
-				})
-			}
-			adv, lsb: i32
-			stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
-			pen_x += f32(adv) * font_scale
-			prev = g
-		}
+		paint_line(ui, face_index, size, line, pen_x, baseline, s.color, opacity, out)
 
 		if nl < 0 do break
 		rest = rest[nl + 1:]
 		line_top += lh
+	}
+}
+
+// Glyphs of one line starting at pen position `x` on `baseline` (physical px;
+// `size` is the font size in physical px).
+@(private)
+paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+	face := &ui.fonts.faces[face_index]
+	font_scale := face.em_scale * size
+	pen_x := x
+	prev: i32
+	for ch in line {
+		g := stbtt.FindGlyphIndex(&face.info, ch)
+		if prev != 0 do pen_x += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * font_scale
+		x_floor := math.floor(pen_x)
+		sub := u8(math.round((pen_x - x_floor) * 4))
+		if sub == 4 {
+			x_floor += 1
+			sub = 0
+		}
+		glyph := get_glyph(ui, face_index, g, size, sub)
+		if glyph.w > 0 && glyph.h > 0 {
+			append(out, Draw_Glyph {
+				x = i32(x_floor) + glyph.x0,
+				y = i32(baseline) + glyph.y0,
+				w = glyph.w,
+				h = glyph.h,
+				alpha = glyph.alpha,
+				color = color,
+				opacity = opacity,
+			})
+		}
+		adv, lsb: i32
+		stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
+		pen_x += f32(adv) * font_scale
+		prev = g
 	}
 }
 
@@ -191,6 +276,12 @@ render :: proc(ui: ^UI, allocator := context.allocator) -> raster.Canvas {
 			})
 		case Draw_Glyph:
 			raster.blend_mask(&canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
+		case Draw_Clip:
+			if d.on {
+				raster.set_clip(&canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})
+			} else {
+				raster.clear_clip(&canvas)
+			}
 		}
 	}
 	return canvas

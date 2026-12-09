@@ -131,7 +131,7 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	g.bind_layout = wgpu.DeviceCreateBindGroupLayout(g.device, &{entryCount = len(entries), entries = raw_data(entries[:])})
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = 1, bindGroupLayouts = &g.bind_layout})
 
-	attributes := [8]wgpu.VertexAttribute {
+	attributes := [9]wgpu.VertexAttribute {
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
@@ -140,6 +140,7 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, stroke)), shaderLocation = 5},
 		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
 		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip)), shaderLocation = 8},
 	}
 	vertex_buffer := wgpu.VertexBufferLayout {
 		stepMode = .Instance,
@@ -212,16 +213,26 @@ gpu_destroy :: proc(g: ^Gpu) {
 	g^ = {}
 }
 
+// Mailbox when the surface supports it: each frame replaces the one waiting
+// to be shown, so presenting never blocks and a window the compositor is not
+// showing (another workspace, scrolled away) still shows the latest frame
+// once visible. Skald draws only on change, so this costs nothing. FIFO
+// (always available) otherwise.
 @(private)
 gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	if g.surface == nil || size.x == 0 || size.y == 0 do return
+	mode := wgpu.PresentMode.Fifo
+	if caps, status := wgpu.SurfaceGetCapabilities(g.surface, g.adapter); status == .Success {
+		for m in caps.presentModes[:caps.presentModeCount] do if m == .Mailbox do mode = .Mailbox
+		wgpu.SurfaceCapabilitiesFreeMembers(caps)
+	}
 	g.config = wgpu.SurfaceConfiguration {
 		device      = g.device,
 		usage       = {.RenderAttachment},
 		format      = GPU_FORMAT,
 		width       = size.x,
 		height      = size.y,
-		presentMode = .Fifo,
+		presentMode = mode,
 		alphaMode   = .Opaque,
 	}
 	wgpu.SurfaceConfigure(g.surface, &g.config)

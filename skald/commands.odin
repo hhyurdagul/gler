@@ -22,6 +22,11 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   move X Y                 move the pointer
   down [X Y]               press the button (moving there first)
   up [X Y]                 release the button (moving there first)
+  focus SEL                give SEL's first match keyboard focus (buttons, inputs)
+  blur                     remove keyboard focus
+  type TEXT                type TEXT into the focused input
+  key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
+  fill SEL TEXT            focus the input SEL and replace its value with TEXT, as typed
   screenshot NAME [SEL]    NAME.png (window or SEL's first match) and NAME.json (layout)
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
   css                      list the stylesheets
@@ -152,6 +157,58 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		case "up":
 			begin_pending(ui, origin, "released")
 			pointer_up(ui, pos)
+		}
+		return {}, true
+
+	case "focus":
+		if len(args) != 1 do return failed("usage: focus SEL"), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		if !focusable(ui, node.index) do return failed("%s cannot take focus (only enabled, visible buttons and inputs can)", node_key(ui, node.index)), false
+		begin_pending(ui, origin, "focused")
+		focus(ui, node)
+		return {}, true
+
+	case "blur":
+		if len(args) != 0 do return failed("usage: blur"), false
+		begin_pending(ui, origin, "blurred")
+		blur(ui)
+		return {}, true
+
+	case "type":
+		if len(args) != 1 do return failed(`usage: type TEXT (quote text with spaces: type "hello world")`), false
+		if focused_input(ui) == 0 do return failed("no input has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
+		begin_pending(ui, origin, "typed")
+		text_input(ui, args[0])
+		return {}, true
+
+	case "key":
+		if len(args) == 0 do return failed("usage: key KEY... (e.g. key enter, key ctrl+a backspace)"), false
+		keys := make([]struct{ key: Key, mods: Mods }, len(args), context.temp_allocator)
+		for a, k in args {
+			key, mods, ok := parse_key(a)
+			if !ok do return failed("unknown key '%s' (names: a-z, 0-9, enter, tab, escape, backspace, delete, space, left, right, up, down, home, end, pageup, pagedown, f1-f12, minus, ...; modifiers: ctrl, shift, alt, super, primary)", a), false
+			keys[k] = {key, mods}
+		}
+		begin_pending(ui, origin, "pressed")
+		for k in keys do press_key(ui, k.key, k.mods)
+		return {}, true
+
+	case "fill":
+		if len(args) != 2 do return failed(`usage: fill SEL TEXT (quote text with spaces)`), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		if ui.nodes[node.index].kind != .Input do return failed("%s is a %s, not an input", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
+		if !focusable(ui, node.index) do return failed("%s cannot take focus (disabled or hidden)", node_key(ui, node.index)), false
+		begin_pending(ui, origin, "filled")
+		focus(ui, node)
+		i := node.index
+		ui.nodes[i].anchor = 0
+		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
+		if text := single_line(args[1]); text != "" {
+			replace_selection(ui, i, text, .Other)
+		} else if ui.nodes[i].text != "" {
+			replace_selection(ui, i, "", .Other)
 		}
 		return {}, true
 
@@ -447,9 +504,17 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 			}
 			strings.write_byte(b, ']')
 		}
-		if n.kind == .Text || n.kind == .Button {
+		if n.kind == .Text || n.kind == .Button || n.kind == .Input {
 			strings.write_string(b, `,"text":`)
 			write_json_string(b, n.text)
+		}
+		if n.placeholder != "" {
+			strings.write_string(b, `,"placeholder":`)
+			write_json_string(b, n.placeholder)
+		}
+		if n.caret != "" {
+			strings.write_string(b, `,"caret":`)
+			write_json_string(b, n.caret)
 		}
 		if n.states != {} {
 			strings.write_string(b, `,"states":[`)

@@ -6,13 +6,14 @@ import "base:intrinsics"
 // Plain description of a subtree; `mount` and `add` turn it into nodes.
 // Nothing in a Desc is retained: strings and children are copied.
 Desc :: struct {
-	kind:     Kind,
-	id:       string,
-	class:    string, // space-separated
-	text:     string,
-	disabled: bool,
-	action:   Action,
-	children: []Desc,
+	kind:        Kind,
+	id:          string,
+	class:       string, // space-separated
+	text:        string, // inputs: the initial value
+	placeholder: string,
+	disabled:    bool,
+	action:      Action,
+	children:    []Desc,
 }
 
 col :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
@@ -38,4 +39,10 @@ button :: proc(text: string, on_click: $T, id := "", class := "", disabled := fa
 		disabled = disabled,
 		action = Action{type = T, value = i64(on_click), name = name},
 	}
+}
+
+// A single-line text field. The app reads its value with `get_text` and hears
+// about edits through Change and Submit events (Enter) carrying the node.
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled}
 }

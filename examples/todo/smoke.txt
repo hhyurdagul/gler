@@ -1,0 +1,31 @@
+# Keyboard-first checks for the todo example: `make smoke` runs this file.
+size 420 480
+expect #entry:focus
+expect #add:disabled
+screenshot empty
+
+type "Buy milk"
+expect #add:enabled
+key enter
+expect "#item-1 .label" "Buy milk"
+expect #entry ""
+expect #entry:focus
+
+fill #entry "Write the docs"
+click #add
+expect "#item-2 .label" "Write the docs"
+expect #count "2 items"
+
+key tab
+expect "#item-1 .remove:focus-visible"
+screenshot keyboard-focus
+key enter
+expect #count "1 item"
+
+focus #entry
+type "Ship it"
+key shift+home
+screenshot selection
+key escape
+expect #entry ""
+expect #add:disabled

@@ -38,6 +38,7 @@ button {
 button:hover    { background: var(--surface-hover); }
 button:active   { background: var(--accent); color: var(--bg); }
 button:disabled { opacity: 0.4; }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 button.ghost       { border-color: transparent; background: transparent; color: var(--muted); }
 button.ghost:hover { color: var(--fg); }

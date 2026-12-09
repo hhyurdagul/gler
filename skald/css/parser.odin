@@ -34,8 +34,11 @@ Pseudo :: enum u8 {
 	Hover,
 	Active,
 	Focus,
+	Focus_Visible,
+	Focus_Within,
 	Disabled,
 	Enabled,
+	Placeholder_Shown,
 	First_Child,
 	Last_Child,
 	Root,
@@ -43,14 +46,17 @@ Pseudo :: enum u8 {
 Pseudo_Set :: bit_set[Pseudo; u16]
 
 PSEUDO_NAMES := [Pseudo]string {
-	.Hover       = "hover",
-	.Active      = "active",
-	.Focus       = "focus",
-	.Disabled    = "disabled",
-	.Enabled     = "enabled",
-	.First_Child = "first-child",
-	.Last_Child  = "last-child",
-	.Root        = "root",
+	.Hover             = "hover",
+	.Active            = "active",
+	.Focus             = "focus",
+	.Focus_Visible     = "focus-visible",
+	.Focus_Within      = "focus-within",
+	.Disabled          = "disabled",
+	.Enabled           = "enabled",
+	.Placeholder_Shown = "placeholder-shown",
+	.First_Child       = "first-child",
+	.Last_Child        = "last-child",
+	.Root              = "root",
 }
 
 Compound :: struct {

@@ -79,13 +79,18 @@ caused, so `diff` includes what the app changed in response.
 |---|---|---|
 | `help` | `help` | The command list |
 | `tree [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches |
-| `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, states, action |
+| `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, action |
 | `pick X Y` | `frame`, `key`, `node` | The node at a window point |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
 | `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
+| `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button or input), as from the keyboard (`:focus-visible`) |
+| `blur` | `frame`, `result`, `diff` | Removes keyboard focus |
+| `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input (replacing its selection); fails when no input has focus |
+| `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
+| `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input SEL, selects its value and types TEXT over it (`""` clears it) |
 | `screenshot NAME [SEL]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
@@ -99,6 +104,31 @@ caused, so `diff` includes what the app changed in response.
 
 `clicked`, `disabled` (the target is disabled: no event), `hidden` (no visible
 box) or `covered` (another node is on top of its center; nothing is pressed).
+Clicking a button or input focuses it; clicking anything else removes focus.
+
+### Keys
+
+`key` takes names like `enter`, `tab`, `escape`, `backspace`, `delete`,
+`space`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`,
+`a`–`z`, `0`–`9`, `f1`–`f12`, `minus`, `equals`, `comma`, `period`, `slash`,
+`semicolon`, `quote`, `backquote`, `bracketleft`, `bracketright`,
+`backslash`, joined to modifiers with `+`: `ctrl`, `shift`, `alt`, `super`
+(`cmd`), and `primary` (Cmd on macOS, Ctrl elsewhere: use it for portable
+shortcuts like `primary+a`). Each key goes where a real key press goes:
+
+- The focused input edits: `left`/`right` (with `shift` to select, `ctrl`
+  — Option on macOS — by word), `home`/`end`, `backspace`/`delete` (by word
+  with `ctrl`), `primary+a` select all, `primary+c`/`x`/`v` copy, cut,
+  paste, `primary+z` undo, `primary+shift+z` (or `ctrl+y`) redo, `enter`
+  submits. A printable key types its character (US layout); prefer `type`
+  for text.
+- `tab` / `shift+tab` move focus through buttons and inputs in tree order;
+  tabbing into an input selects its value.
+- `enter` or `space` presses the focused button.
+- Anything else reaches the app as a Key event (shortcuts, `escape`).
+
+Without a window, copy and paste use an in-memory clipboard, so runs never
+touch your system clipboard and stay deterministic.
 
 ### Diffs
 
@@ -106,7 +136,17 @@ box) or `covered` (another node is on top of its center; nothing is pressed).
 `hover`, `active`, `focus`), `<key> class "a" → "a b"`,
 `<key> rect [x,y wxh] → [...]`, `added <node line>`, `removed <key>`.
 `<key>` is `#id`, or a path such as `#list/row[2]` for nodes without an id.
-`hover`/`active` are reported on the deepest node only.
+`hover`/`active` are reported on the deepest node only. Caret and selection
+moves are not diffed; `tree` shows them.
+
+### Inputs in `tree`
+
+```text
+input #entry "Ship it" placeholder="What needs doing?" focus selection=0-4 [24,70 307x35]
+```
+
+The value comes first, then the placeholder; the focused input adds
+`caret=N` or `selection=A-B`, counted in characters.
 
 ### Frames
 

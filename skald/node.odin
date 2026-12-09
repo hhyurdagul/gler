@@ -15,6 +15,7 @@ Node_Flag :: enum u8 {
 	Hover,
 	Active,
 	Focus,
+	Focus_Visible, // focused from the keyboard (or any focused input), like :focus-visible
 }
 Node_Flags :: bit_set[Node_Flag; u8]
 
@@ -43,6 +44,12 @@ Node_Data :: struct {
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
 	text_size:    [2]f32,
+	// Inputs: the value is `text`. Caret and anchor are byte offsets at rune
+	// boundaries; the selection runs between them.
+	placeholder:  string,
+	caret:        i32,
+	anchor:       i32,
+	scroll_x:     f32, // logical px the text is scrolled left by
 }
 
 root :: proc(ui: ^UI) -> Node {
@@ -93,6 +100,13 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
+	if ui.nodes[i].kind == .Input {
+		// The app replaced the value: the caret goes to the end, undo starts over.
+		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
+		ui.nodes[i].anchor = ui.nodes[i].caret
+		if i == ui.focused do clear_undo(ui)
+		ui.dirty += {.Style} // :placeholder-shown
+	}
 }
 
 get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
@@ -105,6 +119,7 @@ set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_locatio
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
+		if i == ui.focused do blur(ui)
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
@@ -220,6 +235,9 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		ui.nodes[i].classes = classes
 	}
 	ui.nodes[i].text = clone(desc.text, ui.allocator)
+	ui.nodes[i].placeholder = clone(desc.placeholder, ui.allocator)
+	ui.nodes[i].caret = i32(len(desc.text))
+	ui.nodes[i].anchor = ui.nodes[i].caret
 	ui.nodes[i].action = desc.action
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
 	append_child(ui, parent, i)
@@ -270,6 +288,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 		remove_subtree(ui, c)
 		c = next
 	}
+	if i == ui.focused do blur(ui)
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1
@@ -281,9 +300,11 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
 	delete(ui.nodes[i].id, ui.allocator)
 	delete(ui.nodes[i].text, ui.allocator)
+	delete(ui.nodes[i].placeholder, ui.allocator)
 	for c in ui.nodes[i].classes do delete(c, ui.allocator)
 	delete(ui.nodes[i].classes, ui.allocator)
 	ui.nodes[i].id = ""
 	ui.nodes[i].text = ""
+	ui.nodes[i].placeholder = ""
 	ui.nodes[i].classes = nil
 }
