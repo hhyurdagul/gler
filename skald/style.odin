@@ -54,6 +54,7 @@ Prop :: enum u8 {
 	Outline_Style,
 	Outline_Color,
 	Outline_Offset,
+	User_Select,
 }
 
 PROP_NAMES := [Prop]string {
@@ -105,11 +106,14 @@ PROP_NAMES := [Prop]string {
 	.Outline_Style              = "outline-style",
 	.Outline_Color              = "outline-color",
 	.Outline_Offset             = "outline-offset",
+	.User_Select                = "user-select",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline"}
 
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color}
+// user-select is not inherited in CSS, but its `auto` follows a `none` parent;
+// inheriting it gives the same result for the cases Skald supports.
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -205,6 +209,13 @@ TEXT_ALIGN_OPTIONS := []Keyword_Option {
 }
 @(private)
 BORDER_STYLE_OPTIONS := []Keyword_Option{{"none", u8(Border_Style.None)}, {"solid", u8(Border_Style.Solid)}}
+@(private)
+USER_SELECT_OPTIONS := []Keyword_Option {
+	{"auto", u8(User_Select.Auto)},
+	{"text", u8(User_Select.Text)},
+	{"none", u8(User_Select.None)},
+	{"all", u8(User_Select.All)},
+}
 
 @(private)
 Named_Color :: struct {
@@ -376,6 +387,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
 	case .Width, .Height, .Flex_Basis:
 		v, err = parse_length(c, name, {.Auto, .Percent})
 	case .Min_Width, .Min_Height:
@@ -767,6 +779,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> St
 		s.line_height = parent.line_height
 		s.text_align = parent.text_align
 		s.accent_color = parent.accent_color
+		s.user_select = parent.user_select
 	}
 	initial := initial_style(kind)
 
@@ -854,6 +867,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Outline_Style:              s.outline_style = Border_Style(v.(Keyword))
 	case .Outline_Color:              s.outline_color = color_value(v, s.color)
 	case .Outline_Offset:             s.outline_offset = px(v, fs)
+	case .User_Select:                s.user_select = User_Select(v.(Keyword))
 	case .Font_Size:
 		parent_fs := parent.font_size if parent != nil else initial.font_size
 		l := v.(Length)
@@ -932,5 +946,6 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Outline_Style:              dst.outline_style = src.outline_style
 	case .Outline_Color:              dst.outline_color = src.outline_color
 	case .Outline_Offset:             dst.outline_offset = src.outline_offset
+	case .User_Select:                dst.user_select = src.user_select
 	}
 }

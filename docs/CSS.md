@@ -42,7 +42,7 @@ functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules.
 `!important` first, then specificity (ids, classes + pseudo-classes, types),
 then sheet order, then rule order. Inherited properties: `color`,
 `font-family`, `font-size`, `font-weight`, `line-height`, `text-align`,
-`accent-color`.
+`accent-color`, `user-select`.
 Every property accepts `inherit` and `initial`.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
@@ -96,7 +96,8 @@ fallback is reported once and the declaration is skipped.
 | `outline-color` | color | Defaults to `currentcolor` |
 | `outline-offset` | length, may be negative | Gap between the border box and the outline |
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it) |
-| `accent-color` | color | Inputs: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
+| `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
+| `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
 
 ## Layout model
 

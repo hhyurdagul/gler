@@ -221,3 +221,61 @@ input_text_is_clipped_to_its_box :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, right > 0)
 }
+
+@(test)
+text_nodes_can_be_selected_and_copied :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start; gap: 4px }
+#plain { user-select: none }
+#code { user-select: all }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("hello world\nsecond line", id = "label"),
+		sk.text("not selectable", id = "plain"),
+		sk.text("ABC-123", id = "code"),
+		sk.input(id = "f"),
+	}))
+	sk.update(ui)
+	label, field := sk.find(ui, "label"), sk.find(ui, "f")
+	r := sk.rect(ui, label)
+	line_h := r.h / 2
+	tree :: proc(ui: ^sk.UI) -> string {
+		return sk.snapshot_text(ui, context.temp_allocator)
+	}
+
+	// Double click selects the word, primary+c copies it.
+	sk.pointer_down(ui, {r.x + 3, r.y + line_h / 2}, 2)
+	sk.pointer_up(ui, {r.x + 3, r.y + line_h / 2})
+	testing.expect(t, strings.contains(tree(ui), `text #label "hello world\nsecond line" hover selection=0-5`))
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	sk.focus(ui, field)
+	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, field), "hello")
+
+	// A drag from the first line into the second selects across the line break.
+	sk.pointer_down(ui, {r.x + 1, r.y + line_h / 2})
+	sk.pointer_move(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
+	sk.pointer_up(ui, {r.x + r.w + 50, r.y + line_h * 1.5})
+	testing.expect(t, strings.contains(tree(ui), "selection=0-23"))
+	_, has_focus := sk.focused(ui)
+	testing.expect(t, !has_focus) // pressing text removes focus, like clicking a page
+
+	// user-select: none does not select (primary+c then reaches the app);
+	// user-select: all selects everything on one click.
+	clear_events(ui)
+	p := sk.rect(ui, sk.find(ui, "plain"))
+	sk.pointer_down(ui, {p.x + 5, p.y + 5})
+	sk.pointer_up(ui, {p.x + 5, p.y + 5})
+	testing.expect(t, !strings.contains(tree(ui), "selection="))
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	testing.expect_value(t, len(sk.poll(ui)), 1)
+	c := sk.rect(ui, sk.find(ui, "code"))
+	sk.pointer_down(ui, {c.x + 5, c.y + 5})
+	sk.pointer_up(ui, {c.x + 5, c.y + 5})
+	testing.expect(t, strings.contains(tree(ui), `text #code "ABC-123" hover selection=0-7`))
+
+	// Changing the text drops the selection.
+	sk.set_text(ui, sk.find(ui, "code"), "XYZ")
+	testing.expect(t, !strings.contains(tree(ui), "selection="))
+}

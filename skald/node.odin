@@ -97,6 +97,7 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ui.nodes[i].text == text do return
+	if i == ui.selected do clear_text_selection(ui)
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
@@ -289,6 +290,8 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 		c = next
 	}
 	if i == ui.focused do blur(ui)
+	if i == ui.selected do ui.selected = 0
+	if i == ui.selecting do ui.selecting = 0
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1

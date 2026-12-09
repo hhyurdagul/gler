@@ -103,6 +103,11 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed; SDL gets the caret rect for the
   candidate window. The caret does not blink (no timers yet).
+- **Text selection**: pressing a text node (unless `user-select: none`)
+  selects within it (drag, double click word, triple click all) and removes
+  focus; `primary+c` copies it when no input takes the key. One selection at
+  a time, within one text node (no selection across nodes yet); pressing
+  anything else or changing the text drops it.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.

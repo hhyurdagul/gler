@@ -139,14 +139,17 @@ touch your system clipboard and stay deterministic.
 `hover`/`active` are reported on the deepest node only. Caret and selection
 moves are not diffed; `tree` shows them.
 
-### Inputs in `tree`
+### Inputs and selections in `tree`
 
 ```text
 input #entry "Ship it" placeholder="What needs doing?" focus selection=0-4 [24,70 307x35]
+text #title "Todo" selection=0-2 [24,24 372x34]
 ```
 
-The value comes first, then the placeholder; the focused input adds
-`caret=N` or `selection=A-B`, counted in characters.
+An input shows its value, then the placeholder; the focused input adds
+`caret=N` or `selection=A-B`, counted in characters. A text node with
+selected text shows `selection=A-B`; select with the mouse commands
+(`down X Y`, `move X Y`, `up`), and `key primary+c` copies it.
 
 ### Frames
 

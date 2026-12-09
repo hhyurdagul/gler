@@ -239,16 +239,16 @@ value_changed :: proc(ui: ^UI, i: u32, old: string) {
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
-// --- clicks -------------------------------------------------------------------
+// --- mouse selection (inputs and text nodes) ------------------------------------
 
 // Places the caret (1 click), selects a word (2) or everything (3+) at
-// window point `pos`.
+// window point `pos`. Text nodes with `user-select: all` select everything.
 @(private)
-input_click :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
-	at := offset_at(ui, i, pos.x)
+select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
+	at := offset_at(ui, i, pos)
 	text := ui.nodes[i].text
 	switch {
-	case clicks >= 3:
+	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All):
 		ui.nodes[i].anchor = 0
 		ui.nodes[i].caret = i32(len(text))
 	case clicks == 2:
@@ -276,16 +276,43 @@ input_click :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 
 // Mouse drag with the button held: moves the caret, keeping the anchor.
 @(private)
-input_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
-	at := i32(offset_at(ui, i, pos.x))
+select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
+	if ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All do return
+	at := i32(offset_at(ui, i, pos))
 	if at == ui.nodes[i].caret do return
 	ui.nodes[i].caret = at
 	ui.dirty += {.Paint}
 }
 
+// Text nodes whose text the mouse can select: `user-select` other than none.
+@(private)
+selectable :: proc(ui: ^UI, i: u32) -> bool {
+	return ui.nodes[i].kind == .Text && ui.nodes[i].text != "" && ui.nodes[i].style.user_select != .None
+}
+
+// Drops the text node selection, if any.
+@(private)
+clear_text_selection :: proc(ui: ^UI) {
+	i := ui.selected
+	if i == 0 do return
+	ui.selected = 0
+	ui.nodes[i].caret = 0
+	ui.nodes[i].anchor = 0
+	ui.dirty += {.Paint}
+}
+
+// The selected text of the selected text node, or "".
+@(private)
+selected_text :: proc(ui: ^UI) -> string {
+	i := ui.selected
+	if i == 0 do return ""
+	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
+	return ui.nodes[i].text[min(a, b):max(a, b)]
+}
+
 // --- geometry -------------------------------------------------------------------
 
-// Content box of an input in logical px.
+// Content box of a node in logical px.
 @(private)
 input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	r := ui.nodes[i].rect
@@ -298,7 +325,7 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 }
 
-// Width of text[:offset] in logical px at the input's font.
+// Width of text[:offset] in logical px at the node's font.
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	s := &ui.nodes[i].style
@@ -306,20 +333,65 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	return line_width(face, face.em_scale * s.font_size, text[:offset])
 }
 
-// Byte offset of the rune boundary nearest to window x.
+// One line of a text node as laid out: its byte range and top-left corner in
+// logical px (mirrors paint_text).
 @(private)
-offset_at :: proc(ui: ^UI, i: u32, x: f32) -> int {
+Text_Line :: struct {
+	start, end: int,
+	x, y:       f32,
+}
+
+@(private)
+text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
+	s := &ui.nodes[i].style
+	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
+	scale := face.em_scale * s.font_size
+	line_h = line_height_px(face, s)
+	content := input_content(ui, i)
 	text := ui.nodes[i].text
-	local := x - input_content(ui, i).x + ui.nodes[i].scroll_x
+	out := make([dynamic]Text_Line, context.temp_allocator)
+	start := 0
+	for {
+		nl := strings.index_byte(text[start:], '\n')
+		end := len(text) if nl < 0 else start + nl
+		x := content.x
+		switch s.text_align {
+		case .Start:
+		case .Center: x += (content.w - line_width(face, scale, text[start:end])) / 2
+		case .End:    x += content.w - line_width(face, scale, text[start:end])
+		}
+		append(&out, Text_Line{start, end, x, content.y + f32(len(out)) * line_h})
+		if nl < 0 do break
+		start = end + 1
+	}
+	return out[:], line_h
+}
+
+// Byte offset of the rune boundary in `line` nearest to `x` (from the line's start).
+@(private)
+nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
 	prev_x: f32
-	for off := 0; off < len(text); {
-		next := next_rune(text, off)
-		next_x := input_text_x(ui, i, text, next)
-		if local < (prev_x + next_x) / 2 do return off
+	for off := 0; off < len(line); {
+		next := next_rune(line, off)
+		next_x := input_text_x(ui, i, line, next)
+		if x < (prev_x + next_x) / 2 do return off
 		prev_x = next_x
 		off = next
 	}
-	return len(text)
+	return len(line)
+}
+
+// Byte offset in the node's text nearest to window point `pos`.
+@(private)
+offset_at :: proc(ui: ^UI, i: u32, pos: [2]f32) -> int {
+	text := ui.nodes[i].text
+	if ui.nodes[i].kind == .Input {
+		return nearest_offset(ui, i, text, pos.x - input_content(ui, i).x + ui.nodes[i].scroll_x)
+	}
+	lines, line_h := text_lines(ui, i)
+	k := clamp(int((pos.y - lines[0].y) / line_h), 0, len(lines) - 1)
+	l := lines[k]
+	return l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x)
 }
 
 // What the input shows: its value with the IME composition at the caret.

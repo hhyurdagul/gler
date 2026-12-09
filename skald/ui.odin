@@ -53,7 +53,8 @@ UI :: struct {
 	pressed:      u32, // node under the pointer when the button went down
 	events:       [dynamic]Event,
 
-	selecting:    u32, // input whose text the held mouse button is selecting
+	selecting:    u32, // input or text node whose text the held mouse button is selecting
+	selected:     u32, // text node holding the (non-input) text selection, 0 = none
 	focused:        u32,    // node with keyboard focus, 0 = none
 	preedit:        string, // IME composition shown in the focused input, not yet in its value
 	preedit_cursor: i32,    // byte offset of the IME cursor in `preedit`

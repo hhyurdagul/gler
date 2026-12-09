@@ -70,6 +70,14 @@ Text_Align :: enum u8 {
 	End,
 }
 
+// Whether the text of a text node can be selected with the mouse.
+User_Select :: enum u8 {
+	Auto, // text nodes: yes; everything else: no
+	Text,
+	None,
+	All,  // a click selects the whole text
+}
+
 // Index into the UI's font families; 0 is the bundled Inter.
 Font_Id :: distinct u8
 
@@ -109,4 +117,5 @@ Style :: struct {
 	outline_style:    Border_Style,
 	outline_color:    Color,
 	outline_offset:   f32,
+	user_select:      User_Select,
 }

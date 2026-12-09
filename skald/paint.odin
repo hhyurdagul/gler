@@ -63,6 +63,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 
 	switch ui.nodes[i].kind {
 	case .Text, .Button:
+		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, r, border, opacity, scale, out)
 	case .Input:
 		paint_input(ui, i, &s, r, border, opacity, scale, out)
@@ -134,6 +135,24 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
 		append(out, Draw_Rect{rect = Rect{cx, math.round(top), thin, math.round(lh)}, fill = s.caret_color, opacity = opacity})
+	}
+}
+
+// Highlight under the selected part of a text node, line by line.
+@(private)
+paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
+	lo, hi := min(a, b), max(a, b)
+	if lo == hi || s.accent_color[3] == 0 do return
+	text := ui.nodes[i].text
+	lines, line_h := text_lines(ui, i)
+	for l in lines {
+		from, to := max(lo, l.start), min(hi, l.end)
+		if from >= to do continue
+		line := text[l.start:l.end]
+		x0 := l.x + input_text_x(ui, i, line, from - l.start)
+		x1 := l.x + input_text_x(ui, i, line, to - l.start)
+		append(out, Draw_Rect{rect = snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)), fill = s.accent_color, opacity = opacity})
 	}
 }
 

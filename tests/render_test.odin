@@ -95,6 +95,11 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	field := sk.find(ui, "field")
 	sk.focus(ui, field)
 	sk.set_selection(ui, field, 30, 34)
+	// A selected label (highlight under glyphs); triple click selects it all.
+	label := sk.rect(ui, sk.find(ui, "label"))
+	sk.pointer_down(ui, {label.x + 4, label.y + 4}, 3)
+	sk.pointer_up(ui, {label.x + 4, label.y + 4})
+	sk.focus(ui, field)
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
 	gpu, ok := sk.render_gpu(ui)

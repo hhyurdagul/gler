@@ -68,6 +68,11 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		c := strings.rune_count(text[:ui.nodes[i].caret])
 		a := strings.rune_count(text[:ui.nodes[i].anchor])
 		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
+	} else if i == ui.selected && ui.nodes[i].caret != ui.nodes[i].anchor {
+		text := ui.nodes[i].text
+		c := strings.rune_count(text[:ui.nodes[i].caret])
+		a := strings.rune_count(text[:ui.nodes[i].anchor])
+		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	}
 	append(out, Snap_Node {
 		key = key,

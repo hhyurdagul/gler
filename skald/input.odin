@@ -41,24 +41,33 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	update(ui)
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
-	if ui.selecting != 0 do input_drag(ui, ui.selecting, pos)
+	if ui.selecting != 0 do select_drag(ui, ui.selecting, pos)
 }
 
 // Presses the button at `pos`. `clicks` counts rapid presses at the same spot
-// (2 = double click): in an input they select a word, 3 the whole value.
-// Pressing a button or input focuses it; pressing anything else removes focus.
+// (2 = double click): in an input or text node they select a word, 3 all of
+// its text. Pressing a button or input focuses it; pressing anything else
+// removes focus. Pressing a selectable text node starts a text selection;
+// pressing anywhere else drops it.
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	pointer_move(ui, pos)
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
-	if target != 0 && focusable(ui, target) {
+	if target != ui.selected do clear_text_selection(ui)
+	switch {
+	case target != 0 && focusable(ui, target):
 		set_focus(ui, target, false)
 		if ui.nodes[target].kind == .Input {
-			input_click(ui, target, pos, clicks)
+			select_at(ui, target, pos, clicks)
 			ui.selecting = target
 		}
-	} else {
+	case target != 0 && selectable(ui, target):
+		blur(ui)
+		ui.selected = target
+		select_at(ui, target, pos, clicks)
+		ui.selecting = target
+	case:
 		blur(ui)
 	}
 }
@@ -82,6 +91,10 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	f := ui.focused
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
+	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
+		clipboard_set(ui, selected_text(ui))
+		return
+	}
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
 		return
