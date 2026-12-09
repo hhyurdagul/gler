@@ -13,6 +13,7 @@ Config :: struct {
 	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
+	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
 	no_window:     bool,   // never open a window (tests, servers); headless and commands imply it
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, serve, ctl) from os.args
 }

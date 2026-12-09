@@ -8,7 +8,7 @@ JSON reply line.
 |---|---|
 | `APP --headless [--size WxH] [--out DIR]` | No window. Reads commands from stdin and prints replies on stdout. An agent starts the app and talks to it through the pipe. |
 | `APP run FILE [--size WxH] [--out DIR]` | No window. Runs the commands in FILE, then exits (status 1 at the first failing command). For repeatable checks and screenshots. |
-| `APP --control [PATH]` | The app as usual (with its window), plus a control socket, so an app that is already running can be driven from another terminal. Clicks and hovers show in the window. |
+| `APP [--control [PATH]] [--gpu low\|high]` | The app as usual (with its window). `--control` adds a control socket, so an app that is already running can be driven from another terminal; clicks and hovers show in the window. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. |
 | `APP serve [--control PATH] [--size WxH] [--out DIR]` | No window, control socket open, until `quit`. |
 | `APP ctl [--control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
 | `APP ctl [--control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
@@ -17,7 +17,7 @@ JSON reply line.
 Without options the app opens its window. `sk.create` reads these options
 from the command line; set `Config.ignore_args` to keep `os.args` to
 yourself. Programs and tests can set `Config.headless`, `Config.control`,
-`Config.commands` or `Config.no_window` instead.
+`Config.commands`, `Config.no_window` or `Config.gpu` instead.
 
 ## Control socket
 

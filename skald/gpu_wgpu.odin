@@ -40,21 +40,44 @@ Gpu :: struct {
 	allocator:     runtime.Allocator,
 }
 
-// Backends to try, in order. OpenGL comes last and alone: creating it starts
-// EGL, which wakes a sleeping discrete GPU on hybrid laptops (about 2 s).
-@(private)
-GPU_BACKENDS :: [2]wgpu.InstanceBackendFlags{wgpu.InstanceBackendFlags_Primary, {.GL}}
-
 @(private)
 gpu_instance :: proc(backends: wgpu.InstanceBackendFlags) -> wgpu.Instance {
 	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = backends}
 	return wgpu.CreateInstance(&{nextInChain = &extras})
 }
 
+// Starts the GPU, trying in order:
+//  1. Vulkan/Metal/D3D12; with Low_Power on Linux, only the display GPU's
+//     Vulkan driver is loaded, so a sleeping discrete GPU stays asleep;
+//  2. the same with every driver (only if 1 was limited and failed);
+//  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s).
+// `make_surface` is nil for offscreen use.
+@(private)
+gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator) -> string {
+	err := "no GPU backend could start"
+	limited := false
+	for attempt in 0 ..< 3 {
+		backends := wgpu.InstanceBackendFlags_Primary
+		switch attempt {
+		case 0: limited = prefer == .Low_Power && gpu_limit_drivers()
+		case 1: if !limited do continue
+		case 2: backends = {.GL}
+		}
+		instance := gpu_instance(backends)
+		if attempt == 0 && limited do gpu_unlimit_drivers() // the loader read it already
+		if instance == nil do continue
+		surface := make_surface(instance, data) if make_surface != nil else nil
+		err = gpu_init(g, instance, surface, prefer, allocator)
+		if err == "" do return ""
+		gpu_destroy(g)
+	}
+	return err
+}
+
 // Creates the device and pipeline on `instance` (owned by `g` from here on).
 // `surface` may be nil for offscreen use. On error the caller calls `gpu_destroy`.
 @(private)
-gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, allocator: runtime.Allocator) -> string {
+gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer: Gpu_Preference, allocator: runtime.Allocator) -> string {
 	g.allocator = allocator
 	g.instance = instance
 	g.surface = surface
@@ -65,8 +88,8 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, alloca
 		message: string,
 	}
 	req: Request
-	// Low power: the integrated GPU draws a UI easily and is already awake.
-	wgpu.InstanceRequestAdapter(instance, &{compatibleSurface = surface, powerPreference = .LowPower}, {
+	power: wgpu.PowerPreference = .LowPower if prefer == .Low_Power else .HighPerformance
+	wgpu.InstanceRequestAdapter(instance, &{compatibleSurface = surface, powerPreference = power}, {
 		mode = .AllowSpontaneos,
 		callback = proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Adapter, message: string, userdata1, userdata2: rawptr) {
 			r := (^Request)(userdata1)
@@ -343,13 +366,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, bool) {
 	update(ui)
 	g: Gpu
-	for backends in GPU_BACKENDS {
-		instance := gpu_instance(backends)
-		if instance == nil do continue
-		if gpu_init(&g, instance, nil, context.temp_allocator) == "" do break
-		gpu_destroy(&g)
-	}
-	if !g.ready do return {}, false
+	if gpu_start(&g, ui.config.gpu, nil, nil, context.temp_allocator) != "" do return {}, false
 	defer gpu_destroy(&g)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)

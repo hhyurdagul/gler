@@ -9,6 +9,12 @@ import raster "raster"
 
 ATLAS_SIZE :: 2048
 
+// Which GPU draws the window (`Config.gpu`, `--gpu low|high`).
+Gpu_Preference :: enum u8 {
+	Low_Power,        // integrated GPU: already awake, enough for a UI, saves battery
+	High_Performance, // discrete GPU when there is one; waking it can take seconds
+}
+
 GPU_KIND_BOX :: u32(0)
 GPU_KIND_GLYPH :: u32(1)
 

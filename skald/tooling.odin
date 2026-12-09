@@ -18,8 +18,10 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          run the commands in FILE without a window, then exit
                          (status 1 if one fails); screenshots go to DIR
                          (default screenshots/<file name>)
-  APP --control [PATH]   run the app (with its window) and accept commands on a
-                         control socket
+  APP [--control [PATH]] [--gpu low|high]
+                         run the app with its window; --control also accepts
+                         commands on a control socket; --gpu picks the GPU:
+                         low = integrated (default), high = discrete
   APP serve [--control PATH] [--size WxH] [--out DIR]
                          no window; accept commands on the control socket until 'quit'
   APP ctl [--control PATH] [--json] COMMAND...
@@ -55,14 +57,23 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	case "run":        mode = .Run
 	case "serve":      mode = .Serve
 	case:
-		// A normal run; only --control [PATH] is ours.
+		// A normal run (with the window); only --control [PATH] and --gpu are ours.
 		for a, i in args {
-			if a != "--control" do continue
-			cfg.control = default_control_path()
-			if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "-") do cfg.control = args[i + 1]
-			return .Control
+			next := args[i + 1] if i + 1 < len(args) else ""
+			switch a {
+			case "--control":
+				cfg.control = default_control_path()
+				if next != "" && !strings.has_prefix(next, "-") do cfg.control = next
+				mode = .Control
+			case "--gpu":
+				switch next {
+				case "low":  cfg.gpu = .Low_Power
+				case "high": cfg.gpu = .High_Performance
+				case:        usage_exit(fmt.tprintf("--gpu needs 'low' or 'high', got '%s'", next))
+				}
+			}
 		}
-		return .None
+		return mode
 	}
 
 	file := ""

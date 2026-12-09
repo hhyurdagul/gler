@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import SDL "vendor:sdl3"
+import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
 // The on-screen window: SDL3 for the window and input, wgpu for drawing.
@@ -30,15 +31,12 @@ window_open :: proc(ui: ^UI) -> string {
 	if w.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
 	w.wake_event = SDL.RegisterEvents(1)
 
-	err := "no GPU backend could start"
-	for backends in GPU_BACKENDS {
-		instance := gpu_instance(backends)
-		if instance == nil do continue
-		err = gpu_init(&w.gpu, instance, sdl3glue.GetSurface(instance, w.handle), ui.allocator)
-		if err == "" do break
-		gpu_destroy(&w.gpu)
+	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
+		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 	}
-	if err != "" do return fmt.tprintf("wgpu: %s", err)
+	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.handle, ui.allocator); err != "" {
+		return fmt.tprintf("wgpu: %s", err)
+	}
 	window_sync_size(ui)
 	w.needs_redraw = true
 	return ""

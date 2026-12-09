@@ -146,10 +146,16 @@ screen. Rects snap to whole pixels, border widths to whole device pixels
   CPU path. Present mode FIFO; frames are drawn only when something changed.
 - Both renderers composite a box's fill and border before blending, so the
   seam between them has no background bleed.
-- Startup: wgpu starts with Vulkan/Metal/D3D12 only and falls back to
-  OpenGL alone, and asks for the low-power adapter. Starting the GL backend
-  (EGL) or the discrete GPU wakes a sleeping discrete GPU on hybrid laptops,
-  which took ~2 s; with this order a window is ready ~70 ms after exec.
+- Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
+  alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
+  hybrid laptops (~2 s). Creating a Vulkan instance loads every installed
+  driver, which wakes it too, so with `Low_Power` on Linux Skald sets
+  `VK_LOADER_DRIVERS_SELECT` to the display GPU's driver (`boot_vga`: Intel
+  or AMD) while the instance is created, unless the user set the loader's
+  variables. A window is ready ~60–90 ms after exec.
+- GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
+  integrated; `High_Performance` = discrete), overridable with `--gpu
+  low|high`. Skald never wakes the discrete GPU unless asked.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel.
 
