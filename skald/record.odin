@@ -1,0 +1,231 @@
+package skald
+
+import "core:fmt"
+import "core:math"
+import "core:os"
+import "core:strings"
+
+// Recording: what a person does in the window, and the input commands an
+// agent sends, written as a commands file that `APP run FILE` replays.
+// Buttons and inputs are recorded by key (`click #save`), so a replay
+// survives layout changes; other clicks and drags by position. Typed text
+// becomes `type`, other keys `key`; consecutive ones merge into one line, as
+// do wheel steps at one point and window resizes.
+
+@(private)
+Recording :: struct {
+	path:     string, // absolute, owned
+	file:     ^os.File,
+	commands: int,
+	merging:  Record_Merge,
+	typed:    strings.Builder,
+	keys:     strings.Builder,
+	wheel_at: [2]f32,
+	wheel:    [2]f32,
+	size:     [2]f32, // last recorded window size
+	pressing: bool,
+	press_at: [2]f32,
+	press_key: string, // key of the button or input pressed, "" for anything else
+	dragged:  bool,
+}
+
+@(private)
+Record_Merge :: enum u8 {
+	None,
+	Typed,
+	Keys,
+	Wheel,
+}
+
+DRAG_THRESHOLD :: 3 // px the pointer moves while held before a click becomes a drag
+
+// Starts recording input to `path` (created or truncated): what reaches the
+// UI through the window or the input procs, and input commands as sent.
+// Returns an error message, "" on success.
+start_recording :: proc(ui: ^UI, path: string) -> string {
+	if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
+	f, err := os.create(path)
+	if err != nil do return fmt.tprintf("cannot write %s: %v", path, err)
+	r := new(Recording, ui.allocator)
+	r.path = strings.clone(absolute(path), ui.allocator)
+	r.file = f
+	r.typed = strings.builder_make(ui.allocator)
+	r.keys = strings.builder_make(ui.allocator)
+	ui.recording = r
+	os.write_string(f, "# Recorded by skald; replay with: APP run FILE\n")
+	record_size(ui)
+	return ""
+}
+
+// Stops recording; returns the file's path (temp allocated) and the number of
+// commands written. Does nothing when not recording.
+stop_recording :: proc(ui: ^UI) -> (path: string, commands: int) {
+	r := ui.recording
+	if r == nil do return "", 0
+	record_flush(ui)
+	os.close(r.file)
+	path = strings.clone(r.path, context.temp_allocator)
+	commands = r.commands
+	delete(r.path, ui.allocator)
+	delete(r.press_key, ui.allocator)
+	strings.builder_destroy(&r.typed)
+	strings.builder_destroy(&r.keys)
+	free(r, ui.allocator)
+	ui.recording = nil
+	return
+}
+
+@(private)
+record_line :: proc(ui: ^UI, line: string) {
+	record_flush(ui)
+	write_record_line(ui.recording, line)
+}
+
+@(private)
+write_record_line :: proc(r: ^Recording, line: string) {
+	os.write_string(r.file, line)
+	os.write_string(r.file, "\n")
+	r.commands += 1
+}
+
+// Writes the merged line in progress, if any.
+@(private)
+record_flush :: proc(ui: ^UI) {
+	r := ui.recording
+	switch r.merging {
+	case .None:
+	case .Typed:
+		write_record_line(r, fmt.tprintf("type %s", quote_arg(strings.to_string(r.typed))))
+		strings.builder_reset(&r.typed)
+	case .Keys:
+		write_record_line(r, fmt.tprintf("key%s", strings.to_string(r.keys)))
+		strings.builder_reset(&r.keys)
+	case .Wheel:
+		write_record_line(r, fmt.tprintf("wheel %v %v %v %v", math.round(r.wheel_at.x), math.round(r.wheel_at.y), math.round(r.wheel.x), math.round(r.wheel.y)))
+		r.wheel = {}
+	}
+	r.merging = .None
+}
+
+@(private)
+record_merge :: proc(ui: ^UI, kind: Record_Merge) {
+	if ui.recording.merging != kind do record_flush(ui)
+	ui.recording.merging = kind
+}
+
+// Input commands are recorded as sent, once they ran (or were accepted).
+@(private)
+recorded_command :: proc(cmd: string) -> bool {
+	switch cmd {
+	case "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "wheel", "scroll", "size":
+		return true
+	}
+	return false
+}
+
+// The recording that direct input goes to: none while a command runs (the
+// command itself is recorded).
+@(private)
+live_recording :: proc(ui: ^UI) -> ^Recording {
+	return nil if ui.in_command else ui.recording
+}
+
+@(private)
+record_size :: proc(ui: ^UI) {
+	r := ui.recording
+	if r == nil || r.size == ui.size do return
+	r.size = ui.size
+	record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y)))
+}
+
+@(private)
+record_press :: proc(ui: ^UI, pos: [2]f32) {
+	r := live_recording(ui)
+	if r == nil do return
+	update(ui)
+	r.pressing, r.press_at, r.dragged = true, pos, false
+	delete(r.press_key, ui.allocator)
+	r.press_key = ""
+	if hit := hit_test(ui, pos); hit != 0 && (ui.nodes[hit].kind == .Button || ui.nodes[hit].kind == .Input) {
+		r.press_key = strings.clone(node_key(ui, hit), ui.allocator)
+	}
+}
+
+@(private)
+record_motion :: proc(ui: ^UI, pos: [2]f32) {
+	r := live_recording(ui)
+	if r == nil || !r.pressing do return
+	d := pos - r.press_at
+	if d.x * d.x + d.y * d.y > DRAG_THRESHOLD * DRAG_THRESHOLD do r.dragged = true
+}
+
+@(private)
+record_release :: proc(ui: ^UI, pos: [2]f32) {
+	r := live_recording(ui)
+	if r == nil || !r.pressing do return
+	record_motion(ui, pos) // a release away from the press is a drag, even without motion events
+	r.pressing = false
+	p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y)}
+	switch {
+	case r.dragged:
+		record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
+		record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y)))
+	case r.press_key != "":
+		record_line(ui, fmt.tprintf("click %s", quote_arg(r.press_key)))
+	case:
+		record_line(ui, fmt.tprintf("click %v %v", p.x, p.y))
+	}
+}
+
+@(private)
+record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
+	r := live_recording(ui)
+	if r == nil do return
+	if r.merging == .Wheel && r.wheel_at != pos do record_flush(ui)
+	record_merge(ui, .Wheel)
+	r.wheel_at = pos
+	r.wheel += delta
+}
+
+// A real keyboard sends a printable key both as a key and as the text it
+// types: while an input has focus, the text alone is recorded (`type`), so a
+// replay does not type it twice.
+@(private)
+record_key :: proc(ui: ^UI, key: Key, mods: Mods) {
+	r := live_recording(ui)
+	if r == nil do return
+	if is_printable_key(key) && mods & TYPING_BLOCKERS == {} && focused_input(ui) != 0 do return
+	record_merge(ui, .Keys)
+	strings.write_byte(&r.keys, ' ')
+	strings.write_string(&r.keys, key_string(key, mods))
+}
+
+@(private)
+record_text :: proc(ui: ^UI, text: string) {
+	r := live_recording(ui)
+	if r == nil || text == "" do return
+	record_merge(ui, .Typed)
+	strings.write_string(&r.typed, text)
+}
+
+// One command argument, always quoted (keys and typed text may hold spaces,
+// quotes, backslashes, tabs or newlines).
+@(private)
+quote_arg :: proc(s: string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_byte(&b, '"')
+	for ch in transmute([]u8)s {
+		switch ch {
+		case '"', '\\': strings.write_byte(&b, '\\')
+		case '\n':
+			strings.write_string(&b, `\n`)
+			continue
+		case '\t':
+			strings.write_string(&b, `\t`)
+			continue
+		}
+		strings.write_byte(&b, ch)
+	}
+	strings.write_byte(&b, '"')
+	return strings.to_string(b)
+}

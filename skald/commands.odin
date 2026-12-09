@@ -36,6 +36,8 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
                            write NAME.png (window or SEL's box) and NAME.json;
                            --labels tags each button and input with its key
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
+  record FILE              record input (window and commands) as a commands file
+  record stop              stop recording; record alone tells whether it is on
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
   css NAME                 remove stylesheet NAME
@@ -79,6 +81,16 @@ failed :: proc(format: string, args: ..any) -> Reply {
 @(private)
 execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
 	update(ui)
+	// Input commands that ran go into a recording as sent; the input they
+	// cause is not recorded again.
+	ui.in_command = true
+	defer ui.in_command = false
+	defer if ui.recording != nil && (deferred || reply.error == "") {
+		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && recorded_command(words[0]) {
+			record_line(ui, strings.trim_space(line))
+			if words[0] == "size" do ui.recording.size = ui.size // not again when the window reports it
+		}
+	}
 	trimmed := strings.trim_space(line)
 	words, werr := split_words(trimmed)
 	if werr != "" do return failed("%s", werr), false
@@ -343,6 +355,28 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		strings.write_string(&b, `,"errors":`)
 		write_errors(&b, style_errors(ui, context.temp_allocator))
 
+	case "record":
+		switch {
+		case len(args) == 1 && args[0] == "stop":
+			if ui.recording == nil do return failed("not recording"), false
+			path, n := stop_recording(ui)
+			strings.write_string(&b, `,"recording":`)
+			write_json_string(&b, path)
+			fmt.sbprintf(&b, `,"active":false,"commands":%d`, n)
+		case len(args) == 1:
+			if err := start_recording(ui, args[0]); err != "" do return failed("%s", err), false
+			strings.write_string(&b, `,"recording":`)
+			write_json_string(&b, ui.recording.path)
+			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
+		case len(args) == 0:
+			if ui.recording == nil do return failed("not recording"), false
+			strings.write_string(&b, `,"recording":`)
+			write_json_string(&b, ui.recording.path)
+			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
+		case:
+			return failed("usage: record FILE | record stop | record"), false
+		}
+
 	case "size":
 		w, h: f64
 		ok := len(args) == 2
@@ -417,9 +451,16 @@ parse_point :: proc(args: []string) -> ([2]f32, bool) {
 	return {f32(x), f32(y)}, ok1 && ok2
 }
 
+// The first node SEL matches. SEL is a CSS selector or a node key as `tree`,
+// diffs and labeled screenshots show it (`#list/row[2]`, `window`).
 @(private)
 first_match :: proc(ui: ^UI, selector: string) -> (Node, string) {
 	if selector == "" do return {}, "missing selector"
+	if is_key_path(selector) {
+		i, err := resolve_key(ui, selector)
+		if err != "" do return {}, err
+		return handle(ui, i), ""
+	}
 	nodes, err := select(ui, selector, 1, context.temp_allocator)
 	if err != "" do return {}, err
 	if len(nodes) == 0 do return {}, fmt.tprintf("no node matches '%s'", selector)
@@ -430,6 +471,13 @@ first_match :: proc(ui: ^UI, selector: string) -> (Node, string) {
 @(private)
 matches_or_all :: proc(ui: ^UI, selector: string) -> ([]Node, string) {
 	if selector == "" do return nil, ""
+	if is_key_path(selector) {
+		n, err := first_match(ui, selector)
+		if err != "" do return nil, err
+		out := make([]Node, 1, context.temp_allocator)
+		out[0] = n
+		return out, ""
+	}
 	nodes, err := select(ui, selector, 0, context.temp_allocator)
 	if err != "" do return nil, err
 	if len(nodes) == 0 do return nil, fmt.tprintf("no node matches '%s'", selector)

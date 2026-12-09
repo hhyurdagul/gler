@@ -70,6 +70,8 @@ UI :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
 	run:             Run,
+	recording:       ^Recording, // `record FILE` in progress, nil when not recording
+	in_command:      bool,       // a command is running: its input is recorded as the command
 	exit_on_failure: bool, // `APP run FILE`: a failed command sets the exit status
 	quit:            bool,
 }
@@ -146,6 +148,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
 	control_watch_stop(ui)
+	stop_recording(ui)
 	window_close(ui)
 	control_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)

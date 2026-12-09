@@ -110,6 +110,7 @@ scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 // under the pointer that can move takes it. Returns true when something
 // scrolled.
 pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
+	record_wheel(ui, pos, delta)
 	update(ui)
 	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
 		if !clips(ui, n) do continue

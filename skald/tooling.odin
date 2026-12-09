@@ -263,8 +263,8 @@ command_line :: proc(words: []string) -> string {
 	for w, k in words[1:] {
 		strings.write_byte(&b, ' ')
 		arg := w
-		// ctl may run in another directory than the app: send css paths absolute.
-		if words[0] == "css" && k == 1 do arg = absolute(w)
+		// ctl may run in another directory than the app: send file paths absolute.
+		if (words[0] == "css" && k == 1) || (words[0] == "record" && k == 0 && w != "stop") do arg = absolute(w)
 		if raw_rest || (w != "" && strings.index_any(w, " \t\"") < 0) {
 			strings.write_string(&b, arg)
 			continue
@@ -312,6 +312,13 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		if len(diff) == 0 do fmt.println("  no visible change")
 	case "node" in obj:
 		fmt.println(obj["node"].(json.String) or_else "")
+	case "recording" in obj:
+		path := obj["recording"].(json.String) or_else ""
+		if obj["active"].(json.Boolean) or_else false {
+			fmt.printfln("recording to %s (%v commands)", path, obj["commands"])
+		} else {
+			fmt.printfln("recorded %v commands to %s", obj["commands"], path)
+		}
 	case "issues" in obj:
 		fmt.println("no usability problems")
 	case "png" in obj:

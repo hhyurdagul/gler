@@ -29,6 +29,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	update(ui)
 	i := focused_input(ui)
 	if i == 0 do return false
+	record_text(ui, text)
 	end_preedit(ui)
 	clean := single_line(text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)

@@ -170,6 +170,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
 		window_sync_size(ui)
+		record_size(ui)
 	case .WINDOW_EXPOSED:
 		w.needs_redraw = true
 	}

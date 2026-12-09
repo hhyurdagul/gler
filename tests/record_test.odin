@@ -1,0 +1,137 @@
+package skald_tests
+
+import "core:fmt"
+import "core:math"
+import "core:os"
+import "core:strings"
+import "core:sys/posix"
+import "core:testing"
+import sk "../skald"
+
+@(private = "file")
+FORM_CSS :: `
+#root { flex: 1; align-items: flex-start; gap: 8px; padding: 8px }
+#name { width: 160px }
+#note { height: 30px }
+`
+
+@(private = "file")
+form_ui :: proc(commands := "", commands_name := "") -> ^sk.UI {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands = commands, commands_name = commands_name})
+	sk.add_stylesheet(ui, "app.css", FORM_CSS)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input(id = "name", placeholder = "Name"),
+		sk.button("Save", Msg.Inc, id = "save"),
+		sk.text("Some note text", id = "note"),
+		sk.row(children = {sk.button("Other", Msg.Dec)}),
+	}))
+	sk.update(ui)
+	return ui
+}
+
+// Typing as a keyboard does: the key, then the character it types.
+@(private = "file")
+keyboard_type :: proc(ui: ^sk.UI, text: string) {
+	for ch in text {
+		key, _, _ := sk.parse_key(fmt.tprintf("%c", ch | 0x20))
+		sk.key_down(ui, key, {.Shift} if ch >= 'A' && ch <= 'Z' else {})
+		sk.text_input(ui, fmt.tprintf("%c", ch))
+	}
+}
+
+@(test)
+recording_turns_input_into_a_replayable_commands_file :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-%d.txt", posix.getpid())
+	defer os.remove(path)
+
+	ui := form_ui()
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	sk.click(ui, sk.find(ui, "name"))
+	keyboard_type(ui, "Ada")
+	sk.key_down(ui, .Backspace)
+	keyboard_type(ui, "a")
+	sk.key_down(ui, .Tab)
+	sk.key_down(ui, .Enter)
+	note := sk.rect(ui, sk.find(ui, "note"))
+	sk.pointer_down(ui, {note.x + 2, note.y + 8})                     // drag-select the note
+	sk.pointer_up(ui, {note.x + 40, note.y + 8})
+	sk.pointer_wheel(ui, {50, 50}, {0, 40})                          // nothing scrolls, still input
+	sk.pointer_wheel(ui, {50, 50}, {0, 40})
+	sk.click(ui, sk.children(ui, sk.children(ui, sk.find(ui, "root"))[3])[0]) // no id: a key path
+	_, n := sk.stop_recording(ui)
+	clicks := 0
+	for ev in sk.poll(ui) do if ev.kind == .Action do clicks += 1
+	sk.destroy(ui)
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	want := fmt.tprintf(`# Recorded by skald; replay with: APP run FILE
+size 300 200
+click "#name"
+type "Ada"
+key backspace
+type "a"
+key tab enter
+down %v %v
+up %v %v
+wheel 50 50 0 80
+click "#root/row[0]/button[0]"
+`, note.x + 2, math.round(note.y + 8), note.x + 40, math.round(note.y + 8))
+	testing.expect_value(t, string(data), want)
+	testing.expect_value(t, n, 10) // the first is the window size
+
+	// Replaying the file does the same: same value, same two button presses.
+	replay := form_ui(string(data), "replay.txt")
+	defer sk.destroy(replay)
+	replayed := 0
+	for sk.wait(replay) do for ev in sk.poll(replay) do if ev.kind == .Action do replayed += 1
+	testing.expect_value(t, sk.run_failure(replay), "")
+	testing.expect_value(t, sk.get_text(replay, sk.find(replay, "name")), "Ada")
+	testing.expect_value(t, replayed, clicks)
+	testing.expect_value(t, clicks, 2)
+}
+
+@(test)
+recording_keeps_commands_as_sent :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-cmd-%d.txt", posix.getpid())
+	defer os.remove(path)
+	commands := fmt.tprintf(`record %s
+fill #name "Bob \"B\""
+expect #name "Bob \"B\""
+click "#root/button[0]"
+tree
+record stop
+record stop
+`, path)
+	ui := form_ui(commands, "cmds.txt")
+	defer sk.destroy(ui)
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "cmds.txt:7: record stop: not recording")
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	// fill's own keys and text are not recorded again; expect and tree are not input.
+	lines := strings.split_lines(strings.trim_space(string(data)), context.temp_allocator)
+	testing.expect_value(t, len(lines), 4)
+	if len(lines) == 4 {
+		testing.expect_value(t, lines[2], `fill #name "Bob \"B\""`)
+		testing.expect_value(t, lines[3], `click "#root/button[0]"`)
+	}
+}
+
+@(test)
+node_keys_work_as_selectors :: proc(t: ^testing.T) {
+	ui := form_ui(`click "#root/row[0]/button[0]"
+expect "#root/text[0]" "Some note text"
+expect window
+click "#root/row[3]"
+`, "keys.txt")
+	defer sk.destroy(ui)
+	decs := 0
+	for sk.wait(ui) {
+		for ev in sk.poll(ui) {
+			msg, ok := sk.action(ev, Msg)
+			if ok && msg == .Dec do decs += 1
+		}
+	}
+	testing.expect_value(t, decs, 1)
+	testing.expect_value(t, sk.run_failure(ui), `keys.txt:4: click "#root/row[3]": no node matches '#root/row[3]'`)
+}

@@ -3,6 +3,7 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:strconv"
 import "core:strings"
 import css "css"
 
@@ -147,6 +148,52 @@ node_key :: proc(ui: ^UI, i: u32) -> string {
 	index := 0
 	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if ui.nodes[s].kind == kind do index += 1
 	return fmt.tprintf("%s/%s[%d]", node_key(ui, ui.nodes[i].parent), KIND_NAMES[kind], index)
+}
+
+// A node key, not a CSS selector: CSS selectors never contain '/'.
+@(private)
+is_key_path :: proc(s: string) -> bool {
+	return s == "window" || strings.contains_rune(s, '/')
+}
+
+// The node with key `key` (see node_key).
+@(private)
+resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
+	parts := strings.split(key, "/", context.temp_allocator)
+	i: u32
+	switch {
+	case parts[0] == "window":
+		i = ui.root
+	case strings.has_prefix(parts[0], "#"):
+		id, ok := ui.ids[parts[0][1:]]
+		if !ok do return 0, fmt.tprintf("no node matches '%s'", parts[0])
+		i = id
+	case:
+		return 0, fmt.tprintf("bad key '%s': starts with #id or window", key)
+	}
+	for part in parts[1:] {
+		open := strings.index_byte(part, '[')
+		if open < 0 || !strings.has_suffix(part, "]") do return 0, fmt.tprintf("bad key '%s': '%s' is not kind[n]", key, part)
+		name, num := part[:open], part[open + 1:len(part) - 1]
+		kind, known := Kind(0), false
+		for k_name, k in KIND_NAMES do if k_name == name {
+			kind, known = k, true
+		}
+		n, num_ok := strconv.parse_int(num)
+		if !known || !num_ok || n < 0 do return 0, fmt.tprintf("bad key '%s': '%s' is not kind[n]", key, part)
+		next: u32
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].kind != kind do continue
+			if n == 0 {
+				next = c
+				break
+			}
+			n -= 1
+		}
+		if next == 0 do return 0, fmt.tprintf("no node matches '%s'", key)
+		i = next
+	}
+	return i, ""
 }
 
 // One snapshot line for node `i`.

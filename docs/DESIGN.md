@@ -125,6 +125,12 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Labeled screenshots** (`render(ui, labels = true)`, `screenshot NAME
   --labels`): an overlay drawn after the tree outlines every visible button
   and input and tags it with its key, so an image maps straight to selectors.
+- **Recording** (`start_recording`, the `record` command): hooks at the top
+  of the public input procs write commands as input arrives (merging runs of
+  typing, keys and wheel steps), so window input and API-driven input record
+  the same way. While a command runs, its input is not recorded: the command
+  line itself is. Buttons and inputs are recorded by node key; node keys are
+  accepted wherever a selector is.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.

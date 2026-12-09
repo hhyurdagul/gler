@@ -84,6 +84,9 @@ caused, so `diff` includes what the app changed in response.
   `"row > button:last-child"`. Commands use its first match in document
   order. Quote selectors with spaces, except for `tree`, `dump` and
   `explain`, which take the rest of the line as the selector.
+- `SEL` can also be a node key as `tree`, diffs and labeled screenshots show
+  it: `#item-2/button[0]` (the first button child of `#item-2`) or `window`.
+  A key names exactly one node.
 - In command files, blank lines and lines starting with `#` are skipped (`#`
   in the middle of a line is a selector).
 
@@ -116,6 +119,8 @@ caused, so `diff` includes what the app changed in response.
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window |
 | `quit` | | Makes the app's `sk.wait` return false |
+| `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
+| `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
 
 ### Usability checks
 
@@ -192,6 +197,27 @@ An input shows its value, then the placeholder; the focused input adds
 `caret=N` or `selection=A-B`, counted in characters. A text node with
 selected text shows `selection=A-B`; select with the mouse commands
 (`down X Y`, `move X Y`, `up`), and `key primary+c` copies it.
+
+### Recording
+
+`record FILE` turns what happens next into a commands file that `APP run
+FILE` replays: what a person does in the window, input through the public
+input procs, and input commands from `ctl` or a file (as sent; the input a
+command causes is not recorded twice). The file starts with `size W H`.
+
+| Input | Recorded as |
+|---|---|
+| Click on a button or input | `click "KEY"`, by node key, so replays survive layout changes |
+| Other click | `click X Y` |
+| Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |
+| Typed text | `type "TEXT"` (one line per run of typing) |
+| Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
+| Wheel | `wheel X Y DX DY` (steps at one point summed) |
+| Window resize | `size W H` |
+
+Not recorded: hover-only pointer moves, IME compositions in progress (the
+committed text is), click counts (a double click replays as two clicks).
+Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
 
 ### Frames
 

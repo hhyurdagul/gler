@@ -38,6 +38,7 @@ CLICK_RESULT_NAMES := [Click_Result]string {
 }
 
 pointer_move :: proc(ui: ^UI, pos: [2]f32) {
+	record_motion(ui, pos)
 	update(ui)
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
@@ -50,6 +51,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // removes focus. Pressing a selectable text node starts a text selection;
 // pressing anywhere else drops it.
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
+	record_press(ui, pos)
 	pointer_move(ui, pos)
 	target := hit_test(ui, pos)
 	ui.pressed = target
@@ -73,6 +75,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 }
 
 pointer_up :: proc(ui: ^UI, pos: [2]f32) {
+	record_release(ui, pos)
 	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
 	pointer_move(ui, pos)
 	target := actionable(ui, hit_test(ui, pos))
@@ -89,6 +92,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 // focused button; any other key becomes a Key event for the app.
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
+	record_key(ui, key, mods)
 	f := ui.focused
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
