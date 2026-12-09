@@ -39,6 +39,13 @@ UI :: struct {
 	dirty:        Dirty_Set,
 	frame:        u64,
 	draw:         [dynamic]Draw_Cmd,
+
+	pointer:      [2]f32,
+	pressed:      u32, // node under the pointer when the button went down
+	events:       [dynamic]Event,
+
+	server:       Server,
+	quit:         bool,
 }
 
 create :: proc(config: Config, allocator := context.allocator) -> ^UI {
@@ -59,6 +66,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.sheets = make([dynamic]Sheet)
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
+	ui.events = make([dynamic]Event)
 	ui.var_reported = make(map[rawptr]struct{})
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
@@ -68,11 +76,13 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
+	if !config.no_socket do server_open(ui)
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
+	server_close(ui)
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive in ui.nodes[i].flags do free_node_data(ui, u32(i))
 	}
@@ -86,6 +96,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.var_errors)
 	delete(ui.var_reported)
 	delete(ui.draw)
+	delete(ui.events)
 	delete(ui.config.title)
 	delete(ui.config.socket_path)
 	free(ui)

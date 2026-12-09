@@ -1,0 +1,254 @@
+package skald
+
+import "base:runtime"
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import css "css"
+
+// One node as an agent sees it. Strings are copies, so a snapshot stays valid
+// after the tree changes.
+Snap_Node :: struct {
+	key:     string, // "#id", or a path like "#root/row[1]" for nodes without an id
+	depth:   int,
+	kind:    Kind,
+	classes: []string,
+	text:    string,
+	states:  Snap_States,
+	action:  string,
+	rect:    [4]i32, // x, y, w, h (rounded)
+}
+
+Snap_State :: enum u8 {
+	Hidden,
+	Disabled,
+	Hover,
+	Active,
+	Focus,
+}
+Snap_States :: bit_set[Snap_State; u8]
+
+SNAP_STATE_NAMES := [Snap_State]string {
+	.Hidden   = "hidden",
+	.Disabled = "disabled",
+	.Hover    = "hover",
+	.Active   = "active",
+	.Focus    = "focus",
+}
+
+// Captures the tree after bringing it up to date.
+take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
+	update(ui)
+	out := make([dynamic]Snap_Node, allocator)
+	snap_node(ui, ui.root, "window", 0, false, &out, allocator)
+	return out[:]
+}
+
+@(private)
+snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, allocator: runtime.Allocator) {
+	flags := ui.nodes[i].flags
+	is_hidden := parent_hidden || ui.nodes[i].style.display == .None
+	states: Snap_States
+	if is_hidden do states += {.Hidden}
+	if .Disabled in flags do states += {.Disabled}
+	// :hover and :active apply to ancestors too (CSS); report only the deepest node to keep diffs readable.
+	child_flags: Node_Flags
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do child_flags += ui.nodes[c].flags
+	if .Hover in flags && .Hover not_in child_flags do states += {.Hover}
+	if .Active in flags && .Active not_in child_flags do states += {.Active}
+	if .Focus in flags do states += {.Focus}
+	r := ui.nodes[i].rect
+	classes := make([]string, len(ui.nodes[i].classes), allocator)
+	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
+	append(out, Snap_Node {
+		key = key,
+		depth = depth,
+		kind = ui.nodes[i].kind,
+		classes = classes,
+		text = strings.clone(ui.nodes[i].text, allocator),
+		states = states,
+		action = ui.nodes[i].action.name,
+		rect = {i32(math.round(r.x)), i32(math.round(r.y)), i32(math.round(r.w)), i32(math.round(r.h))},
+	})
+
+	counts: [Kind]int
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		kind := ui.nodes[c].kind
+		child_key: string
+		if ui.nodes[c].id != "" {
+			child_key = strings.concatenate({"#", ui.nodes[c].id}, allocator)
+		} else {
+			child_key = fmt.aprintf("%s/%s[%d]", key, KIND_NAMES[kind], counts[kind], allocator = allocator)
+		}
+		counts[kind] += 1
+		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
+	}
+}
+
+// The snapshot as an indented text tree:
+//
+//	window "Counter" 360x220 frame=3
+//	  col #root [0,0 360x220]
+//	    button #inc "+" hover action=Increment [196,128 48x35]
+snapshot_text :: proc(ui: ^UI, allocator := context.allocator) -> string {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
+	nodes := take_snapshot(ui, context.temp_allocator)
+	b := strings.builder_make(allocator)
+	fmt.sbprintf(&b, "window %q %vx%v frame=%v\n", ui.config.title, nodes[0].rect[2], nodes[0].rect[3], ui.frame)
+	for n in nodes[1:] {
+		for _ in 0 ..< n.depth do strings.write_string(&b, "  ")
+		write_snap_line(&b, n)
+		strings.write_byte(&b, '\n')
+	}
+	return strings.to_string(b)
+}
+
+@(private)
+write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
+	strings.write_string(b, KIND_NAMES[n.kind])
+	if strings.has_prefix(n.key, "#") {
+		strings.write_byte(b, ' ')
+		strings.write_string(b, n.key)
+	}
+	for c in n.classes {
+		strings.write_string(b, " .")
+		strings.write_string(b, c)
+	}
+	if n.kind == .Text || n.kind == .Button do fmt.sbprintf(b, " %q", n.text)
+	for s in n.states {
+		strings.write_byte(b, ' ')
+		strings.write_string(b, SNAP_STATE_NAMES[s])
+	}
+	if n.action != "" do fmt.sbprintf(b, " action=%s", n.action)
+	fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])
+}
+
+// Human-readable changes between two snapshots, one per line.
+diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocator) -> []string {
+	out := make([dynamic]string, allocator)
+	old := make(map[string]int, context.temp_allocator)
+	for n, i in before do old[n.key] = i
+	seen := make(map[string]struct{}, context.temp_allocator)
+
+	for n in after {
+		seen[n.key] = {}
+		i, existed := old[n.key]
+		if !existed {
+			b := strings.builder_make(allocator)
+			strings.write_string(&b, "added ")
+			write_snap_line(&b, n)
+			if !strings.has_prefix(n.key, "#") do fmt.sbprintf(&b, " at %s", n.key)
+			append(&out, strings.to_string(b))
+			continue
+		}
+		o := before[i]
+		if o.text != n.text do append(&out, fmt.aprintf("%s text %q → %q", n.key, o.text, n.text, allocator = allocator))
+		for s in n.states - o.states do append(&out, fmt.aprintf("%s +%s", n.key, SNAP_STATE_NAMES[s], allocator = allocator))
+		for s in o.states - n.states do append(&out, fmt.aprintf("%s -%s", n.key, SNAP_STATE_NAMES[s], allocator = allocator))
+		if !same_strings(o.classes, n.classes) {
+			append(&out, fmt.aprintf("%s class %q → %q", n.key, strings.join(o.classes, " ", context.temp_allocator), strings.join(n.classes, " ", context.temp_allocator), allocator = allocator))
+		}
+		if o.action != n.action do append(&out, fmt.aprintf("%s action %s → %s", n.key, o.action, n.action, allocator = allocator))
+		if o.rect != n.rect {
+			append(&out, fmt.aprintf("%s rect [%v,%v %vx%v] → [%v,%v %vx%v]", n.key, o.rect[0], o.rect[1], o.rect[2], o.rect[3], n.rect[0], n.rect[1], n.rect[2], n.rect[3], allocator = allocator))
+		}
+	}
+	for n in before {
+		if n.key not_in seen do append(&out, fmt.aprintf("removed %s", n.key, allocator = allocator))
+	}
+	return out[:]
+}
+
+@(private)
+same_strings :: proc(a, b: []string) -> bool {
+	if len(a) != len(b) do return false
+	for s, i in a do if s != b[i] do return false
+	return true
+}
+
+// Explains how `node` got its style and box: matched rules in cascade order,
+// the declaration behind each property, inherited values and the box model.
+explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #caller_location) -> string {
+	i := index_of(ui, node, loc)
+	update(ui)
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
+
+	// Rebuild the custom-property environment along the ancestor chain.
+	chain := make([dynamic]u32, context.temp_allocator)
+	for n := ui.nodes[i].parent; n != 0; n = ui.nodes[n].parent do append(&chain, n)
+	env := new(Var_Env, context.temp_allocator)
+	#reverse for a in chain {
+		next := new(Var_Env, context.temp_allocator)
+		p := ui.nodes[a].parent
+		parent_style := ui.nodes[p].style if p != 0 else Style{}
+		cascade_node(ui, a, &parent_style if p != 0 else nil, env, next, nil)
+		env = next
+	}
+	track: [Prop]Winner
+	own_env: Var_Env
+	p := ui.nodes[i].parent
+	parent_style := ui.nodes[p].style if p != 0 else Style{}
+	cascade_node(ui, i, &parent_style if p != 0 else nil, env, &own_env, &track)
+
+	matches := make([dynamic]Match, context.temp_allocator)
+	collect_matches(ui, i, &matches)
+
+	b := strings.builder_make(allocator)
+	snap := make([dynamic]Snap_Node, context.temp_allocator)
+	key := strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator) if ui.nodes[i].id != "" else "(no id)"
+	snap_node(ui, i, key, 0, hidden(ui, i), &snap, context.temp_allocator)
+	write_snap_line(&b, snap[0])
+	strings.write_string(&b, "\n\nrules, lowest to highest priority:\n")
+	last_rule: ^css.Selector
+	for m in matches {
+		if m.selector == last_rule do continue
+		last_rule = m.selector
+		fmt.sbprintf(&b, "  %s:%d  %s\n", m.sheet.name, m.selector.compounds[0].line, m.selector.text)
+	}
+
+	strings.write_string(&b, "\ndeclarations in effect:\n")
+	shown := make(map[^css.Declaration]struct{}, context.temp_allocator)
+	for w in track {
+		if w.decl == nil || w.decl in shown do continue
+		shown[w.decl] = {}
+		important := " !important" if w.decl.important else ""
+		fmt.sbprintf(&b, "  %s: %s%s  (%s:%d %s)\n", w.decl.name, w.decl.value_text, important, w.sheet, w.decl.line, w.selector)
+	}
+
+	s := ui.nodes[i].style
+	strings.write_string(&b, "\ncomputed:\n")
+	fmt.sbprintf(&b, "  color %s, background %s, border %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), color_hex(s.border_color), s.opacity)
+	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v\n", ui.fonts.families[int(s.font)].name, s.font_weight, s.font_size, s.text_align)
+	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(s.flex_basis), s.align_self)
+	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
+
+	r := ui.nodes[i].rect
+	edges := edge_sum(&s)
+	strings.write_string(&b, "\nbox:\n")
+	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(s.margin), sides(s.border_width), sides(s.padding), r.w - edges.x, r.h - edges.y)
+	fit := ui.nodes[i].fit
+	fmt.sbprintf(&b, "  preferred %vx%v, content-based %vx%v\n", fit.x, fit.y, ui.nodes[i].content_fit.x, ui.nodes[i].content_fit.y)
+	return strings.to_string(b)
+}
+
+@(private)
+color_hex :: proc(c: Color) -> string {
+	if c[3] == 255 do return fmt.tprintf("#%02x%02x%02x", c[0], c[1], c[2])
+	return fmt.tprintf("#%02x%02x%02x%02x", c[0], c[1], c[2], c[3])
+}
+
+@(private)
+sides :: proc(v: [4]f32) -> string {
+	return fmt.tprintf("%v %v %v %v", v[0], v[1], v[2], v[3])
+}
+
+@(private)
+length_string :: proc(l: Length) -> string {
+	switch l.unit {
+	case .Auto:    return "auto"
+	case .Px:      return fmt.tprintf("%vpx", l.value)
+	case .Percent: return fmt.tprintf("%v%%", l.value)
+	case .Em:      return fmt.tprintf("%vem", l.value)
+	}
+	return "?"
+}

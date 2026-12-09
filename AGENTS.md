@@ -66,6 +66,14 @@ make counter cli
   is the default (`no_socket`, not `socket`).
 - `or_continue` works on `(T, bool)` returns; enum `switch` must be exhaustive
   unless `#partial`.
+- `core:fmt` also accepts `{}` placeholders: write literal braces in format
+  strings as `{{` and `}}` (see the JSON replies in `skald/server.odin`).
+- `#soa` arrays: read and write fields (`ui.nodes[i].rect = r`); don't take the
+  address of a whole element.
+- Polymorphic procedures are only type-checked when instantiated; `-vet`
+  flags imports used only inside them unless marked `@(require)`.
+- Anything a deferred protocol reply keeps (pending results) must outlive the
+  request's temp memory: use static strings or the pending arena.
 - Search the web or read the stdlib source for anything newer than this list.
 
 ## Workflow

@@ -67,7 +67,14 @@ requested.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
 - **Loop**: the app owns it. `wait` updates dirty stages, answers socket
   requests, then blocks until there is input or a command; `poll` returns the
-  events produced since the last `wait`.
+  events produced since the last `wait`. Headless without a socket, `wait`
+  returns false at once (nothing could ever happen).
+- **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
+  testing, so `:hover`/`:active` and covered or disabled targets behave as
+  with a real mouse. A socket `click` calls the same `click`.
+- **Agent replies wait for the app**: an input request records a snapshot,
+  injects the input and returns from `wait` with the events; the reply (with
+  the diff) is sent at the start of the next `wait`, after the app reacted.
 
 ```odin
 for sk.wait(ui) {
@@ -133,13 +140,14 @@ Newline-delimited JSON over a Unix socket, on by default. Spec:
 
 | Step | Scope | Status |
 |---|---|---|
-| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, socket protocol, CLI | in progress |
+| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, socket protocol, CLI | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
 | 3 | Keyboard focus, text input, IME, clipboard | planned |
 | 4 | Protocol: typing, scrolling, set-of-marks screenshots, record/replay, MCP server | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
-Known step-1 simplifications: whole-stage recompute on change, no text
-wrapping or shaping, no `overflow`/clipping, no transitions, Unix sockets only
-(Windows transport comes with step 2).
+Known step-1 simplifications: whole-stage recompute on change (and a full
+redraw list per update), no text wrapping or shaping, no `overflow`/clipping,
+no transitions, Unix sockets only (Windows transport comes with step 2), the
+frame counter advances on every recompute even when nothing visible changed.
