@@ -48,9 +48,12 @@
               sdl3
               vulkan-loader
             ];
+            # SKALD_RPATH is baked into binaries by the Makefile, so apps built
+            # here also run from a plain terminal.
             shellHook = ''
               export ODIN_ROOT=${odinRoot}/
-              export LD_LIBRARY_PATH=${pkgs.lib.makeLibraryPath runtimeLibs}''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+              export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
+              export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';
           };
         });

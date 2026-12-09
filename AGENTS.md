@@ -6,7 +6,8 @@ for stylesheets and for driving apps (commands from stdin or files).
 
 ## Environment
 
-Everything runs inside the Nix dev shell:
+Builds run inside the Nix dev shell. With direnv it loads by itself when you
+`cd` into the repo (`.envrc` has `use flake`; run `direnv allow` once):
 
 ```sh
 nix develop            # odin (+ wgpu-native), ols, make, SDL3, Vulkan loader
@@ -14,8 +15,10 @@ nix develop -c make check
 ```
 
 The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
-`vendor:wgpu` bindings expect, and `LD_LIBRARY_PATH` for SDL3 and the Vulkan
-loader. Outside the shell, a built app finds no GPU adapter on NixOS.
+`vendor:wgpu` bindings expect (linked statically), `LD_LIBRARY_PATH`, and
+`SKALD_RPATH`. The Makefile bakes `SKALD_RPATH` into built apps as their
+runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3
+and the Vulkan loader in the Nix store).
 
 ## Commands
 
