@@ -121,6 +121,9 @@ caused, so `diff` includes what the app changed in response.
 | `quit` | | Makes the app's `sk.wait` return false |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
+| `clock` | `clock`, `paused` | The UI clock in ms and whether it is paused |
+| `clock pause` \| `clock run` | `clock`, `paused` | Stops the clock / lets it follow real time again from where it stands |
+| `clock step MS` | `clock`, `paused` | Pauses the clock and moves it forward MS ms |
 
 ### Usability checks
 
@@ -218,6 +221,15 @@ command causes is not recorded twice). The file starts with `size W H`.
 Not recorded: hover-only pointer moves, IME compositions in progress (the
 committed text is), click counts (a double click replays as two clicks).
 Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
+
+### Time
+
+The UI has its own clock; caret blinking reads it. With a window it follows
+real time; without one (`--headless`, `run FILE`, tests) it starts paused at
+0, so the caret is always in its visible phase and screenshots repeat
+exactly. In a window, `clock pause` freezes the blink where it is and each
+`clock step 500` flips it. Typing or moving the caret restarts the blink
+with the caret on.
 
 ### Frames
 

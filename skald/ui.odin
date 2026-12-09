@@ -66,6 +66,10 @@ UI :: struct {
 	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
 	redo:           [dynamic]Undo_Step,
 	last_edit:      Edit_Kind,
+	clock:          Clock,
+	caret_key:      Caret_Key, // what the caret blink last restarted for
+	caret_since:    i64,       // clock ms when it restarted
+	caret_on:       bool,      // the caret is in its visible phase
 
 	control:         Control,
 	pending:         [dynamic]Pending,
@@ -141,6 +145,8 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 		}
 	}
 	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
+	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
+	ui.caret_on = true
 	if ui.config.commands != "" do run_begin(ui)
 	return ui
 }

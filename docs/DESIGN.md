@@ -232,8 +232,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 ## Determinism rules
 
 - Bundled fonts only; no system font lookup in headless mode.
-- No wall-clock time in style, layout or paint. Animations (later) run on a
-  virtual clock that commands can step.
+- No wall-clock time in style, layout or paint: they read the UI clock
+  (`clock_ms`), which follows real time only with a window. Without one it
+  starts paused at 0 and moves only with `clock step MS`, so caret blink (and
+  animations, later) render the same on every run.
 - Every reply that describes the UI carries the frame number it reflects.
 
 ## Roadmap
@@ -243,7 +245,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
 | 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
-| 4 | Commands: `wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording | planned |
+| 4 | Scroll containers (`overflow`, `wheel`, `scroll`), usability checks (`check`), labeled screenshots, recording (`record`), virtual clock (`clock`) and caret blink | done |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 

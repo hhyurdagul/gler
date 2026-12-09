@@ -376,6 +376,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 // tests. Returns false when no GPU is available.
 render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, bool) {
 	update(ui)
+	caret_tick(ui)
 	g: Gpu
 	if gpu_start(&g, ui.config.gpu, nil, nil, context.temp_allocator) != "" do return {}, false
 	defer gpu_destroy(&g)

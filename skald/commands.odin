@@ -38,6 +38,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
   record FILE              record input (window and commands) as a commands file
   record stop              stop recording; record alone tells whether it is on
+  clock                    the UI clock (ms) and whether it is paused
+  clock pause | run        stop the clock / let it follow real time again
+  clock step MS            pause the clock and move it forward MS ms (caret blink, ...)
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
   css NAME                 remove stylesheet NAME
@@ -376,6 +379,22 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		case:
 			return failed("usage: record FILE | record stop | record"), false
 		}
+
+	case "clock":
+		switch {
+		case len(args) == 0:
+		case len(args) == 1 && args[0] == "pause":
+			pause_clock(ui)
+		case len(args) == 1 && args[0] == "run":
+			run_clock(ui)
+		case len(args) == 2 && args[0] == "step":
+			ms, ok := strconv.parse_i64(args[1])
+			if !ok || ms < 0 do return failed("usage: clock step MS (MS >= 0)"), false
+			step_clock(ui, ms)
+		case:
+			return failed("usage: clock | clock pause | clock run | clock step MS"), false
+		}
+		fmt.sbprintf(&b, `,"clock":%d,"paused":%v`, clock_ms(ui), ui.clock.paused)
 
 	case "size":
 		w, h: f64

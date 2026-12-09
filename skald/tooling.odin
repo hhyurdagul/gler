@@ -319,6 +319,8 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		} else {
 			fmt.printfln("recorded %v commands to %s", obj["commands"], path)
 		}
+	case "clock" in obj:
+		fmt.printfln("clock %v ms (%s)", obj["clock"], "paused" if obj["paused"].(json.Boolean) or_else false else "running")
 	case "issues" in obj:
 		fmt.println("no usability problems")
 	case "png" in obj:

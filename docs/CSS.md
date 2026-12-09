@@ -95,7 +95,7 @@ fallback is reported once and the declaration is skipped.
 | `outline-style` | `none` \| `solid` | Default `none` |
 | `outline-color` | color | Defaults to `currentcolor` |
 | `outline-offset` | length, may be negative | Gap between the border box and the outline |
-| `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it) |
+| `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
 | `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children to its padding box and becomes a scroll container. `auto`/`scroll` scroll with the wheel and PageUp/PageDown; `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. No scrollbars are drawn yet |

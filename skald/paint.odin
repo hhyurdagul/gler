@@ -157,7 +157,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		b := x_at(ui, i, text, start + len(ui.preedit), x0, scale)
 		append(out, Draw_Rect{rect = snap(Rect{a, baseline + thin, b - a, thin}), fill = s.color, opacity = opacity})
 	}
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
 		append(out, Draw_Rect{rect = Rect{cx, math.round(top), thin, math.round(lh)}, fill = s.caret_color, opacity = opacity})
 	}
@@ -304,6 +304,7 @@ device_borders :: proc(b: [4]f32, scale: f32) -> [4]f32 {
 // With `labels`, buttons and inputs are outlined and tagged with their keys.
 render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> raster.Canvas {
 	update(ui)
+	caret_tick(ui)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
 	if labels do paint_labels(ui, &draw)

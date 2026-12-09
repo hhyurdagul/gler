@@ -90,6 +90,7 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 window_present :: proc(ui: ^UI) {
 	w := &ui.window
 	window_sync_text_input(ui)
+	if caret_tick(ui) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
 	paint_tree(ui, w.scale, &ui.draw)
 	if gpu_present(&w.gpu, ui.draw[:]) {
@@ -128,12 +129,17 @@ window_sync_text_input :: proc(ui: ^UI) {
 	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])
 }
 
-// Sleeps until window input or a control socket wake-up, then handles every
-// pending event. Returns true when the app has events to handle.
+// Sleeps until window input, a control socket wake-up or the next caret
+// blink, then handles every pending event. Returns true when the app has
+// events to handle.
 @(private)
 window_wait :: proc(ui: ^UI) -> bool {
 	e: SDL.Event
-	if !SDL.WaitEvent(&e) do return false
+	if next := caret_next_blink(ui); next >= 0 {
+		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink
+	} else if !SDL.WaitEvent(&e) {
+		return false
+	}
 	window_handle_event(ui, &e)
 	for SDL.PollEvent(&e) do window_handle_event(ui, &e)
 	return len(ui.events) > 0
