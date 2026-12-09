@@ -1,8 +1,8 @@
 # Working on Skald
 
 Skald is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
-changing architecture; `docs/CSS.md` and `docs/CONTROL.md` are the contracts
-for stylesheets and for driving apps (control commands and scripts).
+changing architecture; `docs/CSS.md` and `docs/DRIVING.md` are the contracts
+for stylesheets and for driving apps (commands and playbooks).
 
 ## Environment
 
@@ -20,26 +20,26 @@ nix develop -c make check
 | `make check` | Type-check every package with `-vet -strict-style` |
 | `make test` | Run `tests/` |
 | `make counter` | Build `build/counter` |
-| `make shots` | Play `examples/counter/smoke.txt` headless; PNG + layout JSON in `shots/` |
+| `make play` | Run `examples/counter/smoke.play` without a window; PNG + layout JSON in `snaps/` |
 
-Every Skald app drives itself, no extra tool (`./build/counter ctl help`):
+Every Skald app drives itself, no extra tool (`./build/counter send help`):
 
 ```sh
 make counter
-./build/counter serve &                 # headless, control endpoint on
-./build/counter ctl tree                # the UI as text
-./build/counter ctl click '#inc'        # what changed
-./build/counter ctl explain '#inc'      # why it looks like that
-./build/counter ctl shot /tmp/counter   # /tmp/counter.png + .json
-./build/counter ctl quit
-./build/counter shot examples/counter/smoke.txt   # scripted, deterministic
+./build/counter headless &              # no window, listening for commands
+./build/counter send outline            # the UI as text
+./build/counter send click '#inc'       # what changed
+./build/counter send explain '#inc'     # why it looks like that
+./build/counter send snap /tmp/counter  # /tmp/counter.png + .layout.json
+./build/counter send stop
+./build/counter play examples/counter/smoke.play   # playbook, deterministic
 ```
 
 ## Layout
 
 - `skald/` public API and core stages; `skald/css/` parser; `skald/raster/`
   CPU rasterizer.
-- `examples/` apps (each with scripts). `tests/` black-box tests.
+- `examples/` apps (each with playbooks). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts (embedded with `#load`).
 
 ## Conventions
@@ -49,13 +49,13 @@ make counter
 - Nodes are `Node` handles into `UI.nodes` (`#soa`). Never store pointers into
   the store; it reallocates.
 - Every tree or state change goes through the procedures in `skald/node.odin`
-  or `skald/input.odin` so dirty bits and control replies stay correct.
+  or `skald/input.odin` so dirty bits and command replies stay correct.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
 - New CSS properties: add parsing and computing in `skald/style.odin`, list
   them in `docs/CSS.md`, add a test in `tests/style_test.odin`.
-- New control commands: implement in `execute` (`skald/control.odin`), add
-  them to `COMMANDS_HELP` and `docs/CONTROL.md`, add a test in
+- New commands: implement in `execute` (`skald/commands.odin`), add them to
+  `COMMANDS_HELP` and `docs/DRIVING.md`, add a test in
   `tests/protocol_test.odin`.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.
@@ -76,7 +76,7 @@ make counter
   address of a whole element.
 - Polymorphic procedures are only type-checked when instantiated; `-vet`
   flags imports used only inside them unless marked `@(require)`.
-- Anything a deferred control reply keeps (pending results) must outlive the
+- Anything a deferred command reply keeps (pending outcomes) must outlive the
   command's temp memory: use static strings or the pending arena.
 - Search the web or read the stdlib source for anything newer than this list.
 

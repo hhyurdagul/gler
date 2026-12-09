@@ -9,7 +9,7 @@ import "core:sys/posix"
 
 // <$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/<program>.sock
 @(private)
-default_endpoint :: proc() -> string {
+default_socket_path :: proc() -> string {
 	dir := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
 	if dir == "" do dir = strings.trim_right(os.get_env("TMPDIR", context.temp_allocator), "/")
 	if dir == "" do dir = "/tmp"
@@ -19,15 +19,15 @@ default_endpoint :: proc() -> string {
 
 // Listens on the Unix socket at `path`, which must not be in use by a live app.
 @(private)
-server_open :: proc(ui: ^UI, path: string) -> bool {
+listener_open :: proc(ui: ^UI, path: string) -> bool {
 	addr, ok := socket_address(path)
 	if !ok {
-		fmt.eprintfln("skald: control endpoint path too long: %s", path)
+		fmt.eprintfln("skald: socket path too long: %s", path)
 		return false
 	}
 	if fd, live := dial(path); live {
 		posix.close(fd)
-		fmt.eprintfln("skald: another app is already listening on %s (pass --control PATH)", path)
+		fmt.eprintfln("skald: another app is already listening on %s (pass --listen PATH)", path)
 		return false
 	}
 	if dir := os.dir(path); dir != "" {
@@ -49,21 +49,21 @@ server_open :: proc(ui: ^UI, path: string) -> bool {
 	posix.chmod(cpath, {.IRUSR, .IWUSR}) // only this user may drive the app
 	set_nonblocking(fd)
 
-	s := &ui.server
+	s := &ui.listener
 	s.active = true
-	s.listen = i32(fd)
+	s.fd = i32(fd)
 	s.path = clone(path, ui.allocator)
 	s.clients = make([dynamic]Client, ui.allocator)
-	if !ui.config.quiet do fmt.eprintfln("skald: control endpoint %s", path)
+	if !ui.config.quiet do fmt.eprintfln("skald: listening on %s", path)
 	return true
 }
 
 @(private)
-server_close :: proc(ui: ^UI) {
-	s := &ui.server
+listener_close :: proc(ui: ^UI) {
+	s := &ui.listener
 	if !s.active do return
 	for &cl in s.clients do close_client(&cl)
-	posix.close(posix.FD(s.listen))
+	posix.close(posix.FD(s.fd))
 	posix.unlink(strings.clone_to_cstring(s.path, context.temp_allocator))
 	delete(s.clients)
 	delete(s.path, ui.allocator)
@@ -73,11 +73,11 @@ server_close :: proc(ui: ^UI) {
 // Waits up to `timeout_ms` (-1 = forever) for socket activity, then accepts
 // clients, reads their command lines and writes queued replies.
 @(private)
-server_io :: proc(ui: ^UI, timeout_ms: int) {
-	s := &ui.server
+listener_io :: proc(ui: ^UI, timeout_ms: int) {
+	s := &ui.listener
 	if !s.active do return
 	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 1, context.temp_allocator)
-	append(&fds, posix.pollfd{fd = posix.FD(s.listen), events = {.IN}})
+	append(&fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
 	for cl in s.clients {
 		ev: posix.Poll_Event = {.IN}
 		if len(cl.outbuf) > 0 do ev += {.OUT}
@@ -105,7 +105,7 @@ server_io :: proc(ui: ^UI, timeout_ms: int) {
 
 	if .IN in fds[0].revents {
 		for {
-			fd := posix.accept(posix.FD(s.listen), nil, nil)
+			fd := posix.accept(posix.FD(s.fd), nil, nil)
 			if fd < 0 do break
 			set_nonblocking(fd)
 			s.next_client += 1
@@ -179,7 +179,7 @@ dial :: proc(path: string) -> (posix.FD, bool) {
 	return fd, true
 }
 
-// Client side: a connection to a control endpoint.
+// Client side: a connection to an app's socket.
 @(private)
 Connection :: struct {
 	fd:      posix.FD,
@@ -187,9 +187,9 @@ Connection :: struct {
 }
 
 @(private)
-connect_endpoint :: proc(path: string) -> (conn: Connection, err: string) {
+connect_socket :: proc(path: string) -> (conn: Connection, err: string) {
 	fd, ok := dial(path)
-	if !ok do return {}, fmt.tprintf("cannot connect to %s: %s (is the app running with --control or serve?)", path, posix.strerror())
+	if !ok do return {}, fmt.tprintf("cannot connect to %s: %s (is the app running with --listen or headless?)", path, posix.strerror())
 	return Connection{fd = fd, pending = make([dynamic]u8, context.temp_allocator)}, ""
 }
 

@@ -1,0 +1,20 @@
+# Counter smoke playbook: `make play` or `build/counter play examples/counter/smoke.play`.
+viewport 360 220
+assert #count 0
+assert #dec:disabled
+snap start
+
+click #inc
+click #inc
+assert #count 2
+assert #dec:enabled
+snap two
+
+click #dec
+assert #count 1
+
+hover #reset
+snap reset-hover
+click #reset
+assert #count 0
+assert #dec:disabled

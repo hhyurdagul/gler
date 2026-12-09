@@ -6,89 +6,90 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 
-// Every Skald app binary is its own control client and headless runner:
-// `APP serve`, `APP shot SCRIPT`, `APP ctl COMMAND...` and `APP --control EP`.
-// `create` reads these from os.args unless Config.ignore_args is set.
+// Every Skald app binary drives itself: `APP headless`, `APP play PLAYBOOK`,
+// `APP send COMMAND...` and `APP --listen PATH`. `create` reads these from
+// os.args unless Config.ignore_args is set.
 
-TOOL_USAGE :: `Skald tooling (every Skald app accepts these):
-  APP --control EP                run the app with a control endpoint at EP (socket path)
-  APP serve [--control EP] [--out DIR] [--size WxH]
-                                  run headless with a control endpoint until 'quit'
-  APP shot SCRIPT [--out DIR] [--size WxH]
-                                  play SCRIPT headless; shots go to DIR (default shots/<script>)
-  APP ctl [--control EP] [--json] COMMAND...
+TOOL_USAGE :: `Skald options (every Skald app accepts these):
+  APP --listen PATH               run the app and accept commands on the socket at PATH
+  APP headless [--listen PATH] [--out DIR] [--size WxH]
+                                  run without a window, accepting commands until 'stop'
+  APP play PLAYBOOK [--out DIR] [--size WxH]
+                                  run a playbook without a window; snaps go to DIR
+                                  (default snaps/<playbook>)
+  APP send [--to PATH] [--json] COMMAND...
                                   send one command to the running app and print the reply
-  APP ctl [--control EP] --file SCRIPT
-                                  send a script's commands one by one, stop at the first failure
-  APP ctl help                    this text and the command list
-EP defaults to <runtime dir>/skald/APP.sock for serve and ctl.
+  APP send [--to PATH] --playbook FILE
+                                  send a playbook's commands one by one, stop at the first failure
+  APP send help                   this text and the command list
+PATH defaults to <runtime dir>/skald/APP.sock for headless and send.
 `
 
 @(private)
 Tool_Mode :: enum u8 {
 	None,
-	Control, // --control EP on a normal run
-	Serve,
-	Shot,
+	Listen,   // --listen PATH on a normal run
+	Headless,
+	Play,
 }
 
-// Applies tooling arguments to `cfg`. `ctl` runs the client and exits the
-// process; the other modes tell `create` how strict to be about failures.
+// Applies Skald's command-line options to `cfg`. `send` runs the client and
+// exits the process; the other modes tell `create` how strict to be.
 @(private)
 apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	args := os.args[1:] if len(os.args) > 1 else nil
 	if len(args) == 0 do return .None
 
 	switch args[0] {
-	case "ctl":
-		os.exit(run_ctl(args[1:]))
+	case "send":
+		os.exit(run_send(args[1:]))
 
-	case "serve", "shot":
+	case "headless", "play":
 		mode := args[0]
-		script_path := ""
+		playbook_path := ""
 		for i := 1; i < len(args); i += 1 {
 			a := args[i]
 			switch a {
-			case "--control", "--out", "--size":
+			case "--listen", "--out", "--size":
 				if i + 1 >= len(args) do usage_exit(fmt.tprintf("%s needs a value", a))
 				i += 1
 				v := args[i]
 				switch a {
-				case "--control": cfg.control = v
-				case "--out":     cfg.out_dir = v
+				case "--listen": cfg.listen = v
+				case "--out":    cfg.out_dir = v
 				case "--size":
 					size, ok := parse_size(v)
 					if !ok do usage_exit(fmt.tprintf("bad --size '%s' (expected WxH)", v))
 					cfg.size = size
 				}
 			case:
-				if mode == "shot" && script_path == "" && !strings.has_prefix(a, "-") {
-					script_path = a
+				if mode == "play" && playbook_path == "" && !strings.has_prefix(a, "-") {
+					playbook_path = a
 				} else {
 					usage_exit(fmt.tprintf("unexpected argument '%s'", a))
 				}
 			}
 		}
-		if mode == "serve" {
-			if cfg.control == "" do cfg.control = default_endpoint()
-			return .Serve
+		if mode == "headless" {
+			if cfg.listen == "" do cfg.listen = default_socket_path()
+			return .Headless
 		}
-		if script_path == "" do usage_exit("shot needs a SCRIPT file")
-		data, err := os.read_entire_file(script_path, context.temp_allocator)
+		if playbook_path == "" do usage_exit("play needs a PLAYBOOK file")
+		data, err := os.read_entire_file(playbook_path, context.temp_allocator)
 		if err != nil {
-			fmt.eprintfln("skald: cannot read %s: %v", script_path, err)
+			fmt.eprintfln("skald: cannot read %s: %v", playbook_path, err)
 			os.exit(1)
 		}
-		cfg.script = string(data)
-		cfg.script_name = script_path
-		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("shots/%s", os.stem(script_path))
-		return .Shot
+		cfg.playbook = string(data)
+		cfg.playbook_name = playbook_path
+		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("snaps/%s", os.stem(playbook_path))
+		return .Play
 
 	case:
 		for i := 0; i + 1 < len(args); i += 1 {
-			if args[i] == "--control" {
-				cfg.control = args[i + 1]
-				return .Control
+			if args[i] == "--listen" {
+				cfg.listen = args[i + 1]
+				return .Listen
 			}
 		}
 	}
@@ -111,21 +112,21 @@ parse_size :: proc(s: string) -> ([2]int, bool) {
 	return {w, h}, true
 }
 
-// `APP ctl ...`; returns the process exit status.
+// `APP send ...`; returns the process exit status.
 @(private)
-run_ctl :: proc(args: []string) -> int {
-	endpoint := ""
-	file := ""
+run_send :: proc(args: []string) -> int {
+	path := ""
+	playbook := ""
 	raw := false
 	rest := args
 	flags: for len(rest) > 0 {
 		switch rest[0] {
-		case "--control", "--file":
+		case "--to", "--playbook":
 			if len(rest) < 2 do usage_exit(fmt.tprintf("%s needs a value", rest[0]))
-			if rest[0] == "--control" {
-				endpoint = rest[1]
+			if rest[0] == "--to" {
+				path = rest[1]
 			} else {
-				file = rest[1]
+				playbook = rest[1]
 			}
 			rest = rest[2:]
 		case "--json":
@@ -135,24 +136,24 @@ run_ctl :: proc(args: []string) -> int {
 			break flags
 		}
 	}
-	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help") {
+	if playbook == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help") {
 		fmt.print(TOOL_USAGE)
 		fmt.println()
 		fmt.print(COMMANDS_HELP)
 		return 0 if len(rest) > 0 else 2
 	}
-	if endpoint == "" do endpoint = default_endpoint()
-	conn, err := connect_endpoint(endpoint)
+	if path == "" do path = default_socket_path()
+	conn, err := connect_socket(path)
 	if err != "" {
 		fmt.eprintfln("skald: %s", err)
 		return 1
 	}
 	defer disconnect(&conn)
 
-	if file != "" {
-		data, rerr := os.read_entire_file(file, context.temp_allocator)
+	if playbook != "" {
+		data, rerr := os.read_entire_file(playbook, context.temp_allocator)
 		if rerr != nil {
-			fmt.eprintfln("skald: cannot read %s: %v", file, rerr)
+			fmt.eprintfln("skald: cannot read %s: %v", playbook, rerr)
 			return 1
 		}
 		for line in strings.split_lines(string(data), context.temp_allocator) {
@@ -165,7 +166,7 @@ run_ctl :: proc(args: []string) -> int {
 			}
 			fmt.printfln("> %s", trimmed)
 			fmt.println(reply if len(reply) <= 400 else strings.concatenate({reply[:400], "…"}, context.temp_allocator))
-			if !strings.has_prefix(reply, `{"ok":true`) do return 1
+			if !strings.has_prefix(reply, `{"status":"ok"`) do return 1
 		}
 		return 0
 	}
@@ -175,21 +176,21 @@ run_ctl :: proc(args: []string) -> int {
 		fmt.eprintfln("skald: %s", terr)
 		return 1
 	}
-	return print_reply(rest[0], reply, raw)
+	return print_reply(reply, raw)
 }
 
 // Joins shell arguments into one command line, quoting arguments with spaces.
-// tree, dump and explain take the rest of the line as a selector, unquoted.
+// outline, layout and explain take the rest of the line as a selector, unquoted.
 @(private)
 command_line :: proc(words: []string) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	strings.write_string(&b, words[0])
-	raw_rest := words[0] == "tree" || words[0] == "dump" || words[0] == "explain"
+	raw_rest := words[0] == "outline" || words[0] == "layout" || words[0] == "explain"
 	for w, k in words[1:] {
 		strings.write_byte(&b, ' ')
 		arg := w
-		// ctl runs in another directory than the app: send css paths absolute.
-		if words[0] == "css" && k == 1 do arg = absolute(w)
+		// `send` runs in another directory than the app: send stylesheet paths absolute.
+		if words[0] == "style" && k == 1 do arg = absolute(w)
 		if raw_rest || (w != "" && strings.index_any(w, " \t\"") < 0) {
 			strings.write_string(&b, arg)
 			continue
@@ -208,15 +209,15 @@ command_line :: proc(words: []string) -> string {
 
 // Prints a reply readably (or raw with --json); returns the exit status.
 @(private)
-print_reply :: proc(cmd, reply: string, raw: bool) -> int {
+print_reply :: proc(reply: string, raw: bool) -> int {
 	value, err := json.parse_string(reply, parse_integers = true, allocator = context.temp_allocator)
 	obj, is_obj := value.(json.Object)
 	if err != nil || !is_obj {
 		fmt.eprintfln("skald: invalid reply: %s", reply)
 		return 1
 	}
-	if !(obj["ok"].(json.Boolean) or_else false) {
-		fmt.eprintfln("error: %s", obj["error"].(json.String) or_else reply)
+	if (obj["status"].(json.String) or_else "") != "ok" {
+		fmt.eprintfln("error: %s", obj["message"].(json.String) or_else reply)
 		return 1
 	}
 	if raw {
@@ -224,19 +225,19 @@ print_reply :: proc(cmd, reply: string, raw: bool) -> int {
 		return 0
 	}
 	switch {
-	case "tree" in obj:
-		fmt.print(obj["tree"].(json.String) or_else "")
+	case "outline" in obj:
+		fmt.print(obj["outline"].(json.String) or_else "")
 	case "text" in obj:
 		fmt.print(obj["text"].(json.String) or_else "")
 	case "help" in obj:
 		fmt.print(obj["help"].(json.String) or_else "")
-	case "result" in obj:
-		fmt.printfln("%s (frame %v)", obj["result"].(json.String) or_else "?", obj["frame"])
-		diff := obj["diff"].(json.Array) or_else nil
-		for d in diff do fmt.println(" ", d.(json.String) or_else "")
-		if len(diff) == 0 do fmt.println("  no visible change")
-	case "png" in obj:
-		fmt.printfln("%s\n%s", obj["png"].(json.String) or_else "", obj["layout"].(json.String) or_else "")
+	case "outcome" in obj:
+		fmt.printfln("%s (frame %v)", obj["outcome"].(json.String) or_else "?", obj["frame"])
+		changes := obj["changes"].(json.Array) or_else nil
+		for d in changes do fmt.println(" ", d.(json.String) or_else "")
+		if len(changes) == 0 do fmt.println("  no visible change")
+	case "image" in obj:
+		fmt.printfln("%s\n%s", obj["image"].(json.String) or_else "", obj["layout"].(json.String) or_else "")
 	case "errors" in obj:
 		errs := obj["errors"].(json.Array) or_else nil
 		for e in errs {

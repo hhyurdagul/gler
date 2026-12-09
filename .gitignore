@@ -4,4 +4,4 @@
 !tests/golden/**/*.png
 .direnv/
 result
-/shots/
+/snaps/

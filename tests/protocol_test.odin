@@ -12,15 +12,15 @@ import "core:time"
 import sk "../skald"
 
 @(private = "file")
-Client_Script :: struct {
+Socket_Client :: struct {
 	path:     string,
 	requests: []string,
 	replies:  [dynamic]string,
 }
 
-// Connects to the app's control endpoint and sends each line, collecting replies.
+// Connects to the app's socket and sends each line, collecting replies.
 @(private = "file")
-run_client :: proc(s: ^Client_Script) {
+run_client :: proc(s: ^Socket_Client) {
 	fd: posix.FD = -1
 	for _ in 0 ..< 200 {
 		addr: posix.sockaddr_un
@@ -83,23 +83,23 @@ counter_loop :: proc(ui: ^sk.UI) -> int {
 }
 
 @(test)
-control_endpoint_drives_an_app :: proc(t: ^testing.T) {
+listening_app_answers_commands :: proc(t: ^testing.T) {
 	path := fmt.tprintf("/tmp/skald-test-%d.sock", posix.getpid())
-	ui := counter_ui({title = "T", size = {200, 100}, control = path, quiet = true, ignore_args = true})
+	ui := counter_ui({title = "T", size = {200, 100}, listen = path, quiet = true, ignore_args = true})
 	defer sk.destroy(ui)
 
-	client := Client_Script {
+	client := Socket_Client {
 		path = path,
 		requests = {
-			`tree`,
+			`outline`,
 			`click #inc`,
 			`click #dec`,
 			`click #missing`,
 			`click "col > button:last-child"`,
 			`explain #count`,
-			`tree col > button`,
+			`outline col > button`,
 			`frobnicate`,
-			`quit`,
+			`stop`,
 		},
 		replies = make([dynamic]string, runtime.heap_allocator()),
 	}
@@ -115,41 +115,41 @@ control_endpoint_drives_an_app :: proc(t: ^testing.T) {
 	r := client.replies[:]
 	testing.expect_value(t, len(r), 9)
 	if len(r) != 9 do return
-	testing.expect(t, strings.has_prefix(r[0], `{"ok":true,"frame":`))
+	testing.expect(t, strings.has_prefix(r[0], `{"status":"ok","frame":`))
 	testing.expect(t, strings.contains(r[0], `button #inc \"+\" action=Inc`))
-	testing.expect(t, strings.contains(r[1], `"result":"clicked"`))
+	testing.expect(t, strings.contains(r[1], `"outcome":"clicked"`))
 	testing.expect(t, strings.contains(r[1], `#count text \"0\" → \"1\"`))
-	testing.expect(t, strings.contains(r[2], `"result":"disabled"`))
+	testing.expect(t, strings.contains(r[2], `"outcome":"disabled"`))
 	testing.expect(t, !strings.contains(r[2], `#count text`))
-	testing.expect_value(t, r[3], `{"ok":false,"error":"no node matches '#missing'"}`)
-	testing.expect(t, strings.contains(r[4], `"result":"disabled"`)) // the last button is #dec
+	testing.expect_value(t, r[3], `{"status":"error","message":"no node matches '#missing'"}`)
+	testing.expect(t, strings.contains(r[4], `"outcome":"disabled"`)) // the last button is #dec
 	testing.expect(t, strings.contains(r[5], `"text":"text #count \"1\"`))
 	testing.expect(t, strings.contains(r[6], `button #inc`) && strings.contains(r[6], `button #dec`) && !strings.contains(r[6], `#count`))
-	testing.expect_value(t, r[7], `{"ok":false,"error":"unknown command 'frobnicate' (send 'help' for the list)"}`)
-	testing.expect_value(t, r[8], `{"ok":true}`)
+	testing.expect_value(t, r[7], `{"status":"error","message":"unknown command 'frobnicate' (send 'help' for the list)"}`)
+	testing.expect_value(t, r[8], `{"status":"ok"}`)
 	testing.expect_value(t, n, 1)
 }
 
 @(test)
-script_plays_commands_and_writes_shots :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-shots-%d", posix.getpid())
+playbook_runs_commands_and_writes_snaps :: proc(t: ^testing.T) {
+	dir := fmt.tprintf("/tmp/skald-snaps-%d", posix.getpid())
 	defer os.remove_all(dir)
-	ui := counter_ui({size = {200, 100}, quiet = true, ignore_args = true, out_dir = dir, script = `
+	ui := counter_ui({size = {200, 100}, quiet = true, ignore_args = true, out_dir = dir, playbook = `
 # comment lines and blank lines are skipped
-expect #count 0
+assert #count 0
 click #inc
 click #inc
-expect #count 2
-shot after-two
-shot buttons/inc #inc
+assert #count 2
+snap after-two
+snap buttons/inc #inc
 `})
 	defer sk.destroy(ui)
 	n := counter_loop(ui)
 
-	testing.expect_value(t, sk.script_failure(ui), "")
+	testing.expect_value(t, sk.playbook_failure(ui), "")
 	testing.expect_value(t, n, 2)
 	testing.expect(t, os.exists(fmt.tprintf("%s/after-two.png", dir)))
-	layout, err := os.read_entire_file(fmt.tprintf("%s/after-two.json", dir), context.temp_allocator)
+	layout, err := os.read_entire_file(fmt.tprintf("%s/after-two.layout.json", dir), context.temp_allocator)
 	testing.expect(t, err == nil)
 	testing.expect(t, strings.contains(string(layout), `{"key":"#count","kind":"text","depth":2,`))
 	testing.expect(t, strings.contains(string(layout), `"text":"2"`))
@@ -157,12 +157,12 @@ shot buttons/inc #inc
 }
 
 @(test)
-script_stops_at_the_first_failure :: proc(t: ^testing.T) {
-	ui := counter_ui({quiet = true, ignore_args = true, script_name = "check.txt", script = "click #inc\nexpect #count 5\nclick #inc\n"})
+playbook_stops_at_the_first_failure :: proc(t: ^testing.T) {
+	ui := counter_ui({quiet = true, ignore_args = true, playbook_name = "check.play", playbook = "click #inc\nassert #count 5\nclick #inc\n"})
 	defer sk.destroy(ui)
 	n := counter_loop(ui)
 	testing.expect_value(t, n, 1)
-	testing.expect_value(t, sk.script_failure(ui), `check.txt:2: expect #count 5: #count shows "1", expected "5"`)
+	testing.expect_value(t, sk.playbook_failure(ui), `check.play:2: assert #count 5: #count shows "1", expected "5"`)
 }
 
 @(test)

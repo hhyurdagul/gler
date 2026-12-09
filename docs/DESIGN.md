@@ -14,13 +14,13 @@ same commit as any change that contradicts it.
    input, clipboard and IME.
 2. **Data-oriented retained tree.** Nodes live in a `#soa` store addressed by
    generational handles. No pointers between nodes.
-3. **One mutation path.** App code, control commands and (later) markup
-   reload all change the tree through the same procedures; a control `click`
-   produces exactly the event a mouse click does.
+3. **One mutation path.** App code, commands and (later) markup reload all
+   change the tree through the same procedures; a `click` command produces
+   exactly the event a mouse click does.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
 5. **Agents first, with nothing to install.** Every app binary is its own
-   control client and headless runner (`APP ctl`, `APP serve`, `APP shot`):
+   client and windowless runner (`APP send`, `APP headless`, `APP play`):
    stable ids, CSS selectors as targets, a text tree, diffs after every
    action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
@@ -30,7 +30,7 @@ same commit as any change that contradicts it.
 
 ```mermaid
 flowchart LR
-  A[App code / control command] --> B[Node store]
+  A[App code / command] --> B[Node store]
   B --> C[Style: cascade + compute]
   C --> D[Layout: flex]
   D --> E[Paint: draw list]
@@ -48,7 +48,7 @@ requested.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, control commands, scripts, tooling arguments, control endpoint |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, playbooks, command-line options, listener |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output |
 | `examples/` | | Example apps |
@@ -66,13 +66,13 @@ requested.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
-- **Loop**: the app owns it. `wait` updates dirty stages, runs control
-  commands (endpoint clients and the script), then blocks until there is
-  input or a command; `poll` returns the events produced since the last
-  `wait`. With no window, endpoint or script, `wait` returns false at once.
+- **Loop**: the app owns it. `wait` updates dirty stages, runs commands
+  (socket clients and the playbook), then blocks until there is input or a
+  command; `poll` returns the events produced since the last `wait`. With no
+  window, listener or playbook, `wait` returns false at once.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
-  with a real mouse. A control `click` calls the same `click`.
+  with a real mouse. A `click` command calls the same `click`.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.
@@ -125,30 +125,29 @@ fill; `Draw_Glyph` alpha masks). The CPU rasterizer evaluates rounded-rect
 coverage analytically, so output is deterministic and needs no GPU. The GPU
 backend (step 2) consumes the same list.
 
-## Control
+## Driving
 
-Modeled on Tern's control endpoint and scripts. One text command line in, one
-JSON line out, from three sources: `APP ctl` against a live app, any socket
-client, and scripts (`APP shot SCRIPT`, `Config.script`). The endpoint is a
-Unix socket (`0600`) and opt-in: `APP serve` or `APP --control EP`. No MCP
-server and no separate CLI: the app binary carries everything. Reference:
-`docs/CONTROL.md`.
+One text command line in, one JSON line out, from three sources: `APP send`
+against a live app, any socket client, and playbooks (`APP play PLAYBOOK`,
+`Config.playbook`). The listener is a Unix socket (`0600`) and opt-in:
+`APP headless` or `APP --listen PATH`. No MCP server and no separate CLI: the
+app binary carries everything. Reference: `docs/DRIVING.md`.
 
 ## Determinism rules
 
 - Bundled fonts only; no system font lookup in headless mode.
 - No wall-clock time in style, layout or paint. Animations (later) run on a
-  virtual clock that control commands can step.
+  virtual clock that commands can step.
 - Every reply that describes the UI carries the frame number it reflects.
 
 ## Roadmap
 
 | Step | Scope | Status |
 |---|---|---|
-| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, control commands, scripts | done |
+| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands, playbooks | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
 | 3 | Keyboard focus, text input, IME, clipboard | planned |
-| 4 | Control: `type`/`key`/`wheel`, set-of-marks shots, `wait`/virtual clock, `audit` (covered, tiny, cut-off controls), recording | planned |
+| 4 | Commands: `type`/`key`/`wheel`, labeled snaps, virtual clock, usability checks (covered, tiny, cut-off buttons), recording | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 

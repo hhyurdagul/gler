@@ -2,7 +2,7 @@ ODIN  ?= odin
 VET   := -vet -strict-style
 BUILD := build
 
-.PHONY: all check test counter shots clean
+.PHONY: all check test counter play clean
 
 all: check test
 
@@ -17,9 +17,9 @@ counter:
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/counter -out:$(BUILD)/counter $(VET) -debug
 
-# Plays the example scripts headless; PNGs and layout JSON land in shots/.
-shots: counter
-	$(BUILD)/counter shot examples/counter/smoke.txt
+# Runs the example playbooks without a window; PNGs and layout JSON land in snaps/.
+play: counter
+	$(BUILD)/counter play examples/counter/smoke.play
 
 clean:
-	rm -rf $(BUILD) shots
+	rm -rf $(BUILD) snaps
