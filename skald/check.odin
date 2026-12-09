@@ -1,0 +1,145 @@
+package skald
+
+import "base:runtime"
+import "core:fmt"
+import "core:math"
+
+// Usability checks: problems a person would hit that a screenshot hides from
+// an agent. Disabled controls are exempt, as in WCAG.
+
+Issue_Kind :: enum u8 {
+	Covered,      // another node is on top of an interactive node's center
+	Small_Target, // a button or input smaller than the minimum target size
+	Cut_Off,      // text does not fit its box
+	Off_Window,   // a node sticks out of the window and nothing can scroll it into view
+	Low_Contrast, // text contrast below the minimum ratio
+}
+
+ISSUE_NAMES := [Issue_Kind]string {
+	.Covered      = "covered",
+	.Small_Target = "small-target",
+	.Cut_Off      = "cut-off",
+	.Off_Window   = "off-window",
+	.Low_Contrast = "low-contrast",
+}
+
+Issue :: struct {
+	node:    Node,
+	kind:    Issue_Kind,
+	message: string,
+}
+
+Check_Options :: struct {
+	min_target:   f32, // px per side; 0 = 24 (WCAG 2.5.8)
+	min_contrast: f32, // ratio for normal text; 0 = 4.5 (WCAG AA); large text needs 3:1 at the default
+}
+
+// Runs every check on `node` and its subtree (the whole window when invalid).
+// Messages are allocated with `allocator`.
+check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, allocator := context.allocator) -> []Issue {
+	update(ui)
+	opts := options
+	if opts.min_target <= 0 do opts.min_target = 24
+	if opts.min_contrast <= 0 do opts.min_contrast = 4.5
+	out := make([dynamic]Issue, allocator)
+	start := node.index if valid(ui, node) else ui.root
+	check_node(ui, start, &opts, &out, allocator)
+	return out[:]
+}
+
+@(private)
+check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, allocator: runtime.Allocator) {
+	s := &ui.nodes[i].style
+	if s.display == .None do return
+	kind := ui.nodes[i].kind
+	r := ui.nodes[i].rect
+	disabled := .Disabled in ui.nodes[i].flags
+	issue :: proc(out: ^[dynamic]Issue, ui: ^UI, i: u32, kind: Issue_Kind, allocator: runtime.Allocator, format: string, args: ..any) {
+		append(out, Issue{handle(ui, i), kind, fmt.aprintf(format, ..args, allocator = allocator)})
+	}
+
+	v := visible_rect(ui, i)
+	visible := v.w > 0 && v.h > 0
+	interactive := (kind == .Button || kind == .Input) && !disabled
+
+	if interactive && visible {
+		center := [2]f32{v.x + v.w / 2, v.y + v.h / 2}
+		if top := hit_test(ui, center); !is_ancestor_or_self(ui, i, top) {
+			issue(out, ui, i, .Covered, allocator, "%s is covered by %s at its center", node_key(ui, i), node_key(ui, top))
+		}
+	}
+	if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
+		issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
+	}
+	if (kind == .Text || kind == .Button) && ui.nodes[i].text != "" {
+		c := input_content(ui, i)
+		need := ui.nodes[i].text_size
+		if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
+			issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
+		}
+	}
+	if i != ui.root && r.w > 0 && r.h > 0 && !inside_scroller(ui, i) {
+		if r.x < -0.5 || r.y < -0.5 || r.x + r.w > ui.size.x + 0.5 || r.y + r.h > ui.size.y + 0.5 {
+			issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
+		}
+	}
+	has_text := (kind == .Text || kind == .Button) && ui.nodes[i].text != "" || kind == .Input && (ui.nodes[i].text != "" || ui.nodes[i].placeholder != "")
+	if has_text && !disabled && visible {
+		fg, bg := effective_colors(ui, i)
+		ratio := contrast_ratio(fg, bg)
+		large := s.font_size >= 24 || (s.font_size >= 18.66 && s.font_weight >= 700)
+		need := opts.min_contrast * (3.0 / 4.5) if large else opts.min_contrast
+		if ratio < need - 0.005 {
+			issue(out, ui, i, .Low_Contrast, allocator, "%s text contrast is %.2f:1 (%s on %s), needs %.1f:1", node_key(ui, i), ratio, color_hex(fg), color_hex(bg), need)
+		}
+	}
+
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do check_node(ui, c, opts, out, allocator)
+}
+
+// Inside a scroll container: being out of its view is normal there.
+@(private)
+inside_scroller :: proc(ui: ^UI, i: u32) -> bool {
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do if clips(ui, a) do return true
+	return false
+}
+
+// The text color and the background it is drawn on, both opaque: backgrounds
+// from the window down to the node composited (with opacity), the text color
+// composited on top.
+@(private)
+effective_colors :: proc(ui: ^UI, i: u32) -> (fg, bg: Color) {
+	chain := make([dynamic]u32, context.temp_allocator)
+	for n := i; n != 0; n = ui.nodes[n].parent do append(&chain, n)
+	back := [3]f32{1, 1, 1} // the canvas is white
+	opacity: f32 = 1
+	for k := len(chain) - 1; k >= 0; k -= 1 {
+		n := chain[k]
+		opacity *= ui.nodes[n].style.opacity
+		back = over(ui.nodes[n].style.background, opacity, back)
+	}
+	front := over(ui.nodes[i].style.color, opacity, back)
+	to_color :: proc(c: [3]f32) -> Color {
+		return Color{u8(c[0] * 255 + 0.5), u8(c[1] * 255 + 0.5), u8(c[2] * 255 + 0.5), 255}
+	}
+	return to_color(front), to_color(back)
+}
+
+@(private)
+over :: proc(c: Color, opacity: f32, below: [3]f32) -> [3]f32 {
+	a := f32(c[3]) / 255 * opacity
+	return {f32(c[0]) / 255 * a + below[0] * (1 - a), f32(c[1]) / 255 * a + below[1] * (1 - a), f32(c[2]) / 255 * a + below[2] * (1 - a)}
+}
+
+// WCAG 2 contrast ratio of two opaque sRGB colors (1 to 21).
+contrast_ratio :: proc(a, b: Color) -> f32 {
+	luminance :: proc(c: Color) -> f32 {
+		channel :: proc(v: u8) -> f32 {
+			x := f32(v) / 255
+			return x / 12.92 if x <= 0.04045 else math.pow((x + 0.055) / 1.055, 2.4)
+		}
+		return 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2])
+	}
+	la, lb := luminance(a), luminance(b)
+	return (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+}

@@ -174,6 +174,8 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input)`},
 		{"frobnicate\n", 0, `check.txt:1: frobnicate: unknown command 'frobnicate' (send 'help' for the list)`},
 		{"click \"#inc\n", 0, `check.txt:1: click "#inc: unclosed quote`},
+		{"check\ncheck --target 100 #inc\n", 0, "check.txt:2: check --target 100 #inc: 1 usability problem:\n  small-target: #inc is 39x31, smaller than 100x100"},
+		{"check --contrast 0\n", 0, `check.txt:1: check --contrast 0: usage: check [--target PX] [--contrast RATIO] [SEL]`},
 	}
 	for c in cases {
 		ui := counter_ui({commands_name = "check.txt", commands = c.commands})

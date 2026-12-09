@@ -18,3 +18,4 @@ screenshot reset-hover
 click #reset
 expect #count 0
 expect #dec:disabled
+check

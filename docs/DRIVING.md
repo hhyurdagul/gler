@@ -107,6 +107,7 @@ caused, so `diff` includes what the app changed in response.
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input SEL, selects its value and types TEXT over it (`""` clears it) |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
+| `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
 | `screenshot NAME [SEL]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
@@ -115,6 +116,22 @@ caused, so `diff` includes what the app changed in response.
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window |
 | `quit` | | Makes the app's `sk.wait` return false |
+
+### Usability checks
+
+`check` reports what a person would hit but a tree or screenshot hides:
+
+| Problem | When |
+|---|---|
+| `covered` | Another node is on top of an enabled button's or input's visible center (a click there presses the other node) |
+| `small-target` | An enabled button or input is smaller than 24×24 px (WCAG 2.5.8; `--target PX`) |
+| `cut-off` | A text's or button's text is larger than its content box |
+| `off-window` | A node sticks out of the window and no scroll container can bring it into view |
+| `low-contrast` | Text contrast below 4.5:1, or 3:1 for large text (24 px, or 18.66 px bold) (WCAG AA; `--contrast RATIO` sets the normal-text ratio, large text scales with it). Colors are composited: backgrounds from the window (white) down, `opacity`, then the text color |
+
+Disabled controls are exempt from `covered`, `small-target` and
+`low-contrast`, as in WCAG. Content scrolled out of view is not a problem.
+Apps can run the same checks: `sk.check_usability(ui, node, options)`.
 
 ### Click results
 

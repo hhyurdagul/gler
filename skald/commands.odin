@@ -29,6 +29,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   fill SEL TEXT            focus the input SEL and replace its value with TEXT, as typed
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL               scroll SEL's first match into view
+  check [--target PX] [--contrast RATIO] [SEL]
+                           usability problems (covered, small targets, cut-off text,
+                           off-window, low contrast); fails when there are any
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
@@ -232,6 +235,32 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		p := begin_pending(ui, origin, "")
 		p.result = "scrolled" if scroll_into_view(ui, node.index) else "already in view"
 		return {}, true
+
+	case "check":
+		opts: Check_Options
+		rest_args := args
+		for len(rest_args) >= 2 && (rest_args[0] == "--target" || rest_args[0] == "--contrast") {
+			v, ok := strconv.parse_f64(rest_args[1])
+			if !ok || v <= 0 do return failed("usage: check [--target PX] [--contrast RATIO] [SEL]"), false
+			if rest_args[0] == "--target" do opts.min_target = f32(v)
+			else do opts.min_contrast = f32(v)
+			rest_args = rest_args[2:]
+		}
+		roots, err := matches_or_all(ui, strings.join(rest_args, " ", context.temp_allocator))
+		if err != "" do return failed("%s", err), false
+		issues := make([dynamic]Issue, context.temp_allocator)
+		if roots == nil {
+			append(&issues, ..check_usability(ui, {}, opts, context.temp_allocator))
+		} else {
+			for n in roots do append(&issues, ..check_usability(ui, n, opts, context.temp_allocator))
+		}
+		if len(issues) > 0 {
+			eb := strings.builder_make(context.temp_allocator)
+			fmt.sbprintf(&eb, "%d usability problem%s:", len(issues), "" if len(issues) == 1 else "s")
+			for it in issues do fmt.sbprintf(&eb, "\n  %s: %s", ISSUE_NAMES[it.kind], it.message)
+			return failed("%s", strings.to_string(eb)), false
+		}
+		fmt.sbprintf(&b, `,"frame":%d,"issues":[]`, ui.frame)
 
 	case "screenshot":
 		if len(args) < 1 || len(args) > 2 do return failed("usage: screenshot NAME [SEL]"), false

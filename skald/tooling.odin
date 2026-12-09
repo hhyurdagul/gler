@@ -312,6 +312,8 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		if len(diff) == 0 do fmt.println("  no visible change")
 	case "node" in obj:
 		fmt.println(obj["node"].(json.String) or_else "")
+	case "issues" in obj:
+		fmt.println("no usability problems")
 	case "png" in obj:
 		fmt.printfln("%s\n%s", obj["png"].(json.String) or_else "", obj["layout"].(json.String) or_else "")
 	case "errors" in obj:

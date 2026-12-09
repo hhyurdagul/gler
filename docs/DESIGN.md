@@ -118,6 +118,10 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   scroll their target into view. Snapshots compare unscrolled rects, so a
   diff reports one `scroll` line instead of every moved descendant.
   `node_at(ui, pos)` is the public hit test.
+- **Usability checks** (`check_usability`, the `check` command): covered
+  controls, small targets, cut-off text, nodes off the window, WCAG AA text
+  contrast on the composited background. They read the same layout, styles
+  and hit testing the app uses, so a problem found is one a person would hit.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.

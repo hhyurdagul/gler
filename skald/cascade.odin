@@ -36,7 +36,7 @@ input {
   background-color: #ffffff;
 }
 input:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
-input:placeholder-shown { color: #8a8f98; }
+input:placeholder-shown { color: #6b7079; }
 input:disabled { opacity: 0.5; }
 `
 

@@ -30,6 +30,8 @@ key escape
 expect #entry ""
 expect #add:disabled
 
+check
+
 # A short window: the list scrolls.
 size 420 260
 fill #entry "Third"
