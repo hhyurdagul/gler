@@ -103,6 +103,27 @@ snapshot_text :: proc(ui: ^UI, allocator := context.allocator) -> string {
 	return strings.to_string(b)
 }
 
+// Snapshot key of node `i`: "#id", or a path from the nearest ancestor with an id.
+@(private)
+node_key :: proc(ui: ^UI, i: u32) -> string {
+	if i == ui.root do return "window"
+	if ui.nodes[i].id != "" do return strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator)
+	kind := ui.nodes[i].kind
+	index := 0
+	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if ui.nodes[s].kind == kind do index += 1
+	return fmt.tprintf("%s/%s[%d]", node_key(ui, ui.nodes[i].parent), KIND_NAMES[kind], index)
+}
+
+// One snapshot line for node `i`.
+@(private)
+node_line :: proc(ui: ^UI, i: u32) -> string {
+	snap := make([dynamic]Snap_Node, context.temp_allocator)
+	snap_node(ui, i, node_key(ui, i), 0, hidden(ui, i), &snap, context.temp_allocator)
+	b := strings.builder_make(context.temp_allocator)
+	write_snap_line(&b, snap[0])
+	return strings.to_string(b)
+}
+
 @(private)
 write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 	strings.write_string(b, KIND_NAMES[n.kind])
@@ -194,10 +215,7 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	collect_matches(ui, i, &matches)
 
 	b := strings.builder_make(allocator)
-	snap := make([dynamic]Snap_Node, context.temp_allocator)
-	key := strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator) if ui.nodes[i].id != "" else "(no id)"
-	snap_node(ui, i, key, 0, hidden(ui, i), &snap, context.temp_allocator)
-	write_snap_line(&b, snap[0])
+	strings.write_string(&b, node_line(ui, i))
 	strings.write_string(&b, "\n\nrules, lowest to highest priority:\n")
 	last_rule: ^css.Selector
 	for m in matches {

@@ -1,8 +1,8 @@
 # Working on Skald
 
 Skald is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
-changing architecture; `docs/CSS.md` and `docs/PROTOCOL.md` are the contracts
-for stylesheets and the agent socket.
+changing architecture; `docs/CSS.md` and `docs/CONTROL.md` are the contracts
+for stylesheets and for driving apps (control commands and scripts).
 
 ## Environment
 
@@ -20,23 +20,26 @@ nix develop -c make check
 | `make check` | Type-check every package with `-vet -strict-style` |
 | `make test` | Run `tests/` |
 | `make counter` | Build `build/counter` |
-| `make cli` | Build `build/skald` (protocol client) |
+| `make shots` | Play `examples/counter/smoke.txt` headless; PNG + layout JSON in `shots/` |
 
-Run an example headless and drive it:
+Every Skald app drives itself, no extra tool (`./build/counter ctl help`):
 
 ```sh
-make counter cli
-./build/counter &
-./build/skald snapshot
-./build/skald click '#inc'
-./build/skald screenshot /tmp/counter.png
+make counter
+./build/counter serve &                 # headless, control endpoint on
+./build/counter ctl tree                # the UI as text
+./build/counter ctl click '#inc'        # what changed
+./build/counter ctl explain '#inc'      # why it looks like that
+./build/counter ctl shot /tmp/counter   # /tmp/counter.png + .json
+./build/counter ctl quit
+./build/counter shot examples/counter/smoke.txt   # scripted, deterministic
 ```
 
 ## Layout
 
 - `skald/` public API and core stages; `skald/css/` parser; `skald/raster/`
   CPU rasterizer.
-- `cmd/skald/` CLI client. `examples/` apps. `tests/` black-box tests.
+- `examples/` apps (each with scripts). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts (embedded with `#load`).
 
 ## Conventions
@@ -46,15 +49,16 @@ make counter cli
 - Nodes are `Node` handles into `UI.nodes` (`#soa`). Never store pointers into
   the store; it reallocates.
 - Every tree or state change goes through the procedures in `skald/node.odin`
-  or `skald/input.odin` so dirty bits and the protocol stay correct.
+  or `skald/input.odin` so dirty bits and control replies stay correct.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
 - New CSS properties: add parsing and computing in `skald/style.odin`, list
   them in `docs/CSS.md`, add a test in `tests/style_test.odin`.
-- New protocol methods: implement in `skald/server.odin`, document in
-  `docs/PROTOCOL.md`, wire into the CLI, add a test.
-- Errors users or agents can cause (bad CSS, unknown ids over the socket) are
-  reported as data, never panics. Programmer errors (stale handles) assert.
+- New control commands: implement in `execute` (`skald/control.odin`), add
+  them to `COMMANDS_HELP` and `docs/CONTROL.md`, add a test in
+  `tests/protocol_test.odin`.
+- Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
+  are reported as data, never panics. Programmer errors (stale handles) assert.
 
 ## Odin notes (dev-2026-12, verify against `$(odin root)` when unsure)
 
@@ -63,17 +67,17 @@ make counter cli
 - `core:image` `Image.pixels` is `[dynamic]byte`; `core:image/png` has `save`.
 - Unix sockets come from `core:sys/posix` (`posix.socket(.UNIX, .STREAM)`).
 - Struct fields have no default values: name boolean options so the zero value
-  is the default (`no_socket`, not `socket`).
+  is the default (`ignore_args`, not `read_args`).
 - `or_continue` works on `(T, bool)` returns; enum `switch` must be exhaustive
   unless `#partial`.
 - `core:fmt` also accepts `{}` placeholders: write literal braces in format
-  strings as `{{` and `}}` (see the JSON replies in `skald/server.odin`).
+  strings as `{{` and `}}`, or write JSON with `strings.write_string`.
 - `#soa` arrays: read and write fields (`ui.nodes[i].rect = r`); don't take the
   address of a whole element.
 - Polymorphic procedures are only type-checked when instantiated; `-vet`
   flags imports used only inside them unless marked `@(require)`.
-- Anything a deferred protocol reply keeps (pending results) must outlive the
-  request's temp memory: use static strings or the pending arena.
+- Anything a deferred control reply keeps (pending results) must outlive the
+  command's temp memory: use static strings or the pending arena.
 - Search the web or read the stdlib source for anything newer than this list.
 
 ## Workflow

@@ -7,11 +7,17 @@ package skald
 
 import "core:fmt"
 
-// The agent socket is not available on this platform yet (Windows gets a
-// transport together with its window backend).
+// No control endpoint on this platform yet (Windows gets one with its window
+// backend: a Unix socket on Windows 10 1803+ or a localhost TCP port).
+
 @(private)
-server_open :: proc(ui: ^UI) -> bool {
-	if !ui.config.quiet do fmt.eprintln("skald: agent socket is not supported on this platform yet")
+default_endpoint :: proc() -> string {
+	return ""
+}
+
+@(private)
+server_open :: proc(ui: ^UI, path: string) -> bool {
+	fmt.eprintln("skald: control endpoints are not supported on this platform yet")
 	return false
 }
 
@@ -22,4 +28,20 @@ server_close :: proc(ui: ^UI) {}
 server_io :: proc(ui: ^UI, timeout_ms: int) {}
 
 @(private)
-client_flush :: proc(c: ^Client) {}
+client_flush :: proc(cl: ^Client) {}
+
+@(private)
+Connection :: struct {}
+
+@(private)
+connect_endpoint :: proc(path: string) -> (conn: Connection, err: string) {
+	return {}, "control endpoints are not supported on this platform yet"
+}
+
+@(private)
+disconnect :: proc(conn: ^Connection) {}
+
+@(private)
+round_trip :: proc(conn: ^Connection, line: string) -> (string, string) {
+	return "", "control endpoints are not supported on this platform yet"
+}

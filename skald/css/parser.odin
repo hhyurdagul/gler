@@ -113,6 +113,34 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	}
 }
 
+// Parses a selector list on its own, such as `#save` or `row > button:last-child`.
+// On success the result holds one rule with the selectors and no declarations;
+// otherwise `errors` says why. Free it with `destroy`.
+parse_selectors :: proc(source: string, allocator := context.allocator) -> Stylesheet {
+	arena := new(mem.Dynamic_Arena, allocator)
+	mem.dynamic_arena_init(arena, allocator, allocator)
+	context.allocator = mem.dynamic_arena_allocator(arena)
+
+	p := Parser{}
+	p.src = clone_string(source)
+	p.errors = make([dynamic]Error)
+	p.toks = tokenize(p.src, &p.errors)
+	sheet := Stylesheet{source = p.src, arena = arena}
+	toks := trim_ws(p.toks[:len(p.toks) - 1]) // without EOF
+	if len(toks) == 0 {
+		append(&p.errors, Error{1, 1, "empty selector"})
+	} else if len(p.errors) == 0 {
+		sels, ok := parse_selector_list(&p, toks)
+		if ok {
+			rules := make([]Rule, 1)
+			rules[0] = Rule{selectors = sels, line = 1}
+			sheet.rules = rules
+		}
+	}
+	sheet.errors = p.errors[:]
+	return sheet
+}
+
 destroy :: proc(sheet: ^Stylesheet) {
 	if sheet.arena == nil do return
 	allocator := sheet.arena.block_allocator

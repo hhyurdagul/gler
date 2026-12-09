@@ -7,43 +7,46 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 
-// Opens the Unix socket: Config.socket_path, else $SKALD_SOCKET, else
-// <$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/<program>-<pid>.sock.
+// <$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/<program>.sock
 @(private)
-server_open :: proc(ui: ^UI) -> bool {
-	path := ui.config.socket_path
-	if path == "" do path = os.get_env("SKALD_SOCKET", context.temp_allocator)
-	if path == "" {
-		dir := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
-		if dir == "" do dir = strings.trim_right(os.get_env("TMPDIR", context.temp_allocator), "/")
-		if dir == "" do dir = "/tmp"
-		dir = strings.concatenate({dir, "/skald"}, context.temp_allocator)
-		posix.mkdir(strings.clone_to_cstring(dir, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR})
-		program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
-		path = fmt.tprintf("%s/%s-%d.sock", dir, program, posix.getpid())
-	}
+default_endpoint :: proc() -> string {
+	dir := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
+	if dir == "" do dir = strings.trim_right(os.get_env("TMPDIR", context.temp_allocator), "/")
+	if dir == "" do dir = "/tmp"
+	program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
+	return fmt.tprintf("%s/skald/%s.sock", dir, program)
+}
 
-	addr: posix.sockaddr_un
-	if len(path) >= len(addr.sun_path) {
-		fmt.eprintfln("skald: socket path too long: %s", path)
+// Listens on the Unix socket at `path`, which must not be in use by a live app.
+@(private)
+server_open :: proc(ui: ^UI, path: string) -> bool {
+	addr, ok := socket_address(path)
+	if !ok {
+		fmt.eprintfln("skald: control endpoint path too long: %s", path)
 		return false
 	}
-	addr.sun_family = .UNIX
-	for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
-	when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
+	if fd, live := dial(path); live {
+		posix.close(fd)
+		fmt.eprintfln("skald: another app is already listening on %s (pass --control PATH)", path)
+		return false
+	}
+	if dir := os.dir(path); dir != "" {
+		posix.mkdir(strings.clone_to_cstring(dir, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR})
+	}
+	cpath := strings.clone_to_cstring(path, context.temp_allocator)
+	posix.unlink(cpath)
 
 	fd := posix.socket(.UNIX, .STREAM)
 	if fd < 0 {
 		fmt.eprintfln("skald: socket(): %s", posix.strerror())
 		return false
 	}
-	cpath := strings.clone_to_cstring(path, context.temp_allocator)
-	posix.unlink(cpath)
 	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK || posix.listen(fd, 8) != .OK {
 		fmt.eprintfln("skald: cannot listen on %s: %s", path, posix.strerror())
 		posix.close(fd)
 		return false
 	}
+	posix.chmod(cpath, {.IRUSR, .IWUSR}) // only this user may drive the app
 	set_nonblocking(fd)
 
 	s := &ui.server
@@ -51,8 +54,7 @@ server_open :: proc(ui: ^UI) -> bool {
 	s.listen = i32(fd)
 	s.path = clone(path, ui.allocator)
 	s.clients = make([dynamic]Client, ui.allocator)
-	s.pending = make([dynamic]Pending, ui.allocator)
-	if !ui.config.quiet do fmt.eprintfln("skald: agent socket %s", path)
+	if !ui.config.quiet do fmt.eprintfln("skald: control endpoint %s", path)
 	return true
 }
 
@@ -60,28 +62,26 @@ server_open :: proc(ui: ^UI) -> bool {
 server_close :: proc(ui: ^UI) {
 	s := &ui.server
 	if !s.active do return
-	for &c in s.clients do close_client(&c)
-	for &p in s.pending do free_pending(ui, &p)
+	for &cl in s.clients do close_client(&cl)
 	posix.close(posix.FD(s.listen))
 	posix.unlink(strings.clone_to_cstring(s.path, context.temp_allocator))
 	delete(s.clients)
-	delete(s.pending)
 	delete(s.path, ui.allocator)
 	s^ = {}
 }
 
 // Waits up to `timeout_ms` (-1 = forever) for socket activity, then accepts
-// clients, reads requests into their buffers and writes queued replies.
+// clients, reads their command lines and writes queued replies.
 @(private)
 server_io :: proc(ui: ^UI, timeout_ms: int) {
 	s := &ui.server
 	if !s.active do return
 	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 1, context.temp_allocator)
 	append(&fds, posix.pollfd{fd = posix.FD(s.listen), events = {.IN}})
-	for c in s.clients {
+	for cl in s.clients {
 		ev: posix.Poll_Event = {.IN}
-		if len(c.outbuf) > 0 do ev += {.OUT}
-		append(&fds, posix.pollfd{fd = posix.FD(c.fd), events = ev})
+		if len(cl.outbuf) > 0 do ev += {.OUT}
+		append(&fds, posix.pollfd{fd = posix.FD(cl.fd), events = ev})
 	}
 	if posix.poll(raw_data(fds), posix.nfds_t(len(fds)), c.int(timeout_ms)) <= 0 do return
 
@@ -95,7 +95,7 @@ server_io :: proc(ui: ^UI, timeout_ms: int) {
 					append(&cl.inbuf, ..buf[:n])
 					continue
 				}
-				if n == 0 || (posix.errno() != .EAGAIN && posix.errno() != .EWOULDBLOCK && posix.errno() != .EINTR) do cl.closed = true
+				if n == 0 || !would_block() do cl.closed = true
 				break
 			}
 		}
@@ -113,35 +113,41 @@ server_io :: proc(ui: ^UI, timeout_ms: int) {
 		}
 	}
 
-	// Drop closed clients (after their remaining requests were read).
+	// Drop closed clients once their remaining lines were read.
 	for k := len(s.clients) - 1; k >= 0; k -= 1 {
-		c := &s.clients[k]
-		if c.closed && len(c.inbuf) == 0 {
-			close_client(c)
+		cl := &s.clients[k]
+		if cl.closed && len(cl.inbuf) == 0 {
+			close_client(cl)
 			ordered_remove(&s.clients, k)
 		}
 	}
 }
 
-// Writes as much of the client's queued output as the socket accepts now.
+// Writes as much queued output as the socket accepts now.
 @(private)
-client_flush :: proc(c: ^Client) {
-	for len(c.outbuf) > 0 && !c.closed {
-		n := posix.send(posix.FD(c.fd), raw_data(c.outbuf), len(c.outbuf), {.NOSIGNAL})
+client_flush :: proc(cl: ^Client) {
+	for len(cl.outbuf) > 0 && !cl.closed {
+		n := posix.send(posix.FD(cl.fd), raw_data(cl.outbuf), len(cl.outbuf), {.NOSIGNAL})
 		if n > 0 {
-			remove_range(&c.outbuf, 0, int(n))
+			remove_range(&cl.outbuf, 0, int(n))
 			continue
 		}
-		if n < 0 && (posix.errno() == .EAGAIN || posix.errno() == .EWOULDBLOCK || posix.errno() == .EINTR) do return
-		c.closed = true
+		if n < 0 && would_block() do return
+		cl.closed = true
 	}
 }
 
 @(private)
-close_client :: proc(c: ^Client) {
-	posix.close(posix.FD(c.fd))
-	delete(c.inbuf)
-	delete(c.outbuf)
+close_client :: proc(cl: ^Client) {
+	posix.close(posix.FD(cl.fd))
+	delete(cl.inbuf)
+	delete(cl.outbuf)
+}
+
+@(private)
+would_block :: proc() -> bool {
+	e := posix.errno()
+	return e == .EAGAIN || e == .EWOULDBLOCK || e == .EINTR
 }
 
 @(private)
@@ -149,4 +155,71 @@ set_nonblocking :: proc(fd: posix.FD) {
 	flags := posix.fcntl(fd, .GETFL)
 	posix.fcntl(fd, .SETFL, flags | transmute(c.int)posix.O_Flags{.NONBLOCK})
 	posix.fcntl(fd, .SETFD, c.int(1)) // FD_CLOEXEC
+}
+
+@(private)
+socket_address :: proc(path: string) -> (addr: posix.sockaddr_un, ok: bool) {
+	if len(path) >= len(addr.sun_path) do return {}, false
+	addr.sun_family = .UNIX
+	for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
+	when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
+	return addr, true
+}
+
+@(private)
+dial :: proc(path: string) -> (posix.FD, bool) {
+	addr, ok := socket_address(path)
+	if !ok do return 0, false
+	fd := posix.socket(.UNIX, .STREAM)
+	if fd < 0 do return 0, false
+	if posix.connect(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK {
+		posix.close(fd)
+		return 0, false
+	}
+	return fd, true
+}
+
+// Client side: a connection to a control endpoint.
+@(private)
+Connection :: struct {
+	fd:      posix.FD,
+	pending: [dynamic]u8,
+}
+
+@(private)
+connect_endpoint :: proc(path: string) -> (conn: Connection, err: string) {
+	fd, ok := dial(path)
+	if !ok do return {}, fmt.tprintf("cannot connect to %s: %s (is the app running with --control or serve?)", path, posix.strerror())
+	return Connection{fd = fd, pending = make([dynamic]u8, context.temp_allocator)}, ""
+}
+
+@(private)
+disconnect :: proc(conn: ^Connection) {
+	posix.close(conn.fd)
+}
+
+// Sends one command line and returns the reply line.
+@(private)
+round_trip :: proc(conn: ^Connection, line: string) -> (string, string) {
+	out := strings.concatenate({line, "\n"}, context.temp_allocator)
+	sent: int
+	for sent < len(out) {
+		remaining := out[sent:]
+		n := posix.send(conn.fd, raw_data(remaining), c.size_t(len(remaining)), {.NOSIGNAL})
+		if n <= 0 do return "", fmt.tprintf("send failed: %s", posix.strerror())
+		sent += int(n)
+	}
+	for {
+		for b, k in conn.pending {
+			if b == '\n' {
+				reply := strings.clone(string(conn.pending[:k]), context.temp_allocator)
+				remove_range(&conn.pending, 0, k + 1)
+				return reply, ""
+			}
+		}
+		buf: [64 * 1024]u8
+		n := posix.recv(conn.fd, raw_data(buf[:]), len(buf), {})
+		if n <= 0 do return "", "connection closed before a reply"
+		append(&conn.pending, ..buf[:n])
+	}
 }

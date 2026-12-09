@@ -1,13 +1,17 @@
 package skald
 
 import "core:mem"
+import "core:os"
 
 Config :: struct {
 	title:       string,
 	size:        [2]int, // logical pixels; zero means 800x600
-	no_socket:   bool,   // don't start the agent socket server
-	socket_path: string, // "" means $SKALD_SOCKET, else <runtime dir>/skald/<app>-<pid>.sock
-	quiet:       bool,   // don't print stylesheet errors to stderr
+	control:     string, // listen for control commands on this socket path; "" = no endpoint
+	script:      string, // control commands to play headless; the app quits when they end
+	script_name: string, // shown in script errors; "" = "script"
+	out_dir:     string, // where `shot` writes; "" = "shots"
+	quiet:       bool,   // don't print stylesheet errors and status lines to stderr
+	ignore_args: bool,   // don't read Skald's tooling arguments (serve, shot, ctl, --control) from os.args
 }
 
 Dirty :: enum u8 {
@@ -44,18 +48,30 @@ UI :: struct {
 	pressed:      u32, // node under the pointer when the button went down
 	events:       [dynamic]Event,
 
-	server:       Server,
-	quit:         bool,
+	server:          Server,
+	pending:         [dynamic]Pending,
+	script:          Script,
+	exit_on_failure: bool, // `APP shot`: a failed script sets the exit status
+	quit:            bool,
 }
 
 create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	context.allocator = allocator
+	cfg := config
+	mode := Tool_Mode.None
+	if !cfg.ignore_args do mode = apply_tool_args(&cfg) // `APP ctl` exits here
+	exit_on_failure := mode == .Shot
+
 	ui := new(UI)
 	ui.allocator = allocator
-	ui.config = config
-	ui.config.title = clone(config.title, allocator)
-	ui.config.socket_path = clone(config.socket_path, allocator)
-	w, h := config.size.x, config.size.y
+	ui.exit_on_failure = exit_on_failure
+	ui.config = cfg
+	ui.config.title = clone(cfg.title, allocator)
+	ui.config.control = clone(cfg.control, allocator)
+	ui.config.script = clone(cfg.script, allocator)
+	ui.config.script_name = clone(cfg.script_name, allocator)
+	ui.config.out_dir = clone(cfg.out_dir, allocator)
+	w, h := cfg.size.x, cfg.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
 	ui.size = {f32(w), f32(h)}
@@ -67,6 +83,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
+	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
@@ -76,13 +93,20 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
-	if !config.no_socket do server_open(ui)
+	if ui.config.control != "" && !server_open(ui, ui.config.control) && mode != .None {
+		os.exit(1) // `serve` / `--control` asked for an endpoint it cannot have
+	}
+	if ui.config.script != "" do script_begin(ui)
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
 	server_close(ui)
+	for &p in ui.pending do free_pending(ui, &p)
+	delete(ui.pending)
+	failed := ui.exit_on_failure && ui.script.failed
+	delete(ui.script.message)
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive in ui.nodes[i].flags do free_node_data(ui, u32(i))
 	}
@@ -98,8 +122,12 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.draw)
 	delete(ui.events)
 	delete(ui.config.title)
-	delete(ui.config.socket_path)
+	delete(ui.config.control)
+	delete(ui.config.script)
+	delete(ui.config.script_name)
+	delete(ui.config.out_dir)
 	free(ui)
+	if failed do os.exit(1)
 }
 
 // Recomputes every dirty stage. Returns true when anything changed, in which

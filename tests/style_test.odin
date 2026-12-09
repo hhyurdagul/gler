@@ -13,7 +13,7 @@ Msg :: enum {
 
 @(private)
 new_ui :: proc(css: string = "", size := [2]int{400, 300}) -> ^sk.UI {
-	ui := sk.create({size = size, no_socket = true, quiet = true})
+	ui := sk.create({size = size, quiet = true, ignore_args = true})
 	if css != "" do sk.add_stylesheet(ui, "test.css", css)
 	return ui
 }

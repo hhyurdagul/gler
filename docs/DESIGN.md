@@ -14,13 +14,15 @@ same commit as any change that contradicts it.
    input, clipboard and IME.
 2. **Data-oriented retained tree.** Nodes live in a `#soa` store addressed by
    generational handles. No pointers between nodes.
-3. **One mutation path.** App code, the socket protocol and (later) markup
-   reload all change the tree through the same procedures; a socket `click`
+3. **One mutation path.** App code, control commands and (later) markup
+   reload all change the tree through the same procedures; a control `click`
    produces exactly the event a mouse click does.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
-5. **Agents first.** Stable ids, a text snapshot, diffs after every action,
-   deterministic headless screenshots, structured errors with sources.
+5. **Agents first, with nothing to install.** Every app binary is its own
+   control client and headless runner (`APP ctl`, `APP serve`, `APP shot`):
+   stable ids, CSS selectors as targets, a text tree, diffs after every
+   action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
    never silently ignored.
 
@@ -28,7 +30,7 @@ same commit as any change that contradicts it.
 
 ```mermaid
 flowchart LR
-  A[App code / socket command] --> B[Node store]
+  A[App code / control command] --> B[Node store]
   B --> C[Style: cascade + compute]
   C --> D[Layout: flex]
   D --> E[Paint: draw list]
@@ -46,10 +48,9 @@ requested.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, socket server |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, control commands, scripts, tooling arguments, control endpoint |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output |
-| `cmd/skald/` | `main` | `skald` CLI: talks to a running app over its socket |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
 
@@ -65,16 +66,16 @@ requested.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
-- **Loop**: the app owns it. `wait` updates dirty stages, answers socket
-  requests, then blocks until there is input or a command; `poll` returns the
-  events produced since the last `wait`. Headless without a socket, `wait`
-  returns false at once (nothing could ever happen).
+- **Loop**: the app owns it. `wait` updates dirty stages, runs control
+  commands (endpoint clients and the script), then blocks until there is
+  input or a command; `poll` returns the events produced since the last
+  `wait`. With no window, endpoint or script, `wait` returns false at once.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
-  with a real mouse. A socket `click` calls the same `click`.
-- **Agent replies wait for the app**: an input request records a snapshot,
-  injects the input and returns from `wait` with the events; the reply (with
-  the diff) is sent at the start of the next `wait`, after the app reacted.
+  with a real mouse. A control `click` calls the same `click`.
+- **Replies wait for the app**: an input command records a snapshot, injects
+  the input and returns from `wait` with the events; the reply (with the diff)
+  goes out at the start of the next `wait`, after the app reacted.
 
 ```odin
 for sk.wait(ui) {
@@ -100,7 +101,7 @@ property: `docs/CSS.md`.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
 - Layout is flexbox only. No block/inline flow, floats, tables, or nesting.
 - Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
-  are printed to stderr and exposed through the protocol.
+  are printed to stderr and available through the `errors` command.
 
 ## Layout
 
@@ -124,26 +125,30 @@ fill; `Draw_Glyph` alpha masks). The CPU rasterizer evaluates rounded-rect
 coverage analytically, so output is deterministic and needs no GPU. The GPU
 backend (step 2) consumes the same list.
 
-## Agent protocol
+## Control
 
-Newline-delimited JSON over a Unix socket, on by default. Spec:
-`docs/PROTOCOL.md`. The `skald` CLI wraps it.
+Modeled on Tern's control endpoint and scripts. One text command line in, one
+JSON line out, from three sources: `APP ctl` against a live app, any socket
+client, and scripts (`APP shot SCRIPT`, `Config.script`). The endpoint is a
+Unix socket (`0600`) and opt-in: `APP serve` or `APP --control EP`. No MCP
+server and no separate CLI: the app binary carries everything. Reference:
+`docs/CONTROL.md`.
 
 ## Determinism rules
 
 - Bundled fonts only; no system font lookup in headless mode.
 - No wall-clock time in style, layout or paint. Animations (later) run on a
-  virtual clock that the protocol can step.
-- Every protocol reply carries the frame number it describes.
+  virtual clock that control commands can step.
+- Every reply that describes the UI carries the frame number it reflects.
 
 ## Roadmap
 
 | Step | Scope | Status |
 |---|---|---|
-| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, socket protocol, CLI | done |
+| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, control commands, scripts | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
 | 3 | Keyboard focus, text input, IME, clipboard | planned |
-| 4 | Protocol: typing, scrolling, set-of-marks screenshots, record/replay, MCP server | planned |
+| 4 | Control: `type`/`key`/`wheel`, set-of-marks shots, `wait`/virtual clock, `audit` (covered, tiny, cut-off controls), recording | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 

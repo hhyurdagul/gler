@@ -3,6 +3,7 @@ package skald_tests
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
@@ -11,15 +12,15 @@ import "core:time"
 import sk "../skald"
 
 @(private = "file")
-Script :: struct {
+Client_Script :: struct {
 	path:     string,
 	requests: []string,
 	replies:  [dynamic]string,
 }
 
-// Connects to the app's socket and sends each request, collecting replies.
+// Connects to the app's control endpoint and sends each line, collecting replies.
 @(private = "file")
-run_script :: proc(s: ^Script) {
+run_client :: proc(s: ^Client_Script) {
 	fd: posix.FD = -1
 	for _ in 0 ..< 200 {
 		addr: posix.sockaddr_un
@@ -54,35 +55,22 @@ run_script :: proc(s: ^Script) {
 	}
 }
 
-@(test)
-protocol_drives_an_app_end_to_end :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-test-%d.sock", posix.getpid())
-	ui := sk.create({title = "T", size = {200, 100}, socket_path = path, quiet = true})
-	defer sk.destroy(ui)
+@(private = "file")
+counter_ui :: proc(config: sk.Config) -> ^sk.UI {
+	ui := sk.create(config)
 	sk.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: center }`)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("0", id = "count"), sk.button("+", Msg.Inc, id = "inc"), sk.button("-", Msg.Dec, id = "dec", disabled = true)}))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("0", id = "count"),
+		sk.button("+", Msg.Inc, id = "inc"),
+		sk.button("-", Msg.Dec, id = "dec", disabled = true),
+	}))
+	return ui
+}
+
+// The app side of the counter: handles Inc by updating #count.
+@(private = "file")
+counter_loop :: proc(ui: ^sk.UI) -> int {
 	count := sk.find(ui, "count")
-
-	script := Script {
-		path = path,
-		requests = {
-			`{"id":1,"m":"snapshot"}`,
-			`{"id":2,"m":"click","target":"#inc"}`,
-			`{"id":3,"m":"click","target":"#dec"}`,
-			`{"id":4,"m":"click","target":"#missing"}`,
-			`{"id":5,"m":"stylesheet","name":"agent","css":"#count { colr: red }"}`,
-			`{"id":6,"m":"explain","target":"count"}`,
-			`not json`,
-			`{"id":7,"m":"quit"}`,
-		},
-		replies = make([dynamic]string, runtime.heap_allocator()),
-	}
-	defer {
-		for r in script.replies do delete(r, runtime.heap_allocator())
-		delete(script.replies)
-	}
-	th := thread.create_and_start_with_poly_data(&script, run_script)
-
 	n := 0
 	for sk.wait(ui) {
 		for ev in sk.poll(ui) {
@@ -91,24 +79,90 @@ protocol_drives_an_app_end_to_end :: proc(t: ^testing.T) {
 			sk.set_text(ui, count, fmt.tprint(n))
 		}
 	}
+	return n
+}
+
+@(test)
+control_endpoint_drives_an_app :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-test-%d.sock", posix.getpid())
+	ui := counter_ui({title = "T", size = {200, 100}, control = path, quiet = true, ignore_args = true})
+	defer sk.destroy(ui)
+
+	client := Client_Script {
+		path = path,
+		requests = {
+			`tree`,
+			`click #inc`,
+			`click #dec`,
+			`click #missing`,
+			`click "col > button:last-child"`,
+			`explain #count`,
+			`tree col > button`,
+			`frobnicate`,
+			`quit`,
+		},
+		replies = make([dynamic]string, runtime.heap_allocator()),
+	}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	n := counter_loop(ui)
 	thread.join(th)
 	thread.destroy(th)
 
-	r := script.replies[:]
-	testing.expect_value(t, len(r), 8)
-	if len(r) != 8 do return
-	testing.expect(t, strings.has_prefix(r[0], `{"id":1,"ok":{"frame":`))
+	r := client.replies[:]
+	testing.expect_value(t, len(r), 9)
+	if len(r) != 9 do return
+	testing.expect(t, strings.has_prefix(r[0], `{"ok":true,"frame":`))
 	testing.expect(t, strings.contains(r[0], `button #inc \"+\" action=Inc`))
 	testing.expect(t, strings.contains(r[1], `"result":"clicked"`))
 	testing.expect(t, strings.contains(r[1], `#count text \"0\" → \"1\"`))
 	testing.expect(t, strings.contains(r[2], `"result":"disabled"`))
 	testing.expect(t, !strings.contains(r[2], `#count text`))
-	testing.expect_value(t, r[3], `{"id":4,"error":"no node with id 'missing'"}`)
-	testing.expect(t, strings.contains(r[4], `"message":"unknown property 'colr' (did you mean 'color'?)"`))
+	testing.expect_value(t, r[3], `{"ok":false,"error":"no node matches '#missing'"}`)
+	testing.expect(t, strings.contains(r[4], `"result":"disabled"`)) // the last button is #dec
 	testing.expect(t, strings.contains(r[5], `"text":"text #count \"1\"`))
-	testing.expect(t, strings.has_prefix(r[6], `{"id":0,"error":"invalid JSON request`))
-	testing.expect_value(t, r[7], `{"id":7,"ok":true}`)
+	testing.expect(t, strings.contains(r[6], `button #inc`) && strings.contains(r[6], `button #dec`) && !strings.contains(r[6], `#count`))
+	testing.expect_value(t, r[7], `{"ok":false,"error":"unknown command 'frobnicate' (send 'help' for the list)"}`)
+	testing.expect_value(t, r[8], `{"ok":true}`)
 	testing.expect_value(t, n, 1)
+}
+
+@(test)
+script_plays_commands_and_writes_shots :: proc(t: ^testing.T) {
+	dir := fmt.tprintf("/tmp/skald-shots-%d", posix.getpid())
+	defer os.remove_all(dir)
+	ui := counter_ui({size = {200, 100}, quiet = true, ignore_args = true, out_dir = dir, script = `
+# comment lines and blank lines are skipped
+expect #count 0
+click #inc
+click #inc
+expect #count 2
+shot after-two
+shot buttons/inc #inc
+`})
+	defer sk.destroy(ui)
+	n := counter_loop(ui)
+
+	testing.expect_value(t, sk.script_failure(ui), "")
+	testing.expect_value(t, n, 2)
+	testing.expect(t, os.exists(fmt.tprintf("%s/after-two.png", dir)))
+	layout, err := os.read_entire_file(fmt.tprintf("%s/after-two.json", dir), context.temp_allocator)
+	testing.expect(t, err == nil)
+	testing.expect(t, strings.contains(string(layout), `{"key":"#count","kind":"text","depth":2,`))
+	testing.expect(t, strings.contains(string(layout), `"text":"2"`))
+	testing.expect(t, os.exists(fmt.tprintf("%s/buttons/inc.png", dir)))
+}
+
+@(test)
+script_stops_at_the_first_failure :: proc(t: ^testing.T) {
+	ui := counter_ui({quiet = true, ignore_args = true, script_name = "check.txt", script = "click #inc\nexpect #count 5\nclick #inc\n"})
+	defer sk.destroy(ui)
+	n := counter_loop(ui)
+	testing.expect_value(t, n, 1)
+	testing.expect_value(t, sk.script_failure(ui), `check.txt:2: expect #count 5: #count shows "1", expected "5"`)
 }
 
 @(test)

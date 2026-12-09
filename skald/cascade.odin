@@ -56,6 +56,52 @@ Compiled_Decl :: struct {
 	has_var: bool,         // value contains var(); parsed per node after substitution
 }
 
+@(private)
+KIND_LIST :: "window, col, row, text, button"
+
+// The first compound whose type selector names no element kind.
+@(private)
+unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
+	for c in sel.compounds {
+		if c.type_name == "" do continue
+		known := false
+		for k in KIND_NAMES do if k == c.type_name do known = true
+		if !known do return c, true
+	}
+	return {}, false
+}
+
+// Nodes matching a CSS selector list, in document order (`limit` > 0 stops
+// after that many). Returns an error message for an invalid selector.
+select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.allocator) -> ([]Node, string) {
+	update(ui)
+	parsed := css.parse_selectors(selector, context.temp_allocator)
+	defer css.destroy(&parsed)
+	if len(parsed.errors) > 0 {
+		e := parsed.errors[0]
+		return nil, fmt.aprintf("bad selector '%s': %s (col %d)", selector, e.message, e.col, allocator = allocator)
+	}
+	sels := parsed.rules[0].selectors
+	for sel in sels {
+		if c, bad := unknown_kind(sel); bad {
+			return nil, fmt.aprintf("bad selector '%s': unknown element kind '%s' (kinds: %s)", selector, c.type_name, KIND_LIST, allocator = allocator)
+		}
+	}
+	out := make([dynamic]Node, allocator)
+	walk :: proc(ui: ^UI, i: u32, sels: []css.Selector, limit: int, out: ^[dynamic]Node) {
+		if limit > 0 && len(out) >= limit do return
+		for &sel in sels {
+			if match_selector(ui, i, sel.compounds) {
+				append(out, handle(ui, i))
+				break
+			}
+		}
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do walk(ui, c, sels, limit, out)
+	}
+	walk(ui, ui.root, sels, limit, &out)
+	return out[:], ""
+}
+
 // Adds a stylesheet, or replaces the one with the same name in place (keeping
 // its cascade position). Returns the sheet's errors; they are also printed to
 // stderr unless `Config.quiet` is set.
@@ -71,16 +117,11 @@ add_stylesheet :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	rules := make([dynamic]Compiled_Rule, alloc)
 	for &r in parsed.rules {
 		sels := make([dynamic]css.Selector, alloc)
-		sel_loop: for sel in r.selectors {
-			for c in sel.compounds {
-				if c.type_name == "" do continue
-				known := false
-				for k in KIND_NAMES do if k == c.type_name do known = true
-				if !known {
-					msg := fmt.aprintf("unknown element kind '%s' (kinds: window, col, row, text, button)", c.type_name, allocator = alloc)
-					append(&errors, Style_Error{sheet.name, c.line, c.col, msg})
-					continue sel_loop
-				}
+		for sel in r.selectors {
+			if c, bad := unknown_kind(sel); bad {
+				msg := fmt.aprintf("unknown element kind '%s' (kinds: %s)", c.type_name, KIND_LIST, allocator = alloc)
+				append(&errors, Style_Error{sheet.name, c.line, c.col, msg})
+				continue
 			}
 			append(&sels, sel)
 		}
