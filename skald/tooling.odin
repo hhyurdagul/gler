@@ -28,6 +28,7 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          send FILE's commands one by one, stop at the first failure
   APP ctl list           running instances of APP and their sockets
   APP ctl help           this text and the command list
+  APP --help, -h         this text and the command list, without running the app
 Each app listens on <runtime dir>/skald/APP-PID.sock, readable and writable
 by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
@@ -52,6 +53,9 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	switch args[0] {
 	case "ctl":
 		os.exit(run_ctl(args[1:]))
+	case "--help", "-h":
+		print_help()
+		os.exit(0)
 	case "--headless": mode = .Headless
 	case "run":        mode = .Run
 	case:
@@ -60,6 +64,9 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 		for a, i in args {
 			next := args[i + 1] if i + 1 < len(args) else ""
 			switch a {
+			case "--help", "-h":
+				print_help()
+				os.exit(0)
 			case "--control":
 				if next == "" || strings.has_prefix(next, "-") do usage_exit("--control needs a PATH (the socket is on by default; --no-control turns it off)")
 				cfg.control = next
@@ -81,8 +88,10 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	for i := 1; i < len(args); i += 1 {
 		a := args[i]
 		switch a {
+		case "--help", "-h":
+			print_help()
+			os.exit(0)
 		case "--out", "--size", "--control":
-			if i + 1 >= len(args) do usage_exit(fmt.tprintf("%s needs a value", a))
 			i += 1
 			switch a {
 			case "--out":     cfg.out_dir = args[i]
@@ -133,8 +142,22 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 
 @(private)
 usage_exit :: proc(msg: string) -> ! {
-	fmt.eprintfln("skald: %s\n\n%s", msg, OPTIONS_HELP)
+	fmt.eprintfln("skald: %s\n\n%s", msg, options_help())
 	os.exit(2)
+}
+
+// OPTIONS_HELP with this program's name for APP.
+@(private)
+options_help :: proc() -> string {
+	program := os.stem(os.args[0]) if len(os.args) > 0 else "APP"
+	text, _ := strings.replace_all(OPTIONS_HELP, "APP", program, context.temp_allocator)
+	return text
+}
+
+@(private)
+print_help :: proc() {
+	fmt.print(options_help())
+	fmt.print("\n", COMMANDS_HELP, sep = "")
 }
 
 @(private)
@@ -175,10 +198,8 @@ run_ctl :: proc(args: []string) -> int {
 			break flags
 		}
 	}
-	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help") {
-		fmt.print(OPTIONS_HELP)
-		fmt.println()
-		fmt.print(COMMANDS_HELP)
+	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") {
+		print_help()
 		return 0 if len(rest) > 0 else 2
 	}
 	if file == "" && rest[0] == "list" {

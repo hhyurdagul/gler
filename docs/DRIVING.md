@@ -14,7 +14,7 @@ file or a pipe).
 | `APP ctl [--pid N \| --control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
 | `APP ctl [--pid N \| --control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
 | `APP ctl list` | Running instances of APP (pid and socket). |
-| `APP ctl help` | Options and commands. |
+| `APP --help`, `APP -h`, `APP ctl help` | Options and commands, without starting the app. |
 
 Without options the app opens its window and its socket. `sk.create` reads
 these options from the command line; set `Config.ignore_args` to keep
