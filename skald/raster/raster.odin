@@ -1,0 +1,182 @@
+// CPU rasterizer: rounded rectangles with borders and alpha masks, composited
+// in premultiplied sRGB (like browsers). Deterministic and GPU-free, used for
+// headless screenshots.
+package skald_raster
+
+import "core:image"
+import "core:image/png"
+import "core:math"
+
+Rect :: struct {
+	x, y, w, h: f32,
+}
+
+// Pixels are premultiplied RGBA8, row-major, top-left origin.
+Canvas :: struct {
+	w, h:   int,
+	pixels: [][4]u8,
+}
+
+// Rounded rectangle with an optional inside border.
+Box :: struct {
+	rect:         Rect,
+	radii:        [4]f32, // top-left, top-right, bottom-right, bottom-left
+	border:       [4]f32, // top, right, bottom, left
+	fill:         [4]u8,  // straight alpha
+	border_color: [4]u8,  // straight alpha
+	opacity:      f32,
+}
+
+make_canvas :: proc(w, h: int, clear: [4]u8 = {0, 0, 0, 0}, allocator := context.allocator) -> Canvas {
+	c := Canvas{w = w, h = h, pixels = make([][4]u8, w * h, allocator)}
+	p := premultiply(clear, 1)
+	px := [4]u8{u8(p[0] * 255 + 0.5), u8(p[1] * 255 + 0.5), u8(p[2] * 255 + 0.5), u8(p[3] * 255 + 0.5)}
+	for &dst in c.pixels do dst = px
+	return c
+}
+
+destroy_canvas :: proc(c: ^Canvas, allocator := context.allocator) {
+	delete(c.pixels, allocator)
+	c^ = {}
+}
+
+fill_box :: proc(c: ^Canvas, b: Box) {
+	r := b.rect
+	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 do return
+	has_border := b.border != {} && b.border_color[3] > 0
+	if b.fill[3] == 0 && !has_border do return
+
+	outer_r := clamp_radii(b.radii, r.w, r.h)
+	inner := Rect{r.x + b.border[3], r.y + b.border[0], r.w - b.border[1] - b.border[3], r.h - b.border[0] - b.border[2]}
+	inner_r := [4]f32 {
+		max(0, outer_r[0] - max(b.border[3], b.border[0])),
+		max(0, outer_r[1] - max(b.border[1], b.border[0])),
+		max(0, outer_r[2] - max(b.border[1], b.border[2])),
+		max(0, outer_r[3] - max(b.border[3], b.border[2])),
+	}
+	if inner.w > 0 && inner.h > 0 do inner_r = clamp_radii(inner_r, inner.w, inner.h)
+
+	fill := premultiply(b.fill, b.opacity)
+	border := premultiply(b.border_color, b.opacity)
+
+	x0 := max(int(math.floor(r.x)), 0)
+	y0 := max(int(math.floor(r.y)), 0)
+	x1 := min(int(math.ceil(r.x + r.w)), c.w)
+	y1 := min(int(math.ceil(r.y + r.h)), c.h)
+	for y in y0 ..< y1 {
+		py := f32(y) + 0.5
+		for x in x0 ..< x1 {
+			px := f32(x) + 0.5
+			cov_out := coverage(r, outer_r, px, py)
+			if cov_out <= 0 do continue
+			cov_in := cov_out
+			if has_border {
+				cov_in = 0
+				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage(inner, inner_r, px, py), cov_out)
+			}
+			dst := &c.pixels[y * c.w + x]
+			if cov_in > 0 && fill[3] > 0 do blend(dst, fill, cov_in)
+			if cov_out > cov_in do blend(dst, border, cov_out - cov_in)
+		}
+	}
+}
+
+// Composites an 8-bit alpha mask tinted with `color` at integer position (x, y).
+blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32) {
+	col := premultiply(color, opacity)
+	for my in max(0, -y) ..< min(h, c.h - y) {
+		row := (y + my) * c.w
+		for mx in max(0, -x) ..< min(w, c.w - x) {
+			a := mask[my * w + mx]
+			if a == 0 do continue
+			blend(&c.pixels[row + x + mx], col, f32(a) / 255)
+		}
+	}
+}
+
+// Copies `r` (in pixels, clipped to the canvas) into a new canvas.
+crop :: proc(c: ^Canvas, r: Rect, allocator := context.allocator) -> Canvas {
+	x0 := clamp(int(math.floor(r.x)), 0, c.w)
+	y0 := clamp(int(math.floor(r.y)), 0, c.h)
+	x1 := clamp(int(math.ceil(r.x + r.w)), x0, c.w)
+	y1 := clamp(int(math.ceil(r.y + r.h)), y0, c.h)
+	out := Canvas{w = x1 - x0, h = y1 - y0}
+	out.pixels = make([][4]u8, out.w * out.h, allocator)
+	for y in 0 ..< out.h do copy(out.pixels[y * out.w:][:out.w], c.pixels[(y0 + y) * c.w + x0:][:out.w])
+	return out
+}
+
+// Encodes the canvas as PNG (straight alpha).
+encode_png :: proc(c: ^Canvas, allocator := context.allocator) -> (data: []byte, ok: bool) {
+	img := image.Image{width = c.w, height = c.h, channels = 4, depth = 8}
+	img.pixels = make([dynamic]byte, c.w * c.h * 4, context.temp_allocator)
+	for p, i in c.pixels {
+		s := unpremultiply(p)
+		copy(img.pixels[i * 4:][:4], s[:])
+	}
+	buf := make([dynamic]byte, allocator)
+	if err := png.save_to_buffer(&buf, &img, allocator = context.temp_allocator); err != nil {
+		delete(buf)
+		return nil, false
+	}
+	return buf[:], true
+}
+
+// Straight-alpha color at (x, y).
+pixel :: proc(c: ^Canvas, x, y: int) -> [4]u8 {
+	return unpremultiply(c.pixels[y * c.w + x])
+}
+
+@(private)
+premultiply :: proc(col: [4]u8, opacity: f32) -> [4]f32 {
+	a := f32(col[3]) / 255 * clamp(opacity, 0, 1)
+	return {f32(col[0]) / 255 * a, f32(col[1]) / 255 * a, f32(col[2]) / 255 * a, a}
+}
+
+@(private)
+unpremultiply :: proc(p: [4]u8) -> [4]u8 {
+	a := u32(p[3])
+	if a == 0 do return {}
+	if a == 255 do return p
+	return {u8(min(u32(p[0]) * 255 / a, 255)), u8(min(u32(p[1]) * 255 / a, 255)), u8(min(u32(p[2]) * 255 / a, 255)), p[3]}
+}
+
+// Source-over with premultiplied source `src` scaled by coverage `cov`.
+@(private)
+blend :: #force_inline proc(dst: ^[4]u8, src: [4]f32, cov: f32) {
+	sa := src[3] * cov
+	inv := 1 - sa
+	for i in 0 ..< 3 do dst[i] = u8(clamp(src[i] * cov * 255 + f32(dst[i]) * inv + 0.5, 0, 255))
+	dst[3] = u8(clamp(sa * 255 + f32(dst[3]) * inv + 0.5, 0, 255))
+}
+
+// Scales radii down so adjacent corners never overlap (CSS rule).
+@(private)
+clamp_radii :: proc(r: [4]f32, w, h: f32) -> [4]f32 {
+	f: f32 = 1
+	if s := r[0] + r[1]; s > w do f = min(f, w / s)
+	if s := r[3] + r[2]; s > w do f = min(f, w / s)
+	if s := r[0] + r[3]; s > h do f = min(f, h / s)
+	if s := r[1] + r[2]; s > h do f = min(f, h / s)
+	return r * f
+}
+
+// Pixel coverage of a rounded box at sample point (px, py): signed distance
+// mapped to a 1px anti-aliasing ramp.
+@(private)
+coverage :: #force_inline proc(r: Rect, radii: [4]f32, px, py: f32) -> f32 {
+	hw, hh := r.w / 2, r.h / 2
+	qx := px - (r.x + hw)
+	qy := py - (r.y + hh)
+	rad: f32
+	if qx < 0 {
+		rad = radii[0] if qy < 0 else radii[3]
+	} else {
+		rad = radii[1] if qy < 0 else radii[2]
+	}
+	dx := abs(qx) - hw + rad
+	dy := abs(qy) - hh + rad
+	outside := math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0))
+	d := min(max(dx, dy), 0) + outside - rad
+	return clamp(0.5 - d, 0, 1)
+}

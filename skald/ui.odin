@@ -38,6 +38,7 @@ UI :: struct {
 
 	dirty:        Dirty_Set,
 	frame:        u64,
+	draw:         [dynamic]Draw_Cmd,
 }
 
 create :: proc(config: Config, allocator := context.allocator) -> ^UI {
@@ -57,6 +58,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.ids = make(map[string]u32)
 	ui.sheets = make([dynamic]Sheet)
 	ui.var_errors = make([dynamic]Style_Error)
+	ui.draw = make([dynamic]Draw_Cmd)
 	ui.var_reported = make(map[rawptr]struct{})
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
@@ -83,6 +85,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.sheets)
 	delete(ui.var_errors)
 	delete(ui.var_reported)
+	delete(ui.draw)
 	delete(ui.config.title)
 	delete(ui.config.socket_path)
 	free(ui)
@@ -94,6 +97,7 @@ update :: proc(ui: ^UI) -> bool {
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty do style_tree(ui)
 	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)
+	paint_tree(ui)
 	ui.dirty = {}
 	ui.frame += 1
 	return true
