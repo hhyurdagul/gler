@@ -1,0 +1,97 @@
+package skald_tests
+
+import "core:testing"
+import sk "../skald"
+
+@(private = "file")
+expect_rect :: proc(t: ^testing.T, ui: ^sk.UI, id: string, want: sk.Rect, loc := #caller_location) {
+	got := sk.rect(ui, sk.find(ui, id))
+	testing.expectf(t, got == want, "#%s: got %v, want %v", id, got, want, loc = loc)
+}
+
+@(test)
+layout_row_padding_gap_and_grow :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#bar { flex-direction: row; height: 50px; padding: 10px; gap: 5px; border: 1px solid }
+#a { width: 40px }
+#b { flex: 1 }
+#c { flex: 2; max-width: 50px }
+#d { width: 30px; margin: 0 4px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "bar", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c"), sk.col(id = "d")}))
+	sk.update(ui)
+	// content box: x 11..389 (378 wide), y 11..39 (28 tall)
+	// fixed: a 40 + d 30 + d margins 8 + gaps 15 = 93 -> 285 free for b:c = 1:2,
+	// c clamps at 50, so b takes 235.
+	expect_rect(t, ui, "bar", {0, 0, 400, 50})
+	expect_rect(t, ui, "a", {11, 11, 40, 28})
+	expect_rect(t, ui, "b", {56, 11, 235, 28})
+	expect_rect(t, ui, "c", {296, 11, 50, 28})
+	expect_rect(t, ui, "d", {355, 11, 30, 28})
+}
+
+@(test)
+layout_justify_and_align :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { flex: 1; align-items: center; justify-content: center }
+#box { width: 100px; height: 40px }
+#row { flex-direction: row; width: 300px; height: 20px; justify-content: space-between; align-items: flex-end }
+#row > col { width: 50px; height: 10px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "box"),
+		sk.row(id = "row", children = {sk.col(id = "r1"), sk.col(id = "r2"), sk.col(id = "r3")}),
+	}))
+	sk.update(ui)
+	expect_rect(t, ui, "root", {0, 0, 400, 300})
+	// column of 40 + 20 = 60 tall, centered: starts at y 120.
+	expect_rect(t, ui, "box", {150, 120, 100, 40})
+	expect_rect(t, ui, "row", {50, 160, 300, 20})
+	expect_rect(t, ui, "r1", {50, 170, 50, 10})
+	expect_rect(t, ui, "r2", {175, 170, 50, 10})
+	expect_rect(t, ui, "r3", {300, 170, 50, 10})
+}
+
+@(test)
+layout_stretch_percent_and_display_none :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { padding: 20px }
+#half { width: 50%; height: 10px }
+#full { height: 10px }
+#gone { display: none; height: 99px }
+#after { height: 5px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "half"), sk.col(id = "full"), sk.col(id = "gone"), sk.col(id = "after")}))
+	sk.update(ui)
+	expect_rect(t, ui, "half", {20, 20, 180, 10})
+	expect_rect(t, ui, "full", {20, 30, 360, 10}) // stretched across the content box
+	expect_rect(t, ui, "after", {20, 40, 360, 5})
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "gone")).h, 0)
+}
+
+@(test)
+layout_text_sizes_and_does_not_shrink :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#row { flex-direction: row; width: 60px; align-items: flex-start }
+#label { font-size: 20px }
+#filler { width: 100px; height: 4px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.row(id = "row", children = {sk.text("Hello world", id = "label"), sk.col(id = "filler")}))
+	sk.update(ui)
+	label := sk.rect(ui, sk.find(ui, "label"))
+	filler := sk.rect(ui, sk.find(ui, "filler"))
+	testing.expectf(t, label.w > 80 && label.w < 140, "label width %v", label.w)
+	testing.expectf(t, label.h > 20 && label.h < 30, "label height %v", label.h)
+	// The text keeps its width; the empty box shrinks to its automatic minimum (0).
+	testing.expect_value(t, filler.x, label.x + label.w)
+	testing.expect_value(t, filler.w, 0)
+
+	before := label.w
+	sk.set_text(ui, sk.find(ui, "label"), "Hi")
+	sk.update(ui)
+	testing.expect(t, sk.rect(ui, sk.find(ui, "label")).w < before)
+}

@@ -7,7 +7,7 @@ BUILD := build
 all: check test
 
 check:
-	$(ODIN) check skald/css -no-entry-point $(VET)
+	$(ODIN) check skald -no-entry-point $(VET)
 
 test:
 	$(ODIN) test tests $(VET) -define:ODIN_TEST_FANCY=false

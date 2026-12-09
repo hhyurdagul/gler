@@ -1,0 +1,101 @@
+# Skald CSS reference
+
+Skald styles nodes with real CSS syntax and a deliberate subset of CSS
+semantics. Anything not listed here is reported as an error with its
+`sheet:line:col`; nothing is silently ignored.
+
+## Sheets
+
+- `sk.add_stylesheet(ui, name, source)` adds a sheet, or replaces the sheet
+  with the same name in place (it keeps its cascade position). It returns the
+  sheet's errors and prints them to stderr unless `Config.quiet` is set.
+- `sk.remove_stylesheet(ui, name)`, `sk.style_errors(ui)`.
+- The built-in sheet `skald:ua` comes first (see `UA_STYLESHEET` in
+  `skald/cascade.odin`): Inter 14px on white, and a default button look.
+- Fonts must be added (`sk.add_font`) before sheets that name them.
+
+## Selectors
+
+| Selector | Matches |
+|---|---|
+| `window`, `col`, `row`, `text`, `button` | Element kinds (type selectors) |
+| `*` | Any node |
+| `#id` | The node with that id |
+| `.class` | Nodes with that class |
+| `:root` | The window node |
+| `:hover`, `:active`, `:focus` | Pointer / keyboard state (`:hover` and `:active` also apply to ancestors) |
+| `:disabled`, `:enabled` | Disabled nodes; enabled buttons |
+| `:first-child`, `:last-child` | Position among siblings |
+| `a b`, `a > b` | Descendant, child |
+| `a, b` | Selector list |
+
+Not supported (errors): attribute selectors, `+`/`~`, pseudo-elements,
+functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules.
+
+## Cascade
+
+`!important` first, then specificity (ids, classes + pseudo-classes, types),
+then sheet order, then rule order. Inherited properties: `color`,
+`font-family`, `font-size`, `font-weight`, `line-height`, `text-align`.
+Every property accepts `inherit` and `initial`.
+
+Custom properties (`--name: value`) inherit down the tree and are read with
+`var(--name)` or `var(--name, fallback)`. An undefined variable without a
+fallback is reported once and the declaration is skipped.
+
+## Values
+
+- Lengths: `px`, `em` (relative to the node's font size; for `font-size`, the
+  parent's), `%` where noted, unitless `0`.
+- Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` (comma or
+  space syntax, optional `/ alpha`), `currentcolor`, `transparent`, and the
+  basic named colors (`black`, `white`, `red`, `green`, `blue`, `gray`,
+  `silver`, `maroon`, `purple`, `fuchsia`, `lime`, `olive`, `yellow`, `navy`,
+  `teal`, `aqua`, `orange`).
+
+## Properties
+
+| Property | Values | Notes |
+|---|---|---|
+| `display` | `flex` \| `none` | Every container is a flex container |
+| `flex-direction` | `row` \| `column` | Default: `row` for `row`, `column` otherwise |
+| `width`, `height` | length \| % \| `auto` | Border-box |
+| `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
+| `max-width`, `max-height` | length \| % \| `none` | |
+| `flex` | `none` \| `auto` \| grow [shrink] [basis] \| basis | `flex: 1` = `1 1 0px` |
+| `flex-grow`, `flex-shrink` | number | |
+| `flex-basis` | length \| % \| `auto` | |
+| `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
+| `justify-content` | `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | |
+| `align-items` | `flex-start` `start` `center` `flex-end` `end` `stretch` | Default `stretch` |
+| `align-self` | `auto` or an `align-items` value | |
+| `padding`, `padding-*` | 1–4 lengths | No % |
+| `margin`, `margin-*` | 1–4 lengths, may be negative | No `auto`, no % |
+| `border` | width style color, any order | Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
+| `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | |
+| `border-style` | `none` \| `solid` | One style for all sides |
+| `border-color` | color | One color for all sides; defaults to `currentcolor` |
+| `border-radius`, `border-*-*-radius` | 1–4 lengths | No elliptical radii |
+| `background`, `background-color` | color \| `none` | Colors only |
+| `color` | color | |
+| `opacity` | number \| % | |
+| `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
+| `font-size` | length \| % | |
+| `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
+| `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
+| `text-align` | `left` `start` `center` `right` `end` | |
+
+## Layout model
+
+Single-line flexbox with CSS flexible-length resolution (grow/shrink with
+min/max freezing). The automatic minimum size of an item is its content size,
+so text never shrinks below its natural width. Text does not wrap; `\n` in a
+text node starts a new line.
+
+## Not yet supported
+
+`transition`, `animation`, `box-shadow`, `overflow`, `position` and offsets,
+`z-index`, `flex-wrap`, `align-content`, grid, `text-decoration`,
+`font-style`, `font-variant-numeric`, `letter-spacing`, `white-space`,
+`text-overflow`, `outline`, `cursor`, `transform`, `visibility`,
+`background-image`, `rem`/`vw`/`vh` units.

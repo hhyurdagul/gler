@@ -1,0 +1,884 @@
+package skald
+
+import "core:fmt"
+import "core:strings"
+import css "css"
+
+// Longhand properties. Shorthands expand into these at parse time.
+Prop :: enum u8 {
+	Display,
+	Flex_Direction,
+	Width,
+	Height,
+	Min_Width,
+	Min_Height,
+	Max_Width,
+	Max_Height,
+	Flex_Grow,
+	Flex_Shrink,
+	Flex_Basis,
+	Padding_Top,
+	Padding_Right,
+	Padding_Bottom,
+	Padding_Left,
+	Margin_Top,
+	Margin_Right,
+	Margin_Bottom,
+	Margin_Left,
+	Row_Gap,
+	Column_Gap,
+	Align_Items,
+	Align_Self,
+	Justify_Content,
+	Background_Color,
+	Color,
+	Border_Color,
+	Border_Style,
+	Border_Top_Width,
+	Border_Right_Width,
+	Border_Bottom_Width,
+	Border_Left_Width,
+	Border_Top_Left_Radius,
+	Border_Top_Right_Radius,
+	Border_Bottom_Right_Radius,
+	Border_Bottom_Left_Radius,
+	Opacity,
+	Font_Family,
+	Font_Size,
+	Font_Weight,
+	Line_Height,
+	Text_Align,
+}
+
+PROP_NAMES := [Prop]string {
+	.Display                    = "display",
+	.Flex_Direction             = "flex-direction",
+	.Width                      = "width",
+	.Height                     = "height",
+	.Min_Width                  = "min-width",
+	.Min_Height                 = "min-height",
+	.Max_Width                  = "max-width",
+	.Max_Height                 = "max-height",
+	.Flex_Grow                  = "flex-grow",
+	.Flex_Shrink                = "flex-shrink",
+	.Flex_Basis                 = "flex-basis",
+	.Padding_Top                = "padding-top",
+	.Padding_Right              = "padding-right",
+	.Padding_Bottom             = "padding-bottom",
+	.Padding_Left               = "padding-left",
+	.Margin_Top                 = "margin-top",
+	.Margin_Right               = "margin-right",
+	.Margin_Bottom              = "margin-bottom",
+	.Margin_Left                = "margin-left",
+	.Row_Gap                    = "row-gap",
+	.Column_Gap                 = "column-gap",
+	.Align_Items                = "align-items",
+	.Align_Self                 = "align-self",
+	.Justify_Content            = "justify-content",
+	.Background_Color           = "background-color",
+	.Color                      = "color",
+	.Border_Color               = "border-color",
+	.Border_Style               = "border-style",
+	.Border_Top_Width           = "border-top-width",
+	.Border_Right_Width         = "border-right-width",
+	.Border_Bottom_Width        = "border-bottom-width",
+	.Border_Left_Width          = "border-left-width",
+	.Border_Top_Left_Radius     = "border-top-left-radius",
+	.Border_Top_Right_Radius    = "border-top-right-radius",
+	.Border_Bottom_Right_Radius = "border-bottom-right-radius",
+	.Border_Bottom_Left_Radius  = "border-bottom-left-radius",
+	.Opacity                    = "opacity",
+	.Font_Family                = "font-family",
+	.Font_Size                  = "font-size",
+	.Font_Weight                = "font-weight",
+	.Line_Height                = "line-height",
+	.Text_Align                 = "text-align",
+}
+
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background"}
+
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align}
+
+// Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
+@(private)
+NOT_YET_SUPPORTED := [?]string {
+	"transition", "animation", "box-shadow", "overflow", "position", "top", "left", "right", "bottom",
+	"z-index", "flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
+	"font-style", "font-variant-numeric", "letter-spacing", "white-space", "text-overflow", "outline",
+	"cursor", "box-sizing", "font", "background-image", "transform", "visibility",
+}
+
+Keyword :: distinct u8
+Global :: enum u8 {
+	Inherit,
+	Initial,
+}
+
+// `currentcolor` for color properties.
+CURRENT_COLOR :: Keyword(255)
+// `normal` for line-height.
+NORMAL :: Keyword(0)
+
+Border_Style :: enum u8 {
+	None,
+	Solid,
+}
+
+Value :: union {
+	Length,
+	f32,
+	Color,
+	Keyword,
+	Global,
+}
+
+Prop_Value :: struct {
+	prop:  Prop,
+	value: Value,
+}
+
+@(private)
+Component :: struct {
+	tok:  css.Token,
+	args: []css.Token, // contents of a function, without the closing ')'
+}
+
+@(private)
+Keyword_Option :: struct {
+	name:  string,
+	value: u8,
+}
+
+@(private)
+DISPLAY_OPTIONS := []Keyword_Option{{"flex", u8(Display.Flex)}, {"none", u8(Display.None)}}
+@(private)
+DIRECTION_OPTIONS := []Keyword_Option{{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}}
+@(private)
+ALIGN_OPTIONS := []Keyword_Option {
+	{"flex-start", u8(Align.Start)},
+	{"start", u8(Align.Start)},
+	{"center", u8(Align.Center)},
+	{"flex-end", u8(Align.End)},
+	{"end", u8(Align.End)},
+	{"stretch", u8(Align.Stretch)},
+}
+@(private)
+ALIGN_SELF_OPTIONS := []Keyword_Option {
+	{"auto", u8(Align.Auto)},
+	{"flex-start", u8(Align.Start)},
+	{"start", u8(Align.Start)},
+	{"center", u8(Align.Center)},
+	{"flex-end", u8(Align.End)},
+	{"end", u8(Align.End)},
+	{"stretch", u8(Align.Stretch)},
+}
+@(private)
+JUSTIFY_OPTIONS := []Keyword_Option {
+	{"flex-start", u8(Justify.Start)},
+	{"start", u8(Justify.Start)},
+	{"center", u8(Justify.Center)},
+	{"flex-end", u8(Justify.End)},
+	{"end", u8(Justify.End)},
+	{"space-between", u8(Justify.Space_Between)},
+	{"space-around", u8(Justify.Space_Around)},
+	{"space-evenly", u8(Justify.Space_Evenly)},
+}
+@(private)
+TEXT_ALIGN_OPTIONS := []Keyword_Option {
+	{"left", u8(Text_Align.Start)},
+	{"start", u8(Text_Align.Start)},
+	{"center", u8(Text_Align.Center)},
+	{"right", u8(Text_Align.End)},
+	{"end", u8(Text_Align.End)},
+}
+@(private)
+BORDER_STYLE_OPTIONS := []Keyword_Option{{"none", u8(Border_Style.None)}, {"solid", u8(Border_Style.Solid)}}
+
+@(private)
+Named_Color :: struct {
+	name:  string,
+	color: Color,
+}
+
+@(private)
+NAMED_COLORS := []Named_Color {
+	{"transparent", {0, 0, 0, 0}},
+	{"black", {0, 0, 0, 255}},
+	{"white", {255, 255, 255, 255}},
+	{"red", {255, 0, 0, 255}},
+	{"green", {0, 128, 0, 255}},
+	{"blue", {0, 0, 255, 255}},
+	{"gray", {128, 128, 128, 255}},
+	{"grey", {128, 128, 128, 255}},
+	{"silver", {192, 192, 192, 255}},
+	{"maroon", {128, 0, 0, 255}},
+	{"purple", {128, 0, 128, 255}},
+	{"fuchsia", {255, 0, 255, 255}},
+	{"lime", {0, 255, 0, 255}},
+	{"olive", {128, 128, 0, 255}},
+	{"yellow", {255, 255, 0, 255}},
+	{"navy", {0, 0, 128, 255}},
+	{"teal", {0, 128, 128, 255}},
+	{"aqua", {0, 255, 255, 255}},
+	{"orange", {255, 165, 0, 255}},
+}
+
+@(private)
+Length_Allow :: enum u8 {
+	Auto,
+	None,
+	Percent,
+	Negative,
+}
+@(private)
+Length_Allows :: bit_set[Length_Allow; u8]
+
+// Longhands a property name sets, or nil if the name is unknown.
+@(private)
+longhands_of :: proc(name: string) -> []Prop {
+	@(static) padding := [?]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
+	@(static) margin := [?]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
+	@(static) border_width := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
+	@(static) border := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width, .Border_Style, .Border_Color}
+	@(static) radius := [?]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
+	@(static) flex := [?]Prop{.Flex_Grow, .Flex_Shrink, .Flex_Basis}
+	@(static) gap := [?]Prop{.Row_Gap, .Column_Gap}
+	@(static) background := [?]Prop{.Background_Color}
+
+	switch name {
+	case "padding":       return padding[:]
+	case "margin":        return margin[:]
+	case "border-width":  return border_width[:]
+	case "border":        return border[:]
+	case "border-radius": return radius[:]
+	case "flex":          return flex[:]
+	case "gap":           return gap[:]
+	case "background":    return background[:]
+	}
+	for pname, p in PROP_NAMES {
+		if pname == name {
+			out := make([]Prop, 1, context.temp_allocator)
+			out[0] = p
+			return out
+		}
+	}
+	return nil
+}
+
+is_known_property :: proc(name: string) -> bool {
+	return longhands_of(name) != nil
+}
+
+// Message for a property name that is not supported, with a suggestion for typos.
+@(private)
+unknown_property_message :: proc(name: string) -> string {
+	for n in NOT_YET_SUPPORTED {
+		if n == name do return fmt.tprintf("property '%s' is not supported yet", name)
+	}
+	best, best_dist := "", max(int)
+	consider :: proc(name, candidate: string, best: ^string, best_dist: ^int) {
+		d := strings.levenshtein_distance(name, candidate, context.temp_allocator)
+		if d < best_dist^ {
+			best^ = candidate
+			best_dist^ = d
+		}
+	}
+	for n in PROP_NAMES do consider(name, n, &best, &best_dist)
+	for n in SHORTHANDS do consider(name, n, &best, &best_dist)
+	if best_dist <= max(2, len(name) / 3) do return fmt.tprintf("unknown property '%s' (did you mean '%s'?)", name, best)
+	return fmt.tprintf("unknown property '%s'", name)
+}
+
+// Parses one declaration into longhands appended to `out`. Returns an error
+// message (temp-allocated) or "" on success. `ui` resolves font families.
+@(private)
+parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
+	longhands := longhands_of(name)
+	if longhands == nil do return unknown_property_message(name)
+
+	comps, cerr := split_components(toks)
+	if cerr != "" do return cerr
+	if len(comps) == 0 do return fmt.tprintf("empty value for '%s'", name)
+
+	if len(comps) == 1 && comps[0].tok.kind == .Ident {
+		switch comps[0].tok.text {
+		case "inherit":
+			for p in longhands do append(out, Prop_Value{p, Global.Inherit})
+			return ""
+		case "initial":
+			for p in longhands do append(out, Prop_Value{p, Global.Initial})
+			return ""
+		}
+	}
+
+	switch name {
+	case "padding":
+		return parse_sides(comps, name, {}, PADDING_PROPS, out)
+	case "margin":
+		return parse_sides(comps, name, {.Negative}, MARGIN_PROPS, out)
+	case "border-width":
+		return parse_sides(comps, name, {}, BORDER_WIDTH_PROPS, out)
+	case "border-radius":
+		return parse_sides(comps, name, {}, RADIUS_PROPS, out)
+	case "gap":
+		if len(comps) > 2 do return fmt.tprintf("'gap' takes one or two lengths")
+		row, err := parse_length(comps[0], name, {})
+		if err != "" do return err
+		column := row
+		if len(comps) == 2 {
+			column, err = parse_length(comps[1], name, {})
+			if err != "" do return err
+		}
+		append(out, Prop_Value{.Row_Gap, row}, Prop_Value{.Column_Gap, column})
+		return ""
+	case "flex":
+		return parse_flex(comps, out)
+	case "border":
+		return parse_border(comps, out)
+	case "background":
+		if len(comps) != 1 do return "only a single color is supported in 'background'"
+		if comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
+			append(out, Prop_Value{.Background_Color, Color{}})
+			return ""
+		}
+		c, err := parse_color(comps[0])
+		if err != "" do return fmt.tprintf("%s (only colors are supported in 'background')", err)
+		append(out, Prop_Value{.Background_Color, c})
+		return ""
+	}
+
+	prop := longhands[0]
+	if len(comps) != 1 do return fmt.tprintf("'%s' takes a single value", name)
+	c := comps[0]
+	v: Value
+	err: string
+	switch prop {
+	case .Display:         v, err = parse_keyword(c, name, DISPLAY_OPTIONS)
+	case .Flex_Direction:  v, err = parse_keyword(c, name, DIRECTION_OPTIONS)
+	case .Align_Items:     v, err = parse_keyword(c, name, ALIGN_OPTIONS)
+	case .Align_Self:      v, err = parse_keyword(c, name, ALIGN_SELF_OPTIONS)
+	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
+	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
+	case .Border_Style:    v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+	case .Width, .Height, .Flex_Basis:
+		v, err = parse_length(c, name, {.Auto, .Percent})
+	case .Min_Width, .Min_Height:
+		v, err = parse_length(c, name, {.Auto, .Percent})
+	case .Max_Width, .Max_Height:
+		v, err = parse_length(c, name, {.None, .Percent})
+	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left,
+	     .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
+	     .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
+	     .Row_Gap, .Column_Gap:
+		v, err = parse_length(c, name, {})
+	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
+		v, err = parse_length(c, name, {.Negative})
+	case .Flex_Grow, .Flex_Shrink:
+		v, err = parse_number(c, name, 0, max(f32))
+	case .Opacity:
+		if c.tok.kind == .Percentage {
+			v = clamp(f32(c.tok.num) / 100, 0, 1)
+		} else {
+			n: f32
+			n, err = parse_number(c, name, min(f32), max(f32))
+			v = clamp(n, 0, 1)
+		}
+	case .Background_Color, .Color, .Border_Color:
+		v, err = parse_color(c)
+	case .Font_Size:
+		v, err = parse_length(c, name, {.Percent})
+	case .Font_Weight:
+		if c.tok.kind == .Ident {
+			switch c.tok.text {
+			case "normal": v = f32(400)
+			case "bold":   v = f32(700)
+			case:          err = fmt.tprintf("invalid value '%s' for 'font-weight' (expected normal, bold or 1-1000)", c.tok.text)
+			}
+		} else {
+			v, err = parse_number(c, name, 1, 1000)
+		}
+	case .Line_Height:
+		if c.tok.kind == .Ident && c.tok.text == "normal" {
+			v = NORMAL
+		} else if c.tok.kind == .Number {
+			v, err = parse_number(c, name, 0, max(f32))
+		} else {
+			v, err = parse_length(c, name, {.Percent})
+		}
+	case .Font_Family:
+		return parse_font_family(ui, toks, out)
+	}
+	if err != "" do return err
+	append(out, Prop_Value{prop, v})
+	return ""
+}
+
+@(private)
+PADDING_PROPS :: [4]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
+@(private)
+MARGIN_PROPS :: [4]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
+@(private)
+BORDER_WIDTH_PROPS :: [4]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
+@(private)
+RADIUS_PROPS :: [4]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
+
+// 1-4 values expanded the CSS way: all; vertical horizontal; top horizontal bottom; top right bottom left.
+@(private)
+parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, props: [4]Prop, out: ^[dynamic]Prop_Value) -> string {
+	if len(comps) > 4 do return fmt.tprintf("'%s' takes one to four values", name)
+	vals: [4]Length
+	for c, i in comps {
+		if c.tok.kind == .Delim && c.tok.text == "/" do return fmt.tprintf("elliptical radii ('/') are not supported in '%s'", name)
+		if name == "border-width" && c.tok.kind == .Ident {
+			switch c.tok.text {
+			case "thin":   vals[i] = {1, .Px}; continue
+			case "medium": vals[i] = {3, .Px}; continue
+			case "thick":  vals[i] = {5, .Px}; continue
+			}
+		}
+		l, err := parse_length(c, name, allow)
+		if err != "" do return err
+		vals[i] = l
+	}
+	switch len(comps) {
+	case 1: vals[1], vals[2], vals[3] = vals[0], vals[0], vals[0]
+	case 2: vals[2], vals[3] = vals[0], vals[1]
+	case 3: vals[3] = vals[1]
+	}
+	for p, i in props do append(out, Prop_Value{p, vals[i]})
+	return ""
+}
+
+@(private)
+parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	grow, shrink: f32 = 1, 1
+	basis := Length{0, .Px}
+	if len(comps) == 1 && comps[0].tok.kind == .Ident {
+		switch comps[0].tok.text {
+		case "none": grow, shrink, basis = 0, 0, {}
+		case "auto": basis = {}
+		case:        return fmt.tprintf("invalid value '%s' for 'flex'", comps[0].tok.text)
+		}
+	} else {
+		if len(comps) > 3 do return "'flex' takes at most three values"
+		numbers := 0
+		have_basis := false
+		for c in comps {
+			if c.tok.kind == .Number && !have_basis && numbers < 2 {
+				n, err := parse_number(c, "flex", 0, max(f32))
+				if err != "" do return err
+				if numbers == 0 {
+					grow = n
+				} else {
+					shrink = n
+				}
+				numbers += 1
+				continue
+			}
+			if have_basis do return "'flex' takes a single basis"
+			l, err := parse_length(c, "flex", {.Auto, .Percent})
+			if err != "" do return err
+			basis = l
+			have_basis = true
+		}
+	}
+	append(out, Prop_Value{.Flex_Grow, grow}, Prop_Value{.Flex_Shrink, shrink}, Prop_Value{.Flex_Basis, basis})
+	return ""
+}
+
+@(private)
+parse_border :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	width := Length{3, .Px} // medium
+	style := Border_Style.None
+	color: Value = CURRENT_COLOR
+	have_width, have_style, have_color := false, false, false
+	for c in comps {
+		if c.tok.kind == .Ident {
+			found := false
+			for o in BORDER_STYLE_OPTIONS {
+				if o.name == c.tok.text {
+					if have_style do return "'border' takes a single style"
+					style = Border_Style(o.value)
+					have_style, found = true, true
+				}
+			}
+			if found do continue
+			switch c.tok.text {
+			case "thin", "medium", "thick":
+				if have_width do return "'border' takes a single width"
+				switch c.tok.text {
+				case "thin":   width = {1, .Px}
+				case "medium": width = {3, .Px}
+				case "thick":  width = {5, .Px}
+				}
+				have_width = true
+				continue
+			}
+		}
+		if c.tok.kind == .Dimension || c.tok.kind == .Number {
+			if have_width do return "'border' takes a single width (per-side widths: use 'border-width')"
+			l, err := parse_length(c, "border", {})
+			if err != "" do return err
+			width = l
+			have_width = true
+			continue
+		}
+		if have_color do return "'border' takes a single color"
+		col, err := parse_color(c)
+		if err != "" do return err
+		color = col
+		have_color = true
+	}
+	for p in BORDER_WIDTH_PROPS do append(out, Prop_Value{p, width})
+	append(out, Prop_Value{.Border_Style, Keyword(style)}, Prop_Value{.Border_Color, color})
+	return ""
+}
+
+@(private)
+parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
+	// Comma-separated list of strings or space-separated identifier runs.
+	names := make([dynamic]string, context.temp_allocator)
+	b := strings.builder_make(context.temp_allocator)
+	for t in toks {
+		#partial switch t.kind {
+		case .Comma:
+			append(&names, strings.trim_space(strings.to_string(b)))
+			b = strings.builder_make(context.temp_allocator)
+		case .String, .Ident:
+			if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
+			strings.write_string(&b, t.text)
+		case .Whitespace:
+		case:
+			return fmt.tprintf("unexpected %s in 'font-family'", css.token_string(t))
+		}
+	}
+	append(&names, strings.trim_space(strings.to_string(b)))
+	for n in names {
+		if id, ok := font_family_id(ui, n); ok {
+			append(out, Prop_Value{.Font_Family, Keyword(id)})
+			return ""
+		}
+	}
+	return fmt.tprintf("no available font in '%s' (available: %s)", strings.join(names[:], ", ", context.temp_allocator), font_family_list(ui))
+}
+
+@(private)
+split_components :: proc(toks: []css.Token) -> ([]Component, string) {
+	out := make([dynamic]Component, context.temp_allocator)
+	i := 0
+	for i < len(toks) {
+		t := toks[i]
+		#partial switch t.kind {
+		case .Whitespace:
+			i += 1
+			continue
+		case .Function:
+			depth := 1
+			j := i + 1
+			for j < len(toks) && depth > 0 {
+				#partial switch toks[j].kind {
+				case .Function, .Open_Paren: depth += 1
+				case .Close_Paren:           depth -= 1
+				}
+				if depth > 0 do j += 1
+			}
+			if j >= len(toks) do return nil, fmt.tprintf("unclosed '%s('", t.text)
+			append(&out, Component{tok = t, args = toks[i + 1:j]})
+			i = j + 1
+			continue
+		case .Open_Paren, .Open_Bracket, .Open_Brace, .Close_Paren, .Close_Bracket, .Semicolon, .String, .Colon:
+			return nil, fmt.tprintf("unexpected %s in value", css.token_string(t))
+		}
+		append(&out, Component{tok = t})
+		i += 1
+	}
+	return out[:], ""
+}
+
+@(private)
+parse_keyword :: proc(c: Component, name: string, options: []Keyword_Option) -> (Value, string) {
+	if c.tok.kind == .Ident {
+		for o in options do if o.name == c.tok.text do return Keyword(o.value), ""
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for o, i in options {
+		if i > 0 do strings.write_string(&b, ", ")
+		strings.write_string(&b, o.name)
+	}
+	return nil, fmt.tprintf("invalid value %s for '%s' (expected one of: %s)", css.token_string(c.tok), name, strings.to_string(b))
+}
+
+@(private)
+parse_number :: proc(c: Component, name: string, lo, hi: f32) -> (f32, string) {
+	if c.tok.kind != .Number do return 0, fmt.tprintf("invalid value %s for '%s' (expected a number)", css.token_string(c.tok), name)
+	n := f32(c.tok.num)
+	if n < lo || n > hi do return 0, fmt.tprintf("value %v for '%s' is out of range [%v, %v]", n, name, lo, hi)
+	return n, ""
+}
+
+@(private)
+parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Length, string) {
+	t := c.tok
+	l: Length
+	#partial switch t.kind {
+	case .Dimension:
+		switch t.unit {
+		case "px": l = {f32(t.num), .Px}
+		case "em": l = {f32(t.num), .Em}
+		case:      return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em or %%)", t.unit, name)
+		}
+	case .Number:
+		if t.num != 0 do return {}, fmt.tprintf("missing unit in '%s' (did you mean '%vpx'?)", name, t.num)
+		l = {0, .Px}
+	case .Percentage:
+		if .Percent not_in allow do return {}, fmt.tprintf("percentages are not supported in '%s'", name)
+		l = {f32(t.num), .Percent}
+	case .Ident:
+		if t.text == "auto" && .Auto in allow do return {}, ""
+		if t.text == "none" && .None in allow do return {}, ""
+		return {}, fmt.tprintf("invalid value '%s' for '%s'", t.text, name)
+	case:
+		return {}, fmt.tprintf("invalid value %s for '%s' (expected a length)", css.token_string(t), name)
+	}
+	if l.value < 0 && .Negative not_in allow do return {}, fmt.tprintf("negative value in '%s'", name)
+	return l, ""
+}
+
+@(private)
+parse_color :: proc(c: Component) -> (Value, string) {
+	t := c.tok
+	#partial switch t.kind {
+	case .Hash:
+		hex := t.text
+		digits: [8]u8
+		if len(hex) != 3 && len(hex) != 4 && len(hex) != 6 && len(hex) != 8 {
+			return nil, fmt.tprintf("invalid color '#%s' (expected 3, 4, 6 or 8 hex digits)", hex)
+		}
+		for ch, i in transmute([]u8)hex {
+			switch ch {
+			case '0' ..= '9': digits[i] = ch - '0'
+			case 'a' ..= 'f': digits[i] = ch - 'a' + 10
+			case 'A' ..= 'F': digits[i] = ch - 'A' + 10
+			case:             return nil, fmt.tprintf("invalid color '#%s'", hex)
+			}
+		}
+		col := Color{0, 0, 0, 255}
+		switch len(hex) {
+		case 3, 4:
+			for i in 0 ..< len(hex) do col[i] = digits[i] * 17
+		case 6, 8:
+			for i in 0 ..< len(hex) / 2 do col[i] = digits[2 * i] * 16 + digits[2 * i + 1]
+		}
+		return col, ""
+	case .Ident:
+		if t.text == "currentcolor" do return CURRENT_COLOR, ""
+		for n in NAMED_COLORS do if n.name == t.text do return n.color, ""
+		return nil, fmt.tprintf("unknown color '%s'", t.text)
+	case .Function:
+		if t.text != "rgb" && t.text != "rgba" do return nil, fmt.tprintf("unsupported color function '%s()' (use rgb() or hex)", t.text)
+		vals: [4]f32 = {0, 0, 0, 1}
+		n := 0
+		for a in c.args {
+			#partial switch a.kind {
+			case .Whitespace, .Comma:
+				continue
+			case .Delim:
+				if a.text == "/" && n == 3 do continue
+				return nil, fmt.tprintf("unexpected %s in rgb()", css.token_string(a))
+			case .Number, .Percentage:
+				if n >= 4 do return nil, "too many values in rgb()"
+				v := f32(a.num)
+				if n < 3 {
+					if a.kind == .Percentage do v = v * 255 / 100
+					vals[n] = clamp(v, 0, 255)
+				} else {
+					if a.kind == .Percentage do v /= 100
+					vals[n] = clamp(v, 0, 1)
+				}
+				n += 1
+			case:
+				return nil, fmt.tprintf("unexpected %s in rgb()", css.token_string(a))
+			}
+		}
+		if n < 3 do return nil, "rgb() needs three values"
+		return Color{u8(vals[0] + 0.5), u8(vals[1] + 0.5), u8(vals[2] + 0.5), u8(vals[3] * 255 + 0.5)}, ""
+	}
+	return nil, fmt.tprintf("invalid color %s", css.token_string(t))
+}
+
+initial_style :: proc(kind: Kind) -> Style {
+	return Style {
+		direction    = .Row if kind == .Row else .Column,
+		flex_shrink  = 1,
+		align_items  = .Stretch,
+		align_self   = .Auto,
+		color        = {0, 0, 0, 255},
+		opacity      = 1,
+		font_weight  = 400,
+		font_size    = 16,
+	}
+}
+
+// Computes a node's style from its specified values (nil = not set).
+@(private)
+compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> Style {
+	s := initial_style(kind)
+	if parent != nil {
+		s.color = parent.color
+		s.font = parent.font
+		s.font_weight = parent.font_weight
+		s.font_size = parent.font_size
+		s.line_height = parent.line_height
+		s.text_align = parent.text_align
+	}
+	initial := initial_style(kind)
+
+	// font-size first (em units depend on it), then color (currentcolor depends on it).
+	if v := specified[.Font_Size]; v != nil do apply_value(&s, .Font_Size, v, parent, &initial)
+	if v := specified[.Color]; v != nil do apply_value(&s, .Color, v, parent, &initial)
+	for v, prop in specified^ {
+		if v == nil || prop == .Font_Size || prop == .Color do continue
+		apply_value(&s, prop, v, parent, &initial)
+	}
+	if specified[.Border_Color] == nil do s.border_color = s.color
+	if s.border_style == .None do s.border_width = {}
+	return s
+}
+
+@(private)
+apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
+	if g, is_global := v.(Global); is_global {
+		src := initial
+		if g == .Inherit && parent != nil do src = parent
+		copy_prop(s, src, prop)
+		return
+	}
+	px :: proc(v: Value, font_size: f32) -> f32 {
+		l := v.(Length)
+		return l.value * font_size if l.unit == .Em else l.value
+	}
+	len_value :: proc(v: Value, font_size: f32) -> Length {
+		l := v.(Length)
+		if l.unit == .Em do return {l.value * font_size, .Px}
+		return l
+	}
+	color_value :: proc(v: Value, current: Color) -> Color {
+		if k, ok := v.(Keyword); ok && k == CURRENT_COLOR do return current
+		return v.(Color)
+	}
+	fs := s.font_size
+	switch prop {
+	case .Display:                    s.display = Display(v.(Keyword))
+	case .Flex_Direction:             s.direction = Direction(v.(Keyword))
+	case .Width:                      s.width = len_value(v, fs)
+	case .Height:                     s.height = len_value(v, fs)
+	case .Min_Width:                  s.min_width = len_value(v, fs)
+	case .Min_Height:                 s.min_height = len_value(v, fs)
+	case .Max_Width:                  s.max_width = len_value(v, fs)
+	case .Max_Height:                 s.max_height = len_value(v, fs)
+	case .Flex_Grow:                  s.flex_grow = v.(f32)
+	case .Flex_Shrink:                s.flex_shrink = v.(f32)
+	case .Flex_Basis:                 s.flex_basis = len_value(v, fs)
+	case .Padding_Top:                s.padding[0] = px(v, fs)
+	case .Padding_Right:              s.padding[1] = px(v, fs)
+	case .Padding_Bottom:             s.padding[2] = px(v, fs)
+	case .Padding_Left:               s.padding[3] = px(v, fs)
+	case .Margin_Top:                 s.margin[0] = px(v, fs)
+	case .Margin_Right:               s.margin[1] = px(v, fs)
+	case .Margin_Bottom:              s.margin[2] = px(v, fs)
+	case .Margin_Left:                s.margin[3] = px(v, fs)
+	case .Row_Gap:                    s.gap[0] = px(v, fs)
+	case .Column_Gap:                 s.gap[1] = px(v, fs)
+	case .Align_Items:                s.align_items = Align(v.(Keyword))
+	case .Align_Self:                 s.align_self = Align(v.(Keyword))
+	case .Justify_Content:            s.justify = Justify(v.(Keyword))
+	case .Background_Color:           s.background = color_value(v, s.color)
+	case .Color:                      s.color = color_value(v, parent.color if parent != nil else initial.color)
+	case .Border_Color:               s.border_color = color_value(v, s.color)
+	case .Border_Style:               s.border_style = Border_Style(v.(Keyword))
+	case .Border_Top_Width:           s.border_width[0] = px(v, fs)
+	case .Border_Right_Width:         s.border_width[1] = px(v, fs)
+	case .Border_Bottom_Width:        s.border_width[2] = px(v, fs)
+	case .Border_Left_Width:          s.border_width[3] = px(v, fs)
+	case .Border_Top_Left_Radius:     s.radius[0] = px(v, fs)
+	case .Border_Top_Right_Radius:    s.radius[1] = px(v, fs)
+	case .Border_Bottom_Right_Radius: s.radius[2] = px(v, fs)
+	case .Border_Bottom_Left_Radius:  s.radius[3] = px(v, fs)
+	case .Opacity:                    s.opacity = v.(f32)
+	case .Font_Family:                s.font = Font_Id(v.(Keyword))
+	case .Font_Weight:                s.font_weight = u16(v.(f32))
+	case .Text_Align:                 s.text_align = Text_Align(v.(Keyword))
+	case .Font_Size:
+		parent_fs := parent.font_size if parent != nil else initial.font_size
+		l := v.(Length)
+		switch l.unit {
+		case .Px:      s.font_size = l.value
+		case .Em:      s.font_size = l.value * parent_fs
+		case .Percent: s.font_size = l.value * parent_fs / 100
+		case .Auto:    s.font_size = parent_fs
+		}
+	case .Line_Height:
+		// Numbers stay factors (unit Em) so children scale them with their own
+		// font size; lengths resolve to px here, as in CSS.
+		switch x in v {
+		case Keyword: s.line_height = {}
+		case f32:     s.line_height = {x, .Em}
+		case Length:
+			switch x.unit {
+			case .Px:      s.line_height = {x.value, .Px}
+			case .Em:      s.line_height = {x.value * fs, .Px}
+			case .Percent: s.line_height = {x.value * fs / 100, .Px}
+			case .Auto:    s.line_height = {}
+			}
+		case Color, Global:
+		}
+	}
+}
+
+@(private)
+copy_prop :: proc(dst, src: ^Style, prop: Prop) {
+	switch prop {
+	case .Display:                    dst.display = src.display
+	case .Flex_Direction:             dst.direction = src.direction
+	case .Width:                      dst.width = src.width
+	case .Height:                     dst.height = src.height
+	case .Min_Width:                  dst.min_width = src.min_width
+	case .Min_Height:                 dst.min_height = src.min_height
+	case .Max_Width:                  dst.max_width = src.max_width
+	case .Max_Height:                 dst.max_height = src.max_height
+	case .Flex_Grow:                  dst.flex_grow = src.flex_grow
+	case .Flex_Shrink:                dst.flex_shrink = src.flex_shrink
+	case .Flex_Basis:                 dst.flex_basis = src.flex_basis
+	case .Padding_Top:                dst.padding[0] = src.padding[0]
+	case .Padding_Right:              dst.padding[1] = src.padding[1]
+	case .Padding_Bottom:             dst.padding[2] = src.padding[2]
+	case .Padding_Left:               dst.padding[3] = src.padding[3]
+	case .Margin_Top:                 dst.margin[0] = src.margin[0]
+	case .Margin_Right:               dst.margin[1] = src.margin[1]
+	case .Margin_Bottom:              dst.margin[2] = src.margin[2]
+	case .Margin_Left:                dst.margin[3] = src.margin[3]
+	case .Row_Gap:                    dst.gap[0] = src.gap[0]
+	case .Column_Gap:                 dst.gap[1] = src.gap[1]
+	case .Align_Items:                dst.align_items = src.align_items
+	case .Align_Self:                 dst.align_self = src.align_self
+	case .Justify_Content:            dst.justify = src.justify
+	case .Background_Color:           dst.background = src.background
+	case .Color:                      dst.color = src.color
+	case .Border_Color:               dst.border_color = src.border_color
+	case .Border_Style:               dst.border_style = src.border_style
+	case .Border_Top_Width:           dst.border_width[0] = src.border_width[0]
+	case .Border_Right_Width:         dst.border_width[1] = src.border_width[1]
+	case .Border_Bottom_Width:        dst.border_width[2] = src.border_width[2]
+	case .Border_Left_Width:          dst.border_width[3] = src.border_width[3]
+	case .Border_Top_Left_Radius:     dst.radius[0] = src.radius[0]
+	case .Border_Top_Right_Radius:    dst.radius[1] = src.radius[1]
+	case .Border_Bottom_Right_Radius: dst.radius[2] = src.radius[2]
+	case .Border_Bottom_Left_Radius:  dst.radius[3] = src.radius[3]
+	case .Opacity:                    dst.opacity = src.opacity
+	case .Font_Family:                dst.font = src.font
+	case .Font_Size:                  dst.font_size = src.font_size
+	case .Font_Weight:                dst.font_weight = src.font_weight
+	case .Line_Height:                dst.line_height = src.line_height
+	case .Text_Align:                 dst.text_align = src.text_align
+	}
+}

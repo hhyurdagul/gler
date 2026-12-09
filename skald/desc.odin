@@ -1,0 +1,41 @@
+package skald
+
+import "base:intrinsics"
+@(require) import "core:reflect" // used by the polymorphic `button`
+
+// Plain description of a subtree; `mount` and `add` turn it into nodes.
+// Nothing in a Desc is retained: strings and children are copied.
+Desc :: struct {
+	kind:     Kind,
+	id:       string,
+	class:    string, // space-separated
+	text:     string,
+	disabled: bool,
+	action:   Action,
+	children: []Desc,
+}
+
+col :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
+	return Desc{kind = .Col, id = id, class = class, children = children}
+}
+
+row :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
+	return Desc{kind = .Row, id = id, class = class, children = children}
+}
+
+text :: proc(text: string, id := "", class := "") -> Desc {
+	return Desc{kind = .Text, id = id, class = class, text = text}
+}
+
+// A button that reports `on_click` (any enum value) when clicked.
+button :: proc(text: string, on_click: $T, id := "", class := "", disabled := false) -> Desc where intrinsics.type_is_enum(T) {
+	name, _ := reflect.enum_name_from_value(on_click)
+	return Desc {
+		kind = .Button,
+		id = id,
+		class = class,
+		text = text,
+		disabled = disabled,
+		action = Action{type = T, value = i64(on_click), name = name},
+	}
+}

@@ -1,0 +1,408 @@
+package skald
+
+import "base:runtime"
+import "core:fmt"
+import "core:mem"
+import "core:slice"
+import "core:strings"
+import css "css"
+
+UA_SHEET_NAME :: "skald:ua"
+
+// Built-in defaults, applied before every other sheet.
+UA_STYLESHEET :: `
+:root {
+  background-color: #ffffff;
+  color: #1b1d22;
+  font-family: Inter;
+  font-size: 14px;
+}
+button {
+  padding: 6px 14px;
+  border: 1px solid #c9ccd3;
+  border-radius: 6px;
+  background-color: #f4f5f7;
+  text-align: center;
+}
+button:hover { background-color: #e9ebef; }
+button:active { background-color: #dfe2e8; }
+button:disabled { opacity: 0.5; }
+`
+
+Style_Error :: struct {
+	sheet:     string,
+	line, col: i32,
+	message:   string,
+}
+
+Sheet :: struct {
+	name:   string,
+	parsed: css.Stylesheet,
+	rules:  []Compiled_Rule,
+	errors: []Style_Error,
+}
+
+@(private)
+Compiled_Rule :: struct {
+	selectors: []css.Selector,
+	decls:     []Compiled_Decl,
+}
+
+@(private)
+Compiled_Decl :: struct {
+	decl:    ^css.Declaration,
+	values:  []Prop_Value, // empty when custom or has_var
+	custom:  bool,         // `--name: ...`
+	has_var: bool,         // value contains var(); parsed per node after substitution
+}
+
+// Adds a stylesheet, or replaces the one with the same name in place (keeping
+// its cascade position). Returns the sheet's errors; they are also printed to
+// stderr unless `Config.quiet` is set.
+add_stylesheet :: proc(ui: ^UI, name, source: string) -> []Style_Error {
+	parsed := css.parse(source, ui.allocator)
+	alloc := mem.dynamic_arena_allocator(parsed.arena)
+	sheet := Sheet{parsed = parsed}
+	sheet.name = clone(name, alloc)
+
+	errors := make([dynamic]Style_Error, alloc)
+	for e in parsed.errors do append(&errors, Style_Error{sheet.name, e.line, e.col, e.message})
+
+	rules := make([dynamic]Compiled_Rule, alloc)
+	for &r in parsed.rules {
+		sels := make([dynamic]css.Selector, alloc)
+		sel_loop: for sel in r.selectors {
+			for c in sel.compounds {
+				if c.type_name == "" do continue
+				known := false
+				for k in KIND_NAMES do if k == c.type_name do known = true
+				if !known {
+					msg := fmt.aprintf("unknown element kind '%s' (kinds: window, col, row, text, button)", c.type_name, allocator = alloc)
+					append(&errors, Style_Error{sheet.name, c.line, c.col, msg})
+					continue sel_loop
+				}
+			}
+			append(&sels, sel)
+		}
+		if len(sels) == 0 do continue
+
+		decls := make([dynamic]Compiled_Decl, alloc)
+		for &d in r.decls {
+			cd := Compiled_Decl{decl = &d}
+			if strings.has_prefix(d.name, "--") {
+				cd.custom = true
+			} else if contains_var(d.value) {
+				if !is_known_property(d.name) {
+					append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(unknown_property_message(d.name), alloc)})
+					continue
+				}
+				cd.has_var = true
+			} else {
+				values := make([dynamic]Prop_Value, alloc)
+				if err := parse_declaration(ui, d.name, d.value, &values); err != "" {
+					append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(err, alloc)})
+					continue
+				}
+				cd.values = values[:]
+			}
+			append(&decls, cd)
+		}
+		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:]})
+	}
+	sheet.rules = rules[:]
+	sheet.errors = errors[:]
+
+	if !ui.config.quiet {
+		for e in sheet.errors do fmt.eprintfln("skald: %s:%d:%d: %s", e.sheet, e.line, e.col, e.message)
+	}
+
+	replaced := false
+	for &s in ui.sheets {
+		if s.name == name {
+			sheet_destroy(&s)
+			s = sheet
+			replaced = true
+			break
+		}
+	}
+	if !replaced do append(&ui.sheets, sheet)
+	clear_var_errors(ui)
+	ui.dirty = DIRTY_ALL
+	return sheet.errors
+}
+
+remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
+	for &s, i in ui.sheets {
+		if s.name == name {
+			sheet_destroy(&s)
+			ordered_remove(&ui.sheets, i)
+			clear_var_errors(ui)
+			ui.dirty = DIRTY_ALL
+			return true
+		}
+	}
+	return false
+}
+
+// Every current stylesheet error: parse/compile errors of all sheets plus
+// errors found while resolving var() during the last style pass.
+style_errors :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Style_Error {
+	out := make([dynamic]Style_Error, allocator)
+	for s in ui.sheets do append(&out, ..s.errors)
+	append(&out, ..ui.var_errors[:])
+	return out[:]
+}
+
+@(private)
+sheet_destroy :: proc(s: ^Sheet) {
+	css.destroy(&s.parsed)
+	s^ = {}
+}
+
+@(private)
+clear_var_errors :: proc(ui: ^UI) {
+	for e in ui.var_errors do delete(e.message, ui.allocator)
+	clear(&ui.var_errors)
+	clear(&ui.var_reported)
+}
+
+@(private)
+contains_var :: proc(toks: []css.Token) -> bool {
+	for t in toks do if t.kind == .Function && t.text == "var" do return true
+	return false
+}
+
+// --- matching ---------------------------------------------------------------
+
+@(private)
+match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
+	kind := ui.nodes[i].kind
+	flags := ui.nodes[i].flags
+	if c.type_name != "" && KIND_NAMES[kind] != c.type_name do return false
+	if c.id != "" && ui.nodes[i].id != c.id do return false
+	classes := ui.nodes[i].classes
+	for want in c.classes {
+		found := false
+		for have in classes {
+			if have == want {
+				found = true
+				break
+			}
+		}
+		if !found do return false
+	}
+	for p in c.pseudos {
+		ok: bool
+		switch p {
+		case .Hover:       ok = .Hover in flags
+		case .Active:      ok = .Active in flags
+		case .Focus:       ok = .Focus in flags
+		case .Disabled:    ok = .Disabled in flags
+		case .Enabled:     ok = kind == .Button && .Disabled not_in flags
+		case .First_Child: ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
+		case .Last_Child:  ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
+		case .Root:        ok = kind == .Root
+		}
+		if !ok do return false
+	}
+	return true
+}
+
+@(private)
+match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound) -> bool {
+	last := len(compounds) - 1
+	if !match_compound(ui, i, &compounds[last]) do return false
+	if last == 0 do return true
+	rest := compounds[:last]
+	switch compounds[last].combinator {
+	case .Child:
+		p := ui.nodes[i].parent
+		return p != 0 && match_selector(ui, p, rest)
+	case .Descendant:
+		for p := ui.nodes[i].parent; p != 0; p = ui.nodes[p].parent {
+			if match_selector(ui, p, rest) do return true
+		}
+		return false
+	case .None:
+		return true
+	}
+	return false
+}
+
+// --- cascade ----------------------------------------------------------------
+
+@(private)
+Match :: struct {
+	key:      u64, // important | specificity | sheet | order; ascending = increasing priority
+	decl:     ^Compiled_Decl,
+	sheet:    ^Sheet,
+	selector: ^css.Selector,
+}
+
+// Where a computed property came from, for `explain`.
+@(private)
+Winner :: struct {
+	sheet:    string,
+	selector: string,
+	decl:     ^css.Declaration,
+}
+
+@(private)
+Var_Entry :: struct {
+	name:  string,
+	value: []css.Token,
+}
+
+@(private)
+Var_Env :: struct {
+	parent: ^Var_Env,
+	vars:   [dynamic]Var_Entry,
+}
+
+@(private)
+var_lookup :: proc(env: ^Var_Env, name: string) -> ([]css.Token, bool) {
+	for e := env; e != nil; e = e.parent {
+		#reverse for v in e.vars do if v.name == name do return v.value, true
+	}
+	return nil, false
+}
+
+@(private)
+collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match) {
+	for &sheet, si in ui.sheets {
+		order: u64 = 0
+		for &rule in sheet.rules {
+			best: ^css.Selector
+			for &sel in rule.selectors {
+				if (best == nil || sel.specificity > best.specificity) && match_selector(ui, i, sel.compounds) do best = &sel
+			}
+			if best == nil {
+				order += u64(len(rule.decls))
+				continue
+			}
+			for &d in rule.decls {
+				key := u64(d.decl.important) << 63 | u64(best.specificity & 0xFFFFFF) << 32 | u64(si & 0xFF) << 24 | (order & 0xFFFFFF)
+				append(out, Match{key = key, decl = &d, sheet = &sheet, selector = best})
+				order += 1
+			}
+		}
+	}
+	slice.sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
+}
+
+// Runs the cascade for node `i` and computes its style. `env` receives the
+// node's custom properties (chained to `parent_env`). When `track` is not nil
+// it records the winning declaration of each property.
+@(private)
+cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner) -> Style {
+	matches := make([dynamic]Match, context.temp_allocator)
+	collect_matches(ui, i, &matches)
+
+	env.parent = parent_env
+	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
+	for m in matches {
+		if m.decl.custom do append(&env.vars, Var_Entry{m.decl.decl.name, m.decl.decl.value})
+	}
+
+	specified: [Prop]Value
+	for m in matches {
+		if m.decl.custom do continue
+		values := m.decl.values
+		if m.decl.has_var {
+			buf := make([dynamic]css.Token, context.temp_allocator)
+			err := substitute_vars(env, m.decl.decl.value, 0, &buf)
+			if err == "" {
+				parsed := make([dynamic]Prop_Value, context.temp_allocator)
+				err = parse_declaration(ui, m.decl.decl.name, buf[:], &parsed)
+				values = parsed[:]
+			}
+			if err != "" {
+				report_var_error(ui, m, err)
+				continue
+			}
+		}
+		for pv in values {
+			specified[pv.prop] = pv.value
+			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
+		}
+	}
+	return compute_style(ui.nodes[i].kind, &specified, parent_style)
+}
+
+@(private)
+report_var_error :: proc(ui: ^UI, m: Match, err: string) {
+	if m.decl in ui.var_reported do return
+	ui.var_reported[m.decl] = {}
+	d := m.decl.decl
+	e := Style_Error{m.sheet.name, d.line, d.col, fmt.aprintf("%s: %s", d.name, err, allocator = ui.allocator)}
+	append(&ui.var_errors, e)
+	if !ui.config.quiet do fmt.eprintfln("skald: %s:%d:%d: %s", e.sheet, e.line, e.col, e.message)
+}
+
+@(private)
+substitute_vars :: proc(env: ^Var_Env, toks: []css.Token, depth: int, out: ^[dynamic]css.Token) -> string {
+	if depth > 16 do return "var() nesting too deep (is there a cycle?)"
+	i := 0
+	for i < len(toks) {
+		t := toks[i]
+		if t.kind != .Function || t.text != "var" {
+			append(out, t)
+			i += 1
+			continue
+		}
+		// Find the matching ')'.
+		j := i + 1
+		nest := 1
+		for j < len(toks) {
+			#partial switch toks[j].kind {
+			case .Function, .Open_Paren: nest += 1
+			case .Close_Paren:           nest -= 1
+			}
+			if nest == 0 do break
+			j += 1
+		}
+		if j >= len(toks) do return "unclosed 'var('"
+		args := toks[i + 1:j]
+		k := 0
+		for k < len(args) && args[k].kind == .Whitespace do k += 1
+		if k >= len(args) || args[k].kind != .Ident || !strings.has_prefix(args[k].text, "--") {
+			return "var() needs a custom property name like --name"
+		}
+		name := args[k].text
+		k += 1
+		for k < len(args) && args[k].kind == .Whitespace do k += 1
+		fallback: []css.Token
+		has_fallback := false
+		if k < len(args) {
+			if args[k].kind != .Comma do return fmt.tprintf("unexpected %s in var()", css.token_string(args[k]))
+			fallback = args[k + 1:]
+			has_fallback = true
+		}
+		if value, ok := var_lookup(env, name); ok {
+			if err := substitute_vars(env, value, depth + 1, out); err != "" do return err
+		} else if has_fallback {
+			if err := substitute_vars(env, fallback, depth + 1, out); err != "" do return err
+		} else {
+			return fmt.tprintf("undefined variable '%s'", name)
+		}
+		i = j + 1
+	}
+	return ""
+}
+
+@(private)
+style_tree :: proc(ui: ^UI) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	root_env: Var_Env
+	style_subtree(ui, ui.root, nil, &root_env)
+}
+
+@(private)
+style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env) {
+	env: Var_Env
+	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
+	ui.nodes[i].style = style
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		style_subtree(ui, c, &style, &env)
+	}
+}

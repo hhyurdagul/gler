@@ -1,0 +1,289 @@
+package skald
+
+import "core:fmt"
+import "core:strings"
+
+// Handle to a node. A handle to a removed node is stale; using it asserts.
+Node :: struct {
+	index: u32,
+	gen:   u32,
+}
+
+Node_Flag :: enum u8 {
+	Alive,
+	Disabled,
+	Hover,
+	Active,
+	Focus,
+}
+Node_Flags :: bit_set[Node_Flag; u8]
+
+// What a button reports when clicked: an enum value plus its type and name.
+Action :: struct {
+	type:  typeid,
+	value: i64,
+	name:  string,
+}
+
+Node_Data :: struct {
+	parent:       u32,
+	first_child:  u32,
+	last_child:   u32,
+	next_sibling: u32,
+	prev_sibling: u32,
+	gen:          u32,
+	kind:         Kind,
+	flags:        Node_Flags,
+	id:           string,
+	classes:      []string,
+	text:         string,
+	action:       Action,
+	style:        Style,
+	rect:         Rect,   // border box in window coordinates
+	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
+	content_fit:  [2]f32, // border-box size from content alone
+	text_size:    [2]f32,
+}
+
+root :: proc(ui: ^UI) -> Node {
+	return handle(ui, ui.root)
+}
+
+valid :: proc(ui: ^UI, node: Node) -> bool {
+	i := node.index
+	return i != 0 && int(i) < len(ui.nodes) && ui.nodes[i].gen == node.gen && .Alive in ui.nodes[i].flags
+}
+
+// Returns the node with `id`. Asserts that it exists; use `try_find` when it may not.
+find :: proc(ui: ^UI, id: string, loc := #caller_location) -> Node {
+	node, ok := try_find(ui, id)
+	if !ok do fmt.panicf("skald: no node with id %q", id, loc = loc)
+	return node
+}
+
+try_find :: proc(ui: ^UI, id: string) -> (Node, bool) {
+	i, ok := ui.ids[id]
+	if !ok do return {}, false
+	return handle(ui, i), true
+}
+
+// Builds `desc` as the last child of the window.
+mount :: proc(ui: ^UI, desc: Desc) -> Node {
+	return handle(ui, build(ui, ui.root, desc))
+}
+
+// Builds `desc` as the last child of `parent`.
+add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node {
+	p := index_of(ui, parent, loc)
+	return handle(ui, build(ui, p, desc))
+}
+
+// Removes `node` and its whole subtree. Handles to them become stale.
+remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(i != ui.root, "skald: cannot remove the root", loc)
+	detach(ui, i)
+	remove_subtree(ui, i)
+	ui.dirty = DIRTY_ALL
+}
+
+set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if ui.nodes[i].text == text do return
+	delete(ui.nodes[i].text, ui.allocator)
+	ui.nodes[i].text = clone(text, ui.allocator)
+	ui.dirty += {.Layout, .Paint}
+}
+
+get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+	return ui.nodes[index_of(ui, node, loc)].text
+}
+
+set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if (.Disabled in ui.nodes[i].flags) == disabled do return
+	if disabled {
+		ui.nodes[i].flags += {.Disabled}
+		ui.nodes[i].flags -= {.Active}
+	} else {
+		ui.nodes[i].flags -= {.Disabled}
+	}
+	ui.dirty = DIRTY_ALL
+}
+
+is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	return .Disabled in ui.nodes[index_of(ui, node, loc)].flags
+}
+
+has_class :: proc(ui: ^UI, node: Node, class: string, loc := #caller_location) -> bool {
+	for c in ui.nodes[index_of(ui, node, loc)].classes do if c == class do return true
+	return false
+}
+
+// Adds or removes one class.
+set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if has_class(ui, node, class) == on do return
+	old := ui.nodes[i].classes
+	if on {
+		next := make([]string, len(old) + 1, ui.allocator)
+		copy(next, old)
+		next[len(old)] = clone(class, ui.allocator)
+		ui.nodes[i].classes = next
+	} else {
+		next := make([]string, len(old) - 1, ui.allocator)
+		j := 0
+		for c in old {
+			if c == class {
+				delete(c, ui.allocator)
+			} else {
+				next[j] = c
+				j += 1
+			}
+		}
+		ui.nodes[i].classes = next
+	}
+	delete(old, ui.allocator)
+	ui.dirty = DIRTY_ALL
+}
+
+// Border box of `node` in window coordinates, as of the last `update`.
+rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
+	return ui.nodes[index_of(ui, node, loc)].rect
+}
+
+// Computed style of `node`, as of the last `update`.
+computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
+	return ui.nodes[index_of(ui, node, loc)].style
+}
+
+node_id :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+	return ui.nodes[index_of(ui, node, loc)].id
+}
+
+node_kind :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Kind {
+	return ui.nodes[index_of(ui, node, loc)].kind
+}
+
+parent :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
+	p := ui.nodes[index_of(ui, node, loc)].parent
+	if p == 0 do return {}, false
+	return handle(ui, p), true
+}
+
+// Children of `node` in order, as a slice allocated with `allocator`.
+children :: proc(ui: ^UI, node: Node, allocator := context.temp_allocator, loc := #caller_location) -> []Node {
+	i := index_of(ui, node, loc)
+	out := make([dynamic]Node, allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do append(&out, handle(ui, c))
+	return out[:]
+}
+
+@(private)
+handle :: #force_inline proc(ui: ^UI, i: u32) -> Node {
+	return Node{i, ui.nodes[i].gen}
+}
+
+@(private)
+index_of :: proc(ui: ^UI, node: Node, loc := #caller_location) -> u32 {
+	if !valid(ui, node) do fmt.panicf("skald: stale or invalid node handle %v", node, loc = loc)
+	return node.index
+}
+
+@(private)
+alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
+	i: u32
+	if n := len(ui.free_list); n > 0 {
+		i = ui.free_list[n - 1]
+		pop(&ui.free_list)
+	} else {
+		append_soa(&ui.nodes, Node_Data{})
+		i = u32(len(ui.nodes) - 1)
+	}
+	gen := ui.nodes[i].gen
+	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}}
+	return i
+}
+
+@(private)
+build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
+	i := alloc_node(ui, desc.kind)
+	if desc.id != "" {
+		if _, exists := ui.ids[desc.id]; exists do fmt.panicf("skald: duplicate node id %q", desc.id)
+		ui.nodes[i].id = clone(desc.id, ui.allocator)
+		ui.ids[ui.nodes[i].id] = i
+	}
+	if desc.class != "" {
+		fields := strings.fields(desc.class, context.temp_allocator)
+		classes := make([]string, len(fields), ui.allocator)
+		for f, k in fields do classes[k] = clone(f, ui.allocator)
+		ui.nodes[i].classes = classes
+	}
+	ui.nodes[i].text = clone(desc.text, ui.allocator)
+	ui.nodes[i].action = desc.action
+	if desc.disabled do ui.nodes[i].flags += {.Disabled}
+	append_child(ui, parent, i)
+	for child in desc.children do build(ui, i, child)
+	ui.dirty = DIRTY_ALL
+	return i
+}
+
+@(private)
+append_child :: proc(ui: ^UI, parent, child: u32) {
+	ui.nodes[child].parent = parent
+	last := ui.nodes[parent].last_child
+	ui.nodes[child].prev_sibling = last
+	ui.nodes[child].next_sibling = 0
+	if last != 0 {
+		ui.nodes[last].next_sibling = child
+	} else {
+		ui.nodes[parent].first_child = child
+	}
+	ui.nodes[parent].last_child = child
+}
+
+@(private)
+detach :: proc(ui: ^UI, i: u32) {
+	p := ui.nodes[i].parent
+	prev := ui.nodes[i].prev_sibling
+	next := ui.nodes[i].next_sibling
+	if prev != 0 {
+		ui.nodes[prev].next_sibling = next
+	} else {
+		ui.nodes[p].first_child = next
+	}
+	if next != 0 {
+		ui.nodes[next].prev_sibling = prev
+	} else {
+		ui.nodes[p].last_child = prev
+	}
+	ui.nodes[i].parent = 0
+	ui.nodes[i].prev_sibling = 0
+	ui.nodes[i].next_sibling = 0
+}
+
+@(private)
+remove_subtree :: proc(ui: ^UI, i: u32) {
+	c := ui.nodes[i].first_child
+	for c != 0 {
+		next := ui.nodes[c].next_sibling
+		remove_subtree(ui, c)
+		c = next
+	}
+	free_node_data(ui, i)
+	ui.nodes[i].flags = {}
+	ui.nodes[i].gen += 1
+	append(&ui.free_list, i)
+}
+
+@(private)
+free_node_data :: proc(ui: ^UI, i: u32) {
+	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
+	delete(ui.nodes[i].id, ui.allocator)
+	delete(ui.nodes[i].text, ui.allocator)
+	for c in ui.nodes[i].classes do delete(c, ui.allocator)
+	delete(ui.nodes[i].classes, ui.allocator)
+	ui.nodes[i].id = ""
+	ui.nodes[i].text = ""
+	ui.nodes[i].classes = nil
+}
