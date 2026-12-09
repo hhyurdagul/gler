@@ -4,6 +4,9 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 
+// Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
+SKALD_CONTROL :: #config(SKALD_CONTROL, true)
+
 Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
@@ -15,6 +18,7 @@ Config :: struct {
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
 	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
 	no_window:     bool,   // never open a window (tests, servers); headless and commands imply it
+	no_control:    bool,   // no control socket for the window (see SKALD_CONTROL)
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, serve, ctl) from os.args
 }
 
@@ -118,8 +122,19 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 			os.exit(1)
 		}
 	}
-	if ui.config.control != "" && !control_open(ui, ui.config.control) && mode != .None {
-		os.exit(1) // `--control` / `serve` asked for a socket it cannot have
+	// A window app listens on its own socket by default, so agents can drive
+	// an app they did not start (like Tern). Windowless runs take commands
+	// from stdin or a file instead.
+	default_socket := ui.config.control == "" && window_is_open(ui) && !ui.config.no_control && SKALD_CONTROL && CONTROL_SUPPORTED
+	if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
+	if ui.config.control != "" {
+		if !SKALD_CONTROL {
+			fmt.eprintln("skald: this app was built without the control socket (-define:SKALD_CONTROL=false)")
+		} else if control_open(ui, ui.config.control) {
+			if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
+		} else if mode != .None {
+			os.exit(1) // `--control PATH` / `serve` asked for a socket it cannot have
+		}
 	}
 	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
 	if ui.config.commands != "" do run_begin(ui)

@@ -197,10 +197,13 @@ draw list (`gpu.odin` is backend-independent).
 
 One text command per line in, one JSON line out, from three places: stdin
 (`APP --headless`: the agent starts the app and talks to it through a pipe),
-a file (`APP run FILE`, `Config.commands`), and an opt-in control socket for
-apps that are already running (`APP --control`, `APP serve`; the same binary
-is the client: `APP ctl COMMAND`). The socket is readable and writable by the
-user only. No MCP server, no separate CLI. Reference: `docs/DRIVING.md`.
+a file (`APP run FILE`, `Config.commands`), and the control socket every
+window app opens by default (like Tern), so an agent can drive an app it did
+not start: `<runtime dir>/skald/APP-PID.sock`, readable and writable by the
+user only. The same binary is the client (`APP ctl COMMAND`) and finds the
+running instance itself. Off with `--no-control`, `Config.no_control` or
+`-define:SKALD_CONTROL=false`. No MCP server, no separate CLI. Reference:
+`docs/DRIVING.md`.
 
 ## Determinism rules
 

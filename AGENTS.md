@@ -39,8 +39,10 @@ printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\nquit\n' | ./bui
 
 An agent can also start `./build/counter --headless` once and keep writing
 commands to its stdin, reading one JSON reply per line (`help` lists them).
-To drive an app that is already running, start it with `--control` (or
-`serve` for no window) and send commands with `./build/counter ctl COMMAND`.
+To drive an app that is already running (one the user started, too), send
+commands with `./build/counter ctl COMMAND`: every window app listens on its
+own socket by default and `ctl` finds it (`ctl list` when several run, then
+`--pid N`). `serve` runs the app without a window, socket open.
 Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
 `key primary+a backspace`), `fill SEL TEXT`; `examples/todo/smoke.txt` uses
 them all.

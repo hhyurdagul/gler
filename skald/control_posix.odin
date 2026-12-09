@@ -4,19 +4,64 @@ package skald
 import "core:c"
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 
-// <$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/<program>.sock
 @(private)
-default_control_path :: proc() -> string {
+CONTROL_SUPPORTED :: true
+
+// <$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald
+@(private)
+control_dir :: proc() -> string {
 	dir := os.get_env("XDG_RUNTIME_DIR", context.temp_allocator)
 	if dir == "" do dir = strings.trim_right(os.get_env("TMPDIR", context.temp_allocator), "/")
 	if dir == "" do dir = "/tmp"
-	program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
-	return fmt.tprintf("%s/skald/%s.sock", dir, program)
+	return fmt.tprintf("%s/skald", dir)
+}
+
+@(private)
+program_name :: proc() -> string {
+	return os.stem(os.args[0]) if len(os.args) > 0 else "app"
+}
+
+// This process's socket: <control dir>/<program>-<pid>.sock
+@(private)
+default_control_path :: proc() -> string {
+	return fmt.tprintf("%s/%s-%d.sock", control_dir(), program_name(), posix.getpid())
+}
+
+// A running instance of this program that listens on its default socket.
+@(private)
+Instance :: struct {
+	pid:  int,
+	path: string,
+}
+
+// Running instances of this program, found by their sockets. Sockets nobody
+// listens on any more (the app crashed) are removed on the way.
+@(private)
+find_instances :: proc() -> []Instance {
+	dir := control_dir()
+	prefix := strings.concatenate({program_name(), "-"}, context.temp_allocator)
+	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
+	if err != nil do return nil
+	out := make([dynamic]Instance, context.temp_allocator)
+	for e in entries {
+		if !strings.has_prefix(e.name, prefix) || !strings.has_suffix(e.name, ".sock") do continue
+		pid, ok := strconv.parse_int(e.name[len(prefix):len(e.name) - len(".sock")])
+		if !ok do continue
+		path := fmt.tprintf("%s/%s", dir, e.name)
+		if fd, live := dial(path); live {
+			posix.close(fd)
+			append(&out, Instance{pid, path})
+		} else {
+			posix.unlink(strings.clone_to_cstring(path, context.temp_allocator))
+		}
+	}
+	return out[:]
 }
 
 // Listens on the Unix socket at `path`, which must not be in use by a live app.
@@ -43,12 +88,15 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		fmt.eprintfln("skald: socket(): %s", posix.strerror())
 		return false
 	}
-	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK || posix.listen(fd, 8) != .OK {
+	// Created readable and writable by this user only: only you can drive the app.
+	old_mask := posix.umask({.IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
+	bound := posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK
+	posix.umask(old_mask)
+	if !bound || posix.listen(fd, 8) != .OK {
 		fmt.eprintfln("skald: cannot listen on %s: %s", path, posix.strerror())
 		posix.close(fd)
 		return false
 	}
-	posix.chmod(cpath, {.IRUSR, .IWUSR}) // only this user may drive the app
 	set_nonblocking(fd)
 
 	s := &ui.control
@@ -56,7 +104,6 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 	s.fd = i32(fd)
 	s.path = clone(path, ui.allocator)
 	s.clients = make([dynamic]Client, ui.allocator)
-	if !ui.config.quiet do fmt.eprintfln("skald: control socket %s", path)
 	return true
 }
 

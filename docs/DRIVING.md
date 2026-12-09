@@ -8,30 +8,41 @@ JSON reply line.
 |---|---|
 | `APP --headless [--size WxH] [--out DIR]` | No window. Reads commands from stdin and prints replies on stdout. An agent starts the app and talks to it through the pipe. |
 | `APP run FILE [--size WxH] [--out DIR]` | No window. Runs the commands in FILE, then exits (status 1 at the first failing command). For repeatable checks and screenshots. |
-| `APP [--control [PATH]] [--gpu low\|high]` | The app as usual (with its window). `--control` adds a control socket, so an app that is already running can be driven from another terminal; clicks and hovers show in the window. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. |
+| `APP [--no-control \| --control PATH] [--gpu low\|high]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. |
 | `APP serve [--control PATH] [--size WxH] [--out DIR]` | No window, control socket open, until `quit`. |
-| `APP ctl [--control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
-| `APP ctl [--control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
+| `APP ctl [--pid N \| --control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
+| `APP ctl [--pid N \| --control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
+| `APP ctl list` | Running instances of APP (pid and socket). |
 | `APP ctl help` | Options and commands. |
 
-Without options the app opens its window. `sk.create` reads these options
-from the command line; set `Config.ignore_args` to keep `os.args` to
-yourself. Programs and tests can set `Config.headless`, `Config.control`,
-`Config.commands`, `Config.no_window` or `Config.gpu` instead.
+Without options the app opens its window and its socket. `sk.create` reads
+these options from the command line; set `Config.ignore_args` to keep
+`os.args` to yourself. Programs and tests can set `Config.headless`,
+`Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`
+or `Config.gpu` instead.
 
 ## Control socket
 
-Off unless asked for. `PATH` defaults to
-`<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP.sock`, for both the app and
-`ctl`. The socket is readable and writable by your user only. A second app
-on a path that is in use refuses to start (status 1); pass `--control PATH`.
+On by default for every app with a window, like Tern: an agent can drive an
+app it did not start. Each app listens on
+`<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP-PID.sock`, created readable
+and writable by your user only, and removes it on exit. `ctl` finds it: with
+one instance of APP running no option is needed; with several it lists them
+and `--pid N` picks one (`ctl list` shows them too). Sockets left by a
+crashed app are removed when `ctl` looks. Windowless runs (`--headless`,
+`run`, tests with `Config.no_window`) open no socket; `serve` does.
+
+Turn it off with `--no-control`, `Config.no_control`, or for a whole build
+with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
+listens at a fixed path instead; it refuses a path a live app already uses.
+
 Any program can connect and speak the same lines as stdin; `ctl` is one such
-client. It prints `tree`/`explain` as text and clicks as their diff (`--json`
-prints the raw reply), quotes arguments with spaces, and sends `css` file
-paths absolute.
+client. It prints `tree`/`explain` as text, clicks as their diff and `expect`
+as the node line (`--json` prints the raw reply), quotes arguments with
+spaces, and sends `css` file paths absolute.
 
 ```text
-$ ./build/counter --control &
+$ ./build/counter &
 $ ./build/counter ctl click '#inc'
 clicked (frame 3)
   #count text "0" → "1"

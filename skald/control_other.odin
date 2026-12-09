@@ -9,10 +9,23 @@ import "core:fmt"
 
 // No control socket on this platform yet (Windows gets one with its window
 // backend: a Unix socket on Windows 10 1803+ or a localhost TCP port).
+@(private)
+CONTROL_SUPPORTED :: false
 
 @(private)
 default_control_path :: proc() -> string {
 	return ""
+}
+
+@(private)
+Instance :: struct {
+	pid:  int,
+	path: string,
+}
+
+@(private)
+find_instances :: proc() -> []Instance {
+	return nil
 }
 
 @(private)
