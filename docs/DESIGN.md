@@ -1,0 +1,145 @@
+# Skald design
+
+Skald is a retained-mode GUI framework for Odin. One codebase draws every pixel
+itself, so an app looks identical on Wayland/X11, macOS, Windows and the web.
+It is built to be driven by AI agents as easily as by people.
+
+This file is the source of truth for architecture decisions. Change it in the
+same commit as any change that contradicts it.
+
+## Principles
+
+1. **Self-drawn, no native widgets, no browser engine.** The framework owns
+   layout, text and rasterization. Platform code is limited to windowing,
+   input, clipboard and IME.
+2. **Data-oriented retained tree.** Nodes live in a `#soa` store addressed by
+   generational handles. No pointers between nodes.
+3. **One mutation path.** App code, the socket protocol and (later) markup
+   reload all change the tree through the same procedures; a socket `click`
+   produces exactly the event a mouse click does.
+4. **The program says what, the stylesheet says how.** Element kinds
+   (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
+5. **Agents first.** Stable ids, a text snapshot, diffs after every action,
+   deterministic headless screenshots, structured errors with sources.
+6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
+   never silently ignored.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+  A[App code / socket command] --> B[Node store]
+  B --> C[Style: cascade + compute]
+  C --> D[Layout: flex]
+  D --> E[Paint: draw list]
+  E --> F[CPU raster -> PNG]
+  E -. step 2 .-> G[GPU: wgpu]
+  B --> H[Snapshot text + diff]
+```
+
+Each stage runs only when its dirty bit is set (`UI.dirty`). Step 1 recomputes
+a whole stage when dirty; per-node invalidation is a later optimization.
+Rasterization is lazy: headless mode rasterizes only when a screenshot is
+requested.
+
+## Packages
+
+| Path | Package | Role |
+|---|---|---|
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, socket server |
+| `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output |
+| `cmd/skald/` | `main` | `skald` CLI: talks to a running app over its socket |
+| `examples/` | | Example apps |
+| `tests/` | `skald_tests` | Black-box tests against the public API |
+
+## Core model
+
+- **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
+  fails an assertion with a clear message instead of touching another node.
+- **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
+  `Button`. CSS type selectors use the lowercase kind name.
+- **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
+  `button`; `mount`/`add` turn them into nodes. Slice literals for children
+  live on the caller's stack only for the duration of the call.
+- **Actions**: Odin has no closures, so a button stores an enum value
+  (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
+  Exhaustive `switch` on the enum makes unhandled messages a compile error.
+- **Loop**: the app owns it. `wait` updates dirty stages, answers socket
+  requests, then blocks until there is input or a command; `poll` returns the
+  events produced since the last `wait`.
+
+```odin
+for sk.wait(ui) {
+	defer free_all(context.temp_allocator)
+	for ev in sk.poll(ui) {
+		msg := sk.action(ev, Msg) or_continue
+		switch msg { /* ... */ }
+	}
+}
+```
+
+## Styling
+
+Real CSS syntax, a deliberate subset. Full reference with every supported
+property: `docs/CSS.md`.
+
+- Selectors: type (kind), `*`, `#id`, `.class`, pseudo-classes `:hover`,
+  `:active`, `:focus`, `:disabled`, `:enabled`, `:first-child`,
+  `:last-child`, `:root`; combinators descendant (space) and child (`>`);
+  selector lists (`,`).
+- Cascade: `!important`, then specificity, then sheet order, then rule order.
+  The built-in user-agent sheet (`skald:ua`) comes first.
+- Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
+- Layout is flexbox only. No block/inline flow, floats, tables, or nesting.
+- Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
+  are printed to stderr and exposed through the protocol.
+
+## Layout
+
+Single-line flexbox: `flex-direction`, `justify-content`, `align-items`,
+`align-self`, `flex-grow/shrink/basis`, `gap`, `width/height`, `min-*`,
+`max-*`, `padding`, `margin`, `border-width`. Percentages resolve against the
+parent's content box. Automatic minimum size of a flex item is its content
+size. Text does not wrap yet (explicit `\n` splits lines).
+
+## Text
+
+Fonts are embedded (Inter Regular/SemiBold/Bold, OFL) so headless output is
+identical on every machine. `stb_truetype` measures and rasterizes with 1/4 px
+horizontal subpixel positioning. No shaping, kerning or fallback fonts yet
+(planned: `vendor:kb_text_shape`).
+
+## Rendering
+
+Paint produces a flat draw list (`Draw_Rect` with per-corner radii, border and
+fill; `Draw_Glyph` alpha masks). The CPU rasterizer evaluates rounded-rect
+coverage analytically, so output is deterministic and needs no GPU. The GPU
+backend (step 2) consumes the same list.
+
+## Agent protocol
+
+Newline-delimited JSON over a Unix socket, on by default. Spec:
+`docs/PROTOCOL.md`. The `skald` CLI wraps it.
+
+## Determinism rules
+
+- Bundled fonts only; no system font lookup in headless mode.
+- No wall-clock time in style, layout or paint. Animations (later) run on a
+  virtual clock that the protocol can step.
+- Every protocol reply carries the frame number it describes.
+
+## Roadmap
+
+| Step | Scope | Status |
+|---|---|---|
+| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, socket protocol, CLI | in progress |
+| 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
+| 3 | Keyboard focus, text input, IME, clipboard | planned |
+| 4 | Protocol: typing, scrolling, set-of-marks screenshots, record/replay, MCP server | planned |
+| 5 | Stylesheet hot reload from disk, markup format | planned |
+| 6 | Web (`js_wasm32` + WebGPU) | planned |
+
+Known step-1 simplifications: whole-stage recompute on change, no text
+wrapping or shaping, no `overflow`/clipping, no transitions, Unix sockets only
+(Windows transport comes with step 2).
