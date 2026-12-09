@@ -6,12 +6,12 @@ import "core:os"
 Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
-	listen:        string, // accept commands on this socket path; "" = not listening
-	playbook:      string, // commands to run without a window; the app stops when they end
-	playbook_name: string, // shown in playbook errors; "" = "playbook"
-	out_dir:       string, // where `snap` writes; "" = "snaps"
+	headless:      bool,   // no window; read commands from stdin, reply on stdout
+	commands:      string, // commands to run without a window; the app stops when they end
+	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
+	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
-	ignore_args:   bool,   // don't read Skald's options (headless, play, send, --listen) from os.args
+	ignore_args:   bool,   // don't read Skald's options (--headless, run FILE) from os.args
 }
 
 Dirty :: enum u8 {
@@ -48,10 +48,10 @@ UI :: struct {
 	pressed:      u32, // node under the pointer when the button went down
 	events:       [dynamic]Event,
 
-	listener:        Listener,
 	pending:         [dynamic]Pending,
-	playbook:        Playbook,
-	exit_on_failure: bool, // `APP play`: a failed playbook sets the exit status
+	run:             Run,
+	stdin_buf:       [dynamic]u8,
+	exit_on_failure: bool, // `APP run FILE`: a failed command sets the exit status
 	quit:            bool,
 }
 
@@ -59,17 +59,16 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	context.allocator = allocator
 	cfg := config
 	mode := Tool_Mode.None
-	if !cfg.ignore_args do mode = apply_tool_args(&cfg) // `APP send` exits here
-	exit_on_failure := mode == .Play
+	if !cfg.ignore_args do mode = apply_tool_args(&cfg)
+	exit_on_failure := mode == .Run
 
 	ui := new(UI)
 	ui.allocator = allocator
 	ui.exit_on_failure = exit_on_failure
 	ui.config = cfg
 	ui.config.title = clone(cfg.title, allocator)
-	ui.config.listen = clone(cfg.listen, allocator)
-	ui.config.playbook = clone(cfg.playbook, allocator)
-	ui.config.playbook_name = clone(cfg.playbook_name, allocator)
+	ui.config.commands = clone(cfg.commands, allocator)
+	ui.config.commands_name = clone(cfg.commands_name, allocator)
 	ui.config.out_dir = clone(cfg.out_dir, allocator)
 	w, h := cfg.size.x, cfg.size.y
 	if w <= 0 do w = 800
@@ -84,6 +83,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
 	ui.pending = make([dynamic]Pending)
+	ui.stdin_buf = make([dynamic]u8)
 	ui.var_reported = make(map[rawptr]struct{})
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
@@ -93,20 +93,17 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
-	if ui.config.listen != "" && !listener_open(ui, ui.config.listen) && mode != .None {
-		os.exit(1) // `headless` / `--listen` asked for a socket it cannot have
-	}
-	if ui.config.playbook != "" do playbook_begin(ui)
+	if ui.config.commands != "" do run_begin(ui)
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
-	listener_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)
 	delete(ui.pending)
-	failed := ui.exit_on_failure && ui.playbook.failed
-	delete(ui.playbook.message)
+	delete(ui.stdin_buf)
+	exit_failed := ui.exit_on_failure && ui.run.failed
+	delete(ui.run.message)
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive in ui.nodes[i].flags do free_node_data(ui, u32(i))
 	}
@@ -122,12 +119,11 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.draw)
 	delete(ui.events)
 	delete(ui.config.title)
-	delete(ui.config.listen)
-	delete(ui.config.playbook)
-	delete(ui.config.playbook_name)
+	delete(ui.config.commands)
+	delete(ui.config.commands_name)
 	delete(ui.config.out_dir)
 	free(ui)
-	if failed do os.exit(1)
+	if exit_failed do os.exit(1)
 }
 
 // Recomputes every dirty stage. Returns true when anything changed, in which

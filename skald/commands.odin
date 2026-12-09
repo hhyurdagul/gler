@@ -7,69 +7,68 @@ import "core:os"
 import "core:strconv"
 import "core:strings"
 
-// Commands: one text line in, one JSON line out. They arrive from listener
-// clients (`APP send`, any socket client) and from playbooks (`APP play`).
+// Commands: one text line in, one JSON line out. They come from stdin
+// (`APP --headless`) or from a commands file (`APP run FILE`).
 // Reference: docs/DRIVING.md.
 
 COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
-  help                    this list
-  status                  frame, window size, pointer, node count
-  outline [SEL]           the UI as indented text, or the subtrees of SEL's matches
-  layout [SEL]            JSON: every node (or SEL's matches) with its box
-  at X Y                  the node at a window point
-  explain SEL             rules, declarations and box behind SEL's first match
-  click X Y | click SEL   press and release there; replies with what changed
-  hover SEL               move the pointer to the center of SEL's first match
-  move X Y                move the pointer
-  press [X Y]             press the button (moving there first)
-  release [X Y]           release the button (moving there first)
-  snap NAME [SEL]         NAME.png (window or SEL's first match) and NAME.layout.json
-  assert SEL [TEXT]       fail unless SEL matches (and its first match shows TEXT)
-  styles                  list the stylesheets
-  style NAME PATH         add or replace stylesheet NAME from the file at PATH
-  unstyle NAME            remove stylesheet NAME
-  errors                  every stylesheet error
-  viewport W H            resize the window
-  stop                    make the app's wait return false
+  help                     this list
+  tree [SEL]               the UI as indented text, or the subtrees of SEL's matches
+  dump [SEL]               JSON: every node (or SEL's matches) with its box
+  pick X Y                 the node at a window point
+  explain SEL              rules, declarations and box behind SEL's first match
+  click X Y | click SEL    press and release there; replies with what changed
+  hover SEL                move the pointer to the center of SEL's first match
+  move X Y                 move the pointer
+  down [X Y]               press the button (moving there first)
+  up [X Y]                 release the button (moving there first)
+  screenshot NAME [SEL]    NAME.png (window or SEL's first match) and NAME.json (layout)
+  expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
+  css                      list the stylesheets
+  css NAME PATH            add or replace stylesheet NAME from the file at PATH
+  css NAME                 remove stylesheet NAME
+  errors                   every stylesheet error
+  size W H                 resize the window
+  quit                     make the app's wait return false
 `
 
+// Where a command came from; replies go back the same way.
 @(private)
-MAX_LINE :: 16 * 1024 * 1024
-
-// Origin of a command: a listener client's id, or PLAYBOOK_ORIGIN.
-@(private)
-PLAYBOOK_ORIGIN :: u64(0)
+Origin :: enum u8 {
+	File,
+	Stdin,
+}
 
 @(private)
 Reply :: struct {
-	ok:      bool,
-	body:    string, // JSON fields, each starting with ','
-	message: string, // the error, when not ok
+	ok:    bool,
+	body:  string, // JSON fields, each starting with ','
+	error: string,
 }
 
 // A command whose reply waits until the app has handled the events it caused.
 @(private)
 Pending :: struct {
-	origin:  u64,
-	outcome: string, // static string
-	before:  []Snap_Node,
-	arena:   ^mem.Dynamic_Arena,
+	origin: Origin,
+	result: string, // static string
+	before: []Snap_Node,
+	arena:  ^mem.Dynamic_Arena,
 }
 
 @(private)
-failure :: proc(format: string, args: ..any) -> Reply {
-	return Reply{message = fmt.tprintf(format, ..args)}
+failed :: proc(format: string, args: ..any) -> Reply {
+	return Reply{error = fmt.tprintf(format, ..args)}
 }
 
 // Runs one command line. `deferred` means the reply comes later from
 // `finish_pending`, after the app has handled the events the command caused.
 @(private)
-execute :: proc(ui: ^UI, line: string, origin: u64) -> (reply: Reply, deferred: bool) {
+execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
 	update(ui)
 	trimmed := strings.trim_space(line)
 	words, werr := split_words(trimmed)
-	if werr != "" do return failure("%s", werr), false
-	if len(words) == 0 do return failure("empty command"), false
+	if werr != "" do return failed("%s", werr), false
+	if len(words) == 0 do return failed("empty command"), false
 	cmd, args := words[0], words[1:]
 	rest := strings.trim_space(trimmed[len(cmd):]) // raw remainder, for selector commands
 	b := strings.builder_make(context.temp_allocator)
@@ -79,26 +78,23 @@ execute :: proc(ui: ^UI, line: string, origin: u64) -> (reply: Reply, deferred: 
 		strings.write_string(&b, `,"help":`)
 		write_json_string(&b, COMMANDS_HELP)
 
-	case "status":
-		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v],"pointer":[%v,%v],"nodes":%d`, ui.frame, ui.size.x, ui.size.y, ui.pointer.x, ui.pointer.y, len(ui.nodes) - 1 - len(ui.free_list))
-
-	case "outline":
+	case "tree":
 		nodes, err := matches_or_all(ui, rest)
-		if err != "" do return failure("%s", err), false
-		fmt.sbprintf(&b, `,"frame":%d,"outline":`, ui.frame)
-		write_json_string(&b, outline_text(ui, nodes))
+		if err != "" do return failed("%s", err), false
+		fmt.sbprintf(&b, `,"frame":%d,"tree":`, ui.frame)
+		write_json_string(&b, tree_text(ui, nodes))
 
-	case "layout":
+	case "dump":
 		nodes, err := matches_or_all(ui, rest)
-		if err != "" do return failure("%s", err), false
+		if err != "" do return failed("%s", err), false
 		strings.write_byte(&b, ',')
 		write_layout_fields(&b, ui, nodes)
 
-	case "at":
+	case "pick":
 		pos, ok := parse_point(args)
-		if !ok || len(args) != 2 do return failure("usage: at X Y"), false
+		if !ok || len(args) != 2 do return failed("usage: pick X Y"), false
 		hit := hit_test(ui, pos)
-		if hit == 0 do return failure("no node at %v,%v (window is %vx%v)", pos.x, pos.y, ui.size.x, ui.size.y), false
+		if hit == 0 do return failed("no node at %v,%v (window is %vx%v)", pos.x, pos.y, ui.size.x, ui.size.y), false
 		fmt.sbprintf(&b, `,"frame":%d,"key":`, ui.frame)
 		write_json_string(&b, node_key(ui, hit))
 		strings.write_string(&b, `,"node":`)
@@ -106,7 +102,7 @@ execute :: proc(ui: ^UI, line: string, origin: u64) -> (reply: Reply, deferred: 
 
 	case "explain":
 		node, err := first_match(ui, rest)
-		if err != "" do return failure("%s", err), false
+		if err != "" do return failed("%s", err), false
 		fmt.sbprintf(&b, `,"frame":%d,"text":`, ui.frame)
 		write_json_string(&b, explain(ui, node, context.temp_allocator))
 
@@ -117,131 +113,131 @@ execute :: proc(ui: ^UI, line: string, origin: u64) -> (reply: Reply, deferred: 
 			pointer_up(ui, pos)
 			return {}, true
 		}
-		if len(args) != 1 do return failure("usage: click X Y | click SEL"), false
+		if len(args) != 1 do return failed("usage: click X Y | click SEL"), false
 		node, err := first_match(ui, args[0])
-		if err != "" do return failure("%s", err), false
+		if err != "" do return failed("%s", err), false
 		p := begin_pending(ui, origin, "")
-		p.outcome = CLICK_RESULT_NAMES[click(ui, node)]
+		p.result = CLICK_RESULT_NAMES[click(ui, node)]
 		return {}, true
 
 	case "hover":
-		if len(args) != 1 do return failure("usage: hover SEL"), false
+		if len(args) != 1 do return failed("usage: hover SEL"), false
 		node, err := first_match(ui, args[0])
-		if err != "" do return failure("%s", err), false
+		if err != "" do return failed("%s", err), false
 		r := ui.nodes[node.index].rect
 		begin_pending(ui, origin, "moved")
 		pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
 		return {}, true
 
-	case "move", "press", "release":
+	case "move", "down", "up":
 		pos := ui.pointer
 		if len(args) > 0 {
 			p, ok := parse_point(args)
-			if !ok || len(args) != 2 do return failure("usage: %s X Y", cmd), false
+			if !ok || len(args) != 2 do return failed("usage: %s X Y", cmd), false
 			pos = p
 		} else if cmd == "move" {
-			return failure("usage: move X Y"), false
+			return failed("usage: move X Y"), false
 		}
 		switch cmd {
 		case "move":
 			begin_pending(ui, origin, "moved")
 			pointer_move(ui, pos)
-		case "press":
+		case "down":
 			begin_pending(ui, origin, "pressed")
 			pointer_down(ui, pos)
-		case "release":
+		case "up":
 			begin_pending(ui, origin, "released")
 			pointer_up(ui, pos)
 		}
 		return {}, true
 
-	case "snap":
-		if len(args) < 1 || len(args) > 2 do return failure("usage: snap NAME [SEL]"), false
+	case "screenshot":
+		if len(args) < 1 || len(args) > 2 do return failed("usage: screenshot NAME [SEL]"), false
 		node: Node
 		if len(args) == 2 {
 			n, err := first_match(ui, args[1])
-			if err != "" do return failure("%s", err), false
+			if err != "" do return failed("%s", err), false
 			node = n
 		}
 		base := strings.trim_suffix(args[0], ".png")
 		if !is_absolute(base) do base = strings.concatenate({out_dir(ui), "/", base}, context.temp_allocator)
 		if dir := os.dir(base); dir != "" && dir != "." do os.make_directory_all(dir)
 		data, ok := screenshot_png(ui, node, context.temp_allocator)
-		if !ok do return failure("failed to encode PNG"), false
-		image_path := strings.concatenate({base, ".png"}, context.temp_allocator)
-		layout_path := strings.concatenate({base, ".layout.json"}, context.temp_allocator)
-		if err := os.write_entire_file(image_path, data); err != nil do return failure("cannot write %s: %v", image_path, err), false
+		if !ok do return failed("failed to encode PNG"), false
+		png_path := strings.concatenate({base, ".png"}, context.temp_allocator)
+		json_path := strings.concatenate({base, ".json"}, context.temp_allocator)
+		if err := os.write_entire_file(png_path, data); err != nil do return failed("cannot write %s: %v", png_path, err), false
 		layout := strings.builder_make(context.temp_allocator)
 		strings.write_byte(&layout, '{')
 		write_layout_fields(&layout, ui, nil)
 		strings.write_string(&layout, "}\n")
-		if err := os.write_entire_file(layout_path, strings.to_string(layout)); err != nil do return failure("cannot write %s: %v", layout_path, err), false
+		if err := os.write_entire_file(json_path, strings.to_string(layout)); err != nil do return failed("cannot write %s: %v", json_path, err), false
 		w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
 		h := int(data[20]) << 24 | int(data[21]) << 16 | int(data[22]) << 8 | int(data[23])
-		fmt.sbprintf(&b, `,"frame":%d,"size":[%d,%d],"image":`, ui.frame, w, h)
-		write_json_string(&b, absolute(image_path))
+		fmt.sbprintf(&b, `,"frame":%d,"size":[%d,%d],"png":`, ui.frame, w, h)
+		write_json_string(&b, absolute(png_path))
 		strings.write_string(&b, `,"layout":`)
-		write_json_string(&b, absolute(layout_path))
-		ui.playbook.snaps += 1
+		write_json_string(&b, absolute(json_path))
+		ui.run.screenshots += 1
 
-	case "assert":
-		if len(args) < 1 || len(args) > 2 do return failure("usage: assert SEL [TEXT]"), false
+	case "expect":
+		if len(args) < 1 || len(args) > 2 do return failed("usage: expect SEL [TEXT]"), false
 		node, err := first_match(ui, args[0])
-		if err != "" do return failure("%s", err), false
+		if err != "" do return failed("%s", err), false
 		if len(args) == 2 {
 			got := ui.nodes[node.index].text
-			if got != args[1] do return failure("%s shows %q, expected %q", node_key(ui, node.index), got, args[1]), false
+			if got != args[1] do return failed("%s shows %q, expected %q", node_key(ui, node.index), got, args[1]), false
 		}
 		fmt.sbprintf(&b, `,"frame":%d,"node":`, ui.frame)
 		write_json_string(&b, node_line(ui, node.index))
 
-	case "styles":
-		if len(args) != 0 do return failure("usage: styles"), false
-		strings.write_string(&b, `,"sheets":[`)
-		for s, k in ui.sheets {
-			if k > 0 do strings.write_byte(&b, ',')
-			strings.write_string(&b, `{"name":`)
-			write_json_string(&b, s.name)
-			fmt.sbprintf(&b, `,"errors":%d}`, len(s.errors))
+	case "css":
+		switch len(args) {
+		case 0:
+			strings.write_string(&b, `,"sheets":[`)
+			for s, k in ui.sheets {
+				if k > 0 do strings.write_byte(&b, ',')
+				strings.write_string(&b, `{"name":`)
+				write_json_string(&b, s.name)
+				fmt.sbprintf(&b, `,"errors":%d}`, len(s.errors))
+			}
+			strings.write_byte(&b, ']')
+		case 1:
+			if args[0] == UA_SHEET_NAME do return failed("the built-in stylesheet cannot be removed"), false
+			if !remove_stylesheet(ui, args[0]) do return failed("no stylesheet named '%s'", args[0]), false
+			update(ui)
+			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+		case 2:
+			if args[0] == UA_SHEET_NAME do return failed("the built-in stylesheet cannot be replaced"), false
+			data, err := os.read_entire_file(args[1], context.temp_allocator)
+			if err != nil do return failed("cannot read %s: %v", args[1], err), false
+			errs := add_stylesheet(ui, args[0], string(data))
+			update(ui)
+			fmt.sbprintf(&b, `,"frame":%d,"errors":`, ui.frame)
+			write_errors(&b, errs)
+		case:
+			return failed("usage: css [NAME [PATH]]"), false
 		}
-		strings.write_byte(&b, ']')
-
-	case "style":
-		if len(args) != 2 do return failure("usage: style NAME PATH"), false
-		if args[0] == UA_SHEET_NAME do return failure("the built-in stylesheet cannot be replaced"), false
-		data, err := os.read_entire_file(args[1], context.temp_allocator)
-		if err != nil do return failure("cannot read %s: %v", args[1], err), false
-		errs := add_stylesheet(ui, args[0], string(data))
-		update(ui)
-		fmt.sbprintf(&b, `,"frame":%d,"errors":`, ui.frame)
-		write_errors(&b, errs)
-
-	case "unstyle":
-		if len(args) != 1 do return failure("usage: unstyle NAME"), false
-		if args[0] == UA_SHEET_NAME do return failure("the built-in stylesheet cannot be removed"), false
-		if !remove_stylesheet(ui, args[0]) do return failure("no stylesheet named '%s'", args[0]), false
-		update(ui)
-		fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 
 	case "errors":
 		strings.write_string(&b, `,"errors":`)
 		write_errors(&b, style_errors(ui, context.temp_allocator))
 
-	case "viewport":
+	case "size":
 		w, h: f64
 		ok := len(args) == 2
 		if ok do w, ok = strconv.parse_f64(args[0])
 		if ok do h, ok = strconv.parse_f64(args[1])
-		if !ok || w <= 0 || h <= 0 do return failure("usage: viewport W H (positive numbers)"), false
+		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
 		set_window_size(ui, {f32(w), f32(h)})
 		update(ui)
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v]`, ui.frame, ui.size.x, ui.size.y)
 
-	case "stop":
+	case "quit":
 		ui.quit = true
 
 	case:
-		return failure("unknown command '%s' (send 'help' for the list)", cmd), false
+		return failed("unknown command '%s' (send 'help' for the list)", cmd), false
 	}
 	return Reply{ok = true, body = strings.to_string(b)}, false
 }
@@ -318,7 +314,7 @@ matches_or_all :: proc(ui: ^UI, selector: string) -> ([]Node, string) {
 
 @(private)
 out_dir :: proc(ui: ^UI) -> string {
-	return ui.config.out_dir if ui.config.out_dir != "" else "snaps"
+	return ui.config.out_dir if ui.config.out_dir != "" else "screenshots"
 }
 
 @(private)
@@ -335,10 +331,10 @@ absolute :: proc(path: string) -> string {
 }
 
 @(private)
-begin_pending :: proc(ui: ^UI, origin: u64, outcome: string) -> ^Pending {
+begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 	arena := new(mem.Dynamic_Arena, ui.allocator)
 	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
-	p := Pending{origin = origin, outcome = outcome, arena = arena}
+	p := Pending{origin = origin, result = result, arena = arena}
 	p.before = take_snapshot(ui, mem.dynamic_arena_allocator(arena))
 	append(&ui.pending, p)
 	return &ui.pending[len(ui.pending) - 1]
@@ -357,12 +353,12 @@ finish_pending :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	after := take_snapshot(ui, context.temp_allocator)
 	for &p in ui.pending {
-		changes := diff_snapshots(p.before, after, context.temp_allocator)
+		diff := diff_snapshots(p.before, after, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
-		fmt.sbprintf(&b, `,"frame":%d,"outcome":`, ui.frame)
-		write_json_string(&b, p.outcome)
-		strings.write_string(&b, `,"changes":[`)
-		for d, k in changes {
+		fmt.sbprintf(&b, `,"frame":%d,"result":`, ui.frame)
+		write_json_string(&b, p.result)
+		strings.write_string(&b, `,"diff":[`)
+		for d, k in diff {
 			if k > 0 do strings.write_byte(&b, ',')
 			write_json_string(&b, d)
 		}
@@ -374,11 +370,10 @@ finish_pending :: proc(ui: ^UI) {
 }
 
 @(private)
-deliver :: proc(ui: ^UI, origin: u64, reply: Reply) {
-	if origin == PLAYBOOK_ORIGIN {
-		playbook_reply(ui, reply)
-	} else {
-		send_line(ui, origin, format_reply(reply))
+deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
+	switch origin {
+	case .File:  run_reply(ui, reply)
+	case .Stdin: stdin_reply(reply)
 	}
 }
 
@@ -386,12 +381,12 @@ deliver :: proc(ui: ^UI, origin: u64, reply: Reply) {
 format_reply :: proc(reply: Reply) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	if reply.ok {
-		strings.write_string(&b, `{"status":"ok"`)
+		strings.write_string(&b, `{"ok":true`)
 		strings.write_string(&b, reply.body)
 		strings.write_byte(&b, '}')
 	} else {
-		strings.write_string(&b, `{"status":"error","message":`)
-		write_json_string(&b, reply.message)
+		strings.write_string(&b, `{"ok":false,"error":`)
+		write_json_string(&b, reply.error)
 		strings.write_byte(&b, '}')
 	}
 	return strings.to_string(b)
@@ -399,7 +394,7 @@ format_reply :: proc(reply: Reply) -> string {
 
 // Every node, or `roots` and their subtrees, as indented text.
 @(private)
-outline_text :: proc(ui: ^UI, roots: []Node) -> string {
+tree_text :: proc(ui: ^UI, roots: []Node) -> string {
 	if roots == nil do return snapshot_text(ui, context.temp_allocator)
 	nodes := take_snapshot(ui, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)

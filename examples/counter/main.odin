@@ -4,7 +4,7 @@ import "core:fmt"
 import sk "../../skald"
 
 // Odin has no closures, so a button carries an enum value, not a callback.
-// A click from the mouse or from the socket arrives as the same event.
+// A click from the mouse or from a `click` command arrives as the same event.
 Msg :: enum {
 	Decrement,
 	Increment,

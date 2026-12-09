@@ -2,7 +2,7 @@
 
 Skald is a retained-mode GUI framework in Odin. Read `docs/DESIGN.md` before
 changing architecture; `docs/CSS.md` and `docs/DRIVING.md` are the contracts
-for stylesheets and for driving apps (commands and playbooks).
+for stylesheets and for driving apps (commands from stdin or files).
 
 ## Environment
 
@@ -20,26 +20,24 @@ nix develop -c make check
 | `make check` | Type-check every package with `-vet -strict-style` |
 | `make test` | Run `tests/` |
 | `make counter` | Build `build/counter` |
-| `make play` | Run `examples/counter/smoke.play` without a window; PNG + layout JSON in `snaps/` |
+| `make smoke` | Run `examples/counter/smoke.txt` without a window; PNG + layout JSON in `screenshots/` |
 
-Every Skald app drives itself, no extra tool (`./build/counter send help`):
+Every Skald app can be driven from the command line, no extra tool:
 
 ```sh
 make counter
-./build/counter headless &              # no window, listening for commands
-./build/counter send outline            # the UI as text
-./build/counter send click '#inc'       # what changed
-./build/counter send explain '#inc'     # why it looks like that
-./build/counter send snap /tmp/counter  # /tmp/counter.png + .layout.json
-./build/counter send stop
-./build/counter play examples/counter/smoke.play   # playbook, deterministic
+printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\nquit\n' | ./build/counter --headless
+./build/counter run examples/counter/smoke.txt    # commands file, deterministic
 ```
+
+An agent can also start `./build/counter --headless` once and keep writing
+commands to its stdin, reading one JSON reply per line (`help` lists them).
 
 ## Layout
 
 - `skald/` public API and core stages; `skald/css/` parser; `skald/raster/`
   CPU rasterizer.
-- `examples/` apps (each with playbooks). `tests/` black-box tests.
+- `examples/` apps (each with a commands file). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts (embedded with `#load`).
 
 ## Conventions
@@ -56,7 +54,7 @@ make counter
   them in `docs/CSS.md`, add a test in `tests/style_test.odin`.
 - New commands: implement in `execute` (`skald/commands.odin`), add them to
   `COMMANDS_HELP` and `docs/DRIVING.md`, add a test in
-  `tests/protocol_test.odin`.
+  `tests/commands_test.odin`.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.
 
@@ -65,7 +63,6 @@ make counter
 - `core:os` is the new file API (old `os2`): `os.read_entire_file(path, allocator)`
   returns `([]byte, os.Error)`.
 - `core:image` `Image.pixels` is `[dynamic]byte`; `core:image/png` has `save`.
-- Unix sockets come from `core:sys/posix` (`posix.socket(.UNIX, .STREAM)`).
 - Struct fields have no default values: name boolean options so the zero value
   is the default (`ignore_args`, not `read_args`).
 - `or_continue` works on `(T, bool)` returns; enum `switch` must be exhaustive

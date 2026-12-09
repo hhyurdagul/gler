@@ -3,11 +3,10 @@ package skald
 import "core:fmt"
 import "core:os"
 
-// Brings the UI up to date, runs commands (from socket clients and the
-// playbook), and blocks until there are events for the app or the app should
-// exit. Returns false to exit: after `stop`, `request_quit`, the end of a
-// playbook, or when nothing could ever happen (no window yet, not listening,
-// no playbook).
+// Brings the UI up to date, runs commands (from a commands file or stdin), and
+// blocks until there are events for the app or the app should exit. Returns
+// false to exit: after `quit`, `request_quit`, the end of the commands, or
+// when nothing could ever happen (no window yet, no commands).
 //
 //	for sk.wait(ui) {
 //		defer free_all(context.temp_allocator)
@@ -19,19 +18,18 @@ wait :: proc(ui: ^UI) -> bool {
 		update(ui)
 		finish_pending(ui)
 		if ui.quit do return false
-		if playbook_step(ui) do return true
+		if run_step(ui) do return true
 		if ui.quit do return false
-		if listener_process(ui) do return true
-		if ui.quit do return false
-		if len(ui.pending) > 0 || playbook_ready(ui) do continue // replies to send, playbook lines to run
-		if !ui.listener.active {
-			if !ui.config.quiet {
-				program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
-				fmt.eprintfln("skald: nothing to do: no window yet, not listening, no playbook (try `%s headless` or `%s send help`)", program, program)
-			}
-			return false
+		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
+		if ui.config.headless {
+			if stdin_step(ui) do return true
+			continue
 		}
-		listener_io(ui, -1)
+		if !ui.config.quiet {
+			program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
+			fmt.eprintfln("skald: nothing to do: no window yet and no commands (try `%s --headless` or `%s run FILE`)", program, program)
+		}
+		return false
 	}
 }
 

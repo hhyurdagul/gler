@@ -1,61 +1,31 @@
-# Driving a Skald app: commands and playbooks
+# Driving a Skald app
 
 Every Skald app binary can be inspected and driven by agents and tests with
-nothing else installed. The same text commands run in three ways:
+nothing else installed. Commands are plain text, one per line; each gets one
+JSON reply line.
 
-| Way | Run | Use |
-|---|---|---|
-| Live, one command | `APP send COMMAND...` | Ask a running app something, click something |
-| Live, a file | `APP send --playbook FILE` | Replay steps against a running app |
-| Windowless playbook | `APP play PLAYBOOK [--out DIR] [--size WxH]` | Deterministic runs, snaps, regression checks |
+| Run | Use |
+|---|---|
+| `APP --headless [--size WxH] [--out DIR]` | No window. Reads commands from stdin and prints replies on stdout. An agent starts the app and talks to it through the pipe. |
+| `APP run FILE [--size WxH] [--out DIR]` | No window. Runs the commands in FILE, then exits (status 1 at the first failing command). For repeatable checks and screenshots. |
 
-Listening is **opt-in**. A running app accepts commands only when started
-with `APP headless` (no window) or `APP --listen PATH`, or when the app sets
-`Config.listen`.
+`sk.create` reads these options from the command line; set
+`Config.ignore_args` to keep `os.args` to yourself. Programs and tests can
+set `Config.headless` or `Config.commands` instead.
 
-## Command-line options
-
-`sk.create` reads these from the command line (set `Config.ignore_args` to
-keep `os.args` to yourself):
-
-```text
-APP --listen PATH               run the app and accept commands on the socket at PATH
-APP headless [--listen PATH] [--out DIR] [--size WxH]
-                                run without a window, accepting commands until 'stop'
-APP play PLAYBOOK [--out DIR] [--size WxH]
-                                run a playbook without a window; snaps go to DIR
-                                (default snaps/<playbook>)
-APP send [--to PATH] [--json] COMMAND...
-                                send one command to the running app and print the reply
-APP send [--to PATH] --playbook FILE
-                                send a playbook's commands one by one, stop at the first failure
-APP send help                   the option and command lists
-```
-
-`PATH` is a Unix socket path; it defaults to
-`<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP.sock` for `headless` and
-`send`. The socket is created `0600` (only your user can connect). Starting a
-second `headless` on a socket another app is listening on fails; pass
-`--listen` for another path. Windows and web transports come with their
-backends.
-
-`APP play` exits with status 1 when a command fails; `headless` and
-`--listen` exit with status 1 when they cannot open the socket.
-
-## Wire format
-
-One command line in, one JSON line out:
+Only replies go to stdout (keep your app's own prints on stderr when running
+`--headless`). Status lines and stylesheet errors go to stderr. End of input
+stops the app, like `quit`.
 
 ```text
-→ click #inc
-← {"status":"ok","frame":3,"outcome":"clicked","changes":["#count text \"0\" → \"1\"","#dec -disabled","#inc +hover"]}
-→ click #nope
-← {"status":"error","message":"no node matches '#nope'"}
+$ printf 'click #inc\nclick #nope\nquit\n' | ./build/counter --headless
+{"ok":true,"frame":3,"result":"clicked","diff":["#count text \"0\" → \"1\"","#dec -disabled","#inc +hover"]}
+{"ok":false,"error":"no node matches '#nope'"}
+{"ok":true}
 ```
 
-Any program can connect to the socket and speak this; `APP send` is one such
-client. Commands from one client run in order; an input command's reply waits
-until the app has handled the events it caused.
+An input command's reply comes after the app has handled the events it
+caused, so `diff` includes what the app changed in response.
 
 ## Command syntax
 
@@ -63,42 +33,39 @@ until the app has handled the events it caused.
   `\\`, `\n`, `\t`.
 - `SEL` is a CSS selector (see `docs/CSS.md`): `#inc`, `button.ghost`,
   `"row > button:last-child"`. Commands use its first match in document
-  order. Quote selectors with spaces, except for `outline`, `layout` and
+  order. Quote selectors with spaces, except for `tree`, `dump` and
   `explain`, which take the rest of the line as the selector.
-- `APP send` quotes shell arguments that contain spaces for you, and sends
-  `style` file paths absolute.
-- In playbooks, blank lines and lines starting with `#` are skipped (`#` in
-  the middle of a line is a selector).
+- In command files, blank lines and lines starting with `#` are skipped (`#`
+  in the middle of a line is a selector).
 
 ## Commands
 
 | Command | Reply fields | Does |
 |---|---|---|
 | `help` | `help` | The command list |
-| `status` | `frame`, `size`, `pointer`, `nodes` | Counters |
-| `outline [SEL]` | `frame`, `outline` | The UI as indented text, or the subtrees of SEL's matches |
-| `layout [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, states, action |
-| `at X Y` | `frame`, `key`, `node` | The node at a window point |
+| `tree [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches |
+| `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, states, action |
+| `pick X Y` | `frame`, `key`, `node` | The node at a window point |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
-| `click X Y` \| `click SEL` | `frame`, `outcome`, `changes` | Press and release at a point or SEL's center |
-| `hover SEL` | `frame`, `outcome`, `changes` | Move the pointer to SEL's center |
-| `move X Y` | `frame`, `outcome`, `changes` | Move the pointer |
-| `press [X Y]`, `release [X Y]` | `frame`, `outcome`, `changes` | Press / release the button (moving first) |
-| `snap NAME [SEL]` | `frame`, `size`, `image`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.layout.json` (as `layout`) under the out dir; an absolute NAME is used as is |
-| `assert SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
-| `styles` | `sheets` | Stylesheet names and error counts |
-| `style NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file; replies with its errors |
-| `unstyle NAME` | `frame` | Removes stylesheet NAME |
+| `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center |
+| `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center |
+| `move X Y` | `frame`, `result`, `diff` | Move the pointer |
+| `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
+| `screenshot NAME [SEL]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is |
+| `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
+| `css` | `sheets` | Stylesheet names and error counts |
+| `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file; replies with its errors |
+| `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
-| `viewport W H` | `frame`, `size` | Resizes the window |
-| `stop` | | Makes the app's `sk.wait` return false |
+| `size W H` | `frame`, `size` | Resizes the window |
+| `quit` | | Makes the app's `sk.wait` return false |
 
-### Click outcomes
+### Click results
 
 `clicked`, `disabled` (the target is disabled: no event), `hidden` (no visible
 box) or `covered` (another node is on top of its center; nothing is pressed).
 
-### Changes
+### Diffs
 
 `<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `disabled`,
 `hover`, `active`, `focus`), `<key> class "a" → "a b"`,
@@ -111,26 +78,23 @@ box) or `covered` (another node is on top of its center; nothing is pressed).
 Every reply that describes the UI carries `frame`. The frame advances
 whenever style, layout or paint is recomputed.
 
-## Playbooks
+## Command files
 
 ```text
-# examples/counter/smoke.play
-viewport 360 220
-assert #count 0
-assert #dec:disabled
-snap start
+# examples/counter/smoke.txt
+size 360 220
+expect #count 0
+expect #dec:disabled
+screenshot start
 
 click #inc
 click #inc
-assert #count 2
-snap two
+expect #count 2
+screenshot two
 ```
 
-`make play` runs the example playbooks. A playbook stops the app when it
-finishes or at the first failing command, reported as
-`smoke.play:LINE: COMMAND: ERROR`. Programs (and tests) can run one without
-the command line through `Config.playbook`, then read
-`sk.playbook_failure(ui)`.
+`make smoke` runs it. A failure is reported as `FILE:LINE: COMMAND: ERROR`
+and stops the app; programs and tests read it with `sk.run_failure(ui)`.
 
-Windowless runs are deterministic: bundled fonts, CPU rasterizer, no wall
-clock.
+Runs without a window are deterministic: bundled fonts, CPU rasterizer, no
+wall clock.

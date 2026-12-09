@@ -1,0 +1,20 @@
+# Counter smoke test: `make smoke` or `build/counter run examples/counter/smoke.txt`.
+size 360 220
+expect #count 0
+expect #dec:disabled
+screenshot start
+
+click #inc
+click #inc
+expect #count 2
+expect #dec:enabled
+screenshot two
+
+click #dec
+expect #count 1
+
+hover #reset
+screenshot reset-hover
+click #reset
+expect #count 0
+expect #dec:disabled

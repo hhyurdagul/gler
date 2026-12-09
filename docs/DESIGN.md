@@ -19,8 +19,8 @@ same commit as any change that contradicts it.
    exactly the event a mouse click does.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
-5. **Agents first, with nothing to install.** Every app binary is its own
-   client and windowless runner (`APP send`, `APP headless`, `APP play`):
+5. **Agents first, with nothing to install.** Every app binary can be
+   driven from the command line (`APP --headless`, `APP run FILE`):
    stable ids, CSS selectors as targets, a text tree, diffs after every
    action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
@@ -48,7 +48,7 @@ requested.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, playbooks, command-line options, listener |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, stdin, command-line options |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output |
 | `examples/` | | Example apps |
@@ -66,10 +66,10 @@ requested.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
-- **Loop**: the app owns it. `wait` updates dirty stages, runs commands
-  (socket clients and the playbook), then blocks until there is input or a
-  command; `poll` returns the events produced since the last `wait`. With no
-  window, listener or playbook, `wait` returns false at once.
+- **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
+  a commands file or stdin), then blocks until there is input or a command;
+  `poll` returns the events produced since the last `wait`. With no window
+  and no commands, `wait` returns false at once.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
   with a real mouse. A `click` command calls the same `click`.
@@ -127,11 +127,12 @@ backend (step 2) consumes the same list.
 
 ## Driving
 
-One text command line in, one JSON line out, from three sources: `APP send`
-against a live app, any socket client, and playbooks (`APP play PLAYBOOK`,
-`Config.playbook`). The listener is a Unix socket (`0600`) and opt-in:
-`APP headless` or `APP --listen PATH`. No MCP server and no separate CLI: the
-app binary carries everything. Reference: `docs/DRIVING.md`.
+One text command per line in, one JSON line out. Commands come from stdin
+(`APP --headless`: the agent starts the app and talks to it through a pipe)
+or from a file (`APP run FILE`, `Config.commands`). No socket, no MCP server,
+no separate CLI: the app binary carries everything. Driving an app that was
+started separately would need an OS channel between the two processes; not
+planned. Reference: `docs/DRIVING.md`.
 
 ## Determinism rules
 
@@ -144,14 +145,14 @@ app binary carries everything. Reference: `docs/DRIVING.md`.
 
 | Step | Scope | Status |
 |---|---|---|
-| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands, playbooks | done |
+| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | planned |
 | 3 | Keyboard focus, text input, IME, clipboard | planned |
-| 4 | Commands: `type`/`key`/`wheel`, labeled snaps, virtual clock, usability checks (covered, tiny, cut-off buttons), recording | planned |
+| 4 | Commands: `type`/`key`/`wheel`, labeled screenshots, virtual clock, usability checks (covered, tiny, cut-off buttons), recording; stdin driving with a window open | planned |
 | 5 | Stylesheet hot reload from disk, markup format | planned |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known step-1 simplifications: whole-stage recompute on change (and a full
 redraw list per update), no text wrapping or shaping, no `overflow`/clipping,
-no transitions, Unix sockets only (Windows transport comes with step 2), the
-frame counter advances on every recompute even when nothing visible changed.
+no transitions, the frame counter advances on every recompute even when
+nothing visible changed.
