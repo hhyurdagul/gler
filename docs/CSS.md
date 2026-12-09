@@ -14,6 +14,14 @@ semantics. Anything not listed here is reported as an error with its
   `skald/cascade.odin`): Inter 14px on white, a default button and input
   look, and a blue focus ring for buttons focused from the keyboard.
 - Fonts must be added (`sk.add_font`) before sheets that name them.
+- **Hot reload** (debug builds, `-define:SKALD_HOT_RELOAD=true|false` to
+  override): when the file `name` sits next to the source file that calls
+  `add_stylesheet` (`sk.add_stylesheet(ui, "todo.css", #load("todo.css",
+  string))` in `examples/todo/main.odin`), a window or headless app re-reads
+  it within 250 ms of a save and replaces the sheet in place; errors go to
+  stderr and `errors`, as on the first load. `sk.reload_stylesheets(ui)`
+  checks right away. Release builds, `run FILE` and apps without a loop use
+  only the embedded source.
 
 ## Selectors
 

@@ -16,6 +16,7 @@ import "core:os"
 wait :: proc(ui: ^UI) -> bool {
 	clear(&ui.events)
 	for {
+		reload_poll(ui)
 		update(ui)
 		finish_pending(ui)
 		if ui.quit do return false
@@ -30,7 +31,7 @@ wait :: proc(ui: ^UI) -> bool {
 			continue
 		}
 		if ui.control.active {
-			control_io(ui, -1)
+			control_io(ui, int(reload_next_ms(ui)))
 			continue
 		}
 		if !ui.config.quiet {

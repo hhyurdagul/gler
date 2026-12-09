@@ -129,14 +129,16 @@ window_sync_text_input :: proc(ui: ^UI) {
 	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])
 }
 
-// Sleeps until window input, a control socket wake-up or the next caret
-// blink, then handles every pending event. Returns true when the app has
-// events to handle.
+// Sleeps until window input, a control socket wake-up, the next caret blink
+// or the next stylesheet reload check, then handles every pending event.
+// Returns true when the app has events to handle.
 @(private)
 window_wait :: proc(ui: ^UI) -> bool {
 	e: SDL.Event
-	if next := caret_next_blink(ui); next >= 0 {
-		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink
+	next := caret_next_blink(ui)
+	if r := reload_next_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+	if next >= 0 {
+		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink or check
 	} else if !SDL.WaitEvent(&e) {
 		return false
 	}

@@ -14,8 +14,8 @@ same commit as any change that contradicts it.
    input, clipboard and IME.
 2. **Data-oriented retained tree.** Nodes live in a `#soa` store addressed by
    generational handles. No pointers between nodes.
-3. **One mutation path.** App code, commands and (later) markup reload all
-   change the tree through the same procedures; a `click` command produces
+3. **One mutation path.** App code, commands and stylesheet reloads all
+   change the UI through the same procedures; a `click` command produces
    exactly the event a mouse click does.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
@@ -246,7 +246,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
 | 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
 | 4 | Scroll containers (`overflow`, `wheel`, `scroll`), usability checks (`check`), labeled screenshots, recording (`record`), virtual clock (`clock`) and caret blink | done |
-| 5 | Stylesheet hot reload from disk, markup format | planned |
+| 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known simplifications: whole-stage recompute on change (and a full redraw

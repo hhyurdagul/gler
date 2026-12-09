@@ -3,6 +3,7 @@ package skald
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:time"
 
 // Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
 SKALD_CONTROL :: #config(SKALD_CONTROL, true)
@@ -70,6 +71,8 @@ UI :: struct {
 	caret_key:      Caret_Key, // what the caret blink last restarted for
 	caret_since:    i64,       // clock ms when it restarted
 	caret_on:       bool,      // the caret is in its visible phase
+	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
+	reload_checked: time.Tick,
 
 	control:         Control,
 	pending:         [dynamic]Pending,
@@ -117,7 +120,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.root = alloc_node(ui, .Root)
 
 	fonts_init(ui)
-	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
+	add_stylesheet_source(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
 	if ui.config.headless && ui.config.no_control {
@@ -155,6 +158,7 @@ destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
 	control_watch_stop(ui)
 	stop_recording(ui)
+	watch_destroy(ui)
 	window_close(ui)
 	control_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)

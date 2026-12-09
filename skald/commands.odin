@@ -346,7 +346,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			if args[0] == UA_SHEET_NAME do return failed("the built-in stylesheet cannot be replaced"), false
 			data, err := os.read_entire_file(args[1], context.temp_allocator)
 			if err != nil do return failed("cannot read %s: %v", args[1], err), false
-			errs := add_stylesheet(ui, args[0], string(data))
+			errs := add_stylesheet_source(ui, args[0], string(data))
 			update(ui)
 			fmt.sbprintf(&b, `,"frame":%d,"errors":`, ui.frame)
 			write_errors(&b, errs)

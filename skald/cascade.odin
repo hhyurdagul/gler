@@ -115,8 +115,17 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.alloc
 
 // Adds a stylesheet, or replaces the one with the same name in place (keeping
 // its cascade position). Returns the sheet's errors; they are also printed to
-// stderr unless `Config.quiet` is set.
-add_stylesheet :: proc(ui: ^UI, name, source: string) -> []Style_Error {
+// stderr unless `Config.quiet` is set. In debug builds, when the file `name`
+// sits next to the calling source file, the sheet reloads when it is saved
+// (see reload.odin).
+add_stylesheet :: proc(ui: ^UI, name, source: string, loc := #caller_location) -> []Style_Error {
+	errs := add_stylesheet_source(ui, name, source)
+	if path, ok := watch_path(ui, name, loc); ok do watch_sheet(ui, name, path)
+	return errs
+}
+
+@(private)
+add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	parsed := css.parse(source, ui.allocator)
 	alloc := mem.dynamic_arena_allocator(parsed.arena)
 	sheet := Sheet{parsed = parsed}
@@ -184,6 +193,7 @@ add_stylesheet :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 }
 
 remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
+	unwatch_sheet(ui, name)
 	for &s, i in ui.sheets {
 		if s.name == name {
 			sheet_destroy(&s)
