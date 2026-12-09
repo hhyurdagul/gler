@@ -108,7 +108,7 @@ caused, so `diff` includes what the app changed in response.
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
-| `screenshot NAME [SEL]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is |
+| `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file; replies with its errors |

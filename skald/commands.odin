@@ -32,6 +32,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   check [--target PX] [--contrast RATIO] [SEL]
                            usability problems (covered, small targets, cut-off text,
                            off-window, low contrast); fails when there are any
+  screenshot NAME [SEL] [--labels]
+                           write NAME.png (window or SEL's box) and NAME.json;
+                           --labels tags each button and input with its key
   expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
@@ -263,17 +266,23 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		fmt.sbprintf(&b, `,"frame":%d,"issues":[]`, ui.frame)
 
 	case "screenshot":
-		if len(args) < 1 || len(args) > 2 do return failed("usage: screenshot NAME [SEL]"), false
+		labels := false
+		words := make([dynamic]string, context.temp_allocator)
+		for a in args {
+			if a == "--labels" do labels = true
+			else do append(&words, a)
+		}
+		if len(words) < 1 || len(words) > 2 do return failed("usage: screenshot NAME [SEL] [--labels]"), false
 		node: Node
-		if len(args) == 2 {
-			n, err := first_match(ui, args[1])
+		if len(words) == 2 {
+			n, err := first_match(ui, words[1])
 			if err != "" do return failed("%s", err), false
 			node = n
 		}
-		base := strings.trim_suffix(args[0], ".png")
+		base := strings.trim_suffix(words[0], ".png")
 		if !is_absolute(base) do base = strings.concatenate({out_dir(ui), "/", base}, context.temp_allocator)
 		if dir := os.dir(base); dir != "" && dir != "." do os.make_directory_all(dir)
-		data, ok := screenshot_png(ui, node, context.temp_allocator)
+		data, ok := screenshot_png(ui, node, context.temp_allocator, labels)
 		if !ok do return failed("failed to encode PNG"), false
 		png_path := strings.concatenate({base, ".png"}, context.temp_allocator)
 		json_path := strings.concatenate({base, ".json"}, context.temp_allocator)

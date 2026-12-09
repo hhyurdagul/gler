@@ -32,6 +32,8 @@ expect #add:disabled
 
 check
 
+screenshot labeled --labels
+
 # A short window: the list scrolls.
 size 420 260
 fill #entry "Third"

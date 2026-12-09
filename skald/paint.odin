@@ -301,10 +301,12 @@ device_borders :: proc(b: [4]f32, scale: f32) -> [4]f32 {
 }
 
 // Rasterizes the current frame on the CPU at 1 physical px per logical px.
-render :: proc(ui: ^UI, allocator := context.allocator) -> raster.Canvas {
+// With `labels`, buttons and inputs are outlined and tagged with their keys.
+render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> raster.Canvas {
 	update(ui)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
+	if labels do paint_labels(ui, &draw)
 	w, h := int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y))
 	canvas := raster.make_canvas(w, h, {255, 255, 255, 255}, allocator)
 	for cmd in draw {
@@ -331,9 +333,10 @@ render :: proc(ui: ^UI, allocator := context.allocator) -> raster.Canvas {
 	return canvas
 }
 
-// PNG of the whole window, or of `node`'s border box when `node` is valid.
-screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator) -> (data: []byte, ok: bool) {
-	canvas := render(ui, context.temp_allocator)
+// PNG of the whole window, or of `node`'s border box when `node` is valid;
+// `labels` as in `render`.
+screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, labels := false) -> (data: []byte, ok: bool) {
+	canvas := render(ui, context.temp_allocator, labels)
 	if valid(ui, node) {
 		r := snap(ui.nodes[node.index].rect)
 		canvas = raster.crop(&canvas, raster.Rect{r.x, r.y, r.w, r.h}, context.temp_allocator)

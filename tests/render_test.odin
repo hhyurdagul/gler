@@ -72,6 +72,45 @@ render_text_and_screenshots :: proc(t: ^testing.T) {
 	testing.expect_value(t, w, int(btn.w))
 }
 
+@(test)
+render_labels_tag_controls_with_their_keys :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { padding: 30px; gap: 30px; align-items: flex-start }
+#hide { display: none }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("Go", Msg.Inc, id = "go"),
+		sk.button("Off", Msg.Inc, id = "off", disabled = true),
+		sk.button("Hide", Msg.Inc, id = "hide"),
+	}))
+	plain := sk.render(ui)
+	defer raster.destroy_canvas(&plain)
+	labeled := sk.render(ui, labels = true)
+	defer raster.destroy_canvas(&labeled)
+
+	count :: proc(c: ^raster.Canvas, color: [4]u8, r: sk.Rect) -> int {
+		n := 0
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if raster.pixel(c, x, y) == color do n += 1
+		return n
+	}
+	magenta := [4]u8{214, 36, 127, 255}
+	grey := [4]u8{128, 128, 128, 255}
+	go := sk.rect(ui, sk.find(ui, "go"))
+	off := sk.rect(ui, sk.find(ui, "off"))
+	above_go := sk.Rect{go.x, go.y - 16, 30, 16}
+	above_off := sk.Rect{off.x, off.y - 16, 30, 16}
+	// The tag sits above the box: solid label color behind white text.
+	testing.expect(t, count(&labeled, magenta, above_go) > 100)
+	testing.expect(t, count(&labeled, grey, above_off) > 100) // disabled: grey
+	testing.expect_value(t, count(&plain, magenta, above_go), 0)
+	// The outline: the box's left edge column is the label color.
+	testing.expect_value(t, raster.pixel(&labeled, int(go.x), int(go.y + go.h / 2)), magenta)
+	// No magenta from the disabled button down: the hidden button gets no tag.
+	testing.expect_value(t, count(&labeled, magenta, {0, off.y, 400, 300 - off.y}), 0)
+}
+
 // The wgpu renderer must draw the same pixels as the CPU rasterizer (up to
 // rounding at anti-aliased edges). Skipped when no GPU adapter is available.
 @(test)
