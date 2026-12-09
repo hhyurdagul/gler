@@ -40,7 +40,19 @@ Gpu :: struct {
 	allocator:     runtime.Allocator,
 }
 
-// Creates the device and pipeline. `surface` may be nil for offscreen use.
+// Backends to try, in order. OpenGL comes last and alone: creating it starts
+// EGL, which wakes a sleeping discrete GPU on hybrid laptops (about 2 s).
+@(private)
+GPU_BACKENDS :: [2]wgpu.InstanceBackendFlags{wgpu.InstanceBackendFlags_Primary, {.GL}}
+
+@(private)
+gpu_instance :: proc(backends: wgpu.InstanceBackendFlags) -> wgpu.Instance {
+	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = backends}
+	return wgpu.CreateInstance(&{nextInChain = &extras})
+}
+
+// Creates the device and pipeline on `instance` (owned by `g` from here on).
+// `surface` may be nil for offscreen use. On error the caller calls `gpu_destroy`.
 @(private)
 gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, allocator: runtime.Allocator) -> string {
 	g.allocator = allocator
@@ -53,7 +65,8 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, alloca
 		message: string,
 	}
 	req: Request
-	wgpu.InstanceRequestAdapter(instance, &{compatibleSurface = surface, powerPreference = .HighPerformance}, {
+	// Low power: the integrated GPU draws a UI easily and is already awake.
+	wgpu.InstanceRequestAdapter(instance, &{compatibleSurface = surface, powerPreference = .LowPower}, {
 		mode = .AllowSpontaneos,
 		callback = proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Adapter, message: string, userdata1, userdata2: rawptr) {
 			r := (^Request)(userdata1)
@@ -329,13 +342,14 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 // tests. Returns false when no GPU is available.
 render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, bool) {
 	update(ui)
-	instance := wgpu.CreateInstance(nil)
-	if instance == nil do return {}, false
 	g: Gpu
-	if err := gpu_init(&g, instance, nil, context.temp_allocator); err != "" {
+	for backends in GPU_BACKENDS {
+		instance := gpu_instance(backends)
+		if instance == nil do continue
+		if gpu_init(&g, instance, nil, context.temp_allocator) == "" do break
 		gpu_destroy(&g)
-		return {}, false
 	}
+	if !g.ready do return {}, false
 	defer gpu_destroy(&g)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)

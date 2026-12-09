@@ -146,6 +146,10 @@ screen. Rects snap to whole pixels, border widths to whole device pixels
   CPU path. Present mode FIFO; frames are drawn only when something changed.
 - Both renderers composite a box's fill and border before blending, so the
   seam between them has no background bleed.
+- Startup: wgpu starts with Vulkan/Metal/D3D12 only and falls back to
+  OpenGL alone, and asks for the low-power adapter. Starting the GL backend
+  (EGL) or the discrete GPU wakes a sleeping discrete GPU on hybrid laptops,
+  which took ~2 s; with this order a window is ready ~70 ms after exec.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel.
 
