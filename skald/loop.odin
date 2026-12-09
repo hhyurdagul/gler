@@ -20,14 +20,20 @@ wait :: proc(ui: ^UI) -> bool {
 		if ui.quit do return false
 		if run_step(ui) do return true
 		if ui.quit do return false
+		if control_process(ui) do return true
+		if ui.quit do return false
 		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
 		if ui.config.headless {
 			if stdin_step(ui) do return true
 			continue
 		}
+		if ui.control.active {
+			control_io(ui, -1)
+			continue
+		}
 		if !ui.config.quiet {
 			program := os.stem(os.args[0]) if len(os.args) > 0 else "app"
-			fmt.eprintfln("skald: nothing to do: no window yet and no commands (try `%s --headless` or `%s run FILE`)", program, program)
+			fmt.eprintfln("skald: nothing to do: no window yet and no commands (try `%s --headless`, `%s serve` or `%s run FILE`)", program, program, program)
 		}
 		return false
 	}

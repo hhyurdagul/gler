@@ -7,11 +7,12 @@ Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
 	headless:      bool,   // no window; read commands from stdin, reply on stdout
+	control:       string, // accept commands on a control socket at this path; "" = no socket
 	commands:      string, // commands to run without a window; the app stops when they end
 	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
-	ignore_args:   bool,   // don't read Skald's options (--headless, run FILE) from os.args
+	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, serve, ctl) from os.args
 }
 
 Dirty :: enum u8 {
@@ -48,6 +49,7 @@ UI :: struct {
 	pressed:      u32, // node under the pointer when the button went down
 	events:       [dynamic]Event,
 
+	control:         Control,
 	pending:         [dynamic]Pending,
 	run:             Run,
 	stdin_buf:       [dynamic]u8,
@@ -67,6 +69,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.exit_on_failure = exit_on_failure
 	ui.config = cfg
 	ui.config.title = clone(cfg.title, allocator)
+	ui.config.control = clone(cfg.control, allocator)
 	ui.config.commands = clone(cfg.commands, allocator)
 	ui.config.commands_name = clone(cfg.commands_name, allocator)
 	ui.config.out_dir = clone(cfg.out_dir, allocator)
@@ -93,12 +96,16 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	add_stylesheet(ui, UA_SHEET_NAME, UA_STYLESHEET)
 
 	ui.dirty = DIRTY_ALL
+	if ui.config.control != "" && !control_open(ui, ui.config.control) && mode != .None {
+		os.exit(1) // `--control` / `serve` asked for a socket it cannot have
+	}
 	if ui.config.commands != "" do run_begin(ui)
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
+	control_close(ui)
 	for &p in ui.pending do free_pending(ui, &p)
 	delete(ui.pending)
 	delete(ui.stdin_buf)
@@ -119,6 +126,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.draw)
 	delete(ui.events)
 	delete(ui.config.title)
+	delete(ui.config.control)
 	delete(ui.config.commands)
 	delete(ui.config.commands_name)
 	delete(ui.config.out_dir)

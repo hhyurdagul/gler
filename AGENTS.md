@@ -32,6 +32,8 @@ printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\nquit\n' | ./bui
 
 An agent can also start `./build/counter --headless` once and keep writing
 commands to its stdin, reading one JSON reply per line (`help` lists them).
+To drive an app that is already running, start it with `--control` (or
+`serve` for no window) and send commands with `./build/counter ctl COMMAND`.
 
 ## Layout
 

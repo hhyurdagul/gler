@@ -20,7 +20,7 @@ same commit as any change that contradicts it.
 4. **The program says what, the stylesheet says how.** Element kinds
    (`col`, `row`, `text`, `button`) carry semantics; CSS decides looks.
 5. **Agents first, with nothing to install.** Every app binary can be
-   driven from the command line (`APP --headless`, `APP run FILE`):
+   driven from the command line (`APP --headless`, `APP run FILE`, `APP ctl`):
    stable ids, CSS selectors as targets, a text tree, diffs after every
    action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
@@ -67,7 +67,7 @@ requested.
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
-  a commands file or stdin), then blocks until there is input or a command;
+  a commands file, stdin or the control socket), then blocks until there is input or a command;
   `poll` returns the events produced since the last `wait`. With no window
   and no commands, `wait` returns false at once.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
@@ -127,12 +127,12 @@ backend (step 2) consumes the same list.
 
 ## Driving
 
-One text command per line in, one JSON line out. Commands come from stdin
-(`APP --headless`: the agent starts the app and talks to it through a pipe)
-or from a file (`APP run FILE`, `Config.commands`). No socket, no MCP server,
-no separate CLI: the app binary carries everything. Driving an app that was
-started separately would need an OS channel between the two processes; not
-planned. Reference: `docs/DRIVING.md`.
+One text command per line in, one JSON line out, from three places: stdin
+(`APP --headless`: the agent starts the app and talks to it through a pipe),
+a file (`APP run FILE`, `Config.commands`), and an opt-in control socket for
+apps that are already running (`APP --control`, `APP serve`; the same binary
+is the client: `APP ctl COMMAND`). The socket is readable and writable by the
+user only. No MCP server, no separate CLI. Reference: `docs/DRIVING.md`.
 
 ## Determinism rules
 

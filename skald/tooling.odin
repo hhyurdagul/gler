@@ -1,5 +1,6 @@
 package skald
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
@@ -17,7 +18,16 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          run the commands in FILE without a window, then exit
                          (status 1 if one fails); screenshots go to DIR
                          (default screenshots/<file name>)
-Send 'help' for the command list.
+  APP --control [PATH]   run the app and accept commands on a control socket
+  APP serve [--control PATH] [--size WxH] [--out DIR]
+                         no window; accept commands on the control socket until 'quit'
+  APP ctl [--control PATH] [--json] COMMAND...
+                         send one command to the running app and print the reply
+  APP ctl [--control PATH] --file FILE
+                         send FILE's commands one by one, stop at the first failure
+  APP ctl help           this text and the command list
+PATH defaults to <runtime dir>/skald/APP.sock. The socket is readable and
+writable by your user only.
 `
 
 @(private)
@@ -25,30 +35,46 @@ Tool_Mode :: enum u8 {
 	None,
 	Headless,
 	Run,
+	Control, // --control on a normal run
+	Serve,
 }
 
-// Applies Skald's command-line options to `cfg`.
+// Applies Skald's command-line options to `cfg`. `ctl` runs the client and
+// exits the process.
 @(private)
 apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	args := os.args[1:] if len(os.args) > 1 else nil
 	if len(args) == 0 do return .None
 
 	mode := Tool_Mode.None
-	file := ""
 	switch args[0] {
+	case "ctl":
+		os.exit(run_ctl(args[1:]))
 	case "--headless": mode = .Headless
 	case "run":        mode = .Run
-	case:              return .None
+	case "serve":      mode = .Serve
+	case:
+		// A normal run; only --control [PATH] is ours.
+		for a, i in args {
+			if a != "--control" do continue
+			cfg.control = default_control_path()
+			if i + 1 < len(args) && !strings.has_prefix(args[i + 1], "-") do cfg.control = args[i + 1]
+			return .Control
+		}
+		return .None
 	}
+
+	file := ""
 	for i := 1; i < len(args); i += 1 {
 		a := args[i]
 		switch a {
-		case "--out", "--size":
+		case "--out", "--size", "--control":
 			if i + 1 >= len(args) do usage_exit(fmt.tprintf("%s needs a value", a))
 			i += 1
-			if a == "--out" {
-				cfg.out_dir = args[i]
-			} else {
+			switch a {
+			case "--out":     cfg.out_dir = args[i]
+			case "--control": cfg.control = args[i]
+			case "--size":
 				size, ok := parse_size(args[i])
 				if !ok do usage_exit(fmt.tprintf("bad --size '%s' (expected WxH)", args[i]))
 				cfg.size = size
@@ -62,20 +88,23 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 		}
 	}
 
-	if mode == .Headless {
+	#partial switch mode {
+	case .Headless:
 		cfg.headless = true
-		return .Headless
+	case .Serve:
+		if cfg.control == "" do cfg.control = default_control_path()
+	case .Run:
+		if file == "" do usage_exit("run needs a FILE of commands")
+		data, err := os.read_entire_file(file, context.temp_allocator)
+		if err != nil {
+			fmt.eprintfln("skald: cannot read %s: %v", file, err)
+			os.exit(1)
+		}
+		cfg.commands = string(data)
+		cfg.commands_name = file
+		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(file))
 	}
-	if file == "" do usage_exit("run needs a FILE of commands")
-	data, err := os.read_entire_file(file, context.temp_allocator)
-	if err != nil {
-		fmt.eprintfln("skald: cannot read %s: %v", file, err)
-		os.exit(1)
-	}
-	cfg.commands = string(data)
-	cfg.commands_name = file
-	if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(file))
-	return .Run
+	return mode
 }
 
 @(private)
@@ -92,4 +121,143 @@ parse_size :: proc(s: string) -> ([2]int, bool) {
 	h, ok2 := strconv.parse_int(s[x + 1:])
 	if !ok1 || !ok2 || w <= 0 || h <= 0 do return {}, false
 	return {w, h}, true
+}
+
+// `APP ctl ...`; returns the process exit status.
+@(private)
+run_ctl :: proc(args: []string) -> int {
+	path := ""
+	file := ""
+	raw := false
+	rest := args
+	flags: for len(rest) > 0 {
+		switch rest[0] {
+		case "--control", "--file":
+			if len(rest) < 2 do usage_exit(fmt.tprintf("%s needs a value", rest[0]))
+			if rest[0] == "--control" {
+				path = rest[1]
+			} else {
+				file = rest[1]
+			}
+			rest = rest[2:]
+		case "--json":
+			raw = true
+			rest = rest[1:]
+		case:
+			break flags
+		}
+	}
+	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help") {
+		fmt.print(OPTIONS_HELP)
+		fmt.println()
+		fmt.print(COMMANDS_HELP)
+		return 0 if len(rest) > 0 else 2
+	}
+	if path == "" do path = default_control_path()
+	conn, err := connect_control(path)
+	if err != "" {
+		fmt.eprintfln("skald: %s", err)
+		return 1
+	}
+	defer disconnect(&conn)
+
+	if file != "" {
+		data, rerr := os.read_entire_file(file, context.temp_allocator)
+		if rerr != nil {
+			fmt.eprintfln("skald: cannot read %s: %v", file, rerr)
+			return 1
+		}
+		for line in strings.split_lines(string(data), context.temp_allocator) {
+			trimmed := strings.trim_space(line)
+			if trimmed == "" || strings.has_prefix(trimmed, "#") do continue
+			reply, terr := round_trip(&conn, trimmed)
+			if terr != "" {
+				fmt.eprintfln("skald: %s", terr)
+				return 1
+			}
+			fmt.printfln("> %s", trimmed)
+			fmt.println(reply if len(reply) <= 400 else strings.concatenate({reply[:400], "…"}, context.temp_allocator))
+			if !strings.has_prefix(reply, `{"ok":true`) do return 1
+		}
+		return 0
+	}
+
+	reply, terr := round_trip(&conn, command_line(rest))
+	if terr != "" {
+		fmt.eprintfln("skald: %s", terr)
+		return 1
+	}
+	return print_reply(reply, raw)
+}
+
+// Joins shell arguments into one command line, quoting arguments with spaces.
+// tree, dump and explain take the rest of the line as a selector, unquoted.
+@(private)
+command_line :: proc(words: []string) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, words[0])
+	raw_rest := words[0] == "tree" || words[0] == "dump" || words[0] == "explain"
+	for w, k in words[1:] {
+		strings.write_byte(&b, ' ')
+		arg := w
+		// ctl may run in another directory than the app: send css paths absolute.
+		if words[0] == "css" && k == 1 do arg = absolute(w)
+		if raw_rest || (w != "" && strings.index_any(w, " \t\"") < 0) {
+			strings.write_string(&b, arg)
+			continue
+		}
+		strings.write_byte(&b, '"')
+		for ch in transmute([]u8)arg {
+			switch ch {
+			case '"', '\\': strings.write_byte(&b, '\\')
+			}
+			strings.write_byte(&b, ch)
+		}
+		strings.write_byte(&b, '"')
+	}
+	return strings.to_string(b)
+}
+
+// Prints a reply readably (or raw with --json); returns the exit status.
+@(private)
+print_reply :: proc(reply: string, raw: bool) -> int {
+	value, err := json.parse_string(reply, parse_integers = true, allocator = context.temp_allocator)
+	obj, is_obj := value.(json.Object)
+	if err != nil || !is_obj {
+		fmt.eprintfln("skald: invalid reply: %s", reply)
+		return 1
+	}
+	if !(obj["ok"].(json.Boolean) or_else false) {
+		fmt.eprintfln("error: %s", obj["error"].(json.String) or_else reply)
+		return 1
+	}
+	if raw {
+		fmt.println(reply)
+		return 0
+	}
+	switch {
+	case "tree" in obj:
+		fmt.print(obj["tree"].(json.String) or_else "")
+	case "text" in obj:
+		fmt.print(obj["text"].(json.String) or_else "")
+	case "help" in obj:
+		fmt.print(obj["help"].(json.String) or_else "")
+	case "result" in obj:
+		fmt.printfln("%s (frame %v)", obj["result"].(json.String) or_else "?", obj["frame"])
+		diff := obj["diff"].(json.Array) or_else nil
+		for d in diff do fmt.println(" ", d.(json.String) or_else "")
+		if len(diff) == 0 do fmt.println("  no visible change")
+	case "png" in obj:
+		fmt.printfln("%s\n%s", obj["png"].(json.String) or_else "", obj["layout"].(json.String) or_else "")
+	case "errors" in obj:
+		errs := obj["errors"].(json.Array) or_else nil
+		for e in errs {
+			eo := e.(json.Object) or_else nil
+			fmt.printfln("%s:%v:%v: %s", eo["sheet"].(json.String) or_else "", eo["line"], eo["col"], eo["message"].(json.String) or_else "")
+		}
+		if len(errs) == 0 do fmt.println("no errors")
+	case:
+		fmt.println(reply)
+	}
+	return 0
 }

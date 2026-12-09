@@ -32,12 +32,16 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   quit                     make the app's wait return false
 `
 
-// Where a command came from; replies go back the same way.
+// Where a command came from; replies go back the same way. Control clients
+// get ids from FIRST_CLIENT up.
 @(private)
-Origin :: enum u8 {
-	File,
-	Stdin,
-}
+Origin :: distinct u64
+@(private)
+FROM_FILE :: Origin(0)
+@(private)
+FROM_STDIN :: Origin(1)
+@(private)
+FIRST_CLIENT :: Origin(2)
 
 @(private)
 Reply :: struct {
@@ -372,8 +376,9 @@ finish_pending :: proc(ui: ^UI) {
 @(private)
 deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
 	switch origin {
-	case .File:  run_reply(ui, reply)
-	case .Stdin: stdin_reply(reply)
+	case FROM_FILE:  run_reply(ui, reply)
+	case FROM_STDIN: stdin_reply(reply)
+	case:            send_line(ui, origin, format_reply(reply))
 	}
 }
 

@@ -1,11 +1,59 @@
 package skald_tests
 
+import "base:runtime"
+import "core:c"
 import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
+import "core:thread"
+import "core:time"
 import sk "../skald"
+
+@(private = "file")
+Socket_Client :: struct {
+	path:     string,
+	requests: []string,
+	replies:  [dynamic]string,
+}
+
+// Connects to the app's control socket and sends each line, collecting replies.
+@(private = "file")
+run_client :: proc(s: ^Socket_Client) {
+	fd: posix.FD = -1
+	for _ in 0 ..< 200 {
+		addr: posix.sockaddr_un
+		addr.sun_family = .UNIX
+		for i in 0 ..< len(s.path) do addr.sun_path[i] = c.char(s.path[i])
+		when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
+		fd = posix.socket(.UNIX, .STREAM)
+		if posix.connect(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK do break
+		posix.close(fd)
+		fd = -1
+		time.sleep(5 * time.Millisecond)
+	}
+	if fd < 0 do return
+	defer posix.close(fd)
+
+	pending := make([dynamic]u8)
+	defer delete(pending)
+	for req in s.requests {
+		line := strings.concatenate({req, "\n"}, context.temp_allocator)
+		posix.send(fd, raw_data(line), c.size_t(len(line)), {.NOSIGNAL})
+		for {
+			if nl := strings.index_byte(string(pending[:]), '\n'); nl >= 0 {
+				append(&s.replies, strings.clone(string(pending[:nl]), runtime.heap_allocator()))
+				remove_range(&pending, 0, nl + 1)
+				break
+			}
+			buf: [4096]u8
+			n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
+			if n <= 0 do return
+			append(&pending, ..buf[:n])
+		}
+	}
+}
 
 @(private = "file")
 counter_ui :: proc(config: sk.Config) -> ^sk.UI {
@@ -35,6 +83,47 @@ counter_loop :: proc(ui: ^sk.UI) -> int {
 		}
 	}
 	return n
+}
+
+@(test)
+control_socket_answers_commands :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-test-%d.sock", posix.getpid())
+	ui := counter_ui({title = "T", size = {200, 100}, control = path})
+	defer sk.destroy(ui)
+
+	client := Socket_Client {
+		path = path,
+		requests = {
+			`tree`,
+			`click #inc`,
+			`click #dec`,
+			`click #missing`,
+			`explain #count`,
+			`tree col > button`,
+			`quit`,
+		},
+		replies = make([dynamic]string, runtime.heap_allocator()),
+	}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	n := counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+
+	r := client.replies[:]
+	testing.expect_value(t, len(r), 7)
+	if len(r) != 7 do return
+	testing.expect(t, strings.contains(r[0], `button #inc \"+\" action=Inc`))
+	testing.expect(t, strings.contains(r[1], `"result":"clicked"`) && strings.contains(r[1], `#count text \"0\" → \"1\"`))
+	testing.expect(t, strings.contains(r[2], `"result":"disabled"`))
+	testing.expect_value(t, r[3], `{"ok":false,"error":"no node matches '#missing'"}`)
+	testing.expect(t, strings.contains(r[4], `"text":"text #count \"1\"`))
+	testing.expect(t, strings.contains(r[5], `button #dec`) && !strings.contains(r[5], `#count`))
+	testing.expect_value(t, r[6], `{"ok":true}`)
+	testing.expect_value(t, n, 1)
 }
 
 @(test)

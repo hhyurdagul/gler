@@ -53,7 +53,7 @@ run_step :: proc(ui: ^UI) -> bool {
 			return false
 		}
 		r.commands += 1
-		reply, deferred := execute(ui, line, .File)
+		reply, deferred := execute(ui, line, FROM_FILE)
 		if deferred {
 			r.waiting = true
 		} else {
@@ -106,7 +106,7 @@ stdin_step :: proc(ui: ^UI) -> bool {
 			line := strings.clone(string(ui.stdin_buf[:nl]), context.temp_allocator)
 			remove_range(&ui.stdin_buf, 0, nl + 1)
 			if strings.trim_space(line) == "" do continue
-			reply, deferred := execute(ui, line, .Stdin)
+			reply, deferred := execute(ui, line, FROM_STDIN)
 			if !deferred do stdin_reply(reply)
 			return len(ui.events) > 0
 		}

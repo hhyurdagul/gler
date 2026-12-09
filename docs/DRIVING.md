@@ -8,10 +8,39 @@ JSON reply line.
 |---|---|
 | `APP --headless [--size WxH] [--out DIR]` | No window. Reads commands from stdin and prints replies on stdout. An agent starts the app and talks to it through the pipe. |
 | `APP run FILE [--size WxH] [--out DIR]` | No window. Runs the commands in FILE, then exits (status 1 at the first failing command). For repeatable checks and screenshots. |
+| `APP --control [PATH]` | The app as usual, plus a control socket, so an app that is already running can be driven from another terminal. |
+| `APP serve [--control PATH] [--size WxH] [--out DIR]` | No window, control socket open, until `quit`. |
+| `APP ctl [--control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
+| `APP ctl [--control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
+| `APP ctl help` | Options and commands. |
 
 `sk.create` reads these options from the command line; set
 `Config.ignore_args` to keep `os.args` to yourself. Programs and tests can
-set `Config.headless` or `Config.commands` instead.
+set `Config.headless`, `Config.control` or `Config.commands` instead.
+
+## Control socket
+
+Off unless asked for. `PATH` defaults to
+`<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP.sock`, for both the app and
+`ctl`. The socket is readable and writable by your user only. A second app
+on a path that is in use refuses to start (status 1); pass `--control PATH`.
+Any program can connect and speak the same lines as stdin; `ctl` is one such
+client. It prints `tree`/`explain` as text and clicks as their diff (`--json`
+prints the raw reply), quotes arguments with spaces, and sends `css` file
+paths absolute.
+
+```text
+$ ./build/counter --control &
+$ ./build/counter ctl click '#inc'
+clicked (frame 3)
+  #count text "0" → "1"
+  #dec -disabled
+  #inc +hover
+```
+
+Windows gets the socket with its window backend.
+
+## Stdin
 
 Only replies go to stdout (keep your app's own prints on stderr when running
 `--headless`). Status lines and stylesheet errors go to stderr. End of input
