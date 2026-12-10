@@ -1,0 +1,77 @@
+package skald
+
+import "core:math"
+
+// Text decorations (CSS `text-decoration`): lines under, over or through a
+// node's text, from every decorating ancestor in the flow and the node
+// itself, each in its own color, style and thickness. Positions and
+// thicknesses come from the text's font ('post' and 'OS/2' tables).
+// Underlines and overlines paint under the glyphs, line-through over them.
+
+// The decorations on node `i`'s text. A field's value is not part of the
+// surrounding text, so a field shows only its own.
+@(private)
+text_decorations :: proc(ui: ^UI, i: u32, s: ^Style) -> []Decoration {
+	if is_field(ui.nodes[i].kind) {
+		if s.decoration.lines == {} do return nil
+		return slice_one(&s.decoration)
+	}
+	return s.decorations[:s.decoration_count]
+}
+
+@(private)
+slice_one :: proc(d: ^Decoration) -> []Decoration {
+	return ([^]Decoration)(d)[:1]
+}
+
+// Draws the lines of `decos` that go under the glyphs (`through` false) or
+// over them (true) for text from x0 to x1 on `baseline` (physical px).
+@(private)
+paint_decorations :: proc(face: ^Font_Face, s: ^Style, decos: []Decoration, x0, x1, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd) {
+	if x1 <= x0 do return
+	units := face.em_scale * s.font_size * scale // physical px per font unit
+	for d in decos {
+		if d.color[3] == 0 do continue
+		for line in d.lines {
+			if (line == .Line_Through) != through do continue
+			metric := face.strike if line == .Line_Through else face.underline
+			t := d.thickness.value * scale if d.thickness.unit == .Px else metric[1] * units
+			t = max(1, math.round(t))
+			top: f32
+			switch line {
+			case .Underline, .Line_Through: top = baseline - metric[0] * units
+			case .Overline:                 top = baseline - face.ascent * units
+			}
+			paint_stroke(d.style, x0, x1, math.round(top), t, d.color, opacity, out)
+		}
+	}
+}
+
+// One decoration line of thickness `t` whose top is at `y`.
+@(private)
+paint_stroke :: proc(style: Decoration_Style, x0, x1, y, t: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+	bar :: proc(out: ^[dynamic]Draw_Cmd, r: Rect, radius: f32, color: Color, opacity: f32) {
+		append(out, Draw_Rect{rect = r, radii = radius, fill = color, opacity = opacity})
+	}
+	switch style {
+	case .Solid:
+		bar(out, {x0, y, x1 - x0, t}, 0, color, opacity)
+	case .Double:
+		bar(out, {x0, y, x1 - x0, t}, 0, color, opacity)
+		bar(out, {x0, y + 2 * t, x1 - x0, t}, 0, color, opacity)
+	case .Dotted:
+		// Round dots one thickness wide, one apart.
+		for x := x0; x + t <= x1 + 0.5; x += 2 * t do bar(out, {x, y, t, t}, t / 2, color, opacity)
+	case .Dashed:
+		dash, gap := 3 * t, 2 * t
+		for x := x0; x < x1; x += dash + gap do bar(out, {x, y, min(dash, x1 - x), t}, 0, color, opacity)
+	case .Wavy:
+		// A sine wave, one pixel column at a time.
+		amp := max(1, t)
+		period := 6 * max(1, t) + 2
+		for x := math.floor(x0); x < x1; x += 1 {
+			dy := amp * math.sin(2 * f32(math.PI) * (x - x0) / period)
+			bar(out, {x, y + amp + dy, 1, t}, 0, color, opacity)
+		}
+	}
+}

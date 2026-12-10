@@ -346,6 +346,15 @@ positioning. The prebuilt kb_text_shape library has no C runtime, so it
 allocates through Odin's heap. Left-to-right only (no bidi), no fallback
 fonts: characters Inter lacks (CJK, emoji) draw as missing-glyph boxes.
 
+A style's shaping options (`Shape_Opts`: `font-variant-numeric` as
+OpenType features, `letter-spacing` in font units) are part of the shape
+cache key, so spacing lands in `edges` and every reader agrees. Italic
+uses a registered italic face, else each glyph's mask is sheared at
+rasterization (`slant_glyph`, cached per slant), the same for the CPU and
+GPU renderers. Decorations (`decoration.odin`) are rects from the font's
+`post`/`OS/2` metrics; a style carries the list in effect, its in-flow
+ancestors' plus its own, computed in `compute_style`.
+
 ## Rendering
 
 Paint produces a flat draw list in physical pixels (`Draw_Rect` with

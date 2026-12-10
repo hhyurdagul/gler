@@ -218,7 +218,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		r.w - border[1] - border[3] - pad[1] - pad[3],
 		r.h - border[0] - border[2] - pad[0] - pad[2],
 	}
-	face_index := face_for(ui, s.font, s.font_weight)
+	face_index := style_face(ui, s)
 	face := &ui.fonts.faces[face_index]
 	size := s.font_size * scale
 	font_scale := face.em_scale * size
@@ -245,7 +245,14 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	}
 
 	shown := text if text != "" else ui.nodes[i].placeholder
-	if shown != "" && s.color[3] > 0 do paint_line(ui, face_index, size, shown, x0, baseline, s.color, opacity, out)
+	if shown != "" && s.color[3] > 0 {
+		run := style_run(ui, face_index, s)
+		decos := text_decorations(ui, i, s)
+		x1 := x0 + line_width(ui, face, font_scale, shown, run.opts)
+		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, false, out)
+		paint_line(ui, face_index, size, shown, x0, baseline, s.color, opacity, out, run)
+		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
+	}
 	if !focused do return
 
 	thin := max(1, math.floor(scale))
@@ -279,7 +286,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 		paint_text(ui, i, s, opacity, scale, out)
 	} else if ui.nodes[i].placeholder != "" && s.color[3] > 0 {
 		face_index, face, _, _ := text_face(ui, s)
-		paint_line(ui, face_index, s.font_size * scale, ui.nodes[i].placeholder, lines[0].x * scale, baseline_of(face, s, lines[0].y, scale), s.color, opacity, out)
+		paint_line(ui, face_index, s.font_size * scale, ui.nodes[i].placeholder, lines[0].x * scale, baseline_of(face, s, lines[0].y, scale), s.color, opacity, out, style_run(ui, face_index, s))
 	}
 	if !focused do return
 
@@ -336,7 +343,9 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.color[3] == 0 do return
-	face_index, face, _, _ := text_face(ui, s)
+	face_index, face, font_scale, _ := text_face(ui, s)
+	run := style_run(ui, face_index, s)
+	decos := text_decorations(ui, i, s)
 	text := field_text(ui, i)
 	lines, _ := text_lines(ui, i)
 	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
@@ -347,11 +356,15 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		left, room = c.x + off, c.w - off
 	}
 	for l in lines {
-		line, x := text[l.start:l.end], l.x
+		line, x, w := text[l.start:l.end], l.x, l.width
 		if cut && l.width > room + 0.5 {
-			line, x = ellipsize(ui, face, s.font_size, line, room), left
+			line, x = ellipsize(ui, face, s.font_size, line, room, run.opts), left
+			w = line_width(ui, face, font_scale, line, run.opts)
 		}
-		paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline_of(face, s, l.y, scale), s.color, opacity, out)
+		baseline := baseline_of(face, s, l.y, scale)
+		if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
+		paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, run)
+		if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
 	}
 }
 
@@ -360,23 +373,40 @@ ELLIPSIS :: "\u2026"
 // `line` cut at the last grapheme boundary that leaves room for "…" within
 // `room` px, with "…" after it (temp-allocated).
 @(private)
-ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room: f32) -> string {
+ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room: f32, opts: Shape_Opts) -> string {
 	scale := face.em_scale * font_size
-	tail := line_width(ui, face, scale, ELLIPSIS)
-	edges := shape(ui, face, line).edges
+	tail := line_width(ui, face, scale, ELLIPSIS, opts)
+	edges := shape(ui, face, line, opts).edges
 	bounds := grapheme_bounds(line)
 	cut := 0
 	for k in 1 ..= len(line) do if bounds[k] && edges[k] * scale + tail <= room do cut = k
 	return strings.concatenate({line[:cut], ELLIPSIS}, context.temp_allocator)
 }
 
+// How a style's glyphs are shaped and drawn: its shaping options and the
+// slant synthesized when it asks for italic or oblique but the face is
+// upright.
+@(private)
+Glyph_Run :: struct {
+	opts:  Shape_Opts,
+	slant: i8, // degrees
+}
+
+@(private)
+style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
+	face := &ui.fonts.faces[face_index]
+	run := Glyph_Run{opts = shape_opts(face, s)}
+	if s.font_style != .Normal && !face.italic do run.slant = i8(math.round(s.oblique_angle))
+	return run
+}
+
 // Shaped glyphs of one line starting at pen position `x` on `baseline`
 // (physical px; `size` is the font size in physical px).
 @(private)
-paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}) {
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
-	for g in shape(ui, face, line).glyphs {
+	for g in shape(ui, face, line, run.opts).glyphs {
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		x_floor := math.floor(pen_x)
 		sub := u8(math.round((pen_x - x_floor) * 4))
@@ -384,7 +414,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			x_floor += 1
 			sub = 0
 		}
-		glyph := get_glyph(ui, face_index, i32(g.id), size, sub)
+		glyph := get_glyph(ui, face_index, i32(g.id), size, sub, run.slant)
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
 				x = i32(x_floor) + glyph.x0,
@@ -399,9 +429,12 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	}
 }
 
+// A glyph's alpha mask, slanted by `slant` degrees (synthesized oblique:
+// each row shifts right by its height above the baseline times tan(slant),
+// split between two pixels).
 @(private)
-get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8) -> Glyph {
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, glyph = g, size = u32(size * 64 + 0.5)}
+get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0) -> Glyph {
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, glyph = g, size = u32(size * 64 + 0.5)}
 	if cached, ok := ui.fonts.glyphs[key]; ok do return cached
 
 	face := &ui.fonts.faces[face_index]
@@ -413,9 +446,34 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8) -> Glyph
 	if glyph.w > 0 && glyph.h > 0 {
 		glyph.alpha = make([]u8, int(glyph.w * glyph.h), ui.allocator)
 		stbtt.MakeGlyphBitmapSubpixel(&face.info, raw_data(glyph.alpha), glyph.w, glyph.h, glyph.w, scale, scale, shift, 0, g)
+		if slant != 0 do glyph = slant_glyph(glyph, math.tan(f32(slant) * f32(math.PI) / 180), ui.allocator)
 	}
 	ui.fonts.glyphs[key] = glyph
 	return glyph
+}
+
+@(private)
+slant_glyph :: proc(g: Glyph, t: f32, allocator: runtime.Allocator) -> Glyph {
+	offset :: proc(y0: i32, row: int, t: f32) -> f32 {return -(f32(y0) + f32(row) + 0.5) * t}
+	a, b := offset(g.y0, 0, t), offset(g.y0, int(g.h) - 1, t)
+	left := math.floor(min(a, b))
+	w := int(g.w) + int(math.ceil(max(a, b)) - left) + 1
+	acc := make([]f32, w * int(g.h), context.temp_allocator)
+	for row in 0 ..< int(g.h) {
+		s := offset(g.y0, row, t) - left
+		si := int(math.floor(s))
+		f := s - f32(si)
+		for x in 0 ..< int(g.w) {
+			v := f32(g.alpha[row * int(g.w) + x])
+			acc[row * w + x + si] += v * (1 - f)
+			acc[row * w + x + si + 1] += v * f
+		}
+	}
+	out := Glyph{w = i32(w), h = g.h, x0 = g.x0 + i32(left), y0 = g.y0}
+	out.alpha = make([]u8, len(acc), allocator)
+	for v, k in acc do out.alpha[k] = u8(min(255, math.round(v)))
+	delete(g.alpha, allocator)
+	return out
 }
 
 @(private)

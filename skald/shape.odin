@@ -31,6 +31,49 @@ Shaped :: struct {
 Shape_Key :: struct {
 	face: int,
 	text: string,
+	opts: Shape_Opts,
+}
+
+// What a style changes in shaping: OpenType numeric features
+// (font-variant-numeric) and letter-spacing.
+@(private)
+Shape_Opts :: struct {
+	numeric: Numeric_Variants,
+	spacing: f32, // letter-spacing in font units, added after every grapheme
+}
+
+@(private)
+shape_opts :: proc(face: ^Font_Face, s: ^Style) -> Shape_Opts {
+	spacing: f32
+	if s.letter_spacing != 0 && s.font_size > 0 do spacing = s.letter_spacing / (face.em_scale * s.font_size)
+	return {s.font_numeric, spacing}
+}
+
+// An OpenType feature turned on or off while shaping.
+@(private)
+Feature :: struct {
+	tag:   kbts.feature_tag,
+	value: i32,
+}
+
+// The features `opts` asks for. Letter-spacing turns optional ligatures off
+// (CSS: spaced letters must not join).
+@(private)
+shape_features :: proc(opts: Shape_Opts) -> []Feature {
+	@(static) TAGS := [Numeric_Variant]kbts.feature_tag {
+		.Lining             = .lnum,
+		.Oldstyle           = .onum,
+		.Proportional       = .pnum,
+		.Tabular            = .tnum,
+		.Diagonal_Fractions = .frac,
+		.Stacked_Fractions  = .afrc,
+		.Ordinal            = .ordn,
+		.Slashed_Zero       = .zero,
+	}
+	out := make([dynamic]Feature, 0, 10, context.temp_allocator)
+	for v in opts.numeric do append(&out, Feature{TAGS[v], 1})
+	if opts.spacing != 0 do append(&out, Feature{.liga, 0}, Feature{.clig, 0})
+	return out[:]
 }
 
 // Cached shapes beyond this are dropped at the start of the next update.
@@ -81,10 +124,10 @@ shape_cache_trim :: proc(ui: ^UI) {
 
 // `text` shaped with `face` (one line: no '\n').
 @(private)
-shape :: proc(ui: ^UI, face: ^Font_Face, text: string) -> Shaped {
+shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> Shaped {
 	@(static) empty_edges := [1]f32{0}
 	if text == "" do return Shaped{edges = empty_edges[:]}
-	key := Shape_Key{face.index, text}
+	key := Shape_Key{face.index, text, opts}
 	if s, ok := ui.fonts.shaped[key]; ok do return s
 
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
@@ -92,7 +135,7 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string) -> Shaped {
 	for _, off in text do append(&starts, i32(off))
 
 	ctx := face.shaper
-	kb_shape(ctx, text)
+	kb_shape(ctx, text, shape_features(opts))
 	glyphs := make([dynamic]Shaped_Glyph, 0, len(starts), ui.allocator)
 	pen: f32
 	run: kbts.run
@@ -136,9 +179,22 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string) -> Shaped {
 		if e < 0 do e = last
 		last = e
 	}
+	if opts.spacing != 0 {
+		// letter-spacing: after every grapheme, so edges (carets, wrapping)
+		// and glyphs move together; the last one's counts in the width.
+		passed := make([]f32, len(text) + 1, context.temp_allocator) // spacing before byte p
+		n: f32 = 0
+		for p in 0 ..= len(text) {
+			if p > 0 && bounds[p] do n += 1
+			passed[p] = n * opts.spacing
+		}
+		for &e, p in edges do e += passed[p]
+		for &g in glyphs do g.x += passed[g.cluster]
+		pen = edges[len(text)]
+	}
 	s := Shaped{glyphs = glyphs[:], edges = edges, width = pen}
 	if ui.fonts.shaped == nil do ui.fonts.shaped = make(map[Shape_Key]Shaped, ui.allocator)
-	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator)}] = s
+	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator), opts}] = s
 	return s
 }
 

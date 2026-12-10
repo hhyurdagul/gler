@@ -19,6 +19,8 @@ foreign kbts_wasm {
 	ShapeBegin :: proc(Context: ^kbts.shape_context, ParagraphDirection: kbts.direction, Language: kbts.language) ---
 	ShapeUtf8 :: proc(Context: ^kbts.shape_context, Utf8: [^]byte, Length: c.int, UserIdGenerationMode: kbts.user_id_generation_mode) ---
 	ShapeEnd :: proc(Context: ^kbts.shape_context) ---
+	ShapePushFeature :: proc(Context: ^kbts.shape_context, FeatureTag: kbts.feature_tag, Value: c.int) ---
+	ShapePopFeature :: proc(Context: ^kbts.shape_context, FeatureTag: kbts.feature_tag) -> b32 ---
 	ShapeRun :: proc(Context: ^kbts.shape_context, Run: ^kbts.run) -> b32 ---
 	GlyphIteratorNext :: proc(It: ^kbts.glyph_iterator, Glyph: ^^kbts.glyph) -> b32 ---
 	BreakEntireStringUtf8 :: proc(Direction: kbts.direction, JapaneseLineBreakStyle: kbts.japanese_line_break_style, ConfigFlags: kbts.break_config_flags, Utf8: [^]byte, Length: c.int, Breaks: [^]kbts.break_type, BreakCapacity: c.int, BreakCount: ^c.int, BreakFlags: [^]kbts.break_flags, BreakFlagCapacity: c.int, BreakFlagCount: ^c.int) ---
@@ -41,9 +43,11 @@ kb_free :: proc(ctx: ^kbts.shape_context) {
 }
 
 @(private)
-kb_shape :: proc(ctx: ^kbts.shape_context, text: string) {
+kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature) {
 	ShapeBegin(ctx, .KBTS_DIRECTION_LTR, .DONT_KNOW)
+	for f in features do ShapePushFeature(ctx, f.tag, c.int(f.value))
 	ShapeUtf8(ctx, raw_data(text), c.int(len(text)), .SOURCE_INDEX)
+	for f in features do _ = ShapePopFeature(ctx, f.tag)
 	ShapeEnd(ctx)
 }
 

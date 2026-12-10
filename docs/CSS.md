@@ -107,8 +107,16 @@ fallback is reported once and the declaration is skipped.
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
 | `font-size` | length \| % | |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
+| `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
+| `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
+| `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do; carets, selection and wrapping follow it. Turns optional ligatures off. Not animated |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
 | `text-align` | `left` `start` `center` `right` `end` | |
+| `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
+| `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
+| `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
+| `text-decoration-color` | color | Defaults to `currentcolor` |
+| `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto` = `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; at least 1 device pixel. Positions come from the same tables; overlines sit at the font's ascent |
 | `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
 | `outline-width` | length \| `thin` `medium` `thick` | |
 | `outline-style` | `none` \| `solid` | Default `none` |
@@ -270,8 +278,7 @@ DRIVING.md). No transition events reach the app.
 ## Not yet supported
 
 `animation`,
-grid, `text-decoration`,
-`font-style`, `font-variant-numeric`, `letter-spacing`,
+grid,
 `transform`,
 `background-image`, `::placeholder` and other
 pseudo-elements (use `:placeholder-shown`), rounded clipping (scroll

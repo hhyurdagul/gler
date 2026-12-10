@@ -79,6 +79,13 @@ Prop :: enum u8 {
 	Text_Overflow,
 	Flex_Wrap,
 	Align_Content,
+	Font_Style,
+	Font_Variant_Numeric,
+	Letter_Spacing,
+	Text_Decoration_Line,
+	Text_Decoration_Style,
+	Text_Decoration_Color,
+	Text_Decoration_Thickness,
 }
 
 PROP_NAMES := [Prop]string {
@@ -155,20 +162,26 @@ PROP_NAMES := [Prop]string {
 	.Text_Overflow              = "text-overflow",
 	.Flex_Wrap                  = "flex-wrap",
 	.Align_Content              = "align-content",
+	.Font_Style                 = "font-style",
+	.Font_Variant_Numeric       = "font-variant-numeric",
+	.Letter_Spacing             = "letter-spacing",
+	.Text_Decoration_Line       = "text-decoration-line",
+	.Text_Decoration_Style      = "text-decoration-style",
+	.Text_Decoration_Color      = "text-decoration-color",
+	.Text_Decoration_Thickness  = "text-decoration-thickness",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track, .Visibility}
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track, .Visibility, .Font_Style, .Font_Variant_Numeric, .Letter_Spacing}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
 	"animation",
-	"grid", "grid-template-columns", "text-decoration",
-	"font-style", "font-variant-numeric", "letter-spacing",
+	"grid", "grid-template-columns",
 	"box-sizing", "font", "background-image", "transform",
 }
 
@@ -413,6 +426,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) inset := [?]Prop{.Top, .Right, .Bottom, .Left}
 	@(static) transition := [?]Prop{.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}
 	@(static) flex_flow := [?]Prop{.Flex_Direction, .Flex_Wrap}
+	@(static) decoration := [?]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -429,6 +443,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "inset":         return inset[:]
 	case "transition":    return transition[:]
 	case "flex-flow":     return flex_flow[:]
+	case "text-decoration": return decoration[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -512,6 +527,14 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return ""
 	case "flex":
 		return parse_flex(comps, out)
+	case "font-style":
+		return parse_font_style(comps, out)
+	case "font-variant-numeric":
+		return parse_font_variant_numeric(comps, out)
+	case "text-decoration-line":
+		return parse_decoration_line(comps, out)
+	case "text-decoration":
+		return parse_text_decoration(comps, out)
 	case "flex-flow":
 		// A direction and a wrap, either order, either optional.
 		if len(comps) > 2 do return "'flex-flow' takes a direction and a wrap"
@@ -595,6 +618,15 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Text_Overflow:   v, err = parse_keyword(c, name, TEXT_OVERFLOW_OPTIONS)
 	case .Flex_Wrap:       v, err = parse_keyword(c, name, FLEX_WRAP_OPTIONS)
 	case .Align_Content:   v, err = parse_keyword(c, name, ALIGN_CONTENT_OPTIONS)
+	case .Text_Decoration_Style: v, err = parse_keyword(c, name, DECORATION_STYLE_OPTIONS)
+	case .Text_Decoration_Color: v, err = parse_color(c)
+	case .Text_Decoration_Thickness: v, err = parse_thickness(c, name)
+	case .Letter_Spacing:
+		if c.tok.kind == .Ident && c.tok.text == "normal" {
+			v = Length{0, .Px}
+		} else {
+			v, err = parse_length(c, name, {.Negative})
+		}
 	case .Top, .Right, .Bottom, .Left:
 		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
 	case .Z_Index:
@@ -678,7 +710,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 	case .Font_Family:
 		return parse_font_family(ui, toks, out)
-	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow:
+	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow,
+	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line:
 		// Lists: parse_transition and parse_box_shadow, above, take them by name.
 	}
 	if err != "" do return err
@@ -1106,6 +1139,10 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.scrollbar_thumb = parent.scrollbar_thumb
 		s.scrollbar_track = parent.scrollbar_track
 		s.visibility = parent.visibility
+		s.font_style = parent.font_style
+		s.oblique_angle = parent.oblique_angle
+		s.font_numeric = parent.font_numeric
+		s.letter_spacing = parent.letter_spacing
 	}
 	initial := initial_style(kind)
 
@@ -1119,6 +1156,19 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 	if specified[.Border_Color] == nil do s.border_color = s.color
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
+	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
+	// Decorations propagate to in-flow descendants (each keeps its own color).
+	if parent != nil && s.position != .Absolute && s.position != .Fixed {
+		s.decorations, s.decoration_count = parent.decorations, parent.decoration_count
+	}
+	if s.decoration.lines != {} {
+		if s.decoration_count == MAX_DECORATIONS {
+			copy(s.decorations[:], s.decorations[1:])
+			s.decoration_count -= 1
+		}
+		s.decorations[s.decoration_count] = s.decoration
+		s.decoration_count += 1
+	}
 	if s.border_style == .None do s.border_width = {}
 	if s.outline_style == .None do s.outline_width = 0
 	// CSS: visible next to a non-visible axis computes to auto.
@@ -1212,6 +1262,18 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Text_Overflow:              s.text_overflow = Text_Overflow(v.(Keyword))
 	case .Flex_Wrap:                  s.wrap = Flex_Wrap(v.(Keyword))
 	case .Align_Content:              s.align_content = Align_Content(v.(Keyword))
+	case .Font_Style:
+		switch x in v {
+		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
+		case f32:     s.font_style, s.oblique_angle = .Oblique, x
+		case Length, Color, Global, Anim_Ref, Shadow_Specs:
+		}
+	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
+	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
+	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
+	case .Text_Decoration_Style:      s.decoration.style = Decoration_Style(v.(Keyword))
+	case .Text_Decoration_Color:      s.decoration.color = color_value(v, s.color)
+	case .Text_Decoration_Thickness:  s.decoration.thickness = len_value(v, fs)
 	case .Box_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
@@ -1348,5 +1410,12 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Text_Overflow:              dst.text_overflow = src.text_overflow
 	case .Flex_Wrap:                  dst.wrap = src.wrap
 	case .Align_Content:              dst.align_content = src.align_content
+	case .Font_Style:                 dst.font_style, dst.oblique_angle = src.font_style, src.oblique_angle
+	case .Font_Variant_Numeric:       dst.font_numeric = src.font_numeric
+	case .Letter_Spacing:             dst.letter_spacing = src.letter_spacing
+	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines
+	case .Text_Decoration_Style:      dst.decoration.style = src.decoration.style
+	case .Text_Decoration_Color:      dst.decoration.color = src.decoration.color
+	case .Text_Decoration_Thickness:  dst.decoration.thickness = src.decoration.thickness
 	}
 }

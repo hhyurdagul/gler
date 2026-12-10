@@ -28,7 +28,7 @@ Text_Line :: struct {
 // The face, its scale (font units to px) and the line height for a style.
 @(private)
 text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, scale, line_h: f32) {
-	face_index = face_for(ui, s.font, s.font_weight)
+	face_index = style_face(ui, s)
 	face = &ui.fonts.faces[face_index]
 	scale = face.em_scale * s.font_size
 	line_h = line_height_px(face, s)
@@ -41,12 +41,13 @@ text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, sca
 @(private)
 text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
+	opts := shape_opts(face, s)
 	wraps := s.white_space == .Pre_Wrap
 	rest := text
 	for {
 		nl := strings.index_byte(rest, '\n')
 		para := rest if nl < 0 else rest[:nl]
-		sh := shape(ui, face, para)
+		sh := shape(ui, face, para, opts)
 		max_w = max(max_w, sh.width * scale)
 		if wraps && para != "" {
 			if s.overflow_wrap == .Anywhere {
@@ -84,7 +85,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	text := field_text(ui, i)
 	first := len(ui.lines)
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
-	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, &ui.lines)
+	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, shape_opts(face, s), &ui.lines)
 	count := len(ui.lines) - first
 	ui.nodes[i].line_first = u32(first)
 	ui.nodes[i].line_count = u32(count)
@@ -114,15 +115,15 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 // Breaks `text` into lines no wider than `width` (when `wraps`), one at least
 // per paragraph. Each line holds one grapheme at least.
 @(private)
-wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f32, wraps, break_words: bool, out: ^[dynamic]Line) {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f32, wraps, break_words: bool, opts: Shape_Opts, out: ^[dynamic]Line) {
 	start := 0
 	for {
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {
-			wrap_paragraph(ui, face, scale, text, start, end, width, break_words, out)
+			wrap_paragraph(ui, face, scale, text, start, end, width, break_words, opts, out)
 		} else {
-			append(out, Line{i32(start), i32(end), line_width(ui, face, scale, text[start:end])})
+			append(out, Line{i32(start), i32(end), line_width(ui, face, scale, text[start:end], opts)})
 		}
 		if nl < 0 do break
 		start = end + 1
@@ -133,14 +134,14 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f3
 // a run of spaces (which hang), or, with `break_words`, between graphemes
 // of a word too long for it.
 @(private)
-wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, out: ^[dynamic]Line) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, opts: Shape_Opts, out: ^[dynamic]Line) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0})
 		return
 	}
 	para := text[p0:p1]
 	n := len(para)
-	sh := shape(ui, face, para)
+	sh := shape(ui, face, para, opts)
 	bounds := grapheme_bounds(para)
 	line_start := 0
 	outer: for line_start < n {

@@ -297,6 +297,15 @@ Style :: struct {
 	align_content:    Align_Content,
 	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
 	shadow_count:     u8,
+	font_style:       Font_Style,
+	oblique_angle:    f32, // font-style: oblique <angle>, degrees (14 for italic and bare oblique)
+	font_numeric:     Numeric_Variants,
+	letter_spacing:   f32, // px; 0 = normal
+	decoration:       Decoration, // this box's own text-decoration-* (color resolved)
+	// Decorations in effect on this box's text: an in-flow box's parent's,
+	// then its own (CSS propagates them; each draws in its own color).
+	decorations:      [MAX_DECORATIONS]Decoration,
+	decoration_count: u8,
 	// transition-* lists (transition.odin); 0 = the initial value
 	transition_property: Anim_Ref,
 	transition_duration: Anim_Ref,
@@ -305,6 +314,52 @@ Style :: struct {
 }
 
 MAX_SHADOWS :: 4
+MAX_DECORATIONS :: 4
+
+// CSS `font-style`. Without an italic face in the family, italic and oblique
+// are synthesized by slanting the upright glyphs.
+Font_Style :: enum u8 {
+	Normal,
+	Italic,
+	Oblique,
+}
+
+// CSS `font-variant-numeric` values: OpenType features, used when the font
+// has them.
+Numeric_Variant :: enum u8 {
+	Lining,             // lnum
+	Oldstyle,           // onum
+	Proportional,       // pnum
+	Tabular,            // tnum
+	Diagonal_Fractions, // frac
+	Stacked_Fractions,  // afrc
+	Ordinal,            // ordn
+	Slashed_Zero,       // zero
+}
+Numeric_Variants :: bit_set[Numeric_Variant; u8]
+
+Decoration_Line :: enum u8 {
+	Underline,
+	Overline,
+	Line_Through,
+}
+Decoration_Lines :: bit_set[Decoration_Line; u8]
+
+Decoration_Style :: enum u8 {
+	Solid,
+	Double,
+	Dotted,
+	Dashed,
+	Wavy,
+}
+
+// One box's text decoration (CSS `text-decoration`).
+Decoration :: struct {
+	lines:     Decoration_Lines,
+	style:     Decoration_Style,
+	color:     Color,
+	thickness: Length, // Auto = the font's (auto, from-font), else Px
+}
 
 // Whether a flex container breaks its items into lines (CSS `flex-wrap`).
 Flex_Wrap :: enum u8 {

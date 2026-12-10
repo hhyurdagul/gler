@@ -22,11 +22,14 @@ kb_free :: proc(ctx: ^kbts.shape_context) {
 	kbts.DestroyShapeContext(ctx)
 }
 
-// Shapes `text` left to right; read the result with kb_run and kb_glyph.
+// Shapes `text` left to right with `features` set; read the result with
+// kb_run and kb_glyph.
 @(private)
-kb_shape :: proc(ctx: ^kbts.shape_context, text: string) {
+kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature) {
 	kbts.ShapeBegin(ctx, .KBTS_DIRECTION_LTR, .DONT_KNOW)
+	for f in features do kbts.ShapePushFeature(ctx, f.tag, f.value)
 	kbts.ShapeUtf8(ctx, text, .SOURCE_INDEX)
+	for f in features do _ = kbts.ShapePopFeature(ctx, f.tag)
 	kbts.ShapeEnd(ctx)
 }
 

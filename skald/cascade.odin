@@ -637,6 +637,7 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.align_items == b.align_items && a.align_self == b.align_self && a.justify == b.justify &&
 		a.wrap == b.wrap && a.align_content == b.align_content &&
 		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&
+		a.font_style == b.font_style && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
 		a.position == b.position && a.inset == b.inset
 }

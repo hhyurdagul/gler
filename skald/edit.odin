@@ -395,8 +395,8 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
-	return shape(ui, face, text).edges[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
+	face := &ui.fonts.faces[style_face(ui, s)]
+	return shape(ui, face, text, shape_opts(face, s)).edges[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
 // Byte offset of the grapheme boundary in `line` nearest to `x` (from the
@@ -404,9 +404,9 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
+	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
-	edges := shape(ui, face, line).edges
+	edges := shape(ui, face, line, shape_opts(face, s)).edges
 	bounds := grapheme_bounds(line)
 	prev, prev_x := 0, f32(0)
 	for p in 1 ..= len(line) {
