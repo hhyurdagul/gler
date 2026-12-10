@@ -96,8 +96,8 @@ supports_and_font_face :: proc(t: ^testing.T) {
 @font-face { font-family: "Face Test"; src: url(missing.woff2) format("woff2"), url("assets/fonts/Inter-Bold.ttf"); font-weight: 700; font-display: swap }
 #a { width: 1px }
 @supports (display: flex) { #a { width: 2px } }
-@supports (display: grid) { #a { width: 99px; bogus: 1 } }
-@supports (not (display: grid)) and (selector(col:has(> text))) { #a { height: 3px } }
+@supports (display: contents) { #a { width: 99px; bogus: 1 } }
+@supports (not (display: contents)) and (selector(col:has(> text))) { #a { height: 3px } }
 @supports (cursor: zoom-in) or (nonsense: 1) { #a { font-family: "Face Test" } }
 @supports selector(madeup > b) { #a { height: 99px } }
 `, {100, 100})

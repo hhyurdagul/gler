@@ -827,7 +827,10 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&
 		a.font_style == b.font_style && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
-		a.position == b.position && a.inset == b.inset
+		a.position == b.position && a.inset == b.inset &&
+		a.justify_items == b.justify_items && a.justify_self == b.justify_self &&
+		a.grid_template == b.grid_template && a.grid_auto == b.grid_auto && a.grid_areas == b.grid_areas &&
+		a.grid_flow == b.grid_flow && a.grid_lines == b.grid_lines
 }
 
 // Whether two styles that lay out the same also reach as far when painted

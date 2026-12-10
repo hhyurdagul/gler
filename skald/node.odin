@@ -68,6 +68,9 @@ Node_Data :: struct {
 	selected:     i32,      // dropdowns: index of the current option
 	row_index:    i32,      // list rows: the row's index in its list
 	flex_line:    u16,      // its line in a wrapping flex container (flexwrap.odin)
+	grid_area:    [2][2]i16, // its grid tracks [columns, rows][start, end) (grid.odin)
+	grid_tracks:  [2]i16,    // a grid container's track counts
+	grid_before:  [2]int,    // ...and implicit tracks before line 1
 	value:        f64,      // sliders (`text` holds it formatted)
 	range:        [2]f64,   // sliders: min, max
 	step:         f64,      // sliders: 0 = any value

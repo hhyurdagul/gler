@@ -331,7 +331,7 @@ property: `docs/CSS.md`.
   density, preferences, emulation) changes; a flag that flips restyles the
   tree. `@font-face` blocks load before the sheet's rules compile.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
-- Layout is flexbox only. No block/inline flow, floats or tables.
+- Layout is flexbox and grid. No block/inline flow, floats or tables.
 - Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
   are printed to stderr and available through the `errors` command.
 
@@ -355,6 +355,16 @@ wrapped at their widths. A column needs its lines before x is arranged, so
 it breaks them while measuring x, from its items' heights at their
 preferred widths, against a definite height; the y pass then flexes each
 line.
+
+Grid (`grid.odin`) fits the same passes. Placement (lines, names, areas,
+auto-flow into an occupancy map) runs while measuring x and again when x is
+arranged (auto-fill needs the width); each item keeps its tracks
+(`grid_area`) and the container its track counts. Tracks are sized per axis
+by `size_tracks` from the items' measured contributions: columns in the x
+passes, rows in the y passes from items already wrapped at their columns'
+widths. Intrinsic sizes run it with an indefinite size; arranging, with the
+content box, then content distribution places the tracks and
+`place_aligned` each item in its area.
 
 Text layout (`wrap.odin`) breaks each text, button and textarea into lines
 (`ui.lines`, rebuilt by every layout); paint, hit testing, selections,

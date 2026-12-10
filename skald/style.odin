@@ -106,6 +106,18 @@ Prop :: enum u8 {
 	Background_Origin,
 	Background_Clip,
 	Background_Attachment,
+	Grid_Template_Columns,
+	Grid_Template_Rows,
+	Grid_Template_Areas,
+	Grid_Auto_Columns,
+	Grid_Auto_Rows,
+	Grid_Auto_Flow,
+	Grid_Row_Start,
+	Grid_Row_End,
+	Grid_Column_Start,
+	Grid_Column_End,
+	Justify_Items,
+	Justify_Self,
 }
 
 PROP_NAMES := [Prop]string {
@@ -209,9 +221,21 @@ PROP_NAMES := [Prop]string {
 	.Background_Origin          = "background-origin",
 	.Background_Clip            = "background-clip",
 	.Background_Attachment      = "background-attachment",
+	.Grid_Template_Columns      = "grid-template-columns",
+	.Grid_Template_Rows         = "grid-template-rows",
+	.Grid_Template_Areas        = "grid-template-areas",
+	.Grid_Auto_Columns          = "grid-auto-columns",
+	.Grid_Auto_Rows             = "grid-auto-rows",
+	.Grid_Auto_Flow             = "grid-auto-flow",
+	.Grid_Row_Start             = "grid-row-start",
+	.Grid_Row_End               = "grid-row-end",
+	.Grid_Column_Start          = "grid-column-start",
+	.Grid_Column_End            = "grid-column-end",
+	.Justify_Items              = "justify-items",
+	.Justify_Self               = "justify-self",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -220,7 +244,6 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"grid", "grid-template-columns",
 	"box-sizing", "font",
 }
 
@@ -252,6 +275,8 @@ Value :: union {
 	Length_Pair,    // translate, scale (numbers as Px), transform-origin
 	Bg_Ref,         // background-* lists
 	Cursor_Value,   // cursor with url() images
+	Grid_Ref,       // grid-template-*, grid-auto-* lists, grid-template-areas
+	Grid_Line,      // grid-row/column-start/end
 }
 
 // A box-shadow list as written: lengths still in their units.
@@ -285,11 +310,14 @@ Keyword_Option :: struct {
 }
 
 @(private)
-DISPLAY_OPTIONS := []Keyword_Option{{"flex", u8(Display.Flex)}, {"none", u8(Display.None)}}
+DISPLAY_OPTIONS := []Keyword_Option{{"flex", u8(Display.Flex)}, {"inline-flex", u8(Display.Flex)}, {"grid", u8(Display.Grid)}, {"inline-grid", u8(Display.Grid)}, {"none", u8(Display.None)}}
 @(private)
 DIRECTION_OPTIONS := []Keyword_Option{{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}}
 @(private)
 ALIGN_OPTIONS := []Keyword_Option {
+	{"normal", u8(Align.Stretch)},
+	{"self-start", u8(Align.Start)},
+	{"self-end", u8(Align.End)},
 	{"flex-start", u8(Align.Start)},
 	{"start", u8(Align.Start)},
 	{"center", u8(Align.Center)},
@@ -299,6 +327,9 @@ ALIGN_OPTIONS := []Keyword_Option {
 }
 @(private)
 ALIGN_SELF_OPTIONS := []Keyword_Option {
+	{"normal", u8(Align.Stretch)},
+	{"self-start", u8(Align.Start)},
+	{"self-end", u8(Align.End)},
 	{"auto", u8(Align.Auto)},
 	{"flex-start", u8(Align.Start)},
 	{"start", u8(Align.Start)},
@@ -307,8 +338,43 @@ ALIGN_SELF_OPTIONS := []Keyword_Option {
 	{"end", u8(Align.End)},
 	{"stretch", u8(Align.Stretch)},
 }
+// justify-items (justify-self adds auto): left and right as start and end.
+@(private)
+JUSTIFY_ITEMS_OPTIONS := []Keyword_Option {
+	{"normal", u8(Align.Stretch)},
+	{"legacy", u8(Align.Stretch)},
+	{"stretch", u8(Align.Stretch)},
+	{"start", u8(Align.Start)},
+	{"self-start", u8(Align.Start)},
+	{"flex-start", u8(Align.Start)},
+	{"left", u8(Align.Start)},
+	{"center", u8(Align.Center)},
+	{"end", u8(Align.End)},
+	{"self-end", u8(Align.End)},
+	{"flex-end", u8(Align.End)},
+	{"right", u8(Align.End)},
+}
+@(private)
+JUSTIFY_SELF_OPTIONS := []Keyword_Option {
+	{"auto", u8(Align.Auto)},
+	{"normal", u8(Align.Stretch)},
+	{"stretch", u8(Align.Stretch)},
+	{"start", u8(Align.Start)},
+	{"self-start", u8(Align.Start)},
+	{"flex-start", u8(Align.Start)},
+	{"left", u8(Align.Start)},
+	{"center", u8(Align.Center)},
+	{"end", u8(Align.End)},
+	{"self-end", u8(Align.End)},
+	{"flex-end", u8(Align.End)},
+	{"right", u8(Align.End)},
+}
 @(private)
 JUSTIFY_OPTIONS := []Keyword_Option {
+	{"normal", u8(Justify.Normal)},
+	{"stretch", u8(Justify.Stretch)},
+	{"left", u8(Justify.Start)},
+	{"right", u8(Justify.End)},
 	{"flex-start", u8(Justify.Start)},
 	{"start", u8(Justify.Start)},
 	{"center", u8(Justify.Center)},
@@ -608,6 +674,14 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) radius := [?]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
 	@(static) flex := [?]Prop{.Flex_Grow, .Flex_Shrink, .Flex_Basis}
 	@(static) gap := [?]Prop{.Row_Gap, .Column_Gap}
+	@(static) grid := [?]Prop{.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas, .Grid_Auto_Rows, .Grid_Auto_Columns, .Grid_Auto_Flow}
+	@(static) grid_template := [?]Prop{.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas}
+	@(static) grid_row := [?]Prop{.Grid_Row_Start, .Grid_Row_End}
+	@(static) grid_column := [?]Prop{.Grid_Column_Start, .Grid_Column_End}
+	@(static) grid_area := [?]Prop{.Grid_Row_Start, .Grid_Column_Start, .Grid_Row_End, .Grid_Column_End}
+	@(static) place_items := [?]Prop{.Align_Items, .Justify_Items}
+	@(static) place_self := [?]Prop{.Align_Self, .Justify_Self}
+	@(static) place_content := [?]Prop{.Align_Content, .Justify_Content}
 	@(static) background := [?]Prop{.Background_Color, .Background_Image, .Background_Size, .Background_Position, .Background_Repeat, .Background_Origin, .Background_Clip, .Background_Attachment}
 	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
 	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
@@ -635,6 +709,14 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "flex-flow":     return flex_flow[:]
 	case "text-decoration": return decoration[:]
 	case "animation":       return animation[:]
+	case "grid":            return grid[:]
+	case "grid-template":   return grid_template[:]
+	case "grid-row":        return grid_row[:]
+	case "grid-column":     return grid_column[:]
+	case "grid-area":       return grid_area[:]
+	case "place-items":     return place_items[:]
+	case "place-self":      return place_self[:]
+	case "place-content":   return place_content[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -676,6 +758,7 @@ unknown_property_message :: proc(name: string) -> string {
 parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
 	longhands := longhands_of(name)
 	if longhands == nil do return unknown_property_message(name)
+	if is_grid_prop(name) do return parse_grid(ui, name, toks, out) // line names use [brackets]
 
 	comps, cerr := split_components(toks)
 	if cerr != "" do return cerr
@@ -790,6 +873,21 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "background", "background-image", "background-size", "background-position", "background-repeat",
 	     "background-origin", "background-clip", "background-attachment":
 		return parse_background(ui, name, comps, out)
+	case "place-items", "place-self", "place-content":
+		if len(comps) > 2 do return fmt.tprintf("'%s' takes one or two values", name)
+		props := longhands_of(name)
+		opts: [2][]Keyword_Option
+		switch name {
+		case "place-items":   opts = {ALIGN_OPTIONS, JUSTIFY_ITEMS_OPTIONS}
+		case "place-self":    opts = {ALIGN_SELF_OPTIONS, JUSTIFY_SELF_OPTIONS}
+		case:                 opts = {ALIGN_CONTENT_OPTIONS, JUSTIFY_OPTIONS}
+		}
+		for k in 0 ..< 2 {
+			v, err := parse_keyword(comps[min(k, len(comps) - 1)], name, opts[k])
+			if err != "" do return err
+			append(out, Prop_Value{props[k], v})
+		}
+		return ""
 	case "cursor":
 		return parse_cursor(ui, comps, out)
 	}
@@ -804,6 +902,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Flex_Direction:  v, err = parse_keyword(c, name, DIRECTION_OPTIONS)
 	case .Align_Items:     v, err = parse_keyword(c, name, ALIGN_OPTIONS)
 	case .Align_Self:      v, err = parse_keyword(c, name, ALIGN_SELF_OPTIONS)
+	case .Justify_Items:   v, err = parse_keyword(c, name, JUSTIFY_ITEMS_OPTIONS)
+	case .Justify_Self:    v, err = parse_keyword(c, name, JUSTIFY_SELF_OPTIONS)
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
@@ -914,7 +1014,9 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
 	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
 	     .Background_Image, .Background_Size, .Background_Position, .Background_Repeat,
-	     .Background_Origin, .Background_Clip, .Background_Attachment, .Cursor:
+	     .Background_Origin, .Background_Clip, .Background_Attachment, .Cursor,
+	     .Grid_Template_Columns, .Grid_Template_Rows, .Grid_Template_Areas, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Auto_Flow,
+	     .Grid_Row_Start, .Grid_Row_End, .Grid_Column_Start, .Grid_Column_End:
 		// Lists and url()s: parsed by name above.
 	}
 	if err != "" do return err
@@ -1250,6 +1352,7 @@ initial_style :: proc(kind: Kind) -> Style {
 		direction    = .Row if kind == .Row || kind == .Tab_List else .Column,
 		flex_shrink  = 1,
 		align_items  = .Stretch,
+		justify_items = .Stretch,
 		align_self   = .Auto,
 		color        = {0, 0, 0, 255},
 		opacity      = 1,
@@ -1418,6 +1521,18 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Row_Gap:                    s.gap[0] = px(v, fs)
 	case .Column_Gap:                 s.gap[1] = px(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
+	case .Justify_Items:              s.justify_items = Align(v.(Keyword))
+	case .Justify_Self:               s.justify_self = Align(v.(Keyword))
+	case .Grid_Template_Columns:      s.grid_template[0] = v.(Grid_Ref)
+	case .Grid_Template_Rows:         s.grid_template[1] = v.(Grid_Ref)
+	case .Grid_Auto_Columns:          s.grid_auto[0] = v.(Grid_Ref)
+	case .Grid_Auto_Rows:             s.grid_auto[1] = v.(Grid_Ref)
+	case .Grid_Template_Areas:        s.grid_areas = v.(Grid_Ref)
+	case .Grid_Auto_Flow:             s.grid_flow = transmute(Grid_Flows)u8(v.(Keyword))
+	case .Grid_Column_Start:          s.grid_lines[0][0] = v.(Grid_Line)
+	case .Grid_Column_End:            s.grid_lines[0][1] = v.(Grid_Line)
+	case .Grid_Row_Start:             s.grid_lines[1][0] = v.(Grid_Line)
+	case .Grid_Row_End:               s.grid_lines[1][1] = v.(Grid_Line)
 	case .Align_Self:                 s.align_self = Align(v.(Keyword))
 	case .Justify_Content:            s.justify = Justify(v.(Keyword))
 	case .Background_Color:           s.background = color_value(v, s.color)
@@ -1450,7 +1565,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -1481,7 +1596,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -1557,7 +1672,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line:
 		}
 	}
 }
@@ -1587,6 +1702,18 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Row_Gap:                    dst.gap[0] = src.gap[0]
 	case .Column_Gap:                 dst.gap[1] = src.gap[1]
 	case .Align_Items:                dst.align_items = src.align_items
+	case .Justify_Items:              dst.justify_items = src.justify_items
+	case .Justify_Self:               dst.justify_self = src.justify_self
+	case .Grid_Template_Columns:      dst.grid_template[0] = src.grid_template[0]
+	case .Grid_Template_Rows:         dst.grid_template[1] = src.grid_template[1]
+	case .Grid_Auto_Columns:          dst.grid_auto[0] = src.grid_auto[0]
+	case .Grid_Auto_Rows:             dst.grid_auto[1] = src.grid_auto[1]
+	case .Grid_Template_Areas:        dst.grid_areas = src.grid_areas
+	case .Grid_Auto_Flow:             dst.grid_flow = src.grid_flow
+	case .Grid_Column_Start:          dst.grid_lines[0][0] = src.grid_lines[0][0]
+	case .Grid_Column_End:            dst.grid_lines[0][1] = src.grid_lines[0][1]
+	case .Grid_Row_Start:             dst.grid_lines[1][0] = src.grid_lines[1][0]
+	case .Grid_Row_End:               dst.grid_lines[1][1] = src.grid_lines[1][1]
 	case .Align_Self:                 dst.align_self = src.align_self
 	case .Justify_Content:            dst.justify = src.justify
 	case .Background_Color:           dst.background = src.background

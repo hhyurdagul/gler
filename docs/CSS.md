@@ -166,11 +166,11 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 
 | Property | Values | Notes |
 |---|---|---|
-| `display` | `flex` \| `none` | Every container is a flex container |
+| `display` | `flex` \| `grid` \| `none` (`inline-flex`, `inline-grid` as `flex`, `grid`) | Every container is a flex container, or a grid container with `grid` (see Grid). Leaf kinds (text, button, ...) ignore `grid` |
 | `flex-direction` | `row` \| `column` | Default: `row` for `row`, `column` otherwise |
 | `flex-wrap` | `nowrap` \| `wrap` \| `wrap-reverse` | Items break into lines where the next would overflow; each line flexes and justifies alone, items align within their line. A column wraps only against a definite `height` or `max-height` (in px), as in CSS, and its lines come from the items' heights at their preferred widths |
 | `flex-flow` | direction and wrap, either order | Shorthand for the two above |
-| `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space). No effect without `flex-wrap` |
+| `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space). No effect without `flex-wrap`. In a grid: distributes the rows (`normal`/`stretch` grow `auto` rows) |
 | `width`, `height` | length \| % \| `auto` | Border-box |
 | `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
 | `max-width`, `max-height` | length \| % \| `none` | |
@@ -178,9 +178,18 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `flex-grow`, `flex-shrink` | number | |
 | `flex-basis` | length \| % \| `auto` | |
 | `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
-| `justify-content` | `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | |
-| `align-items` | `flex-start` `start` `center` `flex-end` `end` `stretch` | Default `stretch` |
+| `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
+| `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` | Default `stretch` (`normal`) |
 | `align-self` | `auto` or an `align-items` value | |
+| `justify-items`, `justify-self` | as `align-items` (`justify-self`: also `auto`), plus `left`, `right`, `legacy` | Grid items along the row; default `stretch` |
+| `place-items`, `place-self`, `place-content` | align [justify] | Shorthands: the align-*, then the justify-* value (the same when one) |
+| `grid-template-columns`, `grid-template-rows` | `none` \| track list | See Grid |
+| `grid-template-areas` | `none` \| strings | See Grid |
+| `grid-auto-columns`, `grid-auto-rows` | track sizes | Implicit tracks (default `auto`); several repeat in turn |
+| `grid-auto-flow` | `row` \| `column`, and `dense` | |
+| `grid-row-start`, `-end`, `grid-column-start`, `-end` | `auto` \| integer [name] \| name [integer] \| `span` [integer] [name] | Negative numbers count from the end of the explicit grid |
+| `grid-row`, `grid-column`, `grid-area` | start [/ end], `grid-area` row-start / column-start / row-end / column-end | A missing end copies a name, else `auto` |
+| `grid-template`, `grid` | `none` \| rows / columns \| areas with row sizes [/ columns]; `grid` also `rows / auto-flow [dense] [auto-columns]` and `auto-flow [dense] [auto-rows] / columns` | Shorthands |
 | `padding`, `padding-*` | 1–4 lengths | No % |
 | `margin`, `margin-*` | 1–4 lengths, may be negative | No `auto`, no % |
 | `border` | width style color, any order | Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
@@ -254,6 +263,31 @@ vertically, clipped to its padding box as in browsers.
 A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
 layout it shrinks to the space left and its content scrolls, instead of
 pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
+
+## Grid
+
+`display: grid` on a container lays its children out on a grid (CSS Grid
+Level 1). Tracks: lengths, `%` (of the content box; as `auto` while that is
+indefinite), `fr`, `auto`, `min-content`, `max-content`, `minmax(min,
+max)`, `fit-content(limit)`, `repeat(n, ...)` and one `repeat(auto-fill |
+auto-fit, ...)` of fixed sizes (as many as fit the definite or maximum
+size, else 1; `auto-fit` collapses the empty ones and their gaps), with
+`[line names]`. `grid-template-areas` names rectangles whose edges are the
+lines `name-start`, `name-end`. Items are placed by line numbers, names,
+spans and areas; the rest auto-placed in order (`grid-auto-flow`, sparse or
+`dense`) into implicit tracks sized by `grid-auto-*`, also before line 1
+for negative lines. Track sizing follows the CSS algorithm: fixed sizes,
+then intrinsic tracks from the items' minimum (min-content, or explicit
+sizes and min sizes) and maximum (preferred) contributions, single-track
+items first and spanning items spread evenly over the intrinsic tracks they
+cross, growth up to the limits, `fr` tracks sharing what remains (in an
+indefinite size: the largest fr their items need), then `auto` tracks
+stretched by `normal`/`stretch` content distribution. Items fill their area
+(`stretch`) unless sized or aligned by `justify-self`/`align-self`.
+Differences from CSS: baseline alignment is start alignment; absolutely
+positioned children use the container's padding box, not a grid area;
+`order`, `subgrid` and `masonry` are not supported; grid properties do not
+animate.
 
 ## Positioning
 
@@ -418,4 +452,4 @@ the app.
 
 ## Not yet supported
 
-grid, `::before`/`::after` and other pseudo-elements.
+`::before`/`::after` and other pseudo-elements.

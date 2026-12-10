@@ -121,6 +121,7 @@ Length :: struct {
 Display :: enum u8 {
 	Flex,
 	None,
+	Grid, // grid.odin; on container kinds
 }
 
 Direction :: enum u8 {
@@ -137,12 +138,14 @@ Align :: enum u8 {
 }
 
 Justify :: enum u8 {
+	Normal,  // flex: like start; grid: stretches auto tracks
 	Start,
 	Center,
 	End,
 	Space_Between,
 	Space_Around,
 	Space_Evenly,
+	Stretch, // flex: like start; grid: stretches auto tracks
 }
 
 Text_Align :: enum u8 {
@@ -308,6 +311,13 @@ Style :: struct {
 	align_items:      Align,
 	align_self:       Align,
 	justify:          Justify,
+	justify_items:    Align, // grid items' default justify-self (Stretch: normal)
+	justify_self:     Align, // Auto: the container's justify-items
+	grid_template:    [2]Grid_Ref,  // columns, rows (grid.odin)
+	grid_auto:        [2]Grid_Ref,  // grid-auto-columns, grid-auto-rows
+	grid_areas:       Grid_Ref,
+	grid_flow:        Grid_Flows,
+	grid_lines:       [2][2]Grid_Line, // [columns, rows][start, end]
 	background:       Color,
 	color:            Color,
 	border_color:     Color,

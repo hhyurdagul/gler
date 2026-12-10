@@ -160,7 +160,9 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	s := &ui.nodes[i].style
 	content, min_content: f32
-	if is_container(ui.nodes[i].kind) {
+	if is_grid(ui, i) {
+		content, min_content = measure_grid(ui, i, axis)
+	} else if is_container(ui.nodes[i].kind) {
 		main := main_axis(s)
 		count := 0
 		widest: f32 = 0 // the largest item's minimum along the main axis
@@ -296,6 +298,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 		} else {
 			arrange_cross(ui, i, axis, origin, avail)
 		}
+	} else if is_grid(ui, i) {
+		arrange_grid(ui, i, axis, origin, avail)
 	} else if is_container(ui.nodes[i].kind) {
 		if axis == main_axis(s) {
 			arrange_main(ui, i, axis, origin, avail)
@@ -401,7 +405,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 	left := avail - used
 	start, between: f32 = 0, gap
 	switch s.justify {
-	case .Start:
+	case .Normal, .Start, .Stretch:
 	case .End:
 		start = left
 	case .Center:
@@ -448,15 +452,21 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 }
 
 // Item `c` across its line (`origin`, `avail`) of a container styled `s`.
+@(private)
+place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail: f32) {
+	cs := &ui.nodes[c].style
+	place_aligned(ui, c, axis, origin, avail, cs.align_self if cs.align_self != .Auto else s.align_items)
+}
+
+// Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`.
 // Items that are not stretched get their fit-content size: the preferred
 // size, but no more than the space (down to their minimum), so wrapping
 // text wraps instead of overflowing.
 @(private)
-place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail: f32) {
+place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, align: Align) {
 	cs := &ui.nodes[c].style
 	b, a := margins(cs, axis)
 	room := avail - b - a
-	align := cs.align_self if cs.align_self != .Auto else s.align_items
 
 	size: f32
 	if v, ok := resolve(size_prop(cs, axis), avail); ok {

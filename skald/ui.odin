@@ -97,6 +97,8 @@ UI :: struct {
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
 	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)
+	grid_lists:      [dynamic]Grid_List, // grid templates and area maps (Grid_Ref - 1)
+	grid_names:      [dynamic]string,    // grid line and area names (Grid_Line.name - 1)
 	media_system:    Media_Prefs, // the system's preferences (window code keeps it current)
 	media_override:  Media_Prefs, // emulate_media, for the features in media_overridden
 	media_overridden: bit_set[Media_Pref],
@@ -236,6 +238,7 @@ destroy :: proc(ui: ^UI) {
 	anim_destroy(ui)
 	bg_destroy(ui)
 	cursor_destroy(ui)
+	grid_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)

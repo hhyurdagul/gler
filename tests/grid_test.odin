@@ -1,0 +1,164 @@
+package skald_tests
+
+import "core:fmt"
+import "core:math"
+import "core:testing"
+import sk "../skald"
+
+@(private = "file")
+near :: proc(a, b: f32) -> bool {return math.abs(a - b) < 0.6}
+
+@(private = "file")
+expect_rect :: proc(t: ^testing.T, ui: ^sk.UI, id: string, want: [4]f32, loc := #caller_location) {
+	r := sk.rect(ui, sk.find(ui, id))
+	ok := near(r.x, want[0]) && near(r.y, want[1]) && near(r.w, want[2]) && near(r.h, want[3])
+	testing.expectf(t, ok, "%s: got [%v %v %v %v], want %v", id, r.x, r.y, r.w, r.h, want, loc = loc)
+}
+
+// #g at the window's top-left, with children c1..cN.
+@(private = "file")
+grid_ui :: proc(css: string, n: int, size := [2]int{400, 300}) -> ^sk.UI {
+	ui := new_ui(fmt.tprintf("#root {{ align-items: flex-start }} #g {{ display: grid }} %s", css), size)
+	root := sk.mount(ui, sk.col(id = "root"))
+	g := sk.add(ui, root, sk.col(id = "g"))
+	for k in 1 ..= n do sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", k)))
+	sk.update(ui)
+	return ui
+}
+
+@(test)
+grid_tracks_fixed_fr_and_gaps :: proc(t: ^testing.T) {
+	ui := grid_ui("#g { width: 400px; grid-template-columns: 100px 1fr 2fr; grid-auto-rows: 30px; gap: 10px 10px }", 4)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	// 400 - 100 - 2*10 = 280: 1fr = 93.33.
+	expect_rect(t, ui, "c1", {0, 0, 100, 30})
+	expect_rect(t, ui, "c2", {110, 0, 93.33, 30})
+	expect_rect(t, ui, "c3", {213.33, 0, 186.67, 30})
+	expect_rect(t, ui, "c4", {0, 40, 100, 30}) // the next row
+	expect_rect(t, ui, "g", {0, 0, 400, 70})
+}
+
+@(test)
+grid_lines_spans_and_areas :: proc(t: ^testing.T) {
+	ui := grid_ui(`
+#g { width: 300px; grid-template-columns: repeat(3, 100px); grid-template-rows: [top] 20px [mid] 30px; grid-auto-rows: 10px }
+#c1 { grid-column: 2 / -1 }
+#c2 { grid-row: span 2; grid-column: 1 }
+#c3 { grid-area: mid / 3 }
+#c4 { grid-column: 2; grid-row: 3 / span 2 }
+`, 4)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	expect_rect(t, ui, "c1", {100, 0, 200, 20})
+	expect_rect(t, ui, "c2", {0, 20, 100, 40}) // c1 left the cursor at column 2: column 1 is on the next row
+	expect_rect(t, ui, "c3", {200, 20, 100, 30})
+	expect_rect(t, ui, "c4", {100, 50, 100, 20}) // implicit rows of 10px
+
+	areas := grid_ui(`
+#g { width: 300px; height: 100px; grid-template: "head head" 20px "side main" 1fr / 100px 1fr }
+#c1 { grid-area: main }
+#c2 { grid-area: head }
+#c3 { grid-area: side }
+`, 3)
+	defer sk.destroy(areas)
+	testing.expectf(t, len(sk.style_errors(areas)) == 0, "%v", sk.style_errors(areas))
+	expect_rect(t, areas, "c1", {100, 20, 200, 80})
+	expect_rect(t, areas, "c2", {0, 0, 300, 20})
+	expect_rect(t, areas, "c3", {0, 20, 100, 80})
+}
+
+@(test)
+grid_auto_fill_auto_fit_and_alignment :: proc(t: ^testing.T) {
+	fill := grid_ui("#g { width: 350px; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); grid-auto-rows: 10px }", 4)
+	defer sk.destroy(fill)
+	// 3 tracks fit; they share 350.
+	expect_rect(t, fill, "c1", {0, 0, 116.67, 10})
+	expect_rect(t, fill, "c3", {233.33, 0, 116.67, 10})
+	expect_rect(t, fill, "c4", {0, 10, 116.67, 10})
+
+	fit := grid_ui("#g { width: 400px; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); grid-auto-rows: 10px }", 2)
+	defer sk.destroy(fit)
+	// 4 repeats, 2 empty collapse: the two items share the width.
+	expect_rect(t, fit, "c1", {0, 0, 200, 10})
+	expect_rect(t, fit, "c2", {200, 0, 200, 10})
+
+	align := grid_ui(`
+#g { width: 200px; grid-template-columns: 100px 100px; grid-template-rows: 50px; justify-items: center }
+#c1, #c2 { width: 20px; height: 10px }
+#c2 { justify-self: end; align-self: end }
+`, 2)
+	defer sk.destroy(align)
+	expect_rect(t, align, "c1", {40, 0, 20, 10})
+	expect_rect(t, align, "c2", {180, 40, 20, 10})
+}
+
+@(test)
+grid_dense_flow_and_intrinsic_size :: proc(t: ^testing.T) {
+	dense := grid_ui(`
+#g { width: 300px; grid-template-columns: repeat(3, 100px); grid-auto-rows: 10px; grid-auto-flow: row dense }
+#c1 { grid-column: span 2 }
+#c2 { grid-column: span 2 }
+`, 3)
+	defer sk.destroy(dense)
+	// c2 does not fit after c1: next row; c3 backfills the hole after c1.
+	expect_rect(t, dense, "c1", {0, 0, 200, 10})
+	expect_rect(t, dense, "c2", {0, 10, 200, 10})
+	expect_rect(t, dense, "c3", {200, 0, 100, 10})
+
+	// In a row, the grid is as wide as its tracks.
+	ui := new_ui(`
+#root { flex-direction: row; align-items: flex-start }
+#g { display: grid; grid-template-columns: 50px auto; column-gap: 5px }
+#wide { width: 70px; height: 10px }
+`)
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	g := sk.add(ui, root, sk.col(id = "g"))
+	sk.add(ui, g, sk.col(id = "a"))
+	sk.add(ui, g, sk.col(id = "wide"))
+	sk.update(ui)
+	expect_rect(t, ui, "g", {0, 0, 125, 10})
+	expect_rect(t, ui, "wide", {55, 0, 70, 10})
+}
+
+@(test)
+grid_values_are_validated :: proc(t: ^testing.T) {
+	good := []string {
+		"grid-template-columns: [a] 1fr [b c] minmax(10px, auto) fit-content(20%) repeat(2, [x] 5px) [end]",
+		"grid-template-rows: repeat(auto-fit, minmax(10px, 1fr))",
+		"grid: auto-flow dense 40px / 1fr 2fr",
+		"grid: 20px 1fr / auto-flow 30px",
+		"grid-template: none",
+		"grid-area: a / b / c / d",
+		"grid-row: 1 / span 2 x",
+		"grid-column: -1",
+		"place-items: center start; place-self: end; place-content: space-between center",
+		"display: inline-grid; justify-items: left; justify-self: right",
+	}
+	bad := []string {
+		"grid-template-columns: 1fr minmax(1fr, 2fr)",
+		"grid-template-columns: repeat(auto-fill, 1fr)",
+		"grid-template-columns: repeat(auto-fill, 10px) repeat(auto-fit, 10px)",
+		"grid-template-columns: repeat(0, 10px)",
+		"grid-template-columns: subgrid",
+		"grid-template-areas: \"a b\" \"a\"",
+		"grid-template-areas: \"a b a\"",
+		"grid-row: 0",
+		"grid-row: span -1",
+		"grid-column: auto / auto / auto",
+		"grid-auto-flow: row column",
+		"grid-auto-columns: [a] 10px",
+		"justify-items: auto",
+	}
+	for decl in good {
+		u := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(u)) == 0, "%s: %v", decl, sk.style_errors(u))
+		sk.destroy(u)
+	}
+	for decl in bad {
+		u := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(u)) == 1, "%s should fail once, got %v", decl, sk.style_errors(u))
+		sk.destroy(u)
+	}
+}
