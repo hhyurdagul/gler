@@ -1,0 +1,110 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+@(test)
+slider_by_command_keys_and_drag :: proc(t: ^testing.T) {
+	commands := `
+expect #vol "50"
+slide #vol 30
+expect #vol:focus "30"
+key right
+expect #vol "31"
+key pageup
+expect #vol "41"
+key end
+expect #vol "100"
+key home left
+expect #vol "0"
+slide #off 10
+`
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "vol.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "test.css", "#root { align-items: flex-start; padding: 20px; gap: 10px }")
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.slider(50, id = "vol"),
+		sk.slider(10, id = "off", disabled = true),
+	}))
+	changes := 0
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Change do changes += 1
+	testing.expect_value(t, sk.run_failure(ui), "vol.txt:13: slide #off 10: #off cannot be used (disabled or hidden)")
+	// slide, right, pageup, end, home: `left` at 0 changes nothing.
+	testing.expect_value(t, changes, 5)
+
+	// Dragging: the press jumps the thumb to the pointer, the move drags it,
+	// past the end it stops at the maximum.
+	vol := sk.find(ui, "vol")
+	r := sk.rect(ui, vol)
+	y := r.y + r.h / 2
+	clear(&ui.events)
+	sk.pointer_down(ui, {r.x + r.w / 2, y})
+	testing.expect_value(t, sk.slider_value(ui, vol), 50)
+	sk.pointer_move(ui, {r.x + r.w + 50, y})
+	sk.pointer_up(ui, {r.x + r.w + 50, y})
+	testing.expect_value(t, sk.slider_value(ui, vol), 100)
+	testing.expect_value(t, len(sk.poll(ui)), 2)
+	// After the release, moving does nothing.
+	sk.pointer_move(ui, {r.x, y})
+	testing.expect_value(t, sk.slider_value(ui, vol), 100)
+
+	// The app sets it without an event; the tree shows value, range and step.
+	sk.set_slider_value(ui, vol, 12.4)
+	testing.expect_value(t, len(sk.poll(ui)), 2)
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `slider #vol "12" min=0 max=100 step=1`), "tree:\n%s", tree)
+}
+
+@(test)
+slider_snaps_to_its_step :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.slider(0.3, min = 0, max = 1, step = 0.1, id = "fine"),
+		sk.slider(7, min = 0, max = 12, step = 5, id = "coarse"),
+		sk.slider(0.123456, min = 0, max = 1, step = 0, id = "free"),
+	}))
+	fine := sk.find(ui, "fine")
+	coarse := sk.find(ui, "coarse")
+	testing.expect_value(t, sk.get_text(ui, fine), "0.3")
+	sk.focus(ui, fine)
+	sk.key_down(ui, .Right)
+	sk.key_down(ui, .Right)
+	sk.key_down(ui, .Right)
+	// Decimal steps add up without float noise.
+	testing.expect_value(t, sk.get_text(ui, fine), "0.6")
+	testing.expect_value(t, sk.slider_value(ui, fine), 0.6)
+	// 7 snaps to 5; the end is the last whole step (10), not 12.
+	testing.expect_value(t, sk.slider_value(ui, coarse), 5)
+	sk.focus(ui, coarse)
+	sk.key_down(ui, .End)
+	testing.expect_value(t, sk.slider_value(ui, coarse), 10)
+	// Step 0: any value.
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "free")), "0.123456")
+}
+
+@(test)
+slider_draws_track_and_thumb :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #000000 }
+#root { align-items: flex-start; padding: 20px }
+`, {300, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.slider(25, id = "s")}))
+	sk.update(ui)
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	r := sk.rect(ui, sk.find(ui, "s"))
+	testing.expect_value(t, r.w, 160)
+	testing.expect_value(t, r.h, 24) // the thumb and the padding: a full target
+	y := int(r.y + r.h / 2)
+	// Filled with the accent color before the thumb, tinted after it.
+	testing.expect_value(t, raster.pixel(&canvas, int(r.x + 10), y), [4]u8{47, 111, 237, 255})
+	after := raster.pixel(&canvas, int(r.x + r.w - 10), y)
+	testing.expectf(t, after[0] > 150 && after[0] < 255 && after[0] == after[2], "tinted track: %v", after)
+	// The thumb, a quarter of the way: accent at its center.
+	cx := r.x + 8 + 0.25 * (r.w - 16)
+	testing.expect_value(t, raster.pixel(&canvas, int(cx), y), [4]u8{47, 111, 237, 255})
+}

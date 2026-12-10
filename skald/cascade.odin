@@ -64,6 +64,10 @@ dropdown .options {
 option { padding: 6px 10px; border-radius: 4px; }
 option.highlight, option:hover { background-color: #e9ebef; }
 option.selected { font-weight: 600; }
+/* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
+slider { width: 160px; padding: 4px 0; }
+slider:disabled { opacity: 0.5; }
+slider:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
 /* The window's title bar (titlebar.odin): on the app's own background, in
    its text color, so it matches any theme without app CSS. */
 #titlebar {

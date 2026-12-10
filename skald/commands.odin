@@ -28,6 +28,7 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
   fill SEL TEXT            focus the input or textarea SEL and replace its value with TEXT, as typed
   choose SEL TEXT          choose the option TEXT of the dropdown SEL, as a person would
+  slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL               scroll SEL's first match into view
   check [--target PX] [--contrast RATIO] [SEL]
@@ -250,6 +251,22 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		begin_pending(ui, origin, "chosen")
 		focus(ui, node)
 		choose_option(ui, i, k)
+		return {}, true
+
+	case "slide":
+		if len(args) != 2 do return failed("usage: slide SEL VALUE"), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		i := node.index
+		if ui.nodes[i].kind != .Slider do return failed("%s is a %s, not a slider", node_key(ui, i), KIND_NAMES[ui.nodes[i].kind]), false
+		if !focusable(ui, i) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, i)), false
+		v, ok := strconv.parse_f64(args[1])
+		if !ok do return failed("slide: %q is not a number", args[1]), false
+		lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
+		if v < lo || v > hi do return failed("%s goes from %v to %v; %v is outside", node_key(ui, i), lo, hi, v), false
+		begin_pending(ui, origin, "slid")
+		focus(ui, node)
+		slide_to(ui, i, v)
 		return {}, true
 
 	case "wheel":
@@ -669,6 +686,10 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 		if n.placeholder != "" {
 			strings.write_string(b, `,"placeholder":`)
 			write_json_string(b, n.placeholder)
+		}
+		if n.info != "" {
+			strings.write_string(b, `,"info":`)
+			write_json_string(b, n.info)
 		}
 		if n.caret != "" {
 			strings.write_string(b, `,"caret":`)

@@ -18,6 +18,7 @@ Snap_Node :: struct {
 	placeholder: string,
 	states:      Snap_States,
 	action:      string,
+	info:        string, // kind-specific detail: a slider's range and step
 	caret:       string, // focused input: "caret=N" or "selection=A-B" (in characters); not diffed
 	rect:        [4]i32, // x, y, w, h (rounded), in the window
 	layout_rect: [4]i32, // the rect without ancestors' scrolling: what diffs compare
@@ -95,6 +96,8 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		a := strings.rune_count(text[:ui.nodes[i].anchor])
 		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	}
+	info: string
+	if ui.nodes[i].kind == .Slider do info = slider_info(ui, i, allocator)
 	append(out, Snap_Node {
 		key = key,
 		depth = depth,
@@ -104,6 +107,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
 		states = states,
 		action = ui.nodes[i].action.name,
+		info = info,
 		caret = caret,
 		rect = round_rect(r),
 		layout_rect = round_rect(lr),
@@ -229,6 +233,10 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 	if shows_text(n.kind) do fmt.sbprintf(b, " %q", n.text)
 	if n.kind == .Image do fmt.sbprintf(b, " src=%q", n.text)
 	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
+	if n.info != "" {
+		strings.write_byte(b, ' ')
+		strings.write_string(b, n.info)
+	}
 	for s in n.states {
 		strings.write_byte(b, ' ')
 		strings.write_string(b, SNAP_STATE_NAMES[s])

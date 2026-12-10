@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -178,6 +178,14 @@ its `max-height` bounds it and the UA sheet makes it `position: fixed`
 (keep it so: that is how it escapes scroll containers) with `z-index: 1000`.
 The chevron sits in the right padding (28px by default), in the text color
 at 60% alpha.
+
+## Sliders
+
+A slider draws a track across its content box: `accent-color` (opaque) up
+to the thumb, the text color at 30% alpha after it; the thumb is an
+`accent-color` disc with a white ring, about 1em across (`font-size`
+scales it). Set its length with `width`; the UA sheet gives it `width:
+160px` and `padding: 4px 0`, so it is 24px tall at 14px text.
 
 ## Images
 

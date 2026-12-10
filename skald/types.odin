@@ -20,6 +20,7 @@ Kind :: enum u8 {
 	Dropdown, // shows its current option; opens a popup of options (a select)
 	Image,    // a PNG or JPEG
 	Option,   // an option in an open dropdown's popup
+	Slider,   // a value in a range, set by dragging its thumb or with arrow keys
 }
 
 KIND_NAMES := [Kind]string {
@@ -35,6 +36,7 @@ KIND_NAMES := [Kind]string {
 	.Dropdown = "dropdown",
 	.Image    = "image",
 	.Option   = "option",
+	.Slider   = "slider",
 }
 
 // Text fields: the user edits their text.
@@ -52,13 +54,19 @@ is_checkable :: #force_inline proc(k: Kind) -> bool {
 // What a person operates: focusable, pressable, checked by `check`.
 @(private)
 is_control :: #force_inline proc(k: Kind) -> bool {
-	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown
+	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider
 }
 
-// Nodes that show their `text` (a field shows its value).
+// Nodes whose `text` the tree shows (a field's value, a slider's value).
 @(private)
 shows_text :: #force_inline proc(k: Kind) -> bool {
-	return k == .Text || k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Option
+	return k == .Text || k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Option || k == .Slider
+}
+
+// Nodes that draw their `text` as text (a slider's value is only data).
+@(private)
+paints_text :: #force_inline proc(k: Kind) -> bool {
+	return shows_text(k) && k != .Slider
 }
 
 Length_Unit :: enum u8 {

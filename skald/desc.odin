@@ -15,6 +15,9 @@ Desc :: struct {
 	checked:     bool, // checkboxes and toggles
 	options:     []string, // dropdowns
 	selected:    int,      // dropdowns: index of the current option
+	value:       f64,      // sliders
+	min, max:    f64,      // sliders: the range
+	step:        f64,      // sliders: values are min + a multiple of step; 0 = any value
 	action:      Action,
 	children:    []Desc,
 }
@@ -71,6 +74,13 @@ toggle :: proc(label: string, on := false, id := "", class := "", disabled := fa
 // another reports a Change event; read it with `selected_index` or `get_text`.
 dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false) -> Desc {
 	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled}
+}
+
+// A slider over [min, max] at `value`, moving in multiples of `step` from
+// `min` (0: any value). Dragging it or arrow keys report Change events; read
+// it with `slider_value`.
+slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled}
 }
 
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file

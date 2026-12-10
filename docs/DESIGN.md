@@ -83,10 +83,11 @@ list does.
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
-  `Option` (built by Skald inside an open dropdown). CSS type selectors use
-  the lowercase kind name.
+  `Option` (built by Skald inside an open dropdown), `Slider`. CSS type
+  selectors use the lowercase kind name.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
-  `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`;
+  `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
+  `slider`;
   `mount`/`add` turn them into nodes. Slice literals for children live on
   the caller's stack only for the duration of the call.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
@@ -114,6 +115,15 @@ list does.
   Popup nodes take no focus: the dropdown keeps it, and moving focus or
   pressing outside closes the popup. Leaf nodes measure and place their
   out-of-flow children for this.
+- **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
+  `slider_value`/`set_slider_value`. Values snap to `min` plus a multiple
+  of `step` (rounded to the step's decimals, so 0.1 steps add up exactly)
+  and keep inside the range. The node's text is the formatted value, so
+  the tree, `expect` and diffs need nothing slider-specific; the snapshot
+  adds the range and step. A press moves the thumb to the pointer (or
+  grabs it where it was pressed) and drags it until the release; each move
+  that changes the value is a Change event (no separate input/change pair
+  as in HTML).
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.

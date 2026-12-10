@@ -83,7 +83,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 			issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
 		}
 	}
-	has_text := shows_text(kind) && ui.nodes[i].text != "" || is_field(kind) && ui.nodes[i].placeholder != ""
+	has_text := paints_text(kind) && ui.nodes[i].text != "" || is_field(kind) && ui.nodes[i].placeholder != ""
 	if has_text && !disabled && visible {
 		fg, bg := effective_colors(ui, i)
 		ratio := contrast_ratio(fg, bg)

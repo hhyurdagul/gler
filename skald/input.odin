@@ -45,6 +45,8 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	switch {
 	case ui.scroll_drag.node != 0:
 		scrollbar_drag(ui, pos)
+	case ui.sliding != 0:
+		slide_to(ui, ui.sliding, slider_value_at(ui, ui.sliding, pos.x - ui.slide_grab))
 	case ui.selecting != 0:
 		select_drag(ui, ui.selecting, pos)
 		autoscroll_selection(ui, ui.selecting, pos)
@@ -76,6 +78,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 			select_at(ui, target, pos, clicks)
 			ui.selecting = target
 		}
+		if ui.nodes[target].kind == .Slider do slider_press(ui, target, pos.x)
 	case target != 0 && selectable(ui, target):
 		blur(ui)
 		ui.selected = target
@@ -95,6 +98,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 		return
 	}
 	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
+	ui.sliding = 0
 	pointer_move(ui, pos)
 	hit := hit_test(ui, pos)
 	press := ui.pressed
@@ -130,6 +134,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		return
 	}
 	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
+	if f != 0 && ui.nodes[f].kind == .Slider && slider_key(ui, f, key, mods) do return
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
 		return

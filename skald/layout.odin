@@ -207,7 +207,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	kind := ui.nodes[i].kind
 	offset := label_offset(ui, i)
 	if axis == 0 {
-		if is_field(kind) do return 0, 0 // the value scrolls inside; it never widens the box
+		if is_field(kind) || kind == .Slider do return 0, 0 // the value scrolls inside (a slider's track spans the box): no widening
 		if kind == .Image {
 			w := measure_image(ui, i, 0)
 			return w, w
@@ -228,6 +228,10 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	if kind == .Image {
 		h := measure_image(ui, i, 1)
 		return h, h
+	}
+	if kind == .Slider {
+		d := thumb_size(ui, i)
+		return d, d
 	}
 	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x - offset)
 	if is_field(kind) {

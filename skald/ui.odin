@@ -97,6 +97,8 @@ UI :: struct {
 	app_handle:     App_Handler,
 	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
+	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
+	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none

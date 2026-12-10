@@ -62,6 +62,9 @@ Node_Data :: struct {
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
 	options:      []string, // dropdowns
 	selected:     i32,      // dropdowns: index of the current option
+	value:        f64,      // sliders (`text` holds it formatted)
+	range:        [2]f64,   // sliders: min, max
+	step:         f64,      // sliders: 0 = any value
 	image:        ^raster.Image, // images: owned by the UI's image table
 	styled:       bool, // has had a style pass (transitions need a before-change style)
 	transitions:  u16,  // transitions running on it
@@ -306,6 +309,13 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = clone(options[sel], ui.allocator)
 	}
+	if desc.kind == .Slider {
+		ui.nodes[i].range = {desc.min, max(desc.min, desc.max)}
+		ui.nodes[i].step = max(desc.step, 0)
+		ui.nodes[i].value = snap_value(ui, i, desc.value)
+		delete(ui.nodes[i].text, ui.allocator)
+		ui.nodes[i].text = format_value(ui, i, ui.allocator)
+	}
 	append_child(ui, parent, i)
 	for child in desc.children do build(ui, i, child)
 	restyle(ui, i)
@@ -359,6 +369,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.focused do blur(ui)
 	if i == ui.selected do ui.selected = 0
 	if i == ui.selecting do ui.selecting = 0
+	if i == ui.sliding do ui.sliding = 0
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1

@@ -116,7 +116,7 @@ record_merge :: proc(ui: ^UI, kind: Record_Merge) {
 @(private)
 recorded_command :: proc(cmd: string) -> bool {
 	switch cmd {
-	case "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "wheel", "scroll", "size":
+	case "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "size":
 		return true
 	}
 	return false

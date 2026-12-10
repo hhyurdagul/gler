@@ -123,6 +123,8 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		paint_chevron(ui, i, &s, opacity, scale, out)
 	case .Image:
 		paint_image(ui, i, &s, opacity, scale, out)
+	case .Slider:
+		paint_slider(ui, i, &s, opacity, scale, out)
 	}
 
 	if i == ui.root {
