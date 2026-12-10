@@ -59,7 +59,8 @@ and `examples/widgets/smoke.txt` use most of them.
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge) and the
   kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
-- `assets/fonts/` bundled fonts (embedded with `#load`).
+- `assets/fonts/` bundled fonts, `assets/hyphen/` the US English
+  hyphenation patterns (both embedded with `#load`).
 
 ## Conventions
 

@@ -61,6 +61,7 @@ UI :: struct {
 	var_reported: map[rawptr]struct{},
 
 	fonts:        Fonts,
+	hyphenator:   Hyphenator, // hyphen.odin, built on first use
 
 	dirty:        Dirty_Set,
 	frame:        u64,
@@ -237,6 +238,7 @@ destroy :: proc(ui: ^UI) {
 	for &s in ui.sheets do sheet_destroy(&s)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
+	hyphenator_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)

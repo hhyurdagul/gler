@@ -452,7 +452,12 @@ hit testing and selections agree with its glyphs. `text-indent` narrows
 and shifts a node's first line; `line-clamp` drops the lines past it
 (`Node.clamped`; the last one ellipsized when painted); `text-transform`
 maps a text node's string rune for rune (`field_text`), keeping byte
-offsets. Italic
+offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
+and with `hyphens: auto` Liang's algorithm over the bundled US English TeX
+patterns (a trie-less map of patterns, built per UI on first use);
+`wrap_paragraph` takes one only when no plain break fits and the line
+with its hyphen does, marking the line (`Line.hyphen`) so paint appends
+the hyphen. Italic
 uses a registered italic face, else each glyph's mask is sheared at
 rasterization (`slant_glyph`, cached per slant), the same for the CPU and
 GPU renderers. Decorations (`decoration.odin`) are rects from the font's

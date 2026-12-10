@@ -247,6 +247,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `word-spacing` | `normal` \| length, may be negative | Added after every space (U+0020, U+00A0); carets, selection and wrapping follow it. Inherited |
 | `tab-size` | number (of spaces) \| length | A tab advances to the next multiple of it (a space's width includes letter- and word-spacing); default 8. Left-to-right text only. Inherited |
 | `word-break` | `normal` \| `break-all` \| `keep-all` \| `break-word` | `break-all` lets lines break between any letters; `keep-all` keeps letters together (CJK words break only at spaces and punctuation); `break-word` is `normal` with `overflow-wrap: anywhere`. Inherited |
+| `hyphens` | `manual` (initial) \| `none` \| `auto` | Soft hyphens (U+00AD) never show, except as the hyphen (U+2010, or `-`) ending a line broken there; `none` never breaks there. `auto` also hyphenates words of ASCII letters with the US English TeX patterns (the only language bundled; no `lang`), at least 2 letters before and 3 after a break; a word with a soft hyphen or a non-ASCII letter is left as written. A hyphenation point is used only when no other break fits; it counts in min-content. Inherited |
 | `line-clamp` | `none` \| integer | Shows at most that many lines; the last one ends in "…" (after its hanging spaces). The box is as tall as the lines shown. Not inherited |
 | `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right). An input's right-to-left text that fits sits at its right end. Inherited |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
@@ -504,7 +505,7 @@ the app.
 
 `::before`/`::after` and other pseudo-elements. These properties report
 "not supported yet":
-`vertical-align`, `hyphens`,
+`vertical-align`,
 `writing-mode`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
 `scroll-snap-type`,

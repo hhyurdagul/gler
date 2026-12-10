@@ -545,6 +545,8 @@ line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
 			if before == '/' && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
 			if mode == .Keep_All && (unicode.is_letter(before) || unicode.is_digit(before)) && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
 		}
+		// After a soft hyphen: a hyphenation point (hyphen_points), not a plain break.
+		if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
 		out[p] = true
 	}
 	return out

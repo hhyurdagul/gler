@@ -197,6 +197,12 @@ Word_Break :: enum u8 {
 	Break_Word, // normal, plus overflow-wrap: anywhere
 }
 
+Hyphens :: enum u8 {
+	Manual, // soft hyphens are break opportunities (initial)
+	None,   // no hyphenation, soft hyphens included
+	Auto,   // soft hyphens, and points found by the patterns (hyphen.odin)
+}
+
 // Whether the text of a text node can be selected with the mouse.
 User_Select :: enum u8 {
 	Auto, // text nodes: yes; everything else: no
@@ -459,6 +465,7 @@ Style :: struct {
 	text_transform:   Text_Transform,
 	text_indent:      Length, // px or %
 	word_break:       Word_Break,
+	hyphens:          Hyphens,
 	line_clamp:       i32, // lines shown at most (the last ends in "…"); 0 = none
 	text_align_last:  Text_Align_Last,
 	decoration:       Decoration, // this box's own text-decoration-* (color resolved)

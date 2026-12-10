@@ -699,6 +699,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			line, x, w := text[l.start:l.end], l.x, l.width
 			lrun := run
 			lrun.opts = line_opts(ui, face, s, l.justify)
+			if l.hyphen && !(clamped && k == len(lines) - 1) do line = strings.concatenate({line, hyphen_text(face)}, context.temp_allocator)
 			if clamped && k == len(lines) - 1 {
 				// More text follows: the line ends in "…" (after its
 				// hanging spaces, as Chromium; within its room).
@@ -783,7 +784,8 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	for g in shape(ui, face, line, run.opts).glyphs {
-		if line[g.cluster] < 0x20 do continue // tabs and other controls advance but show nothing
+		// Tabs and other controls, and soft hyphens, advance but show nothing.
+		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		pen_y := baseline - g.offset.y * font_scale
 		if !shadow && ui.fonts.faces[g.face].kind == .Color_Bitmap {

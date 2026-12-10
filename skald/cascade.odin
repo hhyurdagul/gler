@@ -835,7 +835,7 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.font_stretch == b.font_stretch && a.font_ligatures == b.font_ligatures && a.font_caps == b.font_caps &&
 		a.font_east_asian == b.font_east_asian && a.font_position == b.font_position && a.font_features == b.font_features &&
 		a.word_spacing == b.word_spacing && a.tab_size == b.tab_size && a.text_transform == b.text_transform &&
-		a.text_indent == b.text_indent && a.word_break == b.word_break && a.line_clamp == b.line_clamp && a.text_dir == b.text_dir &&
+		a.text_indent == b.text_indent && a.word_break == b.word_break && a.hyphens == b.hyphens && a.line_clamp == b.line_clamp && a.text_dir == b.text_dir &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
 		a.position == b.position && a.inset == b.inset &&
 		a.justify_items == b.justify_items && a.justify_self == b.justify_self &&

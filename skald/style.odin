@@ -166,6 +166,7 @@ Prop :: enum u8 {
 	Font_Variant_East_Asian,
 	Font_Variant_Position,
 	Font_Feature_Settings,
+	Hyphens,
 }
 
 PROP_NAMES := [Prop]string {
@@ -328,6 +329,7 @@ PROP_NAMES := [Prop]string {
 	.Font_Variant_East_Asian    = "font-variant-east-asian",
 	.Font_Variant_Position      = "font-variant-position",
 	.Font_Feature_Settings      = "font-feature-settings",
+	.Hyphens                    = "hyphens",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -335,7 +337,7 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"vertical-align", "hyphens", "writing-mode",
+	"vertical-align", "writing-mode",
 	"float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
 	"appearance",
@@ -613,6 +615,8 @@ TEXT_ALIGN_LAST_OPTIONS := []Keyword_Option {
 TEXT_TRANSFORM_OPTIONS := []Keyword_Option{{"none", u8(Text_Transform.None)}, {"uppercase", u8(Text_Transform.Uppercase)}, {"lowercase", u8(Text_Transform.Lowercase)}, {"capitalize", u8(Text_Transform.Capitalize)}}
 @(private)
 WORD_BREAK_OPTIONS := []Keyword_Option{{"normal", u8(Word_Break.Normal)}, {"break-all", u8(Word_Break.Break_All)}, {"keep-all", u8(Word_Break.Keep_All)}, {"break-word", u8(Word_Break.Break_Word)}}
+@(private)
+HYPHENS_OPTIONS := []Keyword_Option{{"manual", u8(Hyphens.Manual)}, {"none", u8(Hyphens.None)}, {"auto", u8(Hyphens.Auto)}}
 @(private)
 TEXT_DIRECTION_OPTIONS := []Keyword_Option{{"ltr", u8(Text_Direction.Ltr)}, {"rtl", u8(Text_Direction.Rtl)}}
 @(private)
@@ -1266,6 +1270,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		v = stretch
 	case .Text_Transform:  v, err = parse_keyword(c, name, TEXT_TRANSFORM_OPTIONS)
 	case .Word_Break:      v, err = parse_keyword(c, name, WORD_BREAK_OPTIONS)
+	case .Hyphens:         v, err = parse_keyword(c, name, HYPHENS_OPTIONS)
 	case .Word_Spacing:
 		if c.tok.kind == .Ident && c.tok.text == "normal" {
 			v = Length{0, .Px}
@@ -1966,6 +1971,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.text_transform = parent.text_transform
 		s.text_indent = parent.text_indent
 		s.word_break = parent.word_break
+		s.hyphens = parent.hyphens
 		s.text_align_last = parent.text_align_last
 		s.pointer_events = parent.pointer_events
 		s.text_shadows, s.text_shadow_count = parent.text_shadows, parent.text_shadow_count
@@ -2204,6 +2210,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Text_Transform:             s.text_transform = Text_Transform(v.(Keyword))
 	case .Text_Indent:                s.text_indent = len_value(v, fs)
 	case .Word_Break:                 s.word_break = Word_Break(v.(Keyword))
+	case .Hyphens:                    s.hyphens = Hyphens(v.(Keyword))
 	case .Line_Clamp:                 s.line_clamp = i32(v.(f32))
 	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
@@ -2421,6 +2428,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Text_Transform:             dst.text_transform = src.text_transform
 	case .Text_Indent:                dst.text_indent = src.text_indent
 	case .Word_Break:                 dst.word_break = src.word_break
+	case .Hyphens:                    dst.hyphens = src.hyphens
 	case .Line_Clamp:                 dst.line_clamp = src.line_clamp
 	case .Text_Align_Last:            dst.text_align_last = src.text_align_last
 	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines
