@@ -86,6 +86,11 @@ Prop :: enum u8 {
 	Text_Decoration_Style,
 	Text_Decoration_Color,
 	Text_Decoration_Thickness,
+	Transform,
+	Transform_Origin,
+	Translate,
+	Rotate,
+	Scale,
 }
 
 PROP_NAMES := [Prop]string {
@@ -169,6 +174,11 @@ PROP_NAMES := [Prop]string {
 	.Text_Decoration_Style      = "text-decoration-style",
 	.Text_Decoration_Color      = "text-decoration-color",
 	.Text_Decoration_Thickness  = "text-decoration-thickness",
+	.Transform                  = "transform",
+	.Transform_Origin           = "transform-origin",
+	.Translate                  = "translate",
+	.Rotate                     = "rotate",
+	.Scale                      = "scale",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration"}
@@ -182,7 +192,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 NOT_YET_SUPPORTED := [?]string {
 	"animation",
 	"grid", "grid-template-columns",
-	"box-sizing", "font", "background-image", "transform",
+	"box-sizing", "font", "background-image",
 }
 
 Keyword :: distinct u8
@@ -209,6 +219,8 @@ Value :: union {
 	Global,
 	Anim_Ref, // transition-* lists
 	Shadow_Specs,
+	Transform_List, // transform
+	Length_Pair,    // translate, scale (numbers as Px), transform-origin
 }
 
 // A box-shadow list as written: lengths still in their units.
@@ -533,6 +545,16 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_font_variant_numeric(comps, out)
 	case "text-decoration-line":
 		return parse_decoration_line(comps, out)
+	case "transform":
+		return parse_transform(comps, out)
+	case "translate":
+		return parse_translate_prop(comps, out)
+	case "rotate":
+		return parse_rotate_prop(comps, out)
+	case "scale":
+		return parse_scale_prop(comps, out)
+	case "transform-origin":
+		return parse_transform_origin(comps, out)
 	case "text-decoration":
 		return parse_text_decoration(comps, out)
 	case "flex-flow":
@@ -711,7 +733,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Font_Family:
 		return parse_font_family(ui, toks, out)
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow,
-	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line:
+	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
+	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale:
 		// Lists: parse_transition and parse_box_shadow, above, take them by name.
 	}
 	if err != "" do return err
@@ -1080,6 +1103,8 @@ initial_style :: proc(kind: Kind) -> Style {
 		font_size    = 16,
 		accent_color = {47, 111, 237, 89}, // 35% blue: readable selection on light and dark
 		outline_width = 3,                 // medium
+		scale        = {1, 1},
+		transform_origin = {{50, .Percent}, {50, .Percent}},
 	}
 }
 
@@ -1121,6 +1146,15 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 			x = resolve_units(x, units)
 		case Shadow_Specs:
 			for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
+		case Length_Pair:
+			for &l in x do l = resolve_units(l, units)
+		case Transform_List:
+			for &op in x.ops[:x.count] do if op.kind == .Translate {
+				for a in 0 ..< 2 {
+					l := resolve_units({op.v[a], op.units[a]}, units)
+					op.v[a], op.units[a] = l.value, l.unit
+				}
+			}
 		}
 	}
 	s := initial_style(kind)
@@ -1266,7 +1300,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -1274,6 +1308,19 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Text_Decoration_Style:      s.decoration.style = Decoration_Style(v.(Keyword))
 	case .Text_Decoration_Color:      s.decoration.color = color_value(v, s.color)
 	case .Text_Decoration_Thickness:  s.decoration.thickness = len_value(v, fs)
+	case .Transform:
+		s.transform = v.(Transform_List)
+		for &op in s.transform.ops[:s.transform.count] do for a in 0 ..< 2 {
+			if op.kind == .Translate && op.units[a] == .Em do op.v[a], op.units[a] = op.v[a] * fs, .Px
+		}
+	case .Translate:
+		p := v.(Length_Pair)
+		s.translate = {len_value(p[0], fs), len_value(p[1], fs)}
+	case .Rotate:                     s.rotate = v.(f32)
+	case .Scale:                      s.scale = {v.(Length_Pair)[0].value, v.(Length_Pair)[1].value}
+	case .Transform_Origin:
+		p := v.(Length_Pair)
+		s.transform_origin = {len_value(p[0], fs), len_value(p[1], fs)}
 	case .Box_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
@@ -1329,7 +1376,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair:
 		}
 	}
 }
@@ -1417,5 +1464,10 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Text_Decoration_Style:      dst.decoration.style = src.decoration.style
 	case .Text_Decoration_Color:      dst.decoration.color = src.decoration.color
 	case .Text_Decoration_Thickness:  dst.decoration.thickness = src.decoration.thickness
+	case .Transform:                  dst.transform = src.transform
+	case .Transform_Origin:           dst.transform_origin = src.transform_origin
+	case .Translate:                  dst.translate = src.translate
+	case .Rotate:                     dst.rotate = src.rotate
+	case .Scale:                      dst.scale = src.scale
 	}
 }

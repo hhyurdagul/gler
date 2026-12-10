@@ -1,6 +1,7 @@
 package skald
 
 import "base:intrinsics"
+import raster "raster"
 
 Event_Kind :: enum u8 {
 	Action, // a button with an action was clicked (or pressed with Enter/Space)
@@ -49,7 +50,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	case ui.scroll_drag.node != 0:
 		scrollbar_drag(ui, pos)
 	case ui.sliding != 0:
-		slide_to(ui, ui.sliding, slider_value_at(ui, ui.sliding, pos.x - ui.slide_grab))
+		slide_to(ui, ui.sliding, slider_value_at(ui, ui.sliding, to_local(ui, ui.sliding, pos).x - ui.slide_grab))
 	case ui.selecting != 0:
 		select_drag(ui, ui.selecting, pos)
 		autoscroll_selection(ui, ui.selecting, pos)
@@ -82,7 +83,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 			select_at(ui, target, pos, clicks)
 			ui.selecting = target
 		}
-		if ui.nodes[target].kind == .Slider do slider_press(ui, target, pos.x)
+		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos).x)
 	case target != 0 && selectable(ui, target):
 		blur(ui)
 		ui.selected = target
@@ -190,7 +191,7 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	scroll_into_view(ui, i)
 	v := visible_rect(ui, i)
 	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
-	center := [2]f32{v.x + v.w / 2, v.y + v.h / 2}
+	center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
 	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
 	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return .Covered
 	pointer_down(ui, center)
@@ -225,23 +226,38 @@ hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	inside :: proc(r: Rect, pos: [2]f32) -> bool {
 		return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
 	}
+	// Node `i`'s children at `pos` in `i`'s space: a clipping box hides them
+	// outside its (rounded) padding box.
 	children :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
-		if clips(ui, i) && !inside(padding_box(ui, i), pos) do return 0
+		if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), pos) do return 0
 		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
 			if is_layer(ui, c) do continue // hit as its own layer
 			if h := hit_node(ui, c, pos); h != 0 do return h
 		}
 		return 0
 	}
+	// Node `i` at `pos` in its parent's space (a transform maps it back).
 	hit_node :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
 		if ui.nodes[i].style.display == .None do return 0
-		if h := children(ui, i, pos); h != 0 do return h
-		if inside(ui.nodes[i].rect, pos) && ui.nodes[i].style.visibility == .Visible do return i
+		p := pos
+		if is_transformed(&ui.nodes[i].style) {
+			inv, ok := raster.affine_invert(node_matrix(ui, i, 1))
+			if !ok do return 0
+			p = raster.affine_apply(inv, pos.x, pos.y)
+		}
+		if h := children(ui, i, p); h != 0 do return h
+		if inside(ui.nodes[i].rect, p) && ui.nodes[i].style.visibility == .Visible do return i
 		return 0
 	}
 	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
 		if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
-		return hit_node(ui, l, pos)
+		p := pos
+		if m := ancestor_xf(ui, l, 1); m != raster.IDENTITY {
+			inv, ok := raster.affine_invert(m)
+			if !ok do return 0
+			p = raster.affine_apply(inv, pos.x, pos.y)
+		}
+		return hit_node(ui, l, p)
 	}
 	if !inside(Rect{0, 0, ui.size.x, ui.size.y}, pos) do return 0
 	layers := layer_order(ui)

@@ -65,18 +65,21 @@ Running_Transition :: struct {
 }
 
 // An animated value: colors (premultiplied), numbers and lengths use the
-// first floats; box-shadow lists all of them (8 per shadow).
+// first floats; box-shadow lists 8 per shadow; transform lists 6 per
+// function (transform.odin).
 @(private)
-ANIM_FLOATS :: 8 * MAX_SHADOWS
+ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS)
 @(private)
 Anim_Vec :: [ANIM_FLOATS]f32
 
 // What must match for two values to interpolate: a length's unit, a shadow
-// list's count and inset flags.
+// list's count and inset flags (or a pair's units), a transform list's
+// functions.
 @(private)
 Anim_Kind :: struct {
 	unit:  Length_Unit,
 	shape: u16,
+	ops:   u64,
 }
 
 // Properties that interpolate.
@@ -94,6 +97,7 @@ ANIMATABLE := [?]Prop {
 	.Outline_Width, .Outline_Offset, .Line_Height,
 	.Top, .Right, .Bottom, .Left,
 	.Box_Shadow,
+	.Transform, .Translate, .Rotate, .Scale, .Transform_Origin,
 }
 
 // A running clock redraws transitions this often (ms).
@@ -393,7 +397,13 @@ transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
 // (auto lengths).
 @(private)
 anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
-	if p == .Box_Shadow {
+	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind) {
+		v[0], v[1] = l[0].value, l[1].value
+		kind.unit, kind.shape = .Px, u16(l[0].unit) | u16(l[1].unit) << 8
+		return
+	}
+	#partial switch p {
+	case .Box_Shadow:
 		// Per shadow: x, y, blur, spread, then the color premultiplied.
 		// Lists interpolate when their counts and inset flags match.
 		kind.shape = u16(s.shadow_count)
@@ -406,6 +416,21 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 			if sh.inset do kind.shape |= 1 << u16(8 + k)
 		}
 		return v, kind, true
+	case .Transform:
+		v, kind.ops = transform_anim(&s.transform)
+		return v, kind, true
+	case .Translate:
+		v, kind = pair(s.translate)
+		return v, kind, true
+	case .Transform_Origin:
+		v, kind = pair(s.transform_origin)
+		return v, kind, true
+	case .Scale:
+		v[0], v[1] = s.scale.x, s.scale.y
+		return v, {unit = .Px}, true
+	case .Rotate:
+		v[0] = s.rotate
+		return v, {unit = .Px}, true
 	}
 	v4: [4]f32
 	v4, kind.unit, ok = anim_get4(s, p)
@@ -415,7 +440,11 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 
 @(private)
 anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
-	if p == .Box_Shadow {
+	unit :: proc(kind: Anim_Kind, axis: uint) -> Length_Unit {
+		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
+	}
+	#partial switch p {
+	case .Box_Shadow:
 		for k in 0 ..< int(s.shadow_count) {
 			b := 8 * k
 			a := clamp(v[b + 7], 0, 1)
@@ -426,6 +455,21 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 			}
 			s.shadows[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = s.shadows[k].inset}
 		}
+		return
+	case .Transform:
+		s.transform = transform_from_anim(v, kind.ops)
+		return
+	case .Translate:
+		s.translate = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
+		return
+	case .Transform_Origin:
+		s.transform_origin = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
+		return
+	case .Scale:
+		s.scale = {v[0], v[1]}
+		return
+	case .Rotate:
+		s.rotate = v[0]
 		return
 	}
 	anim_set4(s, p, {v[0], v[1], v[2], v[3]}, kind.unit)
@@ -613,21 +657,28 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 		} else {
 			prev, prev_kind, prev_ok = anim_get(&old, p)
 		}
-		if ok && prev_ok && prev == target && prev_kind == kind {
+		if ok && prev_ok && anim_same(p, prev, prev_kind, target, kind) {
 			if k < 0 do continue
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
 				drop_transition(ui, k) // done: the target shows
 			} else {
-				anim_set(s, p, transition_value(r, now), kind)
+				anim_set(s, p, transition_value(r, now), r.kind)
 			}
 			continue
 		}
 		// The target changed: from what shows now to the new target.
-		from := prev
+		from, from_kind := prev, prev_kind
 		if k >= 0 do from = transition_value(&ui.transitions[k], now)
 		duration, delay, timing, has := transition_for(ui, s, p)
-		if !has || !ok || !prev_ok || prev_kind != kind {
+		if has && ok && prev_ok && from_kind != kind && p == .Transform {
+			// Unlike transform lists interpolate in a common form.
+			if a, b, ops, good := transform_unify(from, from_kind.ops, target, kind.ops); good {
+				from, target = a, b
+				from_kind.ops, kind.ops = ops, ops
+			}
+		}
+		if !has || !ok || !prev_ok || from_kind != kind {
 			if k >= 0 do drop_transition(ui, k)
 			continue
 		}
@@ -641,6 +692,14 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 		}
 		anim_set(s, p, transition_value(&r, now), kind)
 	}
+}
+
+// Whether two animatable values show the same (so a running transition
+// keeps going): equal, or for transforms equal in effect.
+@(private)
+anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kind) -> bool {
+	if ak == bk do return a == b
+	return p == .Transform && transform_same(a, ak.ops, b, bk.ops)
 }
 
 // Called by `update`: while transitions run and the clock moved, styles

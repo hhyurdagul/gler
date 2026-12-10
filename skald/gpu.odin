@@ -27,16 +27,21 @@ GPU_KIND_SHADOW :: u32(3)
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl.
 Gpu_Instance :: struct {
-	rect:        [4]f32, // x, y, w, h in physical px
+	rect:        [4]f32, // x, y, w, h in local physical px (window px without a transform)
 	radii:       [4]f32, // outer corner radii (tl, tr, br, bl), clamped
 	inner:       [4]f32, // box: inner (padding) edge; glyph: atlas x, y
 	inner_radii: [4]f32,
 	fill:        [4]f32, // premultiplied; glyph: text color
 	stroke:      [4]f32, // premultiplied border color
-	clip:        [4]f32, // x0, y0, x1, y1: pixels outside are discarded
+	clip:        [4]f32, // x0, y0, x1, y1 in window px: pixels outside are discarded
 	kind:        u32,
 	has_border:  u32,
 	params:      [4]f32, // shadow: sigma
+	xf:          [4]f32, // local → window: a, b, c, d (CSS transforms)
+	clip_xf:     [4]f32, // the shaped clip's space → window: a, b, c, d
+	xlate:       [4]f32, // e, f of xf, then of clip_xf
+	clip_shape:  [4]f32, // rounded clip rect in its space; w < 0 = none
+	clip_radii:  [4]f32, // clamped
 }
 
 // A glyph mask to copy into the atlas before drawing.
@@ -100,11 +105,36 @@ build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dy
 @(private)
 build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, last: bool) -> bool {
 	clip := NO_CLIP
+	xf := raster.IDENTITY
+	shaped: Draw_Clip // the shaped clip in effect, when `shaped.shaped`
+	// Every instance carries the transform and the shaped clip in effect.
+	stamp :: proc(out: ^[dynamic]Gpu_Instance, from: int, xf: Affine, c: ^Draw_Clip) {
+		for &inst in out[from:] {
+			inst.xf = {xf.a, xf.b, xf.c, xf.d}
+			inst.xlate = {xf.e, xf.f, 0, 0}
+			inst.clip_shape = {0, 0, -1, -1}
+			inst.clip_xf = {1, 0, 0, 1}
+			if c.shaped {
+				inst.clip_shape = {c.shape.x, c.shape.y, c.shape.w, c.shape.h}
+				inst.clip_radii = raster.clamp_radii(c.radii, c.shape.w, c.shape.h)
+				inst.clip_xf = {c.xf.a, c.xf.b, c.xf.c, c.xf.d}
+				inst.xlate.zw = {c.xf.e, c.xf.f}
+			}
+		}
+	}
 	for cmd in draw {
+		from := len(out)
+		defer stamp(out, from, xf, &shaped)
 		switch d in cmd {
+		case Draw_Transform:
+			xf = d.m
 		case Draw_Clip:
 			clip = NO_CLIP
-			if d.on do clip = {math.floor(d.rect.x), math.floor(d.rect.y), math.ceil(d.rect.x + d.rect.w), math.ceil(d.rect.y + d.rect.h)}
+			shaped = {}
+			if d.on {
+				clip = {math.floor(d.rect.x), math.floor(d.rect.y), math.ceil(d.rect.x + d.rect.w), math.ceil(d.rect.y + d.rect.h)}
+				if d.shaped do shaped = d
+			}
 		case Draw_Rect:
 			if d.rect.w <= 0 || d.rect.h <= 0 || d.opacity <= 0 do continue
 			box := raster.Box {

@@ -27,11 +27,23 @@ Draw_Glyph :: struct {
 	opacity: f32,
 }
 
-// Clips the commands after it to `rect` (whole physical pixels) until a
-// Draw_Clip with `on = false`. Used for the text inside inputs.
+// Clips the commands after it until the next Draw_Clip: to `rect` (window
+// bounds, whole physical px), and with `shaped` also to the rounded rect
+// `shape` in the space `xf` maps to the window (a rounded or rotated scroll
+// container). `on = false` ends clipping.
 Draw_Clip :: struct {
-	rect: Rect,
-	on:   bool,
+	rect:   Rect,
+	on:     bool,
+	shaped: bool,
+	shape:  Rect,
+	radii:  [4]f32,
+	xf:     Affine,
+}
+
+// Maps the commands after it from local coordinates to window physical px
+// (CSS transforms) until the next Draw_Transform.
+Draw_Transform :: struct {
+	m: Affine,
 }
 
 // An image stretched over `dest`, drawn inside the rounded box `mask`.
@@ -63,60 +75,107 @@ Draw_Cmd :: union {
 	Draw_Clip,
 	Draw_Image,
 	Draw_Shadow,
+	Draw_Transform,
+}
+
+// One clip in effect: the window bounds everything is cut to, and the
+// innermost rounded or rotated clip (an outer one of those clips by its
+// bounds only).
+@(private)
+Clip_State :: struct {
+	rect:   Rect,
+	shaped: bool,
+	shape:  Rect,
+	radii:  [4]f32,
+	xf:     Affine,
+}
+
+@(private)
+Paint_State :: struct {
+	clips: [dynamic]Clip_State,
+	xf:    Affine, // local → window physical px for what paints now
 }
 
 // Builds the draw list for the laid-out tree at `scale` physical px per logical px.
 @(private)
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
-	clips := make([dynamic]Rect, context.temp_allocator)
+	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY}
 	layers := layer_order(ui)
 	// The window and the flow (layers with a negative z-index go between the
 	// window's background and the flow), then the other layers on top.
-	paint_node(ui, ui.root, 1, scale, out, &clips, layers)
-	for l in layers do if ui.nodes[l].style.z_index >= 0 do paint_layer(ui, l, scale, out, &clips)
+	paint_node(ui, ui.root, 1, scale, out, &ps, layers)
+	for l in layers do if ui.nodes[l].style.z_index >= 0 do paint_layer(ui, l, scale, out, &ps)
 }
 
-// A positioned box and its subtree, in its clip chain, with its ancestors' opacity.
+// A positioned box and its subtree, in its clip chain (window space), with
+// its ancestors' opacity and transforms.
 @(private)
-paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
-	push_clip(out, clips, scaled(layer_clip(ui, l), scale))
+paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	prev := ps.xf
+	set_xf(out, ps, raster.IDENTITY)
+	push_clip(out, ps, scaled(layer_clip(ui, l), scale))
 	if .Open in ui.nodes[l].flags {
 		// An open dialog dims everything under it.
 		append(out, Draw_Rect{rect = snap(Rect{0, 0, ui.size.x * scale, ui.size.y * scale}), fill = DIALOG_BACKDROP, opacity = 1})
 	}
-	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, clips)
-	pop_clip(out, clips)
-}
-
-// Nested clips: each one is cut by the clips around it, and the renderers
-// only ever see the current (absolute) clip rect.
-@(private)
-push_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect, r: Rect) {
-	c := snap(r)
-	if len(clips) > 0 do c = intersect(c, clips[len(clips) - 1])
-	append(clips, c)
-	append(out, Draw_Clip{rect = c, on = true})
+	set_xf(out, ps, ancestor_xf(ui, l, scale))
+	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, ps)
+	set_xf(out, ps, prev)
+	pop_clip(out, ps)
 }
 
 @(private)
-pop_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
-	pop(clips)
-	if len(clips) > 0 {
-		append(out, Draw_Clip{rect = clips[len(clips) - 1], on = true})
+set_xf :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, m: Affine) {
+	if ps.xf == m do return
+	ps.xf = m
+	append(out, Draw_Transform{m})
+}
+
+// Clips to `r` (in the current local space, physical px) with corner
+// `radii`, inside the clips around it.
+@(private)
+push_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, r: Rect, radii: [4]f32 = {}) {
+	c := Clip_State{rect = snap(xf_bounds(ps.xf, r))}
+	if len(ps.clips) > 0 {
+		top := ps.clips[len(ps.clips) - 1]
+		c.rect = intersect(c.rect, top.rect)
+		c.shaped, c.shape, c.radii, c.xf = top.shaped, top.shape, top.radii, top.xf
+	}
+	if radii != {} || !raster.affine_axis_aligned(ps.xf) {
+		c.shaped, c.shape, c.radii, c.xf = true, r, radii, ps.xf
+	}
+	append(&ps.clips, c)
+	append(out, clip_cmd(c))
+}
+
+@(private)
+pop_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	pop(&ps.clips)
+	if len(ps.clips) > 0 {
+		append(out, clip_cmd(ps.clips[len(ps.clips) - 1]))
 	} else {
 		append(out, Draw_Clip{on = false})
 	}
 }
 
 @(private)
-paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect, layers: []u32 = nil) {
+clip_cmd :: proc(c: Clip_State) -> Draw_Clip {
+	return Draw_Clip{rect = c.rect, on = true, shaped = c.shaped, shape = c.shape, radii = c.radii, xf = c.xf}
+}
+
+@(private)
+paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, layers: []u32 = nil) {
 	if ui.nodes[i].style.display == .None do return
 	// Nothing it or its descendants paint can show: skip the whole subtree.
-	ink := scaled(ui.nodes[i].ink, scale)
-	view := clip_stack[len(clip_stack) - 1] if len(clip_stack) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
+	ink := xf_bounds(ps.xf, scaled(ui.nodes[i].ink, scale))
+	view := ps.clips[len(ps.clips) - 1].rect if len(ps.clips) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
 	if ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y do return
 	s := ui.nodes[i].style
+	// A transform applies to the box and everything in it.
+	parent_xf := ps.xf
+	if is_transformed(&s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
+	defer set_xf(out, ps, parent_xf)
 	opacity := parent_opacity * s.opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
@@ -131,15 +190,15 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
 	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
-	if own_clip do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
+	if own_clip do push_clip(out, ps, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}, padding_radii(ui, i, scale))
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Input:
-		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
+		paint_input(ui, i, &s, r, border, opacity, scale, out, ps)
 	case .Textarea:
-		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
+		paint_textarea(ui, i, &s, opacity, scale, out, ps)
 	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List:
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, &s, opacity, scale, out)
@@ -152,19 +211,19 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Slider:
 		paint_slider(ui, i, &s, opacity, scale, out)
 	}
-	if own_clip do pop_clip(out, clip_stack)
+	if own_clip do pop_clip(out, ps)
 
 	if i == ui.root {
-		for l in layers do if ui.nodes[l].style.z_index < 0 do paint_layer(ui, l, scale, out, clip_stack)
+		for l in layers do if ui.nodes[l].style.z_index < 0 do paint_layer(ui, l, scale, out, ps)
 	}
 
-	// A scroll container clips its children to its padding box.
+	// A scroll container clips its children to its (rounded) padding box.
 	clipping := clips(ui, i) && ui.nodes[i].first_child != 0
-	if clipping do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
+	if clipping do push_clip(out, ps, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}, padding_radii(ui, i, scale))
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, clip_stack) // layers paint on their own
+		if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, ps) // layers paint on their own
 	}
-	if clipping do pop_clip(out, clip_stack)
+	if clipping do pop_clip(out, ps)
 	if seen && (clips(ui, i) || ui.nodes[i].kind == .Textarea) do paint_scrollbars(ui, i, opacity, scale, out)
 
 	// The outline goes around the border box, over the node's content, and
@@ -210,7 +269,7 @@ paint_shadows :: proc(s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, o
 // An input: selection, value (or placeholder), IME composition underline and
 // caret, clipped to the content box and scrolled to keep the caret in view.
 @(private)
-paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
+paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	pad := s.padding * scale
 	content := Rect {
 		r.x + border[3] + pad[3],
@@ -234,8 +293,8 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
 
-	push_clip(out, clip_stack, content)
-	defer pop_clip(out, clip_stack)
+	push_clip(out, ps, content)
+	defer pop_clip(out, ps)
 
 	anchor := int(ui.nodes[i].anchor)
 	if focused && ui.preedit == "" && anchor != caret && s.accent_color[3] > 0 {
@@ -272,10 +331,10 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 // browsers, scrolled text shows through the padding (clipped at the padding
 // box, not the content box).
 @(private)
-paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
+paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	r, b := ui.nodes[i].rect, s.border_width
-	push_clip(out, clip_stack, scaled(Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, scale))
-	defer pop_clip(out, clip_stack)
+	push_clip(out, ps, scaled(Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, scale))
+	defer pop_clip(out, ps)
 
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
@@ -525,9 +584,17 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 		case Draw_Clip:
 			if d.on {
 				raster.set_clip(&canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})
+				if d.shaped {
+					raster.set_clip_shape(&canvas, raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h}, d.radii, d.xf)
+				} else {
+					raster.clear_clip_shape(&canvas)
+				}
 			} else {
 				raster.clear_clip(&canvas)
+				raster.clear_clip_shape(&canvas)
 			}
+		case Draw_Transform:
+			raster.set_transform(&canvas, d.m)
 		case Draw_Shadow:
 			raster.fill_shadow(&canvas, raster.Shadow_Box {
 				shape = raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h},

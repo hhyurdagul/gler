@@ -237,8 +237,9 @@ list does.
 - **Scroll containers** (`overflow` not `visible`): layout places content as
   if unscrolled, then a pass clamps each `scroll` offset to the content's
   extent and shifts descendants, so rects stay in window coordinates. Paint
-  keeps a clip stack (nested clips intersect; renderers only see the current
-  absolute clip). Hit testing skips clipped content. The wheel
+  keeps a clip stack (nested clips intersect; renderers see the window
+  bounds of the current clip plus the innermost rounded or rotated clip
+  shape). Hit testing skips clipped content, rounded corners too. The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
   can move; PageUp/PageDown the one around the focus; focus and `click`
   scroll their target into view. Snapshots compare unscrolled rects, so a
@@ -252,11 +253,22 @@ list does.
 - **Cursor**: `cursor_at(ui, pos)` resolves CSS `cursor` (auto by content);
   the window sets the SDL system cursor when it changes; `pick` reports it.
 - **Positioning** (`position.odin`): absolute/fixed boxes leave the flex flow
-  and are placed in their containing block after their parent's flow. One
-  "clip chain" (`clip_parent`: parent, containing block, or none) drives
-  clipping, scrolling (`scrolled`), visibility and hit testing, which is what
-  lets a fixed dropdown escape a scroll container. Layers (positioned boxes)
-  are flat, sorted by z-index, painted after the flow and hit first.
+  and are placed in their containing block (the nearest positioned or
+  transformed ancestor; a fixed box's only a transformed one) after their
+  parent's flow. One "clip chain" (`clip_parent`: parent, containing block,
+  or none) drives clipping, scrolling (`scrolled`), visibility and hit
+  testing, which is what lets a fixed dropdown escape a scroll container.
+  Layers (positioned boxes) are flat, sorted by z-index, painted after the
+  flow and hit first.
+- **Transforms** (`transform.odin`): a node's matrix (`node_matrix`: origin,
+  translate, rotate, scale, the list) maps its layout box into its parent's
+  space; layout never sees it. Paint carries the product down the tree as a
+  `Draw_Transform` command (layers start from their ancestors' product);
+  ink is the transformed bounds, so culling holds, and a style change that
+  only moves ink (transform, shadow, outline) reruns `ink_pass` without a
+  layout. Hit testing maps the point through each transformed node's
+  inverse; pointer handlers (text, sliders, scrollbars) use `to_local`, and
+  `click`/`hover` aim at the transformed center (`to_screen`).
 - **Usability checks** (`check_usability`, the `check` command): covered
   controls, small targets, cut-off text, nodes off the window, WCAG AA text
   contrast on the composited background. They read the same layout, styles
@@ -359,17 +371,26 @@ ancestors' plus its own, computed in `compute_style`.
 
 Paint produces a flat draw list in physical pixels (`Draw_Rect` with
 per-corner radii, border and fill; `Draw_Glyph` alpha masks; `Draw_Clip`
-around an input's content; `Draw_Shadow` for box-shadows), from the layout
-times a scale: 1 for screenshots, the window's pixel density on screen.
-Rects snap to whole pixels, border and outline widths to whole device
-pixels (at least 1), glyphs are rasterized at the scaled size. Outlines are
-border-only rects painted after the node's children.
+for scroll containers and an input's content; `Draw_Shadow` for
+box-shadows; `Draw_Transform` setting the affine the next commands are
+drawn through), from the layout times a scale: 1 for screenshots, the
+window's pixel density on screen. Rects snap to whole pixels (in their
+local space), border and outline widths to whole device pixels (at least
+1), glyphs are rasterized at the scaled size. Outlines are border-only
+rects painted after the node's children.
 
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
+  Under a transform each primitive walks its transformed bounds and samples
+  at the pixel center mapped back to local space (glyph masks bilinearly),
+  the anti-aliasing ramp scaled by the transform; the untransformed path is
+  unchanged.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box, glyph, image or shadow is
-  a 136-byte instance (with its clip rect); the shader computes the same coverage as the
+  a 216-byte instance (15 vertex attributes) with its clip rect, its affine
+  and the shaped clip's (rect, radii, affine); the vertex stage transforms
+  the quad (one pixel larger for the edge ramp) and hands the inverses to
+  the fragment stage, which computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like

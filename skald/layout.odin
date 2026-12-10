@@ -67,6 +67,8 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 	n = &ui.nodes[i]
 	n.ink = {x0, y0, x1 - x0, y1 - y0}
+	// A transform moves all of it (in the parent's space).
+	if is_transformed(&n.style) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
 	return n.ink
 }
 

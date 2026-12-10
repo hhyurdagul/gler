@@ -125,7 +125,7 @@ fallback is reported once and the declaration is skipped.
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
-| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children to its padding box and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto` |
+| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Inside one rounded or rotated clip, an outer rounded or rotated clip cuts by its bounding box only |
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
 | `cursor` | `auto` `default` `pointer` `text` `move` `not-allowed` `wait` `progress` `crosshair` `ew-resize` `ns-resize` `nwse-resize` `nesw-resize` (`col-resize`, `e-resize`, `w-resize` = ew; `row-resize`, `n-resize`, `s-resize` = ns) `none` | The system cursor over the node. `auto`: text over enabled fields and selectable text, the arrow elsewhere. Inherited |
@@ -137,6 +137,9 @@ fallback is reported once and the declaration is skipped.
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii. Color defaults to `currentcolor`. Not part of layout |
+| `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Skald's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
+| `transform-origin` | 1–2 of `left` `center` `right` `top` `bottom`, length, % | Default `50% 50%`; 2D only |
+| `translate`, `rotate`, `scale` | `none` \| `x [y]`; `none` \| angle; `none` \| `x [y]` | Applied before `transform`, in that order (CSS); 2D only |
 | `text-overflow` | `clip` \| `ellipsis` | On a box with `overflow` other than `visible` (which also clips its own text): a line wider than the content box is cut at its edge, or with `ellipsis` at the last grapheme that leaves room for "…" (the line then starts at the left). Use with `white-space: pre` for one-line labels. `check` does not report ellipsized text as cut off |
 | `transition` | items `[property \| all \| none] [duration] [easing] [delay]`, comma-separated | Shorthand for the four below (see Transitions) |
 | `transition-property` | `all` \| `none` \| property names, comma-separated | Which properties animate; a shorthand name covers its longhands (initial `all`) |
@@ -279,7 +282,5 @@ DRIVING.md). No transition events reach the app.
 
 `animation`,
 grid,
-`transform`,
 `background-image`, `::placeholder` and other
-pseudo-elements (use `:placeholder-shown`), rounded clipping (scroll
-containers clip to a rectangle), custom cursor images.
+pseudo-elements (use `:placeholder-shown`), custom cursor images.

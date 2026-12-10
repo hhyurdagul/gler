@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import raster "raster"
 
 // Scroll containers: nodes whose `overflow` is not `visible` clip their
 // content to their padding box and offset it by `scroll`. Layout places the
@@ -30,6 +31,30 @@ padding_box :: proc(ui: ^UI, i: u32) -> Rect {
 	r := ui.nodes[i].rect
 	b := ui.nodes[i].style.border_width
 	return Rect{r.x + b[3], r.y + b[0], max(0, r.w - b[1] - b[3]), max(0, r.h - b[0] - b[2])}
+}
+
+// The inner radii of node `i`'s padding box (its border radius less its
+// borders, as CSS clips), at `scale`.
+@(private)
+padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> [4]f32 {
+	s := &ui.nodes[i].style
+	if s.radius == {} do return {}
+	r := scaled(ui.nodes[i].rect, scale)
+	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = s.radius * scale, border = s.border_width * scale}).inner_radii
+}
+
+// Whether `p` is inside the rounded rect `r` (corner radii clamped as CSS).
+@(private)
+inside_rounded :: proc(r: Rect, radii: [4]f32, p: [2]f32) -> bool {
+	if p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h do return false
+	rad := raster.clamp_radii(radii, r.w, r.h)
+	corners := [4][2]f32{{r.x + rad[0], r.y + rad[0]}, {r.x + r.w - rad[1], r.y + rad[1]}, {r.x + r.w - rad[2], r.y + r.h - rad[2]}, {r.x + rad[3], r.y + r.h - rad[3]}}
+	for c, k in corners {
+		dx := p.x - c.x if (k == 1 || k == 2) else c.x - p.x
+		dy := p.y - c.y if (k == 2 || k == 3) else c.y - p.y
+		if dx > 0 && dy > 0 && dx * dx + dy * dy > rad[k] * rad[k] do return false
+	}
+	return true
 }
 
 @(private)

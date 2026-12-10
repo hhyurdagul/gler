@@ -4,11 +4,12 @@ import "core:slice"
 
 // CSS positioning. `relative` shifts a box (and its subtree) by its insets
 // after layout. `absolute` takes it out of the flex flow and places it in its
-// containing block, the padding box of the nearest positioned ancestor (the
-// window when there is none); `fixed` places it in the window. An absolute
-// box is clipped and scrolled only by its containing block and the
-// containing block's ancestors; a fixed box by nothing (so a dropdown can
-// leave a scroll container).
+// containing block, the padding box of the nearest positioned or transformed
+// ancestor (the window when there is none); `fixed` places it in the window,
+// or in its nearest transformed ancestor (CSS). An absolute box is clipped
+// and scrolled only by its containing block and the containing block's
+// ancestors; a fixed box by nothing but a transformed containing block's (so
+// a dropdown can leave a scroll container).
 //
 // Stacking (simplified from CSS): absolute and fixed boxes, and relative ones
 // with a z-index, are layers. Layers paint after the normal flow in
@@ -21,12 +22,14 @@ out_of_flow :: #force_inline proc(s: ^Style) -> bool {
 	return s.position == .Absolute || s.position == .Fixed
 }
 
-// The node whose padding box positions node `i` (absolute), 0 for the window.
+// The node whose padding box positions node `i` (absolute or fixed), 0 for
+// the window.
 @(private)
 containing_block :: proc(ui: ^UI, i: u32) -> u32 {
-	if ui.nodes[i].style.position == .Fixed do return 0
+	fixed := ui.nodes[i].style.position == .Fixed
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
-		if ui.nodes[a].style.position != .Static || a == ui.root do return a
+		s := &ui.nodes[a].style
+		if is_transformed(s) || (!fixed && (s.position != .Static || a == ui.root)) do return a
 	}
 	return 0
 }
@@ -37,7 +40,7 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 @(private)
 clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 	switch ui.nodes[i].style.position {
-	case .Fixed:    return 0
+	case .Fixed:    return containing_block(ui, i)
 	case .Absolute: return containing_block(ui, i)
 	case .Static, .Relative:
 	}
@@ -72,13 +75,13 @@ layer_order :: proc(ui: ^UI) -> []u32 {
 	return out[:]
 }
 
-// The clip a layer is drawn and hit within: its clip chain's padding boxes
-// and the window.
+// The clip a layer is drawn and hit within, in window coordinates: its clip
+// chain's padding boxes (the bounds of transformed ones) and the window.
 @(private)
 layer_clip :: proc(ui: ^UI, i: u32) -> Rect {
 	r := Rect{0, 0, ui.size.x, ui.size.y}
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
-		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
+		if clips(ui, a) do r = intersect(r, xf_bounds(full_xf(ui, a, 1), padding_box(ui, a)))
 	}
 	return r
 }

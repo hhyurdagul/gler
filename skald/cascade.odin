@@ -590,7 +590,11 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	transition_apply(ui, i, &style)
 	n := &ui.nodes[i]
-	if !same_layout(&n.style, &style) do ui.style_moved_layout = true
+	if !same_layout(&n.style, &style) {
+		ui.style_moved_layout = true
+	} else if !same_ink(&n.style, &style) {
+		ui.style_moved_ink = true
+	}
 	n.style = style
 	n.restyle, n.restyle_below = false, false
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -640,4 +644,14 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.font_style == b.font_style && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
 		a.position == b.position && a.inset == b.inset
+}
+
+// Whether two styles that lay out the same also reach as far when painted
+// (culling reads the ink: shadows, outlines, transforms).
+@(private)
+same_ink :: proc(a, b: ^Style) -> bool {
+	return a.outline_width == b.outline_width && a.outline_offset == b.outline_offset &&
+		a.shadow_count == b.shadow_count && a.shadows == b.shadows &&
+		a.transform == b.transform && a.translate == b.translate && a.rotate == b.rotate &&
+		a.scale == b.scale && a.transform_origin == b.transform_origin
 }

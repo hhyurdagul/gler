@@ -119,9 +119,10 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 :root { background: #20242c; color: #e8e8e8 }
 #root { padding: 12px; gap: 8px; align-items: flex-start }
 #card { width: 180px; height: 70px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4px 24px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 0 6px 2px rgba(255, 255, 255, 0.5) }
-#ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px; box-shadow: 3px 3px 0 1px #ff4040 }
+#ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px; box-shadow: 3px 3px 0 1px #ff4040; transform: rotate(-8deg) scale(1.1) }
 #label { font-size: 20px }
-#list { height: 40px; width: 120px; overflow: auto; background: #303540; border: 1px solid #f0c040 }
+#tilt { font-size: 18px; transform: skewX(-12deg) rotate(3deg); text-decoration: underline }
+#list { height: 40px; width: 120px; overflow: auto; background: #303540; border: 1px solid #f0c040; border-radius: 10px; rotate: 4deg }
 .row { height: 16px; flex-shrink: 0; background: #c05050; border-radius: 4px; margin: 2px }
 `)
 	defer sk.destroy(ui)
@@ -129,13 +130,14 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.col(id = "card"),
 		sk.col(id = "ghost"),
 		sk.text("Skald GPU, AVA wavy", id = "label"),
+		sk.text("Tilted text", id = "tilt"),
 		sk.button("Press", Msg.Inc, id = "btn"),
 		sk.input(value = "a value much wider than the input box", id = "field"),
 		sk.col(id = "list", children = {sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row")}),
 	}))
-	// Rows cut by the list's top and bottom edges (nested clip with the input's).
+	// Rows cut by the list's rounded, rotated edges (nested clip with the input's).
 	list := sk.rect(ui, sk.find(ui, "list"))
-	sk.pointer_wheel(ui, {list.x + 10, list.y + 10}, {0, 13})
+	sk.pointer_wheel(ui, {list.x + list.w / 2, list.y + list.h / 2}, {0, 13})
 	// Focused (outline), part selected (accent highlight), scrolled and clipped.
 	field := sk.find(ui, "field")
 	sk.focus(ui, field)

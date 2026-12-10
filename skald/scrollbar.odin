@@ -100,9 +100,10 @@ scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, o
 		return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
 	}
 	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
+		p := to_local(ui, n, pos)
 		for ax in 0 ..< 2 {
 			track, thumb, shown := scrollbar_rects(ui, n, ax)
-			if shown && inside(track, pos) do return n, ax, inside(thumb, pos), true
+			if shown && inside(track, p) do return n, ax, inside(thumb, p), true
 		}
 	}
 	return
@@ -111,9 +112,10 @@ scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, o
 // A press on a bar: grab the thumb, or page toward the pointer on the track.
 // Returns true when the press was the bar's.
 @(private)
-scrollbar_press :: proc(ui: ^UI, pos: [2]f32) -> bool {
-	node, axis, on_thumb, ok := scrollbar_at(ui, pos)
+scrollbar_press :: proc(ui: ^UI, window_pos: [2]f32) -> bool {
+	node, axis, on_thumb, ok := scrollbar_at(ui, window_pos)
 	if !ok do return false
+	pos := to_local(ui, node, window_pos)
 	_, thumb, _ := scrollbar_rects(ui, node, axis)
 	thumb_start := thumb.y if axis == 1 else thumb.x
 	if on_thumb {
@@ -129,8 +131,9 @@ scrollbar_press :: proc(ui: ^UI, pos: [2]f32) -> bool {
 
 // Thumb drag: the thumb follows the pointer.
 @(private)
-scrollbar_drag :: proc(ui: ^UI, pos: [2]f32) {
+scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 	d := ui.scroll_drag
+	pos := to_local(ui, d.node, window_pos)
 	track, thumb, ok := scrollbar_rects(ui, d.node, d.axis)
 	if !ok do return
 	_, limit, _, _, _ := scroll_state(ui, d.node, d.axis)
@@ -155,9 +158,10 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	}
 	if scroller == 0 do return
 	box := padding_box(ui, scroller)
+	lp := to_local(ui, scroller, pos)
 	over: f32
-	if pos.y < box.y do over = pos.y - box.y
-	if pos.y > box.y + box.h do over = pos.y - (box.y + box.h)
+	if lp.y < box.y do over = lp.y - box.y
+	if lp.y > box.y + box.h do over = lp.y - (box.y + box.h)
 	if over == 0 do return
 	offset, _, _, _, _ := scroll_state(ui, scroller, 1)
 	set_scroll_offset(ui, scroller, 1, offset + clamp(over, -WHEEL_STEP, WHEEL_STEP))

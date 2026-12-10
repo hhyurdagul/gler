@@ -306,6 +306,12 @@ Style :: struct {
 	// then its own (CSS propagates them; each draws in its own color).
 	decorations:      [MAX_DECORATIONS]Decoration,
 	decoration_count: u8,
+	// transform.odin: individual transforms, then the list, about the origin.
+	transform:        Transform_List,
+	translate:        [2]Length, // Px or Percent of the border box; 0 0 = none
+	rotate:           f32,       // degrees
+	scale:            [2]f32,    // 1 1 = none
+	transform_origin: [2]Length, // Px or Percent from the border box's top-left
 	// transition-* lists (transition.odin); 0 = the initial value
 	transition_property: Anim_Ref,
 	transition_duration: Anim_Ref,
@@ -315,6 +321,30 @@ Style :: struct {
 
 MAX_SHADOWS :: 4
 MAX_DECORATIONS :: 4
+MAX_TRANSFORM_OPS :: 8
+
+// One transform function, normalized: translateX(a) is a Translate of (a, 0),
+// scaleY(s) a Scale of (1, s), skewX(a) a Skew of (a, 0).
+Transform_Op :: struct {
+	kind:  Transform_Kind,
+	units: [2]Length_Unit, // Translate: Px or Percent (of the border box) once computed
+	v:     [6]f32,         // Translate x y; Scale x y; Rotate deg; Skew x y deg; Matrix a b c d e f
+}
+
+Transform_Kind :: enum u8 {
+	None,
+	Translate,
+	Scale,
+	Rotate,
+	Skew,
+	Matrix,
+}
+
+// A `transform` value: functions applied left to right (0 = none).
+Transform_List :: struct {
+	ops:   [MAX_TRANSFORM_OPS]Transform_Op,
+	count: u8,
+}
 
 // CSS `font-style`. Without an italic face in the family, italic and oblique
 // are synthesized by slanting the upright glyphs.

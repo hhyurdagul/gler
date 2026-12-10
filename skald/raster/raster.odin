@@ -12,12 +12,71 @@ Rect :: struct {
 }
 
 // Pixels are premultiplied RGBA8, row-major, top-left origin. Drawing is
-// limited to the clip rectangle when one is set.
+// limited to the clip rectangle when one is set, and to the shaped clip (a
+// rounded rect in its own space) when one is set. Shapes are given in local
+// coordinates that `xf` maps to canvas pixels.
 Canvas :: struct {
-	w, h:    int,
-	pixels:  [][4]u8,
-	clip:    [4]int, // x0, y0, x1, y1 (exclusive)
-	clipped: bool,
+	w, h:        int,
+	pixels:      [][4]u8,
+	clip:        [4]int, // x0, y0, x1, y1 (exclusive)
+	clipped:     bool,
+	xf, inv:     Affine, // local → canvas px, and back
+	k:           f32,    // canvas px per local unit
+	moved:       bool,   // xf is not the identity
+	singular:    bool,   // xf flattens everything: nothing draws
+	shaped:      bool,
+	shape:       Rect,
+	shape_radii: [4]f32,
+	shape_inv:   Affine,
+	shape_k:     f32,
+}
+
+// Maps what is drawn next from local coordinates to canvas pixels.
+set_transform :: proc(c: ^Canvas, m: Affine) {
+	inv, ok := affine_invert(m)
+	c.xf, c.inv, c.singular = m, inv, !ok
+	c.moved = m != IDENTITY
+	c.k = affine_scale(m) if ok else 1
+}
+
+// Also limits drawing to the rounded rect `r` in the space `xf` maps to
+// canvas pixels (anti-aliased like a box's edge).
+set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: [4]f32, xf: Affine) {
+	inv, ok := affine_invert(xf)
+	if !ok do inv = {}
+	c.shaped, c.shape, c.shape_radii, c.shape_inv, c.shape_k = true, r, clamp_radii(radii, r.w, r.h), inv, affine_scale(xf) if ok else 1
+}
+
+clear_clip_shape :: proc(c: ^Canvas) {
+	c.shaped = false
+}
+
+// The local point drawn at canvas point (px, py).
+@(private)
+local :: #force_inline proc(c: ^Canvas, px, py: f32) -> [2]f32 {
+	if !c.moved do return {px, py}
+	return affine_apply(c.inv, px, py)
+}
+
+// How much of canvas point (px, py) the shaped clip lets through.
+@(private)
+clip_mask :: #force_inline proc(c: ^Canvas, px, py: f32) -> f32 {
+	if !c.shaped do return 1
+	p := affine_apply(c.shape_inv, px, py)
+	return coverage_k(c.shape, c.shape_radii, p.x, p.y, c.shape_k)
+}
+
+// The canvas pixels local rect `r` may touch, within the drawable area (one
+// more pixel around a transformed rect, for its anti-aliased edge).
+@(private)
+span :: proc(c: ^Canvas, r: Rect) -> (x0, y0, x1, y1: int) {
+	b := r
+	if c.moved {
+		b = affine_bounds(c.xf, r)
+		b = Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}
+	}
+	cx0, cy0, cx1, cy1 := drawable(c)
+	return max(int(math.floor(b.x)), cx0), max(int(math.floor(b.y)), cy0), min(int(math.ceil(b.x + b.w)), cx1), min(int(math.ceil(b.y + b.h)), cy1)
 }
 
 // Limits drawing to `r`, rounded out to whole pixels.
@@ -48,7 +107,7 @@ Box :: struct {
 }
 
 make_canvas :: proc(w, h: int, clear: [4]u8 = {0, 0, 0, 0}, allocator := context.allocator) -> Canvas {
-	c := Canvas{w = w, h = h, pixels = make([][4]u8, w * h, allocator)}
+	c := Canvas{w = w, h = h, pixels = make([][4]u8, w * h, allocator), xf = IDENTITY, inv = IDENTITY, k = 1}
 	p := premultiply(clear, 1)
 	px := [4]u8{u8(p[0] * 255 + 0.5), u8(p[1] * 255 + 0.5), u8(p[2] * 255 + 0.5), u8(p[3] * 255 + 0.5)}
 	for &dst in c.pixels do dst = px
@@ -86,7 +145,7 @@ box_geometry :: proc(b: Box) -> Box_Geometry {
 
 fill_box :: proc(c: ^Canvas, b: Box) {
 	r := b.rect
-	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 do return
+	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 || c.singular do return
 	has_border := b.border != {} && b.border_color[3] > 0
 	if b.fill[3] == 0 && !has_border do return
 
@@ -96,40 +155,60 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 	fill := premultiply(b.fill, b.opacity)
 	border := premultiply(b.border_color, b.opacity)
 
-	cx0, cy0, cx1, cy1 := drawable(c)
-	x0 := max(int(math.floor(r.x)), cx0)
-	y0 := max(int(math.floor(r.y)), cy0)
-	x1 := min(int(math.ceil(r.x + r.w)), cx1)
-	y1 := min(int(math.ceil(r.y + r.h)), cy1)
+	x0, y0, x1, y1 := span(c, r)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
-			cov_out := coverage(r, outer_r, px, py)
+			p := local(c, px, py)
+			cov_out := coverage_k(r, outer_r, p.x, p.y, c.k)
 			if cov_out <= 0 do continue
 			cov_in := cov_out
 			if has_border {
 				cov_in = 0
-				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage(inner, inner_r, px, py), cov_out)
+				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage_k(inner, inner_r, p.x, p.y, c.k), cov_out)
 			}
 			// Fill and border meet without a seam: composite them first, then
 			// blend once (the GPU shader does the same).
 			src := fill * cov_in + border * (cov_out - cov_in)
-			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, 1)
+			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, clip_mask(c, px, py))
 		}
 	}
 }
 
-// Composites an 8-bit alpha mask tinted with `color` at integer position (x, y).
+// Composites an 8-bit alpha mask tinted with `color` at integer local
+// position (x, y); a transformed mask is sampled bilinearly.
 blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32) {
+	if c.singular do return
 	col := premultiply(color, opacity)
+	if c.moved {
+		x0, y0, x1, y1 := span(c, Rect{f32(x), f32(y), f32(w), f32(h)})
+		at :: proc(mask: []u8, w, h, mx, my: int) -> f32 {
+			if mx < 0 || my < 0 || mx >= w || my >= h do return 0
+			return f32(mask[my * w + mx])
+		}
+		for cy in y0 ..< y1 {
+			for cx in x0 ..< x1 {
+				p := local(c, f32(cx) + 0.5, f32(cy) + 0.5)
+				u, v := p.x - f32(x) - 0.5, p.y - f32(y) - 0.5
+				ux, vy := math.floor(u), math.floor(v)
+				fx, fy := u - ux, v - vy
+				mx, my := int(ux), int(vy)
+				top := at(mask, w, h, mx, my) * (1 - fx) + at(mask, w, h, mx + 1, my) * fx
+				bottom := at(mask, w, h, mx, my + 1) * (1 - fx) + at(mask, w, h, mx + 1, my + 1) * fx
+				a := (top * (1 - fy) + bottom * fy) / 255
+				if a > 0 do blend(&c.pixels[cy * c.w + cx], col, a * clip_mask(c, f32(cx) + 0.5, f32(cy) + 0.5))
+			}
+		}
+		return
+	}
 	cx0, cy0, cx1, cy1 := drawable(c)
 	for my in max(0, cy0 - y) ..< min(h, cy1 - y) {
 		row := (y + my) * c.w
 		for mx in max(0, cx0 - x) ..< min(w, cx1 - x) {
 			a := mask[my * w + mx]
 			if a == 0 do continue
-			blend(&c.pixels[row + x + mx], col, f32(a) / 255)
+			blend(&c.pixels[row + x + mx], col, f32(a) / 255 * clip_mask(c, f32(x + mx) + 0.5, f32(y + my) + 0.5))
 		}
 	}
 }
@@ -144,26 +223,24 @@ Image :: struct {
 // clamped like a box's), times `opacity`. Bilinear between pixel centers,
 // edges clamped; the GPU shader samples the same way.
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opacity: f32) {
-	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 do return
+	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
-	cx0, cy0, cx1, cy1 := drawable(c)
-	x0 := max(int(math.floor(max(dest.x, mask.x))), cx0)
-	y0 := max(int(math.floor(max(dest.y, mask.y))), cy0)
-	x1 := min(int(math.ceil(min(dest.x + dest.w, mask.x + mask.w))), cx1)
-	y1 := min(int(math.ceil(min(dest.y + dest.h, mask.y + mask.h))), cy1)
+	lx, ly := max(dest.x, mask.x), max(dest.y, mask.y)
+	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(dest.x + dest.w, mask.x + mask.w) - lx, min(dest.y + dest.h, mask.y + mask.h) - ly})
 	iw, ih := f32(img.w), f32(img.h)
 	sx, sy := iw / dest.w, ih / dest.h
 	o := clamp(opacity, 0, 1) / 255
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
-		v := clamp((py - dest.y) * sy, 0.5, ih - 0.5) - 0.5
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
-			cov := coverage(mask, rad, px, py) * coverage(dest, {}, px, py)
+			p := local(c, px, py)
+			cov := coverage_k(mask, rad, p.x, p.y, c.k) * coverage_k(dest, {}, p.x, p.y, c.k)
 			if cov <= 0 do continue
-			u := clamp((px - dest.x) * sx, 0.5, iw - 0.5) - 0.5
+			u := clamp((p.x - dest.x) * sx, 0.5, iw - 0.5) - 0.5
+			v := clamp((p.y - dest.y) * sy, 0.5, ih - 0.5) - 0.5
 			src := sample(img, u, v) * o
-			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, cov)
+			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, cov * clip_mask(c, px, py))
 		}
 	}
 }
@@ -259,6 +336,12 @@ clamp_radii :: proc(r: [4]f32, w, h: f32) -> [4]f32 {
 // mapped to a 1px anti-aliasing ramp.
 @(private)
 coverage :: #force_inline proc(r: Rect, radii: [4]f32, px, py: f32) -> f32 {
+	return coverage_k(r, radii, px, py, 1)
+}
+
+// The same where one local unit spans `k` canvas px (a transformed box).
+@(private)
+coverage_k :: #force_inline proc(r: Rect, radii: [4]f32, px, py, k: f32) -> f32 {
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
@@ -272,7 +355,7 @@ coverage :: #force_inline proc(r: Rect, radii: [4]f32, px, py: f32) -> f32 {
 	dy := abs(qy) - hh + rad
 	outside := math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0))
 	d := min(max(dx, dy), 0) + outside - rad
-	return clamp(0.5 - d, 0, 1)
+	return clamp(0.5 - d * k, 0, 1)
 }
 
 // A box-shadow (see fill_shadow).
@@ -292,7 +375,7 @@ Shadow_Box :: struct {
 // computes the same function.
 fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 	col := premultiply(s.color, s.opacity)
-	if col[3] <= 0 do return
+	if col[3] <= 0 || c.singular do return
 	area := s.box
 	if !s.inset {
 		g := 3 * s.sigma + 1
@@ -300,32 +383,30 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 	}
 	shape_r := clamp_radii(s.radii, max(s.shape.w, 0), max(s.shape.h, 0))
 	box_r := clamp_radii(s.box_radii, s.box.w, s.box.h)
-	cx0, cy0, cx1, cy1 := drawable(c)
-	x0 := max(int(math.floor(area.x)), cx0)
-	y0 := max(int(math.floor(area.y)), cy0)
-	x1 := min(int(math.ceil(area.x + area.w)), cx1)
-	y1 := min(int(math.ceil(area.y + area.h)), cy1)
+	x0, y0, x1, y1 := span(c, area)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
-			a := blurred_box(s.shape, shape_r, s.sigma, px, py)
+			p := local(c, px, py)
+			a := blurred_box(s.shape, shape_r, s.sigma, p.x, p.y, c.k)
 			if s.inset {
-				a = (1 - a) * coverage(s.box, box_r, px, py)
+				a = (1 - a) * coverage_k(s.box, box_r, p.x, p.y, c.k)
 			} else {
-				a *= 1 - coverage(s.box, box_r, px, py)
+				a *= 1 - coverage_k(s.box, box_r, p.x, p.y, c.k)
 			}
-			if a > 0 do blend(&c.pixels[y * c.w + x], col, a)
+			if a > 0 do blend(&c.pixels[y * c.w + x], col, a * clip_mask(c, px, py))
 		}
 	}
 }
 
 // Coverage of rounded box `r` blurred by a Gaussian of `sigma` at (px, py):
 // exact along x (erf), 4 samples within 3 sigma along y, the corner radius
-// of the quadrant the point is in (Evan Wallace's rounded-box shadow).
-blurred_box :: proc(r: Rect, radii: [4]f32, sigma, px, py: f32) -> f32 {
+// of the quadrant the point is in (Evan Wallace's rounded-box shadow). A
+// sharp one has a box's edge ramp, `k` canvas px per unit.
+blurred_box :: proc(r: Rect, radii: [4]f32, sigma, px, py: f32, k: f32 = 1) -> f32 {
 	if r.w <= 0 || r.h <= 0 do return 0
-	if sigma < 0.01 do return coverage(r, radii, px, py)
+	if sigma < 0.01 do return coverage_k(r, radii, px, py, k)
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)

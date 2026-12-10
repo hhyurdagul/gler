@@ -418,10 +418,11 @@ nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
 	return len(line)
 }
 
-// Byte offset in the node's text nearest to window point `pos`. Past the end
-// of a wrapped line it stays on that line.
+// Byte offset in the node's text nearest to window point `window_pos`. Past
+// the end of a wrapped line it stays on that line.
 @(private)
-offset_at :: proc(ui: ^UI, i: u32, pos: [2]f32) -> int {
+offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
+	pos := to_local(ui, i, window_pos)
 	text := field_text(ui, i)
 	at: int
 	if ui.nodes[i].kind == .Input {

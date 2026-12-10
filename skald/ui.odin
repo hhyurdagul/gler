@@ -92,6 +92,7 @@ UI :: struct {
 	transitions:    [dynamic]Running_Transition,
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
+	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
 	app:            rawptr, // `loop`'s copy of the app value
 	app_size:       int,
 	app_handle:     App_Handler,
@@ -269,8 +270,10 @@ update :: proc(ui: ^UI) -> bool {
 			restyle_nodes(ui)
 			layout_tree(ui)
 		}
+	} else if ui.style_moved_ink {
+		ink_pass(ui, ui.root)
 	}
-	ui.style_moved_layout = false
+	ui.style_moved_layout, ui.style_moved_ink = false, false
 	scroll_inputs(ui)
 	ui.dirty = {}
 	ui.frame += 1

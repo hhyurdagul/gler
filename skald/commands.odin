@@ -162,7 +162,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		r := ui.nodes[node.index].rect
 		begin_pending(ui, origin, "moved")
-		pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+		pointer_move(ui, to_screen(ui, node.index, {r.x + r.w / 2, r.y + r.h / 2}))
 		return {}, true
 
 	case "move", "down", "up":
