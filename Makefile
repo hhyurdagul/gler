@@ -5,7 +5,7 @@ BUILD := build
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test counter todo smoke web clean
+.PHONY: all check test counter todo widgets smoke web clean
 
 all: check test
 
@@ -14,6 +14,7 @@ check:
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/todo $(VET)
+	$(ODIN) check examples/widgets $(VET)
 
 test:
 	$(ODIN) test tests $(VET) -define:ODIN_TEST_FANCY=false
@@ -26,11 +27,16 @@ todo:
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/todo -out:$(BUILD)/todo $(VET) -debug $(RPATH)
 
+widgets:
+	@mkdir -p $(BUILD)
+	$(ODIN) build examples/widgets -out:$(BUILD)/widgets $(VET) -debug $(RPATH)
+
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
-smoke: counter todo
+smoke: counter todo widgets
 	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter >/dev/null
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
+	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
 # (?app=todo: todo.wasm). Serve the folder over HTTP, e.g.

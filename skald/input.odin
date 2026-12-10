@@ -111,6 +111,10 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
+	// A radio or tab is chosen when pressed and released on it.
+	if press != 0 && press == hit {
+		if g := choice_group(ui, press); g != 0 do choose_choice(ui, g, item_index(ui, press))
+	}
 	// A dropdown opens (or closes) when pressed and released on it.
 	if press != 0 && press == hit && ui.nodes[press].kind == .Dropdown {
 		if ui.open_dropdown == press {
@@ -135,6 +139,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	}
 	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
 	if f != 0 && ui.nodes[f].kind == .Slider && slider_key(ui, f, key, mods) do return
+	if f != 0 && choice_group(ui, f) != 0 && choice_key(ui, f, key, mods) do return
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
 		return

@@ -1,0 +1,170 @@
+package skald
+
+import "core:fmt"
+
+// Radio groups and tabs (choice groups). The group node holds the options
+// and the chosen index (-1 = none, radio groups only); its items are real
+// nodes, `radio` children or the `tab` nodes of its `tab-list`, the chosen
+// one `:checked`, as is its `tab-panel`. The UA sheet hides panels that are
+// not checked. A click on an item, or
+// the arrow keys, choose it and report a Change event on the group. Each
+// group is one Tab stop: the chosen item, else its first enabled one (a
+// roving tab index, as in browsers); arrows move focus and choice together.
+
+@(private)
+build_radios :: proc(ui: ^UI, g: u32, desc: Desc) {
+	sel := int(ui.nodes[g].selected)
+	for o, k in desc.options do build(ui, g, Desc{kind = .Radio, text = o, checked = k == sel, disabled = desc.disabled})
+}
+
+@(private)
+build_tabs :: proc(ui: ^UI, g: u32, desc: Desc) {
+	fmt.assertf(len(desc.children) == 0 || len(desc.children) == len(desc.options), "skald: tabs need one panel per label (%d labels, %d panels)", len(desc.options), len(desc.children))
+	sel := int(ui.nodes[g].selected)
+	list := build(ui, g, Desc{kind = .Tab_List})
+	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel})
+	for p, k in desc.children do build(ui, g, Desc{kind = .Tab_Panel, checked = k == sel, children = []Desc{p}})
+}
+
+// The node holding group `g`'s items: the group, or its tab list.
+@(private)
+items_parent :: proc(ui: ^UI, g: u32) -> u32 {
+	return ui.nodes[g].first_child if ui.nodes[g].kind == .Tabs else g
+}
+
+// The group of item `i` (a radio or a tab), 0 for any other node.
+@(private)
+choice_group :: proc(ui: ^UI, i: u32) -> u32 {
+	p := ui.nodes[i].parent
+	if p == 0 do return 0
+	#partial switch ui.nodes[i].kind {
+	case .Radio:
+		if ui.nodes[p].kind == .Radio_Group do return p
+	case .Tab:
+		if g := ui.nodes[p].parent; ui.nodes[p].kind == .Tab_List && g != 0 && ui.nodes[g].kind == .Tabs do return g
+	}
+	return 0
+}
+
+// Position of item `i` among its siblings.
+@(private)
+item_index :: proc(ui: ^UI, i: u32) -> int {
+	k := 0
+	for c := ui.nodes[ui.nodes[i].parent].first_child; c != i; c = ui.nodes[c].next_sibling do k += 1
+	return k
+}
+
+// Item `k` of group `g`, 0 when there is none.
+@(private)
+choice_item :: proc(ui: ^UI, g: u32, k: int) -> u32 {
+	if k < 0 do return 0
+	j := 0
+	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if j == k do return c
+		j += 1
+	}
+	return 0
+}
+
+// Makes option `k` of group `g` current (-1: none): checks its item and a
+// tab's panel, unchecks the others.
+@(private)
+set_choice :: proc(ui: ^UI, g: u32, k: int) {
+	ui.nodes[g].selected = i32(k)
+	delete(ui.nodes[g].text, ui.allocator)
+	ui.nodes[g].text = clone(ui.nodes[g].options[k], ui.allocator) if k >= 0 else ""
+	j := 0
+	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		set_flag(ui, c, .Checked, j == k)
+		j += 1
+	}
+	if ui.nodes[g].kind == .Tabs {
+		j = 0
+		for c := ui.nodes[g].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].kind != .Tab_Panel do continue
+			set_flag(ui, c, .Checked, j == k)
+			j += 1
+		}
+	}
+	ui.dirty += {.Layout, .Paint}
+}
+
+@(private)
+set_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag, on: bool) {
+	if (flag in ui.nodes[i].flags) == on do return
+	if on {
+		ui.nodes[i].flags += {flag}
+	} else {
+		ui.nodes[i].flags -= {flag}
+	}
+	restyle(ui, i)
+}
+
+// The user chose option `k` of group `g`: reports a Change event when the
+// choice changed. Disabled groups and items cannot be chosen.
+@(private)
+choose_choice :: proc(ui: ^UI, g: u32, k: int) {
+	item := choice_item(ui, g, k)
+	if item == 0 || .Disabled in ui.nodes[g].flags || .Disabled in ui.nodes[item].flags do return
+	if int(ui.nodes[g].selected) == k do return
+	set_choice(ui, g, k)
+	append(&ui.events, Event{kind = .Change, node = handle(ui, g)})
+}
+
+// Whether item `i` is its group's Tab stop: the chosen item, else the first
+// one that can take focus. Nodes outside groups always are.
+@(private)
+is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
+	g := choice_group(ui, i)
+	if g == 0 do return true
+	if sel := choice_item(ui, g, int(ui.nodes[g].selected)); sel != 0 && focusable(ui, sel) do return sel == i
+	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if focusable(ui, c) do return c == i
+	}
+	return false
+}
+
+// Keys on a focused radio or tab. Arrows (Left/Right for tabs, any for
+// radios) move to the previous or next item that can take focus, wrapping,
+// and choose it; Home/End go to the first or last; Space (and Enter on a
+// tab) chooses the focused item. Returns true when used.
+@(private)
+choice_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
+	g := choice_group(ui, i)
+	if g == 0 || mods != {} do return false
+	n := 0
+	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling do n += 1
+	k := item_index(ui, i)
+	tabs := ui.nodes[g].kind == .Tabs
+	target, dir: int
+	#partial switch key {
+	case .Left:  target, dir = k - 1, -1
+	case .Right: target, dir = k + 1, 1
+	case .Up, .Down:
+		if tabs do return false
+		dir = -1 if key == .Up else 1
+		target = k + dir
+	case .Home:  target, dir = 0, 1
+	case .End:   target, dir = n - 1, -1
+	case .Space:
+		choose_choice(ui, g, k)
+		return true
+	case .Enter:
+		if !tabs do return false
+		choose_choice(ui, g, k)
+		return true
+	case:
+		return false
+	}
+	for _ in 0 ..< n {
+		t := (target % n + n) % n
+		if item := choice_item(ui, g, t); focusable(ui, item) {
+			set_focus(ui, item, true)
+			scroll_into_view(ui, item)
+			choose_choice(ui, g, t)
+			return true
+		}
+		target += dir
+	}
+	return true
+}

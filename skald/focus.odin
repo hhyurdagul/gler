@@ -86,7 +86,7 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 	order := make([dynamic]u32, context.temp_allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
 		if ui.nodes[i].style.display == .None do return
-		if focusable(ui, i) do append(out, i)
+		if focusable(ui, i) && is_tab_stop(ui, i) do append(out, i)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, out)
 	}
 	collect(ui, ui.root, &order)

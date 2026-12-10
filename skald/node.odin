@@ -298,16 +298,16 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	ui.nodes[i].action = desc.action
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
-	if desc.checked && is_checkable(desc.kind) do ui.nodes[i].flags += {.Checked}
+	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
 	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
-	if desc.kind == .Dropdown && len(desc.options) > 0 {
+	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {
 		options := make([]string, len(desc.options), ui.allocator)
 		for o, k in desc.options do options[k] = clone(o, ui.allocator)
 		ui.nodes[i].options = options
-		sel := clamp(desc.selected, 0, len(options) - 1)
+		sel := clamp(desc.selected, -1 if desc.kind == .Radio_Group else 0, len(options) - 1)
 		ui.nodes[i].selected = i32(sel)
 		delete(ui.nodes[i].text, ui.allocator)
-		ui.nodes[i].text = clone(options[sel], ui.allocator)
+		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
 	}
 	if desc.kind == .Slider {
 		ui.nodes[i].range = {desc.min, max(desc.min, desc.max)}
@@ -317,7 +317,11 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
 	append_child(ui, parent, i)
-	for child in desc.children do build(ui, i, child)
+	#partial switch desc.kind {
+	case .Radio_Group: build_radios(ui, i, desc)
+	case .Tabs:        build_tabs(ui, i, desc)
+	case:              for child in desc.children do build(ui, i, child)
+	}
 	restyle(ui, i)
 	restyle(ui, ui.nodes[i].prev_sibling) // no longer :last-child
 	ui.dirty += {.Layout}

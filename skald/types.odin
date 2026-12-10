@@ -21,6 +21,12 @@ Kind :: enum u8 {
 	Image,    // a PNG or JPEG
 	Option,   // an option in an open dropdown's popup
 	Slider,   // a value in a range, set by dragging its thumb or with arrow keys
+	Radio_Group, // a column of radios, one of which is checked
+	Radio,       // one choice of a radio group, with its label
+	Tabs,        // a tab list over panels; the checked tab's panel shows
+	Tab_List,    // the row of tabs (built by Skald)
+	Tab,         // one tab (built by Skald)
+	Tab_Panel,   // the panel of one tab (built by Skald around the app's)
 }
 
 KIND_NAMES := [Kind]string {
@@ -37,6 +43,12 @@ KIND_NAMES := [Kind]string {
 	.Image    = "image",
 	.Option   = "option",
 	.Slider   = "slider",
+	.Radio_Group = "radio-group",
+	.Radio       = "radio",
+	.Tabs        = "tabs",
+	.Tab_List    = "tab-list",
+	.Tab         = "tab",
+	.Tab_Panel   = "tab-panel",
 }
 
 // Text fields: the user edits their text.
@@ -51,22 +63,36 @@ is_checkable :: #force_inline proc(k: Kind) -> bool {
 	return k == .Checkbox || k == .Toggle
 }
 
+// Kinds drawn with an indicator before their label.
+@(private)
+has_indicator :: #force_inline proc(k: Kind) -> bool {
+	return is_checkable(k) || k == .Radio
+}
+
+// Radio groups and tabs: a group whose items (radios, tabs) are chosen.
+@(private)
+is_choice_group :: #force_inline proc(k: Kind) -> bool {
+	return k == .Radio_Group || k == .Tabs
+}
+
 // What a person operates: focusable, pressable, checked by `check`.
 @(private)
 is_control :: #force_inline proc(k: Kind) -> bool {
-	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider
+	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider || k == .Radio || k == .Tab
 }
 
-// Nodes whose `text` the tree shows (a field's value, a slider's value).
+// Nodes whose `text` the tree shows (a field's value, a slider's value, a
+// group's chosen option).
 @(private)
 shows_text :: #force_inline proc(k: Kind) -> bool {
-	return k == .Text || k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Option || k == .Slider
+	return k == .Text || k == .Button || is_field(k) || has_indicator(k) || k == .Dropdown || k == .Option || k == .Slider || k == .Tab || is_choice_group(k)
 }
 
-// Nodes that draw their `text` as text (a slider's value is only data).
+// Nodes that draw their `text` as text (a slider's value and a group's
+// chosen option are only data).
 @(private)
 paints_text :: #force_inline proc(k: Kind) -> bool {
-	return shows_text(k) && k != .Slider
+	return shows_text(k) && k != .Slider && !is_choice_group(k)
 }
 
 Length_Unit :: enum u8 {

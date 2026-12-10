@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -42,7 +42,7 @@ semantics. Anything not listed here is reported as an error with its
 | `:focus-within` | The focused node and its ancestors |
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder with `color`) |
-| `:checked` | A checked checkbox or toggle |
+| `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child` | Position among siblings |
 | `a b`, `a > b` | Descendant, child |
 | `a, b` | Selector list |
@@ -186,6 +186,20 @@ to the thumb, the text color at 30% alpha after it; the thumb is an
 `accent-color` disc with a white ring, about 1em across (`font-size`
 scales it). Set its length with `width`; the UA sheet gives it `width:
 160px` and `padding: 4px 0`, so it is 24px tall at 14px text.
+
+## Radio groups and tabs
+
+A `radio-group` is a column (`gap: 6px`) of `radio` nodes, each an indicator
+and its label; the chosen one is `:checked`: a ring unchecked, an opaque
+`accent-color` disc with a white dot checked. Lay the group out in a row
+with `flex-direction: row`.
+
+`tabs` is a column holding a `tab-list` row of `tab` nodes, then one
+`tab-panel` per tab around the app's panel. The chosen tab and its panel
+are `:checked`; the UA sheet hides panels that are not (`tab-panel {
+display: none }`, `tab-panel:checked { display: flex }`), underlines the
+chosen tab with a 2px bottom border and puts a 1px line under the list.
+Restyle any of them (`#settings tab:checked { ... }`).
 
 ## Images
 

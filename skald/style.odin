@@ -914,7 +914,7 @@ parse_color :: proc(c: Component) -> (Value, string) {
 
 initial_style :: proc(kind: Kind) -> Style {
 	return Style {
-		direction    = .Row if kind == .Row else .Column,
+		direction    = .Row if kind == .Row || kind == .Tab_List else .Column,
 		flex_shrink  = 1,
 		align_items  = .Stretch,
 		align_self   = .Auto,

@@ -1,0 +1,7 @@
+#root { flex: 1; padding: 20px; }
+#tabs { flex: 1; }
+#controls, #about { gap: 16px; }
+.field { gap: 12px; align-items: center; }
+.label { width: 64px; color: #5b616e; }
+#size { flex-direction: row; gap: 16px; }
+#summary { color: #5b616e; }

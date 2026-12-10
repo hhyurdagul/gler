@@ -26,9 +26,9 @@ and the Vulkan loader in the Nix store).
 |---|---|
 | `make check` | Type-check every package with `-vet -strict-style`, the core also for `js_wasm32` |
 | `make test` | Run `tests/` |
-| `make counter`, `make todo` | Build `build/counter`, `build/todo` (run without options: they open their window) |
+| `make counter`, `make todo`, `make widgets` | Build `build/counter`, `build/todo`, `build/widgets` (run without options: they open their window) |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
-| `make web` | Build both examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html` or `index.html?app=todo`; needs WebGPU) |
+| `make web` | Build the counter and todo for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html` or `index.html?app=todo`; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -44,8 +44,9 @@ window) and send commands with `./build/counter ctl COMMAND` until `ctl quit`
 one the user started too: every window app listens on its own socket by
 default and `ctl` finds it (`ctl list` when several run, then `--pid N`).
 Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
-`key primary+a backspace`), `fill SEL TEXT`, `choose SEL TEXT` (dropdowns);
-`examples/todo/smoke.txt` uses most of them.
+`key primary+a backspace`), `fill SEL TEXT`, `choose SEL TEXT` (dropdowns,
+radio groups, tabs), `slide SEL VALUE` (sliders); `examples/todo/smoke.txt`
+and `examples/widgets/smoke.txt` use most of them.
 
 ## Layout
 

@@ -83,11 +83,13 @@ list does.
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
-  `Option` (built by Skald inside an open dropdown), `Slider`. CSS type
-  selectors use the lowercase kind name.
+  `Option` (built by Skald inside an open dropdown), `Slider`,
+  `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
+  `Tab_Panel` nodes Skald builds for it. CSS type selectors use the
+  lowercase kind name, with `-` for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`;
+  `slider`, `radio_group`, `tabs`;
   `mount`/`add` turn them into nodes. Slice literals for children live on
   the caller's stack only for the duration of the call.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
@@ -124,6 +126,17 @@ list does.
   grabs it where it was pressed) and drags it until the release; each move
   that changes the value is a Change event (no separate input/change pair
   as in HTML).
+- **Radio groups and tabs** (`choice.odin`): `radio_group(options,
+  selected)` builds a `radio` per option; `tabs(labels, panels, selected)`
+  a `tab-list` of `tab`s and a `tab-panel` around each panel. The group
+  node holds the options and the choice (its text is the chosen option, so
+  `expect #size Large` works); the chosen item and panel carry the
+  `Checked` flag, which the UA sheet uses to show the panel. A click on an
+  item or arrow keys choose it (a Change event on the group);
+  `selected_index`/`set_selected` and the `choose` command work as for
+  dropdowns. Each group is one Tab stop (the chosen item, else the first
+  that can take focus); arrows move focus and choice together, as in
+  browsers.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.

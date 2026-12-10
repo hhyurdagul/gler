@@ -27,7 +27,7 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   type TEXT                type TEXT into the focused input or textarea
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
   fill SEL TEXT            focus the input or textarea SEL and replace its value with TEXT, as typed
-  choose SEL TEXT          choose the option TEXT of the dropdown SEL, as a person would
+  choose SEL TEXT          choose the option TEXT of the dropdown, radio group or tabs SEL, as a person would
   slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL               scroll SEL's first match into view
@@ -244,13 +244,20 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
 		i := node.index
-		if ui.nodes[i].kind != .Dropdown do return failed("%s is a %s, not a dropdown", node_key(ui, i), KIND_NAMES[ui.nodes[i].kind]), false
-		if !focusable(ui, i) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, i)), false
+		kind := ui.nodes[i].kind
+		if kind != .Dropdown && !is_choice_group(kind) do return failed("%s is a %s, not a dropdown, radio group or tabs", node_key(ui, i), KIND_NAMES[kind]), false
 		k, oerr := option_index(ui, i, args[1])
 		if oerr != "" do return failed("%s", oerr), false
+		// A dropdown is used itself; a group through the item for TEXT.
+		target := i if kind == .Dropdown else choice_item(ui, i, k)
+		if !focusable(ui, target) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, target)), false
 		begin_pending(ui, origin, "chosen")
-		focus(ui, node)
-		choose_option(ui, i, k)
+		focus(ui, handle(ui, target))
+		if kind == .Dropdown {
+			choose_option(ui, i, k)
+		} else {
+			choose_choice(ui, i, k)
+		}
 		return {}, true
 
 	case "slide":

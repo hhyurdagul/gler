@@ -68,6 +68,23 @@ option.selected { font-weight: 600; }
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }
 slider:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
+/* Radio groups and tabs (choice.odin). */
+radio-group { gap: 6px; }
+radio:disabled { opacity: 0.5; }
+radio:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
+tab-list { flex-shrink: 0; gap: 2px; border-bottom-width: 1px; border-style: solid; border-color: #c9ccd3; }
+tab {
+  padding: 8px 14px;
+  border-bottom-width: 2px;
+  border-style: solid;
+  border-color: transparent;
+  border-radius: 6px 6px 0 0;
+}
+tab:hover { background-color: rgba(128, 128, 128, 0.12); }
+tab:checked { border-color: #2f6fed; font-weight: 600; }
+tab:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+tab-panel { display: none; flex-grow: 1; padding-top: 12px; }
+tab-panel:checked { display: flex; }
 /* The window's title bar (titlebar.odin): on the app's own background, in
    its text color, so it matches any theme without app CSS. */
 #titlebar {

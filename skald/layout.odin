@@ -67,7 +67,7 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 
 @(private)
 is_container :: #force_inline proc(k: Kind) -> bool {
-	return k == .Root || k == .Col || k == .Row
+	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel
 }
 
 // Padding plus border, horizontal and vertical.
@@ -222,7 +222,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 			return w, w
 		}
 		w, min_w: f32
-		if ui.nodes[i].text != "" || !is_checkable(kind) do w, min_w = text_widths(ui, ui.nodes[i].text, s)
+		if ui.nodes[i].text != "" || !has_indicator(kind) do w, min_w = text_widths(ui, ui.nodes[i].text, s)
 		return w + offset, min_w + offset
 	}
 	if kind == .Image {
@@ -239,7 +239,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		_, _, _, line_h := text_face(ui, s)
 		return line_h, line_h
 	}
-	if is_checkable(kind) do h = max(h if ui.nodes[i].text != "" else 0, indicator_size(ui, i).y)
+	if has_indicator(kind) do h = max(h if ui.nodes[i].text != "" else 0, indicator_size(ui, i).y)
 	return h, h
 }
 

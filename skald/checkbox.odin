@@ -22,7 +22,7 @@ indicator_size :: proc(ui: ^UI, i: u32) -> [2]f32 {
 // Where the label starts, from the content box's left edge.
 @(private)
 label_offset :: proc(ui: ^UI, i: u32) -> f32 {
-	if !is_checkable(ui.nodes[i].kind) do return 0
+	if !has_indicator(ui.nodes[i].kind) do return 0
 	return indicator_size(ui, i).x + (CHECK_GAP if ui.nodes[i].text != "" else 0)
 }
 
@@ -55,6 +55,21 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 		d := size.y - 4
 		knob := Rect{box.x + (box.w - d - 2 if on else 2), box.y + 2, d, d}
 		append(out, Draw_Rect{rect = snap(scaled(knob, scale)), radii = d * scale / 2, fill = {255, 255, 255, 255}, opacity = opacity})
+		return
+	}
+	if ui.nodes[i].kind == .Radio {
+		// A ring; checked, an accent disc with a white dot.
+		if !on {
+			edge := ink
+			edge[3] = u8(f32(ink[3]) * 0.6)
+			w := max(1, math.floor(1.5 * scale))
+			append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, border = {w, w, w, w}, border_color = edge, opacity = opacity})
+			return
+		}
+		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, fill = accent, opacity = opacity})
+		d := math.round(size.y * 0.4)
+		dot := Rect{box.x + (box.w - d) / 2, box.y + (box.h - d) / 2, d, d}
+		append(out, Draw_Rect{rect = snap(scaled(dot, scale)), radii = d * scale / 2, fill = {255, 255, 255, 255}, opacity = opacity})
 		return
 	}
 	radius := math.round(size.y * 0.22) * scale

@@ -107,15 +107,15 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 
 	switch ui.nodes[i].kind {
-	case .Text, .Button, .Option:
+	case .Text, .Button, .Option, .Tab:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Input:
 		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
 	case .Textarea:
 		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
-	case .Root, .Col, .Row:
-	case .Checkbox, .Toggle:
+	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel:
+	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Dropdown:

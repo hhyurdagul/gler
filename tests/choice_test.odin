@@ -1,0 +1,105 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+
+@(private = "file")
+SIZES := []string{"Small", "Medium", "Large"}
+
+@(test)
+radio_group_by_mouse_keyboard_and_command :: proc(t: ^testing.T) {
+	commands := `
+expect #size "Medium"
+expect "#size radio:checked" "Medium"
+click "#size/radio[2]"
+expect #size "Large"
+key down
+expect #size "Small"
+key up
+expect #size "Large"
+key tab
+expect #after:focus
+key shift+tab
+expect "#size radio:focus" "Large"
+choose #size "Medium"
+expect "#size radio:focus" "Medium"
+choose #size "Huge"
+`
+	ui := sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "size.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("Before", Msg.Inc, id = "before"),
+		sk.radio_group(SIZES, selected = 1, id = "size"),
+		sk.button("After", Msg.Inc, id = "after"),
+		sk.radio_group(SIZES, id = "off", disabled = true),
+	}))
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	changes := 0
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Change && ev.node == sk.find(ui, "size") do changes += 1
+	testing.expect_value(t, sk.run_failure(ui), `size.txt:16: choose #size "Huge": #size has no option "Huge" (options: ["Small", "Medium", "Large"])`)
+	// click, down (wrapping to Small), up (back to Large), choose Medium.
+	testing.expect_value(t, changes, 4)
+	testing.expect_value(t, sk.selected_index(ui, sk.find(ui, "size")), 1)
+
+	// Disabled: nothing chosen by clicks or the command.
+	off := sk.find(ui, "off")
+	r := sk.rect(ui, sk.children(ui, off)[0])
+	sk.pointer_down(ui, {r.x + 5, r.y + r.h / 2})
+	sk.pointer_up(ui, {r.x + 5, r.y + r.h / 2})
+	testing.expect_value(t, sk.selected_index(ui, off), 0)
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+
+	// The app clears it; the tree shows the group's choice and the checked radio.
+	size := sk.find(ui, "size")
+	sk.set_selected(ui, size, -1)
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `radio-group #size "" [`) && !strings.contains(tree, `"Medium" checked`), "tree:\n%s", tree)
+	sk.set_selected(ui, size, 0)
+	tree = sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `radio-group #size "Small"`) && strings.contains(tree, `"Small" checked`), "tree:\n%s", tree)
+}
+
+@(test)
+tabs_show_the_chosen_panel :: proc(t: ^testing.T) {
+	commands := `
+expect #settings "General"
+click "#settings/tab-list[0]/tab[1]"
+expect #settings "Advanced"
+expect "tab:checked" "Advanced"
+key left
+expect #settings "General"
+key end
+expect #settings "About"
+key home enter
+expect #settings "General"
+choose #settings "About"
+expect #settings "About"
+`
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "tabs.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.tabs({"General", "Advanced", "About"}, {
+			sk.text("General settings", id = "general"),
+			sk.text("Advanced settings", id = "advanced"),
+			sk.text("About Skald", id = "about"),
+		}, id = "settings"),
+	}))
+	changes := 0
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Change do changes += 1
+	testing.expect_value(t, sk.run_failure(ui), "")
+	// click, left, end, home, choose: Enter on the chosen tab changes nothing.
+	testing.expect_value(t, changes, 5)
+
+	// One Tab stop for the whole tab list: the chosen tab.
+	settings := sk.find(ui, "settings")
+	sk.blur(ui)
+	sk.key_down(ui, .Tab)
+	f, _ := sk.focused(ui)
+	testing.expect_value(t, sk.get_text(ui, f), "About")
+
+	sk.set_selected(ui, settings, 1)
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `tab[1] "Advanced" hover checked`) && strings.contains(tree, `text #about "About Skald" hidden`), "tree:\n%s", tree)
+}

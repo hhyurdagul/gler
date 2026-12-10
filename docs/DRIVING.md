@@ -141,7 +141,7 @@ caused, so `diff` includes what the app changed in response.
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
-| `choose SEL TEXT` | `frame`, `result`, `diff` | Focuses the dropdown SEL and chooses its option TEXT (a Change event); fails listing the options when none matches |
+| `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; fails listing the options when none matches |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
@@ -221,6 +221,11 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   `pagedown`/`pageup` a tenth of the range, `home`/`end` to the ends (a
   Change event each time it moves). Its value is its text in `tree`
   (`slider #vol "40" min=0 max=100 step=1`), so `expect #vol 40` works.
+- On a focused radio: arrows move to the previous or next radio of its
+  group (wrapping, skipping disabled ones) and choose it; `space` chooses
+  the focused one. On a focused tab: `left`/`right` do the same,
+  `home`/`end` go to the first or last tab, `enter`/`space` choose. A
+  group is one `tab` stop: its chosen item.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
 
 Without a window, copy and paste use an in-memory clipboard, so runs never

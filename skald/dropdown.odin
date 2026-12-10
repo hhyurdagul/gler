@@ -21,16 +21,24 @@ Dropdown_Choice :: distinct i64 // action type of the popup's options
 
 POPUP_GAP :: 4 // px between a dropdown and its popup
 
-// Index of the dropdown's current option.
+// Index of the current option of a dropdown, radio group or tabs (-1: a
+// radio group with none chosen).
 selected_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
 	return int(ui.nodes[index_of(ui, node, loc)].selected)
 }
 
-// Makes option `index` current (no Change event: the app did it).
+// Makes option `index` of a dropdown, radio group or tabs current (-1 clears
+// a radio group). No Change event: the app did it.
 set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	if index < 0 || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
-	set_option(ui, i, index)
+	kind := ui.nodes[i].kind
+	lowest := -1 if kind == .Radio_Group else 0
+	if index < lowest || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
+	if is_choice_group(kind) {
+		set_choice(ui, i, index)
+	} else {
+		set_option(ui, i, index)
+	}
 }
 
 @(private)

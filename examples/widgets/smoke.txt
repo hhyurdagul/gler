@@ -1,0 +1,17 @@
+# Widgets smoke test: `make smoke` or `build/widgets run examples/widgets/smoke.txt`.
+size 520 420
+expect #tabs "Controls"
+screenshot start
+
+slide #volume 75
+expect #volume-value 75
+choose #size Large
+expect #summary "Large, volume 75"
+key left
+expect #size Medium
+screenshot controls
+
+choose #tabs About
+expect #tabs About
+screenshot about
+check

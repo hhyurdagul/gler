@@ -83,6 +83,21 @@ slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id :
 	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled}
 }
 
+// A column of radios, one per option, with option `selected` checked (-1:
+// none yet). Choosing another reports a Change event on the group; read it
+// with `selected_index` or `get_text`.
+radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Radio_Group, id = id, class = class, options = options, selected = selected, disabled = disabled}
+}
+
+// Tabs: a tab per label over `panels`, panel k showing while tab k is
+// chosen. Without panels the tabs only report choices (the app swaps
+// content itself). Choosing another tab reports a Change event on the
+// tabs node; read it with `selected_index` or `get_text`.
+tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "") -> Desc {
+	return Desc{kind = .Tabs, id = id, class = class, options = labels, selected = selected, children = panels}
+}
+
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file
 // (loaded once). Its natural size is its pixel size; set `width` or
 // `height` in CSS to scale it (the other follows the aspect ratio).
