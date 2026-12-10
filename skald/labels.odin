@@ -27,7 +27,7 @@ label_node :: proc(ui: ^UI, i: u32, out: ^[dynamic]Draw_Cmd) {
 @(private)
 draw_label :: proc(ui: ^UI, i: u32, v: Rect, out: ^[dynamic]Draw_Cmd) {
 	color := LABEL_DISABLED if .Disabled in ui.nodes[i].flags else LABEL_COLOR
-	append(out, Draw_Rect{rect = v, border = {1, 1, 1, 1}, border_color = color, opacity = 1})
+	append(out, Draw_Rect{rect = v, border = {1, 1, 1, 1}, border_colors = all_sides(color), opacity = 1})
 
 	key := node_key(ui, i)
 	face_index := face_for(ui, ui.nodes[ui.root].style.font, 600)

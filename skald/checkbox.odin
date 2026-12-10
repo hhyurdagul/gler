@@ -63,7 +63,7 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 			edge := ink
 			edge[3] = u8(f32(ink[3]) * 0.6)
 			w := max(1, math.floor(1.5 * scale))
-			append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, border = {w, w, w, w}, border_color = edge, opacity = opacity})
+			append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, border = {w, w, w, w}, border_colors = all_sides(edge), opacity = opacity})
 			return
 		}
 		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, fill = accent, opacity = opacity})
@@ -77,7 +77,7 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 		edge := ink
 		edge[3] = u8(f32(ink[3]) * 0.6)
 		w := max(1, math.floor(1.5 * scale))
-		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = radius, border = {w, w, w, w}, border_color = edge, opacity = opacity})
+		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = radius, border = {w, w, w, w}, border_colors = all_sides(edge), opacity = opacity})
 		return
 	}
 	append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = radius, fill = accent, opacity = opacity})

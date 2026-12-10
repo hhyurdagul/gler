@@ -53,7 +53,7 @@ style_variables_inheritance_and_currentcolor :: proc(t: ^testing.T) {
 	testing.expect_value(t, box.color, sk.Color{0x10, 0x20, 0x30, 0xff}) // inherited from :root
 	testing.expect_value(t, box.padding, [4]f32{3, 3, 3, 3})
 	testing.expect_value(t, box.border_width, [4]f32{2, 2, 2, 2})
-	testing.expect_value(t, box.border_color, box.color) // currentcolor
+	testing.expect_value(t, box.border_colors, [4]sk.Color{box.color, box.color, box.color, box.color}) // currentcolor
 
 	inner := sk.computed_style(ui, sk.find(ui, "inner"))
 	testing.expect_value(t, inner.color, sk.Color{1, 2, 3, 128})

@@ -26,7 +26,7 @@ Canvas :: struct {
 	singular:    bool,   // xf flattens everything: nothing draws
 	shaped:      bool,
 	shape:       Rect,
-	shape_radii: [4]f32,
+	shape_radii: Radii,
 	shape_inv:   Affine,
 	shape_k:     f32,
 }
@@ -41,7 +41,7 @@ set_transform :: proc(c: ^Canvas, m: Affine) {
 
 // Also limits drawing to the rounded rect `r` in the space `xf` maps to
 // canvas pixels (anti-aliased like a box's edge).
-set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: [4]f32, xf: Affine) {
+set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: Radii, xf: Affine) {
 	inv, ok := affine_invert(xf)
 	if !ok do inv = {}
 	c.shaped, c.shape, c.shape_radii, c.shape_inv, c.shape_k = true, r, clamp_radii(radii, r.w, r.h), inv, affine_scale(xf) if ok else 1
@@ -96,14 +96,31 @@ drawable :: proc(c: ^Canvas) -> (x0, y0, x1, y1: int) {
 	return max(c.clip[0], 0), max(c.clip[1], 0), min(c.clip[2], c.w), min(c.clip[3], c.h)
 }
 
-// Rounded rectangle with an optional inside border.
+// Corner radii, (x, y) each: top-left, top-right, bottom-right, bottom-left.
+Radii :: [4][2]f32
+
+// How a border side is drawn (none and hidden have no width).
+Line_Style :: enum u8 {
+	Solid,
+	Dotted,
+	Dashed,
+	Double,
+	Groove,
+	Ridge,
+	Inset,
+	Outset,
+}
+
+// Rounded rectangle with an optional inside border, its sides in their own
+// colors and styles.
 Box :: struct {
-	rect:         Rect,
-	radii:        [4]f32, // top-left, top-right, bottom-right, bottom-left
-	border:       [4]f32, // top, right, bottom, left
-	fill:         [4]u8,  // straight alpha
-	border_color: [4]u8,  // straight alpha
-	opacity:      f32,
+	rect:          Rect,
+	radii:         Radii,
+	border:        [4]f32,      // top, right, bottom, left
+	fill:          [4]u8,       // straight alpha
+	border_colors: [4][4]u8,    // per side, straight alpha
+	border_styles: [4]Line_Style,
+	opacity:       f32,
 }
 
 make_canvas :: proc(w, h: int, clear: [4]u8 = {0, 0, 0, 0}, allocator := context.allocator) -> Canvas {
@@ -122,38 +139,51 @@ destroy_canvas :: proc(c: ^Canvas, allocator := context.allocator) {
 // Geometry every renderer uses for a box: radii clamped so corners never
 // overlap, the inner (padding) edge inside the border and its radii.
 Box_Geometry :: struct {
-	outer_radii: [4]f32,
+	outer_radii: Radii,
 	inner:       Rect,
-	inner_radii: [4]f32,
+	inner_radii: Radii,
 }
 
 box_geometry :: proc(b: Box) -> Box_Geometry {
-	r := b.rect
 	g: Box_Geometry
-	g.outer_radii = clamp_radii(b.radii, r.w, r.h)
-	g.inner = Rect{r.x + b.border[3], r.y + b.border[0], r.w - b.border[1] - b.border[3], r.h - b.border[0] - b.border[2]}
-	o := g.outer_radii
-	g.inner_radii = [4]f32 {
-		max(0, o[0] - max(b.border[3], b.border[0])),
-		max(0, o[1] - max(b.border[1], b.border[0])),
-		max(0, o[2] - max(b.border[1], b.border[2])),
-		max(0, o[3] - max(b.border[3], b.border[2])),
-	}
+	g.outer_radii = clamp_radii(b.radii, b.rect.w, b.rect.h)
+	g.inner = inset_rect(b.rect, b.border)
+	g.inner_radii = inset_radii(g.outer_radii, b.border)
 	if g.inner.w > 0 && g.inner.h > 0 do g.inner_radii = clamp_radii(g.inner_radii, g.inner.w, g.inner.h)
 	return g
+}
+
+// `r` inset by `d` (top, right, bottom, left).
+inset_rect :: proc(r: Rect, d: [4]f32) -> Rect {
+	return Rect{r.x + d[3], r.y + d[0], r.w - d[1] - d[3], r.h - d[0] - d[2]}
+}
+
+// The radii of a box inset by `d` (top, right, bottom, left): each corner's
+// radii less the insets beside it, per axis (CSS), not below 0.
+inset_radii :: proc(r: Radii, d: [4]f32) -> Radii {
+	return Radii {
+		{max(0, r[0].x - d[3]), max(0, r[0].y - d[0])},
+		{max(0, r[1].x - d[1]), max(0, r[1].y - d[0])},
+		{max(0, r[2].x - d[1]), max(0, r[2].y - d[2])},
+		{max(0, r[3].x - d[3]), max(0, r[3].y - d[2])},
+	}
 }
 
 fill_box :: proc(c: ^Canvas, b: Box) {
 	r := b.rect
 	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 || c.singular do return
-	has_border := b.border != {} && b.border_color[3] > 0
+	has_border := false
+	for col, k in b.border_colors do has_border ||= b.border[k] > 0 && col[3] > 0
 	if b.fill[3] == 0 && !has_border do return
 
 	geo := box_geometry(b)
 	outer_r, inner, inner_r := geo.outer_radii, geo.inner, geo.inner_radii
+	sides: Border_Sides
+	complex := has_border && !uniform_border(b)
+	if complex do sides = border_sides(b, geo)
 
 	fill := premultiply(b.fill, b.opacity)
-	border := premultiply(b.border_color, b.opacity)
+	border := premultiply(b.border_colors[0], b.opacity)
 
 	x0, y0, x1, y1 := span(c, r)
 	for y in y0 ..< y1 {
@@ -170,7 +200,12 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 			}
 			// Fill and border meet without a seam: composite them first, then
 			// blend once (the GPU shader does the same).
-			src := fill * cov_in + border * (cov_out - cov_in)
+			src := fill * cov_in
+			if complex {
+				src += border_at(&sides, p, c.k, cov_out, cov_in)
+			} else {
+				src += border * (cov_out - cov_in)
+			}
 			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, clip_mask(c, px, py))
 		}
 	}
@@ -223,7 +258,7 @@ Image :: struct {
 // clamped like a box's), times `opacity`; on `repeat` axes `dest` is one
 // tile of a pattern filling the mask. Bilinear between pixel centers,
 // edges clamped; the GPU shader samples the same way.
-draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opacity: f32, repeat := [2]bool{}) {
+draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
 	// The destination's own edges only clip on axes that do not repeat.
@@ -331,51 +366,61 @@ blend :: #force_inline proc(dst: ^[4]u8, src: [4]f32, cov: f32) {
 }
 
 // Scales radii down so adjacent corners never overlap (CSS rule).
-clamp_radii :: proc(r: [4]f32, w, h: f32) -> [4]f32 {
+clamp_radii :: proc(r: Radii, w, h: f32) -> Radii {
 	f: f32 = 1
-	if s := r[0] + r[1]; s > w do f = min(f, w / s)
-	if s := r[3] + r[2]; s > w do f = min(f, w / s)
-	if s := r[0] + r[3]; s > h do f = min(f, h / s)
-	if s := r[1] + r[2]; s > h do f = min(f, h / s)
+	if s := r[0].x + r[1].x; s > w do f = min(f, w / s)
+	if s := r[3].x + r[2].x; s > w do f = min(f, w / s)
+	if s := r[0].y + r[3].y; s > h do f = min(f, h / s)
+	if s := r[1].y + r[2].y; s > h do f = min(f, h / s)
 	return r * f
 }
 
 // Pixel coverage of a rounded box at sample point (px, py): signed distance
 // mapped to a 1px anti-aliasing ramp.
 @(private)
-coverage :: #force_inline proc(r: Rect, radii: [4]f32, px, py: f32) -> f32 {
+coverage :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
 	return coverage_k(r, radii, px, py, 1)
 }
 
 // The same where one local unit spans `k` canvas px (a transformed box).
+// An elliptical corner's distance is to first order (exact for circles); a
+// corner with a zero radius is square.
 @(private)
-coverage_k :: #force_inline proc(r: Rect, radii: [4]f32, px, py, k: f32) -> f32 {
+coverage_k :: #force_inline proc(r: Rect, radii: Radii, px, py, k: f32) -> f32 {
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
-	rad: f32
+	rad: [2]f32
 	if qx < 0 {
 		rad = radii[0] if qy < 0 else radii[3]
 	} else {
 		rad = radii[1] if qy < 0 else radii[2]
 	}
-	dx := abs(qx) - hw + rad
-	dy := abs(qy) - hh + rad
-	outside := math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0))
-	d := min(max(dx, dy), 0) + outside - rad
+	ax, ay := abs(qx), abs(qy)
+	ex, ey := ax - hw + rad.x, ay - hh + rad.y
+	d: f32
+	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
+		ux, uy := ex / rad.x, ey / rad.y
+		l := math.sqrt(ux * ux + uy * uy)
+		gx, gy := ux / rad.x, uy / rad.y
+		d = (l - 1) * l / math.sqrt(gx * gx + gy * gy)
+	} else {
+		dx, dy := ax - hw, ay - hh
+		d = math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
+	}
 	return clamp(0.5 - d * k, 0, 1)
 }
 
 // A box-shadow (see fill_shadow).
 Shadow_Box :: struct {
 	shape:     Rect,   // the shadow's box before blurring
-	radii:     [4]f32,
+	radii:     Radii,
 	sigma:     f32,    // Gaussian sigma; 0 = sharp
 	color:     [4]u8,  // straight alpha
 	opacity:   f32,
 	inset:     bool,
 	box:       Rect,   // outer: the border box, cut out; inset: the padding box, filled
-	box_radii: [4]f32,
+	box_radii: Radii,
 }
 
 // Draws a blurred rounded box: outside `box` for an outer shadow, inside it
@@ -410,21 +455,22 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 
 // Coverage of rounded box `r` blurred by a Gaussian of `sigma` at (px, py):
 // exact along x (erf), 4 samples within 3 sigma along y, the corner radius
-// of the quadrant the point is in (Evan Wallace's rounded-box shadow). A
-// sharp one has a box's edge ramp, `k` canvas px per unit.
-blurred_box :: proc(r: Rect, radii: [4]f32, sigma, px, py: f32, k: f32 = 1) -> f32 {
+// of the quadrant the point is in (Evan Wallace's rounded-box shadow; an
+// elliptical corner as the circle of its mean radius). A sharp one has a
+// box's edge ramp, `k` canvas px per unit.
+blurred_box :: proc(r: Rect, radii: Radii, sigma, px, py: f32, k: f32 = 1) -> f32 {
 	if r.w <= 0 || r.h <= 0 do return 0
 	if sigma < 0.01 do return coverage_k(r, radii, px, py, k)
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
-	corner: f32
+	rad: [2]f32
 	if qx < 0 {
-		corner = radii[0] if qy < 0 else radii[3]
+		rad = radii[0] if qy < 0 else radii[3]
 	} else {
-		corner = radii[1] if qy < 0 else radii[2]
+		rad = radii[1] if qy < 0 else radii[2]
 	}
-	corner = min(corner, min(hw, hh))
+	corner := min(math.sqrt(rad.x * rad.y), min(hw, hh))
 	lo := clamp(-3 * sigma, qy - hh, qy + hh)
 	hi := clamp(3 * sigma, qy - hh, qy + hh)
 	step := (hi - lo) / 4

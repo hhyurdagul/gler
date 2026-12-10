@@ -194,11 +194,12 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `grid-template`, `grid` | `none` \| rows / columns \| areas with row sizes [/ columns]; `grid` also `rows / auto-flow [dense] [auto-columns]` and `auto-flow [dense] [auto-rows] / columns` | Shorthands |
 | `padding`, `padding-*` | 1–4 lengths \| % | % of the containing block's width, on every side (as CSS); percentages count as 0 in intrinsic (fit-content) sizes |
 | `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On absolutely positioned boxes `auto` is 0 |
-| `border` | width style color, any order | Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
+| `border` | width style color, any order | All four sides. Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
+| `border-top`, `border-right`, `border-bottom`, `border-left` | width style color, any order | One side |
 | `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | |
-| `border-style` | `none` \| `solid` | One style for all sides |
-| `border-color` | color | One color for all sides; defaults to `currentcolor` |
-| `border-radius`, `border-*-*-radius` | 1–4 lengths | No elliptical radii |
+| `border-style`, `border-*-style` | 1–4 of `none` `hidden` `solid` `dotted` `dashed` `double` `groove` `ridge` `inset` `outset` | `none`/`hidden` make the side's width 0. Sides meet on the line from the outer to the inner corner. Dashes are 2× the width with 1× gaps (3× and 2× under 3px), dots as wide as the line (round from 4px) with equal gaps, both stretched so a side starts and ends on one, as Chromium fits them; a dot's position can differ from a browser's by a pixel on thin borders, and dashes run straight along rounded corners. `double`: lines of a third of the width (rounded), solid under 3px. `groove`/`ridge`/`inset`/`outset` shade with Chromium's dark and lit faces (very dark colors lighten both, very light ones keep the lit face) |
+| `border-color`, `border-*-color` | 1–4 colors | Default `currentcolor` |
+| `border-radius`, `border-*-*-radius` | 1–4 lengths \| % [`/` 1–4 lengths \| %]; a corner: x [y] | Elliptical corners; % of the box's width (x) and height (y), so `50%` makes an ellipse. Overlapping radii scale down together (CSS). Content and clips inside the border use the radii less the border, per axis |
 | `background` | layers, comma-separated: `[image] [position [/ size]] [repeat] [attachment] [box [box]]`, a color in the last | Shorthand for all the `background-*` below (see Backgrounds); `none` clears them |
 | `background-color` | color | Paints under all image layers, clipped like the last layer (`background-clip`) |
 | `color` | color | |
@@ -219,7 +220,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto` = `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; at least 1 device pixel. Positions come from the same tables; overlines sit at the font's ascent |
 | `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
 | `outline-width` | length \| `thin` `medium` `thick` | |
-| `outline-style` | `none` \| `solid` | Default `none` |
+| `outline-style` | `none` \| `auto` \| a `border-style` but `hidden` | Default `none`; `auto` draws solid |
 | `outline-color` | color | Defaults to `currentcolor` |
 | `outline-offset` | length, may be negative | Gap between the border box and the outline |
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |

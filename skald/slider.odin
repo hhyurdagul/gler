@@ -163,7 +163,7 @@ paint_slider :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyn
 	if filled.w > 0 do append(out, Draw_Rect{rect = snap(scaled(filled, scale)), radii = th * scale / 2, fill = accent, opacity = opacity})
 	ring := max(1, math.floor(2 * scale))
 	thumb := Rect{tx - d / 2, cy - d / 2, d, d}
-	append(out, Draw_Rect{rect = snap(scaled(thumb, scale)), radii = d * scale / 2, fill = accent, border = {ring, ring, ring, ring}, border_color = {255, 255, 255, 255}, opacity = opacity})
+	append(out, Draw_Rect{rect = snap(scaled(thumb, scale)), radii = d * scale / 2, fill = accent, border = {ring, ring, ring, ring}, border_colors = all_sides({255, 255, 255, 255}), opacity = opacity})
 }
 
 // Snapshot detail of a slider: its range and step.

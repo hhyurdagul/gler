@@ -25,24 +25,40 @@ GPU_KIND_GLYPH :: u32(1)
 GPU_KIND_IMAGE :: u32(2)
 GPU_KIND_SHADOW :: u32(3)
 GPU_KIND_GRADIENT :: u32(4) // + raster.Gradient_Kind: 4 linear, 5 radial, 6 conic
+GPU_KIND_BORDER :: u32(7) // a box whose border sides differ in color or style
 
-// One quad. Layout matches the vertex attributes in shaders/ui.wgsl.
+// One quad. Layout matches the vertex attributes in shaders/ui.wgsl. Radii
+// travel as f16 (x, y) pairs, one u32 per corner; u32 slots that hold floats
+// for some kinds carry their bits.
 Gpu_Instance :: struct {
 	rect:        [4]f32, // x, y, w, h in local physical px (window px without a transform)
-	radii:       [4]f32, // outer corner radii (tl, tr, br, bl), clamped
+	radii:       [4]u32, // outer corner radii (tl, tr, br, bl), clamped
 	inner:       [4]f32, // box: inner (padding) edge; glyph: atlas x, y
-	inner_radii: [4]f32,
+	inner_radii: [4]u32, // box: inner radii; image, gradient, shadow: a rect's bits
 	fill:        [4]f32, // premultiplied; glyph: text color
-	stroke:      [4]f32, // premultiplied border color
+	stroke:      [4]f32, // premultiplied border color; kind 7: side styles (base 16), opacity
 	clip:        [4]f32, // x0, y0, x1, y1 in window px: pixels outside are discarded
 	kind:        u32,
 	has_border:  u32,
-	params:      [4]f32, // shadow: sigma
+	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: stop floats' bits; shadow: box radii
 	xf:          [4]f32, // local → window: a, b, c, d (CSS transforms)
 	clip_xf:     [4]f32, // the shaped clip's space → window: a, b, c, d
 	xlate:       [4]f32, // e, f of xf, then of clip_xf
 	clip_shape:  [4]f32, // rounded clip rect in its space; w < 0 = none
-	clip_radii:  [4]f32, // clamped
+	clip_radii:  [4]u32, // clamped
+}
+
+// Radii as the shader reads them: f16 x in the low half, y in the high.
+@(private)
+pack_radii :: proc(r: raster.Radii) -> [4]u32 {
+	out: [4]u32
+	for c, k in r do out[k] = u32(transmute(u16)f16(c.x)) | u32(transmute(u16)f16(c.y)) << 16
+	return out
+}
+
+@(private)
+float_bits :: proc(v: [4]f32) -> [4]u32 {
+	return transmute([4]u32)v
 }
 
 // A glyph mask to copy into the atlas before drawing.
@@ -117,7 +133,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			inst.clip_xf = {1, 0, 0, 1}
 			if c.shaped {
 				inst.clip_shape = {c.shape.x, c.shape.y, c.shape.w, c.shape.h}
-				inst.clip_radii = raster.clamp_radii(c.radii, c.shape.w, c.shape.h)
+				inst.clip_radii = pack_radii(raster.clamp_radii(c.radii, c.shape.w, c.shape.h))
 				inst.clip_xf = {c.xf.a, c.xf.b, c.xf.c, c.xf.d}
 				inst.xlate.zw = {c.xf.e, c.xf.f}
 			}
@@ -143,22 +159,32 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				radii = d.radii,
 				border = d.border,
 				fill = d.fill,
-				border_color = d.border_color,
+				border_colors = d.border_colors,
+				border_styles = d.border_styles,
 				opacity = d.opacity,
 			}
 			geo := raster.box_geometry(box)
-			has_border := d.border != {} && d.border_color[3] > 0
-			append(out, Gpu_Instance {
+			has_border := false
+			for c, k in d.border_colors do has_border ||= d.border[k] > 0 && c[3] > 0
+			inst := Gpu_Instance {
 				rect = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
-				radii = geo.outer_radii,
+				radii = pack_radii(geo.outer_radii),
 				inner = {geo.inner.x, geo.inner.y, geo.inner.w, geo.inner.h},
-				inner_radii = geo.inner_radii,
+				inner_radii = pack_radii(geo.inner_radii),
 				fill = raster.premultiply(d.fill, d.opacity),
-				stroke = raster.premultiply(d.border_color, d.opacity),
+				stroke = raster.premultiply(d.border_colors[0], d.opacity),
 				clip = clip,
 				kind = GPU_KIND_BOX,
 				has_border = 1 if has_border else 0,
-			})
+			}
+			if has_border && !raster.uniform_border(box) {
+				inst.kind = GPU_KIND_BORDER
+				styles: f32
+				for st, k in d.border_styles do styles += f32(u8(st)) * f32(u32(1) << (4 * u32(k)))
+				inst.stroke = {styles, clamp(d.opacity, 0, 1), 0, 0}
+				for c, k in d.border_colors do inst.params[k] = u32(c[0]) | u32(c[1]) << 8 | u32(c[2]) << 16 | u32(c[3]) << 24
+			}
+			append(out, inst)
 		case Draw_Glyph:
 			key := raw_data(d.alpha)
 			slot, placed := atlas.slots[key]
@@ -204,9 +230,9 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			o := clamp(d.opacity, 0, 1)
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = geo.outer_radii,
+				radii = pack_radii(geo.outer_radii),
 				inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
-				inner_radii = {d.dest.x, d.dest.y, d.dest.w, d.dest.h},
+				inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
 				fill = {o, o, o, o},
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
 				clip = clip,
@@ -231,15 +257,15 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				if b.pos <= a.pos && band & 24 == 0 do continue // a hard stop: no band
 				append(out, Gpu_Instance {
 					rect = {d.area.x, d.area.y, d.area.w, d.area.h},
-					radii = radii,
+					radii = pack_radii(radii),
 					inner = d.geom,
-					inner_radii = {d.tile.x, d.tile.y, d.tile.w, d.tile.h},
+					inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 					fill = a.color * d.opacity,
 					stroke = b.color * d.opacity,
 					clip = clip,
 					kind = GPU_KIND_GRADIENT + u32(d.kind),
 					has_border = band,
-					params = {a.pos, b.pos, first, period},
+					params = float_bits({a.pos, b.pos, first, period}),
 				})
 			}
 		case Draw_Shadow:
@@ -252,18 +278,19 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			x0, y0 := math.floor(area.x), math.floor(area.y)
 			x1, y1 := math.ceil(area.x + area.w), math.ceil(area.y + area.h)
 			if x1 <= x0 || y1 <= y0 do continue
-			// inner = the shape (radii), inner_radii = the box (its radii in stroke).
+			// inner = the shape (radii), inner_radii = the box (its radii in
+			// params), stroke.x = sigma.
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = raster.clamp_radii(d.radii, max(d.shape.w, 0), max(d.shape.h, 0)),
+				radii = pack_radii(raster.clamp_radii(d.radii, max(d.shape.w, 0), max(d.shape.h, 0))),
 				inner = {d.shape.x, d.shape.y, d.shape.w, d.shape.h},
-				inner_radii = {d.box.x, d.box.y, d.box.w, d.box.h},
+				inner_radii = float_bits({d.box.x, d.box.y, d.box.w, d.box.h}),
 				fill = raster.premultiply(d.color, d.opacity),
-				stroke = raster.clamp_radii(d.box_radii, d.box.w, d.box.h),
+				stroke = {d.sigma, 0, 0, 0},
 				clip = clip,
 				kind = GPU_KIND_SHADOW,
 				has_border = 1 if d.inset else 0,
-				params = {d.sigma, 0, 0, 0},
+				params = pack_radii(raster.clamp_radii(d.box_radii, d.box.w, d.box.h)),
 			})
 		}
 	}

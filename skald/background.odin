@@ -768,16 +768,16 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 // A border box `lr`'s border, padding or content box, in logical px, and
 // its radii.
 @(private)
-bg_box :: proc(lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: [4]f32) {
+bg_box :: proc(lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
 	r = lr
-	radii = s.radius
+	radii = box_radii(s, lr.w, lr.h)
 	if box == .Border_Box do return
-	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = s.radius, border = s.border_width})
+	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
 	r, radii = Rect(geo.inner), geo.inner_radii
 	if box == .Content_Box {
 		p := s.padding
 		r = Rect{r.x + p[3], r.y + p[0], max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
-		radii = {max(0, radii[0] - max(p[0], p[3])), max(0, radii[1] - max(p[0], p[1])), max(0, radii[2] - max(p[2], p[1])), max(0, radii[3] - max(p[2], p[3]))}
+		radii = raster.inset_radii(radii, p)
 	}
 	return
 }
@@ -797,32 +797,31 @@ bg_color_box :: proc(ui: ^UI, s: ^Style) -> Bg_Box {
 	return list_at(bg_boxes(ui, s.bg_clip, .Border_Box), n - 1)
 }
 
-// The border, padding or content box of a painted box: `r` and device
-// `border` in physical px, so clips meet the border as drawn.
+// The border, padding or content box of a painted box: `r`, its `radii` and
+// device `border` in physical px, so clips meet the border as drawn.
 @(private)
-paint_box :: proc(r: Rect, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -> (Rect, [4]f32) {
-	radii := s.radius * scale
+paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -> (Rect, raster.Radii) {
 	if box == .Border_Box do return r, radii
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = border})
 	inner, ir := Rect(geo.inner), geo.inner_radii
 	if box == .Padding_Box do return inner, ir
 	p := s.padding * scale
 	c := Rect{inner.x + p[3], inner.y + p[0], max(0, inner.w - p[1] - p[3]), max(0, inner.h - p[0] - p[2])}
-	return c, {max(0, ir[0] - max(p[0], p[3])), max(0, ir[1] - max(p[0], p[1])), max(0, ir[2] - max(p[2], p[1])), max(0, ir[3] - max(p[2], p[3]))}
+	return c, raster.inset_radii(ir, p)
 }
 
 // Paints the background image layers of the box `lr` (its border box in
-// logical px), last first; `r` and `border` are that box and its borders in
-// physical px, as painted.
+// logical px), last first; `r`, `radii` and `border` are that box, its
+// radii and its borders in physical px, as painted.
 @(private)
-paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	images := bg_images(ui, s.bg_image)
 	for k := len(images) - 1; k >= 0; k -= 1 {
 		im := images[k]
 		if im.kind == .None do continue
 		area, _ := bg_box(lr, s, list_at(bg_boxes(ui, s.bg_origin, .Padding_Box), k))
 		if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
-		clip, clip_radii := paint_box(r, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
+		clip, clip_radii := paint_box(r, radii, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 		if clip.w <= 0 || clip.h <= 0 do continue
 		img: ^raster.Image
 		natural: [2]f32
@@ -902,7 +901,7 @@ bg_tile_size :: proc(ui: ^UI, s: ^Style, sz: Bg_Size, area: Rect, natural: [2]f3
 
 // A gradient in tile `t` (physical px): geometry and stops resolved.
 @(private)
-paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: [4]f32, repeat: [2]bool, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: raster.Radii, repeat: [2]bool, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	w, h := t.w, t.h
 	center := [2]f32{im.at[0].pct / 100 * w + bg_px(ui, im.at[0].len, s.font_size, w / scale) * scale, im.at[1].pct / 100 * h + bg_px(ui, im.at[1].len, s.font_size, h / scale) * scale}
 	geom: [4]f32

@@ -399,7 +399,8 @@ ancestors' plus its own, computed in `compute_style`.
 ## Rendering
 
 Paint produces a flat draw list in physical pixels (`Draw_Rect` with
-per-corner radii, border and fill; `Draw_Glyph` alpha masks; `Draw_Clip`
+per-corner elliptical radii (`raster.Radii`: x, y per corner), a fill, and
+per-side border widths, colors and line styles; `Draw_Glyph` alpha masks; `Draw_Clip`
 for scroll containers and an input's content; `Draw_Shadow` for
 box-shadows; `Draw_Transform` setting the affine the next commands are
 drawn through), from the layout times a scale: 1 for screenshots, the
@@ -417,7 +418,9 @@ rects painted after the node's children.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box, glyph, image or shadow is
   a 216-byte instance (15 vertex attributes) with its clip rect, its affine
-  and the shaped clip's (rect, radii, affine); the vertex stage transforms
+  and the shaped clip's (rect, radii, affine). Radii travel as f16 (x, y)
+  pairs in `Uint32x4` slots; slots some kinds use for floats carry their
+  bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
@@ -427,7 +430,12 @@ rects painted after the node's children.
   never blocks, and a window the compositor hides still shows the latest
   frame once visible), else FIFO; frames are drawn only when something changed.
 - Both renderers composite a box's fill and border before blending, so the
-  seam between them has no background bleed.
+  seam between them has no background bleed. A border whose sides differ in
+  color or style (`raster/border.odin`; GPU kind 7, side colors packed RGBA8
+  in `params`) picks each pixel's side by depth relative to the side's width
+  (the corner lines), blends the runner-up across a pixel, and draws dashes,
+  dots, double lines and the 3D styles with Chromium's geometry and colors;
+  uniform solid borders keep the plain path.
 - Shadows: a rounded box blurred by a Gaussian, computed per pixel in
   closed form (erf across, 4 samples down within 3 sigma, the quadrant's
   corner radius: Evan Wallace's approximation), the same code in

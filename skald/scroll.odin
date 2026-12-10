@@ -36,23 +36,27 @@ padding_box :: proc(ui: ^UI, i: u32) -> Rect {
 // The inner radii of node `i`'s padding box (its border radius less its
 // borders, as CSS clips), at `scale`.
 @(private)
-padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> [4]f32 {
+padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> raster.Radii {
 	s := &ui.nodes[i].style
 	if s.radius == {} do return {}
-	r := scaled(ui.nodes[i].rect, scale)
-	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = s.radius * scale, border = s.border_width * scale}).inner_radii
+	lr := ui.nodes[i].rect
+	r := scaled(lr, scale)
+	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = box_radii(s, lr.w, lr.h) * scale, border = s.border_width * scale}).inner_radii
 }
 
 // Whether `p` is inside the rounded rect `r` (corner radii clamped as CSS).
 @(private)
-inside_rounded :: proc(r: Rect, radii: [4]f32, p: [2]f32) -> bool {
+inside_rounded :: proc(r: Rect, radii: raster.Radii, p: [2]f32) -> bool {
 	if p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h do return false
 	rad := raster.clamp_radii(radii, r.w, r.h)
-	corners := [4][2]f32{{r.x + rad[0], r.y + rad[0]}, {r.x + r.w - rad[1], r.y + rad[1]}, {r.x + r.w - rad[2], r.y + r.h - rad[2]}, {r.x + rad[3], r.y + r.h - rad[3]}}
+	corners := [4][2]f32{{r.x + rad[0].x, r.y + rad[0].y}, {r.x + r.w - rad[1].x, r.y + rad[1].y}, {r.x + r.w - rad[2].x, r.y + r.h - rad[2].y}, {r.x + rad[3].x, r.y + r.h - rad[3].y}}
 	for c, k in corners {
 		dx := p.x - c.x if (k == 1 || k == 2) else c.x - p.x
 		dy := p.y - c.y if (k == 2 || k == 3) else c.y - p.y
-		if dx > 0 && dy > 0 && dx * dx + dy * dy > rad[k] * rad[k] do return false
+		if dx > 0 && dy > 0 && rad[k].x > 0 && rad[k].y > 0 {
+			u, v := dx / rad[k].x, dy / rad[k].y
+			if u * u + v * v > 1 do return false
+		}
 	}
 	return true
 }

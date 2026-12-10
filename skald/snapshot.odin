@@ -352,7 +352,7 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 
 	s := ui.nodes[i].style
 	strings.write_string(&b, "\ncomputed:\n")
-	fmt.sbprintf(&b, "  color %s, background %s, border %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), color_hex(s.border_color), s.opacity)
+	fmt.sbprintf(&b, "  color %s, background %s, border %s %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), border_styles_string(s.border_styles), border_colors_string(s.border_colors), s.opacity)
 	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v\n", ui.fonts.families[int(s.font)].name, s.font_weight, s.font_size, s.text_align)
 	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(s.flex_basis), s.align_self)
 	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
@@ -375,6 +375,24 @@ color_hex :: proc(c: Color) -> string {
 @(private)
 sides :: proc(v: [4]f32) -> string {
 	return fmt.tprintf("%v %v %v %v", v[0], v[1], v[2], v[3])
+}
+
+// Border colors: one when all sides agree, else top right bottom left.
+@(private)
+border_colors_string :: proc(c: [4]Color) -> string {
+	if c[0] == c[1] && c[1] == c[2] && c[2] == c[3] do return color_hex(c[0])
+	return fmt.tprintf("%s %s %s %s", color_hex(c[0]), color_hex(c[1]), color_hex(c[2]), color_hex(c[3]))
+}
+
+// Border styles as CSS keywords, one when all sides agree.
+@(private)
+border_styles_string :: proc(st: [4]Border_Style) -> string {
+	name :: proc(s: Border_Style) -> string {
+		for o in BORDER_STYLE_OPTIONS do if Border_Style(o.value) == s do return o.name
+		return "none"
+	}
+	if st[0] == st[1] && st[1] == st[2] && st[2] == st[3] do return name(st[0])
+	return fmt.tprintf("%s %s %s %s", name(st[0]), name(st[1]), name(st[2]), name(st[3]))
 }
 
 @(private)

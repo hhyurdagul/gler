@@ -317,9 +317,9 @@ Style :: struct {
 	edge_fixed:       [2][4]f32, // padding, margin without their % parts (layout starts from these)
 	box_sizing:       Box_Sizing,
 	order:            i32,
-	border_width:     [4]f32, // top, right, bottom, left (0 when border_style is none)
-	border_style:     Border_Style,
-	radius:           [4]f32, // top-left, top-right, bottom-right, bottom-left
+	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)
+	border_styles:    [4]Border_Style,
+	radius:           [4]Length_Pair, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
 	gap:              [2]f32, // row, column
 	align_items:      Align,
 	align_self:       Align,
@@ -333,7 +333,7 @@ Style :: struct {
 	grid_lines:       [2][2]Grid_Line, // [columns, rows][start, end]
 	background:       Color,
 	color:            Color,
-	border_color:     Color,
+	border_colors:    [4]Color,
 	opacity:          f32,
 	font:             Font_Id,
 	font_weight:      u16,

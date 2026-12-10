@@ -91,7 +91,8 @@ Anim_Kind :: struct {
 // Properties that interpolate.
 @(private)
 ANIMATABLE := [?]Prop {
-	.Background_Color, .Color, .Border_Color, .Caret_Color, .Accent_Color, .Outline_Color,
+	.Background_Color, .Color, .Caret_Color, .Accent_Color, .Outline_Color,
+	.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
 	.Scrollbar_Thumb, .Scrollbar_Track,
 	.Opacity, .Flex_Grow, .Flex_Shrink, .Font_Size, .Font_Weight,
 	.Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height, .Flex_Basis,
@@ -508,10 +509,19 @@ anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool
 	num :: proc(x: f32) -> ([4]f32, Length_Unit, bool) {
 		return {x, 0, 0, 0}, .Px, true
 	}
+	// A corner's radii, when both are in one unit (a zero length counts as px).
+	corner :: proc(p: Length_Pair) -> ([4]f32, Length_Unit, bool) {
+		ux := p[0].unit if p[0].unit != .Auto else .Px
+		uy := p[1].unit if p[1].unit != .Auto else .Px
+		return {p[0].value, p[1].value, 0, 0}, ux, ux == uy
+	}
 	#partial switch p {
 	case .Background_Color:  return color(s.background), .Px, true
 	case .Color:             return color(s.color), .Px, true
-	case .Border_Color:      return color(s.border_color), .Px, true
+	case .Border_Top_Color:    return color(s.border_colors[0]), .Px, true
+	case .Border_Right_Color:  return color(s.border_colors[1]), .Px, true
+	case .Border_Bottom_Color: return color(s.border_colors[2]), .Px, true
+	case .Border_Left_Color:   return color(s.border_colors[3]), .Px, true
 	case .Caret_Color:       return color(s.caret_color), .Px, true
 	case .Accent_Color:      return color(s.accent_color), .Px, true
 	case .Outline_Color:     return color(s.outline_color), .Px, true
@@ -544,10 +554,10 @@ anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool
 	case .Border_Right_Width: return num(s.border_width[1])
 	case .Border_Bottom_Width: return num(s.border_width[2])
 	case .Border_Left_Width: return num(s.border_width[3])
-	case .Border_Top_Left_Radius:     return num(s.radius[0])
-	case .Border_Top_Right_Radius:    return num(s.radius[1])
-	case .Border_Bottom_Right_Radius: return num(s.radius[2])
-	case .Border_Bottom_Left_Radius:  return num(s.radius[3])
+	case .Border_Top_Left_Radius:     return corner(s.radius[0])
+	case .Border_Top_Right_Radius:    return corner(s.radius[1])
+	case .Border_Bottom_Right_Radius: return corner(s.radius[2])
+	case .Border_Bottom_Left_Radius:  return corner(s.radius[3])
 	case .Outline_Width:     return num(s.outline_width)
 	case .Outline_Offset:    return num(s.outline_offset)
 	case .Top:               return length(s.inset[0])
@@ -572,7 +582,10 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	#partial switch p {
 	case .Background_Color:  s.background = color(v)
 	case .Color:             s.color = color(v)
-	case .Border_Color:      s.border_color = color(v)
+	case .Border_Top_Color:    s.border_colors[0] = color(v)
+	case .Border_Right_Color:  s.border_colors[1] = color(v)
+	case .Border_Bottom_Color: s.border_colors[2] = color(v)
+	case .Border_Left_Color:   s.border_colors[3] = color(v)
 	case .Caret_Color:       s.caret_color = color(v)
 	case .Accent_Color:      s.accent_color = color(v)
 	case .Outline_Color:     s.outline_color = color(v)
@@ -605,10 +618,10 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Border_Right_Width: s.border_width[1] = x
 	case .Border_Bottom_Width: s.border_width[2] = x
 	case .Border_Left_Width: s.border_width[3] = x
-	case .Border_Top_Left_Radius:     s.radius[0] = x
-	case .Border_Top_Right_Radius:    s.radius[1] = x
-	case .Border_Bottom_Right_Radius: s.radius[2] = x
-	case .Border_Bottom_Left_Radius:  s.radius[3] = x
+	case .Border_Top_Left_Radius:     s.radius[0] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
+	case .Border_Top_Right_Radius:    s.radius[1] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
+	case .Border_Bottom_Right_Radius: s.radius[2] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
+	case .Border_Bottom_Left_Radius:  s.radius[3] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
 	case .Outline_Width:     s.outline_width = x
 	case .Outline_Offset:    s.outline_offset = x
 	case .Top:               s.inset[0] = {x, unit}

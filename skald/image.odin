@@ -169,12 +169,7 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	inset := s.border_width + s.padding // top, right, bottom, left
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
-	radii := [4]f32 {
-		max(s.radius[0] - max(inset[0], inset[3]), 0),
-		max(s.radius[1] - max(inset[0], inset[1]), 0),
-		max(s.radius[2] - max(inset[2], inset[1]), 0),
-		max(s.radius[3] - max(inset[2], inset[3]), 0),
-	}
+	radii := raster.inset_radii(box_radii(s, r.w, r.h), inset)
 	dest := fit_image(s.object_fit, box, {f32(p.w), f32(p.h)})
 	append(out, Draw_Image{image = p, dest = scaled(dest, scale), mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
 }

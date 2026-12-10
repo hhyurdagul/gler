@@ -24,7 +24,7 @@ Gradient_Stop :: struct {
 // clockwise from the top, less `from`.
 Gradient :: struct {
 	area:      Rect,
-	radii:     [4]f32,
+	radii:     Radii,
 	tile:      Rect,
 	repeat:    [2]bool,
 	kind:      Gradient_Kind,

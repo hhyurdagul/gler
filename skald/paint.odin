@@ -11,12 +11,19 @@ import stbtt "vendor:stb/truetype"
 // scale (1 for screenshots, the window's pixel density on screen).
 
 Draw_Rect :: struct {
-	rect:         Rect,
-	radii:        [4]f32,
-	border:       [4]f32,
-	fill:         Color,
-	border_color: Color,
-	opacity:      f32,
+	rect:          Rect,
+	radii:         raster.Radii,
+	border:        [4]f32,
+	fill:          Color,
+	border_colors: [4]Color, // top, right, bottom, left
+	border_styles: [4]raster.Line_Style,
+	opacity:       f32,
+}
+
+// The same color on all four sides.
+@(private)
+all_sides :: proc(c: Color) -> [4]Color {
+	return {c, c, c, c}
 }
 
 // One glyph's alpha mask placed at integer pixel coordinates.
@@ -37,7 +44,7 @@ Draw_Clip :: struct {
 	on:     bool,
 	shaped: bool,
 	shape:  Rect,
-	radii:  [4]f32,
+	radii:  raster.Radii,
 	xf:     Affine,
 }
 
@@ -53,7 +60,7 @@ Draw_Image :: struct {
 	image:   ^raster.Image, // owned by the UI's image table; stable while it lives
 	dest:    Rect,
 	mask:    Rect,
-	radii:   [4]f32,
+	radii:   raster.Radii,
 	opacity: f32,
 	repeat:  [2]bool,
 }
@@ -63,13 +70,13 @@ Draw_Image :: struct {
 // `box` (the padding box) outside the blurred shape.
 Draw_Shadow :: struct {
 	shape:     Rect,
-	radii:     [4]f32,
+	radii:     raster.Radii,
 	sigma:     f32,
 	color:     Color,
 	opacity:   f32,
 	inset:     bool,
 	box:       Rect,
-	box_radii: [4]f32,
+	box_radii: raster.Radii,
 }
 
 Draw_Cmd :: union {
@@ -90,7 +97,7 @@ Clip_State :: struct {
 	rect:   Rect,
 	shaped: bool,
 	shape:  Rect,
-	radii:  [4]f32,
+	radii:  raster.Radii,
 	xf:     Affine,
 }
 
@@ -142,7 +149,7 @@ set_xf :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, m: Affine) {
 // Clips to `r` (in the current local space, physical px) with corner
 // `radii`, inside the clips around it.
 @(private)
-push_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, r: Rect, radii: [4]f32 = {}) {
+push_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, r: Rect, radii: raster.Radii = {}) {
 	c := Clip_State{rect = snap(xf_bounds(ps.xf, r))}
 	if len(ps.clips) > 0 {
 		top := ps.clips[len(ps.clips) - 1]
@@ -186,10 +193,14 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	opacity := parent_opacity * s.opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
+	radii := box_radii(&s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
 	// visibility: hidden paints nothing of its own; its children may.
 	seen := s.visibility == .Visible
-	has_border := border != {} && s.border_color[3] > 0
-	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, false)
+	has_border := false
+	for c, k in s.border_colors do has_border ||= border[k] > 0 && c[3] > 0
+	styles: [4]raster.Line_Style
+	for st, k in s.border_styles do styles[k] = line_style(st)
+	if seen && s.shadow_count > 0 do paint_shadows(&s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
 	// with the fill when there are no images and the color fills the
 	// border box, so they meet without a seam).
@@ -197,18 +208,18 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	color_box := bg_color_box(ui, &s)
 	split := images || color_box != .Border_Box
 	if seen && !split && (s.background[3] > 0 || has_border) {
-		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
+		append(out, Draw_Rect{rect = r, radii = radii, border = border, fill = s.background, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
 	if seen && split {
 		if s.background[3] > 0 {
-			cb, cr := paint_box(r, border, &s, scale, color_box)
+			cb, cr := paint_box(r, radii, border, &s, scale, color_box)
 			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
 		}
-		if images do paint_bg_images(ui, ui.nodes[i].rect, &s, r, border, opacity, scale, out)
+		if images do paint_bg_images(ui, ui.nodes[i].rect, &s, r, radii, border, opacity, scale, out)
 	}
-	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, true)
+	if seen && s.shadow_count > 0 do paint_shadows(&s, r, radii, border, opacity, scale, out, true)
 	if seen && split && has_border {
-		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, border_color = s.border_color, opacity = opacity})
+		append(out, Draw_Rect{rect = r, radii = radii, border = border, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
 
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
@@ -256,19 +267,32 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		w := max(1, math.floor(s.outline_width * scale))
 		grow := s.outline_offset * scale + w
 		ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
-		radii: [4]f32
-		for rad, k in s.radius do if rad > 0 do radii[k] = max(0, rad * scale + grow)
-		append(out, Draw_Rect{rect = ring, radii = radii, border = {w, w, w, w}, border_color = s.outline_color, opacity = opacity})
+		ring_radii: raster.Radii
+		for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow)
+		ls := line_style(s.outline_style)
+		append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 	}
 }
 
-// The outer (`inset` false: under the background) or inset (over it, inside
-// the padding box) shadows of a box whose border box is `r` and device
-// borders `border`. CSS paints the first shadow on top, so they go last to
-// first. Spread grows (outer) or shrinks (inset) the shape and its radii.
+// The border radii of a box w × h (logical px) styled `s`: % of the width
+// for x, of the height for y.
 @(private)
-paint_shadows :: proc(s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, inset: bool) {
-	radii := s.radius * scale
+box_radii :: proc(s: ^Style, w, h: f32) -> raster.Radii {
+	out: raster.Radii
+	for c, k in s.radius {
+		out[k].x, _ = resolve(c[0], w)
+		out[k].y, _ = resolve(c[1], h)
+	}
+	return out
+}
+
+// The outer (`inset` false: under the background) or inset (over it, inside
+// the padding box) shadows of a box whose border box is `r`, with `radii`
+// and device borders `border`. CSS paints the first shadow on top, so they
+// go last to first. Spread grows (outer) or shrinks (inset) the shape and
+// its radii.
+@(private)
+paint_shadows :: proc(s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, inset: bool) {
 	pad := Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}
 	pad_radii := raster.box_geometry(raster.Box{rect = raster.Rect{r.x, r.y, r.w, r.h}, radii = radii, border = border}).inner_radii
 	for k := int(s.shadow_count) - 1; k >= 0; k -= 1 {
@@ -280,11 +304,11 @@ paint_shadows :: proc(s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, o
 		if inset {
 			d.box, d.box_radii = pad, pad_radii
 			d.shape = Rect{pad.x + off.x + spread, pad.y + off.y + spread, pad.w - 2 * spread, pad.h - 2 * spread}
-			for v, j in pad_radii do d.radii[j] = max(0, v - spread)
+			for c, j in pad_radii do for v, a in c do d.radii[j][a] = max(0, v - spread)
 		} else {
 			d.box, d.box_radii = r, radii
 			d.shape = Rect{r.x + off.x - spread, r.y + off.y - spread, r.w + 2 * spread, r.h + 2 * spread}
-			for v, j in radii do d.radii[j] = max(0, v + spread) if v > 0 else 0
+			for c, j in radii do for v, a in c do d.radii[j][a] = max(0, v + spread) if v > 0 else 0
 		}
 		append(out, d)
 	}
@@ -496,7 +520,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 	win := Rect{0, 0, ui.size.x, ui.size.y}
 	r := snap(scaled(win, scale))
 	if bd.background[3] > 0 do append(out, Draw_Rect{rect = r, fill = bd.background, opacity = bd.opacity})
-	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, r, {}, bd.opacity, scale, out)
+	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, r, {}, {}, bd.opacity, scale, out)
 }
 
 // The node's laid-out lines (wrap.odin), in its text color. With
@@ -677,7 +701,8 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 				radii = d.radii,
 				border = d.border,
 				fill = d.fill,
-				border_color = d.border_color,
+				border_colors = d.border_colors,
+				border_styles = d.border_styles,
 				opacity = d.opacity,
 			})
 		case Draw_Glyph:

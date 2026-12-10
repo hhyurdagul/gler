@@ -3,6 +3,7 @@ package skald
 import "core:fmt"
 import "core:strings"
 import css "css"
+import raster "raster"
 
 // Longhand properties. Shorthands expand into these at parse time.
 Prop :: enum u8 {
@@ -32,8 +33,14 @@ Prop :: enum u8 {
 	Justify_Content,
 	Background_Color,
 	Color,
-	Border_Color,
-	Border_Style,
+	Border_Top_Color,
+	Border_Right_Color,
+	Border_Bottom_Color,
+	Border_Left_Color,
+	Border_Top_Style,
+	Border_Right_Style,
+	Border_Bottom_Style,
+	Border_Left_Style,
 	Border_Top_Width,
 	Border_Right_Width,
 	Border_Bottom_Width,
@@ -149,8 +156,14 @@ PROP_NAMES := [Prop]string {
 	.Justify_Content            = "justify-content",
 	.Background_Color           = "background-color",
 	.Color                      = "color",
-	.Border_Color               = "border-color",
-	.Border_Style               = "border-style",
+	.Border_Top_Color           = "border-top-color",
+	.Border_Right_Color         = "border-right-color",
+	.Border_Bottom_Color        = "border-bottom-color",
+	.Border_Left_Color          = "border-left-color",
+	.Border_Top_Style           = "border-top-style",
+	.Border_Right_Style         = "border-right-style",
+	.Border_Bottom_Style        = "border-bottom-style",
+	.Border_Left_Style          = "border-left-style",
 	.Border_Top_Width           = "border-top-width",
 	.Border_Right_Width         = "border-right-width",
 	.Border_Bottom_Width        = "border-bottom-width",
@@ -239,7 +252,7 @@ PROP_NAMES := [Prop]string {
 	.Order                      = "order",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -271,7 +284,30 @@ NORMAL :: Keyword(0)
 
 Border_Style :: enum u8 {
 	None,
+	Hidden,
 	Solid,
+	Dotted,
+	Dashed,
+	Double,
+	Groove,
+	Ridge,
+	Inset,
+	Outset,
+}
+
+// The line a border (or outline) style draws; none and hidden draw nothing.
+@(private)
+line_style :: proc(b: Border_Style) -> raster.Line_Style {
+	#partial switch b {
+	case .Dotted: return .Dotted
+	case .Dashed: return .Dashed
+	case .Double: return .Double
+	case .Groove: return .Groove
+	case .Ridge:  return .Ridge
+	case .Inset:  return .Inset
+	case .Outset: return .Outset
+	}
+	return .Solid
 }
 
 Value :: union {
@@ -404,7 +440,32 @@ TEXT_ALIGN_OPTIONS := []Keyword_Option {
 	{"end", u8(Text_Align.End)},
 }
 @(private)
-BORDER_STYLE_OPTIONS := []Keyword_Option{{"none", u8(Border_Style.None)}, {"solid", u8(Border_Style.Solid)}}
+BORDER_STYLE_OPTIONS := []Keyword_Option {
+	{"none", u8(Border_Style.None)},
+	{"hidden", u8(Border_Style.Hidden)},
+	{"solid", u8(Border_Style.Solid)},
+	{"dotted", u8(Border_Style.Dotted)},
+	{"dashed", u8(Border_Style.Dashed)},
+	{"double", u8(Border_Style.Double)},
+	{"groove", u8(Border_Style.Groove)},
+	{"ridge", u8(Border_Style.Ridge)},
+	{"inset", u8(Border_Style.Inset)},
+	{"outset", u8(Border_Style.Outset)},
+}
+// outline-style: no hidden; auto draws solid.
+@(private)
+OUTLINE_STYLE_OPTIONS := []Keyword_Option {
+	{"none", u8(Border_Style.None)},
+	{"auto", u8(Border_Style.Solid)},
+	{"solid", u8(Border_Style.Solid)},
+	{"dotted", u8(Border_Style.Dotted)},
+	{"dashed", u8(Border_Style.Dashed)},
+	{"double", u8(Border_Style.Double)},
+	{"groove", u8(Border_Style.Groove)},
+	{"ridge", u8(Border_Style.Ridge)},
+	{"inset", u8(Border_Style.Inset)},
+	{"outset", u8(Border_Style.Outset)},
+}
 @(private)
 USER_SELECT_OPTIONS := []Keyword_Option {
 	{"auto", u8(User_Select.Auto)},
@@ -682,7 +743,19 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) margin := [?]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
 	@(static) font := [?]Prop{.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Variant_Numeric}
 	@(static) border_width := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
-	@(static) border := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width, .Border_Style, .Border_Color}
+	@(static) border := [?]Prop {
+		.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
+		.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style,
+		.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
+	}
+	@(static) border_color := BORDER_COLOR_PROPS
+	@(static) border_style := BORDER_STYLE_PROPS
+	@(static) border_side := [4][3]Prop {
+		{.Border_Top_Width, .Border_Top_Style, .Border_Top_Color},
+		{.Border_Right_Width, .Border_Right_Style, .Border_Right_Color},
+		{.Border_Bottom_Width, .Border_Bottom_Style, .Border_Bottom_Color},
+		{.Border_Left_Width, .Border_Left_Style, .Border_Left_Color},
+	}
 	@(static) radius := [?]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
 	@(static) flex := [?]Prop{.Flex_Grow, .Flex_Shrink, .Flex_Basis}
 	@(static) gap := [?]Prop{.Row_Gap, .Column_Gap}
@@ -710,6 +783,12 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "font":          return font[:]
 	case "border-width":  return border_width[:]
 	case "border":        return border[:]
+	case "border-color":  return border_color[:]
+	case "border-style":  return border_style[:]
+	case "border-top":    return border_side[0][:]
+	case "border-right":  return border_side[1][:]
+	case "border-bottom": return border_side[2][:]
+	case "border-left":   return border_side[3][:]
 	case "border-radius": return radius[:]
 	case "flex":          return flex[:]
 	case "gap":           return gap[:]
@@ -803,7 +882,34 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "border-width":
 		return parse_sides(comps, name, {}, BORDER_WIDTH_PROPS, out)
 	case "border-radius":
-		return parse_sides(comps, name, {}, RADIUS_PROPS, out)
+		return parse_radius(comps, out)
+	case "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius":
+		return parse_corner_radius(comps, name, out)
+	case "border-color":
+		if len(comps) > 4 do return "'border-color' takes one to four colors"
+		vals: [4]Value
+		for c, k in comps {
+			v, err := parse_color(c)
+			if err != "" do return err
+			vals[k] = v
+		}
+		expand_sides(&vals, len(comps))
+		for p, k in BORDER_COLOR_PROPS do append(out, Prop_Value{p, vals[k]})
+		return ""
+	case "border-style":
+		if len(comps) > 4 do return "'border-style' takes one to four styles"
+		vals: [4]Value
+		for c, k in comps {
+			v, err := parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+			if err != "" do return err
+			vals[k] = v
+		}
+		expand_sides(&vals, len(comps))
+		for p, k in BORDER_STYLE_PROPS do append(out, Prop_Value{p, vals[k]})
+		return ""
+	case "border-top", "border-right", "border-bottom", "border-left":
+		side := longhands_of(name)
+		return parse_border(comps, name, side[:1], side[1:2], side[2:3], BORDER_STYLE_OPTIONS, out)
 	case "gap":
 		if len(comps) > 2 do return fmt.tprintf("'gap' takes one or two lengths")
 		row, err := parse_length(comps[0], name, {})
@@ -855,7 +961,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		append(out, Prop_Value{.Flex_Direction, dir}, Prop_Value{.Flex_Wrap, wrap})
 		return ""
 	case "border":
-		return parse_border(comps, name, {.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}, .Border_Style, .Border_Color, out)
+		b := BORDER_WIDTH_PROPS
+		st := BORDER_STYLE_PROPS
+		co := BORDER_COLOR_PROPS
+		return parse_border(comps, name, b[:], st[:], co[:], BORDER_STYLE_OPTIONS, out)
 	case "overflow":
 		if len(comps) > 2 do return "'overflow' takes one or two values (x then y)"
 		x, err := parse_keyword(comps[0], name, OVERFLOW_OPTIONS)
@@ -884,7 +993,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "inset":
 		return parse_sides(comps, name, {.Auto, .Percent, .Negative}, INSET_PROPS, out)
 	case "outline":
-		return parse_border(comps, name, {.Outline_Width}, .Outline_Style, .Outline_Color, out)
+		return parse_border(comps, name, {.Outline_Width}, {.Outline_Style}, {.Outline_Color}, OUTLINE_STYLE_OPTIONS, out)
 	case "background", "background-image", "background-size", "background-position", "background-repeat",
 	     "background-origin", "background-clip", "background-attachment":
 		return parse_background(ui, name, comps, out)
@@ -920,12 +1029,18 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Justify_Items:   v, err = parse_keyword(c, name, JUSTIFY_ITEMS_OPTIONS)
 	case .Justify_Self:    v, err = parse_keyword(c, name, JUSTIFY_SELF_OPTIONS)
 	case .Box_Sizing:      v, err = parse_keyword(c, name, BOX_SIZING_OPTIONS)
+	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
+		l: Length
+		l, err = parse_length(c, name, {.Percent})
+		v = Length_Pair{l, l}
 	case .Order:
 		if c.tok.kind != .Number || c.tok.num != f64(i64(c.tok.num)) || abs(c.tok.num) > 1e6 do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
 		v = f32(c.tok.num)
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
-	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+	case .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style:
+		v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+	case .Outline_Style:   v, err = parse_keyword(c, name, OUTLINE_STYLE_OPTIONS)
 	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
@@ -972,7 +1087,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
 		v, err = parse_length(c, name, {.Percent})
 	case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
-	     .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
 	     .Row_Gap, .Column_Gap:
 		v, err = parse_length(c, name, {})
 	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
@@ -1000,7 +1114,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 			n, err = parse_number(c, name, min(f32), max(f32))
 			v = clamp(n, 0, 1)
 		}
-	case .Background_Color, .Color, .Border_Color, .Accent_Color, .Outline_Color, .Scrollbar_Thumb, .Scrollbar_Track:
+	case .Background_Color, .Color, .Accent_Color, .Outline_Color, .Scrollbar_Thumb, .Scrollbar_Track,
+	     .Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color:
 		v, err = parse_color(c)
 	case .Caret_Color:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
@@ -1054,6 +1169,73 @@ MARGIN_PROPS :: [4]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left
 BORDER_WIDTH_PROPS :: [4]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
 @(private)
 RADIUS_PROPS :: [4]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
+@(private)
+BORDER_COLOR_PROPS :: [4]Prop{.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color}
+@(private)
+BORDER_STYLE_PROPS :: [4]Prop{.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style}
+
+// Fills the sides (or corners) 1-3 values leave out, the CSS way.
+@(private)
+expand_sides :: proc(vals: ^[4]$T, n: int) {
+	switch n {
+	case 1: vals[1], vals[2], vals[3] = vals[0], vals[0], vals[0]
+	case 2: vals[2], vals[3] = vals[0], vals[1]
+	case 3: vals[3] = vals[1]
+	}
+}
+
+// `border-radius: x{1,4} [/ y{1,4}]`: lengths or percentages per corner
+// (top-left, top-right, bottom-right, bottom-left); y defaults to x.
+@(private)
+parse_radius :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	slash := len(comps)
+	for c, k in comps do if c.tok.kind == .Delim && c.tok.text == "/" {
+		slash = k
+		break
+	}
+	xs, ys := comps[:slash], comps[min(slash + 1, len(comps)):]
+	if len(xs) == 0 || len(xs) > 4 || (slash < len(comps) && (len(ys) == 0 || len(ys) > 4)) do return "'border-radius' takes one to four radii, then optionally '/' and one to four vertical radii"
+	x, y: [4]Length
+	for c, k in xs {
+		l, err := parse_length(c, "border-radius", {.Percent})
+		if err != "" do return err
+		x[k] = l
+	}
+	expand_sides(&x, len(xs))
+	y = x
+	if slash < len(comps) {
+		for c, k in ys {
+			l, err := parse_length(c, "border-radius", {.Percent})
+			if err != "" do return err
+			y[k] = l
+		}
+		expand_sides(&y, len(ys))
+	}
+	for p, k in RADIUS_PROPS do append(out, Prop_Value{p, Length_Pair{x[k], y[k]}})
+	return ""
+}
+
+// A corner's `x [y]` radii.
+@(private)
+parse_corner_radius :: proc(comps: []Component, name: string, out: ^[dynamic]Prop_Value) -> string {
+	if len(comps) == 0 || len(comps) > 2 do return fmt.tprintf("'%s' takes one or two radii", name)
+	x, err := parse_length(comps[0], name, {.Percent})
+	if err != "" do return err
+	y := x
+	if len(comps) == 2 {
+		y, err = parse_length(comps[1], name, {.Percent})
+		if err != "" do return err
+	}
+	p: Prop
+	switch name {
+	case "border-top-left-radius":     p = .Border_Top_Left_Radius
+	case "border-top-right-radius":    p = .Border_Top_Right_Radius
+	case "border-bottom-right-radius": p = .Border_Bottom_Right_Radius
+	case:                              p = .Border_Bottom_Left_Radius
+	}
+	append(out, Prop_Value{p, Length_Pair{x, y}})
+	return ""
+}
 
 // 1-4 values expanded the CSS way: all; vertical horizontal; top horizontal bottom; top right bottom left.
 @(private)
@@ -1061,7 +1243,6 @@ parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, prop
 	if len(comps) > 4 do return fmt.tprintf("'%s' takes one to four values", name)
 	vals: [4]Length
 	for c, i in comps {
-		if c.tok.kind == .Delim && c.tok.text == "/" do return fmt.tprintf("elliptical radii ('/') are not supported in '%s'", name)
 		if name == "border-width" && c.tok.kind == .Ident {
 			switch c.tok.text {
 			case "thin":   vals[i] = {1, .Px}; continue
@@ -1171,7 +1352,7 @@ parse_box_shadow :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> strin
 
 // `border` and `outline`: width, style and color in any order.
 @(private)
-parse_border :: proc(comps: []Component, name: string, width_props: []Prop, style_prop, color_prop: Prop, out: ^[dynamic]Prop_Value) -> string {
+parse_border :: proc(comps: []Component, name: string, width_props, style_props, color_props: []Prop, styles: []Keyword_Option, out: ^[dynamic]Prop_Value) -> string {
 	width := Length{3, .Px} // medium
 	style := Border_Style.None
 	color: Value = CURRENT_COLOR
@@ -1179,7 +1360,7 @@ parse_border :: proc(comps: []Component, name: string, width_props: []Prop, styl
 	for c in comps {
 		if c.tok.kind == .Ident {
 			found := false
-			for o in BORDER_STYLE_OPTIONS {
+			for o in styles {
 				if o.name == c.tok.text {
 					if have_style do return fmt.tprintf("'%s' takes a single style", name)
 					style = Border_Style(o.value)
@@ -1214,7 +1395,8 @@ parse_border :: proc(comps: []Component, name: string, width_props: []Prop, styl
 		have_color = true
 	}
 	for p in width_props do append(out, Prop_Value{p, width})
-	append(out, Prop_Value{style_prop, Keyword(style)}, Prop_Value{color_prop, color})
+	for p in style_props do append(out, Prop_Value{p, Keyword(style)})
+	for p in color_props do append(out, Prop_Value{p, color})
 	return ""
 }
 
@@ -1466,12 +1648,12 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		if v == nil || prop == .Font_Size || prop == .Color do continue
 		apply_value(&s, prop, v, parent, &initial)
 	}
-	if specified[.Border_Color] == nil do s.border_color = s.color
+	for p, k in BORDER_COLOR_PROPS do if specified[p] == nil do s.border_colors[k] = s.color
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
 	decorations_in_effect(&s, parent)
-	if s.border_style == .None do s.border_width = {}
+	for st, k in s.border_styles do if st == .None || st == .Hidden do s.border_width[k] = 0
 	if s.outline_style == .None do s.outline_width = 0
 	// CSS: visible next to a non-visible axis computes to auto.
 	for axis in 0 ..< 2 {
@@ -1526,6 +1708,11 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		if l.unit == .Em do return {l.value * font_size, .Px}
 		return l
 	}
+	pair_value :: proc(v: Value, font_size: f32) -> Length_Pair {
+		p := v.(Length_Pair)
+		for &l in p do if l.unit == .Em do l = {l.value * font_size, .Px}
+		return p
+	}
 	color_value :: proc(v: Value, current: Color) -> Color {
 		if k, ok := v.(Keyword); ok && k == CURRENT_COLOR do return current
 		return v.(Color)
@@ -1572,16 +1759,22 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Justify_Content:            s.justify = Justify(v.(Keyword))
 	case .Background_Color:           s.background = color_value(v, s.color)
 	case .Color:                      s.color = color_value(v, parent.color if parent != nil else initial.color)
-	case .Border_Color:               s.border_color = color_value(v, s.color)
-	case .Border_Style:               s.border_style = Border_Style(v.(Keyword))
+	case .Border_Top_Color:           s.border_colors[0] = color_value(v, s.color)
+	case .Border_Right_Color:         s.border_colors[1] = color_value(v, s.color)
+	case .Border_Bottom_Color:        s.border_colors[2] = color_value(v, s.color)
+	case .Border_Left_Color:          s.border_colors[3] = color_value(v, s.color)
+	case .Border_Top_Style:           s.border_styles[0] = Border_Style(v.(Keyword))
+	case .Border_Right_Style:         s.border_styles[1] = Border_Style(v.(Keyword))
+	case .Border_Bottom_Style:        s.border_styles[2] = Border_Style(v.(Keyword))
+	case .Border_Left_Style:          s.border_styles[3] = Border_Style(v.(Keyword))
 	case .Border_Top_Width:           s.border_width[0] = px(v, fs)
 	case .Border_Right_Width:         s.border_width[1] = px(v, fs)
 	case .Border_Bottom_Width:        s.border_width[2] = px(v, fs)
 	case .Border_Left_Width:          s.border_width[3] = px(v, fs)
-	case .Border_Top_Left_Radius:     s.radius[0] = px(v, fs)
-	case .Border_Top_Right_Radius:    s.radius[1] = px(v, fs)
-	case .Border_Bottom_Right_Radius: s.radius[2] = px(v, fs)
-	case .Border_Bottom_Left_Radius:  s.radius[3] = px(v, fs)
+	case .Border_Top_Left_Radius:     s.radius[0] = pair_value(v, fs)
+	case .Border_Top_Right_Radius:    s.radius[1] = pair_value(v, fs)
+	case .Border_Bottom_Right_Radius: s.radius[2] = pair_value(v, fs)
+	case .Border_Bottom_Left_Radius:  s.radius[3] = pair_value(v, fs)
 	case .Opacity:                    s.opacity = v.(f32)
 	case .Font_Family:                s.font = Font_Id(v.(Keyword))
 	case .Font_Weight:                s.font_weight = u16(v.(f32))
@@ -1755,8 +1948,14 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Justify_Content:            dst.justify = src.justify
 	case .Background_Color:           dst.background = src.background
 	case .Color:                      dst.color = src.color
-	case .Border_Color:               dst.border_color = src.border_color
-	case .Border_Style:               dst.border_style = src.border_style
+	case .Border_Top_Color:           dst.border_colors[0] = src.border_colors[0]
+	case .Border_Right_Color:         dst.border_colors[1] = src.border_colors[1]
+	case .Border_Bottom_Color:        dst.border_colors[2] = src.border_colors[2]
+	case .Border_Left_Color:          dst.border_colors[3] = src.border_colors[3]
+	case .Border_Top_Style:           dst.border_styles[0] = src.border_styles[0]
+	case .Border_Right_Style:         dst.border_styles[1] = src.border_styles[1]
+	case .Border_Bottom_Style:        dst.border_styles[2] = src.border_styles[2]
+	case .Border_Left_Style:          dst.border_styles[3] = src.border_styles[3]
 	case .Border_Top_Width:           dst.border_width[0] = src.border_width[0]
 	case .Border_Right_Width:         dst.border_width[1] = src.border_width[1]
 	case .Border_Bottom_Width:        dst.border_width[2] = src.border_width[2]
