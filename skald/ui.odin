@@ -121,7 +121,9 @@ UI :: struct {
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
 	resizing:       Resize_Drag, // box whose resizer the held mouse button drags
-	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
+	smooth:         [dynamic]Smooth_Scroll, // scrolls in motion (scroll-behavior: smooth, the wheel)
+	wheel_moved:    bool,                   // a wheel scroll eased this update: hover is checked again
+	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
@@ -287,6 +289,11 @@ destroy :: proc(ui: ^UI) {
 update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
 	smooth_scroll_tick(ui)
+	if ui.wheel_moved {
+		// Content eased under a resting pointer: hover follows it.
+		ui.wheel_moved = false
+		set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
+	}
 	tooltip_tick(ui)
 	timers_tick(ui)
 	shape_cache_trim(ui)

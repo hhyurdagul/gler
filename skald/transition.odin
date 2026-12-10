@@ -127,9 +127,17 @@ ANIMATABLE := [?]Prop {
 	.Filter, .Backdrop_Filter,
 }
 
-// A running clock redraws transitions this often (ms).
+// A running clock redraws transitions this often (ms) unless the window's
+// display refreshes faster (frame_interval).
 @(private)
 FRAME_MS :: 16
+
+// Ms between animation frames: the display's refresh interval when the
+// window knows it (window_sync_size), else FRAME_MS.
+@(private)
+frame_interval :: proc(ui: ^UI) -> i64 {
+	return ui.frame_ms if ui.frame_ms > 0 else FRAME_MS
+}
 
 // Number of transitions running on `node`.
 transitions_running :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
@@ -816,7 +824,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	moving := len(ui.transitions) > 0 || len(ui.smooth) > 0
 	for &a in ui.animations do if !a.settled do moving = true
 	if !moving do return -1
-	return FRAME_MS
+	return frame_interval(ui)
 }
 
 // Clock ms until every running transition (and smooth scroll) has ended (0

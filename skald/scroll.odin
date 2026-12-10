@@ -214,7 +214,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 		if ui.nodes[n].kind == .Textarea {
 			moved = scroll_textarea(ui, n, delta)
 		} else if clips(ui, n) {
-			moved = scroll_by(ui, n, delta)
+			moved = scroll_wheel(ui, n, delta)
 		}
 		if moved {
 			update(ui)
@@ -223,6 +223,43 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 		}
 	}
 	return false
+}
+
+// How fast a wheel scroll catches up with its target: the distance left
+// shrinks by e every WHEEL_TAU_MS (95% in three).
+@(private)
+WHEEL_TAU_MS :: 45
+
+// The wheel on scroll container `i`: on a running clock the delta moves a
+// target the scroll eases toward each frame (smooth_scroll_tick), so the
+// separate steps of a wheel or a touchpad become continuous motion and
+// rapid input adds up without restarting it. On a paused clock (no window:
+// command runs, tests) it scrolls at once, as scroll_by. True when the
+// target moved (false at the end: the wheel goes to the next scroller).
+@(private)
+scroll_wheel :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	if ui.clock.paused do return scroll_by(ui, i, delta)
+	n := &ui.nodes[i]
+	k := smooth_index(ui, i)
+	following := k >= 0 && ui.smooth[k].follow
+	base := ui.smooth[k].to if following else n.scroll
+	target := base
+	sign := scroll_sign(ui, i)
+	for axis in 0 ..< 2 {
+		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
+		target[axis] = clamp(base[axis] + delta[axis] * sign[axis], 0, n.scroll_max[axis])
+	}
+	if target == base do return false
+	now := clock_ms(ui)
+	// A new follow starts a frame back: the update right after the event moves.
+	m := Smooth_Scroll{node = handle(ui, i), from = n.scroll, to = target, start = now, follow = true, last = ui.smooth[k].last if following else now - frame_interval(ui)}
+	if k >= 0 {
+		ui.smooth[k] = m
+	} else {
+		if ui.smooth == nil do ui.smooth = make([dynamic]Smooth_Scroll, ui.allocator)
+		append(&ui.smooth, m)
+	}
+	return true
 }
 
 // Scrolls a textarea's text by the wheel's `delta` (window px) along its
@@ -319,7 +356,9 @@ scroll_page :: proc(ui: ^UI, down: bool) -> bool {
 Smooth_Scroll :: struct {
 	node:     Node,
 	from, to: [2]f32,
-	start:    i64, // clock ms
+	start:    i64,  // clock ms
+	follow:   bool, // the wheel's: `to` is a target the scroll eases toward (scroll_wheel)
+	last:     i64,  // follow: clock ms of the last step
 }
 
 // Scrolls the scroll container `node` to `offset`: px from the start of its
@@ -353,7 +392,7 @@ scroll_programmatic :: proc(ui: ^UI, i: u32, to: [2]f32) -> bool {
 	k := smooth_index(ui, i)
 	if n.style.scroll_behavior == .Smooth {
 		if target == (ui.smooth[k].to if k >= 0 else n.scroll) do return false
-		m := Smooth_Scroll{handle(ui, i), n.scroll, target, clock_ms(ui)}
+		m := Smooth_Scroll{node = handle(ui, i), from = n.scroll, to = target, start = clock_ms(ui)}
 		if k >= 0 {
 			ui.smooth[k] = m
 		} else {
@@ -392,9 +431,30 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			unordered_remove(&ui.smooth, k)
 			continue
 		}
+		n := &ui.nodes[m.node.index]
+		if m.follow {
+			dt := f32(now - m.last)
+			if dt <= 0 do continue
+			to := [2]f32{clamp(m.to.x, 0, n.scroll_max.x), clamp(m.to.y, 0, n.scroll_max.y)}
+			next := n.scroll + (to - n.scroll) * (1 - math.exp(-dt / WHEEL_TAU_MS))
+			if abs(to.x - next.x) <= 1 && abs(to.y - next.y) <= 1 {
+				next = to // arrived
+				unordered_remove(&ui.smooth, k)
+			} else {
+				// On the device pixel grid while moving: text does not shimmer.
+				px := max(ui.window.scale, 1)
+				next = {math.round(next.x * px) / px, math.round(next.y * px) / px}
+				ui.smooth[k].last = now
+			}
+			if next != n.scroll {
+				n.scroll = next
+				ui.dirty += {.Scroll, .Paint}
+				ui.wheel_moved = true
+			}
+			continue
+		}
 		t := clamp(f32(now - m.start) / SMOOTH_SCROLL_MS, 0, 1)
 		e := t * t * (3 - 2 * t)
-		n := &ui.nodes[m.node.index]
 		if next := m.from + (m.to - m.from) * e; next != n.scroll {
 			n.scroll = next
 			ui.dirty += {.Scroll, .Paint}
@@ -408,6 +468,15 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 smooth_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	left: i64
-	for &m in ui.smooth do left = max(left, m.start + SMOOTH_SCROLL_MS - now)
+	for &m in ui.smooth {
+		if m.follow {
+			// Until the distance left is under a pixel: TAU * ln(distance).
+			n := &ui.nodes[m.node.index]
+			d := max(abs(m.to.x - n.scroll.x), abs(m.to.y - n.scroll.y), 1)
+			left = max(left, i64(math.ceil(WHEEL_TAU_MS * math.ln(d))) + frame_interval(ui))
+		} else {
+			left = max(left, m.start + SMOOTH_SCROLL_MS - now)
+		}
+	}
 	return left
 }

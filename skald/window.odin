@@ -91,6 +91,10 @@ window_sync_size :: proc(ui: ^UI) {
 	SDL.GetWindowSizeInPixels(w.handle, &pw, &ph)
 	w.scale = SDL.GetWindowPixelDensity(w.handle)
 	if w.scale <= 0 do w.scale = 1
+	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
+	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.handle)); mode != nil && mode.refresh_rate > 0 {
+		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
+	}
 	pixels := [2]u32{u32(pw), u32(ph)}
 	if pixels != w.pixel_size {
 		w.pixel_size = pixels
@@ -297,7 +301,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .TEXT_EDITING:
 		text := string(e.edit.text)
 		set_preedit(ui, text, rune_offset(text, int(e.edit.start)))
-	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
+	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED, .WINDOW_DISPLAY_CHANGED:
 		window_sync_size(ui)
 		record_size(ui)
 	case .SYSTEM_THEME_CHANGED:
