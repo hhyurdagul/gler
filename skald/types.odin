@@ -158,9 +158,17 @@ Justify :: enum u8 {
 }
 
 Text_Align :: enum u8 {
-	Start,
+	Start, // the direction's start
 	Center,
 	End,
+	Left,
+	Right,
+}
+
+// `direction`: the paragraph direction (bidi) and the inline start side.
+Text_Direction :: enum u8 {
+	Ltr,
+	Rtl,
 }
 
 // Whether the text of a text node can be selected with the mouse.
@@ -317,7 +325,8 @@ Position :: enum u8 {
 	Fixed,    // out of the flow, in the window
 }
 
-// Index into the UI's font families; 0 is the bundled Inter.
+// Index into the UI's resolved font-family lists (fallback.odin); 0 is the
+// bundled Inter.
 Font_Id :: distinct u8
 
 // Computed style of a node. All lengths except sizes are resolved to px.
@@ -365,6 +374,7 @@ Style :: struct {
 	font_size:        f32,
 	line_height:      Length, // Auto = normal (font metrics), Px = absolute, Em = factor of font_size
 	text_align:       Text_Align,
+	text_dir:         Text_Direction, // direction
 	caret_color:      Color,
 	accent_color:     Color,  // inputs: selection highlight
 	outline_width:    f32,    // 0 when outline_style is none

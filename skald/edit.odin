@@ -75,6 +75,24 @@ focused_input :: proc(ui: ^UI) -> u32 {
 	return i
 }
 
+// Where the IME composes for the focused field: its content box (x, y,
+// w, h) and the caret's x in it, window px; `active` false with no field
+// focused. A textarea gives the caret's line instead of its box.
+@(private)
+ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
+	i := focused_input(ui)
+	if i == 0 do return
+	c := input_content(ui, i)
+	text, caret := display_text(ui, i)
+	if ui.nodes[i].kind == .Textarea {
+		lines, line_h := text_lines(ui, i)
+		l := lines[line_of(lines, caret)]
+		return {i32(c.x), i32(l.y), i32(c.w), i32(line_h), i32(line_x(ui, i, text, l, caret) - c.x)}, true
+	}
+	cursor := input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
+	return {i32(c.x), i32(c.y), i32(c.w), i32(c.h), i32(cursor)}, true
+}
+
 @(private)
 end_preedit :: proc(ui: ^UI) {
 	if ui.preedit == "" do return
@@ -390,32 +408,77 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 }
 
-// Width of text[:offset] in logical px at the node's font, shaped (`text` is
-// one line).
+// Where an input's text starts within its content box (logical px, before
+// scrolling): right-to-left text that fits sits at the right end.
+@(private)
+input_shift :: proc(ui: ^UI, i: u32, text: string) -> f32 {
+	s := &ui.nodes[i].style
+	if s.text_dir != .Rtl do return 0
+	face := &ui.fonts.faces[style_face(ui, s)]
+	w := line_width(ui, face, face.em_scale * s.font_size, text, shape_opts(ui, face, s))
+	return max(0, input_content(ui, i).w - w - 1) // room for the 1px caret
+}
+
+// The caret's x at text[offset] in logical px at the node's font, shaped
+// (`text` is one line; bidi runs as they show).
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
-	return shape(ui, face, text, shape_opts(face, s)).edges[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
+	return shape(ui, face, text, shape_opts(ui, face, s)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
-// Byte offset of the grapheme boundary in `line` nearest to `x` (from the
-// line's start).
+// The x spans (logical px from the line's start, left to right, merged)
+// that text[from:to] of one line covers as it shows: one span for
+// left-to-right text, more where bidi reorders it.
+@(private)
+text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int) -> [][2]f32 {
+	s := &ui.nodes[i].style
+	face := &ui.fonts.faces[style_face(ui, s)]
+	scale := face.em_scale * s.font_size
+	sh := shape(ui, face, line, shape_opts(ui, face, s))
+	a, b := clamp(from, 0, len(line)), clamp(to, 0, len(line))
+	out := make([dynamic][2]f32, context.temp_allocator)
+	if a >= b do return out[:]
+	if sh.rtl == nil {
+		append(&out, [2]f32{sh.carets[a] * scale, sh.carets[b] * scale})
+		return out[:]
+	}
+	bounds := grapheme_bounds(line)
+	p := a
+	for p < b {
+		q := p + 1
+		for q < b && !bounds[q] do q += 1
+		c, w := sh.carets[p], sh.edges[q] - sh.edges[p]
+		span := [2]f32{c - w, c} if sh.rtl[p] else [2]f32{c, c + w}
+		span *= scale
+		merged := false
+		for &o in out do if span[0] <= o[1] + 0.01 && span[1] >= o[0] - 0.01 {
+			o = {min(o[0], span[0]), max(o[1], span[1])}
+			merged = true
+			break
+		}
+		if !merged do append(&out, span)
+		p = q
+	}
+	return out[:]
+}
+
+// Byte offset of the grapheme boundary in `line` whose caret is nearest to
+// `x` (from the line's start).
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
-	edges := shape(ui, face, line, shape_opts(face, s)).edges
+	carets := shape(ui, face, line, shape_opts(ui, face, s)).carets
 	bounds := grapheme_bounds(line)
-	prev, prev_x := 0, f32(0)
-	for p in 1 ..= len(line) {
+	best, best_d := 0, max(f32)
+	for p in 0 ..= len(line) {
 		if !bounds[p] do continue
-		next_x := edges[p] * scale
-		if x < (prev_x + next_x) / 2 do return prev
-		prev, prev_x = p, next_x
+		if d := abs(carets[p] * scale - x); d <= best_d do best, best_d = p, d // a tie: the later one
 	}
-	return len(line)
+	return best
 }
 
 // Byte offset in the node's text nearest to window point `window_pos`. Past
@@ -426,7 +489,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 	text := field_text(ui, i)
 	at: int
 	if ui.nodes[i].kind == .Input {
-		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x + ui.nodes[i].text_scroll.x)
+		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + ui.nodes[i].text_scroll.x)
 	} else {
 		lines, line_h := text_lines(ui, i)
 		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
@@ -454,7 +517,9 @@ scroll_inputs :: proc(ui: ^UI) {
 		text, caret := display_text(ui, i)
 		content := input_content(ui, i)
 		if ui.nodes[i].kind == .Input {
-			total := input_text_x(ui, i, text, len(text))
+			fs := &ui.nodes[i].style
+			face := &ui.fonts.faces[style_face(ui, fs)]
+			total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
 			s := ui.nodes[i].text_scroll.x
 			if i == ui.focused {
 				cx := input_text_x(ui, i, text, caret)
@@ -466,7 +531,7 @@ scroll_inputs :: proc(ui: ^UI) {
 		}
 		// Textarea: vertical. Follow the caret only when it moved or the text
 		// changed, so the wheel can scroll it away.
-		_, _, _, line_h := text_face(ui, &ui.nodes[i].style)
+		line_h := node_line_height(ui, i)
 		total := f32(max(ui.nodes[i].line_count, 1)) * line_h
 		s := ui.nodes[i].text_scroll.y
 		if i == ui.focused {

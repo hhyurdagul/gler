@@ -1,0 +1,342 @@
+package skald
+
+import "core:slice"
+import "core:strings"
+import "core:unicode/utf8"
+import stbtt "vendor:stb/truetype"
+
+// Font fallback: a character the style's face lacks is drawn with the next
+// family of its font-family list that has it, else with a system font
+// (desktop: the fontconfig directories, read lazily by coverage). Emoji
+// presentation sequences prefer a color emoji font. Glyphs keep the
+// primary face's metrics for line height.
+
+// One resolved font-family list: its available families (indices in
+// ui.fonts.families). A style's Font_Id indexes these lists; 0 is Inter.
+@(private)
+MAX_FONT_LIST :: 4
+
+@(private)
+Font_List :: struct {
+	ids:   [MAX_FONT_LIST]u8,
+	count: u8,
+}
+
+// A system font file: its cmap coverage is read when the list is made, its
+// face loaded on first use.
+@(private)
+System_Font :: struct {
+	path:    string,
+	rank:    int, // by name: lower first
+	covered: int, // codepoints it maps
+	usable:  bool, // has outlines or bitmaps Skald draws
+	color:   bool, // CBDT color bitmaps (emoji)
+	ranges:  [][2]rune, // covered codepoints, sorted
+	face:    int, // index in ui.fonts.faces; -1 until loaded (-2: failed)
+	bold:    int, // its bold face (a variable font's instance; else `face`), -1 until made
+}
+
+@(private)
+Fallback_Key :: struct {
+	cp:    rune,
+	emoji: bool,
+	bold:  bool,
+}
+
+// The index of `list` in the UI's font lists (added when new; the initial
+// list when there are 256).
+@(private)
+font_list_ref :: proc(ui: ^UI, list: Font_List) -> Font_Id {
+	for l, k in ui.fonts.lists do if l == list do return Font_Id(k)
+	if len(ui.fonts.lists) >= 256 do return 0
+	append(&ui.fonts.lists, list)
+	return Font_Id(len(ui.fonts.lists) - 1)
+}
+
+// The faces of a style's other families, for its weight and style (face
+// index + 1; 0 ends the list).
+@(private)
+list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
+	if int(s.font) >= len(ui.fonts.lists) do return
+	l := ui.fonts.lists[s.font]
+	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, s.font_style != .Normal) + 1)
+	return
+}
+
+// Whether `face` has a glyph it can draw for `cp`.
+@(private)
+face_covers :: proc(face: ^Font_Face, cp: rune) -> bool {
+	g := stbtt.FindGlyphIndex(&face.info, cp)
+	if g == 0 do return false
+	if face.kind == .Color_Bitmap do return cbdt_has(&face.cbdt, int(g))
+	return true
+}
+
+// The face for grapheme `cluster` of text set in `primary` with list
+// fallbacks `fallbacks`; system faces are bold when `primary` is.
+@(private)
+cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string) -> int {
+	cp, _ := utf8.decode_rune_in_string(cluster)
+	if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) do return primary
+	emoji := emoji_presentation(cluster)
+	bold := ui.fonts.faces[primary].weight >= 600
+	if emoji {
+		for fb in fallbacks {
+			if fb == 0 do break
+			if f := &ui.fonts.faces[fb - 1]; f.kind == .Color_Bitmap && face_covers(f, cp) do return int(fb - 1)
+		}
+		if f := system_fallback(ui, cp, true, bold); f >= 0 && ui.fonts.faces[f].kind == .Color_Bitmap do return f
+	}
+	if face_covers(&ui.fonts.faces[primary], cp) do return primary
+	for fb in fallbacks {
+		if fb == 0 do break
+		if face_covers(&ui.fonts.faces[fb - 1], cp) do return int(fb - 1)
+	}
+	if f := system_fallback(ui, cp, emoji, bold); f >= 0 do return f
+	return primary // drawn as the primary face's missing glyph
+}
+
+// Whether a grapheme shows as emoji by default: an emoji variation selector
+// (U+FE0F), a keycap, or a character emoji-presented by default (not after
+// a text variation selector, U+FE0E).
+@(private)
+emoji_presentation :: proc(cluster: string) -> bool {
+	first := true
+	cp0: rune
+	for cp in cluster {
+		if first {
+			cp0, first = cp, false
+			continue
+		}
+		switch cp {
+		case 0xFE0F, 0x20E3: return true
+		case 0xFE0E:         return false
+		}
+	}
+	return default_emoji(cp0)
+}
+
+// Emoji_Presentation=Yes (Unicode 15), ranges merged where nothing
+// text-presented lies between.
+@(private)
+default_emoji :: proc(cp: rune) -> bool {
+	switch cp {
+	case 0x231A ..= 0x231B, 0x23E9 ..= 0x23EC, 0x23F0, 0x23F3, 0x25FD ..= 0x25FE, 0x2614 ..= 0x2615, 0x2648 ..= 0x2653,
+	     0x267F, 0x2693, 0x26A1, 0x26AA ..= 0x26AB, 0x26BD ..= 0x26BE, 0x26C4 ..= 0x26C5, 0x26CE, 0x26D4, 0x26EA,
+	     0x26F2 ..= 0x26F3, 0x26F5, 0x26FA, 0x26FD, 0x2705, 0x270A ..= 0x270B, 0x2728, 0x274C, 0x274E, 0x2753 ..= 0x2755,
+	     0x2757, 0x2795 ..= 0x2797, 0x27B0, 0x27BF, 0x2B1B ..= 0x2B1C, 0x2B50, 0x2B55,
+	     0x1F004, 0x1F0CF, 0x1F18E, 0x1F191 ..= 0x1F19A, 0x1F1E6 ..= 0x1F1FF, 0x1F201, 0x1F21A, 0x1F22F, 0x1F232 ..= 0x1F236,
+	     0x1F238 ..= 0x1F23A, 0x1F250 ..= 0x1F251, 0x1F300 ..= 0x1F320, 0x1F32D ..= 0x1F335, 0x1F337 ..= 0x1F37C,
+	     0x1F37E ..= 0x1F393, 0x1F3A0 ..= 0x1F3CA, 0x1F3CF ..= 0x1F3D3, 0x1F3E0 ..= 0x1F3F0, 0x1F3F4, 0x1F3F8 ..= 0x1F43E,
+	     0x1F440, 0x1F442 ..= 0x1F4FC, 0x1F4FF ..= 0x1F53D, 0x1F54B ..= 0x1F54E, 0x1F550 ..= 0x1F567, 0x1F57A,
+	     0x1F595 ..= 0x1F596, 0x1F5A4, 0x1F5FB ..= 0x1F64F, 0x1F680 ..= 0x1F6C5, 0x1F6CC, 0x1F6D0 ..= 0x1F6D2,
+	     0x1F6D5 ..= 0x1F6D7, 0x1F6DC ..= 0x1F6DF, 0x1F6EB ..= 0x1F6EC, 0x1F6F4 ..= 0x1F6FC, 0x1F7E0 ..= 0x1F7EB, 0x1F7F0,
+	     0x1F90C ..= 0x1F93A, 0x1F93C ..= 0x1F945, 0x1F947 ..= 0x1F9FF, 0x1FA70 ..= 0x1FAFF:
+		return true
+	}
+	return false
+}
+
+// A system face with a glyph for `cp` (color fonts first for emoji, last
+// otherwise), at weight 700 when `bold` and the font is variable, or -1.
+@(private)
+system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
+	f := &ui.fonts
+	key := Fallback_Key{cp, emoji, bold}
+	if hit, ok := f.fallback[key]; ok do return int(hit)
+	if !f.system_listed do list_system_fonts(ui)
+	found := -1
+	passes := [2]bool{true, false} if emoji else [2]bool{false, true}
+	search: for color in passes {
+		for &sf in f.system {
+			if !sf.usable || sf.color != color || !ranges_have(sf.ranges, cp) do continue
+			if sf.face == -1 do sf.face = load_system_face(ui, sf.path)
+			if sf.face < 0 do continue
+			if face_covers(&f.faces[sf.face], cp) {
+				found = sf.face
+				if bold {
+					if sf.bold == -1 do sf.bold = bold_variant(ui, sf.face)
+					found = sf.bold
+				}
+				break search
+			}
+		}
+	}
+	if f.fallback == nil do f.fallback = make(map[Fallback_Key]i32, ui.allocator)
+	f.fallback[key] = i32(found)
+	return found
+}
+
+// A variable CFF2 face's weight-700 instance (sharing its data), or the face
+// itself for other fonts.
+@(private)
+bold_variant :: proc(ui: ^UI, regular: int) -> int {
+	base := ui.fonts.faces[regular]
+	if base.kind != .Cff2 || base.coords == nil do return regular
+	v := base
+	v.owned, v.weight = false, 700
+	v.coords = cff2_coords(base.data, int(base.info.fontstart), 700, ui.allocator)
+	if !shaper_init(&v) {
+		delete(v.coords, ui.allocator)
+		return regular
+	}
+	if index := register_face(ui, v); index >= 0 do return index
+	delete(v.coords, ui.allocator)
+	kb_free(v.shaper)
+	return regular
+}
+
+@(private)
+ranges_have :: proc(ranges: [][2]rune, cp: rune) -> bool {
+	lo, hi := 0, len(ranges)
+	for lo < hi {
+		m := (lo + hi) / 2
+		switch {
+		case cp < ranges[m][0]: hi = m
+		case cp > ranges[m][1]: lo = m + 1
+		case:                   return true
+		}
+	}
+	return false
+}
+
+// The system's font files, best first: regular upright sans faces before
+// styled ones, last-resort fonts last, and among equals the broadest (a
+// pan-script font before one made for a few of its characters).
+@(private)
+list_system_fonts :: proc(ui: ^UI) {
+	f := &ui.fonts
+	f.system_listed = true
+	f.system = make([dynamic]System_Font, ui.allocator)
+	for path in sys_font_files(context.temp_allocator) {
+		sf := System_Font{path = clone(path, ui.allocator), rank = font_file_rank(path), face = -1, bold = -1}
+		read_system_font(&sf, ui.allocator)
+		append(&f.system, sf)
+	}
+	slice.sort_by(f.system[:], proc(a, b: System_Font) -> bool {
+		if a.rank != b.rank do return a.rank < b.rank
+		if a.covered != b.covered do return a.covered > b.covered
+		return a.path < b.path
+	})
+}
+
+@(private)
+font_file_rank :: proc(path: string) -> int {
+	name := strings.to_lower(path[strings.last_index_byte(path, '/') + 1:], context.temp_allocator)
+	rank := 0
+	STYLED :: [?]string{"bold", "italic", "oblique", "light", "thin", "black", "heavy", "medium", "semibold", "extrabold", "condensed", "narrow", "demi", "book", "rotated"}
+	for s in STYLED do if strings.contains(name, s) {
+		rank += 100
+		break
+	}
+	// Fonts for notation, not text: their letters lack the script's shaping.
+	SPECIAL :: [?]string{"math", "symbol", "music", "signwriting", "braille"}
+	for s in SPECIAL do if strings.contains(name, s) {
+		rank += 30
+		break
+	}
+	if strings.contains(name, "mono") do rank += 20
+	if strings.contains(name, "serif") && !strings.contains(name, "sans") do rank += 10
+	if strings.contains(name, "unifont") || strings.contains(name, "lastresort") do rank += 50
+	if strings.has_prefix(name, "noto") do rank -= 5
+	if strings.has_prefix(name, "dejavu") do rank -= 3
+	return rank
+}
+
+@(private)
+load_system_face :: proc(ui: ^UI, path: string) -> int {
+	data, err := sys_read_file(path, ui.allocator)
+	if err != "" do return -2
+	face, ok := load_face(data, 400, false, true, ui.allocator)
+	if ok {
+		if index := register_face(ui, face); index >= 0 do return index
+		delete(face.coords, ui.allocator)
+		kb_free(face.shaper)
+	}
+	delete(data, ui.allocator)
+	return -2
+}
+
+// Reads a system font's table directory and cmap (not the whole file).
+@(private)
+read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
+	head := sys_read_at(sf.path, 0, 12, context.temp_allocator)
+	if len(head) < 12 do return
+	start := 0
+	if string(head[:4]) == "ttcf" {
+		at := sys_read_at(sf.path, 12, 4, context.temp_allocator)
+		if len(at) < 4 do return
+		start = int(be32(at, 0))
+		head = sys_read_at(sf.path, start, 12, context.temp_allocator)
+		if len(head) < 12 do return
+	}
+	n := int(be16(head, 4))
+	dir := sys_read_at(sf.path, start + 12, 16 * n, context.temp_allocator)
+	if len(dir) < 16 * n do return
+	cmap_at, cmap_len := -1, 0
+	outlines := false
+	for k in 0 ..< n {
+		tag := string(dir[16 * k:][:4])
+		switch tag {
+		case "cmap":                 cmap_at, cmap_len = int(be32(dir, 16 * k + 8)), int(be32(dir, 16 * k + 12))
+		case "glyf", "CFF ", "CFF2": outlines = true
+		case "CBDT":                 sf.color = true
+		}
+	}
+	if cmap_at < 0 || (!outlines && !sf.color) do return
+	cmap := sys_read_at(sf.path, cmap_at, cmap_len, context.temp_allocator)
+	sf.ranges = cmap_ranges(cmap, allocator)
+	for r in sf.ranges do sf.covered += int(r[1] - r[0]) + 1
+	sf.usable = len(sf.ranges) > 0
+}
+
+@(private)
+be16 :: #force_inline proc(b: []byte, at: int) -> u16 {
+	return u16(b[at]) << 8 | u16(b[at + 1])
+}
+
+@(private)
+be32 :: #force_inline proc(b: []byte, at: int) -> u32 {
+	return u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3])
+}
+
+// The codepoint ranges a cmap table maps (its Unicode format 12 subtable,
+// else format 4), sorted.
+@(private)
+cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
+	if len(cmap) < 4 do return nil
+	n := int(be16(cmap, 2))
+	if 4 + 8 * n > len(cmap) do return nil
+	best, best_format := -1, 0
+	for k in 0 ..< n {
+		platform, encoding := be16(cmap, 4 + 8 * k), be16(cmap, 4 + 8 * k + 2)
+		unicode := platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))
+		at := int(be32(cmap, 4 + 8 * k + 4))
+		if !unicode || at + 2 > len(cmap) do continue
+		format := int(be16(cmap, at))
+		if (format == 12 && best_format != 12) || (format == 4 && best_format == 0) do best, best_format = at, format
+	}
+	out := make([dynamic][2]rune, allocator)
+	switch best_format {
+	case 12:
+		if best + 16 > len(cmap) do return nil
+		groups := int(be32(cmap, best + 12))
+		for g in 0 ..< groups {
+			at := best + 16 + 12 * g
+			if at + 12 > len(cmap) do break
+			append(&out, [2]rune{rune(be32(cmap, at)), rune(be32(cmap, at + 4))})
+		}
+	case 4:
+		if best + 14 > len(cmap) do return nil
+		segs := int(be16(cmap, best + 6)) / 2
+		ends, starts := best + 14, best + 16 + 2 * segs
+		if starts + 2 * segs > len(cmap) do return nil
+		for s in 0 ..< segs {
+			lo, hi := rune(be16(cmap, starts + 2 * s)), rune(be16(cmap, ends + 2 * s))
+			if lo == 0xFFFF do continue
+			append(&out, [2]rune{lo, hi})
+		}
+	}
+	slice.sort_by(out[:], proc(a, b: [2]rune) -> bool {return a[0] < b[0]})
+	return out[:]
+}

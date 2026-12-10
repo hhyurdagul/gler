@@ -225,14 +225,15 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mask-clip` | as `mask-origin` \| `no-clip`, per layer | The box a layer paints within (`border-box` by default) |
 | `mask-composite` | `add` (default) \| `subtract` \| `intersect` \| `exclude`, per layer | How a layer combines with the layers under it: over them, cut out of them (source-out), where both are (source-in), or either but not both (xor). The bottom layer's is unused |
 | `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
-| `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
+| `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
 | `font-size` | length \| % | |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
 | `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
 | `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do; carets, selection and wrapping follow it. Turns optional ligatures off. Not animated |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
-| `text-align` | `left` `start` `center` `right` `end` | |
+| `text-align` | `left` `start` `center` `right` `end` | `start` and `end` follow `direction`; `left` and `right` do not. Inherited |
+| `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right). An input's right-to-left text that fits sits at its right end. Inherited |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
@@ -254,7 +255,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `position` | `static` \| `relative` \| `absolute` \| `fixed` | See Positioning |
 | `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box) |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
-| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
+| `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter; Thai, Lao, Khmer and Myanmar, which need a dictionary, only at spaces); `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box |
 | `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
@@ -490,7 +491,7 @@ the app.
 "not supported yet":
 `text-transform`, `text-indent`,
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
-`writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,
+`writing-mode`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
 `scroll-snap-type`,
 `appearance`, `line-clamp`, `font-variant`, `font-stretch`,

@@ -232,30 +232,17 @@ window_present :: proc(ui: ^UI) {
 @(private)
 window_sync_text_input :: proc(ui: ^UI) {
 	w := &ui.window
-	i := focused_input(ui)
-	if (i != 0) != w.text_input_on {
-		w.text_input_on = i != 0
-		if w.text_input_on {
+	area, active := ime_area(ui)
+	if active != w.text_input_on {
+		w.text_input_on = active
+		if active {
 			_ = SDL.StartTextInput(w.handle)
 		} else {
 			_ = SDL.StopTextInput(w.handle)
 			w.ime_area = {}
 		}
 	}
-	if i == 0 do return
-	c := input_content(ui, i)
-	text, caret := display_text(ui, i)
-	area: [5]i32
-	if ui.nodes[i].kind == .Textarea {
-		// The caret's line: the IME opens below it.
-		lines, line_h := text_lines(ui, i)
-		l := lines[line_of(lines, caret)]
-		area = {i32(c.x), i32(l.y), i32(c.w), i32(line_h), i32(line_x(ui, i, text, l, caret) - c.x)}
-	} else {
-		cursor := input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
-		area = {i32(c.x), i32(c.y), i32(c.w), i32(c.h), i32(cursor)}
-	}
-	if area == w.ime_area do return
+	if !active || area == w.ime_area do return
 	w.ime_area = area
 	rect := SDL.Rect{area[0], area[1], area[2], area[3]}
 	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])

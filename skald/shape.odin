@@ -1,17 +1,23 @@
 package skald
 
 import "base:runtime"
+import "core:slice"
+import "core:unicode"
+import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
 
 // Text shaping with kb_text_shape: ligatures, kerning and mark positioning
 // from the font's OpenType tables, and Unicode grapheme clusters for carets.
-// A line is shaped once per face and cached; widths, caret positions and hit
-// testing read its `edges`, painting reads its glyphs. Left-to-right only:
-// right-to-left runs are laid out in logical order (no bidi reordering).
+// A line is shaped once per face and cached: widths and wrapping read its
+// logical `edges`, carets and hit testing its visual `carets`, painting its
+// glyphs. Graphemes the face lacks go to fallback faces (fallback.odin).
+// Bidi (UAX #9): kb_text_shape resolves directions; pieces of one face and
+// level are shaped in their direction and reordered for display (L2).
 
 @(private)
 Shaped_Glyph :: struct {
 	id:      u16,
+	face:    u16,    // the face it comes from (a fallback's, or the shaped face)
 	x:       f32,    // pen position from the start of the text, font units
 	offset:  [2]f32, // GPOS offset, font units (y up)
 	cluster: i32,    // byte offset of the first character it shows
@@ -19,11 +25,16 @@ Shaped_Glyph :: struct {
 
 @(private)
 Shaped :: struct {
-	glyphs: []Shaped_Glyph,
-	// x at every byte offset (len(text) + 1 values), font units. Grapheme
-	// boundaries inside a ligature split its advance evenly; a byte inside a
-	// grapheme has the grapheme's start.
+	glyphs: []Shaped_Glyph, // x: visual position
+	// Logical advance before every byte offset (len(text) + 1 values), font
+	// units: widths and wrapping. Grapheme boundaries inside a ligature
+	// split its advance evenly; a byte inside a grapheme has the grapheme's
+	// start.
 	edges:  []f32,
+	// The caret's x at every byte offset as the text shows (bidi reordered):
+	// `edges` itself for left-to-right text.
+	carets: []f32,
+	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
 }
 
@@ -35,18 +46,21 @@ Shape_Key :: struct {
 }
 
 // What a style changes in shaping: OpenType numeric features
-// (font-variant-numeric) and letter-spacing.
+// (font-variant-numeric), letter-spacing, and the faces of its other
+// font-family entries (fallbacks).
 @(private)
 Shape_Opts :: struct {
-	numeric: Numeric_Variants,
-	spacing: f32, // letter-spacing in font units, added after every grapheme
+	numeric:   Numeric_Variants,
+	spacing:   f32, // letter-spacing in font units, added after every grapheme
+	fallbacks: [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
+	rtl:       bool, // a right-to-left paragraph (direction: rtl)
 }
 
 @(private)
-shape_opts :: proc(face: ^Font_Face, s: ^Style) -> Shape_Opts {
+shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 	spacing: f32
 	if s.letter_spacing != 0 && s.font_size > 0 do spacing = s.letter_spacing / (face.em_scale * s.font_size)
-	return {s.font_numeric, spacing}
+	return {numeric = s.font_numeric, spacing = spacing, fallbacks = list_fallbacks(ui, s), rtl = s.text_dir == .Rtl}
 }
 
 // An OpenType feature turned on or off while shaping.
@@ -111,7 +125,9 @@ shape_cache_clear :: proc(ui: ^UI) {
 	for k, s in ui.fonts.shaped {
 		delete(k.text, ui.allocator)
 		delete(s.glyphs, ui.allocator)
+		if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
 		delete(s.edges, ui.allocator)
+		delete(s.rtl, ui.allocator)
 	}
 	clear(&ui.fonts.shaped)
 }
@@ -122,66 +138,83 @@ shape_cache_trim :: proc(ui: ^UI) {
 	if len(ui.fonts.shaped) > SHAPE_CACHE_MAX do shape_cache_clear(ui)
 }
 
-// `text` shaped with `face` (one line: no '\n').
+// `text` shaped with `face` (one line: no '\n'), laid out as one line:
+// bidi runs reordered for display (UAX #9 L2), right-to-left runs shaped
+// right to left.
 @(private)
 shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> Shaped {
 	@(static) empty_edges := [1]f32{0}
-	if text == "" do return Shaped{edges = empty_edges[:]}
+	if text == "" do return Shaped{edges = empty_edges[:], carets = empty_edges[:]}
 	key := Shape_Key{face.index, text, opts}
 	if s, ok := ui.fonts.shaped[key]; ok do return s
 
-	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
-	starts := make([dynamic]i32, 0, len(text), context.temp_allocator)
-	for _, off in text do append(&starts, i32(off))
+	// Pieces: runs of graphemes of one face and bidi level, each shaped in
+	// its direction (glyph x from the piece's left edge).
+	Piece :: struct {
+		start, end:  int,
+		level:       u8,
+		first, last: int, // its glyphs
+		width, x:    f32, // x: where it shows
+	}
+	bounds := grapheme_bounds(text)
+	levels := bidi_levels(text, opts.rtl)
+	fallbacks := opts.fallbacks
+	glyphs := make([dynamic]Shaped_Glyph, 0, len(text), ui.allocator)
+	pieces := make([dynamic]Piece, context.temp_allocator)
+	add_piece :: proc(pieces: ^[dynamic]Piece, glyphs: ^[dynamic]Shaped_Glyph, face, run_face: ^Font_Face, text: string, a, b: int, level: u8, opts: Shape_Opts) {
+		first := len(glyphs)
+		w := shape_run(face, run_face, text[a:b], a, opts, level & 1 == 1, glyphs)
+		append(pieces, Piece{start = a, end = b, level = level, first = first, last = len(glyphs), width = w})
+	}
+	run_start, run_face, run_level := 0, -1, u8(0)
+	g0 := 0
+	for g0 < len(text) {
+		g1 := g0 + 1
+		for g1 < len(text) && !bounds[g1] do g1 += 1
+		f := cluster_face(ui, face.index, fallbacks[:], text[g0:g1])
+		lv := levels[g0] if levels != nil else 0
+		if run_face < 0 do run_face, run_level = f, lv
+		if f != run_face || lv != run_level {
+			add_piece(&pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
+			run_start, run_face, run_level = g0, f, lv
+		}
+		g0 = g1
+	}
+	add_piece(&pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
 
-	ctx := face.shaper
-	kb_shape(ctx, text, shape_features(opts))
-	glyphs := make([dynamic]Shaped_Glyph, 0, len(starts), ui.allocator)
-	pen: f32
-	run: kbts.run
-	for kb_run(ctx, &run) {
-		for g in kb_glyph(&run) {
-			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
-			append(&glyphs, Shaped_Glyph{id = g.Id, x = pen, offset = {f32(g.OffsetX), f32(g.OffsetY)}, cluster = starts[cp]})
-			pen += f32(g.AdvanceX)
+	// Logical edges: each cluster's advance (its glyphs', whatever their
+	// order) spread over the graphemes it covers, in reading order.
+	advance := make([]f32, len(text) + 1, context.temp_allocator)
+	shown := make([]bool, len(text) + 1, context.temp_allocator)
+	for pc in pieces {
+		for k in pc.first ..< pc.last {
+			right := glyphs[k + 1].x if k + 1 < pc.last else pc.width
+			advance[glyphs[k].cluster] += right - glyphs[k].x
+			shown[glyphs[k].cluster] = true
 		}
 	}
-
-	// Edges: walk clusters (runs of glyphs sharing a first character) and
-	// spread each one's advance over the graphemes it covers.
-	bounds := grapheme_bounds(text)
 	edges := make([]f32, len(text) + 1, ui.allocator)
-	for &e in edges do e = -1
-	k := 0
-	for k < len(glyphs) {
-		c := int(glyphs[k].cluster)
-		x0 := glyphs[k].x
-		j := k + 1
-		for j < len(glyphs) && int(glyphs[j].cluster) == c do j += 1
-		next_c := len(text) if j >= len(glyphs) else int(glyphs[j].cluster)
-		x1 := pen if j >= len(glyphs) else glyphs[j].x
-		if next_c > c {
-			m := 0
-			for p in c ..< next_c do if bounds[p] do m += 1
-			m = max(m, 1)
-			seen := 0
-			for p in c ..< next_c {
-				if bounds[p] && p > c do seen += 1
-				if edges[p] < 0 do edges[p] = x0 + (x1 - x0) * f32(seen) / f32(m)
-			}
+	pen: f32
+	c := 0
+	for c < len(text) {
+		next_c := c + 1
+		for next_c < len(text) && !shown[next_c] do next_c += 1
+		m := 0
+		for p in c ..< next_c do if bounds[p] do m += 1
+		m = max(m, 1)
+		seen := 0
+		for p in c ..< next_c {
+			if bounds[p] && p > c do seen += 1
+			edges[p] = pen + advance[c] * f32(seen) / f32(m)
 		}
-		k = j
+		pen += advance[c]
+		c = next_c
 	}
 	edges[len(text)] = pen
-	// Bytes no cluster covered (reordered glyphs) take the edge before them.
-	last: f32
-	for &e in edges {
-		if e < 0 do e = last
-		last = e
-	}
 	if opts.spacing != 0 {
-		// letter-spacing: after every grapheme, so edges (carets, wrapping)
-		// and glyphs move together; the last one's counts in the width.
+		// letter-spacing: after every grapheme in reading order, so edges
+		// (carets, wrapping) and glyphs move together; the last one's counts
+		// in the width.
 		passed := make([]f32, len(text) + 1, context.temp_allocator) // spacing before byte p
 		n: f32 = 0
 		for p in 0 ..= len(text) {
@@ -189,13 +222,191 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 			passed[p] = n * opts.spacing
 		}
 		for &e, p in edges do e += passed[p]
-		for &g in glyphs do g.x += passed[g.cluster]
+		for &pc in pieces {
+			for k in pc.first ..< pc.last {
+				g := &glyphs[k]
+				// Right to left, a grapheme's spacing is on its left.
+				g.x += passed[g.cluster] - passed[pc.start] if pc.level & 1 == 0 else max(passed[pc.end] - passed[g.cluster] - opts.spacing, 0)
+			}
+			pc.width += passed[pc.end] - passed[pc.start]
+		}
 		pen = edges[len(text)]
 	}
-	s := Shaped{glyphs = glyphs[:], edges = edges, width = pen}
+
+	// Visual order: reverse each run of pieces at a level or above, from
+	// the highest level down to the lowest odd one (UAX #9 L2).
+	order := make([]int, len(pieces), context.temp_allocator)
+	for &o, k in order do o = k
+	if levels != nil {
+		top, low_odd := u8(0), u8(255)
+		for pc in pieces {
+			top = max(top, pc.level)
+			if pc.level & 1 == 1 do low_odd = min(low_odd, pc.level)
+		}
+		for lv := top; lv >= low_odd && lv > 0; lv -= 1 {
+			k := 0
+			for k < len(order) {
+				if pieces[order[k]].level < lv {
+					k += 1
+					continue
+				}
+				j := k
+				for j < len(order) && pieces[order[j]].level >= lv do j += 1
+				slice.reverse(order[k:j])
+				k = j
+			}
+		}
+	}
+	x: f32
+	for o in order {
+		pieces[o].x = x
+		x += pieces[o].width
+	}
+	for pc in pieces do for k in pc.first ..< pc.last do glyphs[k].x += pc.x
+	carets := edges
+	rtl_bytes: []bool
+	if levels != nil {
+		carets = make([]f32, len(text) + 1, ui.allocator)
+		rtl_bytes = make([]bool, len(text), ui.allocator)
+		for pc in pieces {
+			rtl := pc.level & 1 == 1
+			for p in pc.start ..= pc.end {
+				if p == pc.end && p < len(text) do break // the next piece's start
+				o := edges[p] - edges[pc.start]
+				carets[p] = pc.x + pc.width - o if rtl else pc.x + o
+				if p < len(text) do rtl_bytes[p] = rtl
+			}
+		}
+	}
+	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen}
 	if ui.fonts.shaped == nil do ui.fonts.shaped = make(map[Shape_Key]Shaped, ui.allocator)
 	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator), opts}] = s
 	return s
+}
+
+// Shapes `sub` (the text from byte `base`; one direction, right to left
+// when `rtl`) with `run_face`, appending its glyphs in visual order with x
+// from its left edge, in `face`'s font units; returns its width.
+@(private)
+shape_run :: proc(face, run_face: ^Font_Face, sub: string, base: int, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
+	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
+	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
+	for _, off in sub do append(&starts, i32(base + off))
+	k := run_face.em_scale / face.em_scale
+	ctx := run_face.shaper
+	kb_shape(ctx, sub, shape_features(opts), rtl)
+	// kb_text_shape's runs (by script) come in reading order, each one's
+	// glyphs left to right: right to left, the runs go right to left. A run
+	// of neutrals alone it resolves left to right: in a right-to-left piece
+	// its glyphs are reversed too.
+	first := len(glyphs)
+	runs := make([dynamic][2]int, context.temp_allocator)
+	run: kbts.run
+	for kb_run(ctx, &run) {
+		from := len(glyphs)
+		for g in kb_glyph(&run) {
+			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
+			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = f32(g.AdvanceX) * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
+		}
+		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
+		append(&runs, [2]int{from, len(glyphs)})
+	}
+	if rtl && len(runs) > 1 {
+		laid := make([]Shaped_Glyph, len(glyphs) - first, context.temp_allocator)
+		at := 0
+		for r := len(runs) - 1; r >= 0; r -= 1 {
+			copy(laid[at:], glyphs[runs[r][0]:runs[r][1]])
+			at += runs[r][1] - runs[r][0]
+		}
+		copy(glyphs[first:], laid)
+	}
+	// x held each glyph's advance: make it the pen position.
+	x: f32
+	for &g in glyphs[first:] {
+		adv := g.x
+		g.x = x
+		x += adv
+	}
+	return x
+}
+
+// Bidi embedding levels of `text` per byte (paragraph right to left when
+// `rtl`), from kb_text_shape's resolved directions (UAX #9): right-to-left
+// runs at 1, left-to-right ones at 0 (2 in a right-to-left paragraph, or a
+// number between right-to-left runs). Nil for left-to-right text in a
+// left-to-right paragraph.
+@(private)
+bidi_levels :: proc(text: string, rtl: bool) -> []u8 {
+	if !rtl {
+		strong := false
+		for cp in text {
+			switch cp {
+			case 0x0590 ..= 0x08FF, 0xFB1D ..= 0xFDFF, 0xFE70 ..= 0xFEFF, 0x10800 ..= 0x10FFF, 0x1E800 ..= 0x1EFFF, 0x200F, 0x202B, 0x202E, 0x2067:
+				strong = true
+			}
+			if strong do break
+		}
+		if !strong do return nil
+	}
+	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
+	Dir_Run :: struct {
+		start: int,
+		rtl:   bool,
+	}
+	runs := make([dynamic]Dir_Run, context.temp_allocator)
+	append(&runs, Dir_Run{0, rtl})
+	for b in breaks[:min(kb_breaks(text, breaks, rtl), len(breaks))] {
+		if .DIRECTION not_in b.Flags || b.Position < 0 || int(b.Position) >= len(text) do continue
+		r := Dir_Run{int(b.Position), b.Direction == .KBTS_DIRECTION_RTL}
+		if runs[len(runs) - 1].start == r.start {
+			runs[len(runs) - 1] = r
+		} else if runs[len(runs) - 1].rtl != r.rtl {
+			append(&runs, r)
+		}
+	}
+	levels := make([]u8, len(text), context.temp_allocator)
+	for r, k in runs {
+		end := runs[k + 1].start if k + 1 < len(runs) else len(text)
+		lv: u8 = 1 if r.rtl else (2 if rtl else 0)
+		if !r.rtl && !rtl && k > 0 && k + 1 < len(runs) && is_number_run(text[r.start:end]) do lv = 2
+		for p in r.start ..< end do levels[p] = lv
+	}
+	// Neutrals (spaces, punctuation) before the first and after the last
+	// strong character take the paragraph's direction (UAX #9 N1/N2 against
+	// the paragraph's start and end; a number counts as right to left).
+	neutral :: proc(cp: rune) -> bool {
+		return !unicode.is_letter(cp) && !unicode.is_digit(cp) && !unicode.is_combining(cp)
+	}
+	para: u8 = 1 if rtl else 0
+	end := len(text)
+	for end > 0 {
+		cp, size := utf8.decode_last_rune_in_string(text[:end])
+		if !neutral(cp) do break
+		end -= size
+		for p in end ..< end + size do levels[p] = para
+	}
+	start := 0
+	for start < end {
+		cp, size := utf8.decode_rune_in_string(text[start:])
+		if !neutral(cp) do break
+		for p in start ..< start + size do levels[p] = para
+		start += size
+	}
+	return levels
+}
+
+// A run of digits and the separators numbers use.
+@(private)
+is_number_run :: proc(s: string) -> bool {
+	digit := false
+	for cp in s {
+		switch cp {
+		case '0' ..= '9', 0x0660 ..= 0x0669, 0x06F0 ..= 0x06F9: digit = true
+		case '.', ',', ':', '+', '-', '%', '/', '#', '$':
+		case:                                                  return false
+		}
+	}
+	return digit
 }
 
 // Grapheme cluster boundaries of `text`: bounds[p] for byte offsets 0..len
@@ -211,6 +422,28 @@ grapheme_bounds :: proc(text: string) -> []bool {
 		if .GRAPHEME in b.Flags && b.Position >= 0 && int(b.Position) <= len(text) do bounds[b.Position] = true
 	}
 	return bounds
+}
+
+// Line break opportunities of `text` (Unicode line breaking, UAX #14):
+// breaks[p] when a line may start at byte offset p (temp-allocated; never
+// at 0, always at len(text)). As Chromium (ICU), a slash does not break
+// before a letter or digit (paths and URLs stay whole).
+@(private)
+line_breaks :: proc(text: string) -> []bool {
+	out := make([]bool, len(text) + 1, context.temp_allocator)
+	out[len(text)] = true
+	if text == "" do return out
+	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
+	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
+		p := int(b.Position)
+		if .LINE_SOFT not_in b.Flags || p <= 0 || p > len(text) do continue
+		if p < len(text) && text[p - 1] == '/' {
+			next, _ := utf8.decode_rune_in_string(text[p:])
+			if unicode.is_letter(next) || unicode.is_digit(next) do continue
+		}
+		out[p] = true
+	}
+	return out
 }
 
 // The grapheme boundary before (or after) byte offset `at`.

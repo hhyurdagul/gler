@@ -27,6 +27,17 @@ sys_write_file :: proc(path: string, data: []byte) -> string {
 	return fmt.tprintf("cannot write %s: %s", path, NO_FILES)
 }
 
+// No system fonts: fallback uses the font-family list's fonts only.
+@(private)
+sys_font_files :: proc(allocator := context.allocator) -> []string {
+	return nil
+}
+
+@(private)
+sys_read_at :: proc(path: string, offset, n: int, allocator := context.allocator) -> []byte {
+	return nil
+}
+
 @(private)
 sys_make_dirs :: proc(dir: string) {}
 

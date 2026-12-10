@@ -353,7 +353,10 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	s := ui.nodes[i].style
 	strings.write_string(&b, "\ncomputed:\n")
 	fmt.sbprintf(&b, "  color %s, background %s, border %s %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), border_styles_string(s.border_styles), border_colors_string(s.border_colors), s.opacity)
-	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v\n", ui.fonts.families[int(s.font)].name, s.font_weight, s.font_size, s.text_align)
+	families := make([dynamic]string, context.temp_allocator)
+	list := ui.fonts.lists[int(s.font) if int(s.font) < len(ui.fonts.lists) else 0]
+	for k in 0 ..< int(list.count) do append(&families, ui.fonts.families[list.ids[k]].name)
+	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v, direction %v\n", strings.join(families[:], ", ", context.temp_allocator), s.font_weight, s.font_size, s.text_align, s.text_dir)
 	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(s.flex_basis), s.align_self)
 	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
 

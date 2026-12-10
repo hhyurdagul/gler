@@ -16,6 +16,20 @@ async function runSkald(wasmPath) {
 		"(prefers-contrast: less)", "(forced-colors: active)", "(hover: none)",
 		"(pointer: coarse)", "(pointer: none)",
 	].map((q) => window.matchMedia(q));
+	// The IME textarea: transparent, at the focused field's caret, focused
+	// while a field is (skald_ime). Typing, compositions, dead keys and emoji
+	// pickers reach it; its text goes to the field (skald_text, skald_preedit).
+	const ime = document.createElement("textarea");
+	ime.setAttribute("autocomplete", "off");
+	ime.setAttribute("autocapitalize", "off");
+	ime.setAttribute("spellcheck", "false");
+	ime.setAttribute("aria-hidden", "true");
+	Object.assign(ime.style, {
+		position: "fixed", opacity: "0", padding: "0", border: "0", margin: "0", outline: "none",
+		resize: "none", overflow: "hidden", whiteSpace: "pre", caretColor: "transparent",
+		width: "1px", height: "1px", left: "0px", top: "0px", pointerEvents: "none",
+	});
+	document.body.appendChild(ime);
 	const imports = {
 		wgpu: wgpu.getInterface(),
 		skald: {
@@ -23,6 +37,16 @@ async function runSkald(wasmPath) {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
 			},
 			skald_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
+			skald_ime: (active, x, y, w, h, caret) => {
+				if (!active) {
+					ime.blur();
+					ime.value = "";
+					return;
+				}
+				const r = document.getElementById("skald").getBoundingClientRect();
+				Object.assign(ime.style, { left: `${r.left + x + caret}px`, top: `${r.top + y}px`, height: `${h}px`, fontSize: `${Math.max(h * 0.8, 1)}px` });
+				if (document.activeElement !== ime) ime.focus({ preventScroll: true });
+			},
 		},
 	};
 	await odin.runWasm(wasmPath, null, imports, mem, 4);
@@ -49,5 +73,30 @@ async function runSkald(wasmPath) {
 	document.addEventListener("paste", (e) => {
 		e.preventDefault();
 		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
+	});
+
+	// Typed and composed text. A composition shows as the field's preedit
+	// until it ends; then (and for plain typing) the text is typed in.
+	let composing = false;
+	ime.addEventListener("compositionstart", () => { composing = true; });
+	ime.addEventListener("compositionupdate", (e) => {
+		const text = e.data ?? "";
+		// The IME's cursor in the composition, as a UTF-8 byte offset.
+		const at = Math.max(0, Math.min(ime.selectionEnd - (ime.value.length - text.length), text.length));
+		exports.skald_preedit(put(text), encoder.encode(text.slice(0, at)).length);
+	});
+	ime.addEventListener("compositionend", (e) => {
+		composing = false;
+		exports.skald_preedit(put(""), -1);
+		if (e.data) exports.skald_text(put(e.data));
+		ime.value = "";
+	});
+	ime.addEventListener("input", (e) => {
+		if (composing || e.isComposing) return;
+		if (e.inputType === "insertText" || e.inputType === "insertReplacementText") {
+			const text = e.data ?? ime.value;
+			if (text) exports.skald_text(put(text));
+		}
+		ime.value = "";
 	});
 }

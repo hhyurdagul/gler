@@ -27,7 +27,7 @@ scroll_state :: proc(ui: ^UI, i: u32, axis: int) -> (offset, limit, view: f32, b
 	n := &ui.nodes[i]
 	if n.kind == .Textarea {
 		if axis != 1 do return
-		_, _, _, line_h := text_face(ui, &n.style)
+		line_h := node_line_height(ui, i)
 		c := input_content(ui, i)
 		limit = max(0, f32(max(n.line_count, 1)) * line_h - c.h)
 		return n.text_scroll.y, limit, c.h, padding_box(ui, i), limit > 0

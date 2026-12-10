@@ -185,7 +185,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 // Scrolls a textarea's text by `dy` px, within its lines. False at the end.
 @(private)
 scroll_textarea :: proc(ui: ^UI, i: u32, dy: f32) -> bool {
-	_, _, _, line_h := text_face(ui, &ui.nodes[i].style)
+	line_h := node_line_height(ui, i)
 	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
 	old := ui.nodes[i].text_scroll.y
 	ui.nodes[i].text_scroll.y = clamp(old + dy, 0, limit)

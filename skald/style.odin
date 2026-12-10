@@ -152,6 +152,7 @@ Prop :: enum u8 {
 	Mask_Origin,
 	Mask_Clip,
 	Mask_Composite,
+	Direction,
 }
 
 PROP_NAMES := [Prop]string {
@@ -300,6 +301,7 @@ PROP_NAMES := [Prop]string {
 	.Mask_Origin                = "mask-origin",
 	.Mask_Clip                  = "mask-clip",
 	.Mask_Composite             = "mask-composite",
+	.Direction                  = "direction",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -308,7 +310,7 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 @(private)
 NOT_YET_SUPPORTED := [?]string {
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
-	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
+	"float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
 	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
 }
@@ -563,12 +565,14 @@ JUSTIFY_OPTIONS := []Keyword_Option {
 }
 @(private)
 TEXT_ALIGN_OPTIONS := []Keyword_Option {
-	{"left", u8(Text_Align.Start)},
+	{"left", u8(Text_Align.Left)},
 	{"start", u8(Text_Align.Start)},
 	{"center", u8(Text_Align.Center)},
-	{"right", u8(Text_Align.End)},
+	{"right", u8(Text_Align.Right)},
 	{"end", u8(Text_Align.End)},
 }
+@(private)
+TEXT_DIRECTION_OPTIONS := []Keyword_Option{{"ltr", u8(Text_Direction.Ltr)}, {"rtl", u8(Text_Direction.Rtl)}}
 @(private)
 BORDER_STYLE_OPTIONS := []Keyword_Option {
 	{"none", u8(Border_Style.None)},
@@ -1170,6 +1174,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_mask(ui, name, comps, out)
 	case "filter", "backdrop-filter":
 		return parse_filters(name, comps, out)
+	case "font-family": // a comma-separated list: several components
+		return parse_font_family(ui, toks, out)
 	}
 
 	prop := longhands[0]
@@ -1191,7 +1197,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Isolation:       v, err = parse_keyword(c, name, ISOLATION_OPTIONS)
 	case .Mix_Blend_Mode:  v, err = parse_keyword(c, name, BLEND_OPTIONS)
 	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change, .Filter, .Backdrop_Filter,
-	     .Clip_Path, .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite: // parsed by name
+	     .Clip_Path, .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite, .Font_Family: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1201,6 +1207,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		v = f32(c.tok.num)
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
+	case .Direction:       v, err = parse_keyword(c, name, TEXT_DIRECTION_OPTIONS)
 	case .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style:
 		v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
 	case .Outline_Style:   v, err = parse_keyword(c, name, OUTLINE_STYLE_OPTIONS)
@@ -1306,8 +1313,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else {
 			v, err = parse_length(c, name, {.Percent})
 		}
-	case .Font_Family:
-		return parse_font_family(ui, toks, out)
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow, .Text_Shadow,
 	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
 	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
@@ -1633,13 +1638,21 @@ parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value)
 		}
 	}
 	append(&names, strings.trim_space(strings.to_string(b)))
+	// The available families, in order, as one font list (the first draws,
+	// the others are fallbacks).
+	list: Font_List
 	for n in names {
-		if id, ok := font_family_id(ui, n); ok {
-			append(out, Prop_Value{.Font_Family, Keyword(id)})
-			return ""
-		}
+		id, ok := font_family_index(ui, n)
+		if !ok || int(list.count) == MAX_FONT_LIST do continue
+		dup := false
+		for k in 0 ..< int(list.count) do dup ||= int(list.ids[k]) == id
+		if dup do continue
+		list.ids[list.count] = u8(id)
+		list.count += 1
 	}
-	return fmt.tprintf("no available font in '%s' (available: %s)", strings.join(names[:], ", ", context.temp_allocator), font_family_list(ui))
+	if list.count == 0 do return fmt.tprintf("no available font in '%s' (available: %s)", strings.join(names[:], ", ", context.temp_allocator), font_family_list(ui))
+	append(out, Prop_Value{.Font_Family, Keyword(font_list_ref(ui, list))})
+	return ""
 }
 
 @(private)
@@ -1848,6 +1861,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.font_size = parent.font_size
 		s.line_height = parent.line_height
 		s.text_align = parent.text_align
+		s.text_dir = parent.text_dir
 		s.accent_color = parent.accent_color
 		s.user_select = parent.user_select
 		s.white_space = parent.white_space
@@ -2034,6 +2048,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Font_Family:                s.font = Font_Id(v.(Keyword))
 	case .Font_Weight:                s.font_weight = u16(v.(f32))
 	case .Text_Align:                 s.text_align = Text_Align(v.(Keyword))
+	case .Direction:                  s.text_dir = Text_Direction(v.(Keyword))
 	case .Caret_Color:                s.caret_color = color_value(v, s.color)
 	case .Accent_Color:               s.accent_color = color_value(v, s.color)
 	case .Outline_Width:              s.outline_width = px(v, fs)
@@ -2251,6 +2266,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Font_Weight:                dst.font_weight = src.font_weight
 	case .Line_Height:                dst.line_height = src.line_height
 	case .Text_Align:                 dst.text_align = src.text_align
+	case .Direction:                  dst.text_dir = src.text_dir
 	case .Caret_Color:                dst.caret_color = src.caret_color
 	case .Accent_Color:               dst.accent_color = src.accent_color
 	case .Outline_Width:              dst.outline_width = src.outline_width

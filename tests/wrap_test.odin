@@ -155,3 +155,41 @@ textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
 	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
 	testing.expect_value(t, sk.get_text(ui, notes), "a\nba\nb")
 }
+
+// Unicode line breaking (UAX #14, as Chromium): after hyphens and spaces,
+// between ideographs but not before a closing 。, never after a slash
+// before a letter. A grid track sized min-content measures the widest
+// unbreakable run.
+@(test)
+text_breaks_at_unicode_opportunities :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+.min { display: grid; grid-template-columns: min-content }
+.max { display: grid; grid-template-columns: max-content }
+#wrapped { width: 130px; font-size: 16px; line-height: 22px }
+`, {800, 600})
+	defer sk.destroy(ui)
+	TEXTS :: [?]string{"state-of-the-art", "path/to/file.txt", "日本語", "語。", "Hello, world!"}
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(class = "min", children = {sk.text(TEXTS[0], id = "min0")}),
+		sk.col(class = "max", children = {sk.text(TEXTS[0], id = "max0")}),
+		sk.col(class = "min", children = {sk.text(TEXTS[1], id = "min1")}),
+		sk.col(class = "max", children = {sk.text(TEXTS[1], id = "max1")}),
+		sk.col(class = "min", children = {sk.text(TEXTS[2], id = "min2")}),
+		sk.col(class = "max", children = {sk.text(TEXTS[2], id = "max2")}),
+		sk.col(class = "min", children = {sk.text(TEXTS[3], id = "min3")}),
+		sk.col(class = "max", children = {sk.text(TEXTS[3], id = "max3")}),
+		sk.col(class = "min", children = {sk.text(TEXTS[4], id = "min4")}),
+		sk.col(class = "max", children = {sk.text(TEXTS[4], id = "max4")}),
+		sk.text("A well-known state-of-the-art long-term solution", id = "wrapped"),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	testing.expectf(t, w(ui, "min0") < w(ui, "max0") / 2, "hyphens break: min %v max %v", w(ui, "min0"), w(ui, "max0"))
+	testing.expectf(t, w(ui, "min1") == w(ui, "max1"), "slashes before letters do not break: min %v max %v", w(ui, "min1"), w(ui, "max1"))
+	testing.expectf(t, w(ui, "min2") < w(ui, "max2") / 2, "ideographs break: min %v max %v", w(ui, "min2"), w(ui, "max2"))
+	testing.expectf(t, w(ui, "min3") == w(ui, "max3"), "no break before 。: min %v max %v", w(ui, "min3"), w(ui, "max3"))
+	testing.expectf(t, w(ui, "min4") < w(ui, "max4"), "spaces break: min %v max %v", w(ui, "min4"), w(ui, "max4"))
+	// Chromium: "A well-known" / "state-of-the-art" / "long-term" / "solution".
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "wrapped")).h, 4 * 22)
+}

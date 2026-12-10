@@ -25,14 +25,23 @@ Text_Line :: struct {
 	width:      f32,
 }
 
-// The face, its scale (font units to px) and the line height for a style.
+// The face, its scale (font units to px) and the line height for a style
+// (its face alone: node_line_height adds the fallback faces a node uses).
 @(private)
 text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, scale, line_h: f32) {
 	face_index = style_face(ui, s)
 	face = &ui.fonts.faces[face_index]
 	scale = face.em_scale * s.font_size
-	line_h = line_height_px(face, s)
+	line_h = line_height_px(ui, face, s)
 	return
+}
+
+// Line height of node `i`'s text (logical px), with the fallback faces its
+// text uses (wrap_node).
+@(private)
+node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
+	s := &ui.nodes[i].style
+	return line_height_px(ui, &ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
 }
 
 // The widest line without wrapping (max-content) and the widest part wrapping
@@ -41,7 +50,7 @@ text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, sca
 @(private)
 text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
-	opts := shape_opts(face, s)
+	opts := shape_opts(ui, face, s)
 	wraps := s.white_space == .Pre_Wrap
 	rest := text
 	for {
@@ -60,12 +69,16 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 					prev = p
 				}
 			} else {
-				// One word: the runs between spaces.
+				// The widest unbreakable run: between line break
+				// opportunities, its trailing spaces hanging.
+				breaks := line_breaks(para)
 				start := 0
-				for p in 0 ..= len(para) {
-					if p < len(para) && para[p] != ' ' do continue
-					min_w = max(min_w, (sh.edges[p] - sh.edges[start]) * scale)
-					start = p + 1
+				for p in 1 ..= len(para) {
+					if !breaks[p] do continue
+					end := p
+					for end > start && para[end - 1] == ' ' do end -= 1
+					min_w = max(min_w, (sh.edges[end] - sh.edges[start]) * scale)
+					start = p
 				}
 			}
 		}
@@ -81,17 +94,33 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 @(private)
 wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	s := &ui.nodes[i].style
-	_, face, scale, line_h := text_face(ui, s)
+	_, face, scale, _ := text_face(ui, s)
 	text := field_text(ui, i)
 	first := len(ui.lines)
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
-	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, shape_opts(face, s), &ui.lines)
+	opts := shape_opts(ui, face, s)
+	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, opts, &ui.lines)
 	count := len(ui.lines) - first
-	ui.nodes[i].line_first = u32(first)
-	ui.nodes[i].line_count = u32(count)
+	n := &ui.nodes[i]
+	n.line_first = u32(first)
+	n.line_count = u32(count)
+	// The fallback faces its lines use (taller ones grow line-height: normal).
+	n.text_faces = {}
+	used := 0
+	for l in ui.lines[first:] {
+		for g in shape(ui, face, text[l.start:l.end], opts).glyphs {
+			if int(g.face) == face.index || used == len(n.text_faces) do continue
+			seen := false
+			for k in 0 ..< used do seen ||= int(n.text_faces[k]) == int(g.face) + 1
+			if seen do continue
+			n.text_faces[used] = g.face + 1
+			used += 1
+		}
+	}
+	line_h := node_line_height(ui, i)
 	widest: f32
 	for l in ui.lines[first:] do widest = max(widest, l.width)
-	ui.nodes[i].text_size = {widest, f32(count) * line_h}
+	n.text_size = {widest, f32(count) * line_h}
 	return f32(count) * line_h
 }
 
@@ -130,9 +159,10 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f3
 	}
 }
 
-// Wraps text[p0:p1] (one paragraph) from its shaped edges: a line ends after
-// a run of spaces (which hang), or, with `break_words`, between graphemes
-// of a word too long for it.
+// Wraps text[p0:p1] (one paragraph) from its shaped edges at Unicode line
+// break opportunities (after spaces, which hang; between ideographs; after
+// hyphens...), or, with `break_words`, between graphemes of a word too long
+// for the line.
 @(private)
 wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, opts: Shape_Opts, out: ^[dynamic]Line) {
 	if p0 == p1 {
@@ -143,22 +173,20 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	n := len(para)
 	sh := shape(ui, face, para, opts)
 	bounds := grapheme_bounds(para)
+	breaks := line_breaks(para)
 	line_start := 0
 	outer: for line_start < n {
 		base := sh.edges[line_start]
 		ink: f32     // width up to the last non-space
-		brk := -1    // where the next line would start after a space run
+		brk := -1    // the last break opportunity on the line
 		brk_ink: f32 // the line's width if it ended there
 		off := line_start
 		for off < n {
+			if breaks[off] && off > line_start do brk, brk_ink = off, ink
 			next := off + 1
 			for next < n && !bounds[next] do next += 1
 			if para[off] == ' ' {
-				// Spaces never overflow (they hang); the line can break after them.
-				off = next
-				if off >= n || para[off] != ' ' {
-					brk, brk_ink = off, ink
-				}
+				off = next // spaces never overflow: they hang
 				continue
 			}
 			right := (sh.edges[next] - base) * scale
@@ -173,7 +201,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 					line_start = off
 					continue outer
 				}
-				// No break yet: the word overflows until the next space.
+				// No break yet: the word overflows until the next opportunity.
 			}
 			ink = right
 			off = next
@@ -189,7 +217,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 @(private)
 text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	s := &ui.nodes[i].style
-	_, _, _, line_h = text_face(ui, s)
+	line_h = node_line_height(ui, i)
 	content := input_content(ui, i)
 	if offset := label_offset(ui, i); offset > 0 {
 		content.x += offset
@@ -208,10 +236,12 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	}
 	for l, k in src {
 		x := content.x
-		switch s.text_align {
-		case .Start:
-		case .Center: x += (content.w - l.width) / 2
-		case .End:    x += content.w - l.width
+		rtl := s.text_dir == .Rtl
+		right := s.text_align == .Right || (s.text_align == .Start && rtl) || (s.text_align == .End && !rtl)
+		if s.text_align == .Center {
+			x += (content.w - l.width) / 2
+		} else if right {
+			x += content.w - l.width
 		}
 		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, l.width}
 	}

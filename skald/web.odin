@@ -6,7 +6,6 @@ import "core:encoding/base64"
 import "core:fmt"
 import "core:math"
 import "core:strings"
-import "core:unicode/utf8"
 import js "core:sys/wasm/js"
 import raster "raster"
 import "vendor:wgpu"
@@ -18,8 +17,10 @@ import "vendor:wgpu"
 // draws. web/skald.js loads the module and adds `window.skald.run(command)`,
 // which runs a command like the control socket does and returns its reply.
 //
-// Not here (yet): the IME (keys type their character), the system clipboard
-// for copying out beyond the page's own paste events, files (see sys_web.odin).
+// Typing and the IME (compositions, dead keys, emoji pickers) arrive through
+// a transparent textarea skald.js keeps at the focused field's caret. Not
+// here (yet): the system clipboard for copying out beyond the page's own
+// paste events, files (see sys_web.odin).
 
 foreign import skald_js "skald"
 
@@ -29,6 +30,10 @@ foreign skald_js {
 	skald_clipboard_write :: proc(text: string) ---
 	// matchMedia results as bits (see web_sync_media)
 	skald_media_prefs :: proc() -> u32 ---
+	// Places the IME textarea at the caret of the focused field (canvas
+	// px: its content box and the caret's x in it) and focuses it, or
+	// blurs it (`active` false).
+	skald_ime :: proc(active: bool, x, y, w, h, caret: f64) ---
 }
 
 Window :: struct {
@@ -47,6 +52,8 @@ Window :: struct {
 	last_press:      f64,  // ms, for counting clicks
 	last_press_at:   [2]f32,
 	clicks:          int,
+	ime_on:          bool,
+	ime_area:        [5]i32, // last area sent to skald_ime
 }
 
 // The UI `loop` runs (one per page).
@@ -303,6 +310,9 @@ web_key_down :: proc(e: js.Event) {
 	// Paste comes from the page's paste event (skald.js calls skald_paste),
 	// which has the system clipboard's text.
 	if k.code == "KeyV" && mods == {.Ctrl} do return
+	// A composition's keys are the IME's (KeyboardEvent.key "Process"); a
+	// dead key waits for the character it makes.
+	if k.key == "Process" || k.key == "Dead" do return
 	key := web_key(k.code)
 	if key != .None {
 		// Browser shortcuts (reload, new tab, ...) stay the browser's.
@@ -310,13 +320,8 @@ web_key_down :: proc(e: js.Event) {
 		if !shortcut do js.event_prevent_default()
 		key_down(ui, key, mods)
 	}
-	// A printable character types itself (no IME yet).
-	if .Ctrl not_in mods && utf8.rune_count(k.key) == 1 {
-		if r, _ := utf8.decode_rune(transmute([]byte)k.key); r >= 32 && r != 127 {
-			js.event_prevent_default()
-			text_input(ui, k.key)
-		}
-	}
+	// Printable characters reach the IME textarea, which types them
+	// (skald_text): composed and picked text comes the same way.
 	web_handle_events(ui)
 }
 
@@ -393,6 +398,7 @@ step :: proc(dt: f64) -> bool {
 		return false
 	}
 	window_present(ui)
+	web_sync_ime(ui)
 	return true
 }
 
@@ -486,4 +492,35 @@ skald_paste :: proc "c" (n: i32) {
 	web_clipboard = strings.clone(string(bridge_input[:n]))
 	key_down(ui, .V, {PRIMARY_MOD})
 	web_handle_events(ui)
+}
+
+// Keeps the IME textarea at the focused field's caret (blurred with none).
+@(private)
+web_sync_ime :: proc(ui: ^UI) {
+	w := &ui.window
+	area, active := ime_area(ui)
+	if active == w.ime_on && (!active || area == w.ime_area) do return
+	w.ime_on, w.ime_area = active, area
+	skald_ime(active, f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
+}
+
+// Text the IME textarea received (typed, composed, picked), typed into the
+// focused field.
+@(export)
+skald_text :: proc "c" (n: i32) {
+	context = runtime.default_context()
+	ui := web_ui
+	if ui == nil do return
+	text_input(ui, string(bridge_input[:n]))
+	web_handle_events(ui)
+}
+
+// The IME's composition so far ("" when it ends); `cursor` is a byte offset
+// into it (-1: its end).
+@(export)
+skald_preedit :: proc "c" (n, cursor: i32) {
+	context = runtime.default_context()
+	ui := web_ui
+	if ui == nil do return
+	set_preedit(ui, string(bridge_input[:n]), int(cursor))
 }

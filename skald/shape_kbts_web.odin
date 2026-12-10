@@ -43,8 +43,8 @@ kb_free :: proc(ctx: ^kbts.shape_context) {
 }
 
 @(private)
-kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature) {
-	ShapeBegin(ctx, .KBTS_DIRECTION_LTR, .DONT_KNOW)
+kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, rtl := false) {
+	ShapeBegin(ctx, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .DONT_KNOW)
 	for f in features do ShapePushFeature(ctx, f.tag, c.int(f.value))
 	ShapeUtf8(ctx, raw_data(text), c.int(len(text)), .SOURCE_INDEX)
 	for f in features do _ = ShapePopFeature(ctx, f.tag)
@@ -64,9 +64,9 @@ kb_glyph :: proc(run: ^kbts.run) -> (^kbts.glyph, bool) {
 }
 
 @(private)
-kb_breaks :: proc(text: string, breaks: []kbts.break_type) -> int {
+kb_breaks :: proc(text: string, breaks: []kbts.break_type, rtl := false) -> int {
 	flags := make([]kbts.break_flags, len(breaks), context.temp_allocator)
 	nb, nf: c.int
-	BreakEntireStringUtf8(.KBTS_DIRECTION_LTR, .NORMAL, {}, raw_data(text), c.int(len(text)), raw_data(breaks), c.int(len(breaks)), &nb, raw_data(flags), c.int(len(flags)), &nf)
+	BreakEntireStringUtf8(.KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {}, raw_data(text), c.int(len(text)), raw_data(breaks), c.int(len(breaks)), &nb, raw_data(flags), c.int(len(flags)), &nf)
 	return int(nb)
 }

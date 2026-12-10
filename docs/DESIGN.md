@@ -377,13 +377,17 @@ content box, then content distribution places the tracks and
 `place_aligned` each item in its area.
 
 Text layout (`wrap.odin`) breaks each text, button and textarea into lines
-(`ui.lines`, rebuilt by every layout); paint, hit testing, selections,
-carets and the IME read those same lines, so they never disagree.
+(`ui.lines`, rebuilt by every layout) at kb_text_shape's Unicode line break
+opportunities (`line_breaks`, tailored as Chromium: no break after a slash
+before a letter); min-content measures between the same opportunities.
+Paint, hit testing, selections, carets and the IME read those same lines,
+so they never disagree.
 
 ## Text
 
 Fonts are embedded (Inter Regular/SemiBold/Bold, OFL) so headless output is
-identical on every machine. `vendor:kb_text_shape` shapes each line once
+identical on every machine for the characters Inter has (others come from
+the machine's fonts, below). `vendor:kb_text_shape` shapes each line once
 per face (cached; `shape.odin`): GSUB ligatures and contextual alternates,
 GPOS kerning and mark positioning. Widths, wrapping, caret x and hit testing
 read the shaped line's per-byte `edges` (a ligature's advance is split
@@ -391,8 +395,45 @@ evenly over the graphemes it covers); carets, arrow keys, Backspace and
 Delete move by grapheme cluster (kb_text_shape's segmentation).
 `stb_truetype` rasterizes the glyphs with 1/4 px horizontal subpixel
 positioning. The prebuilt kb_text_shape library has no C runtime, so it
-allocates through Odin's heap. Left-to-right only (no bidi), no fallback
-fonts: characters Inter lacks (CJK, emoji) draw as missing-glyph boxes.
+allocates through Odin's heap.
+
+Bidi: `shape` resolves embedding levels from kb_text_shape's directions
+(UAX #9; right-to-left runs at 1, left-to-right ones at 0, or 2 in a
+right-to-left paragraph and for numbers between right-to-left runs;
+neutrals at the paragraph's ends take its direction), shapes each piece
+of one face and level in its direction, and reorders the pieces for
+display (L2). `Shaped.edges` stay logical advances (widths, wrapping and
+min-content are unchanged by bidi); `Shaped.carets` are the visual caret
+positions (`edges` itself for left-to-right text), which carets, hit
+testing and selections (`text_spans`, possibly several spans) read. Each
+line is reordered on its own (it is shaped alone). `direction: rtl` makes
+the paragraph right to left, resolves `text-align: start`/`end`, mirrors
+a flex or grid container's children (`mirror_children`) and right-aligns
+an input's text when it fits. No explicit embeddings or isolates (bidi
+control characters are not interpreted).
+
+Fallback (`fallback.odin`): a style's `Font_Id` indexes a resolved
+`font-family` list (its available families). `shape` splits a line into
+runs of graphemes by the face that draws them: the first face of the list
+with the character, else a system font, and an emoji presentation
+sequence (U+FE0F, or a default-emoji character) a color font first. Each
+run is shaped with its own face; its glyphs carry their face and positions
+in the primary face's units, so edges, widths and carets stay in one
+space. System fonts (desktop): the files under fontconfig's `<dir>`s
+(following `<include>`s) and the usual directories, each one's cmap read
+once on the first missing character, ranked regular sans faces first and
+the broadest coverage first among equals (a pan-script font before one
+made for a few characters); the face loads on first use. Faces never move
+(`MAX_FACES` reserved), since pointers to them are held while shaping
+loads one. Faces stb_truetype cannot draw still use it for cmap and
+metrics (`bare_font_info`): CFF2 outlines (`font_cff2.odin`: variable
+fonts at the face's weight through fvar/avar and blend deltas; a bold
+style gets a weight-700 instance) rasterize through stb's rasterizer;
+CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
+are area-averaged to each size and drawn as images, or as their alpha for
+text shadows. With `line-height: normal`, a text node's line box takes
+the largest ascent and descent of the faces its text uses (one for all
+its lines). The web has no system fonts: only the list's families.
 
 A style's shaping options (`Shape_Opts`: `font-variant-numeric` as
 OpenType features, `letter-spacing` in font units) are part of the shape
@@ -537,10 +578,16 @@ device arrives).
   calls it (`shape_kbts_web.odin` declares the foreign procs), so text
   shapes identically on the desktop and the web.
 - Input: mouse on the canvas, keys on the page (`KeyboardEvent.code` for
-  keys, `key` for typed text; Cmd works as Ctrl). The app handles the events
-  of each DOM event before the next one arrives, so typing stays ordered
-  however rarely frames come (browsers throttle hidden pages). Browser
-  shortcuts other than editing ones stay the browser's.
+  keys; Cmd works as Ctrl). Text comes through a transparent textarea
+  `skald.js` keeps at the focused field's caret (`skald_ime`, synced each
+  frame from `ime_area`, as the desktop places SDL's IME area): its `input`
+  events type text (`skald_text`), its composition events show the
+  composition as the preedit and commit it (`skald_preedit`), so input
+  methods, dead keys and emoji pickers work; a composition's keys (`key`
+  "Process") are left to it. The app handles the events of each DOM event
+  before the next one arrives, so typing stays ordered however rarely
+  frames come (browsers throttle hidden pages). Browser shortcuts other
+  than editing ones stay the browser's.
 - Clipboard: copying writes through `navigator.clipboard`; pasting takes the
   page's `paste` event (browsers give pages the clipboard only there).
 - No file system, no control socket, no title bar (the browser frames the
@@ -595,13 +642,12 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
 Known simplifications: layout recomputes the whole tree when it runs (and
-scrolling relayouts), left-to-right text only and no
-fallback fonts, line breaks only at spaces and `\n` (no full Unicode line
-breaking, no hyphenation), rectangular clips only (no
-rounded clipping), no smooth scrolling, the frame counter advances on every
-recompute even when nothing visible changed. Transitions: no CSS reversal
-shortening, no transition events, no `@keyframes` animations. Only the left
+scrolling relayouts), Unicode line breaking
+without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
+no hyphenation), no smooth
+scrolling, the frame counter advances on every recompute even when
+nothing visible changed. Transitions: no CSS reversal shortening, no
+transition events. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no
-timer). Web: no IME or composed text (dead keys, input methods, emoji
-pickers: only text a key press produces is typed), no touch input, and the
-canvas does not take part in the page's accessibility tree.
+timer). Web: no touch input, and the canvas does not take part in the
+page's accessibility tree.

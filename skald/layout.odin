@@ -377,7 +377,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x - offset)
 	if is_field(kind) {
 		// One line tall at least; a textarea's text scrolls inside it.
-		_, _, _, line_h := text_face(ui, s)
+		line_h := node_line_height(ui, i)
 		return line_h, line_h
 	}
 	if has_indicator(kind) do h = max(h if ui.nodes[i].text != "" else 0, indicator_size(ui, i).y)
@@ -419,12 +419,15 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 		}
 	} else if is_grid(ui, i) {
 		arrange_grid(ui, i, axis, origin, avail)
+		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
 	} else if is_container(ui.nodes[i].kind) {
 		if axis == main_axis(s) {
 			arrange_main(ui, i, axis, origin, avail)
 		} else {
 			arrange_cross(ui, i, axis, origin, avail)
 		}
+		// direction: rtl: a row runs from the right, a column's items start there.
+		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
@@ -448,6 +451,17 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if ui.nodes[c].style.display != .None do arrange(ui, c, axis)
+	}
+}
+
+// Mirrors node `i`'s in-flow children horizontally within its content box
+// (`origin`, `avail` px wide): right-to-left placement.
+@(private)
+mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		n := &ui.nodes[c]
+		if n.style.display == .None || out_of_flow(&n.style) do continue
+		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
 	}
 }
 

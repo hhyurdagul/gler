@@ -52,6 +52,7 @@ Node_Data :: struct {
 	text_size:    [2]f32, // laid-out text: widest line, lines × line height
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,
+	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
 	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
 	// byte offsets at rune boundaries; the selection runs between them.
 	placeholder:  string,

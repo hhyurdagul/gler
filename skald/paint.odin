@@ -464,13 +464,13 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	face := &ui.fonts.faces[face_index]
 	size := s.font_size * scale
 	font_scale := face.em_scale * size
-	lh := line_height_px(face, s) * scale
+	lh := node_line_height(ui, i) * scale
 	top := content.y + (content.h - lh) / 2
-	baseline := line_baseline(face, font_scale, top, lh)
+	baseline := line_baseline(ui, face, ui.nodes[i].text_faces[:], size, top, lh)
 
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
-	x0 := content.x - ui.nodes[i].text_scroll.x * scale
+	x0 := content.x + (input_shift(ui, i, text) - ui.nodes[i].text_scroll.x) * scale
 	x_at :: proc(ui: ^UI, i: u32, text: string, offset: int, x0, scale: f32) -> f32 {
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
@@ -481,12 +481,12 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	anchor := int(ui.nodes[i].anchor)
 	selecting := focused && ui.preedit == "" && anchor != caret
 	sel_bg, sel_fg, recolor := selection_colors(ui, i, s)
-	sel: Rect
+	spans: [][2]f32
 	if selecting {
-		a := x_at(ui, i, text, min(anchor, caret), x0, scale)
-		b := x_at(ui, i, text, max(anchor, caret), x0, scale)
-		sel = snap(Rect{a, top, b - a, lh})
-		if sel_bg[3] > 0 do append(out, Draw_Rect{rect = sel, fill = sel_bg, opacity = opacity})
+		spans = text_spans(ui, i, text, min(anchor, caret), max(anchor, caret))
+		if sel_bg[3] > 0 do for sp in spans {
+			append(out, Draw_Rect{rect = snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh}), fill = sel_bg, opacity = opacity})
+		}
 	}
 
 	if text == "" {
@@ -500,9 +500,11 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, run)
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
 		if selecting && recolor {
-			push_clip(out, ps, sel)
-			paint_line(ui, face_index, size, text, x0, baseline, sel_fg, opacity, out, run)
-			pop_clip(out, ps)
+			for sp in spans {
+				push_clip(out, ps, snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh}))
+				paint_line(ui, face_index, size, text, x0, baseline, sel_fg, opacity, out, run)
+				pop_clip(out, ps)
+			}
 		}
 	}
 	if !focused do return
@@ -539,8 +541,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 		paint_text(ui, i, s, opacity, scale, out)
 		if selecting do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	} else if ui.nodes[i].placeholder != "" {
-		_, face, _, _ := text_face(ui, s)
-		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, line_height_px(face, s) * scale, opacity, scale, out)
+		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, node_line_height(ui, i) * scale, opacity, scale, out)
 	}
 	if !focused do return
 
@@ -553,7 +554,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 			a, b := max(from, l.start), min(to, l.end)
 			if a >= b do continue
 			x0, x1 := line_x(ui, i, text, l, a), line_x(ui, i, text, l, b)
-			y := baseline_of(face, s, l.y, scale) + thin
+			y := baseline_of(ui, i, face, s, l.y, scale) + thin
 			append(out, Draw_Rect{rect = snap(Rect{x0 * scale, y, (x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
 		}
 	}
@@ -564,19 +565,28 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	}
 }
 
-// Physical-px baseline of a line whose top is `top` (logical px).
+// Physical-px baseline of a line of node `i`'s text whose top is `top`
+// (logical px).
 @(private)
-baseline_of :: proc(face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
-	return line_baseline(face, face.em_scale * s.font_size * scale, top * scale, line_height_px(face, s) * scale)
+baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
+	return line_baseline(ui, face, ui.nodes[i].text_faces[:], s.font_size * scale, top * scale, node_line_height(ui, i) * scale)
 }
 
 // The baseline of a line `lh` tall whose top is `top` (physical px), as
 // Chromium places it: the font's ascent and descent rounded to whole
-// pixels, the half-leading above them floored.
+// pixels (the largest of `face` and the fallback faces `extra` its text
+// uses), the half-leading above them floored. `size` is the font size in
+// physical px.
 @(private)
-line_baseline :: proc(face: ^Font_Face, font_scale, top, lh: f32) -> f32 {
-	ascent := math.round(face.ascent * font_scale)
-	descent := math.round(-face.descent * font_scale)
+line_baseline :: proc(ui: ^UI, face: ^Font_Face, extra: []u16, size, top, lh: f32) -> f32 {
+	ascent := math.round(face.ascent * face.em_scale * size)
+	descent := math.round(-face.descent * face.em_scale * size)
+	for e in extra {
+		if e == 0 do break
+		f := &ui.fonts.faces[e - 1]
+		ascent = max(ascent, math.round(f.ascent * f.em_scale * size))
+		descent = max(descent, math.round(-f.descent * f.em_scale * size))
+	}
 	return math.round(top) + math.floor((lh - ascent - descent) / 2) + ascent
 }
 
@@ -592,10 +602,9 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
-		line := text[l.start:l.end]
-		x0 := l.x + input_text_x(ui, i, line, from - l.start)
-		x1 := l.x + input_text_x(ui, i, line, to - l.start)
-		append(out, Draw_Rect{rect = snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)), fill = bg, opacity = opacity})
+		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start) {
+			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
+		}
 	}
 }
 
@@ -627,11 +636,11 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		line := text[l.start:l.end]
-		x0 := l.x + input_text_x(ui, i, line, from - l.start)
-		x1 := l.x + input_text_x(ui, i, line, to - l.start)
-		push_clip(out, ps, snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)))
-		paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(face, s, l.y, scale), fg, opacity, out, run)
-		pop_clip(out, ps)
+		for sp in text_spans(ui, i, line, from - l.start, to - l.start) {
+			push_clip(out, ps, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)))
+			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, run)
+			pop_clip(out, ps)
+		}
 	}
 }
 
@@ -646,7 +655,7 @@ paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale
 	face := &ui.fonts.faces[face_index]
 	size := ts.font_size * scale
 	font_scale := face.em_scale * size
-	baseline := line_baseline(face, font_scale, top, lh)
+	baseline := line_baseline(ui, face, nil, size, top, lh)
 	text := ui.nodes[i].placeholder
 	run := style_run(ui, face_index, ts)
 	decos := text_decorations(ui, i, ts)
@@ -692,7 +701,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 				line, x = ellipsize(ui, face, s.font_size, line, room, run.opts), left
 				w = line_width(ui, face, font_scale, line, run.opts)
 			}
-			baseline := baseline_of(face, s, l.y, scale)
+			baseline := baseline_of(ui, i, face, s, l.y, scale)
 			if pass == 0 {
 				paint_text_shadows(ui, s, face_index, run, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
@@ -720,7 +729,7 @@ paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, 
 			if t.color[3] > 0 do t.color = sh.color
 		}
 		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, false, out)
-		paint_line(ui, face_index, s.font_size * scale, line, x0 + d.x, baseline + d.y, sh.color, opacity, out, run, sh.blur * scale / 2)
+		paint_line(ui, face_index, s.font_size * scale, line, x0 + d.x, baseline + d.y, sh.color, opacity, out, run, sh.blur * scale / 2, shadow = true)
 		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, true, out)
 	}
 }
@@ -752,31 +761,41 @@ Glyph_Run :: struct {
 @(private)
 style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 	face := &ui.fonts.faces[face_index]
-	run := Glyph_Run{opts = shape_opts(face, s)}
+	run := Glyph_Run{opts = shape_opts(ui, face, s)}
 	if s.font_style != .Normal && !face.italic do run.slant = i8(math.round(s.oblique_angle))
 	return run
 }
 
 // Shaped glyphs of one line starting at pen position `x` on `baseline`
 // (physical px; `size` is the font size in physical px), blurred by a
-// Gaussian of `blur` sigma (physical px) for text shadows.
+// Gaussian of `blur` sigma (physical px) for text shadows. Color (emoji)
+// glyphs draw as images, or as their silhouette in `color` for a shadow.
 @(private)
-paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}, blur: f32 = 0) {
+paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}, blur: f32 = 0, shadow := false) {
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	for g in shape(ui, face, line, run.opts).glyphs {
 		pen_x := x + (g.x + g.offset.x) * font_scale
+		pen_y := baseline - g.offset.y * font_scale
+		if !shadow && ui.fonts.faces[g.face].kind == .Color_Bitmap {
+			if cg, ok := color_glyph(ui, int(g.face), i32(g.id), size); ok {
+				k := size / cg.strike.ppem
+				dest := Rect{pen_x + f32(cg.strike.bearing_x) * k, pen_y - f32(cg.strike.bearing_y) * k, f32(cg.image.w), f32(cg.image.h)}
+				append(out, Draw_Image{image = cg.image, dest = dest, mask = dest, opacity = opacity})
+			}
+			continue
+		}
 		x_floor := math.floor(pen_x)
 		sub := u8(math.round((pen_x - x_floor) * 4))
 		if sub == 4 {
 			x_floor += 1
 			sub = 0
 		}
-		glyph := get_glyph(ui, face_index, i32(g.id), size, sub, run.slant, blur)
+		glyph := get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur)
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
 				x = i32(x_floor) + glyph.x0,
-				y = i32(math.round(baseline - g.offset.y * font_scale)) + glyph.y0,
+				y = i32(math.round(pen_y)) + glyph.y0,
 				w = glyph.w,
 				h = glyph.h,
 				alpha = glyph.alpha,
@@ -787,9 +806,63 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	}
 }
 
+// A color glyph's bitmap at a font size (area-averaged down from its
+// largest strike, decoded once) and that strike's metrics.
+@(private)
+Color_Glyph :: struct {
+	image:  ^raster.Image,
+	strike: Cbdt_Glyph,
+}
+
+@(private)
+color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph, bool) {
+	key := Glyph_Key{face = u16(face_index), glyph = g, size = u32(size * 64 + 0.5)}
+	if cached, ok := ui.fonts.color_glyphs[key]; ok do return cached, cached.image != nil
+	if ui.fonts.color_glyphs == nil do ui.fonts.color_glyphs = make(map[Glyph_Key]Color_Glyph, ui.allocator)
+	cg: Color_Glyph
+	if key.size == 0 {
+		if strike, ok := cbdt_glyph(&ui.fonts.faces[face_index].cbdt, int(g), max(f32)); ok {
+			if decoded, err := decode_image(strike.png, ui.allocator); err == "" do cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}
+		}
+	} else if full, ok := color_glyph(ui, face_index, g, 0); ok {
+		k := size / full.strike.ppem
+		w, h := max(int(math.round(f32(full.image.w) * k)), 1), max(int(math.round(f32(full.image.h) * k)), 1)
+		cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
+	}
+	ui.fonts.color_glyphs[key] = cg
+	return cg, cg.image != nil
+}
+
+// `src` (premultiplied) averaged down to w×h (each pixel the mean of the
+// source area it covers).
+@(private)
+downscale_image :: proc(src: ^raster.Image, w, h: int, allocator := context.allocator) -> raster.Image {
+	out := raster.Image{w = w, h = h, pixels = make([][4]u8, w * h, allocator)}
+	sx, sy := f32(src.w) / f32(w), f32(src.h) / f32(h)
+	for y in 0 ..< h do for x in 0 ..< w {
+		u0, u1 := f32(x) * sx, f32(x + 1) * sx
+		v0, v1 := f32(y) * sy, f32(y + 1) * sy
+		sum: [4]f32
+		area: f32
+		for py in int(v0) ..< min(int(math.ceil(v1)), src.h) {
+			wy := min(v1, f32(py + 1)) - max(v0, f32(py))
+			for px in int(u0) ..< min(int(math.ceil(u1)), src.w) {
+				wgt := (min(u1, f32(px + 1)) - max(u0, f32(px))) * wy
+				p := src.pixels[py * src.w + px]
+				sum += [4]f32{f32(p[0]), f32(p[1]), f32(p[2]), f32(p[3])} * wgt
+				area += wgt
+			}
+		}
+		if area > 0 do sum /= area
+		out.pixels[y * w + x] = {u8(sum[0] + 0.5), u8(sum[1] + 0.5), u8(sum[2] + 0.5), u8(sum[3] + 0.5)}
+	}
+	return out
+}
+
 // A glyph's alpha mask, slanted by `slant` degrees (synthesized oblique:
 // each row shifts right by its height above the baseline times tan(slant),
-// split between two pixels), then blurred by `blur` sigma.
+// split between two pixels), then blurred by `blur` sigma. A color glyph's
+// is its bitmap's alpha (text shadows).
 @(private)
 get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0) -> Glyph {
 	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, glyph = g, size = u32(size * 64 + 0.5), blur = u32(blur * 8 + 0.5)}
@@ -803,15 +876,60 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 	face := &ui.fonts.faces[face_index]
 	scale := face.em_scale * size
 	shift := f32(sub) / 4
-	x0, y0, x1, y1: i32
-	stbtt.GetGlyphBitmapBoxSubpixel(&face.info, g, scale, scale, shift, 0, &x0, &y0, &x1, &y1)
-	glyph := Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
-	if glyph.w > 0 && glyph.h > 0 {
-		glyph.alpha = make([]u8, int(glyph.w * glyph.h), ui.allocator)
-		stbtt.MakeGlyphBitmapSubpixel(&face.info, raw_data(glyph.alpha), glyph.w, glyph.h, glyph.w, scale, scale, shift, 0, g)
-		if slant != 0 do glyph = slant_glyph(glyph, math.tan(f32(slant) * f32(math.PI) / 180), ui.allocator)
+	glyph: Glyph
+	switch face.kind {
+	case .Outline:
+		x0, y0, x1, y1: i32
+		stbtt.GetGlyphBitmapBoxSubpixel(&face.info, g, scale, scale, shift, 0, &x0, &y0, &x1, &y1)
+		glyph = Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
+		if glyph.w > 0 && glyph.h > 0 {
+			glyph.alpha = make([]u8, int(glyph.w * glyph.h), ui.allocator)
+			stbtt.MakeGlyphBitmapSubpixel(&face.info, raw_data(glyph.alpha), glyph.w, glyph.h, glyph.w, scale, scale, shift, 0, g)
+		}
+	case .Cff2:
+		glyph = rasterize_shape(cff2_glyph_shape(&face.cff2, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
+	case .Color_Bitmap:
+		if cg, ok := color_glyph(ui, face_index, g, size); ok do glyph = color_glyph_mask(cg, size, ui.allocator)
 	}
+	if slant != 0 && glyph.w > 0 && glyph.h > 0 do glyph = slant_glyph(glyph, math.tan(f32(slant) * f32(math.PI) / 180), ui.allocator)
 	ui.fonts.glyphs[key] = glyph
+	return glyph
+}
+
+// An outline (font units, y up) rasterized at `scale` px per unit, shifted
+// right by `shift` px, as stb_truetype does its own glyphs.
+@(private)
+rasterize_shape :: proc(verts: []stbtt.vertex, scale, shift: f32, allocator := context.allocator) -> Glyph {
+	if len(verts) == 0 do return {}
+	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{min(f32), min(f32)}
+	for v in verts {
+		pts := [3][2]f32{{f32(v.x), f32(v.y)}, {f32(v.cx), f32(v.cy)}, {f32(v.cx1), f32(v.cy1)}}
+		n := 1
+		switch stbtt.vmove(v.type) {
+		case .vcurve:      n = 2
+		case .vcubic:      n = 3
+		case .none, .vmove, .vline:
+		}
+		for p in pts[:n] do lo, hi = {min(lo.x, p.x), min(lo.y, p.y)}, {max(hi.x, p.x), max(hi.y, p.y)}
+	}
+	x0, x1 := i32(math.floor(lo.x * scale + shift)), i32(math.ceil(hi.x * scale + shift))
+	y0, y1 := i32(math.floor(-hi.y * scale)), i32(math.ceil(-lo.y * scale))
+	glyph := Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
+	if glyph.w <= 0 || glyph.h <= 0 do return {}
+	glyph.alpha = make([]u8, int(glyph.w * glyph.h), allocator)
+	bm := stbtt._bitmap{w = glyph.w, h = glyph.h, stride = glyph.w, pixels = raw_data(glyph.alpha)}
+	stbtt.Rasterize(&bm, 0.35, raw_data(verts), i32(len(verts)), scale, scale, shift, 0, x0, y0, true, nil)
+	return glyph
+}
+
+// A color glyph's alpha (at its size) as a mask, for text shadows.
+@(private)
+color_glyph_mask :: proc(cg: Color_Glyph, size: f32, allocator := context.allocator) -> Glyph {
+	k := size / cg.strike.ppem
+	img := cg.image
+	glyph := Glyph{w = i32(img.w), h = i32(img.h), x0 = i32(math.round(f32(cg.strike.bearing_x) * k)), y0 = -i32(math.round(f32(cg.strike.bearing_y) * k))}
+	glyph.alpha = make([]u8, img.w * img.h, allocator)
+	for p, j in img.pixels do glyph.alpha[j] = p[3]
 	return glyph
 }
 
