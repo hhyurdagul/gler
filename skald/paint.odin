@@ -45,7 +45,19 @@ Draw_Cmd :: union {
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
 	clips := make([dynamic]Rect, context.temp_allocator)
-	paint_node(ui, ui.root, 1, scale, out, &clips)
+	layers := layer_order(ui)
+	// The window and the flow (layers with a negative z-index go between the
+	// window's background and the flow), then the other layers on top.
+	paint_node(ui, ui.root, 1, scale, out, &clips, layers)
+	for l in layers do if ui.nodes[l].style.z_index >= 0 do paint_layer(ui, l, scale, out, &clips)
+}
+
+// A positioned box and its subtree, in its clip chain, with its ancestors' opacity.
+@(private)
+paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
+	push_clip(out, clips, scaled(layer_clip(ui, l), scale))
+	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, clips)
+	pop_clip(out, clips)
 }
 
 // Nested clips: each one is cut by the clips around it, and the renderers
@@ -69,7 +81,7 @@ pop_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
 }
 
 @(private)
-paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
+paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect, layers: []u32 = nil) {
 	s := ui.nodes[i].style
 	if s.display == .None do return
 	opacity := parent_opacity * s.opacity
@@ -92,10 +104,16 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Root, .Col, .Row:
 	}
 
+	if i == ui.root {
+		for l in layers do if ui.nodes[l].style.z_index < 0 do paint_layer(ui, l, scale, out, clip_stack)
+	}
+
 	// A scroll container clips its children to its padding box.
 	clipping := clips(ui, i) && ui.nodes[i].first_child != 0
 	if clipping do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out, clip_stack)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, clip_stack) // layers paint on their own
+	}
 	if clipping do pop_clip(out, clip_stack)
 	if clips(ui, i) || ui.nodes[i].kind == .Textarea do paint_scrollbars(ui, i, opacity, scale, out)
 

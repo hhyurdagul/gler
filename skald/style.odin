@@ -63,6 +63,12 @@ Prop :: enum u8 {
 	Scrollbar_Width,
 	Scrollbar_Thumb, // scrollbar-color, first color
 	Scrollbar_Track, // scrollbar-color, second color
+	Position,
+	Top,
+	Right,
+	Bottom,
+	Left,
+	Z_Index,
 }
 
 PROP_NAMES := [Prop]string {
@@ -123,9 +129,15 @@ PROP_NAMES := [Prop]string {
 	.Scrollbar_Width            = "scrollbar-width",
 	.Scrollbar_Thumb            = "scrollbar-color",
 	.Scrollbar_Track            = "scrollbar-color",
+	.Position                   = "position",
+	.Top                        = "top",
+	.Right                      = "right",
+	.Bottom                     = "bottom",
+	.Left                       = "left",
+	.Z_Index                    = "z-index",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -134,8 +146,8 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"transition", "animation", "box-shadow", "position", "top", "left", "right", "bottom",
-	"z-index", "flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
+	"transition", "animation", "box-shadow",
+	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
 	"box-sizing", "font", "background-image", "transform", "visibility",
 }
@@ -273,6 +285,15 @@ CURSOR_OPTIONS := []Keyword_Option {
 }
 @(private)
 SCROLLBAR_WIDTH_OPTIONS := []Keyword_Option{{"auto", u8(Scrollbar_Width.Auto)}, {"thin", u8(Scrollbar_Width.Thin)}, {"none", u8(Scrollbar_Width.None)}}
+@(private)
+POSITION_OPTIONS := []Keyword_Option {
+	{"static", u8(Position.Static)},
+	{"relative", u8(Position.Relative)},
+	{"absolute", u8(Position.Absolute)},
+	{"fixed", u8(Position.Fixed)},
+}
+@(private)
+INSET_PROPS :: [4]Prop{.Top, .Right, .Bottom, .Left}
 
 @(private)
 Named_Color :: struct {
@@ -327,6 +348,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
 	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
 	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
+	@(static) inset := [?]Prop{.Top, .Right, .Bottom, .Left}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -340,6 +362,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "outline":       return outline[:]
 	case "overflow":      return overflow[:]
 	case "scrollbar-color": return scrollbar_color[:]
+	case "inset":         return inset[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -446,6 +469,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		if err != "" do return err
 		append(out, Prop_Value{.Scrollbar_Thumb, thumb}, Prop_Value{.Scrollbar_Track, track})
 		return ""
+	case "inset":
+		return parse_sides(comps, name, {.Auto, .Percent, .Negative}, INSET_PROPS, out)
 	case "outline":
 		return parse_border(comps, name, {.Outline_Width}, .Outline_Style, .Outline_Color, out)
 	case "background":
@@ -477,6 +502,17 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
 	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
+	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
+	case .Top, .Right, .Bottom, .Left:
+		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
+	case .Z_Index:
+		if c.tok.kind == .Ident && c.tok.text == "auto" {
+			v = Keyword(0) // auto: anything but a number
+		} else if c.tok.kind == .Number && c.tok.num == f64(i32(c.tok.num)) {
+			v = f32(c.tok.num)
+		} else {
+			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", c.tok.text)
+		}
 	case .Scrollbar_Width: v, err = parse_keyword(c, name, SCROLLBAR_WIDTH_OPTIONS)
 	case .White_Space:
 		v, err = parse_keyword(c, name, WHITE_SPACE_OPTIONS)
@@ -983,6 +1019,17 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
+	case .Position:                   s.position = Position(v.(Keyword))
+	case .Top:                        s.inset[0] = v.(Length)
+	case .Right:                      s.inset[1] = v.(Length)
+	case .Bottom:                     s.inset[2] = v.(Length)
+	case .Left:                       s.inset[3] = v.(Length)
+	case .Z_Index:
+		if n, ok := v.(f32); ok {
+			s.z_index, s.has_z = i32(n), true
+		} else {
+			s.z_index, s.has_z = 0, false
+		}
 	case .Font_Size:
 		parent_fs := parent.font_size if parent != nil else initial.font_size
 		l := v.(Length)
@@ -1070,5 +1117,11 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Scrollbar_Width:            dst.scrollbar_width = src.scrollbar_width
 	case .Scrollbar_Thumb:            dst.scrollbar_thumb = src.scrollbar_thumb
 	case .Scrollbar_Track:            dst.scrollbar_track = src.scrollbar_track
+	case .Position:                   dst.position = src.position
+	case .Top:                        dst.inset[0] = src.inset[0]
+	case .Right:                      dst.inset[1] = src.inset[1]
+	case .Bottom:                     dst.inset[2] = src.inset[2]
+	case .Left:                       dst.inset[3] = src.inset[3]
+	case .Z_Index:                    dst.z_index, dst.has_z = src.z_index, src.has_z
 	}
 }

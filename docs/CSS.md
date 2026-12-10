@@ -114,6 +114,9 @@ fallback is reported once and the declaration is skipped.
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
 | `cursor` | `auto` `default` `pointer` `text` `move` `not-allowed` `wait` `progress` `crosshair` `ew-resize` `ns-resize` `nwse-resize` `nesw-resize` (`col-resize`, `e-resize`, `w-resize` = ew; `row-resize`, `n-resize`, `s-resize` = ns) `none` | The system cursor over the node. `auto`: text over enabled fields and selectable text, the arrow elsewhere. Inherited |
+| `position` | `static` \| `relative` \| `absolute` \| `fixed` | See Positioning |
+| `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box) |
+| `z-index` | `auto` \| integer | Paint and hit order of positioned boxes (see Positioning) |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 
@@ -138,10 +141,29 @@ A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
 layout it shrinks to the space left and its content scrolls, instead of
 pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
 
+## Positioning
+
+- `relative`: laid out in the flow, then shifted (with its subtree) by `top`
+  / `left` (or back by `bottom` / `right`). It becomes the containing block
+  of absolute descendants.
+- `absolute`: out of the flow (its parent's layout ignores it), placed in its
+  containing block: the padding box of the nearest positioned ancestor, else
+  the window. With both `left` and `right` (or `top` and `bottom`) it
+  stretches between them; otherwise it gets its fit-content size. Without
+  either inset it sits at its parent's content start (simpler than CSS's
+  static position). Only its containing block and that block's ancestors
+  clip and scroll it.
+- `fixed`: like absolute, in the window; nothing clips or scrolls it (menus,
+  dropdowns, dialogs, toasts).
+- Absolute and fixed boxes, and relative ones with a `z-index`, paint and hit
+  as layers on top of the flow, ordered by `z-index` (`auto` = 0), then tree
+  order; a negative `z-index` goes under the flow, above the window's
+  background. Simpler than CSS: layers do not nest into stacking contexts.
+
 ## Not yet supported
 
-`transition`, `animation`, `box-shadow`, `position` and offsets,
-`z-index`, `flex-wrap`, `align-content`, grid, `text-decoration`,
+`transition`, `animation`, `box-shadow`, `flex-wrap`, `align-content`,
+grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
 `text-overflow`, `transform`, `visibility`,
 `background-image`, `rem`/`vw`/`vh` units, `::placeholder` and other

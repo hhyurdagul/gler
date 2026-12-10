@@ -3,7 +3,6 @@ package skald_tests
 import "core:testing"
 import sk "../skald"
 
-@(private = "file")
 expect_rect :: proc(t: ^testing.T, ui: ^sk.UI, id: string, want: sk.Rect, loc := #caller_location) {
 	got := sk.rect(ui, sk.find(ui, id))
 	testing.expectf(t, got == want, "#%s: got %v, want %v", id, got, want, loc = loc)

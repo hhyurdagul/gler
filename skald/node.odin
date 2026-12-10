@@ -56,6 +56,7 @@ Node_Data :: struct {
 	// and how far it can go, in logical px.
 	scroll:       [2]f32,
 	scroll_max:   [2]f32,
+	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
 }
 
 root :: proc(ui: ^UI) -> Node {

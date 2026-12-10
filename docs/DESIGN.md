@@ -138,6 +138,12 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   a scroller's edge scrolls it on each pointer move.
 - **Cursor**: `cursor_at(ui, pos)` resolves CSS `cursor` (auto by content);
   the window sets the SDL system cursor when it changes; `pick` reports it.
+- **Positioning** (`position.odin`): absolute/fixed boxes leave the flex flow
+  and are placed in their containing block after their parent's flow. One
+  "clip chain" (`clip_parent`: parent, containing block, or none) drives
+  clipping, scrolling (`scrolled`), visibility and hit testing, which is what
+  lets a fixed dropdown escape a scroll container. Layers (positioned boxes)
+  are flat, sorted by z-index, painted after the flow and hit first.
 - **Usability checks** (`check_usability`, the `check` command): covered
   controls, small targets, cut-off text, nodes off the window, WCAG AA text
   contrast on the composited background. They read the same layout, styles

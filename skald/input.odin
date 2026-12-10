@@ -167,24 +167,44 @@ node_at :: proc(ui: ^UI, pos: [2]f32) -> (Node, bool) {
 	return handle(ui, i), true
 }
 
-// Deepest visible node under `pos`, later siblings on top. 0 if outside the
-// window. Content clipped away by a scroll container cannot be hit.
+// Deepest visible node under `pos`, topmost first: layers (positioned boxes)
+// from the top, then the flow (later siblings on top), then layers below it,
+// then the window. 0 if outside the window. Content clipped away by a scroll
+// container cannot be hit.
 @(private)
 hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	inside :: proc(r: Rect, pos: [2]f32) -> bool {
 		return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
 	}
+	children :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
+		if clips(ui, i) && !inside(padding_box(ui, i), pos) do return 0
+		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+			if is_layer(ui, c) do continue // hit as its own layer
+			if h := hit_node(ui, c, pos); h != 0 do return h
+		}
+		return 0
+	}
 	hit_node :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
 		if ui.nodes[i].style.display == .None do return 0
-		if !clips(ui, i) || inside(padding_box(ui, i), pos) {
-			for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
-				if h := hit_node(ui, c, pos); h != 0 do return h
-			}
-		}
+		if h := children(ui, i, pos); h != 0 do return h
 		if inside(ui.nodes[i].rect, pos) do return i
 		return 0
 	}
-	return hit_node(ui, ui.root, pos)
+	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
+		if !inside(layer_clip(ui, l), pos) do return 0
+		return hit_node(ui, l, pos)
+	}
+	if !inside(Rect{0, 0, ui.size.x, ui.size.y}, pos) do return 0
+	layers := layer_order(ui)
+	k := len(layers) - 1
+	for ; k >= 0 && ui.nodes[layers[k]].style.z_index >= 0; k -= 1 {
+		if h := layer(ui, layers[k], pos); h != 0 do return h
+	}
+	if h := children(ui, ui.root, pos); h != 0 do return h
+	for ; k >= 0; k -= 1 {
+		if h := layer(ui, layers[k], pos); h != 0 do return h
+	}
+	return ui.root
 }
 
 // Nearest ancestor-or-self that carries an action.

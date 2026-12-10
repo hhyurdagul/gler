@@ -150,6 +150,13 @@ Scrollbar_Width :: enum u8 {
 	None, // no scrollbar; the box still scrolls
 }
 
+Position :: enum u8 {
+	Static,
+	Relative, // shifted by its insets; a containing block for absolute descendants
+	Absolute, // out of the flow, in its containing block
+	Fixed,    // out of the flow, in the window
+}
+
 // Index into the UI's font families; 0 is the bundled Inter.
 Font_Id :: distinct u8
 
@@ -197,4 +204,8 @@ Style :: struct {
 	scrollbar_width:  Scrollbar_Width,
 	scrollbar_thumb:  Color, // scrollbar-color; both zero = auto
 	scrollbar_track:  Color,
+	position:         Position,
+	inset:            [4]Length, // top, right, bottom, left (Auto = auto)
+	z_index:          i32,
+	has_z:            bool,      // z-index is not auto
 }

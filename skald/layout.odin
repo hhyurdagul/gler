@@ -121,6 +121,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			cs := &ui.nodes[c].style
 			if cs.display == .None do continue
 			size := measure(ui, c, axis)
+			if out_of_flow(cs) do continue // placed on its own: adds nothing here
 			min_size := min(ui.nodes[c].content_fit[axis], size)
 			if _, ok := resolve(size_prop(cs, axis), -1); ok do min_size = size
 			lo, has_lo := resolve(min_prop(cs, axis), -1)
@@ -202,6 +203,14 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 		arrange_cross(ui, i, axis, origin, avail)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None do continue
+		#partial switch cs.position {
+		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
+		case .Relative:         offset_relative(ui, c, axis, avail)
+		}
+	}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if ui.nodes[c].style.display != .None do arrange(ui, c, axis)
 	}
 }
@@ -217,6 +226,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
+		if out_of_flow(cs) do continue
 		fit := ui.nodes[c].fit[axis]
 		content_fit := ui.nodes[c].content_fit[axis]
 		edges := edge_sum(cs)[axis]
@@ -296,6 +306,7 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
+		if out_of_flow(cs) do continue
 		b, a := margins(cs, axis)
 		room := avail - b - a
 		align := cs.align_self if cs.align_self != .Auto else s.align_items

@@ -40,37 +40,37 @@ intersect :: proc(a, b: Rect) -> Rect {
 }
 
 // The part of node `i` that can be seen: its rect cut by every clipping
-// ancestor and the window. Zero size when scrolled out of view.
+// ancestor in its clip chain (see clip_parent) and the window. Zero size when
+// scrolled out of view.
 @(private)
 visible_rect :: proc(ui: ^UI, i: u32) -> Rect {
 	r := intersect(ui.nodes[i].rect, Rect{0, 0, ui.size.x, ui.size.y})
-	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
 	}
 	return r
 }
 
-// Sum of the scroll offsets of `i`'s ancestors: rect + this = where the node
-// would be without scrolling.
+// How far scrolling moved node `i`: rect + this = where it would be without
+// scrolling.
 @(private)
 ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	s: [2]f32
-	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do s += ui.nodes[a].scroll
-	return s
+	return ui.nodes[i].scrolled
 }
 
 // After arrange: clamps each container's scroll to its content and moves the
-// node by the scroll of its ancestors (`shift`).
+// node by `shift`, the scroll of its clip chain: its parent's for boxes in the
+// flow, its containing block's for absolute ones, none for fixed ones.
 @(private)
 scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 	if clips(ui, i) {
-		// Extent of the content, from the unshifted child rects.
+		// Extent of the content, from the unshifted child rects (boxes in the flow).
 		pb := padding_box(ui, i)
 		pad := ui.nodes[i].style.padding
 		far := [2]f32{pb.x, pb.y}
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
-			if cs.display == .None do continue
+			if cs.display == .None || out_of_flow(cs) do continue
 			cr := ui.nodes[c].rect
 			far.x = max(far.x, cr.x + cr.w + cs.margin[1])
 			far.y = max(far.y, cr.y + cr.h + cs.margin[2])
@@ -84,8 +84,17 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 	}
 	ui.nodes[i].rect.x -= shift.x
 	ui.nodes[i].rect.y -= shift.y
-	inner := shift + ui.nodes[i].scroll
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do scroll_pass(ui, c, inner)
+	ui.nodes[i].scrolled = shift
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		// Children in the flow move with this node's scroll; positioned ones
+		// with their clip chain's (already shifted: it is an ancestor).
+		child := shift + ui.nodes[i].scroll
+		if out_of_flow(&ui.nodes[c].style) {
+			cp := clip_parent(ui, c)
+			child = ui.nodes[cp].scrolled + ui.nodes[cp].scroll if cp != 0 else {}
+		}
+		scroll_pass(ui, c, child)
+	}
 }
 
 // Scrolls node `i` by `delta` on the axes the user may scroll. Returns true
@@ -146,7 +155,7 @@ scroll_textarea :: proc(ui: ^UI, i: u32, dy: f32) -> bool {
 @(private)
 scroll_into_view :: proc(ui: ^UI, i: u32) -> bool {
 	changed := false
-	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue
 		update(ui)
 		r := ui.nodes[i].rect
