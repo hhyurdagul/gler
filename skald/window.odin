@@ -22,6 +22,8 @@ Window :: struct {
 	wake_event:      u32,
 	text_input_on:   bool,
 	ime_area:        [5]i32, // last input area and cursor sent to the IME
+	cursor:          Cursor, // shown now (Auto = not set yet)
+	cursors:         [Cursor]^SDL.Cursor, // system cursors, created on first use
 }
 
 @(private)
@@ -58,6 +60,7 @@ window_close :: proc(ui: ^UI) {
 	w := &ui.window
 	if w.handle == nil do return
 	gpu_destroy(&w.gpu)
+	for c in w.cursors do if c != nil do SDL.DestroyCursor(c)
 	SDL.DestroyWindow(w.handle)
 	SDL.Quit()
 	w^ = {}
@@ -94,11 +97,44 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 	window_sync_size(ui)
 }
 
+// Shows the cursor of whatever is under the pointer (CSS `cursor`).
+@(private)
+window_sync_cursor :: proc(ui: ^UI) {
+	w := &ui.window
+	if ui.pointer.x < 0 do return // outside the window
+	c := cursor_at(ui, ui.pointer)
+	if c == w.cursor do return
+	w.cursor = c
+	if c == .None {
+		_ = SDL.HideCursor()
+		return
+	}
+	system: SDL.SystemCursor
+	#partial switch c {
+	case .Pointer:     system = .POINTER
+	case .Text:        system = .TEXT
+	case .Move:        system = .MOVE
+	case .Not_Allowed: system = .NOT_ALLOWED
+	case .Wait:        system = .WAIT
+	case .Progress:    system = .PROGRESS
+	case .Crosshair:   system = .CROSSHAIR
+	case .Ew_Resize:   system = .EW_RESIZE
+	case .Ns_Resize:   system = .NS_RESIZE
+	case .Nwse_Resize: system = .NWSE_RESIZE
+	case .Nesw_Resize: system = .NESW_RESIZE
+	case:              system = .DEFAULT
+	}
+	if w.cursors[c] == nil do w.cursors[c] = SDL.CreateSystemCursor(system)
+	_ = SDL.SetCursor(w.cursors[c])
+	_ = SDL.ShowCursor()
+}
+
 // Draws the current frame if it changed since the last one on screen.
 @(private)
 window_present :: proc(ui: ^UI) {
 	w := &ui.window
 	window_sync_text_input(ui)
+	window_sync_cursor(ui)
 	if caret_tick(ui) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
 	paint_tree(ui, w.scale, &ui.draw)

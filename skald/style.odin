@@ -59,6 +59,10 @@ Prop :: enum u8 {
 	Overflow_Y,
 	White_Space,
 	Overflow_Wrap,
+	Cursor,
+	Scrollbar_Width,
+	Scrollbar_Thumb, // scrollbar-color, first color
+	Scrollbar_Track, // scrollbar-color, second color
 }
 
 PROP_NAMES := [Prop]string {
@@ -115,13 +119,17 @@ PROP_NAMES := [Prop]string {
 	.Overflow_Y                 = "overflow-y",
 	.White_Space                = "white-space",
 	.Overflow_Wrap              = "overflow-wrap",
+	.Cursor                     = "cursor",
+	.Scrollbar_Width            = "scrollbar-width",
+	.Scrollbar_Thumb            = "scrollbar-color",
+	.Scrollbar_Track            = "scrollbar-color",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap}
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -129,7 +137,7 @@ NOT_YET_SUPPORTED := [?]string {
 	"transition", "animation", "box-shadow", "position", "top", "left", "right", "bottom",
 	"z-index", "flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
-	"cursor", "box-sizing", "font", "background-image", "transform", "visibility",
+	"box-sizing", "font", "background-image", "transform", "visibility",
 }
 
 Keyword :: distinct u8
@@ -240,6 +248,31 @@ OVERFLOW_WRAP_OPTIONS := []Keyword_Option {
 	{"break-word", u8(Overflow_Wrap.Break_Word)},
 	{"anywhere", u8(Overflow_Wrap.Anywhere)},
 }
+@(private)
+CURSOR_OPTIONS := []Keyword_Option {
+	{"auto", u8(Cursor.Auto)},
+	{"default", u8(Cursor.Default)},
+	{"pointer", u8(Cursor.Pointer)},
+	{"text", u8(Cursor.Text)},
+	{"move", u8(Cursor.Move)},
+	{"not-allowed", u8(Cursor.Not_Allowed)},
+	{"wait", u8(Cursor.Wait)},
+	{"progress", u8(Cursor.Progress)},
+	{"crosshair", u8(Cursor.Crosshair)},
+	{"ew-resize", u8(Cursor.Ew_Resize)},
+	{"col-resize", u8(Cursor.Ew_Resize)},
+	{"e-resize", u8(Cursor.Ew_Resize)},
+	{"w-resize", u8(Cursor.Ew_Resize)},
+	{"ns-resize", u8(Cursor.Ns_Resize)},
+	{"row-resize", u8(Cursor.Ns_Resize)},
+	{"n-resize", u8(Cursor.Ns_Resize)},
+	{"s-resize", u8(Cursor.Ns_Resize)},
+	{"nwse-resize", u8(Cursor.Nwse_Resize)},
+	{"nesw-resize", u8(Cursor.Nesw_Resize)},
+	{"none", u8(Cursor.None)},
+}
+@(private)
+SCROLLBAR_WIDTH_OPTIONS := []Keyword_Option{{"auto", u8(Scrollbar_Width.Auto)}, {"thin", u8(Scrollbar_Width.Thin)}, {"none", u8(Scrollbar_Width.None)}}
 
 @(private)
 Named_Color :: struct {
@@ -293,6 +326,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) background := [?]Prop{.Background_Color}
 	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
 	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
+	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -305,6 +339,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "background":    return background[:]
 	case "outline":       return outline[:]
 	case "overflow":      return overflow[:]
+	case "scrollbar-color": return scrollbar_color[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -397,6 +432,20 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 		append(out, Prop_Value{.Overflow_X, x}, Prop_Value{.Overflow_Y, y})
 		return ""
+	case "scrollbar-color":
+		// `auto`, or the thumb color then the track color.
+		if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "auto" {
+			append(out, Prop_Value{.Scrollbar_Thumb, Color{}}, Prop_Value{.Scrollbar_Track, Color{}})
+			return ""
+		}
+		if len(comps) != 2 do return "'scrollbar-color' takes auto or two colors (thumb, then track)"
+		thumb, err := parse_color(comps[0])
+		if err != "" do return err
+		track: Value
+		track, err = parse_color(comps[1])
+		if err != "" do return err
+		append(out, Prop_Value{.Scrollbar_Thumb, thumb}, Prop_Value{.Scrollbar_Track, track})
+		return ""
 	case "outline":
 		return parse_border(comps, name, {.Outline_Width}, .Outline_Style, .Outline_Color, out)
 	case "background":
@@ -427,6 +476,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
+	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
+	case .Scrollbar_Width: v, err = parse_keyword(c, name, SCROLLBAR_WIDTH_OPTIONS)
 	case .White_Space:
 		v, err = parse_keyword(c, name, WHITE_SPACE_OPTIONS)
 		if err != "" && c.tok.kind == .Ident {
@@ -469,7 +520,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 			n, err = parse_number(c, name, min(f32), max(f32))
 			v = clamp(n, 0, 1)
 		}
-	case .Background_Color, .Color, .Border_Color, .Accent_Color, .Outline_Color:
+	case .Background_Color, .Color, .Border_Color, .Accent_Color, .Outline_Color, .Scrollbar_Thumb, .Scrollbar_Track:
 		v, err = parse_color(c)
 	case .Caret_Color:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
@@ -829,6 +880,9 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> St
 		s.user_select = parent.user_select
 		s.white_space = parent.white_space
 		s.overflow_wrap = parent.overflow_wrap
+		s.cursor = parent.cursor
+		s.scrollbar_thumb = parent.scrollbar_thumb
+		s.scrollbar_track = parent.scrollbar_track
 	}
 	initial := initial_style(kind)
 
@@ -925,6 +979,10 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Overflow_Y:                 s.overflow[1] = Overflow(v.(Keyword))
 	case .White_Space:                s.white_space = White_Space(v.(Keyword))
 	case .Overflow_Wrap:              s.overflow_wrap = Overflow_Wrap(v.(Keyword))
+	case .Cursor:                     s.cursor = Cursor(v.(Keyword))
+	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
+	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
+	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
 	case .Font_Size:
 		parent_fs := parent.font_size if parent != nil else initial.font_size
 		l := v.(Length)
@@ -1008,5 +1066,9 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Overflow_Y:                 dst.overflow[1] = src.overflow[1]
 	case .White_Space:                dst.white_space = src.white_space
 	case .Overflow_Wrap:              dst.overflow_wrap = src.overflow_wrap
+	case .Cursor:                     dst.cursor = src.cursor
+	case .Scrollbar_Width:            dst.scrollbar_width = src.scrollbar_width
+	case .Scrollbar_Thumb:            dst.scrollbar_thumb = src.scrollbar_thumb
+	case .Scrollbar_Track:            dst.scrollbar_track = src.scrollbar_track
 	}
 }

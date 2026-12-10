@@ -342,6 +342,7 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		if len(diff) == 0 do fmt.println("  no visible change")
 	case "node" in obj:
 		fmt.println(obj["node"].(json.String) or_else "")
+		if c, ok := obj["cursor"].(json.String); ok do fmt.printfln("cursor: %s", c)
 	case "recording" in obj:
 		path := obj["recording"].(json.String) or_else ""
 		if obj["active"].(json.Boolean) or_else false {

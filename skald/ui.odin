@@ -74,6 +74,7 @@ UI :: struct {
 	caret_on:       bool,      // the caret is in its visible phase
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
+	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none

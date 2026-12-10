@@ -97,6 +97,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if clipping do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do paint_node(ui, c, opacity, scale, out, clip_stack)
 	if clipping do pop_clip(out, clip_stack)
+	if clips(ui, i) || ui.nodes[i].kind == .Textarea do paint_scrollbars(ui, i, opacity, scale, out)
 
 	// The outline goes around the border box, over the node's content, and
 	// follows its rounded corners.

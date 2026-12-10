@@ -47,7 +47,8 @@ fill #entry "Fourth"
 key enter
 fill #entry "Fifth"
 key enter
-scroll #item-5
+scroll #item-6
+hover #items
 screenshot scrolled
 wheel 200 150 0 -500
 screenshot top

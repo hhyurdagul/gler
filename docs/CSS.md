@@ -110,7 +110,10 @@ fallback is reported once and the declaration is skipped.
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
-| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children to its padding box and becomes a scroll container. `auto`/`scroll` scroll with the wheel and PageUp/PageDown; `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. No scrollbars are drawn yet |
+| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children to its padding box and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto` |
+| `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
+| `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
+| `cursor` | `auto` `default` `pointer` `text` `move` `not-allowed` `wait` `progress` `crosshair` `ew-resize` `ns-resize` `nwse-resize` `nesw-resize` (`col-resize`, `e-resize`, `w-resize` = ew; `row-resize`, `n-resize`, `s-resize` = ns) `none` | The system cursor over the node. `auto`: text over enabled fields and selectable text, the arrow elsewhere. Inherited |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 
@@ -140,7 +143,7 @@ pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
 `transition`, `animation`, `box-shadow`, `position` and offsets,
 `z-index`, `flex-wrap`, `align-content`, grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
-`text-overflow`, `cursor`, `transform`, `visibility`,
+`text-overflow`, `transform`, `visibility`,
 `background-image`, `rem`/`vw`/`vh` units, `::placeholder` and other
-pseudo-elements (use `:placeholder-shown`), scrollbars, rounded clipping
-(scroll containers clip to a rectangle).
+pseudo-elements (use `:placeholder-shown`), rounded clipping (scroll
+containers clip to a rectangle), custom cursor images.

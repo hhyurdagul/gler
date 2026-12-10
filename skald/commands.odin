@@ -128,6 +128,8 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		write_json_string(&b, node_key(ui, hit))
 		strings.write_string(&b, `,"node":`)
 		write_json_string(&b, node_line(ui, hit))
+		strings.write_string(&b, `,"cursor":`)
+		write_json_string(&b, CURSOR_NAMES[cursor_at(ui, pos)])
 
 	case "explain":
 		node, err := first_match(ui, rest)

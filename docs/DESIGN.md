@@ -131,6 +131,13 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   scroll their target into view. Snapshots compare unscrolled rects, so a
   diff reports one `scroll` line instead of every moved descendant.
   `node_at(ui, pos)` is the public hit test.
+- **Scrollbars** (`scrollbar.odin`): overlay thumbs drawn after a scroll
+  container's (or textarea's) content, not taking layout space. A press on
+  one is handled before hit testing reaches the content under it; a thumb
+  drag maps the pointer back to the scroll offset. Dragging a selection past
+  a scroller's edge scrolls it on each pointer move.
+- **Cursor**: `cursor_at(ui, pos)` resolves CSS `cursor` (auto by content);
+  the window sets the SDL system cursor when it changes; `pick` reports it.
 - **Usability checks** (`check_usability`, the `check` command): covered
   controls, small targets, cut-off text, nodes off the window, WCAG AA text
   contrast on the composited background. They read the same layout, styles
@@ -274,6 +281,7 @@ Known simplifications: whole-stage recompute on change (and a full redraw
 list per frame; scrolling relayouts too), no text shaping (caret moves by
 code point, not grapheme cluster), line breaks only at spaces and `\n` (no
 full Unicode line breaking, no hyphenation), rectangular clips only (no
-rounded clipping), no scrollbars or smooth scrolling yet, no transitions, the
-frame counter advances on every recompute even when nothing visible changed.
-Only the left mouse button is used; no cursor shapes yet.
+rounded clipping), no smooth scrolling, no transitions, the frame counter
+advances on every recompute even when nothing visible changed. Only the left
+mouse button is used; selection autoscroll moves only with the pointer (no
+timer).

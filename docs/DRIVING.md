@@ -102,7 +102,7 @@ caused, so `diff` includes what the app changed in response.
 | `help` | `help` | The command list |
 | `tree [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches |
 | `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, scroll, action |
-| `pick X Y` | `frame`, `key`, `node` | The node at a window point |
+| `pick X Y` | `frame`, `key`, `node`, `cursor` | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...) |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
 | `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center; `click SEL` first scrolls SEL into view, as a person would |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center |
@@ -149,7 +149,9 @@ Apps can run the same checks: `sk.check_usability(ui, node, options)`.
 ### Click results
 
 `clicked`, `disabled` (the target is disabled: no event), `hidden` (no visible
-box) or `covered` (another node is on top of its center; nothing is pressed).
+box) or `covered` (another node, or a shown scrollbar, is on top of its
+center; nothing is pressed). A press on a scrollbar drags its thumb or pages
+(nothing else is pressed, focus stays).
 Clicking a button or input focuses it; clicking anything else removes focus.
 
 ### Keys

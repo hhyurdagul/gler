@@ -42,7 +42,13 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	update(ui)
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
-	if ui.selecting != 0 do select_drag(ui, ui.selecting, pos)
+	switch {
+	case ui.scroll_drag.node != 0:
+		scrollbar_drag(ui, pos)
+	case ui.selecting != 0:
+		select_drag(ui, ui.selecting, pos)
+		autoscroll_selection(ui, ui.selecting, pos)
+	}
 }
 
 // Presses the button at `pos`. `clicks` counts rapid presses at the same spot
@@ -53,6 +59,8 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	record_press(ui, pos)
 	pointer_move(ui, pos)
+	// A scrollbar takes the press: focus, selections and the pressed node stay.
+	if scrollbar_press(ui, pos) do return
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
@@ -77,6 +85,12 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 
 pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	record_release(ui, pos)
+	if ui.scroll_drag.node != 0 {
+		ui.scroll_drag = {}
+		ui.dirty += {.Paint}
+		pointer_move(ui, pos)
+		return
+	}
 	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
 	pointer_move(ui, pos)
 	target := actionable(ui, hit_test(ui, pos))
@@ -137,6 +151,7 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
 	center := [2]f32{v.x + v.w / 2, v.y + v.h / 2}
 	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
+	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return .Covered
 	pointer_down(ui, center)
 	pointer_up(ui, center)
 	target := actionable(ui, i)

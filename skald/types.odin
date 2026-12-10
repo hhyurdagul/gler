@@ -108,6 +108,48 @@ Overflow_Wrap :: enum u8 {
 	Anywhere,   // yes, and the minimum width is one character
 }
 
+// Mouse cursor over a node (CSS `cursor`). Auto: text over fields and
+// selectable text, the arrow elsewhere.
+Cursor :: enum u8 {
+	Auto,
+	Default,
+	Pointer,
+	Text,
+	Move,
+	Not_Allowed,
+	Wait,
+	Progress,
+	Crosshair,
+	Ew_Resize,
+	Ns_Resize,
+	Nwse_Resize,
+	Nesw_Resize,
+	None, // hidden
+}
+
+CURSOR_NAMES := [Cursor]string {
+	.Auto        = "auto",
+	.Default     = "default",
+	.Pointer     = "pointer",
+	.Text        = "text",
+	.Move        = "move",
+	.Not_Allowed = "not-allowed",
+	.Wait        = "wait",
+	.Progress    = "progress",
+	.Crosshair   = "crosshair",
+	.Ew_Resize   = "ew-resize",
+	.Ns_Resize   = "ns-resize",
+	.Nwse_Resize = "nwse-resize",
+	.Nesw_Resize = "nesw-resize",
+	.None        = "none",
+}
+
+Scrollbar_Width :: enum u8 {
+	Auto,
+	Thin,
+	None, // no scrollbar; the box still scrolls
+}
+
 // Index into the UI's font families; 0 is the bundled Inter.
 Font_Id :: distinct u8
 
@@ -151,4 +193,8 @@ Style :: struct {
 	overflow:         [2]Overflow, // x, y; if one is not visible, visible on the other computes to auto
 	white_space:      White_Space,
 	overflow_wrap:    Overflow_Wrap,
+	cursor:           Cursor,
+	scrollbar_width:  Scrollbar_Width,
+	scrollbar_thumb:  Color, // scrollbar-color; both zero = auto
+	scrollbar_track:  Color,
 }
