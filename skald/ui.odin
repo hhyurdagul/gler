@@ -39,6 +39,7 @@ Dirty :: enum u8 {
 	Style,  // every node's style
 	Nodes,  // the styles of marked subtrees (restyle)
 	Layout,
+	Scroll, // only scroll offsets moved: the layout stands, its shifts change
 	Paint,
 }
 Dirty_Set :: bit_set[Dirty; u8]
@@ -293,8 +294,12 @@ update :: proc(ui: ^UI) -> bool {
 		restyle_nodes(ui)
 	}
 	if ui.dirty & {.Style, .Nodes, .Layout} != {} do generate_content(ui)
-	if .Layout in ui.dirty || ui.style_moved_layout {
-		layout_tree(ui)
+	if .Layout in ui.dirty || ui.style_moved_layout || .Scroll in ui.dirty {
+		if .Layout in ui.dirty || ui.style_moved_layout {
+			layout_tree(ui)
+		} else {
+			rescroll(ui)
+		}
 		// Virtual lists build the rows that scrolled into view: style and
 		// lay them out too (again if that moved the view, a few times at most).
 		for _ in 0 ..< 4 {

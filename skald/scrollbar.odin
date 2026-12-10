@@ -54,7 +54,7 @@ set_scroll_offset :: proc(ui: ^UI, i: u32, axis: int, offset: f32) {
 	}
 	if v == ui.nodes[i].scroll[axis] do return
 	ui.nodes[i].scroll[axis] = v
-	ui.dirty += {.Layout, .Paint}
+	ui.dirty += {.Scroll, .Paint}
 }
 
 // Track and thumb of node `i`'s bar along `axis`, when it shows one now.

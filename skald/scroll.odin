@@ -167,6 +167,21 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 	}
 }
 
+// Only scroll offsets moved (`.Scroll`): puts every box back where arrange
+// left it, then shifts and culls again; measure and arrange never read
+// scroll offsets.
+@(private)
+rescroll :: proc(ui: ^UI) {
+	unscroll :: proc(ui: ^UI, i: u32) {
+		ui.nodes[i].rect.x += ui.nodes[i].scrolled.x
+		ui.nodes[i].rect.y += ui.nodes[i].scrolled.y
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do unscroll(ui, c)
+	}
+	unscroll(ui, ui.root)
+	scroll_pass(ui, ui.root, {})
+	ink_pass(ui, ui.root)
+}
+
 // Scrolls node `i` by `delta` (window px) on the axes the user may scroll.
 // Returns true when it moved.
 @(private)
@@ -182,7 +197,7 @@ scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 			moved = true
 		}
 	}
-	if moved do ui.dirty += {.Layout, .Paint}
+	if moved do ui.dirty += {.Scroll, .Paint}
 	return moved
 }
 
@@ -276,7 +291,7 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 		} else if target != ui.nodes[a].scroll {
 			cancel_smooth(ui, a)
 			ui.nodes[a].scroll = target
-			ui.dirty += {.Layout, .Paint}
+			ui.dirty += {.Scroll, .Paint}
 			changed = true
 		}
 	}
@@ -333,7 +348,7 @@ scroll_programmatic :: proc(ui: ^UI, i: u32, to: [2]f32) -> bool {
 	if k >= 0 do unordered_remove(&ui.smooth, k)
 	if target == n.scroll do return false
 	n.scroll = target
-	ui.dirty += {.Layout, .Paint}
+	ui.dirty += {.Scroll, .Paint}
 	return true
 }
 
@@ -365,7 +380,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 		n := &ui.nodes[m.node.index]
 		if next := m.from + (m.to - m.from) * e; next != n.scroll {
 			n.scroll = next
-			ui.dirty += {.Layout, .Paint}
+			ui.dirty += {.Scroll, .Paint}
 		}
 		if t >= 1 do unordered_remove(&ui.smooth, k)
 	}

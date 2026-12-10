@@ -54,6 +54,8 @@ Fonts :: struct {
 	glyphs:        map[Glyph_Key]Glyph,
 	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
 	shaped:        map[Shape_Key]Shaped, // shape.odin
+	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
+	break_bytes:   int, // text bytes `breaks` holds
 	lists:         [dynamic]Font_List, // resolved font-family lists (fallback.odin)
 	feature_lists: [dynamic]Feature_List, // font-feature-settings lists (0: normal)
 	system:        [dynamic]System_Font,
@@ -123,6 +125,8 @@ fonts_destroy :: proc(ui: ^UI) {
 	}
 	shape_cache_clear(ui)
 	delete(f.shaped)
+	breaks_clear(ui)
+	delete(f.breaks)
 	for fam in f.families {
 		delete(fam.name, ui.allocator)
 		delete(fam.faces)

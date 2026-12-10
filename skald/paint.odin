@@ -827,7 +827,7 @@ ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room:
 	scale := face.em_scale * font_size
 	tail := line_width(ui, face, scale, ELLIPSIS, opts)
 	edges := shape(ui, face, line, opts).edges
-	bounds := grapheme_bounds(line)
+	bounds := grapheme_bounds(ui, line)
 	cut := 0
 	for k in 1 ..= len(line) do if bounds[k] && edges[k] * scale + tail <= room do cut = k
 	return strings.concatenate({line[:cut], ELLIPSIS}, context.temp_allocator)

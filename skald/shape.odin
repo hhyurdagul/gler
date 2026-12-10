@@ -207,6 +207,7 @@ shape_cache_clear :: proc(ui: ^UI) {
 @(private)
 shape_cache_trim :: proc(ui: ^UI) {
 	if len(ui.fonts.shaped) > SHAPE_CACHE_MAX do shape_cache_clear(ui)
+	if ui.fonts.break_bytes > BREAK_CACHE_BYTES do breaks_clear(ui)
 }
 
 // `text` shaped with `face` (one line: no '\n'), laid out as one line:
@@ -227,7 +228,7 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		first, last: int, // its glyphs
 		width, x:    f32, // x: where it shows
 	}
-	bounds := grapheme_bounds(text)
+	bounds := grapheme_bounds(ui, text)
 	levels := bidi_levels(text, opts.rtl)
 	fallbacks := opts.fallbacks
 	glyphs := make([dynamic]Shaped_Glyph, 0, len(text), ui.allocator)
@@ -538,19 +539,57 @@ is_number_run :: proc(s: string) -> bool {
 	return digit
 }
 
-// Grapheme cluster boundaries of `text`: bounds[p] for byte offsets 0..len
-// (temp-allocated). 0 and len(text) are always boundaries.
+// The segmentation of one text, from one kb_text_shape pass: grapheme
+// cluster boundaries (grapheme[p] for byte offsets 0..len; 0 and len always)
+// and UAX #14 soft line breaks (soft[p], never at 0). Cached per UI by text
+// (layout re-segments every paragraph otherwise) and dropped with the
+// shape cache; read-only, valid until the next update.
 @(private)
-grapheme_bounds :: proc(text: string) -> []bool {
-	bounds := make([]bool, len(text) + 1, context.temp_allocator)
-	bounds[0] = true
-	bounds[len(text)] = true
-	if text == "" do return bounds
-	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
-	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
-		if .GRAPHEME in b.Flags && b.Position >= 0 && int(b.Position) <= len(text) do bounds[b.Position] = true
+Text_Breaks :: struct {
+	grapheme, soft: []bool, // one allocation, `grapheme` first
+}
+
+// Text bytes the segmentation cache holds before the next update drops it.
+@(private)
+BREAK_CACHE_BYTES :: 1 << 20
+
+@(private)
+text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
+	if tb, ok := ui.fonts.breaks[text]; ok do return tb
+	n := len(text) + 1
+	both := make([]bool, 2 * n, ui.allocator)
+	tb := Text_Breaks{both[:n], both[n:]}
+	tb.grapheme[0] = true
+	tb.grapheme[len(text)] = true
+	if text != "" {
+		raw := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
+		for b in raw[:min(kb_breaks(text, raw), len(raw))] {
+			p := int(b.Position)
+			if p < 0 || p > len(text) do continue
+			if .GRAPHEME in b.Flags do tb.grapheme[p] = true
+			if .LINE_SOFT in b.Flags && p > 0 do tb.soft[p] = true
+		}
 	}
-	return bounds
+	ui.fonts.breaks[clone(text, ui.allocator)] = tb
+	ui.fonts.break_bytes += len(text)
+	return tb
+}
+
+@(private)
+breaks_clear :: proc(ui: ^UI) {
+	for k, tb in ui.fonts.breaks {
+		delete(k, ui.allocator)
+		free(raw_data(tb.grapheme), ui.allocator) // `soft` shares the allocation
+	}
+	clear(&ui.fonts.breaks)
+	ui.fonts.break_bytes = 0
+}
+
+// Grapheme cluster boundaries of `text`: bounds[p] for byte offsets 0..len
+// (cached: read-only). 0 and len(text) are always boundaries.
+@(private)
+grapheme_bounds :: proc(ui: ^UI, text: string) -> []bool {
+	return text_breaks(ui, text).grapheme
 }
 
 // Line break opportunities of `text` (Unicode line breaking, UAX #14):
@@ -562,16 +601,14 @@ grapheme_bounds :: proc(text: string) -> []bool {
 // hyphens keep their rules); keep-all drops the ones between two letters or
 // digits (CJK words stay whole).
 @(private)
-line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
+line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> []bool {
 	out := make([]bool, len(text) + 1, context.temp_allocator)
 	out[len(text)] = true
 	if text == "" do return out
 	alnum :: proc(r: rune) -> bool {return unicode.is_letter(r) || unicode.is_digit(r)}
-	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
-	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
-		p := int(b.Position)
-		if p <= 0 || p > len(text) do continue
-		if .GRAPHEME in b.Flags && mode == .Break_All && p < len(text) {
+	tb := text_breaks(ui, text)
+	for p in 1 ..= len(text) {
+		if mode == .Break_All && p < len(text) && tb.grapheme[p] {
 			// The grapheme before: its base letter, past combining marks.
 			q := p
 			before, size := utf8.decode_last_rune_in_string(text[:q])
@@ -582,12 +619,12 @@ line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
 			next, _ := utf8.decode_rune_in_string(text[p:])
 			if alnum(before) && alnum(next) do out[p] = true
 		}
-		if .LINE_SOFT not_in b.Flags do continue
+		if !tb.soft[p] do continue
 		if p < len(text) {
 			before, _ := utf8.decode_last_rune_in_string(text[:p])
 			next, _ := utf8.decode_rune_in_string(text[p:])
-			if before == '/' && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
-			if mode == .Keep_All && (unicode.is_letter(before) || unicode.is_digit(before)) && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
+			if before == '/' && alnum(next) do continue
+			if mode == .Keep_All && alnum(before) && alnum(next) do continue
 		}
 		// After a soft hyphen: a hyphenation point (hyphen_points), not a plain break.
 		if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
@@ -598,18 +635,18 @@ line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
 
 // The grapheme boundary before (or after) byte offset `at`.
 @(private)
-prev_grapheme :: proc(text: string, at: int) -> int {
+prev_grapheme :: proc(ui: ^UI, text: string, at: int) -> int {
 	if at <= 0 do return 0
-	bounds := grapheme_bounds(text)
+	bounds := grapheme_bounds(ui, text)
 	p := min(at, len(text)) - 1
 	for p > 0 && !bounds[p] do p -= 1
 	return p
 }
 
 @(private)
-next_grapheme :: proc(text: string, at: int) -> int {
+next_grapheme :: proc(ui: ^UI, text: string, at: int) -> int {
 	if at >= len(text) do return len(text)
-	bounds := grapheme_bounds(text)
+	bounds := grapheme_bounds(ui, text)
 	p := max(at, 0) + 1
 	for p < len(text) && !bounds[p] do p += 1
 	return p

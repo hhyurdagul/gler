@@ -80,7 +80,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 		if wraps && para != "" {
 			if s.overflow_wrap == .Anywhere || s.word_break == .Break_Word {
 				// One grapheme.
-				bounds := grapheme_bounds(para)
+				bounds := grapheme_bounds(ui, para)
 				prev := 0
 				for p in 1 ..= len(para) {
 					if !bounds[p] do continue
@@ -91,7 +91,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 				// The widest unbreakable run: between line break
 				// opportunities (its trailing spaces hanging) or
 				// hyphenation points (a hyphen added).
-				breaks := line_breaks(para, s.word_break)
+				breaks := line_breaks(ui, para, s.word_break)
 				hyph := hyphen_points(ui, para, s.hyphens)
 				hw := line_width(ui, face, scale, hyphen_text(face), opts) if s.hyphens != .None else 0
 				start := 0
@@ -245,8 +245,8 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	// Tab stops count from a line's start, as it paints: with tabs, each
 	// line measures from its own start.
 	tabs := strings.index_byte(para, '\t') >= 0
-	bounds := grapheme_bounds(para)
-	breaks := line_breaks(para, mode)
+	bounds := grapheme_bounds(ui, para)
+	breaks := line_breaks(ui, para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
 	hw := line_width(ui, face, scale, hyphen_text(face), opts) if hyphens != .None else 0
 	line_start := 0

@@ -50,7 +50,13 @@ Each stage runs only when it is dirty (`UI.dirty`):
   they pass down. Stylesheets, fonts and `mount` restyle everything.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin); a hover that only
-  recolors does not relayout. Layout itself is still whole-tree.
+  recolors does not relayout. Layout itself is still whole-tree, but text
+  segmentation (grapheme and line-break opportunities, `text_breaks`) is
+  cached per text beside the shapes, so a relayout re-measures from caches.
+- **Scroll** alone (`.Scroll`: wheel, scrollbars, scroll-into-view, smooth
+  scrolls) skips measure and arrange, which never read offsets: `rescroll`
+  puts boxes back where arrange left them and reruns the scroll shifts and
+  ink. Virtual lists that scroll new rows into view still lay those out.
 - **Paint** builds the draw list from the visible part only: layout records
   each node's ink (its box, outline, overflowing text and children; a scroll
   container's is its own box), and paint skips subtrees whose ink misses the
@@ -64,6 +70,10 @@ per update, a transition frame from 10 ms to 0.01 ms, and a CPU render from
 not done: the surface's textures are not kept between frames, so they would
 need an offscreen copy per frame, which costs about what redrawing the culled
 list does.
+
+On 2500 nodes (100 cards of 6 rows of text, 1200x900): a text change that
+relayouts went from 6.8 ms to 1.3 ms per update with the segmentation cache,
+and a wheel scroll from 1.3 ms to 0.24 ms.
 
 ## Packages
 

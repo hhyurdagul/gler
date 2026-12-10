@@ -104,3 +104,37 @@ overflow_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "b")).overflow, [2]sk.Overflow{.Scroll, .Auto}) // visible → auto
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "c")).overflow, [2]sk.Overflow{.Hidden, .Hidden})
 }
+
+// Scrolling alone skips measure and arrange: every box must land exactly
+// where a full layout puts it, with in-flow, absolute and fixed boxes and
+// a nested scroll container.
+@(test)
+scroll_only_update_matches_full_layout :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		#outer { height: 200px; overflow: auto; position: relative }
+		.tall { height: 150px; flex-shrink: 0 }
+		#abs { position: absolute; top: 30px; left: 10px; width: 20px; height: 20px }
+		#fix { position: fixed; top: 5px; left: 300px; width: 20px; height: 20px }
+		#inner { height: 100px; flex-shrink: 0; overflow: auto }
+	`)
+	defer sk.destroy(ui)
+	ids := [?]string{"a", "abs", "fix", "inner", "deep", "b"}
+	sk.mount(ui, sk.col(children = {sk.col(id = "outer", children = {
+		sk.col(id = "a", class = "tall"),
+		sk.col(id = "abs"),
+		sk.col(id = "fix"),
+		sk.col(id = "inner", children = {sk.col(class = "tall"), sk.col(id = "deep", class = "tall")}),
+		sk.col(id = "b", class = "tall"),
+	})}))
+	sk.update(ui)
+	testing.expect(t, sk.pointer_wheel(ui, {50, 50}, {0, 120}))  // the outer box
+	testing.expect(t, sk.pointer_wheel(ui, {50, 100}, {0, 60})) // the inner one, now under the pointer
+	sk.update(ui)
+	cheap: [len(ids)]sk.Rect
+	for id, k in ids do cheap[k] = sk.rect(ui, sk.find(ui, id))
+	sk.set_window_size(ui, {401, 300}) // two full layouts, back at the same size
+	sk.update(ui)
+	sk.set_window_size(ui, {400, 300})
+	sk.update(ui)
+	for id, k in ids do testing.expectf(t, sk.rect(ui, sk.find(ui, id)) == cheap[k], "%s: %v after scrolling, %v after layout", id, cheap[k], sk.rect(ui, sk.find(ui, id)))
+}

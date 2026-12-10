@@ -144,8 +144,8 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		switch {
 		case word:            target = word_boundary(text, caret, dir)
 		case lo != hi && !shift: target = lo if dir < 0 else hi
-		case dir < 0:         target = prev_grapheme(text, caret)
-		case:                 target = next_grapheme(text, caret)
+		case dir < 0:         target = prev_grapheme(ui, text, caret)
+		case:                 target = next_grapheme(ui, text, caret)
 		}
 		move_caret(ui, i, target, shift)
 		return true
@@ -180,8 +180,8 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			to: int
 			switch {
 			case word:     to = word_boundary(text, caret, dir)
-			case dir < 0:  to = prev_grapheme(text, caret)
-			case:          to = next_grapheme(text, caret)
+			case dir < 0:  to = prev_grapheme(ui, text, caret)
+			case:          to = next_grapheme(ui, text, caret)
 			}
 			lo, hi = min(caret, to), max(caret, to)
 		}
@@ -359,7 +359,7 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 			if !is_word_rune(r) do break
 			hi += size
 		}
-		if lo == hi do hi = next_grapheme(text, hi)
+		if lo == hi do hi = next_grapheme(ui, text, hi)
 		ui.nodes[i].anchor = i32(lo)
 		ui.nodes[i].caret = i32(hi)
 	case:
@@ -469,7 +469,7 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 		append(&out, [2]f32{sh.carets[a] * scale, sh.carets[b] * scale})
 		return out[:]
 	}
-	bounds := grapheme_bounds(line)
+	bounds := grapheme_bounds(ui, line)
 	p := a
 	for p < b {
 		q := p + 1
@@ -499,7 +499,7 @@ nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, 
 	scale := face.em_scale * s.font_size
 	line := shown_line(ui, i, text, hyphen)
 	carets := shape(ui, face, line, line_opts(ui, face, s, justify)).carets
-	bounds := grapheme_bounds(line)
+	bounds := grapheme_bounds(ui, line)
 	best, best_d := 0, max(f32)
 	for p in 0 ..= len(line) {
 		if !bounds[p] do continue

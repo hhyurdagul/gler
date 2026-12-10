@@ -192,7 +192,7 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 			if p.starts do pen += r.lead
 			tail := line_width(ui, face, scale, ELLIPSIS, p.opts)
 			edges := shape(ui, face, p.str, p.opts).edges
-			bounds := grapheme_bounds(p.str)
+			bounds := grapheme_bounds(ui, p.str)
 			for q in 0 ..= len(p.str) do if bounds[q] && pen + edges[q] * scale + tail <= room do cut_k, cut_p = k, q
 			pen += edges[len(p.str)] * scale + (r.trail if p.ends else 0)
 		}
