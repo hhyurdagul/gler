@@ -217,7 +217,7 @@ parse_items :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		t := cur(p)
 		#partial switch t.kind {
 		case .EOF:
-			if depth > 0 do error_at(p, t, "unclosed '{' block")
+			if depth > 0 do error_at(p, t, "unclosed '{{' block")
 			flush(p, parent, &decls, line)
 			return
 		case .Close_Brace:
@@ -265,7 +265,7 @@ parse_style_rule :: proc(p: ^Parser, parent: []Selector, depth: int) {
 	start := p.i
 	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
 	if cur(p).kind != .Open_Brace {
-		error_at(p, p.toks[start], "expected '{' after selector")
+		error_at(p, p.toks[start], "expected '{{' after selector")
 		if cur(p).kind == .Semicolon do p.i += 1
 		return
 	}
@@ -310,7 +310,7 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		p.i += 1
 		skip_ws(p)
 		if cur(p).kind != .Open_Brace {
-			error_at(p, t, "expected '{' after '@font-face'")
+			error_at(p, t, "expected '{{' after '@font-face'")
 			skip_statement(p)
 			return
 		}
@@ -321,7 +321,7 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		start := p.i
 		for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
 		if cur(p).kind != .Open_Brace {
-			error_at(p, t, "expected '{' after '@%s ...'", name)
+			error_at(p, t, "expected '{{' after '@%s ...'", name)
 			if cur(p).kind == .Semicolon do p.i += 1
 			return
 		}
@@ -439,7 +439,7 @@ parse_keyframes :: proc(p: ^Parser) {
 	p.i += 1
 	skip_ws(p)
 	if cur(p).kind != .Open_Brace {
-		error_at(p, cur(p), "expected '{' after '@keyframes %s'", name.text)
+		error_at(p, cur(p), "expected '{{' after '@keyframes %s'", name.text)
 		skip_statement(p)
 		return
 	}
@@ -459,7 +459,7 @@ parse_keyframes :: proc(p: ^Parser) {
 		start := p.i
 		for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Close_Brace && cur(p).kind != .Semicolon do p.i += 1
 		if cur(p).kind != .Open_Brace {
-			error_at(p, t, "expected '{' after a keyframe selector")
+			error_at(p, t, "expected '{{' after a keyframe selector")
 			if cur(p).kind == .Semicolon do p.i += 1
 			continue
 		}
@@ -580,7 +580,7 @@ parse_declarations :: proc(p: ^Parser) -> []Declaration {
 			p.i += 1
 			return decls[:]
 		case .EOF:
-			error_at(p, t, "unclosed '{' block")
+			error_at(p, t, "unclosed '{{' block")
 			return decls[:]
 		}
 		if d, ok := parse_one_declaration(p); ok do append(&decls, d)
@@ -629,7 +629,7 @@ parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
 		p.i += 1
 	}
 	if nested {
-		error_at(p, cur(p), "unexpected '{' in a declaration")
+		error_at(p, cur(p), "unexpected '{{' in a declaration")
 		skip_block(p)
 		return {}, false
 	}

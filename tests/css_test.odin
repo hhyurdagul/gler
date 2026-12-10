@@ -113,3 +113,19 @@ css_tokenizes_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, v[0].unit, "em")
 	testing.expect_value(t, v[len(v) - 1].num, 0.5)
 }
+
+// Messages that quote a brace come out whole (they go through fmt, where
+// '{' is a directive).
+@(test)
+css_error_messages_quote_braces :: proc(t: ^testing.T) {
+	cases := [][2]string {
+		{"a", "expected '{' after selector"},
+		{"@media screen", "expected '{' after '@media ...'"},
+		{"@keyframes spin", "expected '{' after '@keyframes spin'"},
+	}
+	for c in cases {
+		sheet := css.parse(c[0])
+		defer css.destroy(&sheet)
+		testing.expectf(t, len(sheet.errors) == 1 && sheet.errors[0].message == c[1], "%q: %v", c[0], sheet.errors)
+	}
+}
