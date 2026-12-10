@@ -94,6 +94,9 @@ tooltip {
   font-size: 12px;
   font-weight: 400;
 }
+/* Virtual lists (list.odin): a scroll container whose rows Skald places. */
+list { overflow: auto; }
+.list-row { align-items: center; }
 /* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }

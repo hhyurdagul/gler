@@ -29,7 +29,7 @@ main :: proc() {
 	sk.add_stylesheet(ui, "widgets.css", STYLE)
 
 	sk.mount(ui, sk.col(id = "root", children = {
-		sk.tabs({"Controls", "About"}, {
+		sk.tabs({"Controls", "List", "About"}, {
 			sk.col(id = "controls", children = {
 				sk.row(class = "field", children = {
 					sk.text("Volume", class = "label"),
@@ -43,6 +43,8 @@ main :: proc() {
 				sk.text("Medium, volume 40", id = "summary"),
 				sk.row(children = {sk.button("Reset…", Msg.Ask_Reset, id = "reset", tooltip = "Put the volume and size back")}),
 			}),
+			// 10,000 rows; only those in view exist as nodes (Fill events).
+			sk.list(10_000, 32, id = "rows"),
 			sk.col(id = "about", children = {
 				sk.text("Every control here is a node: agents see it in `tree` and drive it with commands.", class = "note"),
 			}),
@@ -69,6 +71,9 @@ main :: proc() {
 			#partial switch ev.kind {
 			case .Change:
 				if ev.node == app.volume do sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
+			case .Fill:
+				sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
+				sk.add(ui, ev.node, sk.text(fmt.tprintf("%d B", (ev.index * 7919) % 4096), class = "size"))
 			case .Action:
 				msg := sk.action(ev, Msg) or_continue
 				switch msg {

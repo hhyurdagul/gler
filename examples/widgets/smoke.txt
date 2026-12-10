@@ -29,6 +29,13 @@ click #confirm-reset
 expect #volume 40
 expect #summary "Medium, volume 40"
 
+# The virtual list: 10,000 rows, nodes only for those in view.
+choose #tabs List
+expect "#rows text" "Row 1"
+scroll #rows 5000
+expect "#rows .list-row:last-child text" "Row 5004"
+screenshot list
+
 choose #tabs About
 expect #tabs About
 screenshot about

@@ -86,11 +86,11 @@ list does.
   `Option` (built by Skald inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
   `Tab_Panel` nodes Skald builds for it, `Dialog`, `Tooltip` (built by
-  Skald). CSS type selectors use the lowercase kind name, with `-` for `_`
-  (`radio-group`, `tab-panel`).
+  Skald), `List`. CSS type selectors use the lowercase kind name, with `-`
+  for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`, `radio_group`, `tabs`, `dialog`;
+  `slider`, `radio_group`, `tabs`, `dialog`, `list`;
   `mount`/`add` turn them into nodes. Slice literals for children live on
   the caller's stack only for the duration of the call.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
@@ -162,6 +162,20 @@ list does.
   until the pointer reaches another node. The wait loop wakes for a
   pending tooltip (`next_tick_ms`); on a paused clock only `clock step`
   shows it, so runs stay deterministic.
+- **Virtual lists** (`list.odin`): `list(count, row_height)` stands for
+  `count` fixed-height rows but holds nodes only for those in view plus
+  LIST_OVERSCAN (3) each side. After layout, `update` realizes each list:
+  rows that left the view are removed, rows that entered are built as empty
+  `row.list-row` nodes (flag `List_Row`, their index in `row_index`) and
+  announced with a `Fill` event (`ev.index`); the app adds their content.
+  Then the new rows are styled and laid out in the same update. Layout
+  places rows at `index × row_height` and measures the list as all its
+  rows; the scroll range covers them all. `set_list_count`,
+  `refresh_list` (rebuild the rows in view), `list_row`, `scroll_to_row`.
+  `wait` hands events `update` made to the app before it answers commands,
+  so a reply (and the next screenshot) shows filled rows; a row removed
+  before the app filled it takes its Fill event along. Rows are fixed
+  height; focus inside a row that scrolls away is lost with the row.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
@@ -194,9 +208,10 @@ list does.
   with a real mouse. A `click` command calls the same `click`.
 - **Events** (`poll`): `Action` (a button), `Key` (a key nothing in the UI
   used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`), `Change` (the user
-  changed an input's value), `Submit` (Enter in an input) and `Close` (the
-  user closed a dialog with Escape). Input events carry the node; the app
-  reads the value with `get_text`.
+  changed an input's value), `Submit` (Enter in an input), `Close` (the
+  user closed a dialog with Escape) and `Fill` (a virtual list row came
+  into view: add its content). Events carry the node; the app reads values
+  with `get_text`.
 - **Focus**: enabled, visible buttons and inputs. Tab/Shift+Tab walk them in
   tree order; a click focuses what it presses and blurs otherwise;
   `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked

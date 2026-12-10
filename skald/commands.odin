@@ -30,7 +30,7 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   choose SEL TEXT          choose the option TEXT of the dropdown, radio group or tabs SEL, as a person would
   slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
-  scroll SEL               scroll SEL's first match into view
+  scroll SEL [ROW]         scroll SEL's first match into view; with ROW, show row ROW of the list SEL
   check [--target PX] [--contrast RATIO] [SEL]
                            usability problems (covered, small targets, cut-off text,
                            off-window, low contrast); fails when there are any
@@ -291,9 +291,18 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		return {}, true
 
 	case "scroll":
-		if len(args) != 1 do return failed("usage: scroll SEL"), false
+		if len(args) != 1 && len(args) != 2 do return failed("usage: scroll SEL [ROW]"), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
+		if len(args) == 2 {
+			if ui.nodes[node.index].kind != .List do return failed("%s is a %s, not a list (ROW is for lists)", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
+			row, ok := strconv.parse_int(args[1])
+			count := ui.lists[node.index].count
+			if !ok || row < 0 || row >= count do return failed("%s has rows 0 to %d; %q is not one", node_key(ui, node.index), count - 1, args[1]), false
+			p := begin_pending(ui, origin, "")
+			p.result = "scrolled" if scroll_to_row(ui, node, row) else "already in view"
+			return {}, true
+		}
 		p := begin_pending(ui, origin, "")
 		p.result = "scrolled" if scroll_into_view(ui, node.index) else "already in view"
 		return {}, true

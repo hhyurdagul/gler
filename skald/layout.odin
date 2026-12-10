@@ -67,7 +67,7 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 
 @(private)
 is_container :: #force_inline proc(k: Kind) -> bool {
-	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog
+	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog || k == .List
 }
 
 // Padding plus border, horizontal and vertical.
@@ -181,6 +181,12 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			content += g
 			min_content += g
 		}
+		// A virtual list is as tall as all its rows, built or not.
+		if ui.nodes[i].kind == .List && axis == 1 {
+			st := ui.lists[i]
+			content = f32(st.count) * st.row_height
+			min_content = content
+		}
 	} else {
 		content, min_content = measure_leaf(ui, i, axis)
 		// A leaf's children are out of the flow (a dropdown's popup).
@@ -265,7 +271,14 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 	pos, size := span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)
 	avail := max(0, size - edge_sum(s)[axis])
-	if is_container(ui.nodes[i].kind) {
+	if ui.nodes[i].kind == .List {
+		// Rows at their index along y, stretched (or aligned) across.
+		if axis == 1 {
+			arrange_list(ui, i, origin)
+		} else {
+			arrange_cross(ui, i, axis, origin, avail)
+		}
+	} else if is_container(ui.nodes[i].kind) {
 		if axis == main_axis(s) {
 			arrange_main(ui, i, axis, origin, avail)
 		} else {

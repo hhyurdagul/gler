@@ -118,7 +118,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
 	case .Textarea:
 		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
-	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog:
+	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List:
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)

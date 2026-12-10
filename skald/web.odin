@@ -283,7 +283,10 @@ web_wheel :: proc(e: js.Event) {
 	case .Line: scale = WHEEL_STEP
 	case .Page: scale = f64(ui.size.y)
 	}
-	pointer_wheel(ui, web_point(ui, e.mouse.client), {f32(e.wheel.delta.x * scale), f32(e.wheel.delta.y * scale)})
+	// odin.js stores a wheel event's deltas where a mouse event's position
+	// goes: the wheel turns where the pointer last moved.
+	pointer_wheel(ui, ui.pointer, {f32(e.wheel.delta.x * scale), f32(e.wheel.delta.y * scale)})
+	web_handle_events(ui)
 }
 
 @(private)
@@ -396,7 +399,10 @@ step :: proc(dt: f64) -> bool {
 web_dispatch :: proc(ui: ^UI) {
 	update(ui)
 	run_step(ui)
-	if len(ui.events) > 0 {
+	// Handling events can make more (a list's Fill events come from update):
+	// keep going until the app has none left, a few rounds at most.
+	for _ in 0 ..< 8 {
+		if len(ui.events) == 0 do break
 		ui.app_handle(ui, ui.app, ui.events[:])
 		clear(&ui.events)
 		update(ui)

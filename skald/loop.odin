@@ -50,6 +50,9 @@ wait :: proc(ui: ^UI) -> bool {
 	for {
 		reload_poll(ui)
 		update(ui)
+		// Update can make events (a list's Fill): the app handles them before
+		// any command reply goes out, so replies show what it did.
+		if len(ui.events) > 0 do return true
 		finish_pending(ui)
 		if ui.quit do return false
 		if run_step(ui) do return true

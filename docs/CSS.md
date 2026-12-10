@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog`, `tooltip` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog`, `tooltip`, `list` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -221,6 +221,16 @@ places it), `max-width: 280px` (longer text wraps), 4px 8px padding, a 4px
 radius, white 12px text on `#1b1d22`. Skald puts it 6px below its node,
 centered on it (above when it only fits there), at least 6px from the
 window's sides. The pointer passes through it.
+
+## Virtual lists
+
+A `list` is a scroll container (`overflow: auto` in the UA sheet; give it
+a height or `flex: 1`). Its children are `row.list-row` nodes Skald
+places at their index times the row height: their height is that row
+height, whatever `height` says; they stretch across (`align-items:
+center` inside by default). Style them freely otherwise (`#log .list-row
+{ padding: 0 12px }`); `:first-child`/`:last-child` match the first and
+last rows that exist, not rows 0 and N-1.
 
 ## Images
 

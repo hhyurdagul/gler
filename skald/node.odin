@@ -20,6 +20,7 @@ Node_Flag :: enum u8 {
 	Checked,       // checkboxes and toggles
 	Popup,         // an open dropdown's popup
 	Open,          // an open dialog (:open)
+	List_Row,      // a row a virtual list built (row_index is its index)
 }
 Node_Flags :: bit_set[Node_Flag; u16]
 
@@ -64,6 +65,7 @@ Node_Data :: struct {
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
 	options:      []string, // dropdowns
 	selected:     i32,      // dropdowns: index of the current option
+	row_index:    i32,      // list rows: the row's index in its list
 	value:        f64,      // sliders (`text` holds it formatted)
 	range:        [2]f64,   // sliders: min, max
 	step:         f64,      // sliders: 0 = any value
@@ -319,6 +321,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
+	if desc.kind == .List do ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1)}
 	append_child(ui, parent, i)
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
@@ -378,6 +381,8 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.selecting do ui.selecting = 0
 	if i == ui.sliding do ui.sliding = 0
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
+	if .List_Row in ui.nodes[i].flags do drop_fill_events(ui, i)
+	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
 	if i == ui.tooltip do ui.tooltip = 0
 	if i == ui.tip_owner {
 		ui.tip_owner = 0

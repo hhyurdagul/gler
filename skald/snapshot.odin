@@ -102,6 +102,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	}
 	info: string
 	if ui.nodes[i].kind == .Slider do info = slider_info(ui, i, allocator)
+	if ui.nodes[i].kind == .List || .List_Row in flags do info = list_info(ui, i, allocator)
 	append(out, Snap_Node {
 		key = key,
 		depth = depth,

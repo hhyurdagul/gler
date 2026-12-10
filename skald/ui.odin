@@ -100,6 +100,7 @@ UI :: struct {
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
+	lists:          map[u32]List_State, // virtual lists by node (list.odin)
 	tooltip:        u32,  // the shown tooltip node, 0 = none (tooltip.odin)
 	tip_owner:      u32,  // node under the pointer whose tooltip is pending or shown
 	tip_since:      i64,  // clock ms when the pointer came to tip_owner
@@ -150,6 +151,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
+	ui.lists = make(map[u32]List_State)
 	ui.modals = make([dynamic]Modal)
 	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
@@ -228,6 +230,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.events)
 	delete(ui.lines)
 	delete(ui.modals)
+	delete(ui.lists)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)
@@ -255,7 +258,16 @@ update :: proc(ui: ^UI) -> bool {
 	} else if .Nodes in ui.dirty {
 		restyle_nodes(ui)
 	}
-	if .Layout in ui.dirty || ui.style_moved_layout do layout_tree(ui)
+	if .Layout in ui.dirty || ui.style_moved_layout {
+		layout_tree(ui)
+		// Virtual lists build the rows that scrolled into view: style and
+		// lay them out too (again if that moved the view, a few times at most).
+		for _ in 0 ..< 4 {
+			if !realize_lists(ui) do break
+			restyle_nodes(ui)
+			layout_tree(ui)
+		}
+	}
 	ui.style_moved_layout = false
 	scroll_inputs(ui)
 	ui.dirty = {}

@@ -144,7 +144,7 @@ caused, so `diff` includes what the app changed in response.
 | `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; fails listing the options when none matches |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
-| `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
+| `scroll SEL [ROW]` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); with ROW, scrolls the list SEL until its row ROW shows whole (the reply comes after the app filled the rows that came into view); result `scrolled` or `already in view` |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
@@ -234,6 +234,17 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
 
 Without a window, copy and paste use an in-memory clipboard, so runs never
 touch your system clipboard and stay deterministic.
+
+### Virtual lists
+
+A `list` holds nodes only for the rows in view (and 3 more each side), so
+`tree` shows those: `list #log count=10000 rows=488-503`, each row with its
+index (`row #log/row[0] .list-row index=488`). Keys of rows are positions
+among the rows that exist, so they change as the list scrolls; find a row
+by its content or index instead. To reach any row, `scroll #log 5000`
+(the row shows whole; the reply comes once the app filled the new rows),
+then select inside it (`click "#log .list-row:last-child button"`). The
+wheel and `pageup`/`pagedown` scroll it like any scroll container.
 
 ### Tooltips
 

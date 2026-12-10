@@ -19,6 +19,8 @@ Desc :: struct {
 	value:       f64,      // sliders
 	min, max:    f64,      // sliders: the range
 	step:        f64,      // sliders: values are min + a multiple of step; 0 = any value
+	count:       int,      // lists: how many rows
+	row_height:  f32,      // lists: every row's height in px
 	action:      Action,
 	children:    []Desc,
 }
@@ -105,6 +107,14 @@ tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", cl
 // event).
 dialog :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
 	return Desc{kind = .Dialog, id = id, class = class, children = children}
+}
+
+// A virtual list of `count` rows, each `row_height` px tall, that holds
+// nodes only for the rows in view: each row that comes into view is an
+// empty `row` announced with a Fill event (`ev.node`, `ev.index`); add its
+// content then. Style it as a scroll container (it is `overflow: auto`).
+list :: proc(count: int, row_height: f32, id := "", class := "") -> Desc {
+	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height}
 }
 
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file

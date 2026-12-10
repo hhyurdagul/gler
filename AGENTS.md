@@ -28,7 +28,7 @@ and the Vulkan loader in the Nix store).
 | `make test` | Run `tests/` |
 | `make counter`, `make todo`, `make widgets` | Build `build/counter`, `build/todo`, `build/widgets` (run without options: they open their window) |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
-| `make web` | Build the counter and todo for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html` or `index.html?app=todo`; needs WebGPU) |
+| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo` or `?app=widgets`; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
 

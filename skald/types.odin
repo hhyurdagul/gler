@@ -29,6 +29,7 @@ Kind :: enum u8 {
 	Tab_Panel,   // the panel of one tab (built by Skald around the app's)
 	Dialog,      // a modal dialog: hidden until opened, then centered over the window
 	Tooltip,     // a node's tooltip, shown after the pointer rests on it (built by Skald)
+	List,        // a virtual list: nodes only for the rows in view
 }
 
 KIND_NAMES := [Kind]string {
@@ -53,6 +54,7 @@ KIND_NAMES := [Kind]string {
 	.Tab_Panel   = "tab-panel",
 	.Dialog      = "dialog",
 	.Tooltip     = "tooltip",
+	.List        = "list",
 }
 
 // Text fields: the user edits their text.

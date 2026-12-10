@@ -39,7 +39,7 @@ smoke: counter todo widgets
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
-# (?app=todo: todo.wasm). Serve the folder over HTTP, e.g.
+# (?app=todo: todo.wasm, ?app=widgets: widgets.wasm). Serve the folder over HTTP, e.g.
 # `python3 -m http.server -d build/web`. kb_text_shape is compiled to wasm32
 # with clang; odin.js and wgpu.js come from Odin's root.
 WEB := $(BUILD)/web
@@ -51,6 +51,7 @@ web: $(WEB)/kb_text_shape.wasm.o
 	chmod u+w $(WEB)/*.js
 	$(ODIN) build examples/counter -out:$(WEB)/counter.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
+	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
 
 $(WEB)/kb_text_shape.wasm.o: web/kb_text_shape_wasm.c
 	@mkdir -p $(WEB)

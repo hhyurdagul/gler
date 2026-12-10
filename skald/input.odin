@@ -8,6 +8,7 @@ Event_Kind :: enum u8 {
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input
 	Close,  // the user closed a dialog (Escape); `node` is the dialog
+	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content
 }
 
 Event :: struct {
@@ -16,6 +17,7 @@ Event :: struct {
 	action: Action, // Action events
 	key:    Key,    // Key events
 	mods:   Mods,   // Key events
+	index:  int,    // Fill events: the row's index
 }
 
 // Decodes an action event as enum `T`: `msg := sk.action(ev, Msg) or_continue`.

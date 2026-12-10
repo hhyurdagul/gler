@@ -75,6 +75,12 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 			far.x = max(far.x, cr.x + cr.w + cs.margin[1])
 			far.y = max(far.y, cr.y + cr.h + cs.margin[2])
 		}
+		if ui.nodes[i].kind == .List {
+			// Exactly its rows' height: rows past a lowered count still exist
+			// until realized away and must not stretch it.
+			st := ui.lists[i]
+			far.y = pb.y + pad[0] + f32(st.count) * st.row_height
+		}
 		limit := [2]f32{max(0, far.x + pad[1] - (pb.x + pb.w)), max(0, far.y + pad[2] - (pb.y + pb.h))}
 		ui.nodes[i].scroll_max = limit
 		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
