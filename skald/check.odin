@@ -71,7 +71,8 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 	if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
 		issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 	}
-	if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" {
+	ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
+	if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" && !ellipsized {
 		c := input_content(ui, i)
 		need := ui.nodes[i].text_size
 		if need.x > c.w + 0.5 || need.y > c.h + 0.5 {

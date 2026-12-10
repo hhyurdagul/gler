@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:math"
+import "core:strings"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
 
@@ -128,6 +129,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, true)
 
+	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
+	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
+	if own_clip do push_clip(out, clip_stack, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]})
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
@@ -148,6 +152,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Slider:
 		paint_slider(ui, i, &s, opacity, scale, out)
 	}
+	if own_clip do pop_clip(out, clip_stack)
 
 	if i == ui.root {
 		for l in layers do if ui.nodes[l].style.z_index < 0 do paint_layer(ui, l, scale, out, clip_stack)
@@ -325,16 +330,44 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	}
 }
 
-// The node's laid-out lines (wrap.odin), in its text color.
+// The node's laid-out lines (wrap.odin), in its text color. With
+// `text-overflow: ellipsis` on a clipping box, a line wider than the content
+// box ends in "…" instead.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.color[3] == 0 do return
 	face_index, face, _, _ := text_face(ui, s)
 	text := field_text(ui, i)
 	lines, _ := text_lines(ui, i)
-	for l in lines {
-		paint_line(ui, face_index, s.font_size * scale, text[l.start:l.end], l.x * scale, baseline_of(face, s, l.y, scale), s.color, opacity, out)
+	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
+	left, room: f32
+	if cut {
+		c := input_content(ui, i)
+		off := label_offset(ui, i)
+		left, room = c.x + off, c.w - off
 	}
+	for l in lines {
+		line, x := text[l.start:l.end], l.x
+		if cut && l.width > room + 0.5 {
+			line, x = ellipsize(ui, face, s.font_size, line, room), left
+		}
+		paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline_of(face, s, l.y, scale), s.color, opacity, out)
+	}
+}
+
+ELLIPSIS :: "\u2026"
+
+// `line` cut at the last grapheme boundary that leaves room for "…" within
+// `room` px, with "…" after it (temp-allocated).
+@(private)
+ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room: f32) -> string {
+	scale := face.em_scale * font_size
+	tail := line_width(ui, face, scale, ELLIPSIS)
+	edges := shape(ui, face, line).edges
+	bounds := grapheme_bounds(line)
+	cut := 0
+	for k in 1 ..= len(line) do if bounds[k] && edges[k] * scale + tail <= room do cut = k
+	return strings.concatenate({line[:cut], ELLIPSIS}, context.temp_allocator)
 }
 
 // Shaped glyphs of one line starting at pen position `x` on `baseline`

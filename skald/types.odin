@@ -292,6 +292,7 @@ Style :: struct {
 	has_z:            bool,      // z-index is not auto
 	object_fit:       Object_Fit,
 	visibility:       Visibility,
+	text_overflow:    Text_Overflow,
 	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
 	shadow_count:     u8,
 	// transition-* lists (transition.odin); 0 = the initial value
@@ -302,6 +303,13 @@ Style :: struct {
 }
 
 MAX_SHADOWS :: 4
+
+// What a line that runs past a clipping box's content shows at its end
+// (CSS `text-overflow`; needs `overflow` other than visible).
+Text_Overflow :: enum u8 {
+	Clip,     // cut at the box's edge
+	Ellipsis, // cut at a grapheme that leaves room for "…"
+}
 
 // One box-shadow, resolved to px.
 Shadow :: struct {

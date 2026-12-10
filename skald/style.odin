@@ -76,6 +76,7 @@ Prop :: enum u8 {
 	Transition_Delay,
 	Visibility,
 	Box_Shadow,
+	Text_Overflow,
 }
 
 PROP_NAMES := [Prop]string {
@@ -149,6 +150,7 @@ PROP_NAMES := [Prop]string {
 	.Transition_Delay           = "transition-delay",
 	.Visibility                 = "visibility",
 	.Box_Shadow                 = "box-shadow",
+	.Text_Overflow              = "text-overflow",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
@@ -162,7 +164,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 NOT_YET_SUPPORTED := [?]string {
 	"animation",
 	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
-	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
+	"font-style", "font-variant-numeric", "letter-spacing",
 	"box-sizing", "font", "background-image", "transform",
 }
 
@@ -331,6 +333,8 @@ POSITION_OPTIONS := []Keyword_Option {
 }
 @(private)
 VISIBILITY_OPTIONS := []Keyword_Option{{"visible", u8(Visibility.Visible)}, {"hidden", u8(Visibility.Hidden)}, {"collapse", u8(Visibility.Hidden)}}
+@(private)
+TEXT_OVERFLOW_OPTIONS := []Keyword_Option{{"clip", u8(Text_Overflow.Clip)}, {"ellipsis", u8(Text_Overflow.Ellipsis)}}
 @(private)
 INSET_PROPS :: [4]Prop{.Top, .Right, .Bottom, .Left}
 
@@ -550,6 +554,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
 	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
 	case .Visibility:      v, err = parse_keyword(c, name, VISIBILITY_OPTIONS)
+	case .Text_Overflow:   v, err = parse_keyword(c, name, TEXT_OVERFLOW_OPTIONS)
 	case .Top, .Right, .Bottom, .Left:
 		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
 	case .Z_Index:
@@ -1164,6 +1169,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transition_Timing_Function: s.transition_timing = v.(Anim_Ref)
 	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
 	case .Visibility:                 s.visibility = Visibility(v.(Keyword))
+	case .Text_Overflow:              s.text_overflow = Text_Overflow(v.(Keyword))
 	case .Box_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
@@ -1297,5 +1303,6 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Transition_Delay:           dst.transition_delay = src.transition_delay
 	case .Visibility:                 dst.visibility = src.visibility
 	case .Box_Shadow:                 dst.shadows, dst.shadow_count = src.shadows, src.shadow_count
+	case .Text_Overflow:              dst.text_overflow = src.text_overflow
 	}
 }
