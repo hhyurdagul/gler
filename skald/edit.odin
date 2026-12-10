@@ -457,13 +457,13 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 
 // that text[from:to] of one line covers as it shows (with its hyphen when
 // `hyphen`): one span for left-to-right text, more where bidi reorders it.
 @(private)
-text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false) -> [][2]f32 {
+text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> [][2]f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	a, b := clamp(from, 0, len(text)), clamp(to, 0, len(text))
 	line := shown_line(ui, i, text, hyphen)
-	sh := shape(ui, face, line, line_opts(ui, face, s, justify))
+	sh := shape(ui, face, line, at_line_offset(line_opts(ui, face, s, justify), face, s, line, tab_from))
 	out := make([dynamic][2]f32, context.temp_allocator)
 	if a >= b do return out[:]
 	if sh.rtl == nil {
@@ -494,12 +494,12 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 // hyphen when `hyphen`) whose caret is nearest to `x` (from the line's
 // start).
 @(private)
-nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false) -> int {
+nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> int {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	line := shown_line(ui, i, text, hyphen)
-	carets := shape(ui, face, line, line_opts(ui, face, s, justify)).carets
+	carets := shape(ui, face, line, at_line_offset(line_opts(ui, face, s, justify), face, s, line, tab_from)).carets
 	bounds := grapheme_bounds(ui, line)
 	best, best_d := 0, max(f32)
 	for p in 0 ..= len(line) {
@@ -535,7 +535,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 			// it; a line without it is before or after it.
 			pieces, _ := run_pieces(ui, i, text, l, runs)
 			at = l.start
-			if p := own_piece(ui, i, pieces, runs); p != nil do at = p.lo + min(nearest_offset(ui, i, p.str, pos.x - p.x, l.justify), p.hi - p.lo)
+			if p := own_piece(ui, i, pieces, runs); p != nil do at = p.lo + min(nearest_offset(ui, i, p.str, pos.x - p.x, l.justify, tab_from = p.tab), p.hi - p.lo)
 			return clamp(min(at, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0, len(ui.nodes[i].text))
 		}
 		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))

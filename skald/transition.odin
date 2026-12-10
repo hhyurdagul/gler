@@ -12,7 +12,8 @@ import raster "raster"
 // transition from the value on screen. While transitions run, `update`
 // recomputes styles whenever the clock moved, so a paused clock (headless,
 // tests) moves them only with `clock step`. Children inherit the animated
-// values, as in CSS.
+// values, as in CSS. Nothing starts on a node first styled, or in a
+// `display: none` subtree on either side of the change (no before-change style).
 //
 // Animated: colors (interpolated premultiplied, as CSS does), numbers and
 // px lengths, and lengths whose units match (auto never animates). Other
@@ -740,16 +741,17 @@ drop_transition :: proc(ui: ^UI, k: int) {
 
 // Starts, retargets, advances and ends the transitions of node `i`, whose
 // freshly cascaded style is `s` (the target); `s` leaves with the values to
-// show now.
+// show now. `hidden`: `display: none` hides the node (itself or an ancestor).
 @(private)
-transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
+transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	n := &ui.nodes[i]
 	old := n.style
 	first := !n.styled
 	n.styled = true
 	if n.transitions == 0 && (first || s.transition_duration == 0 && s.transition_delay == 0) do return
-	if first || s.display == .None || old.display == .None {
-		// No before-change style to start from: nothing animates.
+	if first || hidden.now || hidden.was {
+		// No before-change style to start from (a node inside a display: none
+		// subtree has no style, on the side that is hidden): nothing animates.
 		for k := len(ui.transitions) - 1; k >= 0; k -= 1 do if ui.transitions[k].node.index == i do drop_transition(ui, k)
 		return
 	}
@@ -815,8 +817,11 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 	return p == .Transform && transform_same(a, ak.ops, b, bk.ops)
 }
 
-// Called by `update`: while transitions run and the clock moved, styles
-// are recomputed (which advances them). Drops the ones of removed nodes.
+// Called by `update`: while transitions and animations run and the clock
+// moved, the nodes whose values change are restyled (which advances them).
+// The clock changes no selector match, so only their subtrees are marked,
+// not the wider reach a class change gets (`mark_restyle`). One still in its
+// delay shows what it did, so it waits. Drops the ones of removed nodes.
 @(private)
 transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
@@ -828,20 +833,30 @@ transition_tick :: proc(ui: ^UI) {
 	}
 	if now := clock_ms(ui); now != ui.anim_ms {
 		ui.anim_ms = now
-		for &r in ui.transitions do restyle(ui, r.node.index)
-		for &a in ui.animations do if !a.settled do restyle(ui, a.node.index)
+		for &r in ui.transitions do if r.start <= now do mark_restyle(ui, r.node.index)
+		for &a in ui.animations do if !a.settled && animation_wait_ms(ui, &a, now) == 0 do mark_restyle(ui, a.node.index)
 	}
 }
 
-// Real-time ms until the next animation frame, -1 when nothing runs or the
-// clock is paused.
-@(private)
+// Real-time ms until the next frame transitions, animations and smooth
+// scrolls need, -1 when none does or the clock is paused: one every refresh
+// while something moves, and at its start for what is still in its delay
+// (it shows what it did until then).
 anim_next_ms :: proc(ui: ^UI) -> i64 {
 	if ui.clock.paused do return -1
-	moving := len(ui.transitions) > 0 || len(ui.smooth) > 0
-	for &a in ui.animations do if !a.settled do moving = true
-	if !moving do return -1
-	return frame_interval(ui)
+	soonest :: proc(sooner, ms: i64) -> i64 {
+		return ms if sooner < 0 || ms < sooner else sooner
+	}
+	now := clock_ms(ui)
+	frame := frame_interval(ui)
+	next: i64 = frame if len(ui.smooth) > 0 else -1
+	for &r in ui.transitions do next = soonest(next, r.start - now if r.start > now else frame)
+	for &a in ui.animations {
+		if a.settled || !valid(ui, a.node) do continue
+		wait := animation_wait_ms(ui, &a, now)
+		next = soonest(next, wait if wait > 0 else frame)
+	}
+	return next
 }
 
 // Clock ms until every running transition (and smooth scroll) has ended (0

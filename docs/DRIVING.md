@@ -8,7 +8,7 @@ file or a pipe).
 
 | Run | Use |
 |---|---|
-| `APP [--no-control \| --control PATH] [--gpu low\|high]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. |
+| `APP [--no-control \| --control PATH] [--gpu low\|high] [--titlebar skald\|system\|none]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. `--titlebar` picks the decorations: Skald's own bar (default), the `system`'s, or `none` (tiling window managers). |
 | `APP --headless [--size WxH] [--out DIR] [--control PATH]` | No window, control socket open, until `quit`. Cannot be combined with `--no-control` (nothing could drive it). |
 | `APP run [FILE] [--size WxH] [--out DIR]` | No window, no socket. Runs the commands in FILE, or piped on stdin, prints each reply on stdout and exits (status 1 at the first failing command). For repeatable checks, CI and one-shot batches. |
 | `APP ctl [--pid N \| --control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
@@ -174,7 +174,7 @@ caused, so `diff` includes what the app changed in response.
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL [ROW]` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); with ROW, scrolls the list SEL until its row ROW shows whole (the reply comes after the app filled the rows that came into view); result `scrolled` or `already in view`. A container with `scroll-behavior: smooth` eases there over 300ms of clock time: `clock settle` finishes it |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
-| `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
+| `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file; replies with its errors |

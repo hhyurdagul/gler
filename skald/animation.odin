@@ -9,11 +9,13 @@ import css "css"
 
 // CSS animations: `@keyframes` blocks and the `animation-*` properties.
 // An animation starts when its name appears in a node's `animation-name`
-// (matched by position and name) and ends when it leaves. Each style pass
-// works out its progress from the UI clock (delay, iterations, direction,
-// fill mode, play state), then each property its keyframes name gets the
-// value between the two keyframes around that progress, eased by the
-// starting keyframe's `animation-timing-function` (else the animation's).
+// (matched by position and name) and ends when it leaves or when
+// `display: none` hides the node or an ancestor (it starts over when shown).
+// Each style pass works out its progress from the UI clock (delay,
+// iterations, direction, fill mode, play state), then each property its
+// keyframes name gets the value between the two keyframes around that
+// progress, eased by the starting keyframe's `animation-timing-function`
+// (else the animation's).
 // Missing 0% and 100% keyframes use the property's underlying value.
 // Properties that interpolate (see transition.odin) do so like transitions;
 // the others flip half way. Later animations in the list win; a property an
@@ -393,8 +395,10 @@ animation_progress :: proc(t: f32, duration: f32, count: f32, dir: Anim_Directio
 
 // Advances node `i`'s animations at the clock and writes their values into
 // `s` (its style with transitions applied); `parent` resolves `inherit`.
+// `hidden`: `display: none` hides the node (itself or an ancestor), which
+// ends every animation; they start over when it is shown.
 @(private)
-animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
+animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool) {
 	if s.animation_name == 0 && ui.nodes[i].animations == 0 {
 		ui.nodes[i].animated = {}
 		return
@@ -403,10 +407,10 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		a := &ui.animations[k]
 		if a.node.index != i do continue
-		// display: none ends every animation; a renamed slot ends its own.
-		if s.display == .None || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
+		// A hidden node ends every animation; a renamed slot ends its own.
+		if hidden || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
 	}
-	if s.display == .None {
+	if hidden {
 		ui.nodes[i].animated = {}
 		return
 	}
@@ -514,6 +518,15 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 // Number of animations running (not paused or finished) on `node`.
 animations_running :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
 	return int(ui.nodes[index_of(ui, node, loc)].animating)
+}
+
+// Clock ms until running animation `a` first changes what its node shows
+// after `now`: the rest of its delay (it holds its first keyframe or has no
+// effect until then), 0 once it moves.
+@(private)
+animation_wait_ms :: proc(ui: ^UI, a: ^Running_Animation, now: i64) -> i64 {
+	delay := list_at(anim_times(ui, ui.nodes[a.node.index].style.animation_delay), a.slot)
+	return max(delay - (now - a.start - a.paused_total), 0)
 }
 
 // Clock ms until every finite running animation has ended (0 when none).

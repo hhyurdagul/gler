@@ -486,9 +486,11 @@ fn filter_src(q: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 	return textureLoad(layer, q, 0);
 }
 
-// A float stored as its four bytes in an RGBA8 texel of the image atlas.
-fn edge_float(t: vec2i) -> f32 {
-	let c = vec4u(round(textureLoad(images, t, 0) * 255.0));
+// Float number `i` of a polygon's edges (x0 y0 x1 y1 for each edge), stored as
+// its four bytes in an RGBA8 texel of the image atlas, 512 texels (gpu.odin's
+// POLYGON_ROW) to a row starting at `origin`.
+fn edge_float(origin: vec2i, i: i32) -> f32 {
+	let c = vec4u(round(textureLoad(images, origin + vec2i(i % 512, i / 512), 0) * 255.0));
 	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
@@ -585,7 +587,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	let k = select(0.0, inverseSqrt(det), det > 0.0);
 	if (f.kind == 11u) {
 		// A polygon: its edges are float bits in the image atlas, one float
-		// per texel from stroke.xy, relative to its origin stroke.zw (so a
+		// per texel from stroke.xy over rows of 512, relative to its origin stroke.zw (so a
 		// scrolled shape keeps its atlas entry); has_border = count << 1 |
 		// even-odd. As raster.polygon_coverage: winding, then a ramp by edge
 		// distance.
@@ -595,8 +597,8 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		var winding = 0;
 		var dmin = 1e9;
 		for (var e = 0; e < n; e++) {
-			let a = vec2f(edge_float(origin + vec2i(4 * e, 0)), edge_float(origin + vec2i(4 * e + 1, 0)));
-			let b = vec2f(edge_float(origin + vec2i(4 * e + 2, 0)), edge_float(origin + vec2i(4 * e + 3, 0)));
+			let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
+			let b = vec2f(edge_float(origin, 4 * e + 2), edge_float(origin, 4 * e + 3));
 			let ab = b - a;
 			let l = dot(ab, ab);
 			var tt = 0.0;

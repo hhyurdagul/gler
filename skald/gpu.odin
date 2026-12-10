@@ -33,6 +33,12 @@ GPU_KIND_FILTER :: u32(9) // one filter pass over a region (Filter_Pass in has_b
 GPU_KIND_MIX :: u32(10) // a filtered backdrop drawn inside the rounded box `inner`
 GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border: count << 1 | even-odd)
 
+// A polygon's edges take four texels each, laid over rows of this many texels
+// in the image atlas (the shader reads texel i at origin + (i % row, i / row)):
+// a shape of up to ATLAS_SIZE * POLYGON_ROW / 4 edges fits, and one that
+// is shorter than a row takes one row.
+POLYGON_ROW :: 512
+
 // A filter pass's work: a color matrix, a Gaussian along x or y (of the
 // image, or of its alpha for a drop shadow, moved by the shadow's offset and
 // then colored), the image over its shadow, luminance to alpha, or the
@@ -162,6 +168,14 @@ atlas_place :: proc(a: ^Glyph_Atlas, w, h: i32) -> ([2]i32, bool) {
 	a.x += w + 1
 	a.row_h = max(a.row_h, h)
 	return pos, true
+}
+
+// An image's slot in the image atlas: its pixels' address and version (the
+// address alone can come back for new pixels once the old are freed).
+@(private)
+image_key :: proc(img: ^raster.Image) -> rawptr {
+	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.version)}
+	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(id[:])) | 1))
 }
 
 // Converts a draw list into instances, the steps that draw them (`ops`) and
@@ -420,11 +434,17 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			n := len(d.edges)
 			if n < 2 || d.opacity <= 0 || d.color[3] == 0 do continue
 			// Its edges (x0 y0 x1 y1) as float bits, one per texel, an image
-			// keyed by its contents. They are relative to the shape's bounds
-			// and rounded to 1/64 px, so a shape that only moved (scrolled)
-			// keeps its place instead of taking a new slot every frame.
+			// keyed by its contents, POLYGON_ROW texels to a row. They are
+			// relative to the shape's bounds and rounded to 1/64 px, so a
+			// shape that only moved (scrolled) keeps its place instead of
+			// taking a new slot every frame. One too long for the atlas is
+			// left out at once, instead of resetting both atlases to find that
+			// out.
+			rows := (4 * n + POLYGON_ROW - 1) / POLYGON_ROW
+			if rows > ATLAS_SIZE do continue
+			row_w := min(4 * n, POLYGON_ROW)
 			b := raster.edges_bounds(d.edges)
-			texels := make([][4]u8, 4 * n, context.temp_allocator)
+			texels := make([][4]u8, row_w * rows, context.temp_allocator)
 			for e, k in d.edges {
 				rel := e - {b.x, b.y, b.x, b.y}
 				for v, j in rel do texels[4 * k + j] = transmute([4]u8)(math.round(v * 64) / 64)
@@ -432,14 +452,14 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			key := rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
 			slot, placed := images.slots[key]
 			if !placed {
-				pos, ok := atlas_place(images, i32(4 * n), 1)
+				pos, ok := atlas_place(images, i32(row_w), i32(rows))
 				if !ok {
 					if last do continue
 					return false
 				}
 				images.slots[key] = pos
 				slot = pos
-				append(image_uploads, Image_Upload{pos.x, pos.y, i32(4 * n), 1, texels})
+				append(image_uploads, Image_Upload{pos.x, pos.y, i32(row_w), i32(rows), texels})
 			}
 			append(out, Gpu_Instance {
 				rect = {b.x - 1, b.y - 1, b.w + 2, b.h + 2},
@@ -526,7 +546,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			x1 := math.ceil(min(db.x + db.w, d.mask.x + d.mask.w))
 			y1 := math.ceil(min(db.y + db.h, d.mask.y + d.mask.h))
 			if x1 <= x0 || y1 <= y0 do continue
-			key := raw_data(img.pixels)
+			key := image_key(img)
 			slot, placed := images.slots[key]
 			if !placed {
 				pos, ok := atlas_place(images, i32(img.w), i32(img.h))

@@ -899,12 +899,23 @@ style_tree :: proc(ui: ^UI) {
 	style_subtree(ui, ui.root, nil, &root_env)
 }
 
+// Whether `display: none` hides a node's ancestors, in the style the pass
+// computes (`now`) and in the one it replaces (`was`). Nothing runs inside a
+// hidden subtree: its nodes have no style to start a transition from and
+// their animations are cancelled (they start over when it is shown again).
 @(private)
-style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env) {
+Hidden_Above :: struct {
+	now, was: bool,
+}
+
+@(private)
+style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
+	ui.nodes_styled += 1
 	env: Var_Env
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
-	transition_apply(ui, i, &style)
-	animation_apply(ui, i, &style, parent_style)
+	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || ui.nodes[i].style.display == .None}
+	transition_apply(ui, i, &style, hidden)
+	animation_apply(ui, i, &style, parent_style, hidden.now)
 	// A box the user resized keeps the size it was dragged to (CSS resize).
 	for v, axis in ui.nodes[i].resized do if v > 0 {
 		l := Length{v - (edge_sum(&style)[axis] if style.box_sizing == .Content_Box else 0), .Px}
@@ -922,7 +933,7 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	n.restyle, n.restyle_below = false, false
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
-		style_subtree(ui, c, &style, &env)
+		style_subtree(ui, c, &style, &env, hidden)
 	}
 }
 
@@ -936,10 +947,10 @@ restyle_nodes :: proc(ui: ^UI) {
 }
 
 @(private)
-restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env) {
+restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
 	n := &ui.nodes[i]
 	if n.restyle {
-		style_subtree(ui, i, parent_style, parent_env)
+		style_subtree(ui, i, parent_style, parent_env, above)
 		return
 	}
 	if !n.restyle_below do return
@@ -947,9 +958,10 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	env: Var_Env
 	_ = cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	style := n.style
+	hidden := above.now || style.display == .None // its style stays: hidden as before
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue
-		restyle_walk(ui, c, &style, &env)
+		restyle_walk(ui, c, &style, &env, Hidden_Above{now = hidden, was = hidden})
 	}
 }
 

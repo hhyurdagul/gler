@@ -163,8 +163,15 @@ restyle :: proc(ui: ^UI, i: u32, structural := false) {
 	} else if ui.selector_reach & widen != {} && ui.nodes[i].parent != 0 {
 		r = ui.nodes[i].parent
 	}
-	ui.nodes[r].restyle = true
-	for a := ui.nodes[r].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
+	mark_restyle(ui, r)
+}
+
+// Marks subtree `i` for restyling without widening it to what selectors read:
+// for a change no selector can see (the clock moving an animation).
+@(private)
+mark_restyle :: proc(ui: ^UI, i: u32) {
+	ui.nodes[i].restyle = true
+	for a := ui.nodes[i].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
 		ui.nodes[a].restyle_below = true
 	}
 	ui.dirty += {.Nodes, .Paint}

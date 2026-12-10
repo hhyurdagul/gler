@@ -1,5 +1,6 @@
 package skald
 
+import "core:slice"
 import "core:strings"
 import kbts "vendor:kb_text_shape"
 
@@ -60,7 +61,12 @@ Fonts :: struct {
 	faces:         [dynamic]Font_Face,
 	families:      [dynamic]Font_Family,
 	glyphs:        map[Glyph_Key]Glyph,
+	glyph_bytes:   int, // what `glyphs` holds (glyph_cost), trimmed at GLYPH_CACHE_BYTES
 	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
+	color_bytes:   int, // what `color_glyphs` holds, trimmed at COLOR_GLYPH_CACHE_BYTES
+	// Set when a mask or bitmap was freed: the GPU atlases key them by
+	// address, which a new one may reuse (present_frame resets them).
+	atlas_stale:   bool,
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds
@@ -89,6 +95,105 @@ Glyph :: struct {
 	alpha:  []u8,
 	w, h:   i32,
 	x0, y0: i32, // offset of the bitmap from the pen position on the baseline
+	used:   u64, // the frame that last drew it (cache eviction)
+}
+
+// Rasterized masks (and the emoji bitmaps) are cached for the life of the
+// app until a cache outgrows its budget; the next `update` then frees the
+// ones least recently drawn, down to half the budget. Whatever the last
+// frame drew stays (its draw list points at the masks).
+GLYPH_CACHE_BYTES :: 4 << 20
+COLOR_GLYPH_CACHE_BYTES :: 16 << 20
+
+// What a cache entry counts for: its map slot and its pixels.
+@(private)
+GLYPH_ENTRY_BYTES :: size_of(Glyph_Key) + size_of(Glyph)
+
+@(private)
+glyph_cost :: proc(g: Glyph) -> int {
+	return GLYPH_ENTRY_BYTES + len(g.alpha)
+}
+
+@(private)
+color_glyph_cost :: proc(g: Color_Glyph) -> int {
+	return GLYPH_ENTRY_BYTES + (4 * len(g.image.pixels) if g.image != nil else 0)
+}
+
+// The cached mask for `key`, marked as drawn in this frame.
+@(private)
+glyph_cache_get :: proc(ui: ^UI, key: Glyph_Key) -> (Glyph, bool) {
+	g, ok := &ui.fonts.glyphs[key]
+	if !ok do return {}, false
+	g.used = ui.frame
+	return g^, true
+}
+
+// Caches `glyph` (not cached yet) for `key`, drawn in this frame.
+@(private)
+glyph_cache_put :: proc(ui: ^UI, key: Glyph_Key, glyph: Glyph) -> Glyph {
+	g := glyph
+	g.used = ui.frame
+	ui.fonts.glyphs[key] = g
+	ui.fonts.glyph_bytes += glyph_cost(g)
+	return g
+}
+
+@(private)
+color_glyph_cache_get :: proc(ui: ^UI, key: Glyph_Key) -> (Color_Glyph, bool) {
+	g, ok := &ui.fonts.color_glyphs[key]
+	if !ok do return {}, false
+	g.used = ui.frame
+	return g^, true
+}
+
+@(private)
+color_glyph_cache_put :: proc(ui: ^UI, key: Glyph_Key, glyph: Color_Glyph) -> Color_Glyph {
+	g := glyph
+	g.used = ui.frame
+	ui.fonts.color_glyphs[key] = g
+	ui.fonts.color_bytes += color_glyph_cost(g)
+	return g
+}
+
+// Called at the start of `update`, when the last draw list is done with: over
+// budget, frees the entries least recently drawn (never one drawn in the
+// current frame) until half the budget is left.
+@(private)
+glyph_cache_trim :: proc(ui: ^UI) {
+	f := &ui.fonts
+	Stale :: struct {
+		used: u64,
+		key:  Glyph_Key,
+	}
+	if f.glyph_bytes > GLYPH_CACHE_BYTES {
+		old := make([dynamic]Stale, 0, len(f.glyphs), context.temp_allocator)
+		for key, g in f.glyphs do if g.used < ui.frame do append(&old, Stale{g.used, key})
+		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		for e in old {
+			if f.glyph_bytes <= GLYPH_CACHE_BYTES / 2 do break
+			g := f.glyphs[e.key]
+			f.glyph_bytes -= glyph_cost(g)
+			delete(g.alpha, ui.allocator)
+			delete_key(&f.glyphs, e.key)
+			f.atlas_stale = true
+		}
+	}
+	if f.color_bytes > COLOR_GLYPH_CACHE_BYTES {
+		old := make([dynamic]Stale, 0, len(f.color_glyphs), context.temp_allocator)
+		for key, g in f.color_glyphs do if g.used < ui.frame do append(&old, Stale{g.used, key})
+		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		for e in old {
+			if f.color_bytes <= COLOR_GLYPH_CACHE_BYTES / 2 do break
+			g := f.color_glyphs[e.key]
+			f.color_bytes -= color_glyph_cost(g)
+			if g.image != nil {
+				delete(g.image.pixels, ui.allocator)
+				free(g.image, ui.allocator)
+			}
+			delete_key(&f.color_glyphs, e.key)
+			f.atlas_stale = true
+		}
+	}
 }
 
 // Registers a TrueType/OpenType face under `family`. The data is copied.

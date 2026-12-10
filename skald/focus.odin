@@ -38,6 +38,19 @@ focusable :: proc(ui: ^UI, i: u32) -> bool {
 	return r.w > 0 && r.h > 0 && !hidden(ui, i)
 }
 
+// Keyboard focus cannot stay on node `ui.focused` once styles hide it
+// (`display: none` or `visibility: hidden` on it or an ancestor), it is
+// disabled, or an open dialog makes it unreachable: blurs it. Returns true
+// when it did. `update` calls it after the cascade and layout.
+@(private)
+focus_fixup :: proc(ui: ^UI) -> bool {
+	i := ui.focused
+	if i == 0 do return false
+	if .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i) do return false
+	set_focus(ui, 0, false)
+	return true
+}
+
 @(private)
 set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && i == ui.focused {

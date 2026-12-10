@@ -58,9 +58,18 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		reload_poll(ui)
 		update(ui)
 		a11y_backend_sync(ui)
-		// Update can make events (a list's Fill): the app handles them before
-		// any command reply goes out, so replies show what it did.
-		if len(ui.events) > 0 do return true
+		// Update can make events (a list's Fill, a timer): the app handles
+		// them before any command reply goes out, so replies show what it did.
+		// A timer repeats by itself, though, and a handler slower than its
+		// interval would get timer events from every `wait` and never let
+		// the loop run commands, take input, draw or quit. So timer events
+		// that come straight after a batch made this way wait for the turn
+		// below (a browser runs timers as tasks between input and rendering).
+		if len(ui.events) > 0 && !(ui.early_batch && timer_events_only(ui.events[:])) {
+			ui.early_batch = true
+			return true
+		}
+		ui.early_batch = false
 		finish_pending(ui)
 		if ui.quit do return false
 		if run_step(ui) do return true
@@ -70,9 +79,20 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		if a11y_backend_poll(ui) do return true
 		if ui.quit do return false
 		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
+		if len(ui.events) > 0 {
+			// Held-back timer events: input and the frame had their turn
+			// (commands above, the window and the socket here).
+			if window_is_open(ui) {
+				window_present(ui)
+				_ = window_wait(ui, false)
+			} else if ui.control.active {
+				control_io(ui, 0)
+			}
+			return !ui.quit
+		}
 		if window_is_open(ui) {
 			window_present(ui)
-			if window_wait(ui) do return true
+			if window_wait(ui, true) do return true
 			continue
 		}
 		if ui.control.active {

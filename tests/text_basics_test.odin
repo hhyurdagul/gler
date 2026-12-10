@@ -1,5 +1,7 @@
 package skald_tests
 
+import "core:fmt"
+import "core:slice"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -185,4 +187,39 @@ text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
 	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
 	testing.expectf(t, w(ui, "nb_min") == w(ui, "nb_max"), "no-break space glues: min %v, max %v", w(ui, "nb_min"), w(ui, "nb_max"))
 	testing.expectf(t, w(ui, "p_min") == w(ui, "p_max"), "no break before '!': min %v, \"a!\" %v", w(ui, "p_min"), w(ui, "p_max"))
+}
+
+// Rendering the same text at many font sizes (a transition does) keeps the
+// rasterized glyph cache within its budget: the least recently drawn masks
+// are freed, the atlases are told, and a freed size renders the same again.
+@(test)
+text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
+	ui := new_ui("", {1800, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Hamburgefonstiv", id = "t")}))
+	set_size :: proc(ui: ^sk.UI, k: int) {
+		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 100 + f32(k) * 0.3))
+	}
+	set_size(ui, 0)
+	first := sk.render(ui)
+	defer raster.destroy_canvas(&first)
+	evicted := false
+	for k in 1 ..< 200 {
+		set_size(ui, k)
+		sk.update(ui)
+		testing.expectf(t, ui.fonts.glyph_bytes <= sk.GLYPH_CACHE_BYTES, "size %d: %d bytes cached of %d", k, ui.fonts.glyph_bytes, sk.GLYPH_CACHE_BYTES)
+		evicted ||= ui.fonts.atlas_stale
+		c := sk.render(ui)
+		raster.destroy_canvas(&c)
+	}
+	testing.expect(t, evicted, "freed masks reach the atlases (atlas_stale)")
+	// The count tracks what the map holds.
+	bytes := 0
+	for key, g in ui.fonts.glyphs do bytes += size_of(key) + size_of(g) + len(g.alpha)
+	testing.expect_value(t, ui.fonts.glyph_bytes, bytes)
+	// The first size, long freed, rasterizes again to the same pixels.
+	set_size(ui, 0)
+	again := sk.render(ui)
+	defer raster.destroy_canvas(&again)
+	testing.expect(t, slice.equal(first.pixels, again.pixels), "a re-rendered size shows the same pixels")
 }

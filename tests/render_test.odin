@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:log"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -216,9 +217,20 @@ render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
 	testing.expect(t, ink(&gpu) <= ink(&cpu))
 }
 
-// A glyph larger than the atlas itself is left out on both renderers (its
-// mask would pass MAX_GLYPH_SIDE); the frame is the background, not an
-// aborted process.
+// The most a pixel of `a` differs from `b` (same size), and where.
+@(private = "file")
+worst_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
+	for p, k in a.pixels {
+		q := b.pixels[k]
+		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
+			worst, at = d, k
+		}
+	}
+	return
+}
+
+// A glyph whose mask would pass MAX_GLYPH_SIDE (the atlas's size) draws as
+// its outline: ink on both renderers, and the same.
 @(test)
 render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 2600px; line-height: 1 }`, {3000, 2800})
@@ -226,6 +238,8 @@ render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
+	// The 'W' is more than 2000px wide and covers some of its box.
+	testing.expect(t, ink(&cpu) > 100000)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
 		log.info("no GPU adapter; skipping")
@@ -233,8 +247,110 @@ render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	}
 	defer raster.destroy_canvas(&gpu)
 	testing.expect_value(t, gpu.w, cpu.w)
-	testing.expect_value(t, ink(&cpu), 0)
-	testing.expect_value(t, ink(&gpu), 0)
+	testing.expect_value(t, gpu.h, cpu.h)
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
+// The same glyph with a text shadow (offset, blurred): the shadow's outline
+// goes through the blur, so it is soft and offset, on both renderers.
+@(test)
+render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 2600px; line-height: 1; text-shadow: 60px 60px 40px #00f }`, {3000, 2800})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	// Blue shadow pixels (not black ink, not white) show, some of them soft.
+	blue, soft := 0, 0
+	for p in cpu.pixels {
+		if p[2] > 200 && p[0] < 100 do blue += 1
+		if p[2] > p[0] + 40 && p[0] > 60 do soft += 1
+	}
+	testing.expect(t, blue > 10000)
+	testing.expect(t, soft > 1000)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
+// A shape of more than 512 edges (40 cubic curves, 16 edges each) does not
+// fit one atlas row: it spans several, and draws like on the CPU.
+@(test)
+render_gpu_polygon_with_many_edges_matches_cpu :: proc(t: ^testing.T) {
+	path := strings.concatenate({"M0 0 ", strings.repeat("c 0.8 0 1.6 0 2.5 0 ", 40, context.temp_allocator), "L100 100 L0 100 Z"}, context.temp_allocator)
+	css := strings.concatenate({`:root { background: #fff } #s { width: 100px; height: 100px; background: #f00; clip-path: path("`, path, `") }`}, context.temp_allocator)
+	ui := new_ui(css, {120, 120})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "s")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	testing.expect_value(t, raster.pixel(&cpu, 50, 50), [4]u8{255, 0, 0, 255})
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, raster.pixel(&gpu, 50, 50), [4]u8{255, 0, 0, 255})
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
+@(private = "file")
+flat_png :: proc(w, h: int, color: [4]u8) -> []byte {
+	c := raster.make_canvas(w, h, color, context.temp_allocator)
+	data, ok := raster.encode_png(&c, context.temp_allocator)
+	assert(ok)
+	return data
+}
+
+// The window skips a frame that hashes like the one it shows: the hash must
+// change with whatever the GPU reads, also what the draw list only points
+// to (an image's pixels replaced in place, polygon edges in the paint arena,
+// where the next paint puts the same addresses).
+@(test)
+frame_hash_follows_image_pixels_and_polygon_edges :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { align-items: flex-start }
+image { width: 20px; height: 10px }
+.p { width: 40px; height: 40px; background: #f00; clip-path: polygon(0 0, 100% 0, 100% 100%) }
+.q { clip-path: polygon(0 0, 100% 0, 0 100%) }
+.m { margin-left: 10px }
+`)
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_image(ui, "art", flat_png(20, 10, {255, 0, 0, 255})), "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.image("art", id = "img"), sk.col(class = "p", id = "poly")}))
+	sk.update(ui)
+	base := sk.frame_hash(ui)
+	// A frame that draws the same is skipped.
+	testing.expect_value(t, sk.frame_hash(ui), base)
+
+	// Same size, other pixels.
+	testing.expect_value(t, sk.add_image(ui, "art", flat_png(20, 10, {0, 255, 0, 255})), "")
+	sk.update(ui)
+	recolored := sk.frame_hash(ui)
+	testing.expect(t, recolored != base)
+	testing.expect_value(t, sk.frame_hash(ui), recolored)
+
+	// Same number of points, another shape.
+	poly := sk.find(ui, "poly")
+	sk.set_class(ui, poly, "q", true)
+	sk.update(ui)
+	reshaped := sk.frame_hash(ui)
+	testing.expect(t, reshaped != recolored)
+
+	// Same shape, moved (the polygon is all that draws of the box).
+	sk.set_class(ui, poly, "q", false)
+	sk.set_class(ui, poly, "m", true)
+	sk.update(ui)
+	testing.expect(t, sk.frame_hash(ui) != recolored)
 }
 
 // More nested groups than a u8 surface index holds, each its own texture:

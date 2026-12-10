@@ -45,9 +45,11 @@ Each stage runs only when it is dirty (`UI.dirty`):
   a class or state (hover, active, focus, checked, disabled) restyles that
   node's subtree, hover and `:focus-within` chains only the nodes that
   gained or lost the state, an added or removed node its neighbours
-  (`:first-child`, `:last-child`), a transition frame its animating nodes.
-  Ancestors on the way are cascaded again only for the custom properties
-  they pass down. Stylesheets, fonts and `mount` restyle everything.
+  (`:first-child`, `:last-child`), a transition or animation frame its
+  animating nodes only (`mark_restyle`: the clock changes no selector match,
+  so `:has()` and sibling selectors do not widen it). Ancestors on the way
+  are cascaded again only for the custom properties they pass down.
+  Stylesheets, fonts and `mount` restyle everything.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin); a hover that only
   recolors does not relayout. Layout itself is still whole-tree, but text
@@ -219,8 +221,12 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   them. What the app's own calls raise meanwhile (`focus`, `open_dialog`,
   `click` and the like run `update`, which announces a list's rows and fires
   due timers) is not in that batch and not lost: it is the next one, and
-  `wait` hands it over before it answers any command. (`web_dispatch` does
-  the same between page events.) Without a `wait` (tests that drive the UI
+  `wait` hands it over before it answers any command. Timer events are the
+  exception: a timer repeats by itself, so when a batch of only timer events
+  follows a batch `wait` returned straight from `update`, `wait` first gives
+  commands, the socket, input (one non-blocking poll) and the frame their
+  turn, so a handler slower than its timer cannot starve them or the
+  window's close. (`web_dispatch` does the same between page events.) Without a `wait` (tests that drive the UI
   themselves) `poll` shows the events raised since they were last cleared.
   With no window and no commands, `wait` returns false at once. Closing the
   window ends the loop.
@@ -260,7 +266,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses
   (or the clickable box around it) and blurs otherwise;
   `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked
-  buttons only `:focus`); removing or disabling the focused node blurs.
+  buttons only `:focus`); removing or disabling the focused node blurs, and `update` blurs the
+  focused node once styles hide it (`display: none` or `visibility: hidden`
+  on it or an ancestor) or an open dialog makes it unreachable, like the
+  browsers' focus fixup.
 - **Keys**: `key_down(ui, key, mods)` with layout-independent `Key` names and
   `Mods` (`PRIMARY_MOD` = Cmd on macOS, Ctrl elsewhere). The focused input
   takes editing keys and printable keys (their text arrives separately
@@ -290,8 +299,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   (`pointer_wheel`) scrolls the innermost container under the pointer that
   can move, at once (the window coalesces a frame's wheel events into one
   delta). Animation frames come at the display's refresh interval
-  (`frame_interval`, read from SDL; 16 ms otherwise). PageUp/PageDown scroll
-  the one around the focus; focus and `click`
+  (`frame_interval`, read from SDL; 16 ms otherwise) while something moves;
+  a transition or animation in its delay wakes the loop at its start
+  (`anim_next_ms`), and one inside a `display: none` subtree does not run.
+  PageUp/PageDown scroll the one around the focus; focus and `click`
   scroll their target into view. Programmatic scrolls (the `scroll` command,
   `scroll_to_row`, the app's `scroll_to`; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
@@ -571,7 +582,12 @@ A style's shaping options (`Shape_Opts`: `font-variant-*` and
 the variants' same tags), `letter-spacing`, `word-spacing` and the tab
 interval in font units, the fallbacks, the paragraph direction) are part of
 the shape cache key, so spacing and tab stops land in `edges` and every
-reader agrees. `font-stretch` is face matching (`family_face`: stretch,
+reader agrees. A tab stop counts from
+its line's start, across a node's runs too (`Shape_Opts.tab_origin`: how far
+the run's text starts from the line's start, through the boxes before it;
+`run_pieces` for paint, carets and hit testing, `run_edges` for measuring),
+and `wrap_paragraph` shapes a paragraph once and adds each line's stops over
+its own span. `font-stretch` is face matching (`family_face`: stretch,
 then style, then weight). A justified line (`Text_Line.justify`, from
 `text_lines`) is
 shaped with its share added to word-spacing (`line_opts`), so its carets,
@@ -592,6 +608,14 @@ GPU renderers. Decorations (`decoration.odin`) are rects from the font's
 ancestors' plus its own, computed in `compute_style`.
 
 ## Rendering
+
+Rasterized glyph masks (`get_glyph`, keyed by face, glyph, size, subpixel
+offset, slant, turn and blur step) and emoji bitmaps are cached with the frame
+that last drew them; when a cache outgrows its budget (`GLYPH_CACHE_BYTES`,
+`COLOR_GLYPH_CACHE_BYTES`) the start of the next `update` frees the least
+recently drawn down to half of it (`glyph_cache_trim`, beside `shape_cache_trim`),
+never one the last frame drew, as the draw list points at them. A font-size
+transition therefore does not keep a set of masks per intermediate size.
 
 Paint produces a draw list in physical pixels (`Draw_Rect` with
 per-corner elliptical radii (`raster.Radii`: x, y per corner), a fill, and
@@ -653,7 +677,7 @@ size. Outlines are border-only rects painted after the node's children.
   bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
-  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full; a glyph still left over, or one larger than the atlas, is not drawn on the GPU, the frame is otherwise whole). Colors
+  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_stale`: it keys slots by mask address, which a new mask may reuse); a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is not a mask at all: `paint_line` draws its outline, flattened in window px, as a `Draw_Polygon` per glyph (nonzero fill, the text color; a shadow's inside a blur group), on both renderers). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. Present mode Mailbox when available (presenting
@@ -663,7 +687,9 @@ size. Outlines are border-only rects painted after the node's children.
   the previous submission first, so a burst of input (a touchpad, a
   free-spinning wheel) cannot queue frames faster than the GPU draws them;
   the input that arrives meanwhile goes into the next frame.
-- Polygons (clip-path shapes) send their edges as a row of float texels,
+- Polygons (clip-path shapes) send their edges as float texels, four per
+  edge, 512 to an atlas row (as many rows as it takes, so a shape has no
+  edge limit short of the atlas's size),
   relative to the shape's origin (rounded to 1/64 px), so a scrolled shape
   keeps its atlas entry. A plain box cut by a polygon (an icon: one fill, no
   border or radii, the shape inside the box) paints as that polygon in the
@@ -687,7 +713,9 @@ size. Outlines are border-only rects painted after the node's children.
   (repeating on its axes by wrapping the sample point) or a `Draw_Gradient`
   over its painting area. Gradient stops live in a per-paint arena
   (`UI.paint_arena`, reset by `paint_tree`; the window's same-frame hash
-  covers them). The CPU evaluates t and the stops per pixel
+  covers them, as it does polygon edges and filters, which live there too,
+  and an image's `version`, bumped when `add_image` replaces its pixels in
+  place). The CPU evaluates t and the stops per pixel
   (`raster.fill_gradient`); the GPU draws one instance per band between
   two stops (kinds 4–6), each keeping the pixels whose t falls in its band,
   which is the same piecewise-linear function. `Draw_Image.src` draws part

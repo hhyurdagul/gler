@@ -27,7 +27,6 @@ Config :: struct {
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, --no-control, ctl) from os.args
 }
 
-@(private)
 Tool_Mode :: enum u8 {
 	None,
 	Headless, // --headless: no window, socket on
@@ -113,6 +112,7 @@ UI :: struct {
 	media_overridden: bit_set[Media_Pref],
 	media_env:       Media_Env, // what @media rules were last evaluated against
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
+	nodes_styled:   u64, // node styles computed so far: what the style stage cost (style_subtree)
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
 	app:            rawptr, // `loop`'s copy of the app value
@@ -146,6 +146,7 @@ UI :: struct {
 	in_command:      bool,       // a command is running: its input is recorded as the command
 	exit_on_failure: bool, // `APP run FILE`: a failed command sets the exit status
 	quit:            bool,
+	early_batch:     bool, // the last `wait` returned events `update` raised, before servicing the loop
 }
 
 create :: proc(config: Config, allocator := context.allocator) -> ^UI {
@@ -295,6 +296,19 @@ update :: proc(ui: ^UI) -> bool {
 	timers_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
+	update_stages(ui)
+	// Focus fixup, as browsers do it: a node that the new styles hide (or a
+	// dialog now covers) cannot keep keyboard focus. Blurring restyles it and
+	// its ancestors (:focus, :focus-within), so the stages run once more.
+	if focus_fixup(ui) do update_stages(ui)
+	ui.frame += 1
+	return true
+}
+
+// Style, content, layout and scroll stages for what is dirty; clears the
+// dirty bits.
+@(private)
+update_stages :: proc(ui: ^UI) {
 	ui.units.viewport = ui.size
 	if .Style in ui.dirty {
 		style_tree(ui)
@@ -322,8 +336,6 @@ update :: proc(ui: ^UI) -> bool {
 	ui.style_moved_layout, ui.style_moved_ink = false, false
 	scroll_inputs(ui)
 	ui.dirty = {}
-	ui.frame += 1
-	return true
 }
 
 // Logical size of the window.

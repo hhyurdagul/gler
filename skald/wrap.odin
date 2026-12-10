@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import "core:slice"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -241,17 +242,23 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	}
 	para := text[p0:p1]
 	n := len(para)
-	// Tab stops count from a line's start, as it paints. Plain text shapes
-	// once without them and each line adds its stops over its own span (cost
-	// linear in the text); runs shape per run, so a line starting after the
-	// paragraph's start reshapes its suffix.
-	tabs := strings.index_byte(para, '\t') >= 0
-	line_tabs := tabs && runs == nil && opts.tab > 0
-	shape_opts := opts
-	if line_tabs do shape_opts.tab = 0
-	ex := para_edges(ui, face, scale, shape_opts, text, p0, p1, runs) // px from ex_from
-	ex_from := 0
-	tab_px := opts.tab * scale
+	// Tab stops count from a line's start, as it paints (run_pieces). The
+	// paragraph shapes once without them (each run in its style) and each
+	// line adds its stops over its own span: cost linear in the text.
+	line_tabs := strings.index_byte(para, '\t') >= 0
+	tab_px := make([]f32, max(len(runs), 1), context.temp_allocator) // each run's tab-size, px (0: none)
+	if runs != nil {
+		for r, k in runs {
+			rface := &ui.fonts.faces[r.face]
+			tab_px[k] = shape_opts(ui, rface, r.style).tab * rface.em_scale * r.style.font_size
+		}
+	} else {
+		tab_px[0] = opts.tab * scale
+	}
+	line_tabs &&= slice.any_of_proc(tab_px, proc(t: f32) -> bool {return t > 0})
+	tab_opts := opts
+	if line_tabs do tab_opts.tab = 0
+	ex := para_edges(ui, face, scale, tab_opts, text, p0, p1, runs, tabs = !line_tabs)
 	bounds := grapheme_bounds(ui, para)
 	breaks := line_breaks(ui, para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
@@ -259,10 +266,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	line_start := 0
 	outer: for line_start < n {
 		width := full_width - (indent if line_start == 0 else 0)
-		if tabs && !line_tabs && line_start > 0 {
-			ex, ex_from = para_edges(ui, face, scale, opts, text, p0 + line_start, p1, runs), line_start
-		}
-		base := ex[line_start - ex_from]
+		base := ex[line_start]
 		ink: f32       // width up to the last non-space
 		brk := -1      // the last break opportunity on the line
 		brk_ink: f32   // the line's width if it ended there
@@ -284,11 +288,21 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				continue
 			}
 			if line_tabs && para[off] == '\t' {
-				at := ex[off] - base + extra
-				stop := (math.floor(at / tab_px + 0.001) + 1) * tab_px
-				extra += (stop - at) - (ex[next] - ex[off])
+				// The run it is in; where that starts, its box's lead
+				// comes first (and is not the tab's own width).
+				run, lead := 0, f32(0)
+				for r, k in runs do if p0 + off >= r.start && p0 + off < r.end {
+					run = k
+					if p0 + off == r.start do lead = r.lead
+					break
+				}
+				if tab := tab_px[run]; tab > 0 {
+					at := ex[off] - base + extra + lead
+					stop := (math.floor(at / tab + 0.001) + 1) * tab
+					extra += (stop - at) - (ex[next] - ex[off] - lead)
+				}
 			}
-			right := ex[next - ex_from] - base + extra
+			right := ex[next] - base + extra
 			if right > width + 0.01 && off > line_start {
 				if brk > line_start {
 					append(out, Line{i32(p0 + line_start), i32(p0 + brk), brk_ink, brk_hyph})

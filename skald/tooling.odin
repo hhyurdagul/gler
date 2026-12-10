@@ -37,109 +37,159 @@ by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
 `
 
+// The command line is parsed by pure procs (public so tests can drive them
+// without os.args) that return a usage mistake as an error string.
+
+// What the command line asks for, besides the Config fields it sets.
+Tool_Action :: enum u8 {
+	Start, // start the app: `mode` says how
+	Ctl,   // `APP ctl ...`: `rest` holds the arguments after `ctl`
+	Help,  // print the help and exit
+}
+
+Tool_Parse :: struct {
+	action: Tool_Action,
+	mode:   Tool_Mode,
+	file:   string,   // run: the commands file; "" = stdin
+	rest:   []string, // ctl: its arguments
+}
+
 // Applies Skald's command-line options to `cfg`. `ctl` runs the client and
-// exits the process.
+// exits the process, so does a usage error (status 2).
 @(private)
 apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	args := os.args[1:] if len(os.args) > 1 else nil
-	if len(args) == 0 do return .None
-
-	mode := Tool_Mode.None
-	switch args[0] {
-	case "ctl":
-		os.exit(run_ctl(args[1:]))
-	case "help", "--help", "-h":
+	parsed, err := parse_tool_args(args, cfg)
+	if err != "" do usage_exit(err)
+	switch parsed.action {
+	case .Ctl:
+		os.exit(run_ctl(parsed.rest))
+	case .Help:
 		print_help()
 		os.exit(0)
-	case "--headless": mode = .Headless
-	case "run":        mode = .Run
-	case:
-		// A normal run (with the window); only --control PATH, --no-control,
-		// --gpu and --titlebar are ours.
-		for a, i in args {
-			next := args[i + 1] if i + 1 < len(args) else ""
-			switch a {
-			case "--help", "-h":
-				print_help()
-				os.exit(0)
-			case "--control":
-				if next == "" || strings.has_prefix(next, "-") do usage_exit("--control needs a PATH (the socket is on by default; --no-control turns it off)")
-				cfg.control = next
-				mode = .Control
-			case "--no-control":
-				cfg.no_control = true
-			case "--gpu":
-				switch next {
-				case "low":  cfg.gpu = .Low_Power
-				case "high": cfg.gpu = .High_Performance
-				case:        usage_exit(fmt.tprintf("--gpu needs 'low' or 'high', got '%s'", next))
-				}
-			case "--titlebar":
-				switch next {
-				case "skald":  cfg.titlebar = .Skald
-				case "system": cfg.titlebar = .System
-				case "none":   cfg.titlebar = .None
-				case:          usage_exit(fmt.tprintf("--titlebar needs 'skald', 'system' or 'none', got '%s'", next))
-				}
-			}
-		}
-		return mode
+	case .Start:
 	}
 
-	file := ""
-	for i := 1; i < len(args); i += 1 {
-		a := args[i]
-		switch a {
-		case "--help", "-h":
-			print_help()
-			os.exit(0)
-		case "--out", "--size", "--control":
-			i += 1
-			switch a {
-			case "--out":     cfg.out_dir = args[i]
-			case "--control":
-				if mode == .Run do usage_exit("run reads commands from FILE or stdin; it has no control socket")
-				cfg.control = args[i]
-			case "--size":
-				size, ok := parse_size(args[i])
-				if !ok do usage_exit(fmt.tprintf("bad --size '%s' (expected WxH)", args[i]))
-				cfg.size = size
-			}
-		case "--no-control":
-			if mode == .Headless do usage_exit("--headless needs its control socket: it is the only way to drive a windowless app (use run FILE for commands without one)")
-			usage_exit("run has no control socket; --no-control is not needed")
-		case:
-			if mode == .Run && file == "" && !strings.has_prefix(a, "-") {
-				file = a
-			} else {
-				usage_exit(fmt.tprintf("unexpected argument '%s'", a))
-			}
-		}
-	}
-
-	#partial switch mode {
-	case .Headless:
-		cfg.headless = true
+	#partial switch parsed.mode {
 	case .Run:
 		// FILE, or everything piped on stdin: `printf 'tree\nquit\n' | APP run`.
 		data: []byte
-		err: os.Error
-		name := file
-		if file != "" {
-			data, err = os.read_entire_file(file, context.temp_allocator)
+		rerr: os.Error
+		name := parsed.file
+		if name != "" {
+			data, rerr = os.read_entire_file(name, context.temp_allocator)
 		} else {
 			name = "stdin"
-			data, err = os.read_entire_file(os.stdin, context.temp_allocator)
+			data, rerr = os.read_entire_file(os.stdin, context.temp_allocator)
 		}
-		if err != nil {
-			fmt.eprintfln("skald: cannot read %s: %v", name, err)
+		if rerr != nil {
+			fmt.eprintfln("skald: cannot read %s: %v", name, rerr)
 			os.exit(1)
 		}
 		cfg.commands = string(data)
 		cfg.commands_name = name
 		if cfg.out_dir == "" do cfg.out_dir = fmt.tprintf("screenshots/%s", os.stem(name))
 	}
-	return mode
+	return parsed.mode
+}
+
+// The value after the option at args[i]: it must exist and not look like
+// another option. `what` names it in the error ("needs DIR").
+@(private)
+option_value :: proc(args: []string, i: int, what: string) -> (value: string, err: string) {
+	if i + 1 >= len(args) || args[i + 1] == "" || strings.has_prefix(args[i + 1], "-") {
+		return "", fmt.tprintf("%s needs %s", args[i], what)
+	}
+	return args[i + 1], ""
+}
+
+// Parses `args` (os.args without the program name), setting the options
+// they carry in `cfg`. A user mistake comes back as `err`, never a panic.
+parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, err: string) {
+	if len(args) == 0 do return {}, ""
+
+	switch args[0] {
+	case "ctl":
+		return {action = .Ctl, rest = args[1:]}, ""
+	case "help", "--help", "-h":
+		return {action = .Help}, ""
+	case "--headless": parsed.mode = .Headless
+	case "run":        parsed.mode = .Run
+	case:
+		// A normal run (with the window); only --control PATH, --no-control,
+		// --gpu and --titlebar are ours.
+		value: string
+		for i := 0; i < len(args); i += 1 {
+			switch args[i] {
+			case "--help", "-h":
+				return {action = .Help}, ""
+			case "--control":
+				value, err = option_value(args, i, "a PATH (the socket is on by default; --no-control turns it off)")
+				if err != "" do return {}, err
+				cfg.control = value
+				parsed.mode = .Control
+				i += 1
+			case "--no-control":
+				cfg.no_control = true
+			case "--gpu":
+				next := args[i + 1] if i + 1 < len(args) else ""
+				switch next {
+				case "low":  cfg.gpu = .Low_Power
+				case "high": cfg.gpu = .High_Performance
+				case:        return {}, fmt.tprintf("--gpu needs 'low' or 'high', got '%s'", next)
+				}
+				i += 1
+			case "--titlebar":
+				next := args[i + 1] if i + 1 < len(args) else ""
+				switch next {
+				case "skald":  cfg.titlebar = .Skald
+				case "system": cfg.titlebar = .System
+				case "none":   cfg.titlebar = .None
+				case:          return {}, fmt.tprintf("--titlebar needs 'skald', 'system' or 'none', got '%s'", next)
+				}
+				i += 1
+			}
+		}
+		return parsed, ""
+	}
+
+	value: string
+	for i := 1; i < len(args); i += 1 {
+		a := args[i]
+		switch a {
+		case "--help", "-h":
+			return {action = .Help}, ""
+		case "--out":
+			value, err = option_value(args, i, "a DIR")
+			if err != "" do return {}, err
+			cfg.out_dir = value
+			i += 1
+		case "--control":
+			if parsed.mode == .Run do return {}, "run reads commands from FILE or stdin; it has no control socket"
+			value, err = option_value(args, i, "a PATH")
+			if err != "" do return {}, err
+			cfg.control = value
+			i += 1
+		case "--size":
+			value, err = option_value(args, i, "WxH")
+			if err != "" do return {}, err
+			size, ok := parse_size(value)
+			if !ok do return {}, fmt.tprintf("bad --size '%s' (expected WxH)", value)
+			cfg.size = size
+			i += 1
+		case "--no-control":
+			if parsed.mode == .Headless do return {}, "--headless needs its control socket: it is the only way to drive a windowless app (use run FILE for commands without one)"
+			return {}, "run has no control socket; --no-control is not needed"
+		case:
+			if parsed.mode == .Run && parsed.file == "" && !strings.has_prefix(a, "-") {
+				parsed.file = a
+			} else {
+				return {}, fmt.tprintf("unexpected argument '%s'", a)
+			}
+		}
+	}
+	if parsed.mode == .Headless do cfg.headless = true
+	return parsed, ""
 }
 
 @(private)
@@ -166,40 +216,66 @@ print_help :: proc() {
 parse_size :: proc(s: string) -> ([2]int, bool) {
 	x := strings.index_byte(s, 'x')
 	if x < 0 do return {}, false
-	w, ok1 := strconv.parse_int(s[:x])
-	h, ok2 := strconv.parse_int(s[x + 1:])
+	w, ok1 := strconv.parse_int(s[:x], 10)
+	h, ok2 := strconv.parse_int(s[x + 1:], 10)
 	if !ok1 || !ok2 || w <= 0 || h <= 0 do return {}, false
 	return {w, h}, true
+}
+
+// What `APP ctl ...` asks for.
+Ctl_Args :: struct {
+	path: string, // --control
+	file: string, // --file
+	pid:  int,    // --pid
+	raw:  bool,   // --json
+	rest: []string, // COMMAND... (or list, help)
+}
+
+// Parses the arguments after `ctl`; a user mistake comes back as `err`.
+parse_ctl_args :: proc(args: []string) -> (ctl: Ctl_Args, err: string) {
+	value: string
+	for i := 0; i < len(args); i += 1 {
+		switch args[i] {
+		case "--control":
+			value, err = option_value(args, i, "a PATH")
+			if err != "" do return {}, err
+			ctl.path = value
+			i += 1
+		case "--file":
+			value, err = option_value(args, i, "a FILE")
+			if err != "" do return {}, err
+			ctl.file = value
+			i += 1
+		case "--pid":
+			value, err = option_value(args, i, "a process id")
+			if err != "" do return {}, err
+			n, ok := strconv.parse_int(value, 10)
+			if !ok || n <= 0 do return {}, fmt.tprintf("bad --pid '%s'", value)
+			ctl.pid = n
+			i += 1
+		case "--json":
+			ctl.raw = true
+		case:
+			ctl.rest = args[i:]
+			return finish_ctl_args(ctl)
+		}
+	}
+	return finish_ctl_args(ctl)
+}
+
+@(private)
+finish_ctl_args :: proc(ctl: Ctl_Args) -> (Ctl_Args, string) {
+	if ctl.path != "" && ctl.pid != 0 do return {}, "--pid and --control both pick the app; use one"
+	if ctl.file != "" && len(ctl.rest) > 0 do return {}, fmt.tprintf("--file sends FILE's commands; unexpected argument '%s'", ctl.rest[0])
+	return ctl, ""
 }
 
 // `APP ctl ...`; returns the process exit status.
 @(private)
 run_ctl :: proc(args: []string) -> int {
-	path := ""
-	file := ""
-	pid := 0
-	raw := false
-	rest := args
-	flags: for len(rest) > 0 {
-		switch rest[0] {
-		case "--control", "--file", "--pid":
-			if len(rest) < 2 do usage_exit(fmt.tprintf("%s needs a value", rest[0]))
-			switch rest[0] {
-			case "--control": path = rest[1]
-			case "--file":    file = rest[1]
-			case "--pid":
-				n, ok := strconv.parse_int(rest[1])
-				if !ok || n <= 0 do usage_exit(fmt.tprintf("bad --pid '%s'", rest[1]))
-				pid = n
-			}
-			rest = rest[2:]
-		case "--json":
-			raw = true
-			rest = rest[1:]
-		case:
-			break flags
-		}
-	}
+	ctl, perr := parse_ctl_args(args)
+	if perr != "" do usage_exit(perr)
+	path, file, pid, raw, rest := ctl.path, ctl.file, ctl.pid, ctl.raw, ctl.rest
 	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") {
 		print_help()
 		return 0 if len(rest) > 0 else 2

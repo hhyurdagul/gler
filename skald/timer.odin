@@ -80,6 +80,15 @@ timers_tick :: proc(ui: ^UI) {
 	}
 }
 
+// Whether `events` are all timer firings (Action events without a node):
+// `wait` holds such a batch back for a turn of the loop when the batch
+// before it was made the same way.
+@(private)
+timer_events_only :: proc(events: []Event) -> bool {
+	for ev in events do if ev.kind != .Action || ev.node != {} do return false
+	return true
+}
+
 // Real-time ms until the next timer fires, -1 for none (or when the clock
 // is paused: then only `clock step` fires them).
 @(private)

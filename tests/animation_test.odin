@@ -153,3 +153,113 @@ animation_values_are_validated :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// Nothing runs inside a display: none subtree: its animations end (a hidden
+// equalizer bar must not redraw the app every refresh) and start over when it
+// is shown, as in a browser.
+@(test)
+animation_hidden_by_an_ancestor_is_cancelled :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+#page.hidden { display: none }
+#bar { width: 10px; height: 10px; animation: fade 1s linear infinite }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page", class = "hidden", children = {
+		sk.col(id = "track", children = {sk.col(id = "bar")}),
+	}))
+	sk.update(ui)
+	page, bar := sk.find(ui, "page"), sk.find(ui, "bar")
+	testing.expect_value(t, sk.animations_running(ui, bar), 0) // two levels below the display: none
+	sk.step_clock(ui, 400)
+	testing.expect(t, !sk.update(ui)) // time passing is no frame
+
+	sk.set_class(ui, page, "hidden", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, bar), 1)
+	testing.expect(t, near(opacity(ui, "bar"), 0)) // from its first keyframe
+	sk.step_clock(ui, 250)
+	sk.update(ui)
+	testing.expect(t, near(opacity(ui, "bar"), 0.25))
+
+	// Hidden again: the animation ends, the underlying value comes back.
+	sk.set_class(ui, page, "hidden", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, bar), 0)
+	testing.expect_value(t, opacity(ui, "bar"), 1)
+	// ...and shown, it starts over (not 500 ms in).
+	sk.step_clock(ui, 500)
+	sk.set_class(ui, page, "hidden", false)
+	sk.update(ui)
+	sk.step_clock(ui, 100)
+	sk.update(ui)
+	testing.expect(t, near(opacity(ui, "bar"), 0.1))
+
+	// While it runs a frame is due every refresh; hidden, none.
+	sk.run_clock(ui)
+	due := sk.anim_next_ms(ui)
+	testing.expectf(t, due > 0 && due <= 16, "shown: next frame in %d ms", due)
+	sk.set_class(ui, page, "hidden", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.anim_next_ms(ui), -1)
+}
+
+// An animation in its delay changes nothing until it starts (fill none, or
+// backwards holding its first keyframe): the loop sleeps until then instead of
+// drawing a frame every refresh.
+@(test)
+animation_delay_wakes_at_its_start :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+#a { width: 10px; height: 10px; animation: fade 1s linear 2s }
+#b { width: 10px; height: 10px; animation: fade 1s linear 3s backwards }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+	sk.update(ui)
+	testing.expect(t, near(opacity(ui, "b"), 0)) // backwards fill holds the first keyframe
+
+	sk.run_clock(ui)
+	next := sk.anim_next_ms(ui) // the earlier start: a's, 2 s in
+	testing.expectf(t, next > 1000 && next <= 2000, "next frame in %d ms, want its start in 2000", next)
+
+	sk.step_clock(ui, 1500)
+	testing.expect(t, !sk.update(ui)) // still in the delay: no frame
+	sk.step_clock(ui, 600)
+	testing.expect(t, sk.update(ui))
+	testing.expect(t, near(opacity(ui, "a"), 0.1))
+	testing.expect(t, near(opacity(ui, "b"), 0)) // b still waits, holding
+	sk.run_clock(ui)
+	next = sk.anim_next_ms(ui)
+	testing.expectf(t, next > 0 && next <= 16, "a moves: next frame in %d ms", next)
+}
+
+// The clock moving an animation changes no selector match: a :has() or a
+// sibling combinator in a sheet must not widen its restyle (every frame of a
+// spinner would cascade the whole tree).
+@(test)
+animation_tick_restyles_only_the_animated_node :: proc(t: ^testing.T) {
+	sheets := []string {
+		"#never:has(> #nothing) { opacity: 0.5 }", // restyle widens to the root
+		".x + .y { opacity: 0.5 }", // ...to the parent's subtree
+	}
+	for rules in sheets {
+		ui := new_ui(strings.concatenate({`
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+#spin { width: 10px; height: 10px; animation: fade 1s linear infinite }
+`, rules}, context.temp_allocator))
+		defer sk.destroy(ui)
+		kids := make([dynamic]sk.Desc, context.temp_allocator)
+		for _ in 0 ..< 20 do append(&kids, sk.col(class = "x"), sk.col(class = "y"))
+		sk.mount(ui, sk.col(children = {
+			sk.col(id = "wrap", children = {sk.col(id = "spin"), sk.col(class = "x"), sk.col(class = "y")}),
+			sk.col(children = kids[:]),
+		}))
+		sk.update(ui)
+		before := ui.nodes_styled
+		sk.step_clock(ui, 250)
+		testing.expect(t, sk.update(ui))
+		testing.expectf(t, ui.nodes_styled - before == 1, "%s: %d node styles for one animation frame", rules, ui.nodes_styled - before)
+		testing.expect(t, near(opacity(ui, "spin"), 0.25))
+	}
+}

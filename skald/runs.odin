@@ -85,8 +85,11 @@ run_sides :: proc(ui: ^UI, i: u32) -> [4]int {
 // edges taking room where it starts and ends within the range: where a box
 // starts, the edge is the pen before its lead (a line starting there takes
 // it), and text[b]'s is the pen after all (the trails ending there too).
+// Tab stops count from text[a] (the line's start, as it paints: run_pieces),
+// the runs' boxes taking room; without `tabs` tabs are plain characters (the
+// caller shifts them, wrap_paragraph).
 @(private)
-run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f32 = 0) -> []f32 {
+run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f32 = 0, tabs := true) -> []f32 {
 	out := make([]f32, b - a + 1, context.temp_allocator)
 	pen: f32
 	fixed := -1 // where a box starts: later runs meeting there keep its edge
@@ -100,7 +103,9 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 		}
 		face := &ui.fonts.faces[r.face]
 		scale := face.em_scale * r.style.font_size
-		sh := shape(ui, face, text[lo:hi], line_opts(ui, face, r.style, justify))
+		opts := line_opts(ui, face, r.style, justify)
+		if !tabs do opts.tab = 0
+		sh := shape(ui, face, text[lo:hi], at_line_offset(opts, face, r.style, text[lo:hi], pen))
 		for p in lo + 1 ..< hi do out[p - a] = pen + sh.edges[p - lo] * scale
 		pen += sh.edges[hi - lo] * scale
 		if r.end <= b do pen += r.trail
@@ -110,10 +115,10 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 }
 
 // The px edges of text[p0:p1] from its start: shaped at one face and
-// `opts`, or by its runs.
+// `opts`, or by its runs (`tabs`: see run_edges).
 @(private)
-para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text: string, p0, p1: int, runs: []Text_Run) -> []f32 {
-	if runs != nil do return run_edges(ui, text, p0, p1, runs)
+para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text: string, p0, p1: int, runs: []Text_Run, tabs := true) -> []f32 {
+	if runs != nil do return run_edges(ui, text, p0, p1, runs, tabs = tabs)
 	sh := shape(ui, face, text[p0:p1], opts)
 	out := make([]f32, p1 - p0 + 1, context.temp_allocator)
 	for e, k in sh.edges do out[k] = e * scale
@@ -159,6 +164,18 @@ Run_Piece :: struct {
 	x, w:         f32,
 	starts, ends: bool,
 	opts:         Shape_Opts,
+	tab:          f32, // px from the line's start to where its text starts (tab stops count from there)
+}
+
+// `o` for `text` starting `from` px after its line's start, where tab stops
+// count from (a tab-free text shapes the same wherever it starts, so its
+// options stay as they are).
+@(private)
+at_line_offset :: proc(o: Shape_Opts, face: ^Font_Face, s: ^Style, text: string, from: f32) -> Shape_Opts {
+	if from == 0 || o.tab <= 0 || s.font_size <= 0 || strings.index_byte(text, '\t') < 0 do return o
+	r := o
+	r.tab_origin = from / (face.em_scale * s.font_size)
+	return r
 }
 
 // Line `l` of node `i` (displayed `text`) run by run, in reading order,
@@ -185,12 +202,13 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		// The last grapheme boundary of any run that leaves room for "…".
 		cut_k, cut_p := 0, 0
 		pen: f32
-		for p, k in out {
+		for &p, k in out {
 			r := runs[p.run]
 			face := &ui.fonts.faces[r.face]
 			scale := face.em_scale * r.style.font_size
 			if p.starts do pen += r.lead
 			tail := line_width(ui, face, scale, ELLIPSIS, p.opts)
+			p.opts = at_line_offset(p.opts, face, r.style, p.str, pen)
 			edges := shape(ui, face, p.str, p.opts).edges
 			bounds := grapheme_bounds(ui, p.str)
 			for q in 0 ..= len(p.str) do if bounds[q] && pen + edges[q] * scale + tail <= room do cut_k, cut_p = k, q
@@ -202,10 +220,17 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		last.hi = last.lo + min(cut_p, last.hi - last.lo)
 		last.ends = false
 	}
+	// In reading order: a tab stop counts from the line's start, through the
+	// pieces before it and their boxes.
+	pen: f32
 	for &p in out {
 		r := runs[p.run]
 		face := &ui.fonts.faces[r.face]
+		if p.starts do pen += r.lead
+		p.tab = pen
+		p.opts = at_line_offset(p.opts, face, r.style, p.str, pen)
 		p.w = line_width(ui, face, face.em_scale * r.style.font_size, p.str, p.opts)
+		pen += p.w + (r.trail if p.ends else 0)
 	}
 	rtl := ui.nodes[i].style.text_dir == .Rtl
 	x := l.x

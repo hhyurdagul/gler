@@ -215,7 +215,7 @@ window_present :: proc(ui: ^UI) {
 
 // `sk.wait` refuses to run in a browser, so this is never reached.
 @(private)
-window_wait :: proc(ui: ^UI) -> bool {
+window_wait :: proc(ui: ^UI, block: bool) -> bool {
 	return false
 }
 

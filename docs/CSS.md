@@ -187,7 +187,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
   at, so a huge or infinite value (a very long digit string) lays out as that
   size instead of failing. Font sizes top out at 10000px (as in Blink),
   whatever the unit. A glyph whose bitmap would be wider or taller than 2048px
-  (text from about 2000px up, the size of the GPU's glyph atlas) is not drawn.
+  (text from about 2000px up, the size of the GPU's glyph atlas) is drawn as
+  its filled outline instead (a text shadow's too, still blurred).
   Blur sigmas are limited where noted (`filter`, `backdrop-filter`,
   `text-shadow`).
 - Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `currentcolor`,
@@ -538,11 +539,15 @@ premultiplied; numbers and lengths interpolate when the units match
 (`auto` never does); `box-shadow` lists interpolate shadow by shadow when
 they have the same count and the same `inset` ones (CSS pads the shorter
 list; Skald changes at once); other properties change at once. Children inherit the
-animated values. A node's first style, and `display: none` on either side,
-never animate. Time is the UI clock: headless it is paused, so transitions
-wait at their start until `clock step MS` or `clock settle` (see
-DRIVING.md). No transition events reach the app. A property an animation
-drives does not transition.
+animated values. A node's first style, and `display: none` on the node or
+any ancestor on either side of the change, never animate: a node inside a
+`display: none` subtree has no before-change style, so showing the subtree
+shows the new values at once, and hiding it ends running transitions. Time
+is the UI clock: headless it is paused, so transitions wait at their start
+until `clock step MS` or `clock settle` (see DRIVING.md). While a transition
+waits out its delay nothing moves and no frame is drawn until it starts;
+once it runs, a frame comes every display refresh. No transition events
+reach the app. A property an animation drives does not transition.
 
 ## Animations
 
@@ -554,7 +559,7 @@ the `animation-*` properties, not inherited, comma-separated like
 | Property | Values | Notes |
 |---|---|---|
 | `animation` | items `[name] [duration] [easing] [delay] [count] [direction] [fill-mode] [play-state]`, any order | Shorthand for the eight below; a keyword one of them takes is never a name |
-| `animation-name` | `none` \| names | An animation starts when its name appears in the list and stops when it leaves (or the node gets `display: none`); a slot whose name changes starts over |
+| `animation-name` | `none` \| names | An animation starts when its name appears in the list and stops when it leaves (or the node or an ancestor gets `display: none`: nothing runs, and costs no frames, in a hidden subtree, and the animation starts over when it is shown); a slot whose name changes starts over |
 | `animation-duration`, `animation-delay` | times | Delay may be negative (starts part way) |
 | `animation-timing-function` | easing functions | Applies between each pair of keyframes; a keyframe's own `animation-timing-function` overrides it from that keyframe on |
 | `animation-iteration-count` | `infinite` \| number ≥ 0 | Fractions stop part way |
@@ -571,8 +576,8 @@ values are inherited and lay out like any other (an animated width
 relayouts). In keyframes, `!important` declarations are ignored and
 `animation-*`/`transition-*` properties, custom properties and `var()` are
 errors. Like transitions, animations run on the UI clock (`clock step`;
-`clock settle` goes to the end of finite ones). No animation events reach
-the app.
+`clock settle` goes to the end of finite ones); an animation in its delay
+draws no frames until it starts. No animation events reach the app.
 
 ## Not yet supported
 

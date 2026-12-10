@@ -61,6 +61,7 @@ Shape_Opts :: struct {
 	spacing:    f32, // letter-spacing in font units, added after every grapheme
 	word:       f32, // word-spacing (and a justified line's share) in font units, added after every space
 	tab:        f32, // the tab stop interval in font units (tab-size)
+	tab_origin: f32, // font units from the line's start (where tab stops count from) to this text's start
 	fallbacks:  [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
 	rtl:        bool, // a right-to-left paragraph (direction: rtl)
 	vertical:   u8, // vertical text: 1 mixed orientation, 2 upright ('vert'; upright glyphs advance vertically)
@@ -201,9 +202,10 @@ shape_cache_clear :: proc(ui: ^UI) {
 	clear(&ui.fonts.shaped)
 }
 
-// Called at the start of `update`, when no shapes are in use.
+// Called at the start of `update`, when no shapes or glyph masks are in use.
 @(private)
 shape_cache_trim :: proc(ui: ^UI) {
+	glyph_cache_trim(ui)
 	if len(ui.fonts.shaped) > SHAPE_CACHE_MAX do shape_cache_clear(ui)
 	if ui.fonts.break_bytes > BREAK_CACHE_BYTES do breaks_clear(ui)
 }
@@ -340,7 +342,7 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		for p in 0 ..< len(text) {
 			shift[p] = extra
 			if text[p] != '\t' do continue
-			at := edges[p] + extra
+			at := opts.tab_origin + edges[p] + extra
 			stop := (math.floor(at / opts.tab + 0.001) + 1) * opts.tab
 			extra += (stop - at) - (edges[p + 1] - edges[p])
 		}

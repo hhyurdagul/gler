@@ -223,3 +223,67 @@ wrap_tabs_are_linear :: proc(t: ^testing.T) {
 	testing.expect_value(t, small.h, 60)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "big")).h, 10000)
 }
+
+@(private = "file")
+dark_px :: proc(p: [4]u8) -> bool {return p.r < 128 && p.g < 128 && p.b < 128}
+
+// Tab stops count from a line's start across the runs of a node (its
+// ::before and ::after text) too: the own text after a ::before shows as if
+// the ::before text were part of it, in layout and in paint.
+@(test)
+wrap_runs_tabs_count_from_the_line_start :: proc(t: ^testing.T) {
+	// (CSS strings take no escapes here: the tabs are real ones.)
+	ui := new_ui(
+		"#root { align-items: start; font-size: 16px; line-height: 20px; color: #000000; background: #ffffff; tab-size: 4 }\n" +
+		".w { width: 110px }\n" +
+		".nw { white-space: pre }\n" +
+		"#a::before { content: \"ab\tcd \" }\n" +
+		"#b::before { content: \"x\" }\n" +
+		"#b::after { content: \"\t y\" }\n",
+		{500, 400},
+	)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("ef\tgh ij\tkl mn\topq rs\ttu", id = "a", class = "w"),
+		sk.text("ab\tcd ef\tgh ij\tkl mn\topq rs\ttu", id = "a_plain", class = "w"),
+		sk.text("\tX", id = "b", class = "nw"),
+		sk.text("x\tX\t y", id = "b_plain", class = "nw"),
+	}))
+	sk.update(ui)
+	a, a_plain := sk.rect(ui, sk.find(ui, "a")), sk.rect(ui, sk.find(ui, "a_plain"))
+	testing.expectf(t, a.h > 20 && a.h == a_plain.h, "same line breaks as the plain text: %v vs %v", a.h, a_plain.h)
+	b, b_plain := sk.rect(ui, sk.find(ui, "b")), sk.rect(ui, sk.find(ui, "b_plain"))
+	testing.expectf(t, b.w == b_plain.w, "tab-separated runs measure as one text: %v vs %v", b.w, b_plain.w)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for y in 0 ..< 20 do for x in 0 ..< int(b_plain.w) + 4 {
+		got, want := dark_px(raster.pixel(&c, int(b.x) + x, int(b.y) + y)), dark_px(raster.pixel(&c, int(b_plain.x) + x, int(b_plain.y) + y))
+		if got != want {
+			testing.expectf(t, false, "ink differs at (%d,%d): runs %v, plain %v", x, y, got, want)
+			return
+		}
+	}
+}
+
+// The same with runs: shaped once per run, each line adding its stops over
+// its own span (the cost once grew with the paragraph times its lines).
+@(test)
+wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
+	ui := new_ui(
+		"#root { align-items: start }\n" +
+		"#big { width: 300px; font-size: 16px; line-height: 20px }\n" +
+		"#big::before { content: \"Name:\t\"; font-weight: bold }\n" +
+		"#big::after { content: \"\tend\"; font-style: italic }\n",
+		{400, 400},
+	)
+	defer sk.destroy(ui)
+	big := strings.builder_make()
+	defer strings.builder_destroy(&big)
+	for k in 0 ..< 4000 do fmt.sbprintf(&big, "w%d\t", k % 97)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
+	start := time.tick_now()
+	sk.update(ui)
+	elapsed := time.duration_seconds(time.tick_since(start))
+	testing.expectf(t, elapsed < 1.0, "32 KB paragraph of runs with tabs took %.2f s", elapsed)
+	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
+}

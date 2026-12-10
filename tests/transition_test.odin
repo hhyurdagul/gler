@@ -146,3 +146,104 @@ transition_errors :: proc(t: ^testing.T) {
 		testing.expectf(t, full == w, "error %d: got %q, want %q", i, full, w)
 	}
 }
+
+// A node inside a display: none subtree has no before-change style (browsers
+// start no transition there): showing the ancestor shows the new values at
+// once, and hiding it ends running transitions.
+@(test)
+transition_hidden_ancestor_starts_none :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#p { display: none }
+#p.on { display: flex }
+#c { width: 10px; height: 10px; opacity: 1; transition: opacity 1s linear }
+#p.on #c { opacity: 0 }
+#p.on #c.dim { opacity: 0.5 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "p", children = {sk.col(id = "mid", children = {sk.col(id = "c")})})}))
+	sk.update(ui)
+	p, c := sk.find(ui, "p"), sk.find(ui, "c")
+	opacity :: proc(ui: ^sk.UI, c: sk.Node) -> f32 {return sk.computed_style(ui, c).opacity}
+
+	sk.set_class(ui, p, "on", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, c), 0)
+	testing.expect_value(t, opacity(ui, c), 0) // the new value at once
+
+	// Shown, it transitions like any node.
+	sk.set_class(ui, c, "dim", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, c), 1)
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	testing.expectf(t, abs(opacity(ui, c) - 0.25) < 1e-3, "half way from 0 to 0.5: %v", opacity(ui, c))
+
+	// Hidden: the transition ends, the target shows.
+	sk.set_class(ui, p, "on", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, c), 0)
+	testing.expect_value(t, opacity(ui, c), 1)
+}
+
+// A transition in its delay changes nothing until it starts: the loop sleeps
+// until then instead of drawing a frame every refresh.
+@(test)
+transition_delay_wakes_at_its_start :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.tip { opacity: 0; transition: opacity 200ms linear 2s }
+.tip.on { opacity: 1 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "tip", class = "tip")}))
+	sk.update(ui)
+	tip := sk.find(ui, "tip")
+	sk.set_class(ui, tip, "on", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, tip), 1)
+
+	sk.run_clock(ui)
+	next := sk.anim_next_ms(ui)
+	testing.expectf(t, next > 1000 && next <= 2000, "next frame in %d ms, want its start in 2000", next)
+
+	sk.step_clock(ui, 1500)
+	testing.expect(t, !sk.update(ui)) // still in the delay: no frame
+	sk.step_clock(ui, 600)
+	testing.expect(t, sk.update(ui))
+	opacity := sk.computed_style(ui, tip).opacity
+	testing.expectf(t, opacity > 0.3 && opacity < 0.7, "half way: %v", opacity)
+	sk.run_clock(ui)
+	next = sk.anim_next_ms(ui)
+	testing.expectf(t, next > 0 && next <= 16, "moving: next frame in %d ms", next)
+}
+
+// The clock moving a transition changes no selector match: a :has() or a
+// sibling combinator in a sheet must not widen its restyle.
+@(test)
+transition_tick_restyles_only_the_transitioning_node :: proc(t: ^testing.T) {
+	sheets := []string {
+		"#never:has(> #nothing) { opacity: 0.5 }",
+		".x + .y { opacity: 0.5 }",
+	}
+	for rules in sheets {
+		ui := new_ui(strings.concatenate({`
+#fade { width: 10px; height: 10px; opacity: 1; transition: opacity 1s linear }
+#fade.on { opacity: 0 }
+`, rules}, context.temp_allocator))
+		defer sk.destroy(ui)
+		kids := make([dynamic]sk.Desc, context.temp_allocator)
+		for _ in 0 ..< 20 do append(&kids, sk.col(class = "x"), sk.col(class = "y"))
+		sk.mount(ui, sk.col(children = {
+			sk.col(id = "wrap", children = {sk.col(id = "fade"), sk.col(class = "x"), sk.col(class = "y")}),
+			sk.col(children = kids[:]),
+		}))
+		sk.update(ui)
+		fade := sk.find(ui, "fade")
+		sk.set_class(ui, fade, "on", true) // the class change itself restyles as far as the sheet reaches
+		sk.update(ui)
+		before := ui.nodes_styled
+		sk.step_clock(ui, 250)
+		testing.expect(t, sk.update(ui))
+		testing.expectf(t, ui.nodes_styled - before == 1, "%s: %d node styles for one transition frame", rules, ui.nodes_styled - before)
+		testing.expectf(t, abs(sk.computed_style(ui, fade).opacity - 0.75) < 1e-3, "a quarter of the way: %v", sk.computed_style(ui, fade).opacity)
+	}
+}

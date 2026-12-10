@@ -25,7 +25,9 @@ add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 	if err != "" do return err
 	slot := image_slot(ui, name)
 	delete(slot.pixels, ui.allocator)
+	version := slot.version + 1
 	slot^ = decoded
+	slot.version = version
 	ui.dirty += {.Layout, .Paint}
 	return ""
 }

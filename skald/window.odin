@@ -255,8 +255,9 @@ window_sync_text_input :: proc(ui: ^UI) {
 }
 
 // Sleeps until window input, a control socket wake-up, the next caret blink
-// or the next stylesheet reload check, then handles every pending event.
-// Returns true when the app has events to handle.
+// or the next stylesheet reload check, then handles every pending event; with
+// `block` false it only handles what is pending now. Returns true when the
+// app has events to handle.
 //
 // Pointer motion and wheel events that arrive together act once, as
 // browsers coalesce them per frame: the pointer moves to its last position
@@ -265,14 +266,18 @@ window_sync_text_input :: proc(ui: ^UI) {
 // go out before any other event, so a press or key sees the pointer where
 // it is.
 @(private)
-window_wait :: proc(ui: ^UI) -> bool {
+window_wait :: proc(ui: ^UI, block: bool) -> bool {
 	e: SDL.Event
-	next := caret_next_blink(ui)
-	if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
-	if next >= 0 {
-		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink, animate or check
-	} else if !SDL.WaitEvent(&e) {
-		return false
+	if !block {
+		if !SDL.PollEvent(&e) do return len(ui.events) > 0
+	} else {
+		next := caret_next_blink(ui)
+		if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+		if next >= 0 {
+			if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink, animate or check
+		} else if !SDL.WaitEvent(&e) {
+			return false
+		}
 	}
 	Pointer_Batch :: struct {
 		moved:      bool,
