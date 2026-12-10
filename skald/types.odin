@@ -293,6 +293,8 @@ Style :: struct {
 	object_fit:       Object_Fit,
 	visibility:       Visibility,
 	text_overflow:    Text_Overflow,
+	wrap:             Flex_Wrap,
+	align_content:    Align_Content,
 	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
 	shadow_count:     u8,
 	// transition-* lists (transition.odin); 0 = the initial value
@@ -303,6 +305,24 @@ Style :: struct {
 }
 
 MAX_SHADOWS :: 4
+
+// Whether a flex container breaks its items into lines (CSS `flex-wrap`).
+Flex_Wrap :: enum u8 {
+	No_Wrap,
+	Wrap,
+	Wrap_Reverse, // lines stack from the cross end
+}
+
+// How a wrapping container spreads its lines across (CSS `align-content`).
+Align_Content :: enum u8 {
+	Stretch, // also `normal`: lines grow to fill the space
+	Start,
+	Center,
+	End,
+	Space_Between,
+	Space_Around,
+	Space_Evenly,
+}
 
 // What a line that runs past a clipping box's content shows at its end
 // (CSS `text-overflow`; needs `overflow` other than visible).

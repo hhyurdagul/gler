@@ -77,6 +77,8 @@ Prop :: enum u8 {
 	Visibility,
 	Box_Shadow,
 	Text_Overflow,
+	Flex_Wrap,
+	Align_Content,
 }
 
 PROP_NAMES := [Prop]string {
@@ -151,9 +153,11 @@ PROP_NAMES := [Prop]string {
 	.Visibility                 = "visibility",
 	.Box_Shadow                 = "box-shadow",
 	.Text_Overflow              = "text-overflow",
+	.Flex_Wrap                  = "flex-wrap",
+	.Align_Content              = "align-content",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -163,7 +167,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 @(private)
 NOT_YET_SUPPORTED := [?]string {
 	"animation",
-	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
+	"grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing",
 	"box-sizing", "font", "background-image", "transform",
 }
@@ -336,6 +340,21 @@ VISIBILITY_OPTIONS := []Keyword_Option{{"visible", u8(Visibility.Visible)}, {"hi
 @(private)
 TEXT_OVERFLOW_OPTIONS := []Keyword_Option{{"clip", u8(Text_Overflow.Clip)}, {"ellipsis", u8(Text_Overflow.Ellipsis)}}
 @(private)
+FLEX_WRAP_OPTIONS := []Keyword_Option{{"nowrap", u8(Flex_Wrap.No_Wrap)}, {"wrap", u8(Flex_Wrap.Wrap)}, {"wrap-reverse", u8(Flex_Wrap.Wrap_Reverse)}}
+@(private)
+ALIGN_CONTENT_OPTIONS := []Keyword_Option {
+	{"normal", u8(Align_Content.Stretch)},
+	{"stretch", u8(Align_Content.Stretch)},
+	{"flex-start", u8(Align_Content.Start)},
+	{"start", u8(Align_Content.Start)},
+	{"center", u8(Align_Content.Center)},
+	{"flex-end", u8(Align_Content.End)},
+	{"end", u8(Align_Content.End)},
+	{"space-between", u8(Align_Content.Space_Between)},
+	{"space-around", u8(Align_Content.Space_Around)},
+	{"space-evenly", u8(Align_Content.Space_Evenly)},
+}
+@(private)
 INSET_PROPS :: [4]Prop{.Top, .Right, .Bottom, .Left}
 
 @(private)
@@ -393,6 +412,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
 	@(static) inset := [?]Prop{.Top, .Right, .Bottom, .Left}
 	@(static) transition := [?]Prop{.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}
+	@(static) flex_flow := [?]Prop{.Flex_Direction, .Flex_Wrap}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -408,6 +428,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "scrollbar-color": return scrollbar_color[:]
 	case "inset":         return inset[:]
 	case "transition":    return transition[:]
+	case "flex-flow":     return flex_flow[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -491,6 +512,23 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return ""
 	case "flex":
 		return parse_flex(comps, out)
+	case "flex-flow":
+		// A direction and a wrap, either order, either optional.
+		if len(comps) > 2 do return "'flex-flow' takes a direction and a wrap"
+		dir: Value = Keyword(Direction.Row)
+		wrap: Value = Keyword(Flex_Wrap.No_Wrap)
+		have_dir, have_wrap := false, false
+		for c in comps {
+			if v, err := parse_keyword(c, name, DIRECTION_OPTIONS); err == "" && !have_dir {
+				dir, have_dir = v, true
+				continue
+			}
+			v, err := parse_keyword(c, name, FLEX_WRAP_OPTIONS)
+			if err != "" || have_wrap do return fmt.tprintf("invalid value %s for 'flex-flow' (expected a direction and a wrap)", css.token_string(c.tok))
+			wrap, have_wrap = v, true
+		}
+		append(out, Prop_Value{.Flex_Direction, dir}, Prop_Value{.Flex_Wrap, wrap})
+		return ""
 	case "border":
 		return parse_border(comps, name, {.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}, .Border_Style, .Border_Color, out)
 	case "overflow":
@@ -555,6 +593,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
 	case .Visibility:      v, err = parse_keyword(c, name, VISIBILITY_OPTIONS)
 	case .Text_Overflow:   v, err = parse_keyword(c, name, TEXT_OVERFLOW_OPTIONS)
+	case .Flex_Wrap:       v, err = parse_keyword(c, name, FLEX_WRAP_OPTIONS)
+	case .Align_Content:   v, err = parse_keyword(c, name, ALIGN_CONTENT_OPTIONS)
 	case .Top, .Right, .Bottom, .Left:
 		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
 	case .Z_Index:
@@ -1170,6 +1210,8 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
 	case .Visibility:                 s.visibility = Visibility(v.(Keyword))
 	case .Text_Overflow:              s.text_overflow = Text_Overflow(v.(Keyword))
+	case .Flex_Wrap:                  s.wrap = Flex_Wrap(v.(Keyword))
+	case .Align_Content:              s.align_content = Align_Content(v.(Keyword))
 	case .Box_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
@@ -1304,5 +1346,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Visibility:                 dst.visibility = src.visibility
 	case .Box_Shadow:                 dst.shadows, dst.shadow_count = src.shadows, src.shadow_count
 	case .Text_Overflow:              dst.text_overflow = src.text_overflow
+	case .Flex_Wrap:                  dst.wrap = src.wrap
+	case .Align_Content:              dst.align_content = src.align_content
 	}
 }

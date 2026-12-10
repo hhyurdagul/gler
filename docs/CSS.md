@@ -81,6 +81,9 @@ fallback is reported once and the declaration is skipped.
 |---|---|---|
 | `display` | `flex` \| `none` | Every container is a flex container |
 | `flex-direction` | `row` \| `column` | Default: `row` for `row`, `column` otherwise |
+| `flex-wrap` | `nowrap` \| `wrap` \| `wrap-reverse` | Items break into lines where the next would overflow; each line flexes and justifies alone, items align within their line. A column wraps only against a definite `height` or `max-height` (in px), as in CSS, and its lines come from the items' heights at their preferred widths |
+| `flex-flow` | direction and wrap, either order | Shorthand for the two above |
+| `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space). No effect without `flex-wrap` |
 | `width`, `height` | length \| % \| `auto` | Border-box |
 | `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
 | `max-width`, `max-height` | length \| % \| `none` | |
@@ -266,7 +269,7 @@ DRIVING.md). No transition events reach the app.
 
 ## Not yet supported
 
-`animation`, `flex-wrap`, `align-content`,
+`animation`,
 grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
 `transform`,

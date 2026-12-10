@@ -309,15 +309,24 @@ property: `docs/CSS.md`.
 
 ## Layout
 
-Single-line flexbox: `flex-direction`, `justify-content`, `align-items`,
-`align-self`, `flex-grow/shrink/basis`, `gap`, `width/height`, `min-*`,
-`max-*`, `padding`, `margin`, `border-width`. Percentages resolve against the
-parent's content box. Layout runs one axis at a time, as Clay does: x
-bottom-up (preferred and minimum content widths), x top-down (rows flex,
-columns align), then every text wraps at its final width, then y the same
-way. Flexbox splits cleanly like this because a container flexes its main
-axis and only aligns its cross axis. The automatic minimum size of a flex
-item is its minimum content size (the longest word of wrapping text).
+Flexbox: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`,
+`align-self`, `align-content`, `flex-grow/shrink/basis`, `gap`,
+`width/height`, `min-*`, `max-*`, `padding`, `margin`, `border-width`.
+Percentages resolve against the parent's content box. Layout runs one axis
+at a time, as Clay does: x bottom-up (preferred and minimum content widths),
+x top-down (rows flex, columns align), then every text wraps at its final
+width, then y the same way. Flexbox splits cleanly like this because a
+container flexes its main axis and only aligns its cross axis. The automatic
+minimum size of a flex item is its minimum content size (the longest word of
+wrapping text).
+
+Wrapping (`flexwrap.odin`) keeps the split: each item records its line
+(`flex_line`). A row breaks into lines in the x top-down pass, by its items'
+hypothetical widths, so the y pass sizes the lines from items already
+wrapped at their widths. A column needs its lines before x is arranged, so
+it breaks them while measuring x, from its items' heights at their
+preferred widths, against a definite height; the y pass then flexes each
+line.
 
 Text layout (`wrap.odin`) breaks each text, button and textarea into lines
 (`ui.lines`, rebuilt by every layout); paint, hit testing, selections,

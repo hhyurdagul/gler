@@ -161,6 +161,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if is_container(ui.nodes[i].kind) {
 		main := main_axis(s)
 		count := 0
+		widest: f32 = 0 // the largest item's minimum along the main axis
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
 			if cs.display == .None do continue
@@ -175,6 +176,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			if axis == main {
 				content += size + b + a
 				min_content += min_size + b + a
+				widest = max(widest, min_size + b + a)
 			} else {
 				content = max(content, size + b + a)
 				min_content = max(min_content, min_size + b + a)
@@ -185,6 +187,15 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			g := main_gap(s) * f32(count - 1)
 			content += g
 			min_content += g
+		}
+		if wraps(s) && ui.nodes[i].kind != .List {
+			if axis == main {
+				min_content = widest // each item may take a line of its own
+			} else if axis == 1 {
+				content, min_content = measure_lines_cross(ui, i, 1) // a row's lines, broken in the width pass
+			} else {
+				content, min_content = column_lines(ui, i)
+			}
 		}
 		// A virtual list is as tall as all its rows, built or not.
 		if ui.nodes[i].kind == .List && axis == 1 {
@@ -356,11 +367,32 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		append(&items, it)
 	}
 
+	if !wraps(s) {
+		place_main(ui, s, items[:], axis, origin, avail)
+	} else if axis == 0 {
+		// A row breaks into lines here, by its items' hypothetical widths.
+		for r in break_flex_lines(ui, items[:], main_gap(s), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail)
+	} else {
+		// A column's lines were broken at measure time (column_lines).
+		start := 0
+		for k in 1 ..= len(items) {
+			if k == len(items) || ui.nodes[items[k].node].flex_line != ui.nodes[items[start].node].flex_line {
+				place_main(ui, s, items[start:k], axis, origin, avail)
+				start = k
+			}
+		}
+	}
+}
+
+// One line of flex items along the main axis: flexible lengths, then
+// justify-content.
+@(private)
+place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail: f32) {
 	n := len(items)
 	gap := main_gap(s)
 	fixed := gap * f32(max(n - 1, 0))
 	for it in items do fixed += it.before + it.after
-	resolve_flexible(items[:], avail - fixed)
+	resolve_flexible(items, avail - fixed)
 
 	used := fixed
 	for it in items do used += it.size
@@ -394,43 +426,55 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	}
 }
 
-// The cross axis: align-items / align-self. Items that are not stretched get
-// their fit-content size: the preferred size, but no more than the space
-// (down to their minimum), so wrapping text wraps instead of overflowing.
+// The cross axis: align-items / align-self (a wrapping container's lines:
+// flexwrap.odin).
 @(private)
 arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
+	if wraps(s) && ui.nodes[i].kind != .List {
+		arrange_lines_cross(ui, i, axis, origin, avail)
+		return
+	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
-		if out_of_flow(cs) do continue
-		b, a := margins(cs, axis)
-		room := avail - b - a
-		align := cs.align_self if cs.align_self != .Auto else s.align_items
-
-		size: f32
-		if v, ok := resolve(size_prop(cs, axis), avail); ok {
-			size = v
-		} else if align == .Stretch {
-			size = room
-		} else {
-			size = min(ui.nodes[c].fit[axis], max(ui.nodes[c].content_fit[axis], room))
-		}
-		if v, ok := resolve(max_prop(cs, axis), avail); ok do size = min(size, v)
-		if v, ok := resolve(min_prop(cs, axis), avail); ok do size = max(size, v)
-		size = max(size, edge_sum(cs)[axis])
-
-		pos: f32
-		switch align {
-		case .Auto, .Start, .Stretch: pos = origin + b
-		case .Center:                 pos = origin + b + (room - size) / 2
-		case .End:                    pos = origin + avail - a - size
-		}
-		set_span(&ui.nodes[c].rect, axis, pos, size)
+		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail)
 	}
+}
+
+// Item `c` across its line (`origin`, `avail`) of a container styled `s`.
+// Items that are not stretched get their fit-content size: the preferred
+// size, but no more than the space (down to their minimum), so wrapping
+// text wraps instead of overflowing.
+@(private)
+place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail: f32) {
+	cs := &ui.nodes[c].style
+	b, a := margins(cs, axis)
+	room := avail - b - a
+	align := cs.align_self if cs.align_self != .Auto else s.align_items
+
+	size: f32
+	if v, ok := resolve(size_prop(cs, axis), avail); ok {
+		size = v
+	} else if align == .Stretch {
+		size = room
+	} else {
+		size = min(ui.nodes[c].fit[axis], max(ui.nodes[c].content_fit[axis], room))
+	}
+	if v, ok := resolve(max_prop(cs, axis), avail); ok do size = min(size, v)
+	if v, ok := resolve(min_prop(cs, axis), avail); ok do size = max(size, v)
+	size = max(size, edge_sum(cs)[axis])
+
+	pos: f32
+	switch align {
+	case .Auto, .Start, .Stretch: pos = origin + b
+	case .Center:                 pos = origin + b + (room - size) / 2
+	case .End:                    pos = origin + avail - a - size
+	}
+	set_span(&ui.nodes[c].rect, axis, pos, size)
 }
 
 // CSS flexible length resolution (flex-grow / flex-shrink with min/max freezing).
