@@ -292,11 +292,24 @@ Style :: struct {
 	has_z:            bool,      // z-index is not auto
 	object_fit:       Object_Fit,
 	visibility:       Visibility,
+	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
+	shadow_count:     u8,
 	// transition-* lists (transition.odin); 0 = the initial value
 	transition_property: Anim_Ref,
 	transition_duration: Anim_Ref,
 	transition_timing:   Anim_Ref,
 	transition_delay:    Anim_Ref,
+}
+
+MAX_SHADOWS :: 4
+
+// One box-shadow, resolved to px.
+Shadow :: struct {
+	offset: [2]f32,
+	blur:   f32, // the CSS blur radius: the Gaussian's sigma is half of it
+	spread: f32,
+	color:  Color,
+	inset:  bool,
 }
 
 // Whether a node paints (CSS `visibility`, inherited). Hidden nodes keep

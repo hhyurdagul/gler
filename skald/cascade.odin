@@ -61,6 +61,7 @@ dropdown .options {
   border: 1px solid #c9ccd3;
   border-radius: 8px;
   background-color: #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
 }
 option { padding: 6px 10px; border-radius: 4px; }
 option.highlight, option:hover { background-color: #e9ebef; }
@@ -80,6 +81,7 @@ dialog:open {
   border: 1px solid #c9ccd3;
   border-radius: 10px;
   background-color: #ffffff;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
 }
 /* Tooltips (tooltip.odin): Skald places them under their node; keep them
    fixed, above everything. */
@@ -93,6 +95,7 @@ tooltip {
   color: #ffffff;
   font-size: 12px;
   font-weight: 400;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
 }
 /* Virtual lists (list.odin): a scroll container whose rows Skald places. */
 list { overflow: auto; }

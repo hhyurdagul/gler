@@ -64,7 +64,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.bind_layout = wgpu.DeviceCreateBindGroupLayout(g.device, &{entryCount = len(entries), entries = raw_data(entries[:])})
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = 1, bindGroupLayouts = &g.bind_layout})
 
-	attributes := [9]wgpu.VertexAttribute {
+	attributes := [10]wgpu.VertexAttribute {
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
@@ -74,6 +74,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
 		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip)), shaderLocation = 8},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, params)), shaderLocation = 9},
 	}
 	vertex_buffer := wgpu.VertexBufferLayout {
 		stepMode = .Instance,

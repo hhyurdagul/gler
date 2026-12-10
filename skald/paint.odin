@@ -42,11 +42,26 @@ Draw_Image :: struct {
 	opacity: f32,
 }
 
+// A box-shadow: `shape` blurred with `sigma` (0 = sharp) in `color`. An
+// outer shadow is cut out under `box` (the border box); an inset one fills
+// `box` (the padding box) outside the blurred shape.
+Draw_Shadow :: struct {
+	shape:     Rect,
+	radii:     [4]f32,
+	sigma:     f32,
+	color:     Color,
+	opacity:   f32,
+	inset:     bool,
+	box:       Rect,
+	box_radii: [4]f32,
+}
+
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,
 	Draw_Clip,
 	Draw_Image,
+	Draw_Shadow,
 }
 
 // Builds the draw list for the laid-out tree at `scale` physical px per logical px.
@@ -107,9 +122,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	// visibility: hidden paints nothing of its own; its children may.
 	seen := s.visibility == .Visible
 	has_border := border != {} && s.border_color[3] > 0
+	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, false)
 	if seen && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
 	}
+	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, true)
 
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
@@ -154,6 +171,34 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		radii: [4]f32
 		for rad, k in s.radius do if rad > 0 do radii[k] = max(0, rad * scale + grow)
 		append(out, Draw_Rect{rect = ring, radii = radii, border = {w, w, w, w}, border_color = s.outline_color, opacity = opacity})
+	}
+}
+
+// The outer (`inset` false: under the background) or inset (over it, inside
+// the padding box) shadows of a box whose border box is `r` and device
+// borders `border`. CSS paints the first shadow on top, so they go last to
+// first. Spread grows (outer) or shrinks (inset) the shape and its radii.
+@(private)
+paint_shadows :: proc(s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, inset: bool) {
+	radii := s.radius * scale
+	pad := Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}
+	pad_radii := raster.box_geometry(raster.Box{rect = raster.Rect{r.x, r.y, r.w, r.h}, radii = radii, border = border}).inner_radii
+	for k := int(s.shadow_count) - 1; k >= 0; k -= 1 {
+		sh := s.shadows[k]
+		if sh.inset != inset || sh.color[3] == 0 do continue
+		off := sh.offset * scale
+		spread := sh.spread * scale
+		d := Draw_Shadow{sigma = sh.blur * scale / 2, color = sh.color, opacity = opacity, inset = inset}
+		if inset {
+			d.box, d.box_radii = pad, pad_radii
+			d.shape = Rect{pad.x + off.x + spread, pad.y + off.y + spread, pad.w - 2 * spread, pad.h - 2 * spread}
+			for v, j in pad_radii do d.radii[j] = max(0, v - spread)
+		} else {
+			d.box, d.box_radii = r, radii
+			d.shape = Rect{r.x + off.x - spread, r.y + off.y - spread, r.w + 2 * spread, r.h + 2 * spread}
+			for v, j in radii do d.radii[j] = max(0, v + spread) if v > 0 else 0
+		}
+		append(out, d)
 	}
 }
 
@@ -392,6 +437,17 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 			} else {
 				raster.clear_clip(&canvas)
 			}
+		case Draw_Shadow:
+			raster.fill_shadow(&canvas, raster.Shadow_Box {
+				shape = raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h},
+				radii = d.radii,
+				sigma = d.sigma,
+				color = d.color,
+				opacity = d.opacity,
+				inset = d.inset,
+				box = raster.Rect{d.box.x, d.box.y, d.box.w, d.box.h},
+				box_radii = d.box_radii,
+			})
 		}
 	}
 	return canvas

@@ -23,6 +23,7 @@ struct In {
 	@location(6) kind: u32,
 	@location(7) has_border: u32,
 	@location(8) clip: vec4f, // x0, y0, x1, y1
+	@location(9) params: vec4f, // shadow: sigma
 };
 
 struct Out {
@@ -36,6 +37,7 @@ struct Out {
 	@location(6) @interpolate(flat) kind: u32,
 	@location(7) @interpolate(flat) has_border: u32,
 	@location(8) @interpolate(flat) clip: vec4f,
+	@location(9) @interpolate(flat) params: vec4f,
 };
 
 @vertex
@@ -56,6 +58,7 @@ fn vs_main(v: In) -> Out {
 	o.kind = v.kind;
 	o.has_border = v.has_border;
 	o.clip = v.clip;
+	o.params = v.params;
 	return o;
 }
 
@@ -74,6 +77,57 @@ fn coverage(r: vec4f, radii: vec4f, p: vec2f) -> f32 {
 	let outside = length(max(d2, vec2f(0.0, 0.0)));
 	let d = min(max(d2.x, d2.y), 0.0) + outside - rad;
 	return clamp(0.5 - d, 0.0, 1.0);
+}
+
+// erf to about 5e-4 (the CPU rasterizer uses the same approximation).
+fn erf(x: f32) -> f32 {
+	let s = select(-1.0, 1.0, x >= 0.0);
+	let a = abs(x);
+	var y = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+	y = y * y;
+	return s - s / (y * y);
+}
+
+fn gaussian(x: f32, sigma: f32) -> f32 {
+	return exp(-(x * x) / (2.0 * sigma * sigma)) / (sqrt(2.0 * 3.14159265) * sigma);
+}
+
+fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: vec2f) -> f32 {
+	let delta = min(half.y - corner - abs(y), 0.0);
+	let curved = half.x - corner + sqrt(max(0.0, corner * corner - delta * delta));
+	let k = sqrt(0.5) / sigma;
+	return 0.5 * (erf((x + curved) * k) - erf((x - curved) * k));
+}
+
+// Coverage of rounded box r blurred by a Gaussian of sigma: exact along x,
+// 4 samples within 3 sigma along y, the corner radius of the point's
+// quadrant (as raster.blurred_box).
+fn blurred_box(r: vec4f, radii: vec4f, sigma: f32, p: vec2f) -> f32 {
+	if (r.z <= 0.0 || r.w <= 0.0) {
+		return 0.0;
+	}
+	if (sigma < 0.01) {
+		return coverage(r, radii, p);
+	}
+	let half = r.zw * 0.5;
+	let q = p - (r.xy + half);
+	var corner: f32;
+	if (q.x < 0.0) {
+		corner = select(radii.w, radii.x, q.y < 0.0);
+	} else {
+		corner = select(radii.z, radii.y, q.y < 0.0);
+	}
+	corner = min(corner, min(half.x, half.y));
+	let lo = clamp(-3.0 * sigma, q.y - half.y, q.y + half.y);
+	let hi = clamp(3.0 * sigma, q.y - half.y, q.y + half.y);
+	let step = (hi - lo) / 4.0;
+	var y = lo + step * 0.5;
+	var value = 0.0;
+	for (var i = 0; i < 4; i++) {
+		value += shadow_x(q.x, q.y - y, sigma, corner, half) * gaussian(y, sigma) * step;
+		y += step;
+	}
+	return clamp(value, 0.0, 1.0);
 }
 
 @fragment
@@ -96,6 +150,18 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let local = clamp((p - f.inner_radii.xy) / f.inner_radii.zw * size, vec2f(0.5), size - vec2f(0.5));
 		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov;
+	}
+	if (f.kind == 3u) {
+		// Shadow: inner = the shape (radii), inner_radii = the box (radii in
+		// stroke); outer shadows are cut out under the box, inset ones fill it.
+		var a = blurred_box(f.inner, f.radii, f.params.x, p);
+		let in_box = coverage(f.inner_radii, f.stroke, p);
+		if (f.has_border == 1u) {
+			a = (1.0 - a) * in_box;
+		} else {
+			a = a * (1.0 - in_box);
+		}
+		return f.fill * a;
 	}
 	let cov_out = coverage(f.rect, f.radii, p);
 	var cov_in = cov_out;

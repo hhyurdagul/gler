@@ -46,6 +46,11 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 	r := n.rect
 	grow := max(s.outline_width + s.outline_offset, 0) + INK_SLACK
+	for k in 0 ..< int(s.shadow_count) {
+		// An outer shadow reaches its offset, spread and 3 sigma past the box.
+		sh := s.shadows[k]
+		if !sh.inset do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + max(sh.spread, 0) + 1.5 * sh.blur + INK_SLACK)
+	}
 	x0, y0, x1, y1 := r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow
 	if shows_text(n.kind) {
 		// Alignment may push overflowing text either way.

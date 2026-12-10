@@ -75,6 +75,7 @@ Prop :: enum u8 {
 	Transition_Timing_Function,
 	Transition_Delay,
 	Visibility,
+	Box_Shadow,
 }
 
 PROP_NAMES := [Prop]string {
@@ -147,6 +148,7 @@ PROP_NAMES := [Prop]string {
 	.Transition_Timing_Function = "transition-timing-function",
 	.Transition_Delay           = "transition-delay",
 	.Visibility                 = "visibility",
+	.Box_Shadow                 = "box-shadow",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
@@ -158,7 +160,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"animation", "box-shadow",
+	"animation",
 	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
 	"box-sizing", "font", "background-image", "transform",
@@ -187,6 +189,20 @@ Value :: union {
 	Keyword,
 	Global,
 	Anim_Ref, // transition-* lists
+	Shadow_Specs,
+}
+
+// A box-shadow list as written: lengths still in their units.
+Shadow_Specs :: struct {
+	items: [MAX_SHADOWS]Shadow_Spec,
+	count: u8,
+}
+
+Shadow_Spec :: struct {
+	lengths: [4]Length, // x, y, blur, spread
+	color:   Color,
+	current: bool, // no color given: currentcolor
+	inset:   bool,
 }
 
 Prop_Value :: struct {
@@ -446,6 +462,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	}
 
 	switch name {
+	case "box-shadow":
+		return parse_box_shadow(comps, out)
 	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay":
 		return parse_transition(ui, name, comps, out)
 	case "padding":
@@ -615,8 +633,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 	case .Font_Family:
 		return parse_font_family(ui, toks, out)
-	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay:
-		// Lists: parse_transition, above, takes them by name.
+	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow:
+		// Lists: parse_transition and parse_box_shadow, above, take them by name.
 	}
 	if err != "" do return err
 	append(out, Prop_Value{prop, v})
@@ -693,6 +711,56 @@ parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 		}
 	}
 	append(out, Prop_Value{.Flex_Grow, grow}, Prop_Value{.Flex_Shrink, shrink}, Prop_Value{.Flex_Basis, basis})
+	return ""
+}
+
+// `box-shadow`: `none`, or comma-separated shadows, each `[inset] x y
+// [blur [spread]] [color]` (color and inset anywhere; at most MAX_SHADOWS).
+@(private)
+parse_box_shadow :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	specs: Shadow_Specs
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
+		append(out, Prop_Value{.Box_Shadow, specs})
+		return ""
+	}
+	start := 0
+	for k := 0; k <= len(comps); k += 1 {
+		if k < len(comps) && comps[k].tok.kind != .Comma do continue
+		group := comps[start:k]
+		start = k + 1
+		if len(group) == 0 do return "empty shadow in 'box-shadow'"
+		if int(specs.count) == MAX_SHADOWS do return fmt.tprintf("'box-shadow' takes at most %d shadows", MAX_SHADOWS)
+		sp := Shadow_Spec{current = true}
+		lengths := 0
+		have_color := false
+		for c in group {
+			if c.tok.kind == .Ident && c.tok.text == "inset" {
+				if sp.inset do return "'inset' twice in one shadow"
+				sp.inset = true
+				continue
+			}
+			if c.tok.kind == .Dimension || c.tok.kind == .Number {
+				if lengths == 4 do return "a shadow takes at most four lengths (x y blur spread)"
+				l, err := parse_length(c, "box-shadow", {.Negative})
+				if err != "" do return err
+				if lengths == 2 && l.value < 0 do return "negative blur in 'box-shadow'"
+				sp.lengths[lengths] = l
+				lengths += 1
+				continue
+			}
+			if have_color do return "a shadow takes a single color"
+			col, err := parse_color(c)
+			if err != "" do return err
+			if rgba, is_color := col.(Color); is_color {
+				sp.color, sp.current = rgba, false
+			}
+			have_color = true
+		}
+		if lengths < 2 do return "a shadow needs an x and a y offset"
+		specs.items[specs.count] = sp
+		specs.count += 1
+	}
+	append(out, Prop_Value{.Box_Shadow, specs})
 	return ""
 }
 
@@ -970,7 +1038,12 @@ resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units: ^Unit_Base) -> Style {
 	// rem and viewport units do not depend on the node: resolve them first.
 	for &v in specified^ {
-		if l, is_length := v.(Length); is_length do v = resolve_units(l, units)
+		#partial switch &x in v {
+		case Length:
+			x = resolve_units(x, units)
+		case Shadow_Specs:
+			for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
+		}
 	}
 	s := initial_style(kind)
 	if parent != nil {
@@ -1091,6 +1164,23 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transition_Timing_Function: s.transition_timing = v.(Anim_Ref)
 	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
 	case .Visibility:                 s.visibility = Visibility(v.(Keyword))
+	case .Box_Shadow:
+		specs := v.(Shadow_Specs)
+		em :: proc(l: Length, fs: f32) -> f32 {
+			return l.value * fs if l.unit == .Em else l.value
+		}
+		s.shadow_count = specs.count
+		for k in 0 ..< int(specs.count) {
+			sp := &specs.items[k]
+			l := sp.lengths
+			s.shadows[k] = Shadow {
+				offset = {em(l[0], fs), em(l[1], fs)},
+				blur   = em(l[2], fs),
+				spread = em(l[3], fs),
+				color  = s.color if sp.current else sp.color,
+				inset  = sp.inset,
+			}
+		}
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
@@ -1129,7 +1219,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref:
+		case Color, Global, Anim_Ref, Shadow_Specs:
 		}
 	}
 }
@@ -1206,5 +1296,6 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Transition_Timing_Function: dst.transition_timing = src.transition_timing
 	case .Transition_Delay:           dst.transition_delay = src.transition_delay
 	case .Visibility:                 dst.visibility = src.visibility
+	case .Box_Shadow:                 dst.shadows, dst.shadow_count = src.shadows, src.shadow_count
 	}
 }

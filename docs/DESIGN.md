@@ -341,17 +341,17 @@ fonts: characters Inter lacks (CJK, emoji) draw as missing-glyph boxes.
 
 Paint produces a flat draw list in physical pixels (`Draw_Rect` with
 per-corner radii, border and fill; `Draw_Glyph` alpha masks; `Draw_Clip`
-around an input's content), from the layout times a scale: 1 for
-screenshots, the window's pixel density on screen. Rects snap to whole
-pixels, border and outline widths to whole device pixels (at least 1),
-glyphs are rasterized at the scaled size. Outlines are border-only rects
-painted after the node's children.
+around an input's content; `Draw_Shadow` for box-shadows), from the layout
+times a scale: 1 for screenshots, the window's pixel density on screen.
+Rects snap to whole pixels, border and outline widths to whole device
+pixels (at least 1), glyphs are rasterized at the scaled size. Outlines are
+border-only rects painted after the node's children.
 
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
-  the whole frame is one instanced draw. Each box or glyph is a 128-byte
-  instance (with its clip rect); the shader computes the same coverage as the
+  the whole frame is one instanced draw. Each box, glyph, image or shadow is
+  a 136-byte instance (with its clip rect); the shader computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
@@ -360,6 +360,12 @@ painted after the node's children.
   frame once visible), else FIFO; frames are drawn only when something changed.
 - Both renderers composite a box's fill and border before blending, so the
   seam between them has no background bleed.
+- Shadows: a rounded box blurred by a Gaussian, computed per pixel in
+  closed form (erf across, 4 samples down within 3 sigma, the quadrant's
+  corner radius: Evan Wallace's approximation), the same code in
+  `raster.blurred_box` and the shader. Outer shadows multiply by one minus
+  the border box's coverage, inset ones by the padding box's; the ink rect
+  grows by a shadow's reach so culling keeps it.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
   alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
   hybrid laptops (~2 s). Creating a Vulkan instance loads every installed

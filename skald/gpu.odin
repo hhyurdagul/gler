@@ -23,6 +23,7 @@ NO_CLIP :: [4]f32{-1e9, -1e9, 1e9, 1e9}
 GPU_KIND_BOX :: u32(0)
 GPU_KIND_GLYPH :: u32(1)
 GPU_KIND_IMAGE :: u32(2)
+GPU_KIND_SHADOW :: u32(3)
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl.
 Gpu_Instance :: struct {
@@ -35,7 +36,7 @@ Gpu_Instance :: struct {
 	clip:        [4]f32, // x0, y0, x1, y1: pixels outside are discarded
 	kind:        u32,
 	has_border:  u32,
-	_:           [2]u32,
+	params:      [4]f32, // shadow: sigma
 }
 
 // A glyph mask to copy into the atlas before drawing.
@@ -175,6 +176,29 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
 				clip = clip,
 				kind = GPU_KIND_IMAGE,
+			})
+		case Draw_Shadow:
+			if d.opacity <= 0 || d.color[3] == 0 do continue
+			area := d.box
+			if !d.inset {
+				g := 3 * d.sigma + 1
+				area = Rect{d.shape.x - g, d.shape.y - g, d.shape.w + 2 * g, d.shape.h + 2 * g}
+			}
+			x0, y0 := math.floor(area.x), math.floor(area.y)
+			x1, y1 := math.ceil(area.x + area.w), math.ceil(area.y + area.h)
+			if x1 <= x0 || y1 <= y0 do continue
+			// inner = the shape (radii), inner_radii = the box (its radii in stroke).
+			append(out, Gpu_Instance {
+				rect = {x0, y0, x1 - x0, y1 - y0},
+				radii = raster.clamp_radii(d.radii, max(d.shape.w, 0), max(d.shape.h, 0)),
+				inner = {d.shape.x, d.shape.y, d.shape.w, d.shape.h},
+				inner_radii = {d.box.x, d.box.y, d.box.w, d.box.h},
+				fill = raster.premultiply(d.color, d.opacity),
+				stroke = raster.clamp_radii(d.box_radii, d.box.w, d.box.h),
+				clip = clip,
+				kind = GPU_KIND_SHADOW,
+				has_border = 1 if d.inset else 0,
+				params = {d.sigma, 0, 0, 0},
 			})
 		}
 	}

@@ -125,6 +125,7 @@ fallback is reported once and the declaration is skipped.
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
+| `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii. Color defaults to `currentcolor`. Not part of layout |
 | `transition` | items `[property \| all \| none] [duration] [easing] [delay]`, comma-separated | Shorthand for the four below (see Transitions) |
 | `transition-property` | `all` \| `none` \| property names, comma-separated | Which properties animate; a shorthand name covers its longhands (initial `all`) |
 | `transition-duration`, `transition-delay` | times (`200ms`, `0.2s`), comma-separated; a delay may be negative | Initial `0s` |
@@ -254,7 +255,9 @@ cycle to its length, as in CSS) and its duration plus delay is above 0.
 Changing the target mid-way starts over from what shows, with the full
 duration (CSS's reversal shortening is not done). Colors interpolate
 premultiplied; numbers and lengths interpolate when the units match
-(`auto` never does); other properties change at once. Children inherit the
+(`auto` never does); `box-shadow` lists interpolate shadow by shadow when
+they have the same count and the same `inset` ones (CSS pads the shorter
+list; Skald changes at once); other properties change at once. Children inherit the
 animated values. A node's first style, and `display: none` on either side,
 never animate. Time is the UI clock: headless it is paused, so transitions
 wait at their start until `clock step MS` or `clock settle` (see
@@ -262,7 +265,7 @@ DRIVING.md). No transition events reach the app.
 
 ## Not yet supported
 
-`animation`, `box-shadow`, `flex-wrap`, `align-content`,
+`animation`, `flex-wrap`, `align-content`,
 grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
 `text-overflow`, `transform`,

@@ -246,7 +246,6 @@ blend :: #force_inline proc(dst: ^[4]u8, src: [4]f32, cov: f32) {
 }
 
 // Scales radii down so adjacent corners never overlap (CSS rule).
-@(private)
 clamp_radii :: proc(r: [4]f32, w, h: f32) -> [4]f32 {
 	f: f32 = 1
 	if s := r[0] + r[1]; s > w do f = min(f, w / s)
@@ -274,4 +273,100 @@ coverage :: #force_inline proc(r: Rect, radii: [4]f32, px, py: f32) -> f32 {
 	outside := math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0))
 	d := min(max(dx, dy), 0) + outside - rad
 	return clamp(0.5 - d, 0, 1)
+}
+
+// A box-shadow (see fill_shadow).
+Shadow_Box :: struct {
+	shape:     Rect,   // the shadow's box before blurring
+	radii:     [4]f32,
+	sigma:     f32,    // Gaussian sigma; 0 = sharp
+	color:     [4]u8,  // straight alpha
+	opacity:   f32,
+	inset:     bool,
+	box:       Rect,   // outer: the border box, cut out; inset: the padding box, filled
+	box_radii: [4]f32,
+}
+
+// Draws a blurred rounded box: outside `box` for an outer shadow, inside it
+// (where the blurred shape is not) for an inset one. The GPU shader
+// computes the same function.
+fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
+	col := premultiply(s.color, s.opacity)
+	if col[3] <= 0 do return
+	area := s.box
+	if !s.inset {
+		g := 3 * s.sigma + 1
+		area = Rect{s.shape.x - g, s.shape.y - g, s.shape.w + 2 * g, s.shape.h + 2 * g}
+	}
+	shape_r := clamp_radii(s.radii, max(s.shape.w, 0), max(s.shape.h, 0))
+	box_r := clamp_radii(s.box_radii, s.box.w, s.box.h)
+	cx0, cy0, cx1, cy1 := drawable(c)
+	x0 := max(int(math.floor(area.x)), cx0)
+	y0 := max(int(math.floor(area.y)), cy0)
+	x1 := min(int(math.ceil(area.x + area.w)), cx1)
+	y1 := min(int(math.ceil(area.y + area.h)), cy1)
+	for y in y0 ..< y1 {
+		py := f32(y) + 0.5
+		for x in x0 ..< x1 {
+			px := f32(x) + 0.5
+			a := blurred_box(s.shape, shape_r, s.sigma, px, py)
+			if s.inset {
+				a = (1 - a) * coverage(s.box, box_r, px, py)
+			} else {
+				a *= 1 - coverage(s.box, box_r, px, py)
+			}
+			if a > 0 do blend(&c.pixels[y * c.w + x], col, a)
+		}
+	}
+}
+
+// Coverage of rounded box `r` blurred by a Gaussian of `sigma` at (px, py):
+// exact along x (erf), 4 samples within 3 sigma along y, the corner radius
+// of the quadrant the point is in (Evan Wallace's rounded-box shadow).
+blurred_box :: proc(r: Rect, radii: [4]f32, sigma, px, py: f32) -> f32 {
+	if r.w <= 0 || r.h <= 0 do return 0
+	if sigma < 0.01 do return coverage(r, radii, px, py)
+	hw, hh := r.w / 2, r.h / 2
+	qx := px - (r.x + hw)
+	qy := py - (r.y + hh)
+	corner: f32
+	if qx < 0 {
+		corner = radii[0] if qy < 0 else radii[3]
+	} else {
+		corner = radii[1] if qy < 0 else radii[2]
+	}
+	corner = min(corner, min(hw, hh))
+	lo := clamp(-3 * sigma, qy - hh, qy + hh)
+	hi := clamp(3 * sigma, qy - hh, qy + hh)
+	step := (hi - lo) / 4
+	y := lo + step / 2
+	value: f32
+	for _ in 0 ..< 4 {
+		value += shadow_x(qx, qy - y, sigma, corner, hw, hh) * gaussian(y, sigma) * step
+		y += step
+	}
+	return clamp(value, 0, 1)
+}
+
+@(private)
+shadow_x :: #force_inline proc(x, y, sigma, corner, hw, hh: f32) -> f32 {
+	delta := min(hh - corner - abs(y), 0)
+	curved := hw - corner + math.sqrt(max(0, corner * corner - delta * delta))
+	k := math.sqrt(f32(0.5)) / sigma
+	return 0.5 * (erf((x + curved) * k) - erf((x - curved) * k))
+}
+
+@(private)
+gaussian :: #force_inline proc(x, sigma: f32) -> f32 {
+	return math.exp(-(x * x) / (2 * sigma * sigma)) / (math.sqrt(f32(2 * math.PI)) * sigma)
+}
+
+// erf to about 5e-4, the approximation the shader uses too.
+@(private)
+erf :: #force_inline proc(x: f32) -> f32 {
+	s: f32 = 1 if x >= 0 else -1
+	a := abs(x)
+	y := 1 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a
+	y *= y
+	return s - s / (y * y)
 }

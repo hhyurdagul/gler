@@ -118,8 +118,8 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	ui := new_ui(`
 :root { background: #20242c; color: #e8e8e8 }
 #root { padding: 12px; gap: 8px; align-items: flex-start }
-#card { width: 180px; height: 70px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4px 24px 0 }
-#ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px }
+#card { width: 180px; height: 70px; background: #3a6ea5; border: 3px solid #f0c040; border-radius: 14px 4px 24px 0; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6), inset 0 0 6px 2px rgba(255, 255, 255, 0.5) }
+#ghost { width: 60px; height: 30px; background: #ffffff; opacity: 0.4; border-radius: 15px; box-shadow: 3px 3px 0 1px #ff4040 }
 #label { font-size: 20px }
 #list { height: 40px; width: 120px; overflow: auto; background: #303540; border: 1px solid #f0c040 }
 .row { height: 16px; flex-shrink: 0; background: #c05050; border-radius: 4px; margin: 2px }

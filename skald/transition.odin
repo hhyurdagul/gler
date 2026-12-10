@@ -57,11 +57,26 @@ Anim_List :: struct {
 Running_Transition :: struct {
 	node:     Node,
 	prop:     Prop,
-	unit:     Length_Unit,
-	from, to: [4]f32,
+	kind:     Anim_Kind,
+	from, to: Anim_Vec,
 	start:    i64, // clock ms when it starts moving (after the delay)
 	duration: i64,
 	timing:   Timing,
+}
+
+// An animated value: colors (premultiplied), numbers and lengths use the
+// first floats; box-shadow lists all of them (8 per shadow).
+@(private)
+ANIM_FLOATS :: 8 * MAX_SHADOWS
+@(private)
+Anim_Vec :: [ANIM_FLOATS]f32
+
+// What must match for two values to interpolate: a length's unit, a shadow
+// list's count and inset flags.
+@(private)
+Anim_Kind :: struct {
+	unit:  Length_Unit,
+	shape: u16,
 }
 
 // Properties that interpolate.
@@ -78,6 +93,7 @@ ANIMATABLE := [?]Prop {
 	.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
 	.Outline_Width, .Outline_Offset, .Line_Height,
 	.Top, .Right, .Bottom, .Left,
+	.Box_Shadow,
 }
 
 // A running clock redraws transitions this often (ms).
@@ -366,17 +382,59 @@ ease :: proc(t: Timing, x: f32) -> f32 {
 
 // The value of a running transition at clock `now`.
 @(private)
-transition_value :: proc(r: ^Running_Transition, now: i64) -> [4]f32 {
+transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
 	if now <= r.start do return r.from
 	if r.duration <= 0 || now >= r.start + r.duration do return r.to
 	e := ease(r.timing, f32(now - r.start) / f32(r.duration))
 	return r.from + (r.to - r.from) * e
 }
 
-// A property's animatable value: colors premultiplied 0..1, numbers and
-// lengths in [0]. ok = false when it cannot interpolate (auto lengths).
+// A property's animatable value. ok = false when it cannot interpolate
+// (auto lengths).
 @(private)
-anim_get :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool) {
+anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
+	if p == .Box_Shadow {
+		// Per shadow: x, y, blur, spread, then the color premultiplied.
+		// Lists interpolate when their counts and inset flags match.
+		kind.shape = u16(s.shadow_count)
+		for k in 0 ..< int(s.shadow_count) {
+			sh := s.shadows[k]
+			a := f32(sh.color[3]) / 255
+			b := 8 * k
+			v[b], v[b + 1], v[b + 2], v[b + 3] = sh.offset.x, sh.offset.y, sh.blur, sh.spread
+			v[b + 4], v[b + 5], v[b + 6], v[b + 7] = f32(sh.color[0]) / 255 * a, f32(sh.color[1]) / 255 * a, f32(sh.color[2]) / 255 * a, a
+			if sh.inset do kind.shape |= 1 << u16(8 + k)
+		}
+		return v, kind, true
+	}
+	v4: [4]f32
+	v4, kind.unit, ok = anim_get4(s, p)
+	v[0], v[1], v[2], v[3] = v4[0], v4[1], v4[2], v4[3]
+	return
+}
+
+@(private)
+anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
+	if p == .Box_Shadow {
+		for k in 0 ..< int(s.shadow_count) {
+			b := 8 * k
+			a := clamp(v[b + 7], 0, 1)
+			c: Color
+			if a > 0 {
+				for ch in 0 ..< 3 do c[ch] = u8(clamp(v[b + ch + 4] / a, 0, 1) * 255 + 0.5)
+				c[3] = u8(a * 255 + 0.5)
+			}
+			s.shadows[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = s.shadows[k].inset}
+		}
+		return
+	}
+	anim_set4(s, p, {v[0], v[1], v[2], v[3]}, kind.unit)
+}
+
+// The value of the properties that fit four floats: colors premultiplied
+// 0..1, numbers and lengths in [0].
+@(private)
+anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool) {
 	color :: proc(c: Color) -> [4]f32 {
 		a := f32(c[3]) / 255
 		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
@@ -438,7 +496,7 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool)
 }
 
 @(private)
-anim_set :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
+anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	color :: proc(v: [4]f32) -> Color {
 		a := clamp(v[3], 0, 1)
 		if a <= 0 do return {}
@@ -545,23 +603,23 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 	}
 	now := clock_ms(ui)
 	for p in ANIMATABLE {
-		target, unit, ok := anim_get(s, p)
+		target, kind, ok := anim_get(s, p)
 		k := find_transition(ui, i, p)
-		prev: [4]f32
-		prev_unit: Length_Unit
+		prev: Anim_Vec
+		prev_kind: Anim_Kind
 		prev_ok: bool
 		if k >= 0 {
-			prev, prev_unit, prev_ok = ui.transitions[k].to, ui.transitions[k].unit, true
+			prev, prev_kind, prev_ok = ui.transitions[k].to, ui.transitions[k].kind, true
 		} else {
-			prev, prev_unit, prev_ok = anim_get(&old, p)
+			prev, prev_kind, prev_ok = anim_get(&old, p)
 		}
-		if ok && prev_ok && prev == target && prev_unit == unit {
+		if ok && prev_ok && prev == target && prev_kind == kind {
 			if k < 0 do continue
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
 				drop_transition(ui, k) // done: the target shows
 			} else {
-				anim_set(s, p, transition_value(r, now), unit)
+				anim_set(s, p, transition_value(r, now), kind)
 			}
 			continue
 		}
@@ -569,11 +627,11 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 		from := prev
 		if k >= 0 do from = transition_value(&ui.transitions[k], now)
 		duration, delay, timing, has := transition_for(ui, s, p)
-		if !has || !ok || !prev_ok || prev_unit != unit {
+		if !has || !ok || !prev_ok || prev_kind != kind {
 			if k >= 0 do drop_transition(ui, k)
 			continue
 		}
-		r := Running_Transition{node = handle(ui, i), prop = p, unit = unit, from = from, to = target, start = now + delay, duration = duration, timing = timing}
+		r := Running_Transition{node = handle(ui, i), prop = p, kind = kind, from = from, to = target, start = now + delay, duration = duration, timing = timing}
 		if k >= 0 {
 			ui.transitions[k] = r
 		} else {
@@ -581,7 +639,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 			append(&ui.transitions, r)
 			n.transitions += 1
 		}
-		anim_set(s, p, transition_value(&r, now), unit)
+		anim_set(s, p, transition_value(&r, now), kind)
 	}
 }
 
