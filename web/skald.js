@@ -59,7 +59,8 @@ async function runSkald(wasmPath) {
 	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
 		OPTION = 11, TAB = 13, SLIDER = 19;
 	// A11y_States bits and A11y_Action values.
-	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128;
+	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
+		INERT = 1024;
 	const ACTIVATE = 0, FOCUS = 1;
 	// The mirror's nodes by node index: {i, g (the node's gen), el, text (its
 	// text node), role, states, name, description, value, bounds, now, min,
@@ -206,8 +207,14 @@ async function runSkald(wasmPath) {
 			size = [e.bounds[2], e.bounds[3]];
 			return;
 		}
-		attr(el, "tabindex", s & FOCUSABLE ? "-1" : null);
+		// A slider's <input> is focusable of itself: kept out of the page's
+		// Tab order (Skald's own keys move focus) and off while disabled.
+		attr(el, "tabindex", s & FOCUSABLE || role === SLIDER ? "-1" : null);
+		// Behind an open modal dialog: out of the accessibility tree and of
+		// focus (a slider's <input> would take focus otherwise).
+		attr(el, "inert", s & INERT ? "" : null);
 		if (role === SLIDER) {
+			el.disabled = !!(s & DISABLED);
 			el.min = e.min;
 			el.max = e.max;
 			el.step = e.step > 0 ? e.step : "any";
@@ -252,6 +259,13 @@ async function runSkald(wasmPath) {
 			attr(field.el, "aria-hidden", null);
 			for (const name of ["role", "aria-label", "aria-description", "aria-multiline"]) attr(ime, name, null);
 			attr(ime, "aria-hidden", "true");
+			// Back to the container, which is never inert: left beside the
+			// field, it could end up behind an open dialog and refuse focus.
+			if (ime.parentNode !== mirror && !composing) {
+				const had = document.activeElement === ime;
+				mirror.appendChild(ime);
+				if (had) ime.focus({ preventScroll: true });
+			}
 			field = null;
 		}
 		if (!e) {
@@ -342,7 +356,8 @@ async function runSkald(wasmPath) {
 	// until it ends; then (and for plain typing) the text is typed in. The
 	// textarea holds the field's text (restore): edits that are not typing
 	// (a replacement, a soft keyboard's deletion, assistive technology
-	// setting the value) set the field's whole text. After each, the textarea
+	// setting the value) give the field the textarea's text and caret
+	// (Skald replaces only the part that differs). After each, the textarea
 	// goes back to what Skald has (the exports bring the mirror up to date).
 	ime.addEventListener("compositionstart", () => {
 		composing = true;
@@ -365,7 +380,8 @@ async function runSkald(wasmPath) {
 		if (e.inputType === "insertText") {
 			if (e.data) exports.skald_text(put(e.data));
 		} else if (!/Composition/.test(e.inputType ?? "") && ime.value !== field.value) {
-			exports.skald_a11y_set_text(field.i, field.g, put(ime.value));
+			const caret = ime.selectionDirection === "backward" ? ime.selectionStart : ime.selectionEnd;
+			exports.skald_a11y_set_text(field.i, field.g, put(ime.value), encoder.encode(ime.value.slice(0, caret)).length);
 		}
 		restore();
 	});

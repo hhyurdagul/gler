@@ -44,8 +44,12 @@ smoke: counter todo widgets
 # with clang; odin.js and wgpu.js come from Odin's root.
 WEB := $(BUILD)/web
 WASM_FLAGS := -target:js_wasm32 -o:size -extra-linker-flags:"--export-table --import-memory --initial-memory=16777216 --max-memory=1073741824"
+# skald/shape_kbts_web.odin links this object by a fixed path (Odin's foreign
+# import paths are literal), so it lives in build/web whatever BUILD is.
+KBTS_WASM := build/web/kb_text_shape.wasm.o
 
-web: $(WEB)/kb_text_shape.wasm.o
+web: $(KBTS_WASM)
+	@mkdir -p $(WEB)
 	cp web/index.html web/skald.js $(WEB)/
 	cp $(ODIN_ROOT)core/sys/wasm/js/odin.js $(ODIN_ROOT)vendor/wgpu/wgpu.js $(WEB)/
 	chmod u+w $(WEB)/*.js
@@ -53,8 +57,8 @@ web: $(WEB)/kb_text_shape.wasm.o
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
 
-$(WEB)/kb_text_shape.wasm.o: web/kb_text_shape_wasm.c
-	@mkdir -p $(WEB)
+$(KBTS_WASM): web/kb_text_shape_wasm.c
+	@mkdir -p $(dir $@)
 	clang --target=wasm32 -O2 -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
 
 clean:

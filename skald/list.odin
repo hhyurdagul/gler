@@ -65,14 +65,14 @@ scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 	k := clamp(index, 0, st.count - 1)
 	top := f32(k) * st.row_height
 	view := list_view_height(ui, i)
-	old := ui.nodes[i].scroll.y
-	next := old
-	if top < old {
-		next = top
-	} else if top + st.row_height > old + view {
-		next = top + st.row_height - view
+	axis := list_axis(ui, i)
+	to := ui.nodes[i].scroll
+	if top < to[axis] {
+		to[axis] = top
+	} else if top + st.row_height > to[axis] + view {
+		to[axis] = top + st.row_height - view
 	}
-	if !scroll_programmatic(ui, i, {ui.nodes[i].scroll.x, next}) do return false
+	if !scroll_programmatic(ui, i, to) do return false
 	update(ui)
 	return true
 }
@@ -84,11 +84,21 @@ list_state :: proc(ui: ^UI, i: u32, loc := #caller_location) -> ^List_State {
 	return st
 }
 
-// Height of the list's content box: the rows it shows.
+// The physical axis a list's rows stack along: its block axis (x in
+// vertical writing, where its scroll offset counts from the first row:
+// scroll.odin, scroll_sign).
+@(private)
+list_axis :: proc(ui: ^UI, i: u32) -> int {
+	return 0 if is_vertical(ui.nodes[i].style.writing_mode) else 1
+}
+
+// Length of the list's content box along its rows: the rows it shows.
 @(private)
 list_view_height :: proc(ui: ^UI, i: u32) -> f32 {
 	pad := ui.nodes[i].style.padding
-	return max(0, padding_box(ui, i).h - pad[0] - pad[2])
+	pb := padding_box(ui, i)
+	if list_axis(ui, i) == 0 do return max(0, pb.w - pad[1] - pad[3])
+	return max(0, pb.h - pad[0] - pad[2])
 }
 
 // After layout: removes rows that left the view and builds the ones that
@@ -100,7 +110,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 	for li, &st in ui.lists {
 		if hidden(ui, li) do continue
 		rh := max(st.row_height, 1)
-		top := ui.nodes[li].scroll.y
+		top := ui.nodes[li].scroll[list_axis(ui, li)]
 		first := clamp(int(top / rh) - LIST_OVERSCAN, 0, st.count)
 		last := clamp(int(math.ceil((top + list_view_height(ui, li)) / rh)) + LIST_OVERSCAN, first, st.count)
 		if first == st.first && last == st.last && !st.stale do continue

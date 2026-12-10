@@ -153,6 +153,7 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	s := &ui.nodes[i].style
 	edges := edge_sum(s)
 	nat := [2]f32{f32(p.w), f32(p.h)}
+	if ui.vertical_inner != 0 do nat = nat.yx // laid out in a vertical box's logical axes
 	explicit := s.aspect_ratio > 0 && !s.aspect_auto
 	if axis == 0 {
 		if _, has_w := resolve(s.width, -1); !has_w {

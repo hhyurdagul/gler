@@ -65,6 +65,7 @@ set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_lo
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
 	ui.nodes[i].caret = i32(rune_start(text, clamp(caret, 0, len(text))))
 	ui.last_edit = .None
+	ui.caret_goal = -1
 	ui.dirty += {.Paint}
 }
 
@@ -77,20 +78,30 @@ focused_input :: proc(ui: ^UI) -> u32 {
 
 // Where the IME composes for the focused field: its content box (x, y,
 // w, h) and the caret's x in it, window px; `active` false with no field
-// focused. A textarea gives the caret's line instead of its box.
+// focused. A textarea gives the caret's line instead of its box; vertical
+// text gives the caret itself, its x 0 (the IME shows its candidates
+// after the caret, below the area).
 @(private)
 ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	i := focused_input(ui)
 	if i == 0 do return
-	c := input_content(ui, i)
+	line := input_content(ui, i) // logical, in a vertical field's frame
 	text, caret := display_text(ui, i)
+	x: f32
 	if ui.nodes[i].kind == .Textarea {
 		lines, line_h := text_lines(ui, i)
 		l := lines[line_of(lines, caret)]
-		return {i32(c.x), i32(l.y), i32(c.w), i32(line_h), i32(line_x(ui, i, text, l, caret) - c.x)}, true
+		line.y, line.h = l.y, line_h
+		x = line_x(ui, i, text, l, caret)
+	} else {
+		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
 	}
-	cursor := input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
-	return {i32(c.x), i32(c.y), i32(c.w), i32(c.h), i32(cursor)}, true
+	if f, vertical := frame_of(ui, i, 1); vertical {
+		top := line.y if ui.nodes[i].kind == .Textarea else f.band0
+		r := vmap_rect(&f, {x, top, 1, f.lh})
+		return {i32(r.x), i32(r.y), i32(r.w), i32(r.h), 0}, true
+	}
+	return {i32(line.x), i32(line.y), i32(line.w), i32(line.h), i32(x - line.x)}, true
 }
 
 @(private)
@@ -112,9 +123,10 @@ clear_undo :: proc(ui: ^UI) {
 }
 
 // Editing keys of the focused input. Returns true when the key was used, so
-// it does not reach the app.
+// it does not reach the app. In vertical text the arrows move as they
+// point on screen (logical_arrow).
 @(private)
-edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
+edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	text := ui.nodes[i].text
 	caret := int(ui.nodes[i].caret)
 	anchor := int(ui.nodes[i].anchor)
@@ -122,6 +134,7 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	shift := .Shift in mods
 	word := WORD_MOD in mods
 	others := mods - {.Shift, WORD_MOD}
+	key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
 
 	#partial switch key {
 	case .Left, .Right:
@@ -260,7 +273,7 @@ move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
 	case k + dir >= len(lines): target = len(text)
 	case:
 		l := lines[k + dir]
-		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify), line_end_offset(text, lines, k + dir))
+		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k + dir))
 	}
 	move_caret(ui, i, target, extend)
 	ui.caret_goal = x
@@ -430,24 +443,26 @@ line_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, justify: f32 = 0) -> Sha
 }
 
 // The caret's x at text[offset] in logical px at the node's font, shaped
-// (`text` is one line; bidi runs as they show; spaces `justify` px wider).
+// (`text` is one line; bidi runs as they show; spaces `justify` px wider;
+// shown with the hyphen it ends in when `hyphen`, shown_line).
 @(private)
-input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 0) -> f32 {
+input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 0, hyphen := false) -> f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
-	return shape(ui, face, text, line_opts(ui, face, s, justify)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
+	return shape(ui, face, shown_line(ui, i, text, hyphen), line_opts(ui, face, s, justify)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
 // The x spans (logical px from the line's start, left to right, merged)
-// that text[from:to] of one line covers as it shows: one span for
-// left-to-right text, more where bidi reorders it.
+// that text[from:to] of one line covers as it shows (with its hyphen when
+// `hyphen`): one span for left-to-right text, more where bidi reorders it.
 @(private)
-text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int, justify: f32 = 0) -> [][2]f32 {
+text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false) -> [][2]f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
+	a, b := clamp(from, 0, len(text)), clamp(to, 0, len(text))
+	line := shown_line(ui, i, text, hyphen)
 	sh := shape(ui, face, line, line_opts(ui, face, s, justify))
-	a, b := clamp(from, 0, len(line)), clamp(to, 0, len(line))
 	out := make([dynamic][2]f32, context.temp_allocator)
 	if a >= b do return out[:]
 	if sh.rtl == nil {
@@ -474,13 +489,15 @@ text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int, justify: f32 = 
 	return out[:]
 }
 
-// Byte offset of the grapheme boundary in `line` whose caret is nearest to
-// `x` (from the line's start).
+// Byte offset of the grapheme boundary in `text` (one line, shown with its
+// hyphen when `hyphen`) whose caret is nearest to `x` (from the line's
+// start).
 @(private)
-nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32, justify: f32 = 0) -> int {
+nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false) -> int {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
+	line := shown_line(ui, i, text, hyphen)
 	carets := shape(ui, face, line, line_opts(ui, face, s, justify)).carets
 	bounds := grapheme_bounds(line)
 	best, best_d := 0, max(f32)
@@ -488,7 +505,7 @@ nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32, justify: f32 = 0) 
 		if !bounds[p] do continue
 		if d := abs(carets[p] * scale - x); d <= best_d do best, best_d = p, d // a tie: the later one
 	}
-	return best
+	return min(best, len(text)) // the hyphen's far side is the line's end
 }
 
 // Byte offset in the node's text nearest to window point `window_pos`. Past
@@ -506,16 +523,14 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
 		if runs := node_runs(ui, i); runs != nil {
-			// The nearest grapheme edge, in the node's own text.
-			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
-			bounds := grapheme_bounds(text[l.start:l.end])
-			best, dist := 0, max(f32)
-			for p in 0 ..= l.end - l.start do if bounds[p] || p == 0 || p == l.end - l.start {
-				if d := abs(ex[p] - (pos.x - l.x)); d < dist do best, dist = p, d
-			}
-			return clamp(min(l.start + best, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0, len(ui.nodes[i].text))
+			// The nearest caret in the node's own text as the line shows
+			// it; a line without it is before or after it.
+			pieces, _ := run_pieces(ui, i, text, l, runs)
+			at = l.start
+			if p := own_piece(ui, i, pieces, runs); p != nil do at = p.lo + min(nearest_offset(ui, i, p.str, pos.x - p.x, l.justify), p.hi - p.lo)
+			return clamp(min(at, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0, len(ui.nodes[i].text))
 		}
-		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify), line_end_offset(text, lines, k))
+		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))
 	}
 	return min(at, len(ui.nodes[i].text)) // an IME composition is not part of the value
 }

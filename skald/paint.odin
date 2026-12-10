@@ -628,11 +628,13 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		if runs != nil {
-			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
-			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + ex[from - l.start], l.y, ex[to - l.start] - ex[from - l.start], line_h}, scale)), fill = bg, opacity = opacity})
+			pieces, _ := run_pieces(ui, i, text, l, runs)
+			if p := own_piece(ui, i, pieces, runs); p != nil do for sp in text_spans(ui, i, p.str, from - p.lo, to - p.lo, l.justify) {
+				append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
+			}
 			continue
 		}
-		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify) {
+		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
 			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
 	}
@@ -668,16 +670,20 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		if runs != nil {
-			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
-			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + ex[from - l.start], l.y, ex[to - l.start] - ex[from - l.start], line_h}, scale))))
-			paint_runs_line(ui, i, text, l, runs, opacity, scale, out, fg)
-			pop_clip(out, ps)
+			pieces, _ := run_pieces(ui, i, text, l, runs)
+			p := own_piece(ui, i, pieces, runs)
+			if p == nil do continue
+			for sp in text_spans(ui, i, p.str, from - p.lo, to - p.lo, l.justify) {
+				push_clip(out, ps, vclip(ui, snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, fg)
+				pop_clip(out, ps)
+			}
 			continue
 		}
-		line := text[l.start:l.end]
+		line := shown_line(ui, i, text[l.start:l.end], l.hyphen)
 		lrun := run
 		lrun.opts = line_opts(ui, face, s, l.justify)
-		for sp in text_spans(ui, i, line, from - l.start, to - l.start, l.justify) {
+		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
 			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
 			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
@@ -736,22 +742,30 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	// All lines' shadows first: they paint under all of the text.
 	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
 		for l, k in lines {
+			// More text follows line-clamp's last line: it ends in "…"
+			// (after its hanging spaces, as Chromium; within its room,
+			// placed as the line was). With text-overflow, a line wider
+			// than its room does, from the room's left.
+			last := clamped && k == len(lines) - 1
+			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+			overflows := !last && cut && l.width > room + 0.5
 			if runs != nil {
 				// Generated runs paint run by run (runs.odin).
-				if pass == 1 do paint_runs_line(ui, i, text, l, runs, opacity, scale, out)
+				if pass == 0 do continue
+				pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
+				dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
+				for &p in pieces do p.x += dx
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
 				continue
 			}
-			line, x, w := text[l.start:l.end], l.x, l.width
+			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width
 			lrun := run
 			lrun.opts = line_opts(ui, face, s, l.justify)
-			if l.hyphen && !(clamped && k == len(lines) - 1) do line = strings.concatenate({line, hyphen_text(face)}, context.temp_allocator)
-			if clamped && k == len(lines) - 1 {
-				// More text follows: the line ends in "…" (after its
-				// hanging spaces, as Chromium; within its room).
-				line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+			if last {
 				line = ellipsize(ui, face, s.font_size, line, line_room, lrun.opts)
 				w = line_width(ui, face, font_scale, line, lrun.opts)
-			} else if cut && l.width > room + 0.5 {
+				x = l.x + (l.width - w) * l.align
+			} else if overflows {
 				line, x = ellipsize(ui, face, s.font_size, line, room, lrun.opts), left
 				w = line_width(ui, face, font_scale, line, lrun.opts)
 			}
@@ -778,14 +792,29 @@ paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, 
 		sh := s.text_shadows[k]
 		if sh.color[3] == 0 do continue
 		d := sh.offset * scale
-		if ui.vframe != nil do d = vunmap_offset(ui.vframe, d) // the offset is the window's
+		// The offset is the window's: vertical text paints at its place in
+		// the frame, moved in the window (paint_line by f.shift, the
+		// decorations by vshift_cmds), the band each line flips in staying
+		// its own.
+		f := ui.vframe
+		at := d if f == nil else [2]f32{}
 		for &t, j in tinted {
 			t = decos[j]
 			if t.color[3] > 0 do t.color = sh.color
 		}
-		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, false, out)
-		paint_line(ui, face_index, s.font_size * scale, line, x0 + d.x, baseline + d.y, sh.color, opacity, out, run, sh.blur * scale / 2, shadow = true)
-		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, true, out)
+		mark := len(out)
+		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, false, out)
+		if f != nil {
+			vshift_cmds(f, out[mark:], d)
+			f.shift = d
+		}
+		paint_line(ui, face_index, s.font_size * scale, line, x0 + at.x, baseline + at.y, sh.color, opacity, out, run, sh.blur * scale / 2, shadow = true)
+		mark = len(out)
+		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, true, out)
+		if f != nil {
+			vshift_cmds(f, out[mark:], d)
+			f.shift = {}
+		}
 	}
 }
 
@@ -848,13 +877,13 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				// descent), its vertical advance running down from where
 				// its advance starts.
 				a, d := math.round(face.ascent * font_scale), math.round(-face.descent * font_scale)
-				center := vmap(f, 0, (baseline - (a - d) / 2) / f.scale).x * f.scale
-				top := vmap(f, (x + g.x * font_scale) / f.scale, 0).y * f.scale
+				center := vmap(f, 0, (baseline - (a - d) / 2) / f.scale).x * f.scale + f.shift.x
+				top := vmap(f, (x + g.x * font_scale) / f.scale, 0).y * f.scale + f.shift.y
 				gs := gf.em_scale * size
 				pen_x = center - glyph_h_advance(gf, u16(g.id), gs) / 2 + g.offset.x * font_scale
 				pen_y = top + vertical_advance(gf, u16(g.id), gs) * gs * upright_baseline(gf) - g.offset.y * font_scale
 			} else {
-				p := vmap(f, pen_x / f.scale, pen_y / f.scale) * f.scale
+				p := vmap(f, pen_x / f.scale, pen_y / f.scale) * f.scale + f.shift
 				pen_x, pen_y = p.x, p.y
 			}
 		}

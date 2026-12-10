@@ -21,14 +21,16 @@ Scroll_Drag :: struct {
 
 // Where node `i` scrolls along `axis`: offset, limit, viewport length and the
 // box its bar lives in. `has` is false when it does not scroll there (or
-// never shows a bar: overflow hidden, an input).
+// never shows a bar: overflow hidden, an input). A textarea's text scrolls
+// along its block axis (x in vertical writing); its offset and limit count
+// from the start of its content (see scroll_sign).
 @(private)
 scroll_state :: proc(ui: ^UI, i: u32, axis: int) -> (offset, limit, view: f32, box: Rect, has: bool) {
 	n := &ui.nodes[i]
 	if n.kind == .Textarea {
-		if axis != 1 do return
+		if axis != textarea_axis(ui, i) do return
 		line_h := node_line_height(ui, i)
-		c := input_content(ui, i)
+		c := input_content(ui, i) // logical: c.h runs along the block axis
 		limit = max(0, f32(max(n.line_count, 1)) * line_h - c.h)
 		return n.text_scroll.y, limit, c.h, padding_box(ui, i), limit > 0
 	}
@@ -80,6 +82,7 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 	if limit > 0 {
 		thumb_len = clamp(length * view / (view + limit), min(SCROLLBAR_MIN_THUMB, length), length)
 		pos = (length - thumb_len) * offset / limit
+		if scroll_sign(ui, i)[axis] < 0 do pos = length - thumb_len - pos // the content starts at the far end
 	}
 	thumb = track
 	if axis == 1 {
@@ -124,6 +127,7 @@ scrollbar_press :: proc(ui: ^UI, window_pos: [2]f32) -> bool {
 	} else {
 		offset, _, view, _, _ := scroll_state(ui, node, axis)
 		step := view * 0.9
+		if scroll_sign(ui, node)[axis] < 0 do step = -step
 		set_scroll_offset(ui, node, axis, offset - step if pos[axis] < thumb_start else offset + step)
 	}
 	ui.dirty += {.Paint}
@@ -141,11 +145,13 @@ scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 	track_start, track_len := track.y if d.axis == 1 else track.x, track.h if d.axis == 1 else track.w
 	thumb_len := thumb.h if d.axis == 1 else thumb.w
 	if track_len <= thumb_len do return
-	set_scroll_offset(ui, d.node, d.axis, (pos[d.axis] - d.grab - track_start) / (track_len - thumb_len) * limit)
+	at := (pos[d.axis] - d.grab - track_start) / (track_len - thumb_len) * limit
+	set_scroll_offset(ui, d.node, d.axis, limit - at if scroll_sign(ui, d.node)[d.axis] < 0 else at)
 }
 
 // Dragging a text selection past the edge of a textarea or a scroll
-// container scrolls it toward the pointer (on each pointer move).
+// container scrolls it toward the pointer (on each pointer move), along a
+// textarea's block axis, a container's y.
 @(private)
 autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	scroller := i if ui.nodes[i].kind == .Textarea else 0
@@ -158,14 +164,16 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		}
 	}
 	if scroller == 0 do return
+	axis := textarea_axis(ui, i) if scroller == i else 1
 	box := padding_box(ui, scroller)
 	lp := to_local(ui, scroller, pos)
+	start, size := span(box, axis)
 	over: f32
-	if lp.y < box.y do over = lp.y - box.y
-	if lp.y > box.y + box.h do over = lp.y - (box.y + box.h)
+	if lp[axis] < start do over = lp[axis] - start
+	if lp[axis] > start + size do over = lp[axis] - (start + size)
 	if over == 0 do return
-	offset, _, _, _, _ := scroll_state(ui, scroller, 1)
-	set_scroll_offset(ui, scroller, 1, offset + clamp(over, -WHEEL_STEP, WHEEL_STEP))
+	offset, _, _, _, _ := scroll_state(ui, scroller, axis)
+	set_scroll_offset(ui, scroller, axis, offset + clamp(over * scroll_sign(ui, scroller)[axis], -WHEEL_STEP, WHEEL_STEP))
 	update(ui)
 	select_drag(ui, i, pos)
 }

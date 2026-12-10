@@ -32,12 +32,12 @@ main :: proc() {
 		sk.tabs({"Controls", "List", "About"}, {
 			sk.col(id = "controls", children = {
 				sk.row(class = "field", children = {
-					sk.text("Volume", class = "label"),
+					sk.text("Volume", id = "volume-label", class = "label"),
 					sk.slider(40, id = "volume"),
 					sk.text("40", id = "volume-value"),
 				}),
 				sk.row(class = "field", children = {
-					sk.text("Size", class = "label"),
+					sk.text("Size", id = "size-label", class = "label"),
 					sk.radio_group(SIZES, selected = 1, id = "size"),
 				}),
 				sk.text("Medium, volume 40", id = "summary"),
@@ -51,14 +51,18 @@ main :: proc() {
 		}, id = "tabs"),
 	}))
 	sk.mount(ui, sk.dialog(id = "confirm", children = {
-		sk.text("Reset the controls?", class = "title"),
+		sk.text("Reset the controls?", id = "confirm-title", class = "title"),
 		sk.text("Volume goes back to 40 and size to Medium."),
 		sk.row(class = "actions", children = {
 			sk.button("Cancel", Msg.Cancel, id = "cancel"),
 			sk.button("Reset", Msg.Reset, id = "confirm-reset", class = "primary"),
 		}),
 	}))
-
+	// The slider, the radio group and the dialog are named by the text
+	// beside them, for assistive technology.
+	sk.set_labelled_by(ui, sk.find(ui, "volume"), sk.find(ui, "volume-label"))
+	sk.set_labelled_by(ui, sk.find(ui, "size"), sk.find(ui, "size-label"))
+	sk.set_labelled_by(ui, sk.find(ui, "confirm"), sk.find(ui, "confirm-title"))
 	app := App {
 		volume       = sk.find(ui, "volume"),
 		volume_value = sk.find(ui, "volume-value"),

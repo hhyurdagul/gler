@@ -395,15 +395,15 @@ BLEND_OPTIONS := []Keyword_Option {
 	{"luminosity", u8(raster.Blend_Mode.Luminosity)},
 	{"plus-lighter", u8(raster.Blend_Mode.Plus_Lighter)},
 }
-// block and inline are vertical and horizontal in horizontal writing.
+// block and inline follow the box's writing mode (resize.odin: resize_axes).
 @(private)
 RESIZE_OPTIONS := []Keyword_Option {
 	{"none", u8(Resize.None)},
 	{"both", u8(Resize.Both)},
 	{"horizontal", u8(Resize.Horizontal)},
 	{"vertical", u8(Resize.Vertical)},
-	{"block", u8(Resize.Vertical)},
-	{"inline", u8(Resize.Horizontal)},
+	{"block", u8(Resize.Block)},
+	{"inline", u8(Resize.Inline)},
 }
 @(private)
 SCROLL_BEHAVIOR_OPTIONS := []Keyword_Option{{"auto", u8(Scroll_Behavior.Auto)}, {"smooth", u8(Scroll_Behavior.Smooth)}}

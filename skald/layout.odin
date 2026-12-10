@@ -69,6 +69,16 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 		// x0..x1 below).
 		grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
 	}
+	if shows_text(n.kind) && has_runs(ui, i) && n.pseudo != nil {
+		// Inline ::before/::after boxes (runs.odin): their text shadows, and
+		// their padding and borders, which paint past the line box on its
+		// block sides.
+		for ps, k in ([2]^Style{&n.pseudo.style[.Before], &n.pseudo.style[.After]}) {
+			if !n.gen_inline[k] do continue
+			for sh in ps.text_shadows[:ps.text_shadow_count] do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
+			for j in 0 ..< 4 do grow = max(grow, ps.padding[j] + ps.border_width[j] + INK_SLACK)
+		}
+	}
 	x0, y0, x1, y1 := r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow
 	if shows_text(n.kind) {
 		// Alignment may push overflowing text either way.
@@ -406,7 +416,7 @@ Flex_Item :: struct {
 arrange :: proc(ui: ^UI, i: u32, axis: int) {
 	if i != ui.vertical_inner && is_ortho_root(ui, i) {
 		// Its box is set; it lays out its subtree once its height is.
-		if axis == 1 do layout_vertical(ui, i, 0, true)
+		if axis == 1 do layout_vertical(ui, i, true)
 		return
 	}
 	s := &ui.nodes[i].style

@@ -279,3 +279,22 @@ text_nodes_can_be_selected_and_copied :: proc(t: ^testing.T) {
 	sk.set_text(ui, sk.find(ui, "code"), "XYZ")
 	testing.expect(t, !strings.contains(tree(ui), "selection="))
 }
+
+// Up/Down remember the caret's x within one field only: a field focused
+// next starts from its own caret.
+@(test)
+caret_goal_resets_with_focus :: proc(t: ^testing.T) {
+	ui := new_ui(`textarea { width: 200px; height: 80px }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.textarea(value = "0123456789\n0123456789", id = "a"), sk.textarea(value = "ab\nabcdefghij", id = "b")}))
+	sk.update(ui)
+	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	sk.focus(ui, a)
+	sk.set_selection(ui, a, 21, 21)
+	sk.key_down(ui, .Up) // remembers the x of column 10
+	sk.focus(ui, b)
+	sk.set_selection(ui, b, 0, 0)
+	sk.key_down(ui, .Down)
+	caret, _ := sk.selection(ui, b)
+	testing.expect_value(t, caret, 3) // column 0 of the second line
+}

@@ -40,7 +40,7 @@ A11y_Backend :: struct {
 	bus:       Dbus_Conn,
 	call:      u32,       // the connection step's call in flight
 	listing:   u32,       // ...and the call for the registered event listeners
-	listeners: int,       // event listeners the registry knows of: no events without
+	listeners: map[string]int, // events registered, by listener's bus name (keys in ui.allocator): no events without
 	desktop:   [2]string, // the registry's desktop (bus name, path): the root's parent
 	app_id:    i32,       // the registry's id for the app
 	locale:    string,
@@ -83,7 +83,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 	case .Off:
 		a11y_start(ui)
 	case .Ready:
-		if b.listeners == 0 do return
+		if len(b.listeners) == 0 do return
 		a11y_refresh(ui)
 		a11y_window_events(ui)
 		if !dbus_flush(&b.bus) {
@@ -182,6 +182,8 @@ a11y_stop :: proc(ui: ^UI) {
 	dbus_close(&b.session)
 	dbus_close(&b.bus)
 	virtual.arena_destroy(&b.arena)
+	for k in b.listeners do delete(k, ui.allocator)
+	delete(b.listeners)
 	delete(b.desktop[0], ui.allocator)
 	delete(b.desktop[1], ui.allocator)
 	delete(b.locale, ui.allocator)
@@ -235,7 +237,7 @@ a11y_poll_bus :: proc(ui: ^UI) {
 		switch m.type {
 		case .Method_Call:                 a11y_call(ui, &m)
 		case .Method_Return, .Error:       a11y_reply(ui, &m)
-		case .Signal:                      a11y_signal(b, &m)
+		case .Signal:                      a11y_signal(ui, &m)
 		case .Invalid:
 		}
 	}
@@ -283,27 +285,68 @@ a11y_reply :: proc(ui: ^UI, m: ^Dbus_Message) {
 		b.desktop = {clone(name, ui.allocator), clone(path, ui.allocator)}
 		b.link = .Ready
 	case b.listing != 0 && m.reply_serial == b.listing:
-		// a(ss): one entry per listener and event (newer registries add fields).
+		// a(ss): one entry per listener and event, its bus name first
+		// (newer registries add fields).
 		b.listing = 0
-		if m.type != .Method_Return || !strings.has_prefix(m.signature, "a") || dbus_sig_len(m.signature) != len(m.signature) do return
+		if m.type != .Method_Return || !strings.has_prefix(m.signature, "a(s") || dbus_sig_len(m.signature) != len(m.signature) do return
 		elem := m.signature[1:]
-		end := dbus_r_array(&m.body, dbus_alignment(elem))
-		n := 0
+		end := dbus_r_array(&m.body, 8)
+		a11y_listeners_clear(ui)
 		for m.body.ok && m.body.pos < end {
-			dbus_r_skip(&m.body, elem)
-			n += 1
+			dbus_r_align(&m.body, 8)
+			a11y_listener_add(ui, dbus_r_str(&m.body))
+			for rest := elem[2:len(elem) - 1]; len(rest) > 0 && m.body.ok; {
+				n := dbus_sig_len(rest)
+				dbus_r_skip(&m.body, rest[:n])
+				rest = rest[n:]
+			}
 		}
-		if m.body.ok do b.listeners = n
+	}
+}
+
+// The registry's news of event listeners. It deregisters every event of a
+// listener (event "") whenever any client leaves the bus, so listeners are
+// counted by bus name.
+@(private)
+a11y_signal :: proc(ui: ^UI, m: ^Dbus_Message) {
+	if m.interface != ATSPI_REGISTRY || !strings.has_prefix(m.signature, "ss") do return
+	bus := dbus_r_str(&m.body)
+	event := dbus_r_str(&m.body)
+	if !m.body.ok do return
+	switch m.member {
+	case "EventListenerRegistered":   a11y_listener_add(ui, bus)
+	case "EventListenerDeregistered": a11y_listener_remove(ui, bus, event)
 	}
 }
 
 @(private)
-a11y_signal :: proc(b: ^A11y_Backend, m: ^Dbus_Message) {
-	if m.interface != ATSPI_REGISTRY do return
-	switch m.member {
-	case "EventListenerRegistered":   b.listeners += 1
-	case "EventListenerDeregistered": b.listeners = max(b.listeners - 1, 0)
+a11y_listener_add :: proc(ui: ^UI, bus: string) {
+	b := &ui.a11y_backend
+	if n, ok := &b.listeners[bus]; ok {
+		n^ += 1
+		return
 	}
+	if b.listeners == nil do b.listeners = make(map[string]int, ui.allocator)
+	b.listeners[clone(bus, ui.allocator)] = 1
+}
+
+// Drops one of `bus`'s events, or all of them for event "".
+@(private)
+a11y_listener_remove :: proc(ui: ^UI, bus, event: string) {
+	b := &ui.a11y_backend
+	n, ok := &b.listeners[bus]
+	if !ok do return
+	n^ -= 1
+	if event != "" && n^ > 0 do return
+	key, _ := delete_key(&b.listeners, bus)
+	delete(key, ui.allocator)
+}
+
+@(private)
+a11y_listeners_clear :: proc(ui: ^UI) {
+	b := &ui.a11y_backend
+	for k in b.listeners do delete(k, ui.allocator)
+	clear(&b.listeners)
 }
 
 // Publishes the tree when the UI changed since it was built, raising the
@@ -313,7 +356,7 @@ a11y_refresh :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
 	if b.built && b.frame == ui.frame && b.focused == ui.focused do return
 	cur := accessibility_tree(ui)
-	if b.built && b.listeners > 0 && b.link == .Ready do a11y_events(ui, cur)
+	if b.built && len(b.listeners) > 0 && b.link == .Ready do a11y_events(ui, cur)
 	// Kept in an arena of its own: the tree's strings point into node data
 	// and temp memory.
 	virtual.arena_free_all(&b.arena)
@@ -334,21 +377,6 @@ a11y_refresh :: proc(ui: ^UI) {
 }
 
 // Events
-
-// The AT-SPI state names of the states that raise events.
-@(private)
-ATSPI_STATE_EVENTS := [A11y_State]string {
-	.Focusable  = "",
-	.Focused    = "focused",
-	.Disabled   = "", // enabled and sensitive, inverted
-	.Checked    = "checked",
-	.Selected   = "selected",
-	.Expandable = "",
-	.Expanded   = "expanded",
-	.Modal      = "",
-	.Editable   = "",
-	.Multiline  = "",
-}
 
 @(private)
 a11y_events :: proc(ui: ^UI, cur: []Accessible) {
@@ -378,19 +406,18 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 				a11y_event_str(b, path, "PropertyChange", "accessible-value", a.value)
 			}
 		}
-		if .States in ch.kinds {
-			changed := p.states ~ a.states
-			for st in changed {
-				if st == .Focused && .Focused in a.states {
+		if ch.kinds & {.States, .Bounds, .Description} != {} {
+			// Every AT-SPI state that flipped, those derived from others,
+			// the bounds (showing) and the description (has-tooltip)
+			// included: clients cache the set and update it only from
+			// these events.
+			now := a11y_state_set(ui, a)
+			for st in a11y_state_set(ui, p) ~ now {
+				if st == .Focused && st in now {
 					gained = ch.index
-				} else if name := ATSPI_STATE_EVENTS[st]; name != "" {
-					a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", name, i32(st in a.states))
+				} else {
+					a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", ATSPI_STATE_NAMES[st], i32(st in now))
 				}
-			}
-			if .Disabled in changed {
-				on := i32(.Disabled not_in a.states)
-				a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", "enabled", on)
-				a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", "sensitive", on)
 			}
 		}
 		if .Bounds in ch.kinds {
@@ -433,12 +460,7 @@ a11y_children_events :: proc(b: ^A11y_Backend, prev, cur: []Accessible, p, a: ^A
 a11y_text_events :: proc(b: ^A11y_Backend, p, a: ^Accessible, path: string) {
 	old, now := p.value, a.value
 	if old != now {
-		pre := 0
-		for pre < len(old) && pre < len(now) && old[pre] == now[pre] do pre += 1
-		for pre > 0 && ((pre < len(old) && !utf8.rune_start(old[pre])) || (pre < len(now) && !utf8.rune_start(now[pre]))) do pre -= 1
-		suf := 0
-		for suf < len(old) - pre && suf < len(now) - pre && old[len(old) - 1 - suf] == now[len(now) - 1 - suf] do suf += 1
-		for suf > 0 && !utf8.rune_start(old[len(old) - suf]) do suf -= 1
+		pre, suf := common_ends(old, now)
 		at := a11y_chars(old, pre)
 		if gone := old[pre:len(old) - suf]; gone != "" {
 			w := a11y_event(b, path, ATSPI_EVENT, "TextChanged", "delete", at, i32(utf8.rune_count_in_string(gone)), "s")
@@ -620,6 +642,37 @@ Atspi_State :: enum u8 {
 	Checkable   = 41,
 }
 
+// Their names, as StateChanged events give them.
+@(private)
+ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
+	.Active      = "active",
+	.Checked     = "checked",
+	.Collapsed   = "collapsed",
+	.Editable    = "editable",
+	.Enabled     = "enabled",
+	.Expandable  = "expandable",
+	.Expanded    = "expanded",
+	.Focusable   = "focusable",
+	.Focused     = "focused",
+	.Has_Tooltip = "has-tooltip",
+	.Horizontal  = "horizontal",
+	.Modal       = "modal",
+	.Multi_Line  = "multi-line",
+	.Selectable  = "selectable",
+	.Selected    = "selected",
+	.Sensitive   = "sensitive",
+	.Showing     = "showing",
+	.Single_Line = "single-line",
+	.Visible     = "visible",
+	.Checkable   = "checkable",
+}
+
+// AtspiRelationType values.
+@(private)
+ATSPI_RELATION_LABEL_FOR :: 1
+@(private)
+ATSPI_RELATION_LABELLED_BY :: 2
+
 @(private)
 A11y_Result :: enum u8 {
 	Done,
@@ -766,8 +819,30 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		}
 		a11y_ret_i32(b, m, i32(index))
 	case "GetRelationSet":
+		// The node that names it (set_labelled_by), and those it names.
 		w := a11y_ret(b, m, "a(ua(so))")
-		dbus_w_array_end(&w, dbus_w_array_begin(&w, 8))
+		mark := dbus_w_array_begin(&w, 8)
+		if k >= 0 {
+			a := &b.tree[k]
+			if l, ok := b.at[a.labelled_by]; ok {
+				dbus_w_struct(&w)
+				dbus_w_u32(&w, ATSPI_RELATION_LABELLED_BY)
+				one := dbus_w_array_begin(&w, 8)
+				a11y_w_obj(b, &w, l)
+				dbus_w_array_end(&w, one)
+			}
+			targets: Maybe([2]int)
+			for o, j in b.tree do if o.labelled_by == a.node {
+				if targets == nil {
+					dbus_w_struct(&w)
+					dbus_w_u32(&w, ATSPI_RELATION_LABEL_FOR)
+					targets = dbus_w_array_begin(&w, 8)
+				}
+				a11y_w_obj(b, &w, i32(j))
+			}
+			if t, ok := targets.?; ok do dbus_w_array_end(&w, t)
+		}
+		dbus_w_array_end(&w, mark)
 		a11y_ret_end(&w, m)
 	case "GetRole":
 		a11y_ret_u32(b, m, ATSPI_APPLICATION_ROLE if k < 0 else ATSPI_ROLES[b.tree[k].role])
@@ -1135,6 +1210,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	text := a.value
 	count := i32(utf8.rune_count_in_string(text))
 	next: string
+	caret := -1 // where the caret goes, in `next`
 	switch m.member {
 	case "SetTextContents":
 		if m.signature != "s" do return .Invalid_Args
@@ -1150,12 +1226,14 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		}
 		cut := rune_offset(text, int(at))
 		next = strings.concatenate({text[:cut], added, text[cut:]}, context.temp_allocator)
+		caret = cut + len(added)
 	case "DeleteText":
 		if m.signature != "ii" do return .Invalid_Args
 		start, end := dbus_r_i32(r), dbus_r_i32(r)
 		end = clamp(end, 0, count)
 		start = clamp(start, 0, end)
-		next = strings.concatenate({text[:rune_offset(text, int(start))], text[rune_offset(text, int(end)):]}, context.temp_allocator)
+		caret = rune_offset(text, int(start))
+		next = strings.concatenate({text[:caret], text[rune_offset(text, int(end)):]}, context.temp_allocator)
 	case "CopyText", "CutText", "PasteText":
 		a11y_ret_bool(b, m, false)
 		return .Done
@@ -1163,7 +1241,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		return .Unknown_Method
 	}
 	if !r.ok do return .Invalid_Args
-	done := a11y_set_text(ui, a.node, next)
+	done := a11y_set_text(ui, a.node, next, caret)
 	if done do a11y_after(ui)
 	a11y_ret_bool(b, m, done)
 	return .Done
@@ -1305,7 +1383,11 @@ a11y_property :: proc(ui: ^UI, k: i32, f: A11y_Iface, name: string, w: ^Dbus_Wri
 @(private)
 a11y_states :: proc(ui: ^UI, k: i32) -> u64 {
 	if k < 0 do return 0
-	a := &ui.a11y_backend.tree[k]
+	return transmute(u64)a11y_state_set(ui, &ui.a11y_backend.tree[k])
+}
+
+@(private)
+a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	out: bit_set[Atspi_State; u64] = {.Visible}
 	if .Disabled not_in a.states do out += {.Enabled, .Sensitive}
 	if a.bounds.w > 0 && a.bounds.h > 0 do out += {.Showing}
@@ -1323,7 +1405,7 @@ a11y_states :: proc(ui: ^UI, k: i32) -> u64 {
 	case .Tab, .Option:                         out += {.Selectable}
 	case .Slider:                               out += {.Horizontal}
 	}
-	return transmute(u64)out
+	return out
 }
 
 // The window has input focus (always, without a window).

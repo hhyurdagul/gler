@@ -125,3 +125,142 @@ a11y_diff_reports_changes :: proc(t: ^testing.T) {
 	testing.expect(t, .States in kinds(changes, sk.find(ui, "save")), "focused")
 	testing.expect_value(t, kinds(changes, sk.find(ui, "volume")), bit_set[sk.A11y_Change_Kind]{})
 }
+
+// Setting a field's text replaces only what differs, so the caret stays
+// where the edit was (at the editor's caret when given), and the text is
+// cleaned as typed text is.
+@(test)
+a11y_set_text_edits_in_place :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input("hello world", id = "query"),
+		sk.textarea(id = "notes"),
+	}))
+	sk.update(ui)
+	query, notes := sk.find(ui, "query"), sk.find(ui, "notes")
+
+	sk.set_selection(ui, query, 3, 3)
+	testing.expect(t, sk.a11y_set_text(ui, query, "helo world"), "fields take text")
+	caret, anchor := sk.selection(ui, query)
+	testing.expect(t, sk.get_text(ui, query) == "helo world" && caret == 3 && anchor == 3, "the caret stays at the edit")
+	// A soft keyboard's Backspace after "he": its caret says which l went.
+	testing.expect(t, sk.a11y_set_text(ui, query, "hlo world", caret = 1), "fields take text and a caret")
+	caret, anchor = sk.selection(ui, query)
+	testing.expect(t, sk.get_text(ui, query) == "hlo world" && caret == 1 && anchor == 1, "the caret goes where the editor has it")
+	testing.expect(t, has_event(ui, .Change, query), "with a Change event")
+	testing.expect(t, sk.a11y_set_text(ui, query, "hlo, world", caret = 4), "an insertion")
+	caret, _ = sk.selection(ui, query)
+	testing.expect_value(t, caret, 4)
+
+	testing.expect(t, sk.a11y_set_text(ui, query, "a\nb\tc"), "line breaks and tabs")
+	testing.expect_value(t, sk.get_text(ui, query), "abc")
+	testing.expect(t, sk.a11y_set_text(ui, notes, "a\r\nb\tc"), "a textarea keeps line breaks")
+	testing.expect_value(t, sk.get_text(ui, notes), "a\nbc")
+}
+
+// Bounds are where the node paints and hits: through CSS transforms and
+// within its clip chain.
+@(test)
+a11y_bounds_follow_transforms :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		#moved { width: 100px; transform: translateX(200px) }
+		#box { width: 100px; height: 40px; overflow: hidden; transform: translateY(100px) }
+	`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("Moved", Act.Save, id = "moved"),
+		sk.col(id = "box", children = {sk.button("Inside", Act.Save, id = "inside"), sk.button("Below", Act.Save, id = "below")}),
+	}))
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	moved := acc(tree, sk.find(ui, "moved"))
+	testing.expect_value(t, moved.bounds.x, 200)
+	testing.expect_value(t, moved.bounds.w, 100)
+	center := [2]f32{moved.bounds.x + moved.bounds.w / 2, moved.bounds.y + moved.bounds.h / 2}
+	hit, _ := sk.node_at(ui, center)
+	testing.expect_value(t, hit, sk.find(ui, "moved"))
+	box := acc(tree, sk.find(ui, "box"))
+	testing.expect(t, box.bounds.y >= 100, "the container moved down")
+	inside := acc(tree, sk.find(ui, "inside"))
+	testing.expect(t, inside.bounds.y >= box.bounds.y && inside.bounds.y + inside.bounds.h <= box.bounds.y + box.bounds.h + 0.01, "inside its transformed clip")
+	below := acc(tree, sk.find(ui, "below"))
+	testing.expect(t, below.bounds.y + below.bounds.h <= box.bounds.y + box.bounds.h + 0.01, "cut by its transformed clip")
+}
+
+// The items of a disabled radio group or tabs are disabled: they cannot be
+// chosen.
+@(test)
+a11y_disabled_group_disables_its_items :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.radio_group({"x", "y"}, id = "radios"),
+		sk.tabs({"A", "B"}, id = "tabs"),
+	}))
+	radios, tabs := sk.find(ui, "radios"), sk.find(ui, "tabs")
+	sk.set_disabled(ui, radios, true)
+	sk.set_disabled(ui, tabs, true)
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	for a in tree {
+		if a.role != .Radio_Button && a.role != .Tab do continue
+		testing.expect(t, .Disabled in a.states, "items of a disabled group are disabled")
+		testing.expect(t, .Activate not_in sk.a11y_actions_of(ui, a.node), "and cannot be chosen")
+		testing.expect(t, !sk.a11y_do(ui, a.node, .Activate), "activating fails")
+	}
+	testing.expect_value(t, sk.selected_index(ui, radios), 0)
+	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
+}
+
+// A control can be named by another node's text.
+@(test)
+a11y_labelled_by_names_a_control :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.row(children = {sk.checkbox("", id = "done"), sk.text("Buy milk", id = "item")}),
+		sk.row(children = {sk.col(id = "caption", children = {sk.text("Volume"), sk.text("(dB)")}), sk.slider(id = "volume")}),
+	}))
+	done, item, volume := sk.find(ui, "done"), sk.find(ui, "item"), sk.find(ui, "volume")
+	sk.set_labelled_by(ui, done, item)
+	sk.set_labelled_by(ui, volume, sk.find(ui, "caption"))
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	testing.expect_value(t, acc(tree, done).name, "Buy milk")
+	testing.expect_value(t, acc(tree, done).labelled_by, item)
+	testing.expect_value(t, acc(tree, volume).name, "Volume (dB)")
+
+	sk.set_text(ui, item, "Buy bread")
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "Buy bread")
+	sk.set_label(ui, done, "Done")
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "Done")
+	sk.set_label(ui, done, "")
+	sk.remove(ui, item)
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "")
+}
+
+// While a modal dialog is open, everything outside it is inert.
+@(test)
+a11y_modal_makes_the_rest_inert :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page", children = {sk.slider(id = "volume", label = "Volume"), sk.text("Hello", id = "hello")}))
+	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Act.Save, id = "ok")}))
+	sk.update(ui)
+	for a in sk.accessibility_tree(ui) do testing.expect(t, .Inert not_in a.states, "nothing is inert without a dialog")
+
+	sk.open_dialog(ui, sk.find(ui, "dialog"))
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	testing.expect(t, .Inert not_in tree[0].states, "not the window")
+	for id in ([]string{"page", "volume", "hello"}) do testing.expect(t, .Inert in acc(tree, sk.find(ui, id)).states, "outside the dialog")
+	for id in ([]string{"dialog", "ok"}) do testing.expect(t, .Inert not_in acc(tree, sk.find(ui, id)).states, "the dialog")
+
+	sk.close_dialog(ui, sk.find(ui, "dialog"))
+	sk.update(ui)
+	testing.expect(t, .Inert not_in acc(sk.accessibility_tree(ui), sk.find(ui, "volume")).states, "closed")
+}

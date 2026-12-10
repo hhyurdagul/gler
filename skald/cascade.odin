@@ -645,13 +645,29 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	if n.kind == .Dialog do can += {.Backdrop}
 	if generates_boxes(n.kind) || generates_runs(n.kind) do can += {.Before, .After}
 	can &= ui.pseudo_elements
-	if n.pseudo != nil do n.pseudo.set = {}
+	had: css.Pseudo_Elements
+	if n.pseudo != nil {
+		for s, e in n.pseudo.set do if s != {} do had += {e}
+		n.pseudo.set = {}
+	}
 	for e in can {
 		pe_env: Var_Env
 		set: Prop_Set
 		st := cascade_node(ui, i, &n.style, env, &pe_env, nil, e, &set)
 		if set == {} do continue
 		if n.pseudo == nil do n.pseudo = new(Pseudo_Styles, ui.allocator)
+		// An inline ::before or ::after that stays is laid out and painted
+		// with its element (runs.odin): its style changes move them. (A
+		// box of its own compares its style in gen_place; one that comes
+		// or goes changes its element's runs there.)
+		old := &n.pseudo.style[e]
+		if (e == .Before || e == .After) && e in had && generates_runs(n.kind) && old.content != 0 && st.content != 0 {
+			if !same_layout(old, &st) {
+				ui.style_moved_layout = true
+			} else if !same_ink(old, &st) {
+				ui.style_moved_ink = true
+			}
+		}
 		n.pseudo.style[e] = st
 		n.pseudo.set[e] = set
 	}

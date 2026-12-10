@@ -169,15 +169,16 @@ skald_a11y_set_value :: proc "c" (index, gen: u32, value: f64) -> bool {
 	return done
 }
 
-// A field's whole text (the input buffer's `n` bytes), set through the IME
-// textarea other than by typing: a replacement, a deletion from a soft
-// keyboard, assistive technology setting its value.
+// A field's whole text (the input buffer's `n` bytes) with the caret at
+// byte `caret` of it, set through the IME textarea other than by typing: a
+// replacement, a deletion from a soft keyboard, assistive technology
+// setting its value.
 @(export)
-skald_a11y_set_text :: proc "c" (index, gen: u32, n: i32) -> bool {
+skald_a11y_set_text :: proc "c" (index, gen: u32, n, caret: i32) -> bool {
 	context = runtime.default_context()
 	ui, node, ok := a11y_web_node(index, gen)
 	if !ok do return false
-	done := a11y_set_text(ui, node, string(bridge_input[:n]))
+	done := a11y_set_text(ui, node, string(bridge_input[:n]), int(caret))
 	web_handle_events(ui)
 	return done
 }

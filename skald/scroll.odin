@@ -95,6 +95,21 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	return ui.nodes[i].scrolled
 }
 
+// Per physical axis, which way node `i`'s scroll offset moves its content
+// in the window: -1 where its writing mode starts its content at the far
+// side (vertical-rl and sideways-rl blocks stack leftward, sideways-lr
+// lines run upward), so the offset counts from the start of its content
+// and its content overflows past the near side.
+@(private)
+scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	switch ui.nodes[i].style.writing_mode {
+	case .Vertical_Rl, .Sideways_Rl: return {-1, 1}
+	case .Sideways_Lr:               return {1, -1}
+	case .Horizontal_Tb, .Vertical_Lr:
+	}
+	return {1, 1}
+}
+
 // After arrange: clamps each container's scroll to its content and moves the
 // node by `shift`, the scroll of its clip chain: its parent's for boxes in the
 // flow, its containing block's for absolute ones, none for fixed ones.
@@ -104,21 +119,33 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 		// Extent of the content, from the unshifted child rects (boxes in the flow).
 		pb := padding_box(ui, i)
 		pad := ui.nodes[i].style.padding
+		sign := scroll_sign(ui, i)
+		near := [2]f32{pb.x + pb.w, pb.y + pb.h}
 		far := [2]f32{pb.x, pb.y}
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
 			if cs.display == .None || out_of_flow(cs) do continue
 			cr := ui.nodes[c].rect
+			near.x = min(near.x, cr.x - cs.margin[3])
+			near.y = min(near.y, cr.y - cs.margin[0])
 			far.x = max(far.x, cr.x + cr.w + cs.margin[1])
 			far.y = max(far.y, cr.y + cr.h + cs.margin[2])
 		}
 		if ui.nodes[i].kind == .List {
-			// Exactly its rows' height: rows past a lowered count still exist
-			// until realized away and must not stretch it.
+			// Exactly its rows' length along its block axis: rows past a
+			// lowered count still exist until realized away and must not
+			// stretch it.
 			st := ui.lists[i]
-			far.y = pb.y + pad[0] + f32(st.count) * st.row_height
+			rows := f32(st.count) * st.row_height
+			switch {
+			case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows
+			case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows
+			case:                       far.x = pb.x + pad[3] + rows
+			}
 		}
 		limit := [2]f32{max(0, far.x + pad[1] - (pb.x + pb.w)), max(0, far.y + pad[2] - (pb.y + pb.h))}
+		if sign.x < 0 do limit.x = max(0, pb.x - (near.x - pad[3]))
+		if sign.y < 0 do limit.y = max(0, pb.y - (near.y - pad[0]))
 		ui.nodes[i].scroll_max = limit
 		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
 	} else {
@@ -131,24 +158,25 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		// Children in the flow move with this node's scroll; positioned ones
 		// with their clip chain's (already shifted: it is an ancestor).
-		child := shift + ui.nodes[i].scroll
+		child := shift + ui.nodes[i].scroll * scroll_sign(ui, i)
 		if out_of_flow(&ui.nodes[c].style) {
 			cp := clip_parent(ui, c)
-			child = ui.nodes[cp].scrolled + ui.nodes[cp].scroll if cp != 0 else {}
+			child = ui.nodes[cp].scrolled + ui.nodes[cp].scroll * scroll_sign(ui, cp) if cp != 0 else {}
 		}
 		scroll_pass(ui, c, child)
 	}
 }
 
-// Scrolls node `i` by `delta` on the axes the user may scroll. Returns true
-// when it moved.
+// Scrolls node `i` by `delta` (window px) on the axes the user may scroll.
+// Returns true when it moved.
 @(private)
 scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 	cancel_smooth(ui, i) // the user takes over
 	moved := false
+	sign := scroll_sign(ui, i)
 	for axis in 0 ..< 2 {
 		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
-		next := clamp(ui.nodes[i].scroll[axis] + delta[axis], 0, ui.nodes[i].scroll_max[axis])
+		next := clamp(ui.nodes[i].scroll[axis] + delta[axis] * sign[axis], 0, ui.nodes[i].scroll_max[axis])
 		if next != ui.nodes[i].scroll[axis] {
 			ui.nodes[i].scroll[axis] = next
 			moved = true
@@ -169,7 +197,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
 		moved: bool
 		if ui.nodes[n].kind == .Textarea {
-			moved = scroll_textarea(ui, n, delta.y)
+			moved = scroll_textarea(ui, n, delta)
 		} else if clips(ui, n) {
 			moved = scroll_by(ui, n, delta)
 		}
@@ -182,16 +210,26 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	return false
 }
 
-// Scrolls a textarea's text by `dy` px, within its lines. False at the end.
+// Scrolls a textarea's text by the wheel's `delta` (window px) along its
+// block axis (across in vertical writing), within its lines. False at the
+// end.
 @(private)
-scroll_textarea :: proc(ui: ^UI, i: u32, dy: f32) -> bool {
+scroll_textarea :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	axis := textarea_axis(ui, i)
+	d := delta[axis] * scroll_sign(ui, i)[axis]
 	line_h := node_line_height(ui, i)
 	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
 	old := ui.nodes[i].text_scroll.y
-	ui.nodes[i].text_scroll.y = clamp(old + dy, 0, limit)
+	ui.nodes[i].text_scroll.y = clamp(old + d, 0, limit)
 	if ui.nodes[i].text_scroll.y == old do return false
 	ui.dirty += {.Paint}
 	return true
+}
+
+// The physical axis a textarea's text scrolls along: its block axis.
+@(private)
+textarea_axis :: proc(ui: ^UI, i: u32) -> int {
+	return 0 if vertical_text(ui, i) else 1
 }
 
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
@@ -210,18 +248,31 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 		node := [2][2]f32{{r.x - pending.x, r.x + r.w - pending.x}, {r.y - pending.y, r.y + r.h - pending.y}}
 		box := [2][2]f32{{pb.x, pb.x + pb.w}, {pb.y, pb.y + pb.h}}
 		target := ui.nodes[a].scroll
+		sign := scroll_sign(ui, a)
 		for axis in 0 ..< 2 {
+			// How far the content must move back (window px), the start
+			// of the node (its far side where the content starts there)
+			// kept in view.
+			lo, hi := node[axis][0] - box[axis][0], node[axis][1] - box[axis][1]
 			delta: f32
-			if node[axis][0] < box[axis][0] {
-				delta = node[axis][0] - box[axis][0]
-			} else if node[axis][1] > box[axis][1] {
-				delta = min(node[axis][1] - box[axis][1], node[axis][0] - box[axis][0]) // keep the start visible
+			if sign[axis] > 0 {
+				if lo < 0 {
+					delta = lo
+				} else if hi > 0 {
+					delta = min(hi, lo)
+				}
+			} else {
+				if hi > 0 {
+					delta = hi
+				} else if lo < 0 {
+					delta = max(lo, hi)
+				}
 			}
-			target[axis] = clamp(target[axis] + delta, 0, ui.nodes[a].scroll_max[axis])
+			target[axis] = clamp(target[axis] + delta * sign[axis], 0, ui.nodes[a].scroll_max[axis])
 		}
 		if programmatic {
 			if scroll_programmatic(ui, a, target) do changed = true
-			pending += target - ui.nodes[a].scroll // nonzero while it is still on its way
+			pending += (target - ui.nodes[a].scroll) * sign // nonzero while it is still on its way
 		} else if target != ui.nodes[a].scroll {
 			cancel_smooth(ui, a)
 			ui.nodes[a].scroll = target

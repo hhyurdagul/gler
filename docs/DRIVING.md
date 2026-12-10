@@ -73,7 +73,10 @@ look at what a screen reader sees without a window:
 `SKALD_A11Y=1 ./build/todo --headless &`, then walk the desktop's
 applications with any AT-SPI client. `SKALD_A11Y=0` keeps every app off the
 bus. `AT_SPI_BUS_ADDRESS` names the accessibility bus directly (else the
-session bus's `org.a11y.Bus` gives it).
+session bus's `org.a11y.Bus` gives it). A control whose label is a separate
+text node gets its name from it with `sk.set_labelled_by(ui, control,
+label)` (clients see the LABELLED_BY / LABEL_FOR relations too), or from
+`set_label` / a `label =` argument.
 
 ## In the browser: `skald.run`
 
@@ -108,7 +111,8 @@ The page also keeps a mirror of the app for screen readers over the canvas
 assistive technology does, through the browser's accessibility tree (CDP
 `Accessibility.getFullAXTree`), and act on it as a screen reader would (a
 `click` event on an element activates its node). It is up to date when a
-`skald.run` call returns.
+`skald.run` call returns. While a modal dialog is open, everything outside
+it is `inert` there, as it is to the mouse.
 
 ## Batches: `run`
 

@@ -74,7 +74,8 @@ permute_sides :: proc(a: ^[4]$T, sides: [4]int, to_logical: bool) {
 	}
 }
 
-// Swaps a style's layout fields between physical and logical (for mode `m`).
+// Swaps a style's layout fields between physical and logical (for mode
+// `m`); swap_subtree inverts its aspect ratio.
 @(private)
 swap_style :: proc(s: ^Style, m: Writing_Mode, to_logical: bool) {
 	sides := logical_sides(m)
@@ -91,13 +92,25 @@ swap_style :: proc(s: ^Style, m: Writing_Mode, to_logical: bool) {
 	permute_sides(&s.border_width, sides, to_logical)
 	permute_sides(&s.inset, sides, to_logical)
 	s.overflow[0], s.overflow[1] = s.overflow[1], s.overflow[0]
-	if s.aspect_ratio > 0 do s.aspect_ratio = 1 / s.aspect_ratio
 }
 
+// Swaps node `i`'s subtree's styles. Aspect ratios invert to logical; the
+// physical ones are kept in `ratios` (in tree order) and put back as they
+// were, since inverting twice need not give the same float.
 @(private)
-swap_subtree :: proc(ui: ^UI, i: u32, m: Writing_Mode, to_logical: bool) {
-	swap_style(&ui.nodes[i].style, m, to_logical)
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do swap_subtree(ui, c, m, to_logical)
+swap_subtree :: proc(ui: ^UI, i: u32, m: Writing_Mode, to_logical: bool, ratios: ^[dynamic]f32, next: ^int) {
+	s := &ui.nodes[i].style
+	swap_style(s, m, to_logical)
+	if s.aspect_ratio > 0 {
+		if to_logical {
+			append(ratios, s.aspect_ratio)
+			s.aspect_ratio = 1 / s.aspect_ratio
+		} else {
+			s.aspect_ratio = ratios[next^]
+			next^ += 1
+		}
+	}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do swap_subtree(ui, c, m, to_logical, ratios, next)
 }
 
 // A logical rect (relative to the orthogonal root's logical origin) in
@@ -126,32 +139,110 @@ map_subtree :: proc(ui: ^UI, i: u32, p: Rect, m: Writing_Mode, root: bool) {
 @(private)
 measure_vertical :: proc(ui: ^UI, r: u32, axis: int) -> f32 {
 	if axis == 1 do return ui.nodes[r].fit[1] // from the width pass
-	s := &ui.nodes[r].style
-	room := ui.size.y
-	if h, ok := box_size(s, s.height, 1, -1); ok do room = h
-	layout_vertical(ui, r, room, false)
+	layout_vertical(ui, r, false)
 	return ui.nodes[r].fit[0]
+}
+
+// The height of node `i`'s containing block (its parent's content box; an
+// absolute or fixed box's containing block's padding box, the window's
+// for none) when known before layout (see definite_height).
+@(private)
+cb_height :: proc(ui: ^UI, i: u32) -> (f32, bool) {
+	if out_of_flow(&ui.nodes[i].style) {
+		cb := containing_block(ui, i)
+		if cb == 0 do return ui.size.y, true
+		h, ok := definite_height(ui, cb)
+		b := ui.nodes[cb].style.border_width
+		return max(0, h - b[0] - b[2]), ok
+	}
+	p := ui.nodes[i].parent
+	if p == 0 do return ui.size.y, true
+	h, ok := definite_height(ui, p)
+	return max(0, h - edge_sum(&ui.nodes[p].style).y), ok
+}
+
+// Node `i`'s border-box height when known before layout (CSS: definite):
+// the window's for the root; its height in px, or in % of a definite
+// containing block; stretched by a flex row of definite height, or between
+// top and bottom insets; within its min- and max-height.
+@(private)
+definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
+	if i == ui.root do return ui.size.y, true
+	s := &ui.nodes[i].style
+	cb, has_cb := cb_height(ui, i)
+	ref: f32 = cb if has_cb else -1
+	h, ok = box_size(s, s.height, 1, ref)
+	if !ok && has_cb {
+		mb, ma := margins(s, 1)
+		if out_of_flow(s) {
+			top, has_top := resolve(s.inset[0], cb)
+			bottom, has_bottom := resolve(s.inset[2], cb)
+			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
+		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
+			ps := &ui.nodes[p].style
+			align := s.align_self if s.align_self != .Auto else ps.align_items
+			auto_top, auto_bottom := margin_autos(s, 1)
+			if main_axis(ps) == 0 && !wraps(ps) && align == .Stretch && !auto_top && !auto_bottom do h, ok = cb - mb - ma, true
+		}
+	}
+	if !ok do return
+	if v, has := box_size(s, s.max_height, 1, ref); has do h = min(h, v)
+	if v, has := box_size(s, s.min_height, 1, ref); has do h = max(h, v)
+	return max(h, edge_sum(s).y), true
+}
+
+// The inline size (physical height) orthogonal root `r` is laid out at to
+// size it, before its parent sets its box (CSS orthogonal flows): its
+// definite height; else fit-content within its containing block's definite
+// height, or the window's; within its min- and max-height.
+@(private)
+inline_space :: proc(ui: ^UI, r: u32) -> (room, size, lo, hi: f32, definite: bool) {
+	s := &ui.nodes[r].style
+	size, definite = definite_height(ui, r)
+	cb, has_cb := cb_height(ui, r)
+	if !has_cb do cb = ui.size.y
+	mb, ma := margins(s, 1)
+	room = cb - mb - ma
+	if out_of_flow(s) {
+		if top, ok := resolve(s.inset[0], cb); ok do room -= top
+		if bottom, ok := resolve(s.inset[2], cb); ok do room -= bottom
+	}
+	ref: f32 = cb if has_cb else -1
+	lo, hi = 0, max(f32)
+	if v, ok := box_size(s, s.min_height, 1, ref); ok do lo = v
+	if v, ok := box_size(s, s.max_height, 1, ref); ok do hi = v
+	return
 }
 
 // Lays out orthogonal root `r`'s subtree in logical coordinates: with
 // `final`, at its border box (set by its parent) and mapped to the window;
-// otherwise at an inline size fitting `room`, for its sizes only.
+// otherwise at the inline size inline_space gives, for its sizes only.
 @(private)
-layout_vertical :: proc(ui: ^UI, r: u32, room: f32, final: bool) {
+layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	p := ui.nodes[r].rect
 	m := ui.nodes[r].style.writing_mode
-	swap_subtree(ui, r, m, true)
+	room, size, lo, hi: f32
+	definite: bool
+	if !final do room, size, lo, hi, definite = inline_space(ui, r)
+	// Its own paddings and margins as its parent resolved them (percentages
+	// of the parent's width): measure resets the percentages.
+	pad, margin := ui.nodes[r].style.padding, ui.nodes[r].style.margin
+	sides := logical_sides(m)
+	permute_sides(&pad, sides, true)
+	permute_sides(&margin, sides, true)
+	ratios := make([dynamic]f32, context.temp_allocator)
+	next := 0
+	swap_subtree(ui, r, m, true, &ratios, &next)
 	outer := ui.vertical_inner
 	ui.vertical_inner = r
 	measure(ui, r, 0)
 	n := &ui.nodes[r]
 	inline := p.h
-	if !final {
-		if _, ok := box_size(&n.style, n.style.width, 0, -1); ok {
-			inline = n.fit[0]
-		} else {
-			inline = min(n.fit[0], max(n.content_fit[0], room)) // fit-content
-		}
+	if final {
+		n.style.padding, n.style.margin = pad, margin
+	} else {
+		inline = size if definite else min(n.fit[0], max(n.content_fit[0], room)) // fit-content
+		inline = max(min(inline, hi), lo, edge_sum(&n.style).x)
 	}
 	n.rect = {0, 0, inline, p.w}
 	arrange(ui, r, 0)
@@ -163,7 +254,7 @@ layout_vertical :: proc(ui: ^UI, r: u32, room: f32, final: bool) {
 	ui.vertical_inner = outer
 	n = &ui.nodes[r]
 	fit, content_fit := n.fit, n.content_fit
-	swap_subtree(ui, r, m, false)
+	swap_subtree(ui, r, m, false, &ratios, &next)
 	if final {
 		map_subtree(ui, r, p, m, true)
 	} else {
@@ -197,7 +288,8 @@ frame_text_size :: proc(ui: ^UI, i: u32) -> [2]f32 {
 
 // Maps a vertical text node's logical frame to the window: `c` is its
 // physical content box, the logical frame's content box is {c.x, c.y, c.h,
-// c.w}; lines start at `band0` (logical y) every `lh`.
+// c.w}; lines start at `band0` (logical y) every `lh`. `shift` moves what
+// paint_line places by a window offset (physical px; a text shadow's).
 @(private)
 V_Frame :: struct {
 	mode:   Writing_Mode,
@@ -206,6 +298,7 @@ V_Frame :: struct {
 	band0:  f32,
 	lh:     f32,
 	scale:  f32, // physical px per logical px (paint)
+	shift:  [2]f32,
 }
 
 @(private)
@@ -222,6 +315,8 @@ frame_of :: proc(ui: ^UI, i: u32, scale: f32) -> (f: V_Frame, ok: bool) {
 	}
 	lines, lh := text_lines(ui, i)
 	f.band0, f.lh = lines[0].y, max(lh, 1)
+	// An input's line is centered in its content box (paint_input).
+	if ui.nodes[i].kind == .Input do f.band0 = f.c.y + (f.c.w - lh) / 2
 	return f, true
 }
 
@@ -273,12 +368,56 @@ vunmap :: proc(f: ^V_Frame, p: [2]f32) -> [2]f32 {
 	return p
 }
 
-// A window offset (a text shadow's) as the logical frame offset that maps
-// to it.
+// The logical frame rect vmap_rect maps to window rect `w`.
 @(private)
-vunmap_offset :: proc(f: ^V_Frame, d: [2]f32) -> [2]f32 {
-	if f.mode == .Sideways_Lr do return {-d.y, d.x}
-	return {d.y, -d.x}
+vunmap_rect :: proc(f: ^V_Frame, w: Rect) -> Rect {
+	if f.mode == .Vertical_Lr {
+		// Its line from its middle, as vmap_rect.
+		col := f.c.x + (f.band0 - f.c.y)
+		k := math.floor((w.x + w.w / 2 - col) / f.lh)
+		top := f.band0 + k * f.lh
+		return {f.c.x + (w.y - f.c.y), top + f.lh - w.w - (w.x - col - k * f.lh), w.h, w.w}
+	}
+	a, b := vunmap(f, {w.x, w.y}), vunmap(f, {w.x + w.w, w.y + w.h})
+	return {min(a.x, b.x), min(a.y, b.y), abs(b.x - a.x), abs(b.y - a.y)}
+}
+
+// Moves the draw commands content emitted in frame `f` (physical px, to
+// be mapped by remap_cmds) so that they land `d` (physical px) further in
+// the window: a text shadow's offset is the window's, and in vertical-lr a
+// logical offset would flip lines in the wrong band.
+@(private)
+vshift_cmds :: proc(f: ^V_Frame, cmds: []Draw_Cmd, d: [2]f32) {
+	s := f.scale
+	for &cmd in cmds {
+		#partial switch &c in cmd {
+		case Draw_Rect:
+			w := vmap_rect(f, {c.rect.x / s, c.rect.y / s, c.rect.w / s, c.rect.h / s})
+			r := vunmap_rect(f, {w.x + d.x / s, w.y + d.y / s, w.w, w.h})
+			c.rect = {r.x * s, r.y * s, r.w * s, r.h * s}
+		case Draw_Polygon:
+			for &e in c.edges {
+				a := vunmap(f, vmap(f, e[0] / s, e[1] / s) + d / s) * s
+				b := vunmap(f, vmap(f, e[2] / s, e[3] / s) + d / s) * s
+				e = {a.x, a.y, b.x, b.y}
+			}
+		}
+	}
+}
+
+// The arrow key that moves a caret in mode `m`'s logical frame the way
+// `key` points on screen: up and down along a line (by character), left
+// and right across lines (vertical-rl: left goes to the next line).
+@(private)
+logical_arrow :: proc(m: Writing_Mode, key: Key) -> Key {
+	lines_rightward := m == .Vertical_Lr || m == .Sideways_Lr
+	#partial switch key {
+	case .Up:    return .Right if m == .Sideways_Lr else .Left // sideways-lr runs upward
+	case .Down:  return .Left if m == .Sideways_Lr else .Right
+	case .Left:  return .Up if lines_rightward else .Down
+	case .Right: return .Down if lines_rightward else .Up
+	}
+	return key
 }
 
 // A clip rect (physical px) in the logical frame content paints in, in the

@@ -250,11 +250,14 @@ Pointer_Events :: enum u8 {
 }
 
 // Which way the user may resize a box by dragging its corner (CSS `resize`).
+// Block and Inline are its writing mode's axes (resize_axes).
 Resize :: enum u8 {
 	None,
 	Both,
 	Horizontal,
 	Vertical,
+	Block,
+	Inline,
 }
 
 // How programmatic scrolls move (CSS `scroll-behavior`).

@@ -2,6 +2,7 @@ package skald
 
 import "core:math"
 import "core:strings"
+import "core:unicode/utf8"
 
 // Accessibility: the tree assistive technology sees, built from the node
 // tree on demand (`accessibility_tree`), the actions it can take
@@ -73,6 +74,7 @@ A11y_State :: enum u8 {
 	Modal,      // an open dialog
 	Editable,   // text fields
 	Multiline,  // text areas
+	Inert,      // behind an open modal dialog: out of reach until it closes
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -88,9 +90,10 @@ Accessible :: struct {
 	range:       [3]f64, // sliders: value, minimum, maximum
 	step:        f64,    // sliders: 0 = any value
 	states:      A11y_States,
-	bounds:      Rect, // its visible part: window coordinates, logical px
+	bounds:      Rect, // its visible part: window coordinates, logical px, through CSS transforms
 	caret:       i32,  // text fields: byte offsets in `value`
 	anchor:      i32,
+	labelled_by: Node, // the node that names it (set_labelled_by), {} for none
 }
 
 // Sets `node`'s accessible name, which replaces the one its text gives ("":
@@ -100,6 +103,18 @@ set_label :: proc(ui: ^UI, node: Node, label: string, loc := #caller_location) {
 	if ui.nodes[i].label == label do return
 	delete(ui.nodes[i].label, ui.allocator)
 	ui.nodes[i].label = clone(label, ui.allocator)
+	ui.dirty += {.Paint} // the backends sync after the next update
+}
+
+// Names `node` by what `label` shows (its text and its descendants'), as
+// HTML's <label for> and aria-labelledby do, when `node` has no label of its
+// own (set_label). For a control whose label is a separate text node. `{}`:
+// no longer.
+set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if label != {} do _ = index_of(ui, label, loc) // must be alive
+	if ui.nodes[i].labelled_by == label do return
+	ui.nodes[i].labelled_by = label
 	ui.dirty += {.Paint} // the backends sync after the next update
 }
 
@@ -171,6 +186,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), description = n.tooltip}
 	switch {
 	case n.label != "":            a.name = n.label
+	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             a.name = ui.config.title
 	case is_field(n.kind):         a.name = n.placeholder // the hint, without a label
 	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
@@ -201,11 +217,52 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	if .Checked in n.flags {
 		a.states += {.Selected} if n.kind == .Tab else {.Checked}
 	}
-	if .Disabled in n.flags do a.states += {.Disabled}
+	if a11y_disabled(ui, i) do a.states += {.Disabled}
 	if focusable(ui, i) do a.states += {.Focusable}
 	if ui.focused == i do a.states += {.Focused}
-	a.bounds = visible_rect(ui, i) if i != ui.root else Rect{0, 0, ui.size.x, ui.size.y}
+	// Behind an open dialog: everything but the dialog's ancestors (and
+	// window chrome).
+	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do a.states += {.Inert}
+	if valid(ui, n.labelled_by) do a.labelled_by = n.labelled_by
+	if i == ui.root {
+		a.bounds = Rect{0, 0, ui.size.x, ui.size.y}
+	} else {
+		// Where it paints and hits: through its and its ancestors'
+		// transforms, within its clip chain (as layer_clip has it).
+		a.bounds = intersect(xf_bounds(full_xf(ui, i, 1), n.rect), layer_clip(ui, i))
+	}
 	return a
+}
+
+// A node is disabled, or is an item of a disabled radio group or tabs
+// (which cannot be chosen: choose_choice).
+@(private)
+a11y_disabled :: proc(ui: ^UI, i: u32) -> bool {
+	if .Disabled in ui.nodes[i].flags do return true
+	g := choice_group(ui, i)
+	return g != 0 && .Disabled in ui.nodes[g].flags
+}
+
+// What node `i` shows, for naming another node (set_labelled_by): its own
+// label, else its text and its shown descendants' text, space-separated. As
+// with aria-labelledby, `i` itself counts even when it does not show.
+@(private)
+a11y_shown_text :: proc(ui: ^UI, i: u32) -> string {
+	if ui.nodes[i].label != "" do return ui.nodes[i].label
+	collect :: proc(ui: ^UI, i: u32, top: bool, b: ^strings.Builder) {
+		n := &ui.nodes[i]
+		if !top && n.style.display == .None do return
+		if (top || n.style.visibility == .Visible) && !is_container(n.kind) && n.kind != .Image {
+			if t := strings.trim_space(field_text(ui, i)); t != "" {
+				if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
+				strings.write_string(b, t)
+			}
+		}
+		for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, false, b)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	collect(ui, i, true, &b)
+	return strings.to_string(b)
 }
 
 // What assistive technology asks of a node.
@@ -223,8 +280,8 @@ A11y_Action :: enum u8 {
 a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	out: bit_set[A11y_Action]
 	n := &ui.nodes[i]
-	if .Disabled in n.flags do return {}
 	if focusable(ui, i) do out += {.Focus}
+	if a11y_disabled(ui, i) do return out // focus still reaches a disabled group's items
 	#partial switch n.kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option: out += {.Activate}
 	case .Dropdown:                                          out += {.Activate, .Expand, .Collapse}
@@ -283,13 +340,45 @@ a11y_set_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location)
 	return true
 }
 
-// Replaces a text field's text as its user would (an undo step; the app
-// gets its change event).
-a11y_set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) -> bool {
+// Sets a text field's text as its user would (an undo step; the app gets
+// its change event). The text is cleaned as typed text is (control
+// characters dropped, line breaks too outside a textarea), and only the
+// part that differs from the field's text is replaced, so the caret lands
+// after that part, or at `caret` (a byte offset in `text`; -1: none) when
+// given: where the editor that made the change has it, since a change can
+// be ambiguous ("hello" to "helo" removes either l).
+a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags do return false
-	replace_range(ui, i, 0, len(ui.nodes[i].text), text, .Other)
+	next := field_value(ui, i, text)
+	old := ui.nodes[i].text
+	pre, suf := common_ends(old, next)
+	at := -1 // the caret in `next`
+	if caret >= 0 {
+		c := min(caret, len(text))
+		for c > 0 && c < len(text) && !utf8.rune_start(text[c]) do c -= 1
+		at = min(len(field_value(ui, i, text[:c])), len(next))
+		// The replaced part runs up to the caret.
+		pre, suf = min(pre, at), min(suf, len(next) - at)
+	}
+	if pre + suf == len(old) && pre + suf == len(next) do return true // the same text
+	replace_range(ui, i, pre, len(old) - suf, next[pre:len(next) - suf], .Other)
+	if at >= 0 {
+		ui.nodes[i].caret = i32(at)
+		ui.nodes[i].anchor = ui.nodes[i].caret
+	}
 	return true
+}
+
+// How many bytes `a` and `b` share at their start and their end, cut to
+// character boundaries; the two do not overlap in either string.
+@(private)
+common_ends :: proc(a, b: string) -> (pre, suf: int) {
+	for pre < len(a) && pre < len(b) && a[pre] == b[pre] do pre += 1
+	for pre > 0 && ((pre < len(a) && !utf8.rune_start(a[pre])) || (pre < len(b) && !utf8.rune_start(b[pre]))) do pre -= 1
+	for suf < len(a) - pre && suf < len(b) - pre && a[len(a) - 1 - suf] == b[len(b) - 1 - suf] do suf += 1
+	for suf > 0 && !utf8.rune_start(a[len(a) - suf]) do suf -= 1
+	return
 }
 
 // What changed about a node between two trees.

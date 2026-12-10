@@ -65,6 +65,7 @@ Node_Data :: struct {
 	placeholder:  string,
 	tooltip:      string, // shown after the pointer rests on the node (tooltip.odin)
 	label:        string, // its accessible name, when set (a11y.odin)
+	labelled_by:  Node,   // the node whose shown text names it, when `label` is empty (a11y.odin)
 	caret:        i32,
 	anchor:       i32,
 	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)

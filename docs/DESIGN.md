@@ -338,13 +338,16 @@ property: `docs/CSS.md`.
   pseudo-element's computed style (the style walk skips it); selectors
   (`sibling`, `first_element_child`), the node API, snapshots and checks
   skip such nodes and hit testing maps them to their element
-  (`event_node`). A text node's in-flow pseudo-elements become runs of its
+  (`event_node`; only `cursor_spec_at` reads the box's own style). A
+  text node's in-flow pseudo-elements become runs of its
   displayed text (`Node.gen_text`; `field_text` = before + own + after):
   `runs.odin` shapes each run in its style (`run_edges`, logical px with
   each inline box's edges), wraps and measures through `para_edges`, lays
-  lines out on the runs' shared line box (`run_line_box`) and paints run
-  by run (`paint_runs_line`); carets and selections offset by the ::before
-  text (`gen_shift`).
+  lines out on the runs' shared line box (`run_line_box`), places a line's
+  runs in visual order with its hyphen or "…" (`run_pieces`, which paint,
+  highlights and hit testing share) and paints run by run
+  (`paint_runs_line`); carets and selections offset by the ::before text
+  (`gen_shift`).
 - Cascade: `!important`, then specificity, then sheet order, then rule order.
   The built-in user-agent sheet (`skald:ua`) comes first.
 - The parser flattens nested rules (`&` becomes an `:is()` of the parent's
@@ -435,22 +438,32 @@ a horizontal parent (an orthogonal root) lays out its subtree on its own.
 which swap the subtree's physical style fields (sizes, edges, insets,
 overflow, aspect ratio) into logical ones (x inline, y block), run the
 usual passes with the box as the layout root (`ui.vertical_inner`), swap
-them back and map the rects to the window (`to_physical`). The width pass
-lays it out once at an inline size fitting its definite height or the
-window's, for its sizes; the height pass lays it out at its final box.
-Descendants share its writing mode (compute_style), so there is never a
-frame inside a frame. Text keeps its geometry logical: `input_content`
-swaps a vertical text node's content box, so lines, carets, selections and
-hit testing need no change; a `V_Frame` maps the logical frame to the
-window line by line (`vmap`, `vunmap`; `vertical-lr` lines keep their
-over side on the right). `paint_node` paints a vertical text node's
-content with `ui.vframe` set and remaps the rects it emitted
-(`remap_cmds`); `paint_line` places glyphs itself: turned glyphs are their
-upright masks turned a quarter turn (`Glyph_Key.turn`, cached; the line's
-direction carries the subpixel offset), upright ones center on the
-primary font's central baseline. Shaping adds `vert` and gives upright
-glyphs their vertical advance (`Shape_Opts.vertical`), so wrapping and
-painting agree.
+them back (aspect ratios restored, not inverted twice) and map the rects to
+the window (`to_physical`). The width pass lays it out once, for its sizes,
+at its definite height, else fitting its containing block's definite
+height or the window's, within its min-/max-height (`inline_space`,
+`definite_height`); the height pass lays it out at its final box, keeping
+the percentage paddings and margins its parent resolved. Images there swap
+their natural sizes. Descendants share its writing mode (compute_style), so
+there is never a frame inside a frame. Scroll containers whose content
+starts at the right (`vertical-rl`, `sideways-rl`) or the bottom
+(`sideways-lr`) count their offset from there (`scroll_sign`): content
+shifts the other way, wheel and scrollbar follow; a virtual list's rows
+and a textarea's text scroll along the block axis (x). Text keeps its
+geometry logical: `input_content` swaps a vertical text node's content box,
+so lines, carets, selections and hit testing need no change; a `V_Frame`
+maps the logical frame to the window line by line (`vmap`, `vunmap`;
+`vertical-lr` lines keep their over side on the right). `paint_node` paints
+a vertical text node's content with `ui.vframe` set and remaps the rects it
+emitted (`remap_cmds`); a text shadow paints at the text's frame position
+and moves in the window (`V_Frame.shift`, `vshift_cmds`). `paint_line`
+places glyphs itself: turned glyphs are their upright masks turned a
+quarter turn (`Glyph_Key.turn`, cached; the line's direction carries the
+subpixel offset), upright ones center on the primary font's central
+baseline. Shaping adds `vert` and gives upright glyphs their vertical
+advance (`Shape_Opts.vertical`), so wrapping and painting agree. Arrow keys
+map to logical ones (`logical_arrow`), and the IME gets the caret's window
+rect.
 
 Fallback (`fallback.odin`): a style's `Font_Id` indexes a resolved
 `font-family` list (its available families). `shape` splits a line into
@@ -665,17 +678,22 @@ device arrives).
   `aria-description` and state attributes. It is transparent and lets the
   mouse through to the canvas, but nothing in it is `display: none` or
   `visibility: hidden`, which would take it out of the page's
-  accessibility tree. Focusable nodes get `tabindex=-1`: when Skald's focus
-  moves, DOM focus follows to the element, whose keys still reach Skald's
-  window listener. A focused text field is the IME textarea's instead: it
+  accessibility tree. Focusable nodes get `tabindex=-1` (a slider's
+  `<input>` always, so it never joins the page's Tab order, and `disabled`
+  while its node is): when Skald's focus moves, DOM focus follows to the
+  element, whose keys still reach Skald's window listener. While a modal
+  dialog is open, every element outside it (its ancestors aside) is
+  `inert`, so assistive technology can neither read nor focus what the
+  dialog covers. A focused text field is the IME textarea's instead: it
   moves next to the field's element (hidden meanwhile) and takes its role,
-  name, text and selection. Back the other way, a click on an element (a
-  screen reader's activation) runs `a11y_do` Activate (else Focus), focus
-  moving into one runs Focus, a slider's `input` event runs
-  `a11y_set_value`, and an edit of the textarea other than typing (a
-  replacement, a soft keyboard's deletion, a value set by assistive
-  technology) runs `a11y_set_text`. Focus moved while the mirror is being
-  written is Skald's own and is not sent back.
+  name, text and selection, and goes back to the container when the field
+  loses focus. Back the other way, a click on an element (a screen reader's
+  activation) runs `a11y_do` Activate (else Focus), focus moving into one
+  runs Focus, a slider's `input` event runs `a11y_set_value`, and an edit of
+  the textarea other than typing (a replacement, a soft keyboard's deletion,
+  a value set by assistive technology) runs `a11y_set_text` with the
+  textarea's text and caret. Focus moved while the mirror is being written
+  is Skald's own and is not sent back.
 - No file system, no control socket, no title bar (the browser frames the
   page). File commands fail with a reason; `screenshot` replies with the PNG
   as a data URL. Agents drive the page with `window.skald.run(command)`, the
@@ -686,16 +704,28 @@ device arrives).
 `a11y.odin` builds the tree assistive technology sees on demand
 (`accessibility_tree`): the window first, then every node that shows in
 document order, each with a role (from its kind), a name (`label`, else
-its shown text with generated runs; a field's placeholder as a fallback),
-a description (its tooltip), a value (a field's text, a combo box's
-choice, a slider's value and range), states (focusable, focused,
-disabled, checked, selected, expandable/expanded, modal, editable,
-multiline) and its visible bounds. `display: none` and `visibility:
-hidden` boxes are left out (their visible descendants hang from the
-nearest box that shows); generated boxes are labels. Actions (`a11y_do`,
-`a11y_set_value`, `a11y_set_text`) go through the paths user input takes
-(a click, keys, the slider and editing procedures), so the app gets its
-usual events. `a11y_diff` compares two trees by node and names what changed
+the shown text of the node `set_labelled_by` names, else its own shown
+text with generated runs; a field's placeholder as a fallback), a
+description (its tooltip), a value (a field's text, a combo box's choice, a
+slider's value and range), states (focusable, focused, disabled, checked,
+selected, expandable/expanded, modal, editable, multiline, inert) and its
+visible bounds. Bounds are where the node paints and hits: its box through
+its and its ancestors' CSS transforms, cut by its clip chain as hit testing
+cuts it (`layer_clip`). The items of a disabled radio group or tabs are
+disabled (they cannot be chosen). Inert: behind an open modal dialog
+(everything but the top dialog's subtree, its ancestors and window
+chrome). `set_labelled_by(ui, control, label)` is the relation HTML's
+`<label for>` and `aria-labelledby` give: for a control whose label is a
+separate node; the label's own `label` or its text and its shown
+descendants' text names it. `display: none` and `visibility: hidden` boxes
+are left out (their visible descendants hang from the nearest box that
+shows); generated boxes are labels. Actions (`a11y_do`, `a11y_set_value`,
+`a11y_set_text`) go through the paths user input takes (a click, keys, the
+slider and editing procedures), so the app gets its usual events.
+`a11y_set_text` cleans the text as typing does (`field_value`) and
+replaces only the part that differs from the field's text, so the caret
+stays where the edit was (or goes where the caller's editor has it, its
+`caret`). `a11y_diff` compares two trees by node and names what changed
 (added, children, name, description, value, states, bounds): the platform
 backends keep the last tree they published and turn the diff into their
 events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
@@ -713,16 +743,22 @@ thread never blocks; any failure leaves the backend off for good. Objects:
 the application root, the window (a frame) as its only child, and one
 object per Accessible at `/org/a11y/atspi/accessible/INDEX_GEN` (its node
 handle), with Component, Action, Value, Text and EditableText as its role
-takes them. Requests are answered from the published tree, rebuilt when
-the UI frame or the focus moved; actions run `a11y_do` and friends, then
-update the UI, so the reply and later requests see their effect. Events
-(states, children, name/description/value, bounds, text and caret, focus,
-window activation) come from `a11y_diff` after each update, but only while
-the registry reports event listeners: without assistive technology no tree
-is built until something asks. Clients get an empty `Cache.GetItems` and
-ask for each object. While a window sleeps in SDL_WaitEvent a helper thread
-waits on the bus socket and wakes it with an SDL event, as the control
-socket's does; a headless app polls the bus in `control_io`.
+takes them, and its LABELLED_BY / LABEL_FOR relations. Requests are
+answered from the published tree, rebuilt when the UI frame or the focus
+moved; actions run `a11y_do` and friends, then update the UI, so the reply
+and later requests see their effect. Events (states, children,
+name/description/value, bounds, text and caret, focus, window activation)
+come from `a11y_diff` after each update: a StateChanged for every AT-SPI
+state bit that flipped, those derived from others too (collapsed,
+enabled/sensitive, showing from the bounds, has-tooltip), since clients
+cache state sets and update them only from events. Events go only while
+the registry reports event listeners, counted by bus name (the registry
+deregisters a client's listeners whenever any client leaves the bus):
+without assistive technology no tree is built until something asks.
+Clients get an empty `Cache.GetItems` and ask for each object. While a
+window sleeps in SDL_WaitEvent a helper thread waits on the bus socket and
+wakes it with an SDL event, as the control socket's does; a headless app
+polls the bus in `control_io`.
 
 ## Driving
 

@@ -20,6 +20,7 @@ set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) 
 	if ui.nodes[i].tooltip == text do return
 	delete(ui.nodes[i].tooltip, ui.allocator)
 	ui.nodes[i].tooltip = clone(text, ui.allocator)
+	if ui.has_generated do ui.dirty += {.Layout} // content: attr(title) reads it
 	if i != ui.tip_owner do return
 	if text == "" {
 		hide_tooltip(ui)

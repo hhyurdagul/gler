@@ -55,3 +55,44 @@ hyphens_break_words_with_a_hyphen :: proc(t: ^testing.T) {
 	narrow := r(ui, "auto_narrow")
 	testing.expectf(t, ink_end(&c, int(narrow.x), int(narrow.y), 120) < int(narrow.x) + 70, "hyphenated line within 70px")
 }
+
+// A right-to-left line broken at a hyphen shows the hyphen at its left:
+// the selection highlight and hit testing follow the glyphs as painted.
+@(test)
+hyphens_right_to_left_selection :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff }
+#t { width: 60px; direction: rtl; font-size: 16px; line-height: 20px; color: #000000; user-select: text }
+#t::selection { background-color: #00ff00 }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("extra\u00ADordinary", id = "t")}))
+	node := sk.find(ui, "t")
+	sk.update(ui)
+	r := sk.rect(ui, node)
+	// A click makes the node the selection's, then select "extra".
+	sk.pointer_down(ui, {r.x + 5, r.y + 5})
+	sk.pointer_up(ui, {r.x + 5, r.y + 5})
+	sk.set_selection(ui, node, 0, 5)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	ink0, ink1, hl0, hl1 := -1, -1, -1, -1
+	for x in int(r.x) ..< int(r.x + r.w) + 10 do for y in int(r.y) ..< int(r.y) + 20 {
+		p := raster.pixel(&c, x, y)
+		if p.r < 100 && p.b < 100 && p.g < 100 {
+			if ink0 < 0 do ink0 = x
+			ink1 = x
+		}
+		if p.g > 200 && p.r < 100 {
+			if hl0 < 0 do hl0 = x
+			hl1 = x
+		}
+	}
+	// "extra" ends at the right of the line; the hyphen (left) is not selected.
+	testing.expectf(t, hl1 >= ink1 - 1 && hl0 > ink0 + 3, "highlight %d..%d, ink %d..%d", hl0, hl1, ink0, ink1)
+	// A click just right of "e" (about 9 px wide) lands after it.
+	sk.pointer_down(ui, {f32(hl0) + 10, r.y + 10})
+	sk.pointer_up(ui, {f32(hl0) + 10, r.y + 10})
+	caret, _ := sk.selection(ui, node)
+	testing.expect_value(t, caret, 1)
+}

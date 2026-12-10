@@ -43,14 +43,29 @@ resizer_at :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	return 0
 }
 
+// Which physical axes (x, y) node `i` resizes along: block and inline
+// are its writing mode's (block is horizontal in vertical writing).
+@(private)
+resize_axes :: proc(ui: ^UI, i: u32) -> [2]bool {
+	s := &ui.nodes[i].style
+	vertical := is_vertical(s.writing_mode)
+	switch s.resize {
+	case .None:       return {}
+	case .Both:       return {true, true}
+	case .Horizontal: return {true, false}
+	case .Vertical:   return {false, true}
+	case .Block:      return {vertical, !vertical}
+	case .Inline:     return {!vertical, vertical}
+	}
+	return {}
+}
+
 // The cursor over (or while dragging) node `i`'s grip.
 @(private)
 resize_cursor :: proc(ui: ^UI, i: u32) -> Cursor {
-	switch ui.nodes[i].style.resize {
-	case .Horizontal: return .Ew_Resize
-	case .Vertical:   return .Ns_Resize
-	case .Both, .None:
-	}
+	axes := resize_axes(ui, i)
+	if !axes.y do return .Ew_Resize
+	if !axes.x do return .Ns_Resize
 	return .Nwse_Resize
 }
 
@@ -71,8 +86,9 @@ resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	n := &ui.nodes[d.node]
 	size := d.size + (to_local(ui, d.node, pos) - d.grab)
 	least := edge_sum(&n.style) + RESIZER
-	if n.style.resize != .Vertical do n.resized.x = max(size.x, least.x)
-	if n.style.resize != .Horizontal do n.resized.y = max(size.y, least.y)
+	axes := resize_axes(ui, d.node)
+	if axes.x do n.resized.x = max(size.x, least.x)
+	if axes.y do n.resized.y = max(size.y, least.y)
 	restyle(ui, d.node)
 }
 

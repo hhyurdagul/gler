@@ -36,13 +36,13 @@ main :: proc() {
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.text("Todo", id = "title"),
 		sk.row(id = "new", children = {
-			sk.input(id = "entry", placeholder = "What needs doing?"),
+			sk.input(id = "entry", placeholder = "What needs doing?", label = "New todo"),
 			sk.button("Add", Msg.Add, id = "add", disabled = true),
 		}),
 		sk.col(id = "items"),
 		sk.row(id = "footer", children = {
 			sk.text("0 items", id = "count"),
-			sk.dropdown(FILTERS, id = "filter"),
+			sk.dropdown(FILTERS, id = "filter", label = "Show"),
 		}),
 	}))
 	app := App {
@@ -97,11 +97,15 @@ add_item :: proc(app: ^App) {
 	text := strings.trim_space(sk.get_text(app.ui, app.entry))
 	if text == "" do return
 	app.next_id += 1
-	sk.add(app.ui, app.items, sk.row(id = fmt.tprintf("item-%d", app.next_id), class = "item", children = {
+	row := sk.add(app.ui, app.items, sk.row(id = fmt.tprintf("item-%d", app.next_id), class = "item", children = {
 		sk.checkbox("", class = "done"),
 		sk.text(text, class = "label"),
 		sk.button("×", Msg.Remove, class = "remove"),
 	}))
+	// Names for assistive technology: the checkbox's is the item's text.
+	kids := sk.children(app.ui, row)
+	sk.set_labelled_by(app.ui, kids[0], kids[1])
+	sk.set_label(app.ui, kids[2], fmt.tprintf("Remove %s", text))
 	sk.set_text(app.ui, app.entry, "")
 	sk.set_disabled(app.ui, app.add, true)
 	sk.focus(app.ui, app.entry) // clicking Add moved focus to the button

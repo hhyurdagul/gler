@@ -188,12 +188,27 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 	if len(items) == 0 do return "'content' needs a value"
 	g := &ui.generated
 	if len(g.contents) == 0 do append(&g.contents, nil)
-	if len(g.contents) >= 65536 do return "too many 'content' values"
-	owned := make([]Content_Item, len(items), ui.allocator)
-	for it, k in items do owned[k] = {it.kind, strings.clone(it.text, ui.allocator), strings.clone(it.sep, ui.allocator), it.style}
-	append(&g.contents, owned)
-	append(out, Prop_Value{.Content, Content_Ref(len(g.contents) - 1)})
+	ref, found := find_list(g.contents[1:], items[:])
+	if !found {
+		if len(g.contents) >= 65536 do return "too many 'content' values"
+		owned := make([]Content_Item, len(items), ui.allocator)
+		for it, k in items do owned[k] = {it.kind, strings.clone(it.text, ui.allocator), strings.clone(it.sep, ui.allocator), it.style}
+		append(&g.contents, owned)
+	}
+	append(out, Prop_Value{.Content, Content_Ref(ref + 1 if found else len(g.contents) - 1)})
 	return ""
+}
+
+// The index in `lists` of one equal to `items` item by item. A value is
+// parsed again on every restyle when it uses var(): it reuses its list.
+@(private)
+find_list :: proc(lists: [][]$T, items: []T) -> (int, bool) {
+	outer: for l, k in lists {
+		if len(l) != len(items) do continue
+		for x, j in l do if x != items[j] do continue outer
+		return k, true
+	}
+	return 0, false
 }
 
 // counter-reset / counter-set (`default` 0) and counter-increment (1):
@@ -219,11 +234,14 @@ parse_counters :: proc(ui: ^UI, prop: Prop, name: string, comps: []Component, de
 	}
 	g := &ui.generated
 	if len(g.counters) == 0 do append(&g.counters, nil)
-	if len(g.counters) >= 65536 do return "too many counter values"
-	owned := make([]Counter_Entry, len(entries), ui.allocator)
-	for e, k in entries do owned[k] = {strings.clone(e.name, ui.allocator), e.value}
-	append(&g.counters, owned)
-	append(out, Prop_Value{prop, Counter_Ref(len(g.counters) - 1)})
+	ref, found := find_list(g.counters[1:], entries[:])
+	if !found {
+		if len(g.counters) >= 65536 do return "too many counter values"
+		owned := make([]Counter_Entry, len(entries), ui.allocator)
+		for e, k in entries do owned[k] = {strings.clone(e.name, ui.allocator), e.value}
+		append(&g.counters, owned)
+	}
+	append(out, Prop_Value{prop, Counter_Ref(ref + 1 if found else len(g.counters) - 1)})
 	return ""
 }
 
@@ -239,13 +257,18 @@ parse_quotes :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 		if len(comps) == 0 || len(comps) % 2 != 0 do return "'quotes' takes auto, none or pairs of strings"
 		for c in comps do if c.tok.kind != .String do return "'quotes' takes auto, none or pairs of strings"
 	}
+	items := make([]string, 0 if none else len(comps), context.temp_allocator)
+	for &s, k in items do s = comps[k].tok.text
 	g := &ui.generated
 	if len(g.quotes) == 0 do append(&g.quotes, nil)
-	if len(g.quotes) >= 65536 do return "too many 'quotes' values"
-	owned := make([]string, 0 if none else len(comps), ui.allocator)
-	for &s, k in owned do s = strings.clone(comps[k].tok.text, ui.allocator)
-	append(&g.quotes, owned)
-	append(out, Prop_Value{.Quotes, Quotes_Ref(len(g.quotes) - 1)})
+	ref, found := find_list(g.quotes[1:], items)
+	if !found {
+		if len(g.quotes) >= 65536 do return "too many 'quotes' values"
+		owned := make([]string, len(items), ui.allocator)
+		for &s, k in owned do s = strings.clone(items[k], ui.allocator)
+		append(&g.quotes, owned)
+	}
+	append(out, Prop_Value{.Quotes, Quotes_Ref(ref + 1 if found else len(g.quotes) - 1)})
 	return ""
 }
 
@@ -487,10 +510,11 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 	inline := want && !box
 	st.any ||= want
 
-	// An inline run (runs.odin).
-	if n.gen_inline[slot] != inline || n.gen_text[slot] != text {
+	// An inline run (runs.odin); a box keeps none.
+	run_text := text if inline else ""
+	if n.gen_inline[slot] != inline || n.gen_text[slot] != run_text {
 		delete(n.gen_text[slot], ui.allocator)
-		n.gen_text[slot] = strings.clone(text, ui.allocator) if inline else ""
+		n.gen_text[slot] = strings.clone(run_text, ui.allocator)
 		n.gen_inline[slot] = inline
 		st.changed = true
 	}
@@ -518,11 +542,16 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 		st.changed = true
 	}
 	gn := &ui.nodes[g]
-	if gn.text != text || (gkind == .Image && gn.image == nil) {
+	if gn.text != text {
 		delete(gn.text, ui.allocator)
 		gn.text = strings.clone(text, ui.allocator)
-		if gkind == .Image do gn.image = lookup_image(ui, url)
 		st.changed = true
+	}
+	if gkind == .Image {
+		if img := lookup_image(ui, url); img != gn.image {
+			gn.image = img
+			st.changed = true
+		}
 	}
 	if !same_layout(&gn.style, ps) do st.changed = true
 	if !same_ink(&gn.style, ps) do ui.style_moved_ink = true

@@ -67,10 +67,15 @@ parse_cursor :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 		}
 	}
 	if ui.cursor_lists == nil do ui.cursor_lists = make([dynamic][]Cursor_Image, ui.allocator)
-	list := make([]Cursor_Image, len(images), ui.allocator)
-	for im, k in images do list[k] = Cursor_Image{clone(im.src, ui.allocator), im.hotspot}
-	append(&ui.cursor_lists, list)
-	append(out, Prop_Value{.Cursor, Cursor_Value{Cursor(kw.(Keyword)), Cursor_Ref(len(ui.cursor_lists))}})
+	k, found := find_list(ui.cursor_lists[:], images)
+	if !found {
+		if len(ui.cursor_lists) >= 65535 do return "too many 'cursor' image lists"
+		list := make([]Cursor_Image, len(images), ui.allocator)
+		for im, j in images do list[j] = Cursor_Image{clone(im.src, ui.allocator), im.hotspot}
+		append(&ui.cursor_lists, list)
+		k = len(ui.cursor_lists) - 1
+	}
+	append(out, Prop_Value{.Cursor, Cursor_Value{Cursor(kw.(Keyword)), Cursor_Ref(k + 1)}})
 	return ""
 }
 
@@ -109,6 +114,10 @@ cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	i := hit_test(ui, pos)
 	if i == 0 do return .Default, 0
 	s := &ui.nodes[i].style
+	// A generated box shows its own cursor (it hits as its element).
+	if g := ui.nodes[i].gen_node; g != {} {
+		if h := hit_tree(ui, pos); h == g[0] || h == g[1] do s = &ui.nodes[h].style
+	}
 	if s.cursor != .Auto do return s.cursor, s.cursor_image
 	if is_field(ui.nodes[i].kind) && .Disabled not_in ui.nodes[i].flags do return .Text, s.cursor_image
 	if selectable(ui, i) do return .Text, s.cursor_image

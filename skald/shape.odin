@@ -557,18 +557,31 @@ grapheme_bounds :: proc(text: string) -> []bool {
 // breaks[p] when a line may start at byte offset p (temp-allocated; never
 // at 0, always at len(text)). As Chromium (ICU), a slash does not break
 // before a letter or digit (paths and URLs stay whole). word-break
-// break-all adds every grapheme boundary between non-spaces; keep-all
-// drops the ones between two letters or digits (CJK words stay whole).
+// break-all adds every grapheme boundary between two letters or digits
+// (they break as ideographs do; no-break spaces, punctuation and soft
+// hyphens keep their rules); keep-all drops the ones between two letters or
+// digits (CJK words stay whole).
 @(private)
 line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
 	out := make([]bool, len(text) + 1, context.temp_allocator)
 	out[len(text)] = true
 	if text == "" do return out
+	alnum :: proc(r: rune) -> bool {return unicode.is_letter(r) || unicode.is_digit(r)}
 	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
 	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
 		p := int(b.Position)
 		if p <= 0 || p > len(text) do continue
-		if .GRAPHEME in b.Flags && mode == .Break_All && p < len(text) && text[p - 1] != ' ' && text[p] != ' ' do out[p] = true
+		if .GRAPHEME in b.Flags && mode == .Break_All && p < len(text) {
+			// The grapheme before: its base letter, past combining marks.
+			q := p
+			before, size := utf8.decode_last_rune_in_string(text[:q])
+			for unicode.is_combining(before) && q > size {
+				q -= size
+				before, size = utf8.decode_last_rune_in_string(text[:q])
+			}
+			next, _ := utf8.decode_rune_in_string(text[p:])
+			if alnum(before) && alnum(next) do out[p] = true
+		}
 		if .LINE_SOFT not_in b.Flags do continue
 		if p < len(text) {
 			before, _ := utf8.decode_last_rune_in_string(text[:p])

@@ -86,3 +86,103 @@ text_basics_place_lines :: proc(t: ^testing.T) {
 	_, just_last := extent(&c, just)
 	testing.expectf(t, just_last >= int(just.x + just.w) - 3 && plain_last < int(plain.x + plain.w) - 6, "justified line ends at %d of %v (plain %d)", just_last - int(just.x), just.w, plain_last - int(plain.x))
 }
+
+// line-clamp's last line ends in "…" within the box, placed as the line
+// was: right-aligned and right-to-left lines too.
+@(test)
+text_basics_clamped_line_fits :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff }
+.c { width: 50px; font-size: 16px; line-height: 20px; color: #000000; line-clamp: 1 }
+#rtl { direction: rtl }
+#right { text-align: right }
+#center { text-align: center }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("abc def", id = "rtl", class = "c"),
+		sk.text("abc def", id = "right", class = "c"),
+		sk.text("abc def", id = "center", class = "c"),
+	}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for id in ([]string{"rtl", "right", "center"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		first, last := ink_columns(&c, r, 120)
+		testing.expectf(t, first >= int(r.x) && last >= 0 && last < int(r.x + r.w), "%s: ink %d..%d in a box %v..%v", id, first, last, r.x, r.x + r.w)
+	}
+	// The right-aligned one ends at the box's end.
+	r := sk.rect(ui, sk.find(ui, "right"))
+	_, last := ink_columns(&c, r, 120)
+	testing.expectf(t, last >= int(r.x + r.w) - 3, "right-aligned \"…\" ends at %d of %v", last, r.x + r.w)
+}
+
+// The first and last columns with dark ink on a node's first line (20px),
+// scanning `w` px from its left (-1 when none).
+@(private = "file")
+ink_columns :: proc(c: ^raster.Canvas, r: sk.Rect, w: int, line := 0) -> (first, last: int) {
+	first, last = -1, -1
+	for x in max(int(r.x) - w / 2, 0) ..< min(int(r.x) + w, c.w) {
+		for y in int(r.y) + 20 * line ..< int(r.y) + 20 * (line + 1) do if raster.pixel(c, x, y).r < 128 {
+			if first < 0 do first = x
+			last = x
+			break
+		}
+	}
+	return
+}
+
+// Justified lines widen no-break spaces too, and still fill the line
+// exactly; tab stops count from each line's start, so a wrapped line
+// measures as it paints.
+@(test)
+text_basics_justify_and_tabs_fit :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff }
+.p { font-size: 16px; line-height: 20px; color: #000000 }
+#nbsp { width: 150px; text-align: justify }
+#tabs { width: 70px; tab-size: 4; text-align: right }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("aa\u00A0bb cc dd ee ff gg hh ii jj kk", id = "nbsp", class = "p"),
+		sk.text("abcdefg hij\tk", id = "tabs", class = "p"),
+	}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	nbsp := sk.rect(ui, sk.find(ui, "nbsp"))
+	_, last := ink_columns(&c, nbsp, 200)
+	testing.expectf(t, last < int(nbsp.x + nbsp.w) && last >= int(nbsp.x + nbsp.w) - 3, "justified line ends at %d of %v", last, nbsp.x + nbsp.w)
+	tabs := sk.rect(ui, sk.find(ui, "tabs"))
+	lines := int(tabs.h) / 20
+	testing.expectf(t, lines >= 2, "the tab text wraps: %v", tabs.h)
+	for k in 0 ..< lines {
+		_, end := ink_columns(&c, tabs, 140, k)
+		testing.expectf(t, end < int(tabs.x + tabs.w) && end >= int(tabs.x + tabs.w) - 3, "line %d ends at %d of %v", k, end, tabs.x + tabs.w)
+	}
+}
+
+// word-break: break-all breaks between letters only: not around no-break
+// spaces or before punctuation.
+@(test)
+text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+.max { display: grid; grid-template-columns: max-content }
+.min { display: grid; grid-template-columns: min-content }
+.ba { word-break: break-all }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(class = "min", children = {sk.text("x\u00A0x", id = "nb_min", class = "ba")}),
+		sk.col(class = "max", children = {sk.text("x\u00A0x", id = "nb_max", class = "ba")}),
+		sk.col(class = "min", children = {sk.text("aa!", id = "p_min", class = "ba")}),
+		sk.col(class = "max", children = {sk.text("a!", id = "p_max", class = "ba")}),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	testing.expectf(t, w(ui, "nb_min") == w(ui, "nb_max"), "no-break space glues: min %v, max %v", w(ui, "nb_min"), w(ui, "nb_max"))
+	testing.expectf(t, w(ui, "p_min") == w(ui, "p_max"), "no break before '!': min %v, \"a!\" %v", w(ui, "p_min"), w(ui, "p_max"))
+}

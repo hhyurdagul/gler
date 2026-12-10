@@ -23,13 +23,17 @@ Line :: struct {
 
 // A line placed in window coordinates, logical px. A justified line's
 // spaces are `justify` px wider each (its width then fills the line).
+// `align` places a line of another width (one ending in "…") as this one:
+// its x moves by `align` times the difference (0 left, 0.5 centered, 1
+// right).
 @(private)
 Text_Line :: struct {
 	start, end: int,
 	x, y:       f32,
 	width:      f32,
 	justify:    f32,
-	hyphen:     bool, // shows a hyphen after its text
+	align:      f32,
+	hyphen:     bool, // shows a hyphen after its text (not on line-clamp's last line, which ends in "…")
 }
 
 // The face, its scale (font units to px) and the line height for a style
@@ -130,7 +134,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	// The fallback faces its lines use (taller ones grow line-height: normal).
 	n.text_faces = {}
 	if runs != nil {
-		add_run_faces(ui, text, runs, face.index, &n.text_faces)
+		add_run_faces(ui, text, runs, &n.text_faces)
 	} else {
 		used := 0
 		for l in ui.lines[first:] {
@@ -236,7 +240,11 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	}
 	para := text[p0:p1]
 	n := len(para)
-	ex := para_edges(ui, face, scale, opts, text, p0, p1, runs) // px from p0
+	ex := para_edges(ui, face, scale, opts, text, p0, p1, runs) // px from ex_from
+	ex_from := 0
+	// Tab stops count from a line's start, as it paints: with tabs, each
+	// line measures from its own start.
+	tabs := strings.index_byte(para, '\t') >= 0
 	bounds := grapheme_bounds(para)
 	breaks := line_breaks(para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
@@ -244,7 +252,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	line_start := 0
 	outer: for line_start < n {
 		width := full_width - (indent if line_start == 0 else 0)
-		base := ex[line_start]
+		if tabs && line_start > 0 {
+			ex, ex_from = para_edges(ui, face, scale, opts, text, p0 + line_start, p1, runs), line_start
+		}
+		base := ex[line_start - ex_from]
 		ink: f32       // width up to the last non-space
 		brk := -1      // the last break opportunity on the line
 		brk_ink: f32   // the line's width if it ended there
@@ -264,7 +275,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				off = next // spaces never overflow: they hang
 				continue
 			}
-			right := ex[next] - base
+			right := ex[next - ex_from] - base
 			if right > width + 0.01 && off > line_start {
 				if brk > line_start {
 					append(out, Line{i32(p0 + line_start), i32(p0 + brk), brk_ink, brk_hyph})
@@ -306,11 +317,12 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)
 	if len(src) == 0 {
-		out[0] = {0, 0, content.x, top, 0, 0, false}
+		out[0] = {start = 0, end = 0, x = content.x, y = top}
 		return out, line_h
 	}
 	text := field_text(ui, i)
 	rtl := s.text_dir == .Rtl
+	clamped := ui.nodes[i].clamped
 	for l, k in src {
 		avail := content.w
 		x := content.x
@@ -340,7 +352,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 			line := text[l.start:l.end]
 			end := len(line)
 			for end > 0 && line[end - 1] == ' ' do end -= 1
-			spaces := strings.count(line[:end], " ")
+			spaces := strings.count(line[:end], " ") + strings.count(line[:end], "\u00A0") // shape widens both
 			if spaces > 0 && l.width < avail {
 				justify = (avail - l.width) / f32(spaces)
 				width = avail
@@ -348,12 +360,10 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 			align = .Start
 		}
 		right := align == .Right || (align == .Start && rtl) || (align == .End && !rtl)
-		if align == .Center {
-			x += (avail - width) / 2
-		} else if right {
-			x += avail - width
-		}
-		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, width, justify, l.hyphen}
+		place: f32 = 0.5 if align == .Center else (1 if right else 0)
+		x += (avail - width) * place
+		// line-clamp's last line ends in "…" instead of a hyphen.
+		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, width, justify, place, l.hyphen && !(clamped && k == len(src) - 1)}
 	}
 	return out, line_h
 }
@@ -370,5 +380,14 @@ line_of :: proc(lines: []Text_Line, at: int) -> int {
 // Window x of byte offset `at` in `line` of node `i`'s laid-out text.
 @(private)
 line_x :: proc(ui: ^UI, i: u32, text: string, line: Text_Line, at: int) -> f32 {
-	return line.x + input_text_x(ui, i, text[line.start:line.end], clamp(at, line.start, line.end) - line.start, line.justify)
+	return line.x + input_text_x(ui, i, text[line.start:line.end], clamp(at, line.start, line.end) - line.start, line.justify, line.hyphen)
+}
+
+// `line` of node `i`'s text as it shows: with the hyphen a line broken by
+// hyphenation ends in (`hyphen`; temp-allocated then), so offsets into it
+// are the line's and its carets fall where its glyphs paint.
+@(private)
+shown_line :: proc(ui: ^UI, i: u32, line: string, hyphen: bool) -> string {
+	if !hyphen do return line
+	return strings.concatenate({line, hyphen_text(&ui.fonts.faces[style_face(ui, &ui.nodes[i].style)])}, context.temp_allocator)
 }
