@@ -214,6 +214,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mix-blend-mode` | `normal` `multiply` `screen` `overlay` `darken` `lighten` `color-dodge` `color-burn` `hard-light` `soft-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` `plus-lighter` | Blends the box (as a group) with what its stacking context painted under it. Makes a stacking context |
 | `isolation` | `auto` \| `isolate` | `isolate` makes a stacking context, so blending inside it sees only its content |
 | `will-change` | `auto` \| property names, comma-separated | Naming a property that can make a stacking context (`opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `isolation`, `mix-blend-mode`, `clip-path`, `mask`, `z-index`, `position`) makes one now; transform-like and filter names also make a containing block for absolute and fixed descendants. Other names do nothing |
+| `filter` | `none` \| functions, space-separated: `blur(length)` `brightness()` `contrast()` `grayscale()` `invert()` `opacity()` `saturate()` `sepia()` (number \| %) `hue-rotate(angle)` `drop-shadow(x y [blur] [color])` | The box and everything in it as one image, run through the functions in order (color functions on sRGB values, as Chromium does); blurs and shadows reach past the box. `blur()` and drop-shadow's blur are standard deviations. Makes a stacking context and a containing block for absolute and fixed descendants. Animatable when both lists have the same functions. `url()` (SVG filters) is an error; up to 8 functions |
+| `backdrop-filter` | as `filter` | What is painted under the box, within its rounded border box, run through the functions (edges mirrored) and drawn under its background; the box's opacity applies to it too. Makes a stacking context and a containing block |
 | `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
 | `font-size` | length \| % | |
@@ -477,7 +479,7 @@ the app.
 ## Not yet supported
 
 `::before`/`::after` and other pseudo-elements. These properties report
-"not supported yet": `filter`, `backdrop-filter`,
+"not supported yet":
 `clip-path`, `mask`, `text-transform`, `text-indent`,
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
 `writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,

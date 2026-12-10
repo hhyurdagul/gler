@@ -141,6 +141,8 @@ Prop :: enum u8 {
 	Isolation,
 	Mix_Blend_Mode,
 	Will_Change,
+	Filter,
+	Backdrop_Filter,
 }
 
 PROP_NAMES := [Prop]string {
@@ -278,6 +280,8 @@ PROP_NAMES := [Prop]string {
 	.Isolation                  = "isolation",
 	.Mix_Blend_Mode             = "mix-blend-mode",
 	.Will_Change                = "will-change",
+	.Filter                     = "filter",
+	.Backdrop_Filter            = "backdrop-filter",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -285,7 +289,7 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"filter", "backdrop-filter", "clip-path", "mask",
+	"clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
 	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
@@ -429,6 +433,7 @@ Value :: union {
 	Grid_Line,      // grid-row/column-start/end
 	Object_Position, // object-position
 	Border_Image_Sides, // border-image-slice, -width, -outset
+	Filter_Specs,       // filter, backdrop-filter
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -1139,6 +1144,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_cursor(ui, comps, out)
 	case "will-change":
 		return parse_will_change(comps, out)
+	case "filter", "backdrop-filter":
+		return parse_filters(name, comps, out)
 	}
 
 	prop := longhands[0]
@@ -1159,7 +1166,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
 	case .Isolation:       v, err = parse_keyword(c, name, ISOLATION_OPTIONS)
 	case .Mix_Blend_Mode:  v, err = parse_keyword(c, name, BLEND_OPTIONS)
-	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change: // parsed by name
+	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change, .Filter, .Backdrop_Filter: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1797,6 +1804,8 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 			for &l in x do l = resolve_units(l, units)
 		case Border_Image_Sides:
 			for &l in x.lengths do l = resolve_units(l, units)
+		case Filter_Specs:
+			for &op in x.ops[:x.count] do for &l in op.lengths do l = resolve_units(l, units)
 		case Transform_List:
 			for &op in x.ops[:x.count] do if op.kind == .Translate {
 				for a in 0 ..< 2 {
@@ -1946,6 +1955,8 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Isolation:                  s.isolate = v.(Keyword) == 1
 	case .Mix_Blend_Mode:             s.blend = raster.Blend_Mode(v.(Keyword))
 	case .Will_Change:                s.will_change = u8(v.(Keyword))
+	case .Filter:                     s.filter = filters_px(v.(Filter_Specs), fs, s.color)
+	case .Backdrop_Filter:            s.backdrop_filter = filters_px(v.(Filter_Specs), fs, s.color)
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
@@ -2003,7 +2014,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -2034,7 +2045,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -2112,7 +2123,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
 		}
 	}
 }
@@ -2152,6 +2163,8 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Isolation:                  dst.isolate = src.isolate
 	case .Mix_Blend_Mode:             dst.blend = src.blend
 	case .Will_Change:                dst.will_change = src.will_change
+	case .Filter:                     dst.filter = src.filter
+	case .Backdrop_Filter:            dst.backdrop_filter = src.backdrop_filter
 	case .Resize:                     dst.resize = src.resize
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Border_Image_Source:        dst.border_image = src.border_image

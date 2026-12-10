@@ -48,12 +48,15 @@ Gpu :: struct {
 	uploads:       [dynamic]Atlas_Upload,
 	image_uploads: [dynamic]Image_Upload,
 	// Offscreen targets at the frame's size: one per group depth, the frame
-	// itself (when a blend mode reads it), the backdrop copy; `empty` binds
-	// group 1 for everything else.
+	// itself (when a blend mode or a backdrop reads it), the backdrop copy,
+	// four scratch textures for filters; `empty` binds group 1 for
+	// everything else, `transient` bind groups live for one frame.
 	layers:        [dynamic]Gpu_Layer,
 	main:          Gpu_Layer,
 	backdrop:      Gpu_Layer,
+	scratch:       [4]Gpu_Layer,
 	empty:         Gpu_Layer,
+	transient:     [dynamic]wgpu.BindGroup,
 	layer_size:    [2]u32,
 	allocator:     runtime.Allocator,
 }
@@ -168,6 +171,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.batch = make([dynamic]Gpu_Instance, g.allocator)
 	g.ops = make([dynamic]Gpu_Op, g.allocator)
 	g.layers = make([dynamic]Gpu_Layer, g.allocator)
+	g.transient = make([dynamic]wgpu.BindGroup, g.allocator)
 	g.uploads = make([dynamic]Atlas_Upload, g.allocator)
 	g.image_uploads = make([dynamic]Image_Upload, g.allocator)
 	g.ready = true
@@ -197,15 +201,17 @@ gpu_release_layer :: proc(l: ^Gpu_Layer) {
 	l^ = {}
 }
 
-// Offscreen targets for a `size` frame: `depth` group textures, and the
-// frame texture when `main`. All go when the size changes.
+// Offscreen targets for a `size` frame: `depth` group textures, the frame
+// texture when `main`, the scratch textures when `scratch`. All go when the
+// size changes.
 @(private)
-gpu_layers :: proc(g: ^Gpu, size: [2]u32, depth: int, main: bool) {
+gpu_layers :: proc(g: ^Gpu, size: [2]u32, depth: int, main, scratch: bool) {
 	if g.layer_size != size {
 		for &l in g.layers do gpu_release_layer(&l)
 		clear(&g.layers)
 		gpu_release_layer(&g.main)
 		gpu_release_layer(&g.backdrop)
+		for &l in g.scratch do gpu_release_layer(&l)
 		g.layer_size = size
 	}
 	if g.backdrop.texture == nil do g.backdrop = gpu_layer(g, size, {.TextureBinding, .CopyDst})
@@ -218,6 +224,9 @@ gpu_layers :: proc(g: ^Gpu, size: [2]u32, depth: int, main: bool) {
 	if main && g.main.texture == nil {
 		g.main = gpu_layer(g, size, usage)
 		g.main.group = gpu_layer_group(g, g.main.view, g.backdrop.view)
+	}
+	if scratch && g.scratch[0].texture == nil {
+		for &l in g.scratch do l = gpu_layer(g, size, {.RenderAttachment, .TextureBinding})
 	}
 }
 
@@ -259,6 +268,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		for &l in g.layers do gpu_release_layer(&l)
 		gpu_release_layer(&g.main)
 		gpu_release_layer(&g.backdrop)
+		for &l in g.scratch do gpu_release_layer(&l)
 		gpu_release_layer(&g.empty)
 		if g.instances != nil do wgpu.BufferRelease(g.instances)
 		wgpu.BufferRelease(g.globals)
@@ -274,6 +284,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		delete(g.batch)
 		delete(g.ops)
 		delete(g.layers)
+		delete(g.transient)
 		delete(g.uploads)
 		delete(g.image_uploads)
 	}
@@ -346,9 +357,10 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 	}
 	wgpu.QueueWriteBuffer(g.queue, g.instances, 0, raw_data(g.batch), uint(count * size_of(Gpu_Instance)))
 
-	// How deep groups nest, and whether one blends onto the frame itself:
-	// then the frame draws offscreen (a surface cannot be copied from).
-	depth, deepest, blends := 0, 0, false
+	// How deep groups nest, whether filters run, and whether a blend mode
+	// or a backdrop reads the frame itself: then the frame draws offscreen
+	// (a surface cannot be copied from).
+	depth, deepest, reads_frame, filters := 0, 0, false, false
 	for op in g.ops {
 		#partial switch op.kind {
 		case .Begin:
@@ -356,10 +368,14 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 			deepest = max(deepest, depth)
 		case .End:
 			depth -= 1
-			blends ||= depth == 0 && op.count > 0 && op.blend != .Normal
+			reads_frame ||= depth == 0 && op.count > 0 && op.blend != .Normal
+		case .Copy:
+			reads_frame ||= depth == 1 // a backdrop reads under its group
+		case .Filter:
+			filters = true
 		}
 	}
-	if deepest > 0 do gpu_layers(g, size, deepest, blends)
+	if deepest > 0 || reads_frame || filters do gpu_layers(g, size, deepest, reads_frame, filters)
 
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
@@ -384,11 +400,35 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		wgpu.RenderPassEncoderEnd(pass)
 		wgpu.RenderPassEncoderRelease(pass)
 	}
-	frame := g.main.view if blends else view
+	frame := g.main.view if reads_frame else view
 	// The target at group depth `d` (0: the frame).
 	target :: proc(g: ^Gpu, frame: wgpu.TextureView, d: int) -> (wgpu.TextureView, wgpu.Texture) {
 		if d == 0 do return frame, g.main.texture
 		return g.layers[d - 1].view, g.layers[d - 1].texture
+	}
+	// A step's texture: the group's own at depth `d`, the backdrop, scratch.
+	tex :: proc(g: ^Gpu, t: Gpu_Tex, d: int) -> ^Gpu_Layer {
+		switch t {
+		case .Layer:    return &g.layers[d - 1]
+		case .Backdrop: return &g.backdrop
+		case .A, .B, .C, .D:
+		}
+		return &g.scratch[int(t) - int(Gpu_Tex.A)]
+	}
+	// Group 1 with `a` and `b` (the backdrop's prebuilt one when it can).
+	pair :: proc(g: ^Gpu, a, b: ^Gpu_Layer) -> wgpu.BindGroup {
+		if b == &g.backdrop && a.group != nil do return a.group
+		bg := gpu_layer_group(g, a.view, b.view)
+		append(&g.transient, bg)
+		return bg
+	}
+	copy_region :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, from: wgpu.Texture, b: [4]u32) {
+		wgpu.CommandEncoderCopyTextureToTexture(
+			encoder,
+			&{texture = from, origin = {b[0], b[1], 0}, aspect = .All},
+			&{texture = g.backdrop.texture, origin = {b[0], b[1], 0}, aspect = .All},
+			&{b[2] - b[0], b[3] - b[1], 1},
+		)
 	}
 	pass := begin(g, encoder, frame, .Clear, {1, 1, 1, 1}, count)
 	for op in g.ops {
@@ -400,39 +440,53 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 			depth += 1
 			v, _ := target(g, frame, depth)
 			pass = begin(g, encoder, v, .Clear, {0, 0, 0, 0}, count)
-		case .End:
+		case .Close:
 			end(pass)
+		case .Filter:
+			dst := tex(g, op.dst, depth)
+			p := begin(g, encoder, dst.view, .Clear, {0, 0, 0, 0}, count)
+			wgpu.RenderPassEncoderSetPipeline(p, g.overwrite)
+			wgpu.RenderPassEncoderSetBindGroup(p, 1, pair(g, tex(g, op.src, depth), tex(g, op.aux, depth)))
+			wgpu.RenderPassEncoderDraw(p, 6, 1, 0, u32(op.first))
+			end(p)
+		case .Copy:
+			_, from := target(g, frame, depth - 1)
+			copy_region(g, encoder, from, op.bounds)
+		case .End:
 			under, under_texture := target(g, frame, depth - 1)
-			if op.count > 0 && op.blend != .Normal {
-				// A blend mode reads what is under the group: a copy of it.
-				b := op.bounds
-				wgpu.CommandEncoderCopyTextureToTexture(
-					encoder,
-					&{texture = under_texture, origin = {b[0], b[1], 0}, aspect = .All},
-					&{texture = g.backdrop.texture, origin = {b[0], b[1], 0}, aspect = .All},
-					&{b[2] - b[0], b[3] - b[1], 1},
-				)
-			}
+			// A blend mode reads what is under the group: a copy of it.
+			if op.count > 0 && op.blend != .Normal do copy_region(g, encoder, under_texture, op.bounds)
 			pass = begin(g, encoder, under, .Load, {}, count)
 			if op.count > 0 {
 				if op.blend != .Normal do wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
-				wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.layers[depth - 1].group)
+				wgpu.RenderPassEncoderSetBindGroup(pass, 1, pair(g, tex(g, op.src, depth), &g.backdrop))
 				wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(op.first))
 				wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
 				wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty.group)
 			}
 			depth -= 1
+		case .Mix:
+			v, _ := target(g, frame, depth)
+			pass = begin(g, encoder, v, .Load, {}, count)
+			wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
+			wgpu.RenderPassEncoderSetBindGroup(pass, 1, pair(g, tex(g, op.src, depth), &g.backdrop))
+			wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(op.first))
+			wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
+			wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty.group)
 		}
 	}
 	end(pass)
-	if blends {
+	if reads_frame {
 		// The frame, drawn offscreen, onto the target.
 		pass = begin(g, encoder, view, .Clear, {1, 1, 1, 1}, count)
 		wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.main.group)
 		wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
 		end(pass)
 	}
-	return wgpu.CommandEncoderFinish(encoder, nil)
+	cmd := wgpu.CommandEncoderFinish(encoder, nil)
+	for bg in g.transient do wgpu.BindGroupRelease(bg)
+	clear(&g.transient)
+	return cmd
 }
 
 // Draws one frame to the window surface. Returns false when the surface must

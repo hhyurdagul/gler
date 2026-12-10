@@ -459,6 +459,23 @@ fn blend_pixel(m: u32, s: vec4f, b: vec4f) -> vec4f {
 	return vec4f(s.a * mixed + (1.0 - s.a) * b.rgb, s.a + b.a * (1.0 - s.a));
 }
 
+// A filter pass's source at texel q: transparent outside the box (x0, y0,
+// x1, y1), or with `mirror_edges` (a backdrop) reflected back into it.
+fn filter_src(q: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
+	let lo = vec2i(box.xy);
+	let hi = vec2i(box.zw) - vec2i(1);
+	if (mirror_edges) {
+		var m = q;
+		m = select(m, 2 * lo - m - vec2i(1), m < lo);
+		m = select(m, 2 * hi - m + vec2i(1), m > hi);
+		return textureLoad(layer, clamp(m, lo, hi), 0);
+	}
+	if (any(q < lo) || any(q > hi)) {
+		return vec4f(0.0);
+	}
+	return textureLoad(layer, q, 0);
+}
+
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
 	let p = f.pos.xy; // pixel center, physical px, origin top-left
@@ -475,6 +492,60 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return blend_pixel(f.has_border, s, textureLoad(backdrop, t, 0));
 	}
+	if (f.kind == 9u) {
+		// A filter pass (gpu.odin Filter_Pass in has_border's low byte; bit 8:
+		// mirror at the box in params): a color matrix (rows in fill, stroke,
+		// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
+		// along x or y (of the alpha moved by stroke.yz for a shadow, then
+		// colored fill), or the image over its shadow.
+		let t = vec2i(floor(p));
+		let which = f.has_border & 255u;
+		let box = bitcast<vec4f>(f.params);
+		let clamp_edges = (f.has_border & 256u) != 0u;
+		if (which == 0u) {
+			let c = filter_src(t, box, clamp_edges);
+			if (c.a <= 0.0) {
+				return vec4f(0.0);
+			}
+			let u = c.rgb / c.a;
+			let rgb = clamp(vec3f(dot(f.fill.xyz, u) + f.fill.w, dot(f.stroke.xyz, u) + f.stroke.w, dot(f.inner.xyz, u) + f.inner.w), vec3f(0.0), vec3f(1.0));
+			let a = c.a * bitcast<vec4f>(f.inner_radii).x;
+			return vec4f(rgb * a, a);
+		}
+		if (which == 5u) {
+			let s = textureLoad(layer, t, 0);
+			return s + textureLoad(backdrop, t, 0) * (1.0 - s.a);
+		}
+		let sigma = f.stroke.x;
+		var dir = vec2i(0, 1);
+		if (which == 1u || which == 3u) {
+			dir = vec2i(1, 0);
+		}
+		var shift = vec2i(0);
+		if (which == 3u) {
+			shift = vec2i(f.stroke.yz);
+		}
+		var acc = vec4f(0.0);
+		if (sigma < 0.01) {
+			acc = filter_src(t - shift, box, clamp_edges);
+		} else {
+			let r = i32(ceil(3.0 * sigma));
+			var sum = 0.0;
+			for (var i = -r; i <= r; i++) {
+				let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+				sum += w;
+				acc += filter_src(t - shift + dir * i, box, clamp_edges) * w;
+			}
+			acc /= sum;
+		}
+		if (which == 3u) {
+			return vec4f(0.0, 0.0, 0.0, acc.a);
+		}
+		if (which == 4u) {
+			return f.fill * acc.a;
+		}
+		return acc;
+	}
 	// The shaped clip (a rounded or rotated scroll container).
 	var mask = 1.0;
 	if (f.clip_shape.z >= 0.0) {
@@ -487,6 +558,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	let lp = m * p + f.inv_t.xy;
 	let det = abs(determinant(m));
 	let k = select(0.0, inverseSqrt(det), det > 0.0);
+	if (f.kind == 10u) {
+		// backdrop-filter: the filtered backdrop inside the rounded box
+		// `inner`, drawn first into the box's (clear) group.
+		let t = vec2i(floor(p));
+		return textureLoad(layer, t, 0) * coverage(f.inner, f.radii, lp, k) * mask;
+	}
 	if (f.kind == 1u) {
 		var a: f32;
 		if (!moved) {

@@ -14,9 +14,10 @@ import "core:slice"
 // Stacking (CSS 2.1 Appendix E): stacking contexts nest. A context is the
 // root; a box with a z-index (all boxes here are flex or grid items, so
 // position does not matter), a fixed one, and boxes with opacity below 1, a
-// transform, `isolation: isolate`, a blend mode or `will-change` naming one
-// of those. Positioned boxes and contexts are layers: each context paints
-// its own box and flow, its negative z-index layers over its background,
+// transform, a filter or backdrop-filter, `isolation: isolate`, a blend mode
+// or `will-change` naming one of those. Positioned boxes and contexts are
+// layers: each context paints its own box and flow, its negative z-index
+// layers over its background,
 // then its other layers by (z-index, tree order). Layers are those of its
 // descendants up to the next contexts; a positioned box without a z-index
 // orders its subtree's layers with its context's.
@@ -33,7 +34,7 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 	fixed := ui.nodes[i].style.position == .Fixed
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
 		s := &ui.nodes[a].style
-		if is_transformed(s) || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
+		if is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
 	}
 	return 0
 }
@@ -55,7 +56,7 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 @(private)
 creates_context :: proc(ui: ^UI, i: u32) -> bool {
 	s := &ui.nodes[i].style
-	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0
+	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0
 }
 
 // Node `i` paints (and hits) as a layer of its stacking context.

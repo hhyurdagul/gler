@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import css "css"
+import raster "raster"
 
 // CSS transitions on the UI's clock. The cascade computes each node's new
 // style; `transition_apply` compares it with the target the node had and,
@@ -90,9 +91,9 @@ Running_Transition :: struct {
 
 // An animated value: colors (premultiplied), numbers and lengths use the
 // first floats; box-shadow lists 8 per shadow; transform lists 6 per
-// function (transform.odin).
+// function (transform.odin); filter lists 8 per function.
 @(private)
-ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS)
+ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTERS)
 @(private)
 Anim_Vec :: [ANIM_FLOATS]f32
 
@@ -123,6 +124,7 @@ ANIMATABLE := [?]Prop {
 	.Top, .Right, .Bottom, .Left,
 	.Box_Shadow, .Text_Shadow,
 	.Transform, .Translate, .Rotate, .Scale, .Transform_Origin,
+	.Filter, .Backdrop_Filter,
 }
 
 // A running clock redraws transitions this often (ms).
@@ -443,6 +445,19 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 		return
 	}
 	#partial switch p {
+	case .Filter, .Backdrop_Filter:
+		// Per function: its amount, offset, then its color premultiplied.
+		// Lists interpolate when their functions match.
+		f := &s.filter if p == .Filter else &s.backdrop_filter
+		kind.shape = u16(f.count)
+		for op, k in f.ops[:f.count] {
+			kind.ops |= u64(op.kind) << (4 * u64(k))
+			a := f32(op.color[3]) / 255
+			b := 8 * k
+			v[b], v[b + 1], v[b + 2] = op.amount, op.offset.x, op.offset.y
+			v[b + 3], v[b + 4], v[b + 5], v[b + 6] = f32(op.color[0]) / 255 * a, f32(op.color[1]) / 255 * a, f32(op.color[2]) / 255 * a, a
+		}
+		return v, kind, true
 	case .Box_Shadow, .Text_Shadow:
 		// Per shadow: x, y, blur, spread, then the color premultiplied.
 		// Lists interpolate when their counts and inset flags match.
@@ -485,6 +500,20 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
 	}
 	#partial switch p {
+	case .Filter, .Backdrop_Filter:
+		f := &s.filter if p == .Filter else &s.backdrop_filter
+		f.count = u8(kind.shape)
+		for k in 0 ..< int(f.count) {
+			b := 8 * k
+			op := raster.Filter_Op{kind = raster.Filter_Kind((kind.ops >> (4 * u64(k))) & 15), offset = {v[b + 1], v[b + 2]}}
+			op.amount = v[b] if op.kind == .Hue_Rotate else max(v[b], 0)
+			if a := clamp(v[b + 6], 0, 1); a > 0 {
+				for ch in 0 ..< 3 do op.color[ch] = u8(clamp(v[b + 3 + ch] / a, 0, 1) * 255 + 0.5)
+				op.color[3] = u8(a * 255 + 0.5)
+			}
+			f.ops[k] = op
+		}
+		return
 	case .Box_Shadow, .Text_Shadow:
 		list, count := shadow_list(s, p)
 		for k in 0 ..< int(count^) {

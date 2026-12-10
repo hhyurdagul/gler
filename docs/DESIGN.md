@@ -420,10 +420,17 @@ and composites the drawn bounds (`raster.composite_group`, the W3C
 formulas); the GPU draws it into an offscreen texture per depth and
 composites it with one quad (kind 8), whose blend modes read a copy of the
 target under it (the frame itself goes offscreen when a blend mode reads
-it: a surface cannot be copied). Rects snap to whole pixels (in their
-local space), border and outline widths to whole device pixels (at least
-1), glyphs are rasterized at the scaled size. Outlines are border-only
-rects painted after the node's children.
+it: a surface cannot be copied). A group's `filters` run before it
+composites, over its drawn bounds grown by their reach
+(`raster.filter_reach`): on the CPU in a float buffer
+(`raster.filter_region`), on the GPU as passes between four scratch
+textures (kind 9: a color matrix, a Gaussian along x or y, a shadow's
+alpha, image over shadow). `backdrop-filter` makes the box a group whose
+first command (`Draw_Backdrop`) filters a copy of what is under the
+group (edges mirrored) and draws it inside the box (kind 10). Rects snap
+to whole pixels (in their local space), border and outline widths to
+whole device pixels (at least 1), glyphs are rasterized at the scaled
+size. Outlines are border-only rects painted after the node's children.
 
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.

@@ -854,5 +854,6 @@ same_ink :: proc(a, b: ^Style) -> bool {
 		a.border_image == b.border_image && a.border_image_outset == b.border_image_outset &&
 		// Whether a box is a stacking context decides whose ink it joins.
 		(a.opacity < 1) == (b.opacity < 1) && a.isolate == b.isolate && a.blend == b.blend &&
-		a.will_change == b.will_change && a.has_z == b.has_z && a.position == b.position
+		a.will_change == b.will_change && a.has_z == b.has_z && a.position == b.position &&
+		a.filter == b.filter && a.backdrop_filter == b.backdrop_filter
 }

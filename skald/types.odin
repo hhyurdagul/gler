@@ -390,6 +390,8 @@ Style :: struct {
 	isolate:          bool,              // isolation: isolate
 	blend:            raster.Blend_Mode, // mix-blend-mode
 	will_change:      u8,                // WILL_CHANGE_* bits
+	filter:           raster.Filters,    // filter, in px
+	backdrop_filter:  raster.Filters,
 	resize:           Resize,
 	scroll_behavior:  Scroll_Behavior,
 	border_image:     Bg_Ref, // border-image-source (a one-image list), 0 = none

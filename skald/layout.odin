@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:slice"
+import raster "raster"
 
 // Flexbox and grid, one axis at a time: widths first (bottom-up preferred
 // and minimum content widths, then top-down flex in rows and alignment in
@@ -52,6 +53,11 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 	if s.border_image != 0 {
 		o := bi_outsets(s)
 		grow = max(grow, max(o[0], o[1], o[2], o[3]) + INK_SLACK)
+	}
+	if s.filter.count > 0 {
+		// A blur or drop shadow reaches past the box.
+		rf := raster.filter_reach(&s.filter)
+		grow = max(grow, max(rf[0], rf[1], rf[2], rf[3]) + INK_SLACK)
 	}
 	for k in 0 ..< int(s.shadow_count) {
 		// An outer shadow reaches its offset, spread and 3 sigma past the box.
