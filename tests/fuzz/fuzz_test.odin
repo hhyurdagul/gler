@@ -1,0 +1,361 @@
+// Fuzzing: `make fuzz` (FUZZ_SECONDS per worker, FUZZ_SEED). Every worker
+// builds a UI holding each kind of widget, gives it generated stylesheets or
+// commands files, and drives it (pointer, wheel, keys, typing, clock steps,
+// CPU renders, snapshots). A crash or hang leaves the input that caused it in
+// $TMPDIR/skald-fuzz/; replay one with
+// `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
+// has mixed-script text: those with an index ending in 3, 7 or 11).
+package skald_fuzz
+
+import "base:runtime"
+import "core:fmt"
+import "core:log"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:time"
+import sk "../../skald"
+import raster "../../skald/raster"
+
+FUZZ_SEED :: #config(FUZZ_SEED, 1)
+FUZZ_SECONDS :: #config(FUZZ_SECONDS, 30)
+
+Msg :: enum {
+	A,
+	B,
+}
+
+Rng :: struct {
+	s: u64,
+}
+
+rnd :: proc(r: ^Rng) -> u64 {
+	r.s ~= r.s << 13
+	r.s ~= r.s >> 7
+	r.s ~= r.s << 17
+	return r.s
+}
+
+pick :: proc(r: ^Rng, n: int) -> int {
+	if n <= 0 do return 0
+	return int(rnd(r) % u64(n))
+}
+
+seeded :: proc(k: int, salt: u64) -> Rng {
+	seed := u64(FUZZ_SEED)
+	return Rng{seed * 0x9E3779B97F4A7C15 + u64(k) * 0xD1B54A32D192ED03 + salt}
+}
+
+// Real stylesheets: the examples' and the ones inside the tests.
+Corpus :: struct {
+	sheets: [dynamic]string,
+	blocks: [dynamic]string, // their declaration blocks
+}
+
+load_corpus :: proc(c: ^Corpus) {
+	dirs := [?][]runtime.Load_Directory_File {
+		#load_directory("../../examples/counter"),
+		#load_directory("../../examples/todo"),
+		#load_directory("../../examples/widgets"),
+		#load_directory("../../examples/music"),
+		#load_directory(".."),
+	}
+	for files in dirs do for f in files {
+		src := string(f.data)
+		if strings.has_suffix(f.name, ".css") {
+			append(&c.sheets, src)
+			continue
+		}
+		if !strings.has_suffix(f.name, "_test.odin") do continue
+		// The raw strings in a test file that look like CSS.
+		rest := src
+		for {
+			a := strings.index_byte(rest, '`')
+			if a < 0 do break
+			b := strings.index_byte(rest[a + 1:], '`')
+			if b < 0 do break
+			s := rest[a + 1:][:b]
+			rest = rest[a + 1 + b + 1:]
+			if strings.contains(s, "{") && strings.contains(s, ":") do append(&c.sheets, s)
+		}
+	}
+	for s in c.sheets {
+		open := -1
+		for i in 0 ..< len(s) {
+			if s[i] == '{' {
+				open = i
+			} else if s[i] == '}' {
+				if open >= 0 && i - open > 3 do append(&c.blocks, s[open + 1:i])
+				open = -1
+			}
+		}
+	}
+}
+
+SELECTORS := [?]string{":root", "#root", ".a", ".b", ".row", ".label", "button", "text", "input", "textarea", "col", "row", "*", "#box", "#inner", "#list", "#t1", "#t2", "#b1", "#i1", "#ta", "#d1", "#s1", "#c1", "#rg", "#tabs", "#ck", "#img", ".row > *", ".a .b", "#box > .inner", "col:nth-child(2n+1)", "row:first-child", "*:last-child", ".row:hover", "button:active", "input:focus", "#root::before", "#box::after", "#t1::before", ".row:not(.b)", ":root:has(.b)", ".a + .b", ".a ~ *", "#list > *", "slider", "dropdown", "checkbox", "#b1:focus-visible", "*:nth-of-type(2)", "#t1::selection", "#i1::placeholder", "dialog", "#root > *"}
+
+TOKENS := [?]string{"{", "}", "(", ")", ";", ":", "\"", "'", "/*", "*/", "\\", "@media ", "@media (min-width: 1px) {", "@keyframes k {", "@container (min-width: 0) {", "@supports (display: grid) {", "@font-face {", "calc(", "var(--x", "var(--x)", "--x: ", "!important", ",", "0", "-", "1e9999", "9999999999999999999999px", "%", "#", "\x00", "\xff", "\xf0\x9f", ":nth-child(", ":has(", ":not(", ":is(", ">", "+", "~", "url(", "url(\"x.png\")", "repeat(", "repeat(1000000, 1px)", "repeat(auto-fill, ", "minmax(", "-0", "nan", "infinity", "calc(1px / 0)", "calc(infinity * 1px)", "inherit", "initial", "unset", "auto", "none", "1fr", "100%", "-100%", "1e-30px", "span 100000", "-1", "rotate(", "blur(100000px)", "blur(", "polygon(", "path(\"M 0 0 A", "linear-gradient(", "conic-gradient(", "radial-gradient(", "rgb(", "hsl(", "color-mix(in oklch,", " / ", "from ", "to ", "counter(", "counters(", "attr(", "\"\\", "\n", " ", "em", "rem", "vw", "ch", "deg", "s", "ms", "infinite", "0s", "-1s", "cubic-bezier(", "steps(0)", "steps(", "span", "[", "]", "[a]", "::before", "::after", "&", "|", "^", "$", "=", "U+", "<!--", "-->", "e", "E+", ".5.5", "+.", "--", "---", "#12", "#1234567", "#gg"}
+
+NUMS := [?]string{"0", "-1", "1e9", "99999999", "0.0001", "-0", "1e-9", "1e40", "999999999999999999999", "65536", "-32768", "2147483648", "0.5", "1000000", "3000", "7", "1.5"}
+
+BYTES := [?]u8{0, 0xff, 0x80, '{', '}', '(', ')', ';', ':', '"', '\'', '\\', '/', '*', '\n', ' ', '-', '.', '#', '@', '%', ',', '!'}
+
+// One random edit: cut the end, delete a span, insert a token, duplicate a
+// span, replace a number, or overwrite a byte.
+mutate :: proc(r: ^Rng, b: ^[dynamic]u8) {
+	n := len(b)
+	switch pick(r, 7) {
+	case 0:
+		if n > 0 do resize(b, pick(r, n))
+	case 1:
+		if n > 1 {
+			a := pick(r, n)
+			remove_range(b, a, a + min(1 + pick(r, 24), n - a))
+		}
+	case 2, 3:
+		inject_at(b, pick(r, n + 1), TOKENS[pick(r, len(TOKENS))])
+	case 4:
+		if n > 1 {
+			a := pick(r, n)
+			span := strings.clone(string(b[a:a + min(1 + pick(r, 40), n - a)]), context.temp_allocator)
+			inject_at(b, pick(r, n + 1), span)
+		}
+	case 5:
+		for i in pick(r, max(n, 1)) ..< n {
+			if b[i] < '0' || b[i] > '9' do continue
+			j := i
+			for j < n && ((b[j] >= '0' && b[j] <= '9') || b[j] == '.') do j += 1
+			remove_range(b, i, j)
+			inject_at(b, i, NUMS[pick(r, len(NUMS))])
+			break
+		}
+	case 6:
+		if n > 0 do b[pick(r, n)] = BYTES[pick(r, len(BYTES))]
+	}
+}
+
+// Mode 0: real declaration blocks under selectors that match the tree.
+// 1: a whole real stylesheet, mutated. 2: mode 0, mutated.
+gen_css :: proc(r: ^Rng, c: ^Corpus, mode: int) -> [dynamic]u8 {
+	buf := make([dynamic]u8)
+	if mode == 1 {
+		append(&buf, c.sheets[pick(r, len(c.sheets))])
+		for _ in 0 ..< 1 + pick(r, 4) do mutate(r, &buf)
+		return buf
+	}
+	for _ in 0 ..< 2 + pick(r, 8) {
+		append(&buf, SELECTORS[pick(r, len(SELECTORS))])
+		if pick(r, 5) == 0 {
+			append(&buf, ", ")
+			append(&buf, SELECTORS[pick(r, len(SELECTORS))])
+		}
+		append(&buf, " {")
+		append(&buf, c.blocks[pick(r, len(c.blocks))])
+		if pick(r, 3) == 0 {
+			append(&buf, ";")
+			append(&buf, c.blocks[pick(r, len(c.blocks))])
+		}
+		append(&buf, "}\n")
+	}
+	if mode == 2 do for _ in 0 ..< 1 + pick(r, 3) do mutate(r, &buf)
+	return buf
+}
+
+build_tree :: proc(ui: ^sk.UI, rich: bool) {
+	second := "mixed \u0645\u0631\u062d\u0628\u0627 \u05e9\u05dc\u05d5\u05dd \u65e5\u672c\u8a9e e\u0301" if rich else "second text"
+	sk.mount(ui, sk.col(id = "root", class = "a", children = {
+		sk.row(id = "r1", class = "row a", children = {
+			sk.text("Hello world, this is a longer text\tthat wraps onto lines", id = "t1", class = "label"),
+			sk.button("Go", Msg.A, id = "b1", class = "b"),
+			sk.input("val", "ph", id = "i1"),
+		}),
+		sk.row(id = "r2", class = "row b", children = {
+			sk.checkbox("Check", id = "c1"),
+			sk.toggle("T", id = "tg"),
+			sk.dropdown({"one", "two", "three"}, id = "d1"),
+			sk.slider(id = "s1"),
+			sk.textarea("multi\nline", id = "ta"),
+		}),
+		sk.radio_group({"x", "y"}, id = "rg"),
+		sk.tabs({"T1", "T2"}, {sk.text("p1"), sk.text("p2")}, id = "tabs"),
+		sk.list(50, 20, id = "list"),
+		sk.col(id = "box", class = "box", children = {sk.col(id = "inner", class = "inner b"), sk.text(second, id = "t2")}),
+		sk.clickable(Msg.B, sk.row(id = "ck", children = {sk.text("click")})),
+		sk.image("nope.png", id = "img"),
+	}))
+}
+
+// Fills the list rows the batch asks for.
+fill :: proc(ui: ^sk.UI) {
+	for ev in sk.poll(ui) do if ev.kind == .Fill && sk.valid(ui, ev.node) {
+		sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+	}
+}
+
+// The same outside `wait` (driving the UI directly): the events are done.
+fill_now :: proc(ui: ^sk.UI) {
+	fill(ui)
+	clear(&ui.events)
+}
+
+render :: proc(ui: ^sk.UI) {
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+}
+
+exercise :: proc(css: string, rich: bool) {
+	ui := sk.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "fuzz.css", css)
+	build_tree(ui, rich)
+	sk.update(ui)
+	fill_now(ui)
+	sk.pointer_move(ui, {50, 20})
+	sk.pointer_down(ui, {60, 20})
+	sk.pointer_up(ui, {60, 20})
+	sk.update(ui)
+	sk.pointer_wheel(ui, {100, 150}, {0, 40})
+	fill_now(ui)
+	sk.key_down(ui, .Tab)
+	sk.key_down(ui, .Tab)
+	sk.text_input(ui, "ab")
+	sk.step_clock(ui, 100)
+	sk.update(ui)
+	render(ui)
+	_ = sk.snapshot_text(ui, context.temp_allocator)
+	_ = sk.explain(ui, sk.find(ui, "b1"), context.temp_allocator)
+	sk.pointer_move(ui, {200, 120})
+	sk.pointer_down(ui, {200, 120})
+	sk.pointer_move(ui, {210, 160})
+	sk.pointer_up(ui, {210, 160})
+	sk.step_clock(ui, 700)
+	fill_now(ui)
+	render(ui)
+}
+
+// Where a worker keeps the input it is on: still there after a crash.
+work_path :: proc(name: string) -> string {
+	dir := os.get_env("TMPDIR", context.temp_allocator)
+	if dir == "" do dir = "/tmp"
+	dir = fmt.tprintf("%s/skald-fuzz", strings.trim_right(dir, "/"))
+	_ = os.make_directory(dir)
+	return fmt.aprintf("%s/%s-seed%d", dir, name, FUZZ_SEED)
+}
+
+run_css :: proc(t: ^testing.T, k: int, mode: int) {
+	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	c: Corpus
+	load_corpus(&c)
+	defer delete(c.sheets)
+	defer delete(c.blocks)
+	r := seeded(k, 1)
+	path := work_path(fmt.tprintf("css%d.css", k))
+	defer delete(path)
+	start := time.tick_now()
+	n := 0
+	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
+		buf := gen_css(&r, &c, mode)
+		_ = os.write_entire_file(path, buf[:])
+		exercise(string(buf[:]), k % 4 == 3)
+		delete(buf)
+		free_all(context.temp_allocator)
+		n += 1
+	}
+	_ = os.remove(path)
+	log.infof("%d stylesheets", n)
+}
+
+@(test) fuzz_css_0 :: proc(t: ^testing.T) {run_css(t, 0, 0)}
+@(test) fuzz_css_1 :: proc(t: ^testing.T) {run_css(t, 1, 0)}
+@(test) fuzz_css_2 :: proc(t: ^testing.T) {run_css(t, 2, 0)}
+@(test) fuzz_css_3 :: proc(t: ^testing.T) {run_css(t, 3, 0)}
+@(test) fuzz_css_4 :: proc(t: ^testing.T) {run_css(t, 4, 1)}
+@(test) fuzz_css_5 :: proc(t: ^testing.T) {run_css(t, 5, 1)}
+@(test) fuzz_css_6 :: proc(t: ^testing.T) {run_css(t, 6, 1)}
+@(test) fuzz_css_7 :: proc(t: ^testing.T) {run_css(t, 7, 1)}
+@(test) fuzz_css_8 :: proc(t: ^testing.T) {run_css(t, 8, 2)}
+@(test) fuzz_css_9 :: proc(t: ^testing.T) {run_css(t, 9, 2)}
+@(test) fuzz_css_10 :: proc(t: ^testing.T) {run_css(t, 10, 2)}
+@(test) fuzz_css_11 :: proc(t: ^testing.T) {run_css(t, 11, 2)}
+
+CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "quit", "bogus", ""}
+
+ARGS := [?]string{"#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
+
+VALID := [?]string{"click #b1", "focus #i1", "type hello", "key tab", "hover #b1", "down 60 20", "up 70 30", "wheel 100 150 0 40", "clock step 100", "size 200 150", "choose #d1 two", "slide #s1 50", "fill #i1 xyz", "scroll #list 30", "media prefers-color-scheme dark", "focus #ta", "key primary+a", "click #c1", "click #ck", "key enter", "move 10 10", "clock settle", "focus #d1", "key down", "key space", "focus #s1", "key right", "key end", "key home", "focus #rg", "size 0 0", "size 1 1", "key escape", "key shift+tab", "type \xc3", "key backspace", "key delete", "key left", "key up"}
+
+BASE_CSS :: `
+#root { gap: 4px; padding: 4px }
+.row { gap: 4px; transition: padding 200ms }
+.row:hover { padding: 6px }
+#list { height: 60px }
+#box { display: grid; grid-template-columns: 1fr 1fr }
+#t1::before { content: "> " }
+button:focus-visible { outline: 2px solid #ff0000 }
+@keyframes pulse { from { opacity: 1 } to { opacity: 0.2 } }
+#inner { width: 20px; height: 20px; animation: pulse 300ms 2 }
+`
+
+run_commands :: proc(script, out_dir: string) {
+	ui := sk.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true, commands_name = "fuzz.txt", commands = script, out_dir = out_dir})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "fuzz.css", BASE_CSS)
+	build_tree(ui, false)
+	for waits := 0; sk.wait(ui) && waits < 5000; waits += 1 do fill(ui)
+}
+
+// A few valid commands, then one or two with random arguments.
+run_cmd :: proc(t: ^testing.T, k: int) {
+	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	r := seeded(k, 77)
+	path := work_path(fmt.tprintf("cmd%d.txt", k))
+	defer delete(path)
+	out_dir := work_path(fmt.tprintf("cmd%d-out", k))
+	defer delete(out_dir)
+	start := time.tick_now()
+	n := 0
+	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
+		b := strings.builder_make()
+		for _ in 0 ..< pick(&r, 4) do fmt.sbprintln(&b, VALID[pick(&r, len(VALID))])
+		for _ in 0 ..< 1 + pick(&r, 2) {
+			strings.write_string(&b, CMDS[pick(&r, len(CMDS))])
+			for _ in 0 ..< pick(&r, 6) {
+				strings.write_byte(&b, ' ')
+				strings.write_string(&b, ARGS[pick(&r, len(ARGS))])
+			}
+			strings.write_byte(&b, '\n')
+		}
+		script := strings.to_string(b)
+		_ = os.write_entire_file(path, transmute([]u8)script)
+		run_commands(script, out_dir)
+		strings.builder_destroy(&b)
+		free_all(context.temp_allocator)
+		n += 1
+	}
+	_ = os.remove(path)
+	log.infof("%d commands files", n)
+}
+
+@(test) fuzz_cmd_0 :: proc(t: ^testing.T) {run_cmd(t, 0)}
+@(test) fuzz_cmd_1 :: proc(t: ^testing.T) {run_cmd(t, 1)}
+@(test) fuzz_cmd_2 :: proc(t: ^testing.T) {run_cmd(t, 2)}
+@(test) fuzz_cmd_3 :: proc(t: ^testing.T) {run_cmd(t, 3)}
+
+// Replays one input a worker left behind: FUZZ_REPRO=FILE (a .css file is a
+// stylesheet, anything else a commands file); FUZZ_RICH=1 for the mixed-script
+// tree. Does nothing without FUZZ_REPRO.
+@(test)
+fuzz_repro :: proc(t: ^testing.T) {
+	path := os.get_env("FUZZ_REPRO", context.temp_allocator)
+	if path == "" do return
+	data, err := os.read_entire_file(path, context.allocator)
+	if !testing.expectf(t, err == nil, "cannot read %s: %v", path, err) do return
+	defer delete(data)
+	if strings.has_suffix(path, ".css") {
+		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "")
+	} else {
+		out_dir := work_path("repro-out")
+		defer delete(out_dir)
+		run_commands(string(data), out_dir)
+	}
+}

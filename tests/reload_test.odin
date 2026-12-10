@@ -23,16 +23,19 @@ stylesheet_reloads_when_its_file_changes :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, name, string(source))
 	sk.mount(ui, sk.col(children = {sk.col(id = "box")}))
 	box := sk.find(ui, "box")
+	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, box).w, 40)
 
 	testing.expect(t, !sk.reload_stylesheets(ui)) // unchanged
 	testing.expect_value(t, os.write_entire_file(path, "#box { width: 120px }\n"), nil)
 	testing.expect(t, sk.reload_stylesheets(ui))
+	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, box).w, 120)
 
 	// An error keeps the rest of the sheet, like the first load; it is reported.
 	testing.expect_value(t, os.write_entire_file(path, "#box { width: 80px; colour: red }\n"), nil)
 	testing.expect(t, sk.reload_stylesheets(ui))
+	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, box).w, 80)
 	testing.expect_value(t, len(sk.style_errors(ui)), 1)
 

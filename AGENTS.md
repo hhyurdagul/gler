@@ -28,8 +28,9 @@ keeps every app off (`docs/DRIVING.md`).
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style`, the core and `examples/music` also for `js_wasm32` |
-| `make test` | Run `tests/` |
+| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`), the core and `examples/music` also for `js_wasm32` |
+| `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs |
+| `make fuzz` | Random stylesheets and commands files against a UI holding every widget, 16 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; a crash leaves its input in `$TMPDIR/skald-fuzz/`, replay it with `make fuzz-repro FUZZ_REPRO=FILE` |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; needs WebGPU) |

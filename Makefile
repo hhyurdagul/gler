@@ -5,7 +5,7 @@ BUILD := build
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test counter todo widgets music smoke web clean
+.PHONY: all check test fuzz fuzz-repro counter todo widgets music smoke web clean
 
 all: check test
 
@@ -17,9 +17,26 @@ check:
 	$(ODIN) check examples/widgets $(VET)
 	$(ODIN) check examples/music $(VET)
 	$(ODIN) check examples/music $(VET) -target:js_wasm32
+	$(ODIN) check tests -no-entry-point $(VET)
+	$(ODIN) check tests/fuzz -no-entry-point $(VET)
+
+# Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
+# apps) so its test runs.
+TEST_FLAGS := $(VET) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true
 
 test:
-	$(ODIN) test tests $(VET) -define:ODIN_TEST_FANCY=false
+	$(ODIN) test tests $(TEST_FLAGS)
+
+# Random stylesheets and commands files against a UI with every widget, 16
+# workers for FUZZ_SECONDS each (tests/fuzz). A crash leaves its input in
+# $$TMPDIR/skald-fuzz/; replay it with `make fuzz-repro FUZZ_REPRO=FILE`.
+FUZZ_SECONDS ?= 30
+FUZZ_SEED    ?= 1
+fuzz:
+	$(ODIN) test tests/fuzz $(TEST_FLAGS) -o:speed -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
+
+fuzz-repro:
+	FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
 
 counter:
 	@mkdir -p $(BUILD)
