@@ -362,9 +362,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 - Transitions (`transition.odin`) happen in the style pass: each node's new
   computed style is compared with its previous target, and running ones
   write the value for the current clock into the style before children
-  inherit it. While any run, `update` recomputes styles whenever the clock
-  moved (a running clock wakes the loop every 16 ms); this re-cascades the
-  whole tree each frame until per-node invalidation lands.
+  inherit it. While any run, each move of the clock (a running clock wakes
+  the loop every 16 ms) restyles only the animating nodes' subtrees
+  (`restyle`); layout runs only when a new value changes something layout
+  reads (a width, a padding), not for colors or opacity.
 - Every reply that describes the UI carries the frame number it reflects.
 
 ## Roadmap
