@@ -1,0 +1,145 @@
+package skald_tests
+
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+
+// #list holds t1..t6 (classes a b a b a b), then button #btn; #box is empty.
+@(private = "file")
+tree :: proc(css := "") -> ^sk.UI {
+	ui := new_ui(css)
+	root := sk.mount(ui, sk.col(id = "root"))
+	list := sk.add(ui, root, sk.col(id = "list"))
+	for k in 1 ..= 6 do sk.add(ui, list, sk.text("x", id = fmt.tprintf("t%d", k), class = "a" if k % 2 == 1 else "b"))
+	sk.add(ui, list, sk.Desc{kind = .Button, text = "go", id = "btn"})
+	sk.add(ui, root, sk.col(id = "box"))
+	sk.update(ui)
+	return ui
+}
+
+@(private = "file")
+ids_of :: proc(ui: ^sk.UI, sel: string) -> string {
+	nodes, err := sk.select(ui, sel, allocator = context.temp_allocator)
+	if err != "" do return err
+	b := strings.builder_make(context.temp_allocator)
+	for n, k in nodes {
+		if k > 0 do strings.write_byte(&b, ' ')
+		for id in ([]string{"root", "list", "t1", "t2", "t3", "t4", "t5", "t6", "btn", "box"}) do if sk.find(ui, id) == n do strings.write_string(&b, id)
+	}
+	return strings.to_string(b)
+}
+
+@(test)
+structural_and_logical_selectors_match :: proc(t: ^testing.T) {
+	ui := tree()
+	defer sk.destroy(ui)
+	Case :: struct {
+		sel, want: string,
+	}
+	cases := []Case {
+		{"text + text", "t2 t3 t4 t5 t6"},
+		{"#t4 ~ *", "t5 t6 btn"},
+		{".b + button", "btn"},
+		{"text:nth-child(2n+1)", "t1 t3 t5"},
+		{"#list > :nth-child(even)", "t2 t4 t6"},
+		{"#list > :nth-child(-n + 2)", "t1 t2"},
+		{"#list > :nth-last-child(2)", "t6"},
+		{":nth-child(2 of .b)", "t4"},
+		{":nth-last-child(odd of .a)", "t1 t5"},
+		{"text:nth-of-type(3)", "t3"},
+		{"#list > :first-of-type", "t1 btn"},
+		{"#list > :last-of-type", "t6 btn"},
+		{"#list > :only-of-type", "btn"},
+		{"#box:only-child, #list > :only-child", ""},
+		{"col:empty", "box"},
+		{"text:not(.a)", "t2 t4 t6"},
+		{"text:not(:first-child):not(:last-of-type)", "t2 t3 t4 t5"},
+		{":is(#t1, #t3, button)", "t1 t3 btn"},
+		{":where(.a):not(:nth-child(1))", "t3 t5"},
+		{"col:has(> button)", "list"},
+		{"col:has(text.b)", "root list"},
+		{":has(+ button)", "t6"},
+		{":has(~ #box)", "list"},
+		{"text:has(*)", ""},
+	}
+	for c in cases {
+		got := ids_of(ui, c.sel)
+		testing.expectf(t, got == c.want, "%s: got %q, want %q", c.sel, got, c.want)
+	}
+}
+
+@(test)
+functional_pseudo_class_specificity :: proc(t: ^testing.T) {
+	ui := tree(`
+text:not(#nope) { color: #ff0000 }  /* (1,0,1) */
+#list .a { color: #0000ff }         /* (1,1,0): wins on .a */
+:where(#t2) { color: #00ff00 }      /* (0,0,0): loses */
+text:is(#t4, .zzz) { color: #ffff00 } /* (1,0,1), later: wins on #t4 */
+`)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	color :: proc(ui: ^sk.UI, id: string) -> sk.Color {return sk.computed_style(ui, sk.find(ui, id)).color}
+	testing.expect_value(t, color(ui, "t1"), sk.Color{0, 0, 255, 255})
+	testing.expect_value(t, color(ui, "t2"), sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, color(ui, "t4"), sk.Color{255, 255, 0, 255})
+}
+
+@(test)
+sibling_and_has_selectors_restyle_on_changes :: proc(t: ^testing.T) {
+	ui := tree(`
+#list > :nth-child(2) { color: #ff0000 }
+#t3 + text { color: #00ff00 }
+col:has(.on) { opacity: 0.5 }
+#list:empty { opacity: 0.25 }
+`)
+	defer sk.destroy(ui)
+	color :: proc(ui: ^sk.UI, id: string) -> sk.Color {return sk.computed_style(ui, sk.find(ui, id)).color}
+	testing.expect_value(t, color(ui, "t2"), sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, color(ui, "t4"), sk.Color{0, 255, 0, 255})
+	// t1 goes: t3 becomes the 2nd child.
+	sk.remove(ui, sk.find(ui, "t1"))
+	sk.update(ui)
+	testing.expect_value(t, color(ui, "t3"), sk.Color{255, 0, 0, 255})
+	testing.expect(t, color(ui, "t2") != sk.Color{255, 0, 0, 255})
+	// t3 goes: t4 no longer follows it.
+	sk.remove(ui, sk.find(ui, "t3"))
+	sk.update(ui)
+	testing.expect(t, color(ui, "t4") != sk.Color{0, 255, 0, 255})
+	// A class deep down changes its ancestors' :has().
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 1)
+	sk.set_class(ui, sk.find(ui, "t5"), "on", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 0.5)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "root")).opacity, 0.5)
+	sk.set_class(ui, sk.find(ui, "t5"), "on", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "root")).opacity, 1)
+	// Emptied: :empty.
+	for id in ([]string{"t2", "t4", "t5", "t6", "btn"}) do sk.remove(ui, sk.find(ui, id))
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 0.25)
+}
+
+@(test)
+bad_selectors_are_reported :: proc(t: ^testing.T) {
+	bad := []string {
+		"a + + b",
+		"a ~",
+		"+ a",
+		":nth-child(2 n)",
+		":nth-child(n of)",
+		":nth-child(2n+)",
+		":nth-of-type(1 of .a)",
+		":not()",
+		":foo(a)",
+		":not(::placeholder)",
+		"[x]",
+		":has(madeup)",
+	}
+	for sel in bad {
+		ui := new_ui(fmt.tprintf("%s {{ color: red }}", sel))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", sel, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}

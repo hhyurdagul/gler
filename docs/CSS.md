@@ -43,15 +43,28 @@ semantics. Anything not listed here is reported as an error with its
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
-| `:first-child`, `:last-child` | Position among siblings |
+| `:first-child`, `:last-child`, `:only-child` | Position among siblings |
+| `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
+| `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |
+| `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)` | The n-th sibling of the same kind |
+| `:empty` | No children, and no text (inputs, textareas and images always count as empty) |
 | `:open` | An open dialog or dropdown |
-| `a b`, `a > b` | Descendant, child |
+| `:not(S)`, `:is(S)`, `:where(S)` | Matches none / any of the selector list `S`. Specificity: the most specific selector in `S`; `:where()` adds none |
+| `:has(R)` | Some node reached by the relative selectors `R` matches: `:has(.x)` a descendant, `:has(> .x)` a child, `:has(+ .x)` the next sibling, `:has(~ .x)` a later one |
+| `a b`, `a > b`, `a + b`, `a ~ b` | Descendant, child, next sibling, later sibling |
 | `a, b` | Selector list |
 | `a::placeholder`, `a::selection`, `dialog::backdrop` | Pseudo-elements, last in a selector (see below) |
 
-Not supported (errors): attribute selectors, `+`/`~`, other pseudo-elements
-(`::before`, `::after`, `::first-line`...), functional pseudo-classes
-(`:not()`, `:nth-child()`), nesting, at-rules other than `@keyframes`.
+Pseudo-class and pseudo-element names are case-insensitive. Restyling
+follows what selectors read: when a sheet uses `+`, `~`, `:nth-*`,
+`:*-of-type` or `:empty`, a change to a node restyles its parent's subtree;
+when one uses `:has()`, any change restyles the whole tree (costly on large
+trees: prefer classes set by the app).
+
+Not supported (errors): attribute selectors (nodes have no attributes),
+other pseudo-elements (`::before`, `::after`, `::first-line`...), other
+pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...), nesting, at-rules
+other than `@keyframes`.
 
 ### Pseudo-elements
 

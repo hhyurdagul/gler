@@ -53,11 +53,11 @@ button.ghost:hover, #root > row .x {
 @(test)
 css_reports_errors_and_keeps_going :: proc(t: ^testing.T) {
 	sheet := css.parse(`@media screen { a { color: red } }
-a:nth-child(2) { color: red }
+a:dir(ltr) { color: red }
 b { color red; width: 10px }
 c { :hover { color: blue } height: 4px }
 d::first-letter { color: red }
-e + f { color: red }
+[x] f { color: red }
 g > { color: red }
 ok { opacity: 0.5 }
 `)
@@ -65,11 +65,11 @@ ok { opacity: 0.5 }
 
 	want := []string {
 		"1:1:at-rule '@media'",
-		"2:2:expected pseudo-class name",
+		"2:3:unsupported pseudo-class ':dir()'",
 		"3:5:expected ':' after 'color'",
 		"4:5:unexpected ':'",
 		"5:4:unsupported pseudo-element '::first-letter'",
-		"6:3:combinator '+'",
+		"6:1:attribute selectors are not supported",
 		"7:3:selector ends with a combinator",
 	}
 	testing.expect_value(t, len(sheet.errors), len(want))

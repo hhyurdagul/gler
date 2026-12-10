@@ -194,6 +194,7 @@ KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle,
 @(private)
 unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 	for c in sel.compounds {
+		for fn in c.fns do for a in fn.args do if bad, found := unknown_kind(a); found do return bad, true
 		if c.type_name == "" do continue
 		known := false
 		for k in KIND_NAMES do if k == c.type_name do known = true
@@ -393,31 +394,128 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Checked:           ok = .Checked in flags
 		case .First_Child:       ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
 		case .Last_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
+		case .Only_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0 && ui.nodes[i].next_sibling == 0
+		case .First_Of_Type:     ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1
+		case .Last_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, true) == 1
+		case .Only_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
+		case .Empty:             ok = ui.nodes[i].first_child == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
 		case .Open:              ok = .Open in flags || ui.open_dropdown == i
+		}
+		if !ok do return false
+	}
+	for &fn in c.fns {
+		ok: bool
+		switch fn.kind {
+		case .Not:       ok = !any_selector(ui, i, fn.args)
+		case .Is, .Where: ok = any_selector(ui, i, fn.args)
+		case .Has:       ok = has_relative(ui, i, fn.args)
+		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
+			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args)) do return false
+			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
+			n: i32 = 1
+			for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) {
+				if (fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type) && ui.nodes[s].kind != kind do continue
+				if len(fn.args) > 0 && !any_selector(ui, s, fn.args) do continue
+				n += 1
+			}
+			// n = a*k + b for some k >= 0.
+			ok = n == fn.b if fn.a == 0 else (n - fn.b) % fn.a == 0 && (n - fn.b) / fn.a >= 0
 		}
 		if !ok do return false
 	}
 	return true
 }
 
+// The previous sibling, or the next one when `next`.
 @(private)
-match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound) -> bool {
+sibling :: #force_inline proc(ui: ^UI, i: u32, next: bool) -> u32 {
+	return ui.nodes[i].next_sibling if next else ui.nodes[i].prev_sibling
+}
+
+// Node `i`'s 1-based position among its siblings of its kind, counted from
+// the end when `from_end`.
+@(private)
+type_position :: proc(ui: ^UI, i: u32, from_end: bool) -> int {
+	n := 1
+	for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) do if ui.nodes[s].kind == ui.nodes[i].kind do n += 1
+	return n
+}
+
+@(private)
+any_selector :: proc(ui: ^UI, i: u32, sels: []css.Selector) -> bool {
+	for &s in sels do if match_selector(ui, i, s.compounds) do return true
+	return false
+}
+
+// :has(): some node the relative selectors reach from `anchor` matches.
+@(private)
+has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
+	in_subtree :: proc(ui: ^UI, first: u32, sel: ^css.Selector, anchor: u32) -> bool {
+		for c := first; c != 0; c = ui.nodes[c].next_sibling {
+			if match_selector(ui, c, sel.compounds, anchor) || in_subtree(ui, ui.nodes[c].first_child, sel, anchor) do return true
+		}
+		return false
+	}
+	for &sel in sels {
+		#partial switch sel.compounds[0].combinator {
+		case .Child, .Descendant:
+			if in_subtree(ui, ui.nodes[anchor].first_child, &sel, anchor) do return true
+		case:
+			// `+` / `~`: later siblings and what is inside them.
+			for s := ui.nodes[anchor].next_sibling; s != 0; s = ui.nodes[s].next_sibling {
+				if match_selector(ui, s, sel.compounds, anchor) || in_subtree(ui, ui.nodes[s].first_child, &sel, anchor) do return true
+			}
+		}
+	}
+	return false
+}
+
+// Whether node `i` matches the compounds (right to left). With an
+// `anchor` (a :has() relative selector), the first compound must also
+// relate to it by its combinator.
+@(private)
+match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, anchor: u32 = 0) -> bool {
 	last := len(compounds) - 1
 	if !match_compound(ui, i, &compounds[last]) do return false
-	if last == 0 do return true
+	if last == 0 do return anchor == 0 || relates(ui, i, anchor, compounds[0].combinator)
 	rest := compounds[:last]
 	switch compounds[last].combinator {
 	case .Child:
 		p := ui.nodes[i].parent
-		return p != 0 && match_selector(ui, p, rest)
+		return p != 0 && match_selector(ui, p, rest, anchor)
 	case .Descendant:
 		for p := ui.nodes[i].parent; p != 0; p = ui.nodes[p].parent {
-			if match_selector(ui, p, rest) do return true
+			if match_selector(ui, p, rest, anchor) do return true
+		}
+		return false
+	case .Next_Sibling:
+		s := ui.nodes[i].prev_sibling
+		return s != 0 && match_selector(ui, s, rest, anchor)
+	case .Subsequent_Sibling:
+		for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling {
+			if match_selector(ui, s, rest, anchor) do return true
 		}
 		return false
 	case .None:
 		return true
+	}
+	return false
+}
+
+// Whether `x` stands in relation `comb` to `anchor` (x is its child,
+// descendant, next or a later sibling).
+@(private)
+relates :: proc(ui: ^UI, x, anchor: u32, comb: css.Combinator) -> bool {
+	switch comb {
+	case .Child:
+		return ui.nodes[x].parent == anchor
+	case .Descendant, .None:
+		for p := ui.nodes[x].parent; p != 0; p = ui.nodes[p].parent do if p == anchor do return true
+	case .Next_Sibling:
+		return ui.nodes[x].prev_sibling == anchor
+	case .Subsequent_Sibling:
+		for s := ui.nodes[x].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if s == anchor do return true
 	}
 	return false
 }
@@ -487,11 +585,15 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 	slice.sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
 }
 
-// The pseudo-elements some sheet styles.
+// The pseudo-elements some sheet styles, and how far their selectors reach.
 @(private)
 update_pseudo_elements :: proc(ui: ^UI) {
 	ui.pseudo_elements = {}
-	for s in ui.sheets do for r in s.rules do ui.pseudo_elements += r.elements
+	ui.selector_reach = {}
+	for s in ui.sheets do for r in s.rules {
+		ui.pseudo_elements += r.elements
+		for sel in r.selectors do ui.selector_reach += sel.reach
+	}
 	ui.pseudo_elements -= {.None}
 }
 

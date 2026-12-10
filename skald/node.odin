@@ -121,23 +121,33 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
 	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do ui.open_dropdown = 0
-	prev, next := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling
+	prev, next, parent := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling, ui.nodes[i].parent
 	detach(ui, i)
 	remove_subtree(ui, i)
-	// The siblings may become :first-child or :last-child.
+	// The siblings may become :first-child or :last-child (the parent :empty).
 	restyle(ui, prev)
 	restyle(ui, next)
+	if .Children in ui.selector_reach do restyle(ui, parent)
 	ui.dirty += {.Layout, .Paint}
 }
 
 // Marks node `i`'s subtree for restyling: something its selectors read
 // changed (a class, a state, its children). The next `update` recomputes
 // those styles only, and layout only if they changed what layout reads.
+// When sheets have selectors that read siblings (`+`, `~`, :nth-*) or
+// children (:empty), the parent's subtree is restyled instead; with
+// :has(), the whole tree.
 @(private)
 restyle :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
-	ui.nodes[i].restyle = true
-	for a := ui.nodes[i].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
+	r := i
+	if .Has in ui.selector_reach {
+		r = ui.root
+	} else if ui.selector_reach & {.Siblings, .Children} != {} && ui.nodes[i].parent != 0 {
+		r = ui.nodes[i].parent
+	}
+	ui.nodes[r].restyle = true
+	for a := ui.nodes[r].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
 		ui.nodes[a].restyle_below = true
 	}
 	ui.dirty += {.Nodes, .Paint}
@@ -147,9 +157,11 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ui.nodes[i].text == text do return
 	if i == ui.selected do clear_text_selection(ui)
+	was_empty := ui.nodes[i].text == ""
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
+	if was_empty != (text == "") && .Children in ui.selector_reach do restyle(ui, i) // :empty
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, text) // the text is its source
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts over.

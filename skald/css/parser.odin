@@ -2,6 +2,7 @@ package skald_css
 
 import "core:fmt"
 import "core:mem"
+import "core:strings"
 
 Stylesheet :: struct {
 	source:    string,
@@ -40,9 +41,11 @@ Declaration :: struct {
 }
 
 Combinator :: enum u8 {
-	None,       // first compound of a selector
-	Descendant, // `a b`
-	Child,      // `a > b`
+	None,               // first compound of a selector
+	Descendant,         // `a b`
+	Child,              // `a > b`
+	Next_Sibling,       // `a + b`
+	Subsequent_Sibling, // `a ~ b`
 }
 
 Pseudo :: enum u8 {
@@ -57,10 +60,15 @@ Pseudo :: enum u8 {
 	Checked,
 	First_Child,
 	Last_Child,
+	Only_Child,
+	First_Of_Type,
+	Last_Of_Type,
+	Only_Of_Type,
+	Empty,
 	Root,
 	Open,
 }
-Pseudo_Set :: bit_set[Pseudo; u16]
+Pseudo_Set :: bit_set[Pseudo; u32]
 
 PSEUDO_NAMES := [Pseudo]string {
 	.Hover             = "hover",
@@ -74,9 +82,52 @@ PSEUDO_NAMES := [Pseudo]string {
 	.Checked           = "checked",
 	.First_Child       = "first-child",
 	.Last_Child        = "last-child",
+	.Only_Child        = "only-child",
+	.First_Of_Type     = "first-of-type",
+	.Last_Of_Type      = "last-of-type",
+	.Only_Of_Type      = "only-of-type",
+	.Empty             = "empty",
 	.Root              = "root",
 	.Open              = "open",
 }
+
+// Functional pseudo-classes.
+Pseudo_Fn_Kind :: enum u8 {
+	Not,
+	Is,
+	Where,
+	Has,
+	Nth_Child,
+	Nth_Last_Child,
+	Nth_Of_Type,
+	Nth_Last_Of_Type,
+}
+
+PSEUDO_FN_NAMES := [Pseudo_Fn_Kind]string {
+	.Not              = "not",
+	.Is               = "is",
+	.Where            = "where",
+	.Has              = "has",
+	.Nth_Child        = "nth-child",
+	.Nth_Last_Child   = "nth-last-child",
+	.Nth_Of_Type      = "nth-of-type",
+	.Nth_Last_Of_Type = "nth-last-of-type",
+}
+
+Pseudo_Fn :: struct {
+	kind: Pseudo_Fn_Kind,
+	args: []Selector, // :not/:is/:where, :has (relative: compounds[0].combinator relates to the node), :nth-child(... of S)
+	a, b: i32,        // An+B for :nth-*
+}
+
+// What a selector reads beyond the node and its ancestors, so a change
+// elsewhere must restyle it.
+Selector_Reach :: enum u8 {
+	Siblings, // `+`, `~`, :nth-*, :*-of-type: any sibling
+	Children, // :empty: its children
+	Has,      // :has(): descendants and later siblings
+}
+Selector_Reaches :: bit_set[Selector_Reach; u8]
 
 // A pseudo-element at the end of a selector: the rule styles that part of
 // the matched node instead of the node.
@@ -101,6 +152,7 @@ Compound :: struct {
 	id:         string,
 	classes:    []string,
 	pseudos:    Pseudo_Set,
+	fns:        []Pseudo_Fn,
 	line, col:  i32,
 }
 
@@ -108,6 +160,7 @@ Selector :: struct {
 	compounds:      []Compound,
 	pseudo_element: Pseudo_Element,
 	specificity:    u32, // ids << 16 | classes+pseudos << 8 | types (+ pseudo-element)
+	reach:          Selector_Reaches,
 	text:           string,
 }
 
@@ -473,13 +526,21 @@ trim_ws :: proc(toks: []Token) -> []Token {
 	return s
 }
 
+// A comma-separated selector list (commas inside functions belong to them).
+// `relative`: each selector may start with a combinator (`:has()`).
 @(private)
-parse_selector_list :: proc(p: ^Parser, toks: []Token) -> (sels: []Selector, ok: bool) {
+parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false) -> (sels: []Selector, ok: bool) {
 	list := make([dynamic]Selector)
 	ok = true
-	start := 0
+	start, depth := 0, 0
 	for i := 0; i <= len(toks); i += 1 {
-		if i < len(toks) && toks[i].kind != .Comma do continue
+		if i < len(toks) {
+			#partial switch toks[i].kind {
+			case .Function, .Open_Paren: depth += 1
+			case .Close_Paren:           depth -= 1
+			}
+			if toks[i].kind != .Comma || depth > 0 do continue
+		}
 		part := trim_ws(toks[start:i])
 		start = i + 1
 		if len(part) == 0 {
@@ -488,7 +549,7 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token) -> (sels: []Selector, ok:
 			ok = false
 			continue
 		}
-		sel, sel_ok := parse_selector(p, part)
+		sel, sel_ok := parse_selector(p, part, relative)
 		if !sel_ok {
 			ok = false
 			continue
@@ -498,21 +559,42 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token) -> (sels: []Selector, ok:
 	return list[:], ok
 }
 
+// The index of the ')' closing the function or '(' at `open`.
 @(private)
-parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
+matching_paren :: proc(toks: []Token, open: int) -> int {
+	depth := 0
+	for k in open ..< len(toks) {
+		#partial switch toks[k].kind {
+		case .Function, .Open_Paren: depth += 1
+		case .Close_Paren:
+			depth -= 1
+			if depth == 0 do return k
+		}
+	}
+	return -1
+}
+
+@(private)
+parse_selector :: proc(p: ^Parser, toks: []Token, relative := false) -> (sel: Selector, ok: bool) {
 	compounds := make([dynamic]Compound)
 	classes := make([dynamic]string, context.temp_allocator)
-	pending := Combinator.None
+	fns := make([dynamic]Pseudo_Fn, context.temp_allocator)
+	pending := Combinator.Descendant if relative else Combinator.None
 	in_compound := false
 	ids, cls, types: u32
 
-	flush :: proc(compounds: ^[dynamic]Compound, classes: ^[dynamic]string) {
+	flush :: proc(compounds: ^[dynamic]Compound, classes: ^[dynamic]string, fns: ^[dynamic]Pseudo_Fn) {
 		c := &compounds[len(compounds) - 1]
 		if len(classes) > 0 {
 			c.classes = make([]string, len(classes))
 			copy(c.classes, classes[:])
 		}
+		if len(fns) > 0 {
+			c.fns = make([]Pseudo_Fn, len(fns))
+			copy(c.fns, fns[:])
+		}
 		clear(classes)
+		clear(fns)
 	}
 
 	begin :: proc(compounds: ^[dynamic]Compound, in_compound: ^bool, pending: ^Combinator, t: Token) {
@@ -522,13 +604,22 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 		pending^ = .Descendant
 	}
 
+	// Adds the most specific selector's parts (for :is, :not, :has, :nth-*(of S)).
+	add_max :: proc(args: []Selector, ids, cls, types: ^u32) {
+		best: u32
+		for a in args do best = max(best, a.specificity)
+		ids^ += best >> 16
+		cls^ += (best >> 8) & 0xFF
+		types^ += best & 0xFF
+	}
+
 	i := 0
 	for i < len(toks) {
 		t := toks[i]
 		#partial switch t.kind {
 		case .Whitespace:
 			if in_compound {
-				flush(&compounds, &classes)
+				flush(&compounds, &classes, &fns)
 				in_compound = false
 			}
 			i += 1
@@ -571,23 +662,98 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 				i = len(toks)
 				continue
 			}
+			if i + 1 < len(toks) && toks[i + 1].kind == .Function {
+				fname := ascii_lower(toks[i + 1].text)
+				fn: Pseudo_Fn
+				found := false
+				for n, k in PSEUDO_FN_NAMES do if n == fname {
+					fn.kind, found = k, true
+				}
+				if !found {
+					error_at(p, toks[i + 1], "unsupported pseudo-class ':%s()'", toks[i + 1].text)
+					return {}, false
+				}
+				close := matching_paren(toks, i + 1)
+				if close < 0 {
+					error_at(p, toks[i + 1], "unclosed ':%s('", fname)
+					return {}, false
+				}
+				args := trim_ws(toks[i + 2:close])
+				if len(args) == 0 {
+					error_at(p, toks[i + 1], "':%s()' needs an argument", fname)
+					return {}, false
+				}
+				switch fn.kind {
+				case .Not, .Is, .Where, .Has:
+					list, list_ok := parse_selector_list(p, args, fn.kind == .Has)
+					if !list_ok do return {}, false
+					for a in list do if a.pseudo_element != .None {
+						error_at(p, toks[i + 1], "pseudo-elements cannot be inside ':%s()'", fname)
+						return {}, false
+					}
+					fn.args = list
+					if fn.kind != .Where do add_max(list, &ids, &cls, &types)
+					if fn.kind == .Has do sel.reach += {.Has}
+					for a in list do sel.reach += a.reach
+				case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
+					anb := args
+					of_at := -1
+					for a, k in args do if a.kind == .Ident && ascii_lower(a.text) == "of" {
+						of_at = k
+						break
+					}
+					if of_at >= 0 {
+						if fn.kind != .Nth_Child && fn.kind != .Nth_Last_Child {
+							error_at(p, args[of_at], "'of' is only allowed in ':nth-child()' and ':nth-last-child()'")
+							return {}, false
+						}
+						anb = trim_ws(args[:of_at])
+						rest := trim_ws(args[of_at + 1:])
+						if len(anb) == 0 || len(rest) == 0 || args[of_at - 1].kind != .Whitespace || args[of_at + 1].kind != .Whitespace {
+							error_at(p, args[of_at], "expected ':%s(An+B of <selectors>)'", fname)
+							return {}, false
+						}
+						list, list_ok := parse_selector_list(p, rest)
+						if !list_ok do return {}, false
+						fn.args = list
+						add_max(list, &ids, &cls, &types)
+						for a in list do sel.reach += a.reach
+					}
+					a, b, anb_ok := parse_anb(p.src[anb[0].pos:anb[len(anb) - 1].end])
+					if !anb_ok {
+						error_at(p, anb[0], "invalid An+B '%s' in ':%s()' (like 2n+1, odd, even, 3)", p.src[anb[0].pos:anb[len(anb) - 1].end], fname)
+						return {}, false
+					}
+					fn.a, fn.b = a, b
+					sel.reach += {.Siblings}
+				}
+				begin(&compounds, &in_compound, &pending, t)
+				append(&fns, fn)
+				cls += 1 if fn.kind != .Not && fn.kind != .Is && fn.kind != .Where && fn.kind != .Has else 0
+				i = close + 1
+				continue
+			}
 			if i + 1 >= len(toks) || toks[i + 1].kind != .Ident {
 				what := "end of selector" if i + 1 >= len(toks) else token_string(toks[i + 1])
-				error_at(p, t, "expected pseudo-class name after ':', got %s (functional pseudo-classes are not supported)", what)
+				error_at(p, t, "expected pseudo-class name after ':', got %s", what)
 				return {}, false
 			}
-			name := toks[i + 1].text
+			name := ascii_lower(toks[i + 1].text)
 			found := false
 			for pname, pseudo in PSEUDO_NAMES {
 				if pname == name {
 					begin(&compounds, &in_compound, &pending, t)
 					compounds[len(compounds) - 1].pseudos += {pseudo}
 					found = true
+					#partial switch pseudo {
+					case .First_Of_Type, .Last_Of_Type, .Only_Of_Type: sel.reach += {.Siblings}
+					case .Empty:                                        sel.reach += {.Children}
+					}
 					break
 				}
 			}
 			if !found {
-				error_at(p, toks[i + 1], "unsupported pseudo-class ':%s'", name)
+				error_at(p, toks[i + 1], "unsupported pseudo-class ':%s'", toks[i + 1].text)
 				return {}, false
 			}
 			cls += 1
@@ -611,28 +777,27 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 					return {}, false
 				}
 				begin(&compounds, &in_compound, &pending, t)
-			case ">":
-				if len(compounds) == 0 {
-					error_at(p, t, "selector cannot start with '>'")
+			case ">", "+", "~":
+				comb := Combinator.Child if t.text == ">" else .Next_Sibling if t.text == "+" else .Subsequent_Sibling
+				if len(compounds) == 0 && !relative {
+					error_at(p, t, "selector cannot start with '%s'", t.text)
 					return {}, false
 				}
 				if in_compound {
-					flush(&compounds, &classes)
+					flush(&compounds, &classes, &fns)
 					in_compound = false
+				} else if pending != .Descendant && pending != .None {
+					error_at(p, t, "two combinators in a row")
+					return {}, false
 				}
-				pending = .Child
-			case "+", "~":
-				error_at(p, t, "combinator '%s' is not supported", t.text)
-				return {}, false
+				pending = comb
+				if comb != .Child do sel.reach += {.Siblings}
 			case:
 				error_at(p, t, "unexpected %s in selector", token_string(t))
 				return {}, false
 			}
 		case .Open_Bracket:
-			error_at(p, t, "attribute selectors are not supported")
-			return {}, false
-		case .Function:
-			error_at(p, t, "unexpected %s in selector", token_string(t))
+			error_at(p, t, "attribute selectors are not supported (nodes have no attributes; use classes)")
 			return {}, false
 		case:
 			error_at(p, t, "unexpected %s in selector", token_string(t))
@@ -640,8 +805,8 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 		}
 		i += 1
 	}
-	if in_compound do flush(&compounds, &classes)
-	if len(compounds) == 0 || (!in_compound && pending == .Child) {
+	if in_compound do flush(&compounds, &classes, &fns)
+	if len(compounds) == 0 || (!in_compound && pending != .Descendant) {
 		error_at(p, toks[len(toks) - 1], "selector ends with a combinator")
 		return {}, false
 	}
@@ -650,4 +815,52 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)
 	sel.text = p.src[toks[0].pos:toks[len(toks) - 1].end]
 	return sel, true
+}
+
+// An+B (`2n+1`, `-n + 3`, `odd`, `even`, `5`): no space inside An or B,
+// optional space around the sign between them.
+@(private)
+parse_anb :: proc(src: string) -> (a, b: i32, ok: bool) {
+	s := ascii_lower(strings.trim_space(src))
+	switch s {
+	case "odd":  return 2, 1, true
+	case "even": return 2, 0, true
+	}
+	int_of :: proc(s: string, signed: bool) -> (i32, bool) {
+		if len(s) == 0 do return 0, false
+		v: i32
+		neg := false
+		digits := s
+		if signed && (s[0] == '+' || s[0] == '-') {
+			neg = s[0] == '-'
+			digits = s[1:]
+		}
+		if len(digits) == 0 || len(digits) > 9 do return 0, false
+		for c in transmute([]u8)digits {
+			if c < '0' || c > '9' do return 0, false
+			v = v * 10 + i32(c - '0')
+		}
+		return -v if neg else v, true
+	}
+	n_at := strings.index_byte(s, 'n')
+	if n_at < 0 {
+		b, ok = int_of(s, true)
+		return 0, b, ok
+	}
+	head := s[:n_at]
+	switch head {
+	case "", "+": a = 1
+	case "-":     a = -1
+	case:
+		a, ok = int_of(head, true)
+		if !ok do return
+	}
+	rest := strings.trim_space(s[n_at + 1:])
+	if rest == "" do return a, 0, true
+	if rest[0] != '+' && rest[0] != '-' do return 0, 0, false
+	digits := strings.trim_space(rest[1:])
+	if len(digits) > 0 && (digits[0] == '+' || digits[0] == '-') do return 0, 0, false
+	b, ok = int_of(digits, false)
+	if rest[0] == '-' do b = -b
+	return a, b, ok
 }

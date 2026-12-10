@@ -308,11 +308,14 @@ Desktop-only programs and tests can drive the loop themselves:
 Real CSS syntax, a deliberate subset. Full reference with every supported
 property: `docs/CSS.md`.
 
-- Selectors: type (kind), `*`, `#id`, `.class`, pseudo-classes `:hover`,
-  `:active`, `:focus`, `:disabled`, `:enabled`, `:first-child`,
-  `:last-child`, `:root`; combinators descendant (space) and child (`>`);
-  selector lists (`,`); a final pseudo-element (`::placeholder`,
-  `::selection`, `::backdrop`).
+- Selectors: type (kind), `*`, `#id`, `.class`, simple pseudo-classes
+  (states, structure), functional ones (`:not`, `:is`, `:where`, `:has`,
+  `:nth-*`); combinators descendant, child, `+`, `~`; selector lists; a
+  final pseudo-element. Matching runs right to left (`match_selector`);
+  `:has()` searches the subtree (or later siblings) with the node as the
+  anchor its relative selectors start from. Each selector records what it
+  reads beyond the node and its ancestors (`Selector_Reach`); `restyle`
+  widens to the parent's subtree (siblings, children) or the root (`:has`).
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
