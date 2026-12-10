@@ -73,6 +73,9 @@ Node_Data :: struct {
 	image:        ^raster.Image, // images: owned by the UI's image table
 	styled:       bool, // has had a style pass (transitions need a before-change style)
 	transitions:  u16,  // transitions running on it
+	animations:   u8,   // CSS animations it has (animation.odin)
+	animating:    u8,   // ...of them still moving (not paused or over)
+	animated:     Prop_Set, // properties its animations set in the last style pass
 	restyle:       bool, // its subtree's styles must be recomputed
 	restyle_below: bool, // some descendant has `restyle`
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling

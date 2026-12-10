@@ -167,6 +167,7 @@ Sheet :: struct {
 	name:   string,
 	parsed: css.Stylesheet,
 	rules:  []Compiled_Rule,
+	keyframes: []Compiled_Keyframes, // animation.odin
 	errors: []Style_Error,
 }
 
@@ -288,6 +289,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:]})
 	}
 	sheet.rules = rules[:]
+	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
 	sheet.errors = errors[:]
 
 	if !ui.config.quiet {
@@ -589,6 +591,7 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	env: Var_Env
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	transition_apply(ui, i, &style)
+	animation_apply(ui, i, &style, parent_style)
 	n := &ui.nodes[i]
 	if !same_layout(&n.style, &style) {
 		ui.style_moved_layout = true

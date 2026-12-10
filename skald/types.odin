@@ -317,6 +317,15 @@ Style :: struct {
 	transition_duration: Anim_Ref,
 	transition_timing:   Anim_Ref,
 	transition_delay:    Anim_Ref,
+	// animation-* lists (animation.odin); 0 = the initial value
+	animation_name:      Anim_Ref,
+	animation_duration:  Anim_Ref,
+	animation_timing:    Anim_Ref,
+	animation_delay:     Anim_Ref,
+	animation_count:     Anim_Ref,
+	animation_direction: Anim_Ref,
+	animation_fill:      Anim_Ref,
+	animation_state:     Anim_Ref,
 }
 
 MAX_SHADOWS :: 4

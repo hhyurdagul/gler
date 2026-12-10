@@ -91,6 +91,14 @@ Prop :: enum u8 {
 	Translate,
 	Rotate,
 	Scale,
+	Animation_Name,
+	Animation_Duration,
+	Animation_Timing_Function,
+	Animation_Delay,
+	Animation_Iteration_Count,
+	Animation_Direction,
+	Animation_Fill_Mode,
+	Animation_Play_State,
 }
 
 PROP_NAMES := [Prop]string {
@@ -179,9 +187,17 @@ PROP_NAMES := [Prop]string {
 	.Translate                  = "translate",
 	.Rotate                     = "rotate",
 	.Scale                      = "scale",
+	.Animation_Name             = "animation-name",
+	.Animation_Duration         = "animation-duration",
+	.Animation_Timing_Function  = "animation-timing-function",
+	.Animation_Delay            = "animation-delay",
+	.Animation_Iteration_Count  = "animation-iteration-count",
+	.Animation_Direction        = "animation-direction",
+	.Animation_Fill_Mode        = "animation-fill-mode",
+	.Animation_Play_State       = "animation-play-state",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -190,7 +206,6 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"animation",
 	"grid", "grid-template-columns",
 	"box-sizing", "font", "background-image",
 }
@@ -439,6 +454,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) transition := [?]Prop{.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}
 	@(static) flex_flow := [?]Prop{.Flex_Direction, .Flex_Wrap}
 	@(static) decoration := [?]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}
+	@(static) animation := [?]Prop{.Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay, .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -456,6 +472,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "transition":    return transition[:]
 	case "flex-flow":     return flex_flow[:]
 	case "text-decoration": return decoration[:]
+	case "animation":       return animation[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -516,6 +533,9 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	switch name {
 	case "box-shadow":
 		return parse_box_shadow(comps, out)
+	case "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay",
+	     "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state":
+		return parse_animation(ui, name, comps, out)
 	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay":
 		return parse_transition(ui, name, comps, out)
 	case "padding":
@@ -734,7 +754,9 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_font_family(ui, toks, out)
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow,
 	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
-	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale:
+	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
+	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
+	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State:
 		// Lists: parse_transition and parse_box_shadow, above, take them by name.
 	}
 	if err != "" do return err
@@ -966,7 +988,7 @@ split_components :: proc(toks: []css.Token) -> ([]Component, string) {
 			append(&out, Component{tok = t, args = toks[i + 1:j]})
 			i = j + 1
 			continue
-		case .Open_Paren, .Open_Bracket, .Open_Brace, .Close_Paren, .Close_Bracket, .Semicolon, .String, .Colon:
+		case .Open_Paren, .Open_Bracket, .Open_Brace, .Close_Paren, .Close_Bracket, .Semicolon, .Colon:
 			return nil, fmt.tprintf("unexpected %s in value", css.token_string(t))
 		}
 		append(&out, Component{tok = t})
@@ -1191,7 +1213,21 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
-	// Decorations propagate to in-flow descendants (each keeps its own color).
+	decorations_in_effect(&s, parent)
+	if s.border_style == .None do s.border_width = {}
+	if s.outline_style == .None do s.outline_width = 0
+	// CSS: visible next to a non-visible axis computes to auto.
+	for axis in 0 ..< 2 {
+		if s.overflow[axis] == .Visible && s.overflow[1 - axis] != .Visible do s.overflow[axis] = .Auto
+	}
+	return s
+}
+
+// The decorations a box's text shows: its in-flow parent's (CSS propagates
+// them, each in its own color), then its own.
+@(private)
+decorations_in_effect :: proc(s: ^Style, parent: ^Style) {
+	s.decoration_count = 0
 	if parent != nil && s.position != .Absolute && s.position != .Fixed {
 		s.decorations, s.decoration_count = parent.decorations, parent.decoration_count
 	}
@@ -1203,13 +1239,6 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.decorations[s.decoration_count] = s.decoration
 		s.decoration_count += 1
 	}
-	if s.border_style == .None do s.border_width = {}
-	if s.outline_style == .None do s.outline_width = 0
-	// CSS: visible next to a non-visible axis computes to auto.
-	for axis in 0 ..< 2 {
-		if s.overflow[axis] == .Visible && s.overflow[1 - axis] != .Visible do s.overflow[axis] = .Auto
-	}
-	return s
 }
 
 @(private)
@@ -1292,6 +1321,14 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transition_Duration:        s.transition_duration = v.(Anim_Ref)
 	case .Transition_Timing_Function: s.transition_timing = v.(Anim_Ref)
 	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
+	case .Animation_Name:             s.animation_name = v.(Anim_Ref)
+	case .Animation_Duration:         s.animation_duration = v.(Anim_Ref)
+	case .Animation_Timing_Function:  s.animation_timing = v.(Anim_Ref)
+	case .Animation_Delay:            s.animation_delay = v.(Anim_Ref)
+	case .Animation_Iteration_Count:  s.animation_count = v.(Anim_Ref)
+	case .Animation_Direction:        s.animation_direction = v.(Anim_Ref)
+	case .Animation_Fill_Mode:        s.animation_fill = v.(Anim_Ref)
+	case .Animation_Play_State:       s.animation_state = v.(Anim_Ref)
 	case .Visibility:                 s.visibility = Visibility(v.(Keyword))
 	case .Text_Overflow:              s.text_overflow = Text_Overflow(v.(Keyword))
 	case .Flex_Wrap:                  s.wrap = Flex_Wrap(v.(Keyword))
@@ -1469,5 +1506,13 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Translate:                  dst.translate = src.translate
 	case .Rotate:                     dst.rotate = src.rotate
 	case .Scale:                      dst.scale = src.scale
+	case .Animation_Name:             dst.animation_name = src.animation_name
+	case .Animation_Duration:         dst.animation_duration = src.animation_duration
+	case .Animation_Timing_Function:  dst.animation_timing = src.animation_timing
+	case .Animation_Delay:            dst.animation_delay = src.animation_delay
+	case .Animation_Iteration_Count:  dst.animation_count = src.animation_count
+	case .Animation_Direction:        dst.animation_direction = src.animation_direction
+	case .Animation_Fill_Mode:        dst.animation_fill = src.animation_fill
+	case .Animation_Play_State:       dst.animation_state = src.animation_state
 	}
 }

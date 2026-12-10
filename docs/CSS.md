@@ -49,7 +49,8 @@ semantics. Anything not listed here is reported as an error with its
 | `a, b` | Selector list |
 
 Not supported (errors): attribute selectors, `+`/`~`, pseudo-elements,
-functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules.
+functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules
+other than `@keyframes`.
 
 ## Cascade
 
@@ -276,11 +277,41 @@ list; Skald changes at once); other properties change at once. Children inherit 
 animated values. A node's first style, and `display: none` on either side,
 never animate. Time is the UI clock: headless it is paused, so transitions
 wait at their start until `clock step MS` or `clock settle` (see
-DRIVING.md). No transition events reach the app.
+DRIVING.md). No transition events reach the app. A property an animation
+drives does not transition.
+
+## Animations
+
+`@keyframes name { from { ... } 50% { ... } to { ... } }` (a name may be an
+identifier or a string; selectors `from`, `to`, percentages, comma lists) and
+the `animation-*` properties, not inherited, comma-separated like
+`transition-*`:
+
+| Property | Values | Notes |
+|---|---|---|
+| `animation` | items `[name] [duration] [easing] [delay] [count] [direction] [fill-mode] [play-state]`, any order | Shorthand for the eight below; a keyword one of them takes is never a name |
+| `animation-name` | `none` \| names | An animation starts when its name appears in the list and stops when it leaves (or the node gets `display: none`); a slot whose name changes starts over |
+| `animation-duration`, `animation-delay` | times | Delay may be negative (starts part way) |
+| `animation-timing-function` | easing functions | Applies between each pair of keyframes; a keyframe's own `animation-timing-function` overrides it from that keyframe on |
+| `animation-iteration-count` | `infinite` \| number ≥ 0 | Fractions stop part way |
+| `animation-direction` | `normal` `reverse` `alternate` `alternate-reverse` | |
+| `animation-fill-mode` | `none` `forwards` `backwards` `both` | Whether the first keyframe holds during the delay, the last after the end |
+| `animation-play-state` | `running` `paused` | Paused time does not count |
+
+Keyframes without a 0% or 100% use the property's underlying value there;
+the last keyframe at the same offset wins per property, and the last
+`@keyframes` with a name wins. Properties that transition interpolate the
+same way (transform lists included); the others flip half way between two
+keyframes. Later animations in the list override earlier ones; animated
+values are inherited and lay out like any other (an animated width
+relayouts). In keyframes, `!important` declarations are ignored and
+`animation-*`/`transition-*` properties, custom properties and `var()` are
+errors. Like transitions, animations run on the UI clock (`clock step`;
+`clock settle` goes to the end of finite ones). No animation events reach
+the app.
 
 ## Not yet supported
 
-`animation`,
 grid,
 `background-image`, `::placeholder` and other
 pseudo-elements (use `:placeholder-shown`), custom cursor images.

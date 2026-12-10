@@ -77,7 +77,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Focus in flags do states += {.Focus}
 	if .Checked in flags do states += {.Checked}
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
-	if ui.nodes[i].transitions > 0 do states += {.Animating}
+	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
 	if .Open in flags || ui.open_dropdown == i do states += {.Open}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {

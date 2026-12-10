@@ -4,10 +4,25 @@ import "core:fmt"
 import "core:mem"
 
 Stylesheet :: struct {
-	source: string,
-	rules:  []Rule,
-	errors: []Error,
-	arena:  ^mem.Dynamic_Arena,
+	source:    string,
+	rules:     []Rule,
+	keyframes: []Keyframes,
+	errors:    []Error,
+	arena:     ^mem.Dynamic_Arena,
+}
+
+// An `@keyframes name { ... }` block.
+Keyframes :: struct {
+	name:      string,
+	frames:    []Keyframe,
+	line, col: i32,
+}
+
+// One keyframe: its offsets (0..1; `from, 50%` gives two) and declarations.
+Keyframe :: struct {
+	offsets:   []f32,
+	decls:     []Declaration,
+	line, col: i32,
 }
 
 Rule :: struct {
@@ -91,16 +106,21 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	p.errors = make([dynamic]Error)
 	p.toks = tokenize(p.src, &p.errors)
 	rules := make([dynamic]Rule)
+	p.keyframes = make([dynamic]Keyframes)
 
 	for {
 		skip_ws(&p)
 		t := cur(&p)
 		#partial switch t.kind {
 		case .EOF:
-			return Stylesheet{source = p.src, rules = rules[:], errors = p.errors[:], arena = arena}
+			return Stylesheet{source = p.src, rules = rules[:], keyframes = p.keyframes[:], errors = p.errors[:], arena = arena}
 		case .At_Keyword:
-			error_at(&p, t, "at-rule '@%s' is not supported", t.text)
-			skip_statement(&p)
+			if ascii_lower(t.text) == "keyframes" {
+				parse_keyframes(&p)
+			} else {
+				error_at(&p, t, "at-rule '@%s' is not supported", t.text)
+				skip_statement(&p)
+			}
 			continue
 		case .Close_Brace:
 			error_at(&p, t, "unexpected '}'")
@@ -161,10 +181,107 @@ destroy :: proc(sheet: ^Stylesheet) {
 
 @(private)
 Parser :: struct {
-	src:    string,
-	toks:   [dynamic]Token,
-	i:      int,
-	errors: [dynamic]Error,
+	src:       string,
+	toks:      [dynamic]Token,
+	i:         int,
+	errors:    [dynamic]Error,
+	keyframes: [dynamic]Keyframes,
+}
+
+@(private)
+ascii_lower :: proc(s: string) -> string {
+	b := make([]byte, len(s), context.temp_allocator)
+	for c, k in transmute([]byte)s do b[k] = c + 32 if c >= 'A' && c <= 'Z' else c
+	return string(b)
+}
+
+// `@keyframes name { from { ... } 50% { ... } to { ... } }`, the at-keyword
+// current. The name is an identifier (not a CSS-wide keyword) or a string.
+@(private)
+parse_keyframes :: proc(p: ^Parser) {
+	at := cur(p)
+	p.i += 1
+	skip_ws(p)
+	name := cur(p)
+	bad_name := name.kind != .Ident && name.kind != .String
+	if name.kind == .Ident {
+		switch ascii_lower(name.text) {
+		case "none", "initial", "inherit", "unset", "default", "revert": bad_name = true
+		}
+	}
+	if bad_name {
+		error_at(p, name, "expected a name after '@keyframes', got %s", token_string(name))
+		skip_statement(p)
+		return
+	}
+	p.i += 1
+	skip_ws(p)
+	if cur(p).kind != .Open_Brace {
+		error_at(p, cur(p), "expected '{' after '@keyframes %s'", name.text)
+		skip_statement(p)
+		return
+	}
+	p.i += 1
+	frames := make([dynamic]Keyframe)
+	for {
+		for cur(p).kind == .Whitespace || cur(p).kind == .Semicolon do p.i += 1
+		t := cur(p)
+		if t.kind == .Close_Brace {
+			p.i += 1
+			break
+		}
+		if t.kind == .EOF {
+			error_at(p, at, "unclosed '@keyframes %s' block", name.text)
+			break
+		}
+		start := p.i
+		for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Close_Brace && cur(p).kind != .Semicolon do p.i += 1
+		if cur(p).kind != .Open_Brace {
+			error_at(p, t, "expected '{' after a keyframe selector")
+			if cur(p).kind == .Semicolon do p.i += 1
+			continue
+		}
+		offsets, ok := parse_keyframe_selector(p, trim_ws(p.toks[start:p.i]))
+		p.i += 1
+		decls := parse_declarations(p)
+		if ok do append(&frames, Keyframe{offsets = offsets, decls = decls, line = t.line, col = t.col})
+	}
+	append(&p.keyframes, Keyframes{name = name.text, frames = frames[:], line = at.line, col = at.col})
+}
+
+// `from`, `to` and percentages, comma-separated, as offsets 0..1.
+@(private)
+parse_keyframe_selector :: proc(p: ^Parser, toks: []Token) -> ([]f32, bool) {
+	out := make([dynamic]f32)
+	want_value := true
+	for t in toks {
+		if t.kind == .Whitespace do continue
+		if !want_value {
+			if t.kind != .Comma {
+				error_at(p, t, "expected ',' between keyframe selectors, got %s", token_string(t))
+				return nil, false
+			}
+			want_value = true
+			continue
+		}
+		switch {
+		case t.kind == .Ident && ascii_lower(t.text) == "from":
+			append(&out, 0)
+		case t.kind == .Ident && ascii_lower(t.text) == "to":
+			append(&out, 1)
+		case t.kind == .Percentage && t.num >= 0 && t.num <= 100:
+			append(&out, f32(t.num / 100))
+		case:
+			error_at(p, t, "invalid keyframe selector %s (expected from, to or a percentage from 0%% to 100%%)", token_string(t))
+			return nil, false
+		}
+		want_value = false
+	}
+	if want_value {
+		error_at(p, toks[0] if len(toks) > 0 else cur(p), "empty keyframe selector")
+		return nil, false
+	}
+	return out[:], true
 }
 
 @(private)

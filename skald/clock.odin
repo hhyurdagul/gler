@@ -51,9 +51,10 @@ step_clock :: proc(ui: ^UI, ms: i64) {
 	ui.clock.ms += max(ms, 0)
 }
 
-// Pauses the clock and moves it to the end of every running transition.
+// Pauses the clock and moves it to the end of every running transition and
+// finite animation (endless animations do not hold it back).
 settle_clock :: proc(ui: ^UI) {
-	step_clock(ui, transitions_left_ms(ui))
+	step_clock(ui, max(transitions_left_ms(ui), animations_left_ms(ui)))
 }
 
 // Caret blink state: restarts when the focused input, its caret, selection

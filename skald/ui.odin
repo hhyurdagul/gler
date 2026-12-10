@@ -90,6 +90,7 @@ UI :: struct {
 	images:         map[string]^raster.Image, // image.odin: by name or path
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
+	animations:     [dynamic]Running_Animation, // animation.odin
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)

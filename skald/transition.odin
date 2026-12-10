@@ -45,12 +45,18 @@ Step_Jump :: enum u8 {
 
 EASE :: Timing{kind = .Bezier, p = {0.25, 0.1, 0.25, 1}}
 
-// One parsed transition-* list; each longhand uses one of the slices.
+// One parsed transition-* or animation-* list; each longhand uses one of
+// the slices.
 @(private)
 Anim_List :: struct {
-	props:   []Prop_Set,
-	times:   []i64, // ms
-	timings: []Timing,
+	props:      []Prop_Set,
+	times:      []i64, // ms
+	timings:    []Timing,
+	names:      []string, // "" = none
+	counts:     []f32,    // INFINITE = infinite
+	directions: []Anim_Direction,
+	fills:      []Fill_Mode,
+	states:     []Play_State,
 }
 
 @(private)
@@ -134,10 +140,16 @@ anim_timings :: proc(ui: ^UI, ref: Anim_Ref) -> []Timing {
 new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
 	if ui.anim_lists == nil do ui.anim_lists = make([dynamic]Anim_List, ui.allocator)
 	l := Anim_List {
-		props   = clone_slice(list.props, ui.allocator),
-		times   = clone_slice(list.times, ui.allocator),
-		timings = clone_slice(list.timings, ui.allocator),
+		props      = clone_slice(list.props, ui.allocator),
+		times      = clone_slice(list.times, ui.allocator),
+		timings    = clone_slice(list.timings, ui.allocator),
+		names      = clone_slice(list.names, ui.allocator),
+		counts     = clone_slice(list.counts, ui.allocator),
+		directions = clone_slice(list.directions, ui.allocator),
+		fills      = clone_slice(list.fills, ui.allocator),
+		states     = clone_slice(list.states, ui.allocator),
 	}
+	for &n in l.names do n = clone(n, ui.allocator) // names outlive their sheet
 	append(&ui.anim_lists, l)
 	return Anim_Ref(len(ui.anim_lists))
 }
@@ -156,9 +168,16 @@ anim_destroy :: proc(ui: ^UI) {
 		delete(l.props, ui.allocator)
 		delete(l.times, ui.allocator)
 		delete(l.timings, ui.allocator)
+		for n in l.names do delete(n, ui.allocator)
+		delete(l.names, ui.allocator)
+		delete(l.counts, ui.allocator)
+		delete(l.directions, ui.allocator)
+		delete(l.fills, ui.allocator)
+		delete(l.states, ui.allocator)
 	}
 	delete(ui.anim_lists)
 	delete(ui.transitions)
+	delete(ui.animations)
 }
 
 // Comma-separated items of a value.
@@ -647,6 +666,11 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 	}
 	now := clock_ms(ui)
 	for p in ANIMATABLE {
+		// An animation drives it: no transition (it would fight the animation).
+		if p in n.animated {
+			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
+			continue
+		}
 		target, kind, ok := anim_get(s, p)
 		k := find_transition(ui, i, p)
 		prev: Anim_Vec
@@ -706,14 +730,17 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 // are recomputed (which advances them). Drops the ones of removed nodes.
 @(private)
 transition_tick :: proc(ui: ^UI) {
-	if len(ui.transitions) == 0 do return
+	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
 	for k := len(ui.transitions) - 1; k >= 0; k -= 1 {
 		if !valid(ui, ui.transitions[k].node) do unordered_remove(&ui.transitions, k)
 	}
-	if len(ui.transitions) == 0 do return
+	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
+		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)
+	}
 	if now := clock_ms(ui); now != ui.anim_ms {
 		ui.anim_ms = now
 		for &r in ui.transitions do restyle(ui, r.node.index)
+		for &a in ui.animations do if !a.settled do restyle(ui, a.node.index)
 	}
 }
 
@@ -721,7 +748,10 @@ transition_tick :: proc(ui: ^UI) {
 // clock is paused.
 @(private)
 anim_next_ms :: proc(ui: ^UI) -> i64 {
-	if len(ui.transitions) == 0 || ui.clock.paused do return -1
+	if ui.clock.paused do return -1
+	moving := len(ui.transitions) > 0
+	for &a in ui.animations do if !a.settled do moving = true
+	if !moving do return -1
 	return FRAME_MS
 }
 
