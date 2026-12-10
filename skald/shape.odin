@@ -1,7 +1,9 @@
 package skald
 
 import "base:runtime"
+import "core:math"
 import "core:slice"
+import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
@@ -53,15 +55,28 @@ Shape_Key :: struct {
 Shape_Opts :: struct {
 	numeric:   Numeric_Variants,
 	spacing:   f32, // letter-spacing in font units, added after every grapheme
+	word:      f32, // word-spacing (and a justified line's share) in font units, added after every space
+	tab:       f32, // the tab stop interval in font units (tab-size)
 	fallbacks: [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
 	rtl:       bool, // a right-to-left paragraph (direction: rtl)
 }
 
 @(private)
 shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
-	spacing: f32
-	if s.letter_spacing != 0 && s.font_size > 0 do spacing = s.letter_spacing / (face.em_scale * s.font_size)
-	return {numeric = s.font_numeric, spacing = spacing, fallbacks = list_fallbacks(ui, s), rtl = s.text_dir == .Rtl}
+	o := Shape_Opts{numeric = s.font_numeric, fallbacks = list_fallbacks(ui, s), rtl = s.text_dir == .Rtl}
+	if s.font_size <= 0 do return o
+	unit := face.em_scale * s.font_size // px per font unit
+	o.spacing = s.letter_spacing / unit
+	o.word = s.word_spacing / unit
+	if s.tab_size.unit == .Auto {
+		// A number of spaces, each as wide as it shows (spacing included).
+		advance, lsb: i32
+		stbtt.GetCodepointHMetrics(&face.info, ' ', &advance, &lsb)
+		o.tab = s.tab_size.value * (f32(advance) + o.spacing + o.word)
+	} else {
+		o.tab = s.tab_size.value / unit
+	}
+	return o
 }
 
 // An OpenType feature turned on or off while shaping.
@@ -212,26 +227,56 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		c = next_c
 	}
 	edges[len(text)] = pen
-	if opts.spacing != 0 {
-		// letter-spacing: after every grapheme in reading order, so edges
-		// (carets, wrapping) and glyphs move together; the last one's counts
-		// in the width.
+	if opts.spacing != 0 || opts.word != 0 {
+		// letter-spacing after every grapheme, word-spacing after every
+		// space, in reading order, so edges (carets, wrapping) and glyphs
+		// move together; the last one's counts in the width.
 		passed := make([]f32, len(text) + 1, context.temp_allocator) // spacing before byte p
 		n: f32 = 0
+		grapheme := 0
 		for p in 0 ..= len(text) {
-			if p > 0 && bounds[p] do n += 1
-			passed[p] = n * opts.spacing
+			if p > 0 && bounds[p] {
+				n += opts.spacing
+				if text[grapheme] == ' ' || (text[grapheme] == 0xC2 && grapheme + 1 < len(text) && text[grapheme + 1] == 0xA0) do n += opts.word
+				grapheme = p
+			}
+			passed[p] = n
 		}
 		for &e, p in edges do e += passed[p]
 		for &pc in pieces {
 			for k in pc.first ..< pc.last {
 				g := &glyphs[k]
-				// Right to left, a grapheme's spacing is on its left.
-				g.x += passed[g.cluster] - passed[pc.start] if pc.level & 1 == 0 else max(passed[pc.end] - passed[g.cluster] - opts.spacing, 0)
+				if pc.level & 1 == 0 {
+					g.x += passed[g.cluster] - passed[pc.start]
+				} else {
+					// Right to left, a grapheme's spacing is on its left.
+					q := int(g.cluster) + 1
+					for q < len(text) && !bounds[q] do q += 1
+					g.x += passed[pc.end] - passed[q]
+				}
 			}
 			pc.width += passed[pc.end] - passed[pc.start]
 		}
 		pen = edges[len(text)]
+	}
+	if opts.tab > 0 && levels == nil && strings.index_byte(text, '\t') >= 0 {
+		// Tabs reach the next tab stop (left to right text).
+		shift := make([]f32, len(text) + 1, context.temp_allocator) // added before byte p
+		extra: f32
+		for p in 0 ..< len(text) {
+			shift[p] = extra
+			if text[p] != '\t' do continue
+			at := edges[p] + extra
+			stop := (math.floor(at / opts.tab + 0.001) + 1) * opts.tab
+			extra += (stop - at) - (edges[p + 1] - edges[p])
+		}
+		shift[len(text)] = extra
+		for &e, p in edges do e += shift[p]
+		for &pc in pieces {
+			for k in pc.first ..< pc.last do glyphs[k].x += shift[glyphs[k].cluster] - shift[pc.start]
+			pc.width += shift[pc.end] - shift[pc.start]
+		}
+		pen += extra
 	}
 
 	// Visual order: reverse each run of pieces at a level or above, from
@@ -436,19 +481,25 @@ grapheme_bounds :: proc(text: string) -> []bool {
 // Line break opportunities of `text` (Unicode line breaking, UAX #14):
 // breaks[p] when a line may start at byte offset p (temp-allocated; never
 // at 0, always at len(text)). As Chromium (ICU), a slash does not break
-// before a letter or digit (paths and URLs stay whole).
+// before a letter or digit (paths and URLs stay whole). word-break
+// break-all adds every grapheme boundary between non-spaces; keep-all
+// drops the ones between two letters or digits (CJK words stay whole).
 @(private)
-line_breaks :: proc(text: string) -> []bool {
+line_breaks :: proc(text: string, mode := Word_Break.Normal) -> []bool {
 	out := make([]bool, len(text) + 1, context.temp_allocator)
 	out[len(text)] = true
 	if text == "" do return out
 	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
 	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
 		p := int(b.Position)
-		if .LINE_SOFT not_in b.Flags || p <= 0 || p > len(text) do continue
-		if p < len(text) && text[p - 1] == '/' {
+		if p <= 0 || p > len(text) do continue
+		if .GRAPHEME in b.Flags && mode == .Break_All && p < len(text) && text[p - 1] != ' ' && text[p] != ' ' do out[p] = true
+		if .LINE_SOFT not_in b.Flags do continue
+		if p < len(text) {
+			before, _ := utf8.decode_last_rune_in_string(text[:p])
 			next, _ := utf8.decode_rune_in_string(text[p:])
-			if unicode.is_letter(next) || unicode.is_digit(next) do continue
+			if before == '/' && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
+			if mode == .Keep_All && (unicode.is_letter(before) || unicode.is_digit(before)) && (unicode.is_letter(next) || unicode.is_digit(next)) do continue
 		}
 		out[p] = true
 	}

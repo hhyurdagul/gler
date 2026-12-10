@@ -163,12 +163,38 @@ Text_Align :: enum u8 {
 	End,
 	Left,
 	Right,
+	Justify,
+}
+
+// text-align-last: Auto follows text-align (justify's last line: start).
+Text_Align_Last :: enum u8 {
+	Auto,
+	Start,
+	Center,
+	End,
+	Left,
+	Right,
+	Justify,
 }
 
 // `direction`: the paragraph direction (bidi) and the inline start side.
 Text_Direction :: enum u8 {
 	Ltr,
 	Rtl,
+}
+
+Text_Transform :: enum u8 {
+	None,
+	Uppercase,
+	Lowercase,
+	Capitalize,
+}
+
+Word_Break :: enum u8 {
+	Normal,
+	Break_All,  // breaks between any letters
+	Keep_All,   // no breaks between letters (CJK words stay whole)
+	Break_Word, // normal, plus overflow-wrap: anywhere
 }
 
 // Whether the text of a text node can be selected with the mouse.
@@ -422,6 +448,13 @@ Style :: struct {
 	oblique_angle:    f32, // font-style: oblique <angle>, degrees (14 for italic and bare oblique)
 	font_numeric:     Numeric_Variants,
 	letter_spacing:   f32, // px; 0 = normal
+	word_spacing:     f32, // px, added to each space; 0 = normal
+	tab_size:         Length, // Auto: a number of spaces; Px: a width
+	text_transform:   Text_Transform,
+	text_indent:      Length, // px or %
+	word_break:       Word_Break,
+	line_clamp:       i32, // lines shown at most (the last ends in "…"); 0 = none
+	text_align_last:  Text_Align_Last,
 	decoration:       Decoration, // this box's own text-decoration-* (color resolved)
 	// Decorations in effect on this box's text: an in-flow box's parent's,
 	// then its own (CSS propagates them; each draws in its own color).

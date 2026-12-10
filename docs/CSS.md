@@ -232,7 +232,14 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
 | `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do; carets, selection and wrapping follow it. Turns optional ligatures off. Not animated |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
-| `text-align` | `left` `start` `center` `right` `end` | `start` and `end` follow `direction`; `left` and `right` do not. Inherited |
+| `text-align` | `left` `start` `center` `right` `end` `justify` | `start` and `end` follow `direction`; `left` and `right` do not. `justify` widens a wrapped line's spaces (not the hanging ones) to fill it; a paragraph's last line aligns by `text-align-last`. Carets, selections and hit testing follow the widened spaces. Inherited |
+| `text-align-last` | `auto` \| `start` `center` `end` `left` `right` `justify` | The alignment of a paragraph's last line (before a `\n` or the end); `auto` is `text-align`, `start` for `justify`. Inherited |
+| `text-indent` | length \| % (of the content width), may be negative | The first line starts this far in from its start side and wraps that much narrower; counts in max-content. Inherited |
+| `text-transform` | `none` \| `uppercase` \| `lowercase` \| `capitalize` | Changes how a text node shows (not fields' values, not copied text). Applied character by character: a mapping that would change a character's byte length keeps the character (so `ß` stays `ß`, where browsers write `SS`). `capitalize` uppercases the first letter of each word (an apostrophe does not start one). Inherited |
+| `word-spacing` | `normal` \| length, may be negative | Added after every space (U+0020, U+00A0); carets, selection and wrapping follow it. Inherited |
+| `tab-size` | number (of spaces) \| length | A tab advances to the next multiple of it (a space's width includes letter- and word-spacing); default 8. Left-to-right text only. Inherited |
+| `word-break` | `normal` \| `break-all` \| `keep-all` \| `break-word` | `break-all` lets lines break between any letters; `keep-all` keeps letters together (CJK words break only at spaces and punctuation); `break-word` is `normal` with `overflow-wrap: anywhere`. Inherited |
+| `line-clamp` | `none` \| integer | Shows at most that many lines; the last one ends in "…" (after its hanging spaces). The box is as tall as the lines shown. Not inherited |
 | `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right). An input's right-to-left text that fits sits at its right end. Inherited |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
@@ -489,10 +496,9 @@ the app.
 
 `::before`/`::after` and other pseudo-elements. These properties report
 "not supported yet":
-`text-transform`, `text-indent`,
-`word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
+`vertical-align`, `hyphens`,
 `writing-mode`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
 `scroll-snap-type`,
-`appearance`, `line-clamp`, `font-variant`, `font-stretch`,
-`font-feature-settings`, `text-align-last`.
+`appearance`, `font-variant`, `font-stretch`,
+`font-feature-settings`.

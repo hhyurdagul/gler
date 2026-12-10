@@ -597,12 +597,12 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	lo, hi := min(a, b), max(a, b)
 	bg, _, _ := selection_colors(ui, i, s)
 	if lo == hi || bg[3] == 0 do return
-	text := ui.nodes[i].text
+	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
-		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start) {
+		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify) {
 			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
 	}
@@ -630,15 +630,17 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 	if !recolor || lo == hi do return
 	face_index, face, _, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
-	text := ui.nodes[i].text
+	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		line := text[l.start:l.end]
-		for sp in text_spans(ui, i, line, from - l.start, to - l.start) {
+		lrun := run
+		lrun.opts = line_opts(ui, face, s, l.justify)
+		for sp in text_spans(ui, i, line, from - l.start, to - l.start, l.justify) {
 			push_clip(out, ps, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)))
-			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, run)
+			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
 		}
 	}
@@ -677,7 +679,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 
 // The node's laid-out lines (wrap.odin), in its text color. With
 // `text-overflow: ellipsis` on a clipping box, a line wider than the content
-// box ends in "…" instead.
+// box ends in "…" instead, as does the last line line-clamp keeps.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.color[3] == 0 && s.text_shadow_count == 0 do return
@@ -687,27 +689,33 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	text := field_text(ui, i)
 	lines, _ := text_lines(ui, i)
 	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
-	left, room: f32
-	if cut {
-		c := input_content(ui, i)
-		off := label_offset(ui, i)
-		left, room = c.x + off, c.w - off
-	}
+	clamped := ui.nodes[i].clamped
+	c := input_content(ui, i)
+	off := label_offset(ui, i)
+	left, room := c.x + off, c.w - off
 	// All lines' shadows first: they paint under all of the text.
 	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
-		for l in lines {
+		for l, k in lines {
 			line, x, w := text[l.start:l.end], l.x, l.width
-			if cut && l.width > room + 0.5 {
-				line, x = ellipsize(ui, face, s.font_size, line, room, run.opts), left
-				w = line_width(ui, face, font_scale, line, run.opts)
+			lrun := run
+			lrun.opts = line_opts(ui, face, s, l.justify)
+			if clamped && k == len(lines) - 1 {
+				// More text follows: the line ends in "…" (after its
+				// hanging spaces, as Chromium; within its room).
+				line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+				line = ellipsize(ui, face, s.font_size, line, line_room, lrun.opts)
+				w = line_width(ui, face, font_scale, line, lrun.opts)
+			} else if cut && l.width > room + 0.5 {
+				line, x = ellipsize(ui, face, s.font_size, line, room, lrun.opts), left
+				w = line_width(ui, face, font_scale, line, lrun.opts)
 			}
 			baseline := baseline_of(ui, i, face, s, l.y, scale)
 			if pass == 0 {
-				paint_text_shadows(ui, s, face_index, run, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
+				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
 			}
 			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
-			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, run)
+			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, lrun)
 			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
 		}
 	}
@@ -775,6 +783,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	for g in shape(ui, face, line, run.opts).glyphs {
+		if line[g.cluster] < 0x20 do continue // tabs and other controls advance but show nothing
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		pen_y := baseline - g.offset.y * font_scale
 		if !shadow && ui.fonts.faces[g.face].kind == .Color_Bitmap {

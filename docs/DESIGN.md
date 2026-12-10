@@ -440,8 +440,16 @@ the largest ascent and descent of the faces its text uses (one for all
 its lines). The web has no system fonts: only the list's families.
 
 A style's shaping options (`Shape_Opts`: `font-variant-numeric` as
-OpenType features, `letter-spacing` in font units) are part of the shape
-cache key, so spacing lands in `edges` and every reader agrees. Italic
+OpenType features, `letter-spacing`, `word-spacing` and the tab interval
+in font units, the fallbacks, the paragraph direction) are part of the
+shape cache key, so spacing and tab stops land in `edges` and every reader
+agrees. A justified line (`Text_Line.justify`, from `text_lines`) is
+shaped with its share added to word-spacing (`line_opts`), so its carets,
+hit testing and selections agree with its glyphs. `text-indent` narrows
+and shifts a node's first line; `line-clamp` drops the lines past it
+(`Node.clamped`; the last one ellipsized when painted); `text-transform`
+maps a text node's string rune for rune (`field_text`), keeping byte
+offsets. Italic
 uses a registered italic face, else each glyph's mask is sheared at
 rasterization (`slant_glyph`, cached per slant), the same for the CPU and
 GPU renderers. Decorations (`decoration.odin`) are rects from the font's

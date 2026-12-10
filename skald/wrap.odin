@@ -1,6 +1,8 @@
 package skald
 
 import "core:strings"
+import "core:unicode"
+import "core:unicode/utf8"
 
 // Text layout: the lines of every text, button and textarea, computed by
 // layout once the node's width is known and read by paint, hit testing,
@@ -17,12 +19,14 @@ Line :: struct {
 	width:      f32,
 }
 
-// A line placed in window coordinates, logical px.
+// A line placed in window coordinates, logical px. A justified line's
+// spaces are `justify` px wider each (its width then fills the line).
 @(private)
 Text_Line :: struct {
 	start, end: int,
 	x, y:       f32,
 	width:      f32,
+	justify:    f32,
 }
 
 // The face, its scale (font units to px) and the line height for a style
@@ -44,22 +48,24 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 	return line_height_px(ui, &ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
 }
 
-// The widest line without wrapping (max-content) and the widest part wrapping
-// cannot break (min-content: a word, or a character with overflow-wrap:
-// anywhere).
+// The widest line without wrapping (max-content, the first one indented)
+// and the widest part wrapping cannot break (min-content: a word, or a
+// character with overflow-wrap: anywhere or word-break: break-word).
 @(private)
 text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
 	opts := shape_opts(ui, face, s)
 	wraps := s.white_space == .Pre_Wrap
+	indent := s.text_indent.value if s.text_indent.unit == .Px else 0 // a % has no width to resolve against
 	rest := text
 	for {
 		nl := strings.index_byte(rest, '\n')
 		para := rest if nl < 0 else rest[:nl]
 		sh := shape(ui, face, para, opts)
-		max_w = max(max_w, sh.width * scale)
+		max_w = max(max_w, sh.width * scale + indent)
+		indent = 0
 		if wraps && para != "" {
-			if s.overflow_wrap == .Anywhere {
+			if s.overflow_wrap == .Anywhere || s.word_break == .Break_Word {
 				// One grapheme.
 				bounds := grapheme_bounds(para)
 				prev := 0
@@ -71,7 +77,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 			} else {
 				// The widest unbreakable run: between line break
 				// opportunities, its trailing spaces hanging.
-				breaks := line_breaks(para)
+				breaks := line_breaks(para, s.word_break)
 				start := 0
 				for p in 1 ..= len(para) {
 					if !breaks[p] do continue
@@ -90,7 +96,8 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 }
 
 // Lays out node `i`'s text at content width `width` into ui.lines and sets
-// its line range and text_size. Returns the text's height.
+// its line range and text_size (at most line-clamp lines). Returns the
+// text's height.
 @(private)
 wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	s := &ui.nodes[i].style
@@ -99,9 +106,12 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	first := len(ui.lines)
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
 	opts := shape_opts(ui, face, s)
-	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, opts, &ui.lines)
-	count := len(ui.lines) - first
+	indent := text_indent_px(s, width)
+	wrap_text(ui, face, scale, text, width, indent, wraps, s.overflow_wrap != .Normal || s.word_break == .Break_Word, s.word_break, opts, &ui.lines)
 	n := &ui.nodes[i]
+	n.clamped = s.line_clamp > 0 && len(ui.lines) - first > int(s.line_clamp)
+	if n.clamped do resize(&ui.lines, first + int(s.line_clamp))
+	count := len(ui.lines) - first
 	n.line_first = u32(first)
 	n.line_count = u32(count)
 	// The fallback faces its lines use (taller ones grow line-height: normal).
@@ -119,20 +129,53 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	}
 	line_h := node_line_height(ui, i)
 	widest: f32
-	for l in ui.lines[first:] do widest = max(widest, l.width)
+	for l, k in ui.lines[first:] do widest = max(widest, l.width + (indent if k == 0 else 0))
 	n.text_size = {widest, f32(count) * line_h}
 	return f32(count) * line_h
 }
 
+// text-indent in px for a content box `width` wide.
+@(private)
+text_indent_px :: proc(s: ^Style, width: f32) -> f32 {
+	return s.text_indent.value * width / 100 if s.text_indent.unit == .Percent else s.text_indent.value
+}
+
+// `text` with text-transform applied rune by rune, each rune keeping its
+// UTF-8 length (so byte offsets stay valid; a case mapping that would change
+// it leaves the rune as written). Temp-allocated.
+@(private)
+transform_text :: proc(text: string, mode: Text_Transform) -> string {
+	if mode == .None do return text
+	b := strings.builder_make(0, len(text), context.temp_allocator)
+	word_start := true
+	for cp in text {
+		to := cp
+		switch mode {
+		case .None:
+		case .Uppercase:  to = unicode.to_upper(cp)
+		case .Lowercase:  to = unicode.to_lower(cp)
+		case .Capitalize: if word_start do to = unicode.to_title(cp)
+		}
+		if utf8.rune_size(to) != utf8.rune_size(cp) do to = cp
+		strings.write_rune(&b, to)
+		if unicode.is_letter(cp) || unicode.is_digit(cp) {
+			word_start = false
+		} else if cp != '\'' && cp != 0x2019 && !unicode.is_combining(cp) {
+			word_start = true
+		}
+	}
+	return strings.to_string(b)
+}
+
 // The text a node's lines are laid out from: a field's value with the IME
-// composition in it, any other node's text.
+// composition in it, any other node's text (text-transform applied).
 @(private)
 field_text :: proc(ui: ^UI, i: u32) -> string {
 	if is_field(ui.nodes[i].kind) {
 		text, _ := display_text(ui, i)
 		return text
 	}
-	return ui.nodes[i].text
+	return transform_text(ui.nodes[i].text, ui.nodes[i].style.text_transform)
 }
 
 @(private)
@@ -141,16 +184,17 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 	return ui.lines[first:first + int(ui.nodes[i].line_count)]
 }
 
-// Breaks `text` into lines no wider than `width` (when `wraps`), one at least
-// per paragraph. Each line holds one grapheme at least.
+// Breaks `text` into lines no wider than `width` (when `wraps`; the first
+// line `indent` px narrower), one at least per paragraph. Each line holds
+// one grapheme at least.
 @(private)
-wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f32, wraps, break_words: bool, opts: Shape_Opts, out: ^[dynamic]Line) {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, opts: Shape_Opts, out: ^[dynamic]Line) {
 	start := 0
 	for {
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {
-			wrap_paragraph(ui, face, scale, text, start, end, width, break_words, opts, out)
+			wrap_paragraph(ui, face, scale, text, start, end, width, indent if start == 0 else 0, break_words, mode, opts, out)
 		} else {
 			append(out, Line{i32(start), i32(end), line_width(ui, face, scale, text[start:end], opts)})
 		}
@@ -161,10 +205,11 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f3
 
 // Wraps text[p0:p1] (one paragraph) from its shaped edges at Unicode line
 // break opportunities (after spaces, which hang; between ideographs; after
-// hyphens...), or, with `break_words`, between graphemes of a word too long
-// for the line.
+// hyphens...; as word-break `mode` allows), or, with `break_words`, between
+// graphemes of a word too long for the line. Its first line is `indent` px
+// narrower.
 @(private)
-wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, opts: Shape_Opts, out: ^[dynamic]Line) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, opts: Shape_Opts, out: ^[dynamic]Line) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0})
 		return
@@ -173,9 +218,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	n := len(para)
 	sh := shape(ui, face, para, opts)
 	bounds := grapheme_bounds(para)
-	breaks := line_breaks(para)
+	breaks := line_breaks(para, mode)
 	line_start := 0
 	outer: for line_start < n {
+		width := full_width - (indent if line_start == 0 else 0)
 		base := sh.edges[line_start]
 		ink: f32     // width up to the last non-space
 		brk := -1    // the last break opportunity on the line
@@ -231,19 +277,54 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)
 	if len(src) == 0 {
-		out[0] = {0, 0, content.x, top, 0}
+		out[0] = {0, 0, content.x, top, 0, 0}
 		return out, line_h
 	}
+	text := field_text(ui, i)
+	rtl := s.text_dir == .Rtl
 	for l, k in src {
+		avail := content.w
 		x := content.x
-		rtl := s.text_dir == .Rtl
-		right := s.text_align == .Right || (s.text_align == .Start && rtl) || (s.text_align == .End && !rtl)
-		if s.text_align == .Center {
-			x += (content.w - l.width) / 2
-		} else if right {
-			x += content.w - l.width
+		if k == 0 {
+			// text-indent: from the start side.
+			indent := text_indent_px(s, content.w)
+			avail -= indent
+			if !rtl do x += indent
 		}
-		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, l.width}
+		// The last line of a paragraph aligns by text-align-last.
+		last := int(l.end) >= len(text) || text[l.end] == '\n'
+		align := s.text_align
+		if last {
+			switch s.text_align_last {
+			case .Auto:    if align == .Justify do align = .Start
+			case .Start:   align = .Start
+			case .Center:  align = .Center
+			case .End:     align = .End
+			case .Left:    align = .Left
+			case .Right:   align = .Right
+			case .Justify: align = .Justify
+			}
+		}
+		width, justify := l.width, f32(0)
+		if align == .Justify {
+			// Spaces (not the hanging ones) share the room left.
+			line := text[l.start:l.end]
+			end := len(line)
+			for end > 0 && line[end - 1] == ' ' do end -= 1
+			spaces := strings.count(line[:end], " ")
+			if spaces > 0 && l.width < avail {
+				justify = (avail - l.width) / f32(spaces)
+				width = avail
+			}
+			align = .Start
+		}
+		right := align == .Right || (align == .Start && rtl) || (align == .End && !rtl)
+		if align == .Center {
+			x += (avail - width) / 2
+		} else if right {
+			x += avail - width
+		}
+		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, width, justify}
 	}
 	return out, line_h
 }
@@ -260,5 +341,5 @@ line_of :: proc(lines: []Text_Line, at: int) -> int {
 // Window x of byte offset `at` in `line` of node `i`'s laid-out text.
 @(private)
 line_x :: proc(ui: ^UI, i: u32, text: string, line: Text_Line, at: int) -> f32 {
-	return line.x + input_text_x(ui, i, text[line.start:line.end], clamp(at, line.start, line.end) - line.start)
+	return line.x + input_text_x(ui, i, text[line.start:line.end], clamp(at, line.start, line.end) - line.start, line.justify)
 }

@@ -260,7 +260,7 @@ move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
 	case k + dir >= len(lines): target = len(text)
 	case:
 		l := lines[k + dir]
-		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x), line_end_offset(text, lines, k + dir))
+		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify), line_end_offset(text, lines, k + dir))
 	}
 	move_caret(ui, i, target, extend)
 	ui.caret_goal = x
@@ -419,24 +419,32 @@ input_shift :: proc(ui: ^UI, i: u32, text: string) -> f32 {
 	return max(0, input_content(ui, i).w - w - 1) // room for the 1px caret
 }
 
-// The caret's x at text[offset] in logical px at the node's font, shaped
-// (`text` is one line; bidi runs as they show).
+// A line's shaping options: the style's, its spaces `justify` px wider.
 @(private)
-input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
+line_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, justify: f32 = 0) -> Shape_Opts {
+	o := shape_opts(ui, face, s)
+	if justify != 0 && s.font_size > 0 do o.word += justify / (face.em_scale * s.font_size)
+	return o
+}
+
+// The caret's x at text[offset] in logical px at the node's font, shaped
+// (`text` is one line; bidi runs as they show; spaces `justify` px wider).
+@(private)
+input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 0) -> f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
-	return shape(ui, face, text, shape_opts(ui, face, s)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
+	return shape(ui, face, text, line_opts(ui, face, s, justify)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
 // The x spans (logical px from the line's start, left to right, merged)
 // that text[from:to] of one line covers as it shows: one span for
 // left-to-right text, more where bidi reorders it.
 @(private)
-text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int) -> [][2]f32 {
+text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int, justify: f32 = 0) -> [][2]f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
-	sh := shape(ui, face, line, shape_opts(ui, face, s))
+	sh := shape(ui, face, line, line_opts(ui, face, s, justify))
 	a, b := clamp(from, 0, len(line)), clamp(to, 0, len(line))
 	out := make([dynamic][2]f32, context.temp_allocator)
 	if a >= b do return out[:]
@@ -467,11 +475,11 @@ text_spans :: proc(ui: ^UI, i: u32, line: string, from, to: int) -> [][2]f32 {
 // Byte offset of the grapheme boundary in `line` whose caret is nearest to
 // `x` (from the line's start).
 @(private)
-nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
+nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32, justify: f32 = 0) -> int {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
-	carets := shape(ui, face, line, shape_opts(ui, face, s)).carets
+	carets := shape(ui, face, line, line_opts(ui, face, s, justify)).carets
 	bounds := grapheme_bounds(line)
 	best, best_d := 0, max(f32)
 	for p in 0 ..= len(line) {
@@ -494,7 +502,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		lines, line_h := text_lines(ui, i)
 		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
-		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x), line_end_offset(text, lines, k))
+		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify), line_end_offset(text, lines, k))
 	}
 	return min(at, len(ui.nodes[i].text)) // an IME composition is not part of the value
 }

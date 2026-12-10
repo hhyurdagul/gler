@@ -153,6 +153,13 @@ Prop :: enum u8 {
 	Mask_Clip,
 	Mask_Composite,
 	Direction,
+	Word_Spacing,
+	Tab_Size,
+	Text_Transform,
+	Text_Indent,
+	Word_Break,
+	Line_Clamp,
+	Text_Align_Last,
 }
 
 PROP_NAMES := [Prop]string {
@@ -302,6 +309,13 @@ PROP_NAMES := [Prop]string {
 	.Mask_Clip                  = "mask-clip",
 	.Mask_Composite             = "mask-composite",
 	.Direction                  = "direction",
+	.Word_Spacing               = "word-spacing",
+	.Tab_Size                   = "tab-size",
+	.Text_Transform             = "text-transform",
+	.Text_Indent                = "text-indent",
+	.Word_Break                 = "word-break",
+	.Line_Clamp                 = "line-clamp",
+	.Text_Align_Last            = "text-align-last",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -309,10 +323,10 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
+	"vertical-align", "hyphens", "writing-mode",
 	"float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
-	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
+	"appearance", "font-variant", "font-stretch", "font-feature-settings",
 }
 
 @(private)
@@ -570,7 +584,22 @@ TEXT_ALIGN_OPTIONS := []Keyword_Option {
 	{"center", u8(Text_Align.Center)},
 	{"right", u8(Text_Align.Right)},
 	{"end", u8(Text_Align.End)},
+	{"justify", u8(Text_Align.Justify)},
 }
+@(private)
+TEXT_ALIGN_LAST_OPTIONS := []Keyword_Option {
+	{"auto", u8(Text_Align_Last.Auto)},
+	{"left", u8(Text_Align_Last.Left)},
+	{"start", u8(Text_Align_Last.Start)},
+	{"center", u8(Text_Align_Last.Center)},
+	{"right", u8(Text_Align_Last.Right)},
+	{"end", u8(Text_Align_Last.End)},
+	{"justify", u8(Text_Align_Last.Justify)},
+}
+@(private)
+TEXT_TRANSFORM_OPTIONS := []Keyword_Option{{"none", u8(Text_Transform.None)}, {"uppercase", u8(Text_Transform.Uppercase)}, {"lowercase", u8(Text_Transform.Lowercase)}, {"capitalize", u8(Text_Transform.Capitalize)}}
+@(private)
+WORD_BREAK_OPTIONS := []Keyword_Option{{"normal", u8(Word_Break.Normal)}, {"break-all", u8(Word_Break.Break_All)}, {"keep-all", u8(Word_Break.Keep_All)}, {"break-word", u8(Word_Break.Break_Word)}}
 @(private)
 TEXT_DIRECTION_OPTIONS := []Keyword_Option{{"ltr", u8(Text_Direction.Ltr)}, {"rtl", u8(Text_Direction.Rtl)}}
 @(private)
@@ -1208,6 +1237,31 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Direction:       v, err = parse_keyword(c, name, TEXT_DIRECTION_OPTIONS)
+	case .Text_Align_Last: v, err = parse_keyword(c, name, TEXT_ALIGN_LAST_OPTIONS)
+	case .Text_Transform:  v, err = parse_keyword(c, name, TEXT_TRANSFORM_OPTIONS)
+	case .Word_Break:      v, err = parse_keyword(c, name, WORD_BREAK_OPTIONS)
+	case .Word_Spacing:
+		if c.tok.kind == .Ident && c.tok.text == "normal" {
+			v = Length{0, .Px}
+		} else {
+			v, err = parse_length(c, name, {.Negative})
+		}
+	case .Tab_Size: // a number of spaces, or a length
+		if c.tok.kind == .Number {
+			if c.tok.num < 0 do return "'tab-size' must not be negative"
+			v = Length{f32(c.tok.num), .Auto}
+		} else {
+			v, err = parse_length(c, name, {})
+		}
+	case .Text_Indent:     v, err = parse_length(c, name, {.Percent, .Negative})
+	case .Line_Clamp:
+		if c.tok.kind == .Ident && c.tok.text == "none" {
+			v = f32(0)
+		} else if c.tok.kind != .Number || c.tok.num != f64(i64(c.tok.num)) || c.tok.num < 1 || c.tok.num > 1e6 {
+			return fmt.tprintf("invalid value %s for 'line-clamp' (none or a positive integer)", css.token_string(c.tok))
+		} else {
+			v = f32(c.tok.num)
+		}
 	case .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style:
 		v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
 	case .Outline_Style:   v, err = parse_keyword(c, name, OUTLINE_STYLE_OPTIONS)
@@ -1789,6 +1843,7 @@ initial_style :: proc(kind: Kind) -> Style {
 		opacity      = 1,
 		font_weight  = 400,
 		font_size    = 16,
+		tab_size     = {8, .Auto},
 		accent_color = {47, 111, 237, 89}, // 35% blue: readable selection on light and dark
 		outline_width = 3,                 // medium
 		scale        = {1, 1},
@@ -1874,6 +1929,12 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.oblique_angle = parent.oblique_angle
 		s.font_numeric = parent.font_numeric
 		s.letter_spacing = parent.letter_spacing
+		s.word_spacing = parent.word_spacing
+		s.tab_size = parent.tab_size
+		s.text_transform = parent.text_transform
+		s.text_indent = parent.text_indent
+		s.word_break = parent.word_break
+		s.text_align_last = parent.text_align_last
 		s.pointer_events = parent.pointer_events
 		s.text_shadows, s.text_shadow_count = parent.text_shadows, parent.text_shadow_count
 	}
@@ -2098,6 +2159,15 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
+	case .Word_Spacing:               s.word_spacing = px(v, fs)
+	case .Tab_Size:
+		l := v.(Length)
+		s.tab_size = l if l.unit == .Auto else Length{px(v, fs), .Px}
+	case .Text_Transform:             s.text_transform = Text_Transform(v.(Keyword))
+	case .Text_Indent:                s.text_indent = len_value(v, fs)
+	case .Word_Break:                 s.word_break = Word_Break(v.(Keyword))
+	case .Line_Clamp:                 s.line_clamp = i32(v.(f32))
+	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
 	case .Text_Decoration_Style:      s.decoration.style = Decoration_Style(v.(Keyword))
 	case .Text_Decoration_Color:      s.decoration.color = color_value(v, s.color)
@@ -2302,6 +2372,13 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Font_Style:                 dst.font_style, dst.oblique_angle = src.font_style, src.oblique_angle
 	case .Font_Variant_Numeric:       dst.font_numeric = src.font_numeric
 	case .Letter_Spacing:             dst.letter_spacing = src.letter_spacing
+	case .Word_Spacing:               dst.word_spacing = src.word_spacing
+	case .Tab_Size:                   dst.tab_size = src.tab_size
+	case .Text_Transform:             dst.text_transform = src.text_transform
+	case .Text_Indent:                dst.text_indent = src.text_indent
+	case .Word_Break:                 dst.word_break = src.word_break
+	case .Line_Clamp:                 dst.line_clamp = src.line_clamp
+	case .Text_Align_Last:            dst.text_align_last = src.text_align_last
 	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines
 	case .Text_Decoration_Style:      dst.decoration.style = src.decoration.style
 	case .Text_Decoration_Color:      dst.decoration.color = src.decoration.color
