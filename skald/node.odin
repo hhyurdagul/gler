@@ -19,8 +19,9 @@ Node_Flag :: enum u8 {
 	Focus_Visible, // focused from the keyboard (or any focused input), like :focus-visible
 	Checked,       // checkboxes and toggles
 	Popup,         // an open dropdown's popup
+	Open,          // an open dialog (:open)
 }
-Node_Flags :: bit_set[Node_Flag; u8]
+Node_Flags :: bit_set[Node_Flag; u16]
 
 // What a button reports when clicked: an enum value plus its type and name.
 Action :: struct {
@@ -374,6 +375,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.selected do ui.selected = 0
 	if i == ui.selecting do ui.selecting = 0
 	if i == ui.sliding do ui.sliding = 0
+	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1

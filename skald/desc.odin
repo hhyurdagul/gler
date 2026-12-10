@@ -98,6 +98,13 @@ tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", cl
 	return Desc{kind = .Tabs, id = id, class = class, options = labels, selected = selected, children = panels}
 }
 
+// A modal dialog: hidden until `open_dialog`, then centered over the
+// window, which it makes inert until `close_dialog` or Escape (a Close
+// event).
+dialog :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
+	return Desc{kind = .Dialog, id = id, class = class, children = children}
+}
+
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file
 // (loaded once). Its natural size is its pixel size; set `width` or
 // `height` in CSS to scale it (the other follows the aspect ratio).

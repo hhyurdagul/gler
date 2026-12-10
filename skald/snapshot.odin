@@ -36,6 +36,7 @@ Snap_State :: enum u8 {
 	Checked,
 	Broken,    // an image that could not be loaded
 	Animating, // CSS transitions are running on it
+	Open,      // an open dialog or dropdown
 }
 Snap_States :: bit_set[Snap_State; u16]
 
@@ -49,6 +50,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Checked  = "checked",
 	.Broken   = "broken",
 	.Animating = "animating",
+	.Open      = "open",
 }
 
 // Captures the tree after bringing it up to date.
@@ -75,6 +77,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Checked in flags do states += {.Checked}
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 do states += {.Animating}
+	if .Open in flags || ui.open_dropdown == i do states += {.Open}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
 		if v := visible_rect(ui, i); v.w <= 0 || v.h <= 0 do states += {.Clipped}

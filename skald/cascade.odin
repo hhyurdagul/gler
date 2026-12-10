@@ -50,10 +50,11 @@ dropdown {
 dropdown:hover { border-color: #aeb2bb; }
 dropdown:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
 dropdown:disabled { opacity: 0.5; }
-/* The open popup (dropdown.odin); Skald places it, keep it fixed. */
+/* The open popup (dropdown.odin); Skald places it, keep it fixed. Above
+   dialogs, so a dropdown in a dialog opens over it. */
 dropdown .options {
   position: fixed;
-  z-index: 1000;
+  z-index: 3000;
   max-height: 280px;
   overflow: auto;
   padding: 4px;
@@ -64,6 +65,22 @@ dropdown .options {
 option { padding: 6px 10px; border-radius: 4px; }
 option.highlight, option:hover { background-color: #e9ebef; }
 option.selected { font-weight: 600; }
+/* Dialogs (dialog.odin): hidden until opened; Skald centers an open one in
+   the window, over a backdrop. */
+dialog { display: none; }
+dialog:open {
+  display: flex;
+  position: fixed;
+  z-index: 2000;
+  max-width: 90%;
+  max-height: 90%;
+  overflow: auto;
+  padding: 20px;
+  gap: 12px;
+  border: 1px solid #c9ccd3;
+  border-radius: 10px;
+  background-color: #ffffff;
+}
 /* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }
@@ -349,6 +366,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .First_Child:       ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
 		case .Last_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
 		case .Root:              ok = kind == .Root
+		case .Open:              ok = .Open in flags || ui.open_dropdown == i
 		}
 		if !ok do return false
 	}

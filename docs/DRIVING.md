@@ -226,6 +226,10 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   the focused one. On a focused tab: `left`/`right` do the same,
   `home`/`end` go to the first or last tab, `enter`/`space` choose. A
   group is one `tab` stop: its chosen item.
+- While a dialog is open (`dialog #confirm open` in `tree`), `escape`
+  closes it (the app gets a Close event) and focus returns to where it was;
+  `tab` cycles through the dialog's controls only. Clicks on anything
+  behind it reply `covered`, and `focus` refuses those nodes.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
 
 Without a window, copy and paste use an in-memory clipboard, so runs never
@@ -234,7 +238,8 @@ touch your system clipboard and stay deterministic.
 ### Diffs
 
 `<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,
-`disabled`, `hover`, `active`, `focus`, `checked`, `broken`),
+`disabled`, `hover`, `active`, `focus`, `checked`, `broken`, `animating`,
+`open`),
 `<key> class "a" → "a b"`,
 `<key> scroll x,y → x,y`, `<key> rect [x,y wxh] → [...]`,
 `added <node line>`, `removed <key>`. `<key>` is `#id`, or a path such as

@@ -65,6 +65,10 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 @(private)
 paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
 	push_clip(out, clips, scaled(layer_clip(ui, l), scale))
+	if .Open in ui.nodes[l].flags {
+		// An open dialog dims everything under it.
+		append(out, Draw_Rect{rect = snap(Rect{0, 0, ui.size.x * scale, ui.size.y * scale}), fill = DIALOG_BACKDROP, opacity = 1})
+	}
 	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, clips)
 	pop_clip(out, clips)
 }
@@ -114,7 +118,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
 	case .Textarea:
 		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
-	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel:
+	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog:
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)

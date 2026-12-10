@@ -67,7 +67,7 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 
 @(private)
 is_container :: #force_inline proc(k: Kind) -> bool {
-	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel
+	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog
 }
 
 // Padding plus border, horizontal and vertical.
@@ -277,6 +277,10 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 		if cs.display == .None do continue
 		if .Popup in ui.nodes[c].flags {
 			place_popup(ui, c, axis)
+			continue
+		}
+		if .Open in ui.nodes[c].flags && out_of_flow(cs) {
+			place_dialog(ui, c, axis)
 			continue
 		}
 		#partial switch cs.position {

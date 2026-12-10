@@ -43,6 +43,7 @@ Pseudo :: enum u8 {
 	First_Child,
 	Last_Child,
 	Root,
+	Open,
 }
 Pseudo_Set :: bit_set[Pseudo; u16]
 
@@ -59,6 +60,7 @@ PSEUDO_NAMES := [Pseudo]string {
 	.First_Child       = "first-child",
 	.Last_Child        = "last-child",
 	.Root              = "root",
+	.Open              = "open",
 }
 
 Compound :: struct {

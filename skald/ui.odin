@@ -99,6 +99,7 @@ UI :: struct {
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
+	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
@@ -145,6 +146,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
+	ui.modals = make([dynamic]Modal)
 	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
 
@@ -221,6 +223,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.draw)
 	delete(ui.events)
 	delete(ui.lines)
+	delete(ui.modals)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)

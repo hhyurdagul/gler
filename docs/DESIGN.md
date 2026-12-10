@@ -85,11 +85,11 @@ list does.
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Skald inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  `Tab_Panel` nodes Skald builds for it. CSS type selectors use the
-  lowercase kind name, with `-` for `_` (`radio-group`, `tab-panel`).
+  `Tab_Panel` nodes Skald builds for it, `Dialog`. CSS type selectors use
+  the lowercase kind name, with `-` for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`, `radio_group`, `tabs`;
+  `slider`, `radio_group`, `tabs`, `dialog`;
   `mount`/`add` turn them into nodes. Slice literals for children live on
   the caller's stack only for the duration of the call.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
@@ -137,6 +137,20 @@ list does.
   dropdowns. Each group is one Tab stop (the chosen item, else the first
   that can take focus); arrows move focus and choice together, as in
   browsers.
+- **Dialogs** (`dialog.odin`): `dialog(children)` is hidden until
+  `open_dialog`; `close_dialog`, `dialog_open`. Open, it has the `Open`
+  flag (`:open`, `open` in the tree), which the UA sheet makes a fixed
+  layer; layout centers it in the window within its min/max sizes, and
+  paint draws a backdrop (black at 40%, `DIALOG_BACKDROP`) under it.
+  Modality is enforced in two places: hit testing sends any point outside
+  the top dialog (except the title bar) to the dialog itself, so clicks,
+  hovers and wheels behind it go nowhere and `click` reports `covered`;
+  `focusable` refuses nodes outside it, so Tab cycles inside. Opening
+  focuses its first control and remembers the focused node; closing gives
+  focus back. Escape closes the top dialog and reports a `Close` event
+  (the app's own `close_dialog` reports none). Open dialogs form a stack.
+  Dropdown popups use `z-index: 3000`, above dialogs (2000), so a
+  dropdown in a dialog opens over it.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
@@ -169,8 +183,9 @@ list does.
   with a real mouse. A `click` command calls the same `click`.
 - **Events** (`poll`): `Action` (a button), `Key` (a key nothing in the UI
   used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`), `Change` (the user
-  changed an input's value) and `Submit` (Enter in an input). Input events
-  carry the node; the app reads the value with `get_text`.
+  changed an input's value), `Submit` (Enter in an input) and `Close` (the
+  user closed a dialog with Escape). Input events carry the node; the app
+  reads the value with `get_text`.
 - **Focus**: enabled, visible buttons and inputs. Tab/Shift+Tab walk them in
   tree order; a click focuses what it presses and blurs otherwise;
   `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked

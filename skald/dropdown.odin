@@ -74,7 +74,7 @@ open_dropdown :: proc(ui: ^UI, i: u32) {
 	ui.nodes[popup].flags += {.Popup}
 	ui.open_dropdown = i
 	ui.dropdown_highlight = sel
-	ui.dirty += {.Paint} // build marked the popup's styles and layout
+	restyle(ui, i) // :open
 }
 
 @(private)
@@ -82,6 +82,7 @@ close_dropdown :: proc(ui: ^UI) {
 	i := ui.open_dropdown
 	if i == 0 do return
 	ui.open_dropdown = 0
+	restyle(ui, i) // :open
 	if popup := ui.nodes[i].first_child; popup != 0 {
 		detach(ui, popup)
 		remove_subtree(ui, popup)

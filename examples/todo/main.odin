@@ -86,6 +86,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 				sk.set_text(ui, app.entry, "")
 				sk.set_disabled(ui, app.add, true)
 			}
+		case .Close: // no dialogs here
 		}
 	}
 	n := len(sk.children(ui, app.items))

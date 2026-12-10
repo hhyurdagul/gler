@@ -27,6 +27,7 @@ Kind :: enum u8 {
 	Tab_List,    // the row of tabs (built by Skald)
 	Tab,         // one tab (built by Skald)
 	Tab_Panel,   // the panel of one tab (built by Skald around the app's)
+	Dialog,      // a modal dialog: hidden until opened, then centered over the window
 }
 
 KIND_NAMES := [Kind]string {
@@ -49,6 +50,7 @@ KIND_NAMES := [Kind]string {
 	.Tab_List    = "tab-list",
 	.Tab         = "tab",
 	.Tab_Panel   = "tab-panel",
+	.Dialog      = "dialog",
 }
 
 // Text fields: the user edits their text.

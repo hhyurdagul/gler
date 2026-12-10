@@ -11,6 +11,18 @@ key left
 expect #size Medium
 screenshot controls
 
+# The dialog: modal (focus inside, Escape closes), then confirmed.
+click #reset
+expect #confirm:open
+expect #cancel:focus
+screenshot dialog
+key escape
+expect #reset:focus
+click #reset
+click #confirm-reset
+expect #volume 40
+expect #summary "Medium, volume 40"
+
 choose #tabs About
 expect #tabs About
 screenshot about

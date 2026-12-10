@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -44,6 +44,7 @@ semantics. Anything not listed here is reported as an error with its
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder with `color`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child` | Position among siblings |
+| `:open` | An open dialog or dropdown |
 | `a b`, `a > b` | Descendant, child |
 | `a, b` | Selector list |
 
@@ -175,7 +176,8 @@ not reach it); the current one has class `selected`, the keyboard's one
 Skald places the popup below the
 dropdown (above when only there it fits), at least as wide, in the window;
 its `max-height` bounds it and the UA sheet makes it `position: fixed`
-(keep it so: that is how it escapes scroll containers) with `z-index: 1000`.
+(keep it so: that is how it escapes scroll containers) with `z-index: 3000`
+(above dialogs, so a dropdown in a dialog opens over it).
 The chevron sits in the right padding (28px by default), in the text color
 at 60% alpha.
 
@@ -200,6 +202,16 @@ are `:checked`; the UA sheet hides panels that are not (`tab-panel {
 display: none }`, `tab-panel:checked { display: flex }`), underlines the
 chosen tab with a 2px bottom border and puts a 1px line under the list.
 Restyle any of them (`#settings tab:checked { ... }`).
+
+## Dialogs
+
+A `dialog` is `display: none` until the app opens it; open, it matches
+`:open`, which the UA sheet styles as a card: `position: fixed`, `z-index:
+2000`, `max-width` and `max-height` 90% (of the window), `overflow: auto`,
+20px padding, a 12px gap, a border, 10px radius and a white background.
+Skald centers it in the window (keep `position: fixed`; insets are not
+used) and draws a backdrop of black at 40% under it. Set its size with
+`width`/`height` (percentages are of the window).
 
 ## Images
 

@@ -7,6 +7,7 @@ Event_Kind :: enum u8 {
 	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input
+	Close,  // the user closed a dialog (Escape); `node` is the dialog
 }
 
 Event :: struct {
@@ -140,6 +141,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
 	if f != 0 && ui.nodes[f].kind == .Slider && slider_key(ui, f, key, mods) do return
 	if f != 0 && choice_group(ui, f) != 0 && choice_key(ui, f, key, mods) do return
+	if key == .Escape && mods == {} && dismiss_top_modal(ui) do return
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
 		return
@@ -205,9 +207,17 @@ node_at :: proc(ui: ^UI, pos: [2]f32) -> (Node, bool) {
 // Deepest visible node under `pos`, topmost first: layers (positioned boxes)
 // from the top, then the flow (later siblings on top), then layers below it,
 // then the window. 0 if outside the window. Content clipped away by a scroll
-// container cannot be hit.
+// container cannot be hit. While a dialog is open, everything outside it
+// (except the title bar) hits the dialog: its backdrop covers the window.
 @(private)
 hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
+	h := hit_tree(ui, pos)
+	if h != 0 && !reachable(ui, h) do return top_modal(ui)
+	return h
+}
+
+@(private)
+hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	inside :: proc(r: Rect, pos: [2]f32) -> bool {
 		return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
 	}

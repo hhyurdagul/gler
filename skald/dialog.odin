@@ -1,0 +1,134 @@
+package skald
+
+// Modal dialogs. A `dialog` node is hidden (UA sheet: `display: none`) until
+// `open_dialog`: then it matches `:open`, which the UA sheet makes a fixed
+// layer, and Skald centers it in the window over a backdrop that dims
+// everything else. While a dialog is open the rest of the window is inert:
+// pointer input outside it lands on the dialog (the title bar still works),
+// only its nodes take focus, and Tab cycles within it. Escape closes the top
+// dialog and reports a Close event on it; focus returns to where it was
+// before the dialog opened. Dialogs stack: opening one from another makes
+// it the top one.
+
+// The backdrop's color (straight RGBA): black at 40%.
+DIALOG_BACKDROP :: Color{0, 0, 0, 102}
+
+@(private)
+Modal :: struct {
+	dialog:       u32,
+	return_focus: Node, // focused before it opened; may be stale by the time it closes
+}
+
+// Opens dialog `node` modally and focuses its first control that can take
+// focus. Does nothing when it is already open.
+open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Dialog, "skald: open_dialog needs a dialog node", loc)
+	if .Open in ui.nodes[i].flags do return
+	close_dropdown(ui)
+	back: Node
+	if ui.focused != 0 do back = handle(ui, ui.focused)
+	append(&ui.modals, Modal{dialog = i, return_focus = back})
+	set_flag(ui, i, .Open, true)
+	ui.dirty += {.Layout, .Paint}
+	update(ui)
+	focus_first_in(ui, i)
+	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer)) // the backdrop is under the pointer now
+}
+
+// Closes dialog `node` (no Close event: the app did it) and gives focus
+// back to the node that had it before the dialog opened.
+close_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
+	close_modal(ui, index_of(ui, node, loc))
+}
+
+// Whether dialog `node` is open.
+dialog_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	return .Open in ui.nodes[index_of(ui, node, loc)].flags
+}
+
+@(private)
+close_modal :: proc(ui: ^UI, i: u32) {
+	if .Open not_in ui.nodes[i].flags do return
+	back: Node
+	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
+		if ui.modals[k].dialog != i do continue
+		back = ui.modals[k].return_focus
+		ordered_remove(&ui.modals, k)
+		break
+	}
+	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do close_dropdown(ui)
+	set_flag(ui, i, .Open, false)
+	ui.dirty += {.Layout, .Paint}
+	update(ui)
+	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
+	if valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, .Focus_Visible in ui.nodes[back.index].flags)
+	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
+}
+
+// A removed dialog leaves the modal stack (focus is not restored: the app
+// removed it).
+@(private)
+forget_modal :: proc(ui: ^UI, i: u32) {
+	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
+		if ui.modals[k].dialog == i do ordered_remove(&ui.modals, k)
+	}
+}
+
+// The open dialog on top, 0 when none is open.
+@(private)
+top_modal :: proc(ui: ^UI) -> u32 {
+	if n := len(ui.modals); n > 0 do return ui.modals[n - 1].dialog
+	return 0
+}
+
+// Node `i` can be reached while a dialog is open: inside the top dialog,
+// or window chrome.
+@(private)
+reachable :: proc(ui: ^UI, i: u32) -> bool {
+	m := top_modal(ui)
+	return m == 0 || is_ancestor_or_self(ui, m, i) || in_titlebar(ui, i)
+}
+
+// Gives focus to the first node in `i`'s subtree that can take it (by Tab
+// order), or removes focus when there is none.
+@(private)
+focus_first_in :: proc(ui: ^UI, i: u32) {
+	first :: proc(ui: ^UI, i: u32) -> u32 {
+		if ui.nodes[i].style.display == .None do return 0
+		if focusable(ui, i) && is_tab_stop(ui, i) do return i
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if f := first(ui, c); f != 0 do return f
+		}
+		return 0
+	}
+	if f := first(ui, i); f != 0 {
+		set_focus(ui, f, true)
+		return
+	}
+	blur(ui)
+}
+
+// Escape closed the top dialog: a Close event for the app.
+@(private)
+dismiss_top_modal :: proc(ui: ^UI) -> bool {
+	m := top_modal(ui)
+	if m == 0 do return false
+	close_modal(ui, m)
+	append(&ui.events, Event{kind = .Close, node = handle(ui, m)})
+	return true
+}
+
+// Centers an open dialog in the window along `axis`: its preferred size,
+// within its min/max sizes (percentages of the window) and the window.
+@(private)
+place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
+	s := &ui.nodes[i].style
+	avail := ui.size[axis]
+	size := ui.nodes[i].fit[axis]
+	if v, ok := resolve(size_prop(s, axis), avail); ok do size = v
+	if v, ok := resolve(max_prop(s, axis), avail); ok do size = min(size, v)
+	if v, ok := resolve(min_prop(s, axis), avail); ok do size = max(size, v)
+	size = max(min(size, avail), edge_sum(s)[axis])
+	set_span(&ui.nodes[i].rect, axis, (avail - size) / 2, size)
+}
