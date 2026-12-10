@@ -398,6 +398,8 @@ Style :: struct {
 	align_content:    Align_Content,
 	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
 	shadow_count:     u8,
+	text_shadows:     [MAX_SHADOWS]Shadow, // text-shadow (inherited), first = topmost
+	text_shadow_count: u8,
 	font_style:       Font_Style,
 	oblique_angle:    f32, // font-style: oblique <angle>, degrees (14 for italic and bare oblique)
 	font_numeric:     Numeric_Variants,
@@ -506,7 +508,7 @@ Decoration :: struct {
 	lines:     Decoration_Lines,
 	style:     Decoration_Style,
 	color:     Color,
-	thickness: Length, // Auto = the font's (auto, from-font), else Px
+	thickness: Length, // Auto: 0 = auto (a tenth of the font size), 1 = from-font; else Px
 }
 
 // Whether a flex container breaks its items into lines (CSS `flex-wrap`).
@@ -534,13 +536,14 @@ Text_Overflow :: enum u8 {
 	Ellipsis, // cut at a grapheme that leaves room for "…"
 }
 
-// One box-shadow, resolved to px.
+// One box-shadow or text-shadow, resolved to px.
 Shadow :: struct {
-	offset: [2]f32,
-	blur:   f32, // the CSS blur radius: the Gaussian's sigma is half of it
-	spread: f32,
-	color:  Color,
-	inset:  bool,
+	offset:  [2]f32,
+	blur:    f32, // the CSS blur radius: the Gaussian's sigma is half of it
+	spread:  f32,
+	color:   Color,
+	inset:   bool,
+	current: bool, // currentcolor: an inheriting element recolors it
 }
 
 // Whether a node paints (CSS `visibility`, inherited). Hidden nodes keep

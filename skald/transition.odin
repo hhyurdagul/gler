@@ -121,7 +121,7 @@ ANIMATABLE := [?]Prop {
 	.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
 	.Outline_Width, .Outline_Offset, .Line_Height,
 	.Top, .Right, .Bottom, .Left,
-	.Box_Shadow,
+	.Box_Shadow, .Text_Shadow,
 	.Transform, .Translate, .Rotate, .Scale, .Transform_Origin,
 }
 
@@ -443,12 +443,13 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 		return
 	}
 	#partial switch p {
-	case .Box_Shadow:
+	case .Box_Shadow, .Text_Shadow:
 		// Per shadow: x, y, blur, spread, then the color premultiplied.
 		// Lists interpolate when their counts and inset flags match.
-		kind.shape = u16(s.shadow_count)
-		for k in 0 ..< int(s.shadow_count) {
-			sh := s.shadows[k]
+		list, count := shadow_list(s, p)
+		kind.shape = u16(count^)
+		for k in 0 ..< int(count^) {
+			sh := list[k]
 			a := f32(sh.color[3]) / 255
 			b := 8 * k
 			v[b], v[b + 1], v[b + 2], v[b + 3] = sh.offset.x, sh.offset.y, sh.blur, sh.spread
@@ -484,8 +485,9 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
 	}
 	#partial switch p {
-	case .Box_Shadow:
-		for k in 0 ..< int(s.shadow_count) {
+	case .Box_Shadow, .Text_Shadow:
+		list, count := shadow_list(s, p)
+		for k in 0 ..< int(count^) {
 			b := 8 * k
 			a := clamp(v[b + 7], 0, 1)
 			c: Color
@@ -493,7 +495,7 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 				for ch in 0 ..< 3 do c[ch] = u8(clamp(v[b + ch + 4] / a, 0, 1) * 255 + 0.5)
 				c[3] = u8(a * 255 + 0.5)
 			}
-			s.shadows[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = s.shadows[k].inset}
+			list[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = list[k].inset}
 		}
 		return
 	case .Transform:

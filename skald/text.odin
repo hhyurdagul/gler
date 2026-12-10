@@ -50,6 +50,7 @@ Glyph_Key :: struct {
 	slant: i8, // synthesized oblique, degrees (0 = upright)
 	glyph: i32,
 	size:  u32, // font size in 1/64 px
+	blur:  u32, // Gaussian sigma in 1/8 px (text-shadow; 0 = sharp)
 }
 
 @(private)

@@ -234,10 +234,12 @@ add_decoration_line :: proc(c: Component, lines: ^Decoration_Lines, none: ^bool,
 	return fmt.tprintf("invalid value %s for '%s' (expected none, underline, overline or line-through)", css.token_string(c.tok), name)
 }
 
-// `auto | from-font | <length> | <percentage>` (of 1em).
+// `auto | from-font | <length> | <percentage>` (of 1em). `auto` is an Auto
+// length of 0, `from-font` one of 1.
 @(private)
 parse_thickness :: proc(c: Component, name: string) -> (Value, string) {
-	if c.tok.kind == .Ident && (c.tok.text == "auto" || c.tok.text == "from-font") do return Length{}, ""
+	if c.tok.kind == .Ident && c.tok.text == "auto" do return Length{}, ""
+	if c.tok.kind == .Ident && c.tok.text == "from-font" do return Length{1, .Auto}, ""
 	if c.tok.kind == .Percentage {
 		if c.tok.num < 0 do return nil, fmt.tprintf("negative value in '%s'", name)
 		return Length{f32(c.tok.num) / 100, .Em}, ""

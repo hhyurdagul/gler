@@ -848,6 +848,7 @@ same_layout :: proc(a, b: ^Style) -> bool {
 same_ink :: proc(a, b: ^Style) -> bool {
 	return a.outline_width == b.outline_width && a.outline_offset == b.outline_offset &&
 		a.shadow_count == b.shadow_count && a.shadows == b.shadows &&
+		a.text_shadow_count == b.text_shadow_count && a.text_shadows == b.text_shadows &&
 		a.transform == b.transform && a.translate == b.translate && a.rotate == b.rotate &&
 		a.scale == b.scale && a.transform_origin == b.transform_origin &&
 		a.border_image == b.border_image && a.border_image_outset == b.border_image_outset

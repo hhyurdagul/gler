@@ -58,6 +58,11 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 		sh := s.shadows[k]
 		if !sh.inset do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + max(sh.spread, 0) + 1.5 * sh.blur + INK_SLACK)
 	}
+	if shows_text(n.kind) do for sh in s.text_shadows[:s.text_shadow_count] {
+		// Text shadows reach past the text box (overflowing text widens
+		// x0..x1 below).
+		grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
+	}
 	x0, y0, x1, y1 := r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow
 	if shows_text(n.kind) {
 		// Alignment may push overflowing text either way.

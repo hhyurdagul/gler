@@ -25,24 +25,36 @@ slice_one :: proc(d: ^Decoration) -> []Decoration {
 }
 
 // Draws the lines of `decos` that go under the glyphs (`through` false) or
-// over them (true) for text from x0 to x1 on `baseline` (physical px).
+// over them (true) for text from x0 to x1 on `baseline` (physical px), with
+// Chromium's geometry: `auto` thickness is a tenth of the font size
+// (`from-font`: the font's), drawn in whole pixels; an underline sits half
+// its thickness (at least 1px) below the baseline, a line-through is
+// centered on the font's strikeout position and an overline's bottom
+// touches the text's top (the ascent, in whole pixels).
 @(private)
 paint_decorations :: proc(face: ^Font_Face, s: ^Style, decos: []Decoration, x0, x1, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd) {
 	if x1 <= x0 do return
 	units := face.em_scale * s.font_size * scale // physical px per font unit
+	snapped := math.round(baseline) // a fractional text-shadow offset
 	for d in decos {
 		if d.color[3] == 0 do continue
 		for line in d.lines {
 			if (line == .Line_Through) != through do continue
 			metric := face.strike if line == .Line_Through else face.underline
-			t := d.thickness.value * scale if d.thickness.unit == .Px else metric[1] * units
-			t = max(1, math.round(t))
+			t: f32
+			switch {
+			case d.thickness.unit == .Px: t = d.thickness.value * scale
+			case d.thickness.value > 0:   t = metric[1] * units // from-font
+			case:                         t = s.font_size * scale / 10
+			}
+			drawn := max(1, math.floor(t))
 			top: f32
 			switch line {
-			case .Underline, .Line_Through: top = baseline - metric[0] * units
-			case .Overline:                 top = baseline - face.ascent * units
+			case .Underline:    top = snapped + max(1, math.ceil(t / 2))
+			case .Line_Through: top = math.ceil(snapped - metric[0] * units - t / 2)
+			case .Overline:     top = snapped - math.round(face.ascent * units) - drawn
 			}
-			paint_stroke(d.style, x0, x1, math.round(top), t, d.color, opacity, out)
+			paint_stroke(d.style, x0, x1, top, drawn, d.color, opacity, out)
 		}
 	}
 }

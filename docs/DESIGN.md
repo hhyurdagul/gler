@@ -464,6 +464,14 @@ rects painted after the node's children.
   transform, so anisotropic scaling cannot blur edge anti-aliasing.
   Repeated and rounded image slices are one `Draw_Image` wrapping its
   sample point, so tiles meeting mid-pixel leave no seam.
+- Text shadows: each glyph's mask is blurred on the CPU (`blur_glyph`, a
+  separable Gaussian grown by 3 sigma) and cached beside the sharp one
+  (`Glyph_Key.blur`, sigma in 1/8 px), then drawn as an ordinary
+  `Draw_Glyph`, so neither renderer knows about shadows. All of a text's
+  shadows paint before any of its lines. Baselines follow Chromium
+  (`line_baseline`: ascent and descent rounded to whole pixels, the
+  half-leading floored), and so do decoration positions, so glyphs and lines
+  land on the same rows as in a browser.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
   alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
   hybrid laptops (~2 s). Creating a Vulkan instance loads every installed

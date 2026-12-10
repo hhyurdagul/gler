@@ -137,6 +137,7 @@ Prop :: enum u8 {
 	Border_Image_Width,
 	Border_Image_Outset,
 	Border_Image_Repeat,
+	Text_Shadow,
 }
 
 PROP_NAMES := [Prop]string {
@@ -270,6 +271,7 @@ PROP_NAMES := [Prop]string {
 	.Border_Image_Width         = "border-image-width",
 	.Border_Image_Outset        = "border-image-outset",
 	.Border_Image_Repeat        = "border-image-repeat",
+	.Text_Shadow                = "text-shadow",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -277,7 +279,7 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"filter", "backdrop-filter", "text-shadow", "mix-blend-mode", "clip-path", "mask",
+	"filter", "backdrop-filter", "mix-blend-mode", "clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
 	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type", "will-change", "isolation",
@@ -948,8 +950,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	}
 
 	switch name {
-	case "box-shadow":
-		return parse_box_shadow(comps, out)
+	case "box-shadow", "text-shadow":
+		return parse_shadows(name, comps, out)
 	case "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay",
 	     "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state":
 		return parse_animation(ui, name, comps, out)
@@ -1242,7 +1244,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 	case .Font_Family:
 		return parse_font_family(ui, toks, out)
-	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow,
+	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow, .Text_Shadow,
 	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
 	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
 	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
@@ -1399,11 +1401,14 @@ parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 
 // `box-shadow`: `none`, or comma-separated shadows, each `[inset] x y
 // [blur [spread]] [color]` (color and inset anywhere; at most MAX_SHADOWS).
+// `text-shadow`: the same without inset and spread.
 @(private)
-parse_box_shadow :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	prop := Prop.Text_Shadow if name == "text-shadow" else Prop.Box_Shadow
+	max_lengths := 3 if prop == .Text_Shadow else 4
 	specs: Shadow_Specs
 	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
-		append(out, Prop_Value{.Box_Shadow, specs})
+		append(out, Prop_Value{prop, specs})
 		return ""
 	}
 	start := 0
@@ -1411,22 +1416,26 @@ parse_box_shadow :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> strin
 		if k < len(comps) && comps[k].tok.kind != .Comma do continue
 		group := comps[start:k]
 		start = k + 1
-		if len(group) == 0 do return "empty shadow in 'box-shadow'"
-		if int(specs.count) == MAX_SHADOWS do return fmt.tprintf("'box-shadow' takes at most %d shadows", MAX_SHADOWS)
+		if len(group) == 0 do return fmt.tprintf("empty shadow in '%s'", name)
+		if int(specs.count) == MAX_SHADOWS do return fmt.tprintf("'%s' takes at most %d shadows", name, MAX_SHADOWS)
 		sp := Shadow_Spec{current = true}
 		lengths := 0
 		have_color := false
 		for c in group {
 			if c.tok.kind == .Ident && c.tok.text == "inset" {
+				if prop == .Text_Shadow do return "'text-shadow' has no 'inset'"
 				if sp.inset do return "'inset' twice in one shadow"
 				sp.inset = true
 				continue
 			}
 			if c.tok.kind == .Dimension || c.tok.kind == .Number {
-				if lengths == 4 do return "a shadow takes at most four lengths (x y blur spread)"
-				l, err := parse_length(c, "box-shadow", {.Negative})
+				if lengths == max_lengths {
+					if prop == .Text_Shadow do return "a text shadow takes at most three lengths (x y blur)"
+					return "a shadow takes at most four lengths (x y blur spread)"
+				}
+				l, err := parse_length(c, name, {.Negative})
 				if err != "" do return err
-				if lengths == 2 && l.value < 0 do return "negative blur in 'box-shadow'"
+				if lengths == 2 && l.value < 0 do return fmt.tprintf("negative blur in '%s'", name)
 				sp.lengths[lengths] = l
 				lengths += 1
 				continue
@@ -1443,8 +1452,15 @@ parse_box_shadow :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> strin
 		specs.items[specs.count] = sp
 		specs.count += 1
 	}
-	append(out, Prop_Value{.Box_Shadow, specs})
+	append(out, Prop_Value{prop, specs})
 	return ""
+}
+
+// A style's box-shadow or text-shadow list and its count.
+@(private)
+shadow_list :: proc(s: ^Style, p: Prop) -> (^[MAX_SHADOWS]Shadow, ^u8) {
+	if p == .Text_Shadow do return &s.text_shadows, &s.text_shadow_count
+	return &s.shadows, &s.shadow_count
 }
 
 // `border` and `outline`: width, style and color in any order.
@@ -1742,6 +1758,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.font_numeric = parent.font_numeric
 		s.letter_spacing = parent.letter_spacing
 		s.pointer_events = parent.pointer_events
+		s.text_shadows, s.text_shadow_count = parent.text_shadows, parent.text_shadow_count
 	}
 	initial := initial_style(kind)
 
@@ -1757,6 +1774,9 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
 	decorations_in_effect(&s, parent)
+	// An inherited currentcolor shadow takes this element's color (CSS keeps
+	// currentcolor in the computed value).
+	for &sh in s.text_shadows[:s.text_shadow_count] do if sh.current do sh.color = s.color
 	for st, k in s.border_styles do if st == .None || st == .Hidden do s.border_width[k] = 0
 	if s.outline_style == .None do s.outline_width = 0
 	// CSS: visible next to a non-visible axis computes to auto.
@@ -1963,21 +1983,23 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transform_Origin:
 		p := v.(Length_Pair)
 		s.transform_origin = {len_value(p[0], fs), len_value(p[1], fs)}
-	case .Box_Shadow:
+	case .Box_Shadow, .Text_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
 			return l.value * fs if l.unit == .Em else l.value
 		}
-		s.shadow_count = specs.count
+		list, count := shadow_list(s, prop)
+		count^ = specs.count
 		for k in 0 ..< int(specs.count) {
 			sp := &specs.items[k]
 			l := sp.lengths
-			s.shadows[k] = Shadow {
-				offset = {em(l[0], fs), em(l[1], fs)},
-				blur   = em(l[2], fs),
-				spread = em(l[3], fs),
-				color  = s.color if sp.current else sp.color,
-				inset  = sp.inset,
+			list[k] = Shadow {
+				offset  = {em(l[0], fs), em(l[1], fs)},
+				blur    = em(l[2], fs),
+				spread  = em(l[3], fs),
+				color   = s.color if sp.current else sp.color,
+				inset   = sp.inset,
+				current = sp.current,
 			}
 		}
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
@@ -2126,6 +2148,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Transition_Delay:           dst.transition_delay = src.transition_delay
 	case .Visibility:                 dst.visibility = src.visibility
 	case .Box_Shadow:                 dst.shadows, dst.shadow_count = src.shadows, src.shadow_count
+	case .Text_Shadow:                dst.text_shadows, dst.text_shadow_count = src.text_shadows, src.text_shadow_count
 	case .Text_Overflow:              dst.text_overflow = src.text_overflow
 	case .Flex_Wrap:                  dst.wrap = src.wrap
 	case .Align_Content:              dst.align_content = src.align_content

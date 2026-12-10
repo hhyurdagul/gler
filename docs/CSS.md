@@ -224,7 +224,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
 | `text-decoration-color` | color | Defaults to `currentcolor` |
-| `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto` = `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; at least 1 device pixel. Positions come from the same tables; overlines sit at the font's ascent |
+| `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto`: a tenth of the font size; `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; drawn in whole device pixels, at least 1. Placed as Chromium does: an underline half its thickness (at least 1px) below the baseline, a line-through centered on the font's strikeout position (it can sit a pixel off Chromium's), an overline resting on the text's top. Underlines do not skip descenders (no `text-decoration-skip-ink`) |
+| `text-shadow` | `none` \| comma-separated `x y [blur] [color]` (color first or last; at most 4) | Inherited and animatable. Painted under all of the text and its decorations, the first shadow on top; the blur radius is 2 sigma. Each glyph blurs on its own, so where two glyphs' blurs overlap the shadow is a little lighter than a browser's; decorations' shadows are sharp. The color defaults to `currentcolor`, an inheriting element's own |
 | `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
 | `outline-width` | length \| `thin` `medium` `thick` | |
 | `outline-style` | `none` \| `auto` \| a `border-style` but `hidden` | Default `none`; `auto` draws solid |
@@ -467,7 +468,7 @@ the app.
 ## Not yet supported
 
 `::before`/`::after` and other pseudo-elements. These properties report
-"not supported yet": `filter`, `backdrop-filter`, `text-shadow`,
+"not supported yet": `filter`, `backdrop-filter`,
 `mix-blend-mode`, `clip-path`, `mask`, `text-transform`, `text-indent`,
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
 `writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,

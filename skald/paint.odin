@@ -337,9 +337,8 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	size := s.font_size * scale
 	font_scale := face.em_scale * size
 	lh := line_height_px(face, s) * scale
-	glyph_h := (face.ascent - face.descent) * font_scale
 	top := content.y + (content.h - lh) / 2
-	baseline := math.round(top + (lh - glyph_h) / 2 + face.ascent * font_scale)
+	baseline := line_baseline(face, font_scale, top, lh)
 
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
@@ -364,10 +363,11 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 
 	if text == "" {
 		if ui.nodes[i].placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
-	} else if s.color[3] > 0 {
+	} else if s.color[3] > 0 || s.text_shadow_count > 0 {
 		run := style_run(ui, face_index, s)
 		decos := text_decorations(ui, i, s)
 		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
+		paint_text_shadows(ui, s, face_index, run, decos, text, x0, x1, baseline, scale, opacity, out)
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, false, out)
 		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, run)
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
@@ -439,10 +439,17 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 // Physical-px baseline of a line whose top is `top` (logical px).
 @(private)
 baseline_of :: proc(face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
-	font_scale := face.em_scale * s.font_size * scale
-	lh := line_height_px(face, s) * scale
-	glyph_h := (face.ascent - face.descent) * font_scale
-	return math.round(top * scale + (lh - glyph_h) / 2 + face.ascent * font_scale)
+	return line_baseline(face, face.em_scale * s.font_size * scale, top * scale, line_height_px(face, s) * scale)
+}
+
+// The baseline of a line `lh` tall whose top is `top` (physical px), as
+// Chromium places it: the font's ascent and descent rounded to whole
+// pixels, the half-leading above them floored.
+@(private)
+line_baseline :: proc(face: ^Font_Face, font_scale, top, lh: f32) -> f32 {
+	ascent := math.round(face.ascent * font_scale)
+	descent := math.round(-face.descent * font_scale)
+	return math.round(top) + math.floor((lh - ascent - descent) / 2) + ascent
 }
 
 // Highlight under the selected part of a text node or textarea, line by line.
@@ -506,16 +513,17 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	ts, op := s, opacity
 	if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, op = ph, opacity * ph.opacity
-	if ts.color[3] == 0 do return
+	if ts.color[3] == 0 && ts.text_shadow_count == 0 do return
 	face_index := style_face(ui, ts)
 	face := &ui.fonts.faces[face_index]
 	size := ts.font_size * scale
 	font_scale := face.em_scale * size
-	baseline := math.round(top + (lh - (face.ascent - face.descent) * font_scale) / 2 + face.ascent * font_scale)
+	baseline := line_baseline(face, font_scale, top, lh)
 	text := ui.nodes[i].placeholder
 	run := style_run(ui, face_index, ts)
 	decos := text_decorations(ui, i, ts)
 	x1 := x + line_width(ui, face, font_scale, text, run.opts)
+	paint_text_shadows(ui, ts, face_index, run, decos, text, x, x1, baseline, scale, op, out)
 	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, false, out)
 	paint_line(ui, face_index, size, text, x, baseline, ts.color, op, out, run)
 	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, true, out)
@@ -535,7 +543,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 // box ends in "…" instead.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	if s.color[3] == 0 do return
+	if s.color[3] == 0 && s.text_shadow_count == 0 do return
 	face_index, face, font_scale, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
@@ -548,16 +556,44 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		off := label_offset(ui, i)
 		left, room = c.x + off, c.w - off
 	}
-	for l in lines {
-		line, x, w := text[l.start:l.end], l.x, l.width
-		if cut && l.width > room + 0.5 {
-			line, x = ellipsize(ui, face, s.font_size, line, room, run.opts), left
-			w = line_width(ui, face, font_scale, line, run.opts)
+	// All lines' shadows first: they paint under all of the text.
+	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
+		for l in lines {
+			line, x, w := text[l.start:l.end], l.x, l.width
+			if cut && l.width > room + 0.5 {
+				line, x = ellipsize(ui, face, s.font_size, line, room, run.opts), left
+				w = line_width(ui, face, font_scale, line, run.opts)
+			}
+			baseline := baseline_of(face, s, l.y, scale)
+			if pass == 0 {
+				paint_text_shadows(ui, s, face_index, run, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
+				continue
+			}
+			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
+			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, run)
+			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
 		}
-		baseline := baseline_of(face, s, l.y, scale)
-		if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
-		paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, run)
-		if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
+	}
+}
+
+// A line's text shadows, the last first (the first paints on top): its
+// glyphs blurred (sigma = half the blur radius) and its decorations (sharp),
+// offset and in the shadow's color. `x0`..`x1` and `baseline` are physical.
+@(private)
+paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, decos: []Decoration, line: string, x0, x1, baseline, scale, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+	face := &ui.fonts.faces[face_index]
+	tinted := make([]Decoration, len(decos), context.temp_allocator)
+	for k := int(s.text_shadow_count) - 1; k >= 0; k -= 1 {
+		sh := s.text_shadows[k]
+		if sh.color[3] == 0 do continue
+		d := sh.offset * scale
+		for &t, j in tinted {
+			t = decos[j]
+			if t.color[3] > 0 do t.color = sh.color
+		}
+		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, false, out)
+		paint_line(ui, face_index, s.font_size * scale, line, x0 + d.x, baseline + d.y, sh.color, opacity, out, run, sh.blur * scale / 2)
+		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + d.x, x1 + d.x, baseline + d.y, scale, opacity, true, out)
 	}
 }
 
@@ -594,9 +630,10 @@ style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 }
 
 // Shaped glyphs of one line starting at pen position `x` on `baseline`
-// (physical px; `size` is the font size in physical px).
+// (physical px; `size` is the font size in physical px), blurred by a
+// Gaussian of `blur` sigma (physical px) for text shadows.
 @(private)
-paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}) {
+paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}, blur: f32 = 0) {
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	for g in shape(ui, face, line, run.opts).glyphs {
@@ -607,7 +644,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			x_floor += 1
 			sub = 0
 		}
-		glyph := get_glyph(ui, face_index, i32(g.id), size, sub, run.slant)
+		glyph := get_glyph(ui, face_index, i32(g.id), size, sub, run.slant, blur)
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
 				x = i32(x_floor) + glyph.x0,
@@ -624,11 +661,16 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 
 // A glyph's alpha mask, slanted by `slant` degrees (synthesized oblique:
 // each row shifts right by its height above the baseline times tan(slant),
-// split between two pixels).
+// split between two pixels), then blurred by `blur` sigma.
 @(private)
-get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0) -> Glyph {
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, glyph = g, size = u32(size * 64 + 0.5)}
+get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0) -> Glyph {
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, glyph = g, size = u32(size * 64 + 0.5), blur = u32(blur * 8 + 0.5)}
 	if cached, ok := ui.fonts.glyphs[key]; ok do return cached
+	if key.blur > 0 {
+		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant), f32(key.blur) / 8, ui.allocator)
+		ui.fonts.glyphs[key] = glyph
+		return glyph
+	}
 
 	face := &ui.fonts.faces[face_index]
 	scale := face.em_scale * size
@@ -643,6 +685,40 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 	}
 	ui.fonts.glyphs[key] = glyph
 	return glyph
+}
+
+// A copy of a glyph's mask blurred by a Gaussian of `sigma` px, grown by
+// 3 sigma on each side (separable: rows, then columns).
+@(private)
+blur_glyph :: proc(g: Glyph, sigma: f32, allocator: runtime.Allocator) -> Glyph {
+	if g.w <= 0 || g.h <= 0 do return {}
+	r := int(math.ceil(3 * sigma))
+	kernel := make([]f32, 2 * r + 1, context.temp_allocator)
+	sum: f32
+	for &k, j in kernel {
+		d := f32(j - r)
+		k = math.exp(-d * d / (2 * sigma * sigma))
+		sum += k
+	}
+	for &k in kernel do k /= sum
+	gw, gh := int(g.w), int(g.h)
+	w, h := gw + 2 * r, gh + 2 * r
+	rows := make([]f32, w * gh, context.temp_allocator)
+	for y in 0 ..< gh do for x in 0 ..< gw {
+		v := f32(g.alpha[y * gw + x])
+		if v == 0 do continue
+		for k, j in kernel do rows[y * w + x + j] += v * k
+	}
+	cols := make([]f32, w * h, context.temp_allocator)
+	for y in 0 ..< gh do for x in 0 ..< w {
+		v := rows[y * w + x]
+		if v == 0 do continue
+		for k, j in kernel do cols[(y + j) * w + x] += v * k
+	}
+	out := Glyph{w = i32(w), h = i32(h), x0 = g.x0 - i32(r), y0 = g.y0 - i32(r)}
+	out.alpha = make([]u8, w * h, allocator)
+	for v, k in cols do out.alpha[k] = u8(min(255, math.round(v)))
+	return out
 }
 
 @(private)
