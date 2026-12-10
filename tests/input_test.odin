@@ -68,9 +68,9 @@ tab_moves_focus_in_tree_order :: proc(t: ^testing.T) {
 
 @(private = "file")
 clear_events :: proc(ui: ^sk.UI) {
-	// `wait` starts by clearing the events; with no window and no commands it
-	// then returns at once.
-	_ = sk.wait(ui)
+	// A test that drives the UI itself reads the events with `poll` and
+	// drops them here; `wait` keeps what nobody handled.
+	clear(&ui.events)
 }
 
 @(test)

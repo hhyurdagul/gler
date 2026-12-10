@@ -45,6 +45,7 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 	if text != ui.preedit {
 		delete(ui.preedit, ui.allocator)
 		ui.preedit = clone(text, ui.allocator)
+		ui.dirty += {.Layout} // the field's lines hold the composition (display_text)
 	}
 	ui.preedit_cursor = i32(len(text)) if cursor < 0 || cursor > len(text) else i32(cursor)
 	ui.dirty += {.Paint}
@@ -110,7 +111,7 @@ end_preedit :: proc(ui: ^UI) {
 	delete(ui.preedit, ui.allocator)
 	ui.preedit = ""
 	ui.preedit_cursor = 0
-	ui.dirty += {.Paint}
+	ui.dirty += {.Layout, .Paint}
 }
 
 @(private)
@@ -520,6 +521,13 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + ui.nodes[i].text_scroll.x)
 	} else {
 		lines, line_h := text_lines(ui, i)
+		// The lines are from the last layout; the text may have changed since
+		// (an IME composition ended with no layout in between): keep them
+		// inside it.
+		for &ln in lines {
+			ln.start = clamp(ln.start, 0, len(text))
+			ln.end = clamp(ln.end, ln.start, len(text))
+		}
 		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
 		if runs := node_runs(ui, i); runs != nil {

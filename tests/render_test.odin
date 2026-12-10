@@ -182,3 +182,93 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	}
 	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 }
+
+// Pixels darker than mid grey (black text on white).
+@(private = "file")
+ink :: proc(c: ^raster.Canvas) -> int {
+	n := 0
+	for p in c.pixels do if p[0] < 128 do n += 1
+	return n
+}
+
+// Glyph masks that do not fit the 2048² atlas are left out of the GPU frame
+// (the CPU draws them), the rest of the frame is still drawn and submitted.
+// 26 distinct glyphs at 600px need more than one atlas: the frame must end
+// well-formed, with the glyphs that fit drawn. Skipped without an adapter.
+@(test)
+render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 600px; line-height: 1 }`, {1200, 800})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", id = "t")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, gpu.w, cpu.w)
+	testing.expect_value(t, gpu.h, cpu.h)
+	// Parity exception: the GPU leaves out glyphs that do not fit, so it
+	// draws some of the CPU's ink but not all of it.
+	testing.expect(t, ink(&gpu) > 0)
+	testing.expect(t, ink(&gpu) <= ink(&cpu))
+}
+
+// A glyph larger than the atlas itself is left out on both renderers (its
+// mask would pass MAX_GLYPH_SIDE); the frame is the background, not an
+// aborted process.
+@(test)
+render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 2600px; line-height: 1 }`, {3000, 2800})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, gpu.w, cpu.w)
+	testing.expect_value(t, ink(&cpu), 0)
+	testing.expect_value(t, ink(&gpu), 0)
+}
+
+// More nested groups than a u8 surface index holds, each its own texture:
+// a 260-deep frame must render, and the same as the CPU.
+@(test)
+render_gpu_deep_groups_match_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } .n { opacity: 0.99; padding: 0px; min-height: 10px; background: #f00 } .x { width: 10px; height: 10px; background: #f00 }`, {100, 100})
+	defer sk.destroy(ui)
+	d := sk.col(class = "x")
+	for _ in 0 ..< 260 {
+		ch := make([]sk.Desc, 2, context.temp_allocator)
+		ch[0] = d
+		ch[1] = sk.col(class = "x")
+		d = sk.col(class = "n", children = ch)
+	}
+	sk.mount(ui, d)
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, gpu.w, cpu.w)
+	worst, at := 0, 0
+	for p, k in cpu.pixels {
+		q := gpu.pixels[k]
+		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
+			worst, at = d, k
+		}
+	}
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	// Red all through (260 blends only round it a little toward the white
+	// under it): not blank, not a wrapped layer.
+	testing.expect(t, gpu.pixels[0][0] == 255 && gpu.pixels[0][1] < 16 && gpu.pixels[0][2] < 16)
+}

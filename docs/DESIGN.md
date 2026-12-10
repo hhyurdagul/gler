@@ -185,8 +185,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `refresh_list` (rebuild the rows in view), `list_row`, `scroll_to_row`.
   `wait` hands events `update` made to the app before it answers commands,
   so a reply (and the next screenshot) shows filled rows; a row removed
-  before the app filled it takes its Fill event along. Rows are fixed
-  height; focus inside a row that scrolls away is lost with the row.
+  before the app filled it takes its Fill event along, unless the app is
+  already handling the batch that announced it (the event stays in the
+  batch; `valid(ui, ev.node)` tells). Rows are fixed height; focus inside a
+  row that scrolls away is lost with the row.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
@@ -210,9 +212,18 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `skald_run` dispatch them likewise.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
   a commands file or the control socket), draws the window if the
-  frame changed, then sleeps until there is input or a command; `poll`
-  returns the events produced since the last `wait`. With no window and no
-  commands, `wait` returns false at once. Closing the window ends the loop.
+  frame changed, then sleeps until there is input or a command. The events
+  raised since the last batch (including those before the first `wait`) are
+  the next batch: `wait` returns true with them and `poll` returns exactly
+  those, in order, and they do not change or move while the app handles
+  them. What the app's own calls raise meanwhile (`focus`, `open_dialog`,
+  `click` and the like run `update`, which announces a list's rows and fires
+  due timers) is not in that batch and not lost: it is the next one, and
+  `wait` hands it over before it answers any command. (`web_dispatch` does
+  the same between page events.) Without a `wait` (tests that drive the UI
+  themselves) `poll` shows the events raised since they were last cleared.
+  With no window and no commands, `wait` returns false at once. Closing the
+  window ends the loop.
 - **Window**: opens by default (SDL3: Wayland, X11, macOS, Windows). No window
   with `Config.no_window`, `Config.headless` or commands (`run`).
   SDL mouse events feed `pointer_move/down/up`; window size changes resize
@@ -234,7 +245,11 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
-  with a real mouse. A `click` command calls the same `click`.
+  with a real mouse. A `click` command calls the same `click`. A press, a
+  scrollbar drag or a resize drag in progress ends with the node it is on
+  (`remove_subtree` clears them, as it does selection, focus, the open
+  dropdown and the tooltip): the release acts on nothing, not on a node
+  that took the index.
 - **Events** (`poll`): `Action` (a button, a clickable box, a timer), `Key`
   (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
   `Change` (the user changed an input's value), `Submit` (Enter in an
@@ -401,6 +416,11 @@ property: `docs/CSS.md`.
   density, preferences, emulation) changes; a flag that flips restyles the
   tree. `@font-face` blocks load before the sheet's rules compile.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
+  An element substitutes the `var()` references of its own custom properties
+  (`resolve_var`, `cascade.odin`) and children inherit the result. A
+  declaration with `var()` is parsed again per node on every restyle, so the
+  list stores (grid, background/mask, transition/animation, clip-path) reuse
+  an equal list instead of appending.
 - Layout is flexbox and grid. No block/inline flow, floats or tables.
 - Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
   are printed to stderr and available through the `errors` command.
@@ -456,8 +476,8 @@ GPOS kerning and mark positioning. Widths, wrapping, caret x and hit testing
 read the shaped line's per-byte `edges` (a ligature's advance is split
 evenly over the graphemes it covers); carets, arrow keys, Backspace and
 Delete move by grapheme cluster (kb_text_shape's segmentation).
-`stb_truetype` rasterizes the glyphs with 1/4 px horizontal subpixel
-positioning. The prebuilt kb_text_shape library has no C runtime, so it
+`stb_truetype`'s rasterizer draws the glyphs (outlines Skald reads itself,
+below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
 allocates through Odin's heap.
 
 Bidi: `shape` resolves embedding levels from kb_text_shape's directions
@@ -521,13 +541,24 @@ once on the first missing character, ranked regular sans faces first and
 the broadest coverage first among equals (a pan-script font before one
 made for a few characters); the face loads on first use. Faces never move
 (`MAX_FACES` reserved), since pointers to them are held while shaping
-loads one. Variable TrueType fonts (gvar) draw at the face's weight
-(`font_gvar.odin`: tuple deltas with IUP, composites, advances from
-phantom points, applied to kb_text_shape's default-instance advances).
-Faces stb_truetype cannot draw still use it for cmap and metrics
-(`bare_font_info`): CFF2 outlines (`font_cff2.odin`: variable fonts at
-the face's weight through fvar/avar and blend deltas) rasterize through
-stb's rasterizer. A bold style gets a variable fallback font's weight-700
+loads one. Font files are not trusted (`add_font`, `@font-face` and
+system fonts can all hand over a damaged one): `sfnt_parse` (`sfnt.odin`)
+checks a font before a face is built from it (signature, table directory,
+every table Skald uses inside the file and big enough for the fields read,
+`unitsPerEm` 16 to 16384, a usable `cmap` subtable, `loca` monotonic and
+inside `glyf`), and a font that fails is a load error: `add_font` returns
+false, `@font-face` reports why as a style error, a system font is skipped
+and not tried again. Everything else is read by Skald with bounds checks
+(codepoint lookup `cmap_glyph`, advances `face_advance`, outlines, bitmaps);
+stb_truetype never sees font data, only the outlines Skald converts for its
+rasterizer. A glyph whose own data is damaged draws nothing. TrueType
+outlines (`glyf`) come from `font_gvar.odin`'s reader (tuple deltas with
+IUP, composites, advances from phantom points, applied to
+kb_text_shape's default-instance advances), varied at the face's weight
+when the font has gvar and fvar, else static; CFF and CFF2 outlines
+(`font_cff2.odin`, `font_cff1.odin`: CFF2 variable fonts at the face's
+weight through fvar/avar and blend deltas) share one Type 2 charstring
+interpreter. A bold style gets a variable fallback font's weight-700
 instance;
 CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
 are area-averaged to each size and drawn as images, or as their alpha for
@@ -599,7 +630,10 @@ filtered, multiplied by the mask's alpha (`raster.apply_mask`, kind 9
 pass 7), then composited: CSS's filter, clip, mask, opacity order. The
 GPU encodes a frame as ops over surfaces (`Gpu_Ref`: frame, a depth's
 layer, a backdrop copy, a scratch texture) that `gpu_encode` interprets;
-a mask draws into the layer one deeper than its content. Hit testing
+a mask draws into the layer one deeper than its content. Nesting depth is
+not limited: layers are created when a frame needs them, and all but the
+first four are freed by the next frame (each is a full-window texture).
+Hit testing
 honors the clip shape (`clip_allows`), not masks. Rects snap
 to whole pixels (in their local space), border and outline widths to
 whole device pixels (at least 1), glyphs are rasterized at the scaled
@@ -619,7 +653,7 @@ size. Outlines are border-only rects painted after the node's children.
   bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
-  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
+  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full; a glyph still left over, or one larger than the atlas, is not drawn on the GPU, the frame is otherwise whole). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. Present mode Mailbox when available (presenting

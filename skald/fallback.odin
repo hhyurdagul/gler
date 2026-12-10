@@ -3,7 +3,6 @@ package skald
 import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
-import stbtt "vendor:stb/truetype"
 
 // Font fallback: a character the style's face lacks is drawn with the next
 // family of its font-family list that has it, else with a system font
@@ -66,9 +65,9 @@ list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
 // Whether `face` has a glyph it can draw for `cp`.
 @(private)
 face_covers :: proc(face: ^Font_Face, cp: rune) -> bool {
-	g := stbtt.FindGlyphIndex(&face.info, cp)
+	g := face_glyph(face, cp)
 	if g == 0 do return false
-	if face.kind == .Color_Bitmap do return cbdt_has(&face.cbdt, int(g))
+	if face.kind == .Color_Bitmap do return cbdt_has(&face.cbdt, g)
 	return true
 }
 
@@ -172,10 +171,10 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
 @(private)
 bold_variant :: proc(ui: ^UI, regular: int) -> int {
 	base := ui.fonts.faces[regular]
-	if (base.kind != .Cff2 && base.kind != .Variable) || base.coords == nil do return regular
+	if (base.kind != .Cff && base.kind != .Variable) || base.coords == nil do return regular
 	v := base
 	v.owned, v.weight = false, 700
-	v.coords = variation_coords(base.data, int(base.info.fontstart), 700, base.stretch, ui.allocator)
+	v.coords = variation_coords(base.data, base.start, 700, base.stretch, ui.allocator)
 	if !shaper_init(&v) {
 		delete(v.coords, ui.allocator)
 		return regular
@@ -247,8 +246,8 @@ font_file_rank :: proc(path: string) -> int {
 load_system_face :: proc(ui: ^UI, path: string) -> int {
 	data, err := sys_read_file(path, ui.allocator)
 	if err != "" do return -2
-	face, ok := load_face(data, 400, false, true, 100, ui.allocator)
-	if ok {
+	face, load_err := load_face(data, 400, false, true, 100, ui.allocator)
+	if load_err == "" {
 		if index := register_face(ui, face); index >= 0 do return index
 		delete(face.coords, ui.allocator)
 		kb_free(face.shaper)
@@ -312,7 +311,7 @@ cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
 		platform, encoding := be16(cmap, 4 + 8 * k), be16(cmap, 4 + 8 * k + 2)
 		unicode := platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))
 		at := int(be32(cmap, 4 + 8 * k + 4))
-		if !unicode || at + 2 > len(cmap) do continue
+		if !unicode || at < 0 || at + 2 > len(cmap) do continue
 		format := int(be16(cmap, at))
 		if (format == 12 && best_format != 12) || (format == 4 && best_format == 0) do best, best_format = at, format
 	}

@@ -40,13 +40,20 @@ loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event)) 
 // `request_quit`, closing the window, the end of the commands, or when nothing
 // could ever happen (no window and no commands).
 //
+// The events it returns true for are the batch `poll` hands the app; the
+// batch does not change while the app handles it. Events raised since the
+// last batch was made, by the app's own calls meanwhile (a `focus` or
+// `open_dialog` makes `update` announce a list's rows or fire a timer) or
+// before the loop began, are the next batch, in order.
+//
 //	for sk.wait(ui) {
 //		defer free_all(context.temp_allocator)
 //		for ev in sk.poll(ui) { ... }
 //	}
-wait :: proc(ui: ^UI) -> bool {
+wait :: proc(ui: ^UI) -> (more: bool) {
 	when ODIN_OS == .JS do panic("skald: sk.wait blocks, which a browser cannot do; use sk.loop")
-	clear(&ui.events)
+	clear(&ui.batch) // the app handled it; what is raised since waits in ui.events
+	defer if more do take_batch(ui)
 	for {
 		reload_poll(ui)
 		update(ui)
@@ -92,9 +99,22 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	return next
 }
 
-// Events produced since the last `wait`.
+// The events the app has to handle: the batch the last `wait` returned true
+// for, valid and unchanged until the next `wait`. A caller that drives the UI
+// itself and never waits gets the events raised since it last cleared them.
 poll :: proc(ui: ^UI) -> []Event {
+	if len(ui.batch) > 0 do return ui.batch[:]
 	return ui.events[:]
+}
+
+// Makes the events raised so far the batch the app handles. Producers keep
+// appending to `ui.events` (now empty): the batch stays as it is until the
+// next `wait`, so the slice the app iterates never moves or changes.
+@(private)
+take_batch :: proc(ui: ^UI) -> []Event {
+	clear(&ui.batch)
+	ui.batch, ui.events = ui.events, ui.batch
+	return ui.batch[:]
 }
 
 // Makes the next `wait` return false.

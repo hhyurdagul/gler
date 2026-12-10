@@ -204,9 +204,15 @@ gpu_release_layer :: proc(l: ^Gpu_Layer) {
 	l^ = {}
 }
 
+// Group textures kept for later frames beyond the depth a frame needs; the
+// deeper ones (a rare, deeply nested frame) go when the frame is done with
+// them, a full-window texture each.
+@(private)
+GPU_IDLE_LAYERS :: 4
+
 // Offscreen targets for a `size` frame: `depth` group textures, the frame
 // texture when `main`, the scratch textures when `scratch`. All go when the
-// size changes.
+// size changes; group textures past `depth` and GPU_IDLE_LAYERS go too.
 @(private)
 gpu_layers :: proc(g: ^Gpu, size: [2]u32, depth: int, main, scratch: bool) {
 	if g.layer_size != size {
@@ -216,6 +222,10 @@ gpu_layers :: proc(g: ^Gpu, size: [2]u32, depth: int, main, scratch: bool) {
 		gpu_release_layer(&g.backdrop)
 		for &l in g.scratch do gpu_release_layer(&l)
 		g.layer_size = size
+	}
+	for len(g.layers) > max(depth, GPU_IDLE_LAYERS) {
+		l := pop(&g.layers)
+		gpu_release_layer(&l)
 	}
 	if g.backdrop.texture == nil do g.backdrop = gpu_layer(g, size, {.TextureBinding, .CopyDst})
 	usage := wgpu.TextureUsageFlags{.RenderAttachment, .TextureBinding, .CopySrc}
@@ -327,6 +337,7 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 @(private)
 gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView) -> wgpu.CommandBuffer {
 	build_instances(draw, &g.atlas, &g.images, &g.batch, &g.ops, &g.uploads, &g.image_uploads, size)
+	validate_ops(g.ops[:], len(g.batch))
 	for u in g.uploads {
 		wgpu.QueueWriteTexture(
 			g.queue,
@@ -374,7 +385,7 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 			filters = true
 		}
 	}
-	if deepest > 0 || reads_frame || filters do gpu_layers(g, size, deepest, reads_frame, filters)
+	if deepest > 0 || reads_frame || filters || len(g.layers) > GPU_IDLE_LAYERS do gpu_layers(g, size, deepest, reads_frame, filters)
 
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)

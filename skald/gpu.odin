@@ -59,7 +59,7 @@ Gpu_Ref :: struct {
 		Backdrop,
 		Scratch,
 	},
-	index: u8,
+	index: u32,
 }
 
 // A step of a frame:
@@ -166,7 +166,9 @@ atlas_place :: proc(a: ^Glyph_Atlas, w, h: i32) -> ([2]i32, bool) {
 
 // Converts a draw list into instances, the steps that draw them (`ops`) and
 // the atlas uploads they need. If an atlas fills up both are reset once and
-// the whole frame is rebuilt; images that still do not fit are left out.
+// the whole frame is rebuilt; glyphs, images and polygons that still do not
+// fit are left out, so the steps are always whole: balanced passes ending
+// with the composite of the frame (`validate_ops`).
 // The last instance composites a whole `size` frame drawn offscreen.
 @(private)
 build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, size: [2]u32) {
@@ -181,6 +183,31 @@ build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dy
 		}
 		if build_pass(draw, atlas, images, out, ops, uploads, image_uploads, size, attempt == 1) do return
 	}
+}
+
+// Panics when `ops` is not a whole frame: every pass opened is closed before
+// the next opens, draws and composites happen inside a pass, and the last
+// instance (the frame's composite) is there. A backend that encodes anything
+// else gets a validation error from the GPU driver, which aborts the app.
+@(private)
+validate_ops :: proc(ops: []Gpu_Op, instances: int) {
+	open := false
+	for op in ops {
+		switch op.kind {
+		case .Open:
+			assert(!open, "gpu: pass opened inside a pass")
+			open = true
+		case .Close:
+			assert(open, "gpu: pass closed that is not open")
+			open = false
+		case .Draw, .Composite:
+			assert(open, "gpu: draw outside a pass")
+		case .Filter, .Copy:
+			assert(!open, "gpu: filter or copy inside a pass")
+		}
+	}
+	assert(!open, "gpu: pass left open")
+	assert(instances > 0, "gpu: frame without its composite")
 }
 
 // The quad compositing a group's texture within `r` (window px).
@@ -244,7 +271,7 @@ scratch_taken :: proc(cur: Gpu_Ref) -> bit_set[0 ..< 4] {
 pick_scratch :: proc(taken: ^bit_set[0 ..< 4]) -> Gpu_Ref {
 	for i in 0 ..< 4 do if i not_in taken^ {
 		taken^ += {i}
-		return {kind = .Scratch, index = u8(i)}
+		return {kind = .Scratch, index = u32(i)}
 	}
 	return {kind = .Scratch}
 }
@@ -312,7 +339,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 	append(&surfaces, Gpu_Ref{kind = .Frame})
 	append(ops, Gpu_Op{kind = .Open, dst = {kind = .Frame}, clear = true})
 	push_surface :: proc(surfaces: ^[dynamic]Gpu_Ref, ops: ^[dynamic]Gpu_Op) -> Gpu_Ref {
-		r := Gpu_Ref{kind = .Layer, index = u8(len(surfaces))}
+		r := Gpu_Ref{kind = .Layer, index = u32(len(surfaces))}
 		append(surfaces, r)
 		append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Open, dst = r, clear = true})
 		return r
@@ -465,11 +492,17 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			}
 			append(out, inst)
 		case Draw_Glyph:
+			// A mask larger than the atlas never fits: skip it at once
+			// instead of resetting both atlases to find that out.
+			if d.w > ATLAS_SIZE || d.h > ATLAS_SIZE do continue
 			key := raw_data(d.alpha)
 			slot, placed := atlas.slots[key]
 			if !placed {
 				pos, ok := atlas_place(atlas, d.w, d.h)
-				if !ok do return false
+				if !ok {
+					if last do continue
+					return false
+				}
 				atlas.slots[key] = pos
 				slot = pos
 				append(uploads, Atlas_Upload{pos.x, pos.y, d.w, d.h, d.alpha})

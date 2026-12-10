@@ -19,14 +19,19 @@ Cff2_Index :: struct {
 	off_size: int,
 	offsets:  []byte,
 	data:     []byte, // object data; INDEX offsets are 1-based into it
+	size:     int, // bytes the INDEX takes in the table
 }
 
+// A 'CFF2' table, or a 'CFF ' one (font_cff1.odin): CFF's Type 2 charstrings
+// are the same, in a table with 16-bit INDEX counts and without blends.
 @(private)
 Cff2 :: struct {
 	data:        []byte, // the whole table
+	count_size:  int, // bytes of an INDEX's count: 4 (CFF2), 2 (CFF)
+	top:         []byte, // CFF: the Top DICT, whose Private DICT serves a font without FDArray
 	charstrings: Cff2_Index,
 	gsubrs:      Cff2_Index,
-	fd_array:    Cff2_Index, // Font DICTs; empty: no local subroutines
+	fd_array:    Cff2_Index, // Font DICTs; empty: no local subroutines (CFF: the Top DICT's Private)
 	fd_select:   []byte, // from the format byte to the table end; nil: every glyph uses FD 0
 	vstore:      []byte, // ItemVariationStore, for the region counts blends need
 }
@@ -80,25 +85,28 @@ cff2_slice :: proc(b: []byte, start, size: int) -> ([]byte, bool) {
 	return b[start:][:size], true
 }
 
-// CFF2 INDEX: u32 count, then (if non-zero) offSize and count+1 offsets.
+// INDEX: count (`count_size` bytes: CFF2 4, CFF 2), then (if non-zero)
+// offSize and count+1 offsets.
 @(private)
-cff2_index :: proc(b: []byte, pos: int) -> (idx: Cff2_Index, ok: bool) {
-	count := cff2_read(b, pos, 4) or_return
+cff2_index :: proc(b: []byte, pos: int, count_size := 4) -> (idx: Cff2_Index, ok: bool) {
+	count := cff2_read(b, pos, count_size) or_return
 	if count == 0 {
-		return {}, true
+		return Cff2_Index{size = count_size}, true
 	}
-	size := cff2_read(b, pos + 4, 1) or_return
+	size := cff2_read(b, pos + count_size, 1) or_return
 	if size < 1 || size > 4 || count >= len(b) / size {
 		return
 	}
-	idx.offsets = cff2_slice(b, pos + 5, (count + 1) * size) or_return
+	head := pos + count_size + 1
+	idx.offsets = cff2_slice(b, head, (count + 1) * size) or_return
 	last := cff2_read(idx.offsets, count * size, size) or_return
 	if last < 1 {
 		return
 	}
-	idx.data = cff2_slice(b, pos + 5 + len(idx.offsets), last - 1) or_return
+	idx.data = cff2_slice(b, head + len(idx.offsets), last - 1) or_return
 	idx.count = count
 	idx.off_size = size
+	idx.size = count_size + 1 + len(idx.offsets) + len(idx.data)
 	return idx, true
 }
 
@@ -394,7 +402,7 @@ cff2_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
 		return
 	}
 	top := cff2_slice(table, header, top_len) or_return
-	c.data = table
+	c.data, c.count_size = table, 4
 	c.gsubrs = cff2_index(table, header + top_len) or_return
 
 	v: [1]int
@@ -467,11 +475,13 @@ cff2_fd :: proc(c: ^Cff2, glyph: int) -> (fd: int, ok: bool) {
 // Local subroutines and default vsindex from the glyph's Private DICT.
 @(private)
 cff2_private :: proc(c: ^Cff2, glyph: int) -> (local: Cff2_Index, vsindex: int, ok: bool) {
-	if c.fd_array.count == 0 {
+	font_dict := c.top
+	if c.fd_array.count > 0 {
+		fd := cff2_fd(c, glyph) or_return
+		font_dict = cff2_index_get(c.fd_array, fd) or_return
+	} else if font_dict == nil {
 		return {}, 0, true
 	}
-	fd := cff2_fd(c, glyph) or_return
-	font_dict := cff2_index_get(c.fd_array, fd) or_return
 	v: [2]int
 	n, found := cff2_dict_get(c, font_dict, 18, v[:])
 	if !found || n != 2 {
@@ -489,7 +499,7 @@ cff2_private :: proc(c: ^Cff2, glyph: int) -> (local: Cff2_Index, vsindex: int, 
 		if v[0] < 0 || v[0] > len(c.data) - priv_at {
 			return
 		}
-		local = cff2_index(c.data, priv_at + v[0]) or_return
+		local = cff2_index(c.data, priv_at + v[0], c.count_size) or_return
 	}
 	return local, vsindex, true
 }

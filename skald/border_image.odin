@@ -52,7 +52,7 @@ BORDER_IMAGE_PROPS :: [5]Prop{.Border_Image_Source, .Border_Image_Slice, .Border
 @(private)
 bi_px :: proc(s: Border_Image_Sides, font_size: f32) -> Border_Image_Sides {
 	out := s
-	for &l, k in out.lengths do if l.unit == .Em && !out.number[k] do l = {l.value * font_size, .Px}
+	for &l, k in out.lengths do if l.unit == .Em && !out.number[k] do l = {em_px(l.value, font_size), .Px}
 	return out
 }
 

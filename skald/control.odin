@@ -25,7 +25,9 @@ Client :: struct {
 	fd:     i32,
 	inbuf:  [dynamic]u8,
 	outbuf: [dynamic]u8,
-	closed: bool,
+	eof:    bool, // the peer is done sending; its complete lines in inbuf still run
+	mute:   bool, // replies can't be written any more and are dropped
+	closed: bool, // the connection failed: nothing more is read, run or written
 }
 
 // Socket path the app accepts commands on, or "" when it isn't listening.
@@ -67,7 +69,7 @@ control_process :: proc(ui: ^UI) -> bool {
 @(private)
 send_line :: proc(ui: ^UI, client: Origin, line: string) {
 	for &c in ui.control.clients {
-		if c.id != client || c.closed do continue
+		if c.id != client || c.closed || c.mute do continue
 		append(&c.outbuf, ..transmute([]u8)line)
 		append(&c.outbuf, '\n')
 		client_flush(&c)

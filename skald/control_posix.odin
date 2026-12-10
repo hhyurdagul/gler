@@ -128,13 +128,10 @@ control_close :: proc(ui: ^UI) {
 control_io :: proc(ui: ^UI, timeout_ms: int) {
 	s := &ui.control
 	if !s.active do return
+	control_reap(ui)
 	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 1, context.temp_allocator)
 	append(&fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
-	for cl in s.clients {
-		ev: posix.Poll_Event = {.IN}
-		if len(cl.outbuf) > 0 do ev += {.OUT}
-		append(&fds, posix.pollfd{fd = posix.FD(cl.fd), events = ev})
-	}
+	for cl in s.clients do append(&fds, client_pollfd(cl))
 	// The accessibility bus wakes a windowless app too (a11y_atspi.odin).
 	when ODIN_OS == .Linux {
 		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
@@ -143,7 +140,7 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 
 	for &cl, k in s.clients {
 		rev := fds[k + 1].revents
-		if .IN in rev || .HUP in rev {
+		if !cl.eof && !cl.closed && (.IN in rev || .HUP in rev) {
 			buf: [64 * 1024]u8
 			for {
 				n := posix.recv(posix.FD(cl.fd), raw_data(buf[:]), len(buf), {})
@@ -151,12 +148,26 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 					append(&cl.inbuf, ..buf[:n])
 					continue
 				}
-				if n == 0 || !would_block() do cl.closed = true
+				if n == 0 {
+					// The peer is done sending: the lines it finished still
+					// run, a half-written last one never will.
+					cl.eof = true
+					keep := 0
+					#reverse for b, i in cl.inbuf {
+						if b == '\n' {
+							keep = i + 1
+							break
+						}
+					}
+					resize(&cl.inbuf, keep)
+				} else if !would_block() {
+					cl.closed = true
+				}
 				break
 			}
 		}
 		if .ERR in rev || .NVAL in rev do cl.closed = true
-		if .OUT in rev do client_flush(&cl)
+		if !cl.closed && (.OUT in rev || .HUP in rev) do client_flush(&cl)
 	}
 
 	if .IN in fds[0].revents {
@@ -170,13 +181,39 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 		}
 	}
 
-	// Drop closed clients once their remaining lines were read.
+	control_reap(ui)
+}
+
+// What to wait for on a client: replies it can take, and commands while it is
+// still sending. A client that is done sending and has nothing queued waits
+// for nothing (a negative descriptor is ignored by poll): polling it would
+// report the hangup again and again.
+@(private)
+client_pollfd :: proc(cl: Client) -> posix.pollfd {
+	ev: posix.Poll_Event
+	if !cl.eof && !cl.closed do ev += {.IN}
+	if len(cl.outbuf) > 0 && !cl.closed do ev += {.OUT}
+	if ev == {} do return posix.pollfd{fd = -1}
+	return posix.pollfd{fd = posix.FD(cl.fd), events = ev}
+}
+
+// Closes clients that have nothing left to do: connections that failed, and
+// ones whose peer is done sending once every command it sent has run and its
+// replies (also deferred ones, see `finish_pending`) were written. Replies
+// find their client by id, so one retired early just loses them.
+@(private)
+control_reap :: proc(ui: ^UI) {
+	s := &ui.control
 	for k := len(s.clients) - 1; k >= 0; k -= 1 {
 		cl := &s.clients[k]
-		if cl.closed && len(cl.inbuf) == 0 {
-			close_client(cl)
-			ordered_remove(&s.clients, k)
+		if !cl.closed {
+			if !cl.eof || len(cl.inbuf) > 0 || len(cl.outbuf) > 0 do continue
+			awaited := false
+			for p in ui.pending do if p.origin == cl.id do awaited = true
+			if awaited do continue
 		}
+		close_client(cl)
+		ordered_remove(&s.clients, k)
 	}
 }
 
@@ -261,11 +298,7 @@ watcher_set_fds :: proc(ui: ^UI) {
 	defer sync.mutex_unlock(&w.mutex)
 	clear(&w.fds)
 	append(&w.fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
-	for cl in s.clients {
-		ev: posix.Poll_Event = {.IN}
-		if len(cl.outbuf) > 0 do ev += {.OUT}
-		append(&w.fds, posix.pollfd{fd = posix.FD(cl.fd), events = ev})
-	}
+	for cl in s.clients do append(&w.fds, client_pollfd(cl))
 }
 
 @(private)
@@ -309,7 +342,10 @@ client_flush :: proc(cl: ^Client) {
 			continue
 		}
 		if n < 0 && would_block() do return
-		cl.closed = true
+		// The peer can't be written to any more (it is gone). Commands it sent
+		// before still run; their replies have nowhere to go.
+		cl.mute = true
+		clear(&cl.outbuf)
 	}
 }
 

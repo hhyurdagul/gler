@@ -90,9 +90,11 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 		case c == '"' || c == '\'':
 			i += 1
 			for i < len(src) && src[i] != c && src[i] != '\n' {
-				if src[i] == '\\' do i += 1
+				// A backslash takes the next byte with it, unless the source ends.
+				if src[i] == '\\' && i + 1 < len(src) do i += 1
 				i += 1
 			}
+			newline_scan(src, start, i, &line, &line_start) // an escaped newline stays inside the string
 			if i >= len(src) || src[i] != c {
 				append(errors, Error{tok.line, tok.col, "unclosed string"})
 				tok.text = src[start + 1:min(i, len(src))]

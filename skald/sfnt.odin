@@ -1,0 +1,305 @@
+package skald
+
+import "core:fmt"
+
+// Reading font files that cannot be trusted: a font comes from `add_font`, a
+// stylesheet's `@font-face` or a file in the system's font directories, and a
+// corrupt or hostile one must be refused, not crash the app. Skald parses
+// every font table it uses itself, through bounds-checked reads (`cff2_read`,
+// `cff2_slice`); stb_truetype only rasterizes outlines Skald hands it.
+// `sfnt_parse` checks the file before any face is built from it: its
+// signature, table directory, the tables it needs and their sizes, the
+// 'cmap' subtable it looks codepoints up in, and 'loca' against 'glyf'. What
+// it cannot check cheaply (the data inside one glyph, one charstring, one
+// bitmap) is read with bounds checks when the glyph is drawn, and a glyph
+// that does not parse draws nothing.
+
+// unitsPerEm limits (OpenType 'head', and what browsers accept).
+@(private)
+SFNT_MIN_UPEM :: 16
+@(private)
+SFNT_MAX_UPEM :: 16384
+
+@(private)
+Sfnt_Table :: enum u8 {
+	Cmap,
+	Head,
+	Hhea,
+	Hmtx,
+	Maxp,
+	Glyf,
+	Loca,
+	Cff,
+	Cff2,
+	Cblc,
+	Cbdt,
+}
+
+// A checked font: its tables (each inside the file) and the numbers read
+// from them.
+@(private)
+Sfnt :: struct {
+	start:     int, // the font's table directory (non-zero in a collection)
+	tables:    [Sfnt_Table][]byte,
+	has:       bit_set[Sfnt_Table],
+	upem:      int,
+	ascent:    int, // hhea, font units
+	descent:   int,
+	line_gap:  int,
+	glyphs:    int, // maxp.numGlyphs
+	h_metrics: int, // hhea.numberOfHMetrics
+	cmap:      []byte, // the codepoint subtable to the end of 'cmap'
+	long_loca: bool, // TrueType outlines: head.indexToLocFormat
+}
+
+@(private)
+sfnt_signature :: proc(tag: string) -> bool {
+	switch tag {
+	case "\x00\x01\x00\x00", "OTTO", "true":
+		return true
+	}
+	return false
+}
+
+@(private)
+sfnt_u16 :: #force_inline proc(b: []byte, pos: int) -> (int, bool) {
+	return cff2_read(b, pos, 2)
+}
+
+@(private)
+sfnt_i16 :: #force_inline proc(b: []byte, pos: int) -> int {
+	v, _ := cff2_read(b, pos, 2)
+	return int(i16(u16(v)))
+}
+
+// Checks `data` as an sfnt font (the first font of a collection). An empty
+// `err` means every table `s` names is inside `data` and big enough for the
+// reads Skald makes; otherwise `err` says what is wrong (temp-allocated).
+@(private)
+sfnt_parse :: proc(data: []byte) -> (s: Sfnt, err: string) {
+	if len(data) < 12 do return s, "the file is too short to be a font"
+	start := 0
+	if string(data[:4]) == "ttcf" {
+		version, _ := cff2_read(data, 4, 4)
+		count, _ := cff2_read(data, 8, 4)
+		if version != 0x00010000 && version != 0x00020000 do return s, "unknown font collection version"
+		if count < 1 do return s, "the font collection has no fonts"
+		at, at_ok := cff2_read(data, 12, 4)
+		if !at_ok || at > len(data) - 12 do return s, "the font collection's first font is outside the file"
+		start = at
+	}
+	if !sfnt_signature(string(data[start:][:4])) do return s, "not a TrueType or OpenType font (unknown signature)"
+	s.start = start
+
+	count, _ := sfnt_u16(data, start + 4)
+	dir, dir_ok := cff2_slice(data, start + 12, 16 * count)
+	if !dir_ok do return s, "the table directory runs past the end of the file"
+	for k in 0 ..< count {
+		rec := dir[16 * k:][:16]
+		which: Sfnt_Table
+		switch string(rec[:4]) {
+		case "cmap": which = .Cmap
+		case "head": which = .Head
+		case "hhea": which = .Hhea
+		case "hmtx": which = .Hmtx
+		case "maxp": which = .Maxp
+		case "glyf": which = .Glyf
+		case "loca": which = .Loca
+		case "CFF ": which = .Cff
+		case "CFF2": which = .Cff2
+		case "CBLC": which = .Cblc
+		case "CBDT": which = .Cbdt
+		case:        continue
+		}
+		if which in s.has do continue // the first record of a tag counts
+		at, at_ok := cff2_read(rec, 8, 4)
+		size, size_ok := cff2_read(rec, 12, 4)
+		table, in_file := cff2_slice(data, at, size)
+		if !at_ok || !size_ok || !in_file do return s, fmt.tprintf("table '%s' lies outside the file", string(rec[:4]))
+		s.tables[which] = table
+		s.has += {which}
+	}
+	need :: bit_set[Sfnt_Table]{.Cmap, .Head, .Hhea, .Hmtx, .Maxp}
+	for t in need - s.has do return s, fmt.tprintf("required table '%s' is missing", sfnt_table_tag(t))
+
+	head, hhea, maxp := s.tables[.Head], s.tables[.Hhea], s.tables[.Maxp]
+	if len(head) < 54 do return s, "table 'head' is shorter than 54 bytes"
+	if len(hhea) < 36 do return s, "table 'hhea' is shorter than 36 bytes"
+	if len(maxp) < 6 do return s, "table 'maxp' is shorter than 6 bytes"
+	s.upem, _ = sfnt_u16(head, 18)
+	if s.upem < SFNT_MIN_UPEM || s.upem > SFNT_MAX_UPEM do return s, fmt.tprintf("unitsPerEm %d is outside %d to %d", s.upem, SFNT_MIN_UPEM, SFNT_MAX_UPEM)
+	s.ascent, s.descent, s.line_gap = sfnt_i16(hhea, 4), sfnt_i16(hhea, 6), sfnt_i16(hhea, 8)
+	s.h_metrics, _ = sfnt_u16(hhea, 34)
+	s.glyphs, _ = sfnt_u16(maxp, 4)
+	if s.glyphs < 1 do return s, "the font has no glyphs"
+	if s.h_metrics < 1 do return s, "hhea.numberOfHMetrics is 0"
+	if len(s.tables[.Hmtx]) < 4 * s.h_metrics do return s, "table 'hmtx' is shorter than hhea.numberOfHMetrics says"
+
+	cmap_err: string
+	s.cmap, cmap_err = sfnt_cmap(s.tables[.Cmap])
+	if cmap_err != "" do return s, cmap_err
+
+	switch {
+	case .Glyf in s.has:
+		if .Loca not_in s.has do return s, "table 'glyf' without 'loca'"
+		loca_err: string
+		s.long_loca, loca_err = sfnt_check_loca(head, s.tables[.Loca], len(s.tables[.Glyf]), s.glyphs)
+		if loca_err != "" do return s, loca_err
+	case .Cff in s.has, .Cff2 in s.has:
+	case .Cblc in s.has && .Cbdt in s.has:
+	case:
+		return s, "the font has no outlines Skald can draw (no 'glyf', 'CFF ', 'CFF2' or color bitmaps)"
+	}
+	return s, ""
+}
+
+@(private)
+sfnt_table_tag :: proc(t: Sfnt_Table) -> string {
+	switch t {
+	case .Cmap: return "cmap"
+	case .Head: return "head"
+	case .Hhea: return "hhea"
+	case .Hmtx: return "hmtx"
+	case .Maxp: return "maxp"
+	case .Glyf: return "glyf"
+	case .Loca: return "loca"
+	case .Cff:  return "CFF "
+	case .Cff2: return "CFF2"
+	case .Cblc: return "CBLC"
+	case .Cbdt: return "CBDT"
+	}
+	return ""
+}
+
+// The Unicode subtable (platform 0, or Windows 1 and 10; the last such record
+// wins), else the Windows symbol one, from its start to the end of 'cmap'.
+@(private)
+sfnt_cmap :: proc(cmap: []byte) -> (sub: []byte, err: string) {
+	count, count_ok := sfnt_u16(cmap, 2)
+	records, records_ok := cff2_slice(cmap, 4, 8 * count)
+	if !count_ok || !records_ok do return nil, "table 'cmap' is cut off in its encoding records"
+	unicode, symbol: []byte
+	for k in 0 ..< count {
+		rec := records[8 * k:][:8]
+		platform, _ := sfnt_u16(rec, 0)
+		encoding, _ := sfnt_u16(rec, 2)
+		at, at_ok := cff2_read(rec, 4, 4)
+		// A subtable starts with its format and length.
+		if _, in_table := cff2_slice(cmap, at, 4); !at_ok || !in_table do continue
+		table := cmap[at:]
+		switch {
+		case platform == 0, platform == 3 && (encoding == 1 || encoding == 10): unicode = table
+		case platform == 3 && encoding == 0:                                    symbol = table
+		}
+	}
+	if unicode != nil do return unicode, ""
+	if symbol != nil do return symbol, ""
+	return nil, "table 'cmap' has no Unicode subtable inside it"
+}
+
+// 'loca' for `glyphs` glyphs (one more entry than glyphs): head says its
+// entry size, every entry must be at least the one before it and lie in
+// 'glyf' (whose length may be rounded up to 4).
+@(private)
+sfnt_check_loca :: proc(head, loca: []byte, glyf_size, glyphs: int) -> (long: bool, err: string) {
+	format, _ := sfnt_u16(head, 50)
+	if format > 1 do return false, "head.indexToLocFormat is not 0 or 1"
+	long = format == 1
+	size := 4 if long else 2
+	if len(loca) / size < glyphs + 1 do return long, "table 'loca' has fewer entries than maxp.numGlyphs + 1"
+	limit := (glyf_size + 3) &~ 3
+	prev := 0
+	for i in 0 ..= glyphs {
+		v, ok := cff2_read(loca, i * size, size)
+		if !ok do return long, "table 'loca' has an offset out of range"
+		if !long do v *= 2
+		if v < prev do return long, "table 'loca' offsets decrease"
+		if v > limit do return long, "table 'loca' points past the end of 'glyf'"
+		prev = v
+	}
+	return long, ""
+}
+
+// The glyph `cp` maps to in `sub` (a 'cmap' subtable, to the end of the
+// table), 0 for none. Formats 0, 4, 6, 12 and 13, as stb_truetype reads
+// them; every read is checked, so a damaged subtable finds nothing.
+@(private)
+cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
+	if cp < 0 do return 0
+	c := int(cp)
+	format, _ := sfnt_u16(sub, 0)
+	switch format {
+	case 0:
+		if c < 256 {
+			g, _ := cff2_read(sub, 6 + c, 1)
+			return g
+		}
+	case 6:
+		first, _ := sfnt_u16(sub, 6)
+		count, _ := sfnt_u16(sub, 8)
+		if c >= first && c < first + count {
+			g, _ := sfnt_u16(sub, 10 + 2 * (c - first))
+			return g
+		}
+	case 4:
+		if c > 0xFFFF do return 0
+		x2, _ := sfnt_u16(sub, 6)
+		segs := x2 / 2
+		if segs == 0 || 16 + 8 * segs > len(sub) do return 0
+		// endCode[segs], pad, startCode[segs], idDelta[segs], idRangeOffset[segs]
+		ends, starts, deltas, offsets := 14, 16 + 2 * segs, 16 + 4 * segs, 16 + 6 * segs
+		lo, hi := 0, segs // the first segment whose endCode >= c
+		for lo < hi {
+			mid := (lo + hi) / 2
+			end, _ := sfnt_u16(sub, ends + 2 * mid)
+			if end < c {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo == segs do return 0
+		start, _ := sfnt_u16(sub, starts + 2 * lo)
+		if c < start do return 0
+		delta := sfnt_i16(sub, deltas + 2 * lo)
+		offset, _ := sfnt_u16(sub, offsets + 2 * lo)
+		if offset == 0 do return (c + delta) & 0xFFFF
+		g, ok := sfnt_u16(sub, offsets + 2 * lo + offset + 2 * (c - start))
+		if !ok || g == 0 do return 0
+		return (g + delta) & 0xFFFF
+	case 12, 13:
+		n, _ := cff2_read(sub, 12, 4)
+		n = min(n, max(len(sub) - 16, 0) / 12)
+		lo, hi := 0, n
+		for lo < hi {
+			mid := (lo + hi) / 2
+			first, _ := cff2_read(sub, 16 + 12 * mid, 4)
+			last, _ := cff2_read(sub, 16 + 12 * mid + 4, 4)
+			switch {
+			case c < first: hi = mid
+			case c > last:  lo = mid + 1
+			case:
+				glyph, _ := cff2_read(sub, 16 + 12 * mid + 8, 4)
+				return glyph + (c - first if format == 12 else 0)
+			}
+		}
+	}
+	return 0
+}
+
+// The glyph `face` draws for `cp`: 0 (.notdef) when it has none or the
+// 'cmap' names a glyph the font does not have.
+@(private)
+face_glyph :: proc(face: ^Font_Face, cp: rune) -> int {
+	g := cmap_glyph(face.cmap, cp)
+	return g if g < face.glyphs else 0
+}
+
+// Glyph `g`'s horizontal advance in font units: 'hmtx's longHorMetric, the
+// last one's for the glyphs after them; 0 outside the font.
+@(private)
+face_advance :: proc(face: ^Font_Face, g: int) -> int {
+	if g < 0 || face.h_metrics < 1 do return 0
+	v, _ := sfnt_u16(face.hmtx, 4 * min(g, face.h_metrics - 1))
+	return v
+}

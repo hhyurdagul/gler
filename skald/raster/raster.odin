@@ -31,6 +31,29 @@ Canvas :: struct {
 	shape_k:     f32,
 }
 
+// The largest pixel coordinate the rasterizer works with: far past any canvas,
+// small enough that row arithmetic cannot wrap.
+MAX_COORD :: 1 << 28
+
+// Pixel coordinate of `x` rounded down, limited to ±MAX_COORD (NaN is 0): a
+// huge rect never turns into a wrapped integer.
+px_floor :: #force_inline proc(x: f32) -> int {
+	if x != x do return 0
+	return int(clamp(math.floor(x), -MAX_COORD, MAX_COORD))
+}
+
+// `px_floor` rounding up.
+px_ceil :: #force_inline proc(x: f32) -> int {
+	if x != x do return 0
+	return int(clamp(math.ceil(x), -MAX_COORD, MAX_COORD))
+}
+
+// `px_floor` rounding to nearest.
+px_round :: #force_inline proc(x: f32) -> int {
+	if x != x do return 0
+	return int(clamp(math.round(x), -MAX_COORD, MAX_COORD))
+}
+
 // Maps what is drawn next from local coordinates to canvas pixels.
 set_transform :: proc(c: ^Canvas, m: Affine) {
 	inv, ok := affine_invert(m)
@@ -76,12 +99,12 @@ span :: proc(c: ^Canvas, r: Rect) -> (x0, y0, x1, y1: int) {
 		b = Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}
 	}
 	cx0, cy0, cx1, cy1 := drawable(c)
-	return max(int(math.floor(b.x)), cx0), max(int(math.floor(b.y)), cy0), min(int(math.ceil(b.x + b.w)), cx1), min(int(math.ceil(b.y + b.h)), cy1)
+	return max(px_floor(b.x), cx0), max(px_floor(b.y), cy0), min(px_ceil(b.x + b.w), cx1), min(px_ceil(b.y + b.h), cy1)
 }
 
 // Limits drawing to `r`, rounded out to whole pixels.
 set_clip :: proc(c: ^Canvas, r: Rect) {
-	c.clip = {int(math.floor(r.x)), int(math.floor(r.y)), int(math.ceil(r.x + r.w)), int(math.ceil(r.y + r.h))}
+	c.clip = {px_floor(r.x), px_floor(r.y), px_ceil(r.x + r.w), px_ceil(r.y + r.h)}
 	c.clipped = true
 }
 
@@ -312,10 +335,10 @@ to_f32 :: #force_inline proc(p: [4]u8) -> [4]f32 {
 
 // Copies `r` (in pixels, clipped to the canvas) into a new canvas.
 crop :: proc(c: ^Canvas, r: Rect, allocator := context.allocator) -> Canvas {
-	x0 := clamp(int(math.floor(r.x)), 0, c.w)
-	y0 := clamp(int(math.floor(r.y)), 0, c.h)
-	x1 := clamp(int(math.ceil(r.x + r.w)), x0, c.w)
-	y1 := clamp(int(math.ceil(r.y + r.h)), y0, c.h)
+	x0 := clamp(px_floor(r.x), 0, c.w)
+	y0 := clamp(px_floor(r.y), 0, c.h)
+	x1 := clamp(px_ceil(r.x + r.w), x0, c.w)
+	y1 := clamp(px_ceil(r.y + r.h), y0, c.h)
 	out := Canvas{w = x1 - x0, h = y1 - y0}
 	out.pixels = make([][4]u8, out.w * out.h, allocator)
 	for y in 0 ..< out.h do copy(out.pixels[y * out.w:][:out.w], c.pixels[(y0 + y) * c.w + x0:][:out.w])

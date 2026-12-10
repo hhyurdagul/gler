@@ -79,8 +79,8 @@ Node_Data :: struct {
 	selected:     i32,      // dropdowns: index of the current option
 	row_index:    i32,      // list rows: the row's index in its list
 	flex_line:    u16,      // its line in a wrapping flex container (flexwrap.odin)
-	grid_area:    [2][2]i16, // its grid tracks [columns, rows][start, end) (grid.odin)
-	grid_tracks:  [2]i16,    // a grid container's track counts
+	grid_area:    [2][2]i32, // its grid tracks [columns, rows][start, end) (grid.odin)
+	grid_tracks:  [2]i32,    // a grid container's track counts
 	grid_before:  [2]int,    // ...and implicit tracks before line 1
 	value:        f64,      // sliders (`text` holds it formatted)
 	range:        [2]f64,   // sliders: min, max
@@ -134,7 +134,6 @@ add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node 
 remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
-	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do ui.open_dropdown = 0
 	prev, next, parent := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling, ui.nodes[i].parent
 	detach(ui, i)
 	remove_subtree(ui, i)
@@ -437,6 +436,9 @@ detach :: proc(ui: ^UI, i: u32) {
 
 @(private)
 remove_subtree :: proc(ui: ^UI, i: u32) {
+	// An open dropdown's popup is one of its children: close it first, while
+	// the tree is whole, rather than when the focus leaves below.
+	if i == ui.open_dropdown do close_dropdown(ui)
 	c := ui.nodes[i].first_child
 	for c != 0 {
 		next := ui.nodes[c].next_sibling
@@ -447,6 +449,14 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.selected do ui.selected = 0
 	if i == ui.selecting do ui.selecting = 0
 	if i == ui.sliding do ui.sliding = 0
+	// A press, drag or resize in progress ends with its node: the index goes
+	// to the next node built, which the gesture must not act on.
+	if i == ui.pressed do ui.pressed = 0
+	if i == ui.scroll_drag.node do ui.scroll_drag = {}
+	if i == ui.resizing.node do ui.resizing = {}
+	if i == ui.titlebar do ui.titlebar = 0
+	if i == ui.caret_key.node do ui.caret_key = {}
+	if i == ui.caret_followed.node do ui.caret_followed = {}
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
 	if .List_Row in ui.nodes[i].flags do drop_fill_events(ui, i)
 	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)

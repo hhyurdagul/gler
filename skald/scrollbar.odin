@@ -175,6 +175,9 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	offset, _, _, _, _ := scroll_state(ui, scroller, axis)
 	set_scroll_offset(ui, scroller, axis, offset + clamp(over * scroll_sign(ui, scroller)[axis], -WHEEL_STEP, WHEEL_STEP))
 	update(ui)
+	// The update can remove the node (a list recycles the row it is in when
+	// the scroll moves away from it): the selection ended with it.
+	if ui.selecting != i do return
 	select_drag(ui, i, pos)
 }
 

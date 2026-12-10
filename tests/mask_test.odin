@@ -271,6 +271,37 @@ clip_path_and_mask_errors :: proc(t: ^testing.T) {
 	}
 }
 
+// path() data follows the SVG grammar: after Z a number is an error (a new
+// subpath starts with a command), reported like any bad value. It used to
+// spin forever, so a hang here is the failure.
+@(test)
+clip_path_numbers_after_close_are_an_error :: proc(t: ^testing.T) {
+	bad := [?]string {
+		"M0 0 L10 0 L10 10 Z 5 5",
+		"M0 0 L10 0 L10 10 z 5 5",
+		"M0 0 L10 0 L10 10 Z, 5",
+		"M2 2h2.2v12H2z 14 2v12L5 8z",
+		"M4 2h5v18H4z M13 2h2.2v12H2z M14 2v12L5 8z5v18h-5z",
+		"M1.5 2h2.6v12.5H1.5z M6 2h2.6v12.5H6z 11.2V12.8H3.5L10 4. M10.2 2.7l2.5-.7 3 11.9-2.5.7z",
+	}
+	for d in bad {
+		ui := new_ui(strings.concatenate({`#a { clip-path: path("`, d, `") }`}, context.temp_allocator))
+		errs := sk.style_errors(ui)
+		testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, "number after 'Z'"), "%s: %v", d, errs)
+		sk.destroy(ui)
+	}
+	good := [?]string {
+		"M0 0 L10 0 L10 10 Z M5 5 L6 6 Z",
+		"M1 3.2V4.8H2.8L9.3 12.8H11V11.2H10L3.5 3.2Z M1 11.2V12.8H3.5L10 4.8H11V3.2H9.3L2.8 11.2Z M11 1L15 4L11 7Z",
+		"M0 0 L10 0 10 10 Zz Z",
+	}
+	for d in good {
+		ui := new_ui(strings.concatenate({`#a { clip-path: path("`, d, `") }`}, context.temp_allocator))
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", d, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}
+
 // A plain box cut by a polygon paints as the polygon in the box's color,
 // keeping the box's opacity (paint folds the group away); a box whose
 // shape reaches past it, or with a border, keeps the group.

@@ -129,3 +129,135 @@ css_error_messages_quote_braces :: proc(t: ^testing.T) {
 		testing.expectf(t, len(sheet.errors) == 1 && sheet.errors[0].message == c[1], "%q: %v", c[0], sheet.errors)
 	}
 }
+
+// A rule with nothing before its '{' is an "empty selector" error at the
+// brace, not an out-of-range token read; the rest of the sheet still parses.
+@(test)
+css_empty_selector_is_an_error :: proc(t: ^testing.T) {
+	cases := [][3]string {
+		{"{}", "1:1", "empty selector"},
+		{"{ color: red }", "1:1", "empty selector"},
+		{"a{} { }", "1:5", "empty selector"},
+		{"a { color: red }\n\n  { color: blue }", "3:3", "empty selector"},
+		{"a { b { color: red } { color: blue } }", "1:22", "empty selector"},
+		{"a, { color: red }", "1:2", "empty selector"},
+	}
+	for c in cases {
+		sheet := css.parse(c[0])
+		defer css.destroy(&sheet)
+		testing.expectf(t, len(sheet.errors) == 1, "%q: %v", c[0], sheet.errors)
+		if len(sheet.errors) == 1 {
+			e := sheet.errors[0]
+			testing.expectf(t, fmt.tprintf("%d:%d", e.line, e.col) == c[1] && e.message == c[2], "%q: got %d:%d %q", c[0], e.line, e.col, e.message)
+		}
+	}
+	sheet := css.parse("{} ok { opacity: 0.5 }")
+	defer css.destroy(&sheet)
+	testing.expect_value(t, len(sheet.rules), 1)
+}
+
+// A string cut off right after a backslash ends at the end of the source;
+// no token reaches past it and the declaration keeps what is there.
+@(test)
+css_string_ending_in_backslash :: proc(t: ^testing.T) {
+	sources := []string{"a{content:\"x\\", "a{content:'x\\", "a{content:\"\\", "\"\\", "a{content:\"x\\\"", "a{content:\"x\\\n"}
+	for src in sources {
+		errors := make([dynamic]css.Error, context.temp_allocator)
+		toks := css.tokenize(src, &errors, context.temp_allocator)
+		for tok in toks {
+			testing.expectf(t, int(tok.pos) <= int(tok.end) && int(tok.end) <= len(src), "%q: token %v ends at %d of %d", src, tok.kind, tok.end, len(src))
+		}
+		testing.expectf(t, len(errors) == 1 && errors[0].message == "unclosed string", "%q: %v", src, errors)
+
+		sheet := css.parse(src)
+		defer css.destroy(&sheet)
+		testing.expectf(t, len(sheet.errors) >= 1 && sheet.errors[0].message == "unclosed string", "%q: %v", src, sheet.errors)
+	}
+	sheet := css.parse("a{content:\"x\\")
+	defer css.destroy(&sheet)
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 && len(sheet.rules[0].decls) == 1 do testing.expect_value(t, sheet.rules[0].decls[0].value_text, "\"x\\")
+
+	// An escaped quote or newline stays inside the string and line numbers go on counting.
+	sheet2 := css.parse("a{content:\"x\\\"y\\\nz\"}\nb{color:red}")
+	defer css.destroy(&sheet2)
+	testing.expect_value(t, len(sheet2.errors), 0)
+	testing.expect_value(t, len(sheet2.rules), 2)
+	if len(sheet2.rules) == 2 do testing.expect_value(t, sheet2.rules[1].line, 3)
+}
+
+@(private = "file")
+repeat :: proc(s: string, n: int) -> string {
+	return strings.repeat(s, n, context.temp_allocator)
+}
+
+@(private = "file")
+nested_error_count :: proc(errors: []css.Error) -> int {
+	n := 0
+	for e in errors do if strings.contains(e.message, "nested too deeply") do n += 1
+	return n
+}
+
+// Rule nesting is limited (128 levels, as in browsers) instead of overflowing
+// the stack; the same for pseudo-class selectors and conditions.
+@(test)
+css_nesting_is_limited :: proc(t: ^testing.T) {
+	deep_rules := strings.concatenate({repeat("a{", 20000), "color:red"}, context.temp_allocator)
+	sheet := css.parse(deep_rules)
+	testing.expect_value(t, nested_error_count(sheet.errors), 1)
+	testing.expect_value(t, len(sheet.rules), 0)
+	css.destroy(&sheet)
+
+	// Balanced: one error for the level past the cap, the levels below it still parse.
+	balanced := strings.concatenate({repeat("a{", 200), repeat("}", 200)}, context.temp_allocator)
+	sheet = css.parse(balanced)
+	testing.expect_value(t, len(sheet.errors), 1)
+	testing.expect_value(t, nested_error_count(sheet.errors), 1)
+	css.destroy(&sheet)
+
+	// Within the limit a block of declarations deep inside still applies.
+	within := strings.concatenate({repeat("a{", 100), "color:red}", repeat("}", 99)}, context.temp_allocator)
+	sheet = css.parse(within)
+	testing.expectf(t, len(sheet.errors) == 0, "%v", sheet.errors)
+	testing.expect_value(t, len(sheet.rules), 1)
+	css.destroy(&sheet)
+
+	// @media / @supports blocks count too.
+	for at in ([]string{"@media screen{", "@supports (color:red){"}) {
+		src := strings.concatenate({repeat(at, 5000), "a{color:red}"}, context.temp_allocator)
+		sheet = css.parse(src)
+		testing.expectf(t, nested_error_count(sheet.errors) == 1, "%s: %v", at, sheet.errors[:min(len(sheet.errors), 3)])
+		css.destroy(&sheet)
+	}
+
+	// Selectors: :not( chains in a rule and in a selector sent on its own.
+	for fn in ([]string{":not(", ":is(", ":where(", ":has(", ":nth-child(2n of "}) {
+		sel := strings.concatenate({repeat(fn, 3000), "a", repeat(")", 3000)}, context.temp_allocator)
+		sheet = css.parse(strings.concatenate({sel, "{color:red}"}, context.temp_allocator))
+		testing.expectf(t, len(sheet.errors) == 1 && nested_error_count(sheet.errors) == 1 && len(sheet.rules) == 0, "%s in a rule: %v", fn, sheet.errors[:min(len(sheet.errors), 3)])
+		css.destroy(&sheet)
+
+		sheet = css.parse_selectors(sel)
+		testing.expectf(t, len(sheet.errors) == 1 && nested_error_count(sheet.errors) == 1 && len(sheet.rules) == 0, "%s as a selector: %v", fn, sheet.errors[:min(len(sheet.errors), 3)])
+		css.destroy(&sheet)
+
+		ok_sel := strings.concatenate({repeat(fn, 100), "a", repeat(")", 100)}, context.temp_allocator)
+		sheet = css.parse_selectors(ok_sel)
+		testing.expectf(t, len(sheet.errors) == 0 && len(sheet.rules) == 1, "%s x100: %v", fn, sheet.errors[:min(len(sheet.errors), 3)])
+		css.destroy(&sheet)
+	}
+
+	// Parenthesized conditions, and selector() inside @supports.
+	cond := strings.concatenate({"@media ", repeat("(", 3000), "color", repeat(")", 3000), "{a{color:red}}"}, context.temp_allocator)
+	sheet = css.parse(cond)
+	testing.expectf(t, nested_error_count(sheet.errors) >= 1, "media: %v", sheet.errors[:min(len(sheet.errors), 3)])
+	css.destroy(&sheet)
+	cond = strings.concatenate({"@supports ", repeat("(not ", 3000), "(a:b)", repeat(")", 3000), "{a{color:red}}"}, context.temp_allocator)
+	sheet = css.parse(cond)
+	testing.expectf(t, nested_error_count(sheet.errors) >= 1, "supports: %v", sheet.errors[:min(len(sheet.errors), 3)])
+	css.destroy(&sheet)
+	cond = strings.concatenate({"@supports selector(", repeat(":not(", 3000), "a", repeat(")", 3000), "){a{color:red}}"}, context.temp_allocator)
+	sheet = css.parse(cond)
+	testing.expectf(t, nested_error_count(sheet.errors) >= 1, "selector(): %v", sheet.errors[:min(len(sheet.errors), 3)])
+	css.destroy(&sheet)
+}

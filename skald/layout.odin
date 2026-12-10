@@ -149,8 +149,8 @@ box_size :: proc(s: ^Style, l: Length, axis: int, ref: f32) -> (f32, bool) {
 resolve_pct_edges :: proc(s: ^Style, cb: f32) {
 	if s.padding_pct == {} && s.margin_pct == {} do return
 	for k in 0 ..< 4 {
-		s.padding[k] = s.edge_fixed[0][k] + s.padding_pct[k] * cb / 100
-		s.margin[k] = s.edge_fixed[1][k] + s.margin_pct[k] * cb / 100
+		s.padding[k] = clamp_length(s.edge_fixed[0][k] + s.padding_pct[k] * cb / 100)
+		s.margin[k] = clamp_length(s.edge_fixed[1][k] + s.margin_pct[k] * cb / 100)
 	}
 }
 
@@ -220,7 +220,7 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 	case .Px:
 		return l.value, true
 	case .Percent:
-		if ref >= 0 do return l.value * ref / 100, true
+		if ref >= 0 do return clamp_length(l.value * ref / 100), true
 	case .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: // relative units are px after styling
 	}
 	return 0, false

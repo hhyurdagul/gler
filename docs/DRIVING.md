@@ -42,6 +42,12 @@ Turn it off with `--no-control`, `Config.no_control`, or for a whole build
 with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
 listens at a fixed path instead; it refuses a path a live app already uses.
 
+A command is a line ending in a newline. A client that closes or stops
+sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still
+gets every command it finished answered (when it can still read), one it left
+half-written is dropped, and the app closes the connection after the last
+reply.
+
 Any program can connect and speak the same lines; `ctl` is one such
 client. It prints `tree`/`explain` as text, clicks as their diff and `expect`
 as the node line (`--json` prints the raw reply), quotes arguments with

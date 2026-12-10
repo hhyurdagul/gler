@@ -169,6 +169,15 @@ anim_timings :: proc(ui: ^UI, ref: Anim_Ref) -> []Timing {
 @(private)
 new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
 	if ui.anim_lists == nil do ui.anim_lists = make([dynamic]Anim_List, ui.allocator)
+	// A value that uses var() is parsed again on every restyle: reuse an
+	// equal list instead of growing the UI's storage each time.
+	for l, k in ui.anim_lists {
+		if same_slice(l.props, list.props) && same_slice(l.times, list.times) && same_slice(l.timings, list.timings) &&
+		   same_slice(l.names, list.names) && same_slice(l.counts, list.counts) && same_slice(l.directions, list.directions) &&
+		   same_slice(l.fills, list.fills) && same_slice(l.states, list.states) {
+			return Anim_Ref(k + 1)
+		}
+	}
 	l := Anim_List {
 		props      = clone_slice(list.props, ui.allocator),
 		times      = clone_slice(list.times, ui.allocator),
@@ -182,6 +191,14 @@ new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
 	for &n in l.names do n = clone(n, ui.allocator) // names outlive their sheet
 	append(&ui.anim_lists, l)
 	return Anim_Ref(len(ui.anim_lists))
+}
+
+// Whether `a` and `b` hold equal items.
+@(private)
+same_slice :: proc(a, b: []$T) -> bool {
+	if len(a) != len(b) do return false
+	for x, k in a do if x != b[k] do return false
+	return true
 }
 
 @(private)

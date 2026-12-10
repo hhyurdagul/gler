@@ -1,0 +1,311 @@
+package skald_tests
+
+import "core:fmt"
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+@(private = "file")
+Ev_Act :: enum {Go, A, B}
+
+@(private = "file")
+Ev_Tick :: enum {First, Second}
+
+// Fills the rows a list announced with an "Item N" text; returns their indices.
+@(private = "file")
+fill_list :: proc(ui: ^sk.UI, filled: ^[dynamic]int) {
+	for ev in sk.poll(ui) {
+		if ev.kind != .Fill do continue
+		sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+		append(filled, ev.index)
+	}
+	clear(&ui.events)
+}
+
+// The app mounts a list and focuses an input while it handles an event:
+// `update` announces the rows then. They reach the app in the next batch (the
+// reply to the click waits for them), and the batch the app is iterating does
+// not move or grow meanwhile.
+@(test)
+events_raised_by_the_handler_arrive_in_the_next_batch :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "events.txt", commands = `click #go
+expect "#l text" "Item 0"
+`})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "test.css", "#l { height: 100px }")
+	sk.mount(ui, sk.col(children = {sk.button("Go", Ev_Act.Go, id = "go"), sk.input(id = "in")}))
+	filled := make([dynamic]int, context.temp_allocator)
+	batches := 0
+	for sk.wait(ui) {
+		batches += 1
+		batch := sk.poll(ui)
+		for ev in batch {
+			switch ev.kind {
+			case .Fill:
+				sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+				append(&filled, ev.index)
+			case .Action:
+				sk.mount(ui, sk.list(100, 20, id = "l"))
+				testing.expect(t, sk.focus(ui, sk.find(ui, "in")))
+				// The focus call announced rows; the app's batch is as it was.
+				testing.expect_value(t, len(sk.poll(ui)), len(batch))
+				testing.expect(t, raw_data(sk.poll(ui)) == raw_data(batch))
+			case .Key, .Change, .Submit, .Close:
+			}
+		}
+	}
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, batches, 2) // the click, then the rows
+	testing.expect(t, len(filled) >= 5, "the rows in view were announced")
+	for index, k in filled do testing.expect_value(t, index, k) // in order, none twice
+}
+
+// A timer that fires inside the update a handler's `focus` runs is not lost,
+// and the timers arrive in the order they fired.
+@(test)
+events_timers_fired_by_the_handler_arrive_in_order :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "events.txt", commands = `click #go
+`})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.button("Go", Ev_Act.Go, id = "go"), sk.input(id = "in")}))
+	input := sk.find(ui, "in")
+	ticks := make([dynamic]Ev_Tick, context.temp_allocator)
+	for sk.wait(ui) {
+		for ev in sk.poll(ui) {
+			if tick, ok := sk.action(ev, Ev_Tick); ok {
+				append(&ticks, tick)
+			} else if msg, is_act := sk.action(ev, Ev_Act); is_act && msg == .Go {
+				sk.after(ui, 0, Ev_Tick.First)
+				testing.expect(t, sk.focus(ui, input)) // its update fires the first
+				sk.after(ui, 0, Ev_Tick.Second)
+				_, _ = sk.node_at(ui, {0, 0}) // and this update fires the second
+			}
+		}
+	}
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, len(ticks), 2)
+	if len(ticks) == 2 {
+		testing.expect_value(t, ticks[0], Ev_Tick.First)
+		testing.expect_value(t, ticks[1], Ev_Tick.Second)
+	}
+}
+
+// Events raised before the loop starts (the app's setup focuses an input
+// while a list is mounted) are not lost: `poll` shows them until then, and
+// the first batch is made of them.
+@(test)
+events_raised_before_the_loop_are_the_first_batch :: proc(t: ^testing.T) {
+	ui := new_ui(`#l { height: 100px }`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.input(id = "in"), sk.list(100, 20, id = "l")}))
+	testing.expect(t, sk.focus(ui, sk.find(ui, "in")))
+	announced := len(sk.poll(ui))
+	testing.expect(t, announced >= 5, "the rows in view were announced")
+	filled := make([dynamic]int, context.temp_allocator)
+	batches := 0
+	for sk.wait(ui) {
+		batches += 1
+		for ev in sk.poll(ui) {
+			if ev.kind != .Fill do continue
+			sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+			append(&filled, ev.index)
+		}
+	}
+	testing.expect_value(t, batches, 1)
+	testing.expect_value(t, len(filled), announced)
+	for index, k in filled do testing.expect_value(t, index, k)
+}
+
+// A press on a node that is removed before the release is no press on the
+// node that took its index.
+@(test)
+events_press_on_a_removed_button_does_not_click_its_successor :: proc(t: ^testing.T) {
+	ui := new_ui(`#a, #b { width: 100px; height: 40px }`, {400, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.button("A", Ev_Act.A, id = "a"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	p := [2]f32{r.x + r.w / 2, r.y + r.h / 2}
+	sk.pointer_down(ui, p)
+	sk.remove(ui, a)
+	b := sk.mount(ui, sk.button("B", Ev_Act.B, id = "b"))
+	sk.update(ui)
+	testing.expect_value(t, b.index, a.index) // the case: B has A's index, under the pointer
+	testing.expect_value(t, sk.rect(ui, b), r)
+	clear(&ui.events)
+	sk.pointer_up(ui, p)
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+
+	// B works as any button: a press and release on it clicks it.
+	sk.pointer_down(ui, p)
+	sk.pointer_up(ui, p)
+	events := sk.poll(ui)
+	testing.expect_value(t, len(events), 1)
+	if len(events) == 1 {
+		msg, ok := sk.action(events[0], Ev_Act)
+		testing.expect(t, ok && msg == .B)
+	}
+}
+
+// Dragging a text selection out of a virtual list scrolls it; the row the
+// text is in is recycled once it is far enough away. The drag ends with the
+// row, and nothing else is selected in its place.
+@(test)
+events_selecting_text_in_a_recycled_row_ends_the_selection :: proc(t: ^testing.T) {
+	ui := new_ui(`#l { height: 100px }`, {300, 300})
+	defer sk.destroy(ui)
+	l := sk.mount(ui, sk.list(10, 20, id = "l"))
+	sk.update(ui)
+	filled := make([dynamic]int, context.temp_allocator)
+	fill_list(ui, &filled)
+	sk.update(ui)
+	row := sk.children(ui, l)[0]
+	text := sk.children(ui, row)[0]
+	r := sk.rect(ui, text)
+	p := [2]f32{r.x + 2, r.y + 2}
+	sk.pointer_down(ui, p)
+	testing.expect_value(t, ui.selecting, text.index) // the press started a selection in row 0
+
+	// Below the list, the pointer keeps scrolling it (a step per move). The
+	// first step builds the last two rows; the second takes row 0 away with
+	// nothing built in its place, so its index stays free.
+	moves := 0
+	for sk.valid(ui, text) && moves < 20 {
+		sk.pointer_move(ui, {p.x + 5, 250})
+		fill_list(ui, &filled)
+		moves += 1
+	}
+	testing.expect(t, !sk.valid(ui, text), "row 0 was recycled")
+	testing.expect_value(t, ui.selecting, 0)
+	testing.expect_value(t, ui.selected, 0)
+	sk.pointer_move(ui, {p.x + 10, 260})
+	sk.pointer_up(ui, {p.x + 10, 260})
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, !strings.contains(tree, "selection="), "nothing is selected:\n%s", tree)
+}
+
+// A dropdown that is open and focused when its row is recycled goes with it:
+// nothing keeps its index, and no node is freed twice.
+@(test)
+events_open_dropdown_in_a_recycled_row_is_closed :: proc(t: ^testing.T) {
+	ui := new_ui(`#l { height: 100px; width: 200px }`, {300, 300})
+	defer sk.destroy(ui)
+	l := sk.mount(ui, sk.list(100, 30, id = "l"))
+	sk.update(ui)
+	for ev in sk.poll(ui) do if ev.kind == .Fill {
+		sk.add(ui, ev.node, sk.dropdown({"one", "two", "three"}))
+	}
+	clear(&ui.events)
+	sk.update(ui)
+	row := sk.children(ui, l)[0]
+	dropdown := sk.children(ui, row)[0]
+	testing.expect_value(t, sk.click(ui, dropdown), sk.Click_Result.Clicked)
+	testing.expect_value(t, ui.open_dropdown, dropdown.index)
+
+	sk.pointer_wheel(ui, {100, 50}, {0, 600}) // row 0 is far out of view
+	sk.update(ui)
+	clear(&ui.events)
+	testing.expect(t, !sk.valid(ui, dropdown))
+	testing.expect_value(t, ui.open_dropdown, 0)
+	_, focused := sk.focused(ui)
+	testing.expect(t, !focused)
+	seen := make(map[u32]bool, context.temp_allocator)
+	for i in ui.free_list {
+		testing.expectf(t, !seen[i], "node %d is on the free list twice", i)
+		seen[i] = true
+	}
+}
+
+// A scrollbar thumb being dragged when its node is removed: the next node
+// built at that index is not scrolled by the rest of the drag.
+@(test)
+events_scrollbar_drag_ends_with_its_node :: proc(t: ^testing.T) {
+	ui := new_ui(`#a, #b { width: 100px; height: 100px; overflow: scroll } .tall { height: 500px; flex-shrink: 0 }`, {300, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a", children = {sk.col(class = "tall")}))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	grab := [2]f32{r.x + r.w - 6, r.y + 8} // on the thumb, at the top of the bar
+	sk.pointer_down(ui, grab)
+	testing.expect_value(t, ui.scroll_drag.node, a.index)
+	sk.remove(ui, a)
+	b := sk.mount(ui, sk.col(id = "b", children = {sk.col(class = "tall")}))
+	sk.update(ui)
+	testing.expect_value(t, b.index, a.index)
+	sk.pointer_move(ui, {grab.x, grab.y + 40})
+	testing.expect_value(t, sk.scroll_offset(ui, b), [2]f32{0, 0})
+	sk.pointer_up(ui, {grab.x, grab.y + 40})
+	testing.expect_value(t, sk.scroll_offset(ui, b), [2]f32{0, 0})
+}
+
+// The same for a resize grip.
+@(test)
+events_resize_drag_ends_with_its_node :: proc(t: ^testing.T) {
+	ui := new_ui(`#a, #b { width: 100px; height: 60px; overflow: hidden; resize: both }`, {300, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	grip := [2]f32{r.x + r.w - 4, r.y + r.h - 4}
+	sk.pointer_down(ui, grip)
+	testing.expect_value(t, ui.resizing.node, a.index)
+	sk.remove(ui, a)
+	b := sk.mount(ui, sk.col(id = "b"))
+	sk.update(ui)
+	testing.expect_value(t, b.index, a.index)
+	sk.pointer_move(ui, {grip.x + 40, grip.y + 40})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, b).w, r.w)
+	testing.expect_value(t, sk.rect(ui, b).h, r.h)
+	sk.pointer_up(ui, {grip.x + 40, grip.y + 40})
+}
+
+// The lines a text node was laid out with can outlast its text (an IME
+// composition ends before the next layout): pressing in it must not read
+// past the text.
+@(test)
+events_press_in_a_textarea_with_stale_lines_stays_in_its_text :: proc(t: ^testing.T) {
+	ui := new_ui(`#ta { width: 200px; height: 100px }`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.textarea("hello world", id = "ta"), sk.text("x", id = "other")}))
+	ta := sk.find(ui, "ta")
+	testing.expect(t, sk.focus(ui, ta))
+	sk.set_selection(ui, ta, 11, 11)
+	sk.set_preedit(ui, "abc") // shown after the value: its line is 14 bytes long
+	sk.set_text(ui, sk.find(ui, "other"), "y") // a layout while the composition shows
+	sk.update(ui)
+	sk.set_preedit(ui, "") // the composition ends; no layout has run since
+	r := sk.rect(ui, ta)
+	sk.pointer_down(ui, {r.x + r.w - 6, r.y + 8})
+	sk.pointer_up(ui, {r.x + r.w - 6, r.y + 8})
+	caret, anchor := sk.selection(ui, ta)
+	testing.expect_value(t, caret, 11) // the end of its one line
+	testing.expect_value(t, anchor, 11)
+}
+
+// A field's lines hold its composition, so ending the composition lays the
+// field out again before it paints (painting used to slice the text with the
+// longer lines).
+@(test)
+events_ending_a_composition_lays_the_field_out :: proc(t: ^testing.T) {
+	ui := new_ui(`#ta { width: 200px; height: 100px }`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.textarea("hello world", id = "ta")}))
+	ta := sk.find(ui, "ta")
+	testing.expect(t, sk.focus(ui, ta))
+	sk.set_selection(ui, ta, 11, 11)
+	sk.set_preedit(ui, "abc")
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+	sk.set_preedit(ui, "")
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	sk.set_preedit(ui, "abcdefghijklmnopqrstuvwxyz abcdefghijklmnopqrstuvwxyz") // wraps
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	sk.blur(ui) // ends the composition
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	testing.expect_value(t, sk.get_text(ui, ta), "hello world")
+}

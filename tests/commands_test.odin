@@ -18,21 +18,26 @@ Socket_Client :: struct {
 	replies:  [dynamic]string,
 }
 
-// Connects to the app's control socket and sends each line, collecting replies.
+// Connects to the app's control socket (it may not listen yet), -1 when it never does.
 @(private = "file")
-run_client :: proc(s: ^Socket_Client) {
-	fd: posix.FD = -1
+connect_socket :: proc(path: string) -> posix.FD {
 	for _ in 0 ..< 200 {
 		addr: posix.sockaddr_un
 		addr.sun_family = .UNIX
-		for i in 0 ..< len(s.path) do addr.sun_path[i] = c.char(s.path[i])
+		for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
 		when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
-		fd = posix.socket(.UNIX, .STREAM)
-		if posix.connect(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK do break
+		fd := posix.socket(.UNIX, .STREAM)
+		if posix.connect(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK do return fd
 		posix.close(fd)
-		fd = -1
 		time.sleep(5 * time.Millisecond)
 	}
+	return -1
+}
+
+// Connects to the app's control socket and sends each line, collecting replies.
+@(private = "file")
+run_client :: proc(s: ^Socket_Client) {
+	fd := connect_socket(s.path)
 	if fd < 0 do return
 	defer posix.close(fd)
 
@@ -125,6 +130,77 @@ control_socket_answers_commands :: proc(t: ^testing.T) {
 	testing.expect(t, strings.contains(r[5], `button #dec`) && !strings.contains(r[5], `#count`))
 	testing.expect_value(t, r[6], `{"ok":true}`)
 	testing.expect_value(t, n, 1)
+}
+
+// Peers that leave early: one finishes a command and dies in the middle of the
+// next, one half-closes after its request, then a regular client ends the run.
+@(private = "file")
+Leaving_Clients :: struct {
+	using client: Socket_Client,
+	half_reply:   string,
+	half_eof:     bool, // the app closed its end after replying
+}
+
+@(private = "file")
+run_leaving_clients :: proc(l: ^Leaving_Clients) {
+	if fd := connect_socket(l.path); fd >= 0 {
+		partial := "click #inc\nclick #inc\ntree"
+		posix.send(fd, raw_data(partial), c.size_t(len(partial)), {.NOSIGNAL})
+		posix.close(fd)
+	}
+	if fd := connect_socket(l.path); fd >= 0 {
+		req := "tree\n"
+		posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
+		posix.shutdown(fd, .WR)
+		timeout := posix.timeval{tv_sec = 5} // a regression fails instead of hanging
+		posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+		got := make([dynamic]u8, context.temp_allocator)
+		for {
+			buf: [4096]u8
+			n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
+			if n < 0 do break
+			if n == 0 {
+				l.half_eof = true
+				break
+			}
+			append(&got, ..buf[:n])
+		}
+		l.half_reply = strings.clone(string(got[:]), runtime.heap_allocator())
+		posix.close(fd)
+	}
+	run_client(&l.client)
+}
+
+@(test)
+control_socket_retires_clients_that_leave :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-test-leave-%d.sock", posix.getpid())
+	ui := counter_ui({title = "T", size = {200, 100}, control = path})
+	defer sk.destroy(ui)
+
+	l := Leaving_Clients {
+		client = {path = path, requests = {`quit`}, replies = make([dynamic]string, runtime.heap_allocator())},
+	}
+	defer {
+		for r in l.replies do delete(r, runtime.heap_allocator())
+		delete(l.replies)
+		delete(l.half_reply, runtime.heap_allocator())
+	}
+	th := thread.create_and_start_with_poly_data(&l, run_leaving_clients)
+	n := counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+
+	// Both clicks arrived complete before the first client died, so they run;
+	// its half-written `tree` does not.
+	testing.expect_value(t, n, 2)
+	// A client that only stopped sending still gets its reply, and the app
+	// closes the connection afterwards.
+	testing.expect(t, strings.has_prefix(l.half_reply, `{"ok":true`) && strings.has_suffix(l.half_reply, "\n"))
+	testing.expect(t, strings.count(l.half_reply, "\n") == 1)
+	testing.expect(t, l.half_eof)
+	testing.expect_value(t, len(l.replies), 1)
+	// Neither departed client is kept (the last one may not be seen to leave yet).
+	testing.expect(t, len(ui.control.clients) <= 1)
 }
 
 @(test)

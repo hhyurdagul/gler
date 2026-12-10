@@ -68,10 +68,16 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	}
 	if family == "" do return "@font-face needs font-family"
 	if len(srcs) == 0 do return "@font-face needs a src url(...)"
+	why := make([dynamic]string, context.temp_allocator)
 	for src in srcs {
 		data, err := sys_read_file(src, context.temp_allocator)
-		if err != "" do continue
-		if add_font(ui, family, data, weight, italic, stretch) do return ""
+		if err != "" {
+			append(&why, fmt.tprintf("%s: %s", src, err))
+			continue
+		}
+		load_err := add_font_checked(ui, family, data, weight, italic, stretch)
+		if load_err == "" do return ""
+		append(&why, fmt.tprintf("%s: %s", src, load_err))
 	}
-	return fmt.tprintf("@font-face '%s': no src loads (%s)", family, strings.join(srcs[:], ", ", context.temp_allocator))
+	return fmt.tprintf("@font-face '%s': no src loads (%s)", family, strings.join(why[:], "; ", context.temp_allocator))
 }

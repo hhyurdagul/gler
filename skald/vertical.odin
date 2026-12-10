@@ -1,7 +1,6 @@
 package skald
 
 import "core:math"
-import stbtt "vendor:stb/truetype"
 
 // Vertical writing modes (writing-mode, text-orientation).
 //
@@ -508,7 +507,7 @@ upright_rune :: proc(cp: rune) -> bool {
 // whole px at `px_per_unit`, when given).
 @(private)
 vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 {
-	start := int(face.info.fontstart)
+	start := face.start
 	vhea, has_vhea := cff2_table(face.data, start, "vhea")
 	vmtx, has_vmtx := cff2_table(face.data, start, "vmtx")
 	if has_vhea && has_vmtx && len(vhea) >= 36 {
@@ -527,7 +526,7 @@ vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 
 // plus descent (an ideographic em box's 0.88), else the hhea ones'.
 @(private)
 upright_baseline :: proc(face: ^Font_Face) -> f32 {
-	if os2, ok := cff2_table(face.data, int(face.info.fontstart), "OS/2"); ok && len(os2) >= 72 {
+	if os2, ok := cff2_table(face.data, face.start, "OS/2"); ok && len(os2) >= 72 {
 		a, _ := cff2_read(os2, 68, 2)
 		d, _ := cff2_read(os2, 70, 2)
 		asc, desc := f32(i16(a)), f32(i16(d))
@@ -539,9 +538,7 @@ upright_baseline :: proc(face: ^Font_Face) -> f32 {
 // A glyph's horizontal advance in px at font units scale `k`.
 @(private)
 glyph_h_advance :: proc(face: ^Font_Face, g: u16, k: f32) -> f32 {
-	advance, lsb: i32
-	stbtt.GetGlyphHMetrics(&face.info, i32(g), &advance, &lsb)
-	return f32(advance) * k
+	return f32(face_advance(face, int(g))) * k
 }
 
 // Glyph mask `g` turned a quarter turn (`turn` 1: clockwise, 3:

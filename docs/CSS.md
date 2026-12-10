@@ -65,6 +65,11 @@ Not supported (errors): attribute selectors (nodes have no attributes),
 other pseudo-elements (`::first-line`, `::first-letter`, `::marker`...),
 other pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
 
+Nesting depth is limited: `:not()`, `:is()`, `:where()`, `:has()` and
+`:nth-child(... of ...)` may be nested 128 levels deep, past that the
+selector is an error (this also holds for selectors sent to the app by
+commands). A rule with nothing before its `{` is an "empty selector" error.
+
 ### Pseudo-elements
 
 A pseudo-element's style inherits from its node's; it counts as a type
@@ -90,6 +95,19 @@ Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a
 fallback is reported once and the declaration is skipped.
 
+A custom property is computed on the element that declares it: `var()`
+references in its value are substituted there (against the properties the
+element inherits and its own, in any order), and descendants inherit the
+result. So `:root { --accent: var(--base) }` keeps the `--base` of `:root`
+even where a descendant sets its own `--base`; that descendant gets a new
+alias by declaring `--accent` itself. Properties that refer to each other in a
+cycle (`--a: var(--b); --b: var(--a)`, or `--a: var(--a)`) are invalid, all of
+them, whatever fallbacks they have: a `var()` of one uses its fallback, or
+is an error without one, and the cycle is reported once. A substitution
+may produce at most 65 536 tokens (as in Chromium); a custom property or a
+declaration that expands past it is invalid and reported, so a chain where
+each level repeats the last cannot grow without bound.
+
 ## Nesting
 
 Style rules nest as in CSS Nesting. In a nested rule `&` is the parent's
@@ -99,6 +117,11 @@ a nested selector without `&` is relative to the parent (`> text` is
 to the parent, in order. `@media` and `@supports` nest too; declarations
 directly inside them apply to the parent rule. Rules cannot nest inside a
 pseudo-element rule (`input::placeholder { &:hover {} }`).
+
+Style rules and `@media` / `@supports` blocks nest at most 128 levels deep
+(the limit browsers use); a block past it is an error and is skipped.
+Parenthesized `@media` / `@supports` conditions are limited to 128 levels
+too.
 
 ```css
 .card {
@@ -138,7 +161,13 @@ pseudo-element rule (`input::placeholder { &:hover {} }`).
   added; rules in a false block are not checked or reported.
 - `@font-face { font-family; src; font-weight; font-style; font-stretch; font-display }`:
   adds the first `src: url(path)` that reads as a font file (like
-  `sk.add_font`; `local()` and `format()` hints are skipped). `font-weight`
+  `sk.add_font`; `local()` and `format()` hints are skipped). A file that is
+  empty, cut off or damaged (a table outside the file, `unitsPerEm` outside
+  16 to 16384, a bad `loca`, no usable `cmap`...) does not load: the next
+  `src` is tried, and when none does the rule is a style error that says why
+  for each. Supported: TrueType (`glyf`, variable with `gvar`), CFF and CFF2
+  outlines and CBDT color bitmaps in an sfnt file (a collection's first font);
+  WOFF files are not. `font-weight`
   takes one weight (a range's first), `font-style` `normal`, `italic` or
   `oblique`, `font-stretch` a keyword or percentage (a range's first);
   `font-display` has no effect. Top level only.
@@ -153,6 +182,14 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
   parent's), `rem` (the root's font size), `vw`, `vh`, `vmin`, `vmax` (1% of
   the window's width, height, smaller or larger side; a resize recomputes
   them), `%` where noted, unitless `0`.
+- Limits: lengths and numbers are clamped to ±33554431 (2^25 - 1; px, or
+  the factor of `em`/`rem`/`%`/`vw`...), the size Chromium's layout saturates
+  at, so a huge or infinite value (a very long digit string) lays out as that
+  size instead of failing. Font sizes top out at 10000px (as in Blink),
+  whatever the unit. A glyph whose bitmap would be wider or taller than 2048px
+  (text from about 2000px up, the size of the GPU's glyph atlas) is not drawn.
+  Blur sigmas are limited where noted (`filter`, `backdrop-filter`,
+  `text-shadow`).
 - Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `currentcolor`,
   `transparent`, all 148 CSS named colors (any case: `RebeccaPurple`), and
   the CSS Color 4 functions: `rgb()`/`rgba()` and `hsl()`/`hsla()` (comma or
@@ -216,9 +253,9 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mix-blend-mode` | `normal` `multiply` `screen` `overlay` `darken` `lighten` `color-dodge` `color-burn` `hard-light` `soft-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` `plus-lighter` | Blends the box (as a group) with what its stacking context painted under it. Makes a stacking context |
 | `isolation` | `auto` \| `isolate` | `isolate` makes a stacking context, so blending inside it sees only its content |
 | `will-change` | `auto` \| property names, comma-separated | Naming a property that can make a stacking context (`opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `isolation`, `mix-blend-mode`, `clip-path`, `mask`, `z-index`, `position`) makes one now; transform-like and filter names also make a containing block for absolute and fixed descendants. Other names do nothing |
-| `filter` | `none` \| functions, space-separated: `blur(length)` `brightness()` `contrast()` `grayscale()` `invert()` `opacity()` `saturate()` `sepia()` (number \| %) `hue-rotate(angle)` `drop-shadow(x y [blur] [color])` | The box and everything in it as one image, run through the functions in order (color functions on sRGB values, as Chromium does); blurs and shadows reach past the box. `blur()` and drop-shadow's blur are standard deviations. Makes a stacking context and a containing block for absolute and fixed descendants. Animatable when both lists have the same functions. `url()` (SVG filters) is an error; up to 8 functions |
+| `filter` | `none` \| functions, space-separated: `blur(length)` `brightness()` `contrast()` `grayscale()` `invert()` `opacity()` `saturate()` `sepia()` (number \| %) `hue-rotate(angle)` `drop-shadow(x y [blur] [color])` | The box and everything in it as one image, run through the functions in order (color functions on sRGB values, as Chromium does); blurs and shadows reach past the box. `blur()` and drop-shadow's blur are standard deviations, at most 532 device px (Skia's limit for blur filters; a larger value blurs by 532px, the same on the CPU and the GPU). Makes a stacking context and a containing block for absolute and fixed descendants. Animatable when both lists have the same functions. `url()` (SVG filters) is an error; up to 8 functions |
 | `backdrop-filter` | as `filter` | What is painted under the box, within its rounded border box, run through the functions (edges mirrored) and drawn under its background; the box's opacity applies to it too. Makes a stacking context and a containing block |
-| `clip-path` | `none` \| basic shape \[box\] \| box. Shapes: `inset(t [r b l] [round radii])` `rect(t r b l [round radii])` (`auto` sides) `xywh(x y w h [round radii])` `circle([r] [at position])` `ellipse([rx ry] [at position])` (radii: length \| % \| `closest-side` \| `farthest-side`) `polygon([nonzero \| evenodd,] x y, …)` `path([nonzero \| evenodd,] "svg path data")`. Box: `border-box` (default) `padding-box` `content-box` `margin-box` (`fill-box` `stroke-box` `view-box` are the border box) | The box and everything in it, as one image, cut to the shape (anti-aliased). Lengths are in the reference box: % of its width for x, of its height for y; a circle's % of its diagonal / √2; `round` % of the reference box. Path data takes every command (`M L H V C S Q T A Z`, relative too), each subpath closed. A bare box clips to its rounded shape. The pointer passes through where it clips. Makes a stacking context. `url()` (SVG clip paths) is an error |
+| `clip-path` | `none` \| basic shape \[box\] \| box. Shapes: `inset(t [r b l] [round radii])` `rect(t r b l [round radii])` (`auto` sides) `xywh(x y w h [round radii])` `circle([r] [at position])` `ellipse([rx ry] [at position])` (radii: length \| % \| `closest-side` \| `farthest-side`) `polygon([nonzero \| evenodd,] x y, …)` `path([nonzero \| evenodd,] "svg path data")`. Box: `border-box` (default) `padding-box` `content-box` `margin-box` (`fill-box` `stroke-box` `view-box` are the border box) | The box and everything in it, as one image, cut to the shape (anti-aliased). Lengths are in the reference box: % of its width for x, of its height for y; a circle's % of its diagonal / √2; `round` % of the reference box. Path data takes every command (`M L H V C S Q T A Z`, relative too), each subpath closed; after `Z` only a command may follow (a number is an error, as in CSS, where an invalid path makes the declaration invalid). A bare box clips to its rounded shape. The pointer passes through where it clips. Makes a stacking context. `url()` (SVG clip paths) is an error |
 | `mask` | layers, comma-separated: `[image] [position [/ size]] [repeat] [box [box \| no-clip]] [composite] [mode]` | Shorthand for all the `mask-*` below; a layer without a box is positioned and clipped in the border box |
 | `mask-image` | `none` \| image (as `background-image`), comma-separated | The box and everything in it, as one image, is multiplied by the mask: its layers composited bottom to top (`mask-composite`), each by its alpha or luminance (`mask-mode`). Layers place and repeat like background layers. Masks do not affect hit testing. Makes a stacking context unless every layer is `none` |
 | `mask-mode` | `match-source` \| `alpha` \| `luminance`, per layer | `match-source` is `alpha` for images and gradients; `luminance` uses the layer's luminance times its alpha |
@@ -228,7 +265,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mask-composite` | `add` (default) \| `subtract` \| `intersect` \| `exclude`, per layer | How a layer combines with the layers under it: over them, cut out of them (source-out), where both are (source-in), or either but not both (xor). The bottom layer's is unused |
 | `font` | `[style] [small-caps] [weight] [stretch keyword] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-variant-caps`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family` and resets the other `font-variant-*` longhands; `normal` resets one of the first three. The system keywords set the initial font (Inter). `bolder`/`lighter` are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
-| `font-size` | length \| % | |
+| `font-size` | length \| % | At most 10000px (see Limits under Values) |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
 | `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered nearest that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`), before matching style and weight; a variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
 | `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
@@ -263,7 +300,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
 | `text-decoration-color` | color | Defaults to `currentcolor` |
 | `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto`: a tenth of the font size; `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; drawn in whole device pixels, at least 1. Placed as Chromium does: an underline half its thickness (at least 1px) below the baseline, a line-through centered on the font's strikeout position (it can sit a pixel off Chromium's), an overline resting on the text's top. Underlines do not skip descenders (no `text-decoration-skip-ink`) |
-| `text-shadow` | `none` \| comma-separated `x y [blur] [color]` (color first or last; at most 4) | Inherited and animatable. Painted under all of the text and its decorations, the first shadow on top; the blur radius is 2 sigma. Each glyph blurs on its own, so where two glyphs' blurs overlap the shadow is a little lighter than a browser's; decorations' shadows are sharp. The color defaults to `currentcolor`, an inheriting element's own |
+| `text-shadow` | `none` \| comma-separated `x y [blur] [color]` (color first or last; at most 4) | Inherited and animatable. Painted under all of the text and its decorations, the first shadow on top; the blur radius is 2 sigma, at most 128px (sigma 64; larger values blur by that: a blurred glyph's mask grows by 3 sigma on every side, so it is bounded, and past text size the blur is nearly flat anyway). Sigmas share cached glyph masks in steps (1/8 px up to 8px, then 6%), so a transition costs a bounded number of masks. Each glyph blurs on its own, so where two glyphs' blurs overlap the shadow is a little lighter than a browser's; decorations' shadows are sharp. The color defaults to `currentcolor`, an inheriting element's own |
 | `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
 | `outline-width` | length \| `thin` `medium` `thick` | |
 | `outline-style` | `none` \| `auto` \| a `border-style` but `hidden` | Default `none`; `auto` draws solid |
@@ -345,6 +382,17 @@ cross, growth up to the limits, `fr` tracks sharing what remains (in an
 indefinite size: the largest fr their items need), then `auto` tracks
 stretched by `normal`/`stretch` content distribution. Items fill their area
 (`stretch`) unless sized or aligned by `justify-self`/`align-self`.
+Limits: a grid axis declares at most 10,000 tracks (`repeat()` counts,
+`auto-fill`/`auto-fit` repetitions and `grid-template-areas` included): a
+`repeat()` count past it is clamped, further tracks are dropped, and
+`auto-fill` stops there however small the tracks. Explicit line numbers and
+spans are clamped to 10,000 lines before line 1 and past the explicit grid
+(the clamp CSS Grid allows and Firefox applies; Chromium allows 1,000,000
+tracks). Auto-placed items still add as many implicit rows or columns as
+they need. Tracks that `grid-template-areas` makes explicit but the template
+does not define, and implicit tracks after the grid, take `grid-auto-*` in
+turn from the end of the template; implicit tracks before line 1 take them
+backwards from the last one.
 Differences from CSS: baseline alignment is start alignment; absolutely
 positioned children use the container's padding box, not a grid area;
 `subgrid` and `masonry` are not supported; grid properties do not animate.

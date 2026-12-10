@@ -7,7 +7,6 @@ import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
-import stbtt "vendor:stb/truetype"
 
 // Text shaping with kb_text_shape: ligatures, kerning and mark positioning
 // from the font's OpenType tables, and Unicode grapheme clusters for carets.
@@ -94,8 +93,7 @@ shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 	if o.vertical != 0 do o.v_unit = unit
 	if s.tab_size.unit == .Auto {
 		// A number of spaces, each as wide as it shows (spacing included).
-		advance, lsb: i32
-		stbtt.GetCodepointHMetrics(&face.info, ' ', &advance, &lsb)
+		advance := face_advance(face, face_glyph(face, ' '))
 		o.tab = s.tab_size.value * (f32(advance) + o.spacing + o.word)
 	} else {
 		o.tab = s.tab_size.value / unit
@@ -432,8 +430,7 @@ shape_run :: proc(face, run_face: ^Font_Face, sub: string, base: int, opts: Shap
 			if run_face.kind == .Variable {
 				// kb_text_shape measures the default instance: move to the
 				// face's (its GPOS adjustments kept).
-				base_adv, lsb: i32
-				stbtt.GetGlyphHMetrics(&run_face.info, i32(g.Id), &base_adv, &lsb)
+				base_adv := face_advance(run_face, int(g.Id))
 				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
 			}
 			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})

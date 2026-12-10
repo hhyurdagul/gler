@@ -617,3 +617,43 @@ solid_png :: proc(w, h: int, color: [4]u8) -> []byte {
 	chunk(&out, "IEND", nil)
 	return out[:]
 }
+
+// The builders above and the square check, for font_load_test.odin.
+
+synthetic_glyf_font :: proc(cp: rune) -> []byte {
+	return glyf_font(cp)
+}
+
+synthetic_cff2_font :: proc(cp: rune) -> []byte {
+	return cff2_font(cp)
+}
+
+synthetic_cbdt_font :: proc(cp: rune, color: [4]u8) -> []byte {
+	return cbdt_font(cp, color)
+}
+
+// The shared tables (maxp 0.5, glyph 1 maps from `cp`) plus one table, as an
+// sfnt file of `version`.
+synthetic_font_with :: proc(version: int, cp: rune, tag: string, table: []byte) -> []byte {
+	tables := base_tables(cp, 800, -200, 600, 50, false)
+	append(&tables, Table{tag, table})
+	return sfnt(version, tables[:])
+}
+
+synthetic_buf :: proc(size: int) -> [dynamic]byte {
+	return buf(size)
+}
+
+synthetic_put16 :: proc(b: ^[dynamic]byte, v: int) {
+	put16(b, v)
+}
+
+synthetic_put32 :: proc(b: ^[dynamic]byte, v: int) {
+	put32(b, v)
+}
+
+// "A" then `text`, set in Inter then `family`, shows a black square only
+// `font` has (see expect_fallback_square).
+check_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text: string) {
+	expect_fallback_square(t, family, font, text)
+}

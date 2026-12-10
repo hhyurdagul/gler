@@ -924,7 +924,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				sub = 0
 			}
 			glyph = get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur)
-			gx, gy = i32(x_floor), i32(math.round(pen_y))
+			gx, gy = i32(raster.px_floor(x_floor)), i32(raster.px_round(pen_y))
 		} else {
 			// Turned: the line runs along y, which carries the subpixel
 			// offset (down for a clockwise turn, up for counterclockwise).
@@ -935,7 +935,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				sub = 0
 			}
 			glyph = get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur, turn)
-			gx, gy = i32(math.round(pen_x)), i32(y_px)
+			gx, gy = i32(raster.px_round(pen_x)), i32(raster.px_floor(y_px))
 		}
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
@@ -971,8 +971,8 @@ color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph
 		}
 	} else if full, ok := color_glyph(ui, face_index, g, 0); ok {
 		k := size / full.strike.ppem
-		w, h := max(int(math.round(f32(full.image.w) * k)), 1), max(int(math.round(f32(full.image.h) * k)), 1)
-		cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
+		w, h := max(raster.px_round(f32(full.image.w) * k), 1), max(raster.px_round(f32(full.image.h) * k), 1)
+		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
 	}
 	ui.fonts.color_glyphs[key] = cg
 	return cg, cg.image != nil
@@ -1010,10 +1010,10 @@ downscale_image :: proc(src: ^raster.Image, w, h: int, allocator := context.allo
 // is its bitmap's alpha (text shadows).
 @(private)
 get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0, turn: u8 = 0) -> Glyph {
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = u32(blur * 8 + 0.5)}
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = glyph_blur_step(blur)}
 	if cached, ok := ui.fonts.glyphs[key]; ok do return cached
 	if key.blur > 0 {
-		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant, 0, turn), f32(key.blur) / 8, ui.allocator)
+		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant, 0, turn), glyph_blur_sigma(key.blur), ui.allocator)
 		ui.fonts.glyphs[key] = glyph
 		return glyph
 	}
@@ -1029,18 +1029,10 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 	shift := f32(sub) / 4
 	glyph: Glyph
 	switch face.kind {
-	case .Outline:
-		x0, y0, x1, y1: i32
-		stbtt.GetGlyphBitmapBoxSubpixel(&face.info, g, scale, scale, shift, 0, &x0, &y0, &x1, &y1)
-		glyph = Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
-		if glyph.w > 0 && glyph.h > 0 {
-			glyph.alpha = make([]u8, int(glyph.w * glyph.h), ui.allocator)
-			stbtt.MakeGlyphBitmapSubpixel(&face.info, raw_data(glyph.alpha), glyph.w, glyph.h, glyph.w, scale, scale, shift, 0, g)
-		}
-	case .Variable:
+	case .Glyf, .Variable:
 		glyph = rasterize_shape(gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
-	case .Cff2:
-		glyph = rasterize_shape(cff2_glyph_shape(&face.cff2, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
+	case .Cff:
+		glyph = rasterize_shape(cff2_glyph_shape(&face.cff, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
 	case .Color_Bitmap:
 		if cg, ok := color_glyph(ui, face_index, g, size); ok do glyph = color_glyph_mask(cg, size, ui.allocator)
 	}
@@ -1065,11 +1057,11 @@ rasterize_shape :: proc(verts: []stbtt.vertex, scale, shift: f32, allocator := c
 		}
 		for p in pts[:n] do lo, hi = {min(lo.x, p.x), min(lo.y, p.y)}, {max(hi.x, p.x), max(hi.y, p.y)}
 	}
-	x0, x1 := i32(math.floor(lo.x * scale + shift)), i32(math.ceil(hi.x * scale + shift))
-	y0, y1 := i32(math.floor(-hi.y * scale)), i32(math.ceil(-lo.y * scale))
+	x0, x1 := i32(raster.px_floor(lo.x * scale + shift)), i32(raster.px_ceil(hi.x * scale + shift))
+	y0, y1 := i32(raster.px_floor(-hi.y * scale)), i32(raster.px_ceil(-lo.y * scale))
 	glyph := Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
-	if glyph.w <= 0 || glyph.h <= 0 do return {}
-	glyph.alpha = make([]u8, int(glyph.w * glyph.h), allocator)
+	if !glyph_fits(int(glyph.w), int(glyph.h)) do return {}
+	glyph.alpha = make([]u8, int(glyph.w) * int(glyph.h), allocator)
 	bm := stbtt._bitmap{w = glyph.w, h = glyph.h, stride = glyph.w, pixels = raw_data(glyph.alpha)}
 	stbtt.Rasterize(&bm, 0.35, raw_data(verts), i32(len(verts)), scale, scale, shift, 0, x0, y0, true, nil)
 	return glyph
@@ -1086,12 +1078,57 @@ color_glyph_mask :: proc(cg: Color_Glyph, size: f32, allocator := context.alloca
 	return glyph
 }
 
-// A copy of a glyph's mask blurred by a Gaussian of `sigma` px, grown by
-// 3 sigma on each side (separable: rows, then columns).
+// The widest and tallest a glyph's mask gets, in px: the GPU atlas's size.
+// A glyph that would be bigger (text of about 2000px and up) is not drawn.
+MAX_GLYPH_SIDE :: ATLAS_SIZE
+
+// The widest and tallest a blurred glyph's mask grows by blurring, in px:
+// the blur is cut short (a glyph this large blurs by less) rather than the
+// mask growing.
+MAX_BLUR_SIDE :: MAX_GLYPH_SIDE / 2
+
+// The largest sigma of a text-shadow blur, in device px (a `blur radius` of
+// 128px). Past the size of text a blurred glyph is nearly flat, and each
+// glyph's mask grows by 3 sigma on every side.
+MAX_TEXT_BLUR_SIGMA :: 64
+
+@(private)
+glyph_fits :: #force_inline proc(w, h: int) -> bool {
+	return w > 0 && h > 0 && w <= MAX_GLYPH_SIDE && h <= MAX_GLYPH_SIDE
+}
+
+// Blur sigmas share cache entries: steps of 1/8 px up to 8 px, then of 6.25%,
+// so a transition cannot fill the glyph cache with a mask per frame (about 100
+// steps at most).
+@(private)
+GLYPH_BLUR_EXACT :: 8
+@(private)
+GLYPH_BLUR_RATIO :: 1.0625
+
+// The cache step (0 = sharp) of a text-shadow `sigma`, limited to MAX_TEXT_BLUR_SIGMA.
+@(private)
+glyph_blur_step :: proc(sigma: f32) -> u32 {
+	if !(sigma > 0) do return 0
+	s := min(sigma, MAX_TEXT_BLUR_SIGMA)
+	if s <= GLYPH_BLUR_EXACT do return u32(s * 8 + 0.5)
+	return GLYPH_BLUR_EXACT * 8 + u32(math.ln(s / GLYPH_BLUR_EXACT) / math.ln(f32(GLYPH_BLUR_RATIO)) + 0.5)
+}
+
+// The sigma a cache step stands for.
+@(private)
+glyph_blur_sigma :: proc(step: u32) -> f32 {
+	if step <= GLYPH_BLUR_EXACT * 8 do return f32(step) / 8
+	return GLYPH_BLUR_EXACT * math.pow(f32(GLYPH_BLUR_RATIO), f32(step - GLYPH_BLUR_EXACT * 8))
+}
+
+// A copy of a glyph's mask blurred by a Gaussian of `sigma` px (at most
+// MAX_TEXT_BLUR_SIGMA), grown by 3 sigma on each side, within MAX_BLUR_SIDE
+// (separable: rows, then columns).
 @(private)
 blur_glyph :: proc(g: Glyph, sigma: f32, allocator: runtime.Allocator) -> Glyph {
 	if g.w <= 0 || g.h <= 0 do return {}
-	r := int(math.ceil(3 * sigma))
+	gw, gh := int(g.w), int(g.h)
+	r := min(int(math.ceil(3 * sigma)), max(MAX_BLUR_SIDE - max(gw, gh), 0) / 2)
 	kernel := make([]f32, 2 * r + 1, context.temp_allocator)
 	sum: f32
 	for &k, j in kernel {
@@ -1100,7 +1137,6 @@ blur_glyph :: proc(g: Glyph, sigma: f32, allocator: runtime.Allocator) -> Glyph 
 		sum += k
 	}
 	for &k in kernel do k /= sum
-	gw, gh := int(g.w), int(g.h)
 	w, h := gw + 2 * r, gh + 2 * r
 	rows := make([]f32, w * gh, context.temp_allocator)
 	for y in 0 ..< gh do for x in 0 ..< gw {
@@ -1125,7 +1161,12 @@ slant_glyph :: proc(g: Glyph, t: f32, allocator: runtime.Allocator) -> Glyph {
 	offset :: proc(y0: i32, row: int, t: f32) -> f32 {return -(f32(y0) + f32(row) + 0.5) * t}
 	a, b := offset(g.y0, 0, t), offset(g.y0, int(g.h) - 1, t)
 	left := math.floor(min(a, b))
-	w := int(g.w) + int(math.ceil(max(a, b)) - left) + 1
+	wide := f32(g.w) + (math.ceil(max(a, b)) - left) + 1
+	if !(wide <= MAX_GLYPH_SIDE) { // also catches NaN: an extreme slant of a tall glyph
+		delete(g.alpha, allocator)
+		return {}
+	}
+	w := int(wide)
 	acc := make([]f32, w * int(g.h), context.temp_allocator)
 	for row in 0 ..< int(g.h) {
 		s := offset(g.y0, row, t) - left
@@ -1195,8 +1236,8 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	}
 	// The pixels of `b` (rounded out, within the canvas).
 	pixels :: proc(b: Rect, w, h: int) -> (x0, y0, x1, y1: int) {
-		x0, y0 = clamp(int(math.floor(b.x)), 0, w), clamp(int(math.floor(b.y)), 0, h)
-		x1, y1 = clamp(int(math.ceil(b.x + b.w)), 0, w), clamp(int(math.ceil(b.y + b.h)), 0, h)
+		x0, y0 = clamp(raster.px_floor(b.x), 0, w), clamp(raster.px_floor(b.y), 0, h)
+		x1, y1 = clamp(raster.px_ceil(b.x + b.w), 0, w), clamp(raster.px_ceil(b.y + b.h), 0, h)
 		return
 	}
 	for cmd in draw {

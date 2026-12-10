@@ -36,7 +36,7 @@ Grid_Track :: struct {
 
 // A grid-template-rows/-columns or grid-auto-* list, or a
 // grid-template-areas map (UI.grid_lists, index + 1).
-Grid_Ref :: distinct u16
+Grid_Ref :: distinct u32
 
 @(private)
 Grid_List :: struct {
@@ -77,6 +77,13 @@ Grid_Flow :: enum u8 {
 }
 Grid_Flows :: bit_set[Grid_Flow; u8]
 
+// The most tracks an axis of a grid declares (grid-template-* including
+// repeat() and auto-fill/auto-fit, and the areas map), and how far
+// explicitly placed lines and spans reach before line 1 and past the
+// explicit grid: the clamp CSS Grid allows and Firefox applies (Chromium's
+// is 1,000,000). Placement indices stay far below the i32 they are stored in.
+GRID_MAX_TRACKS :: 10000
+
 // --- storage ----------------------------------------------------------------
 
 @(private)
@@ -88,6 +95,11 @@ grid_list :: proc(ui: ^UI, ref: Grid_Ref) -> ^Grid_List {
 @(private)
 new_grid_list :: proc(ui: ^UI, l: Grid_List) -> Grid_Ref {
 	if ui.grid_lists == nil do ui.grid_lists = make([dynamic]Grid_List, ui.allocator)
+	// A value that uses var() is parsed again on every restyle: reuse an
+	// equal list instead of growing the UI's storage each time.
+	for old, k in ui.grid_lists {
+		if same_grid_list(old, l) do return Grid_Ref(k + 1)
+	}
 	clone_names :: proc(ui: ^UI, n: [][]string) -> [][]string {
 		out := make([][]string, len(n), ui.allocator)
 		for names, k in n {
@@ -105,6 +117,20 @@ new_grid_list :: proc(ui: ^UI, l: Grid_List) -> Grid_Ref {
 	for &a in c.areas do a.name = clone(a.name, ui.allocator)
 	append(&ui.grid_lists, c)
 	return Grid_Ref(len(ui.grid_lists))
+}
+
+@(private)
+same_grid_list :: proc(a, b: Grid_List) -> bool {
+	same_names :: proc(x, y: [][]string) -> bool {
+		if len(x) != len(y) do return false
+		for names, k in x do if !same_slice(names, y[k]) do return false
+		return true
+	}
+	return(
+		a.auto_at == b.auto_at && a.auto_fit == b.auto_fit && a.area_rows == b.area_rows && a.area_cols == b.area_cols &&
+		same_slice(a.tracks, b.tracks) && same_slice(a.auto_tracks, b.auto_tracks) && same_slice(a.areas, b.areas) &&
+		same_names(a.names, b.names) && same_names(a.auto_names, b.auto_names)
+	)
 }
 
 @(private)
@@ -426,8 +452,9 @@ parse_track_list :: proc(ui: ^UI, t: []css.Token, prop: string, template: bool) 
 			auto_mode := ""
 			#partial switch args[0].kind {
 			case .Number:
-				if args[0].num < 1 || args[0].num != f64(i64(args[0].num)) || args[0].num > 10000 do return 0, fmt.tprintf("repeat() count is a positive integer in '%s'", prop)
-				count = int(args[0].num)
+				// A count past the limit is clamped, as in browsers.
+				if args[0].num < 1 || args[0].num != math.floor(args[0].num) do return 0, fmt.tprintf("repeat() count is a positive integer in '%s'", prop)
+				count = int(min(args[0].num, GRID_MAX_TRACKS))
 			case .Ident:
 				if args[0].text != "auto-fill" && args[0].text != "auto-fit" do return 0, fmt.tprintf("repeat() count is an integer, auto-fill or auto-fit in '%s'", prop)
 				auto_mode = args[0].text
@@ -440,6 +467,8 @@ parse_track_list :: proc(ui: ^UI, t: []css.Token, prop: string, template: bool) 
 			r_pending := make([dynamic]string, context.temp_allocator)
 			body := args[2:]
 			j := 0
+			room := GRID_MAX_TRACKS - len(tracks) - len(auto_tracks) // tracks past the limit are dropped
+			parsed := 0
 			for j < len(body) {
 				if body[j].kind == .Open_Bracket {
 					next, err := read_names(body, j, &r_pending, prop)
@@ -450,12 +479,16 @@ parse_track_list :: proc(ui: ^UI, t: []css.Token, prop: string, template: bool) 
 				if body[j].kind == .Function && strings.equal_fold(body[j].text, "repeat") do return 0, fmt.tprintf("repeat() cannot nest in '%s'", prop)
 				tr, used, err := parse_track_size(body, j, prop)
 				if err != "" do return 0, err
-				flush_names(&r_names, &r_pending)
-				append(&r_tracks, tr)
+				parsed += 1
+				if len(r_tracks) < room {
+					flush_names(&r_names, &r_pending)
+					append(&r_tracks, tr)
+				}
 				j += used
 			}
 			flush_names(&r_names, &r_pending)
-			if len(r_tracks) == 0 do return 0, fmt.tprintf("repeat() needs tracks in '%s'", prop)
+			if parsed == 0 do return 0, fmt.tprintf("repeat() needs tracks in '%s'", prop)
+			if auto_mode != "" && len(r_tracks) == 0 do return 0, fmt.tprintf("more than %d tracks in '%s'", GRID_MAX_TRACKS, prop)
 			if auto_mode != "" {
 				if l.auto_at >= 0 do return 0, fmt.tprintf("only one auto-fill/auto-fit repeat() in '%s'", prop)
 				for tr in r_tracks {
@@ -472,14 +505,14 @@ parse_track_list :: proc(ui: ^UI, t: []css.Token, prop: string, template: bool) 
 				for s in r_names[len(r_names) - 1] do append(&pending, s)
 				names[len(names) - 1] = merge_names(names[len(names) - 1], r_names[0])
 			} else {
-				for rep in 0 ..< count {
+				reps := min(count, room / len(r_tracks)) if len(r_tracks) > 0 else 0
+				for _ in 0 ..< reps {
 					for tr, m in r_tracks {
 						for s in r_names[m] do append(&pending, s)
 						flush_names(&names, &pending)
 						append(&tracks, tr)
 					}
 					for s in r_names[len(r_names) - 1] do append(&pending, s)
-					_ = rep
 				}
 			}
 			k = close + 1
@@ -488,8 +521,10 @@ parse_track_list :: proc(ui: ^UI, t: []css.Token, prop: string, template: bool) 
 		tr, used, err := parse_track_size(t, k, prop)
 		if err != "" do return 0, err
 		if !template && (tok.kind == .Open_Bracket) do return 0, fmt.tprintf("line names are not allowed in '%s'", prop)
-		flush_names(&names, &pending)
-		append(&tracks, tr)
+		if len(tracks) + len(auto_tracks) < GRID_MAX_TRACKS {
+			flush_names(&names, &pending)
+			append(&tracks, tr)
+		}
 		k += used
 	}
 	flush_names(&names, &pending)
@@ -697,6 +732,7 @@ Grid_Axis :: struct {
 	before:    int,        // implicit tracks before line 1
 	count:     int,        // all tracks
 	areas:     int,        // tracks the areas map spans (they count as explicit)
+	template:  int,        // tracks the template defines (auto-repeat expanded)
 }
 
 // The explicit track at index k (0-based from line 1).
@@ -716,7 +752,10 @@ explicit_track :: proc(a: ^Grid_Axis, k: int) -> (Grid_Track, bool) {
 	return {}, false
 }
 
-// Track k of all (0-based from the first implicit track).
+// Track k of all (0-based from the first implicit track). Implicit tracks
+// take grid-auto-* in turn: forwards from the end of the template (also
+// the tracks only the areas map makes explicit), backwards from the last
+// one before line 1.
 @(private)
 axis_track :: proc(a: ^Grid_Axis, k: int) -> Grid_Track {
 	e := k - a.before
@@ -726,9 +765,8 @@ axis_track :: proc(a: ^Grid_Axis, k: int) -> Grid_Track {
 	auto_track := Grid_Track{min = {kind = .Auto}, max = {kind = .Auto}}
 	if a.auto_list == nil || len(a.auto_list.tracks) == 0 do return auto_track
 	n := len(a.auto_list.tracks)
-	// Implicit tracks repeat the pattern: forwards after, backwards before.
 	if e >= 0 {
-		return a.auto_list.tracks[(e - a.explicit) % n]
+		return a.auto_list.tracks[(e - a.template) % n] // e >= template: the template's own tracks returned above
 	}
 	return a.auto_list.tracks[((e % n) + n) % n]
 }
@@ -815,6 +853,16 @@ Item_Span :: struct {
 	span:       int,
 }
 
+// A definite span with its lines clamped to the grid limit.
+@(private)
+definite_span :: proc(start, end: int) -> Item_Span {
+	return {
+		start = clamp(start, -GRID_MAX_TRACKS, GRID_MAX_TRACKS),
+		end = clamp(end, 1 - GRID_MAX_TRACKS, GRID_MAX_TRACKS + 1),
+		definite = true,
+	}
+}
+
 @(private)
 item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas: ^Grid_List) -> Item_Span {
 	start, has_start := resolve_line(ui, a, s, false, area_axis, areas)
@@ -824,11 +872,11 @@ item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas
 	case has_start && has_end:
 		if end == start do end = start + 1
 		if end < start do start, end = end, start
-		return {start = start, end = end, definite = true}
+		return definite_span(start, end)
 	case has_start:
-		return {start = start, end = start + span_of(e), definite = true}
+		return definite_span(start, start + span_of(e))
 	case has_end:
-		return {start = end - span_of(s), end = end, definite = true}
+		return definite_span(end - span_of(s), end)
 	}
 	return {span = max(span_of(s) if s.kind == .Span else span_of(e), 1)}
 }
@@ -840,17 +888,7 @@ item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas
 grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 	s := &ui.nodes[i].style
 	areas := grid_list(ui, s.grid_areas)
-	for axis in 0 ..< 2 {
-		a := &axes[axis]
-		a.list = grid_list(ui, s.grid_template[axis])
-		a.auto_list = grid_list(ui, s.grid_auto[axis])
-		if a.list != nil {
-			a.explicit = len(a.list.tracks)
-			if a.list.auto_at >= 0 do a.repeats = auto_repeats(ui, s, a.list, axis, size[axis])
-			a.explicit += len(a.list.auto_tracks) * a.repeats
-		}
-		if areas != nil do a.explicit = max(a.explicit, areas.area_cols if axis == 0 else areas.area_rows)
-	}
+	for axis in 0 ..< 2 do axes[axis] = init_axis(ui, s, areas, axis, size[axis])
 
 	Item :: struct {
 		node:  u32,
@@ -885,23 +923,31 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 	width := hi[cross] - lo[cross]
 	for it in items do if !it.sp[cross].definite do width = max(width, it.sp[cross].span)
 
-	// Occupancy, `width` cells per line of `along`.
+	// Occupancy: per line of `along`, the runs of occupied cross cells. It
+	// grows with the cells' lines and runs, not along x cross, so a few huge
+	// spans in a sparse grid stay cheap.
 	Grid_Cells :: struct {
 		width: int,
-		used:  [dynamic]bool,
+		rows:  [dynamic][dynamic][2]i32,
 	}
-	cells := Grid_Cells{width = width, used = make([dynamic]bool, context.temp_allocator)}
-	occupied :: proc(g: ^Grid_Cells, a0, a1, c0, c1: int) -> bool {
-		for a in a0 ..< a1 do for c in c0 ..< c1 {
-			k := a * g.width + c
-			if k < len(g.used) && g.used[k] do return true
+	cells := Grid_Cells{width = width, rows = make([dynamic][dynamic][2]i32, context.temp_allocator)}
+	// The cross cells [c0, c1) of lines [a0, a1) are free, or hit: the end of
+	// the furthest run they overlap (no start before it fits) and the last
+	// line it is on (no start line up to there fits).
+	blocked :: proc(g: ^Grid_Cells, a0, a1, c0, c1: int) -> (end, row: int, hit: bool) {
+		for a in a0 ..< min(a1, len(g.rows)) {
+			for run in g.rows[a] {
+				if int(run[0]) < c1 && int(run[1]) > c0 {
+					end = max(end, int(run[1]))
+					row, hit = a, true
+				}
+			}
 		}
-		return false
+		return
 	}
 	mark :: proc(g: ^Grid_Cells, a0, a1, c0, c1: int) {
-		need := a1 * g.width
-		if need > len(g.used) do resize(&g.used, need)
-		for a in a0 ..< a1 do for c in c0 ..< c1 do g.used[a * g.width + c] = true
+		for len(g.rows) < a1 do append(&g.rows, make([dynamic][2]i32, context.temp_allocator))
+		for a in a0 ..< a1 do append(&g.rows[a], [2]i32{i32(c0), i32(c1)})
 	}
 	// 0-based track index on each axis.
 	idx :: proc(axes: ^[2]Grid_Axis, axis, line: int) -> int {return line - 1 + axes[axis].before}
@@ -927,11 +973,12 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 		a0, a1 := idx(&axes, along, it.sp[along].start), idx(&axes, along, it.sp[along].end)
 		span := it.sp[cross].span
 		c := 0 if dense else row_cursor[a0]
-		for c + span <= cells.width && occupied(&cells, a0, a1, c, c + span) do c += 1
-		if c + span > cells.width {
-			// Grow the grid's width (an implicit track after).
-			grow_width(&cells, c + span)
+		for c + span <= cells.width {
+			end, _, hit := blocked(&cells, a0, a1, c, c + span)
+			if !hit do break
+			c = end
 		}
+		cells.width = max(cells.width, c + span) // an implicit track after
 		mark(&cells, a0, a1, c, c + span)
 		set_area(&area[k], along, cross, a0, a1, c, c + span)
 		row_cursor[a0] = c + span
@@ -948,7 +995,11 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 			} else if c0 < cur_c {
 				cur_a += 1
 			}
-			for occupied(&cells, cur_a, cur_a + a_span, c0, c1) do cur_a += 1
+			for {
+				_, row, hit := blocked(&cells, cur_a, cur_a + a_span, c0, c1)
+				if !hit do break
+				cur_a = row + 1
+			}
 			mark(&cells, cur_a, cur_a + a_span, c0, c1)
 			set_area(&area[k], along, cross, cur_a, cur_a + a_span, c0, c1)
 			cur_c = c0 // the cursor stays at the item's start column
@@ -961,8 +1012,9 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 					cur_c = 0
 					continue
 				}
-				if !occupied(&cells, cur_a, cur_a + a_span, cur_c, cur_c + c_span) do break
-				cur_c += 1
+				end, _, hit := blocked(&cells, cur_a, cur_a + a_span, cur_c, cur_c + c_span)
+				if !hit do break
+				cur_c = end
 			}
 			mark(&cells, cur_a, cur_a + a_span, cur_c, cur_c + c_span)
 			set_area(&area[k], along, cross, cur_a, cur_a + a_span, cur_c, cur_c + c_span)
@@ -977,20 +1029,27 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 		for axis in 0 ..< 2 do axes[axis].count = max(axes[axis].count, ar[axis][1])
 	}
 	for it, k in items {
-		ui.nodes[it.node].grid_area = {{i16(area[k][0][0]), i16(area[k][0][1])}, {i16(area[k][1][0]), i16(area[k][1][1])}}
+		ui.nodes[it.node].grid_area = {{i32(area[k][0][0]), i32(area[k][0][1])}, {i32(area[k][1][0]), i32(area[k][1][1])}}
 	}
 	return axes
 }
 
+// A grid axis's tracks for a container with the content size `size` (-1:
+// indefinite) along it: the template with auto-repeat expanded, grown by
+// the areas map.
 @(private)
-grow_width :: proc(g: ^$T, width: int) {
-	if width <= g.width do return
-	used := make([dynamic]bool, context.temp_allocator)
-	lines := (len(g.used) + g.width - 1) / max(g.width, 1)
-	resize(&used, lines * width)
-	for a in 0 ..< lines do for c in 0 ..< g.width do used[a * width + c] = g.used[a * g.width + c]
-	g.used = used
-	g.width = width
+init_axis :: proc(ui: ^UI, s: ^Style, areas: ^Grid_List, axis: int, size: f32) -> (a: Grid_Axis) {
+	a.list = grid_list(ui, s.grid_template[axis])
+	a.auto_list = grid_list(ui, s.grid_auto[axis])
+	if a.list != nil {
+		a.template = len(a.list.tracks)
+		if a.list.auto_at >= 0 do a.repeats = auto_repeats(ui, s, a.list, axis, size)
+		a.template += len(a.list.auto_tracks) * a.repeats
+	}
+	a.explicit = a.template
+	if areas != nil do a.explicit = max(a.explicit, areas.area_cols if axis == 0 else areas.area_rows)
+	a.explicit = min(a.explicit, GRID_MAX_TRACKS)
+	return
 }
 
 // How many times repeat(auto-fill/auto-fit) repeats: as many as fit the
@@ -1031,8 +1090,12 @@ auto_repeats :: proc(ui: ^UI, s: ^Style, l: ^Grid_List, axis: int, avail: f32) -
 	rep_gaps := gap * f32(len(l.auto_tracks))
 	if rep + rep_gaps <= 0 do return 1
 	free := room - others - gap * f32(max(n_others, 0))
-	n := int(math.floor((free + gap) / (rep + rep_gaps)))
-	return max(n, 1)
+	// As many as fit, at most what the track limit leaves (also guards a
+	// huge or non-finite quotient).
+	most := max((GRID_MAX_TRACKS - len(l.tracks)) / len(l.auto_tracks), 1)
+	n := math.floor((free + gap) / (rep + rep_gaps))
+	if !(n < f32(most)) do return most
+	return max(int(n), 1)
 }
 
 // --- track sizing -----------------------------------------------------------
@@ -1282,7 +1345,7 @@ measure_grid :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 			if ui.nodes[c].style.display != .None do measure(ui, c, 0)
 		}
 		axes := grid_place(ui, i, {-1, -1})
-		ui.nodes[i].grid_tracks = {i16(axes[0].count), i16(axes[1].count)}
+		ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
 		ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
 		return track_total(ui, i, 0, &axes[0], -1, false), track_total(ui, i, 0, &axes[0], -1, true)
 	}
@@ -1301,16 +1364,8 @@ grid_axes :: proc(ui: ^UI, i: u32) -> (axes: [2]Grid_Axis) {
 	content := [2]f32{max(0, r.w - edge_sum(s).x), max(0, r.h - edge_sum(s).y)}
 	areas := grid_list(ui, s.grid_areas)
 	for axis in 0 ..< 2 {
-		a := &axes[axis]
-		a.list = grid_list(ui, s.grid_template[axis])
-		a.auto_list = grid_list(ui, s.grid_auto[axis])
-		if a.list != nil {
-			a.explicit = len(a.list.tracks)
-			if a.list.auto_at >= 0 do a.repeats = auto_repeats(ui, s, a.list, axis, content[axis] if axis == 0 else -1)
-			a.explicit += len(a.list.auto_tracks) * a.repeats
-		}
-		if areas != nil do a.explicit = max(a.explicit, areas.area_cols if axis == 0 else areas.area_rows)
-		a.count = int(ui.nodes[i].grid_tracks[axis])
+		axes[axis] = init_axis(ui, s, areas, axis, content[axis] if axis == 0 else -1)
+		axes[axis].count = int(ui.nodes[i].grid_tracks[axis])
 	}
 	// Implicit tracks before: whatever placement found (count - explicit - after).
 	for axis in 0 ..< 2 do axes[axis].before = ui.nodes[i].grid_before[axis]
@@ -1344,7 +1399,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	axes: [2]Grid_Axis
 	if axis == 0 {
 		axes = grid_place(ui, i, {avail, -1})
-		ui.nodes[i].grid_tracks = {i16(axes[0].count), i16(axes[1].count)}
+		ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
 		ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
 	} else {
 		axes = grid_axes(ui, i)

@@ -264,7 +264,13 @@ parse_in_parens :: proc(p: ^Parser, raw: []Token, media: bool, after_not: bool) 
 	if t.kind == .Function {
 		name := ascii_lower(t.text)
 		if !media && name == "selector" {
+			if p.depth >= MAX_NESTING_DEPTH {
+				error_at(p, t, "'selector(' is nested too deeply (at most %d levels)", MAX_NESTING_DEPTH)
+				return nil, false
+			}
+			p.depth += 1
 			sels, ok := parse_selector_list(p, inner)
+			p.depth -= 1
 			if !ok do return nil, false
 			c := new(Cond)
 			c^ = Cond{kind = .Supports_Selector, selectors = sels, line = t.line, col = t.col}
@@ -285,7 +291,14 @@ parse_in_parens :: proc(p: ^Parser, raw: []Token, media: bool, after_not: bool) 
 	}
 	// A nested condition: `((a) and (b))`, `(not (a))`.
 	if inner[0].kind == .Open_Paren || inner[0].kind == .Function || (inner[0].kind == .Ident && ascii_lower(inner[0].text) == "not" && len(inner) > 1) {
-		return parse_condition(p, inner, media)
+		if p.depth >= MAX_NESTING_DEPTH {
+			error_at(p, t, "conditions are nested too deeply (at most %d levels)", MAX_NESTING_DEPTH)
+			return nil, false
+		}
+		p.depth += 1
+		cond, ok := parse_condition(p, inner, media)
+		p.depth -= 1
+		return cond, ok
 	}
 	if !media do return parse_supports_decl(p, inner)
 	return parse_feature(p, inner)

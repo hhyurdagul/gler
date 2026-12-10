@@ -1,5 +1,6 @@
 package skald
 
+import "core:math"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -240,11 +241,17 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	}
 	para := text[p0:p1]
 	n := len(para)
-	ex := para_edges(ui, face, scale, opts, text, p0, p1, runs) // px from ex_from
-	ex_from := 0
-	// Tab stops count from a line's start, as it paints: with tabs, each
-	// line measures from its own start.
+	// Tab stops count from a line's start, as it paints. Plain text shapes
+	// once without them and each line adds its stops over its own span (cost
+	// linear in the text); runs shape per run, so a line starting after the
+	// paragraph's start reshapes its suffix.
 	tabs := strings.index_byte(para, '\t') >= 0
+	line_tabs := tabs && runs == nil && opts.tab > 0
+	shape_opts := opts
+	if line_tabs do shape_opts.tab = 0
+	ex := para_edges(ui, face, scale, shape_opts, text, p0, p1, runs) // px from ex_from
+	ex_from := 0
+	tab_px := opts.tab * scale
 	bounds := grapheme_bounds(ui, para)
 	breaks := line_breaks(ui, para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
@@ -252,7 +259,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	line_start := 0
 	outer: for line_start < n {
 		width := full_width - (indent if line_start == 0 else 0)
-		if tabs && line_start > 0 {
+		if tabs && !line_tabs && line_start > 0 {
 			ex, ex_from = para_edges(ui, face, scale, opts, text, p0 + line_start, p1, runs), line_start
 		}
 		base := ex[line_start - ex_from]
@@ -261,6 +268,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 		brk_ink: f32   // the line's width if it ended there
 		brk_hyph: bool // that break hyphenates
 		off := line_start
+		extra: f32 // the tabs' growth since the line start
 		for off < n {
 			if off > line_start {
 				if breaks[off] {
@@ -275,7 +283,12 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				off = next // spaces never overflow: they hang
 				continue
 			}
-			right := ex[next - ex_from] - base
+			if line_tabs && para[off] == '\t' {
+				at := ex[off] - base + extra
+				stop := (math.floor(at / tab_px + 0.001) + 1) * tab_px
+				extra += (stop - at) - (ex[next] - ex[off])
+			}
+			right := ex[next - ex_from] - base + extra
 			if right > width + 0.01 && off > line_start {
 				if brk > line_start {
 					append(out, Line{i32(p0 + line_start), i32(p0 + brk), brk_ink, brk_hyph})

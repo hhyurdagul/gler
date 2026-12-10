@@ -177,6 +177,14 @@ Selector :: struct {
 	text:           string,
 }
 
+// Deepest nesting the parser accepts; past it the block or selector is
+// reported as an error instead of recursing further. Rules: style rules and
+// @media / @supports blocks inside each other (browsers allow the same 128).
+// Selectors and conditions: `:not(`/`:is(`/`:where(`/`:has(`/`:nth-child(... of`
+// inside each other, and parenthesized @media / @supports conditions.
+MAX_RULE_DEPTH :: 128
+MAX_NESTING_DEPTH :: 128
+
 // Parses `source` into rules. Everything, including a copy of the source, is
 // owned by the returned stylesheet; free it with `destroy`.
 // Invalid rules and declarations are dropped and reported in `errors`.
@@ -270,6 +278,11 @@ parse_style_rule :: proc(p: ^Parser, parent: []Selector, depth: int) {
 		if cur(p).kind == .Semicolon do p.i += 1
 		return
 	}
+	if depth >= MAX_RULE_DEPTH {
+		error_at(p, p.toks[start], "rules are nested too deeply (at most %d levels)", MAX_RULE_DEPTH)
+		skip_block(p)
+		return
+	}
 	if parent != nil {
 		for s in parent do if s.pseudo_element != .None {
 			error_at(p, p.toks[start], "rules cannot nest inside a pseudo-element ('%s')", s.text)
@@ -349,6 +362,11 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 			skip_block(p)
 			return
 		}
+		if depth >= MAX_RULE_DEPTH {
+			error_at(p, t, "rules are nested too deeply (at most %d levels)", MAX_RULE_DEPTH)
+			skip_block(p)
+			return
+		}
 		c := new(Condition)
 		c^ = Condition{media = name == "media", root = root, line = t.line, col = t.col}
 		if len(prelude) > 0 do c.text = p.src[prelude[0].pos:prelude[len(prelude) - 1].end]
@@ -409,6 +427,7 @@ Parser :: struct {
 	font_faces: [dynamic]Font_Face,
 	conds:      [dynamic]^Condition, // the @media / @supports blocks open now
 	nest:       []Selector,          // the parent rule's selectors while parsing a nested one (`&`)
+	depth:      int,                 // selector / condition nesting being parsed now (MAX_NESTING_DEPTH)
 }
 
 @(private)
@@ -706,7 +725,8 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false, nested
 		part := trim_ws(toks[start:i])
 		start = i + 1
 		if len(part) == 0 {
-			at := toks[i] if i < len(toks) else toks[max(i - 1, 0)]
+			// An empty list has no token of its own: the one after it (the '{').
+			at := toks[i] if i < len(toks) else toks[i - 1] if i > 0 else cur(p)
 			error_at(p, at, "empty selector")
 			ok = false
 			continue
@@ -843,6 +863,10 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 					error_at(p, toks[i + 1], "unsupported pseudo-class ':%s()'", toks[i + 1].text)
 					return {}, false
 				}
+				if p.depth >= MAX_NESTING_DEPTH {
+					error_at(p, toks[i + 1], "':%s(' is nested too deeply (at most %d levels)", fname, MAX_NESTING_DEPTH)
+					return {}, false
+				}
 				close := matching_paren(toks, i + 1)
 				if close < 0 {
 					error_at(p, toks[i + 1], "unclosed ':%s('", fname)
@@ -855,7 +879,9 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 				}
 				switch fn.kind {
 				case .Not, .Is, .Where, .Has:
+					p.depth += 1
 					list, list_ok := parse_selector_list(p, args, fn.kind == .Has)
+					p.depth -= 1
 					if !list_ok do return {}, false
 					for a in list do if a.pseudo_element != .None {
 						error_at(p, toks[i + 1], "pseudo-elements cannot be inside ':%s()'", fname)
@@ -883,7 +909,9 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 							error_at(p, args[of_at], "expected ':%s(An+B of <selectors>)'", fname)
 							return {}, false
 						}
+						p.depth += 1
 						list, list_ok := parse_selector_list(p, rest)
+						p.depth -= 1
 						if !list_ok do return {}, false
 						fn.args = list
 						add_max(list, &ids, &cls, &types)

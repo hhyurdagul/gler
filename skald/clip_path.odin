@@ -82,6 +82,14 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 		if err := parse_basic_shape(c, &sh); err != "" do return err
 		have_shape = true
 	}
+	// A value that uses var() is parsed again on every restyle: reuse an
+	// equal shape instead of growing the UI's storage each time.
+	for old, k in ui.clip_shapes {
+		if same_clip_shape(old, sh) {
+			append(out, Prop_Value{.Clip_Path, Clip_Ref(k + 1)})
+			return ""
+		}
+	}
 	owned := sh
 	owned.points = clone_slice(sh.points, ui.allocator)
 	owned.edges = clone_slice(sh.edges, ui.allocator)
@@ -89,6 +97,14 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 	append(&ui.clip_shapes, owned)
 	append(out, Prop_Value{.Clip_Path, Clip_Ref(len(ui.clip_shapes))})
 	return ""
+}
+
+@(private)
+same_clip_shape :: proc(a, b: Clip_Shape) -> bool {
+	return(
+		a.kind == b.kind && a.box == b.box && a.v == b.v && a.radius == b.radius && a.at == b.at && a.evenodd == b.evenodd &&
+		same_slice(a.points, b.points) && same_slice(a.edges, b.edges)
+	)
 }
 
 @(private)
@@ -272,6 +288,10 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 			i += 1
 		} else if cmd == 0 {
 			return nil, "path data must start with a command"
+		} else if cmd == 'Z' || cmd == 'z' {
+			// Z takes no numbers, so nothing can repeat it (the grammar wants a
+			// command next); without this the loop would never consume them.
+			return nil, "path data: a number after 'Z' (a new subpath starts with 'M')"
 		} else if cmd == 'M' {
 			cmd = 'L' // numbers after M are lines
 		} else if cmd == 'm' {

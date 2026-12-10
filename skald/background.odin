@@ -118,6 +118,15 @@ Bg_List :: struct {
 @(private)
 new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
 	if ui.bg_lists == nil do ui.bg_lists = make([dynamic]Bg_List, ui.allocator)
+	// A value that uses var() is parsed again on every restyle: reuse an
+	// equal list instead of growing the UI's storage each time.
+	for l, k in ui.bg_lists {
+		if same_slice(l.sizes, list.sizes) && same_slice(l.positions, list.positions) && same_slice(l.repeats, list.repeats) &&
+		   same_slice(l.boxes, list.boxes) && same_slice(l.attachments, list.attachments) && same_slice(l.modes, list.modes) &&
+		   same_images(l.images, list.images) {
+			return Bg_Ref(k + 1)
+		}
+	}
 	l := Bg_List {
 		images      = clone_slice(list.images, ui.allocator),
 		sizes       = clone_slice(list.sizes, ui.allocator),
@@ -133,6 +142,17 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
 	}
 	append(&ui.bg_lists, l)
 	return Bg_Ref(len(ui.bg_lists))
+}
+
+@(private)
+same_images :: proc(a, b: []Bg_Image) -> bool {
+	if len(a) != len(b) do return false
+	for x, k in a {
+		y := b[k]
+		if x.kind != y.kind || x.repeating != y.repeating || x.url != y.url || x.angle != y.angle || x.corner != y.corner do return false
+		if x.circle != y.circle || x.extent != y.extent || x.radii != y.radii || x.at != y.at || !same_slice(x.stops, y.stops) do return false
+	}
+	return true
 }
 
 @(private)
@@ -765,13 +785,13 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 	switch l.unit {
 	case .Auto:    return 0
 	case .Px:      return l.value
-	case .Percent: return l.value * ref / 100
-	case .Em:      return l.value * fs
-	case .Rem:     return l.value * ui.units.root_font
-	case .Vw:      return l.value * ui.size.x / 100
-	case .Vh:      return l.value * ui.size.y / 100
-	case .Vmin:    return l.value * min(ui.size.x, ui.size.y) / 100
-	case .Vmax:    return l.value * max(ui.size.x, ui.size.y) / 100
+	case .Percent: return clamp_length(l.value * ref / 100)
+	case .Em:      return em_px(l.value, fs)
+	case .Rem:     return em_px(l.value, ui.units.root_font)
+	case .Vw:      return clamp_length(l.value * ui.size.x / 100)
+	case .Vh:      return clamp_length(l.value * ui.size.y / 100)
+	case .Vmin:    return clamp_length(l.value * min(ui.size.x, ui.size.y) / 100)
+	case .Vmax:    return clamp_length(l.value * max(ui.size.x, ui.size.y) / 100)
 	}
 	return 0
 }

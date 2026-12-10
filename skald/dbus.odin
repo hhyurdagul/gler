@@ -322,7 +322,6 @@ dbus_parse :: proc(data: []u8, m: ^Dbus_Message) -> int {
 			case 7: m.sender = s
 			}
 		case:
-			if dbus_sig_len(sig) != len(sig) do r.ok = false
 			dbus_r_skip(&r, sig)
 		}
 	}
@@ -639,10 +638,13 @@ dbus_r_number :: proc(r: ^Dbus_Reader, sig: string) -> f64 {
 	return 0
 }
 
-// Skips one value of the single complete type `sig`.
+// Skips one value of the single complete type `sig`. `sig` comes off the
+// wire: it is checked once here, so the container cases below only ever see
+// well-formed signatures (`depth` > 0 are pieces of one that was checked).
 @(private)
 dbus_r_skip :: proc(r: ^Dbus_Reader, sig: string, depth := 0) {
-	if sig == "" || depth > 64 {
+	if !r.ok do return
+	if sig == "" || depth > 64 || (depth == 0 && dbus_sig_len(sig) != len(sig)) {
 		r.ok = false
 		return
 	}

@@ -1,7 +1,6 @@
 package skald
 
 import "core:strings"
-import stbtt "vendor:stb/truetype"
 import kbts "vendor:kb_text_shape"
 
 // The bundled Inter weights carry no TrueType hinting (stb_truetype never
@@ -18,17 +17,21 @@ inter_bold := #load("../assets/fonts/Inter-Bold.ttf")
 
 @(private)
 Face_Kind :: enum u8 {
-	Outline,      // TrueType or CFF outlines (stb_truetype)
+	Glyf,         // static TrueType outlines (font_gvar.odin's reader, no variations)
 	Variable,     // TrueType outlines with gvar variations, at `coords` (font_gvar.odin)
-	Cff2,         // CFF2 outlines at `coords` (font_cff2.odin)
+	Cff,          // CFF or CFF2 outlines, at `coords` for CFF2 (font_cff2.odin)
 	Color_Bitmap, // CBDT color bitmaps (font_cbdt.odin)
 }
 
 @(private)
 Font_Face :: struct {
-	info:      stbtt.fontinfo, // cmap and metrics for every kind
 	kind:      Face_Kind,
-	cff2:      Cff2,
+	cff:       Cff2,
+	start:     int, // the font's table directory in `data` (a collection's first font)
+	cmap:      []byte, // codepoint subtable to the end of 'cmap' (sfnt.odin)
+	hmtx:      []byte,
+	h_metrics: int, // hhea.numberOfHMetrics
+	glyphs:    int, // maxp.numGlyphs
 	gvar:      Gvar,
 	coords:    []f32, // variation coordinates (normalized) for `weight`
 	cbdt:      Cbdt,
@@ -94,14 +97,20 @@ Glyph :: struct {
 // `stretch` (percent) is the face's width for font-stretch; a variable font
 // is instanced at `weight` and `stretch`.
 add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, italic := false, stretch: f32 = 100) -> bool {
+	return add_font_checked(ui, family, data, weight, italic, stretch) == ""
+}
+
+// `add_font`, returning why the font did not load ("" when it did).
+@(private)
+add_font_checked :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic: bool, stretch: f32) -> string {
 	owned := make([]byte, len(data), ui.allocator)
 	copy(owned, data)
-	if !add_face(ui, family, owned, weight, italic, true, stretch) {
+	if err := add_face(ui, family, owned, weight, italic, true, stretch); err != "" {
 		delete(owned, ui.allocator)
-		return false
+		return err
 	}
 	ui.dirty = DIRTY_ALL
-	return true
+	return ""
 }
 
 @(private)
@@ -114,9 +123,9 @@ fonts_init :: proc(ui: ^UI) {
 	append(&f.lists, Font_List{count = 1}) // the initial font-family: Inter
 	f.feature_lists = make([dynamic]Feature_List, ui.allocator)
 	append(&f.feature_lists, Feature_List{})
-	ok := add_face(ui, "Inter", inter_regular, 400, false, false)
-	ok &&= add_face(ui, "Inter", inter_semibold, 600, false, false)
-	ok &&= add_face(ui, "Inter", inter_bold, 700, false, false)
+	ok := add_face(ui, "Inter", inter_regular, 400, false, false) == ""
+	ok &&= add_face(ui, "Inter", inter_semibold, 600, false, false) == ""
+	ok &&= add_face(ui, "Inter", inter_bold, 700, false, false) == ""
 	assert(ok, "skald: bundled fonts failed to load")
 }
 
@@ -156,61 +165,84 @@ fonts_destroy :: proc(ui: ^UI) {
 }
 
 @(private)
-add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100) -> bool {
-	face, ok := load_face(data, weight, italic, owned, stretch, ui.allocator)
-	if !ok do return false
+add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100) -> (err: string) {
+	face, load_err := load_face(data, weight, italic, owned, stretch, ui.allocator)
+	if load_err != "" do return load_err
 	face_index := register_face(ui, face)
 	if face_index < 0 {
+		delete(face.coords, ui.allocator)
 		kb_free(face.shaper)
-		return false
+		return "too many fonts are loaded"
 	}
 	for &fam in ui.fonts.families {
 		if strings.equal_fold(fam.name, family) {
 			append(&fam.faces, face_index)
-			return true
+			return ""
 		}
 	}
 	fam := Font_Family{name = clone(family, ui.allocator), faces = make([dynamic]int, ui.allocator)}
 	append(&fam.faces, face_index)
 	append(&ui.fonts.families, fam)
-	return true
+	return ""
 }
 
-// A face from font data (the first font of a collection): TrueType and CFF
-// outlines through stb_truetype (variable TrueType fonts at `weight`), CFF2
-// outlines (variable fonts at `weight`), or CBDT color bitmaps.
+// A face from font data (the first font of a collection), after `sfnt_parse`
+// has checked it: TrueType outlines (variable fonts at `weight`), CFF
+// outlines, CFF2 outlines (variable fonts at `weight`), or CBDT color
+// bitmaps. A font that does not load gives `err` (temp-allocated), the face
+// owning nothing.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator) -> (face: Font_Face, ok: bool) {
-	face = Font_Face{data = data, owned = owned, weight = weight, italic = italic, stretch = stretch}
-	offset := stbtt.GetFontOffsetForIndex(raw_data(data), 0)
-	if offset < 0 do return
-	if stbtt.InitFont(&face.info, raw_data(data), offset) {
-		if gv, has := gvar_init(data, int(offset)); has {
-			if coords := variation_coords(data, int(offset), f32(weight), stretch, allocator); coords != nil {
+load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator) -> (face: Font_Face, err: string) {
+	s, parse_err := sfnt_parse(data)
+	if parse_err != "" do return face, parse_err
+	face = Font_Face {
+		data      = data,
+		owned     = owned,
+		weight    = weight,
+		italic    = italic,
+		stretch   = stretch,
+		start     = s.start,
+		cmap      = s.cmap,
+		hmtx      = s.tables[.Hmtx],
+		h_metrics = s.h_metrics,
+		glyphs    = s.glyphs,
+		ascent    = f32(s.ascent),
+		descent   = f32(s.descent),
+		line_gap  = f32(s.line_gap),
+		em_scale  = 1 / f32(s.upem),
+	}
+	switch {
+	case .Glyf in s.has:
+		face.kind = .Glyf
+		face.gvar = Gvar{glyf = s.tables[.Glyf], loca = s.tables[.Loca], long_loca = s.long_loca, glyphs = s.glyphs}
+		if gv, has := gvar_init(data, s.start); has {
+			if coords := variation_coords(data, s.start, f32(weight), stretch, allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
 			}
 		}
-	} else {
-		tables := bare_font_info(&face.info, data, int(offset)) or_return
-		switch {
-		case tables.cff2 != nil:
-			face.cff2 = cff2_init(tables.cff2) or_return
-			face.coords = variation_coords(data, int(offset), f32(weight), stretch, allocator)
-			face.kind = .Cff2
-		case tables.cblc != nil && tables.cbdt != nil:
-			face.cbdt = cbdt_init(tables.cblc, tables.cbdt) or_return
-			face.kind = .Color_Bitmap
-		case:
-			return
-		}
+	case .Cff in s.has:
+		ok: bool
+		face.cff, ok = cff1_init(s.tables[.Cff])
+		if !ok do return face, "table 'CFF ' is damaged"
+		face.kind = .Cff
+	case .Cff2 in s.has:
+		ok: bool
+		face.cff, ok = cff2_init(s.tables[.Cff2])
+		if !ok do return face, "table 'CFF2' is damaged"
+		face.coords = variation_coords(data, s.start, f32(weight), stretch, allocator)
+		face.kind = .Cff
+	case:
+		ok: bool
+		face.cbdt, ok = cbdt_init(s.tables[.Cblc], s.tables[.Cbdt])
+		if !ok do return face, "tables 'CBLC' and 'CBDT' are damaged"
+		face.kind = .Color_Bitmap
 	}
-	asc, desc, gap: i32
-	stbtt.GetFontVMetrics(&face.info, &asc, &desc, &gap)
-	face.ascent, face.descent, face.line_gap = f32(asc), f32(desc), f32(gap)
-	face.em_scale = stbtt.ScaleForMappingEmToPixels(&face.info, 1)
-	line_metrics(&face, int(offset))
-	if !shaper_init(&face) do return
-	return face, true
+	line_metrics(&face, s.start)
+	if !shaper_init(&face) {
+		delete(face.coords, allocator)
+		return face, "the text shaper cannot read the font"
+	}
+	return face, ""
 }
 
 // Faces never move (pointers to them are held while shaping loads fallback
@@ -228,47 +260,6 @@ register_face :: proc(ui: ^UI, face: Font_Face) -> int {
 	append(&f.faces, face)
 	f.faces[len(f.faces) - 1].index = len(f.faces) - 1
 	return len(f.faces) - 1
-}
-
-@(private)
-Font_Tables :: struct {
-	cff2, cblc, cbdt: []byte,
-}
-
-// stb_truetype's font info for what it reads without outlines (cmap,
-// metrics), for fonts whose glyphs it cannot draw; their outline tables.
-// Its glyph lookups find no glyph data (index-to-loc format 2).
-@(private)
-bare_font_info :: proc(info: ^stbtt.fontinfo, data: []byte, start: int) -> (tables: Font_Tables, ok: bool) {
-	if start + 12 > len(data) do return
-	n := int(be16(data, start + 4))
-	if start + 12 + 16 * n > len(data) do return
-	cmap: int
-	info^ = {data = raw_data(data), fontstart = i32(start), indexToLocFormat = 2}
-	for k in 0 ..< n {
-		rec := start + 12 + 16 * k
-		at, size := int(be32(data, rec + 8)), int(be32(data, rec + 12))
-		if at + size > len(data) do continue
-		switch string(data[rec:][:4]) {
-		case "cmap": cmap = at
-		case "head": info.head = i32(at)
-		case "hhea": info.hhea = i32(at)
-		case "hmtx": info.hmtx = i32(at)
-		case "maxp": if size >= 6 do info.numGlyphs = i32(be16(data, at + 4))
-		case "CFF2": tables.cff2 = data[at:][:size]
-		case "CBLC": tables.cblc = data[at:][:size]
-		case "CBDT": tables.cbdt = data[at:][:size]
-		}
-	}
-	if cmap == 0 || info.head == 0 || info.hhea == 0 || info.hmtx == 0 || cmap + 4 > len(data) do return
-	// The Unicode subtable, as stb_truetype picks it.
-	for k in 0 ..< int(be16(data, cmap + 2)) {
-		rec := cmap + 4 + 8 * k
-		if rec + 8 > len(data) do break
-		platform, encoding := be16(data, rec), be16(data, rec + 2)
-		if platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10)) do info.index_map = i32(cmap + int(be32(data, rec + 4)))
-	}
-	return tables, info.index_map != 0
 }
 
 // Reads the underline ('post') and strikeout ('OS/2') metrics from the font's
@@ -355,7 +346,7 @@ style_face :: proc(ui: ^UI, s: ^Style) -> int {
 line_height_px :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, extra: []u16 = nil) -> f32 {
 	switch s.line_height.unit {
 	case .Px:          return s.line_height.value
-	case .Em:          return s.line_height.value * s.font_size
+	case .Em:          return em_px(s.line_height.value, s.font_size)
 	case .Rem, .Vw, .Vh, .Vmin, .Vmax: // px after styling
 	case .Auto, .Percent:
 	}

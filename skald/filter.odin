@@ -119,7 +119,7 @@ parse_filter_fn :: proc(c: Component) -> (op: Filter_Spec, err: string) {
 @(private)
 filters_px :: proc(v: Filter_Specs, fs: f32, current: Color) -> raster.Filters {
 	em :: proc(l: Length, fs: f32) -> f32 {
-		return l.value * fs if l.unit == .Em else l.value
+		return em_px(l.value, fs) if l.unit == .Em else l.value
 	}
 	f := raster.Filters{count = v.count}
 	for k in 0 ..< int(v.count) {
@@ -146,8 +146,9 @@ paint_filters :: proc(ui: ^UI, f: ^raster.Filters, scale: f32) -> ^raster.Filter
 	out^ = f^
 	for &op in out.ops[:out.count] {
 		#partial switch op.kind {
-		case .Blur:        op.amount *= scale
-		case .Drop_Shadow: op.amount, op.offset = op.amount * scale, op.offset * scale
+		// Blur sigmas are limited here, so the CPU and the GPU blur by the same.
+		case .Blur:        op.amount = raster.blur_sigma(op.amount * scale)
+		case .Drop_Shadow: op.amount, op.offset = raster.blur_sigma(op.amount * scale), op.offset * scale
 		}
 	}
 	return out

@@ -76,7 +76,8 @@ UI :: struct {
 
 	pointer:      [2]f32,
 	pressed:      u32, // node under the pointer when the button went down
-	events:       [dynamic]Event,
+	events:       [dynamic]Event, // raised, not handed to the app yet (loop.odin)
+	batch:        [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 
 	selecting:    u32, // input or text node whose text the held mouse button is selecting
 	selected:     u32, // text node holding the (non-input) text selection, 0 = none
@@ -179,6 +180,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
+	ui.batch = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
 	ui.lists = make(map[u32]List_State)
 	ui.modals = make([dynamic]Modal)
@@ -264,6 +266,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.var_reported)
 	delete(ui.draw)
 	delete(ui.events)
+	delete(ui.batch)
 	delete(ui.lines)
 	delete(ui.modals)
 	delete(ui.lists)

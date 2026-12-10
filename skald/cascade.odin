@@ -188,7 +188,7 @@ Compiled_Decl :: struct {
 	decl:    ^css.Declaration,
 	values:  []Prop_Value, // empty when custom or has_var
 	custom:  bool,         // `--name: ...`
-	has_var: bool,         // value contains var(); parsed per node after substitution
+	has_var: bool,         // value contains var(): a property is parsed per node after substitution, a custom property is substituted on its element
 }
 
 @(private)
@@ -302,6 +302,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			cd := Compiled_Decl{decl = &d}
 			if strings.has_prefix(d.name, "--") {
 				cd.custom = true
+				cd.has_var = contains_var(d.value)
 			} else if contains_var(d.value) {
 				if !is_known_property(d.name) {
 					append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(unknown_property_message(d.name), alloc)})
@@ -577,24 +578,104 @@ Winner :: struct {
 	decl:     ^css.Declaration,
 }
 
+// The most tokens one var() substitution may produce (a custom property's
+// value, or a declaration's value): browsers cap it too (Chromium: 65 536),
+// which stops a few lines of CSS from expanding exponentially.
 @(private)
-Var_Entry :: struct {
-	name:  string,
-	value: []css.Token,
+VAR_MAX_TOKENS :: 65536
+
+// The longest chain of an element's own custom properties referring to each
+// other (`--b: var(--a)`, `--c: var(--b)` ...): each link recurses, so a
+// generated stylesheet could otherwise run out of stack.
+@(private)
+VAR_MAX_CHAIN :: 1024
+
+@(private)
+Var_State :: enum u8 {
+	Resolved, // `value` holds the final tokens
+	Pending,  // `value` still has var() references (this element's own declaration)
+	Resolving,
+	Invalid,  // guaranteed-invalid: an error, a cycle or too large an expansion
 }
 
+@(private)
+Var_Entry :: struct {
+	name:   string,
+	value:  []css.Token,
+	state:  Var_State,
+	cyclic: bool,   // part of a var() cycle
+	match:  ^Match, // the declaration (errors)
+}
+
+// The custom properties of one element: its own declarations, resolved
+// against the inherited ones (`parent`), which are already final.
 @(private)
 Var_Env :: struct {
 	parent: ^Var_Env,
 	vars:   [dynamic]Var_Entry,
+	stack:  [dynamic]int, // the entries being resolved (cycle detection)
 }
 
 @(private)
-var_lookup :: proc(env: ^Var_Env, name: string) -> ([]css.Token, bool) {
+Var_Status :: enum u8 {
+	Found,
+	Missing,
+	Invalid,
+}
+
+// The value of custom property `name` on `env`'s element or what it inherits.
+// This element's own var() references resolve on first use.
+@(private)
+var_lookup :: proc(ui: ^UI, env: ^Var_Env, name: string) -> ([]css.Token, Var_Status) {
 	for e := env; e != nil; e = e.parent {
-		#reverse for v in e.vars do if v.name == name do return v.value, true
+		#reverse for v, k in e.vars {
+			if v.name != name do continue
+			switch v.state {
+			case .Resolved: return v.value, .Found
+			case .Invalid:  return nil, .Invalid
+			case .Pending:
+				resolve_var(ui, e, k)
+				if e.vars[k].state == .Resolved do return e.vars[k].value, .Found
+				return nil, .Invalid
+			case .Resolving:
+				// A cycle: every entry from this one up the stack is part of it.
+				at := 0
+				for q, p in e.stack do if q == k do at = p
+				for q in e.stack[at:] do e.vars[q].cyclic = true
+				return nil, .Invalid
+			}
+		}
 	}
-	return nil, false
+	return nil, .Missing
+}
+
+// Substitutes the var() references of `env.vars[k]` (an element's own
+// custom property) against the environment: inherited properties and the
+// element's other ones, whatever their order. Cycles and expansions past
+// VAR_MAX_TOKENS make it invalid.
+@(private)
+resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
+	if len(env.stack) >= VAR_MAX_CHAIN {
+		env.vars[k].state = .Invalid
+		report_var_error(ui, env.vars[k].match^, fmt.tprintf("'%s': var() references chain more than %d custom properties", env.vars[k].name, VAR_MAX_CHAIN))
+		return
+	}
+	env.vars[k].state = .Resolving
+	if env.stack == nil do env.stack = make([dynamic]int, context.temp_allocator)
+	append(&env.stack, k)
+	buf := make([dynamic]css.Token)
+	defer delete(buf)
+	err := substitute_vars(ui, env, env.vars[k].value, 0, &buf)
+	pop(&env.stack)
+	v := &env.vars[k]
+	if err == "" && v.cyclic do err = fmt.tprintf("'%s' depends on itself through var()", v.name)
+	if err != "" {
+		v.state = .Invalid
+		report_var_error(ui, v.match^, err)
+		return
+	}
+	v.value = slice.clone(buf[:], context.temp_allocator)
+	v.state = .Resolved
 }
 
 // The declarations that apply to node `i` (or to its pseudo-element
@@ -695,8 +776,20 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
-	for m in matches {
-		if m.decl.custom do append(&env.vars, Var_Entry{m.decl.decl.name, m.decl.decl.value})
+	env.stack = nil
+	pending := false
+	for &m in matches {
+		if !m.decl.custom do continue
+		append(&env.vars, Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m})
+		pending ||= m.decl.has_var
+	}
+	// Custom properties are computed where they are declared; children
+	// inherit the substituted tokens.
+	if pending do for k in 0 ..< len(env.vars) {
+		if env.vars[k].state != .Pending do continue
+		overridden := false // a later declaration of the name wins (it resolves, this one never shows)
+		for later in env.vars[k + 1:] do overridden ||= later.name == env.vars[k].name
+		if !overridden do resolve_var(ui, env, k)
 	}
 
 	specified: [Prop]Value
@@ -704,13 +797,14 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 		if m.decl.custom do continue
 		values := m.decl.values
 		if m.decl.has_var {
-			buf := make([dynamic]css.Token, context.temp_allocator)
-			err := substitute_vars(env, m.decl.decl.value, 0, &buf)
+			buf := make([dynamic]css.Token)
+			err := substitute_vars(ui, env, m.decl.decl.value, 0, &buf)
 			if err == "" {
 				parsed := make([dynamic]Prop_Value, context.temp_allocator)
 				err = parse_declaration(ui, m.decl.decl.name, buf[:], &parsed)
 				values = parsed[:]
 			}
+			delete(buf)
 			if err != "" {
 				report_var_error(ui, m, err)
 				continue
@@ -740,12 +834,14 @@ report_var_error :: proc(ui: ^UI, m: Match, err: string) {
 }
 
 @(private)
-substitute_vars :: proc(env: ^Var_Env, toks: []css.Token, depth: int, out: ^[dynamic]css.Token) -> string {
-	if depth > 16 do return "var() nesting too deep (is there a cycle?)"
+substitute_vars :: proc(ui: ^UI, env: ^Var_Env, toks: []css.Token, depth: int, out: ^[dynamic]css.Token) -> string {
+	too_large :: "var() expands to more than 65536 tokens"
+	if depth > 16 do return "var() fallbacks nested too deep"
 	i := 0
 	for i < len(toks) {
 		t := toks[i]
 		if t.kind != .Function || t.text != "var" {
+			if len(out) >= VAR_MAX_TOKENS do return too_large
 			append(out, t)
 			i += 1
 			continue
@@ -778,11 +874,17 @@ substitute_vars :: proc(env: ^Var_Env, toks: []css.Token, depth: int, out: ^[dyn
 			fallback = args[k + 1:]
 			has_fallback = true
 		}
-		if value, ok := var_lookup(env, name); ok {
-			if err := substitute_vars(env, value, depth + 1, out); err != "" do return err
-		} else if has_fallback {
-			if err := substitute_vars(env, fallback, depth + 1, out); err != "" do return err
-		} else {
+		value, status := var_lookup(ui, env, name)
+		switch {
+		case status == .Found:
+			// Already substituted where it was declared.
+			if len(out) + len(value) > VAR_MAX_TOKENS do return too_large
+			append(out, ..value)
+		case has_fallback:
+			if err := substitute_vars(ui, env, fallback, depth + 1, out); err != "" do return err
+		case status == .Invalid:
+			return fmt.tprintf("custom property '%s' is invalid", name)
+		case:
 			return fmt.tprintf("undefined variable '%s'", name)
 		}
 		i = j + 1

@@ -1826,10 +1826,32 @@ parse_keyword :: proc(c: Component, name: string, options: []Keyword_Option) -> 
 	return nil, fmt.tprintf("invalid value %s for '%s' (expected one of: %s)", css.token_string(c.tok), name, strings.to_string(b))
 }
 
+// The largest magnitude a length or number takes, in px for lengths: 2^25 - 1,
+// what Chromium's layout units saturate at. Bigger values (and the infinity a
+// long digit string parses to) are clamped to it, as browsers do, so layout
+// and painting only see finite sizes.
+MAX_LENGTH :: 33554431
+
+// The largest font size, in px (Blink's limit): bigger sizes compute to it.
+MAX_FONT_SIZE :: 10000
+
+// `x` limited to ±MAX_LENGTH (NaN becomes 0).
+@(private)
+clamp_length :: #force_inline proc(x: f32) -> f32 {
+	if x != x do return 0
+	return clamp(x, -MAX_LENGTH, MAX_LENGTH)
+}
+
+// `n` em at font size `fs`, in px.
+@(private)
+em_px :: #force_inline proc(n, fs: f32) -> f32 {
+	return clamp_length(n * fs)
+}
+
 @(private)
 parse_number :: proc(c: Component, name: string, lo, hi: f32) -> (f32, string) {
 	if c.tok.kind != .Number do return 0, fmt.tprintf("invalid value %s for '%s' (expected a number)", css.token_string(c.tok), name)
-	n := f32(c.tok.num)
+	n := clamp_length(f32(c.tok.num))
 	if n < lo || n > hi do return 0, fmt.tprintf("value %v for '%s' is out of range [%v, %v]", n, name, lo, hi)
 	return n, ""
 }
@@ -1841,13 +1863,13 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 	#partial switch t.kind {
 	case .Dimension:
 		switch t.unit {
-		case "px":   l = {f32(t.num), .Px}
-		case "em":   l = {f32(t.num), .Em}
-		case "rem":  l = {f32(t.num), .Rem}
-		case "vw":   l = {f32(t.num), .Vw}
-		case "vh":   l = {f32(t.num), .Vh}
-		case "vmin": l = {f32(t.num), .Vmin}
-		case "vmax": l = {f32(t.num), .Vmax}
+		case "px":   l = {clamp_length(f32(t.num)), .Px}
+		case "em":   l = {clamp_length(f32(t.num)), .Em}
+		case "rem":  l = {clamp_length(f32(t.num)), .Rem}
+		case "vw":   l = {clamp_length(f32(t.num)), .Vw}
+		case "vh":   l = {clamp_length(f32(t.num)), .Vh}
+		case "vmin": l = {clamp_length(f32(t.num)), .Vmin}
+		case "vmax": l = {clamp_length(f32(t.num)), .Vmax}
 		case:        return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax or %%)", t.unit, name)
 		}
 	case .Number:
@@ -1855,7 +1877,7 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 		l = {0, .Px}
 	case .Percentage:
 		if .Percent not_in allow do return {}, fmt.tprintf("percentages are not supported in '%s'", name)
-		l = {f32(t.num), .Percent}
+		l = {clamp_length(f32(t.num)), .Percent}
 	case .Ident:
 		if t.text == "auto" && .Auto in allow do return {}, ""
 		if t.text == "none" && .None in allow do return {}, ""
@@ -1940,7 +1962,7 @@ Unit_Base :: struct {
 resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 	#partial switch l.unit {
 	case .Rem:
-		return {l.value * u.root_font, .Px}
+		return {em_px(l.value, u.root_font), .Px}
 	case .Vw, .Vh, .Vmin, .Vmax:
 		u.used_viewport = true
 		v := u.viewport
@@ -1950,7 +1972,7 @@ resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 		case .Vmin: base = min(v.x, v.y)
 		case .Vmax: base = max(v.x, v.y)
 		}
-		return {l.value * base / 100, .Px}
+		return {clamp_length(l.value * base / 100), .Px}
 	}
 	return l
 }
@@ -2074,7 +2096,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	}
 	px :: proc(v: Value, font_size: f32) -> f32 {
 		l := v.(Length)
-		return l.value * font_size if l.unit == .Em else l.value
+		return em_px(l.value, font_size) if l.unit == .Em else l.value
 	}
 	// A padding or margin: px, or a percentage (of the containing block's
 	// width, resolved at layout), or auto (margins).
@@ -2084,16 +2106,16 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		case .Percent: return 0, l.value, false
 		case .Auto:    return 0, 0, true
 		}
-		return l.value * font_size if l.unit == .Em else l.value, 0, false
+		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false
 	}
 	len_value :: proc(v: Value, font_size: f32) -> Length {
 		l := v.(Length)
-		if l.unit == .Em do return {l.value * font_size, .Px}
+		if l.unit == .Em do return {em_px(l.value, font_size), .Px}
 		return l
 	}
 	pair_value :: proc(v: Value, font_size: f32) -> Length_Pair {
 		p := v.(Length_Pair)
-		for &l in p do if l.unit == .Em do l = {l.value * font_size, .Px}
+		for &l in p do if l.unit == .Em do l = {em_px(l.value, font_size), .Px}
 		return p
 	}
 	color_value :: proc(v: Value, current: Color) -> Color {
@@ -2270,7 +2292,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transform:
 		s.transform = v.(Transform_List)
 		for &op in s.transform.ops[:s.transform.count] do for a in 0 ..< 2 {
-			if op.kind == .Translate && op.units[a] == .Em do op.v[a], op.units[a] = op.v[a] * fs, .Px
+			if op.kind == .Translate && op.units[a] == .Em do op.v[a], op.units[a] = em_px(op.v[a], fs), .Px
 		}
 	case .Translate:
 		p := v.(Length_Pair)
@@ -2283,7 +2305,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Box_Shadow, .Text_Shadow:
 		specs := v.(Shadow_Specs)
 		em :: proc(l: Length, fs: f32) -> f32 {
-			return l.value * fs if l.unit == .Em else l.value
+			return em_px(l.value, fs) if l.unit == .Em else l.value
 		}
 		list, count := shadow_list(s, prop)
 		count^ = specs.count
@@ -2323,6 +2345,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		case .Auto:    s.font_size = parent_fs
 		case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 		}
+		s.font_size = min(s.font_size, MAX_FONT_SIZE)
 	case .Line_Height:
 		// Numbers stay factors (unit Em) so children scale them with their own
 		// font size; lengths resolve to px here, as in CSS.
@@ -2332,8 +2355,8 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		case Length:
 			switch x.unit {
 			case .Px:      s.line_height = {x.value, .Px}
-			case .Em:      s.line_height = {x.value * fs, .Px}
-			case .Percent: s.line_height = {x.value * fs / 100, .Px}
+			case .Em:      s.line_height = {em_px(x.value, fs), .Px}
+			case .Percent: s.line_height = {clamp_length(x.value * fs / 100), .Px}
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}

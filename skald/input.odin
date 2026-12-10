@@ -9,7 +9,7 @@ Event_Kind :: enum u8 {
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input
 	Close,  // the user closed a dialog (Escape); `node` is the dialog
-	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content
+	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
 }
 
 Event :: struct {

@@ -443,12 +443,13 @@ web_sync_media :: proc(ui: ^UI) {
 web_dispatch :: proc(ui: ^UI) {
 	update(ui)
 	run_step(ui)
-	// Handling events can make more (a list's Fill events come from update):
-	// keep going until the app has none left, a few rounds at most.
+	// What the app's own calls raise while it handles a batch (a list's Fill
+	// events come from update) is the next batch: keep going until the app
+	// has none left, a few rounds at most.
 	for _ in 0 ..< 8 {
 		if len(ui.events) == 0 do break
-		ui.app_handle(ui, ui.app, ui.events[:])
-		clear(&ui.events)
+		ui.app_handle(ui, ui.app, take_batch(ui))
+		clear(&ui.batch)
 		update(ui)
 	}
 	finish_pending(ui)

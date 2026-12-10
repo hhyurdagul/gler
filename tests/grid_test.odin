@@ -3,6 +3,7 @@ package skald_tests
 import "core:fmt"
 import "core:math"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 
 @(private = "file")
@@ -175,4 +176,88 @@ grid_clipping_items_keep_their_height :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(id = "page", children = {sk.col(id = "g", children = kids), sk.col(id = "more")}))
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "g")).h, 122) // 2 rows of 56 + a 10px gap
+}
+
+// Implicit columns the areas map makes explicit take grid-auto-columns in
+// turn from the end of the template; before line 1 they run backwards from
+// the last one.
+@(test)
+grid_areas_columns_take_auto_columns :: proc(t: ^testing.T) {
+	ui := grid_ui(`#g { grid-template-areas: "a b c"; grid-auto-columns: 10px 20px; grid-auto-rows: 5px }`, 4)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	expect_rect(t, ui, "c1", {0, 0, 10, 5})
+	expect_rect(t, ui, "c2", {10, 0, 20, 5})
+	expect_rect(t, ui, "c3", {30, 0, 10, 5})
+	expect_rect(t, ui, "c4", {0, 5, 10, 5})
+
+	// A template column first: the auto pattern starts after it.
+	with_template := grid_ui(`#g { grid-template-columns: 50px; grid-template-areas: "a b c"; grid-auto-columns: 10px 20px }`, 3)
+	defer sk.destroy(with_template)
+	expect_rect(t, with_template, "c1", {0, 0, 50, 0})
+	expect_rect(t, with_template, "c2", {50, 0, 10, 0})
+	expect_rect(t, with_template, "c3", {60, 0, 20, 0})
+
+	// Tracks before line 1: the last auto track is next to it.
+	before := grid_ui(`#g { grid-template-columns: 50px; grid-auto-columns: 10px 20px 30px } #c1 { grid-column: -5 / -3 } #c2 { grid-column: 1 }`, 2)
+	defer sk.destroy(before)
+	// Three tracks before line 1, nearest first: 30px, 20px, 10px.
+	expect_rect(t, before, "c1", {0, 0, 30, 0}) // lines -5 to -3: the 10px and 20px ones
+	expect_rect(t, before, "c2", {60, 0, 50, 0})
+
+	// The same on the row axis: the areas' row is explicit, with no row
+	// template, so it takes the first auto row.
+	rows := grid_ui(`#g { grid-template-columns: 70px 10px; grid-template-areas: "x y"; grid-auto-rows: 30px 20px }`, 3)
+	defer sk.destroy(rows)
+	expect_rect(t, rows, "c1", {0, 0, 70, 30})
+	expect_rect(t, rows, "c3", {0, 30, 70, 20})
+}
+
+// More tracks than the limit are dropped, whether they come from repeat()
+// counts, auto-fill or explicit lines: no index wraps and layout stays fast.
+@(test)
+grid_track_limit :: proc(t: ^testing.T) {
+	// 10000 x 4 tracks clamp to 10000; the last line is track 10000.
+	four := grid_ui("#g { grid-template-columns: repeat(10000, 1px 1px 1px 1px) } #c1 { grid-column: -2 }", 1)
+	defer sk.destroy(four)
+	testing.expectf(t, len(sk.style_errors(four)) == 0, "%v", sk.style_errors(four))
+	expect_rect(t, four, "c1", {9999, 0, 1, 0})
+	expect_rect(t, four, "g", {0, 0, 10000, 0})
+
+	// auto-fill with 40000 fitting tracks stops at 10000.
+	fill := grid_ui("#g { width: 40000px; grid-template-columns: repeat(auto-fill, 1px) } #c1 { grid-column: -2 }", 1)
+	defer sk.destroy(fill)
+	expect_rect(t, fill, "c1", {9999, 0, 1, 0})
+
+	// Lines past the limit clamp to it: no implicit track beyond it.
+	far := grid_ui("#g { grid-auto-columns: 1px; grid-auto-rows: 1px } #c1 { grid-column: 10000 / span 10000 }", 1)
+	defer sk.destroy(far)
+	expect_rect(t, far, "c1", {9999, 0, 1, 1})
+}
+
+@(test)
+grid_huge_declarations_lay_out_fast :: proc(t: ^testing.T) {
+	// 1e7 tracks of 0.001px: clamped to 10000 of them.
+	start := time.tick_now()
+	tiny := grid_ui("#g { width: 10000px; grid-template-columns: repeat(auto-fill, 0.001px) } #c1 { grid-column: -2 }", 1)
+	defer sk.destroy(tiny)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 500 * time.Millisecond, "auto-fill 0.001px took %v", took)
+	r := sk.rect(tiny, sk.find(tiny, "c1"))
+	testing.expectf(t, math.abs(r.x - 9.999) < 0.01, "c1.x = %v, want 9.999 (10000 tracks of 0.001px)", r.x)
+
+	// 1e8 cells in one item; a second item auto-places after it.
+	start = time.tick_now()
+	area := grid_ui("#g { grid-auto-columns: 1px; grid-auto-rows: 1px } #c1 { grid-row: 1 / 10000; grid-column: 1 / 10000 }", 2)
+	defer sk.destroy(area)
+	took = time.tick_since(start)
+	testing.expectf(t, took < 500 * time.Millisecond, "1e8-cell item took %v", took)
+	expect_rect(t, area, "c1", {0, 0, 9999, 9999})
+	expect_rect(t, area, "c2", {0, 9999, 1, 1}) // every cell of the first 9999 rows is taken
+
+	// Extreme lines on both axes (both clamp): the item spans 20000 tracks.
+	wide := grid_ui("#g { grid-auto-columns: 1px; grid-auto-rows: 1px } #c1 { grid-row: -10000 / 10000; grid-column: -10000 / 10000 }", 1)
+	defer sk.destroy(wide)
+	r = sk.rect(wide, sk.find(wide, "c1"))
+	testing.expectf(t, r.w > 9000 && r.h > 9000, "c1 = %v", r)
 }

@@ -1,7 +1,9 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 import raster "../skald/raster"
 
@@ -192,4 +194,32 @@ text_breaks_at_unicode_opportunities :: proc(t: ^testing.T) {
 	testing.expectf(t, w(ui, "min4") < w(ui, "max4"), "spaces break: min %v max %v", w(ui, "min4"), w(ui, "max4"))
 	// Chromium: "A well-known" / "state-of-the-art" / "long-term" / "solution".
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "wrapped")).h, 4 * 22)
+}
+
+// A wrapping paragraph with tabs shapes once: tab stops count from each
+// line's start, and the cost stays linear in the text (it once reshaped
+// the whole remaining paragraph for every line).
+@(test)
+wrap_tabs_are_linear :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+#small { width: 100px; tab-size: 4; font-size: 16px; line-height: 20px }
+#big { width: 300px; font-size: 16px; line-height: 20px }
+`, {400, 400})
+	defer sk.destroy(ui)
+	big := strings.builder_make()
+	defer strings.builder_destroy(&big)
+	for k in 0 ..< 4000 do fmt.sbprintf(&big, "w%d\t", k % 97)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("abc\tdef ghi\tjk lmnop\tq rstuv wx\tyz", id = "small"),
+		sk.text(strings.to_string(big), id = "big"),
+	}))
+	start := time.tick_now()
+	sk.update(ui)
+	elapsed := time.duration_seconds(time.tick_since(start))
+	testing.expectf(t, elapsed < 1.0, "32 KB tab paragraph took %.2f s", elapsed)
+	small := sk.rect(ui, sk.find(ui, "small"))
+	// Heights as measured before the change (reshaping each suffix).
+	testing.expect_value(t, small.h, 60)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "big")).h, 10000)
 }

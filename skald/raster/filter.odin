@@ -40,9 +40,9 @@ filter_reach :: proc(f: ^Filters) -> [4]f32 {
 	for op in f.ops[:f.count] {
 		#partial switch op.kind {
 		case .Blur:
-			r += 3 * op.amount
+			r += 3 * blur_sigma(op.amount)
 		case .Drop_Shadow:
-			g := 3 * op.amount
+			g := 3 * blur_sigma(op.amount)
 			// The shadow sits under the image: what is already there keeps
 			// its reach, the shadow adds its own.
 			r = {max(r[0], r[0] + g - op.offset.x), max(r[1], r[1] + g - op.offset.y), max(r[2], r[2] + g + op.offset.x), max(r[3], r[3] + g + op.offset.y)}
@@ -100,6 +100,17 @@ apply_color :: proc(p: [4]f32, m: [3][4]f32, alpha: f32) -> [4]f32 {
 	return {out.r * a, out.g * a, out.b * a, a}
 }
 
+// The largest Gaussian sigma a blur uses, in device px; bigger ones blur by
+// this much (Skia, and so Chromium, limits its blur image filter to 532). The
+// GPU gets the clamped value too.
+MAX_BLUR_SIGMA :: 532
+
+// `sigma` limited to 0 ..= MAX_BLUR_SIGMA (NaN is 0).
+blur_sigma :: #force_inline proc(sigma: f32) -> f32 {
+	if sigma != sigma do return 0
+	return clamp(sigma, 0, MAX_BLUR_SIGMA)
+}
+
 @(private)
 gaussian_kernel :: proc(sigma: f32, allocator := context.temp_allocator) -> []f32 {
 	r := int(math.ceil(3 * sigma))
@@ -114,47 +125,71 @@ gaussian_kernel :: proc(sigma: f32, allocator := context.temp_allocator) -> []f3
 	return k
 }
 
-// Index `i` reflected back into 0 ..< n, the edge pixel repeated (-1 is 0).
+// One blur pass along lines of `n` pixels (`step` apart, `lines` of them,
+// `line_step` apart) with kernel `k` (2r+1 taps, `prefix` its running sums).
+// Outside the line it is transparent, or (`mirror_edges`) its reflection.
+// Only taps that land on the line are visited, so a kernel wider than the
+// line costs no more than the line; with mirrored edges the taps are first
+// folded into one weight per pixel of the line (the taps that all reflect to
+// the same pixel, the far ones, are summed in one go), shared by every line.
 @(private)
-mirror :: proc(i, n: int) -> int {
-	m := i
-	if m < 0 do m = -m - 1
-	if m >= n do m = 2 * n - m - 1
-	return clamp(m, 0, n - 1)
+blur_pass :: proc(src, dst: [][4]f32, n, lines, step, line_step: int, k, prefix: []f32, mirror_edges: bool) {
+	r := len(k) / 2
+	folded: []f32
+	if mirror_edges do folded = make([]f32, n, context.temp_allocator)
+	for x in 0 ..< n {
+		// Tap j reads pixel x + j - r.
+		j0, j1 := max(r - x, 0), min(n - 1 - x + r, 2 * r)
+		w := k[j0:j1 + 1] if j1 >= j0 else nil
+		first := x + j0 - r // the pixel of w[0]
+		if mirror_edges {
+			// Taps left of the line reflect (-n..-1 to n-1..0, -2n..-n-1 back
+			// to 0..n-1), those further out all land on pixel 0; taps right of
+			// it reflect (n..2n-1 to n-1..0), the rest land on 0.
+			slice_sum :: proc(prefix: []f32, a, b: int) -> f32 {
+				return prefix[b + 1] - prefix[a] if b >= a else 0
+			}
+			for &f in folded do f = 0
+			for v, j in w do folded[first + j] = v
+			hi := 2 * r
+			if x - r < 0 {
+				left_end := min(r - x - 1, hi) // sx <= -1
+				beyond := min(r - x - 2 * n - 1, hi) // sx <= -2n-1
+				second := min(r - x - n - 1, hi) // sx <= -n-1
+				if beyond >= 0 do folded[0] += slice_sum(prefix, 0, beyond)
+				for j in max(beyond + 1, 0) ..= second do folded[2 * n + (x + j - r)] += k[j]
+				for j in max(second + 1, 0) ..= left_end do folded[-(x + j - r) - 1] += k[j]
+			}
+			if x + r > n - 1 {
+				right_start := max(n - x + r, 0) // first sx >= n
+				near_end := min(2 * n - 1 - x + r, hi) // sx <= 2n-1
+				for j in right_start ..= near_end do folded[2 * n - (x + j - r) - 1] += k[j]
+				if near_end + 1 <= hi do folded[0] += slice_sum(prefix, max(near_end + 1, 0), hi)
+			}
+			w, first = folded, 0
+		}
+		for l in 0 ..< lines {
+			at := l * line_step + first * step
+			acc: [4]f32
+			for v, j in w do acc += src[at + j * step] * v
+			dst[l * line_step + x * step] = acc
+		}
+	}
 }
 
-// Blurs `buf` (w x h, premultiplied) with a Gaussian of `sigma`; outside it
-// is transparent, or (`mirror_edges`) its reflection.
+// Blurs `buf` (w x h, premultiplied) with a Gaussian of `sigma` (at most
+// MAX_BLUR_SIGMA); outside it is transparent, or (`mirror_edges`) its
+// reflection.
 @(private)
-blur_buffer :: proc(buf: [][4]f32, w, h: int, sigma: f32, mirror_edges: bool) {
+blur_buffer :: proc(buf: [][4]f32, w, h: int, sigma_px: f32, mirror_edges: bool) {
+	sigma := blur_sigma(sigma_px)
 	if sigma < 0.01 do return
 	k := gaussian_kernel(sigma)
-	r := len(k) / 2
+	prefix := make([]f32, len(k) + 1, context.temp_allocator)
+	for v, j in k do prefix[j + 1] = prefix[j] + v
 	tmp := make([][4]f32, w * h, context.temp_allocator)
-	for y in 0 ..< h do for x in 0 ..< w {
-		acc: [4]f32
-		for v, j in k {
-			sx := x + j - r
-			if sx < 0 || sx >= w {
-				if !mirror_edges do continue
-				sx = mirror(sx, w)
-			}
-			acc += buf[y * w + sx] * v
-		}
-		tmp[y * w + x] = acc
-	}
-	for y in 0 ..< h do for x in 0 ..< w {
-		acc: [4]f32
-		for v, j in k {
-			sy := y + j - r
-			if sy < 0 || sy >= h {
-				if !mirror_edges do continue
-				sy = mirror(sy, h)
-			}
-			acc += tmp[sy * w + x] * v
-		}
-		buf[y * w + x] = acc
-	}
+	blur_pass(buf, tmp, w, h, 1, w, k, prefix, mirror_edges)
+	blur_pass(tmp, buf, h, w, w, 1, k, prefix, mirror_edges)
 }
 
 // Applies `f` to `buf` (w x h, premultiplied, 0..1) in place.
@@ -165,7 +200,7 @@ filter_buffer :: proc(buf: [][4]f32, w, h: int, f: ^Filters, mirror_edges := fal
 			blur_buffer(buf, w, h, op.amount, mirror_edges)
 		case .Drop_Shadow:
 			// The image's alpha, moved, blurred and colored, under the image.
-			dx, dy := int(math.round(op.offset.x)), int(math.round(op.offset.y))
+			dx, dy := px_round(op.offset.x), px_round(op.offset.y)
 			shadow := make([][4]f32, w * h, context.temp_allocator)
 			for y in 0 ..< h do for x in 0 ..< w {
 				sx, sy := x - dx, y - dy
@@ -217,8 +252,8 @@ filter_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, f: ^Filters) {
 filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^Filters) {
 	b := affine_bounds(c.xf, r) if c.moved else r
 	cx0, cy0, cx1, cy1 := drawable(c)
-	x0, y0 := max(int(math.floor(b.x)), cx0), max(int(math.floor(b.y)), cy0)
-	x1, y1 := min(int(math.ceil(b.x + b.w)), cx1), min(int(math.ceil(b.y + b.h)), cy1)
+	x0, y0 := max(px_floor(b.x), cx0), max(px_floor(b.y), cy0)
+	x1, y1 := min(px_ceil(b.x + b.w), cx1), min(px_ceil(b.y + b.h), cy1)
 	rw, rh := x1 - x0, y1 - y0
 	if rw <= 0 || rh <= 0 do return
 	buf := make([][4]f32, rw * rh, context.temp_allocator)
