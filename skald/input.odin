@@ -62,6 +62,7 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	record_press(ui, pos)
 	pointer_move(ui, pos)
+	dismiss_tooltip(ui)
 	// A scrollbar takes the press: focus, selections and the pressed node stay.
 	if scrollbar_press(ui, pos) do return
 	target := hit_test(ui, pos)
@@ -132,6 +133,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	record_key(ui, key, mods)
+	dismiss_tooltip(ui)
 	f := ui.focused
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
@@ -236,7 +238,7 @@ hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 		return 0
 	}
 	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
-		if !inside(layer_clip(ui, l), pos) do return 0
+		if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
 		return hit_node(ui, l, pos)
 	}
 	if !inside(Rect{0, 0, ui.size.x, ui.size.y}, pos) do return 0
@@ -290,4 +292,5 @@ set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 			restyle(ui, n)
 		}
 	}
+	if flag == .Hover do tooltip_hover(ui, target)
 }

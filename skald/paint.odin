@@ -111,7 +111,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 
 	switch ui.nodes[i].kind {
-	case .Text, .Button, .Option, .Tab:
+	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Input:

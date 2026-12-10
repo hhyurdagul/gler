@@ -76,11 +76,12 @@ wait :: proc(ui: ^UI) -> bool {
 }
 
 // Real-time ms until the next timed check (a stylesheet reload, an animation
-// frame), -1 for none.
+// frame, a tooltip), -1 for none.
 @(private)
 next_tick_ms :: proc(ui: ^UI) -> i64 {
 	next := reload_next_ms(ui)
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
+	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	return next
 }
 

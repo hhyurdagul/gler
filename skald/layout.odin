@@ -283,6 +283,10 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 			place_dialog(ui, c, axis)
 			continue
 		}
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) {
+			place_tooltip(ui, c, axis)
+			continue
+		}
 		#partial switch cs.position {
 		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
 		case .Relative:         offset_relative(ui, c, axis, avail)

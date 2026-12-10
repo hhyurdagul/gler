@@ -81,6 +81,19 @@ dialog:open {
   border-radius: 10px;
   background-color: #ffffff;
 }
+/* Tooltips (tooltip.odin): Skald places them under their node; keep them
+   fixed, above everything. */
+tooltip {
+  position: fixed;
+  z-index: 4000;
+  max-width: 280px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  background-color: #1b1d22;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 400;
+}
 /* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }

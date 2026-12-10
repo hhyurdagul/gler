@@ -235,6 +235,15 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
 Without a window, copy and paste use an in-memory clipboard, so runs never
 touch your system clipboard and stay deterministic.
 
+### Tooltips
+
+A node with a tooltip shows it in `tree` (`button #save "Save"
+tooltip="Save the file"`). To see it as a person would, rest the pointer
+on it: `hover #save`, then `clock step 500` (without a window the clock is
+paused, so the delay passes only when you step it). The tooltip appears as
+the window's last child, `tooltip "Save the file"`, and `screenshot`
+captures it. A click, key or wheel hides it.
+
 ### Diffs
 
 `<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,

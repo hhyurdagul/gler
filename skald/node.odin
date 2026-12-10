@@ -53,6 +53,7 @@ Node_Data :: struct {
 	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
 	// byte offsets at rune boundaries; the selection runs between them.
 	placeholder:  string,
+	tooltip:      string, // shown after the pointer rests on the node (tooltip.odin)
 	caret:        i32,
 	anchor:       i32,
 	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)
@@ -295,6 +296,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	}
 	ui.nodes[i].text = clone(desc.text, ui.allocator)
 	ui.nodes[i].placeholder = clone(desc.placeholder, ui.allocator)
+	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	ui.nodes[i].action = desc.action
@@ -376,6 +378,11 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.selecting do ui.selecting = 0
 	if i == ui.sliding do ui.sliding = 0
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
+	if i == ui.tooltip do ui.tooltip = 0
+	if i == ui.tip_owner {
+		ui.tip_owner = 0
+		hide_tooltip(ui)
+	}
 	free_node_data(ui, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1
@@ -388,6 +395,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	delete(ui.nodes[i].id, ui.allocator)
 	delete(ui.nodes[i].text, ui.allocator)
 	delete(ui.nodes[i].placeholder, ui.allocator)
+	delete(ui.nodes[i].tooltip, ui.allocator)
 	for c in ui.nodes[i].classes do delete(c, ui.allocator)
 	delete(ui.nodes[i].classes, ui.allocator)
 	for o in ui.nodes[i].options do delete(o, ui.allocator)
@@ -396,5 +404,6 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].id = ""
 	ui.nodes[i].text = ""
 	ui.nodes[i].placeholder = ""
+	ui.nodes[i].tooltip = ""
 	ui.nodes[i].classes = nil
 }

@@ -1,0 +1,93 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+
+@(private = "file")
+tooltip_node :: proc(ui: ^sk.UI) -> (sk.Node, bool) {
+	for c in sk.children(ui, sk.root(ui)) do if sk.node_kind(ui, c) == .Tooltip do return c, true
+	return {}, false
+}
+
+@(test)
+tooltip_shows_after_the_delay :: proc(t: ^testing.T) {
+	ui := new_ui("#root { padding: 40px; align-items: flex-start }", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("Save", Msg.Inc, id = "save", tooltip = "Save the file"),
+		sk.text("Plain", id = "plain"),
+	}))
+	save := sk.find(ui, "save")
+	sk.update(ui)
+	r := sk.rect(ui, save)
+	center := [2]f32{r.x + r.w / 2, r.y + r.h / 2}
+
+	// The clock is paused (no window): nothing shows until it moves 500ms.
+	sk.pointer_move(ui, center)
+	sk.step_clock(ui, 499)
+	sk.update(ui)
+	_, shown := tooltip_node(ui)
+	testing.expect(t, !shown)
+	sk.step_clock(ui, 1)
+	sk.update(ui)
+	tip, ok := tooltip_node(ui)
+	testing.expect(t, ok)
+	testing.expect_value(t, sk.get_text(ui, tip), "Save the file")
+	// Below the button, centered on it.
+	tr := sk.rect(ui, tip)
+	testing.expect_value(t, tr.y, r.y + r.h + 6)
+	testing.expect_value(t, tr.x + tr.w / 2, r.x + r.w / 2)
+	// The pointer passes through it.
+	under, _ := sk.node_at(ui, {tr.x + tr.w / 2, tr.y + tr.h / 2})
+	testing.expect(t, under != tip)
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `button #save "Save" tooltip="Save the file"`) && strings.contains(tree, `tooltip "Save the file"`), "tree:\n%s", tree)
+
+	// The app changes the text while it shows.
+	sk.set_tooltip(ui, save, "Save (Ctrl+S)")
+	testing.expect_value(t, sk.get_text(ui, tip), "Save (Ctrl+S)")
+
+	// A press hides it; resting longer does not bring it back.
+	sk.pointer_down(ui, center)
+	sk.pointer_up(ui, center)
+	sk.step_clock(ui, 1000)
+	sk.update(ui)
+	_, shown = tooltip_node(ui)
+	testing.expect(t, !shown)
+
+	// Leaving to a node without a tooltip and coming back starts it over.
+	pr := sk.rect(ui, sk.find(ui, "plain"))
+	sk.pointer_move(ui, {pr.x + 2, pr.y + 2})
+	sk.pointer_move(ui, center)
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	_, shown = tooltip_node(ui)
+	testing.expect(t, shown)
+
+	// Removing the node removes its tooltip.
+	sk.remove(ui, save)
+	sk.update(ui)
+	_, shown = tooltip_node(ui)
+	testing.expect(t, !shown)
+}
+
+@(test)
+tooltip_flips_above_near_the_bottom :: proc(t: ^testing.T) {
+	commands := `
+hover #low
+clock step 500
+expect tooltip "At the bottom"
+`
+	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true, commands_name = "tip.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "test.css", "#root { flex: 1; justify-content: flex-end; align-items: center }")
+	sk.mount(ui, sk.col(id = "root", children = {sk.button("Low", Msg.Inc, id = "low", tooltip = "At the bottom")}))
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	tip, ok := tooltip_node(ui)
+	testing.expect(t, ok)
+	low := sk.rect(ui, sk.find(ui, "low"))
+	tr := sk.rect(ui, tip)
+	testing.expect_value(t, tr.y + tr.h, low.y - 6)
+}

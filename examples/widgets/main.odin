@@ -41,7 +41,7 @@ main :: proc() {
 					sk.radio_group(SIZES, selected = 1, id = "size"),
 				}),
 				sk.text("Medium, volume 40", id = "summary"),
-				sk.row(children = {sk.button("Reset…", Msg.Ask_Reset, id = "reset")}),
+				sk.row(children = {sk.button("Reset…", Msg.Ask_Reset, id = "reset", tooltip = "Put the volume and size back")}),
 			}),
 			sk.col(id = "about", children = {
 				sk.text("Every control here is a node: agents see it in `tree` and drive it with commands.", class = "note"),

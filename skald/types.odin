@@ -28,6 +28,7 @@ Kind :: enum u8 {
 	Tab,         // one tab (built by Skald)
 	Tab_Panel,   // the panel of one tab (built by Skald around the app's)
 	Dialog,      // a modal dialog: hidden until opened, then centered over the window
+	Tooltip,     // a node's tooltip, shown after the pointer rests on it (built by Skald)
 }
 
 KIND_NAMES := [Kind]string {
@@ -51,6 +52,7 @@ KIND_NAMES := [Kind]string {
 	.Tab         = "tab",
 	.Tab_Panel   = "tab-panel",
 	.Dialog      = "dialog",
+	.Tooltip     = "tooltip",
 }
 
 // Text fields: the user edits their text.
@@ -87,7 +89,7 @@ is_control :: #force_inline proc(k: Kind) -> bool {
 // group's chosen option).
 @(private)
 shows_text :: #force_inline proc(k: Kind) -> bool {
-	return k == .Text || k == .Button || is_field(k) || has_indicator(k) || k == .Dropdown || k == .Option || k == .Slider || k == .Tab || is_choice_group(k)
+	return k == .Text || k == .Button || is_field(k) || has_indicator(k) || k == .Dropdown || k == .Option || k == .Slider || k == .Tab || is_choice_group(k) || k == .Tooltip
 }
 
 // Nodes that draw their `text` as text (a slider's value and a group's

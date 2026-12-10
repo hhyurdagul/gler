@@ -121,6 +121,7 @@ scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
+	dismiss_tooltip(ui)
 	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
 		moved: bool
 		if ui.nodes[n].kind == .Textarea {

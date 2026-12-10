@@ -100,6 +100,10 @@ UI :: struct {
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
+	tooltip:        u32,  // the shown tooltip node, 0 = none (tooltip.odin)
+	tip_owner:      u32,  // node under the pointer whose tooltip is pending or shown
+	tip_since:      i64,  // clock ms when the pointer came to tip_owner
+	tip_dismissed:  bool, // a press, key or wheel hid it until the pointer moves on
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
@@ -243,6 +247,7 @@ destroy :: proc(ui: ^UI) {
 // reads.
 update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
+	tooltip_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty {

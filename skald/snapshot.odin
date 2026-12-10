@@ -16,6 +16,7 @@ Snap_Node :: struct {
 	classes:     []string,
 	text:        string, // inputs: the value
 	placeholder: string,
+	tooltip:     string, // the node's tooltip text (not diffed)
 	states:      Snap_States,
 	action:      string,
 	info:        string, // kind-specific detail: a slider's range and step
@@ -108,6 +109,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		classes = classes,
 		text = strings.clone(ui.nodes[i].text, allocator),
 		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
+		tooltip = strings.clone(ui.nodes[i].tooltip, allocator),
 		states = states,
 		action = ui.nodes[i].action.name,
 		info = info,
@@ -236,6 +238,7 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 	if shows_text(n.kind) do fmt.sbprintf(b, " %q", n.text)
 	if n.kind == .Image do fmt.sbprintf(b, " src=%q", n.text)
 	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
+	if n.tooltip != "" do fmt.sbprintf(b, " tooltip=%q", n.tooltip)
 	if n.info != "" {
 		strings.write_byte(b, ' ')
 		strings.write_string(b, n.info)

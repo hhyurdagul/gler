@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option`, `slider`, `radio-group`, `radio`, `tabs`, `tab-list`, `tab`, `tab-panel`, `dialog`, `tooltip` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -212,6 +212,15 @@ A `dialog` is `display: none` until the app opens it; open, it matches
 Skald centers it in the window (keep `position: fixed`; insets are not
 used) and draws a backdrop of black at 40% under it. Set its size with
 `width`/`height` (percentages are of the window).
+
+## Tooltips
+
+A shown tooltip is a `tooltip` node, the window's last child. The UA sheet
+makes it `position: fixed` with `z-index: 4000` (keep it fixed: Skald
+places it), `max-width: 280px` (longer text wraps), 4px 8px padding, a 4px
+radius, white 12px text on `#1b1d22`. Skald puts it 6px below its node,
+centered on it (above when it only fits there), at least 6px from the
+window's sides. The pointer passes through it.
 
 ## Images
 

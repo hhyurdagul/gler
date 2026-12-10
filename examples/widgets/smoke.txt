@@ -11,6 +11,12 @@ key left
 expect #size Medium
 screenshot controls
 
+# The tooltip: shown once the pointer rests 500ms (the clock is paused here).
+hover #reset
+clock step 500
+expect tooltip "Put the volume and size back"
+screenshot tooltip
+
 # The dialog: modal (focus inside, Escape closes), then confirmed.
 click #reset
 expect #confirm:open

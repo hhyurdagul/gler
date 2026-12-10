@@ -85,8 +85,9 @@ list does.
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Skald inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  `Tab_Panel` nodes Skald builds for it, `Dialog`. CSS type selectors use
-  the lowercase kind name, with `-` for `_` (`radio-group`, `tab-panel`).
+  `Tab_Panel` nodes Skald builds for it, `Dialog`, `Tooltip` (built by
+  Skald). CSS type selectors use the lowercase kind name, with `-` for `_`
+  (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
   `slider`, `radio_group`, `tabs`, `dialog`;
@@ -151,6 +152,16 @@ list does.
   (the app's own `close_dialog` reports none). Open dialogs form a stack.
   Dropdown popups use `z-index: 3000`, above dialogs (2000), so a
   dropdown in a dialog opens over it.
+- **Tooltips** (`tooltip.odin`): `set_tooltip`/`tooltip`, or the `tooltip`
+  parameter of `text` and the control builders. Hover tracking (the end of
+  `set_state_chain` for `Hover`) picks the nearest node with a tooltip at
+  or above the hovered one and notes the clock; `update` builds a
+  `tooltip` node under the window once TOOLTIP_DELAY_MS (500) passed on
+  the UI clock, and layout places it under its node (above when it only
+  fits there). Hit testing skips it. A press, key or wheel dismisses it
+  until the pointer reaches another node. The wait loop wakes for a
+  pending tooltip (`next_tick_ms`); on a paused clock only `clock step`
+  shows it, so runs stay deterministic.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
