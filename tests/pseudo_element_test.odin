@@ -26,9 +26,11 @@ pseudo_element_selectors_are_validated :: proc(t: ^testing.T) {
 		".note text::selection { color: white }",
 		"dialog::backdrop { background: linear-gradient(red, blue) }",
 		"#a, input::placeholder { opacity: .5 }",
+		"input::before { color: red }", // valid; a field generates nothing
+		"col:after { content: 'x' }",
 	}
 	bad := []string {
-		"input::before { color: red }",
+		"input::marker { color: red }",
 		"input::placeholder:hover { color: red }",
 		"input::placeholder .x { color: red }",
 		"input:: { color: red }",

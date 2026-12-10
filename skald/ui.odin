@@ -64,6 +64,8 @@ UI :: struct {
 	hyphenator:   Hyphenator, // hyphen.odin, built on first use
 	vertical_inner: u32,      // the orthogonal root laying out its subtree (vertical.odin)
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
+	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
+	has_generated: bool,           // some node has generated content
 
 	dirty:        Dirty_Set,
 	frame:        u64,
@@ -241,6 +243,7 @@ destroy :: proc(ui: ^UI) {
 	clear_var_errors(ui)
 	fonts_destroy(ui)
 	hyphenator_destroy(ui)
+	generated_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)
@@ -287,6 +290,7 @@ update :: proc(ui: ^UI) -> bool {
 	} else if .Nodes in ui.dirty {
 		restyle_nodes(ui)
 	}
+	if ui.dirty & {.Style, .Nodes, .Layout} != {} do generate_content(ui)
 	if .Layout in ui.dirty || ui.style_moved_layout {
 		layout_tree(ui)
 		// Virtual lists build the rows that scrolled into view: style and
@@ -294,6 +298,7 @@ update :: proc(ui: ^UI) -> bool {
 		for _ in 0 ..< 4 {
 			if !realize_lists(ui) do break
 			restyle_nodes(ui)
+			generate_content(ui)
 			layout_tree(ui)
 		}
 	} else if ui.style_moved_ink {

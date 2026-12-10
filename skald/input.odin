@@ -226,7 +226,7 @@ node_at :: proc(ui: ^UI, pos: [2]f32) -> (Node, bool) {
 // (except the title bar) hits the dialog: its backdrop covers the window.
 @(private)
 hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
-	h := hit_tree(ui, pos)
+	h := event_node(ui, hit_tree(ui, pos)) // generated content hits as its element
 	if h != 0 && !reachable(ui, h) do return top_modal(ui)
 	return h
 }

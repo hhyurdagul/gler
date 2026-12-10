@@ -505,6 +505,16 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		lines, line_h := text_lines(ui, i)
 		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
+		if runs := node_runs(ui, i); runs != nil {
+			// The nearest grapheme edge, in the node's own text.
+			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
+			bounds := grapheme_bounds(text[l.start:l.end])
+			best, dist := 0, max(f32)
+			for p in 0 ..= l.end - l.start do if bounds[p] || p == 0 || p == l.end - l.start {
+				if d := abs(ex[p] - (pos.x - l.x)); d < dist do best, dist = p, d
+			}
+			return clamp(min(l.start + best, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0, len(ui.nodes[i].text))
+		}
 		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify), line_end_offset(text, lines, k))
 	}
 	return min(at, len(ui.nodes[i].text)) // an IME composition is not part of the value

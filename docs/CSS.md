@@ -53,7 +53,7 @@ semantics. Anything not listed here is reported as an error with its
 | `:has(R)` | Some node reached by the relative selectors `R` matches: `:has(.x)` a descendant, `:has(> .x)` a child, `:has(+ .x)` the next sibling, `:has(~ .x)` a later one |
 | `a b`, `a > b`, `a + b`, `a ~ b` | Descendant, child, next sibling, later sibling |
 | `a, b` | Selector list |
-| `a::placeholder`, `a::selection`, `dialog::backdrop` | Pseudo-elements, last in a selector (see below) |
+| `a::before`, `a::after`, `a::placeholder`, `a::selection`, `dialog::backdrop` | Pseudo-elements, last in a selector (see below); `:before` and `:after` with one colon too |
 
 Pseudo-class and pseudo-element names are case-insensitive. Restyling
 follows what selectors read: when a sheet uses `+`, `~`, `:nth-*`,
@@ -62,8 +62,8 @@ when one uses `:has()`, any change restyles the whole tree (costly on large
 trees: prefer classes set by the app).
 
 Not supported (errors): attribute selectors (nodes have no attributes),
-other pseudo-elements (`::before`, `::after`, `::first-line`...), other
-pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
+other pseudo-elements (`::first-line`, `::first-letter`, `::marker`...),
+other pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
 
 ### Pseudo-elements
 
@@ -76,6 +76,7 @@ and the driving commands that take a selector refuse selectors with one.
 | `::placeholder` | `input`, `textarea` | The placeholder text: `color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration*`. It sits on the field's line box; the field's own `color` styles only its value. UA sheet: `color: #6b7079` |
 | `::selection` | `text` and other text nodes, `input`, `textarea` | `background-color` (else the node's `accent-color` highlights) and `color` (selected glyphs repaint in it; decorations keep theirs) |
 | `::backdrop` | `dialog` | Its backgrounds (`background-color`, `background-image`...) and `opacity`, over the window under an open dialog. UA sheet: `background-color: rgba(0, 0, 0, 0.4)` |
+| `::before`, `::after` | `col`, `row`, `tab-panel`, `dialog`; `text`, `button`, `tab`, `tooltip`, `option`, `checkbox`, `toggle`, `radio` | Generated content: exists when `content` is neither `none` nor `normal` (and `display` is not `none`). In a box whose children are items (`col`, `row`, a tab panel, a dialog) it is a box of its own, its first or last child, styled by every property (a flex or grid item, as in CSS; `content: url(...)` alone makes it an image). In a node showing text it is an inline box: its text runs before or after the node's own and wraps with it, in its own font, size, weight, spacing, color, decorations and shadows; its inline-start and inline-end margin, border and padding take room where it starts and ends, and its background and borders paint around its text (vertical padding and borders do not move lines); lines grow to the tallest run's line box. Positioned `absolute` or `fixed`, it is a box of its own in either case. Generated boxes are not children to the node API (`children`, `select`), selectors (`:first-child`, `+`, `:empty`...) or snapshots, and hit as their element; selections stay in the node's own text. Fields, dropdowns, images, sliders, lists, radio groups and tabs generate nothing (as replaced elements). No inline `url()` images |
 
 ## Cascade
 
@@ -252,6 +253,11 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `direction` | `ltr` \| `rtl` | The paragraph direction for bidi text (Unicode bidi: right-to-left runs show reversed, numbers stay left to right), the side `text-align: start` aligns to, and the order of a flex row's or a grid's items and a column's start side (`rtl`: from the right). An input's right-to-left text that fits sits at its right end. Inherited |
 | `writing-mode` | `horizontal-tb` \| `vertical-rl` \| `vertical-lr` \| `sideways-rl` \| `sideways-lr` | Inherited. In a vertical mode lines run top to bottom (bottom to top in `sideways-lr`) and stack right to left (`-rl`) or left to right (`-lr`), and the box lays out its subtree on its own with logical axes: `width`/`height`, margins, paddings, borders and insets stay physical, while flex rows, columns, grids, `text-align` and line wrapping follow the inline (vertical) and block (horizontal) axes. With `height: auto` such a box inside horizontal layout fits its content's inline size, up to its definite height or the window's (CSS orthogonal flows). Carets, selections, hit testing, decorations and text shadows follow the text. Limits: a vertical box's descendants share its writing mode; it contains its absolutely positioned descendants; content overflowing its start side (the left of `vertical-rl`) does not scroll; dropdown popups, dialogs and tooltips inside it are placed as in horizontal layout; no `text-combine-upright` |
 | `text-orientation` | `mixed` \| `upright` \| `sideways` | Inherited. In `vertical-rl`/`-lr`: `mixed` stands CJK, kana, Hangul, fullwidth forms, emoji and other pictographs upright (Unicode Vertical_Orientation, by block) and turns the rest a quarter turn clockwise; `upright` stands every glyph up; `sideways` turns every glyph. Upright glyphs advance by the font's vertical metrics (`vmtx`, else its ascent plus descent rounded to whole px, as browsers) and use its `vert` forms (vertical punctuation); they center on the primary font's central baseline. `sideways-*` modes turn every glyph |
+| `content` | `normal` \| `none` \| strings, `attr(name)`, `counter(name[, style])`, `counters(name, "sep"[, style])`, `open-quote`, `close-quote`, `no-open-quote`, `no-close-quote`, `url(...)`, in sequence | `::before`/`::after` only (see Pseudo-elements). `attr()` reads `id`, `class`, `placeholder`, `title` (the tooltip) and `value` (the text); others are empty. Counter styles: `decimal`, `decimal-leading-zero`, `lower-roman`, `upper-roman`, `lower-alpha`/`-latin`, `upper-alpha`/`-latin`, `lower-greek`, `disc`, `circle`, `square`, `none`. Alternative text after `/` is accepted and not shown. Not inherited |
+| `quotes` | `auto` \| `none` \| pairs of strings | The marks `open-quote`/`close-quote` write, by nesting depth (the last pair beyond it); `auto` is English (“ ” then ‘ ’). Inherited |
+| `counter-reset` | `none` \| names, each with an optional integer (0) | Starts a new counter for the box, its descendants and later siblings (CSS 2.1 scoping; a reset on a sibling replaces the counter). Counters run in document order: a box, its `::before`, its children, its `::after`; `display: none` boxes take no part |
+| `counter-increment` | `none` \| names, each with an optional integer (1) | Adds to the innermost counter of that name (one starts at 0 when there is none). Applied after `counter-reset`, before `counter-set` |
+| `counter-set` | `none` \| names, each with an optional integer (0) | Sets the innermost counter of that name |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
@@ -505,10 +511,9 @@ the app.
 
 ## Not yet supported
 
-`::before`/`::after` and other pseudo-elements. These properties report
-"not supported yet":
+Pseudo-elements other than those above. These properties report "not
+supported yet":
 `vertical-align`,
 `float`, `clear`, `columns`, `list-style`,
-`content`, `quotes`, `counter-reset`, `counter-increment`,
 `scroll-snap-type`,
 `appearance`.

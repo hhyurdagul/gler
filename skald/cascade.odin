@@ -231,7 +231,7 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.alloc
 				break
 			}
 		}
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do walk(ui, c, sels, limit, out)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do walk(ui, c, sels, limit, out)
 	}
 	walk(ui, ui.root, sels, limit, &out)
 	return out[:], ""
@@ -417,13 +417,13 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Enabled:           ok = is_control(kind) && .Disabled not_in flags
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
 		case .Checked:           ok = .Checked in flags
-		case .First_Child:       ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
-		case .Last_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
-		case .Only_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0 && ui.nodes[i].next_sibling == 0
+		case .First_Child:       ok = ui.nodes[i].parent != 0 && sibling(ui, i, false) == 0
+		case .Last_Child:        ok = ui.nodes[i].parent != 0 && sibling(ui, i, true) == 0
+		case .Only_Child:        ok = ui.nodes[i].parent != 0 && sibling(ui, i, false) == 0 && sibling(ui, i, true) == 0
 		case .First_Of_Type:     ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1
 		case .Last_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, true) == 1
 		case .Only_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
-		case .Empty:             ok = ui.nodes[i].first_child == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
+		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
 		case .Open:              ok = .Open in flags || ui.open_dropdown == i
 		}
@@ -452,10 +452,21 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 	return true
 }
 
-// The previous sibling, or the next one when `next`.
+// The previous sibling, or the next one when `next` (generated ::before and
+// ::after boxes are not siblings to selectors).
 @(private)
-sibling :: #force_inline proc(ui: ^UI, i: u32, next: bool) -> u32 {
-	return ui.nodes[i].next_sibling if next else ui.nodes[i].prev_sibling
+sibling :: proc(ui: ^UI, i: u32, next: bool) -> u32 {
+	s := ui.nodes[i].next_sibling if next else ui.nodes[i].prev_sibling
+	for s != 0 && is_generated(ui, s) do s = ui.nodes[s].next_sibling if next else ui.nodes[s].prev_sibling
+	return s
+}
+
+// Node `i`'s first child that is not generated content.
+@(private)
+first_element_child :: proc(ui: ^UI, i: u32) -> u32 {
+	c := ui.nodes[i].first_child
+	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].next_sibling
+	return c
 }
 
 // Node `i`'s 1-based position among its siblings of its kind, counted from
@@ -478,6 +489,7 @@ any_selector :: proc(ui: ^UI, i: u32, sels: []css.Selector) -> bool {
 has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 	in_subtree :: proc(ui: ^UI, first: u32, sel: ^css.Selector, anchor: u32) -> bool {
 		for c := first; c != 0; c = ui.nodes[c].next_sibling {
+			if is_generated(ui, c) do continue
 			if match_selector(ui, c, sel.compounds, anchor) || in_subtree(ui, ui.nodes[c].first_child, sel, anchor) do return true
 		}
 		return false
@@ -488,7 +500,7 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 			if in_subtree(ui, ui.nodes[anchor].first_child, &sel, anchor) do return true
 		case:
 			// `+` / `~`: later siblings and what is inside them.
-			for s := ui.nodes[anchor].next_sibling; s != 0; s = ui.nodes[s].next_sibling {
+			for s := sibling(ui, anchor, true); s != 0; s = sibling(ui, s, true) {
 				if match_selector(ui, s, sel.compounds, anchor) || in_subtree(ui, ui.nodes[s].first_child, &sel, anchor) do return true
 			}
 		}
@@ -515,10 +527,10 @@ match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, anchor: u32 =
 		}
 		return false
 	case .Next_Sibling:
-		s := ui.nodes[i].prev_sibling
+		s := sibling(ui, i, false)
 		return s != 0 && match_selector(ui, s, rest, anchor)
 	case .Subsequent_Sibling:
-		for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling {
+		for s := sibling(ui, i, false); s != 0; s = sibling(ui, s, false) {
 			if match_selector(ui, s, rest, anchor) do return true
 		}
 		return false
@@ -538,9 +550,9 @@ relates :: proc(ui: ^UI, x, anchor: u32, comb: css.Combinator) -> bool {
 	case .Descendant, .None:
 		for p := ui.nodes[x].parent; p != 0; p = ui.nodes[p].parent do if p == anchor do return true
 	case .Next_Sibling:
-		return ui.nodes[x].prev_sibling == anchor
+		return sibling(ui, x, false) == anchor
 	case .Subsequent_Sibling:
-		for s := ui.nodes[x].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if s == anchor do return true
+		for s := sibling(ui, x, false); s != 0; s = sibling(ui, s, false) do if s == anchor do return true
 	}
 	return false
 }
@@ -631,6 +643,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	if is_field(n.kind) do can += {.Placeholder}
 	if is_field(n.kind) || paints_text(n.kind) do can += {.Selection}
 	if n.kind == .Dialog do can += {.Backdrop}
+	if generates_boxes(n.kind) || generates_runs(n.kind) do can += {.Before, .After}
 	can &= ui.pseudo_elements
 	if n.pseudo != nil do n.pseudo.set = {}
 	for e in can {
@@ -788,6 +801,7 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	pseudo_styles(ui, i, &env)
 	n.restyle, n.restyle_below = false, false
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
 		style_subtree(ui, c, &style, &env)
 	}
 }
@@ -814,6 +828,7 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	_ = cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	style := n.style
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue
 		restyle_walk(ui, c, &style, &env)
 	}
 }

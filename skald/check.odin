@@ -95,7 +95,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 		}
 	}
 
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do check_node(ui, c, opts, out, allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do check_node(ui, c, opts, out, allocator)
 }
 
 // Inside a scroll container: being out of its view is normal there.

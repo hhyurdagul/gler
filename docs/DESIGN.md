@@ -328,6 +328,23 @@ property: `docs/CSS.md`.
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
   and some sheet styles (inheriting from the node) into `Node_Data.pseudo`,
   allocated on first use; paint reads them with `pseudo_style`.
+- Generated content (`generated.odin`): after styling, `generate_content`
+  walks the tree in document order (element, ::before, children, ::after)
+  keeping the counters in scope (an instance per reset, scoped to the
+  resetting box's parent, as CSS 2.1: its descendants and later siblings)
+  and the quote depth, and resolves `content`. A container's pseudo-element
+  becomes a node of its own flagged `.Generated` (first or last child;
+  `append_child` keeps app children before `::after`), styled with the
+  pseudo-element's computed style (the style walk skips it); selectors
+  (`sibling`, `first_element_child`), the node API, snapshots and checks
+  skip such nodes and hit testing maps them to their element
+  (`event_node`). A text node's in-flow pseudo-elements become runs of its
+  displayed text (`Node.gen_text`; `field_text` = before + own + after):
+  `runs.odin` shapes each run in its style (`run_edges`, logical px with
+  each inline box's edges), wraps and measures through `para_edges`, lays
+  lines out on the runs' shared line box (`run_line_box`) and paints run
+  by run (`paint_runs_line`); carets and selections offset by the ::before
+  text (`gen_shift`).
 - Cascade: `!important`, then specificity, then sheet order, then rule order.
   The built-in user-agent sheet (`skald:ua`) comes first.
 - The parser flattens nested rules (`&` becomes an `:is()` of the parent's

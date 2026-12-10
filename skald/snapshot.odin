@@ -123,6 +123,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 
 	counts: [Kind]int
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // part of its element
 		kind := ui.nodes[c].kind
 		child_key: string
 		if ui.nodes[c].id != "" {
@@ -165,7 +166,7 @@ node_key :: proc(ui: ^UI, i: u32) -> string {
 	if ui.nodes[i].id != "" do return strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator)
 	kind := ui.nodes[i].kind
 	index := 0
-	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if ui.nodes[s].kind == kind do index += 1
+	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if ui.nodes[s].kind == kind && !is_generated(ui, s) do index += 1
 	return fmt.tprintf("%s/%s[%d]", node_key(ui, ui.nodes[i].parent), KIND_NAMES[kind], index)
 }
 
@@ -202,7 +203,7 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 		if !known || !num_ok || n < 0 do return 0, fmt.tprintf("bad key '%s': '%s' is not kind[n]", key, part)
 		next: u32
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].kind != kind do continue
+			if ui.nodes[c].kind != kind || is_generated(ui, c) do continue
 			if n == 0 {
 				next = c
 				break

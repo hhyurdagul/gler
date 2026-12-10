@@ -169,6 +169,11 @@ Prop :: enum u8 {
 	Hyphens,
 	Writing_Mode,
 	Text_Orientation,
+	Content,
+	Quotes,
+	Counter_Reset,
+	Counter_Increment,
+	Counter_Set,
 }
 
 PROP_NAMES := [Prop]string {
@@ -334,6 +339,11 @@ PROP_NAMES := [Prop]string {
 	.Hyphens                    = "hyphens",
 	.Writing_Mode               = "writing-mode",
 	.Text_Orientation           = "text-orientation",
+	.Content                    = "content",
+	.Quotes                     = "quotes",
+	.Counter_Reset              = "counter-reset",
+	.Counter_Increment          = "counter-increment",
+	.Counter_Set                = "counter-set",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -342,8 +352,7 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 @(private)
 NOT_YET_SUPPORTED := [?]string {
 	"vertical-align",
-	"float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
-	"counter-increment", "scroll-snap-type",
+	"float", "clear", "columns", "list-style", "scroll-snap-type",
 	"appearance",
 }
 
@@ -487,6 +496,9 @@ Value :: union {
 	Filter_Specs,       // filter, backdrop-filter
 	Clip_Ref,           // clip-path
 	Feature_Ref,        // font-feature-settings
+	Content_Ref,        // content
+	Counter_Ref,        // counter-reset, counter-increment, counter-set
+	Quotes_Ref,         // quotes
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -1144,6 +1156,16 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_font_variant_numeric(comps, out)
 	case "font-variant", "font-variant-ligatures", "font-variant-caps", "font-variant-east-asian", "font-variant-position":
 		return parse_font_variant(name, comps, out)
+	case "content":
+		return parse_content(ui, comps, out)
+	case "quotes":
+		return parse_quotes(ui, comps, out)
+	case "counter-reset":
+		return parse_counters(ui, .Counter_Reset, name, comps, 0, out)
+	case "counter-increment":
+		return parse_counters(ui, .Counter_Increment, name, comps, 1, out)
+	case "counter-set":
+		return parse_counters(ui, .Counter_Set, name, comps, 0, out)
 	case "font-feature-settings":
 		return parse_font_feature_settings(ui, comps, out)
 	case "text-decoration-line":
@@ -1417,6 +1439,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow, .Text_Shadow,
 	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
 	     .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position, .Font_Feature_Settings,
+	     .Content, .Quotes, .Counter_Reset, .Counter_Increment, .Counter_Set,
 	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
 	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
 	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
@@ -1989,6 +2012,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.word_break = parent.word_break
 		s.hyphens = parent.hyphens
 		s.writing_mode, s.text_orientation = parent.writing_mode, parent.text_orientation
+		s.quotes = parent.quotes
 		s.text_align_last = parent.text_align_last
 		s.pointer_events = parent.pointer_events
 		s.text_shadows, s.text_shadow_count = parent.text_shadows, parent.text_shadow_count
@@ -2181,7 +2205,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -2212,7 +2236,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Font_Stretch:               s.font_stretch = v.(f32)
@@ -2232,6 +2256,11 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Hyphens:                    s.hyphens = Hyphens(v.(Keyword))
 	case .Writing_Mode:               s.writing_mode = Writing_Mode(v.(Keyword))
 	case .Text_Orientation:           s.text_orientation = Text_Orientation(v.(Keyword))
+	case .Content:                    s.content = v.(Content_Ref)
+	case .Quotes:                     s.quotes = v.(Quotes_Ref)
+	case .Counter_Reset:              s.counter_reset = v.(Counter_Ref)
+	case .Counter_Increment:          s.counter_increment = v.(Counter_Ref)
+	case .Counter_Set:                s.counter_set = v.(Counter_Ref)
 	case .Line_Clamp:                 s.line_clamp = i32(v.(f32))
 	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
@@ -2308,7 +2337,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	}
 }
@@ -2452,6 +2481,11 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Hyphens:                    dst.hyphens = src.hyphens
 	case .Writing_Mode:               dst.writing_mode = src.writing_mode
 	case .Text_Orientation:           dst.text_orientation = src.text_orientation
+	case .Content:                    dst.content = src.content
+	case .Quotes:                     dst.quotes = src.quotes
+	case .Counter_Reset:              dst.counter_reset = src.counter_reset
+	case .Counter_Increment:          dst.counter_increment = src.counter_increment
+	case .Counter_Set:                dst.counter_set = src.counter_set
 	case .Line_Clamp:                 dst.line_clamp = src.line_clamp
 	case .Text_Align_Last:            dst.text_align_last = src.text_align_last
 	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines

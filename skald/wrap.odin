@@ -47,25 +47,31 @@ text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, sca
 // text uses (wrap_node).
 @(private)
 node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
+	if has_runs(ui, i) {
+		lh, _ := run_line_box(ui, i)
+		return lh
+	}
 	s := &ui.nodes[i].style
 	return line_height_px(ui, &ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
 }
 
 // The widest line without wrapping (max-content, the first one indented)
 // and the widest part wrapping cannot break (min-content: a word, or a
-// character with overflow-wrap: anywhere or word-break: break-word).
+// character with overflow-wrap: anywhere or word-break: break-word); with
+// `runs`, each run in its style.
 @(private)
-text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
+text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
 	opts := shape_opts(ui, face, s)
 	wraps := s.white_space == .Pre_Wrap
 	indent := s.text_indent.value if s.text_indent.unit == .Px else 0 // a % has no width to resolve against
-	rest := text
+	p0 := 0
 	for {
-		nl := strings.index_byte(rest, '\n')
-		para := rest if nl < 0 else rest[:nl]
-		sh := shape(ui, face, para, opts)
-		max_w = max(max_w, sh.width * scale + indent)
+		nl := strings.index_byte(text[p0:], '\n')
+		p1 := len(text) if nl < 0 else p0 + nl
+		para := text[p0:p1]
+		ex := para_edges(ui, face, scale, opts, text, p0, p1, runs)
+		max_w = max(max_w, ex[len(para)] + indent)
 		indent = 0
 		if wraps && para != "" {
 			if s.overflow_wrap == .Anywhere || s.word_break == .Break_Word {
@@ -74,7 +80,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 				prev := 0
 				for p in 1 ..= len(para) {
 					if !bounds[p] do continue
-					min_w = max(min_w, (sh.edges[p] - sh.edges[prev]) * scale)
+					min_w = max(min_w, ex[p] - ex[prev])
 					prev = p
 				}
 			} else {
@@ -89,13 +95,13 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 					if !breaks[p] && !hyph[p] do continue
 					end := p
 					for end > start && para[end - 1] == ' ' do end -= 1
-					min_w = max(min_w, (sh.edges[end] - sh.edges[start]) * scale + (hw if !breaks[p] else 0))
+					min_w = max(min_w, ex[end] - ex[start] + (hw if !breaks[p] else 0))
 					start = p
 				}
 			}
 		}
 		if nl < 0 do break
-		rest = rest[nl + 1:]
+		p0 = p1 + 1
 	}
 	if !wraps do min_w = max_w
 	return
@@ -113,7 +119,8 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
 	opts := shape_opts(ui, face, s)
 	indent := text_indent_px(s, width)
-	wrap_text(ui, face, scale, text, width, indent, wraps, s.overflow_wrap != .Normal || s.word_break == .Break_Word, s.word_break, s.hyphens, opts, &ui.lines)
+	runs := node_runs(ui, i)
+	wrap_text(ui, face, scale, text, width, indent, wraps, s.overflow_wrap != .Normal || s.word_break == .Break_Word, s.word_break, s.hyphens, opts, &ui.lines, runs)
 	n := &ui.nodes[i]
 	n.clamped = s.line_clamp > 0 && len(ui.lines) - first > int(s.line_clamp)
 	if n.clamped do resize(&ui.lines, first + int(s.line_clamp))
@@ -122,15 +129,19 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	n.line_count = u32(count)
 	// The fallback faces its lines use (taller ones grow line-height: normal).
 	n.text_faces = {}
-	used := 0
-	for l in ui.lines[first:] {
-		for g in shape(ui, face, text[l.start:l.end], opts).glyphs {
-			if int(g.face) == face.index || used == len(n.text_faces) do continue
-			seen := false
-			for k in 0 ..< used do seen ||= int(n.text_faces[k]) == int(g.face) + 1
-			if seen do continue
-			n.text_faces[used] = g.face + 1
-			used += 1
+	if runs != nil {
+		add_run_faces(ui, text, runs, face.index, &n.text_faces)
+	} else {
+		used := 0
+		for l in ui.lines[first:] {
+			for g in shape(ui, face, text[l.start:l.end], opts).glyphs {
+				if int(g.face) == face.index || used == len(n.text_faces) do continue
+				seen := false
+				for k in 0 ..< used do seen ||= int(n.text_faces[k]) == int(g.face) + 1
+				if seen do continue
+				n.text_faces[used] = g.face + 1
+				used += 1
+			}
 		}
 	}
 	line_h := node_line_height(ui, i)
@@ -174,14 +185,16 @@ transform_text :: proc(text: string, mode: Text_Transform) -> string {
 }
 
 // The text a node's lines are laid out from: a field's value with the IME
-// composition in it, any other node's text (text-transform applied).
+// composition in it, any other node's text (text-transform applied) with
+// its generated runs around it (runs.odin).
 @(private)
 field_text :: proc(ui: ^UI, i: u32) -> string {
 	if is_field(ui.nodes[i].kind) {
 		text, _ := display_text(ui, i)
 		return text
 	}
-	return transform_text(ui.nodes[i].text, ui.nodes[i].style.text_transform)
+	own := transform_text(ui.nodes[i].text, ui.nodes[i].style.text_transform)
+	return run_text(ui, i, own) if has_runs(ui, i) else own
 }
 
 @(private)
@@ -192,17 +205,17 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 
 // Breaks `text` into lines no wider than `width` (when `wraps`; the first
 // line `indent` px narrower), one at least per paragraph. Each line holds
-// one grapheme at least.
+// one grapheme at least. With `runs`, each run shapes in its style.
 @(private)
-wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line) {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil) {
 	start := 0
 	for {
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {
-			wrap_paragraph(ui, face, scale, text, start, end, width, indent if start == 0 else 0, break_words, mode, hyphens, opts, out)
+			wrap_paragraph(ui, face, scale, text, start, end, width, indent if start == 0 else 0, break_words, mode, hyphens, opts, out, runs)
 		} else {
-			append(out, Line{i32(start), i32(end), line_width(ui, face, scale, text[start:end], opts), false})
+			append(out, Line{i32(start), i32(end), para_edges(ui, face, scale, opts, text, start, end, runs)[end - start], false})
 		}
 		if nl < 0 do break
 		start = end + 1
@@ -216,14 +229,14 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, in
 // fit too), or, with `break_words`, between graphemes of a word too long for
 // the line. Its first line is `indent` px narrower.
 @(private)
-wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0, false})
 		return
 	}
 	para := text[p0:p1]
 	n := len(para)
-	sh := shape(ui, face, para, opts)
+	ex := para_edges(ui, face, scale, opts, text, p0, p1, runs) // px from p0
 	bounds := grapheme_bounds(para)
 	breaks := line_breaks(para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
@@ -231,7 +244,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	line_start := 0
 	outer: for line_start < n {
 		width := full_width - (indent if line_start == 0 else 0)
-		base := sh.edges[line_start]
+		base := ex[line_start]
 		ink: f32       // width up to the last non-space
 		brk := -1      // the last break opportunity on the line
 		brk_ink: f32   // the line's width if it ended there
@@ -251,7 +264,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				off = next // spaces never overflow: they hang
 				continue
 			}
-			right := (sh.edges[next] - base) * scale
+			right := ex[next] - base
 			if right > width + 0.01 && off > line_start {
 				if brk > line_start {
 					append(out, Line{i32(p0 + line_start), i32(p0 + brk), brk_ink, brk_hyph})

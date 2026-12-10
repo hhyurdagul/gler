@@ -144,6 +144,8 @@ Pseudo_Element :: enum u8 {
 	Placeholder,
 	Selection,
 	Backdrop,
+	Before,
+	After,
 }
 Pseudo_Elements :: bit_set[Pseudo_Element; u8]
 
@@ -152,6 +154,8 @@ PSEUDO_ELEMENT_NAMES := [Pseudo_Element]string {
 	.Placeholder = "placeholder",
 	.Selection   = "selection",
 	.Backdrop    = "backdrop",
+	.Before      = "before",
+	.After       = "after",
 }
 
 Compound :: struct {
@@ -803,18 +807,22 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 			c.id = t.text
 			ids += 1
 		case .Colon:
-			if i + 1 < len(toks) && toks[i + 1].kind == .Colon {
-				if i + 2 >= len(toks) || toks[i + 2].kind != .Ident {
+			// `::name`, or CSS 2's single-colon `:before` and `:after`.
+			double := i + 1 < len(toks) && toks[i + 1].kind == .Colon
+			legacy := !double && i + 1 < len(toks) && toks[i + 1].kind == .Ident && (ascii_lower(toks[i + 1].text) == "before" || ascii_lower(toks[i + 1].text) == "after")
+			if double || legacy {
+				at := i + 2 if double else i + 1
+				if at >= len(toks) || toks[at].kind != .Ident {
 					error_at(p, t, "expected a pseudo-element name after '::'")
 					return {}, false
 				}
-				name := ascii_lower(toks[i + 2].text)
+				name := ascii_lower(toks[at].text)
 				for pname, pe in PSEUDO_ELEMENT_NAMES do if pe != .None && pname == name do sel.pseudo_element = pe
 				if sel.pseudo_element == .None {
-					error_at(p, toks[i + 2], "unsupported pseudo-element '::%s' (supported: ::placeholder, ::selection, ::backdrop)", toks[i + 2].text)
+					error_at(p, toks[at], "unsupported pseudo-element '::%s' (supported: ::before, ::after, ::placeholder, ::selection, ::backdrop)", toks[at].text)
 					return {}, false
 				}
-				for k in i + 3 ..< len(toks) do if toks[k].kind != .Whitespace {
+				for k in at + 1 ..< len(toks) do if toks[k].kind != .Whitespace {
 					error_at(p, toks[k], "nothing can follow the pseudo-element '::%s'", name)
 					return {}, false
 				}

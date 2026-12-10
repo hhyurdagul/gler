@@ -468,6 +468,11 @@ Style :: struct {
 	hyphens:          Hyphens,
 	writing_mode:     Writing_Mode,
 	text_orientation: Text_Orientation,
+	content:          Content_Ref, // ::before/::after (generated.odin); 0 = none
+	quotes:           Quotes_Ref,  // 0 = auto
+	counter_reset:    Counter_Ref, // 0 = none
+	counter_increment: Counter_Ref,
+	counter_set:      Counter_Ref,
 	line_clamp:       i32, // lines shown at most (the last ends in "…"); 0 = none
 	text_align_last:  Text_Align_Last,
 	decoration:       Decoration, // this box's own text-decoration-* (color resolved)

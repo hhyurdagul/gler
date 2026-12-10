@@ -585,6 +585,10 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 // (logical px).
 @(private)
 baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
+	if has_runs(ui, i) {
+		_, above := run_line_box(ui, i)
+		return math.round(top * scale) + above * scale
+	}
 	// Vertical text centers on its primary font (CSS's central baseline,
 	// as Chromium): fallback faces leave it be.
 	extra := ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil
@@ -612,15 +616,22 @@ line_baseline :: proc(ui: ^UI, face: ^Font_Face, extra: []u16, size, top, lh: f3
 // Highlight under the selected part of a text node or textarea, line by line.
 @(private)
 paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
+	shift := gen_shift(ui, i) // the selection is in the node's own text
+	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
 	lo, hi := min(a, b), max(a, b)
 	bg, _, _ := selection_colors(ui, i, s)
 	if lo == hi || bg[3] == 0 do return
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
+	runs := node_runs(ui, i)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
+		if runs != nil {
+			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
+			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + ex[from - l.start], l.y, ex[to - l.start] - ex[from - l.start], line_h}, scale)), fill = bg, opacity = opacity})
+			continue
+		}
 		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify) {
 			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
@@ -644,16 +655,25 @@ selection_colors :: proc(ui: ^UI, i: u32, s: ^Style) -> (bg: Color, fg: Color, r
 @(private)
 paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	_, fg, recolor := selection_colors(ui, i, s)
-	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
+	shift := gen_shift(ui, i)
+	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
 	lo, hi := min(a, b), max(a, b)
 	if !recolor || lo == hi do return
 	face_index, face, _, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
+	runs := node_runs(ui, i)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
+		if runs != nil {
+			ex := run_edges(ui, text, l.start, l.end, runs, l.justify)
+			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + ex[from - l.start], l.y, ex[to - l.start] - ex[from - l.start], line_h}, scale))))
+			paint_runs_line(ui, i, text, l, runs, opacity, scale, out, fg)
+			pop_clip(out, ps)
+			continue
+		}
 		line := text[l.start:l.end]
 		lrun := run
 		lrun.opts = line_opts(ui, face, s, l.justify)
@@ -701,7 +721,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 // box ends in "…" instead, as does the last line line-clamp keeps.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	if s.color[3] == 0 && s.text_shadow_count == 0 do return
+	if s.color[3] == 0 && s.text_shadow_count == 0 && !has_runs(ui, i) do return
 	face_index, face, font_scale, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
@@ -712,9 +732,15 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	c := input_content(ui, i)
 	off := label_offset(ui, i)
 	left, room := c.x + off, c.w - off
+	runs := node_runs(ui, i)
 	// All lines' shadows first: they paint under all of the text.
 	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
 		for l, k in lines {
+			if runs != nil {
+				// Generated runs paint run by run (runs.odin).
+				if pass == 1 do paint_runs_line(ui, i, text, l, runs, opacity, scale, out)
+				continue
+			}
 			line, x, w := text[l.start:l.end], l.x, l.width
 			lrun := run
 			lrun.opts = line_opts(ui, face, s, l.justify)

@@ -22,6 +22,7 @@ Node_Flag :: enum u8 {
 	Popup,         // an open dropdown's popup
 	Open,          // an open dialog (:open)
 	List_Row,      // a row a virtual list built (row_index is its index)
+	Generated,     // a ::before or ::after box (generated.odin)
 }
 Node_Flags :: bit_set[Node_Flag; u16]
 
@@ -54,6 +55,11 @@ Node_Data :: struct {
 	line_count:   u32,
 	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
 	clamped:      bool, // line-clamp cut its lines: the last one ends in "…"
+	// Generated content (generated.odin): ::before and ::after as inline
+	// runs of its text (runs.odin), or as nodes of their own.
+	gen_text:     [2]string,
+	gen_inline:   [2]bool,
+	gen_node:     [2]u32,
 	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
 	// byte offsets at rune boundaries; the selection runs between them.
 	placeholder:  string,
@@ -276,7 +282,7 @@ parent :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
 children :: proc(ui: ^UI, node: Node, allocator := context.temp_allocator, loc := #caller_location) -> []Node {
 	i := index_of(ui, node, loc)
 	out := make([dynamic]Node, allocator)
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do append(&out, handle(ui, c))
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do append(&out, handle(ui, c))
 	return out[:]
 }
 
@@ -358,8 +364,23 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	return i
 }
 
+// Links `child` as the last child of `parent`, before a generated ::after
+// box (which stays last).
 @(private)
 append_child :: proc(ui: ^UI, parent, child: u32) {
+	if after := ui.nodes[parent].gen_node[1]; after != 0 && after != child {
+		prev := ui.nodes[after].prev_sibling
+		ui.nodes[child].parent = parent
+		ui.nodes[child].prev_sibling = prev
+		ui.nodes[child].next_sibling = after
+		ui.nodes[after].prev_sibling = child
+		if prev != 0 {
+			ui.nodes[prev].next_sibling = child
+		} else {
+			ui.nodes[parent].first_child = child
+		}
+		return
+	}
 	ui.nodes[child].parent = parent
 	last := ui.nodes[parent].last_child
 	ui.nodes[child].prev_sibling = last
@@ -370,6 +391,21 @@ append_child :: proc(ui: ^UI, parent, child: u32) {
 		ui.nodes[parent].first_child = child
 	}
 	ui.nodes[parent].last_child = child
+}
+
+// Links `child` as the first child of `parent`.
+@(private)
+prepend_child :: proc(ui: ^UI, parent, child: u32) {
+	first := ui.nodes[parent].first_child
+	ui.nodes[child].parent = parent
+	ui.nodes[child].prev_sibling = 0
+	ui.nodes[child].next_sibling = first
+	if first != 0 {
+		ui.nodes[first].prev_sibling = child
+	} else {
+		ui.nodes[parent].last_child = child
+	}
+	ui.nodes[parent].first_child = child
 }
 
 @(private)
@@ -437,6 +473,11 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].classes = nil
 	free(ui.nodes[i].pseudo, ui.allocator)
 	ui.nodes[i].pseudo = nil
+	for &t in ui.nodes[i].gen_text {
+		delete(t, ui.allocator)
+		t = ""
+	}
+	ui.nodes[i].gen_inline, ui.nodes[i].gen_node = {}, {}
 }
 
 // The styles of a node's pseudo-elements, and the properties rules declared

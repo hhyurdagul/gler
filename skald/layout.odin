@@ -364,7 +364,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 			return w, w
 		}
 		w, min_w: f32
-		if ui.nodes[i].text != "" || !has_indicator(kind) do w, min_w = text_widths(ui, transform_text(ui.nodes[i].text, s.text_transform), s)
+		if ui.nodes[i].text != "" || !has_indicator(kind) || has_runs(ui, i) do w, min_w = text_widths(ui, field_text(ui, i), s, node_runs(ui, i))
 		return w + offset, min_w + offset
 	}
 	if kind == .Image {
