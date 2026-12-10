@@ -49,9 +49,10 @@ keyword_in :: proc(options: []Keyword_Option, text: string) -> (u8, bool) {
 	return 0, false
 }
 
-// `font: [style] [weight] [normal...] size[/line-height] family`; a system
-// font keyword (caption, icon, menu, message-box, small-caption,
-// status-bar) sets the initial font. It resets font-variant-numeric.
+// `font: [style] [variant] [weight] [stretch] size[/line-height] family`
+// (variant: normal or small-caps); a system font keyword (caption, icon,
+// menu, message-box, small-caption, status-bar) sets the initial font. It
+// resets the font-variant longhands and font-stretch.
 @(private)
 parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 	if len(comps) == 1 && comps[0].tok.kind == .Ident {
@@ -63,7 +64,9 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 	}
 	style: Value = Keyword(Font_Style.Normal)
 	weight: Value = f32(400)
-	have_style, have_weight := false, false
+	caps := Font_Caps.Normal
+	stretch: f32 = 100
+	have_style, have_weight, have_caps, have_stretch := false, false, false, false
 	k := 0
 	prefix: for k < len(comps) {
 		t := comps[k].tok
@@ -88,10 +91,15 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 			case "bold":
 				if have_weight do return "two font weights in 'font'"
 				weight, have_weight = f32(700), true
-			case "small-caps", "bolder", "lighter":
+			case "small-caps":
+				if have_caps do return "two font variants in 'font'"
+				caps, have_caps = .Small_Caps, true
+			case "bolder", "lighter":
 				return fmt.tprintf("'%s' is not supported in 'font'", t.text)
 			case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
-				return fmt.tprintf("font stretch '%s' is not supported in 'font'", t.text)
+				if have_stretch do return "two font stretches in 'font'"
+				stretch, _ = parse_font_stretch(comps[k], "font")
+				have_stretch = true
 			case:
 				break prefix
 			}
@@ -132,7 +140,9 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 	}
 	if err = parse_font_family(ui, toks[start:], out); err != "" do return err
 	append(out, Prop_Value{.Font_Style, style}, Prop_Value{.Font_Weight, weight}, Prop_Value{.Font_Size, size},
-		Prop_Value{.Line_Height, line_height}, Prop_Value{.Font_Variant_Numeric, NORMAL})
+		Prop_Value{.Line_Height, line_height}, Prop_Value{.Font_Variant_Numeric, NORMAL}, Prop_Value{.Font_Stretch, stretch},
+		Prop_Value{.Font_Variant_Ligatures, NORMAL}, Prop_Value{.Font_Variant_Caps, Keyword(caps)},
+		Prop_Value{.Font_Variant_East_Asian, NORMAL}, Prop_Value{.Font_Variant_Position, NORMAL})
 	return ""
 }
 
@@ -292,5 +302,221 @@ parse_text_decoration :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> 
 		Prop_Value{.Text_Decoration_Color, color},
 		Prop_Value{.Text_Decoration_Thickness, thickness},
 	)
+	return ""
+}
+
+// --- font-variant-*, font-feature-settings, font-stretch ---
+
+Ligature :: enum u8 {
+	No_Common,     // no-common-ligatures (liga, clig off)
+	Discretionary, // discretionary-ligatures (dlig)
+	Historical,    // historical-ligatures (hlig)
+	No_Contextual, // no-contextual (calt off)
+}
+Ligatures :: bit_set[Ligature; u8]
+
+Font_Caps :: enum u8 {
+	Normal,
+	Small_Caps,
+	All_Small_Caps,
+	Petite_Caps,
+	All_Petite_Caps,
+	Unicase,
+	Titling_Caps,
+}
+
+Font_Position :: enum u8 {
+	Normal,
+	Sub,
+	Super,
+}
+
+// font-variant-east-asian packed in a byte: the variant (bits 0-2: 0 none,
+// jp78, jp83, jp90, jp04, simplified, traditional), the width (bits 3-4: 0
+// none, full-width, proportional-width) and ruby (bit 5).
+@(private)
+EAST_ASIAN_VARIANTS := [?]string{"jp78", "jp83", "jp90", "jp04", "simplified", "traditional"}
+@(private)
+EAST_ASIAN_WIDTHS := [?]string{"full-width", "proportional-width"}
+
+@(private)
+CAPS_OPTIONS := []Keyword_Option {
+	{"normal", u8(Font_Caps.Normal)},
+	{"small-caps", u8(Font_Caps.Small_Caps)},
+	{"all-small-caps", u8(Font_Caps.All_Small_Caps)},
+	{"petite-caps", u8(Font_Caps.Petite_Caps)},
+	{"all-petite-caps", u8(Font_Caps.All_Petite_Caps)},
+	{"unicase", u8(Font_Caps.Unicase)},
+	{"titling-caps", u8(Font_Caps.Titling_Caps)},
+}
+
+@(private)
+STRETCH_OPTIONS := []struct {
+	name:    string,
+	percent: f32,
+} {
+	{"ultra-condensed", 50},
+	{"extra-condensed", 62.5},
+	{"condensed", 75},
+	{"semi-condensed", 87.5},
+	{"normal", 100},
+	{"semi-expanded", 112.5},
+	{"expanded", 125},
+	{"extra-expanded", 150},
+	{"ultra-expanded", 200},
+}
+
+// `normal` | a keyword | a percentage (50%-200%), as a percent.
+@(private)
+parse_font_stretch :: proc(c: Component, name: string) -> (f32, string) {
+	if c.tok.kind == .Ident {
+		for o in STRETCH_OPTIONS do if o.name == c.tok.text do return o.percent, ""
+	} else if c.tok.kind == .Percentage && c.tok.num >= 0 && c.tok.num <= 1000 {
+		return f32(c.tok.num), ""
+	}
+	return 0, fmt.tprintf("invalid value %s for '%s' (a stretch keyword or a percentage)", css.token_string(c.tok), name)
+}
+
+// The font-variant shorthand (normal, none, or values of its longhands in
+// any order) and its ligatures, caps, east-asian and position longhands.
+@(private)
+parse_font_variant :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	shorthand := name == "font-variant"
+	ligatures: Ligatures
+	caps := Font_Caps.Normal
+	east: u8
+	position := Font_Position.Normal
+	numeric: Numeric_Variants
+	have: bit_set[enum {Ligatures, Caps, East, Position, Numeric}]
+	single := len(comps) == 1 && comps[0].tok.kind == .Ident
+	if single && comps[0].tok.text == "normal" {
+		// Every longhand back to normal.
+	} else if single && comps[0].tok.text == "none" && (shorthand || name == "font-variant-ligatures") {
+		ligatures = {.No_Common, .No_Contextual}
+	} else {
+		for c in comps {
+			if c.tok.kind != .Ident do return fmt.tprintf("invalid value %s in '%s'", css.token_string(c.tok), name)
+			t := c.tok.text
+			lig: Maybe(Ligature)
+			lig_on := true
+			switch t {
+			case "common-ligatures":         lig, lig_on = .No_Common, false
+			case "no-common-ligatures":      lig = .No_Common
+			case "discretionary-ligatures":  lig = .Discretionary
+			case "no-discretionary-ligatures": lig, lig_on = .Discretionary, false
+			case "historical-ligatures":     lig = .Historical
+			case "no-historical-ligatures":  lig, lig_on = .Historical, false
+			case "contextual":               lig, lig_on = .No_Contextual, false
+			case "no-contextual":            lig = .No_Contextual
+			}
+			if l, ok := lig.?; ok && (shorthand || name == "font-variant-ligatures") {
+				have += {.Ligatures}
+				if lig_on do ligatures += {l}
+				continue
+			}
+			if v, ok := keyword_in(CAPS_OPTIONS, t); ok && t != "normal" && (shorthand || name == "font-variant-caps") {
+				if .Caps in have do return fmt.tprintf("two caps values in '%s'", name)
+				caps, have = Font_Caps(v), have + {.Caps}
+				continue
+			}
+			if (t == "sub" || t == "super") && (shorthand || name == "font-variant-position") {
+				if .Position in have do return fmt.tprintf("two positions in '%s'", name)
+				position, have = .Sub if t == "sub" else .Super, have + {.Position}
+				continue
+			}
+			if shorthand || name == "font-variant-east-asian" {
+				found := false
+				for v, k in EAST_ASIAN_VARIANTS do if v == t {
+					if east & 7 != 0 do return fmt.tprintf("two east asian variants in '%s'", name)
+					east |= u8(k + 1)
+					found = true
+				}
+				for v, k in EAST_ASIAN_WIDTHS do if v == t {
+					if east & 0x18 != 0 do return fmt.tprintf("two east asian widths in '%s'", name)
+					east |= u8(k + 1) << 3
+					found = true
+				}
+				if t == "ruby" {
+					east |= 0x20
+					found = true
+				}
+				if found {
+					have += {.East}
+					continue
+				}
+			}
+			if v, ok := keyword_in(NUMERIC_OPTIONS, t); ok && shorthand {
+				f := Numeric_Variant(v)
+				for g in NUMERIC_GROUPS do if f in g && card(numeric & g) > 0 do return fmt.tprintf("'%s' conflicts with another value in '%s'", t, name)
+				numeric += {f}
+				have += {.Numeric}
+				continue
+			}
+			return fmt.tprintf("invalid value '%s' in '%s'", t, name)
+		}
+	}
+	if shorthand || name == "font-variant-ligatures" do append(out, Prop_Value{.Font_Variant_Ligatures, Keyword(transmute(u8)ligatures)})
+	if shorthand || name == "font-variant-caps" do append(out, Prop_Value{.Font_Variant_Caps, Keyword(caps)})
+	if shorthand || name == "font-variant-east-asian" do append(out, Prop_Value{.Font_Variant_East_Asian, Keyword(east)})
+	if shorthand || name == "font-variant-position" do append(out, Prop_Value{.Font_Variant_Position, Keyword(position)})
+	if shorthand do append(out, Prop_Value{.Font_Variant_Numeric, Keyword(transmute(u8)numeric)})
+	return ""
+}
+
+// One resolved font-feature-settings list (ui.fonts.feature_lists; 0 is
+// `normal`, empty).
+@(private)
+MAX_FEATURES :: 8
+
+@(private)
+Feature_List :: struct {
+	tags:   [MAX_FEATURES]u32, // little-endian packed, as kb_text_shape's
+	values: [MAX_FEATURES]i32,
+	count:  u8,
+}
+
+Feature_Ref :: distinct u16
+
+// `normal`, or `"tag" [on | off | integer]`, comma-separated.
+@(private)
+parse_font_feature_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	name :: "font-feature-settings"
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "normal" {
+		append(out, Prop_Value{.Font_Feature_Settings, Feature_Ref(0)})
+		return ""
+	}
+	items, err := comma_items(comps, name)
+	if err != "" do return err
+	if len(items) > MAX_FEATURES do return fmt.tprintf("'%s' takes at most %d features", name, MAX_FEATURES)
+	list: Feature_List
+	for item in items {
+		if len(item) < 1 || len(item) > 2 || item[0].tok.kind != .String do return fmt.tprintf("each '%s' entry is a quoted 4-letter tag, then optionally on, off or an integer", name)
+		tag := item[0].tok.text
+		if len(tag) != 4 do return fmt.tprintf("'%s' in '%s' is not a 4-letter tag", tag, name)
+		for ch in transmute([]u8)tag do if ch < 0x20 || ch > 0x7e do return fmt.tprintf("'%s' in '%s' is not a 4-letter tag", tag, name)
+		value: i32 = 1
+		if len(item) == 2 {
+			c := item[1].tok
+			switch {
+			case c.kind == .Ident && c.text == "on":  value = 1
+			case c.kind == .Ident && c.text == "off": value = 0
+			case c.kind == .Number && c.num >= 0 && c.num == f64(i64(c.num)) && c.num < 65536: value = i32(c.num)
+			case: return fmt.tprintf("invalid value %s for a feature in '%s' (on, off or a non-negative integer)", css.token_string(c), name)
+			}
+		}
+		list.tags[list.count] = u32(tag[0]) | u32(tag[1]) << 8 | u32(tag[2]) << 16 | u32(tag[3]) << 24
+		list.values[list.count] = value
+		list.count += 1
+	}
+	ref := Feature_Ref(0)
+	for l, k in ui.fonts.feature_lists do if l == list {
+		ref = Feature_Ref(k)
+		break
+	}
+	if ref == 0 && len(ui.fonts.feature_lists) < 65536 {
+		append(&ui.fonts.feature_lists, list)
+		ref = Feature_Ref(len(ui.fonts.feature_lists) - 1)
+	}
+	append(out, Prop_Value{.Font_Feature_Settings, ref})
 	return ""
 }

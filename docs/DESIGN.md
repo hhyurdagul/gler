@@ -439,11 +439,14 @@ text shadows. With `line-height: normal`, a text node's line box takes
 the largest ascent and descent of the faces its text uses (one for all
 its lines). The web has no system fonts: only the list's families.
 
-A style's shaping options (`Shape_Opts`: `font-variant-numeric` as
-OpenType features, `letter-spacing`, `word-spacing` and the tab interval
-in font units, the fallbacks, the paragraph direction) are part of the
-shape cache key, so spacing and tab stops land in `edges` and every reader
-agrees. A justified line (`Text_Line.justify`, from `text_lines`) is
+A style's shaping options (`Shape_Opts`: `font-variant-*` and
+`font-feature-settings` as OpenType features (the settings last, replacing
+the variants' same tags), `letter-spacing`, `word-spacing` and the tab
+interval in font units, the fallbacks, the paragraph direction) are part of
+the shape cache key, so spacing and tab stops land in `edges` and every
+reader agrees. `font-stretch` is face matching (`family_face`: stretch,
+then style, then weight). A justified line (`Text_Line.justify`, from
+`text_lines`) is
 shaped with its share added to word-spacing (`line_opts`), so its carets,
 hit testing and selections agree with its glyphs. `text-indent` narrows
 and shifts a node's first line; `line-clamp` drops the lines past it

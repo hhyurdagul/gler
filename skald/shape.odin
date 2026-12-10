@@ -48,22 +48,36 @@ Shape_Key :: struct {
 	opts: Shape_Opts,
 }
 
-// What a style changes in shaping: OpenType numeric features
-// (font-variant-numeric), letter-spacing, and the faces of its other
-// font-family entries (fallbacks).
+// What a style changes in shaping: OpenType features (font-variant-*,
+// font-feature-settings), letter- and word-spacing, tab stops, and the
+// faces of its other font-family entries (fallbacks).
 @(private)
 Shape_Opts :: struct {
-	numeric:   Numeric_Variants,
-	spacing:   f32, // letter-spacing in font units, added after every grapheme
-	word:      f32, // word-spacing (and a justified line's share) in font units, added after every space
-	tab:       f32, // the tab stop interval in font units (tab-size)
-	fallbacks: [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
-	rtl:       bool, // a right-to-left paragraph (direction: rtl)
+	numeric:    Numeric_Variants,
+	ligatures:  Ligatures,
+	caps:       Font_Caps,
+	east_asian: u8, // font-variant-east-asian, packed (text_style.odin)
+	position:   Font_Position,
+	features:   Feature_List, // font-feature-settings
+	spacing:    f32, // letter-spacing in font units, added after every grapheme
+	word:       f32, // word-spacing (and a justified line's share) in font units, added after every space
+	tab:        f32, // the tab stop interval in font units (tab-size)
+	fallbacks:  [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
+	rtl:        bool, // a right-to-left paragraph (direction: rtl)
 }
 
 @(private)
 shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
-	o := Shape_Opts{numeric = s.font_numeric, fallbacks = list_fallbacks(ui, s), rtl = s.text_dir == .Rtl}
+	o := Shape_Opts {
+		numeric    = s.font_numeric,
+		ligatures  = s.font_ligatures,
+		caps       = s.font_caps,
+		east_asian = s.font_east_asian,
+		position   = s.font_position,
+		fallbacks  = list_fallbacks(ui, s),
+		rtl        = s.text_dir == .Rtl,
+	}
+	if s.font_features != 0 && int(s.font_features) < len(ui.fonts.feature_lists) do o.features = ui.fonts.feature_lists[s.font_features]
 	if s.font_size <= 0 do return o
 	unit := face.em_scale * s.font_size // px per font unit
 	o.spacing = s.letter_spacing / unit
@@ -86,8 +100,9 @@ Feature :: struct {
 	value: i32,
 }
 
-// The features `opts` asks for. Letter-spacing turns optional ligatures off
-// (CSS: spaced letters must not join).
+// The features `opts` asks for: font-variant-* first, then
+// font-feature-settings, which overrides them tag by tag. Letter-spacing
+// turns optional ligatures off (CSS: spaced letters must not join).
 @(private)
 shape_features :: proc(opts: Shape_Opts) -> []Feature {
 	@(static) TAGS := [Numeric_Variant]kbts.feature_tag {
@@ -100,9 +115,38 @@ shape_features :: proc(opts: Shape_Opts) -> []Feature {
 		.Ordinal            = .ordn,
 		.Slashed_Zero       = .zero,
 	}
-	out := make([dynamic]Feature, 0, 10, context.temp_allocator)
+	@(static) EAST := [?]kbts.feature_tag{.jp78, .jp83, .jp90, .jp04, .smpl, .trad}
+	out := make([dynamic]Feature, 0, 16, context.temp_allocator)
 	for v in opts.numeric do append(&out, Feature{TAGS[v], 1})
-	if opts.spacing != 0 do append(&out, Feature{.liga, 0}, Feature{.clig, 0})
+	if opts.spacing != 0 || .No_Common in opts.ligatures do append(&out, Feature{.liga, 0}, Feature{.clig, 0})
+	if .Discretionary in opts.ligatures do append(&out, Feature{.dlig, 1})
+	if .Historical in opts.ligatures do append(&out, Feature{.hlig, 1})
+	if .No_Contextual in opts.ligatures do append(&out, Feature{.calt, 0})
+	switch opts.caps {
+	case .Normal:
+	case .Small_Caps:      append(&out, Feature{.smcp, 1})
+	case .All_Small_Caps:  append(&out, Feature{.smcp, 1}, Feature{.c2sc, 1})
+	case .Petite_Caps:     append(&out, Feature{.pcap, 1})
+	case .All_Petite_Caps: append(&out, Feature{.pcap, 1}, Feature{.c2pc, 1})
+	case .Unicase:         append(&out, Feature{.unic, 1})
+	case .Titling_Caps:    append(&out, Feature{.titl, 1})
+	}
+	if v := opts.east_asian & 7; v != 0 do append(&out, Feature{EAST[v - 1], 1})
+	switch (opts.east_asian >> 3) & 3 {
+	case 1: append(&out, Feature{.fwid, 1})
+	case 2: append(&out, Feature{.pwid, 1})
+	}
+	if opts.east_asian & 0x20 != 0 do append(&out, Feature{.ruby, 1})
+	switch opts.position {
+	case .Normal:
+	case .Sub:   append(&out, Feature{.subs, 1})
+	case .Super: append(&out, Feature{.sups, 1})
+	}
+	for k in 0 ..< int(opts.features.count) {
+		tag := kbts.feature_tag(opts.features.tags[k])
+		for j := len(out) - 1; j >= 0; j -= 1 do if out[j].tag == tag do ordered_remove(&out, j)
+		append(&out, Feature{tag, opts.features.values[k]})
+	}
 	return out[:]
 }
 

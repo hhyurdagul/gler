@@ -160,9 +160,9 @@ text { font-weight: 900; font-style: italic; line-height: 3 }
 
 	errs := sk.add_stylesheet(ui, "bad.css", `#a { font: bold }
 #a { font: 12px }
-#a { font: small-caps 12px serif }
+#a { font: lighter 12px Inter }
 #a { font: bold bold 12px serif }`)
-	want := []string {"'font' needs a size and a family", "'font' needs a family after the size", "'small-caps' is not supported in 'font'", "two font weights in 'font'"}
+	want := []string {"'font' needs a size and a family", "'font' needs a family after the size", "'lighter' is not supported in 'font'", "two font weights in 'font'"}
 	testing.expect_value(t, len(errs), len(want))
 	for w, i in want do if i < len(errs) do testing.expectf(t, strings.contains(errs[i].message, w), "error %d: %q", i, errs[i].message)
 }

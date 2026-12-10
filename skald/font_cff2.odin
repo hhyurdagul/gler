@@ -244,10 +244,11 @@ cff2_avar_map :: proc(avar: []byte, pos: int, v: f32) -> (mapped: f32, next: int
 	return v + to0 - from0, next, true
 }
 
-// Normalized coordinates of the instance with 'wght' at `wght` (clamped to
-// the axis range) and every other axis at its default; nil without 'fvar'.
+// Normalized coordinates of the instance with 'wght' at `wght` and 'wdth'
+// at `wdth` (percent; each clamped to its axis range), every other axis at
+// its default; nil without 'fvar'. Any variable font's (gvar or CFF2).
 @(private)
-cff2_coords :: proc(font: []byte, fontstart: int, wght: f32, allocator := context.allocator) -> []f32 {
+variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 100, allocator := context.allocator) -> []f32 {
 	axes, count, size, ok := cff2_fvar_axes(font, fontstart)
 	if !ok || count == 0 {
 		return nil
@@ -262,9 +263,15 @@ cff2_coords :: proc(font: []byte, fontstart: int, wght: f32, allocator := contex
 	for &coord, a in coords {
 		rec := axes[a * size:]
 		v: f32
-		if string(rec[:4]) == "wght" {
+		want, moves := wght, true
+		switch string(rec[:4]) {
+		case "wght":
+		case "wdth": want = wdth
+		case:        moves = false
+		}
+		if moves {
 			lo, def, hi := cff2_fixed(rec, 4), cff2_fixed(rec, 8), cff2_fixed(rec, 12)
-			w := clamp(wght, min(lo, hi), max(lo, hi))
+			w := clamp(want, min(lo, hi), max(lo, hi))
 			if w < def && def > lo {
 				v = (w - def) / (def - lo)
 			} else if w > def && hi > def {

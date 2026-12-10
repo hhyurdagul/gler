@@ -30,6 +30,7 @@ Font_Face :: struct {
 	data:      []byte, // owned when `owned` is set
 	owned:     bool,
 	weight:    u16,
+	stretch:   f32, // percent (font-stretch); 100 = normal
 	italic:    bool,
 	underline: [2]f32, // position (top of the stroke, y up) and thickness, font units ('post')
 	strike:    [2]f32, // the same for line-through ('OS/2')
@@ -54,6 +55,7 @@ Fonts :: struct {
 	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	lists:         [dynamic]Font_List, // resolved font-family lists (fallback.odin)
+	feature_lists: [dynamic]Feature_List, // font-feature-settings lists (0: normal)
 	system:        [dynamic]System_Font,
 	system_listed: bool,
 	fallback:      map[Fallback_Key]i32, // system face per character (-1: none)
@@ -81,10 +83,12 @@ Glyph :: struct {
 // Registers a TrueType/OpenType face under `family`. The data is copied.
 // Add fonts before the stylesheets that name them. An `italic` face serves
 // `font-style: italic` and `oblique`; without one, they are synthesized.
-add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, italic := false) -> bool {
+// `stretch` (percent) is the face's width for font-stretch; a variable font
+// is instanced at `weight` and `stretch`.
+add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, italic := false, stretch: f32 = 100) -> bool {
 	owned := make([]byte, len(data), ui.allocator)
 	copy(owned, data)
-	if !add_face(ui, family, owned, weight, italic, true) {
+	if !add_face(ui, family, owned, weight, italic, true, stretch) {
 		delete(owned, ui.allocator)
 		return false
 	}
@@ -100,6 +104,8 @@ fonts_init :: proc(ui: ^UI) {
 	f.glyphs = make(map[Glyph_Key]Glyph, ui.allocator)
 	f.lists = make([dynamic]Font_List, ui.allocator)
 	append(&f.lists, Font_List{count = 1}) // the initial font-family: Inter
+	f.feature_lists = make([dynamic]Feature_List, ui.allocator)
+	append(&f.feature_lists, Feature_List{})
 	ok := add_face(ui, "Inter", inter_regular, 400, false, false)
 	ok &&= add_face(ui, "Inter", inter_semibold, 600, false, false)
 	ok &&= add_face(ui, "Inter", inter_bold, 700, false, false)
@@ -134,13 +140,14 @@ fonts_destroy :: proc(ui: ^UI) {
 	delete(f.glyphs)
 	delete(f.color_glyphs)
 	delete(f.lists)
+	delete(f.feature_lists)
 	delete(f.system)
 	delete(f.fallback)
 }
 
 @(private)
-add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool) -> bool {
-	face, ok := load_face(data, weight, italic, owned, ui.allocator)
+add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100) -> bool {
+	face, ok := load_face(data, weight, italic, owned, stretch, ui.allocator)
 	if !ok do return false
 	face_index := register_face(ui, face)
 	if face_index < 0 {
@@ -163,13 +170,13 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, own
 // outlines through stb_truetype (variable TrueType fonts at `weight`), CFF2
 // outlines (variable fonts at `weight`), or CBDT color bitmaps.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, allocator := context.allocator) -> (face: Font_Face, ok: bool) {
-	face = Font_Face{data = data, owned = owned, weight = weight, italic = italic}
+load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator) -> (face: Font_Face, ok: bool) {
+	face = Font_Face{data = data, owned = owned, weight = weight, italic = italic, stretch = stretch}
 	offset := stbtt.GetFontOffsetForIndex(raw_data(data), 0)
 	if offset < 0 do return
 	if stbtt.InitFont(&face.info, raw_data(data), offset) {
 		if gv, has := gvar_init(data, int(offset)); has {
-			if coords := cff2_coords(data, int(offset), f32(weight), allocator); coords != nil {
+			if coords := variation_coords(data, int(offset), f32(weight), stretch, allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
 			}
 		}
@@ -178,7 +185,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, allocator := c
 		switch {
 		case tables.cff2 != nil:
 			face.cff2 = cff2_init(tables.cff2) or_return
-			face.coords = cff2_coords(data, int(offset), f32(weight), allocator)
+			face.coords = variation_coords(data, int(offset), f32(weight), stretch, allocator)
 			face.kind = .Cff2
 		case tables.cblc != nil && tables.cbdt != nil:
 			face.cbdt = cbdt_init(tables.cblc, tables.cbdt) or_return
@@ -303,21 +310,21 @@ font_family_list :: proc(ui: ^UI) -> string {
 // Face of font list `font`'s first family closest to `weight` (see
 // family_face).
 @(private)
-face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, italic := false) -> int {
+face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, italic := false, stretch: f32 = 100) -> int {
 	list := ui.fonts.lists[int(font) if int(font) < len(ui.fonts.lists) else 0]
-	return family_face(ui, int(list.ids[0]), weight, italic)
+	return family_face(ui, int(list.ids[0]), weight, italic, stretch)
 }
 
-// Face of family `family` closest to `weight`, italic or upright as asked
-// when the family has both (an italic request falls back to upright faces,
-// which paint then slants).
+// Face of family `family` closest to `stretch`, then italic or upright as
+// asked (an italic request falls back to upright faces, which paint then
+// slants), then `weight` (CSS font matching's order).
 @(private)
-family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false) -> int {
+family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false, stretch: f32 = 100) -> int {
 	fam := ui.fonts.families[family if family < len(ui.fonts.families) else 0]
 	best, best_dist := fam.faces[0], max(int)
 	for fi in fam.faces {
 		f := &ui.fonts.faces[fi]
-		d := abs(int(f.weight) - int(weight)) + (0 if f.italic == italic else 10_000)
+		d := int(abs(f.stretch - stretch) * 100) * 100_000 + (0 if f.italic == italic else 10_000) + abs(int(f.weight) - int(weight))
 		if d < best_dist {
 			best, best_dist = fi, d
 		}
@@ -328,7 +335,7 @@ family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false) -> int {
 // The face a style's text uses.
 @(private)
 style_face :: proc(ui: ^UI, s: ^Style) -> int {
-	return face_for(ui, s.font, s.font_weight, s.font_style != .Normal)
+	return face_for(ui, s.font, s.font_weight, s.font_style != .Normal, s.font_stretch)
 }
 
 // Line height in px: the style's, or with line-height: normal the face's

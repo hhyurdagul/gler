@@ -160,6 +160,12 @@ Prop :: enum u8 {
 	Word_Break,
 	Line_Clamp,
 	Text_Align_Last,
+	Font_Stretch,
+	Font_Variant_Ligatures,
+	Font_Variant_Caps,
+	Font_Variant_East_Asian,
+	Font_Variant_Position,
+	Font_Feature_Settings,
 }
 
 PROP_NAMES := [Prop]string {
@@ -316,6 +322,12 @@ PROP_NAMES := [Prop]string {
 	.Word_Break                 = "word-break",
 	.Line_Clamp                 = "line-clamp",
 	.Text_Align_Last            = "text-align-last",
+	.Font_Stretch               = "font-stretch",
+	.Font_Variant_Ligatures     = "font-variant-ligatures",
+	.Font_Variant_Caps          = "font-variant-caps",
+	.Font_Variant_East_Asian    = "font-variant-east-asian",
+	.Font_Variant_Position      = "font-variant-position",
+	.Font_Feature_Settings      = "font-feature-settings",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -326,7 +338,7 @@ NOT_YET_SUPPORTED := [?]string {
 	"vertical-align", "hyphens", "writing-mode",
 	"float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
-	"appearance", "font-variant", "font-stretch", "font-feature-settings",
+	"appearance",
 }
 
 @(private)
@@ -468,6 +480,7 @@ Value :: union {
 	Border_Image_Sides, // border-image-slice, -width, -outset
 	Filter_Specs,       // filter, backdrop-filter
 	Clip_Ref,           // clip-path
+	Feature_Ref,        // font-feature-settings
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -904,7 +917,11 @@ Length_Allows :: bit_set[Length_Allow; u8]
 longhands_of :: proc(name: string) -> []Prop {
 	@(static) padding := [?]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
 	@(static) margin := [?]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
-	@(static) font := [?]Prop{.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Variant_Numeric}
+	@(static) font := [?]Prop {
+		.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Stretch,
+		.Font_Variant_Numeric, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position,
+	}
+	@(static) font_variant := [?]Prop{.Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_Numeric, .Font_Variant_East_Asian, .Font_Variant_Position}
 	@(static) border_width := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
 	@(static) border := [?]Prop {
 		.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
@@ -947,6 +964,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "padding":       return padding[:]
 	case "margin":        return margin[:]
 	case "font":          return font[:]
+	case "font-variant":  return font_variant[:]
 	case "border-width":  return border_width[:]
 	case "border":        return border[:]
 	case "border-color":  return border_color[:]
@@ -1106,6 +1124,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_font_style(comps, out)
 	case "font-variant-numeric":
 		return parse_font_variant_numeric(comps, out)
+	case "font-variant", "font-variant-ligatures", "font-variant-caps", "font-variant-east-asian", "font-variant-position":
+		return parse_font_variant(name, comps, out)
+	case "font-feature-settings":
+		return parse_font_feature_settings(ui, comps, out)
 	case "text-decoration-line":
 		return parse_decoration_line(comps, out)
 	case "transform":
@@ -1238,6 +1260,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Direction:       v, err = parse_keyword(c, name, TEXT_DIRECTION_OPTIONS)
 	case .Text_Align_Last: v, err = parse_keyword(c, name, TEXT_ALIGN_LAST_OPTIONS)
+	case .Font_Stretch:
+		stretch: f32
+		stretch, err = parse_font_stretch(c, name)
+		v = stretch
 	case .Text_Transform:  v, err = parse_keyword(c, name, TEXT_TRANSFORM_OPTIONS)
 	case .Word_Break:      v, err = parse_keyword(c, name, WORD_BREAK_OPTIONS)
 	case .Word_Spacing:
@@ -1369,6 +1395,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow, .Text_Shadow,
 	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
+	     .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position, .Font_Feature_Settings,
 	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
 	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
 	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
@@ -1844,6 +1871,7 @@ initial_style :: proc(kind: Kind) -> Style {
 		font_weight  = 400,
 		font_size    = 16,
 		tab_size     = {8, .Auto},
+		font_stretch = 100,
 		accent_color = {47, 111, 237, 89}, // 35% blue: readable selection on light and dark
 		outline_width = 3,                 // medium
 		scale        = {1, 1},
@@ -1928,6 +1956,10 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.font_style = parent.font_style
 		s.oblique_angle = parent.oblique_angle
 		s.font_numeric = parent.font_numeric
+		s.font_stretch = parent.font_stretch
+		s.font_ligatures, s.font_caps = parent.font_ligatures, parent.font_caps
+		s.font_east_asian, s.font_position = parent.font_east_asian, parent.font_position
+		s.font_features = parent.font_features
 		s.letter_spacing = parent.letter_spacing
 		s.word_spacing = parent.word_spacing
 		s.tab_size = parent.tab_size
@@ -2124,7 +2156,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -2155,9 +2187,15 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
+	case .Font_Stretch:               s.font_stretch = v.(f32)
+	case .Font_Variant_Ligatures:     s.font_ligatures = transmute(Ligatures)u8(v.(Keyword))
+	case .Font_Variant_Caps:          s.font_caps = Font_Caps(v.(Keyword))
+	case .Font_Variant_East_Asian:    s.font_east_asian = u8(v.(Keyword))
+	case .Font_Variant_Position:      s.font_position = Font_Position(v.(Keyword))
+	case .Font_Feature_Settings:      s.font_features = v.(Feature_Ref)
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
 	case .Word_Spacing:               s.word_spacing = px(v, fs)
 	case .Tab_Size:
@@ -2242,7 +2280,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref:
 		}
 	}
 }
@@ -2371,6 +2409,12 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Align_Content:              dst.align_content = src.align_content
 	case .Font_Style:                 dst.font_style, dst.oblique_angle = src.font_style, src.oblique_angle
 	case .Font_Variant_Numeric:       dst.font_numeric = src.font_numeric
+	case .Font_Stretch:               dst.font_stretch = src.font_stretch
+	case .Font_Variant_Ligatures:     dst.font_ligatures = src.font_ligatures
+	case .Font_Variant_Caps:          dst.font_caps = src.font_caps
+	case .Font_Variant_East_Asian:    dst.font_east_asian = src.font_east_asian
+	case .Font_Variant_Position:      dst.font_position = src.font_position
+	case .Font_Feature_Settings:      dst.font_features = src.font_features
 	case .Letter_Spacing:             dst.letter_spacing = src.letter_spacing
 	case .Word_Spacing:               dst.word_spacing = src.word_spacing
 	case .Tab_Size:                   dst.tab_size = src.tab_size

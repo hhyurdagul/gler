@@ -447,6 +447,12 @@ Style :: struct {
 	font_style:       Font_Style,
 	oblique_angle:    f32, // font-style: oblique <angle>, degrees (14 for italic and bare oblique)
 	font_numeric:     Numeric_Variants,
+	font_stretch:     f32, // percent; 100 = normal
+	font_ligatures:   Ligatures,
+	font_caps:        Font_Caps,
+	font_east_asian:  u8, // packed (text_style.odin)
+	font_position:    Font_Position,
+	font_features:    Feature_Ref, // font-feature-settings (ui.fonts.feature_lists); 0 = normal
 	letter_spacing:   f32, // px; 0 = normal
 	word_spacing:     f32, // px, added to each space; 0 = normal
 	tab_size:         Length, // Auto: a number of spaces; Px: a width

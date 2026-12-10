@@ -4,14 +4,16 @@ import "core:fmt"
 import "core:strings"
 import css "css"
 
-// `@font-face { font-family; src; font-weight; font-style }`: adds the first
-// `src` that loads (a font file path, read like an image's) as `add_font`
-// would. A weight range (`100 900`) registers its first weight.
+// `@font-face { font-family; src; font-weight; font-style; font-stretch }`:
+// adds the first `src` that loads (a font file path, read like an image's)
+// as `add_font` would. A weight or stretch range (`100 900`) registers its
+// first value.
 @(private)
 load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	family: string
 	weight: u16 = 400
 	italic := false
+	stretch: f32 = 100
 	srcs := make([dynamic]string, context.temp_allocator)
 	for d in ff.decls {
 		comps, err := split_components(d.value)
@@ -55,9 +57,13 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 			case "italic", "oblique": italic = true
 			case:                     return fmt.tprintf("invalid @font-face font-style '%s'", comps[0].tok.text)
 			}
+		case "font-stretch":
+			v, serr := parse_font_stretch(comps[0], "@font-face font-stretch")
+			if serr != "" do return serr
+			stretch = v
 		case "font-display": // no effect: fonts load synchronously
 		case:
-			return fmt.tprintf("@font-face descriptor '%s' is not supported (font-family, src, font-weight, font-style, font-display)", d.name)
+			return fmt.tprintf("@font-face descriptor '%s' is not supported (font-family, src, font-weight, font-style, font-stretch, font-display)", d.name)
 		}
 	}
 	if family == "" do return "@font-face needs font-family"
@@ -65,7 +71,7 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	for src in srcs {
 		data, err := sys_read_file(src, context.temp_allocator)
 		if err != "" do continue
-		if add_font(ui, family, data, weight, italic) do return ""
+		if add_font(ui, family, data, weight, italic, stretch) do return ""
 	}
 	return fmt.tprintf("@font-face '%s': no src loads (%s)", family, strings.join(srcs[:], ", ", context.temp_allocator))
 }

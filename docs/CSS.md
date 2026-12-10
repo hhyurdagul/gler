@@ -135,11 +135,12 @@ pseudo-element rule (`input::placeholder { &:hover {} }`).
   parses that declaration, `selector(...)` when it parses that selector
   (with known element kinds); `not`, `and`, `or`. Decided when the sheet is
   added; rules in a false block are not checked or reported.
-- `@font-face { font-family; src; font-weight; font-style; font-display }`:
+- `@font-face { font-family; src; font-weight; font-style; font-stretch; font-display }`:
   adds the first `src: url(path)` that reads as a font file (like
   `sk.add_font`; `local()` and `format()` hints are skipped). `font-weight`
   takes one weight (a range's first), `font-style` `normal`, `italic` or
-  `oblique`; `font-display` has no effect. Top level only.
+  `oblique`, `font-stretch` a keyword or percentage (a range's first);
+  `font-display` has no effect. Top level only.
 - `@keyframes`: see Animations. Top level only.
 
 Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
@@ -224,12 +225,19 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mask-origin` | `border-box` (default) `padding-box` `content-box` (`fill-box` `stroke-box` `view-box`: border box), per layer | The box a layer is positioned in |
 | `mask-clip` | as `mask-origin` \| `no-clip`, per layer | The box a layer paints within (`border-box` by default) |
 | `mask-composite` | `add` (default) \| `subtract` \| `intersect` \| `exclude`, per layer | How a layer combines with the layers under it: over them, cut out of them (source-out), where both are (source-in), or either but not both (xor). The bottom layer's is unused |
-| `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
+| `font` | `[style] [small-caps] [weight] [stretch keyword] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-variant-caps`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family` and resets the other `font-variant-*` longhands; `normal` resets one of the first three. The system keywords set the initial font (Inter). `bolder`/`lighter` are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
 | `font-size` | length \| % | |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
+| `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered nearest that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`), before matching style and weight; a variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
 | `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
+| `font-variant` | `normal` \| `none` \| values of the longhands below and `font-variant-numeric`, any order | Shorthand for `font-variant-ligatures`, `-caps`, `-numeric`, `-east-asian` and `-position`; `none` turns ligatures off. `font-variant-alternates` is not supported |
+| `font-variant-ligatures` | `normal` \| `none` \| `[no-]common-ligatures` `[no-]discretionary-ligatures` `[no-]historical-ligatures` `[no-]contextual` | Inherited. OpenType `liga`/`clig`, `dlig`, `hlig`, `calt`; letter-spacing turns common ligatures off anyway |
+| `font-variant-caps` | `normal` \| `small-caps` `all-small-caps` `petite-caps` `all-petite-caps` `unicase` `titling-caps` | Inherited. OpenType `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`: only from a font that has them (Inter does not; browsers synthesize small caps, Skald does not) |
+| `font-variant-east-asian` | `normal` \| `jp78` `jp83` `jp90` `jp04` `simplified` `traditional` (one), `full-width` `proportional-width` (one), `ruby` | Inherited. The OpenType feature of the same name (`smpl`, `trad`, `fwid`, `pwid`) |
+| `font-variant-position` | `normal` \| `sub` \| `super` | Inherited. OpenType `subs`/`sups` (Inter has both); no synthesized smaller glyphs for fonts without them |
 | `font-variant-numeric` | `normal` \| `lining-nums` `oldstyle-nums` `proportional-nums` `tabular-nums` `diagonal-fractions` `stacked-fractions` `ordinal` `slashed-zero`, one per group | Inherited. Turns on the OpenType features (`lnum` `onum` `pnum` `tnum` `frac` `afrc` `ordn` `zero`); a font without one ignores it. Inter has `tnum`, `zero`, `frac` and `ordn` |
+| `font-feature-settings` | `normal` \| `"tag" [on \| off \| integer]`, comma-separated (8 at most) | Inherited. OpenType features by tag, applied after (and overriding) the ones `font-variant-*` turns on. Inter's include `ss01`–`ss08`, `cv01`–`cv14`, `case`, `dlig` |
 | `letter-spacing` | `normal` \| length, may be negative | Inherited (as px). Added after every grapheme, the last one too, as browsers do; carets, selection and wrapping follow it. Turns optional ligatures off. Not animated |
 | `line-height` | `normal` \| number \| length \| % | Numbers inherit as factors |
 | `text-align` | `left` `start` `center` `right` `end` `justify` | `start` and `end` follow `direction`; `left` and `right` do not. `justify` widens a wrapped line's spaces (not the hanging ones) to fill it; a paragraph's last line aligns by `text-align-last`. Carets, selections and hit testing follow the widened spaces. Inherited |
@@ -500,5 +508,4 @@ the app.
 `writing-mode`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
 `scroll-snap-type`,
-`appearance`, `font-variant`, `font-stretch`,
-`font-feature-settings`.
+`appearance`.

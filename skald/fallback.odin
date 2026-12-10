@@ -59,7 +59,7 @@ font_list_ref :: proc(ui: ^UI, list: Font_List) -> Font_Id {
 list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
 	if int(s.font) >= len(ui.fonts.lists) do return
 	l := ui.fonts.lists[s.font]
-	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, s.font_style != .Normal) + 1)
+	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, s.font_style != .Normal, s.font_stretch) + 1)
 	return
 }
 
@@ -175,7 +175,7 @@ bold_variant :: proc(ui: ^UI, regular: int) -> int {
 	if (base.kind != .Cff2 && base.kind != .Variable) || base.coords == nil do return regular
 	v := base
 	v.owned, v.weight = false, 700
-	v.coords = cff2_coords(base.data, int(base.info.fontstart), 700, ui.allocator)
+	v.coords = variation_coords(base.data, int(base.info.fontstart), 700, base.stretch, ui.allocator)
 	if !shaper_init(&v) {
 		delete(v.coords, ui.allocator)
 		return regular
@@ -247,7 +247,7 @@ font_file_rank :: proc(path: string) -> int {
 load_system_face :: proc(ui: ^UI, path: string) -> int {
 	data, err := sys_read_file(path, ui.allocator)
 	if err != "" do return -2
-	face, ok := load_face(data, 400, false, true, ui.allocator)
+	face, ok := load_face(data, 400, false, true, 100, ui.allocator)
 	if ok {
 		if index := register_face(ui, face); index >= 0 do return index
 		delete(face.coords, ui.allocator)
