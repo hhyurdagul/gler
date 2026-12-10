@@ -28,11 +28,11 @@ keeps every app off (`docs/DRIVING.md`).
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style`, the core also for `js_wasm32` |
+| `make check` | Type-check every package with `-vet -strict-style`, the core and `examples/music` also for `js_wasm32` |
 | `make test` | Run `tests/` |
-| `make counter`, `make todo`, `make widgets` | Build `build/counter`, `build/todo`, `build/widgets` (run without options: they open their window) |
+| `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
-| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo` or `?app=widgets`; needs WebGPU) |
+| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
 

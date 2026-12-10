@@ -199,7 +199,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if len(args) != 1 do return failed("usage: focus SEL"), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
-		if !focusable(ui, node.index) do return failed("%s cannot take focus (only enabled, visible buttons and inputs can)", node_key(ui, node.index)), false
+		if !focusable(ui, node.index) do return failed("%s cannot take focus (only enabled, visible buttons, clickable boxes and inputs can)", node_key(ui, node.index)), false
 		begin_pending(ui, origin, "focused")
 		focus(ui, node)
 		return {}, true
@@ -354,6 +354,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			n, err := first_match(ui, words[1])
 			if err != "" do return failed("%s", err), false
 			node = n
+			if r := ui.nodes[n.index].rect; r.w < 1 || r.h < 1 || hidden(ui, n.index) do return failed("%s has no visible box to capture", words[1]), false
 		}
 		data, ok := screenshot_png(ui, node, context.temp_allocator, labels)
 		if !ok do return failed("failed to encode PNG"), false

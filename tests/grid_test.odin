@@ -162,3 +162,17 @@ grid_values_are_validated :: proc(t: ^testing.T) {
 		sk.destroy(u)
 	}
 }
+
+// A grid item with a definite height contributes it even when it clips
+// (`overflow: hidden`), so a grid in a scrolling column keeps its rows
+// apart instead of shrinking to its gaps.
+@(test)
+grid_clipping_items_keep_their_height :: proc(t: ^testing.T) {
+	ui := new_ui(`#page { height: 300px; overflow: auto } #g { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px } .c { height: 56px; overflow: hidden } #more { height: 400px; flex-shrink: 0 }`, {400, 400})
+	defer sk.destroy(ui)
+	kids := make([]sk.Desc, 6, context.temp_allocator)
+	for &k in kids do k = sk.row(class = "c", children = {sk.text("Title")})
+	sk.mount(ui, sk.col(id = "page", children = {sk.col(id = "g", children = kids), sk.col(id = "more")}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "g")).h, 122) // 2 rows of 56 + a 10px gap
+}

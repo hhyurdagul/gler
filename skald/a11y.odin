@@ -156,7 +156,7 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	if .List_Row in n.flags do return .List_Item
 	switch n.kind {
 	case .Root:        return .Window
-	case .Col, .Row:   return .Group
+	case .Col, .Row:   return .Button if n.action.type != nil else .Group // clickable boxes act as buttons
 	case .Text:        return .Label
 	case .Button:      return .Button
 	case .Input:       return .Text_Field
@@ -189,6 +189,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             a.name = ui.config.title
 	case is_field(n.kind):         a.name = n.placeholder // the hint, without a label
+	case is_clickable_box(ui, i):  a.name = a11y_shown_text(ui, i) // as a button's: its content's text
 	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
 	case:                          a.name = strings.trim_space(field_text(ui, i))
 	}
@@ -286,6 +287,7 @@ a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option: out += {.Activate}
 	case .Dropdown:                                          out += {.Activate, .Expand, .Collapse}
 	case .Slider:                                            out += {.Increment, .Decrement}
+	case .Col, .Row:                                         if is_clickable_box(ui, i) do out += {.Activate}
 	}
 	return out
 }

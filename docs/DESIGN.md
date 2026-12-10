@@ -129,7 +129,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   pressing outside closes the popup. Leaf nodes measure and place their
   out-of-flow children for this.
 - **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
-  `slider_value`/`set_slider_value`. Values snap to `min` plus a multiple
+  `slider_value`/`set_slider_value`, `slider_range`/`set_slider_range`
+  (keeps the step, re-snaps the value). Values snap to `min` plus a multiple
   of `step` (rounded to the step's decimals, so 0.1 steps add up exactly)
   and keep inside the range. The node's text is the formatted value, so
   the tree, `expect` and diffs need nothing slider-specific; the snapshot
@@ -189,6 +190,24 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
+  Any node can carry one; a `col` or `row` that does (`clickable`) acts as
+  a button (`is_clickable_box`): it is operable (`is_operable`: focus,
+  `:enabled`, `check`, labeled screenshots, recording by key), Enter and
+  Space press it, it is a Button to accessibility, and `auto` resolves to
+  the pointer cursor over it. Clicks go to `actionable`: the nearest node
+  with an action at or above the one hit, stopping at a control without
+  one, so a button or input inside a clickable box keeps its own clicks. A
+  press inside a clickable box focuses the box and starts no text
+  selection.
+- **Timers** (`timer.odin`): `every`/`after` keep a list on the UI (due
+  clock ms, interval, Action); `update` turns each due one into an Action
+  event without a node, at most once per update (a late or long step
+  coalesces; a repeating timer keeps its phase when on time, else counts
+  from now). `next_tick_ms` wakes the loop for the next one on a running
+  clock; on a paused one only `clock step` reaches them. The `clock`
+  command's `update` fires them, so `run_step`/`control_process` see events
+  and hand them to the app before the next command; the web frame loop and
+  `skald_run` dispatch them likewise.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
   a commands file or the control socket), draws the window if the
   frame changed, then sleeps until there is input or a command; `poll`
@@ -216,21 +235,23 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
   with a real mouse. A `click` command calls the same `click`.
-- **Events** (`poll`): `Action` (a button), `Key` (a key nothing in the UI
-  used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`), `Change` (the user
-  changed an input's value), `Submit` (Enter in an input), `Close` (the
-  user closed a dialog with Escape) and `Fill` (a virtual list row came
-  into view: add its content). Events carry the node; the app reads values
-  with `get_text`.
-- **Focus**: enabled, visible buttons and inputs. Tab/Shift+Tab walk them in
-  tree order; a click focuses what it presses and blurs otherwise;
+- **Events** (`poll`): `Action` (a button, a clickable box, a timer), `Key`
+  (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
+  `Change` (the user changed an input's value), `Submit` (Enter in an
+  input), `Close` (the user closed a dialog with Escape) and `Fill` (a
+  virtual list row came into view: add its content). Events carry the node
+  (none for timers); the app reads values with `get_text`.
+- **Focus**: enabled, visible buttons, clickable boxes and inputs.
+  Tab/Shift+Tab walk them in tree order; a click focuses what it presses
+  (or the clickable box around it) and blurs otherwise;
   `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked
   buttons only `:focus`); removing or disabling the focused node blurs.
 - **Keys**: `key_down(ui, key, mods)` with layout-independent `Key` names and
   `Mods` (`PRIMARY_MOD` = Cmd on macOS, Ctrl elsewhere). The focused input
   takes editing keys and printable keys (their text arrives separately
   through `text_input`, as SDL and IMEs deliver it); Tab moves focus; Enter
-  and Space press the focused button; the rest become Key events.
+  and Space press the focused button or clickable box; the rest become Key
+  events.
 - **Inputs**: the value is the node's text; caret and anchor are byte
   offsets at rune boundaries (`selection`, `set_selection`). Editing: word
   moves, select all, double/triple click, drag selection, undo/redo
@@ -238,7 +259,7 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   cut, paste (system clipboard with a window, an in-memory one without).
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed; SDL gets the caret rect for the
-  candidate window. The caret does not blink (no timers yet).
+  candidate window. The caret blinks on the UI clock (`clock.odin`).
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
   focus; `primary+c` copies it when no input takes the key. One selection at
@@ -254,7 +275,7 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   (`pointer_wheel`) scrolls the innermost container under the pointer that
   can move; PageUp/PageDown the one around the focus; focus and `click`
   scroll their target into view. Programmatic scrolls (the `scroll` command,
-  `scroll_to_row`) follow `scroll-behavior`: smooth ones are `UI.smooth`
+  `scroll_to_row`, the app's `scroll_to`; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
   box stops one. A resizer (`resize.odin`, CSS `resize`) takes presses like
   a scrollbar; the size it is dragged to lives in `Node_Data.resized` and
@@ -795,7 +816,8 @@ separate CLI. Reference: `docs/DRIVING.md`.
 - No wall-clock time in style, layout or paint: they read the UI clock
   (`clock_ms`), which follows real time only with a window. Without one it
   starts paused at 0 and moves only with `clock step MS` (or `clock
-  settle`), so caret blink and transitions render the same on every run.
+  settle`), so caret blink, transitions and app timers (`every`, `after`)
+  run the same on every run.
 - Transitions (`transition.odin`) happen in the style pass: each node's new
   computed style is compared with its previous target, and running ones
   write the value for the current clock into the style before children

@@ -76,7 +76,8 @@ window_close :: proc(ui: ^UI) {
 	w^ = {}
 }
 
-@(private)
+// True while the app shows a window: false for headless apps, command runs
+// (`run FILE`) and tests, which have no screen (and a paused clock).
 window_is_open :: proc(ui: ^UI) -> bool {
 	return ui.window.handle != nil
 }

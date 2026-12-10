@@ -1109,12 +1109,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		ga := ui.nodes[c].grid_area[axis]
 		b, af := margins(cs, axis)
 		max_c := ui.nodes[c].fit[axis] + b + af
-		min_c := min(ui.nodes[c].content_fit[axis], ui.nodes[c].fit[axis])
-		if _, ok := box_size(cs, size_prop(cs, axis), axis, -1); ok do min_c = ui.nodes[c].fit[axis]
-		lo_v, has_lo := box_size(cs, min_prop(cs, axis), axis, -1)
-		if cs.overflow[axis] != .Visible do min_c = max(edge_sum(cs)[axis], lo_v)
-		if has_lo do min_c = max(min_c, lo_v)
-		min_c += b + af
+		min_c := min_contribution(ui, c, axis) + b + af // CSS Grid 11.5, with Skald's scrolling rule (layout.odin)
 		flex := false
 		for k in int(ga[0]) ..< int(ga[1]) do if k < n && tracks[k].tr.max.kind == .Fr do flex = true
 		append(&contribs, Contrib{int(ga[0]), min(int(ga[1]), n), min_c, max_c, flex})

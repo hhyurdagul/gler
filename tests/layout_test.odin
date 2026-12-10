@@ -105,3 +105,53 @@ layout_text_wraps_or_keeps_its_width :: proc(t: ^testing.T) {
 	testing.expectf(t, wrapped.h > 2 * label.h - 1 && wrapped.h < 2 * label.h + 1, "wrapped height %v (one line %v)", wrapped.h, label.h)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "filler")).w, 60 - wrapped.w)
 }
+
+// A clipping item with a definite size counts that size in its container's
+// minimum, in either axis: a row holding a 220px clipped cover keeps its
+// height when the scrolling column around it is short (as in CSS).
+@(test)
+clipping_items_with_a_size_hold_their_container_open :: proc(t: ^testing.T) {
+	ui := new_ui(`#view { height: 300px; overflow: auto } #hero { padding: 56px 28px 24px; align-items: flex-end } .cover { width: 220px; height: 220px; overflow: hidden } #list { height: 120px; overflow: auto } #more { height: 600px }`, {400, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "view", children = {
+		sk.row(id = "hero", children = {sk.col(class = "cover"), sk.col(children = {sk.text("Title")})}),
+		sk.col(id = "stack", children = {sk.col(id = "list", children = {sk.col(id = "more")})}),
+	}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "hero")).h, 300) // 220 + 56 + 24
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "stack")).h, 120) // a column around a sized scroll container
+}
+
+// A box sized by its aspect ratio counts that size, and clipping alone
+// (overflow: hidden) keeps its content's minimum: cards of covers in a grid,
+// and a clipped title, hold their place in a short scrolling column.
+@(test)
+ratio_and_clipped_boxes_hold_their_container_open :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#page { height: 200px; overflow: auto }
+#grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(100px, 1fr)); gap: 10px }
+.cover { aspect-ratio: 1; overflow: hidden; position: relative; border-radius: 8px }
+.art { position: absolute; inset: 0 }
+#title { overflow: hidden; white-space: pre; text-overflow: ellipsis; font-size: 40px }
+#list { overflow: auto }
+#more { height: 600px }
+`, {400, 400})
+	defer sk.destroy(ui)
+	cards := make([]sk.Desc, 6, context.temp_allocator)
+	for &c in cards do c = sk.col(class = "card", children = {sk.col(class = "cover", children = {sk.col(class = "art")}), sk.text("Name")})
+	sk.mount(ui, sk.col(id = "page", children = {
+		sk.col(id = "head", children = {sk.text("A long clipped title", id = "title")}),
+		sk.col(id = "body", children = {sk.col(id = "grid", children = cards)}),
+		sk.col(id = "stack", children = {sk.col(id = "list", children = {sk.col(id = "more")})}),
+	}))
+	sk.update(ui)
+	cover := sk.children(ui, sk.children(ui, sk.find(ui, "grid"))[0])[0]
+	r := sk.rect(ui, cover)
+	testing.expect(t, r.w > 100 && r.h == r.w, "a square cover")
+	card := sk.rect(ui, sk.parent(ui, cover) or_else {})
+	grid := sk.rect(ui, sk.find(ui, "grid"))
+	testing.expectf(t, grid.h >= 2 * card.h + 10 && card.h > r.h, "two rows of whole cards: grid %v, card %v", grid, card)
+	testing.expectf(t, sk.rect(ui, sk.find(ui, "head")).h >= 40, "the clipped title keeps its line: %v", sk.rect(ui, sk.find(ui, "head")))
+	// A scrolling box with no size still adds only its edges.
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "stack")).h, 0)
+}

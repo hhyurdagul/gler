@@ -26,6 +26,24 @@ set_slider_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_locatio
 	set_value(ui, i, snap_value(ui, i, value))
 }
 
+// Sets the range to [min, max] (max below min counts as min), keeping the
+// step; the value is snapped into it (no Change event: the app did it).
+set_slider_range :: proc(ui: ^UI, node: Node, min, max: f64, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Slider, "skald: set_slider_range needs a slider", loc)
+	r := [2]f64{min, min if max < min else max}
+	if r == ui.nodes[i].range do return
+	ui.nodes[i].range = r
+	set_value(ui, i, snap_value(ui, i, ui.nodes[i].value))
+	ui.dirty += {.Paint}
+}
+
+// The slider's range.
+slider_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (min, max: f64) {
+	r := ui.nodes[index_of(ui, node, loc)].range
+	return r[0], r[1]
+}
+
 @(private)
 set_value :: proc(ui: ^UI, i: u32, v: f64) {
 	if v == ui.nodes[i].value do return

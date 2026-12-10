@@ -149,7 +149,8 @@ window_close :: proc(ui: ^UI) {
 	w^ = {}
 }
 
-@(private)
+// True while the app shows a window: false for headless apps, command runs
+// (`run FILE`) and tests, which have no screen (and a paused clock).
 window_is_open :: proc(ui: ^UI) -> bool {
 	return ui.window.open
 }
@@ -481,11 +482,10 @@ skald_run :: proc "c" (n: i32) -> i32 {
 	web_dispatch(ui)
 	line := string(bridge_input[:n])
 	reply, deferred := execute(ui, line, FROM_BRIDGE)
-	if deferred {
-		web_dispatch(ui)
-	} else {
-		deliver(ui, FROM_BRIDGE, reply)
-	}
+	if !deferred do deliver(ui, FROM_BRIDGE, reply)
+	// The app handles what the command caused (input; the timers `clock
+	// step` fired) before the reply returns; a deferred reply goes out then.
+	web_dispatch(ui)
 	update(ui)
 	a11y_backend_sync(ui)
 	return i32(strings.builder_len(ui.bridge_reply))

@@ -5,7 +5,7 @@ BUILD := build
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test counter todo widgets smoke web clean
+.PHONY: all check test counter todo widgets music smoke web clean
 
 all: check test
 
@@ -15,6 +15,8 @@ check:
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/todo $(VET)
 	$(ODIN) check examples/widgets $(VET)
+	$(ODIN) check examples/music $(VET)
+	$(ODIN) check examples/music $(VET) -target:js_wasm32
 
 test:
 	$(ODIN) test tests $(VET) -define:ODIN_TEST_FANCY=false
@@ -31,15 +33,21 @@ widgets:
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/widgets -out:$(BUILD)/widgets $(VET) -debug $(RPATH)
 
+music:
+	@mkdir -p $(BUILD)
+	$(ODIN) build examples/music -out:$(BUILD)/music $(VET) -debug $(RPATH)
+
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
-smoke: counter todo widgets
+smoke: counter todo widgets music
 	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter >/dev/null
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
+	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
-# (?app=todo: todo.wasm, ?app=widgets: widgets.wasm). Serve the folder over HTTP, e.g.
+# (?app=todo: todo.wasm, ?app=widgets: widgets.wasm, ?app=music: music.wasm).
+# Serve the folder over HTTP, e.g.
 # `python3 -m http.server -d build/web`. kb_text_shape is compiled to wasm32
 # with clang; odin.js and wgpu.js come from Odin's root.
 WEB := $(BUILD)/web
@@ -56,7 +64,8 @@ web: $(KBTS_WASM)
 	$(ODIN) build examples/counter -out:$(WEB)/counter.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
-	for w in counter todo widgets; do wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
+	$(ODIN) build examples/music -out:$(WEB)/music.wasm $(VET) $(WASM_FLAGS)
+	for w in counter todo widgets music; do wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c
 	@mkdir -p $(dir $@)

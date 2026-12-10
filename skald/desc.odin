@@ -1,7 +1,7 @@
 package skald
 
 import "base:intrinsics"
-@(require) import "core:reflect" // used by the polymorphic `button`
+@(require) import "core:reflect" // used by the polymorphic `make_action`
 
 // Plain description of a subtree; `mount` and `add` turn it into nodes.
 // Nothing in a Desc is retained: strings and children are copied.
@@ -40,7 +40,6 @@ text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
 
 // A button that reports `on_click` (any enum value) when clicked.
 button :: proc(text: string, on_click: $T, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
-	name, _ := reflect.enum_name_from_value(on_click)
 	return Desc {
 		kind = .Button,
 		id = id,
@@ -48,8 +47,32 @@ button :: proc(text: string, on_click: $T, id := "", class := "", disabled := fa
 		text = text,
 		disabled = disabled,
 		tooltip = tooltip,
-		action = Action{type = T, value = i64(on_click), name = name},
+		action = make_action(on_click),
 	}
+}
+
+// Makes the col or row `desc` clickable, like an HTML <button> holding other
+// content: a click on it, or Enter/Space while it has focus, reports
+// `on_click`. It is a tab stop, matches :hover, :active and :focus-visible,
+// shows the pointer cursor (unless CSS sets `cursor`), and is a button to
+// assistive technology, named `label`, else by its shown descendants' text.
+// A control inside it (a button, an input, ...) keeps its own clicks;
+// `set_disabled` stops it.
+//
+//	sk.clickable(Msg.Play, sk.row(class = "track", children = {sk.text("Song"), sk.text("3:12")}))
+clickable :: proc(on_click: $T, desc: Desc, label := "", loc := #caller_location) -> Desc where intrinsics.type_is_enum(T) {
+	assert(desc.kind == .Col || desc.kind == .Row, "skald: clickable takes a col or a row", loc)
+	d := desc
+	d.action = make_action(on_click)
+	if label != "" do d.label = label
+	return d
+}
+
+// The Action reporting enum value `v`.
+@(private)
+make_action :: proc(v: $T) -> Action where intrinsics.type_is_enum(T) {
+	name, _ := reflect.enum_name_from_value(v)
+	return Action{type = T, value = i64(v), name = name}
 }
 
 // A single-line text field. The app reads its value with `get_text` and hears

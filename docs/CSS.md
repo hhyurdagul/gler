@@ -40,7 +40,7 @@ semantics. Anything not listed here is reported as an error with its
 | `:focus` | The node with keyboard focus |
 | `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `sk.focus`) or it is an input; a clicked button is focused but not focus-visible |
 | `:focus-within` | The focused node and its ancestors |
-| `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
+| `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`sk.clickable`) |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child`, `:only-child` | Position among siblings |
@@ -275,7 +275,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Inside one rounded or rotated clip, an outer rounded or rotated clip cuts by its bounding box only |
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
-| `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
+| `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, `pointer` over an enabled clickable box (`sk.clickable`) and its content (but a field or control inside it), the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
 | `position` | `static` \| `relative` \| `absolute` \| `fixed` | See Positioning |
 | `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box) |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
@@ -285,7 +285,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
 | `pointer-events` | `auto` \| `none` (the SVG values act as `auto`) | Inherited. `none`: the box is never hit (clicks, hover, cursor go to what is under it); a descendant with `auto` still is |
 | `resize` | `none` \| `both` \| `horizontal` \| `vertical` \| `block` \| `inline` | On boxes with `overflow` other than visible, and textareas (UA: `both`): a 12px grip in the padding box's bottom-right corner; dragging it sets the border box's width/height (not below the edges plus the grip; min-/max- still apply). `block`/`inline` follow the box's writing mode: `block` is horizontal in vertical writing |
-| `scroll-behavior` | `auto` \| `smooth` | Programmatic scrolls of the box (`scroll SEL`, `scroll_to_row`) ease over 300ms on the clock (`clock settle` finishes them); focus, the wheel and scrollbars scroll at once and stop a smooth scroll |
+| `scroll-behavior` | `auto` \| `smooth` | Programmatic scrolls of the box (`scroll SEL`, `scroll_to_row`, `scroll_to`) ease over 300ms on the clock (`clock settle` finishes them); focus, the wheel and scrollbars scroll at once and stop a smooth scroll |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii. Color defaults to `currentcolor`. Not part of layout |
 | `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Skald's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
@@ -317,6 +317,13 @@ vertically, clipped to its padding box as in browsers.
 A scroll container's automatic minimum size is 0 (as in CSS), so in a flex
 layout it shrinks to the space left and its content scrolls, instead of
 pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
+Skald goes further than CSS: a box whose content scrolls (`overflow: auto`
+or `scroll`) and has no definite size adds only its edges to the minimum of
+every box around it, so no ancestor needs `min-height: 0`. As in CSS, a
+box with a definite `width`/`height`, or one its `aspect-ratio` sizes,
+counts that size there (a row holding a 220px clipped cover stays 220px
+tall), and `overflow: hidden` alone (an ellipsized label, rounded
+clipping) counts its content.
 
 ## Grid
 
@@ -412,6 +419,16 @@ A `dialog` is `display: none` until the app opens it; open, it matches
 Skald centers it in the window (keep `position: fixed`; insets are not
 used) and draws its `::backdrop` (black at 40%) under it. Set its size with
 `width`/`height` (percentages are of the window).
+
+## Clickable boxes
+
+A `col` or `row` made clickable (`sk.clickable`) is still a `col` or `row`
+to selectors, and stays unstyled: give it hover and pressed looks with
+`:hover` and `:active`. It matches `:enabled` (or `:disabled`) like a
+button, and the UA sheet gives a focused one an outline (`col:focus-visible,
+row:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px }`).
+There is no default `:disabled` look. `cursor: auto` over it and its content
+shows `pointer` (a field inside keeps `text`).
 
 ## Tooltips
 

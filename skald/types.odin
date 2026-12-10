@@ -89,6 +89,26 @@ is_control :: #force_inline proc(k: Kind) -> bool {
 	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider || k == .Radio || k == .Tab
 }
 
+// A col or row made clickable (`clickable`): it acts as a button.
+@(private)
+is_clickable_box :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	k := ui.nodes[i].kind
+	return (k == .Col || k == .Row) && ui.nodes[i].action.type != nil
+}
+
+// Node `i` is operated as a control: a control kind, or a clickable box.
+@(private)
+is_operable :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return is_control(ui.nodes[i].kind) || is_clickable_box(ui, i)
+}
+
+// A click, Enter or Space reports node `i`'s action: a button or a
+// clickable box.
+@(private)
+acts_as_button :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return ui.nodes[i].kind == .Button || is_clickable_box(ui, i)
+}
+
 // Nodes whose `text` the tree shows (a field's value, a slider's value, a
 // group's chosen option).
 @(private)

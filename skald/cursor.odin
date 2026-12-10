@@ -104,7 +104,8 @@ cursor_image :: proc(ui: ^UI, ref: Cursor_Ref) -> (img: ^raster.Image, src: stri
 
 // The cursor keyword and images at window point `pos`: the hovered node's
 // `cursor`, with auto resolved (text over enabled fields and selectable
-// text, the arrow elsewhere and over scrollbars).
+// text, the pointer over an enabled clickable box and its content, the
+// arrow elsewhere, over a disabled clickable box and over scrollbars).
 @(private)
 cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	update(ui)
@@ -120,6 +121,7 @@ cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	}
 	if s.cursor != .Auto do return s.cursor, s.cursor_image
 	if is_field(ui.nodes[i].kind) && .Disabled not_in ui.nodes[i].flags do return .Text, s.cursor_image
+	if b := clickable_box_of(ui, i); b != 0 do return .Default if .Disabled in ui.nodes[b].flags else .Pointer, s.cursor_image
 	if selectable(ui, i) do return .Text, s.cursor_image
 	return .Default, s.cursor_image
 }

@@ -16,7 +16,7 @@ Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
 	action: Action, // Action events
-	key:    Key,    // Key events
+	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
 	mods:   Mods,   // Key events
 	index:  int,    // Fill events: the row's index
 }
@@ -61,9 +61,10 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 
 // Presses the button at `pos`. `clicks` counts rapid presses at the same spot
 // (2 = double click): in an input or text node they select a word, 3 all of
-// its text. Pressing a button or input focuses it; pressing anything else
-// removes focus. Pressing a selectable text node starts a text selection;
-// pressing anywhere else drops it.
+// its text. Pressing a button, clickable box (or anything inside one) or
+// input focuses it; pressing anything else removes focus. Pressing a
+// selectable text node starts a text selection; pressing anywhere else drops
+// it.
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	record_press(ui, pos)
 	pointer_move(ui, pos)
@@ -80,7 +81,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, target) do close_dropdown(ui)
 	if in_titlebar(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
 	if target != ui.selected do clear_text_selection(ui)
-	switch {
+	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
 		set_focus(ui, target, false)
 		if is_field(ui.nodes[target].kind) {
@@ -88,6 +89,14 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 			ui.selecting = target
 		}
 		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos).x)
+	case box != 0:
+		// Inside a clickable box: the box takes the press as a button does
+		// (no text selection).
+		if focusable(ui, box) {
+			set_focus(ui, box, false)
+		} else {
+			blur(ui)
+		}
 	case target != 0 && selectable(ui, target):
 		blur(ui)
 		ui.selected = target
@@ -142,7 +151,8 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 
 // A key press from the keyboard or the `key` command. The focused input uses
 // editing keys, Tab and Shift+Tab move focus, Enter and Space press the
-// focused button; any other key becomes a Key event for the app.
+// focused button or clickable box; any other key becomes a Key event for the
+// app.
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	record_key(ui, key, mods)
@@ -165,18 +175,19 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		toggle_checked(ui, f)
 		return
 	}
-	if f != 0 && ui.nodes[f].kind == .Button && mods == {} && (key == .Enter || key == .Space) {
-		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f)
+	if f != 0 && acts_as_button(ui, f) && mods == {} && (key == .Enter || key == .Space) {
+		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f, key)
 		return
 	}
 	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
 }
 
-// A button's action: an Action event for the app, except the title bar's
-// buttons, which Skald handles itself.
+// A button's (or clickable box's) action: an Action event for the app
+// (`key`: the key that pressed it, .None for a click), except the title
+// bar's buttons, which Skald handles itself.
 @(private)
-emit_action :: proc(ui: ^UI, i: u32) {
+emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
 	a := ui.nodes[i].action
 	if a.type == Dropdown_Choice {
 		// An option of the open popup: its dropdown is the popup's parent.
@@ -187,7 +198,7 @@ emit_action :: proc(ui: ^UI, i: u32) {
 		window_button(ui, Window_Button(a.value))
 		return
 	}
-	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a})
+	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key})
 }
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if
@@ -317,13 +328,24 @@ hits_self :: proc(ui: ^UI, i: u32, q: [2]f32) -> bool {
 	return inside(ui.nodes[i].rect, q) && s.visibility == .Visible && s.pointer_events == .Auto
 }
 
-// Nearest ancestor-or-self that carries an action.
+// Nearest ancestor-or-self that carries an action, 0 when a control without
+// one comes first: an input or a checkbox inside a clickable box keeps its
+// own clicks.
 @(private)
 actionable :: proc(ui: ^UI, i: u32) -> u32 {
 	for n := i; n != 0; n = ui.nodes[n].parent {
 		if ui.nodes[n].action.type != nil do return n
+		if is_control(ui.nodes[n].kind) do return 0
 	}
 	return 0
+}
+
+// The clickable box that takes presses on node `i` (itself, or the box it
+// is in with no control between), 0 for none.
+@(private)
+clickable_box_of :: proc(ui: ^UI, i: u32) -> u32 {
+	a := actionable(ui, i)
+	return a if a != 0 && is_clickable_box(ui, a) else 0
 }
 
 @(private)

@@ -250,11 +250,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			if cs.display == .None do continue
 			size := measure(ui, c, axis)
 			if out_of_flow(cs) do continue // placed on its own: adds nothing here
-			min_size := min(ui.nodes[c].content_fit[axis], size)
-			if _, ok := box_size(cs, size_prop(cs, axis), axis, -1); ok do min_size = size
-			lo, has_lo := box_size(cs, min_prop(cs, axis), axis, -1)
-			if cs.overflow[axis] != .Visible do min_size = max(edge_sum(cs)[axis], lo)
-			if has_lo do min_size = max(min_size, lo)
+			min_size := min_contribution(ui, c, axis)
 			b, a := margins(cs, axis)
 			if axis == main {
 				content += size + b + a
@@ -338,6 +334,31 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	if !ok do return 0, false
 	b, a := margins(s, 1)
 	return max(0, ph - edge_sum(ps)[1] - b - a), true
+}
+
+// What child `c` adds to its container's minimum along `axis` (without
+// margins): its own size when that is definite (a width or height, or the
+// size its aspect ratio gives), as in CSS; else its content's minimum.
+// A box whose content scrolls (overflow auto or scroll) adds only its edges:
+// Skald goes further than CSS here, so a scrolling list does not hold every
+// box around it open. Clipping alone (overflow hidden) keeps the content's
+// minimum. min-width/min-height raise it.
+@(private)
+min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> f32 {
+	cs := &ui.nodes[c].style
+	size := ui.nodes[c].fit[axis]
+	out := min(ui.nodes[c].content_fit[axis], size)
+	_, definite := box_size(cs, size_prop(cs, axis), axis, -1)
+	if !definite && cs.aspect_ratio > 0 && ui.nodes[c].kind != .Image {
+		_, definite = ratio_basis(ui, c, axis)
+	}
+	if definite {
+		out = size
+	} else if cs.overflow[axis] == .Auto || cs.overflow[axis] == .Scroll {
+		out = edge_sum(cs)[axis]
+	}
+	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok do out = max(out, lo)
+	return out
 }
 
 // Size along `axis` an aspect ratio gives from the other axis' border-box

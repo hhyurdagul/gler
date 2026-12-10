@@ -108,3 +108,27 @@ slider_draws_track_and_thumb :: proc(t: ^testing.T) {
 	cx := r.x + 8 + 0.25 * (r.w - 16)
 	testing.expect_value(t, raster.pixel(&canvas, int(cx), y), [4]u8{47, 111, 237, 255})
 }
+
+// The range follows the app (a track's length): the value is kept inside
+// it, and no Change event is reported.
+@(test)
+slider_range_changes :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.slider(50, id = "seek")}))
+	seek := sk.find(ui, "seek")
+	sk.set_slider_range(ui, seek, 0, 30)
+	lo, hi := sk.slider_range(ui, seek)
+	testing.expect(t, lo == 0 && hi == 30, "new range")
+	testing.expect_value(t, sk.slider_value(ui, seek), 30)
+	testing.expect_value(t, sk.get_text(ui, seek), "30")
+	sk.set_slider_range(ui, seek, 0, 245)
+	testing.expect_value(t, sk.slider_value(ui, seek), 30)
+	sk.set_slider_value(ui, seek, 200)
+	testing.expect_value(t, sk.slider_value(ui, seek), 200)
+	sk.set_slider_range(ui, seek, 10, 5) // max below min: just min
+	lo, hi = sk.slider_range(ui, seek)
+	testing.expect(t, lo == 10 && hi == 10, "collapsed range")
+	testing.expect_value(t, sk.slider_value(ui, seek), 10)
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+}

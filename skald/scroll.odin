@@ -322,6 +322,23 @@ Smooth_Scroll :: struct {
 	start:    i64, // clock ms
 }
 
+// Scrolls the scroll container `node` to `offset`: px from the start of its
+// content on each axis (0, 0 = the top; `max` past its end clamps to it), at
+// once or as its `scroll-behavior` says (`smooth`: over 300 ms of clock
+// time). Returns true when it moves (or starts to). The app's own scroll:
+// no event.
+scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) -> bool {
+	i := index_of(ui, node, loc)
+	update(ui) // the content's extent
+	return scroll_programmatic(ui, i, offset)
+}
+
+// How far the scroll container `node` is scrolled: px from the start of its
+// content on each axis.
+scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]f32 {
+	return ui.nodes[index_of(ui, node, loc)].scroll
+}
+
 // How long a smooth scroll takes, eased in and out.
 @(private)
 SMOOTH_SCROLL_MS :: 300

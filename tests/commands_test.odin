@@ -255,5 +255,18 @@ focus #status
 		}
 	}
 	// Everything up to the last line passes; a text node cannot take focus.
-	testing.expect_value(t, sk.run_failure(ui), `keys.txt:18: focus #status: #status cannot take focus (only enabled, visible buttons and inputs can)`)
+	testing.expect_value(t, sk.run_failure(ui), `keys.txt:18: focus #status: #status cannot take focus (only enabled, visible buttons, clickable boxes and inputs can)`)
+}
+
+// A screenshot of a node with no box says so (it used to fail encoding an
+// empty PNG).
+@(test)
+commands_screenshot_of_a_hidden_node :: proc(t: ^testing.T) {
+	dir := fmt.tprintf("/tmp/skald-hidden-shot-%d", posix.getpid())
+	defer os.remove_all(dir)
+	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot gone #count\n"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "hide.css", `#count { display: none }`)
+	counter_loop(ui)
+	testing.expectf(t, strings.contains(sk.run_failure(ui), "#count has no visible box to capture"), "got %q", sk.run_failure(ui))
 }

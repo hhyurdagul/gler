@@ -138,3 +138,20 @@ scroll_only_update_matches_full_layout :: proc(t: ^testing.T) {
 	sk.update(ui)
 	for id, k in ids do testing.expectf(t, sk.rect(ui, sk.find(ui, id)) == cheap[k], "%s: %v after scrolling, %v after layout", id, cheap[k], sk.rect(ui, sk.find(ui, id)))
 }
+
+// The app scrolls a container itself: clamped to its content, no event.
+@(test)
+scroll_to_moves_a_container :: proc(t: ^testing.T) {
+	ui := list_ui()
+	defer sk.destroy(ui)
+	list := sk.find(ui, "list")
+	testing.expect(t, sk.scroll_to(ui, list, {0, 100}), "moved")
+	testing.expect_value(t, sk.scroll_offset(ui, list), [2]f32{0, 100})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "row-0")).y, 40 - 100)
+	testing.expect(t, sk.scroll_to(ui, list, {50, 1000}), "moved to the end")
+	testing.expect_value(t, sk.scroll_offset(ui, list), [2]f32{0, 440}) // 20 rows of 30px in 160px; no x overflow
+	testing.expect(t, sk.scroll_to(ui, list, {}), "back to the top")
+	testing.expect(t, !sk.scroll_to(ui, list, {}), "already there")
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+}

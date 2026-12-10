@@ -146,8 +146,10 @@ record_press :: proc(ui: ^UI, pos: [2]f32) {
 	delete(r.press_key, ui.allocator)
 	r.press_key = ""
 	_, _, _, on_bar := scrollbar_at(ui, pos)
-	if hit := hit_test(ui, pos); hit != 0 && !on_bar && is_control(ui.nodes[hit].kind) {
-		r.press_key = strings.clone(node_key(ui, hit), ui.allocator)
+	if hit := hit_test(ui, pos); hit != 0 && !on_bar {
+		// A control, or the clickable box the press is in.
+		target := hit if is_control(ui.nodes[hit].kind) else clickable_box_of(ui, hit)
+		if target != 0 do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
 	}
 }
 

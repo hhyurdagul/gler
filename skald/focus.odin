@@ -1,13 +1,13 @@
 package skald
 
-// Keyboard focus. Enabled, visible buttons and inputs can take focus; Tab and
-// Shift+Tab move through them in tree order, wrapping around. Focus from the
-// keyboard (Tab, `focus`) matches :focus-visible; a mouse click focuses a
-// button without it. A focused input always matches :focus-visible, as in
-// browsers.
+// Keyboard focus. Enabled, visible buttons, clickable boxes and inputs can
+// take focus; Tab and Shift+Tab move through them in tree order, wrapping
+// around. Focus from the keyboard (Tab, `focus`) matches :focus-visible; a
+// mouse click focuses a button without it. A focused input always matches
+// :focus-visible, as in browsers.
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
-// button or input, disabled, or hidden).
+// button, clickable box or input, disabled, or hidden).
 focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui)
@@ -30,8 +30,7 @@ focused :: proc(ui: ^UI) -> (Node, bool) {
 
 @(private)
 focusable :: proc(ui: ^UI, i: u32) -> bool {
-	kind := ui.nodes[i].kind
-	if !is_control(kind) do return false
+	if !is_operable(ui, i) do return false
 	if .Disabled in ui.nodes[i].flags do return false
 	if in_titlebar(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
 	if !reachable(ui, i) do return false // behind an open dialog

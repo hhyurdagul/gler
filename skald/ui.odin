@@ -132,6 +132,8 @@ UI :: struct {
 	tip_dismissed:  bool, // a press, key or wheel hid it until the pointer moves on
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
+	timers:         [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
+	last_timer:     Timer, // the id the last timer got
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
 	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin), rebuilt by layout
 
@@ -264,6 +266,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.lines)
 	delete(ui.modals)
 	delete(ui.lists)
+	delete(ui.timers)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)
@@ -285,6 +288,7 @@ update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
 	smooth_scroll_tick(ui)
 	tooltip_tick(ui)
+	timers_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	ui.units.viewport = ui.size

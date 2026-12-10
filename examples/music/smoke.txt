@@ -1,0 +1,154 @@
+# Music player smoke test: `make smoke` or `build/music run examples/music/smoke.txt`.
+# The catalog is generated from a fixed seed, and progress follows the UI
+# clock (paused here), so titles and times are the same on every run.
+size 1100 720
+expect #np-title "Static Thunder"
+expect "#play:not(.playing)"
+expect #elapsed "0:00"
+screenshot home
+
+# Hovering a card raises a play button onto its cover.
+hover #album-1
+clock settle
+expect "#album-1:hover"
+screenshot home-hover
+
+# Open an album and play its third track.
+click #album-2
+expect #view-title "Harbor of the Satellite"
+expect #view-meta "2019 • 7 songs, 30 min"
+click #row-2
+expect #np-title "Wild Dream"
+expect #np-artist "Noor Hart"
+expect "#row-2.current"
+expect "#play.playing"
+expect "#view-play.playing"
+
+# The 250 ms timer moves the progress with the clock.
+clock step 1000
+expect #elapsed "0:01"
+clock step 4000
+expect #elapsed "0:05"
+expect #remaining "-4:17"
+expect #seek 5
+clock settle
+screenshot album-playing
+
+# Space pauses, even though the clicked row has focus; paused, time stands.
+expect "#row-2:focus"
+key space
+expect "#play:not(.playing)"
+clock step 3000
+expect #elapsed "0:05"
+clock settle
+screenshot paused
+key space
+expect "#play.playing"
+
+# Seek: the arrows move 5 s, the slider anywhere.
+key right
+expect #elapsed "0:10"
+key left left left
+expect #elapsed "0:00"
+slide #seek 120
+expect #elapsed "2:00"
+expect #remaining "-2:22"
+
+# Next and previous: Previous restarts a track after 3 s, else goes back.
+click #next
+expect #np-title "Drifting Island"
+expect "#row-3.current"
+expect "#row-2:not(.current)"
+clock step 4000
+click #prev
+expect #np-title "Drifting Island"
+expect #elapsed "0:00"
+click #prev
+expect #np-title "Wild Dream"
+
+# At a track's end the next one plays (repeat off).
+slide #seek 261
+clock step 1000
+expect #np-title "Drifting Island"
+expect #elapsed "0:00"
+
+# Repeat cycles off → all → one; repeat one restarts the track at its end.
+click #repeat
+expect "#repeat.on"
+click #repeat
+expect "#repeat.one"
+slide #seek 286
+clock step 1000
+expect #np-title "Drifting Island"
+expect #elapsed "0:00"
+
+# Shuffle: Next picks from the shuffled album.
+click #shuffle
+expect "#shuffle.on"
+clock settle
+screenshot shuffle-repeat
+click #next
+expect #np-title "Leaving Cathedral"
+click #shuffle
+click #repeat
+expect "#repeat:not(.on)"
+
+# Volume and mute: muting shows 0 and the muted icon; unmuting restores.
+slide #volume 30
+expect #volume 30
+click #mute
+expect "#mute.muted"
+expect #volume 0
+clock settle
+screenshot muted
+click #mute
+expect "#mute:not(.muted)"
+expect #volume 30
+
+# Search filters albums and songs as you type; Space types a space there.
+click #nav-search
+expect "#search-input:focus"
+clock settle
+screenshot browse
+type "night"
+expect "#found-grid .card:first-child .card-title" "Secret Horizon"
+expect #found-count "30 of 228 songs"
+clock settle
+screenshot search
+key space
+expect #search-input "night "
+expect "#play.playing"
+type "of"
+expect #found-count "8 of 8 songs"
+click "#found-rows .track:first-child"
+expect #np-title "Night of the Horizon"
+fill #search-input "zzz"
+expect "#no-results"
+fill #search-input ""
+click #tag-1
+expect #search-input "Neon"
+expect "#found-grid .card:first-child .card-title" "Neon Machine"
+
+# The library: 2000 tracks in a virtual list; rows exist only in view.
+click #nav-library
+expect "#lib-0 .t-title" "Static Thunder"
+scroll #library-list 1500
+expect "#lib-1500 .t-title" "Island of the Winter"
+click #lib-1500
+expect #np-title "Island of the Winter"
+expect "#lib-1500.current"
+clock settle
+screenshot library
+
+# A playlist page, played from its big Play button.
+click #playlist-1
+expect #view-title "Late Night Drive"
+expect "#playlist-1.active"
+click #view-play
+expect #np-title "Neon Satellite Theme"
+expect "#row-0.current"
+clock step 2000
+clock settle
+screenshot playlist
+
+check

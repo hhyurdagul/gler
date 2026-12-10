@@ -158,7 +158,7 @@ caused, so `diff` includes what the app changed in response.
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center (through any CSS transform) |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
-| `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button or input), as from the keyboard (`:focus-visible`) |
+| `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button, clickable box or input), as from the keyboard (`:focus-visible`) |
 | `blur` | `frame`, `result`, `diff` | Removes keyboard focus |
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
@@ -183,7 +183,7 @@ caused, so `diff` includes what the app changed in response.
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
 | `clock` | `clock`, `paused`, `transitions`, `animations` | The UI clock in ms, whether it is paused and how many CSS transitions and animations run |
 | `clock pause` \| `clock run` | `clock`, `paused`, `transitions`, `animations` | Stops the clock / lets it follow real time again from where it stands |
-| `clock step MS` | `clock`, `paused`, `transitions`, `animations` | Pauses the clock and moves it forward MS ms |
+| `clock step MS` | `clock`, `paused`, `transitions`, `animations` | Pauses the clock and moves it forward MS ms; app timers that came due fire, and the app handles them before the next command |
 | `clock settle` | `clock`, `paused`, `transitions`, `animations` | Pauses the clock and moves it to the end of every running transition and finite animation (endless ones keep going) |
 
 ### Usability checks
@@ -208,7 +208,8 @@ Apps can run the same checks: `sk.check_usability(ui, node, options)`.
 box) or `covered` (another node, or a shown scrollbar, is on top of its
 center; nothing is pressed). A press on a scrollbar drags its thumb or pages
 (nothing else is pressed, focus stays).
-Clicking a button or input focuses it; clicking anything else removes focus.
+Clicking a button or input focuses it (clicking inside a clickable box
+focuses the box); clicking anything else removes focus.
 
 ### Keys
 
@@ -234,7 +235,8 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   textarea (`fill #notes "one\ntwo"`) and drop it in an input.
 - `tab` / `shift+tab` move focus through buttons and fields in tree order;
   tabbing into an input selects its value.
-- `enter` or `space` presses the focused button; `space` flips the focused
+- `enter` or `space` presses the focused button or clickable box (its
+  Action event carries the key in `ev.key`); `space` flips the focused
   checkbox or toggle (as does `click`; a Change event either way).
 - On a focused dropdown: `space`, `enter` or `alt+down` opens it; while
   open, `up`/`down`/`home`/`end` move the highlight, `enter`/`space`
@@ -246,6 +248,7 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   `pagedown`/`pageup` a tenth of the range, `home`/`end` to the ends (a
   Change event each time it moves). Its value is its text in `tree`
   (`slider #vol "40" min=0 max=100 step=1`), so `expect #vol 40` works.
+  Apps move the range with `sk.set_slider_range(ui, node, min, max)`.
 - On a focused radio: arrows move to the previous or next radio of its
   group (wrapping, skipping disabled ones) and choose it; `space` chooses
   the focused one. On a focused tab: `left`/`right` do the same,
@@ -270,6 +273,47 @@ by its content or index instead. To reach any row, `scroll #log 5000`
 (the row shows whole; the reply comes once the app filled the new rows),
 then select inside it (`click "#log .list-row:last-child button"`). The
 wheel and `pageup`/`pagedown` scroll it like any scroll container.
+
+### Clickable boxes
+
+`sk.clickable(on_click, desc, label = "")` makes a `col` or `row` act as a
+button holding other content (an HTML `<button>` with a layout): a track
+row, a card. It shows as itself with its action in `tree`
+(`row #track-3 .track action=Play [...]`), and `click SEL` (on it or
+anything inside), `focus SEL` and `key enter` / `key space` press it, as a
+person would. The app gets an Action event with `ev.node` the box;
+keyboard presses also set `ev.key` (`.Enter`, `.Space`; `.None` for a
+click), so an app can keep Space for a shortcut of its own.
+
+```odin
+sk.clickable(Msg.Play, sk.row(id = "track-3", class = "track", children = {
+	sk.text("Song"), sk.text("Artist"),
+	sk.button("♥", Msg.Like), // keeps its own clicks
+}))
+```
+
+It is a tab stop with `:hover`, `:active` and `:focus-visible` (the UA
+sheet outlines it), shows the pointer cursor (unless CSS sets `cursor`),
+and `check` and labeled screenshots treat it as a control. A button, input
+or other control inside keeps its own clicks, and a press on its text
+starts no selection. `set_disabled` stops it (`click` replies `disabled`).
+Assistive technology sees a button named `label`, else by its shown
+descendants' text.
+
+### Timers
+
+`sk.every(ui, interval_ms, msg)` and `sk.after(ui, delay_ms, msg)` start a
+repeating or one-shot timer on the UI clock (see Time); `sk.stop_timer(ui,
+timer)` stops it (0, or a finished timer, is fine). Each firing reaches the
+app as an Action event carrying `msg`, with `ev.node` the zero Node. A
+timer fires at most once per wake-up: after a late wake-up or a long `clock
+step` the app gets one event, not the missed ones, so work out elapsed
+time from `sk.clock_ms(ui)` rather than by counting ticks. A repeating
+timer keeps its rhythm when on time and counts its next interval from now
+when late. Without a window the clock is paused, so timers fire only when
+a commands file or `ctl` steps it: `clock step 1000` fires what came due,
+and the app handles those events before the next command runs, so the
+next `expect` or `tree` sees what it did.
 
 ### Tooltips
 
@@ -300,7 +344,9 @@ loaded (it is then 0×0); a changed source diffs as `text`.
 
 A scroll container shows `scroll=X,Y/MAX_X,MAX_Y` (offset and how far it can
 go); a node scrolled out of view, or outside the window, is `clipped`. Rects
-are always in window coordinates.
+are always in window coordinates. Apps scroll a container themselves with
+`sk.scroll_to(ui, node, offset)` (px from its content's start, clamped;
+`sk.scroll_offset` reads it).
 
 ### Inputs and selections in `tree`
 
@@ -324,7 +370,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 
 | Input | Recorded as |
 |---|---|
-| Click on a button or input | `click "KEY"`, by node key, so replays survive layout changes |
+| Click on a button, clickable box or input | `click "KEY"`, by node key, so replays survive layout changes |
 | Other click | `click X Y` |
 | Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |
 | Typed text | `type "TEXT"` (one line per run of typing) |
@@ -338,10 +384,12 @@ Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
 
 ### Time
 
-The UI has its own clock; caret blinking, CSS transitions and CSS
-animations read it. With a window it follows real time; without one
+The UI has its own clock; caret blinking, CSS transitions, CSS
+animations and app timers read it. With a window it follows real time; without one
 (`--headless`, `run FILE`, tests) it starts paused at 0, so the caret is
-always in its visible phase and screenshots repeat exactly. In a window,
+always in its visible phase and screenshots repeat exactly. An app that
+should do real-time work only on screen (play audio, poll a device) asks
+`sk.window_is_open(ui)`. In a window,
 `clock pause` freezes the blink where it is and each `clock step 500` flips
 it. Typing or moving the caret restarts the blink with the caret on.
 
