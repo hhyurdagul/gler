@@ -1,5 +1,7 @@
 package skald
 
+import raster "raster"
+
 Rect :: struct {
 	x, y, w, h: f32,
 }
@@ -385,6 +387,9 @@ Style :: struct {
 	object_fit:       Object_Fit,
 	object_position:  [2]Bg_Offset,
 	pointer_events:   Pointer_Events,
+	isolate:          bool,              // isolation: isolate
+	blend:            raster.Blend_Mode, // mix-blend-mode
+	will_change:      u8,                // WILL_CHANGE_* bits
 	resize:           Resize,
 	scroll_behavior:  Scroll_Behavior,
 	border_image:     Bg_Ref, // border-image-source (a one-image list), 0 = none

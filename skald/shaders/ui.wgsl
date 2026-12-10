@@ -13,6 +13,8 @@ struct Globals {
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var images: texture_2d<f32>; // premultiplied RGBA
 @group(0) @binding(3) var image_sampler: sampler;
+@group(1) @binding(0) var layer: texture_2d<f32>; // a group's pixels (kind 8), premultiplied
+@group(1) @binding(1) var backdrop: texture_2d<f32>; // a copy of what is under it
 
 struct In {
 	@builtin(vertex_index) vi: u32,
@@ -370,11 +372,108 @@ fn mask_at(origin: vec2i, size: vec2i, t: vec2i) -> f32 {
 	return textureLoad(atlas, origin + t, 0).r;
 }
 
+// Blend modes (raster/composite.odin): B(cb, cs) per channel, not premultiplied.
+fn hard_light(cb: f32, cs: f32) -> f32 {
+	if (cs <= 0.5) {
+		return cb * 2.0 * cs;
+	}
+	let s = 2.0 * cs - 1.0;
+	return cb + s - cb * s;
+}
+
+fn blend_channel(m: u32, cb: f32, cs: f32) -> f32 {
+	if (m == 1u) { return cb * cs; }
+	if (m == 2u) { return cb + cs - cb * cs; }
+	if (m == 3u) { return hard_light(cs, cb); }
+	if (m == 4u) { return min(cb, cs); }
+	if (m == 5u) { return max(cb, cs); }
+	if (m == 6u) {
+		if (cb <= 0.0) { return 0.0; }
+		if (cs >= 1.0) { return 1.0; }
+		return min(1.0, cb / (1.0 - cs));
+	}
+	if (m == 7u) {
+		if (cb >= 1.0) { return 1.0; }
+		if (cs <= 0.0) { return 0.0; }
+		return 1.0 - min(1.0, (1.0 - cb) / cs);
+	}
+	if (m == 8u) { return hard_light(cb, cs); }
+	if (m == 9u) {
+		if (cs <= 0.5) { return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb); }
+		var d = sqrt(cb);
+		if (cb <= 0.25) { d = ((16.0 * cb - 12.0) * cb + 4.0) * cb; }
+		return cb + (2.0 * cs - 1.0) * (d - cb);
+	}
+	if (m == 10u) { return abs(cb - cs); }
+	if (m == 11u) { return cb + cs - 2.0 * cb * cs; }
+	return cs;
+}
+
+fn lum(c: vec3f) -> f32 {
+	return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b;
+}
+
+fn set_lum(c: vec3f, l: f32) -> vec3f {
+	var o = c + (l - lum(c));
+	let m = lum(o);
+	let n = min(o.r, min(o.g, o.b));
+	let x = max(o.r, max(o.g, o.b));
+	if (n < 0.0) { o = m + (o - m) * m / (m - n); }
+	if (x > 1.0) { o = m + (o - m) * (1.0 - m) / (x - m); }
+	return o;
+}
+
+fn sat(c: vec3f) -> f32 {
+	return max(c.r, max(c.g, c.b)) - min(c.r, min(c.g, c.b));
+}
+
+fn set_sat(c: vec3f, s: f32) -> vec3f {
+	let n = min(c.r, min(c.g, c.b));
+	let x = max(c.r, max(c.g, c.b));
+	if (x <= n) { return vec3f(0.0); }
+	return (c - n) * s / (x - n);
+}
+
+fn blend_rgb(m: u32, cb: vec3f, cs: vec3f) -> vec3f {
+	if (m == 12u) { return set_lum(set_sat(cs, sat(cb)), lum(cb)); }
+	if (m == 13u) { return set_lum(set_sat(cb, sat(cs)), lum(cb)); }
+	if (m == 14u) { return set_lum(cs, lum(cb)); }
+	if (m == 15u) { return set_lum(cb, lum(cs)); }
+	return vec3f(blend_channel(m, cb.r, cs.r), blend_channel(m, cb.g, cs.g), blend_channel(m, cb.b, cs.b));
+}
+
+// Source s over backdrop b (premultiplied) with blend mode m (not normal).
+fn blend_pixel(m: u32, s: vec4f, b: vec4f) -> vec4f {
+	if (m == 16u) {
+		return min(s + b, vec4f(1.0));
+	}
+	if (s.a <= 0.0) {
+		return b;
+	}
+	let cs = s.rgb / s.a;
+	var cb = vec3f(0.0);
+	if (b.a > 0.0) {
+		cb = b.rgb / b.a;
+	}
+	let mixed = (1.0 - b.a) * cs + b.a * blend_rgb(m, cb, cs);
+	return vec4f(s.a * mixed + (1.0 - s.a) * b.rgb, s.a + b.a * (1.0 - s.a));
+}
+
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
 	let p = f.pos.xy; // pixel center, physical px, origin top-left
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
+	}
+	if (f.kind == 8u) {
+		// A group's texture at this pixel, at fill.x opacity; a blend mode
+		// (has_border) mixes it with the backdrop copy and writes the result.
+		let t = vec2i(floor(p));
+		let s = textureLoad(layer, t, 0) * f.fill.x;
+		if (f.has_border == 0u) {
+			return s;
+		}
+		return blend_pixel(f.has_border, s, textureLoad(backdrop, t, 0));
 	}
 	// The shaped clip (a rounded or rotated scroll container).
 	var mask = 1.0;

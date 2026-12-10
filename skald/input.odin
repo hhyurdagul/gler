@@ -233,53 +233,87 @@ hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 
 @(private)
 hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
-	inside :: proc(r: Rect, pos: [2]f32) -> bool {
-		return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
-	}
-	// Node `i`'s children at `pos` in `i`'s space: a clipping box hides them
-	// outside its (rounded) padding box.
-	children :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
-		if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), pos) do return 0
-		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
-			if is_layer(ui, c) do continue // hit as its own layer
-			if h := hit_node(ui, c, pos); h != 0 do return h
-		}
-		return 0
-	}
-	// Node `i` at `pos` in its parent's space (a transform maps it back).
-	hit_node :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
-		if ui.nodes[i].style.display == .None do return 0
-		p := pos
-		if is_transformed(&ui.nodes[i].style) {
-			inv, ok := raster.affine_invert(node_matrix(ui, i, 1))
-			if !ok do return 0
-			p = raster.affine_apply(inv, pos.x, pos.y)
-		}
-		if h := children(ui, i, p); h != 0 do return h
-		if inside(ui.nodes[i].rect, p) && ui.nodes[i].style.visibility == .Visible && ui.nodes[i].style.pointer_events == .Auto do return i
-		return 0
-	}
-	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
-		if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
-		p := pos
-		if m := ancestor_xf(ui, l, 1); m != raster.IDENTITY {
-			inv, ok := raster.affine_invert(m)
-			if !ok do return 0
-			p = raster.affine_apply(inv, pos.x, pos.y)
-		}
-		return hit_node(ui, l, p)
-	}
 	if !inside(Rect{0, 0, ui.size.x, ui.size.y}, pos) do return 0
-	layers := layer_order(ui)
-	k := len(layers) - 1
-	for ; k >= 0 && ui.nodes[layers[k]].style.z_index >= 0; k -= 1 {
-		if h := layer(ui, layers[k], pos); h != 0 do return h
-	}
-	if h := children(ui, ui.root, pos); h != 0 do return h
-	for ; k >= 0; k -= 1 {
-		if h := layer(ui, layers[k], pos); h != 0 do return h
-	}
+	if h := hit_stack(ui, ui.root, pos, pos); h != 0 do return h
 	return ui.root
+}
+
+@(private = "file")
+inside :: proc(r: Rect, pos: [2]f32) -> bool {
+	return pos.x >= r.x && pos.x < r.x + r.w && pos.y >= r.y && pos.y < r.y + r.h
+}
+
+// Stacking context `c` at window point `pos` (`p` in its parent's space),
+// topmost first: its layers over its flow, its flow, its negative z-index
+// layers, then its own box.
+@(private = "file")
+hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
+	layers := scope_layers(ui, c)
+	neg := negative_layers(ui, layers)
+	for k := len(layers) - 1; k >= neg; k -= 1 {
+		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
+	}
+	q := p
+	if is_transformed(&ui.nodes[c].style) {
+		inv, ok := raster.affine_invert(node_matrix(ui, c, 1))
+		if !ok do return 0
+		q = raster.affine_apply(inv, p.x, p.y)
+	}
+	if h := hit_children(ui, c, q); h != 0 do return h
+	for k := neg - 1; k >= 0; k -= 1 {
+		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
+	}
+	if hits_self(ui, c, q) do return c
+	return 0
+}
+
+// Layer `l` at window point `pos`: within its clip, through its ancestors'
+// transforms.
+@(private = "file")
+hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
+	if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
+	p := pos
+	if m := ancestor_xf(ui, l, 1); m != raster.IDENTITY {
+		inv, ok := raster.affine_invert(m)
+		if !ok do return 0
+		p = raster.affine_apply(inv, pos.x, pos.y)
+	}
+	if creates_context(ui, l) do return hit_stack(ui, l, pos, p)
+	return hit_node(ui, l, p)
+}
+
+// Node `i`'s flow children at `p` in `i`'s space: a clipping box hides them
+// outside its (rounded) padding box.
+@(private = "file")
+hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
+	if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), p) do return 0
+	for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+		if is_layer(ui, c) do continue // hit as a layer
+		if h := hit_node(ui, c, p); h != 0 do return h
+	}
+	return 0
+}
+
+// Node `i` and its flow at `p` in its parent's space (a transform maps it
+// back).
+@(private = "file")
+hit_node :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
+	if ui.nodes[i].style.display == .None do return 0
+	q := p
+	if is_transformed(&ui.nodes[i].style) {
+		inv, ok := raster.affine_invert(node_matrix(ui, i, 1))
+		if !ok do return 0
+		q = raster.affine_apply(inv, p.x, p.y)
+	}
+	if h := hit_children(ui, i, q); h != 0 do return h
+	if hits_self(ui, i, q) do return i
+	return 0
+}
+
+@(private = "file")
+hits_self :: proc(ui: ^UI, i: u32, q: [2]f32) -> bool {
+	s := &ui.nodes[i].style
+	return inside(ui.nodes[i].rect, q) && s.visibility == .Visible && s.pointer_events == .Auto
 }
 
 // Nearest ancestor-or-self that carries an action.

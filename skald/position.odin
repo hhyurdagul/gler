@@ -11,11 +11,15 @@ import "core:slice"
 // ancestors; a fixed box by nothing but a transformed containing block's (so
 // a dropdown can leave a scroll container).
 //
-// Stacking (simplified from CSS): absolute and fixed boxes, and relative ones
-// with a z-index, are layers. Layers paint after the normal flow in
-// (z-index, tree order) order; negative z-index paints under the flow, above
-// the window's background. Layers are flat: a layer inside a layer is its own
-// layer, not a nested stacking context.
+// Stacking (CSS 2.1 Appendix E): stacking contexts nest. A context is the
+// root; a box with a z-index (all boxes here are flex or grid items, so
+// position does not matter), a fixed one, and boxes with opacity below 1, a
+// transform, `isolation: isolate`, a blend mode or `will-change` naming one
+// of those. Positioned boxes and contexts are layers: each context paints
+// its own box and flow, its negative z-index layers over its background,
+// then its other layers by (z-index, tree order). Layers are those of its
+// descendants up to the next contexts; a positioned box without a z-index
+// orders its subtree's layers with its context's.
 
 @(private)
 out_of_flow :: #force_inline proc(s: ^Style) -> bool {
@@ -29,7 +33,7 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 	fixed := ui.nodes[i].style.position == .Fixed
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
 		s := &ui.nodes[a].style
-		if is_transformed(s) || (!fixed && (s.position != .Static || a == ui.root)) do return a
+		if is_transformed(s) || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
 	}
 	return 0
 }
@@ -47,32 +51,48 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 	return ui.nodes[i].parent
 }
 
-// Node `i` paints (and hits) as its own layer.
+// Node `i` starts a stacking context.
+@(private)
+creates_context :: proc(ui: ^UI, i: u32) -> bool {
+	s := &ui.nodes[i].style
+	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0
+}
+
+// Node `i` paints (and hits) as a layer of its stacking context.
 @(private)
 is_layer :: proc(ui: ^UI, i: u32) -> bool {
 	s := &ui.nodes[i].style
-	return i != ui.root && s.display != .None && (out_of_flow(s) || (s.position == .Relative && s.has_z))
+	return i != ui.root && s.display != .None && (s.position != .Static || creates_context(ui, i))
 }
 
-// Every layer, in paint order (bottom first): by z-index, then tree order.
+// The layers context `c` stacks, in paint order (bottom first): by z-index,
+// then tree order.
 @(private)
-layer_order :: proc(ui: ^UI) -> []u32 {
+scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 	out := make([dynamic]u32, context.temp_allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
-		if ui.nodes[i].style.display == .None do return
-		if is_layer(ui, i) do append(out, i)
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, out)
+		for k := ui.nodes[i].first_child; k != 0; k = ui.nodes[k].next_sibling {
+			if ui.nodes[k].style.display == .None do continue
+			if is_layer(ui, k) do append(out, k)
+			if !creates_context(ui, k) do collect(ui, k, out)
+		}
 	}
-	collect(ui, ui.root, &out)
-	z :: proc(ui: ^UI, i: u32) -> i32 {
-		return ui.nodes[i].style.z_index if ui.nodes[i].style.has_z else 0
-	}
+	collect(ui, c, &out)
 	context.user_ptr = ui
 	slice.stable_sort_by(out[:], proc(a, b: u32) -> bool {
 		ui := (^UI)(context.user_ptr)
-		return z(ui, a) < z(ui, b)
+		return ui.nodes[a].style.z_index < ui.nodes[b].style.z_index
 	})
 	return out[:]
+}
+
+// How many of `layers` (sorted) have a negative z-index: they paint under
+// their context's flow.
+@(private)
+negative_layers :: proc(ui: ^UI, layers: []u32) -> int {
+	n := 0
+	for l in layers do if ui.nodes[l].style.z_index < 0 do n += 1
+	return n
 }
 
 // The clip a layer is drawn and hit within, in window coordinates: its clip
@@ -84,15 +104,6 @@ layer_clip :: proc(ui: ^UI, i: u32) -> Rect {
 		if clips(ui, a) do r = intersect(r, xf_bounds(full_xf(ui, a, 1), padding_box(ui, a)))
 	}
 	return r
-}
-
-// Product of the opacity of node `i`'s ancestors (opacity applies to a whole
-// subtree, layers included).
-@(private)
-ancestor_opacity :: proc(ui: ^UI, i: u32) -> f32 {
-	o: f32 = 1
-	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do o *= ui.nodes[a].style.opacity
-	return o
 }
 
 // Places an absolute or fixed box along `axis` in its containing block.

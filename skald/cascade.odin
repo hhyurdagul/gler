@@ -851,5 +851,8 @@ same_ink :: proc(a, b: ^Style) -> bool {
 		a.text_shadow_count == b.text_shadow_count && a.text_shadows == b.text_shadows &&
 		a.transform == b.transform && a.translate == b.translate && a.rotate == b.rotate &&
 		a.scale == b.scale && a.transform_origin == b.transform_origin &&
-		a.border_image == b.border_image && a.border_image_outset == b.border_image_outset
+		a.border_image == b.border_image && a.border_image_outset == b.border_image_outset &&
+		// Whether a box is a stacking context decides whose ink it joins.
+		(a.opacity < 1) == (b.opacity < 1) && a.isolate == b.isolate && a.blend == b.blend &&
+		a.will_change == b.will_change && a.has_z == b.has_z && a.position == b.position
 }

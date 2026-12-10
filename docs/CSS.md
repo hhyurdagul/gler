@@ -210,7 +210,10 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `background` | layers, comma-separated: `[image] [position [/ size]] [repeat] [attachment] [box [box]]`, a color in the last | Shorthand for all the `background-*` below (see Backgrounds); `none` clears them |
 | `background-color` | color | Paints under all image layers, clipped like the last layer (`background-clip`) |
 | `color` | color | |
-| `opacity` | number \| % | |
+| `opacity` | number \| % | Applies to the box and everything in it as one image (a stacking context composited as a group), so overlapping children do not show through each other. Below 1 makes a stacking context; 0 paints nothing but still hits |
+| `mix-blend-mode` | `normal` `multiply` `screen` `overlay` `darken` `lighten` `color-dodge` `color-burn` `hard-light` `soft-light` `difference` `exclusion` `hue` `saturation` `color` `luminosity` `plus-lighter` | Blends the box (as a group) with what its stacking context painted under it. Makes a stacking context |
+| `isolation` | `auto` \| `isolate` | `isolate` makes a stacking context, so blending inside it sees only its content |
+| `will-change` | `auto` \| property names, comma-separated | Naming a property that can make a stacking context (`opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `isolation`, `mix-blend-mode`, `clip-path`, `mask`, `z-index`, `position`) makes one now; transform-like and filter names also make a containing block for absolute and fixed descendants. Other names do nothing |
 | `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
 | `font-size` | length \| % | |
@@ -240,7 +243,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
 | `position` | `static` \| `relative` \| `absolute` \| `fixed` | See Positioning |
 | `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box) |
-| `z-index` | `auto` \| integer | Paint and hit order of positioned boxes (see Positioning) |
+| `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box |
@@ -318,10 +321,16 @@ positioned children use the container's padding box, not a grid area;
   clip and scroll it.
 - `fixed`: like absolute, in the window; nothing clips or scrolls it (menus,
   dropdowns, dialogs, toasts).
-- Absolute and fixed boxes, and relative ones with a `z-index`, paint and hit
-  as layers on top of the flow, ordered by `z-index` (`auto` = 0), then tree
-  order; a negative `z-index` goes under the flow, above the window's
-  background. Simpler than CSS: layers do not nest into stacking contexts.
+- Stacking follows CSS: a stacking context is the window, a box with a
+  `z-index`, a fixed box, and boxes with opacity below 1, a transform,
+  `isolation: isolate`, a blend mode or a `will-change` for one of those.
+  Each paints (and hits, in reverse) its background and border, its
+  negative `z-index` children, its flow, then its positioned descendants
+  and child contexts by `z-index` (`auto` = 0), then tree order; contexts
+  nest, so a child's `z-index` only orders it within its context. A
+  positioned box (or a transformed or faded one) thus paints over later
+  boxes in the flow, and a negative `z-index` child goes under its parent's
+  box, which also takes the pointer there.
 
 ## Dropdowns
 
@@ -469,10 +478,10 @@ the app.
 
 `::before`/`::after` and other pseudo-elements. These properties report
 "not supported yet": `filter`, `backdrop-filter`,
-`mix-blend-mode`, `clip-path`, `mask`, `text-transform`, `text-indent`,
+`clip-path`, `mask`, `text-transform`, `text-indent`,
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
 `writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
-`scroll-snap-type`, `will-change`, `isolation`,
+`scroll-snap-type`,
 `appearance`, `line-clamp`, `font-variant`, `font-stretch`,
 `font-feature-settings`, `text-align-last`.

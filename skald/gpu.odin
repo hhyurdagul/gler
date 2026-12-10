@@ -26,6 +26,24 @@ GPU_KIND_IMAGE :: u32(2)
 GPU_KIND_SHADOW :: u32(3)
 GPU_KIND_GRADIENT :: u32(4) // + raster.Gradient_Kind: 4 linear, 5 radial, 6 conic
 GPU_KIND_BORDER :: u32(7) // a box whose border sides differ in color or style
+GPU_KIND_LAYER :: u32(8) // a group's texture composited (opacity in fill.x, blend mode in has_border)
+
+// A step of a frame: draw a run of instances into the current target, start
+// a group (what follows draws into its own texture), or end one (its
+// composite, instance `first`, draws it onto the target under it; a blend
+// mode reads a copy of that target within `bounds`). An empty group has no
+// composite (`count` 0).
+Gpu_Op :: struct {
+	kind:   enum u8 {
+		Draw,
+		Begin,
+		End,
+	},
+	first:  int,
+	count:  int,
+	blend:  raster.Blend_Mode,
+	bounds: [4]u32, // x0, y0, x1, y1
+}
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl. Radii
 // travel as f16 (x, y) pairs, one u32 per corner; u32 slots that hold floats
@@ -102,31 +120,50 @@ atlas_place :: proc(a: ^Glyph_Atlas, w, h: i32) -> ([2]i32, bool) {
 	return pos, true
 }
 
-// Converts a draw list into instances and the atlas uploads they need. If an
-// atlas fills up both are reset once and the whole frame is rebuilt; images
-// that still do not fit are left out.
+// Converts a draw list into instances, the steps that draw them (`ops`) and
+// the atlas uploads they need. If an atlas fills up both are reset once and
+// the whole frame is rebuilt; images that still do not fit are left out.
+// The last instance composites a whole `size` frame drawn offscreen.
 @(private)
-build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload) {
+build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, size: [2]u32) {
 	for attempt in 0 ..< 2 {
 		clear(out)
+		clear(ops)
 		clear(uploads)
 		clear(image_uploads)
 		if attempt == 1 {
 			atlas_reset(atlas)
 			atlas_reset(images)
 		}
-		if build_pass(draw, atlas, images, out, uploads, image_uploads, attempt == 1) do return
+		if build_pass(draw, atlas, images, out, ops, uploads, image_uploads, size, attempt == 1) do return
+	}
+}
+
+// The quad compositing a group's texture within `r` (window px).
+@(private)
+layer_instance :: proc(r: Rect, opacity: f32, blend: raster.Blend_Mode) -> Gpu_Instance {
+	return Gpu_Instance {
+		rect = {r.x, r.y, r.w, r.h},
+		fill = {opacity, 0, 0, 0},
+		clip = NO_CLIP,
+		kind = GPU_KIND_LAYER,
+		has_border = u32(blend),
+		xf = {1, 0, 0, 1},
+		clip_xf = {1, 0, 0, 1},
+		clip_shape = {0, 0, -1, -1},
 	}
 }
 
 @(private)
-build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, last: bool) -> bool {
+build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, size: [2]u32, last: bool) -> bool {
 	clip := NO_CLIP
 	xf := raster.IDENTITY
 	shaped: Draw_Clip // the shaped clip in effect, when `shaped.shaped`
-	// Every instance carries the transform and the shaped clip in effect.
+	// Every instance carries the transform and the shaped clip in effect
+	// (a group's composite is in window space, unclipped).
 	stamp :: proc(out: ^[dynamic]Gpu_Instance, from: int, xf: Affine, c: ^Draw_Clip) {
 		for &inst in out[from:] {
+			if inst.kind == GPU_KIND_LAYER do continue
 			inst.xf = {xf.a, xf.b, xf.c, xf.d}
 			inst.xlate = {xf.e, xf.f, 0, 0}
 			inst.clip_shape = {0, 0, -1, -1}
@@ -139,10 +176,47 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			}
 		}
 	}
+	// Instances since the last step become one draw.
+	flush :: proc(ops: ^[dynamic]Gpu_Op, out: ^[dynamic]Gpu_Instance, run: ^int) {
+		if len(out) > run^ do append(ops, Gpu_Op{kind = .Draw, first = run^, count = len(out) - run^})
+		run^ = len(out)
+	}
+	Open_Group :: struct {
+		group:  Draw_Group,
+		bounds: Rect, // what was drawn in it, window px
+	}
+	groups := make([dynamic]Open_Group, context.temp_allocator)
+	grow :: proc(groups: []Open_Group, r: Rect) {
+		if len(groups) == 0 || r.w <= 0 || r.h <= 0 do return
+		top := &groups[len(groups) - 1]
+		top.bounds = r if top.bounds.w <= 0 else union_rect(top.bounds, r)
+	}
+	frame := Rect{0, 0, f32(size.x), f32(size.y)}
+	run := 0
 	for cmd in draw {
 		from := len(out)
 		defer stamp(out, from, xf, &shaped)
+		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
 		switch d in cmd {
+		case Draw_Group:
+			flush(ops, out, &run)
+			append(ops, Gpu_Op{kind = .Begin})
+			append(&groups, Open_Group{group = d})
+		case Draw_Group_End:
+			flush(ops, out, &run)
+			g := pop(&groups)
+			b := intersect(g.bounds, frame)
+			op := Gpu_Op{kind = .End, blend = g.group.blend}
+			if b.w > 0 && b.h > 0 {
+				x0, y0 := math.floor(b.x), math.floor(b.y)
+				x1, y1 := math.ceil(b.x + b.w), math.ceil(b.y + b.h)
+				op.first, op.count = len(out), 1
+				op.bounds = {u32(x0), u32(y0), u32(x1), u32(y1)}
+				append(out, layer_instance({x0, y0, x1 - x0, y1 - y0}, g.group.opacity, g.group.blend))
+				run = len(out)
+				grow(groups[:], b)
+			}
+			append(ops, op)
 		case Draw_Transform:
 			xf = d.m
 		case Draw_Clip:
@@ -296,5 +370,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			})
 		}
 	}
+	flush(ops, out, &run)
+	append(out, layer_instance(frame, 1, .Normal))
 	return true
 }

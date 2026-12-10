@@ -1,0 +1,133 @@
+package skald_raster
+
+import "core:math"
+
+// How a group's colors mix with what is under it (CSS mix-blend-mode; the
+// formulas of Compositing and Blending Level 1, plus-lighter of Level 2).
+Blend_Mode :: enum u8 {
+	Normal,
+	Multiply,
+	Screen,
+	Overlay,
+	Darken,
+	Lighten,
+	Color_Dodge,
+	Color_Burn,
+	Hard_Light,
+	Soft_Light,
+	Difference,
+	Exclusion,
+	Hue,
+	Saturation,
+	Color,
+	Luminosity,
+	Plus_Lighter,
+}
+
+// B(cb, cs) of a separable mode for one channel (0..1, not premultiplied).
+@(private)
+blend_channel :: proc(m: Blend_Mode, cb, cs: f32) -> f32 {
+	#partial switch m {
+	case .Multiply:
+		return cb * cs
+	case .Screen:
+		return cb + cs - cb * cs
+	case .Overlay:
+		return blend_channel(.Hard_Light, cs, cb)
+	case .Darken:
+		return min(cb, cs)
+	case .Lighten:
+		return max(cb, cs)
+	case .Color_Dodge:
+		if cb <= 0 do return 0
+		if cs >= 1 do return 1
+		return min(1, cb / (1 - cs))
+	case .Color_Burn:
+		if cb >= 1 do return 1
+		if cs <= 0 do return 0
+		return 1 - min(1, (1 - cb) / cs)
+	case .Hard_Light:
+		if cs <= 0.5 do return cb * 2 * cs
+		s := 2 * cs - 1
+		return cb + s - cb * s
+	case .Soft_Light:
+		if cs <= 0.5 do return cb - (1 - 2 * cs) * cb * (1 - cb)
+		d := ((16 * cb - 12) * cb + 4) * cb if cb <= 0.25 else math.sqrt(cb)
+		return cb + (2 * cs - 1) * (d - cb)
+	case .Difference:
+		return abs(cb - cs)
+	case .Exclusion:
+		return cb + cs - 2 * cb * cs
+	}
+	return cs
+}
+
+@(private)
+lum :: proc(c: [3]f32) -> f32 {
+	return 0.3 * c.r + 0.59 * c.g + 0.11 * c.b
+}
+
+@(private)
+set_lum :: proc(c: [3]f32, l: f32) -> [3]f32 {
+	out := c + (l - lum(c))
+	// Clip back into gamut, keeping the luminosity.
+	m := lum(out)
+	n, x := min(out.r, out.g, out.b), max(out.r, out.g, out.b)
+	if n < 0 do out = m + (out - m) * m / (m - n)
+	if x > 1 do out = m + (out - m) * (1 - m) / (x - m)
+	return out
+}
+
+@(private)
+sat :: proc(c: [3]f32) -> f32 {
+	return max(c.r, c.g, c.b) - min(c.r, c.g, c.b)
+}
+
+@(private)
+set_sat :: proc(c: [3]f32, s: f32) -> [3]f32 {
+	n, x := min(c.r, c.g, c.b), max(c.r, c.g, c.b)
+	if x <= n do return {}
+	return (c - n) * s / (x - n)
+}
+
+// B(Cb, Cs) for any mode but normal and plus-lighter.
+@(private)
+blend_rgb :: proc(m: Blend_Mode, cb, cs: [3]f32) -> [3]f32 {
+	#partial switch m {
+	case .Hue:        return set_lum(set_sat(cs, sat(cb)), lum(cb))
+	case .Saturation: return set_lum(set_sat(cb, sat(cs)), lum(cb))
+	case .Color:      return set_lum(cs, lum(cb))
+	case .Luminosity: return set_lum(cb, lum(cs))
+	}
+	return {blend_channel(m, cb.r, cs.r), blend_channel(m, cb.g, cs.g), blend_channel(m, cb.b, cs.b)}
+}
+
+// Source `s` composited over backdrop `b` (premultiplied, 0..1) with mode
+// `m`: the blended color where both are present, each alone elsewhere.
+blend_pixel :: proc(m: Blend_Mode, s, b: [4]f32) -> [4]f32 {
+	if m == .Normal do return s + b * (1 - s.a)
+	if m == .Plus_Lighter do return {min(1, s.r + b.r), min(1, s.g + b.g), min(1, s.b + b.b), min(1, s.a + b.a)}
+	if s.a <= 0 do return b
+	cs := s.rgb / s.a
+	cb := b.rgb / b.a if b.a > 0 else [3]f32{}
+	mixed := (1 - b.a) * cs + b.a * blend_rgb(m, cb, cs)
+	rgb := s.a * mixed + (1 - s.a) * b.rgb
+	return {rgb.r, rgb.g, rgb.b, s.a + b.a * (1 - s.a)}
+}
+
+// Composites the group pixels `src` onto `dst` (both premultiplied, `w`
+// wide) within x0..x1, y0..y1 at `opacity` with mode `m`, and clears `src`
+// there so the buffer can hold the next group.
+composite_group :: proc(dst, src: [][4]u8, w: int, x0, y0, x1, y1: int, opacity: f32, m: Blend_Mode) {
+	for y in y0 ..< y1 do for x in x0 ..< x1 {
+		k := y * w + x
+		sp := src[k]
+		src[k] = {}
+		if sp.a == 0 do continue // a transparent source leaves the backdrop in every mode
+		s := [4]f32{f32(sp.r), f32(sp.g), f32(sp.b), f32(sp.a)} * (opacity / 255)
+		dp := dst[k]
+		b := [4]f32{f32(dp.r), f32(dp.g), f32(dp.b), f32(dp.a)} / 255
+		o := blend_pixel(m, s, b)
+		dst[k] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
+	}
+}

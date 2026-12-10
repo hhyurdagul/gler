@@ -264,8 +264,9 @@ list does.
   parent's flow. One "clip chain" (`clip_parent`: parent, containing block,
   or none) drives clipping, scrolling (`scrolled`), visibility and hit
   testing, which is what lets a fixed dropdown escape a scroll container.
-  Layers (positioned boxes) are flat, sorted by z-index, painted after the
-  flow and hit first.
+  Stacking contexts nest (CSS 2.1 Appendix E): `scope_layers` lists a
+  context's layers (positioned descendants and child contexts up to the next
+  context) by z-index; paint and hit testing walk the same order.
 - **Transforms** (`transform.odin`): a node's matrix (`node_matrix`: origin,
   translate, rotate, scale, the list) maps its layout box into its parent's
   space; layout never sees it. Paint carries the product down the tree as a
@@ -404,13 +405,22 @@ ancestors' plus its own, computed in `compute_style`.
 
 ## Rendering
 
-Paint produces a flat draw list in physical pixels (`Draw_Rect` with
+Paint produces a draw list in physical pixels (`Draw_Rect` with
 per-corner elliptical radii (`raster.Radii`: x, y per corner), a fill, and
 per-side border widths, colors and line styles; `Draw_Glyph` alpha masks; `Draw_Clip`
 for scroll containers and an input's content; `Draw_Shadow` for
 box-shadows; `Draw_Transform` setting the affine the next commands are
-drawn through), from the layout times a scale: 1 for screenshots, the
-window's pixel density on screen. Rects snap to whole pixels (in their
+drawn through; `Draw_Group` … `Draw_Group_End` around a stacking context
+that composites as one image: opacity, a blend mode, or isolating a
+blending child), from the layout times a scale: 1 for screenshots, the
+window's pixel density on screen. A group holding a single primitive is
+folded into it (its opacity multiplies), so a faded box costs nothing
+extra. The CPU draws a group into a transparent buffer per nesting depth
+and composites the drawn bounds (`raster.composite_group`, the W3C
+formulas); the GPU draws it into an offscreen texture per depth and
+composites it with one quad (kind 8), whose blend modes read a copy of the
+target under it (the frame itself goes offscreen when a blend mode reads
+it: a surface cannot be copied). Rects snap to whole pixels (in their
 local space), border and outline widths to whole device pixels (at least
 1), glyphs are rasterized at the scaled size. Outlines are border-only
 rects painted after the node's children.

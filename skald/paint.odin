@@ -81,6 +81,17 @@ Draw_Shadow :: struct {
 	box_radii: raster.Radii,
 }
 
+// Begins a group: what is drawn until the matching Draw_Group_End is
+// composited as one image at `opacity`, blended with what is under it by
+// `blend` (a stacking context with opacity, mix-blend-mode, or isolating a
+// blending layer).
+Draw_Group :: struct {
+	opacity: f32,
+	blend:   raster.Blend_Mode,
+}
+
+Draw_Group_End :: struct {}
+
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,
@@ -89,6 +100,8 @@ Draw_Cmd :: union {
 	Draw_Shadow,
 	Draw_Transform,
 	Draw_Gradient,
+	Draw_Group,
+	Draw_Group_End,
 }
 
 // One clip in effect: the window bounds everything is cut to, and the
@@ -117,18 +130,70 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
 	mem.dynamic_arena_reset(&ui.paint_arena)
 	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY}
-	layers := layer_order(ui)
-	// The window and the flow (layers with a negative z-index go between the
-	// window's background and the flow), then the other layers on top.
-	paint_node(ui, ui.root, 1, scale, out, &ps, layers)
-	for l in layers do if ui.nodes[l].style.z_index >= 0 do paint_layer(ui, l, scale, out, &ps)
+	paint_context(ui, ui.root, scale, out, &ps)
 }
 
-// A positioned box and its subtree, in its clip chain (window space), with
-// its ancestors' opacity and transforms.
+// Stacking context `c`: its box and flow with its negative z-index layers
+// over its background, then its other layers; as one group when it
+// composites as a whole (opacity, a blend mode, or a layer that blends:
+// it blends with this context only).
+@(private)
+paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	s := &ui.nodes[c].style
+	if s.opacity <= 0 do return
+	layers := scope_layers(ui, c)
+	group := s.opacity < 1 || s.blend != .Normal
+	if c != ui.root do for l in layers do group ||= ui.nodes[l].style.blend != .Normal
+	at := len(out)
+	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend})
+	neg := negative_layers(ui, layers)
+	paint_node(ui, c, 1, scale, out, ps, layers[:neg])
+	for l in layers[neg:] do paint_layer(ui, l, scale, out, ps)
+	if group do end_group(out, at)
+}
+
+// Closes the group opened at out[at]. A single thing drawn in it takes the
+// group's opacity itself (nothing in it can overlap); an empty one goes.
+@(private)
+end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
+	g := out[at].(Draw_Group)
+	drawn, only, nested := 0, -1, false
+	for cmd, k in out[at + 1:] {
+		#partial switch _ in cmd {
+		case Draw_Clip, Draw_Transform, Draw_Group_End:
+		case Draw_Group:
+			nested = true
+		case:
+			drawn += 1
+			only = at + 1 + k
+		}
+	}
+	if !nested && (drawn == 0 || (drawn == 1 && g.blend == .Normal)) {
+		if drawn == 1 do fade(&out[only], g.opacity)
+		ordered_remove(out, at)
+		return
+	}
+	append(out, Draw_Group_End{})
+}
+
+// Multiplies a drawing command's opacity by `o`.
+@(private)
+fade :: proc(cmd: ^Draw_Cmd, o: f32) {
+	#partial switch &d in cmd {
+	case Draw_Rect:     d.opacity *= o
+	case Draw_Glyph:    d.opacity *= o
+	case Draw_Image:    d.opacity *= o
+	case Draw_Shadow:   d.opacity *= o
+	case Draw_Gradient: d.opacity *= o
+	}
+}
+
+// A layer and its subtree in its own clip chain (window space, not the
+// clips around where it paints), with its ancestors' transforms.
 @(private)
 paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
-	prev := ps.xf
+	prev_xf, prev_clips := ps.xf, ps.clips
+	ps.clips = make([dynamic]Clip_State, context.temp_allocator)
 	set_xf(out, ps, raster.IDENTITY)
 	push_clip(out, ps, scaled(layer_clip(ui, l), scale))
 	if .Open in ui.nodes[l].flags {
@@ -136,9 +201,18 @@ paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^P
 		if bd, _ := pseudo_style(ui, l, .Backdrop); bd != nil do paint_backdrop(ui, bd, scale, out)
 	}
 	set_xf(out, ps, ancestor_xf(ui, l, scale))
-	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, ps)
-	set_xf(out, ps, prev)
-	pop_clip(out, ps)
+	if creates_context(ui, l) {
+		paint_context(ui, l, scale, out, ps)
+	} else {
+		paint_node(ui, l, 1, scale, out, ps)
+	}
+	set_xf(out, ps, prev_xf)
+	ps.clips = prev_clips
+	if len(ps.clips) > 0 {
+		append(out, clip_cmd(ps.clips[len(ps.clips) - 1]))
+	} else {
+		append(out, Draw_Clip{on = false})
+	}
 }
 
 @(private)
@@ -180,19 +254,25 @@ clip_cmd :: proc(c: Clip_State) -> Draw_Clip {
 	return Draw_Clip{rect = c.rect, on = true, shaped = c.shaped, shape = c.shape, radii = c.radii, xf = c.xf}
 }
 
+// Node `i` and its flow (layers paint on their own); a context's negative
+// z-index layers go over its background.
 @(private)
-paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, layers: []u32 = nil) {
+paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, negatives: []u32 = nil) {
 	if ui.nodes[i].style.display == .None do return
-	// Nothing it or its descendants paint can show: skip the whole subtree.
+	// Nothing it or its flow paints can show: skip them.
 	ink := xf_bounds(ps.xf, scaled(ui.nodes[i].ink, scale))
 	view := ps.clips[len(ps.clips) - 1].rect if len(ps.clips) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
-	if ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y do return
+	if ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y {
+		for l in negatives do paint_layer(ui, l, scale, out, ps)
+		return
+	}
 	s := ui.nodes[i].style
 	// A transform applies to the box and everything in it.
 	parent_xf := ps.xf
 	if is_transformed(&s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
 	defer set_xf(out, ps, parent_xf)
-	opacity := parent_opacity * s.opacity
+	// Opacity is the stacking context's (a group, or folded into what it draws).
+	opacity := parent_opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
 	radii := box_radii(&s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
@@ -254,9 +334,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	if own_clip do pop_clip(out, ps)
 
-	if i == ui.root {
-		for l in layers do if ui.nodes[l].style.z_index < 0 do paint_layer(ui, l, scale, out, ps)
-	}
+	for l in negatives do paint_layer(ui, l, scale, out, ps)
 
 	// A scroll container clips its children to its (rounded) padding box.
 	clipping := clips(ui, i) && ui.nodes[i].first_child != 0
@@ -776,7 +854,27 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	if labels do paint_labels(ui, &draw)
 	w, h := int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y))
 	canvas := raster.make_canvas(w, h, {255, 255, 255, 255}, allocator)
+	// Groups draw into transparent buffers (one per nesting depth, cleared
+	// where composited), then composite onto what is under them.
+	Frame :: struct {
+		under:   [][4]u8,
+		bounds:  Rect,
+		opacity: f32,
+		blend:   raster.Blend_Mode,
+	}
+	frames := make([dynamic]Frame, context.temp_allocator)
+	buffers := make([dynamic][][4]u8, context.temp_allocator)
+	grow :: proc(frames: []Frame, r: Rect) {
+		if len(frames) == 0 || r.w <= 0 || r.h <= 0 do return
+		top := &frames[len(frames) - 1]
+		top.bounds = r if top.bounds.w <= 0 else union_rect(top.bounds, r)
+	}
 	for cmd in draw {
+		if len(frames) > 0 {
+			clip := Rect{0, 0, f32(w), f32(h)}
+			if canvas.clipped do clip = intersect(clip, Rect{f32(canvas.clip[0]), f32(canvas.clip[1]), f32(canvas.clip[2] - canvas.clip[0]), f32(canvas.clip[3] - canvas.clip[1])})
+			grow(frames[:], cmd_bounds(cmd, canvas.xf, clip))
+		}
 		switch d in cmd {
 		case Draw_Rect:
 			raster.fill_box(&canvas, raster.Box {
@@ -819,9 +917,50 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 				box = raster.Rect{d.box.x, d.box.y, d.box.w, d.box.h},
 				box_radii = d.box_radii,
 			})
+		case Draw_Group:
+			depth := len(frames)
+			if depth == len(buffers) do append(&buffers, make([][4]u8, w * h, context.temp_allocator))
+			append(&frames, Frame{under = canvas.pixels, opacity = d.opacity, blend = d.blend})
+			canvas.pixels = buffers[depth]
+		case Draw_Group_End:
+			f := pop(&frames)
+			group := canvas.pixels
+			canvas.pixels = f.under
+			if f.bounds.w > 0 && f.bounds.h > 0 {
+				x0, y0 := clamp(int(math.floor(f.bounds.x)), 0, w), clamp(int(math.floor(f.bounds.y)), 0, h)
+				x1, y1 := clamp(int(math.ceil(f.bounds.x + f.bounds.w)), 0, w), clamp(int(math.ceil(f.bounds.y + f.bounds.h)), 0, h)
+				raster.composite_group(canvas.pixels, group, w, x0, y0, x1, y1, f.opacity, f.blend)
+				grow(frames[:], f.bounds)
+			}
 		}
 	}
 	return canvas
+}
+
+// The window pixels a drawing command can touch through transform `xf`,
+// within `clip` (empty for state changes).
+@(private)
+cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
+	r: Rect
+	switch d in cmd {
+	case Draw_Rect:     r = d.rect
+	case Draw_Glyph:    r = Rect{f32(d.x), f32(d.y), f32(d.w), f32(d.h)}
+	case Draw_Image:    r = d.mask
+	case Draw_Gradient: r = Rect(d.area)
+	case Draw_Shadow:
+		r = d.box
+		if !d.inset {
+			g := 3 * d.sigma + 1
+			r = Rect{d.shape.x - g, d.shape.y - g, d.shape.w + 2 * g, d.shape.h + 2 * g}
+		}
+	case Draw_Clip, Draw_Transform, Draw_Group, Draw_Group_End:
+		return {}
+	}
+	if xf != raster.IDENTITY {
+		r = xf_bounds(xf, r)
+		r = Rect{r.x - 1, r.y - 1, r.w + 2, r.h + 2} // anti-aliased edges
+	}
+	return intersect(r, clip)
 }
 
 // PNG of the whole window, or of `node`'s border box when `node` is valid;

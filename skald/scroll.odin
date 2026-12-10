@@ -68,6 +68,14 @@ intersect :: proc(a, b: Rect) -> Rect {
 	return Rect{x0, y0, max(0, x1 - x0), max(0, y1 - y0)}
 }
 
+// The smallest rect holding both.
+@(private)
+union_rect :: proc(a, b: Rect) -> Rect {
+	x0, y0 := min(a.x, b.x), min(a.y, b.y)
+	x1, y1 := max(a.x + a.w, b.x + b.w), max(a.y + a.h, b.y + b.h)
+	return Rect{x0, y0, x1 - x0, y1 - y0}
+}
+
 // The part of node `i` that can be seen: its rect cut by every clipping
 // ancestor in its clip chain (see clip_parent) and the window. Zero size when
 // scrolled out of view.

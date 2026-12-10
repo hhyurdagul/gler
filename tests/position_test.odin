@@ -97,7 +97,9 @@ z_index_orders_layers :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, at(ui, {30, 30}), "high")
 	testing.expect_value(t, at(ui, {50, 90}), "flow")   // above the negative layer
-	testing.expect_value(t, at(ui, {120, 120}), "under") // where the flow leaves room
+	// A negative z-index layer paints under the flow's boxes: #root's
+	// (transparent) box covers it for the pointer, as in browsers.
+	testing.expect_value(t, at(ui, {120, 120}), "root")
 	canvas := sk.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	testing.expect_value(t, raster.pixel(&canvas, 30, 30), [4]u8{0, 0, 255, 255})

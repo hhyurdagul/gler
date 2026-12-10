@@ -138,6 +138,9 @@ Prop :: enum u8 {
 	Border_Image_Outset,
 	Border_Image_Repeat,
 	Text_Shadow,
+	Isolation,
+	Mix_Blend_Mode,
+	Will_Change,
 }
 
 PROP_NAMES := [Prop]string {
@@ -272,6 +275,9 @@ PROP_NAMES := [Prop]string {
 	.Border_Image_Outset        = "border-image-outset",
 	.Border_Image_Repeat        = "border-image-repeat",
 	.Text_Shadow                = "text-shadow",
+	.Isolation                  = "isolation",
+	.Mix_Blend_Mode             = "mix-blend-mode",
+	.Will_Change                = "will-change",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -279,10 +285,10 @@ SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-c
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"filter", "backdrop-filter", "mix-blend-mode", "clip-path", "mask",
+	"filter", "backdrop-filter", "clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
 	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
-	"counter-increment", "scroll-snap-type", "will-change", "isolation",
+	"counter-increment", "scroll-snap-type",
 	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
 }
 
@@ -302,6 +308,28 @@ POINTER_EVENTS_OPTIONS := []Keyword_Option {
 	{"stroke", u8(Pointer_Events.Auto)},
 	{"all", u8(Pointer_Events.Auto)},
 	{"bounding-box", u8(Pointer_Events.Auto)},
+}
+@(private)
+ISOLATION_OPTIONS := []Keyword_Option{{"auto", 0}, {"isolate", 1}}
+@(private)
+BLEND_OPTIONS := []Keyword_Option {
+	{"normal", u8(raster.Blend_Mode.Normal)},
+	{"multiply", u8(raster.Blend_Mode.Multiply)},
+	{"screen", u8(raster.Blend_Mode.Screen)},
+	{"overlay", u8(raster.Blend_Mode.Overlay)},
+	{"darken", u8(raster.Blend_Mode.Darken)},
+	{"lighten", u8(raster.Blend_Mode.Lighten)},
+	{"color-dodge", u8(raster.Blend_Mode.Color_Dodge)},
+	{"color-burn", u8(raster.Blend_Mode.Color_Burn)},
+	{"hard-light", u8(raster.Blend_Mode.Hard_Light)},
+	{"soft-light", u8(raster.Blend_Mode.Soft_Light)},
+	{"difference", u8(raster.Blend_Mode.Difference)},
+	{"exclusion", u8(raster.Blend_Mode.Exclusion)},
+	{"hue", u8(raster.Blend_Mode.Hue)},
+	{"saturation", u8(raster.Blend_Mode.Saturation)},
+	{"color", u8(raster.Blend_Mode.Color)},
+	{"luminosity", u8(raster.Blend_Mode.Luminosity)},
+	{"plus-lighter", u8(raster.Blend_Mode.Plus_Lighter)},
 }
 // block and inline are vertical and horizontal in horizontal writing.
 @(private)
@@ -1109,6 +1137,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return ""
 	case "cursor":
 		return parse_cursor(ui, comps, out)
+	case "will-change":
+		return parse_will_change(comps, out)
 	}
 
 	prop := longhands[0]
@@ -1127,7 +1157,9 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Pointer_Events:  v, err = parse_keyword(c, name, POINTER_EVENTS_OPTIONS)
 	case .Resize:          v, err = parse_keyword(c, name, RESIZE_OPTIONS)
 	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
-	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat: // parsed by name
+	case .Isolation:       v, err = parse_keyword(c, name, ISOLATION_OPTIONS)
+	case .Mix_Blend_Mode:  v, err = parse_keyword(c, name, BLEND_OPTIONS)
+	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1461,6 +1493,43 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 shadow_list :: proc(s: ^Style, p: Prop) -> (^[MAX_SHADOWS]Shadow, ^u8) {
 	if p == .Text_Shadow do return &s.text_shadows, &s.text_shadow_count
 	return &s.shadows, &s.shadow_count
+}
+
+// `will-change` bits: a property named there can make a stacking context, or
+// a containing block for positioned descendants (CSS asks for both now).
+WILL_CHANGE_CONTEXT :: 1
+WILL_CHANGE_BLOCK :: 2
+
+// `will-change`: `auto`, or comma-separated property names (any ident;
+// unknown ones do nothing).
+@(private)
+parse_will_change :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "auto" {
+		append(out, Prop_Value{.Will_Change, Keyword(0)})
+		return ""
+	}
+	bits: u8
+	want := true // a name comes next
+	for c in comps {
+		if c.tok.kind == .Comma {
+			if want do return "empty entry in 'will-change'"
+			want = true
+			continue
+		}
+		if c.tok.kind != .Ident || !want do return fmt.tprintf("invalid value %s for 'will-change' (expected property names)", css.token_string(c.tok))
+		want = false
+		switch c.tok.text {
+		case "auto", "none", "all", "will-change":
+			return fmt.tprintf("'%s' cannot be listed in 'will-change'", c.tok.text)
+		case "transform", "translate", "rotate", "scale", "perspective", "filter", "backdrop-filter":
+			bits |= WILL_CHANGE_CONTEXT | WILL_CHANGE_BLOCK
+		case "opacity", "isolation", "mix-blend-mode", "clip-path", "mask", "z-index", "position":
+			bits |= WILL_CHANGE_CONTEXT
+		}
+	}
+	if want do return "empty entry in 'will-change'"
+	append(out, Prop_Value{.Will_Change, Keyword(bits)})
+	return ""
 }
 
 // `border` and `outline`: width, style and color in any order.
@@ -1874,6 +1943,9 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		s.aspect_ratio, s.aspect_auto = abs(r), r < 0
 	case .Object_Position:            s.object_position = ([2]Bg_Offset)(v.(Object_Position))
 	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
+	case .Isolation:                  s.isolate = v.(Keyword) == 1
+	case .Mix_Blend_Mode:             s.blend = raster.Blend_Mode(v.(Keyword))
+	case .Will_Change:                s.will_change = u8(v.(Keyword))
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
@@ -2077,6 +2149,9 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Aspect_Ratio:               dst.aspect_ratio, dst.aspect_auto = src.aspect_ratio, src.aspect_auto
 	case .Object_Position:            dst.object_position = src.object_position
 	case .Pointer_Events:             dst.pointer_events = src.pointer_events
+	case .Isolation:                  dst.isolate = src.isolate
+	case .Mix_Blend_Mode:             dst.blend = src.blend
+	case .Will_Change:                dst.will_change = src.will_change
 	case .Resize:                     dst.resize = src.resize
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Border_Image_Source:        dst.border_image = src.border_image
