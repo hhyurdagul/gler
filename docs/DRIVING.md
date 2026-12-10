@@ -170,8 +170,9 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   — Option on macOS — by word), `home`/`end`, `backspace`/`delete` (by word
   with `ctrl`), `primary+a` select all, `primary+c`/`x`/`v` copy, cut,
   paste, `primary+z` undo, `primary+shift+z` (or `ctrl+y`) redo, `enter`
-  submits. A printable key types its character (US layout); prefer `type`
-  for text.
+  submits. Carets move and delete by grapheme cluster: `e` plus a combining
+  accent, or an emoji with its skin tone, is one step. A printable key
+  types its character (US layout); prefer `type` for text.
 - A focused textarea edits the same way, plus: `up`/`down` move a line
   (keeping the caret's x), `home`/`end` go to the ends of the visual line,
   `primary+home`/`primary+end` to the ends of the text, `enter` inserts a

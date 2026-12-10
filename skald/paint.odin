@@ -282,28 +282,25 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	}
 }
 
-// Glyphs of one line starting at pen position `x` on `baseline` (physical px;
-// `size` is the font size in physical px).
+// Shaped glyphs of one line starting at pen position `x` on `baseline`
+// (physical px; `size` is the font size in physical px).
 @(private)
 paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
-	pen_x := x
-	prev: i32
-	for ch in line {
-		g := stbtt.FindGlyphIndex(&face.info, ch)
-		if prev != 0 do pen_x += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * font_scale
+	for g in shape(ui, face, line).glyphs {
+		pen_x := x + (g.x + g.offset.x) * font_scale
 		x_floor := math.floor(pen_x)
 		sub := u8(math.round((pen_x - x_floor) * 4))
 		if sub == 4 {
 			x_floor += 1
 			sub = 0
 		}
-		glyph := get_glyph(ui, face_index, g, size, sub)
+		glyph := get_glyph(ui, face_index, i32(g.id), size, sub)
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
 				x = i32(x_floor) + glyph.x0,
-				y = i32(baseline) + glyph.y0,
+				y = i32(math.round(baseline - g.offset.y * font_scale)) + glyph.y0,
 				w = glyph.w,
 				h = glyph.h,
 				alpha = glyph.alpha,
@@ -311,10 +308,6 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				opacity = opacity,
 			})
 		}
-		adv, lsb: i32
-		stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
-		pen_x += f32(adv) * font_scale
-		prev = g
 	}
 }
 

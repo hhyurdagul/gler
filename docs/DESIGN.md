@@ -233,10 +233,16 @@ carets and the IME read those same lines, so they never disagree.
 ## Text
 
 Fonts are embedded (Inter Regular/SemiBold/Bold, OFL) so headless output is
-identical on every machine. `stb_truetype` measures and rasterizes with 1/4 px
-horizontal subpixel positioning and kerning from the font's `kern` table. No
-shaping or fallback fonts yet, so characters Inter lacks (CJK, emoji) draw as
-missing-glyph boxes (planned: `vendor:kb_text_shape`, fallback fonts).
+identical on every machine. `vendor:kb_text_shape` shapes each line once
+per face (cached; `shape.odin`): GSUB ligatures and contextual alternates,
+GPOS kerning and mark positioning. Widths, wrapping, caret x and hit testing
+read the shaped line's per-byte `edges` (a ligature's advance is split
+evenly over the graphemes it covers); carets, arrow keys, Backspace and
+Delete move by grapheme cluster (kb_text_shape's segmentation).
+`stb_truetype` rasterizes the glyphs with 1/4 px horizontal subpixel
+positioning. The prebuilt kb_text_shape library has no C runtime, so it
+allocates through Odin's heap. Left-to-right only (no bidi), no fallback
+fonts: characters Inter lacks (CJK, emoji) draw as missing-glyph boxes.
 
 ## Rendering
 
@@ -317,9 +323,9 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known simplifications: whole-stage recompute on change (and a full redraw
-list per frame; scrolling relayouts too), no text shaping (caret moves by
-code point, not grapheme cluster), line breaks only at spaces and `\n` (no
-full Unicode line breaking, no hyphenation), rectangular clips only (no
+list per frame; scrolling relayouts too), left-to-right text only and no
+fallback fonts, line breaks only at spaces and `\n` (no full Unicode line
+breaking, no hyphenation), rectangular clips only (no
 rounded clipping), no smooth scrolling, the frame counter advances on every
 recompute even when nothing visible changed. Transitions: no CSS reversal
 shortening, no transition events, no `@keyframes` animations. Only the left

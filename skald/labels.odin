@@ -35,7 +35,7 @@ draw_label :: proc(ui: ^UI, i: u32, v: Rect, out: ^[dynamic]Draw_Cmd) {
 	scale := face.em_scale * LABEL_FONT_SIZE
 	ascent := math.ceil(face.ascent * scale)
 	text_h := ascent - math.floor(face.descent * scale)
-	tag := Rect{0, 0, math.ceil(line_width(face, scale, key)) + 2 * LABEL_PAD, text_h + 2}
+	tag := Rect{0, 0, math.ceil(line_width(ui, face, scale, key)) + 2 * LABEL_PAD, text_h + 2}
 	// Above the box when there is room, else inside its top edge; kept in the window.
 	tag.x = clamp(v.x, 0, max(0, ui.size.x - tag.w))
 	tag.y = v.y - tag.h if v.y - tag.h >= 0 else v.y

@@ -216,6 +216,7 @@ destroy :: proc(ui: ^UI) {
 // case the frame counter advanced.
 update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
+	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty do style_tree(ui)
 	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)

@@ -71,7 +71,7 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 	face := &ui.fonts.faces[face_index]
 	glyph_size := size.y * 0.85
 	mark := "\u2713"
-	w := line_width(face, face.em_scale * glyph_size, mark)
+	w := line_width(ui, face, face.em_scale * glyph_size, mark)
 	x := box.x + (box.w - w) / 2
 	ascent := face.ascent * face.em_scale * glyph_size
 	glyph_h := (face.ascent - face.descent) * face.em_scale * glyph_size

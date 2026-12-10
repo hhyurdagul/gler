@@ -113,8 +113,8 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		switch {
 		case word:            target = word_boundary(text, caret, dir)
 		case lo != hi && !shift: target = lo if dir < 0 else hi
-		case dir < 0:         target = prev_rune(text, caret)
-		case:                 target = next_rune(text, caret)
+		case dir < 0:         target = prev_grapheme(text, caret)
+		case:                 target = next_grapheme(text, caret)
 		}
 		move_caret(ui, i, target, shift)
 		return true
@@ -149,8 +149,8 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 			to: int
 			switch {
 			case word:     to = word_boundary(text, caret, dir)
-			case dir < 0:  to = prev_rune(text, caret)
-			case:          to = next_rune(text, caret)
+			case dir < 0:  to = prev_grapheme(text, caret)
+			case:          to = next_grapheme(text, caret)
 			}
 			lo, hi = min(caret, to), max(caret, to)
 		}
@@ -328,7 +328,7 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 			if !is_word_rune(r) do break
 			hi += size
 		}
-		if lo == hi do hi = next_rune(text, hi)
+		if lo == hi do hi = next_grapheme(text, hi)
 		ui.nodes[i].anchor = i32(lo)
 		ui.nodes[i].caret = i32(hi)
 	case:
@@ -390,24 +390,30 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 }
 
-// Width of text[:offset] in logical px at the node's font.
+// Width of text[:offset] in logical px at the node's font, shaped (`text` is
+// one line).
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
-	return line_width(face, face.em_scale * s.font_size, text[:offset])
+	return shape(ui, face, text).edges[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
-// Byte offset of the rune boundary in `line` nearest to `x` (from the line's start).
+// Byte offset of the grapheme boundary in `line` nearest to `x` (from the
+// line's start).
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
-	prev_x: f32
-	for off := 0; off < len(line); {
-		next := next_rune(line, off)
-		next_x := input_text_x(ui, i, line, next)
-		if x < (prev_x + next_x) / 2 do return off
-		prev_x = next_x
-		off = next
+	s := &ui.nodes[i].style
+	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
+	scale := face.em_scale * s.font_size
+	edges := shape(ui, face, line).edges
+	bounds := grapheme_bounds(line)
+	prev, prev_x := 0, f32(0)
+	for p in 1 ..= len(line) {
+		if !bounds[p] do continue
+		next_x := edges[p] * scale
+		if x < (prev_x + next_x) / 2 do return prev
+		prev, prev_x = p, next_x
 	}
 	return len(line)
 }
@@ -490,13 +496,6 @@ prev_rune :: proc(text: string, at: int) -> int {
 	if at <= 0 do return 0
 	_, size := utf8.decode_last_rune_in_string(text[:at])
 	return at - size
-}
-
-@(private)
-next_rune :: proc(text: string, at: int) -> int {
-	if at >= len(text) do return len(text)
-	_, size := utf8.decode_rune_in_string(text[at:])
-	return at + size
 }
 
 @(private)

@@ -1,8 +1,6 @@
 package skald
 
 import "core:strings"
-import "core:unicode/utf8"
-import stbtt "vendor:stb/truetype"
 
 // Text layout: the lines of every text, button and textarea, computed by
 // layout once the node's width is known and read by paint, hit testing,
@@ -48,13 +46,26 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style) -> (max_w, min_w: f32) {
 	for {
 		nl := strings.index_byte(rest, '\n')
 		para := rest if nl < 0 else rest[:nl]
-		max_w = max(max_w, line_width(face, scale, para))
-		if wraps {
+		sh := shape(ui, face, para)
+		max_w = max(max_w, sh.width * scale)
+		if wraps && para != "" {
 			if s.overflow_wrap == .Anywhere {
-				for r in para do min_w = max(min_w, line_width(face, scale, utf8.runes_to_string({r}, context.temp_allocator)))
+				// One grapheme.
+				bounds := grapheme_bounds(para)
+				prev := 0
+				for p in 1 ..= len(para) {
+					if !bounds[p] do continue
+					min_w = max(min_w, (sh.edges[p] - sh.edges[prev]) * scale)
+					prev = p
+				}
 			} else {
-				words := para
-				for word in strings.split_iterator(&words, " ") do min_w = max(min_w, line_width(face, scale, word))
+				// One word: the runs between spaces.
+				start := 0
+				for p in 0 ..= len(para) {
+					if p < len(para) && para[p] != ' ' do continue
+					min_w = max(min_w, (sh.edges[p] - sh.edges[start]) * scale)
+					start = p + 1
+				}
 			}
 		}
 		if nl < 0 do break
@@ -73,7 +84,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	text := field_text(ui, i)
 	first := len(ui.lines)
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
-	wrap_text(face, scale, text, width, wraps, s.overflow_wrap != .Normal, &ui.lines)
+	wrap_text(ui, face, scale, text, width, wraps, s.overflow_wrap != .Normal, &ui.lines)
 	count := len(ui.lines) - first
 	ui.nodes[i].line_first = u32(first)
 	ui.nodes[i].line_count = u32(count)
@@ -101,72 +112,72 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 }
 
 // Breaks `text` into lines no wider than `width` (when `wraps`), one at least
-// per paragraph. Each line holds one character at least.
+// per paragraph. Each line holds one grapheme at least.
 @(private)
-wrap_text :: proc(face: ^Font_Face, scale: f32, text: string, width: f32, wraps, break_words: bool, out: ^[dynamic]Line) {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width: f32, wraps, break_words: bool, out: ^[dynamic]Line) {
 	start := 0
 	for {
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {
-			wrap_paragraph(face, scale, text, start, end, width, break_words, out)
+			wrap_paragraph(ui, face, scale, text, start, end, width, break_words, out)
 		} else {
-			append(out, Line{i32(start), i32(end), line_width(face, scale, text[start:end])})
+			append(out, Line{i32(start), i32(end), line_width(ui, face, scale, text[start:end])})
 		}
 		if nl < 0 do break
 		start = end + 1
 	}
 }
 
+// Wraps text[p0:p1] (one paragraph) from its shaped edges: a line ends after
+// a run of spaces (which hang), or, with `break_words`, between graphemes
+// of a word too long for it.
 @(private)
-wrap_paragraph :: proc(face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, out: ^[dynamic]Line) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, width: f32, break_words: bool, out: ^[dynamic]Line) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0})
 		return
 	}
-	line_start := p0
-	outer: for line_start < p1 {
-		pen, ink: f32    // pen position; width up to the last non-space
-		prev: i32        // previous glyph, for kerning
-		brk := -1        // where the next line would start after a space run
-		brk_ink: f32     // the line's width if it ended there
+	para := text[p0:p1]
+	n := len(para)
+	sh := shape(ui, face, para)
+	bounds := grapheme_bounds(para)
+	line_start := 0
+	outer: for line_start < n {
+		base := sh.edges[line_start]
+		ink: f32     // width up to the last non-space
+		brk := -1    // where the next line would start after a space run
+		brk_ink: f32 // the line's width if it ended there
 		off := line_start
-		for off < p1 {
-			r, size := utf8.decode_rune_in_string(text[off:])
-			g := stbtt.FindGlyphIndex(&face.info, r)
-			adv, lsb: i32
-			stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
-			step := f32(adv) * scale
-			if prev != 0 do step += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * scale
-			if r == ' ' {
+		for off < n {
+			next := off + 1
+			for next < n && !bounds[next] do next += 1
+			if para[off] == ' ' {
 				// Spaces never overflow (they hang); the line can break after them.
-				pen += step
-				prev = g
-				off += size
-				if off >= p1 || text[off] != ' ' {
+				off = next
+				if off >= n || para[off] != ' ' {
 					brk, brk_ink = off, ink
 				}
 				continue
 			}
-			if pen + step > width + 0.01 && off > line_start {
+			right := (sh.edges[next] - base) * scale
+			if right > width + 0.01 && off > line_start {
 				if brk > line_start {
-					append(out, Line{i32(line_start), i32(brk), brk_ink})
+					append(out, Line{i32(p0 + line_start), i32(p0 + brk), brk_ink})
 					line_start = brk
 					continue outer
 				}
 				if break_words {
-					append(out, Line{i32(line_start), i32(off), ink})
+					append(out, Line{i32(p0 + line_start), i32(p0 + off), ink})
 					line_start = off
 					continue outer
 				}
 				// No break yet: the word overflows until the next space.
 			}
-			pen += step
-			ink = pen
-			prev = g
-			off += size
+			ink = right
+			off = next
 		}
-		append(out, Line{i32(line_start), i32(p1), ink})
+		append(out, Line{i32(p0 + line_start), i32(p1), ink})
 		return
 	}
 }
@@ -218,5 +229,5 @@ line_of :: proc(lines: []Text_Line, at: int) -> int {
 // Window x of byte offset `at` in `line` of node `i`'s laid-out text.
 @(private)
 line_x :: proc(ui: ^UI, i: u32, text: string, line: Text_Line, at: int) -> f32 {
-	return line.x + input_text_x(ui, i, text[line.start:], clamp(at, line.start, line.end) - line.start)
+	return line.x + input_text_x(ui, i, text[line.start:line.end], clamp(at, line.start, line.end) - line.start)
 }

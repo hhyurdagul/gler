@@ -189,7 +189,7 @@ paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dy
 	face := &ui.fonts.faces[face_index]
 	size := s.font_size * 0.6
 	mark := "\u25bc"
-	w := line_width(face, face.em_scale * size, mark)
+	w := line_width(ui, face, face.em_scale * size, mark)
 	room := s.padding[1]
 	x := r.x + r.w - s.border_width[1] - room / 2 - w / 2
 	glyph_h := (face.ascent - face.descent) * face.em_scale * size

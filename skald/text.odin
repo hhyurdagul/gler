@@ -2,6 +2,7 @@ package skald
 
 import "core:strings"
 import stbtt "vendor:stb/truetype"
+import kbts "vendor:kb_text_shape"
 
 @(private)
 inter_regular := #load("../assets/fonts/Inter-Regular.ttf")
@@ -20,6 +21,8 @@ Font_Face :: struct {
 	descent:   f32, // font units, negative
 	line_gap:  f32, // font units
 	em_scale:  f32, // px per font unit at font-size 1px
+	index:     int, // in ui.fonts.faces
+	shaper:    ^kbts.shape_context, // shape.odin
 }
 
 @(private)
@@ -32,6 +35,7 @@ Fonts :: struct {
 	faces:    [dynamic]Font_Face,
 	families: [dynamic]Font_Family,
 	glyphs:   map[Glyph_Key]Glyph,
+	shaped:   map[Shape_Key]Shaped, // shape.odin
 }
 
 // Rasterized glyph alpha mask, cached per face, glyph, size and subpixel offset.
@@ -78,7 +82,12 @@ fonts_init :: proc(ui: ^UI) {
 @(private)
 fonts_destroy :: proc(ui: ^UI) {
 	f := &ui.fonts
-	for face in f.faces do if face.owned do delete(face.data, ui.allocator)
+	for face in f.faces {
+		if face.owned do delete(face.data, ui.allocator)
+		kbts.DestroyShapeContext(face.shaper)
+	}
+	shape_cache_clear(ui)
+	delete(f.shaped)
 	for fam in f.families {
 		delete(fam.name, ui.allocator)
 		delete(fam.faces)
@@ -98,10 +107,12 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, owned: bool
 	stbtt.GetFontVMetrics(&face.info, &asc, &desc, &gap)
 	face.ascent, face.descent, face.line_gap = f32(asc), f32(desc), f32(gap)
 	face.em_scale = stbtt.ScaleForMappingEmToPixels(&face.info, 1)
+	if !shaper_init(&face) do return false
 
 	f := &ui.fonts
+	face.index = len(f.faces)
 	append(&f.faces, face)
-	face_index := len(f.faces) - 1
+	face_index := face.index
 	for &fam in f.families {
 		if strings.equal_fold(fam.name, family) {
 			append(&fam.faces, face_index)
@@ -157,20 +168,10 @@ line_height_px :: proc(face: ^Font_Face, s: ^Style) -> f32 {
 	return (face.ascent - face.descent + face.line_gap) * face.em_scale * s.font_size
 }
 
-// Width of one line of text in px (no wrapping).
+// Width of one line of text in px (no wrapping), shaped.
 @(private)
-line_width :: proc(face: ^Font_Face, scale: f32, line: string) -> f32 {
-	w: f32
-	prev: i32
-	for r in line {
-		g := stbtt.FindGlyphIndex(&face.info, r)
-		if prev != 0 do w += f32(stbtt.GetGlyphKernAdvance(&face.info, prev, g)) * scale
-		adv, lsb: i32
-		stbtt.GetGlyphHMetrics(&face.info, g, &adv, &lsb)
-		w += f32(adv) * scale
-		prev = g
-	}
-	return w
+line_width :: proc(ui: ^UI, face: ^Font_Face, scale: f32, line: string) -> f32 {
+	return shape(ui, face, line).width * scale
 }
 
 // Size of `text` laid out on explicit lines (split at '\n'). Empty text is one empty line.
@@ -185,7 +186,7 @@ measure_text :: proc(ui: ^UI, text: string, s: ^Style) -> [2]f32 {
 	for {
 		nl := strings.index_byte(rest, '\n')
 		line := rest if nl < 0 else rest[:nl]
-		size.x = max(size.x, line_width(face, scale, line))
+		size.x = max(size.x, line_width(ui, face, scale, line))
 		lines += 1
 		if nl < 0 do break
 		rest = rest[nl + 1:]
