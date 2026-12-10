@@ -189,9 +189,9 @@ window_sync_text_input :: proc(ui: ^UI) {
 window_wait :: proc(ui: ^UI) -> bool {
 	e: SDL.Event
 	next := caret_next_blink(ui)
-	if r := reload_next_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+	if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
 	if next >= 0 {
-		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink or check
+		if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink, animate or check
 	} else if !SDL.WaitEvent(&e) {
 		return false
 	}

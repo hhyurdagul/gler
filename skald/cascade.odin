@@ -527,6 +527,7 @@ style_tree :: proc(ui: ^UI) {
 style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env) {
 	env: Var_Env
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
+	transition_apply(ui, i, &style)
 	ui.nodes[i].style = style
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		style_subtree(ui, c, &style, &env)

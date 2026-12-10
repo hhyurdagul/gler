@@ -121,6 +121,10 @@ fallback is reported once and the declaration is skipped.
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
+| `transition` | items `[property \| all \| none] [duration] [easing] [delay]`, comma-separated | Shorthand for the four below (see Transitions) |
+| `transition-property` | `all` \| `none` \| property names, comma-separated | Which properties animate; a shorthand name covers its longhands (initial `all`) |
+| `transition-duration`, `transition-delay` | times (`200ms`, `0.2s`), comma-separated; a delay may be negative | Initial `0s` |
+| `transition-timing-function` | `linear` `ease` `ease-in` `ease-out` `ease-in-out` `step-start` `step-end` `cubic-bezier(x1, y1, x2, y2)` `steps(n[, jump-start \| jump-end \| jump-none \| jump-both \| start \| end])`, comma-separated | Initial `ease` |
 
 ## Layout model
 
@@ -185,9 +189,24 @@ its width. The picture is cut to the content box with the corners rounded
 by `border-radius` (less the border and padding): a radius of half the
 size makes a circle.
 
+## Transitions
+
+When a property's computed value changes (a class, `:hover`, a variable,
+a stylesheet), it animates from the value on screen to the new one if
+`transition-property` lists it (the last mention wins; the other lists
+cycle to its length, as in CSS) and its duration plus delay is above 0.
+Changing the target mid-way starts over from what shows, with the full
+duration (CSS's reversal shortening is not done). Colors interpolate
+premultiplied; numbers and lengths interpolate when the units match
+(`auto` never does); other properties change at once. Children inherit the
+animated values. A node's first style, and `display: none` on either side,
+never animate. Time is the UI clock: headless it is paused, so transitions
+wait at their start until `clock step MS` or `clock settle` (see
+DRIVING.md). No transition events reach the app.
+
 ## Not yet supported
 
-`transition`, `animation`, `box-shadow`, `flex-wrap`, `align-content`,
+`animation`, `box-shadow`, `flex-wrap`, `align-content`,
 grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
 `text-overflow`, `transform`, `visibility`,

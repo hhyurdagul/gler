@@ -41,7 +41,8 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   record stop              stop recording; record alone tells whether it is on
   clock                    the UI clock (ms) and whether it is paused
   clock pause | run        stop the clock / let it follow real time again
-  clock step MS            pause the clock and move it forward MS ms (caret blink, ...)
+  clock step MS            pause the clock and move it forward MS ms (caret blink, transitions, ...)
+  clock settle             pause the clock and move it to the end of the running transitions
   css                      list the stylesheets
   css NAME PATH            add or replace stylesheet NAME from the file at PATH
   css NAME                 remove stylesheet NAME
@@ -408,10 +409,13 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			ms, ok := strconv.parse_i64(args[1])
 			if !ok || ms < 0 do return failed("usage: clock step MS (MS >= 0)"), false
 			step_clock(ui, ms)
+		case len(args) == 1 && args[0] == "settle":
+			settle_clock(ui)
 		case:
-			return failed("usage: clock | clock pause | clock run | clock step MS"), false
+			return failed("usage: clock | clock pause | clock run | clock step MS | clock settle"), false
 		}
-		fmt.sbprintf(&b, `,"clock":%d,"paused":%v`, clock_ms(ui), ui.clock.paused)
+		update(ui)
+		fmt.sbprintf(&b, `,"clock":%d,"paused":%v,"transitions":%d`, clock_ms(ui), ui.clock.paused, len(ui.transitions))
 
 	case "size":
 		w, h: f64

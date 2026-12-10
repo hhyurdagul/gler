@@ -78,6 +78,9 @@ UI :: struct {
 	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
 	open_dropdown:  u32, // the dropdown whose popup is open, 0 = none
 	images:         map[string]^raster.Image, // image.odin: by name or path
+	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
+	transitions:    [dynamic]Running_Transition,
+	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
@@ -190,6 +193,7 @@ destroy :: proc(ui: ^UI) {
 	clear_var_errors(ui)
 	fonts_destroy(ui)
 	images_destroy(ui)
+	anim_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)
@@ -211,6 +215,7 @@ destroy :: proc(ui: ^UI) {
 // Recomputes every dirty stage. Returns true when anything changed, in which
 // case the frame counter advanced.
 update :: proc(ui: ^UI) -> bool {
+	transition_tick(ui)
 	if ui.dirty == {} do return false
 	if .Style in ui.dirty do style_tree(ui)
 	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)

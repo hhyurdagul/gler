@@ -70,6 +70,10 @@ Prop :: enum u8 {
 	Left,
 	Z_Index,
 	Object_Fit,
+	Transition_Property,
+	Transition_Duration,
+	Transition_Timing_Function,
+	Transition_Delay,
 }
 
 PROP_NAMES := [Prop]string {
@@ -137,9 +141,13 @@ PROP_NAMES := [Prop]string {
 	.Left                       = "left",
 	.Z_Index                    = "z-index",
 	.Object_Fit                 = "object-fit",
+	.Transition_Property        = "transition-property",
+	.Transition_Duration        = "transition-duration",
+	.Transition_Timing_Function = "transition-timing-function",
+	.Transition_Delay           = "transition-delay",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
@@ -148,7 +156,7 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"transition", "animation", "box-shadow",
+	"animation", "box-shadow",
 	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
 	"box-sizing", "font", "background-image", "transform", "visibility",
@@ -176,6 +184,7 @@ Value :: union {
 	Color,
 	Keyword,
 	Global,
+	Anim_Ref, // transition-* lists
 }
 
 Prop_Value :: struct {
@@ -359,6 +368,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
 	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
 	@(static) inset := [?]Prop{.Top, .Right, .Bottom, .Left}
+	@(static) transition := [?]Prop{.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}
 
 	switch name {
 	case "padding":       return padding[:]
@@ -373,6 +383,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "overflow":      return overflow[:]
 	case "scrollbar-color": return scrollbar_color[:]
 	case "inset":         return inset[:]
+	case "transition":    return transition[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -431,6 +442,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	}
 
 	switch name {
+	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay":
+		return parse_transition(ui, name, comps, out)
 	case "padding":
 		return parse_sides(comps, name, {}, PADDING_PROPS, out)
 	case "margin":
@@ -597,6 +610,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 	case .Font_Family:
 		return parse_font_family(ui, toks, out)
+	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay:
+		// Lists: parse_transition, above, takes them by name.
 	}
 	if err != "" do return err
 	append(out, Prop_Value{prop, v})
@@ -1028,6 +1043,10 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Overflow_Wrap:              s.overflow_wrap = Overflow_Wrap(v.(Keyword))
 	case .Cursor:                     s.cursor = Cursor(v.(Keyword))
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
+	case .Transition_Property:        s.transition_property = v.(Anim_Ref)
+	case .Transition_Duration:        s.transition_duration = v.(Anim_Ref)
+	case .Transition_Timing_Function: s.transition_timing = v.(Anim_Ref)
+	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
@@ -1064,7 +1083,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Percent: s.line_height = {x.value * fs / 100, .Px}
 			case .Auto:    s.line_height = {}
 			}
-		case Color, Global:
+		case Color, Global, Anim_Ref:
 		}
 	}
 }
@@ -1136,5 +1155,9 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Left:                       dst.inset[3] = src.inset[3]
 	case .Z_Index:                    dst.z_index, dst.has_z = src.z_index, src.has_z
 	case .Object_Fit:                 dst.object_fit = src.object_fit
+	case .Transition_Property:        dst.transition_property = src.transition_property
+	case .Transition_Duration:        dst.transition_duration = src.transition_duration
+	case .Transition_Timing_Function: dst.transition_timing = src.transition_timing
+	case .Transition_Delay:           dst.transition_delay = src.transition_delay
 	}
 }

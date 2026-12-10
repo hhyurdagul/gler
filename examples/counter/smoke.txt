@@ -13,7 +13,12 @@ screenshot two
 click #dec
 expect #count 1
 
+# The color fades in over 150ms: half-way on the paused clock, then done.
 hover #reset
+clock step 75
+expect #reset:hover
+screenshot reset-hover-mid
+clock settle
 screenshot reset-hover
 click #reset
 expect #count 0

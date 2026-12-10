@@ -295,8 +295,14 @@ separate CLI. Reference: `docs/DRIVING.md`.
 - Bundled fonts only; no system font lookup in headless mode.
 - No wall-clock time in style, layout or paint: they read the UI clock
   (`clock_ms`), which follows real time only with a window. Without one it
-  starts paused at 0 and moves only with `clock step MS`, so caret blink (and
-  animations, later) render the same on every run.
+  starts paused at 0 and moves only with `clock step MS` (or `clock
+  settle`), so caret blink and transitions render the same on every run.
+- Transitions (`transition.odin`) happen in the style pass: each node's new
+  computed style is compared with its previous target, and running ones
+  write the value for the current clock into the style before children
+  inherit it. While any run, `update` recomputes styles whenever the clock
+  moved (a running clock wakes the loop every 16 ms); this re-cascades the
+  whole tree each frame until per-node invalidation lands.
 - Every reply that describes the UI carries the frame number it reflects.
 
 ## Roadmap
@@ -314,7 +320,8 @@ Known simplifications: whole-stage recompute on change (and a full redraw
 list per frame; scrolling relayouts too), no text shaping (caret moves by
 code point, not grapheme cluster), line breaks only at spaces and `\n` (no
 full Unicode line breaking, no hyphenation), rectangular clips only (no
-rounded clipping), no smooth scrolling, no transitions, the frame counter
-advances on every recompute even when nothing visible changed. Only the left
+rounded clipping), no smooth scrolling, the frame counter advances on every
+recompute even when nothing visible changed. Transitions: no CSS reversal
+shortening, no transition events, no `@keyframes` animations. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no
 timer).

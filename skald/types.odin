@@ -246,4 +246,9 @@ Style :: struct {
 	z_index:          i32,
 	has_z:            bool,      // z-index is not auto
 	object_fit:       Object_Fit,
+	// transition-* lists (transition.odin); 0 = the initial value
+	transition_property: Anim_Ref,
+	transition_duration: Anim_Ref,
+	transition_timing:   Anim_Ref,
+	transition_delay:    Anim_Ref,
 }

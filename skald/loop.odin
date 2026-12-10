@@ -31,7 +31,7 @@ wait :: proc(ui: ^UI) -> bool {
 			continue
 		}
 		if ui.control.active {
-			control_io(ui, int(reload_next_ms(ui)))
+			control_io(ui, int(next_tick_ms(ui)))
 			continue
 		}
 		if !ui.config.quiet {
@@ -40,6 +40,15 @@ wait :: proc(ui: ^UI) -> bool {
 		}
 		return false
 	}
+}
+
+// Real-time ms until the next timed check (a stylesheet reload, an animation
+// frame), -1 for none.
+@(private)
+next_tick_ms :: proc(ui: ^UI) -> i64 {
+	next := reload_next_ms(ui)
+	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
+	return next
 }
 
 // Events produced since the last `wait`.

@@ -80,7 +80,7 @@ style_errors_are_reported_with_locations :: proc(t: ^testing.T) {
 button {
   colr: red;
   padding: 4;
-  transition: opacity 1s;
+  animation: spin 1s;
   width: 10rem;
   color: var(--nope);
 }`)
@@ -88,7 +88,7 @@ button {
 		"1:1: unknown element kind 'div'",
 		"3:3: unknown property 'colr' (did you mean 'color'?)",
 		"4:3: missing unit in 'padding' (did you mean '4px'?)",
-		"5:3: property 'transition' is not supported yet",
+		"5:3: property 'animation' is not supported yet",
 		"6:3: unsupported unit 'rem'",
 	}
 	testing.expect_value(t, len(errs), len(want))

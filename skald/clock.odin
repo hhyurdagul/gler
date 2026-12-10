@@ -51,6 +51,11 @@ step_clock :: proc(ui: ^UI, ms: i64) {
 	ui.clock.ms += max(ms, 0)
 }
 
+// Pauses the clock and moves it to the end of every running transition.
+settle_clock :: proc(ui: ^UI) {
+	step_clock(ui, transitions_left_ms(ui))
+}
+
 // Caret blink state: restarts when the focused input, its caret, selection
 // or text change. Returns true when the caret's visibility changed.
 @(private)

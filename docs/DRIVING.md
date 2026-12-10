@@ -127,9 +127,10 @@ caused, so `diff` includes what the app changed in response.
 | `quit` | | Makes the app's `sk.wait` return false |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
-| `clock` | `clock`, `paused` | The UI clock in ms and whether it is paused |
-| `clock pause` \| `clock run` | `clock`, `paused` | Stops the clock / lets it follow real time again from where it stands |
-| `clock step MS` | `clock`, `paused` | Pauses the clock and moves it forward MS ms |
+| `clock` | `clock`, `paused`, `transitions` | The UI clock in ms, whether it is paused and how many CSS transitions run |
+| `clock pause` \| `clock run` | `clock`, `paused`, `transitions` | Stops the clock / lets it follow real time again from where it stands |
+| `clock step MS` | `clock`, `paused`, `transitions` | Pauses the clock and moves it forward MS ms |
+| `clock settle` | `clock`, `paused`, `transitions` | Pauses the clock and moves it to the end of every running transition |
 
 ### Usability checks
 
@@ -248,12 +249,18 @@ Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
 
 ### Time
 
-The UI has its own clock; caret blinking reads it. With a window it follows
-real time; without one (`--headless`, `run FILE`, tests) it starts paused at
-0, so the caret is always in its visible phase and screenshots repeat
-exactly. In a window, `clock pause` freezes the blink where it is and each
-`clock step 500` flips it. Typing or moving the caret restarts the blink
-with the caret on.
+The UI has its own clock; caret blinking and CSS transitions read it. With
+a window it follows real time; without one (`--headless`, `run FILE`,
+tests) it starts paused at 0, so the caret is always in its visible phase
+and screenshots repeat exactly. In a window, `clock pause` freezes the blink
+where it is and each `clock step 500` flips it. Typing or moving the caret
+restarts the blink with the caret on.
+
+On a paused clock a transition waits at its start: `hover #b` then
+`screenshot` shows the old color. `clock step 75` shows it 75 ms in;
+`clock settle` jumps to the end of every running transition. Nodes with
+transitions running show `animating` in `tree` (and `+animating` /
+`-animating` in diffs).
 
 ### Frames
 

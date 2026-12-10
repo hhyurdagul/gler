@@ -63,6 +63,8 @@ Node_Data :: struct {
 	options:      []string, // dropdowns
 	selected:     i32,      // dropdowns: index of the current option
 	image:        ^raster.Image, // images: owned by the UI's image table
+	styled:       bool, // has had a style pass (transitions need a before-change style)
+	transitions:  u16,  // transitions running on it
 }
 
 root :: proc(ui: ^UI) -> Node {

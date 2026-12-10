@@ -1,0 +1,618 @@
+package skald
+
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import css "css"
+
+// CSS transitions on the UI's clock. The cascade computes each node's new
+// style; `transition_apply` compares it with the target the node had and,
+// for a property whose `transition-*` lists give it a duration, starts a
+// transition from the value on screen. While transitions run, `update`
+// recomputes styles whenever the clock moved, so a paused clock (headless,
+// tests) moves them only with `clock step`. Children inherit the animated
+// values, as in CSS.
+//
+// Animated: colors (interpolated premultiplied, as CSS does), numbers and
+// px lengths, and lengths whose units match (auto never animates). Other
+// properties change at once.
+
+// Index into `UI.anim_lists`, plus one; 0 = the initial value.
+Anim_Ref :: distinct u32
+
+// A transition-property item: the longhands one name covers.
+Prop_Set :: bit_set[Prop; u128]
+
+// An easing function (transition-timing-function).
+Timing :: struct {
+	kind:  Timing_Kind,
+	p:     [4]f32, // cubic-bezier x1, y1, x2, y2
+	steps: i32,
+	jump:  Step_Jump,
+}
+
+Timing_Kind :: enum u8 {
+	Bezier,
+	Steps,
+}
+
+Step_Jump :: enum u8 {
+	End,
+	Start,
+	None,
+	Both,
+}
+
+EASE :: Timing{kind = .Bezier, p = {0.25, 0.1, 0.25, 1}}
+
+// One parsed transition-* list; each longhand uses one of the slices.
+@(private)
+Anim_List :: struct {
+	props:   []Prop_Set,
+	times:   []i64, // ms
+	timings: []Timing,
+}
+
+@(private)
+Running_Transition :: struct {
+	node:     Node,
+	prop:     Prop,
+	unit:     Length_Unit,
+	from, to: [4]f32,
+	start:    i64, // clock ms when it starts moving (after the delay)
+	duration: i64,
+	timing:   Timing,
+}
+
+// Properties that interpolate.
+@(private)
+ANIMATABLE := [?]Prop {
+	.Background_Color, .Color, .Border_Color, .Caret_Color, .Accent_Color, .Outline_Color,
+	.Scrollbar_Thumb, .Scrollbar_Track,
+	.Opacity, .Flex_Grow, .Flex_Shrink, .Font_Size, .Font_Weight,
+	.Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height, .Flex_Basis,
+	.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left,
+	.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left,
+	.Row_Gap, .Column_Gap,
+	.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
+	.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
+	.Outline_Width, .Outline_Offset, .Line_Height,
+	.Top, .Right, .Bottom, .Left,
+}
+
+// A running clock redraws transitions this often (ms).
+@(private)
+FRAME_MS :: 16
+
+// Number of transitions running on `node`.
+transitions_running :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
+	return int(ui.nodes[index_of(ui, node, loc)].transitions)
+}
+
+// --- Parsing ---
+
+// The value list `ref` holds for a longhand, or its initial value.
+@(private)
+anim_props :: proc(ui: ^UI, ref: Anim_Ref) -> []Prop_Set {
+	@(static) all := [1]Prop_Set{~Prop_Set{}}
+	return ui.anim_lists[ref - 1].props if ref != 0 else all[:]
+}
+
+@(private)
+anim_times :: proc(ui: ^UI, ref: Anim_Ref) -> []i64 {
+	@(static) zero := [1]i64{0}
+	return ui.anim_lists[ref - 1].times if ref != 0 else zero[:]
+}
+
+@(private)
+anim_timings :: proc(ui: ^UI, ref: Anim_Ref) -> []Timing {
+	@(static) ease := [1]Timing{EASE}
+	return ui.anim_lists[ref - 1].timings if ref != 0 else ease[:]
+}
+
+@(private)
+new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
+	if ui.anim_lists == nil do ui.anim_lists = make([dynamic]Anim_List, ui.allocator)
+	l := Anim_List {
+		props   = clone_slice(list.props, ui.allocator),
+		times   = clone_slice(list.times, ui.allocator),
+		timings = clone_slice(list.timings, ui.allocator),
+	}
+	append(&ui.anim_lists, l)
+	return Anim_Ref(len(ui.anim_lists))
+}
+
+@(private)
+clone_slice :: proc(s: []$T, allocator := context.allocator) -> []T {
+	if len(s) == 0 do return nil
+	out := make([]T, len(s), allocator)
+	copy(out, s)
+	return out
+}
+
+@(private)
+anim_destroy :: proc(ui: ^UI) {
+	for l in ui.anim_lists {
+		delete(l.props, ui.allocator)
+		delete(l.times, ui.allocator)
+		delete(l.timings, ui.allocator)
+	}
+	delete(ui.anim_lists)
+	delete(ui.transitions)
+}
+
+// Comma-separated items of a value.
+@(private)
+comma_items :: proc(comps: []Component, name: string) -> ([][]Component, string) {
+	items := make([dynamic][]Component, context.temp_allocator)
+	start := 0
+	for c, k in comps {
+		if c.tok.kind != .Comma do continue
+		if k == start do return nil, fmt.tprintf("empty item in '%s'", name)
+		append(&items, comps[start:k])
+		start = k + 1
+	}
+	if start >= len(comps) do return nil, fmt.tprintf("empty item in '%s'", name)
+	append(&items, comps[start:])
+	return items[:], ""
+}
+
+// `transition-property`, `-duration`, `-timing-function`, `-delay`, and the
+// `transition` shorthand (into those four).
+@(private)
+parse_transition :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	items, err := comma_items(comps, name)
+	if err != "" do return err
+	props := make([dynamic]Prop_Set, context.temp_allocator)
+	durations := make([dynamic]i64, context.temp_allocator)
+	delays := make([dynamic]i64, context.temp_allocator)
+	timings := make([dynamic]Timing, context.temp_allocator)
+	for item in items {
+		switch name {
+		case "transition-property":
+			if len(item) != 1 do return fmt.tprintf("'%s' takes property names separated by commas", name)
+			set, none, perr := parse_transition_property(item[0], name)
+			if perr != "" do return perr
+			if none && len(items) > 1 do return "'none' must be the only value of 'transition-property'"
+			if !none do append(&props, set)
+		case "transition-duration", "transition-delay":
+			if len(item) != 1 do return fmt.tprintf("'%s' takes times separated by commas", name)
+			ms, terr := parse_time(item[0], name, name == "transition-delay")
+			if terr != "" do return terr
+			append(&durations, ms)
+		case "transition-timing-function":
+			if len(item) != 1 do return fmt.tprintf("'%s' takes easing functions separated by commas", name)
+			tf, ok, terr := parse_timing(item[0])
+			if terr != "" do return terr
+			if !ok do return fmt.tprintf("invalid value %s for '%s' (expected linear, ease, ease-in, ease-out, ease-in-out, step-start, step-end, cubic-bezier() or steps())", css.token_string(item[0].tok), name)
+			append(&timings, tf)
+		case "transition":
+			// Any order: a property (or all/none), a duration then a delay, an easing.
+			set := ~Prop_Set{}
+			duration, delay: i64
+			timing := EASE
+			have_prop, have_duration, have_delay, have_timing, none: bool
+			for c in item {
+				if c.tok.kind == .Dimension || c.tok.kind == .Number {
+					ms, terr := parse_time(c, name, have_duration)
+					if terr != "" do return terr
+					if !have_duration {
+						duration, have_duration = ms, true
+					} else if !have_delay {
+						delay, have_delay = ms, true
+					} else {
+						return "'transition' takes at most two times (duration, then delay)"
+					}
+					continue
+				}
+				if tf, ok, terr := parse_timing(c); terr != "" {
+					return terr
+				} else if ok {
+					if have_timing do return "'transition' takes one easing function per item"
+					timing, have_timing = tf, true
+					continue
+				}
+				if have_prop do return fmt.tprintf("unexpected %s in 'transition'", css.token_string(c.tok))
+				s, is_none, perr := parse_transition_property(c, name)
+				if perr != "" do return perr
+				set, none, have_prop = s, is_none, true
+			}
+			if none && len(items) > 1 do return "'none' must be the only item of 'transition'"
+			if !none do append(&props, set)
+			append(&durations, duration)
+			append(&delays, delay)
+			append(&timings, timing)
+		}
+	}
+	switch name {
+	case "transition-property":
+		append(out, Prop_Value{.Transition_Property, new_anim_list(ui, {props = props[:]})})
+	case "transition-duration":
+		append(out, Prop_Value{.Transition_Duration, new_anim_list(ui, {times = durations[:]})})
+	case "transition-delay":
+		append(out, Prop_Value{.Transition_Delay, new_anim_list(ui, {times = durations[:]})})
+	case "transition-timing-function":
+		append(out, Prop_Value{.Transition_Timing_Function, new_anim_list(ui, {timings = timings[:]})})
+	case "transition":
+		append(out, Prop_Value{.Transition_Property, new_anim_list(ui, {props = props[:]})})
+		append(out, Prop_Value{.Transition_Duration, new_anim_list(ui, {times = durations[:]})})
+		append(out, Prop_Value{.Transition_Timing_Function, new_anim_list(ui, {timings = timings[:]})})
+		append(out, Prop_Value{.Transition_Delay, new_anim_list(ui, {times = delays[:]})})
+	}
+	return ""
+}
+
+// A property name, `all` or `none`.
+@(private)
+parse_transition_property :: proc(c: Component, name: string) -> (set: Prop_Set, none: bool, err: string) {
+	if c.tok.kind != .Ident do return {}, false, fmt.tprintf("invalid value %s for '%s' (expected a property name, all or none)", css.token_string(c.tok), name)
+	switch c.tok.text {
+	case "all":  return ~Prop_Set{}, false, ""
+	case "none": return {}, true, ""
+	}
+	longhands := longhands_of(c.tok.text)
+	if longhands == nil do return {}, false, fmt.tprintf("%s in '%s'", unknown_property_message(c.tok.text), name)
+	for p in longhands do set += {p}
+	return set, false, ""
+}
+
+// A <time>: `200ms` or `0.2s`, in ms. Durations cannot be negative.
+@(private)
+parse_time :: proc(c: Component, name: string, negative_ok: bool) -> (i64, string) {
+	if c.tok.kind != .Dimension do return 0, fmt.tprintf("'%s' takes times like 200ms or 0.2s, got %s", name, css.token_string(c.tok))
+	ms: f64
+	switch strings.to_lower(c.tok.unit, context.temp_allocator) {
+	case "ms": ms = c.tok.num
+	case "s":  ms = c.tok.num * 1000
+	case:      return 0, fmt.tprintf("unsupported time unit '%s' in '%s' (use ms or s)", c.tok.unit, name)
+	}
+	if ms < 0 && !negative_ok do return 0, fmt.tprintf("'%s' cannot be negative", name)
+	return i64(math.round(ms)), ""
+}
+
+// An easing function; ok = false when `c` is not one (an error is set only
+// for a malformed function).
+@(private)
+parse_timing :: proc(c: Component) -> (t: Timing, ok: bool, err: string) {
+	#partial switch c.tok.kind {
+	case .Ident:
+		switch c.tok.text {
+		case "linear":      return {kind = .Bezier, p = {0, 0, 1, 1}}, true, ""
+		case "ease":        return EASE, true, ""
+		case "ease-in":     return {kind = .Bezier, p = {0.42, 0, 1, 1}}, true, ""
+		case "ease-out":    return {kind = .Bezier, p = {0, 0, 0.58, 1}}, true, ""
+		case "ease-in-out": return {kind = .Bezier, p = {0.42, 0, 0.58, 1}}, true, ""
+		case "step-start":  return {kind = .Steps, steps = 1, jump = .Start}, true, ""
+		case "step-end":    return {kind = .Steps, steps = 1, jump = .End}, true, ""
+		}
+		return {}, false, ""
+	case .Function:
+		args := make([dynamic]css.Token, context.temp_allocator)
+		for a in c.args do if a.kind != .Whitespace && a.kind != .Comma do append(&args, a)
+		switch c.tok.text {
+		case "cubic-bezier":
+			if len(args) != 4 do return {}, false, "cubic-bezier() takes four numbers"
+			p: [4]f32
+			for a, k in args {
+				if a.kind != .Number do return {}, false, fmt.tprintf("unexpected %s in cubic-bezier()", css.token_string(a))
+				p[k] = f32(a.num)
+			}
+			if p[0] < 0 || p[0] > 1 || p[2] < 0 || p[2] > 1 do return {}, false, "cubic-bezier() x values must be between 0 and 1"
+			return {kind = .Bezier, p = p}, true, ""
+		case "steps":
+			if len(args) < 1 || len(args) > 2 || args[0].kind != .Number || args[0].num != math.floor(args[0].num) || args[0].num < 1 {
+				return {}, false, "steps() takes a whole number of steps, then optionally jump-start, jump-end, jump-none, jump-both, start or end"
+			}
+			t = {kind = .Steps, steps = i32(args[0].num)}
+			if len(args) == 2 {
+				switch args[1].text {
+				case "jump-start", "start": t.jump = .Start
+				case "jump-end", "end":     t.jump = .End
+				case "jump-none":           t.jump = .None
+				case "jump-both":           t.jump = .Both
+				case:                       return {}, false, fmt.tprintf("unexpected %s in steps()", css.token_string(args[1]))
+				}
+			}
+			if t.jump == .None && t.steps < 2 do return {}, false, "steps() with jump-none needs at least 2 steps"
+			return t, true, ""
+		}
+		return {}, false, fmt.tprintf("unsupported easing function '%s()'", c.tok.text)
+	}
+	return {}, false, ""
+}
+
+// --- Running ---
+
+// Eased progress for linear progress `x` in 0..1.
+@(private)
+ease :: proc(t: Timing, x: f32) -> f32 {
+	switch t.kind {
+	case .Steps:
+		n := t.steps
+		step := i32(math.floor(x * f32(n)))
+		if t.jump == .Start || t.jump == .Both do step += 1
+		jumps := n
+		switch t.jump {
+		case .None:       jumps = n - 1
+		case .Both:       jumps = n + 1
+		case .Start, .End:
+		}
+		step = clamp(step, 0, jumps)
+		return f32(step) / f32(jumps)
+	case .Bezier:
+		x1, y1, x2, y2 := t.p[0], t.p[1], t.p[2], t.p[3]
+		if x1 == y1 && x2 == y2 do return x // linear
+		bez :: proc(a, b, u: f32) -> f32 {
+			// One coordinate of the curve from (0,0) to (1,1) at parameter u.
+			return 3 * a * u * (1 - u) * (1 - u) + 3 * b * u * u * (1 - u) + u * u * u
+		}
+		// Solve bez(x1, x2, u) = x by bisection (monotonic for x in 0..1).
+		lo, hi: f32 = 0, 1
+		u := x
+		for _ in 0 ..< 24 {
+			v := bez(x1, x2, u)
+			if abs(v - x) < 1e-5 do break
+			if v < x {
+				lo = u
+			} else {
+				hi = u
+			}
+			u = (lo + hi) / 2
+		}
+		return bez(y1, y2, u)
+	}
+	return x
+}
+
+// The value of a running transition at clock `now`.
+@(private)
+transition_value :: proc(r: ^Running_Transition, now: i64) -> [4]f32 {
+	if now <= r.start do return r.from
+	if r.duration <= 0 || now >= r.start + r.duration do return r.to
+	e := ease(r.timing, f32(now - r.start) / f32(r.duration))
+	return r.from + (r.to - r.from) * e
+}
+
+// A property's animatable value: colors premultiplied 0..1, numbers and
+// lengths in [0]. ok = false when it cannot interpolate (auto lengths).
+@(private)
+anim_get :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool) {
+	color :: proc(c: Color) -> [4]f32 {
+		a := f32(c[3]) / 255
+		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
+	}
+	length :: proc(l: Length) -> ([4]f32, Length_Unit, bool) {
+		return {l.value, 0, 0, 0}, l.unit, l.unit != .Auto
+	}
+	num :: proc(x: f32) -> ([4]f32, Length_Unit, bool) {
+		return {x, 0, 0, 0}, .Px, true
+	}
+	#partial switch p {
+	case .Background_Color:  return color(s.background), .Px, true
+	case .Color:             return color(s.color), .Px, true
+	case .Border_Color:      return color(s.border_color), .Px, true
+	case .Caret_Color:       return color(s.caret_color), .Px, true
+	case .Accent_Color:      return color(s.accent_color), .Px, true
+	case .Outline_Color:     return color(s.outline_color), .Px, true
+	case .Scrollbar_Thumb:   return color(s.scrollbar_thumb), .Px, true
+	case .Scrollbar_Track:   return color(s.scrollbar_track), .Px, true
+	case .Opacity:           return num(s.opacity)
+	case .Flex_Grow:         return num(s.flex_grow)
+	case .Flex_Shrink:       return num(s.flex_shrink)
+	case .Font_Size:         return num(s.font_size)
+	case .Font_Weight:       return num(f32(s.font_weight))
+	case .Width:             return length(s.width)
+	case .Height:            return length(s.height)
+	case .Min_Width:         return length(s.min_width)
+	case .Min_Height:        return length(s.min_height)
+	case .Max_Width:         return length(s.max_width)
+	case .Max_Height:        return length(s.max_height)
+	case .Flex_Basis:        return length(s.flex_basis)
+	case .Line_Height:       return length(s.line_height)
+	case .Padding_Top:       return num(s.padding[0])
+	case .Padding_Right:     return num(s.padding[1])
+	case .Padding_Bottom:    return num(s.padding[2])
+	case .Padding_Left:      return num(s.padding[3])
+	case .Margin_Top:        return num(s.margin[0])
+	case .Margin_Right:      return num(s.margin[1])
+	case .Margin_Bottom:     return num(s.margin[2])
+	case .Margin_Left:       return num(s.margin[3])
+	case .Row_Gap:           return num(s.gap[0])
+	case .Column_Gap:        return num(s.gap[1])
+	case .Border_Top_Width:  return num(s.border_width[0])
+	case .Border_Right_Width: return num(s.border_width[1])
+	case .Border_Bottom_Width: return num(s.border_width[2])
+	case .Border_Left_Width: return num(s.border_width[3])
+	case .Border_Top_Left_Radius:     return num(s.radius[0])
+	case .Border_Top_Right_Radius:    return num(s.radius[1])
+	case .Border_Bottom_Right_Radius: return num(s.radius[2])
+	case .Border_Bottom_Left_Radius:  return num(s.radius[3])
+	case .Outline_Width:     return num(s.outline_width)
+	case .Outline_Offset:    return num(s.outline_offset)
+	case .Top:               return length(s.inset[0])
+	case .Right:             return length(s.inset[1])
+	case .Bottom:            return length(s.inset[2])
+	case .Left:              return length(s.inset[3])
+	}
+	return {}, .Auto, false
+}
+
+@(private)
+anim_set :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
+	color :: proc(v: [4]f32) -> Color {
+		a := clamp(v[3], 0, 1)
+		if a <= 0 do return {}
+		c: Color
+		for k in 0 ..< 3 do c[k] = u8(clamp(v[k] / a, 0, 1) * 255 + 0.5)
+		c[3] = u8(a * 255 + 0.5)
+		return c
+	}
+	x := v[0]
+	#partial switch p {
+	case .Background_Color:  s.background = color(v)
+	case .Color:             s.color = color(v)
+	case .Border_Color:      s.border_color = color(v)
+	case .Caret_Color:       s.caret_color = color(v)
+	case .Accent_Color:      s.accent_color = color(v)
+	case .Outline_Color:     s.outline_color = color(v)
+	case .Scrollbar_Thumb:   s.scrollbar_thumb = color(v)
+	case .Scrollbar_Track:   s.scrollbar_track = color(v)
+	case .Opacity:           s.opacity = clamp(x, 0, 1)
+	case .Flex_Grow:         s.flex_grow = max(x, 0)
+	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
+	case .Font_Size:         s.font_size = max(x, 0)
+	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
+	case .Width:             s.width = {x, unit}
+	case .Height:            s.height = {x, unit}
+	case .Min_Width:         s.min_width = {x, unit}
+	case .Min_Height:        s.min_height = {x, unit}
+	case .Max_Width:         s.max_width = {x, unit}
+	case .Max_Height:        s.max_height = {x, unit}
+	case .Flex_Basis:        s.flex_basis = {x, unit}
+	case .Line_Height:       s.line_height = {x, unit}
+	case .Padding_Top:       s.padding[0] = x
+	case .Padding_Right:     s.padding[1] = x
+	case .Padding_Bottom:    s.padding[2] = x
+	case .Padding_Left:      s.padding[3] = x
+	case .Margin_Top:        s.margin[0] = x
+	case .Margin_Right:      s.margin[1] = x
+	case .Margin_Bottom:     s.margin[2] = x
+	case .Margin_Left:       s.margin[3] = x
+	case .Row_Gap:           s.gap[0] = x
+	case .Column_Gap:        s.gap[1] = x
+	case .Border_Top_Width:  s.border_width[0] = x
+	case .Border_Right_Width: s.border_width[1] = x
+	case .Border_Bottom_Width: s.border_width[2] = x
+	case .Border_Left_Width: s.border_width[3] = x
+	case .Border_Top_Left_Radius:     s.radius[0] = x
+	case .Border_Top_Right_Radius:    s.radius[1] = x
+	case .Border_Bottom_Right_Radius: s.radius[2] = x
+	case .Border_Bottom_Left_Radius:  s.radius[3] = x
+	case .Outline_Width:     s.outline_width = x
+	case .Outline_Offset:    s.outline_offset = x
+	case .Top:               s.inset[0] = {x, unit}
+	case .Right:             s.inset[1] = {x, unit}
+	case .Bottom:            s.inset[2] = {x, unit}
+	case .Left:              s.inset[3] = {x, unit}
+	}
+}
+
+// Duration, delay and easing `s` gives property `p`; ok = false when it does
+// not transition (not listed, or no time at all).
+@(private)
+transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, timing: Timing, ok: bool) {
+	props := anim_props(ui, s.transition_property)
+	k := -1
+	for set, idx in props do if p in set do k = idx // the last mention wins
+	if k < 0 do return
+	durations := anim_times(ui, s.transition_duration)
+	delays := anim_times(ui, s.transition_delay)
+	timings := anim_timings(ui, s.transition_timing)
+	duration = durations[k % len(durations)]
+	delay = delays[k % len(delays)]
+	timing = timings[k % len(timings)]
+	ok = duration + delay > 0 && duration >= 0
+	return
+}
+
+@(private)
+find_transition :: proc(ui: ^UI, i: u32, p: Prop) -> int {
+	for &r, k in ui.transitions do if r.node.index == i && r.prop == p && valid(ui, r.node) do return k
+	return -1
+}
+
+@(private)
+drop_transition :: proc(ui: ^UI, k: int) {
+	i := ui.transitions[k].node.index
+	if valid(ui, ui.transitions[k].node) do ui.nodes[i].transitions -= 1
+	unordered_remove(&ui.transitions, k)
+}
+
+// Starts, retargets, advances and ends the transitions of node `i`, whose
+// freshly cascaded style is `s` (the target); `s` leaves with the values to
+// show now.
+@(private)
+transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
+	n := &ui.nodes[i]
+	old := n.style
+	first := !n.styled
+	n.styled = true
+	if n.transitions == 0 && (first || s.transition_duration == 0 && s.transition_delay == 0) do return
+	if first || s.display == .None || old.display == .None {
+		// No before-change style to start from: nothing animates.
+		for k := len(ui.transitions) - 1; k >= 0; k -= 1 do if ui.transitions[k].node.index == i do drop_transition(ui, k)
+		return
+	}
+	now := clock_ms(ui)
+	for p in ANIMATABLE {
+		target, unit, ok := anim_get(s, p)
+		k := find_transition(ui, i, p)
+		prev: [4]f32
+		prev_unit: Length_Unit
+		prev_ok: bool
+		if k >= 0 {
+			prev, prev_unit, prev_ok = ui.transitions[k].to, ui.transitions[k].unit, true
+		} else {
+			prev, prev_unit, prev_ok = anim_get(&old, p)
+		}
+		if ok && prev_ok && prev == target && prev_unit == unit {
+			if k < 0 do continue
+			r := &ui.transitions[k]
+			if now >= r.start + r.duration {
+				drop_transition(ui, k) // done: the target shows
+			} else {
+				anim_set(s, p, transition_value(r, now), unit)
+			}
+			continue
+		}
+		// The target changed: from what shows now to the new target.
+		from := prev
+		if k >= 0 do from = transition_value(&ui.transitions[k], now)
+		duration, delay, timing, has := transition_for(ui, s, p)
+		if !has || !ok || !prev_ok || prev_unit != unit {
+			if k >= 0 do drop_transition(ui, k)
+			continue
+		}
+		r := Running_Transition{node = handle(ui, i), prop = p, unit = unit, from = from, to = target, start = now + delay, duration = duration, timing = timing}
+		if k >= 0 {
+			ui.transitions[k] = r
+		} else {
+			if ui.transitions == nil do ui.transitions = make([dynamic]Running_Transition, ui.allocator)
+			append(&ui.transitions, r)
+			n.transitions += 1
+		}
+		anim_set(s, p, transition_value(&r, now), unit)
+	}
+}
+
+// Called by `update`: while transitions run and the clock moved, styles
+// are recomputed (which advances them). Drops the ones of removed nodes.
+@(private)
+transition_tick :: proc(ui: ^UI) {
+	if len(ui.transitions) == 0 do return
+	for k := len(ui.transitions) - 1; k >= 0; k -= 1 {
+		if !valid(ui, ui.transitions[k].node) do unordered_remove(&ui.transitions, k)
+	}
+	if len(ui.transitions) == 0 do return
+	if now := clock_ms(ui); now != ui.anim_ms {
+		ui.anim_ms = now
+		ui.dirty += {.Style, .Layout, .Paint}
+	}
+}
+
+// Real-time ms until the next animation frame, -1 when nothing runs or the
+// clock is paused.
+@(private)
+anim_next_ms :: proc(ui: ^UI) -> i64 {
+	if len(ui.transitions) == 0 || ui.clock.paused do return -1
+	return FRAME_MS
+}
+
+// Clock ms until every running transition has ended (0 when none run).
+@(private)
+transitions_left_ms :: proc(ui: ^UI) -> i64 {
+	now := clock_ms(ui)
+	left: i64
+	for &r in ui.transitions do if valid(ui, r.node) do left = max(left, r.start + r.duration - now)
+	return left
+}
