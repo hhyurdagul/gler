@@ -101,6 +101,7 @@ UI :: struct {
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
+	units:          Unit_Base, // what rem and vw/vh resolve against (style.odin)
 	tooltip:        u32,  // the shown tooltip node, 0 = none (tooltip.odin)
 	tip_owner:      u32,  // node under the pointer whose tooltip is pending or shown
 	tip_since:      i64,  // clock ms when the pointer came to tip_owner
@@ -253,6 +254,7 @@ update :: proc(ui: ^UI) -> bool {
 	tooltip_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
+	ui.units.viewport = ui.size
 	if .Style in ui.dirty {
 		style_tree(ui)
 	} else if .Nodes in ui.dirty {
@@ -284,6 +286,7 @@ set_window_size :: proc(ui: ^UI, size: [2]f32) {
 	if size == ui.size do return
 	ui.size = size
 	ui.dirty += {.Layout, .Paint}
+	if ui.units.used_viewport do ui.dirty += {.Style} // vw/vh values change
 }
 
 // Current frame number. Increases each time `update` recomputes something.

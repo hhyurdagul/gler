@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
+import raster "../skald/raster"
 
 @(private)
 Msg :: enum {
@@ -62,6 +63,57 @@ style_variables_inheritance_and_currentcolor :: proc(t: ^testing.T) {
 }
 
 @(test)
+style_rem_and_viewport_units :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { font-size: 20px }
+#a { width: 2rem; height: 10vh; flex-shrink: 0 }
+#b { font-size: 1.5rem; width: 50vmin; flex-shrink: 0 }
+#c { width: 25vw; padding: 1vw; flex-shrink: 0 }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.text("b", id = "b"), sk.col(id = "c")}))
+	sk.update(ui)
+	a := sk.rect(ui, sk.find(ui, "a"))
+	testing.expect_value(t, [2]f32{a.w, a.h}, [2]f32{40, 30})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "b")).font_size, 30)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")).w, 150)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c")).w, 100)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "c")).padding[0], 4)
+	// A resize re-resolves viewport units.
+	sk.set_window_size(ui, {800, 300})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "c")).w, 200)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "c")).padding[0], 8)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+}
+
+@(test)
+style_visibility_hidden_keeps_space :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#box { visibility: hidden; background: #ff0000; height: 80px; flex-shrink: 0 }
+#shown { visibility: visible }
+`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "box", children = {sk.button("Go", Msg.Inc, id = "go"), sk.button("Shown", Msg.Inc, id = "shown")}),
+		sk.text("after", id = "after"),
+	}))
+	sk.update(ui)
+	// It keeps its space: the next node starts below it.
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "after")).y, 80)
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	testing.expect_value(t, raster.pixel(&canvas, 190, 5), [4]u8{255, 255, 255, 255}) // no red
+	// Hidden: not clickable or focusable; a visible child is.
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "go")), sk.Click_Result.Hidden)
+	testing.expect(t, !sk.focus(ui, sk.find(ui, "go")))
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "shown")), sk.Click_Result.Clicked)
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `button #go "Go" hidden`) && !strings.contains(tree, `"Shown" hidden`), "tree:\n%s", tree)
+}
+
+@(test)
 style_border_needs_a_style :: proc(t: ^testing.T) {
 	ui := new_ui(`#a { border-width: 4px } #b { border: 4px red } #c { border: 4px solid red }`)
 	defer sk.destroy(ui)
@@ -81,7 +133,7 @@ button {
   colr: red;
   padding: 4;
   animation: spin 1s;
-  width: 10rem;
+  width: 10ex;
   color: var(--nope);
 }`)
 	want := []string {
@@ -89,7 +141,7 @@ button {
 		"3:3: unknown property 'colr' (did you mean 'color'?)",
 		"4:3: missing unit in 'padding' (did you mean '4px'?)",
 		"5:3: property 'animation' is not supported yet",
-		"6:3: unsupported unit 'rem'",
+		"6:3: unsupported unit 'ex'",
 	}
 	testing.expect_value(t, len(errs), len(want))
 	for w, i in want {

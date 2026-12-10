@@ -140,7 +140,7 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 		return l.value, true
 	case .Percent:
 		if ref >= 0 do return l.value * ref / 100, true
-	case .Auto, .Em:
+	case .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: // relative units are px after styling
 	}
 	return 0, false
 }

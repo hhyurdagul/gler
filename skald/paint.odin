@@ -104,13 +104,14 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	opacity := parent_opacity * s.opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
-
+	// visibility: hidden paints nothing of its own; its children may.
+	seen := s.visibility == .Visible
 	has_border := border != {} && s.border_color[3] > 0
-	if s.background[3] > 0 || has_border {
+	if seen && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
 	}
 
-	switch ui.nodes[i].kind {
+	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
@@ -142,11 +143,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, clip_stack) // layers paint on their own
 	}
 	if clipping do pop_clip(out, clip_stack)
-	if clips(ui, i) || ui.nodes[i].kind == .Textarea do paint_scrollbars(ui, i, opacity, scale, out)
+	if seen && (clips(ui, i) || ui.nodes[i].kind == .Textarea) do paint_scrollbars(ui, i, opacity, scale, out)
 
 	// The outline goes around the border box, over the node's content, and
 	// follows its rounded corners.
-	if s.outline_width > 0 && s.outline_color[3] > 0 {
+	if seen && s.outline_width > 0 && s.outline_color[3] > 0 {
 		w := max(1, math.floor(s.outline_width * scale))
 		grow := s.outline_offset * scale + w
 		ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})

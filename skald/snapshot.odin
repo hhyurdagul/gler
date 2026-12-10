@@ -67,7 +67,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	flags := ui.nodes[i].flags
 	is_hidden := parent_hidden || ui.nodes[i].style.display == .None
 	states: Snap_States
-	if is_hidden do states += {.Hidden}
+	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
 	if .Disabled in flags do states += {.Disabled}
 	// :hover and :active apply to ancestors too (CSS); report only the deepest node to keep diffs readable.
 	child_flags: Node_Flags
@@ -384,6 +384,11 @@ length_string :: proc(l: Length) -> string {
 	case .Px:      return fmt.tprintf("%vpx", l.value)
 	case .Percent: return fmt.tprintf("%v%%", l.value)
 	case .Em:      return fmt.tprintf("%vem", l.value)
+	case .Rem:     return fmt.tprintf("%vrem", l.value)
+	case .Vw:      return fmt.tprintf("%vvw", l.value)
+	case .Vh:      return fmt.tprintf("%vvh", l.value)
+	case .Vmin:    return fmt.tprintf("%vvmin", l.value)
+	case .Vmax:    return fmt.tprintf("%vvmax", l.value)
 	}
 	return "?"
 }

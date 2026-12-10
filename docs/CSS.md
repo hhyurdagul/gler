@@ -56,7 +56,7 @@ functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules.
 `!important` first, then specificity (ids, classes + pseudo-classes, types),
 then sheet order, then rule order. Inherited properties: `color`,
 `font-family`, `font-size`, `font-weight`, `line-height`, `text-align`,
-`accent-color`, `user-select`.
+`accent-color`, `user-select`, `visibility`.
 Every property accepts `inherit` and `initial`.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
@@ -66,7 +66,9 @@ fallback is reported once and the declaration is skipped.
 ## Values
 
 - Lengths: `px`, `em` (relative to the node's font size; for `font-size`, the
-  parent's), `%` where noted, unitless `0`.
+  parent's), `rem` (the root's font size), `vw`, `vh`, `vmin`, `vmax` (1% of
+  the window's width, height, smaller or larger side; a resize recomputes
+  them), `%` where noted, unitless `0`.
 - Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` (comma or
   space syntax, optional `/ alpha`), `currentcolor`, `transparent`, and the
   basic named colors (`black`, `white`, `red`, `green`, `blue`, `gray`,
@@ -122,6 +124,7 @@ fallback is reported once and the declaration is skipped.
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
 | `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
+| `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `transition` | items `[property \| all \| none] [duration] [easing] [delay]`, comma-separated | Shorthand for the four below (see Transitions) |
 | `transition-property` | `all` \| `none` \| property names, comma-separated | Which properties animate; a shorthand name covers its longhands (initial `all`) |
 | `transition-duration`, `transition-delay` | times (`200ms`, `0.2s`), comma-separated; a delay may be negative | Initial `0s` |
@@ -262,7 +265,7 @@ DRIVING.md). No transition events reach the app.
 `animation`, `box-shadow`, `flex-wrap`, `align-content`,
 grid, `text-decoration`,
 `font-style`, `font-variant-numeric`, `letter-spacing`,
-`text-overflow`, `transform`, `visibility`,
-`background-image`, `rem`/`vw`/`vh` units, `::placeholder` and other
+`text-overflow`, `transform`,
+`background-image`, `::placeholder` and other
 pseudo-elements (use `:placeholder-shown`), rounded clipping (scroll
 containers clip to a rectangle), custom cursor images.

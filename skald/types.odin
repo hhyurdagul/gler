@@ -105,7 +105,12 @@ Length_Unit :: enum u8 {
 	Auto, // also `none` for max-width/max-height
 	Px,
 	Percent,
-	Em,
+	Em,   // the units below resolve to px when the style is computed
+	Rem,
+	Vw,
+	Vh,
+	Vmin,
+	Vmax,
 }
 
 Length :: struct {
@@ -286,9 +291,18 @@ Style :: struct {
 	z_index:          i32,
 	has_z:            bool,      // z-index is not auto
 	object_fit:       Object_Fit,
+	visibility:       Visibility,
 	// transition-* lists (transition.odin); 0 = the initial value
 	transition_property: Anim_Ref,
 	transition_duration: Anim_Ref,
 	transition_timing:   Anim_Ref,
 	transition_delay:    Anim_Ref,
+}
+
+// Whether a node paints (CSS `visibility`, inherited). Hidden nodes keep
+// their space but do not paint, hit or take focus; children may set
+// `visible` again.
+Visibility :: enum u8 {
+	Visible,
+	Hidden, // also `collapse`
 }

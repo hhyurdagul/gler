@@ -163,6 +163,7 @@ line_height_px :: proc(face: ^Font_Face, s: ^Style) -> f32 {
 	switch s.line_height.unit {
 	case .Px:          return s.line_height.value
 	case .Em:          return s.line_height.value * s.font_size
+	case .Rem, .Vw, .Vh, .Vmin, .Vmax: // px after styling
 	case .Auto, .Percent:
 	}
 	return (face.ascent - face.descent + face.line_gap) * face.em_scale * s.font_size

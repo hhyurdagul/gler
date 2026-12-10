@@ -236,7 +236,7 @@ hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	hit_node :: proc(ui: ^UI, i: u32, pos: [2]f32) -> u32 {
 		if ui.nodes[i].style.display == .None do return 0
 		if h := children(ui, i, pos); h != 0 do return h
-		if inside(ui.nodes[i].rect, pos) do return i
+		if inside(ui.nodes[i].rect, pos) && ui.nodes[i].style.visibility == .Visible do return i
 		return 0
 	}
 	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
@@ -271,8 +271,10 @@ is_ancestor_or_self :: proc(ui: ^UI, ancestor, i: u32) -> bool {
 	return false
 }
 
+// Not seen: `visibility: hidden`, or inside a `display: none` subtree.
 @(private)
 hidden :: proc(ui: ^UI, i: u32) -> bool {
+	if ui.nodes[i].style.visibility == .Hidden do return true
 	for n := i; n != 0; n = ui.nodes[n].parent do if ui.nodes[n].style.display == .None do return true
 	return false
 }

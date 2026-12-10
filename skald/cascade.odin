@@ -507,7 +507,10 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 		}
 	}
-	return compute_style(ui.nodes[i].kind, &specified, parent_style)
+	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size
+	s := compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
+	if i == ui.root do ui.units.root_font = s.font_size
+	return s
 }
 
 @(private)

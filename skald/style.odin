@@ -74,6 +74,7 @@ Prop :: enum u8 {
 	Transition_Duration,
 	Transition_Timing_Function,
 	Transition_Delay,
+	Visibility,
 }
 
 PROP_NAMES := [Prop]string {
@@ -145,13 +146,14 @@ PROP_NAMES := [Prop]string {
 	.Transition_Duration        = "transition-duration",
 	.Transition_Timing_Function = "transition-timing-function",
 	.Transition_Delay           = "transition-delay",
+	.Visibility                 = "visibility",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track}
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track, .Visibility}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -159,7 +161,7 @@ NOT_YET_SUPPORTED := [?]string {
 	"animation", "box-shadow",
 	"flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
 	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
-	"box-sizing", "font", "background-image", "transform", "visibility",
+	"box-sizing", "font", "background-image", "transform",
 }
 
 Keyword :: distinct u8
@@ -311,6 +313,8 @@ POSITION_OPTIONS := []Keyword_Option {
 	{"absolute", u8(Position.Absolute)},
 	{"fixed", u8(Position.Fixed)},
 }
+@(private)
+VISIBILITY_OPTIONS := []Keyword_Option{{"visible", u8(Visibility.Visible)}, {"hidden", u8(Visibility.Hidden)}, {"collapse", u8(Visibility.Hidden)}}
 @(private)
 INSET_PROPS :: [4]Prop{.Top, .Right, .Bottom, .Left}
 
@@ -527,6 +531,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Object_Fit:      v, err = parse_keyword(c, name, OBJECT_FIT_OPTIONS)
 	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
 	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
+	case .Visibility:      v, err = parse_keyword(c, name, VISIBILITY_OPTIONS)
 	case .Top, .Right, .Bottom, .Left:
 		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
 	case .Z_Index:
@@ -829,9 +834,14 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 	#partial switch t.kind {
 	case .Dimension:
 		switch t.unit {
-		case "px": l = {f32(t.num), .Px}
-		case "em": l = {f32(t.num), .Em}
-		case:      return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em or %%)", t.unit, name)
+		case "px":   l = {f32(t.num), .Px}
+		case "em":   l = {f32(t.num), .Em}
+		case "rem":  l = {f32(t.num), .Rem}
+		case "vw":   l = {f32(t.num), .Vw}
+		case "vh":   l = {f32(t.num), .Vh}
+		case "vmin": l = {f32(t.num), .Vmin}
+		case "vmax": l = {f32(t.num), .Vmax}
+		case:        return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax or %%)", t.unit, name)
 		}
 	case .Number:
 		if t.num != 0 do return {}, fmt.tprintf("missing unit in '%s' (did you mean '%vpx'?)", name, t.num)
@@ -927,9 +937,41 @@ initial_style :: proc(kind: Kind) -> Style {
 	}
 }
 
+// What `rem` and viewport units resolve against while styles are computed.
+@(private)
+Unit_Base :: struct {
+	root_font:     f32,    // rem: the root's font size (the initial 16px for the root itself)
+	viewport:      [2]f32, // vw, vh: the window
+	used_viewport: bool,   // some value used vw/vh/vmin/vmax: a resize restyles
+}
+
+// `l` with rem and viewport units turned into px; em and % stay.
+@(private)
+resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
+	#partial switch l.unit {
+	case .Rem:
+		return {l.value * u.root_font, .Px}
+	case .Vw, .Vh, .Vmin, .Vmax:
+		u.used_viewport = true
+		v := u.viewport
+		base := v.x
+		#partial switch l.unit {
+		case .Vh:   base = v.y
+		case .Vmin: base = min(v.x, v.y)
+		case .Vmax: base = max(v.x, v.y)
+		}
+		return {l.value * base / 100, .Px}
+	}
+	return l
+}
+
 // Computes a node's style from its specified values (nil = not set).
 @(private)
-compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> Style {
+compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units: ^Unit_Base) -> Style {
+	// rem and viewport units do not depend on the node: resolve them first.
+	for &v in specified^ {
+		if l, is_length := v.(Length); is_length do v = resolve_units(l, units)
+	}
 	s := initial_style(kind)
 	if parent != nil {
 		s.color = parent.color
@@ -945,6 +987,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> St
 		s.cursor = parent.cursor
 		s.scrollbar_thumb = parent.scrollbar_thumb
 		s.scrollbar_track = parent.scrollbar_track
+		s.visibility = parent.visibility
 	}
 	initial := initial_style(kind)
 
@@ -1047,6 +1090,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Transition_Duration:        s.transition_duration = v.(Anim_Ref)
 	case .Transition_Timing_Function: s.transition_timing = v.(Anim_Ref)
 	case .Transition_Delay:           s.transition_delay = v.(Anim_Ref)
+	case .Visibility:                 s.visibility = Visibility(v.(Keyword))
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
@@ -1069,6 +1113,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		case .Em:      s.font_size = l.value * parent_fs
 		case .Percent: s.font_size = l.value * parent_fs / 100
 		case .Auto:    s.font_size = parent_fs
+		case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 		}
 	case .Line_Height:
 		// Numbers stay factors (unit Em) so children scale them with their own
@@ -1082,6 +1127,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Em:      s.line_height = {x.value * fs, .Px}
 			case .Percent: s.line_height = {x.value * fs / 100, .Px}
 			case .Auto:    s.line_height = {}
+			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
 		case Color, Global, Anim_Ref:
 		}
@@ -1159,5 +1205,6 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Transition_Duration:        dst.transition_duration = src.transition_duration
 	case .Transition_Timing_Function: dst.transition_timing = src.transition_timing
 	case .Transition_Delay:           dst.transition_delay = src.transition_delay
+	case .Visibility:                 dst.visibility = src.visibility
 	}
 }
