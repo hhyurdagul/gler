@@ -47,6 +47,9 @@
               python3 # PNG inspection helpers in tests/scripts
               sdl3
               vulkan-loader
+              # The web build: kb_text_shape (C) compiled to wasm32.
+              llvmPackages.clang-unwrapped
+              lld
             ];
             # SKALD_RPATH is baked into binaries by the Makefile, so apps built
             # here also run from a plain terminal.

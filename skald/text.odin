@@ -84,7 +84,7 @@ fonts_destroy :: proc(ui: ^UI) {
 	f := &ui.fonts
 	for face in f.faces {
 		if face.owned do delete(face.data, ui.allocator)
-		kbts.DestroyShapeContext(face.shaper)
+		kb_free(face.shaper)
 	}
 	shape_cache_clear(ui)
 	delete(f.shaped)

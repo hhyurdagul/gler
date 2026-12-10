@@ -3,7 +3,7 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:mem"
-import "core:os"
+import "core:encoding/base64"
 import "core:strconv"
 import "core:strings"
 
@@ -59,6 +59,8 @@ Origin :: distinct u64
 FROM_FILE :: Origin(0)
 @(private)
 FIRST_CLIENT :: Origin(1)
+@(private)
+FROM_BRIDGE :: max(Origin) // the web page's `skald.run` (web.odin)
 
 @(private)
 Reply :: struct {
@@ -312,22 +314,29 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			if err != "" do return failed("%s", err), false
 			node = n
 		}
-		base := strings.trim_suffix(words[0], ".png")
-		if !is_absolute(base) do base = strings.concatenate({out_dir(ui), "/", base}, context.temp_allocator)
-		if dir := os.dir(base); dir != "" && dir != "." do os.make_directory_all(dir)
 		data, ok := screenshot_png(ui, node, context.temp_allocator, labels)
 		if !ok do return failed("failed to encode PNG"), false
+		w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
+		h := int(data[20]) << 24 | int(data[21]) << 16 | int(data[22]) << 8 | int(data[23])
+		fmt.sbprintf(&b, `,"frame":%d,"size":[%d,%d],"png":`, ui.frame, w, h)
+		if !HAS_FILES {
+			// The browser: the picture itself, as a data URL.
+			url := strings.concatenate({"data:image/png;base64,", base64.encode(data, allocator = context.temp_allocator)}, context.temp_allocator)
+			write_json_string(&b, url)
+			ui.run.screenshots += 1
+			break
+		}
+		base := strings.trim_suffix(words[0], ".png")
+		if !is_absolute(base) do base = strings.concatenate({out_dir(ui), "/", base}, context.temp_allocator)
+		sys_make_dirs(sys_dir(base))
 		png_path := strings.concatenate({base, ".png"}, context.temp_allocator)
 		json_path := strings.concatenate({base, ".json"}, context.temp_allocator)
-		if err := os.write_entire_file(png_path, data); err != nil do return failed("cannot write %s: %v", png_path, err), false
+		if err := sys_write_file(png_path, data); err != "" do return failed("%s", err), false
 		layout := strings.builder_make(context.temp_allocator)
 		strings.write_byte(&layout, '{')
 		write_layout_fields(&layout, ui, nil)
 		strings.write_string(&layout, "}\n")
-		if err := os.write_entire_file(json_path, strings.to_string(layout)); err != nil do return failed("cannot write %s: %v", json_path, err), false
-		w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
-		h := int(data[20]) << 24 | int(data[21]) << 16 | int(data[22]) << 8 | int(data[23])
-		fmt.sbprintf(&b, `,"frame":%d,"size":[%d,%d],"png":`, ui.frame, w, h)
+		if err := sys_write_file(json_path, transmute([]byte)strings.to_string(layout)); err != "" do return failed("%s", err), false
 		write_json_string(&b, absolute(png_path))
 		strings.write_string(&b, `,"layout":`)
 		write_json_string(&b, absolute(json_path))
@@ -362,8 +371,8 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		case 2:
 			if args[0] == UA_SHEET_NAME do return failed("the built-in stylesheet cannot be replaced"), false
-			data, err := os.read_entire_file(args[1], context.temp_allocator)
-			if err != nil do return failed("cannot read %s: %v", args[1], err), false
+			data, err := sys_read_file(args[1], context.temp_allocator)
+			if err != "" do return failed("%s", err), false
 			errs := add_stylesheet_source(ui, args[0], string(data))
 			update(ui)
 			fmt.sbprintf(&b, `,"frame":%d,"errors":`, ui.frame)
@@ -537,8 +546,8 @@ is_absolute :: proc(path: string) -> bool {
 @(private)
 absolute :: proc(path: string) -> string {
 	if is_absolute(path) do return path
-	cwd, err := os.get_working_directory(context.temp_allocator)
-	if err != nil do return path
+	cwd := sys_cwd()
+	if cwd == "" do return path
 	return strings.concatenate({cwd, "/", path}, context.temp_allocator)
 }
 
@@ -584,7 +593,10 @@ finish_pending :: proc(ui: ^UI) {
 @(private)
 deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
 	switch origin {
-	case FROM_FILE: run_reply(ui, reply)
+	case FROM_FILE:   run_reply(ui, reply)
+	case FROM_BRIDGE:
+		strings.builder_reset(&ui.bridge_reply)
+		strings.write_string(&ui.bridge_reply, format_reply(reply))
 	case:           send_line(ui, origin, format_reply(reply))
 	}
 }

@@ -1,9 +1,9 @@
+#+build !js
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
-import "core:hash"
-import "core:slice"
 import "core:strings"
 import SDL "vendor:sdl3"
 import "vendor:wgpu"
@@ -138,19 +138,7 @@ window_present :: proc(ui: ^UI) {
 	w := &ui.window
 	window_sync_text_input(ui)
 	window_sync_cursor(ui)
-	if caret_tick(ui) do w.needs_redraw = true
-	if w.presented_frame == ui.frame && !w.needs_redraw do return
-	paint_tree(ui, w.scale, &ui.draw)
-	// A new frame that draws the same (a hover without hover styles, ...)
-	// leaves the screen as it is.
-	h := hash.fnv64a(slice.to_bytes(ui.draw[:]))
-	if h == w.presented_hash && !w.needs_redraw {
-		w.presented_frame = ui.frame
-	} else if gpu_present(&w.gpu, ui.draw[:]) {
-		w.presented_frame = ui.frame
-		w.presented_hash = h
-		w.needs_redraw = false
-	}
+	present_frame(ui)
 	if !w.shown {
 		SDL.ShowWindow(w.handle)
 		w.shown = true
@@ -324,4 +312,47 @@ window_wake :: proc "contextless" (data: rawptr) {
 	e: SDL.Event
 	e.type = SDL.EventType(ui.window.wake_event)
 	_ = SDL.PushEvent(&e) // fails only when the queue is full, which already wakes the loop
+}
+
+@(private)
+window_minimize :: proc(ui: ^UI) {
+	if window_is_open(ui) do SDL.MinimizeWindow(ui.window.handle)
+}
+
+@(private)
+window_toggle_maximize :: proc(ui: ^UI) {
+	if !window_is_open(ui) do return
+	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.handle) {
+		SDL.RestoreWindow(ui.window.handle)
+	} else {
+		SDL.MaximizeWindow(ui.window.handle)
+	}
+}
+
+// SDL asks, for a point in the window, whether the platform should treat it as
+// a window edge (resize) or the bar (move). Runs on the main thread while SDL
+// handles events.
+@(private)
+window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -> SDL.HitTestResult {
+	context = runtime.default_context()
+	ui := (^UI)(data)
+	p := [2]f32{f32(area.x), f32(area.y)}
+	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} {
+		e := f32(RESIZE_EDGE)
+		left, right := p.x < e, p.x >= ui.size.x - e
+		top, bottom := p.y < e, p.y >= ui.size.y - e
+		switch {
+		case top && left:     return .RESIZE_TOPLEFT
+		case top && right:    return .RESIZE_TOPRIGHT
+		case bottom && left:  return .RESIZE_BOTTOMLEFT
+		case bottom && right: return .RESIZE_BOTTOMRIGHT
+		case top:             return .RESIZE_TOP
+		case bottom:          return .RESIZE_BOTTOM
+		case left:            return .RESIZE_LEFT
+		case right:           return .RESIZE_RIGHT
+		}
+	}
+	// The bar moves the window, except where its buttons are.
+	if hit := hit_test(ui, p); hit != 0 && in_titlebar(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
+	return .NORMAL
 }

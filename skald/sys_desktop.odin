@@ -1,0 +1,88 @@
+#+build !js
+package skald
+
+import "core:fmt"
+import "core:os"
+import "core:time"
+
+// The few things Skald asks of the operating system, so the rest builds for
+// the web too (sys_web.odin), where there are no files, arguments or exit.
+
+// Files can be read and written (screenshots, recordings, stylesheets).
+HAS_FILES :: true
+
+@(private)
+Sys_File :: ^os.File
+
+@(private)
+sys_read_file :: proc(path: string, allocator := context.allocator) -> ([]byte, string) {
+	data, err := os.read_entire_file(path, allocator)
+	if err != nil do return nil, fmt.tprintf("cannot read %s: %v", path, err)
+	return data, ""
+}
+
+@(private)
+sys_write_file :: proc(path: string, data: []byte) -> string {
+	if err := os.write_entire_file(path, data); err != nil do return fmt.tprintf("cannot write %s: %v", path, err)
+	return ""
+}
+
+// Creates `dir` and its parents.
+@(private)
+sys_make_dirs :: proc(dir: string) {
+	if dir != "" && dir != "." do os.make_directory_all(dir)
+}
+
+@(private)
+sys_dir :: proc(path: string) -> string {
+	return os.dir(path)
+}
+
+// The working directory, temp-allocated ("" when unknown).
+@(private)
+sys_cwd :: proc() -> string {
+	cwd, err := os.get_working_directory(context.temp_allocator)
+	return cwd if err == nil else ""
+}
+
+@(private)
+sys_stdout :: proc(s: string) {
+	os.write_string(os.stdout, s)
+}
+
+@(private)
+sys_exit :: proc(code: int) -> ! {
+	os.exit(code)
+}
+
+@(private)
+sys_args :: proc() -> []string {
+	return os.args
+}
+
+// Modification time and size of the regular file `path`; ok = false when it
+// is not one or cannot be read.
+@(private)
+sys_stat :: proc(path: string) -> (modified: time.Time, size: i64, ok: bool) {
+	info, err := os.stat(path, context.temp_allocator)
+	if err != nil || info.type != .Regular do return
+	return info.modification_time, info.size, true
+}
+
+// A file written line by line (recordings), created or truncated.
+@(private)
+sys_create :: proc(path: string) -> (Sys_File, string) {
+	f, err := os.create(path)
+	if err != nil do return nil, fmt.tprintf("cannot write %s: %v", path, err)
+	return f, ""
+}
+
+@(private)
+sys_append :: proc(f: Sys_File, s: string) {
+	os.write_string(f, s)
+}
+
+@(private)
+sys_close :: proc(f: Sys_File) {
+	os.close(f)
+}

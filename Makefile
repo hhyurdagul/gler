@@ -5,12 +5,13 @@ BUILD := build
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test counter todo smoke clean
+.PHONY: all check test counter todo smoke web clean
 
 all: check test
 
 check:
 	$(ODIN) check skald -no-entry-point $(VET)
+	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/todo $(VET)
 
@@ -30,6 +31,24 @@ todo:
 smoke: counter todo
 	$(BUILD)/counter run examples/counter/smoke.txt --out screenshots/counter >/dev/null
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
+
+# The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
+# (?app=todo: todo.wasm). Serve the folder over HTTP, e.g.
+# `python3 -m http.server -d build/web`. kb_text_shape is compiled to wasm32
+# with clang; odin.js and wgpu.js come from Odin's root.
+WEB := $(BUILD)/web
+WASM_FLAGS := -target:js_wasm32 -o:size -extra-linker-flags:"--export-table --import-memory --initial-memory=16777216 --max-memory=1073741824"
+
+web: $(WEB)/kb_text_shape.wasm.o
+	cp web/index.html web/skald.js $(WEB)/
+	cp $(ODIN_ROOT)core/sys/wasm/js/odin.js $(ODIN_ROOT)vendor/wgpu/wgpu.js $(WEB)/
+	chmod u+w $(WEB)/*.js
+	$(ODIN) build examples/counter -out:$(WEB)/counter.wasm $(VET) $(WASM_FLAGS)
+	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
+
+$(WEB)/kb_text_shape.wasm.o: web/kb_text_shape_wasm.c
+	@mkdir -p $(WEB)
+	clang --target=wasm32 -O2 -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
 
 clean:
 	rm -rf $(BUILD) screenshots

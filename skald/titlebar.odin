@@ -1,8 +1,5 @@
 package skald
 
-import "base:runtime"
-import SDL "vendor:sdl3"
-
 // The window's title bar, drawn by Skald like the rest of the UI (as Tern
 // does): the window is borderless and the bar is ordinary nodes at the top of
 // the tree, styled by CSS and visible to agents. SDL's hit test hands drags on
@@ -50,41 +47,8 @@ window_button :: proc(ui: ^UI, b: Window_Button) {
 	case .Close:
 		ui.quit = true
 	case .Minimize:
-		if window_is_open(ui) do SDL.MinimizeWindow(ui.window.handle)
+		window_minimize(ui)
 	case .Maximize:
-		if !window_is_open(ui) do return
-		if .MAXIMIZED in SDL.GetWindowFlags(ui.window.handle) {
-			SDL.RestoreWindow(ui.window.handle)
-		} else {
-			SDL.MaximizeWindow(ui.window.handle)
-		}
+		window_toggle_maximize(ui)
 	}
-}
-
-// SDL asks, for a point in the window, whether the platform should treat it as
-// a window edge (resize) or the bar (move). Runs on the main thread while SDL
-// handles events.
-@(private)
-window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -> SDL.HitTestResult {
-	context = runtime.default_context()
-	ui := (^UI)(data)
-	p := [2]f32{f32(area.x), f32(area.y)}
-	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} {
-		e := f32(RESIZE_EDGE)
-		left, right := p.x < e, p.x >= ui.size.x - e
-		top, bottom := p.y < e, p.y >= ui.size.y - e
-		switch {
-		case top && left:     return .RESIZE_TOPLEFT
-		case top && right:    return .RESIZE_TOPRIGHT
-		case bottom && left:  return .RESIZE_BOTTOMLEFT
-		case bottom && right: return .RESIZE_BOTTOMRIGHT
-		case top:             return .RESIZE_TOP
-		case bottom:          return .RESIZE_BOTTOM
-		case left:            return .RESIZE_LEFT
-		case right:           return .RESIZE_RIGHT
-		}
-	}
-	// The bar moves the window, except where its buttons are.
-	if hit := hit_test(ui, p); hit != 0 && in_titlebar(ui, hit) && ui.nodes[hit].kind != .Button do return .DRAGGABLE
-	return .NORMAL
 }

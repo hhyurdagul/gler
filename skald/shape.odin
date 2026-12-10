@@ -38,26 +38,29 @@ Shape_Key :: struct {
 SHAPE_CACHE_MAX :: 4096
 
 // kb_text_shape is built without the C runtime: it allocates through this.
+// Frees carry no size, so each block starts with its own.
 @(private)
 kbts_heap :: proc "c" (data: rawptr, op: ^kbts.allocator_op) {
 	context = runtime.default_context()
+	HEADER :: 16
 	#partial switch op.Kind {
-	case .ALLOCATE: op.Allocate.Pointer = runtime.heap_alloc(int(op.Allocate.Size))
-	case .FREE:     runtime.heap_free(op.Free.Pointer)
+	case .ALLOCATE:
+		size := int(op.Allocate.Size) + HEADER
+		block, err := runtime.mem_alloc_non_zeroed(size, HEADER)
+		if err != nil do return
+		(^int)(raw_data(block))^ = size
+		op.Allocate.Pointer = rawptr(uintptr(raw_data(block)) + HEADER)
+	case .FREE:
+		if op.Free.Pointer == nil do return
+		base := rawptr(uintptr(op.Free.Pointer) - HEADER)
+		runtime.mem_free_with_size(base, (^int)(base)^)
 	}
 }
 
 @(private)
 shaper_init :: proc(face: ^Font_Face) -> bool {
-	face.shaper = kbts.CreateShapeContext(kbts_heap, nil)
-	if face.shaper == nil do return false
-	font := kbts.ShapePushFontFromMemory(face.shaper, face.data, 0)
-	if font == nil || kbts.ShapeError(face.shaper) != .NONE {
-		kbts.DestroyShapeContext(face.shaper)
-		face.shaper = nil
-		return false
-	}
-	return true
+	face.shaper = kb_new(face.data)
+	return face.shaper != nil
 }
 
 @(private)
@@ -89,14 +92,12 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string) -> Shaped {
 	for _, off in text do append(&starts, i32(off))
 
 	ctx := face.shaper
-	kbts.ShapeBegin(ctx, .KBTS_DIRECTION_LTR, .DONT_KNOW)
-	kbts.ShapeUtf8(ctx, text, .SOURCE_INDEX)
-	kbts.ShapeEnd(ctx)
+	kb_shape(ctx, text)
 	glyphs := make([dynamic]Shaped_Glyph, 0, len(starts), ui.allocator)
 	pen: f32
-	for run in kbts.ShapeRun(ctx) {
-		run := run
-		for g in kbts.GlyphIteratorNext(&run.Glyphs) {
+	run: kbts.run
+	for kb_run(ctx, &run) {
+		for g in kb_glyph(&run) {
 			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
 			append(&glyphs, Shaped_Glyph{id = g.Id, x = pen, offset = {f32(g.OffsetX), f32(g.OffsetY)}, cluster = starts[cp]})
 			pen += f32(g.AdvanceX)
@@ -149,12 +150,8 @@ grapheme_bounds :: proc(text: string) -> []bool {
 	bounds[0] = true
 	bounds[len(text)] = true
 	if text == "" do return bounds
-	cap := 4 * len(text) + 8
-	breaks := make([]kbts.break_type, cap, context.temp_allocator)
-	flags := make([]kbts.break_flags, cap, context.temp_allocator)
-	nb, nf: i32
-	kbts.BreakEntireStringUtf8(.KBTS_DIRECTION_LTR, .NORMAL, {}, text, breaks, &nb, flags, &nf)
-	for b in breaks[:min(int(nb), cap)] {
+	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
+	for b in breaks[:min(kb_breaks(text, breaks), len(breaks))] {
 		if .GRAPHEME in b.Flags && b.Position >= 0 && int(b.Position) <= len(text) do bounds[b.Position] = true
 	}
 	return bounds

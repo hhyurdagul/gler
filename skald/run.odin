@@ -1,7 +1,6 @@
 package skald
 
 import "core:fmt"
-import "core:os"
 import "core:strings"
 
 // Commands from a file or a pipe (`APP run [FILE]`, Config.commands). Lines
@@ -76,8 +75,8 @@ run_reply :: proc(ui: ^UI, reply: Reply) {
 	r := &ui.run
 	r.waiting = false
 	if !ui.config.quiet {
-		os.write_string(os.stdout, format_reply(reply))
-		os.write_string(os.stdout, "\n")
+		sys_stdout(format_reply(reply))
+		sys_stdout("\n")
 	}
 	if reply.ok do return
 	r.failed = true

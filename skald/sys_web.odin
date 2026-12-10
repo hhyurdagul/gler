@@ -1,0 +1,74 @@
+#+build js
+package skald
+
+import "core:fmt"
+import "core:strings"
+import "core:time"
+
+// The browser has no files, arguments or process exit: file operations fail
+// with a message, so commands that write files say why (screenshots reply
+// with a data URL instead), and images and stylesheets come as bytes.
+
+HAS_FILES :: false
+
+@(private)
+NO_FILES :: "there is no file system in the browser"
+
+@(private)
+Sys_File :: rawptr
+
+@(private)
+sys_read_file :: proc(path: string, allocator := context.allocator) -> ([]byte, string) {
+	return nil, fmt.tprintf("cannot read %s: %s", path, NO_FILES)
+}
+
+@(private)
+sys_write_file :: proc(path: string, data: []byte) -> string {
+	return fmt.tprintf("cannot write %s: %s", path, NO_FILES)
+}
+
+@(private)
+sys_make_dirs :: proc(dir: string) {}
+
+@(private)
+sys_dir :: proc(path: string) -> string {
+	slash := strings.last_index_byte(path, '/')
+	return path[:slash] if slash >= 0 else "."
+}
+
+@(private)
+sys_cwd :: proc() -> string {
+	return ""
+}
+
+// Standard output is the browser's console.
+@(private)
+sys_stdout :: proc(s: string) {
+	fmt.print(s)
+}
+
+@(private)
+sys_exit :: proc(code: int) -> ! {
+	panic(fmt.tprintf("skald: exit %d", code))
+}
+
+@(private)
+sys_args :: proc() -> []string {
+	return nil
+}
+
+@(private)
+sys_stat :: proc(path: string) -> (modified: time.Time, size: i64, ok: bool) {
+	return
+}
+
+@(private)
+sys_create :: proc(path: string) -> (Sys_File, string) {
+	return nil, fmt.tprintf("cannot write %s: %s", path, NO_FILES)
+}
+
+@(private)
+sys_append :: proc(f: Sys_File, s: string) {}
+
+@(private)
+sys_close :: proc(f: Sys_File) {}

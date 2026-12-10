@@ -64,6 +64,34 @@ reply has the size the window really got (a tiling compositor may refuse).
 Screenshots are always rendered on the CPU at 1 px per CSS px, whatever the
 window's pixel density, so they are identical with or without a window.
 
+## In the browser: `skald.run`
+
+An app built for the web (`make web`) has no socket. The page it runs in
+gets `window.skald.run(command)`: it takes one command line and returns its
+reply, the same JSON as over the socket, parsed into an object. Any tool
+that can evaluate JavaScript in the page (a CDP client, Playwright, the
+browser's console) can drive it:
+
+```js
+skald.run("click #inc")
+// {ok: true, frame: 3, result: "clicked", diff: ['#count text "0" → "1"', "#dec -disabled", ...]}
+skald.run("expect #count 1")
+skald.run("screenshot shot").png   // "data:image/png;base64,..."
+```
+
+The call is synchronous. Input the page received since the last frame is
+handled before the command runs, and commands that wait for the app (`click`,
+`type`, `key`, ...) reply after it handled their events, so a reply never
+lags behind the UI. Differences from the socket:
+
+- `screenshot` writes no files: `png` is the image as a data URL, and the
+  reply has no `layout` (`dump` returns the same data).
+- Commands that read or write files (`css NAME PATH`, `record FILE`) fail
+  with `there is no file system in the browser`.
+- `size W H` resizes the canvas; the page's CSS may override it on the next
+  layout of the page.
+- There is no title bar: trees and screenshots start with the app.
+
 ## Batches: `run`
 
 `run` reads all of FILE (or stdin when no FILE is given), runs the commands
@@ -124,7 +152,7 @@ caused, so `diff` includes what the app changed in response.
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window |
-| `quit` | | Makes the app's `sk.wait` return false |
+| `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
 | `clock` | `clock`, `paused`, `transitions` | The UI clock in ms, whether it is paused and how many CSS transitions run |

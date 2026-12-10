@@ -69,10 +69,11 @@ list does.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, window (`window.odin`, SDL3), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend) |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin`) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; `box_geometry` shared with the GPU |
+| `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
 
@@ -209,15 +210,22 @@ list does.
   the input and returns from `wait` with the events; the reply (with the diff)
   goes out at the start of the next `wait`, after the app reacted.
 
+An app hands its state and a handler to `sk.loop`, which calls the handler
+with each round's events and destroys the UI when the app ends. It runs on
+the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
+returns; each animation frame and each input event calls back in):
+
 ```odin
-for sk.wait(ui) {
-	defer free_all(context.temp_allocator)
-	for ev in sk.poll(ui) {
+sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+	for ev in events {
 		msg := sk.action(ev, Msg) or_continue
 		switch msg { /* ... */ }
 	}
-}
+})
 ```
+
+Desktop-only programs and tests can drive the loop themselves:
+`for sk.wait(ui) { for ev in sk.poll(ui) {...} }`.
 
 ## Styling
 
@@ -277,7 +285,7 @@ painted after the node's children.
 
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
-- **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL and later WebGPU):
+- **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box or glyph is a 128-byte
   instance (with its clip rect); the shader computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full). Colors
@@ -303,6 +311,33 @@ painted after the node's children.
 
 Native backends (Metal, D3D, Vulkan) can replace wgpu later behind the same
 draw list (`gpu.odin` is backend-independent).
+
+## Web
+
+`-target:js_wasm32` builds the same app for a browser with WebGPU (`make
+web`: `build/web/`, serve it over HTTP). The page has a `<canvas
+id="skald">` sized by its CSS (`Config.canvas` names another); the canvas
+backing store follows its CSS size times `devicePixelRatio`. Platform code
+is `web.odin` (DOM input listeners, cursor, clipboard, the frame loop) and
+`sys_web.odin`; everything above them is shared, including the WebGPU
+renderer (`gpu_wgpu.odin`, set up asynchronously: frames start once the
+device arrives).
+
+- kb_text_shape is compiled from its single header to a wasm32 object by
+  clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
+  calls it (`shape_kbts_web.odin` declares the foreign procs), so text
+  shapes identically on the desktop and the web.
+- Input: mouse on the canvas, keys on the page (`KeyboardEvent.code` for
+  keys, `key` for typed text; Cmd works as Ctrl). The app handles the events
+  of each DOM event before the next one arrives, so typing stays ordered
+  however rarely frames come (browsers throttle hidden pages). Browser
+  shortcuts other than editing ones stay the browser's.
+- Clipboard: copying writes through `navigator.clipboard`; pasting takes the
+  page's `paste` event (browsers give pages the clipboard only there).
+- No file system, no control socket, no title bar (the browser frames the
+  page). File commands fail with a reason; `screenshot` replies with the PNG
+  as a data URL. Agents drive the page with `window.skald.run(command)`, the
+  same commands and JSON replies as the socket (`docs/DRIVING.md`).
 
 ## Driving
 
@@ -341,7 +376,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
 | 4 | Scroll containers (`overflow`, `wheel`, `scroll`), usability checks (`check`), labeled screenshots, recording (`record`), virtual clock (`clock`) and caret blink | done |
 | 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
-| 6 | Web (`js_wasm32` + WebGPU) | planned |
+| 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
 Known simplifications: layout recomputes the whole tree when it runs (and
 scrolling relayouts), left-to-right text only and no
@@ -351,4 +386,6 @@ rounded clipping), no smooth scrolling, the frame counter advances on every
 recompute even when nothing visible changed. Transitions: no CSS reversal
 shortening, no transition events, no `@keyframes` animations. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no
-timer).
+timer). Web: no IME or composed text (dead keys, input methods, emoji
+pickers: only text a key press produces is typed), no touch input, and the
+canvas does not take part in the page's accessibility tree.

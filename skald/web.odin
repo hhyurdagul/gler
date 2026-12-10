@@ -1,0 +1,460 @@
+#+build js
+package skald
+
+import "base:runtime"
+import "core:fmt"
+import "core:math"
+import "core:strings"
+import "core:unicode/utf8"
+import js "core:sys/wasm/js"
+import "vendor:wgpu"
+
+// The browser: the UI draws on a <canvas> (id "skald", or Config.canvas)
+// with WebGPU, takes input from DOM events, and runs from the page's
+// animation frames: `main` returns after `sk.loop`, then `step` (exported,
+// called by odin.js every frame) updates the UI, hands the app its events and
+// draws. web/skald.js loads the module and adds `window.skald.run(command)`,
+// which runs a command like the control socket does and returns its reply.
+//
+// Not here (yet): the IME (keys type their character), the system clipboard
+// for copying out beyond the page's own paste events, files (see sys_web.odin).
+
+foreign import skald_js "skald"
+
+@(default_calling_convention = "contextless")
+foreign skald_js {
+	// navigator.clipboard.writeText
+	skald_clipboard_write :: proc(text: string) ---
+}
+
+Window :: struct {
+	open:            bool,
+	canvas:          string, // element id
+	gpu:             Gpu,
+	scale:           f32,    // physical px per logical px (devicePixelRatio)
+	pixel_size:      [2]u32,
+	presented_frame: u64,
+	presented_hash:  u64, // of the draw list on screen: an identical one is not drawn again
+	needs_redraw:    bool,
+	cursor:          Cursor,
+	pressed:         bool, // the left button is down (moves and releases follow it off the canvas)
+	last_press:      f64,  // ms, for counting clicks
+	last_press_at:   [2]f32,
+	clicks:          int,
+}
+
+// The UI `loop` runs (one per page).
+@(private)
+web_ui: ^UI
+
+@(private)
+web_clipboard: string
+
+DOUBLE_CLICK_MS :: 500
+
+@(private)
+apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
+	return .None
+}
+
+@(private)
+window_open :: proc(ui: ^UI) -> string {
+	w := &ui.window
+	w.canvas = ui.config.canvas if ui.config.canvas != "" else "skald"
+	w.open = true
+	w.scale = 1
+	ui.config.titlebar = .None // the browser frames the page
+
+	js.add_event_listener(w.canvas, .Mouse_Down, ui, web_mouse_down)
+	js.add_event_listener(w.canvas, .Mouse_Out, ui, web_mouse_out)
+	js.add_event_listener(w.canvas, .Wheel, ui, web_wheel)
+	js.add_event_listener(w.canvas, .Context_Menu, ui, proc(e: js.Event) {js.event_prevent_default()})
+	js.add_window_event_listener(.Mouse_Move, ui, web_mouse_move)
+	js.add_window_event_listener(.Mouse_Up, ui, web_mouse_up)
+	js.add_window_event_listener(.Key_Down, ui, web_key_down)
+	js.add_window_event_listener(.Resize, ui, proc(e: js.Event) {window_sync_size((^UI)(e.user_data))})
+	window_sync_size(ui)
+
+	// WebGPU answers asynchronously: until the device is ready, frames are
+	// skipped (the UI still updates and answers commands).
+	g := &w.gpu
+	g.allocator = ui.allocator
+	g.instance = wgpu.CreateInstance(nil)
+	selector := fmt.tprintf("#%s", w.canvas)
+	g.surface = wgpu.InstanceCreateSurface(g.instance, &{
+		nextInChain = &wgpu.SurfaceSourceCanvasHTMLSelector{chain = {sType = .SurfaceSourceCanvasHTMLSelector}, selector = selector},
+	})
+	power: wgpu.PowerPreference = .LowPower if ui.config.gpu == .Low_Power else .HighPerformance
+	wgpu.InstanceRequestAdapter(g.instance, &{compatibleSurface = g.surface, powerPreference = power}, {callback = web_on_adapter, userdata1 = ui})
+	return ""
+}
+
+@(private)
+web_on_adapter :: proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Adapter, message: string, userdata1, userdata2: rawptr) {
+	context = runtime.default_context()
+	ui := (^UI)(userdata1)
+	if status != .Success {
+		fmt.eprintfln("skald: no WebGPU adapter: %s", message)
+		return
+	}
+	ui.window.gpu.adapter = adapter
+	wgpu.AdapterRequestDevice(adapter, &{
+		uncapturedErrorCallbackInfo = {
+			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
+				context = runtime.default_context()
+				fmt.eprintfln("skald: WebGPU %v error: %s", type, message)
+			},
+		},
+	}, {callback = web_on_device, userdata1 = ui})
+}
+
+@(private)
+web_on_device :: proc "c" (status: wgpu.RequestDeviceStatus, device: wgpu.Device, message: string, userdata1, userdata2: rawptr) {
+	context = runtime.default_context()
+	ui := (^UI)(userdata1)
+	if status != .Success {
+		fmt.eprintfln("skald: no WebGPU device: %s", message)
+		return
+	}
+	w := &ui.window
+	w.gpu.device = device
+	gpu_setup(&w.gpu)
+	gpu_configure(&w.gpu, w.pixel_size)
+	w.needs_redraw = true
+}
+
+@(private)
+window_close :: proc(ui: ^UI) {
+	w := &ui.window
+	if !w.open do return
+	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
+	w^ = {}
+}
+
+@(private)
+window_is_open :: proc(ui: ^UI) -> bool {
+	return ui.window.open
+}
+
+// The canvas's CSS size is the UI's size; its drawing buffer gets the
+// device's pixels.
+@(private)
+window_sync_size :: proc(ui: ^UI) {
+	w := &ui.window
+	r := js.get_bounding_client_rect(w.canvas)
+	w.scale = f32(js.device_pixel_ratio())
+	if w.scale <= 0 do w.scale = 1
+	size := [2]f32{f32(r.width), f32(r.height)}
+	if size.x <= 0 || size.y <= 0 do size = ui.size
+	pixels := [2]u32{u32(math.round(size.x * w.scale)), u32(math.round(size.y * w.scale))}
+	if pixels != w.pixel_size {
+		w.pixel_size = pixels
+		js.set_element_key_f64(w.canvas, "width", f64(pixels.x))
+		js.set_element_key_f64(w.canvas, "height", f64(pixels.y))
+		if w.gpu.ready do gpu_configure(&w.gpu, pixels)
+	}
+	set_window_size(ui, size)
+	w.needs_redraw = true
+}
+
+// The `size` command: sets the canvas's CSS size.
+@(private)
+window_resize :: proc(ui: ^UI, size: [2]f32) {
+	w := &ui.window
+	js.set_element_style(w.canvas, "width", fmt.tprintf("%vpx", math.round(size.x)))
+	js.set_element_style(w.canvas, "height", fmt.tprintf("%vpx", math.round(size.y)))
+	window_sync_size(ui)
+}
+
+@(private)
+CURSOR_CSS := [Cursor]string {
+	.Auto        = "default",
+	.Default     = "default",
+	.Pointer     = "pointer",
+	.Text        = "text",
+	.Move        = "move",
+	.Not_Allowed = "not-allowed",
+	.Wait        = "wait",
+	.Progress    = "progress",
+	.Crosshair   = "crosshair",
+	.Ew_Resize   = "ew-resize",
+	.Ns_Resize   = "ns-resize",
+	.Nwse_Resize = "nwse-resize",
+	.Nesw_Resize = "nesw-resize",
+	.None        = "none",
+}
+
+@(private)
+window_present :: proc(ui: ^UI) {
+	w := &ui.window
+	if ui.pointer.x >= 0 {
+		c := cursor_at(ui, ui.pointer)
+		if c != w.cursor {
+			w.cursor = c
+			js.set_element_style(w.canvas, "cursor", CURSOR_CSS[c])
+		}
+	}
+	if w.gpu.ready do present_frame(ui)
+}
+
+// `sk.wait` refuses to run in a browser, so this is never reached.
+@(private)
+window_wait :: proc(ui: ^UI) -> bool {
+	return false
+}
+
+@(private)
+window_wake :: proc "contextless" (data: rawptr) {}
+
+@(private)
+window_minimize :: proc(ui: ^UI) {}
+
+@(private)
+window_toggle_maximize :: proc(ui: ^UI) {}
+
+@(private)
+window_clipboard_get :: proc() -> string {
+	return web_clipboard
+}
+
+@(private)
+window_clipboard_set :: proc(text: string) {
+	delete(web_clipboard)
+	web_clipboard = strings.clone(text)
+	skald_clipboard_write(text)
+}
+
+// --- Input ---
+
+@(private)
+web_point :: proc(ui: ^UI, client: [2]i64) -> [2]f32 {
+	r := js.get_bounding_client_rect(ui.window.canvas)
+	return {f32(f64(client.x) - r.x), f32(f64(client.y) - r.y)}
+}
+
+@(private)
+web_mouse_down :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	if e.mouse.button != 0 do return
+	w := &ui.window
+	p := web_point(ui, e.mouse.client)
+	d := p - w.last_press_at
+	if e.timestamp - w.last_press < DOUBLE_CLICK_MS && d.x * d.x + d.y * d.y < 16 {
+		w.clicks += 1
+	} else {
+		w.clicks = 1
+	}
+	w.last_press, w.last_press_at = e.timestamp, p
+	w.pressed = true
+	js.event_prevent_default() // no text selection or focus change on the page
+	pointer_down(ui, p, w.clicks)
+	web_handle_events(ui)
+}
+
+@(private)
+web_mouse_move :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	p := web_point(ui, e.mouse.client)
+	inside := p.x >= 0 && p.y >= 0 && p.x < ui.size.x && p.y < ui.size.y
+	if inside || ui.window.pressed do pointer_move(ui, p)
+}
+
+@(private)
+web_mouse_up :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	if e.mouse.button != 0 || !ui.window.pressed do return
+	ui.window.pressed = false
+	pointer_up(ui, web_point(ui, e.mouse.client))
+	web_handle_events(ui)
+}
+
+@(private)
+web_mouse_out :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	if !ui.window.pressed do pointer_move(ui, {-1, -1})
+}
+
+@(private)
+web_wheel :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	js.event_prevent_default() // the UI scrolls, not the page
+	scale: f64 = 1
+	#partial switch e.wheel.delta_mode {
+	case .Line: scale = WHEEL_STEP
+	case .Page: scale = f64(ui.size.y)
+	}
+	pointer_wheel(ui, web_point(ui, e.mouse.client), {f32(e.wheel.delta.x * scale), f32(e.wheel.delta.y * scale)})
+}
+
+@(private)
+web_key_down :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	k := e.key
+	mods: Mods
+	if k.ctrl || k.meta do mods += {.Ctrl} // Cmd works as the primary modifier on a Mac
+	if k.shift do mods += {.Shift}
+	if k.alt do mods += {.Alt}
+	// Paste comes from the page's paste event (skald.js calls skald_paste),
+	// which has the system clipboard's text.
+	if k.code == "KeyV" && mods == {.Ctrl} do return
+	key := web_key(k.code)
+	if key != .None {
+		// Browser shortcuts (reload, new tab, ...) stay the browser's.
+		shortcut := .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
+		if !shortcut do js.event_prevent_default()
+		key_down(ui, key, mods)
+	}
+	// A printable character types itself (no IME yet).
+	if .Ctrl not_in mods && utf8.rune_count(k.key) == 1 {
+		if r, _ := utf8.decode_rune(transmute([]byte)k.key); r >= 32 && r != 127 {
+			js.event_prevent_default()
+			text_input(ui, k.key)
+		}
+	}
+	web_handle_events(ui)
+}
+
+// The app handles the events of each input event before the next one
+// arrives (as each `wait` round on the desktop): typing "a", Enter, "b"
+// faster than frames come must submit "a", not "ab".
+@(private)
+web_handle_events :: proc(ui: ^UI) {
+	if len(ui.events) > 0 do web_dispatch(ui)
+}
+
+// KeyboardEvent.code (the physical key, so shortcuts work on any layout).
+@(private)
+web_key :: proc(code: string) -> Key {
+	if len(code) == 4 && strings.has_prefix(code, "Key") && code[3] >= 'A' && code[3] <= 'Z' do return Key(int(Key.A) + int(code[3] - 'A'))
+	if len(code) == 6 && strings.has_prefix(code, "Digit") do return Key(int(Key.Num_0) + int(code[5] - '0'))
+	if len(code) >= 2 && code[0] == 'F' {
+		n := 0
+		for c in code[1:] {
+			if c < '0' || c > '9' do return .None
+			n = n * 10 + int(c - '0')
+		}
+		if n >= 1 && n <= 12 do return Key(int(Key.F1) + n - 1)
+	}
+	switch code {
+	case "Enter", "NumpadEnter": return .Enter
+	case "Escape":       return .Escape
+	case "Backspace":    return .Backspace
+	case "Tab":          return .Tab
+	case "Space":        return .Space
+	case "Delete":       return .Delete
+	case "Insert":       return .Insert
+	case "Home":         return .Home
+	case "End":          return .End
+	case "PageUp":       return .Page_Up
+	case "PageDown":     return .Page_Down
+	case "ArrowLeft":    return .Left
+	case "ArrowRight":   return .Right
+	case "ArrowUp":      return .Up
+	case "ArrowDown":    return .Down
+	case "Minus":        return .Minus
+	case "Equal":        return .Equals
+	case "Comma":        return .Comma
+	case "Period":       return .Period
+	case "Slash":        return .Slash
+	case "Semicolon":    return .Semicolon
+	case "Quote":        return .Quote
+	case "Backquote":    return .Backquote
+	case "BracketLeft":  return .Bracket_Left
+	case "BracketRight": return .Bracket_Right
+	case "Backslash":    return .Backslash
+	}
+	return .None
+}
+
+// --- The frame loop ---
+
+@(private)
+web_start :: proc(ui: ^UI) {
+	web_ui = ui
+}
+
+// Called by odin.js on every animation frame.
+@(export)
+step :: proc(dt: f64) -> bool {
+	ui := web_ui
+	if ui == nil do return false
+	defer free_all(context.temp_allocator)
+	web_dispatch(ui)
+	if ui.quit {
+		destroy(ui)
+		web_ui = nil
+		return false
+	}
+	window_present(ui)
+	return true
+}
+
+// What `wait` does between returns, without blocking: brings the UI up to
+// date, runs the commands of a commands file, hands the app its events, and
+// then answers the commands that waited for it.
+@(private)
+web_dispatch :: proc(ui: ^UI) {
+	update(ui)
+	run_step(ui)
+	if len(ui.events) > 0 {
+		ui.app_handle(ui, ui.app, ui.events[:])
+		clear(&ui.events)
+		update(ui)
+	}
+	finish_pending(ui)
+}
+
+// --- The JS bridge (web/skald.js) ---
+
+@(private)
+bridge_input: [dynamic]byte
+
+// A buffer for the next command (or pasted text) of `n` bytes.
+@(export)
+skald_input :: proc "c" (n: i32) -> [^]byte {
+	context = runtime.default_context()
+	resize(&bridge_input, int(n))
+	return raw_data(bridge_input)
+}
+
+// Runs the command in the input buffer and returns its reply's length; the
+// reply is at `skald_reply()`. Input the page delivered since the last frame
+// is handled first, so the command sees the UI as the user does (frames can
+// be far apart: browsers throttle hidden pages). Commands that wait for the
+// app (click, type, ...) are answered after it handled their events, as over
+// the socket.
+@(export)
+skald_run :: proc "c" (n: i32) -> i32 {
+	context = runtime.default_context()
+	defer free_all(context.temp_allocator)
+	ui := web_ui
+	if ui == nil do return 0
+	web_dispatch(ui)
+	line := string(bridge_input[:n])
+	reply, deferred := execute(ui, line, FROM_BRIDGE)
+	if deferred {
+		web_dispatch(ui)
+	} else {
+		deliver(ui, FROM_BRIDGE, reply)
+	}
+	return i32(strings.builder_len(ui.bridge_reply))
+}
+
+@(export)
+skald_reply :: proc "c" () -> [^]byte {
+	if web_ui == nil do return nil
+	return raw_data(web_ui.bridge_reply.buf)
+}
+
+// The page's paste event: the system clipboard's text, pasted like
+// Primary+V.
+@(export)
+skald_paste :: proc "c" (n: i32) {
+	context = runtime.default_context()
+	ui := web_ui
+	if ui == nil do return
+	delete(web_clipboard)
+	web_clipboard = strings.clone(string(bridge_input[:n]))
+	key_down(ui, .V, {PRIMARY_MOD})
+	web_handle_events(ui)
+}

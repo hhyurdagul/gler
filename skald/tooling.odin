@@ -1,3 +1,4 @@
+#+build !js
 package skald
 
 import "core:encoding/json"
@@ -35,14 +36,6 @@ Each app listens on <runtime dir>/skald/APP-PID.sock, readable and writable
 by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
 `
-
-@(private)
-Tool_Mode :: enum u8 {
-	None,
-	Headless, // --headless: no window, socket on
-	Run,
-	Control,  // --control PATH on a normal run
-}
 
 // Applies Skald's command-line options to `cfg`. `ctl` runs the client and
 // exits the process.

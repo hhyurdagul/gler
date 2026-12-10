@@ -2,7 +2,7 @@ package skald
 
 import "core:fmt"
 import "core:mem"
-import "core:os"
+import "core:strings"
 import "core:time"
 import raster "raster"
 
@@ -20,9 +20,18 @@ Config :: struct {
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
 	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
 	titlebar:      Titlebar, // window decorations; zero = Skald draws the title bar
+	canvas:        string, // web: id of the <canvas> the UI draws on; "" = "skald"
 	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
 	no_control:    bool,   // no control socket (see SKALD_CONTROL)
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, --no-control, ctl) from os.args
+}
+
+@(private)
+Tool_Mode :: enum u8 {
+	None,
+	Headless, // --headless: no window, socket on
+	Run,
+	Control,  // --control PATH on a normal run
 }
 
 Dirty :: enum u8 {
@@ -83,6 +92,10 @@ UI :: struct {
 	transitions:    [dynamic]Running_Transition,
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
+	app:            rawptr, // `loop`'s copy of the app value
+	app_size:       int,
+	app_handle:     App_Handler,
+	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
@@ -114,6 +127,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.config.commands = clone(cfg.commands, allocator)
 	ui.config.commands_name = clone(cfg.commands_name, allocator)
 	ui.config.out_dir = clone(cfg.out_dir, allocator)
+	ui.config.canvas = clone(cfg.canvas, allocator)
 	w, h := cfg.size.x, cfg.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
@@ -141,12 +155,12 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.dirty = DIRTY_ALL
 	if ui.config.headless && ui.config.no_control {
 		fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
-		os.exit(2)
+		sys_exit(2)
 	}
 	if !ui.config.no_window && !ui.config.headless && ui.config.commands == "" {
 		if err := window_open(ui); err != "" {
 			fmt.eprintfln("skald: cannot open a window: %s", err)
-			os.exit(1)
+			sys_exit(1)
 		}
 		if ui.config.titlebar == .Skald do titlebar_build(ui)
 	}
@@ -161,7 +175,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 		} else if control_open(ui, ui.config.control) {
 			if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
 		} else if mode != .None {
-			os.exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
+			sys_exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
 		}
 	}
 	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
@@ -210,8 +224,11 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.config.commands)
 	delete(ui.config.commands_name)
 	delete(ui.config.out_dir)
+	delete(ui.config.canvas)
+	if ui.app != nil do mem.free_with_size(ui.app, ui.app_size, ui.allocator)
+	strings.builder_destroy(&ui.bridge_reply)
 	free(ui)
-	if exit_failed do os.exit(1)
+	if exit_failed do sys_exit(1)
 }
 
 // Recomputes every dirty stage. Returns true when anything changed, in which

@@ -24,10 +24,11 @@ and the Vulkan loader in the Nix store).
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style` |
+| `make check` | Type-check every package with `-vet -strict-style`, the core also for `js_wasm32` |
 | `make test` | Run `tests/` |
 | `make counter`, `make todo` | Build `build/counter`, `build/todo` (run without options: they open their window) |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
+| `make web` | Build both examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html` or `index.html?app=todo`; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -48,9 +49,14 @@ Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
 
 ## Layout
 
-- `skald/` public API and core stages, `window.odin` (SDL3), `gpu.odin` +
-  `gpu_wgpu.odin` + `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser;
-  `skald/raster/` CPU rasterizer.
+- `skald/` public API and core stages, `window.odin` + `gpu_native.odin`
+  (desktop, SDL3), `web.odin` (browser), `gpu.odin` + `gpu_wgpu.odin` +
+  `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser; `skald/raster/` CPU
+  rasterizer. Files, process and args go through `sys_*` procs
+  (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core builds
+  for `js_wasm32`.
+- `web/` the page, `skald.js` (loader, `window.skald.run` bridge) and the
+  kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts (embedded with `#load`).
 
@@ -78,6 +84,11 @@ Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
 - To look at a real window on niri:
   `niri msg action screenshot-window --id ID --path ABS.png` (ids from
   `niri msg --json windows`; it also replaces the clipboard).
+- In a browser, drive a web build with `window.skald.run("click #inc")`
+  (same JSON replies as `ctl`). Headless Chromium on NixOS needs
+  `env -u LD_LIBRARY_PATH chromium --headless=new --enable-unsafe-webgpu
+  --enable-unsafe-swiftshader --use-angle=swiftshader`, or WebGPU canvases
+  stay blank in screenshots.
 
 ## Odin notes (dev-2026-12, verify against `$(odin root)` when unsure)
 

@@ -13,10 +13,14 @@ Msg :: enum {
 
 STYLE :: #load("counter.css", string)
 
+App :: struct {
+	label: sk.Node,
+	dec:   sk.Node,
+	count: int,
+}
+
 main :: proc() {
 	ui := sk.create({title = "Counter", size = {360, 220}})
-	defer sk.destroy(ui)
-
 	sk.add_stylesheet(ui, "counter.css", STYLE)
 
 	// Build the tree once (declarative)...
@@ -29,24 +33,20 @@ main :: proc() {
 		sk.button(id = "reset", text = "Reset", class = "ghost", on_click = Msg.Reset),
 	}))
 
-	// ...then change it through handles (retained).
-	label := sk.find(ui, "count")
-	dec := sk.find(ui, "dec")
-	sk.set_disabled(ui, dec, true)
-
-	count := 0
-	for sk.wait(ui) {
-		defer free_all(context.temp_allocator)
-
-		for ev in sk.poll(ui) {
+	// ...then change it through handles (retained). `loop` runs on the
+	// desktop and in the browser alike, and destroys the UI when it ends.
+	app := App{label = sk.find(ui, "count"), dec = sk.find(ui, "dec")}
+	sk.set_disabled(ui, app.dec, true)
+	sk.loop(ui, app, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+		for ev in events {
 			msg := sk.action(ev, Msg) or_continue
 			switch msg {
-			case .Decrement: count -= 1
-			case .Increment: count += 1
-			case .Reset:     count = 0
+			case .Decrement: app.count -= 1
+			case .Increment: app.count += 1
+			case .Reset:     app.count = 0
 			}
-			sk.set_text(ui, label, fmt.tprint(count))
-			sk.set_disabled(ui, dec, count == 0)
+			sk.set_text(ui, app.label, fmt.tprint(app.count))
+			sk.set_disabled(ui, app.dec, app.count == 0)
 		}
-	}
+	})
 }

@@ -2,7 +2,6 @@ package skald
 
 import "base:runtime"
 import "core:math"
-import "core:os"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
 
@@ -406,5 +405,5 @@ screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, 
 screenshot :: proc(ui: ^UI, path: string, node := Node{}) -> bool {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	data, ok := screenshot_png(ui, node, context.temp_allocator)
-	return ok && os.write_entire_file(path, data) == nil
+	return ok && sys_write_file(path, data) == ""
 }

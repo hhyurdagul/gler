@@ -5,7 +5,6 @@ import img "core:image"
 import _ "core:image/jpeg"
 import "core:mem"
 import _ "core:image/png"
-import "core:os"
 import raster "raster"
 
 // Images: `image(src)` shows a PNG or JPEG. `src` is a name given to
@@ -42,13 +41,8 @@ image_size :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]int {
 lookup_image :: proc(ui: ^UI, src: string) -> ^raster.Image {
 	if p, ok := ui.images[src]; ok do return p
 	slot := image_slot(ui, src)
-	data, rerr := os.read_entire_file(src, context.temp_allocator)
-	err: string
-	if rerr != nil {
-		err = fmt.tprintf("cannot read the file (%v)", rerr)
-	} else {
-		slot^, err = decode_image(data, ui.allocator)
-	}
+	data, err := sys_read_file(src, context.temp_allocator)
+	if err == "" do slot^, err = decode_image(data, ui.allocator)
 	if err != "" && !ui.config.quiet do fmt.eprintfln("skald: image %q: %s", src, err)
 	return slot
 }

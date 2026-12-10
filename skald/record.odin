@@ -2,7 +2,6 @@ package skald
 
 import "core:fmt"
 import "core:math"
-import "core:os"
 import "core:strings"
 
 // Recording: what a person does in the window, and the input commands an
@@ -15,7 +14,7 @@ import "core:strings"
 @(private)
 Recording :: struct {
 	path:     string, // absolute, owned
-	file:     ^os.File,
+	file:     Sys_File,
 	commands: int,
 	merging:  Record_Merge,
 	typed:    strings.Builder,
@@ -44,15 +43,15 @@ DRAG_THRESHOLD :: 3 // px the pointer moves while held before a click becomes a 
 // Returns an error message, "" on success.
 start_recording :: proc(ui: ^UI, path: string) -> string {
 	if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
-	f, err := os.create(path)
-	if err != nil do return fmt.tprintf("cannot write %s: %v", path, err)
+	f, err := sys_create(path)
+	if err != "" do return err
 	r := new(Recording, ui.allocator)
 	r.path = strings.clone(absolute(path), ui.allocator)
 	r.file = f
 	r.typed = strings.builder_make(ui.allocator)
 	r.keys = strings.builder_make(ui.allocator)
 	ui.recording = r
-	os.write_string(f, "# Recorded by skald; replay with: APP run FILE\n")
+	sys_append(f, "# Recorded by skald; replay with: APP run FILE\n")
 	record_size(ui)
 	return ""
 }
@@ -63,7 +62,7 @@ stop_recording :: proc(ui: ^UI) -> (path: string, commands: int) {
 	r := ui.recording
 	if r == nil do return "", 0
 	record_flush(ui)
-	os.close(r.file)
+	sys_close(r.file)
 	path = strings.clone(r.path, context.temp_allocator)
 	commands = r.commands
 	delete(r.path, ui.allocator)
@@ -83,8 +82,8 @@ record_line :: proc(ui: ^UI, line: string) {
 
 @(private)
 write_record_line :: proc(r: ^Recording, line: string) {
-	os.write_string(r.file, line)
-	os.write_string(r.file, "\n")
+	sys_append(r.file, line)
+	sys_append(r.file, "\n")
 	r.commands += 1
 }
 

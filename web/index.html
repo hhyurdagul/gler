@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skald</title>
+<style>
+	html, body { margin: 0; height: 100%; overflow: hidden; background: #101216; }
+	#skald { display: block; width: 100vw; height: 100vh; outline: none; }
+	#error { position: fixed; inset: 0; margin: 0; padding: 24px; color: #f88; font: 14px monospace; white-space: pre-wrap; }
+</style>
+</head>
+<body>
+<canvas id="skald"></canvas>
+<script src="odin.js"></script>
+<script src="wgpu.js"></script>
+<script src="skald.js"></script>
+<script>
+	// ?app=todo loads todo.wasm; counter by default.
+	const app = new URLSearchParams(location.search).get("app") || "counter";
+	document.title = app;
+	if (!navigator.gpu) {
+		document.body.insertAdjacentHTML("beforeend", "<pre id=error>This browser has no WebGPU.</pre>");
+	} else {
+		runSkald(app + ".wasm").catch((e) => {
+			document.body.insertAdjacentHTML("beforeend", "<pre id=error></pre>");
+			document.getElementById("error").textContent = String(e);
+		});
+	}
+</script>
+</body>
+</html>

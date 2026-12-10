@@ -31,7 +31,6 @@ App :: struct {
 
 main :: proc() {
 	ui := sk.create({title = "Todo", size = {420, 480}})
-	defer sk.destroy(ui)
 	sk.add_stylesheet(ui, "todo.css", STYLE)
 
 	sk.mount(ui, sk.col(id = "root", children = {
@@ -55,43 +54,42 @@ main :: proc() {
 		filter = sk.find(ui, "filter"),
 	}
 	sk.focus(ui, app.entry)
+	sk.loop(ui, app, handle)
+}
 
-	for sk.wait(ui) {
-		defer free_all(context.temp_allocator)
-
-		for ev in sk.poll(ui) {
-			switch ev.kind {
-			case .Change:
-				if ev.node == app.entry {
-					sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")
-				} else if ev.node == app.filter {
-					apply_filter(&app)
-				} else { // an item's checkbox
-					row, _ := sk.parent(ui, ev.node)
-					sk.set_class(ui, row, "completed", sk.checked(ui, ev.node))
-					apply_filter(&app)
-				}
-			case .Submit:
-				add_item(&app)
-			case .Action:
-				msg := sk.action(ev, Msg) or_continue
-				switch msg {
-				case .Add:
-					add_item(&app)
-				case .Remove:
-					row, _ := sk.parent(ui, ev.node)
-					sk.remove(ui, row)
-				}
-			case .Key:
-				if sk.is_key(ev, .Escape) {
-					sk.set_text(ui, app.entry, "")
-					sk.set_disabled(ui, app.add, true)
-				}
+handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
+	for ev in events {
+		switch ev.kind {
+		case .Change:
+			if ev.node == app.entry {
+				sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")
+			} else if ev.node == app.filter {
+				apply_filter(app)
+			} else { // an item's checkbox
+				row, _ := sk.parent(ui, ev.node)
+				sk.set_class(ui, row, "completed", sk.checked(ui, ev.node))
+				apply_filter(app)
+			}
+		case .Submit:
+			add_item(app)
+		case .Action:
+			msg := sk.action(ev, Msg) or_continue
+			switch msg {
+			case .Add:
+				add_item(app)
+			case .Remove:
+				row, _ := sk.parent(ui, ev.node)
+				sk.remove(ui, row)
+			}
+		case .Key:
+			if sk.is_key(ev, .Escape) {
+				sk.set_text(ui, app.entry, "")
+				sk.set_disabled(ui, app.add, true)
 			}
 		}
-		n := len(sk.children(ui, app.items))
-		sk.set_text(ui, app.count, fmt.tprintf("%d item%s", n, "" if n == 1 else "s"))
 	}
+	n := len(sk.children(ui, app.items))
+	sk.set_text(ui, app.count, fmt.tprintf("%d item%s", n, "" if n == 1 else "s"))
 }
 
 add_item :: proc(app: ^App) {
