@@ -59,6 +59,9 @@ Gpu :: struct {
 	transient:     [dynamic]wgpu.BindGroup,
 	layer_size:    [2]u32,
 	allocator:     runtime.Allocator,
+	// The last window frame submitted (desktop): the next one waits for it.
+	in_flight:     wgpu.SubmissionIndex,
+	has_in_flight: bool,
 }
 
 // A texture and its view; `group` binds it (and the backdrop) as group 1.
@@ -475,6 +478,17 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 // be reconfigured (the caller redraws next time).
 @(private)
 gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd) -> bool {
+	// One frame in flight: Mailbox presents never block, so without this a
+	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
+	// than the GPU draws them and the screen falls behind. Waiting here lets
+	// the input that arrives meanwhile go into the next frame. Browsers pace
+	// frames themselves.
+	when ODIN_OS != .JS {
+		if g.has_in_flight {
+			wgpu.DevicePoll(g.device, true, &g.in_flight)
+			g.has_in_flight = false
+		}
+	}
 	st := wgpu.SurfaceGetCurrentTexture(g.surface)
 	switch st.status {
 	case .SuccessOptimal, .SuccessSuboptimal:
@@ -493,7 +507,12 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd) -> bool {
 	defer wgpu.TextureViewRelease(view)
 	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view)
 	defer wgpu.CommandBufferRelease(cmd)
-	wgpu.QueueSubmit(g.queue, {cmd})
+	when ODIN_OS != .JS {
+		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})
+		g.has_in_flight = true
+	} else {
+		wgpu.QueueSubmit(g.queue, {cmd})
+	}
 	wgpu.SurfacePresent(g.surface)
 	return true
 }

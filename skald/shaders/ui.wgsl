@@ -585,10 +585,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	let k = select(0.0, inverseSqrt(det), det > 0.0);
 	if (f.kind == 11u) {
 		// A polygon: its edges are float bits in the image atlas, one float
-		// per texel from stroke.xy; has_border = count << 1 | even-odd. As
-		// raster.polygon_coverage: winding, then a ramp by edge distance.
+		// per texel from stroke.xy, relative to its origin stroke.zw (so a
+		// scrolled shape keeps its atlas entry); has_border = count << 1 |
+		// even-odd. As raster.polygon_coverage: winding, then a ramp by edge
+		// distance.
 		let n = i32(f.has_border >> 1u);
 		let origin = vec2i(f.stroke.xy);
+		let q = lp - f.stroke.zw;
 		var winding = 0;
 		var dmin = 1e9;
 		for (var e = 0; e < n; e++) {
@@ -598,15 +601,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let l = dot(ab, ab);
 			var tt = 0.0;
 			if (l > 0.0) {
-				tt = clamp(dot(lp - a, ab) / l, 0.0, 1.0);
+				tt = clamp(dot(q - a, ab) / l, 0.0, 1.0);
 			}
-			dmin = min(dmin, length(lp - (a + ab * tt)));
-			let cr = ab.x * (lp.y - a.y) - ab.y * (lp.x - a.x);
-			if (a.y <= lp.y) {
-				if (b.y > lp.y && cr > 0.0) {
+			dmin = min(dmin, length(q - (a + ab * tt)));
+			let cr = ab.x * (q.y - a.y) - ab.y * (q.x - a.x);
+			if (a.y <= q.y) {
+				if (b.y > q.y && cr > 0.0) {
 					winding += 1;
 				}
-			} else if (b.y <= lp.y && cr < 0.0) {
+			} else if (b.y <= q.y && cr < 0.0) {
 				winding -= 1;
 			}
 		}

@@ -127,7 +127,9 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 #grad { width: 120px; height: 40px; border-radius: 8px; border: 3px solid #f0c040; background: repeating-linear-gradient(30deg, #c33 0 6px, #fff 6px 12px), radial-gradient(circle at 20% 30%, #fff, #36c) padding-box }
 #cone { width: 40px; height: 40px; border-radius: 20px; background: conic-gradient(from 30deg, red, blue 40%, lime 40% 70%, red) }
 #dots { width: 60px; height: 30px; background: radial-gradient(circle, #36c 40%, transparent 42%) 0 0 / 12px 12px space #eef }
-`, {420, 520})
+#shapes { height: 50px; width: 120px; overflow: auto; flex-shrink: 0 }
+.star { width: 40px; height: 40px; flex-shrink: 0; margin-left: 0.37px; background: #f0c040; clip-path: polygon(50% 0, 61% 35%, 98% 35%, 68% 57%, 79% 91%, 50% 70%, 21% 91%, 32% 57%, 2% 35%, 39% 35%) }
+`, {420, 600})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.col(id = "card"),
@@ -140,7 +142,11 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.col(id = "grad"),
 		sk.col(id = "cone"),
 		sk.col(id = "dots"),
+		// Polygons scrolled to a fractional offset (edges relative to the shape).
+		sk.col(id = "shapes", children = {sk.col(class = "star"), sk.col(class = "star")}),
 	}))
+	shapes := sk.rect(ui, sk.find(ui, "shapes"))
+	sk.pointer_wheel(ui, {shapes.x + 10, shapes.y + 10}, {0, 17.5})
 	// Rows cut by the list's rounded, rotated edges (nested clip with the input's).
 	list := sk.rect(ui, sk.find(ui, "list"))
 	sk.pointer_wheel(ui, {list.x + list.w / 2, list.y + list.h / 2}, {0, 13})

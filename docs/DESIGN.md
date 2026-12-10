@@ -612,7 +612,18 @@ size. Outlines are border-only rects painted after the node's children.
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. Present mode Mailbox when available (presenting
   never blocks, and a window the compositor hides still shows the latest
-  frame once visible), else FIFO; frames are drawn only when something changed.
+  frame once visible), else FIFO; frames are drawn only when something
+  changed. On the desktop one frame is in flight: `gpu_present` waits for
+  the previous submission first, so a burst of input (a touchpad, a
+  free-spinning wheel) cannot queue frames faster than the GPU draws them;
+  the input that arrives meanwhile goes into the next frame.
+- Polygons (clip-path shapes) send their edges as a row of float texels,
+  relative to the shape's origin (rounded to 1/64 px), so a scrolled shape
+  keeps its atlas entry. A plain box cut by a polygon (an icon: one fill, no
+  border or radii, the shape inside the box) paints as that polygon in the
+  box's color instead of a masked group (`end_group`): a group costs the GPU
+  a layer clear, a mask pass and a composite. The music player's frame went
+  from 102 GPU operations (4.2 ms median at 1.8x) to 10 (1.5 ms).
 - Both renderers composite a box's fill and border before blending, so the
   seam between them has no background bleed. A border whose sides differ in
   color or style (`raster/border.odin`; GPU kind 7, side colors packed RGBA8

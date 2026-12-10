@@ -270,3 +270,27 @@ clip_path_and_mask_errors :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A plain box cut by a polygon paints as the polygon in the box's color,
+// keeping the box's opacity (paint folds the group away); a box whose
+// shape reaches past it, or with a border, keeps the group.
+@(test)
+mask_clip_path_icon_keeps_opacity :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		#root { padding: 10px; gap: 10px; background: #000 }
+		.icon { width: 40px; height: 40px; flex-shrink: 0; background: #ff0000; opacity: 0.5; clip-path: polygon(0 0, 100% 0, 0 100%) }
+		.wide { width: 40px; height: 40px; flex-shrink: 0; background: #00ff00; border: 2px solid #0000ff; clip-path: polygon(0 0, 100% 0, 0 100%) }
+	`, {100, 120})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "icon", id = "a"), sk.col(class = "wide", id = "b")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	a := sk.rect(ui, sk.find(ui, "a"))
+	in_a := raster.pixel(&c, int(a.x + 5), int(a.y + 5))
+	testing.expectf(t, abs(int(in_a[0]) - 128) <= 2 && in_a[1] == 0 && in_a[2] == 0, "inside the shape: half red over black, got %v", in_a)
+	out_a := raster.pixel(&c, int(a.x + a.w - 5), int(a.y + a.h - 5))
+	testing.expect_value(t, out_a, [4]u8{0, 0, 0, 255})
+	b := sk.rect(ui, sk.find(ui, "b"))
+	testing.expect_value(t, raster.pixel(&c, int(b.x + 1), int(b.y + 10)), [4]u8{0, 0, 255, 255}) // its border, inside the shape
+	testing.expect_value(t, raster.pixel(&c, int(b.x + b.w - 5), int(b.y + b.h - 5)), [4]u8{0, 0, 0, 255})
+}

@@ -393,9 +393,15 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			n := len(d.edges)
 			if n < 2 || d.opacity <= 0 || d.color[3] == 0 do continue
 			// Its edges (x0 y0 x1 y1) as float bits, one per texel, an image
-			// keyed by its contents (the same shape keeps its place).
+			// keyed by its contents. They are relative to the shape's bounds
+			// and rounded to 1/64 px, so a shape that only moved (scrolled)
+			// keeps its place instead of taking a new slot every frame.
+			b := raster.edges_bounds(d.edges)
 			texels := make([][4]u8, 4 * n, context.temp_allocator)
-			for e, k in d.edges do for v, j in e do texels[4 * k + j] = transmute([4]u8)v
+			for e, k in d.edges {
+				rel := e - {b.x, b.y, b.x, b.y}
+				for v, j in rel do texels[4 * k + j] = transmute([4]u8)(math.round(v * 64) / 64)
+			}
 			key := rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
 			slot, placed := images.slots[key]
 			if !placed {
@@ -408,11 +414,10 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				slot = pos
 				append(image_uploads, Image_Upload{pos.x, pos.y, i32(4 * n), 1, texels})
 			}
-			b := raster.edges_bounds(d.edges)
 			append(out, Gpu_Instance {
 				rect = {b.x - 1, b.y - 1, b.w + 2, b.h + 2},
 				fill = raster.premultiply(d.color, d.opacity),
-				stroke = {f32(slot.x), f32(slot.y), 0, 0},
+				stroke = {f32(slot.x), f32(slot.y), b.x, b.y},
 				clip = clip,
 				kind = GPU_KIND_POLYGON,
 				has_border = u32(n) << 1 | (1 if d.evenodd else 0),

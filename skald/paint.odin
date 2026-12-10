@@ -200,10 +200,28 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 }
 
 // Closes the group opened at out[at]. A single thing drawn in it takes the
-// group's opacity itself (nothing in it can overlap); an empty one goes.
+// group's opacity itself (nothing in it can overlap); an empty one goes. A
+// plain box cut by a polygon (clip-path icons) becomes that polygon in the
+// box's color: a group costs the GPU a layer, a mask pass and a composite.
 @(private)
 end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
 	g := out[at].(Draw_Group)
+	if g.filters == nil && g.blend == .Normal && len(out) == at + 4 {
+		r, is_rect := out[at + 1].(Draw_Rect)
+		_, is_mask := out[at + 2].(Draw_Mask)
+		p, is_poly := out[at + 3].(Draw_Polygon)
+		if is_rect && is_mask && is_poly && r.radii == {} && r.border == {} && p.opacity == 1 && p.color == {255, 255, 255, 255} {
+			b := raster.edges_bounds(p.edges)
+			EPS :: 0.01
+			if b.x >= r.rect.x - EPS && b.y >= r.rect.y - EPS && b.x + b.w <= r.rect.x + r.rect.w + EPS && b.y + b.h <= r.rect.y + r.rect.h + EPS {
+				p.color = r.fill
+				p.opacity = r.opacity * g.opacity
+				resize(out, at)
+				append(out, p)
+				return
+			}
+		}
+	}
 	drawn, only, nested := 0, -1, false
 	for cmd, k in out[at + 1:] {
 		#partial switch _ in cmd {
@@ -236,6 +254,7 @@ fade :: proc(cmd: ^Draw_Cmd, o: f32) {
 	case Draw_Image:    d.opacity *= o
 	case Draw_Shadow:   d.opacity *= o
 	case Draw_Gradient: d.opacity *= o
+	case Draw_Polygon:  d.opacity *= o
 	}
 }
 
