@@ -251,6 +251,7 @@ Value :: union {
 	Transform_List, // transform
 	Length_Pair,    // translate, scale (numbers as Px), transform-origin
 	Bg_Ref,         // background-* lists
+	Cursor_Value,   // cursor with url() images
 }
 
 // A box-shadow list as written: lengths still in their units.
@@ -362,24 +363,40 @@ OBJECT_FIT_OPTIONS := []Keyword_Option {
 CURSOR_OPTIONS := []Keyword_Option {
 	{"auto", u8(Cursor.Auto)},
 	{"default", u8(Cursor.Default)},
-	{"pointer", u8(Cursor.Pointer)},
-	{"text", u8(Cursor.Text)},
-	{"move", u8(Cursor.Move)},
-	{"not-allowed", u8(Cursor.Not_Allowed)},
-	{"wait", u8(Cursor.Wait)},
-	{"progress", u8(Cursor.Progress)},
-	{"crosshair", u8(Cursor.Crosshair)},
-	{"ew-resize", u8(Cursor.Ew_Resize)},
-	{"col-resize", u8(Cursor.Ew_Resize)},
-	{"e-resize", u8(Cursor.Ew_Resize)},
-	{"w-resize", u8(Cursor.Ew_Resize)},
-	{"ns-resize", u8(Cursor.Ns_Resize)},
-	{"row-resize", u8(Cursor.Ns_Resize)},
-	{"n-resize", u8(Cursor.Ns_Resize)},
-	{"s-resize", u8(Cursor.Ns_Resize)},
-	{"nwse-resize", u8(Cursor.Nwse_Resize)},
-	{"nesw-resize", u8(Cursor.Nesw_Resize)},
 	{"none", u8(Cursor.None)},
+	{"context-menu", u8(Cursor.Context_Menu)},
+	{"help", u8(Cursor.Help)},
+	{"pointer", u8(Cursor.Pointer)},
+	{"progress", u8(Cursor.Progress)},
+	{"wait", u8(Cursor.Wait)},
+	{"cell", u8(Cursor.Cell)},
+	{"crosshair", u8(Cursor.Crosshair)},
+	{"text", u8(Cursor.Text)},
+	{"vertical-text", u8(Cursor.Vertical_Text)},
+	{"alias", u8(Cursor.Alias)},
+	{"copy", u8(Cursor.Copy)},
+	{"move", u8(Cursor.Move)},
+	{"no-drop", u8(Cursor.No_Drop)},
+	{"not-allowed", u8(Cursor.Not_Allowed)},
+	{"grab", u8(Cursor.Grab)},
+	{"grabbing", u8(Cursor.Grabbing)},
+	{"all-scroll", u8(Cursor.All_Scroll)},
+	{"col-resize", u8(Cursor.Col_Resize)},
+	{"row-resize", u8(Cursor.Row_Resize)},
+	{"n-resize", u8(Cursor.N_Resize)},
+	{"e-resize", u8(Cursor.E_Resize)},
+	{"s-resize", u8(Cursor.S_Resize)},
+	{"w-resize", u8(Cursor.W_Resize)},
+	{"ne-resize", u8(Cursor.Ne_Resize)},
+	{"nw-resize", u8(Cursor.Nw_Resize)},
+	{"se-resize", u8(Cursor.Se_Resize)},
+	{"sw-resize", u8(Cursor.Sw_Resize)},
+	{"ew-resize", u8(Cursor.Ew_Resize)},
+	{"ns-resize", u8(Cursor.Ns_Resize)},
+	{"nesw-resize", u8(Cursor.Nesw_Resize)},
+	{"nwse-resize", u8(Cursor.Nwse_Resize)},
+	{"zoom-in", u8(Cursor.Zoom_In)},
+	{"zoom-out", u8(Cursor.Zoom_Out)},
 }
 @(private)
 SCROLLBAR_WIDTH_OPTIONS := []Keyword_Option{{"auto", u8(Scrollbar_Width.Auto)}, {"thin", u8(Scrollbar_Width.Thin)}, {"none", u8(Scrollbar_Width.None)}}
@@ -773,6 +790,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "background", "background-image", "background-size", "background-position", "background-repeat",
 	     "background-origin", "background-clip", "background-attachment":
 		return parse_background(ui, name, comps, out)
+	case "cursor":
+		return parse_cursor(ui, comps, out)
 	}
 
 	prop := longhands[0]
@@ -792,7 +811,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
 	case .Object_Fit:      v, err = parse_keyword(c, name, OBJECT_FIT_OPTIONS)
-	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
 	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
 	case .Visibility:      v, err = parse_keyword(c, name, VISIBILITY_OPTIONS)
 	case .Text_Overflow:   v, err = parse_keyword(c, name, TEXT_OVERFLOW_OPTIONS)
@@ -896,8 +914,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
 	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
 	     .Background_Image, .Background_Size, .Background_Position, .Background_Repeat,
-	     .Background_Origin, .Background_Clip, .Background_Attachment:
-		// Lists: parse_transition and parse_box_shadow, above, take them by name.
+	     .Background_Origin, .Background_Clip, .Background_Attachment, .Cursor:
+		// Lists and url()s: parsed by name above.
 	}
 	if err != "" do return err
 	append(out, Prop_Value{prop, v})
@@ -1305,7 +1323,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.user_select = parent.user_select
 		s.white_space = parent.white_space
 		s.overflow_wrap = parent.overflow_wrap
-		s.cursor = parent.cursor
+		s.cursor, s.cursor_image = parent.cursor, parent.cursor_image
 		s.scrollbar_thumb = parent.scrollbar_thumb
 		s.scrollbar_track = parent.scrollbar_track
 		s.visibility = parent.visibility
@@ -1429,7 +1447,12 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Overflow_Y:                 s.overflow[1] = Overflow(v.(Keyword))
 	case .White_Space:                s.white_space = White_Space(v.(Keyword))
 	case .Overflow_Wrap:              s.overflow_wrap = Overflow_Wrap(v.(Keyword))
-	case .Cursor:                     s.cursor = Cursor(v.(Keyword))
+	case .Cursor:
+		switch x in v {
+		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref:
+			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
+		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
 	case .Transition_Property:        s.transition_property = v.(Anim_Ref)
 	case .Transition_Duration:        s.transition_duration = v.(Anim_Ref)
@@ -1458,7 +1481,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -1534,7 +1557,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value:
 		}
 	}
 }
@@ -1595,7 +1618,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Overflow_Y:                 dst.overflow[1] = src.overflow[1]
 	case .White_Space:                dst.white_space = src.white_space
 	case .Overflow_Wrap:              dst.overflow_wrap = src.overflow_wrap
-	case .Cursor:                     dst.cursor = src.cursor
+	case .Cursor:                     dst.cursor, dst.cursor_image = src.cursor, src.cursor_image
 	case .Scrollbar_Width:            dst.scrollbar_width = src.scrollbar_width
 	case .Scrollbar_Thumb:            dst.scrollbar_thumb = src.scrollbar_thumb
 	case .Scrollbar_Track:            dst.scrollbar_track = src.scrollbar_track

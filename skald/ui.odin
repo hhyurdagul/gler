@@ -96,6 +96,7 @@ UI :: struct {
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
+	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
@@ -229,6 +230,7 @@ destroy :: proc(ui: ^UI) {
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)
+	cursor_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)

@@ -2,11 +2,13 @@
 package skald
 
 import "base:runtime"
+import "core:encoding/base64"
 import "core:fmt"
 import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
 import js "core:sys/wasm/js"
+import raster "raster"
 import "vendor:wgpu"
 
 // The browser: the UI draws on a <canvas> (id "skald", or Config.canvas)
@@ -37,6 +39,8 @@ Window :: struct {
 	presented_hash:  u64, // of the draw list on screen: an identical one is not drawn again
 	needs_redraw:    bool,
 	cursor:          Cursor,
+	cursor_ref:      Cursor_Ref, // its images (0: none loaded)
+	cursor_urls:     map[Cursor_Ref]string, // cursor images as PNG data: URLs
 	pressed:         bool, // the left button is down (moves and releases follow it off the canvas)
 	last_press:      f64,  // ms, for counting clicks
 	last_press_at:   [2]f32,
@@ -167,31 +171,28 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 }
 
 @(private)
-CURSOR_CSS := [Cursor]string {
-	.Auto        = "default",
-	.Default     = "default",
-	.Pointer     = "pointer",
-	.Text        = "text",
-	.Move        = "move",
-	.Not_Allowed = "not-allowed",
-	.Wait        = "wait",
-	.Progress    = "progress",
-	.Crosshair   = "crosshair",
-	.Ew_Resize   = "ew-resize",
-	.Ns_Resize   = "ns-resize",
-	.Nwse_Resize = "nwse-resize",
-	.Nesw_Resize = "nesw-resize",
-	.None        = "none",
-}
-
-@(private)
 window_present :: proc(ui: ^UI) {
 	w := &ui.window
 	if ui.pointer.x >= 0 {
-		c := cursor_at(ui, ui.pointer)
-		if c != w.cursor {
-			w.cursor = c
-			js.set_element_style(w.canvas, "cursor", CURSOR_CSS[c])
+		c, ref := cursor_spec_at(ui, ui.pointer)
+		img, _, hot, has_img := cursor_image(ui, ref)
+		if !has_img do ref = 0
+		if c != w.cursor || ref != w.cursor_ref {
+			w.cursor, w.cursor_ref = c, ref
+			value := CURSOR_NAMES[c] if c != .Auto else "default"
+			if has_img {
+				url, made := w.cursor_urls[ref]
+				if !made {
+					canvas := raster.Canvas{w = img.w, h = img.h, pixels = img.pixels}
+					if png, ok := raster.encode_png(&canvas, context.temp_allocator); ok {
+						url = strings.concatenate({"data:image/png;base64,", base64.encode(png, allocator = context.temp_allocator)}, ui.allocator)
+					}
+					if w.cursor_urls == nil do w.cursor_urls = make(map[Cursor_Ref]string, ui.allocator)
+					w.cursor_urls[ref] = url
+				}
+				if url != "" do value = fmt.tprintf("url(%s) %d %d, %s", url, hot.x, hot.y, value)
+			}
+			js.set_element_style(w.canvas, "cursor", value)
 		}
 	}
 	if w.gpu.ready do present_frame(ui)

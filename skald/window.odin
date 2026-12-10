@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
+import raster "raster"
 import SDL "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
@@ -26,7 +27,9 @@ Window :: struct {
 	text_input_on:   bool,
 	ime_area:        [5]i32, // last input area and cursor sent to the IME
 	cursor:          Cursor, // shown now (Auto = not set yet)
+	cursor_ref:      Cursor_Ref, // ...and its images (0: none loaded)
 	cursors:         [Cursor]^SDL.Cursor, // system cursors, created on first use
+	image_cursors:   map[Cursor_Ref]^SDL.Cursor, // cursor url() images, created on first use
 }
 
 @(private)
@@ -64,6 +67,8 @@ window_close :: proc(ui: ^UI) {
 	if w.handle == nil do return
 	gpu_destroy(&w.gpu)
 	for c in w.cursors do if c != nil do SDL.DestroyCursor(c)
+	for _, c in w.image_cursors do if c != nil do SDL.DestroyCursor(c)
+	delete(w.image_cursors)
 	SDL.DestroyWindow(w.handle)
 	SDL.Quit()
 	w^ = {}
@@ -105,31 +110,99 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 window_sync_cursor :: proc(ui: ^UI) {
 	w := &ui.window
 	if ui.pointer.x < 0 do return // outside the window
-	c := cursor_at(ui, ui.pointer)
-	if c == w.cursor do return
-	w.cursor = c
+	c, ref := cursor_spec_at(ui, ui.pointer)
+	img, _, hot, has_img := cursor_image(ui, ref)
+	if !has_img do ref = 0
+	if c == w.cursor && ref == w.cursor_ref do return
+	w.cursor, w.cursor_ref = c, ref
+	if has_img {
+		cur, made := w.image_cursors[ref]
+		if !made {
+			cur = image_cursor(img, hot, w.scale)
+			if w.image_cursors == nil do w.image_cursors = make(map[Cursor_Ref]^SDL.Cursor, ui.allocator)
+			w.image_cursors[ref] = cur
+		}
+		if cur != nil {
+			_ = SDL.SetCursor(cur)
+			_ = SDL.ShowCursor()
+			return
+		}
+	}
 	if c == .None {
 		_ = SDL.HideCursor()
 		return
 	}
-	system: SDL.SystemCursor
-	#partial switch c {
-	case .Pointer:     system = .POINTER
-	case .Text:        system = .TEXT
-	case .Move:        system = .MOVE
-	case .Not_Allowed: system = .NOT_ALLOWED
-	case .Wait:        system = .WAIT
-	case .Progress:    system = .PROGRESS
-	case .Crosshair:   system = .CROSSHAIR
-	case .Ew_Resize:   system = .EW_RESIZE
-	case .Ns_Resize:   system = .NS_RESIZE
-	case .Nwse_Resize: system = .NWSE_RESIZE
-	case .Nesw_Resize: system = .NESW_RESIZE
-	case:              system = .DEFAULT
-	}
-	if w.cursors[c] == nil do w.cursors[c] = SDL.CreateSystemCursor(system)
+	if w.cursors[c] == nil do w.cursors[c] = SDL.CreateSystemCursor(SYSTEM_CURSORS[c])
 	_ = SDL.SetCursor(w.cursors[c])
 	_ = SDL.ShowCursor()
+}
+
+// The system cursor for each keyword (the closest one SDL has).
+@(private)
+SYSTEM_CURSORS := [Cursor]SDL.SystemCursor {
+	.Auto          = .DEFAULT,
+	.Default       = .DEFAULT,
+	.None          = .DEFAULT,
+	.Context_Menu  = .DEFAULT,
+	.Help          = .DEFAULT,
+	.Pointer       = .POINTER,
+	.Progress      = .PROGRESS,
+	.Wait          = .WAIT,
+	.Cell          = .CROSSHAIR,
+	.Crosshair     = .CROSSHAIR,
+	.Text          = .TEXT,
+	.Vertical_Text = .TEXT,
+	.Alias         = .DEFAULT,
+	.Copy          = .DEFAULT,
+	.Move          = .MOVE,
+	.No_Drop       = .NOT_ALLOWED,
+	.Not_Allowed   = .NOT_ALLOWED,
+	.Grab          = .MOVE,
+	.Grabbing      = .MOVE,
+	.All_Scroll    = .MOVE,
+	.Col_Resize    = .EW_RESIZE,
+	.Row_Resize    = .NS_RESIZE,
+	.N_Resize      = .N_RESIZE,
+	.E_Resize      = .E_RESIZE,
+	.S_Resize      = .S_RESIZE,
+	.W_Resize      = .W_RESIZE,
+	.Ne_Resize     = .NE_RESIZE,
+	.Nw_Resize     = .NW_RESIZE,
+	.Se_Resize     = .SE_RESIZE,
+	.Sw_Resize     = .SW_RESIZE,
+	.Ew_Resize     = .EW_RESIZE,
+	.Ns_Resize     = .NS_RESIZE,
+	.Nesw_Resize   = .NESW_RESIZE,
+	.Nwse_Resize   = .NWSE_RESIZE,
+	.Zoom_In       = .DEFAULT,
+	.Zoom_Out      = .DEFAULT,
+}
+
+// A color cursor from `img` (1 image px = 1 logical px), with a copy scaled
+// up to the display's whole scale factor for SDL to pick on HiDPI screens.
+@(private)
+image_cursor :: proc(img: ^raster.Image, hot: [2]i32, scale: f32) -> ^SDL.Cursor {
+	surface_of :: proc(img: ^raster.Image, k: int) -> ^SDL.Surface {
+		s := SDL.CreateSurface(i32(img.w * k), i32(img.h * k), .RGBA32)
+		if s == nil do return nil
+		dst := ([^]u8)(s.pixels)
+		for y in 0 ..< img.h * k do for x in 0 ..< img.w * k {
+			p := raster.unpremultiply(img.pixels[(y / k) * img.w + x / k])
+			o := int(s.pitch) * y + x * 4
+			copy(dst[o:o + 4], p[:])
+		}
+		return s
+	}
+	base := surface_of(img, 1)
+	if base == nil do return nil
+	defer SDL.DestroySurface(base)
+	if k := int(math.round(scale)); k >= 2 {
+		if alt := surface_of(img, k); alt != nil {
+			_ = SDL.AddSurfaceAlternateImage(base, alt)
+			SDL.DestroySurface(alt) // the base keeps a reference
+		}
+	}
+	return SDL.CreateColorCursor(base, hot.x, hot.y)
 }
 
 // Draws the current frame if it changed since the last one on screen.

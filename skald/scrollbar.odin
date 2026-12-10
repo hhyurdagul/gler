@@ -189,16 +189,3 @@ paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Dr
 	}
 }
 
-// The mouse cursor at window point `pos`: the hovered node's `cursor`, with
-// auto resolved (text over enabled fields and selectable text, the arrow
-// elsewhere and over scrollbars).
-cursor_at :: proc(ui: ^UI, pos: [2]f32) -> Cursor {
-	update(ui)
-	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return .Default
-	i := hit_test(ui, pos)
-	if i == 0 do return .Default
-	if c := ui.nodes[i].style.cursor; c != .Auto do return c
-	if is_field(ui.nodes[i].kind) && .Disabled not_in ui.nodes[i].flags do return .Text
-	if selectable(ui, i) do return .Text
-	return .Default
-}

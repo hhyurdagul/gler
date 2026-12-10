@@ -135,6 +135,11 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		write_json_string(&b, node_line(ui, hit))
 		strings.write_string(&b, `,"cursor":`)
 		write_json_string(&b, CURSOR_NAMES[cursor_at(ui, pos)])
+		if src, hot, has := cursor_image_at(ui, pos); has {
+			strings.write_string(&b, `,"cursor_image":`)
+			write_json_string(&b, src)
+			fmt.sbprintf(&b, `,"cursor_hotspot":[%d,%d]`, hot.x, hot.y)
+		}
 
 	case "explain":
 		node, err := first_match(ui, rest)

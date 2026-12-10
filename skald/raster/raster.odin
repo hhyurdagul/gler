@@ -313,7 +313,7 @@ premultiply :: proc(col: [4]u8, opacity: f32) -> [4]f32 {
 	return {f32(col[0]) / 255 * a, f32(col[1]) / 255 * a, f32(col[2]) / 255 * a, a}
 }
 
-@(private)
+// Straight-alpha RGBA8 from premultiplied.
 unpremultiply :: proc(p: [4]u8) -> [4]u8 {
 	a := u32(p[3])
 	if a == 0 do return {}

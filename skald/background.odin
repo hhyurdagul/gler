@@ -412,16 +412,13 @@ parse_bg_image :: proc(c: Component) -> (im: Bg_Image, err: string) {
 	#partial switch t.kind {
 	case .Ident:
 		if t.text == "none" do return {}, ""
-	case .Url:
-		return Bg_Image{kind = .Url, url = t.text}, ""
-	case .Function:
+	case .Url, .Function:
+		if src, is_url, uerr := url_of(c); is_url {
+			if uerr != "" do return {}, uerr
+			return Bg_Image{kind = .Url, url = src}, ""
+		}
 		name := strings.to_lower(t.text, context.temp_allocator)
 		switch name {
-		case "url":
-			args, e := split_components(c.args)
-			if e != "" do return {}, e
-			if len(args) != 1 || args[0].tok.kind != .String do return {}, "url() takes one address"
-			return Bg_Image{kind = .Url, url = args[0].tok.text}, ""
 		case "linear-gradient", "repeating-linear-gradient":
 			return parse_gradient(c, .Linear, strings.has_prefix(name, "repeating"))
 		case "radial-gradient", "repeating-radial-gradient":
