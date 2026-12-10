@@ -20,6 +20,10 @@ The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3
 and the Vulkan loader in the Nix store).
 
+On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
+`SKALD_A11Y=1` puts headless apps, `run` and tests on it too, `SKALD_A11Y=0`
+keeps every app off (`docs/DRIVING.md`).
+
 ## Commands
 
 | Command | What it does |
@@ -56,8 +60,8 @@ and `examples/widgets/smoke.txt` use most of them.
   rasterizer. Files, process and args go through `sys_*` procs
   (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core builds
   for `js_wasm32`.
-- `web/` the page, `skald.js` (loader, `window.skald.run` bridge) and the
-  kb_text_shape wasm build.
+- `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
+  textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
 - `assets/fonts/` bundled fonts, `assets/hyphen/` the US English
   hyphenation patterns (both embedded with `#load`).

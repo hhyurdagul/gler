@@ -66,6 +66,7 @@ window_open :: proc(ui: ^UI) -> string {
 window_close :: proc(ui: ^UI) {
 	w := &ui.window
 	if w.handle == nil do return
+	when ODIN_OS == .Linux do a11y_watch_stop(ui) // its thread wakes us through SDL
 	gpu_destroy(&w.gpu)
 	for c in w.cursors do if c != nil do SDL.DestroyCursor(c)
 	for _, c in w.image_cursors do if c != nil do SDL.DestroyCursor(c)

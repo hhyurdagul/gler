@@ -7,6 +7,7 @@ import "core:fmt"
 import "core:math"
 import "core:strings"
 import js "core:sys/wasm/js"
+import "core:unicode/utf8"
 import raster "raster"
 import "vendor:wgpu"
 
@@ -18,8 +19,9 @@ import "vendor:wgpu"
 // which runs a command like the control socket does and returns its reply.
 //
 // Typing and the IME (compositions, dead keys, emoji pickers) arrive through
-// a transparent textarea skald.js keeps at the focused field's caret. Not
-// here (yet): the system clipboard for copying out beyond the page's own
+// a transparent textarea skald.js keeps at the focused field's caret. Screen
+// readers read a mirror DOM skald.js keeps over the canvas (a11y_web.odin).
+// Not here (yet): the system clipboard for copying out beyond the page's own
 // paste events, files (see sys_web.odin).
 
 foreign import skald_js "skald"
@@ -34,6 +36,9 @@ foreign skald_js {
 	// px: its content box and the caret's x in it) and focuses it, or
 	// blurs it (`active` false).
 	skald_ime :: proc(active: bool, x, y, w, h, caret: f64) ---
+	// Applies a batch of accessibility changes to the mirror DOM (format:
+	// a11y_web.odin); an empty one takes it down.
+	skald_a11y :: proc(batch: []byte) ---
 }
 
 Window :: struct {
@@ -315,22 +320,30 @@ web_key_down :: proc(e: js.Event) {
 	if k.key == "Process" || k.key == "Dead" do return
 	key := web_key(k.code)
 	if key != .None {
-		// Browser shortcuts (reload, new tab, ...) stay the browser's.
+		// Browser shortcuts (reload, new tab, ...) stay the browser's, and a
+		// character typed into a field stays the IME textarea's, which types
+		// it (skald_text): composed and picked text comes the same way.
+		// (AltGr reports Ctrl+Alt.)
 		shortcut := .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
-		if !shortcut do js.event_prevent_default()
+		typed := ui.window.ime_on && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
+		if !shortcut && !typed do js.event_prevent_default()
 		key_down(ui, key, mods)
 	}
-	// Printable characters reach the IME textarea, which types them
-	// (skald_text): composed and picked text comes the same way.
 	web_handle_events(ui)
 }
 
 // The app handles the events of each input event before the next one
 // arrives (as each `wait` round on the desktop): typing "a", Enter, "b"
-// faster than frames come must submit "a", not "ab".
+// faster than frames come must submit "a", not "ab". The IME textarea and the
+// mirror DOM catch up as well, so screen readers follow input however rarely
+// frames come, and skald.js can put an element it let change back to what
+// Skald took.
 @(private)
 web_handle_events :: proc(ui: ^UI) {
 	if len(ui.events) > 0 do web_dispatch(ui)
+	update(ui)
+	web_sync_ime(ui)
+	a11y_backend_sync(ui)
 }
 
 // KeyboardEvent.code (the physical key, so shortcuts work on any layout).
@@ -473,6 +486,8 @@ skald_run :: proc "c" (n: i32) -> i32 {
 	} else {
 		deliver(ui, FROM_BRIDGE, reply)
 	}
+	update(ui)
+	a11y_backend_sync(ui)
 	return i32(strings.builder_len(ui.bridge_reply))
 }
 

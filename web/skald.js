@@ -19,6 +19,8 @@ async function runSkald(wasmPath) {
 	// The IME textarea: transparent, at the focused field's caret, focused
 	// while a field is (skald_ime). Typing, compositions, dead keys and emoji
 	// pickers reach it; its text goes to the field (skald_text, skald_preedit).
+	// While a field is focused it also speaks for it to screen readers: the
+	// field's role, name, text and selection (see speak).
 	const ime = document.createElement("textarea");
 	ime.setAttribute("autocomplete", "off");
 	ime.setAttribute("autocapitalize", "off");
@@ -29,7 +31,268 @@ async function runSkald(wasmPath) {
 		resize: "none", overflow: "hidden", whiteSpace: "pre", caretColor: "transparent",
 		width: "1px", height: "1px", left: "0px", top: "0px", pointerEvents: "none",
 	});
-	document.body.appendChild(ime);
+
+	// The mirror DOM (a11y_web.odin): one element per node of Skald's
+	// accessibility tree, nested as the tree is and each at its node's bounds,
+	// for screen readers. The container lies over the canvas, scaled from
+	// Skald's px to the canvas's CSS box (they match unless the page's CSS
+	// transforms the canvas); its transform makes it the containing block of
+	// the fixed elements inside, so each takes its bounds as they are, nested
+	// or not. All of it is transparent and lets the mouse through to the
+	// canvas, but nothing is display: none or visibility: hidden, which would
+	// take it out of the page's accessibility tree. The IME textarea lives in
+	// it, so its position is in Skald's px too.
+	const canvas = document.getElementById("skald");
+	const mirror = document.createElement("div");
+	mirror.id = "skald-a11y";
+	const sheet = document.createElement("style");
+	sheet.textContent = "#skald-a11y { position: fixed; transform-origin: 0 0; opacity: 0; pointer-events: none; }\n"
+		+ "#skald-a11y * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }";
+	document.head.appendChild(sheet);
+	mirror.appendChild(ime);
+	canvas.after(mirror);
+	// ARIA roles by Skald's Role (a11y.odin, same order).
+	const ROLES = [
+		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
+		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip",
+	];
+	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
+		OPTION = 11, TAB = 13, SLIDER = 19;
+	// A11y_States bits and A11y_Action values.
+	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128;
+	const ACTIVATE = 0, FOCUS = 1;
+	// The mirror's nodes by node index: {i, g (the node's gen), el, text (its
+	// text node), role, states, name, description, value, bounds, now, min,
+	// max, step, caret, anchor (UTF-16 offsets in value)}.
+	const nodes = new Map();
+	let size = [0, 0]; // Skald's window, in its px
+	let applying = false; // the mirror is being written: focus moving in it is Skald's own doing
+	let focused = null; // Skald's focused node
+	let field = null; // the focused text field, which the IME textarea speaks for
+	let composing = false;
+	let compositionStart = 0; // where the composition starts in the textarea's text
+
+	// Puts the container over the canvas.
+	function place() {
+		const r = canvas.getBoundingClientRect();
+		const w = size[0] || r.width, h = size[1] || r.height;
+		Object.assign(mirror.style, {
+			left: `${r.left}px`, top: `${r.top}px`, width: `${w}px`, height: `${h}px`,
+			transform: `scale(${w > 0 ? r.width / w : 1}, ${h > 0 ? r.height / h : 1})`,
+		});
+	}
+	place();
+	window.addEventListener("resize", place);
+	window.addEventListener("scroll", place, { capture: true, passive: true });
+
+	function attr(el, name, value) {
+		if (value === null) {
+			if (el.hasAttribute(name)) el.removeAttribute(name);
+		} else if (el.getAttribute(name) !== value) {
+			el.setAttribute(name, value);
+		}
+	}
+
+	// Applies a batch of changes (format: a11y_web.odin) at `ptr`; an empty
+	// one takes the mirror down.
+	function apply(ptr, len) {
+		if (len === 0) {
+			mirror.replaceChildren(ime);
+			for (const name of ["role", "aria-label", "aria-description"]) mirror.removeAttribute(name);
+			nodes.clear();
+			focused = field = null;
+			return;
+		}
+		const view = new DataView(memory.buffer, ptr, len);
+		const bytes = new Uint8Array(memory.buffer, ptr, len);
+		let o = 0;
+		const u32 = () => { o += 4; return view.getUint32(o - 4, true); };
+		const i32 = () => { o += 4; return view.getInt32(o - 4, true); };
+		const f32 = () => { o += 4; return view.getFloat32(o - 4, true); };
+		const f64 = () => { o += 8; return view.getFloat64(o - 8, true); };
+		const utf8 = () => { const n = u32(); o += n; return bytes.subarray(o - n, o); };
+		const active = document.activeElement;
+		const lists = [];
+		let focus = focused;
+		applying = true;
+		try {
+			while (o < len) {
+				const op = view.getUint8(o++);
+				const i = u32(), g = u32();
+				let e = nodes.get(i);
+				if (e && (op === 2 || e.g !== g)) {
+					if (e.g !== g && op === 2) continue;
+					// Gone (or replaced by a node in the same slot): its element
+					// goes with the descendants that went too; those still in
+					// the tree come back in their parents' children lists.
+					nodes.delete(i);
+					if (e.el.contains(ime)) mirror.appendChild(ime);
+					if (e.el !== mirror) e.el.remove();
+					if (focus === e) focus = null;
+					e = undefined;
+				}
+				if (op === 2) continue;
+				if (!e) nodes.set(i, (e = { i, g, el: null, text: null, role: -1 }));
+				const role = view.getUint8(o);
+				e.states = view.getUint16(o + 1, true);
+				o += 3;
+				e.bounds = [f32(), f32(), f32(), f32()];
+				e.now = f64(); e.min = f64(); e.max = f64(); e.step = f64();
+				const caret = i32(), anchor = i32();
+				e.name = decoder.decode(utf8());
+				e.description = decoder.decode(utf8());
+				const value = utf8();
+				e.value = decoder.decode(value);
+				e.caret = decoder.decode(value.subarray(0, caret)).length;
+				e.anchor = decoder.decode(value.subarray(0, anchor)).length;
+				if (role !== e.role) make(e, role);
+				show(e);
+				if (e.states & FOCUSED) focus = e;
+				else if (focus === e) focus = null;
+				const n = i32();
+				if (n < 0) continue;
+				const kids = new Array(n);
+				for (let k = 0; k < n; k++) kids[k] = [u32(), u32()];
+				lists.push([e, kids]);
+			}
+			for (const [e, kids] of lists) order(e, kids);
+			// Moving an element blurs it: focus goes back where it was.
+			if (active !== document.activeElement && active?.isConnected && mirror.contains(active)) active.focus({ preventScroll: true });
+			if (focus !== focused) moveFocus(focus);
+			else if (field) speak(field);
+		} finally {
+			applying = false;
+		}
+		place();
+	}
+
+	// Gives `e` the element its role takes (a slider's is an
+	// <input type=range>, whose value assistive technology can set).
+	function make(e, role) {
+		e.role = role;
+		if (role === WINDOW) {
+			e.el = mirror;
+			mirror.skald = e;
+			return;
+		}
+		const tag = role === SLIDER ? "INPUT" : "DIV";
+		if (e.el?.tagName === tag) return;
+		const el = document.createElement(tag);
+		if (tag === "INPUT") el.type = "range";
+		el.skald = e;
+		if (e.el) {
+			if (e.text) e.text.remove();
+			e.text = null;
+			el.append(...e.el.childNodes);
+			e.el.replaceWith(el);
+		}
+		e.el = el;
+	}
+
+	// Writes `e`'s role, name, states, value and bounds into its element.
+	function show(e) {
+		const el = e.el, role = e.role, s = e.states;
+		attr(el, "role", ROLES[role]);
+		attr(el, "aria-label", role !== LABEL && e.name ? e.name : null);
+		attr(el, "aria-description", e.description || null);
+		attr(el, "aria-disabled", s & DISABLED ? "true" : null);
+		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? String(!!(s & CHECKED)) : null);
+		attr(el, "aria-selected", role === TAB || role === OPTION ? String(!!(s & SELECTED)) : null);
+		attr(el, "aria-expanded", s & EXPANDABLE ? String(!!(s & EXPANDED)) : null);
+		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : null);
+		attr(el, "aria-modal", s & MODAL ? "true" : null);
+		attr(el, "aria-multiline", role === TEXT_AREA ? "true" : null);
+		if (role === WINDOW) {
+			size = [e.bounds[2], e.bounds[3]];
+			return;
+		}
+		attr(el, "tabindex", s & FOCUSABLE ? "-1" : null);
+		if (role === SLIDER) {
+			el.min = e.min;
+			el.max = e.max;
+			el.step = e.step > 0 ? e.step : "any";
+			el.value = e.now;
+			attr(el, "aria-valuetext", e.value || null);
+		} else {
+			// A label's text, a field's or a combo box's value: the content
+			// screen readers read.
+			const text = role === LABEL ? e.name : role === TEXT_FIELD || role === TEXT_AREA || role === COMBO_BOX ? e.value : "";
+			if (e.text) {
+				if (e.text.data !== text) e.text.data = text;
+			} else if (text) {
+				e.text = el.insertBefore(document.createTextNode(text), el.firstChild);
+			}
+		}
+		const [x, y, w, h] = e.bounds;
+		Object.assign(el.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px` });
+	}
+
+	// Puts `e`'s children in its element in order, after its text. Children
+	// that left move on their new parent's turn (or went with removals).
+	function order(e, kids) {
+		const el = e.el;
+		let at = el.firstChild;
+		if (at && at === e.text) at = at.nextSibling;
+		for (const [i, g] of kids) {
+			const c = nodes.get(i);
+			if (!c || c.g !== g) continue;
+			if (at === ime) at = at.nextSibling;
+			if (at === c.el) at = at.nextSibling;
+			else el.insertBefore(c.el, at);
+		}
+	}
+
+	// Skald's focus moved to `e` (null: none). DOM focus follows to its
+	// element, which takes no keys itself: they reach Skald's listener on the
+	// window. A text field keeps the IME textarea focused (skald_ime): the
+	// textarea speaks for it instead.
+	function moveFocus(e) {
+		focused = e;
+		if (field && field !== e) {
+			attr(field.el, "aria-hidden", null);
+			for (const name of ["role", "aria-label", "aria-description", "aria-multiline"]) attr(ime, name, null);
+			attr(ime, "aria-hidden", "true");
+			field = null;
+		}
+		if (!e) {
+			const a = document.activeElement;
+			if (a !== ime && a !== mirror && mirror.contains(a)) a.blur();
+		} else if (e.role === TEXT_FIELD || e.role === TEXT_AREA) {
+			field = e;
+			speak(e);
+		} else if (document.activeElement !== e.el) {
+			e.el.focus({ preventScroll: true });
+		}
+	}
+
+	// The IME textarea speaks for the focused field `e`: it takes the field's
+	// place in the mirror (the field's own element is hidden, so it is not
+	// there twice), role, name, text and selection.
+	function speak(e) {
+		attr(e.el, "aria-hidden", "true");
+		attr(ime, "aria-hidden", null);
+		attr(ime, "role", "textbox");
+		attr(ime, "aria-label", e.name || null);
+		attr(ime, "aria-description", e.description || null);
+		attr(ime, "aria-multiline", String(e.role === TEXT_AREA));
+		if (composing) return; // moving or rewriting the textarea would end it
+		if (e.el.nextSibling !== ime) {
+			const had = document.activeElement === ime;
+			e.el.after(ime);
+			if (had) ime.focus({ preventScroll: true });
+		}
+		restore();
+	}
+
+	// Puts the focused field's text and selection (as Skald has them) in the
+	// IME textarea.
+	function restore() {
+		if (!field || composing) return;
+		if (ime.value !== field.value) ime.value = field.value;
+		const a = field.anchor, c = field.caret;
+		ime.setSelectionRange(Math.min(a, c), Math.max(a, c), c < a ? "backward" : "forward");
+	}
+
 	const imports = {
 		wgpu: wgpu.getInterface(),
 		skald: {
@@ -43,10 +306,10 @@ async function runSkald(wasmPath) {
 					ime.value = "";
 					return;
 				}
-				const r = document.getElementById("skald").getBoundingClientRect();
-				Object.assign(ime.style, { left: `${r.left + x + caret}px`, top: `${r.top + y}px`, height: `${h}px`, fontSize: `${Math.max(h * 0.8, 1)}px` });
+				Object.assign(ime.style, { left: `${x + caret}px`, top: `${y}px`, height: `${h}px`, fontSize: `${Math.max(h * 0.8, 1)}px` });
 				if (document.activeElement !== ime) ime.focus({ preventScroll: true });
 			},
+			skald_a11y: apply,
 		},
 	};
 	await odin.runWasm(wasmPath, null, imports, mem, 4);
@@ -76,27 +339,59 @@ async function runSkald(wasmPath) {
 	});
 
 	// Typed and composed text. A composition shows as the field's preedit
-	// until it ends; then (and for plain typing) the text is typed in.
-	let composing = false;
-	ime.addEventListener("compositionstart", () => { composing = true; });
+	// until it ends; then (and for plain typing) the text is typed in. The
+	// textarea holds the field's text (restore): edits that are not typing
+	// (a replacement, a soft keyboard's deletion, assistive technology
+	// setting the value) set the field's whole text. After each, the textarea
+	// goes back to what Skald has (the exports bring the mirror up to date).
+	ime.addEventListener("compositionstart", () => {
+		composing = true;
+		compositionStart = ime.selectionStart;
+	});
 	ime.addEventListener("compositionupdate", (e) => {
 		const text = e.data ?? "";
 		// The IME's cursor in the composition, as a UTF-8 byte offset.
-		const at = Math.max(0, Math.min(ime.selectionEnd - (ime.value.length - text.length), text.length));
+		const at = Math.max(0, Math.min(ime.selectionEnd - compositionStart, text.length));
 		exports.skald_preedit(put(text), encoder.encode(text.slice(0, at)).length);
 	});
 	ime.addEventListener("compositionend", (e) => {
 		composing = false;
 		exports.skald_preedit(put(""), -1);
 		if (e.data) exports.skald_text(put(e.data));
-		ime.value = "";
+		restore();
 	});
 	ime.addEventListener("input", (e) => {
-		if (composing || e.isComposing) return;
-		if (e.inputType === "insertText" || e.inputType === "insertReplacementText") {
-			const text = e.data ?? ime.value;
-			if (text) exports.skald_text(put(text));
+		if (composing || e.isComposing || !field) return;
+		if (e.inputType === "insertText") {
+			if (e.data) exports.skald_text(put(e.data));
+		} else if (!/Composition/.test(e.inputType ?? "") && ime.value !== field.value) {
+			exports.skald_a11y_set_text(field.i, field.g, put(ime.value));
 		}
-		ime.value = "";
+		restore();
+	});
+
+	// What screen readers do on the mirror. A click (their activation) on an
+	// element activates its node, or focuses it if it does not take that:
+	// the nearest node up the tree that takes either.
+	mirror.addEventListener("click", (e) => {
+		if (e.target === ime) return;
+		for (let el = e.target; el && el !== mirror; el = el.parentElement) {
+			const n = el.skald;
+			if (n && (exports.skald_a11y_do(n.i, n.g, ACTIVATE) || exports.skald_a11y_do(n.i, n.g, FOCUS))) break;
+		}
+	});
+	// Focus moving into an element (not by Skald, see moveFocus) focuses its
+	// node.
+	mirror.addEventListener("focusin", (e) => {
+		if (applying || e.target === ime) return;
+		const n = e.target.skald;
+		if (n && n !== focused) exports.skald_a11y_do(n.i, n.g, FOCUS);
+	});
+	// A slider's value set on its <input type=range>; it shows Skald's after.
+	mirror.addEventListener("input", (e) => {
+		const n = e.target.skald;
+		if (n?.role !== SLIDER) return;
+		exports.skald_a11y_set_value(n.i, n.g, e.target.valueAsNumber);
+		e.target.value = n.now;
 	});
 }

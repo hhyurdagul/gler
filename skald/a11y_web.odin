@@ -1,20 +1,183 @@
 #+build js
 package skald
 
-// The accessibility backend of this platform (a11y.odin): stub.
+import "base:runtime"
+import "core:mem"
+
+// The browser's accessibility backend (a11y.odin): web/skald.js keeps a
+// mirror DOM over the canvas, one invisible element per Accessible with its
+// ARIA role, name and states, which the browser hands to screen readers.
+// After each update that recomputed the UI, the tree is diffed against the
+// one last published and the changed nodes go to the page as one batch
+// (`skald_a11y`, format below); what screen readers do on the mirror comes
+// back as `a11y_do`, `a11y_set_value` and `a11y_set_text` through the
+// exports at the end.
+//
+// A batch is a run of records, little-endian:
+//
+//	op u8 = 1, a node, new or changed:
+//		index u32, gen u32, role u8 (Role), states u16 (A11y_States),
+//		bounds 4 × f32, range 3 × f64, step f64, caret i32, anchor i32,
+//		name, description, value (each u32 length + UTF-8),
+//		children i32 (-1: unchanged), then index u32 + gen u32 each
+//	op u8 = 2, a node gone: index u32, gen u32
+//
+// Removals come first; nodes come in tree order. An empty batch takes the
+// mirror down (the UI is destroyed).
 
 @(private)
-A11y_Backend :: struct {}
+A11y_Backend :: struct {
+	tree:   []Accessible, // the tree last published (in arenas[side])
+	frame:  u64,          // the ui.frame it was built at
+	arenas: [2]mem.Dynamic_Arena, // one holds `tree`, the other takes the next
+	side:   int,
+	batch:  [dynamic]byte,
+}
 
-// Brings assistive technology up to date after an update.
+// Publishes what changed since the last batch. The tree is only rebuilt when
+// an update recomputed the UI (every change, focus included, dirties it).
 @(private)
-a11y_backend_sync :: proc(ui: ^UI) {}
+a11y_backend_sync :: proc(ui: ^UI) {
+	b := &ui.a11y_backend
+	if b.tree != nil && b.frame == ui.frame do return
+	b.frame = ui.frame
+	tree := accessibility_tree(ui)
+	changes := a11y_diff(b.tree, tree)
+	if len(changes) == 0 do return
 
-// Answers its requests; true when that made events for the app.
+	if b.tree == nil {
+		for &a in b.arenas do mem.dynamic_arena_init(&a, ui.allocator, ui.allocator)
+		b.batch = make([dynamic]byte, ui.allocator)
+	}
+	clear(&b.batch)
+	// A node gone from the tree shows as a Children change of its parent;
+	// its descendants go with it, so look for every node gone.
+	for c in changes do if .Children in c.kinds {
+		now := make(map[Node]struct{}, len(tree), context.temp_allocator)
+		for a in tree do now[a.node] = {}
+		for a in b.tree do if a.node not_in now {
+			a11y_put(&b.batch, u8(2))
+			a11y_put(&b.batch, a.node.index)
+			a11y_put(&b.batch, a.node.gen)
+		}
+		break
+	}
+	for c in changes {
+		a := &tree[c.index]
+		a11y_put(&b.batch, u8(1))
+		a11y_put(&b.batch, a.node.index)
+		a11y_put(&b.batch, a.node.gen)
+		a11y_put(&b.batch, u8(a.role))
+		a11y_put(&b.batch, transmute(u16)a.states)
+		a11y_put(&b.batch, a.bounds)
+		a11y_put(&b.batch, a.range)
+		a11y_put(&b.batch, a.step)
+		a11y_put(&b.batch, a.caret)
+		a11y_put(&b.batch, a.anchor)
+		a11y_put_string(&b.batch, a.name)
+		a11y_put_string(&b.batch, a.description)
+		a11y_put_string(&b.batch, a.value)
+		if c.kinds & {.Added, .Children} == {} {
+			a11y_put(&b.batch, i32(-1))
+			continue
+		}
+		a11y_put(&b.batch, i32(len(a.children)))
+		for k in a.children {
+			a11y_put(&b.batch, tree[k].node.index)
+			a11y_put(&b.batch, tree[k].node.gen)
+		}
+	}
+	skald_a11y(b.batch[:])
+
+	// Keep the tree for the next diff: its strings point into node data
+	// and temp memory.
+	b.side = 1 - b.side
+	arena := &b.arenas[b.side]
+	mem.dynamic_arena_free_all(arena)
+	allocator := mem.dynamic_arena_allocator(arena)
+	kept := make([]Accessible, len(tree), allocator)
+	for a, k in tree {
+		kept[k] = a
+		kept[k].children = make([]i32, len(a.children), allocator)
+		copy(kept[k].children, a.children)
+		kept[k].name = clone(a.name, allocator)
+		kept[k].description = clone(a.description, allocator)
+		kept[k].value = clone(a.value, allocator)
+	}
+	b.tree = kept
+}
+
+@(private)
+a11y_put :: proc(batch: ^[dynamic]byte, v: $T) {
+	v := v
+	append(batch, ..mem.ptr_to_bytes(&v)) // wasm is little-endian
+}
+
+@(private)
+a11y_put_string :: proc(batch: ^[dynamic]byte, s: string) {
+	a11y_put(batch, u32(len(s)))
+	append(batch, s)
+}
+
+// The page's requests arrive as calls to the exports below, not here.
 @(private)
 a11y_backend_poll :: proc(ui: ^UI) -> bool {
 	return false
 }
 
 @(private)
-a11y_backend_destroy :: proc(ui: ^UI) {}
+a11y_backend_destroy :: proc(ui: ^UI) {
+	b := &ui.a11y_backend
+	if b.tree == nil do return
+	skald_a11y(nil)
+	for &a in b.arenas do mem.dynamic_arena_destroy(&a)
+	delete(b.batch)
+	b^ = {}
+}
+
+// --- Requests from the mirror DOM (web/skald.js) ---
+
+// The node the page names, if it still is in the UI (the mirror may lag).
+@(private)
+a11y_web_node :: proc(index, gen: u32) -> (^UI, Node, bool) {
+	ui := web_ui
+	node := Node{index, gen}
+	if ui == nil || !valid(ui, node) do return nil, {}, false
+	return ui, node, true
+}
+
+// A screen reader's click (Activate), or its focus moving into an element
+// (Focus); `action` is an A11y_Action.
+@(export)
+skald_a11y_do :: proc "c" (index, gen: u32, action: i32) -> bool {
+	context = runtime.default_context()
+	ui, node, ok := a11y_web_node(index, gen)
+	if !ok || action < 0 || action > i32(max(A11y_Action)) do return false
+	done := a11y_do(ui, node, A11y_Action(action))
+	web_handle_events(ui)
+	return done
+}
+
+// A slider's value, set through its <input type=range>.
+@(export)
+skald_a11y_set_value :: proc "c" (index, gen: u32, value: f64) -> bool {
+	context = runtime.default_context()
+	ui, node, ok := a11y_web_node(index, gen)
+	if !ok do return false
+	done := a11y_set_value(ui, node, value)
+	web_handle_events(ui)
+	return done
+}
+
+// A field's whole text (the input buffer's `n` bytes), set through the IME
+// textarea other than by typing: a replacement, a deletion from a soft
+// keyboard, assistive technology setting its value.
+@(export)
+skald_a11y_set_text :: proc "c" (index, gen: u32, n: i32) -> bool {
+	context = runtime.default_context()
+	ui, node, ok := a11y_web_node(index, gen)
+	if !ok do return false
+	done := a11y_set_text(ui, node, string(bridge_input[:n]))
+	web_handle_events(ui)
+	return done
+}

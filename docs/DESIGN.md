@@ -639,17 +639,43 @@ device arrives).
   shapes identically on the desktop and the web.
 - Input: mouse on the canvas, keys on the page (`KeyboardEvent.code` for
   keys; Cmd works as Ctrl). Text comes through a transparent textarea
-  `skald.js` keeps at the focused field's caret (`skald_ime`, synced each
-  frame from `ime_area`, as the desktop places SDL's IME area): its `input`
-  events type text (`skald_text`), its composition events show the
-  composition as the preedit and commit it (`skald_preedit`), so input
-  methods, dead keys and emoji pickers work; a composition's keys (`key`
-  "Process") are left to it. The app handles the events of each DOM event
-  before the next one arrives, so typing stays ordered however rarely
-  frames come (browsers throttle hidden pages). Browser shortcuts other
-  than editing ones stay the browser's.
+  `skald.js` keeps at the focused field's caret (`skald_ime`, synced from
+  `ime_area` after each frame and each input event, as the desktop places
+  SDL's IME area): its `input` events type text (`skald_text`), its
+  composition events show the composition as the preedit and commit it
+  (`skald_preedit`), so input methods, dead keys and emoji pickers work; a
+  composition's keys (`key` "Process") and, while a field has focus, keys
+  that type a character are left to it. The app handles the events of each
+  DOM event before the next one arrives, so typing stays ordered however
+  rarely frames come (browsers throttle hidden pages). Browser shortcuts
+  other than editing ones stay the browser's.
 - Clipboard: copying writes through `navigator.clipboard`; pasting takes the
   page's `paste` event (browsers give pages the clipboard only there).
+- Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
+  `skald.js` keeps over the canvas (`#skald-a11y`). After each frame, input
+  event and `skald.run` command that recomputed the UI, the tree is diffed
+  against the one last published and the changes go to the page as one
+  binary batch (`skald_a11y`: removals, then whole records of the new and
+  changed nodes, with their children where those changed); nothing goes
+  when nothing changed. The mirror has one element per node, nested as the
+  tree is, each at its bounds (the container is scaled from Skald's px,
+  which are CSS px, to the canvas's CSS box), with its ARIA role (the window
+  an `application`, labels `role=none` text, sliders an `<input
+  type=range>`, whose value assistive technology can set), `aria-label`,
+  `aria-description` and state attributes. It is transparent and lets the
+  mouse through to the canvas, but nothing in it is `display: none` or
+  `visibility: hidden`, which would take it out of the page's
+  accessibility tree. Focusable nodes get `tabindex=-1`: when Skald's focus
+  moves, DOM focus follows to the element, whose keys still reach Skald's
+  window listener. A focused text field is the IME textarea's instead: it
+  moves next to the field's element (hidden meanwhile) and takes its role,
+  name, text and selection. Back the other way, a click on an element (a
+  screen reader's activation) runs `a11y_do` Activate (else Focus), focus
+  moving into one runs Focus, a slider's `input` event runs
+  `a11y_set_value`, and an edit of the textarea other than typing (a
+  replacement, a soft keyboard's deletion, a value set by assistive
+  technology) runs `a11y_set_text`. Focus moved while the mirror is being
+  written is Skald's own and is not sent back.
 - No file system, no control socket, no title bar (the browser frames the
   page). File commands fail with a reason; `screenshot` replies with the PNG
   as a data URL. Agents drive the page with `window.skald.run(command)`, the
@@ -675,6 +701,28 @@ backends keep the last tree they published and turn the diff into their
 events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
 `a11y_backend_poll` in the wait loop): `a11y_atspi.odin` (Linux),
 `a11y_web.odin` (the browser), `a11y_other.odin` (none).
+
+On Linux `a11y_atspi.odin` speaks AT-SPI2 through a small D-Bus client of
+its own (`dbus.odin`: Unix transports, EXTERNAL authentication, the wire
+format, non-blocking I/O; no libdbus). It connects once a window is open, or
+with `SKALD_A11Y=1` (`0` keeps it off): the session bus's `org.a11y.Bus`
+gives the accessibility bus (`AT_SPI_BUS_ADDRESS` overrides it), where the
+app embeds its root under the registry's desktop as GTK and Qt do. Each
+step is a message and its reply, driven from the wait loop, so the UI
+thread never blocks; any failure leaves the backend off for good. Objects:
+the application root, the window (a frame) as its only child, and one
+object per Accessible at `/org/a11y/atspi/accessible/INDEX_GEN` (its node
+handle), with Component, Action, Value, Text and EditableText as its role
+takes them. Requests are answered from the published tree, rebuilt when
+the UI frame or the focus moved; actions run `a11y_do` and friends, then
+update the UI, so the reply and later requests see their effect. Events
+(states, children, name/description/value, bounds, text and caret, focus,
+window activation) come from `a11y_diff` after each update, but only while
+the registry reports event listeners: without assistive technology no tree
+is built until something asks. Clients get an empty `Cache.GetItems` and
+ask for each object. While a window sleeps in SDL_WaitEvent a helper thread
+waits on the bus socket and wakes it with an SDL event, as the control
+socket's does; a headless app polls the bus in `control_io`.
 
 ## Driving
 
@@ -730,5 +778,4 @@ scrolling, the frame counter advances on every recompute even when
 nothing visible changed. Transitions: no CSS reversal shortening, no
 transition events. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no
-timer). Web: no touch input, and the canvas does not take part in the
-page's accessibility tree.
+timer). Web: no touch input.

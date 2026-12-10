@@ -135,6 +135,10 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 		if len(cl.outbuf) > 0 do ev += {.OUT}
 		append(&fds, posix.pollfd{fd = posix.FD(cl.fd), events = ev})
 	}
+	// The accessibility bus wakes a windowless app too (a11y_atspi.odin).
+	when ODIN_OS == .Linux {
+		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
+	}
 	if posix.poll(raw_data(fds), posix.nfds_t(len(fds)), c.int(timeout_ms)) <= 0 do return
 
 	for &cl, k in s.clients {

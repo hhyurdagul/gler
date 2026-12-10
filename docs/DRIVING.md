@@ -64,6 +64,17 @@ reply has the size the window really got (a tiling compositor may refuse).
 Screenshots are always rendered on the CPU at 1 px per CSS px, whatever the
 window's pixel density, so they are identical with or without a window.
 
+## Assistive technology (Linux)
+
+Window apps show up by themselves to screen readers and other AT-SPI
+clients (Orca, Accerciser, `gi.repository.Atspi`). Headless apps and `run`
+stay off the accessibility bus unless `SKALD_A11Y=1` is set, so a check can
+look at what a screen reader sees without a window:
+`SKALD_A11Y=1 ./build/todo --headless &`, then walk the desktop's
+applications with any AT-SPI client. `SKALD_A11Y=0` keeps every app off the
+bus. `AT_SPI_BUS_ADDRESS` names the accessibility bus directly (else the
+session bus's `org.a11y.Bus` gives it).
+
 ## In the browser: `skald.run`
 
 An app built for the web (`make web`) has no socket. The page it runs in
@@ -91,6 +102,13 @@ lags behind the UI. Differences from the socket:
 - `size W H` resizes the canvas; the page's CSS may override it on the next
   layout of the page.
 - There is no title bar: trees and screenshots start with the app.
+
+The page also keeps a mirror of the app for screen readers over the canvas
+(`#skald-a11y`, `docs/DESIGN.md` "Web"), so a client can read the UI as
+assistive technology does, through the browser's accessibility tree (CDP
+`Accessibility.getFullAXTree`), and act on it as a screen reader would (a
+`click` event on an element activates its node). It is up to date when a
+`skald.run` call returns.
 
 ## Batches: `run`
 
