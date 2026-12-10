@@ -132,7 +132,7 @@ style_errors_are_reported_with_locations :: proc(t: ^testing.T) {
 button {
   colr: red;
   padding: 4;
-  box-sizing: border-box;
+  filter: blur(2px);
   width: 10ex;
   color: var(--nope);
 }`)
@@ -140,7 +140,7 @@ button {
 		"1:1: unknown element kind 'div'",
 		"3:3: unknown property 'colr' (did you mean 'color'?)",
 		"4:3: missing unit in 'padding' (did you mean '4px'?)",
-		"5:3: property 'box-sizing' is not supported yet",
+		"5:3: property 'filter' is not supported yet",
 		"6:3: unsupported unit 'ex'",
 	}
 	testing.expect_value(t, len(errs), len(want))

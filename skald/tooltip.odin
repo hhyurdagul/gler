@@ -95,7 +95,7 @@ place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 	anchor := ui.nodes[ui.tip_owner].rect
 	s := &ui.nodes[t].style
 	size := ui.nodes[t].fit[axis]
-	if v, ok := resolve(max_prop(s, axis), ui.size[axis]); ok do size = min(size, v)
+	if v, ok := box_size(s, max_prop(s, axis), axis, ui.size[axis]); ok do size = min(size, v)
 	size = min(size, ui.size[axis])
 	if axis == 0 {
 		x := clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, ui.size.x - size - TOOLTIP_GAP))

@@ -49,6 +49,93 @@ keyword_in :: proc(options: []Keyword_Option, text: string) -> (u8, bool) {
 	return 0, false
 }
 
+// `font: [style] [weight] [normal...] size[/line-height] family`; a system
+// font keyword (caption, icon, menu, message-box, small-caption,
+// status-bar) sets the initial font. It resets font-variant-numeric.
+@(private)
+parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	if len(comps) == 1 && comps[0].tok.kind == .Ident {
+		switch comps[0].tok.text {
+		case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
+			for p in longhands_of("font") do append(out, Prop_Value{p, Global.Initial})
+			return ""
+		}
+	}
+	style: Value = Keyword(Font_Style.Normal)
+	weight: Value = f32(400)
+	have_style, have_weight := false, false
+	k := 0
+	prefix: for k < len(comps) {
+		t := comps[k].tok
+		#partial switch t.kind {
+		case .Ident:
+			switch t.text {
+			case "normal":
+			case "italic", "oblique":
+				if have_style do return "two font styles in 'font'"
+				have_style = true
+				style = Keyword(Font_Style.Italic)
+				if t.text == "oblique" {
+					angle: f32 = DEFAULT_OBLIQUE
+					if k + 1 < len(comps) && comps[k + 1].tok.kind == .Dimension {
+						a, err := parse_angle(comps[k + 1], "font")
+						if err != "" do return err
+						angle = a
+						k += 1
+					}
+					style = angle
+				}
+			case "bold":
+				if have_weight do return "two font weights in 'font'"
+				weight, have_weight = f32(700), true
+			case "small-caps", "bolder", "lighter":
+				return fmt.tprintf("'%s' is not supported in 'font'", t.text)
+			case "ultra-condensed", "extra-condensed", "condensed", "semi-condensed", "semi-expanded", "expanded", "extra-expanded", "ultra-expanded":
+				return fmt.tprintf("font stretch '%s' is not supported in 'font'", t.text)
+			case:
+				break prefix
+			}
+		case .Number:
+			// A weight (a size would have a unit).
+			if k + 1 >= len(comps) || t.num < 1 || t.num > 1000 do break prefix
+			if have_weight do return "two font weights in 'font'"
+			weight, have_weight = f32(t.num), true
+		case:
+			break prefix
+		}
+		k += 1
+	}
+	if k >= len(comps) do return "'font' needs a size and a family"
+	size, err := parse_length(comps[k], "font", {.Percent})
+	if err != "" do return err
+	k += 1
+	line_height: Value = NORMAL
+	if k < len(comps) && comps[k].tok.kind == .Delim && comps[k].tok.text == "/" {
+		if k + 1 >= len(comps) do return "'font' needs a line height after '/'"
+		c := comps[k + 1]
+		switch {
+		case c.tok.kind == .Ident && c.tok.text == "normal": line_height = NORMAL
+		case c.tok.kind == .Number:
+			line_height, err = parse_number(c, "font", 0, max(f32))
+		case:
+			line_height, err = parse_length(c, "font", {.Percent})
+		}
+		if err != "" do return err
+		k += 2
+	}
+	if k >= len(comps) do return "'font' needs a family after the size"
+	// The family: the tokens from that component on.
+	start := len(toks)
+	for t, j in toks do if t.pos == comps[k].tok.pos {
+		start = j
+		break
+	}
+	if err = parse_font_family(ui, toks[start:], out); err != "" do return err
+	append(out, Prop_Value{.Font_Style, style}, Prop_Value{.Font_Weight, weight}, Prop_Value{.Font_Size, size},
+		Prop_Value{.Line_Height, line_height}, Prop_Value{.Font_Variant_Numeric, NORMAL})
+	return ""
+}
+
 // `normal | italic | oblique [<angle>]`: a Keyword for the first two, the
 // angle (degrees, f32) for oblique.
 @(private)

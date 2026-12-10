@@ -123,9 +123,9 @@ place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	s := &ui.nodes[i].style
 	avail := ui.size[axis]
 	size := ui.nodes[i].fit[axis]
-	if v, ok := resolve(size_prop(s, axis), avail); ok do size = v
-	if v, ok := resolve(max_prop(s, axis), avail); ok do size = min(size, v)
-	if v, ok := resolve(min_prop(s, axis), avail); ok do size = max(size, v)
+	if v, ok := box_size(s, size_prop(s, axis), axis, avail); ok do size = v
+	if v, ok := box_size(s, max_prop(s, axis), axis, avail); ok do size = min(size, v)
+	if v, ok := box_size(s, min_prop(s, axis), axis, avail); ok do size = max(size, v)
 	size = max(min(size, avail), edge_sum(s)[axis])
 	set_span(&ui.nodes[i].rect, axis, (avail - size) / 2, size)
 }

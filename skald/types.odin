@@ -124,6 +124,13 @@ Display :: enum u8 {
 	Grid, // grid.odin; on container kinds
 }
 
+// What width/height (and min-/max-, flex-basis) size. Skald's initial value
+// is border-box (CSS: content-box).
+Box_Sizing :: enum u8 {
+	Border_Box,
+	Content_Box,
+}
+
 Direction :: enum u8 {
 	Row,
 	Column,
@@ -302,8 +309,14 @@ Style :: struct {
 	flex_basis:       Length,
 	flex_grow:        f32,
 	flex_shrink:      f32,
-	padding:          [4]f32, // top, right, bottom, left
-	margin:           [4]f32, // top, right, bottom, left
+	padding:          [4]f32, // top, right, bottom, left (after layout: with % resolved)
+	margin:           [4]f32, // top, right, bottom, left (after layout: with % resolved; auto: 0)
+	padding_pct:      [4]f32, // % of the containing block's width, on top of the px part
+	margin_pct:       [4]f32,
+	margin_auto:      [4]bool,
+	edge_fixed:       [2][4]f32, // padding, margin without their % parts (layout starts from these)
+	box_sizing:       Box_Sizing,
+	order:            i32,
 	border_width:     [4]f32, // top, right, bottom, left (0 when border_style is none)
 	border_style:     Border_Style,
 	radius:           [4]f32, // top-left, top-right, bottom-right, bottom-left

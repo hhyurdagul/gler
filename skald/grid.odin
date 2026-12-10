@@ -853,15 +853,16 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 	}
 
 	Item :: struct {
-		node: u32,
-		sp:   [2]Item_Span,
+		node:  u32,
+		order: i32,
+		sp:    [2]Item_Span,
 	}
 	items := make([dynamic]Item, context.temp_allocator)
 	lo, hi := [2]int{1, 1}, [2]int{axes[0].explicit + 1, axes[1].explicit + 1}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
-		it := Item{node = c}
+		it := Item{node = c, order = cs.order}
 		for axis in 0 ..< 2 {
 			it.sp[axis] = item_span(ui, &axes[axis], cs.grid_lines[axis][0], cs.grid_lines[axis][1], axis, areas)
 			if it.sp[axis].definite {
@@ -871,6 +872,8 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 		}
 		append(&items, it)
 	}
+	// Auto-placement follows order-modified document order.
+	slice.stable_sort_by(items[:], proc(x, y: Item) -> bool {return x.order < y.order})
 	// Implicit tracks before line 1 shift everything.
 	for axis in 0 ..< 2 do axes[axis].before = 1 - lo[axis]
 
@@ -996,8 +999,8 @@ grow_width :: proc(g: ^$T, width: int) {
 auto_repeats :: proc(ui: ^UI, s: ^Style, l: ^Grid_List, axis: int, avail: f32) -> int {
 	room := avail
 	if room < 0 {
-		size, has_size := resolve(size_prop(s, axis), -1)
-		limit, has_limit := resolve(max_prop(s, axis), -1)
+		size, has_size := box_size(s, size_prop(s, axis), axis, -1)
+		limit, has_limit := box_size(s, max_prop(s, axis), axis, -1)
 		switch {
 		case has_size:  room = max(0, size - edge_sum(s)[axis])
 		case has_limit: room = max(0, limit - edge_sum(s)[axis])
@@ -1107,8 +1110,8 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		b, af := margins(cs, axis)
 		max_c := ui.nodes[c].fit[axis] + b + af
 		min_c := min(ui.nodes[c].content_fit[axis], ui.nodes[c].fit[axis])
-		if _, ok := resolve(size_prop(cs, axis), -1); ok do min_c = ui.nodes[c].fit[axis]
-		lo_v, has_lo := resolve(min_prop(cs, axis), -1)
+		if _, ok := box_size(cs, size_prop(cs, axis), axis, -1); ok do min_c = ui.nodes[c].fit[axis]
+		lo_v, has_lo := box_size(cs, min_prop(cs, axis), axis, -1)
 		if cs.overflow[axis] != .Visible do min_c = max(edge_sum(cs)[axis], lo_v)
 		if has_lo do min_c = max(min_c, lo_v)
 		min_c += b + af

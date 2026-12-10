@@ -116,7 +116,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	mb, ma := margins(s, axis)
 
 	size: f32
-	if v, ok := resolve(size_prop(s, axis), cb_size); ok {
+	if v, ok := box_size(s, size_prop(s, axis), axis, cb_size); ok {
 		size = v
 	} else if has_start && has_end {
 		size = cb_size - start - end - mb - ma
@@ -124,8 +124,8 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 		room := cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
 		size = min(ui.nodes[i].fit[axis], max(ui.nodes[i].content_fit[axis], room))
 	}
-	if v, ok := resolve(max_prop(s, axis), cb_size); ok do size = min(size, v)
-	if v, ok := resolve(min_prop(s, axis), cb_size); ok do size = max(size, v)
+	if v, ok := box_size(s, max_prop(s, axis), axis, cb_size); ok do size = min(size, v)
+	if v, ok := box_size(s, min_prop(s, axis), axis, cb_size); ok do size = max(size, v)
 	size = max(size, edge_sum(s)[axis])
 
 	pos: f32

@@ -338,9 +338,12 @@ property: `docs/CSS.md`.
 ## Layout
 
 Flexbox: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`,
-`align-self`, `align-content`, `flex-grow/shrink/basis`, `gap`,
-`width/height`, `min-*`, `max-*`, `padding`, `margin`, `border-width`.
-Percentages resolve against the parent's content box. Layout runs one axis
+`align-self`, `align-content`, `flex-grow/shrink/basis`, `order`, `gap`,
+`width/height`, `min-*`, `max-*`, `padding`, `margin` (with `auto`),
+`border-width`, `box-sizing`. Percentages resolve against the parent's
+content box; percentage paddings and margins against its width, in the x
+pass (measure resets them first, so intrinsic sizes leave them out and
+layout stays idempotent). Layout runs one axis
 at a time, as Clay does: x bottom-up (preferred and minimum content widths),
 x top-down (rows flex, columns align), then every text wraps at its final
 width, then y the same way. Flexbox splits cleanly like this because a

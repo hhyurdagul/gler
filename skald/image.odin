@@ -152,7 +152,7 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	nat := [2]f32{f32(p.w), f32(p.h)}
 	if axis == 0 {
 		if _, has_w := resolve(s.width, -1); !has_w {
-			if h, ok := resolve(s.height, -1); ok do return max(h - edges.y, 0) * nat.x / nat.y
+			if h, ok := box_size(s, s.height, 1, -1); ok do return max(h - edges.y, 0) * nat.x / nat.y
 		}
 		return nat.x
 	}

@@ -118,6 +118,8 @@ Prop :: enum u8 {
 	Grid_Column_End,
 	Justify_Items,
 	Justify_Self,
+	Box_Sizing,
+	Order,
 }
 
 PROP_NAMES := [Prop]string {
@@ -233,6 +235,8 @@ PROP_NAMES := [Prop]string {
 	.Grid_Column_End            = "grid-column-end",
 	.Justify_Items              = "justify-items",
 	.Justify_Self               = "justify-self",
+	.Box_Sizing                 = "box-sizing",
+	.Order                      = "order",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
@@ -244,8 +248,15 @@ INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight,
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"box-sizing", "font",
+	"filter", "backdrop-filter", "text-shadow", "mix-blend-mode", "clip-path", "mask", "aspect-ratio", "object-position",
+	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
+	"direction", "pointer-events", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
+	"counter-increment", "resize", "scroll-snap-type", "scroll-behavior", "will-change", "isolation", "border-image",
+	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
 }
+
+@(private)
+BOX_SIZING_OPTIONS := []Keyword_Option{{"border-box", u8(Box_Sizing.Border_Box)}, {"content-box", u8(Box_Sizing.Content_Box)}}
 
 Keyword :: distinct u8
 Global :: enum u8 {
@@ -669,6 +680,7 @@ Length_Allows :: bit_set[Length_Allow; u8]
 longhands_of :: proc(name: string) -> []Prop {
 	@(static) padding := [?]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
 	@(static) margin := [?]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
+	@(static) font := [?]Prop{.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Variant_Numeric}
 	@(static) border_width := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
 	@(static) border := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width, .Border_Style, .Border_Color}
 	@(static) radius := [?]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
@@ -695,6 +707,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	switch name {
 	case "padding":       return padding[:]
 	case "margin":        return margin[:]
+	case "font":          return font[:]
 	case "border-width":  return border_width[:]
 	case "border":        return border[:]
 	case "border-radius": return radius[:]
@@ -784,9 +797,9 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay":
 		return parse_transition(ui, name, comps, out)
 	case "padding":
-		return parse_sides(comps, name, {}, PADDING_PROPS, out)
+		return parse_sides(comps, name, {.Percent}, PADDING_PROPS, out)
 	case "margin":
-		return parse_sides(comps, name, {.Negative}, MARGIN_PROPS, out)
+		return parse_sides(comps, name, {.Negative, .Percent, .Auto}, MARGIN_PROPS, out)
 	case "border-width":
 		return parse_sides(comps, name, {}, BORDER_WIDTH_PROPS, out)
 	case "border-radius":
@@ -804,6 +817,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return ""
 	case "flex":
 		return parse_flex(comps, out)
+	case "font":
+		return parse_font(ui, toks, comps, out)
 	case "font-style":
 		return parse_font_style(comps, out)
 	case "font-variant-numeric":
@@ -904,6 +919,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Align_Self:      v, err = parse_keyword(c, name, ALIGN_SELF_OPTIONS)
 	case .Justify_Items:   v, err = parse_keyword(c, name, JUSTIFY_ITEMS_OPTIONS)
 	case .Justify_Self:    v, err = parse_keyword(c, name, JUSTIFY_SELF_OPTIONS)
+	case .Box_Sizing:      v, err = parse_keyword(c, name, BOX_SIZING_OPTIONS)
+	case .Order:
+		if c.tok.kind != .Number || c.tok.num != f64(i64(c.tok.num)) || abs(c.tok.num) > 1e6 do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
+		v = f32(c.tok.num)
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
 	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
@@ -950,12 +969,15 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		v, err = parse_length(c, name, {.Auto, .Percent})
 	case .Max_Width, .Max_Height:
 		v, err = parse_length(c, name, {.None, .Percent})
-	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left,
-	     .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
+	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
+		v, err = parse_length(c, name, {.Percent})
+	case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
 	     .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
 	     .Row_Gap, .Column_Gap:
 		v, err = parse_length(c, name, {})
-	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left, .Outline_Offset:
+	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
+		v, err = parse_length(c, name, {.Negative, .Percent, .Auto})
+	case .Outline_Offset:
 		v, err = parse_length(c, name, {.Negative})
 	case .Outline_Width:
 		if c.tok.kind == .Ident {
@@ -1455,6 +1477,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 	for axis in 0 ..< 2 {
 		if s.overflow[axis] == .Visible && s.overflow[1 - axis] != .Visible do s.overflow[axis] = .Auto
 	}
+	s.edge_fixed = {s.padding, s.margin} // % edges resolve at layout on top of these
 	return s
 }
 
@@ -1488,6 +1511,16 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		l := v.(Length)
 		return l.value * font_size if l.unit == .Em else l.value
 	}
+	// A padding or margin: px, or a percentage (of the containing block's
+	// width, resolved at layout), or auto (margins).
+	edge :: proc(v: Value, font_size: f32) -> (px_value, pct: f32, auto: bool) {
+		l := v.(Length)
+		#partial switch l.unit {
+		case .Percent: return 0, l.value, false
+		case .Auto:    return 0, 0, true
+		}
+		return l.value * font_size if l.unit == .Em else l.value, 0, false
+	}
 	len_value :: proc(v: Value, font_size: f32) -> Length {
 		l := v.(Length)
 		if l.unit == .Em do return {l.value * font_size, .Px}
@@ -1510,19 +1543,21 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Flex_Grow:                  s.flex_grow = v.(f32)
 	case .Flex_Shrink:                s.flex_shrink = v.(f32)
 	case .Flex_Basis:                 s.flex_basis = len_value(v, fs)
-	case .Padding_Top:                s.padding[0] = px(v, fs)
-	case .Padding_Right:              s.padding[1] = px(v, fs)
-	case .Padding_Bottom:             s.padding[2] = px(v, fs)
-	case .Padding_Left:               s.padding[3] = px(v, fs)
-	case .Margin_Top:                 s.margin[0] = px(v, fs)
-	case .Margin_Right:               s.margin[1] = px(v, fs)
-	case .Margin_Bottom:              s.margin[2] = px(v, fs)
-	case .Margin_Left:                s.margin[3] = px(v, fs)
+	case .Padding_Top:                s.padding[0], s.padding_pct[0], _ = edge(v, fs)
+	case .Padding_Right:              s.padding[1], s.padding_pct[1], _ = edge(v, fs)
+	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _ = edge(v, fs)
+	case .Padding_Left:               s.padding[3], s.padding_pct[3], _ = edge(v, fs)
+	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0] = edge(v, fs)
+	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1] = edge(v, fs)
+	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2] = edge(v, fs)
+	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3] = edge(v, fs)
 	case .Row_Gap:                    s.gap[0] = px(v, fs)
 	case .Column_Gap:                 s.gap[1] = px(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
 	case .Justify_Items:              s.justify_items = Align(v.(Keyword))
 	case .Justify_Self:               s.justify_self = Align(v.(Keyword))
+	case .Box_Sizing:                 s.box_sizing = Box_Sizing(v.(Keyword))
+	case .Order:                      s.order = i32(v.(f32))
 	case .Grid_Template_Columns:      s.grid_template[0] = v.(Grid_Ref)
 	case .Grid_Template_Rows:         s.grid_template[1] = v.(Grid_Ref)
 	case .Grid_Auto_Columns:          s.grid_auto[0] = v.(Grid_Ref)
@@ -1691,19 +1726,21 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Flex_Grow:                  dst.flex_grow = src.flex_grow
 	case .Flex_Shrink:                dst.flex_shrink = src.flex_shrink
 	case .Flex_Basis:                 dst.flex_basis = src.flex_basis
-	case .Padding_Top:                dst.padding[0] = src.padding[0]
-	case .Padding_Right:              dst.padding[1] = src.padding[1]
-	case .Padding_Bottom:             dst.padding[2] = src.padding[2]
-	case .Padding_Left:               dst.padding[3] = src.padding[3]
-	case .Margin_Top:                 dst.margin[0] = src.margin[0]
-	case .Margin_Right:               dst.margin[1] = src.margin[1]
-	case .Margin_Bottom:              dst.margin[2] = src.margin[2]
-	case .Margin_Left:                dst.margin[3] = src.margin[3]
+	case .Padding_Top:                dst.padding[0], dst.padding_pct[0] = src.edge_fixed[0][0], src.padding_pct[0]
+	case .Padding_Right:              dst.padding[1], dst.padding_pct[1] = src.edge_fixed[0][1], src.padding_pct[1]
+	case .Padding_Bottom:             dst.padding[2], dst.padding_pct[2] = src.edge_fixed[0][2], src.padding_pct[2]
+	case .Padding_Left:               dst.padding[3], dst.padding_pct[3] = src.edge_fixed[0][3], src.padding_pct[3]
+	case .Margin_Top:                 dst.margin[0], dst.margin_pct[0], dst.margin_auto[0] = src.edge_fixed[1][0], src.margin_pct[0], src.margin_auto[0]
+	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1] = src.edge_fixed[1][1], src.margin_pct[1], src.margin_auto[1]
+	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2] = src.edge_fixed[1][2], src.margin_pct[2], src.margin_auto[2]
+	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3] = src.edge_fixed[1][3], src.margin_pct[3], src.margin_auto[3]
 	case .Row_Gap:                    dst.gap[0] = src.gap[0]
 	case .Column_Gap:                 dst.gap[1] = src.gap[1]
 	case .Align_Items:                dst.align_items = src.align_items
 	case .Justify_Items:              dst.justify_items = src.justify_items
 	case .Justify_Self:               dst.justify_self = src.justify_self
+	case .Box_Sizing:                 dst.box_sizing = src.box_sizing
+	case .Order:                      dst.order = src.order
 	case .Grid_Template_Columns:      dst.grid_template[0] = src.grid_template[0]
 	case .Grid_Template_Rows:         dst.grid_template[1] = src.grid_template[1]
 	case .Grid_Auto_Columns:          dst.grid_auto[0] = src.grid_auto[0]

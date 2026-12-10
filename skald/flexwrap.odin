@@ -47,14 +47,14 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 @(private)
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
-	avail, definite := resolve(s.height, -1)
-	if !definite do avail, definite = resolve(s.max_height, -1)
+	avail, definite := box_size(s, s.height, 1, -1)
+	if !definite do avail, definite = box_size(s, s.max_height, 1, -1)
 	if definite do avail = max(0, avail - edge_sum(s)[1])
 	widths := make([dynamic]f32, context.temp_allocator)
 	line: u16 = 0
 	used: f32 = 0
 	first := true
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+	for c in ordered_children(ui, i) {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		ui.nodes[c].rect.w = ui.nodes[c].fit[0]

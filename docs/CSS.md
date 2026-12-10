@@ -171,13 +171,15 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `flex-wrap` | `nowrap` \| `wrap` \| `wrap-reverse` | Items break into lines where the next would overflow; each line flexes and justifies alone, items align within their line. A column wraps only against a definite `height` or `max-height` (in px), as in CSS, and its lines come from the items' heights at their preferred widths |
 | `flex-flow` | direction and wrap, either order | Shorthand for the two above |
 | `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space). No effect without `flex-wrap`. In a grid: distributes the rows (`normal`/`stretch` grow `auto` rows) |
-| `width`, `height` | length \| % \| `auto` | Border-box |
+| `width`, `height` | length \| % \| `auto` | Border-box unless `box-sizing: content-box` |
+| `box-sizing` | `border-box` \| `content-box` | Whether `width`/`height`, `min-*`, `max-*` and `flex-basis` size the border box or the content box. Initial `border-box` (CSS: `content-box`) |
 | `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
 | `max-width`, `max-height` | length \| % \| `none` | |
 | `flex` | `none` \| `auto` \| grow [shrink] [basis] \| basis | `flex: 1` = `1 1 0px` |
 | `flex-grow`, `flex-shrink` | number | |
 | `flex-basis` | length \| % \| `auto` | |
 | `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
+| `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
 | `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
 | `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` | Default `stretch` (`normal`) |
 | `align-self` | `auto` or an `align-items` value | |
@@ -190,8 +192,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `grid-row-start`, `-end`, `grid-column-start`, `-end` | `auto` \| integer [name] \| name [integer] \| `span` [integer] [name] | Negative numbers count from the end of the explicit grid |
 | `grid-row`, `grid-column`, `grid-area` | start [/ end], `grid-area` row-start / column-start / row-end / column-end | A missing end copies a name, else `auto` |
 | `grid-template`, `grid` | `none` \| rows / columns \| areas with row sizes [/ columns]; `grid` also `rows / auto-flow [dense] [auto-columns]` and `auto-flow [dense] [auto-rows] / columns` | Shorthands |
-| `padding`, `padding-*` | 1–4 lengths | No % |
-| `margin`, `margin-*` | 1–4 lengths, may be negative | No `auto`, no % |
+| `padding`, `padding-*` | 1–4 lengths \| % | % of the containing block's width, on every side (as CSS); percentages count as 0 in intrinsic (fit-content) sizes |
+| `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On absolutely positioned boxes `auto` is 0 |
 | `border` | width style color, any order | Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
 | `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | |
 | `border-style` | `none` \| `solid` | One style for all sides |
@@ -201,6 +203,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `background-color` | color | Paints under all image layers, clipped like the last layer (`background-clip`) |
 | `color` | color | |
 | `opacity` | number \| % | |
+| `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
 | `font-size` | length \| % | |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
@@ -286,8 +289,7 @@ stretched by `normal`/`stretch` content distribution. Items fill their area
 (`stretch`) unless sized or aligned by `justify-self`/`align-self`.
 Differences from CSS: baseline alignment is start alignment; absolutely
 positioned children use the container's padding box, not a grid area;
-`order`, `subgrid` and `masonry` are not supported; grid properties do not
-animate.
+`subgrid` and `masonry` are not supported; grid properties do not animate.
 
 ## Positioning
 
@@ -452,4 +454,13 @@ the app.
 
 ## Not yet supported
 
-`::before`/`::after` and other pseudo-elements.
+`::before`/`::after` and other pseudo-elements. These properties report
+"not supported yet": `filter`, `backdrop-filter`, `text-shadow`,
+`mix-blend-mode`, `clip-path`, `mask`, `aspect-ratio`, `object-position`,
+`text-transform`, `text-indent`, `word-spacing`, `vertical-align`,
+`word-break`, `hyphens`, `tab-size`, `writing-mode`, `direction`,
+`pointer-events`, `float`, `clear`, `columns`, `list-style`, `content`,
+`quotes`, `counter-reset`, `counter-increment`, `resize`,
+`scroll-snap-type`, `scroll-behavior`, `will-change`, `isolation`,
+`border-image`, `appearance`, `line-clamp`, `font-variant`, `font-stretch`,
+`font-feature-settings`, `text-align-last`.
