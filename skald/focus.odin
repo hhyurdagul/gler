@@ -31,7 +31,7 @@ focused :: proc(ui: ^UI) -> (Node, bool) {
 @(private)
 focusable :: proc(ui: ^UI, i: u32) -> bool {
 	kind := ui.nodes[i].kind
-	if kind != .Button && kind != .Input do return false
+	if kind != .Button && !is_field(kind) do return false
 	if .Disabled in ui.nodes[i].flags do return false
 	if in_titlebar(ui, i) do return false // window chrome is mouse-only, like native title bars
 	r := ui.nodes[i].rect
@@ -41,7 +41,7 @@ focusable :: proc(ui: ^UI, i: u32) -> bool {
 @(private)
 set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && i == ui.focused {
-		want := visible || ui.nodes[i].kind == .Input
+		want := visible || is_field(ui.nodes[i].kind)
 		if want != (.Focus_Visible in ui.nodes[i].flags) {
 			if want {
 				ui.nodes[i].flags += {.Focus_Visible}
@@ -61,7 +61,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	ui.focused = i
 	if i != 0 {
 		ui.nodes[i].flags += {.Focus}
-		if visible || ui.nodes[i].kind == .Input do ui.nodes[i].flags += {.Focus_Visible}
+		if visible || is_field(ui.nodes[i].kind) do ui.nodes[i].flags += {.Focus_Visible}
 	}
 	ui.dirty += {.Style, .Paint}
 }

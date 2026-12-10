@@ -46,3 +46,9 @@ button :: proc(text: string, on_click: $T, id := "", class := "", disabled := fa
 input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false) -> Desc {
 	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled}
 }
+
+// A multi-line text field: its text wraps to its width and scrolls
+// vertically. Enter inserts a line break; Primary+Enter reports Submit.
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled}
+}

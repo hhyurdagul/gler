@@ -24,9 +24,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   up [X Y]                 release the button (moving there first)
   focus SEL                give SEL's first match keyboard focus (buttons, inputs)
   blur                     remove keyboard focus
-  type TEXT                type TEXT into the focused input
+  type TEXT                type TEXT into the focused input or textarea
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
-  fill SEL TEXT            focus the input SEL and replace its value with TEXT, as typed
+  fill SEL TEXT            focus the input or textarea SEL and replace its value with TEXT, as typed
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL               scroll SEL's first match into view
   check [--target PX] [--contrast RATIO] [SEL]
@@ -197,7 +197,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 
 	case "type":
 		if len(args) != 1 do return failed(`usage: type TEXT (quote text with spaces: type "hello world")`), false
-		if focused_input(ui) == 0 do return failed("no input has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
+		if focused_input(ui) == 0 do return failed("no input or textarea has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
 		begin_pending(ui, origin, "typed")
 		text_input(ui, args[0])
 		return {}, true
@@ -218,14 +218,14 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if len(args) != 2 do return failed(`usage: fill SEL TEXT (quote text with spaces)`), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
-		if ui.nodes[node.index].kind != .Input do return failed("%s is a %s, not an input", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
+		if !is_field(ui.nodes[node.index].kind) do return failed("%s is a %s, not an input or textarea", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
 		if !focusable(ui, node.index) do return failed("%s cannot take focus (disabled or hidden)", node_key(ui, node.index)), false
 		begin_pending(ui, origin, "filled")
 		focus(ui, node)
 		i := node.index
 		ui.nodes[i].anchor = 0
 		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
-		if text := single_line(args[1]); text != "" {
+		if text := field_value(ui, i, args[1]); text != "" {
 			replace_selection(ui, i, text, .Other)
 		} else if ui.nodes[i].text != "" {
 			replace_selection(ui, i, "", .Other)
@@ -629,7 +629,7 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 			}
 			strings.write_byte(b, ']')
 		}
-		if n.kind == .Text || n.kind == .Button || n.kind == .Input {
+		if n.kind == .Text || n.kind == .Button || is_field(n.kind) {
 			strings.write_string(b, `,"text":`)
 			write_json_string(b, n.text)
 		}

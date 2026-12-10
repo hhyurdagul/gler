@@ -9,7 +9,7 @@ usability_checks_find_each_problem :: proc(t: ^testing.T) {
 :root { background: #ffffff; color: #111111 }
 #tiny { width: 16px; height: 16px; padding: 0; border: none; font-size: 10px; line-height: 12px }
 #tiny-off { width: 16px; height: 16px; padding: 0; border: none; font-size: 10px; line-height: 12px }
-#narrow { width: 30px }
+#narrow { width: 30px; white-space: pre }
 #faint { color: #9a9a9a }
 #big-faint { color: #8a8a8a; font-size: 24px }
 #under { width: 80px; height: 32px }

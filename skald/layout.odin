@@ -2,16 +2,27 @@ package skald
 
 import "base:runtime"
 
-// Single-line flexbox. Sizes are border-box. Percentages resolve against the
-// parent's content box. The automatic minimum size of an item is its content
-// size, so text never shrinks below its width.
+// Flexbox, one axis at a time: widths first (bottom-up preferred and minimum
+// content widths, then top-down flex in rows and alignment in columns), then
+// text wraps at its final width, then heights the same way. Flexbox splits
+// cleanly by axis: a container flexes its main axis and aligns its cross
+// axis. Single-line (no flex-wrap). Sizes are border-box; percentages
+// resolve against the parent's content box. The automatic minimum size of an
+// item is its minimum content size: the longest word of wrapping text, all
+// of text that does not wrap.
 
 @(private)
 layout_tree :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	measure(ui, ui.root)
-	ui.nodes[ui.root].rect = {0, 0, ui.size.x, ui.size.y}
-	arrange(ui, ui.root)
+	clear(&ui.lines)
+	root := &ui.nodes[ui.root]
+	measure(ui, ui.root, 0)
+	root.rect.x, root.rect.w = 0, ui.size.x
+	arrange(ui, ui.root, 0)
+	measure(ui, ui.root, 1) // text wraps at the widths just arranged
+	root = &ui.nodes[ui.root]
+	root.rect.y, root.rect.h = 0, ui.size.y
+	arrange(ui, ui.root, 1)
 	scroll_pass(ui, ui.root, {})
 }
 
@@ -29,6 +40,12 @@ edge_sum :: proc(s: ^Style) -> [2]f32 {
 	}
 }
 
+// Padding plus border before the content along `axis` (left or top).
+@(private)
+edge_before :: proc(s: ^Style, axis: int) -> f32 {
+	return s.padding[3] + s.border_width[3] if axis == 0 else s.padding[0] + s.border_width[0]
+}
+
 // Margins before and after along `axis` (0 = x, 1 = y).
 @(private)
 margins :: proc(s: ^Style, axis: int) -> (before, after: f32) {
@@ -39,6 +56,11 @@ margins :: proc(s: ^Style, axis: int) -> (before, after: f32) {
 @(private)
 main_gap :: proc(s: ^Style) -> f32 {
 	return s.gap[1] if s.direction == .Row else s.gap[0]
+}
+
+@(private)
+main_axis :: proc(s: ^Style) -> int {
+	return 0 if s.direction == .Row else 1
 }
 
 @(private)
@@ -56,6 +78,21 @@ max_prop :: proc(s: ^Style, axis: int) -> Length {
 	return s.max_width if axis == 0 else s.max_height
 }
 
+@(private)
+span :: proc(r: Rect, axis: int) -> (pos, size: f32) {
+	if axis == 0 do return r.x, r.w
+	return r.y, r.h
+}
+
+@(private)
+set_span :: proc(r: ^Rect, axis: int, pos, size: f32) {
+	if axis == 0 {
+		r.x, r.w = pos, size
+	} else {
+		r.y, r.h = pos, size
+	}
+}
+
 // Resolves a size. `ref` < 0 means the percentage basis is unknown.
 @(private)
 resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
@@ -69,62 +106,71 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 	return 0, false
 }
 
-// Bottom-up: content-based and preferred border-box sizes.
+// Bottom-up along `axis`: the preferred border-box size (`fit`) and the
+// size below which the content would overflow (`content_fit`). They differ
+// for wrapping text (its longest word) and around scroll containers (whose
+// content scrolls, so they add only their edges to the minimum).
 @(private)
-measure :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	s := ui.nodes[i].style
-	// `content` is the preferred size of the content; `min_content` the size
-	// below which it would overflow (the automatic minimum, `content_fit`).
-	// They differ when a scroll container is inside: its content scrolls, so
-	// it adds only its edges to the minimum.
-	content, min_content: [2]f32
+measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
+	s := &ui.nodes[i].style
+	content, min_content: f32
 	if is_container(ui.nodes[i].kind) {
-		main := 0 if s.direction == .Row else 1
-		cross := 1 - main
+		main := main_axis(s)
 		count := 0
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := ui.nodes[c].style
+			cs := &ui.nodes[c].style
 			if cs.display == .None do continue
-			size := measure(ui, c)
-			min_size := [2]f32{min(ui.nodes[c].content_fit.x, size.x), min(ui.nodes[c].content_fit.y, size.y)}
-			for axis in 0 ..< 2 {
-				if _, ok := resolve(size_prop(&cs, axis), -1); ok do min_size[axis] = size[axis]
-				lo, has_lo := resolve(min_prop(&cs, axis), -1)
-				if cs.overflow[axis] != .Visible do min_size[axis] = max(edge_sum(&cs)[axis], lo)
-				if has_lo do min_size[axis] = max(min_size[axis], lo)
+			size := measure(ui, c, axis)
+			min_size := min(ui.nodes[c].content_fit[axis], size)
+			if _, ok := resolve(size_prop(cs, axis), -1); ok do min_size = size
+			lo, has_lo := resolve(min_prop(cs, axis), -1)
+			if cs.overflow[axis] != .Visible do min_size = max(edge_sum(cs)[axis], lo)
+			if has_lo do min_size = max(min_size, lo)
+			b, a := margins(cs, axis)
+			if axis == main {
+				content += size + b + a
+				min_content += min_size + b + a
+			} else {
+				content = max(content, size + b + a)
+				min_content = max(min_content, min_size + b + a)
 			}
-			mb, ma := margins(&cs, main)
-			cb, ca := margins(&cs, cross)
-			content[main] += size[main] + mb + ma
-			content[cross] = max(content[cross], size[cross] + cb + ca)
-			min_content[main] += min_size[main] + mb + ma
-			min_content[cross] = max(min_content[cross], min_size[cross] + cb + ca)
 			count += 1
 		}
-		if count > 1 {
-			content[main] += main_gap(&s) * f32(count - 1)
-			min_content[main] += main_gap(&s) * f32(count - 1)
+		if axis == main && count > 1 {
+			g := main_gap(s) * f32(count - 1)
+			content += g
+			min_content += g
 		}
-	} else if ui.nodes[i].kind == .Input {
-		// One line tall; the value scrolls inside, so it never widens the box.
-		content = {0, measure_text(ui, "", &s).y}
-		ui.nodes[i].text_size = content
-		min_content = content
 	} else {
-		content = measure_text(ui, ui.nodes[i].text, &s)
-		ui.nodes[i].text_size = content
-		min_content = content
+		content, min_content = measure_leaf(ui, i, axis)
 	}
-	edges := edge_sum(&s)
+	edges := edge_sum(s)[axis]
 	size := content + edges
-	ui.nodes[i].content_fit = min_content + edges
-	for axis in 0 ..< 2 {
-		if v, ok := resolve(size_prop(&s, axis), -1); ok do size[axis] = max(v, edges[axis])
-		if v, ok := resolve(max_prop(&s, axis), -1); ok do size[axis] = min(size[axis], v)
-		if v, ok := resolve(min_prop(&s, axis), -1); ok do size[axis] = max(size[axis], v)
-	}
-	ui.nodes[i].fit = size
+	ui.nodes[i].content_fit[axis] = min_content + edges
+	if v, ok := resolve(size_prop(s, axis), -1); ok do size = max(v, edges)
+	if v, ok := resolve(max_prop(s, axis), -1); ok do size = min(size, v)
+	if v, ok := resolve(min_prop(s, axis), -1); ok do size = max(size, v)
+	ui.nodes[i].fit[axis] = size
 	return size
+}
+
+// Content size of a text, button or field along `axis` (preferred, minimum).
+// Heights come after widths: the text wraps at the node's content width.
+@(private)
+measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
+	s := &ui.nodes[i].style
+	kind := ui.nodes[i].kind
+	if axis == 0 {
+		if is_field(kind) do return 0, 0 // the value scrolls inside; it never widens the box
+		return text_widths(ui, ui.nodes[i].text, s)
+	}
+	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x)
+	if is_field(kind) {
+		// One line tall at least; a textarea's text scrolls inside it.
+		_, _, _, line_h := text_face(ui, s)
+		return line_h, line_h
+	}
+	return h, h
 }
 
 @(private)
@@ -141,69 +187,74 @@ Flex_Item :: struct {
 	frozen:     bool,
 }
 
-// Top-down: places the children of `i` inside its (already set) rect.
+// Top-down along `axis`: places the children of `i` inside its (already set)
+// span, then theirs.
 @(private)
-arrange :: proc(ui: ^UI, i: u32) {
+arrange :: proc(ui: ^UI, i: u32, axis: int) {
 	if !is_container(ui.nodes[i].kind) do return
-	s := ui.nodes[i].style
-	r := ui.nodes[i].rect
-	bw, pd := s.border_width, s.padding
-	content := Rect {
-		r.x + bw[3] + pd[3],
-		r.y + bw[0] + pd[0],
-		max(0, r.w - bw[1] - bw[3] - pd[1] - pd[3]),
-		max(0, r.h - bw[0] - bw[2] - pd[0] - pd[2]),
+	s := &ui.nodes[i].style
+	pos, size := span(ui.nodes[i].rect, axis)
+	origin := pos + edge_before(s, axis)
+	avail := max(0, size - edge_sum(s)[axis])
+	if axis == main_axis(s) {
+		arrange_main(ui, i, axis, origin, avail)
+	} else {
+		arrange_cross(ui, i, axis, origin, avail)
 	}
-	main := 0 if s.direction == .Row else 1
-	cross := 1 - main
-	origin := [2]f32{content.x, content.y}
-	avail := [2]f32{content.w, content.h}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if ui.nodes[c].style.display != .None do arrange(ui, c, axis)
+	}
+}
 
+// The main axis: flexible lengths, then justify-content.
+@(private)
+arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
+	s := &ui.nodes[i].style
 	items := make([dynamic]Flex_Item, context.temp_allocator)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := ui.nodes[c].style
+		cs := &ui.nodes[c].style
 		if cs.display == .None {
-			hide_subtree(ui, c, origin)
+			hide_subtree(ui, c, axis, origin)
 			continue
 		}
-		fit := ui.nodes[c].fit
-		content_fit := ui.nodes[c].content_fit
-		edges := edge_sum(&cs)[main]
+		fit := ui.nodes[c].fit[axis]
+		content_fit := ui.nodes[c].content_fit[axis]
+		edges := edge_sum(cs)[axis]
 		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
-		it.before, it.after = margins(&cs, main)
+		it.before, it.after = margins(cs, axis)
 
-		explicit, has_explicit := resolve(size_prop(&cs, main), avail[main])
-		if b, ok := resolve(cs.flex_basis, avail[main]); ok {
+		explicit, has_explicit := resolve(size_prop(cs, axis), avail)
+		if b, ok := resolve(cs.flex_basis, avail); ok {
 			it.base = b
 		} else if has_explicit {
 			it.base = explicit
 		} else {
-			it.base = fit[main]
+			it.base = fit
 		}
 		it.base = max(it.base, edges)
-		if v, ok := resolve(min_prop(&cs, main), avail[main]); ok {
+		if v, ok := resolve(min_prop(cs, axis), avail); ok {
 			it.lo = v
-		} else if cs.overflow[main] != .Visible {
+		} else if cs.overflow[axis] != .Visible {
 			it.lo = 0 // a scroll container's automatic minimum (CSS)
 		} else {
-			it.lo = min(content_fit[main], explicit) if has_explicit else content_fit[main]
+			it.lo = min(content_fit, explicit) if has_explicit else content_fit
 		}
 		it.lo = max(it.lo, edges)
 		it.hi = max(f32)
-		if v, ok := resolve(max_prop(&cs, main), avail[main]); ok do it.hi = max(v, it.lo)
+		if v, ok := resolve(max_prop(cs, axis), avail); ok do it.hi = max(v, it.lo)
 		it.hyp = clamp(it.base, it.lo, it.hi)
 		append(&items, it)
 	}
 
 	n := len(items)
-	gap := main_gap(&s)
+	gap := main_gap(s)
 	fixed := gap * f32(max(n - 1, 0))
 	for it in items do fixed += it.before + it.after
-	resolve_flexible(items[:], avail[main] - fixed)
+	resolve_flexible(items[:], avail - fixed)
 
 	used := fixed
 	for it in items do used += it.size
-	left := avail[main] - used
+	left := avail - used
 	start, between: f32 = 0, gap
 	switch s.justify {
 	case .Start:
@@ -225,45 +276,49 @@ arrange :: proc(ui: ^UI, i: u32) {
 		}
 	}
 
-	pos := origin[main] + start
+	pos := origin + start
 	for it in items {
-		c := it.node
-		cs := ui.nodes[c].style
-		cb, ca := margins(&cs, cross)
-		edges := edge_sum(&cs)[cross]
+		pos += it.before
+		set_span(&ui.nodes[it.node].rect, axis, pos, it.size)
+		pos += it.size + it.after + between
+	}
+}
+
+// The cross axis: align-items / align-self. Items that are not stretched get
+// their fit-content size: the preferred size, but no more than the space
+// (down to their minimum), so wrapping text wraps instead of overflowing.
+@(private)
+arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
+	s := &ui.nodes[i].style
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None {
+			hide_subtree(ui, c, axis, origin)
+			continue
+		}
+		b, a := margins(cs, axis)
+		room := avail - b - a
 		align := cs.align_self if cs.align_self != .Auto else s.align_items
 
-		csize: f32
-		if v, ok := resolve(size_prop(&cs, cross), avail[cross]); ok {
-			csize = v
+		size: f32
+		if v, ok := resolve(size_prop(cs, axis), avail); ok {
+			size = v
 		} else if align == .Stretch {
-			csize = avail[cross] - cb - ca
+			size = room
 		} else {
-			csize = ui.nodes[c].fit[cross]
+			size = min(ui.nodes[c].fit[axis], max(ui.nodes[c].content_fit[axis], room))
 		}
-		if v, ok := resolve(max_prop(&cs, cross), avail[cross]); ok do csize = min(csize, v)
-		if v, ok := resolve(min_prop(&cs, cross), avail[cross]); ok do csize = max(csize, v)
-		csize = max(csize, edges)
+		if v, ok := resolve(max_prop(cs, axis), avail); ok do size = min(size, v)
+		if v, ok := resolve(min_prop(cs, axis), avail); ok do size = max(size, v)
+		size = max(size, edge_sum(cs)[axis])
 
-		cpos: f32
+		pos: f32
 		switch align {
-		case .Auto, .Start, .Stretch:
-			cpos = origin[cross] + cb
-		case .Center:
-			cpos = origin[cross] + cb + (avail[cross] - cb - ca - csize) / 2
-		case .End:
-			cpos = origin[cross] + avail[cross] - ca - csize
+		case .Auto, .Start, .Stretch: pos = origin + b
+		case .Center:                 pos = origin + b + (room - size) / 2
+		case .End:                    pos = origin + avail - a - size
 		}
-
-		pos += it.before
-		box: [4]f32
-		box[main] = pos
-		box[cross] = cpos
-		box[2 + main] = it.size
-		box[2 + cross] = csize
-		ui.nodes[c].rect = Rect{box[0], box[1], box[2], box[3]}
-		pos += it.size + it.after + between
-		arrange(ui, c)
+		set_span(&ui.nodes[c].rect, axis, pos, size)
 	}
 }
 
@@ -315,8 +370,10 @@ resolve_flexible :: proc(items: []Flex_Item, space: f32) {
 	}
 }
 
+// display: none: the subtree collapses to a point (along `axis`).
 @(private)
-hide_subtree :: proc(ui: ^UI, i: u32, at: [2]f32) {
-	ui.nodes[i].rect = Rect{at.x, at.y, 0, 0}
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do hide_subtree(ui, c, at)
+hide_subtree :: proc(ui: ^UI, i: u32, axis: int, at: f32) {
+	set_span(&ui.nodes[i].rect, axis, at, 0)
+	if axis == 1 do ui.nodes[i].line_count = 0 // not laid out: no lines
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do hide_subtree(ui, c, axis, at)
 }

@@ -60,9 +60,10 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
-  `Button`, `Input`. CSS type selectors use the lowercase kind name.
+  `Button`, `Input`, `Textarea`. CSS type selectors use the lowercase kind
+  name.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
-  `button`, `input`; `mount`/`add` turn them into nodes. Slice literals for
+  `button`, `input`, `textarea`; `mount`/`add` turn them into nodes. Slice literals for
   children live on the caller's stack only for the duration of the call.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
@@ -178,8 +179,16 @@ property: `docs/CSS.md`.
 Single-line flexbox: `flex-direction`, `justify-content`, `align-items`,
 `align-self`, `flex-grow/shrink/basis`, `gap`, `width/height`, `min-*`,
 `max-*`, `padding`, `margin`, `border-width`. Percentages resolve against the
-parent's content box. Automatic minimum size of a flex item is its content
-size. Text does not wrap yet (explicit `\n` splits lines).
+parent's content box. Layout runs one axis at a time, as Clay does: x
+bottom-up (preferred and minimum content widths), x top-down (rows flex,
+columns align), then every text wraps at its final width, then y the same
+way. Flexbox splits cleanly like this because a container flexes its main
+axis and only aligns its cross axis. The automatic minimum size of a flex
+item is its minimum content size (the longest word of wrapping text).
+
+Text layout (`wrap.odin`) breaks each text, button and textarea into lines
+(`ui.lines`, rebuilt by every layout); paint, hit testing, selections,
+carets and the IME read those same lines, so they never disagree.
 
 ## Text
 
@@ -262,9 +271,9 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
 Known simplifications: whole-stage recompute on change (and a full redraw
-list per frame; scrolling relayouts too), no text wrapping or shaping (caret
-moves by code point, not grapheme cluster), rectangular clips only (no
+list per frame; scrolling relayouts too), no text shaping (caret moves by
+code point, not grapheme cluster), line breaks only at spaces and `\n` (no
+full Unicode line breaking, no hyphenation), rectangular clips only (no
 rounded clipping), no scrollbars or smooth scrolling yet, no transitions, the
 frame counter advances on every recompute even when nothing visible changed.
-Only the left mouse button is used; no cursor shapes yet; single-line inputs
-only (no text areas).
+Only the left mouse button is used; no cursor shapes yet.

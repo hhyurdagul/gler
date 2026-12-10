@@ -13,16 +13,24 @@ Kind :: enum u8 {
 	Row,
 	Text,
 	Button,
-	Input, // single-line text field
+	Input,    // single-line text field
+	Textarea, // multi-line text field: wraps, scrolls vertically
 }
 
 KIND_NAMES := [Kind]string {
-	.Root   = "window",
-	.Col    = "col",
-	.Row    = "row",
-	.Text   = "text",
-	.Button = "button",
-	.Input  = "input",
+	.Root     = "window",
+	.Col      = "col",
+	.Row      = "row",
+	.Text     = "text",
+	.Button   = "button",
+	.Input    = "input",
+	.Textarea = "textarea",
+}
+
+// Text fields: the user edits their text.
+@(private)
+is_field :: #force_inline proc(k: Kind) -> bool {
+	return k == .Input || k == .Textarea
 }
 
 Length_Unit :: enum u8 {
@@ -86,6 +94,20 @@ Overflow :: enum u8 {
 	Scroll,  // same as auto (no scrollbars drawn yet)
 }
 
+// How text breaks into lines. Text shows as written: spaces and newlines are
+// kept (Skald does not collapse white space).
+White_Space :: enum u8 {
+	Pre_Wrap, // newlines break, long lines wrap at spaces (Skald's initial value)
+	Pre,      // newlines break, nothing wraps
+}
+
+// Whether a word longer than its line may break between characters.
+Overflow_Wrap :: enum u8 {
+	Normal,     // no: it overflows
+	Break_Word, // yes, when nothing else fits; does not lower the minimum width
+	Anywhere,   // yes, and the minimum width is one character
+}
+
 // Index into the UI's font families; 0 is the bundled Inter.
 Font_Id :: distinct u8
 
@@ -127,4 +149,6 @@ Style :: struct {
 	outline_offset:   f32,
 	user_select:      User_Select,
 	overflow:         [2]Overflow, // x, y; if one is not visible, visible on the other computes to auto
+	white_space:      White_Space,
+	overflow_wrap:    Overflow_Wrap,
 }

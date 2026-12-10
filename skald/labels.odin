@@ -18,7 +18,7 @@ paint_labels :: proc(ui: ^UI, out: ^[dynamic]Draw_Cmd) {
 @(private)
 label_node :: proc(ui: ^UI, i: u32, out: ^[dynamic]Draw_Cmd) {
 	if ui.nodes[i].style.display == .None do return
-	if kind := ui.nodes[i].kind; kind == .Button || kind == .Input {
+	if kind := ui.nodes[i].kind; kind == .Button || is_field(kind) {
 		if v := snap(visible_rect(ui, i)); v.w > 0 && v.h > 0 do draw_label(ui, i, v, out)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do label_node(ui, c, out)

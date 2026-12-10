@@ -110,9 +110,9 @@ caused, so `diff` includes what the app changed in response.
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
 | `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button or input), as from the keyboard (`:focus-visible`) |
 | `blur` | `frame`, `result`, `diff` | Removes keyboard focus |
-| `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input (replacing its selection); fails when no input has focus |
+| `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
-| `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input SEL, selects its value and types TEXT over it (`""` clears it) |
+| `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
@@ -168,7 +168,12 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   paste, `primary+z` undo, `primary+shift+z` (or `ctrl+y`) redo, `enter`
   submits. A printable key types its character (US layout); prefer `type`
   for text.
-- `tab` / `shift+tab` move focus through buttons and inputs in tree order;
+- A focused textarea edits the same way, plus: `up`/`down` move a line
+  (keeping the caret's x), `home`/`end` go to the ends of the visual line,
+  `primary+home`/`primary+end` to the ends of the text, `enter` inserts a
+  line break and `primary+enter` submits. `type` and `fill` keep `\n` in a
+  textarea (`fill #notes "one\ntwo"`) and drop it in an input.
+- `tab` / `shift+tab` move focus through buttons and fields in tree order;
   tabbing into an input selects its value.
 - `enter` or `space` presses the focused button.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
@@ -201,10 +206,11 @@ input #entry "Ship it" placeholder="What needs doing?" focus selection=0-4 [24,7
 text #title "Todo" selection=0-2 [24,24 372x34]
 ```
 
-An input shows its value, then the placeholder; the focused input adds
-`caret=N` or `selection=A-B`, counted in characters. A text node with
-selected text shows `selection=A-B`; select with the mouse commands
-(`down X Y`, `move X Y`, `up`), and `key primary+c` copies it.
+An input or textarea shows its value (a textarea's `\n` as `\n`), then the
+placeholder; the focused one adds `caret=N` or `selection=A-B`, counted in
+characters. A text node with selected text shows `selection=A-B`; select
+with the mouse commands (`down X Y`, `move X Y`, `up`), and `key primary+c`
+copies it.
 
 ### Recording
 

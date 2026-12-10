@@ -3,7 +3,6 @@ package skald
 import "base:runtime"
 import "core:math"
 import "core:os"
-import "core:strings"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
 
@@ -85,9 +84,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	switch ui.nodes[i].kind {
 	case .Text, .Button:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
-		if ui.nodes[i].text != "" do paint_text(ui, i, &s, r, border, opacity, scale, out)
+		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Input:
 		paint_input(ui, i, &s, r, border, opacity, scale, out, clip_stack)
+	case .Textarea:
+		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
 	case .Root, .Col, .Row:
 	}
 
@@ -131,7 +132,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
-	x0 := content.x - ui.nodes[i].scroll_x * scale
+	x0 := content.x - ui.nodes[i].text_scroll.x * scale
 	x_at :: proc(ui: ^UI, i: u32, text: string, offset: int, x0, scale: f32) -> f32 {
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
@@ -163,7 +164,58 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	}
 }
 
-// Highlight under the selected part of a text node, line by line.
+// A textarea: like an input, on wrapped lines that scroll vertically. As in
+// browsers, scrolled text shows through the padding (clipped at the padding
+// box, not the content box).
+@(private)
+paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect) {
+	r, b := ui.nodes[i].rect, s.border_width
+	push_clip(out, clip_stack, scaled(Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, scale))
+	defer pop_clip(out, clip_stack)
+
+	text, caret := display_text(ui, i)
+	focused := i == ui.focused
+	anchor := int(ui.nodes[i].anchor)
+	if focused && ui.preedit == "" && anchor != caret do paint_text_selection(ui, i, s, opacity, scale, out)
+	lines, line_h := text_lines(ui, i)
+	if text != "" {
+		paint_text(ui, i, s, opacity, scale, out)
+	} else if ui.nodes[i].placeholder != "" && s.color[3] > 0 {
+		face_index, face, _, _ := text_face(ui, s)
+		paint_line(ui, face_index, s.font_size * scale, ui.nodes[i].placeholder, lines[0].x * scale, baseline_of(face, s, lines[0].y, scale), s.color, opacity, out)
+	}
+	if !focused do return
+
+	thin := max(1, math.floor(scale))
+	if ui.preedit != "" {
+		// The composition underline, line by line.
+		from, to := int(ui.nodes[i].caret), int(ui.nodes[i].caret) + len(ui.preedit)
+		_, face, _, _ := text_face(ui, s)
+		for l in lines {
+			a, b := max(from, l.start), min(to, l.end)
+			if a >= b do continue
+			x0, x1 := line_x(ui, i, text, l, a), line_x(ui, i, text, l, b)
+			y := baseline_of(face, s, l.y, scale) + thin
+			append(out, Draw_Rect{rect = snap(Rect{x0 * scale, y, (x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
+		}
+	}
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
+		l := lines[line_of(lines, caret)]
+		cx := math.round(line_x(ui, i, text, l, caret) * scale)
+		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
+	}
+}
+
+// Physical-px baseline of a line whose top is `top` (logical px).
+@(private)
+baseline_of :: proc(face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
+	font_scale := face.em_scale * s.font_size * scale
+	lh := line_height_px(face, s) * scale
+	glyph_h := (face.ascent - face.descent) * font_scale
+	return math.round(top * scale + (lh - glyph_h) / 2 + face.ascent * font_scale)
+}
+
+// Highlight under the selected part of a text node or textarea, line by line.
 @(private)
 paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
@@ -181,46 +233,15 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	}
 }
 
+// The node's laid-out lines (wrap.odin), in its text color.
 @(private)
-paint_text :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.color[3] == 0 do return
-	face_index := face_for(ui, s.font, s.font_weight)
-	face := &ui.fonts.faces[face_index]
-	size := s.font_size * scale
-	font_scale := face.em_scale * size
-	lh := line_height_px(face, s) * scale
-	ascent := face.ascent * font_scale
-	glyph_h := (face.ascent - face.descent) * font_scale
-
-	pad := s.padding * scale
-	content := Rect {
-		r.x + border[3] + pad[3],
-		r.y + border[0] + pad[0],
-		r.w - border[1] - border[3] - pad[1] - pad[3],
-		r.h - border[0] - border[2] - pad[0] - pad[2],
-	}
-	block := ui.nodes[i].text_size * scale
-	top := content.y
-	if ui.nodes[i].kind == .Button do top += (content.h - block.y) / 2
-
-	rest := ui.nodes[i].text
-	line_top := top
-	for {
-		nl := strings.index_byte(rest, '\n')
-		line := rest if nl < 0 else rest[:nl]
-		width := line_width(face, font_scale, line)
-		pen_x := content.x
-		switch s.text_align {
-		case .Start:
-		case .Center: pen_x += (content.w - width) / 2
-		case .End:    pen_x += content.w - width
-		}
-		baseline := math.round(line_top + (lh - glyph_h) / 2 + ascent)
-		paint_line(ui, face_index, size, line, pen_x, baseline, s.color, opacity, out)
-
-		if nl < 0 do break
-		rest = rest[nl + 1:]
-		line_top += lh
+	face_index, face, _, _ := text_face(ui, s)
+	text := field_text(ui, i)
+	lines, _ := text_lines(ui, i)
+	for l in lines {
+		paint_line(ui, face_index, s.font_size * scale, text[l.start:l.end], l.x * scale, baseline_of(face, s, l.y, scale), s.color, opacity, out)
 	}
 }
 

@@ -1,0 +1,157 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+@(private = "file")
+line_height :: proc(ui: ^sk.UI, id: string) -> f32 {
+	// One line of the node's text: the height of a single-word text in its style.
+	return sk.rect(ui, sk.find(ui, id)).h
+}
+
+@(test)
+text_wraps_to_its_width :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { width: 120px; align-items: stretch }
+#one { }
+#para { }
+#breaks { }
+#long { }
+#anywhere { overflow-wrap: anywhere }
+#breakword { overflow-wrap: break-word }
+`, {400, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("Word", id = "one"),
+		sk.text("The quick brown fox jumps over the lazy dog", id = "para"),
+		sk.text("a\n\nb", id = "breaks"),
+		sk.text("Supercalifragilisticexpialidocious", id = "long"),
+		sk.text("Supercalifragilisticexpialidocious", id = "anywhere"),
+		sk.text("Supercalifragilisticexpialidocious", id = "breakword"),
+	}))
+	sk.update(ui)
+	lh := line_height(ui, "one")
+	lines :: proc(ui: ^sk.UI, id: string, lh: f32) -> int {
+		return int(sk.rect(ui, sk.find(ui, id)).h / lh + 0.5)
+	}
+	// Stretched to 120px: the paragraph wraps at spaces onto several lines.
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "para")).w, 120)
+	testing.expectf(t, lines(ui, "para", lh) >= 3, "para lines %d", lines(ui, "para", lh))
+	// '\n' always breaks, empty lines included.
+	testing.expect_value(t, lines(ui, "breaks", lh), 3)
+	// A word longer than the line overflows (normal) or breaks between characters.
+	testing.expect_value(t, lines(ui, "long", lh), 1)
+	testing.expectf(t, lines(ui, "anywhere", lh) >= 2, "anywhere lines %d", lines(ui, "anywhere", lh))
+	testing.expectf(t, lines(ui, "breakword", lh) >= 2, "break-word lines %d", lines(ui, "breakword", lh))
+
+	// A click on the second line lands in the second line's text.
+	para := sk.rect(ui, sk.find(ui, "para"))
+	sk.pointer_down(ui, {para.x + 1, para.y + lh * 1.5})
+	sk.pointer_up(ui, {para.x + 1, para.y + lh * 1.5})
+	sk.key_down(ui, .Right) // nothing: text nodes have no caret; the press placed the selection anchor
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, !strings.contains(tree, `#para "The quick brown fox jumps over the lazy dog" selection`), "a click selects nothing:\n%s", tree)
+
+	// Collapsing values are refused with a pointer to the supported ones.
+	errs := sk.add_stylesheet(ui, "bad.css", `#one { white-space: nowrap }`)
+	testing.expect_value(t, len(errs), 1)
+	if len(errs) == 1 do testing.expect(t, strings.contains(errs[0].message, "use pre-wrap"))
+}
+
+@(test)
+min_content_follows_overflow_wrap :: proc(t: ^testing.T) {
+	// In a row too narrow for them, wrapping text shrinks to its longest word;
+	// with overflow-wrap: anywhere, down to the space it gets.
+	ui := new_ui(`
+#row { flex-direction: row; width: 40px; align-items: flex-start }
+#a { }
+#b { overflow-wrap: anywhere }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.row(id = "row", children = {sk.text("Wide words", id = "a"), sk.text("Wide words", id = "b")}))
+	sk.update(ui)
+	a := sk.rect(ui, sk.find(ui, "a"))
+	b := sk.rect(ui, sk.find(ui, "b"))
+	testing.expectf(t, a.w > 30, "a keeps its longest word: %v", a.w)
+	testing.expectf(t, b.w < a.w, "b (%v) shrinks below a's longest word (%v)", b.w, a.w)
+}
+
+@(test)
+textarea_edits_multiple_lines :: proc(t: ^testing.T) {
+	commands := `
+fill #notes "one\ntwo"
+expect #notes "one\ntwo"
+key enter
+type "three"
+expect #notes "one\ntwo\nthree"
+key home right right up
+type "!"
+expect #notes "one\ntw!o\nthree"
+key down end
+type "?"
+expect #notes "one\ntw!o\nthree?"
+key ctrl+home
+type ">"
+expect #notes ">one\ntw!o\nthree?"
+key ctrl+enter
+expect #status "submitted"
+`
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "notes.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.textarea(id = "notes", placeholder = "Notes"), sk.text("", id = "status")}))
+	status := sk.find(ui, "status")
+	for sk.wait(ui) {
+		for ev in sk.poll(ui) do if ev.kind == .Submit do sk.set_text(ui, status, "submitted")
+	}
+	testing.expect_value(t, sk.run_failure(ui), "")
+}
+
+@(test)
+textarea_wraps_scrolls_and_clips :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#notes { width: 120px; height: 60px; color: #000000; border: none; padding: 0; background: #ffffff }
+`, {200, 200})
+	defer sk.destroy(ui)
+	long := "The quick brown fox jumps over the lazy dog and keeps running far away"
+	sk.mount(ui, sk.col(children = {sk.textarea(long, id = "notes")}))
+	notes := sk.find(ui, "notes")
+	sk.update(ui)
+	r := sk.rect(ui, notes)
+	testing.expect_value(t, r.h, 60) // the box keeps its size; the text scrolls inside
+
+	// Wheel over it scrolls the text until its end.
+	testing.expect(t, sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
+	for _ in 0 ..< 20 do sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40})
+	testing.expect(t, !sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, 40}))
+
+	// Nothing is drawn outside the box.
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	for y in int(r.y + r.h) ..< 200 {
+		for x in 0 ..< 200 {
+			if raster.pixel(&canvas, x, y) != {255, 255, 255, 255} {
+				testing.expectf(t, false, "ink at (%d,%d) below the textarea", x, y)
+				return
+			}
+		}
+	}
+
+	// Paste keeps line breaks in a textarea, drops them in an input.
+	sk.add(ui, sk.root(ui), sk.input(id = "line"))
+	sk.focus(ui, notes)
+	sk.set_selection(ui, notes, 0, 3)
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	sk.set_text(ui, notes, "a\nb")
+	sk.set_selection(ui, notes, 0, 3)
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	sk.focus(ui, sk.find(ui, "line"))
+	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "line")), "ab")
+	sk.focus(ui, notes)
+	sk.set_selection(ui, notes, 3, 3)
+	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, notes), "a\nba\nb")
+}

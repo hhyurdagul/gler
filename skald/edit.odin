@@ -1,5 +1,6 @@
 package skald
 
+import "core:math"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -21,17 +22,17 @@ Undo_Step :: struct {
 	caret, anchor: i32,
 }
 
-// Types `text` into the focused input, replacing the selection, as typing on
-// the keyboard does (committed IME text arrives here too). Line breaks and
-// other control characters are dropped. Returns false when no input is
-// focused.
+// Types `text` into the focused field, replacing the selection, as typing on
+// the keyboard does (committed IME text arrives here too). Control
+// characters are dropped, and line breaks too except in a textarea. Returns
+// false when no field is focused.
 text_input :: proc(ui: ^UI, text: string) -> bool {
 	update(ui)
 	i := focused_input(ui)
 	if i == 0 do return false
 	record_text(ui, text)
 	end_preedit(ui)
-	clean := single_line(text)
+	clean := field_value(ui, i, text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
 	return true
 }
@@ -70,7 +71,7 @@ set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_lo
 @(private)
 focused_input :: proc(ui: ^UI) -> u32 {
 	i := ui.focused
-	if i == 0 || ui.nodes[i].kind != .Input || .Disabled in ui.nodes[i].flags do return 0
+	if i == 0 || !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags do return 0
 	return i
 }
 
@@ -118,7 +119,25 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		move_caret(ui, i, target, shift)
 		return true
 
+	case .Up, .Down:
+		// A textarea moves between lines, keeping the caret's x; an input
+		// leaves them to the app.
+		if ui.nodes[i].kind != .Textarea || mods - {.Shift} != {} do return false
+		move_caret_vertical(ui, i, -1 if key == .Up else 1, shift)
+		return true
+
 	case .Home, .End:
+		if ui.nodes[i].kind == .Textarea && mods - {.Shift} == {} {
+			// The visual line's ends.
+			lines, _ := text_lines(ui, i)
+			k := line_of(lines, caret)
+			move_caret(ui, i, lines[k].start if key == .Home else line_end_offset(text, lines, k), shift)
+			return true
+		}
+		if ui.nodes[i].kind == .Textarea && mods - {.Shift} == {PRIMARY_MOD} {
+			move_caret(ui, i, 0 if key == .Home else len(text), shift)
+			return true
+		}
 		if others != {} || word do return false
 		move_caret(ui, i, 0 if key == .Home else len(text), shift)
 		return true
@@ -139,6 +158,18 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		return true
 
 	case .Enter:
+		// A textarea takes Enter as a line break and Primary+Enter as Submit.
+		if ui.nodes[i].kind == .Textarea {
+			switch mods {
+			case {}:
+				replace_selection(ui, i, "\n", .Typing)
+				return true
+			case {PRIMARY_MOD}:
+				append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
+				return true
+			}
+			return false
+		}
 		if mods != {} do return false
 		append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
 		return true
@@ -162,7 +193,7 @@ edit_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 			return true
 		case .V:
 			if shift do break
-			if pasted := single_line(clipboard_get(ui)); pasted != "" do replace_selection(ui, i, pasted, .Other)
+			if pasted := field_value(ui, i, clipboard_get(ui)); pasted != "" do replace_selection(ui, i, pasted, .Other)
 			return true
 		case .Z:
 			if shift {
@@ -192,7 +223,38 @@ move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
 	ui.nodes[i].caret = i32(to)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
+	ui.caret_goal = -1
 	ui.dirty += {.Paint}
+}
+
+// Up or down one laid-out line in a textarea, at the x the caret had when
+// vertical moves began (so passing a short line does not lose it).
+@(private)
+move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
+	text := ui.nodes[i].text
+	lines, _ := text_lines(ui, i)
+	caret := int(ui.nodes[i].caret)
+	k := line_of(lines, caret)
+	x := ui.caret_goal if ui.caret_goal >= 0 else line_x(ui, i, text, lines[k], caret)
+	target: int
+	switch {
+	case k + dir < 0:           target = 0
+	case k + dir >= len(lines): target = len(text)
+	case:
+		l := lines[k + dir]
+		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x), line_end_offset(text, lines, k + dir))
+	}
+	move_caret(ui, i, target, extend)
+	ui.caret_goal = x
+}
+
+// Where End puts the caret on line `k`: its end, or before the space it
+// wrapped at (the offset after that space is the next line's start).
+@(private)
+line_end_offset :: proc(text: string, lines: []Text_Line, k: int) -> int {
+	l := lines[k]
+	if k + 1 < len(lines) && lines[k + 1].start == l.end && l.end > l.start do return prev_rune(text, l.end)
+	return l.end
 }
 
 @(private)
@@ -212,6 +274,7 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	for s in ui.redo do delete(s.text, ui.allocator)
 	clear(&ui.redo)
 	ui.last_edit = kind
+	ui.caret_goal = -1
 
 	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
 	ui.nodes[i].caret = i32(from + len(insert))
@@ -247,6 +310,7 @@ value_changed :: proc(ui: ^UI, i: u32, old: string) {
 @(private)
 select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	at := offset_at(ui, i, pos)
+	ui.caret_goal = -1
 	text := ui.nodes[i].text
 	switch {
 	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All):
@@ -334,40 +398,6 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int) -> f32 {
 	return line_width(face, face.em_scale * s.font_size, text[:offset])
 }
 
-// One line of a text node as laid out: its byte range and top-left corner in
-// logical px (mirrors paint_text).
-@(private)
-Text_Line :: struct {
-	start, end: int,
-	x, y:       f32,
-}
-
-@(private)
-text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
-	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[face_for(ui, s.font, s.font_weight)]
-	scale := face.em_scale * s.font_size
-	line_h = line_height_px(face, s)
-	content := input_content(ui, i)
-	text := ui.nodes[i].text
-	out := make([dynamic]Text_Line, context.temp_allocator)
-	start := 0
-	for {
-		nl := strings.index_byte(text[start:], '\n')
-		end := len(text) if nl < 0 else start + nl
-		x := content.x
-		switch s.text_align {
-		case .Start:
-		case .Center: x += (content.w - line_width(face, scale, text[start:end])) / 2
-		case .End:    x += content.w - line_width(face, scale, text[start:end])
-		}
-		append(&out, Text_Line{start, end, x, content.y + f32(len(out)) * line_h})
-		if nl < 0 do break
-		start = end + 1
-	}
-	return out[:], line_h
-}
-
 // Byte offset of the rune boundary in `line` nearest to `x` (from the line's start).
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
@@ -382,17 +412,21 @@ nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32) -> int {
 	return len(line)
 }
 
-// Byte offset in the node's text nearest to window point `pos`.
+// Byte offset in the node's text nearest to window point `pos`. Past the end
+// of a wrapped line it stays on that line.
 @(private)
 offset_at :: proc(ui: ^UI, i: u32, pos: [2]f32) -> int {
-	text := ui.nodes[i].text
+	text := field_text(ui, i)
+	at: int
 	if ui.nodes[i].kind == .Input {
-		return nearest_offset(ui, i, text, pos.x - input_content(ui, i).x + ui.nodes[i].scroll_x)
+		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x + ui.nodes[i].text_scroll.x)
+	} else {
+		lines, line_h := text_lines(ui, i)
+		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
+		l := lines[k]
+		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x), line_end_offset(text, lines, k))
 	}
-	lines, line_h := text_lines(ui, i)
-	k := clamp(int((pos.y - lines[0].y) / line_h), 0, len(lines) - 1)
-	l := lines[k]
-	return l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x)
+	return min(at, len(ui.nodes[i].text)) // an IME composition is not part of the value
 }
 
 // What the input shows: its value with the IME composition at the caret.
@@ -404,22 +438,43 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 	return strings.concatenate({value[:caret], ui.preedit, value[caret:]}, context.temp_allocator), caret + int(ui.preedit_cursor)
 }
 
-// Keeps the caret of the focused input in view and every input's scroll in
-// range. Runs after layout.
+// Keeps the caret of the focused field in view (when it moves) and every
+// field's scroll in range. Runs after layout.
 @(private)
 scroll_inputs :: proc(ui: ^UI) {
 	for i in 1 ..< u32(len(ui.nodes)) {
-		if .Alive not_in ui.nodes[i].flags || ui.nodes[i].kind != .Input do continue
+		if .Alive not_in ui.nodes[i].flags || !is_field(ui.nodes[i].kind) do continue
 		text, caret := display_text(ui, i)
-		width := input_content(ui, i).w
-		total := input_text_x(ui, i, text, len(text))
-		s := ui.nodes[i].scroll_x
-		if i == ui.focused {
-			cx := input_text_x(ui, i, text, caret)
-			if cx - s > width - 1 do s = cx - width + 1 // room for the 1px caret
-			if cx - s < 0 do s = cx
+		content := input_content(ui, i)
+		if ui.nodes[i].kind == .Input {
+			total := input_text_x(ui, i, text, len(text))
+			s := ui.nodes[i].text_scroll.x
+			if i == ui.focused {
+				cx := input_text_x(ui, i, text, caret)
+				if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
+				if cx - s < 0 do s = cx
+			}
+			ui.nodes[i].text_scroll.x = clamp(s, 0, max(0, total - content.w + 1))
+			continue
 		}
-		ui.nodes[i].scroll_x = clamp(s, 0, max(0, total - width + 1))
+		// Textarea: vertical. Follow the caret only when it moved or the text
+		// changed, so the wheel can scroll it away.
+		_, _, _, line_h := text_face(ui, &ui.nodes[i].style)
+		total := f32(max(ui.nodes[i].line_count, 1)) * line_h
+		s := ui.nodes[i].text_scroll.y
+		if i == ui.focused {
+			key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit)}
+			if key != ui.caret_followed {
+				ui.caret_followed = key
+				lines := node_lines(ui, i)
+				k := 0
+				for l, n in lines do if int(l.start) <= caret do k = n
+				top := f32(k) * line_h
+				if top < s do s = top
+				if top + line_h > s + content.h do s = top + line_h - content.h
+			}
+		}
+		ui.nodes[i].text_scroll.y = clamp(s, 0, max(0, total - content.h))
 	}
 }
 
@@ -482,14 +537,29 @@ word_boundary :: proc(text: string, at: int, dir: int) -> int {
 	return p
 }
 
-// `s` without control characters (line breaks, tabs), as a single line.
+// `s` as a value for field `i`: control characters dropped, line breaks too
+// except in a textarea (CRLF and CR become LF).
 @(private)
-single_line :: proc(s: string) -> string {
-	clean := true
-	for r in s do if r < 0x20 || r == 0x7f do clean = false
-	if clean do return s
+field_value :: proc(ui: ^UI, i: u32, s: string) -> string {
+	return clean_text(s, ui.nodes[i].kind == .Textarea)
+}
+
+@(private)
+clean_text :: proc(s: string, keep_newlines: bool) -> string {
 	b := strings.builder_make(context.temp_allocator)
-	for r in s do if r >= 0x20 && r != 0x7f do strings.write_rune(&b, r)
+	for k := 0; k < len(s); k += 1 {
+		ch := s[k]
+		switch {
+		case ch == '\r' && keep_newlines:
+			strings.write_byte(&b, '\n')
+			if k + 1 < len(s) && s[k + 1] == '\n' do k += 1
+		case ch == '\n' && keep_newlines:
+			strings.write_byte(&b, '\n')
+		case ch < 0x20 || ch == 0x7f:
+		case:
+			strings.write_byte(&b, ch)
+		}
+	}
 	return strings.to_string(b)
 }
 

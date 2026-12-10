@@ -113,14 +113,31 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
 	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
-		if !clips(ui, n) do continue
-		if scroll_by(ui, n, delta) {
+		moved: bool
+		if ui.nodes[n].kind == .Textarea {
+			moved = scroll_textarea(ui, n, delta.y)
+		} else if clips(ui, n) {
+			moved = scroll_by(ui, n, delta)
+		}
+		if moved {
 			update(ui)
 			set_state_chain(ui, .Hover, hit_test(ui, ui.pointer)) // content moved under the pointer
 			return true
 		}
 	}
 	return false
+}
+
+// Scrolls a textarea's text by `dy` px, within its lines. False at the end.
+@(private)
+scroll_textarea :: proc(ui: ^UI, i: u32, dy: f32) -> bool {
+	_, _, _, line_h := text_face(ui, &ui.nodes[i].style)
+	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
+	old := ui.nodes[i].text_scroll.y
+	ui.nodes[i].text_scroll.y = clamp(old + dy, 0, limit)
+	if ui.nodes[i].text_scroll.y == old do return false
+	ui.dirty += {.Paint}
+	return true
 }
 
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount

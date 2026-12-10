@@ -75,7 +75,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	classes := make([]string, len(ui.nodes[i].classes), allocator)
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
 	caret: string
-	if i == ui.focused && ui.nodes[i].kind == .Input {
+	if i == ui.focused && is_field(ui.nodes[i].kind) {
 		text := ui.nodes[i].text
 		c := strings.rune_count(text[:ui.nodes[i].caret])
 		a := strings.rune_count(text[:ui.nodes[i].anchor])
@@ -217,7 +217,7 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 		strings.write_string(b, " .")
 		strings.write_string(b, c)
 	}
-	if n.kind == .Text || n.kind == .Button || n.kind == .Input do fmt.sbprintf(b, " %q", n.text)
+	if n.kind == .Text || n.kind == .Button || is_field(n.kind) do fmt.sbprintf(b, " %q", n.text)
 	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
 	for s in n.states {
 		strings.write_byte(b, ' ')

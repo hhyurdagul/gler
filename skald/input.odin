@@ -61,7 +61,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	switch {
 	case target != 0 && focusable(ui, target):
 		set_focus(ui, target, false)
-		if ui.nodes[target].kind == .Input {
+		if is_field(ui.nodes[target].kind) {
 			select_at(ui, target, pos, clicks)
 			ui.selecting = target
 		}

@@ -73,10 +73,10 @@ layout_stretch_percent_and_display_none :: proc(t: ^testing.T) {
 }
 
 @(test)
-layout_text_sizes_and_does_not_shrink :: proc(t: ^testing.T) {
+layout_text_wraps_or_keeps_its_width :: proc(t: ^testing.T) {
 	ui := new_ui(`
 #row { flex-direction: row; width: 60px; align-items: flex-start }
-#label { font-size: 20px }
+#label { font-size: 20px; white-space: pre }
 #filler { width: 100px; height: 4px }
 `)
 	defer sk.destroy(ui)
@@ -86,7 +86,8 @@ layout_text_sizes_and_does_not_shrink :: proc(t: ^testing.T) {
 	filler := sk.rect(ui, sk.find(ui, "filler"))
 	testing.expectf(t, label.w > 80 && label.w < 140, "label width %v", label.w)
 	testing.expectf(t, label.h > 20 && label.h < 30, "label height %v", label.h)
-	// The text keeps its width; the empty box shrinks to its automatic minimum (0).
+	// white-space: pre: the text keeps its width; the empty box shrinks to its
+	// automatic minimum (0).
 	testing.expect_value(t, filler.x, label.x + label.w)
 	testing.expect_value(t, filler.w, 0)
 
@@ -94,4 +95,14 @@ layout_text_sizes_and_does_not_shrink :: proc(t: ^testing.T) {
 	sk.set_text(ui, sk.find(ui, "label"), "Hi")
 	sk.update(ui)
 	testing.expect(t, sk.rect(ui, sk.find(ui, "label")).w < before)
+
+	// pre-wrap (the initial value): it shrinks to its longest word and wraps
+	// onto two lines; the filler gets the rest of the row.
+	sk.set_text(ui, sk.find(ui, "label"), "Hello world")
+	sk.add_stylesheet(ui, "wrap.css", `#label { white-space: pre-wrap }`)
+	sk.update(ui)
+	wrapped := sk.rect(ui, sk.find(ui, "label"))
+	testing.expectf(t, wrapped.w > 40 && wrapped.w < 60, "wrapped width %v", wrapped.w)
+	testing.expectf(t, wrapped.h > 2 * label.h - 1 && wrapped.h < 2 * label.h + 1, "wrapped height %v (one line %v)", wrapped.h, label.h)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "filler")).w, 60 - wrapped.w)
 }

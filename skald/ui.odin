@@ -72,9 +72,12 @@ UI :: struct {
 	caret_key:      Caret_Key, // what the caret blink last restarted for
 	caret_since:    i64,       // clock ms when it restarted
 	caret_on:       bool,      // the caret is in its visible phase
+	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
+	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
+	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin), rebuilt by layout
 
 	control:         Control,
 	pending:         [dynamic]Pending,
@@ -115,6 +118,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
 	ui.events = make([dynamic]Event)
+	ui.lines = make([dynamic]Line)
 	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
 
@@ -153,6 +157,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
 	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
 	ui.caret_on = true
+	ui.caret_goal = -1
 	if ui.config.commands != "" do run_begin(ui)
 	return ui
 }
@@ -187,6 +192,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.var_reported)
 	delete(ui.draw)
 	delete(ui.events)
+	delete(ui.lines)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)

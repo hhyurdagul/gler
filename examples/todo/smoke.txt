@@ -30,6 +30,11 @@ key escape
 expect #entry ""
 expect #add:disabled
 
+# Long items wrap inside their row.
+fill #entry "Write the docs for wrapping text, text areas and everything else that changed today"
+key enter
+screenshot wrapped
+
 check
 
 screenshot labeled --labels

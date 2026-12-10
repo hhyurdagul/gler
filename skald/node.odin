@@ -43,13 +43,15 @@ Node_Data :: struct {
 	rect:         Rect,   // border box in window coordinates
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
-	text_size:    [2]f32,
-	// Inputs: the value is `text`. Caret and anchor are byte offsets at rune
-	// boundaries; the selection runs between them.
+	text_size:    [2]f32, // laid-out text: widest line, lines × line height
+	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
+	line_count:   u32,
+	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
+	// byte offsets at rune boundaries; the selection runs between them.
 	placeholder:  string,
 	caret:        i32,
 	anchor:       i32,
-	scroll_x:     f32, // logical px the text is scrolled left by
+	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)
 	// Scroll containers (overflow other than visible): offset of the content
 	// and how far it can go, in logical px.
 	scroll:       [2]f32,
@@ -105,7 +107,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
-	if ui.nodes[i].kind == .Input {
+	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts over.
 		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
 		ui.nodes[i].anchor = ui.nodes[i].caret

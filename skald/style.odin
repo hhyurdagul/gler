@@ -57,6 +57,8 @@ Prop :: enum u8 {
 	User_Select,
 	Overflow_X,
 	Overflow_Y,
+	White_Space,
+	Overflow_Wrap,
 }
 
 PROP_NAMES := [Prop]string {
@@ -111,20 +113,22 @@ PROP_NAMES := [Prop]string {
 	.User_Select                = "user-select",
 	.Overflow_X                 = "overflow-x",
 	.Overflow_Y                 = "overflow-y",
+	.White_Space                = "white-space",
+	.Overflow_Wrap              = "overflow-wrap",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow"}
 
 // user-select is not inherited in CSS, but its `auto` follows a `none` parent;
 // inheriting it gives the same result for the cases Skald supports.
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select}
+INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
 	"transition", "animation", "box-shadow", "position", "top", "left", "right", "bottom",
 	"z-index", "flex-wrap", "flex-flow", "align-content", "grid", "grid-template-columns", "text-decoration",
-	"font-style", "font-variant-numeric", "letter-spacing", "white-space", "text-overflow",
+	"font-style", "font-variant-numeric", "letter-spacing", "text-overflow",
 	"cursor", "box-sizing", "font", "background-image", "transform", "visibility",
 }
 
@@ -227,6 +231,14 @@ OVERFLOW_OPTIONS := []Keyword_Option {
 	{"clip", u8(Overflow.Hidden)},
 	{"auto", u8(Overflow.Auto)},
 	{"scroll", u8(Overflow.Scroll)},
+}
+@(private)
+WHITE_SPACE_OPTIONS := []Keyword_Option{{"pre-wrap", u8(White_Space.Pre_Wrap)}, {"pre", u8(White_Space.Pre)}}
+@(private)
+OVERFLOW_WRAP_OPTIONS := []Keyword_Option {
+	{"normal", u8(Overflow_Wrap.Normal)},
+	{"break-word", u8(Overflow_Wrap.Break_Word)},
+	{"anywhere", u8(Overflow_Wrap.Anywhere)},
 }
 
 @(private)
@@ -414,6 +426,15 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Border_Style, .Outline_Style: v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
 	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
+	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
+	case .White_Space:
+		v, err = parse_keyword(c, name, WHITE_SPACE_OPTIONS)
+		if err != "" && c.tok.kind == .Ident {
+			switch c.tok.text {
+			case "normal", "nowrap", "pre-line", "break-spaces":
+				err = fmt.tprintf("'white-space: %s' is not supported: Skald shows text as written (no collapsing); use pre-wrap (wraps, the default) or pre (no wrapping)", c.tok.text)
+			}
+		}
 	case .Width, .Height, .Flex_Basis:
 		v, err = parse_length(c, name, {.Auto, .Percent})
 	case .Min_Width, .Min_Height:
@@ -806,6 +827,8 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style) -> St
 		s.text_align = parent.text_align
 		s.accent_color = parent.accent_color
 		s.user_select = parent.user_select
+		s.white_space = parent.white_space
+		s.overflow_wrap = parent.overflow_wrap
 	}
 	initial := initial_style(kind)
 
@@ -900,6 +923,8 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .User_Select:                s.user_select = User_Select(v.(Keyword))
 	case .Overflow_X:                 s.overflow[0] = Overflow(v.(Keyword))
 	case .Overflow_Y:                 s.overflow[1] = Overflow(v.(Keyword))
+	case .White_Space:                s.white_space = White_Space(v.(Keyword))
+	case .Overflow_Wrap:              s.overflow_wrap = Overflow_Wrap(v.(Keyword))
 	case .Font_Size:
 		parent_fs := parent.font_size if parent != nil else initial.font_size
 		l := v.(Length)
@@ -981,5 +1006,7 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .User_Select:                dst.user_select = src.user_select
 	case .Overflow_X:                 dst.overflow[0] = src.overflow[0]
 	case .Overflow_Y:                 dst.overflow[1] = src.overflow[1]
+	case .White_Space:                dst.white_space = src.white_space
+	case .Overflow_Wrap:              dst.overflow_wrap = src.overflow_wrap
 	}
 }

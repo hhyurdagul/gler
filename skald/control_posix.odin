@@ -88,10 +88,13 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		fmt.eprintfln("skald: socket(): %s", posix.strerror())
 		return false
 	}
-	// Created readable and writable by this user only: only you can drive the app.
-	old_mask := posix.umask({.IXUSR, .IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH})
+	// Readable and writable by this user only: only you can drive the app.
+	// chmod after bind, not umask around it: umask is process-wide and would
+	// strip permissions from files other threads create meanwhile. Until the
+	// chmod the socket has the default mode, which (umask 022) already denies
+	// others the write permission connecting needs.
 	bound := posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK
-	posix.umask(old_mask)
+	if bound do posix.chmod(cpath, {.IRUSR, .IWUSR})
 	if !bound || posix.listen(fd, 8) != .OK {
 		fmt.eprintfln("skald: cannot listen on %s: %s", path, posix.strerror())
 		posix.close(fd)
