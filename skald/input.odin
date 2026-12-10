@@ -245,19 +245,20 @@ inside :: proc(r: Rect, pos: [2]f32) -> bool {
 
 // Stacking context `c` at window point `pos` (`p` in its parent's space),
 // topmost first: its layers over its flow, its flow, its negative z-index
-// layers, then its own box.
+// layers, then its own box; nothing outside its clip-path.
 @(private = "file")
 hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
-	layers := scope_layers(ui, c)
-	neg := negative_layers(ui, layers)
-	for k := len(layers) - 1; k >= neg; k -= 1 {
-		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
-	}
 	q := p
 	if is_transformed(&ui.nodes[c].style) {
 		inv, ok := raster.affine_invert(node_matrix(ui, c, 1))
 		if !ok do return 0
 		q = raster.affine_apply(inv, p.x, p.y)
+	}
+	if !clip_allows(ui, c, q) do return 0
+	layers := scope_layers(ui, c)
+	neg := negative_layers(ui, layers)
+	for k := len(layers) - 1; k >= neg; k -= 1 {
+		if h := hit_layer(ui, layers[k], pos); h != 0 do return h
 	}
 	if h := hit_children(ui, c, q); h != 0 do return h
 	for k := neg - 1; k >= 0; k -= 1 {

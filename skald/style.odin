@@ -143,6 +143,15 @@ Prop :: enum u8 {
 	Will_Change,
 	Filter,
 	Backdrop_Filter,
+	Clip_Path,
+	Mask_Image,
+	Mask_Mode,
+	Mask_Repeat,
+	Mask_Position,
+	Mask_Size,
+	Mask_Origin,
+	Mask_Clip,
+	Mask_Composite,
 }
 
 PROP_NAMES := [Prop]string {
@@ -282,14 +291,22 @@ PROP_NAMES := [Prop]string {
 	.Will_Change                = "will-change",
 	.Filter                     = "filter",
 	.Backdrop_Filter            = "backdrop-filter",
+	.Clip_Path                  = "clip-path",
+	.Mask_Image                 = "mask-image",
+	.Mask_Mode                  = "mask-mode",
+	.Mask_Repeat                = "mask-repeat",
+	.Mask_Position              = "mask-position",
+	.Mask_Size                  = "mask-size",
+	.Mask_Origin                = "mask-origin",
+	.Mask_Clip                  = "mask-clip",
+	.Mask_Composite             = "mask-composite",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
 	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
 	"counter-increment", "scroll-snap-type",
@@ -434,6 +451,7 @@ Value :: union {
 	Object_Position, // object-position
 	Border_Image_Sides, // border-image-slice, -width, -outset
 	Filter_Specs,       // filter, backdrop-filter
+	Clip_Ref,           // clip-path
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -882,6 +900,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	@(static) place_self := [?]Prop{.Align_Self, .Justify_Self}
 	@(static) place_content := [?]Prop{.Align_Content, .Justify_Content}
 	@(static) background := [?]Prop{.Background_Color, .Background_Image, .Background_Size, .Background_Position, .Background_Repeat, .Background_Origin, .Background_Clip, .Background_Attachment}
+	@(static) mask := [?]Prop{.Mask_Image, .Mask_Size, .Mask_Position, .Mask_Repeat, .Mask_Origin, .Mask_Clip, .Mask_Mode, .Mask_Composite}
 	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
 	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
 	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
@@ -924,6 +943,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "place-items":     return place_items[:]
 	case "place-self":      return place_self[:]
 	case "place-content":   return place_content[:]
+	case "mask":            return mask[:]
 	}
 	for pname, p in PROP_NAMES {
 		if pname == name {
@@ -1144,6 +1164,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		return parse_cursor(ui, comps, out)
 	case "will-change":
 		return parse_will_change(comps, out)
+	case "clip-path":
+		return parse_clip_path(ui, comps, out)
+	case "mask", "mask-image", "mask-mode", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip", "mask-composite":
+		return parse_mask(ui, name, comps, out)
 	case "filter", "backdrop-filter":
 		return parse_filters(name, comps, out)
 	}
@@ -1166,7 +1190,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
 	case .Isolation:       v, err = parse_keyword(c, name, ISOLATION_OPTIONS)
 	case .Mix_Blend_Mode:  v, err = parse_keyword(c, name, BLEND_OPTIONS)
-	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change, .Filter, .Backdrop_Filter: // parsed by name
+	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change, .Filter, .Backdrop_Filter,
+	     .Clip_Path, .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1957,6 +1982,15 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Will_Change:                s.will_change = u8(v.(Keyword))
 	case .Filter:                     s.filter = filters_px(v.(Filter_Specs), fs, s.color)
 	case .Backdrop_Filter:            s.backdrop_filter = filters_px(v.(Filter_Specs), fs, s.color)
+	case .Clip_Path:                  s.clip_path = v.(Clip_Ref)
+	case .Mask_Image:                 s.mask_image = v.(Bg_Ref)
+	case .Mask_Mode:                  s.mask_mode = v.(Bg_Ref)
+	case .Mask_Repeat:                s.mask_repeat = v.(Bg_Ref)
+	case .Mask_Position:              s.mask_position = v.(Bg_Ref)
+	case .Mask_Size:                  s.mask_size = v.(Bg_Ref)
+	case .Mask_Origin:                s.mask_origin = v.(Bg_Ref)
+	case .Mask_Clip:                  s.mask_clip = v.(Bg_Ref)
+	case .Mask_Composite:             s.mask_composite = v.(Bg_Ref)
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
@@ -2014,7 +2048,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -2045,7 +2079,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -2123,7 +2157,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref:
 		}
 	}
 }
@@ -2165,6 +2199,15 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Will_Change:                dst.will_change = src.will_change
 	case .Filter:                     dst.filter = src.filter
 	case .Backdrop_Filter:            dst.backdrop_filter = src.backdrop_filter
+	case .Clip_Path:                  dst.clip_path = src.clip_path
+	case .Mask_Image:                 dst.mask_image = src.mask_image
+	case .Mask_Mode:                  dst.mask_mode = src.mask_mode
+	case .Mask_Repeat:                dst.mask_repeat = src.mask_repeat
+	case .Mask_Position:              dst.mask_position = src.mask_position
+	case .Mask_Size:                  dst.mask_size = src.mask_size
+	case .Mask_Origin:                dst.mask_origin = src.mask_origin
+	case .Mask_Clip:                  dst.mask_clip = src.mask_clip
+	case .Mask_Composite:             dst.mask_composite = src.mask_composite
 	case .Resize:                     dst.resize = src.resize
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Border_Image_Source:        dst.border_image = src.border_image

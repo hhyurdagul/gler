@@ -4,6 +4,9 @@ import "core:math"
 
 // How a group's colors mix with what is under it (CSS mix-blend-mode; the
 // formulas of Compositing and Blending Level 1, plus-lighter of Level 2).
+// The Mask_ modes are mask-composite's Porter-Duff operators between mask
+// layers (subtract: source-out, intersect: source-in, exclude: xor); they
+// change the backdrop where the source is transparent too.
 Blend_Mode :: enum u8 {
 	Normal,
 	Multiply,
@@ -22,6 +25,14 @@ Blend_Mode :: enum u8 {
 	Color,
 	Luminosity,
 	Plus_Lighter,
+	Mask_Subtract,
+	Mask_Intersect,
+	Mask_Exclude,
+}
+
+// A mode that changes the backdrop where the source is transparent.
+is_mask_op :: proc(m: Blend_Mode) -> bool {
+	return m == .Mask_Subtract || m == .Mask_Intersect || m == .Mask_Exclude
 }
 
 // B(cb, cs) of a separable mode for one channel (0..1, not premultiplied).
@@ -105,8 +116,13 @@ blend_rgb :: proc(m: Blend_Mode, cb, cs: [3]f32) -> [3]f32 {
 // Source `s` composited over backdrop `b` (premultiplied, 0..1) with mode
 // `m`: the blended color where both are present, each alone elsewhere.
 blend_pixel :: proc(m: Blend_Mode, s, b: [4]f32) -> [4]f32 {
-	if m == .Normal do return s + b * (1 - s.a)
-	if m == .Plus_Lighter do return {min(1, s.r + b.r), min(1, s.g + b.g), min(1, s.b + b.b), min(1, s.a + b.a)}
+	#partial switch m {
+	case .Normal:         return s + b * (1 - s.a)
+	case .Plus_Lighter:   return {min(1, s.r + b.r), min(1, s.g + b.g), min(1, s.b + b.b), min(1, s.a + b.a)}
+	case .Mask_Subtract:  return s * (1 - b.a)
+	case .Mask_Intersect: return s * b.a
+	case .Mask_Exclude:   return s * (1 - b.a) + b * (1 - s.a)
+	}
 	if s.a <= 0 do return b
 	cs := s.rgb / s.a
 	cb := b.rgb / b.a if b.a > 0 else [3]f32{}
@@ -119,15 +135,30 @@ blend_pixel :: proc(m: Blend_Mode, s, b: [4]f32) -> [4]f32 {
 // wide) within x0..x1, y0..y1 at `opacity` with mode `m`, and clears `src`
 // there so the buffer can hold the next group.
 composite_group :: proc(dst, src: [][4]u8, w: int, x0, y0, x1, y1: int, opacity: f32, m: Blend_Mode) {
+	mask_op := is_mask_op(m)
 	for y in y0 ..< y1 do for x in x0 ..< x1 {
 		k := y * w + x
 		sp := src[k]
 		src[k] = {}
-		if sp.a == 0 do continue // a transparent source leaves the backdrop in every mode
+		// Elsewhere a transparent source leaves the backdrop as it is.
+		if sp.a == 0 && !mask_op do continue
 		s := [4]f32{f32(sp.r), f32(sp.g), f32(sp.b), f32(sp.a)} * (opacity / 255)
 		dp := dst[k]
 		b := [4]f32{f32(dp.r), f32(dp.g), f32(dp.b), f32(dp.a)} / 255
 		o := blend_pixel(m, s, b)
 		dst[k] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
+	}
+}
+
+// Multiplies `content` by the alpha of `mask` (both premultiplied, `w`
+// wide) within x0..x1, y0..y1, and clears `mask` there.
+apply_mask :: proc(content, mask: [][4]u8, w: int, x0, y0, x1, y1: int) {
+	for y in y0 ..< y1 do for x in x0 ..< x1 {
+		k := y * w + x
+		a := u32(mask[k].a)
+		mask[k] = {}
+		if a == 255 do continue
+		p := content[k]
+		content[k] = {u8((u32(p.r) * a + 127) / 255), u8((u32(p.g) * a + 127) / 255), u8((u32(p.b) * a + 127) / 255), u8((u32(p.a) * a + 127) / 255)}
 	}
 }

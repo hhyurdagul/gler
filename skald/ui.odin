@@ -93,6 +93,7 @@ UI :: struct {
 	transitions:    [dynamic]Running_Transition,
 	animations:     [dynamic]Running_Animation, // animation.odin
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
+	clip_shapes:    [dynamic]Clip_Shape, // parsed clip-path shapes (Clip_Ref - 1)
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
@@ -239,6 +240,7 @@ destroy :: proc(ui: ^UI) {
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)
+	clip_destroy(ui)
 	cursor_destroy(ui)
 	grid_destroy(ui)
 	delete(ui.nodes)

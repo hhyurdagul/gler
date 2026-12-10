@@ -855,5 +855,6 @@ same_ink :: proc(a, b: ^Style) -> bool {
 		// Whether a box is a stacking context decides whose ink it joins.
 		(a.opacity < 1) == (b.opacity < 1) && a.isolate == b.isolate && a.blend == b.blend &&
 		a.will_change == b.will_change && a.has_z == b.has_z && a.position == b.position &&
-		a.filter == b.filter && a.backdrop_filter == b.backdrop_filter
+		a.filter == b.filter && a.backdrop_filter == b.backdrop_filter &&
+		a.clip_path == b.clip_path && a.mask_image == b.mask_image
 }

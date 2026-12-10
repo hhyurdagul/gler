@@ -425,9 +425,25 @@ composites, over its drawn bounds grown by their reach
 (`raster.filter_reach`): on the CPU in a float buffer
 (`raster.filter_region`), on the GPU as passes between four scratch
 textures (kind 9: a color matrix, a Gaussian along x or y, a shadow's
-alpha, image over shadow). `backdrop-filter` makes the box a group whose
-first command (`Draw_Backdrop`) filters a copy of what is under the
-group (edges mirrored) and draws it inside the box (kind 10). Rects snap
+alpha, image over shadow, luminance to alpha, content times a mask's
+alpha). `backdrop-filter` makes the box a group whose first command
+(`Draw_Backdrop`) filters a copy of what is under the group (edges
+mirrored) and draws it inside the box (kind 10). `clip-path` and masks
+make the box a group with a mask: after its content, `Draw_Mask` starts
+the mask surface (the box's transform applies), where the mask layers
+paint through the background painter (luminance layers in a
+luminance-to-alpha group, `mask-composite` as groups blending with
+source-out, source-in or xor: `Blend_Mode.Mask_*`) and the clip shape
+paints white (a rounded `Draw_Rect`, or a `Draw_Polygon`: closed edges
+filled nonzero or even-odd, path data flattened at parse time; GPU kind
+11 reads its edges as float texels from the image atlas), intersected
+with the layers when both exist. When the group ends its content is
+filtered, multiplied by the mask's alpha (`raster.apply_mask`, kind 9
+pass 7), then composited: CSS's filter, clip, mask, opacity order. The
+GPU encodes a frame as ops over surfaces (`Gpu_Ref`: frame, a depth's
+layer, a backdrop copy, a scratch texture) that `gpu_encode` interprets;
+a mask draws into the layer one deeper than its content. Hit testing
+honors the clip shape (`clip_allows`), not masks. Rects snap
 to whole pixels (in their local space), border and outline widths to
 whole device pixels (at least 1), glyphs are rasterized at the scaled
 size. Outlines are border-only rects painted after the node's children.

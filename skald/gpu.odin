@@ -1,6 +1,8 @@
 package skald
 
+import "core:hash"
 import "core:math"
+import "core:mem"
 import raster "raster"
 
 // Backend-independent GPU preparation: the draw list becomes one array of
@@ -29,10 +31,12 @@ GPU_KIND_BORDER :: u32(7) // a box whose border sides differ in color or style
 GPU_KIND_LAYER :: u32(8) // a group's texture composited (opacity in fill.x, blend mode in has_border)
 GPU_KIND_FILTER :: u32(9) // one filter pass over a region (Filter_Pass in has_border)
 GPU_KIND_MIX :: u32(10) // a filtered backdrop drawn inside the rounded box `inner`
+GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border: count << 1 | even-odd)
 
 // A filter pass's work: a color matrix, a Gaussian along x or y (of the
 // image, or of its alpha for a drop shadow, moved by the shadow's offset and
-// then colored), or the image over its shadow.
+// then colored), the image over its shadow, luminance to alpha, or the
+// image times a mask's alpha.
 @(private)
 Filter_Pass :: enum u32 {
 	Color,
@@ -41,46 +45,48 @@ Filter_Pass :: enum u32 {
 	Shadow_X,
 	Shadow_Y,
 	Over,
+	Luminance,
+	Mask,
 }
 
-// The textures a step reads and writes: the group's own (at its depth), the
-// backdrop copy, and four scratch textures for filter chains.
+// A texture a step reads or draws into: the frame, the group (or mask)
+// surface at nesting depth `index`, the backdrop copy, or scratch `index`.
 @(private)
-Gpu_Tex :: enum u8 {
-	Layer,
-	Backdrop,
-	A,
-	B,
-	C,
-	D,
+Gpu_Ref :: struct {
+	kind:  enum u8 {
+		Frame,
+		Layer,
+		Backdrop,
+		Scratch,
+	},
+	index: u8,
 }
 
 // A step of a frame:
 // - Draw: instances first ..< first+count into the open pass;
-// - Begin: a group starts: draws go to a cleared texture of its depth;
+// - Open: a pass on surface `dst`, cleared (`clear`) or as it is;
 // - Close: the open pass ends;
-// - Filter: instance `first` draws `src` (and `aux`) into `dst`, cleared;
-// - Copy: the target within `bounds` is copied to the backdrop texture;
-// - End: the group's result `src` composites (instance `first`, if `count`)
-//   onto the target under it, after copying that target within `bounds`
-//   when `blend` reads it;
-// - Mix: instance `first` draws `src` (a filtered backdrop) into its group.
+// - Filter: a pass of its own: instance `first` draws `src` (and `aux`)
+//   into `dst`, cleared;
+// - Copy: surface `src` within `bounds` is copied to the backdrop texture;
+// - Composite: instance `first` draws `src` (with the backdrop) into the
+//   open pass; a blend mode writes its result as is (it read the backdrop).
 @(private)
 Gpu_Op :: struct {
 	kind:          enum u8 {
 		Draw,
-		Begin,
+		Open,
 		Close,
 		Filter,
 		Copy,
-		End,
-		Mix,
+		Composite,
 	},
 	first:         int,
 	count:         int,
 	blend:         raster.Blend_Mode,
 	bounds:        [4]u32, // x0, y0, x1, y1
-	src, aux, dst: Gpu_Tex,
+	src, aux, dst: Gpu_Ref,
+	clear:         bool,
 }
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl. Radii
@@ -196,50 +202,66 @@ layer_instance :: proc(r: Rect, opacity: f32, blend: raster.Blend_Mode) -> Gpu_I
 // x1, y1): outside it the image is transparent, or (`mirror_edges`, a
 // backdrop) its reflection. Returns the texture with the result.
 @(private)
-filter_chain :: proc(f: ^raster.Filters, src: Gpu_Tex, box: [4]u32, mirror_edges: bool, out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op) -> Gpu_Tex {
-	SCRATCH :: [4]Gpu_Tex{.A, .B, .C, .D}
-	// Scratch textures other than the image and those already taken.
-	pick :: proc(taken: ^bit_set[Gpu_Tex]) -> Gpu_Tex {
-		for t in SCRATCH do if t not_in taken^ {
-			taken^ += {t}
-			return t
-		}
-		return .A // four scratch textures cover any pass's needs
-	}
-	pass :: proc(out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op, box: [4]u32, mirror_edges: bool, p: Filter_Pass, src, aux, dst: Gpu_Tex, inst: Gpu_Instance) {
-		i := inst
-		i.rect = {f32(box[0]), f32(box[1]), f32(box[2] - box[0]), f32(box[3] - box[1])}
-		i.clip = NO_CLIP
-		i.kind = GPU_KIND_FILTER
-		i.has_border = u32(p) | (256 if mirror_edges else 0)
-		i.params = float_bits({f32(box[0]), f32(box[1]), f32(box[2]), f32(box[3])})
-		i.xf, i.clip_xf, i.clip_shape = {1, 0, 0, 1}, {1, 0, 0, 1}, {0, 0, -1, -1}
-		append(ops, Gpu_Op{kind = .Filter, first = len(out), src = src, aux = aux, dst = dst})
-		append(out, i)
-	}
+filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, box: [4]u32, mirror_edges: bool, out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op) -> Gpu_Ref {
 	cur := src
 	for op in f.ops[:f.count] {
-		taken := bit_set[Gpu_Tex]{cur}
+		taken := scratch_taken(cur)
 		switch op.kind {
 		case .Blur:
-			tmp, dst := pick(&taken), pick(&taken)
-			pass(out, ops, box, mirror_edges, .Blur_X, cur, cur, tmp, {stroke = {op.amount, 0, 0, 0}})
-			pass(out, ops, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {op.amount, 0, 0, 0}})
+			tmp, dst := pick_scratch(&taken), pick_scratch(&taken)
+			filter_pass(out, ops, box, mirror_edges, .Blur_X, cur, cur, tmp, {stroke = {op.amount, 0, 0, 0}})
+			filter_pass(out, ops, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {op.amount, 0, 0, 0}})
 			cur = dst
 		case .Drop_Shadow:
-			t1, t2, dst := pick(&taken), pick(&taken), pick(&taken)
-			pass(out, ops, box, mirror_edges, .Shadow_X, cur, cur, t1, {stroke = {op.amount, math.round(op.offset.x), math.round(op.offset.y), 0}})
-			pass(out, ops, box, mirror_edges, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = raster.premultiply(op.color, 1)})
-			pass(out, ops, box, mirror_edges, .Over, cur, t2, dst, {})
+			t1, t2, dst := pick_scratch(&taken), pick_scratch(&taken), pick_scratch(&taken)
+			filter_pass(out, ops, box, mirror_edges, .Shadow_X, cur, cur, t1, {stroke = {op.amount, math.round(op.offset.x), math.round(op.offset.y), 0}})
+			filter_pass(out, ops, box, mirror_edges, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = raster.premultiply(op.color, 1)})
+			filter_pass(out, ops, box, mirror_edges, .Over, cur, t2, dst, {})
 			cur = dst
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
 			m, alpha := raster.color_matrix(op)
-			dst := pick(&taken)
-			pass(out, ops, box, mirror_edges, .Color, cur, cur, dst, {fill = m[0], stroke = m[1], inner = m[2], inner_radii = float_bits({alpha, 0, 0, 0})})
+			dst := pick_scratch(&taken)
+			filter_pass(out, ops, box, mirror_edges, .Color, cur, cur, dst, {fill = m[0], stroke = m[1], inner = m[2], inner_radii = float_bits({alpha, 0, 0, 0})})
+			cur = dst
+		case .Luminance_To_Alpha:
+			dst := pick_scratch(&taken)
+			filter_pass(out, ops, box, mirror_edges, .Luminance, cur, cur, dst, {})
 			cur = dst
 		}
 	}
 	return cur
+}
+
+// The scratch textures `cur` occupies (none when it is not one).
+@(private)
+scratch_taken :: proc(cur: Gpu_Ref) -> bit_set[0 ..< 4] {
+	if cur.kind == .Scratch do return {int(cur.index)}
+	return {}
+}
+
+// A scratch texture not yet taken (four cover any pass's needs).
+@(private)
+pick_scratch :: proc(taken: ^bit_set[0 ..< 4]) -> Gpu_Ref {
+	for i in 0 ..< 4 do if i not_in taken^ {
+		taken^ += {i}
+		return {kind = .Scratch, index = u8(i)}
+	}
+	return {kind = .Scratch}
+}
+
+// One filter pass over `box`: instance `inst` (its pass, box and identity
+// transform filled in) draws `src` and `aux` into `dst`.
+@(private)
+filter_pass :: proc(out: ^[dynamic]Gpu_Instance, ops: ^[dynamic]Gpu_Op, box: [4]u32, mirror_edges: bool, p: Filter_Pass, src, aux, dst: Gpu_Ref, inst: Gpu_Instance) {
+	i := inst
+	i.rect = {f32(box[0]), f32(box[1]), f32(box[2] - box[0]), f32(box[3] - box[1])}
+	i.clip = NO_CLIP
+	i.kind = GPU_KIND_FILTER
+	i.has_border = u32(p) | (256 if mirror_edges else 0)
+	i.params = float_bits({f32(box[0]), f32(box[1]), f32(box[2]), f32(box[3])})
+	i.xf, i.clip_xf, i.clip_shape = {1, 0, 0, 1}, {1, 0, 0, 1}, {0, 0, -1, -1}
+	append(ops, Gpu_Op{kind = .Filter, first = len(out), src = src, aux = aux, dst = dst})
+	append(out, i)
 }
 
 @(private)
@@ -270,14 +292,30 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 		run^ = len(out)
 	}
 	Open_Group :: struct {
-		group:  Draw_Group,
-		bounds: Rect, // what was drawn in it, window px
+		group:       Draw_Group,
+		bounds:      Rect, // what was drawn in it, window px
+		content:     Gpu_Ref,
+		mask:        Gpu_Ref,
+		masked:      bool,
+		mask_bounds: Rect, // what was drawn in its mask
 	}
 	groups := make([dynamic]Open_Group, context.temp_allocator)
+	// What is drawn grows the open group's bounds (its mask's, once open).
 	grow :: proc(groups: []Open_Group, r: Rect) {
 		if len(groups) == 0 || r.w <= 0 || r.h <= 0 do return
 		top := &groups[len(groups) - 1]
-		top.bounds = r if top.bounds.w <= 0 else union_rect(top.bounds, r)
+		b := &top.mask_bounds if top.masked else &top.bounds
+		b^ = r if b.w <= 0 else union_rect(b^, r)
+	}
+	// Surfaces drawn into: the frame, then a group's (or mask's) per depth.
+	surfaces := make([dynamic]Gpu_Ref, context.temp_allocator)
+	append(&surfaces, Gpu_Ref{kind = .Frame})
+	append(ops, Gpu_Op{kind = .Open, dst = {kind = .Frame}, clear = true})
+	push_surface :: proc(surfaces: ^[dynamic]Gpu_Ref, ops: ^[dynamic]Gpu_Op) -> Gpu_Ref {
+		r := Gpu_Ref{kind = .Layer, index = u8(len(surfaces))}
+		append(surfaces, r)
+		append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Open, dst = r, clear = true})
+		return r
 	}
 	frame := Rect{0, 0, f32(size.x), f32(size.y)}
 	run := 0
@@ -288,38 +326,59 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 		switch d in cmd {
 		case Draw_Group:
 			flush(ops, out, &run)
-			append(ops, Gpu_Op{kind = .Begin})
-			append(&groups, Open_Group{group = d})
+			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops)})
+		case Draw_Mask:
+			flush(ops, out, &run)
+			top := &groups[len(groups) - 1]
+			top.mask, top.masked = push_surface(&surfaces, ops), true
 		case Draw_Group_End:
 			flush(ops, out, &run)
 			append(ops, Gpu_Op{kind = .Close})
 			g := pop(&groups)
+			if g.masked do pop(&surfaces)
+			pop(&surfaces)
+			under := surfaces[len(surfaces) - 1]
 			b := g.bounds
 			if g.group.filters != nil && b.w > 0 {
 				r := raster.filter_reach(g.group.filters)
 				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
 			}
-			b = intersect(b, frame)
-			op := Gpu_Op{kind = .End, blend = g.group.blend, src = .Layer}
-			if b.w > 0 && b.h > 0 {
-				x0, y0 := math.floor(b.x), math.floor(b.y)
-				x1, y1 := math.ceil(b.x + b.w), math.ceil(b.y + b.h)
-				op.bounds = {u32(x0), u32(y0), u32(x1), u32(y1)}
-				if g.group.filters != nil do op.src = filter_chain(g.group.filters, .Layer, op.bounds, false, out, ops)
-				op.first, op.count = len(out), 1
-				append(out, layer_instance({x0, y0, x1 - x0, y1 - y0}, g.group.opacity, g.group.blend))
-				run = len(out)
-				grow(groups[:], Rect{x0, y0, x1 - x0, y1 - y0})
+			if raster.is_mask_op(g.group.blend) && len(groups) > 0 {
+				// It changes what is under it everywhere it was drawn.
+				p := groups[len(groups) - 1]
+				pb := p.mask_bounds if p.masked else p.bounds
+				if pb.w > 0 do b = pb if b.w <= 0 else union_rect(b, pb)
 			}
-			append(ops, op)
+			b = intersect(b, frame)
+			if b.w <= 0 || b.h <= 0 {
+				append(ops, Gpu_Op{kind = .Open, dst = under})
+				continue
+			}
+			x0, y0 := math.floor(b.x), math.floor(b.y)
+			x1, y1 := math.ceil(b.x + b.w), math.ceil(b.y + b.h)
+			box := [4]u32{u32(x0), u32(y0), u32(x1), u32(y1)}
+			cur := g.content
+			if g.group.filters != nil do cur = filter_chain(g.group.filters, cur, box, false, out, ops)
+			if g.masked {
+				taken := scratch_taken(cur)
+				dst := pick_scratch(&taken)
+				filter_pass(out, ops, box, false, .Mask, cur, g.mask, dst, {})
+				cur = dst
+			}
+			if g.group.blend != .Normal do append(ops, Gpu_Op{kind = .Copy, src = under, bounds = box})
+			append(ops, Gpu_Op{kind = .Open, dst = under}, Gpu_Op{kind = .Composite, first = len(out), src = cur, blend = g.group.blend})
+			append(out, layer_instance({x0, y0, x1 - x0, y1 - y0}, g.group.opacity, g.group.blend))
+			run = len(out)
+			grow(groups[:], Rect{x0, y0, x1 - x0, y1 - y0})
 		case Draw_Backdrop:
 			b := intersect(cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}), frame)
 			if b.w <= 0 || b.h <= 0 || d.filters == nil do continue
 			flush(ops, out, &run)
 			box := [4]u32{u32(math.floor(b.x)), u32(math.floor(b.y)), u32(math.ceil(b.x + b.w)), u32(math.ceil(b.y + b.h))}
-			append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Copy, bounds = box})
-			src := filter_chain(d.filters, .Backdrop, box, true, out, ops)
-			append(ops, Gpu_Op{kind = .Mix, first = len(out), src = src})
+			// What is under the box's group, filtered, drawn into the group.
+			append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Copy, src = surfaces[len(surfaces) - 2], bounds = box})
+			src := filter_chain(d.filters, {kind = .Backdrop}, box, true, out, ops)
+			append(ops, Gpu_Op{kind = .Open, dst = surfaces[len(surfaces) - 1]}, Gpu_Op{kind = .Composite, first = len(out), src = src})
 			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, radii = d.radii})
 			append(out, Gpu_Instance {
 				rect = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
@@ -330,6 +389,34 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				kind = GPU_KIND_MIX,
 			})
 			run = len(out)
+		case Draw_Polygon:
+			n := len(d.edges)
+			if n < 2 || d.opacity <= 0 || d.color[3] == 0 do continue
+			// Its edges (x0 y0 x1 y1) as float bits, one per texel, an image
+			// keyed by its contents (the same shape keeps its place).
+			texels := make([][4]u8, 4 * n, context.temp_allocator)
+			for e, k in d.edges do for v, j in e do texels[4 * k + j] = transmute([4]u8)v
+			key := rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
+			slot, placed := images.slots[key]
+			if !placed {
+				pos, ok := atlas_place(images, i32(4 * n), 1)
+				if !ok {
+					if last do continue
+					return false
+				}
+				images.slots[key] = pos
+				slot = pos
+				append(image_uploads, Image_Upload{pos.x, pos.y, i32(4 * n), 1, texels})
+			}
+			b := raster.edges_bounds(d.edges)
+			append(out, Gpu_Instance {
+				rect = {b.x - 1, b.y - 1, b.w + 2, b.h + 2},
+				fill = raster.premultiply(d.color, d.opacity),
+				stroke = {f32(slot.x), f32(slot.y), 0, 0},
+				clip = clip,
+				kind = GPU_KIND_POLYGON,
+				has_border = u32(n) << 1 | (1 if d.evenodd else 0),
+			})
 		case Draw_Transform:
 			xf = d.m
 		case Draw_Clip:
@@ -484,6 +571,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 		}
 	}
 	flush(ops, out, &run)
+	append(ops, Gpu_Op{kind = .Close})
 	append(out, layer_instance(frame, 1, .Normal))
 	return true
 }

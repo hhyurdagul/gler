@@ -103,6 +103,21 @@ Draw_Backdrop :: struct {
 	filters: ^raster.Filters,
 }
 
+// Switches the open group to its mask: what is drawn until the group ends
+// is the mask its content is multiplied by (by alpha) before it composites
+// (clip-path, mask).
+Draw_Mask :: struct {}
+
+// The region bounded by `edges` (x0, y0, x1, y1 each; closed contours, local
+// space) filled with `color`, by the nonzero rule or even-odd; `edges` live
+// in the paint arena.
+Draw_Polygon :: struct {
+	edges:   [][4]f32,
+	evenodd: bool,
+	color:   Color,
+	opacity: f32,
+}
+
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,
@@ -114,6 +129,8 @@ Draw_Cmd :: union {
 	Draw_Group,
 	Draw_Group_End,
 	Draw_Backdrop,
+	Draw_Mask,
+	Draw_Polygon,
 }
 
 // One clip in effect: the window bounds everything is cut to, and the
@@ -147,21 +164,22 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 
 // Stacking context `c`: its box and flow with its negative z-index layers
 // over its background, then its other layers; as one group when it
-// composites as a whole (opacity, a blend mode, or a layer that blends:
-// it blends with this context only).
+// composites as a whole (opacity, a blend mode, a mask, or a layer that
+// blends: it blends with this context only).
 @(private)
 paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	s := &ui.nodes[c].style
 	if s.opacity <= 0 do return
 	layers := scope_layers(ui, c)
 	backdrop := s.backdrop_filter.count > 0 && s.visibility == .Visible
-	group := s.opacity < 1 || s.blend != .Normal || s.filter.count > 0 || backdrop
+	masked := s.clip_path != 0 || has_mask(ui, s)
+	group := s.opacity < 1 || s.blend != .Normal || s.filter.count > 0 || backdrop || masked
 	if c != ui.root do for l in layers do group ||= ui.nodes[l].style.blend != .Normal
 	at := len(out)
 	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, &s.filter, scale)})
+	prev := ps.xf
 	if backdrop {
 		// The backdrop, filtered, under the box (under its transform).
-		prev := ps.xf
 		if is_transformed(s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
 		lr := ui.nodes[c].rect
 		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(s, lr.w, lr.h) * scale, filters = paint_filters(ui, &s.backdrop_filter, scale)})
@@ -170,6 +188,13 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	neg := negative_layers(ui, layers)
 	paint_node(ui, c, 1, scale, out, ps, layers[:neg])
 	for l in layers[neg:] do paint_layer(ui, l, scale, out, ps)
+	if masked {
+		// The mask the group's content is multiplied by (under the box's transform).
+		append(out, Draw_Mask{})
+		if is_transformed(s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		paint_mask(ui, c, s, scale, out)
+		set_xf(out, ps, prev)
+	}
 	if group do end_group(out, at)
 }
 
@@ -182,8 +207,8 @@ end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
 	for cmd, k in out[at + 1:] {
 		#partial switch _ in cmd {
 		case Draw_Clip, Draw_Transform, Draw_Group_End:
-		case Draw_Group, Draw_Backdrop:
-			nested = true // a backdrop needs its group
+		case Draw_Group, Draw_Backdrop, Draw_Mask:
+			nested = true // a backdrop or a mask needs its group
 		case:
 			drawn += 1
 			only = at + 1 + k
@@ -880,13 +905,15 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	w, h := int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y))
 	canvas := raster.make_canvas(w, h, {255, 255, 255, 255}, allocator)
 	// Groups draw into transparent buffers (one per nesting depth, cleared
-	// where composited), then composite onto what is under them.
+	// where composited), then composite onto what is under them; a group's
+	// mask draws into the next depth's buffer (`under` is the content).
 	Frame :: struct {
 		under:   [][4]u8,
 		bounds:  Rect,
 		opacity: f32,
 		blend:   raster.Blend_Mode,
 		filters: ^raster.Filters,
+		mask:    bool,
 	}
 	frames := make([dynamic]Frame, context.temp_allocator)
 	buffers := make([dynamic][][4]u8, context.temp_allocator)
@@ -894,6 +921,12 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 		if len(frames) == 0 || r.w <= 0 || r.h <= 0 do return
 		top := &frames[len(frames) - 1]
 		top.bounds = r if top.bounds.w <= 0 else union_rect(top.bounds, r)
+	}
+	// The pixels of `b` (rounded out, within the canvas).
+	pixels :: proc(b: Rect, w, h: int) -> (x0, y0, x1, y1: int) {
+		x0, y0 = clamp(int(math.floor(b.x)), 0, w), clamp(int(math.floor(b.y)), 0, h)
+		x1, y1 = clamp(int(math.ceil(b.x + b.w)), 0, w), clamp(int(math.ceil(b.y + b.h)), 0, h)
+		return
 	}
 	for cmd in draw {
 		if len(frames) > 0 {
@@ -943,30 +976,53 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 				box = raster.Rect{d.box.x, d.box.y, d.box.w, d.box.h},
 				box_radii = d.box_radii,
 			})
-		case Draw_Group:
+		case Draw_Group, Draw_Mask:
 			depth := len(frames)
 			if depth == len(buffers) do append(&buffers, make([][4]u8, w * h, context.temp_allocator))
-			append(&frames, Frame{under = canvas.pixels, opacity = d.opacity, blend = d.blend, filters = d.filters})
+			if g, is_group := d.(Draw_Group); is_group {
+				append(&frames, Frame{under = canvas.pixels, opacity = g.opacity, blend = g.blend, filters = g.filters})
+			} else {
+				append(&frames, Frame{under = canvas.pixels, mask = true})
+			}
 			canvas.pixels = buffers[depth]
 		case Draw_Group_End:
+			mask: [][4]u8
+			mask_bounds: Rect
+			if frames[len(frames) - 1].mask {
+				m := pop(&frames)
+				mask, mask_bounds = canvas.pixels, m.bounds
+				canvas.pixels = m.under
+			}
 			f := pop(&frames)
 			group := canvas.pixels
 			canvas.pixels = f.under
-			if f.bounds.w > 0 && f.bounds.h > 0 {
-				b := f.bounds
-				if f.filters != nil {
-					// The filters' reach: blurs and shadows go past what was drawn.
-					r := raster.filter_reach(f.filters)
-					b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
-				}
-				x0, y0 := clamp(int(math.floor(b.x)), 0, w), clamp(int(math.floor(b.y)), 0, h)
-				x1, y1 := clamp(int(math.ceil(b.x + b.w)), 0, w), clamp(int(math.ceil(b.y + b.h)), 0, h)
+			b := f.bounds
+			if f.filters != nil && b.w > 0 {
+				// The filters' reach: blurs and shadows go past what was drawn.
+				r := raster.filter_reach(f.filters)
+				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
+			}
+			if raster.is_mask_op(f.blend) && len(frames) > 0 {
+				// It changes what is under it everywhere that was drawn.
+				pb := frames[len(frames) - 1].bounds
+				if pb.w > 0 do b = pb if b.w <= 0 else union_rect(b, pb)
+			}
+			x0, y0, x1, y1 := pixels(b, w, h)
+			if x1 > x0 && y1 > y0 {
 				if f.filters != nil do raster.filter_region(group, w, x0, y0, x1, y1, f.filters)
+				if mask != nil do raster.apply_mask(group, mask, w, x0, y0, x1, y1)
 				raster.composite_group(canvas.pixels, group, w, x0, y0, x1, y1, f.opacity, f.blend)
 				grow(frames[:], Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)})
 			}
+			if mask != nil {
+				// Leave the mask's buffer clear for the next group.
+				mx0, my0, mx1, my1 := pixels(mask_bounds, w, h)
+				for y in my0 ..< my1 do for x in mx0 ..< mx1 do mask[y * w + x] = {}
+			}
 		case Draw_Backdrop:
 			raster.filter_backdrop(&canvas, frames[len(frames) - 1].under, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, d.radii, d.filters)
+		case Draw_Polygon:
+			raster.fill_polygon(&canvas, d.edges, d.evenodd, d.color, d.opacity)
 		}
 	}
 	return canvas
@@ -983,13 +1039,16 @@ cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 	case Draw_Image:    r = d.mask
 	case Draw_Gradient: r = Rect(d.area)
 	case Draw_Backdrop: r = d.rect
+	case Draw_Polygon:
+		b := raster.edges_bounds(d.edges)
+		r = Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}
 	case Draw_Shadow:
 		r = d.box
 		if !d.inset {
 			g := 3 * d.sigma + 1
 			r = Rect{d.shape.x - g, d.shape.y - g, d.shape.w + 2 * g, d.shape.h + 2 * g}
 		}
-	case Draw_Clip, Draw_Transform, Draw_Group, Draw_Group_End:
+	case Draw_Clip, Draw_Transform, Draw_Group, Draw_Group_End, Draw_Mask:
 		return {}
 	}
 	if xf != raster.IDENTITY {

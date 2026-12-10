@@ -16,6 +16,7 @@ Filter_Kind :: enum u8 {
 	Opacity,
 	Saturate,
 	Sepia,
+	Luminance_To_Alpha, // mask-mode: luminance (not a CSS function)
 }
 
 Filter_Op :: struct {
@@ -83,7 +84,7 @@ color_matrix :: proc(op: Filter_Op) -> (m: [3][4]f32, alpha: f32) {
 	case .Opacity:
 		m = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}
 		alpha = min(a, 1)
-	case .Blur, .Drop_Shadow:
+	case .Blur, .Drop_Shadow, .Luminance_To_Alpha:
 		m = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}
 	}
 	return
@@ -181,6 +182,13 @@ filter_buffer :: proc(buf: [][4]f32, w, h: int, f: ^Filters, mirror_edges := fal
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
 			m, alpha := color_matrix(op)
 			for &p in buf do p = apply_color(p, m, alpha)
+		case .Luminance_To_Alpha:
+			// feColorMatrix luminanceToAlpha, on premultiplied values: the
+			// luminance times the alpha.
+			for &p in buf {
+				l := 0.2125 * p.r + 0.7154 * p.g + 0.0721 * p.b
+				p = {l, l, l, l}
+			}
 		}
 	}
 }

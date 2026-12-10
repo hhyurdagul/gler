@@ -1,0 +1,272 @@
+package skald_tests
+
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// clip-path shapes and mask layers against Chromium 158: pixels away from
+// anti-aliased edges, and hit testing (clip-path clips the pointer, masks do
+// not). Cells:
+// m0: clip-path: circle(40%)
+// m1: clip-path: inset(8px 12px round 10px)
+// m2: clip-path: polygon(50% 0, 100% 100%, 0 100%)
+// m3: clip-path: ellipse(40px 20px at 40% 60%)
+// m4: clip-path: path(evenodd, 'M10 5 H90 V55 H10 Z M30 15 H70 V45 H30 Z')
+// m5: clip-path: path('M10 50 A40 30 0 0 1 90 50 Q50 70 10 50 Z')
+// m6: clip-path: padding-box; border: 6px solid #333333; border-radius: 16px
+// m7: clip-path: rect(5px auto 50px 20px round 4px)
+// m8: mask-image: linear-gradient(black, transparent)
+// m9: mask: radial-gradient(circle, #000 45%, transparent 50%) 0 0 / 20px 20px
+// m10: mask: linear-gradient(white, black) luminance
+// m11: mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: intersect
+// m12: mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: subtract
+// m13: mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: exclude
+// m14: clip-path: circle(30px at 30px 30px); mask-image: linear-gradient(to right, black, transparent)
+// m15: clip-path: xywh(10px 10px 50% 40px round 50%); transform: rotate(10deg)
+@(private = "file")
+MASK_CSS :: `
+	#root { width: 720px; height: 460px; background: #ffffff }
+	.cell { position: absolute; width: 160px; height: 100px }
+	.box { position: absolute; left: 30px; top: 20px; width: 100px; height: 60px; box-sizing: border-box; background: linear-gradient(to right, #e03020, #30c060, #2050e0); border-radius: 10px }
+	.kid { position: absolute; left: 20px; top: 15px; width: 40px; height: 30px; background: #ffd040 }
+	#m0 .box { clip-path: circle(40%) }
+	#m0 { left: 10px; top: 10px }
+	#m1 .box { clip-path: inset(8px 12px round 10px) }
+	#m1 { left: 190px; top: 10px }
+	#m2 .box { clip-path: polygon(50% 0, 100% 100%, 0 100%) }
+	#m2 { left: 370px; top: 10px }
+	#m3 .box { clip-path: ellipse(40px 20px at 40% 60%) }
+	#m3 { left: 550px; top: 10px }
+	#m4 .box { clip-path: path(evenodd, 'M10 5 H90 V55 H10 Z M30 15 H70 V45 H30 Z') }
+	#m4 { left: 10px; top: 120px }
+	#m5 .box { clip-path: path('M10 50 A40 30 0 0 1 90 50 Q50 70 10 50 Z') }
+	#m5 { left: 190px; top: 120px }
+	#m6 .box { clip-path: padding-box; border: 6px solid #333333; border-radius: 16px }
+	#m6 { left: 370px; top: 120px }
+	#m7 .box { clip-path: rect(5px auto 50px 20px round 4px) }
+	#m7 { left: 550px; top: 120px }
+	#m8 .box { mask-image: linear-gradient(black, transparent) }
+	#m8 { left: 10px; top: 230px }
+	#m9 .box { mask: radial-gradient(circle, #000 45%, transparent 50%) 0 0 / 20px 20px }
+	#m9 { left: 190px; top: 230px }
+	#m10 .box { mask: linear-gradient(white, black) luminance }
+	#m10 { left: 370px; top: 230px }
+	#m11 .box { mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: intersect }
+	#m11 { left: 550px; top: 230px }
+	#m12 .box { mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: subtract }
+	#m12 { left: 10px; top: 340px }
+	#m13 .box { mask-image: linear-gradient(to right, black, transparent), radial-gradient(circle, black 40%, transparent 41%); mask-composite: exclude }
+	#m13 { left: 190px; top: 340px }
+	#m14 .box { clip-path: circle(30px at 30px 30px); mask-image: linear-gradient(to right, black, transparent) }
+	#m14 { left: 370px; top: 340px }
+	#m15 .box { clip-path: xywh(10px 10px 50% 40px round 50%); transform: rotate(10deg) }
+	#m15 { left: 550px; top: 340px }
+`
+
+@(private = "file")
+mask_scene :: proc() -> ^sk.UI {
+	ui := new_ui(MASK_CSS, {720, 460})
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "m0", class = "cell", children = {sk.col(id = "b0", class = "box", children = {sk.col(id = "k0", class = "kid")})}),
+		sk.col(id = "m1", class = "cell", children = {sk.col(id = "b1", class = "box", children = {sk.col(id = "k1", class = "kid")})}),
+		sk.col(id = "m2", class = "cell", children = {sk.col(id = "b2", class = "box", children = {sk.col(id = "k2", class = "kid")})}),
+		sk.col(id = "m3", class = "cell", children = {sk.col(id = "b3", class = "box", children = {sk.col(id = "k3", class = "kid")})}),
+		sk.col(id = "m4", class = "cell", children = {sk.col(id = "b4", class = "box", children = {sk.col(id = "k4", class = "kid")})}),
+		sk.col(id = "m5", class = "cell", children = {sk.col(id = "b5", class = "box", children = {sk.col(id = "k5", class = "kid")})}),
+		sk.col(id = "m6", class = "cell", children = {sk.col(id = "b6", class = "box", children = {sk.col(id = "k6", class = "kid")})}),
+		sk.col(id = "m7", class = "cell", children = {sk.col(id = "b7", class = "box", children = {sk.col(id = "k7", class = "kid")})}),
+		sk.col(id = "m8", class = "cell", children = {sk.col(id = "b8", class = "box", children = {sk.col(id = "k8", class = "kid")})}),
+		sk.col(id = "m9", class = "cell", children = {sk.col(id = "b9", class = "box", children = {sk.col(id = "k9", class = "kid")})}),
+		sk.col(id = "m10", class = "cell", children = {sk.col(id = "b10", class = "box", children = {sk.col(id = "k10", class = "kid")})}),
+		sk.col(id = "m11", class = "cell", children = {sk.col(id = "b11", class = "box", children = {sk.col(id = "k11", class = "kid")})}),
+		sk.col(id = "m12", class = "cell", children = {sk.col(id = "b12", class = "box", children = {sk.col(id = "k12", class = "kid")})}),
+		sk.col(id = "m13", class = "cell", children = {sk.col(id = "b13", class = "box", children = {sk.col(id = "k13", class = "kid")})}),
+		sk.col(id = "m14", class = "cell", children = {sk.col(id = "b14", class = "box", children = {sk.col(id = "k14", class = "kid")})}),
+		sk.col(id = "m15", class = "cell", children = {sk.col(id = "b15", class = "box", children = {sk.col(id = "k15", class = "kid")})}),
+	}))
+	sk.update(ui)
+	return ui
+}
+
+@(test)
+masks_match_chromium :: proc(t: ^testing.T) {
+	ui := mask_scene()
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	Sample :: struct {
+		x, y: int,
+		want: [3]u8,
+	}
+	samples := [?]Sample {
+		{44, 34, {255, 255, 255}}, // m0
+		{44, 58, {255, 255, 255}}, // m0
+		{72, 34, {109, 141, 73}}, // m0
+		{65, 52, {255, 208, 64}}, // m0
+		{65, 70, {255, 208, 64}}, // m0
+		{224, 34, {255, 255, 255}}, // m1
+		{224, 46, {255, 255, 255}}, // m1
+		{238, 40, {159, 101, 55}}, // m1
+		{252, 52, {255, 208, 64}}, // m1
+		{273, 64, {255, 208, 64}}, // m1
+		{404, 34, {255, 255, 255}}, // m2
+		{481, 46, {255, 255, 255}}, // m2
+		{446, 40, {60, 181, 91}}, // m2
+		{453, 64, {255, 208, 64}}, // m2
+		{453, 76, {47, 185, 105}}, // m2
+		{584, 34, {255, 255, 255}}, // m3
+		{598, 46, {255, 255, 255}}, // m3
+		{598, 52, {159, 101, 55}}, // m3
+		{584, 64, {208, 61, 37}}, // m3
+		{626, 70, {255, 208, 64}}, // m3
+		{44, 144, {255, 255, 255}}, // m4
+		{93, 168, {255, 255, 255}}, // m4
+		{51, 150, {184, 81, 47}}, // m4
+		{121, 162, {38, 122, 177}}, // m4
+		{65, 186, {135, 122, 65}}, // m4
+		{224, 144, {255, 255, 255}}, // m5
+		{266, 156, {255, 255, 255}}, // m5
+		{266, 162, {255, 208, 64}}, // m5
+		{287, 174, {43, 153, 141}}, // m5
+		{259, 186, {85, 162, 83}}, // m5
+		{404, 144, {255, 255, 255}}, // m6
+		{495, 150, {255, 255, 255}}, // m6
+		{411, 150, {202, 66, 40}}, // m6
+		{453, 162, {255, 208, 64}}, // m6
+		{418, 180, {174, 88, 50}}, // m6
+		{584, 144, {255, 255, 255}}, // m7
+		{591, 180, {255, 255, 255}}, // m7
+		{605, 150, {135, 122, 65}}, // m7
+		{626, 162, {255, 208, 64}}, // m7
+		{661, 174, {38, 122, 177}}, // m7
+		{44, 254, {212, 75, 53}}, // m8
+		{135, 266, {95, 136, 225}}, // m8
+		{44, 290, {240, 192, 184}}, // m8
+		{224, 254, {255, 255, 255}}, // m9
+		{259, 278, {255, 255, 255}}, // m9
+		{231, 260, {184, 81, 47}}, // m9
+		{266, 278, {255, 208, 64}}, // m9
+		{266, 296, {60, 182, 91}}, // m9
+		{404, 254, {212, 75, 54}}, // m10
+		{495, 266, {95, 136, 225}}, // m10
+		{404, 290, {240, 192, 185}}, // m10
+		{584, 254, {255, 255, 255}}, // m11
+		{591, 278, {255, 255, 255}}, // m11
+		{619, 260, {152, 199, 151}}, // m11
+		{626, 272, {255, 230, 153}}, // m11
+		{633, 284, {255, 233, 166}}, // m11
+		{79, 370, {255, 255, 255}}, // m12
+		{93, 388, {255, 255, 255}}, // m12
+		{44, 364, {210, 68, 46}}, // m12
+		{65, 376, {255, 220, 113}}, // m12
+		{44, 400, {210, 69, 46}}, // m12
+		{224, 364, {210, 68, 46}}, // m13
+		{308, 376, {230, 238, 248}}, // m13
+		{224, 400, {210, 69, 46}}, // m13
+		{404, 364, {255, 255, 255}}, // m14
+		{474, 388, {255, 255, 255}}, // m14
+		{418, 364, {177, 129, 92}}, // m14
+		{425, 382, {255, 220, 113}}, // m14
+		{453, 394, {255, 233, 166}}, // m14
+		{584, 364, {255, 255, 255}}, // m15
+		{668, 388, {255, 255, 255}}, // m15
+		{619, 370, {97, 153, 79}}, // m15
+		{619, 382, {255, 208, 64}}, // m15
+		{605, 394, {255, 208, 64}}, // m15
+	}
+	for s in samples {
+		got := raster.pixel(&canvas, s.x, s.y)
+		for c in 0 ..< 3 do testing.expectf(t, abs(int(got[c]) - int(s.want[c])) <= 3, "pixel (%d, %d): got %v, want %v", s.x, s.y, got.rgb, s.want)
+	}
+}
+
+@(test)
+clip_path_clips_hits :: proc(t: ^testing.T) {
+	ui := mask_scene()
+	defer sk.destroy(ui)
+	Probe :: struct {
+		p:  [2]f32,
+		id: string,
+	}
+	probes := [?]Probe {
+		{{43, 33}, "m0"},
+		{{137, 87}, "m0"},
+		{{90, 32}, "b0"},
+		{{90, 88}, "b0"},
+		{{223, 33}, "m1"},
+		{{317, 87}, "m1"},
+		{{260, 60}, "k1"},
+		{{290, 40}, "b1"},
+		{{403, 33}, "m2"},
+		{{405, 60}, "m2"},
+		{{497, 87}, "b2"},
+		{{450, 32}, "b2"},
+		{{583, 33}, "m3"},
+		{{677, 87}, "m3"},
+		{{585, 60}, "b3"},
+		{{620, 60}, "k3"},
+		{{43, 143}, "m4"},
+		{{137, 197}, "m4"},
+		{{110, 150}, "b4"},
+		{{65, 160}, "k4"},
+		{{223, 143}, "m5"},
+		{{317, 197}, "m5"},
+		{{270, 198}, "b5"},
+		{{260, 170}, "k5"},
+		{{403, 143}, "m6"},
+		{{497, 197}, "m6"},
+		{{440, 170}, "k6"},
+		{{470, 150}, "b6"},
+		{{583, 143}, "m7"},
+		{{677, 197}, "m7"},
+		{{675, 170}, "b7"},
+		{{620, 170}, "k7"},
+		{{43, 253}, "b8"},
+		{{137, 307}, "b8"},
+		{{223, 253}, "b9"},
+		{{317, 307}, "b9"},
+		{{403, 253}, "b10"},
+		{{497, 307}, "b10"},
+		{{583, 253}, "b11"},
+		{{677, 307}, "b11"},
+		{{43, 363}, "b12"},
+		{{137, 417}, "b12"},
+		{{223, 363}, "b13"},
+		{{317, 417}, "b13"},
+		{{403, 363}, "m14"},
+		{{497, 417}, "m14"},
+		{{405, 390}, "b14"},
+		{{440, 390}, "k14"},
+		{{583, 363}, "m15"},
+		{{677, 417}, "m15"},
+		{{620, 390}, "k15"},
+		{{605, 380}, "k15"},
+	}
+	for pr in probes {
+		n, ok := sk.node_at(ui, pr.p)
+		got := sk.node_id(ui, n) if ok else ""
+		testing.expectf(t, got == pr.id, "hit at %v: got %q, want %q", pr.p, got, pr.id)
+	}
+}
+
+@(test)
+clip_path_and_mask_errors :: proc(t: ^testing.T) {
+	bad := [?]string {
+		"clip-path: url(#c)",
+		"clip-path: star(10px)",
+		"clip-path: polygon(0 0, 10px 10px)",
+		"clip-path: circle(10px) ellipse(5px 5px)",
+		"clip-path: path('M 10 10 X 5')",
+		"clip-path: inset(1px 2px 3px 4px 5px)",
+		"mask-mode: shiny",
+		"mask-composite: add add",
+		"mask: linear-gradient(red, blue) shiny",
+	}
+	for decl in bad {
+		ui := new_ui(strings.concatenate({"#a { ", decl, " }"}, context.temp_allocator))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: expected one error, got %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}

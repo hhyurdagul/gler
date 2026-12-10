@@ -92,6 +92,8 @@ Bg_Box :: enum u8 {
 	Border_Box,
 	Padding_Box,
 	Content_Box,
+	Margin_Box, // clip-path's reference box
+	No_Clip,    // mask-clip: no-clip
 }
 
 Bg_Attachment :: enum u8 {
@@ -99,7 +101,7 @@ Bg_Attachment :: enum u8 {
 	Fixed, // positioned in the window, not scrolled
 }
 
-// One parsed background-* list; each longhand uses one slice.
+// One parsed background-* (or mask-*) list; each longhand uses one slice.
 @(private)
 Bg_List :: struct {
 	images:      []Bg_Image,
@@ -108,6 +110,7 @@ Bg_List :: struct {
 	repeats:     [][2]Bg_Repeat,
 	boxes:       []Bg_Box,
 	attachments: []Bg_Attachment,
+	modes:       []u8, // mask-mode, mask-composite
 }
 
 // --- Lists ---
@@ -122,6 +125,7 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
 		repeats     = clone_slice(list.repeats, ui.allocator),
 		boxes       = clone_slice(list.boxes, ui.allocator),
 		attachments = clone_slice(list.attachments, ui.allocator),
+		modes       = clone_slice(list.modes, ui.allocator),
 	}
 	for &im in l.images {
 		im.url = clone(im.url, ui.allocator)
@@ -144,6 +148,7 @@ bg_destroy :: proc(ui: ^UI) {
 		delete(l.repeats, ui.allocator)
 		delete(l.boxes, ui.allocator)
 		delete(l.attachments, ui.allocator)
+		delete(l.modes, ui.allocator)
 	}
 	delete(ui.bg_lists)
 	if ui.paint_arena.block_allocator.procedure != nil do mem.dynamic_arena_destroy(&ui.paint_arena)
@@ -185,6 +190,12 @@ bg_boxes :: proc(ui: ^UI, ref: Bg_Ref, initial: Bg_Box) -> []Bg_Box {
 bg_attachments :: proc(ui: ^UI, ref: Bg_Ref) -> []Bg_Attachment {
 	@(static) scroll := [1]Bg_Attachment{.Scroll}
 	return ui.bg_lists[ref - 1].attachments if ref != 0 else scroll[:]
+}
+
+@(private)
+bg_modes :: proc(ui: ^UI, ref: Bg_Ref) -> []u8 {
+	@(static) zero := [1]u8{0}
+	return ui.bg_lists[ref - 1].modes if ref != 0 else zero[:]
 }
 
 // --- Parsing ---
@@ -771,7 +782,13 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 bg_box :: proc(lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
 	r = lr
 	radii = box_radii(s, lr.w, lr.h)
-	if box == .Border_Box do return
+	if box == .Border_Box || box == .No_Clip do return
+	if box == .Margin_Box {
+		m := s.margin
+		r = Rect{r.x - m[3], r.y - m[0], r.w + m[1] + m[3], r.h + m[0] + m[2]}
+		radii = raster.inset_radii(radii, -m)
+		return
+	}
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
 	r, radii = Rect(geo.inner), geo.inner_radii
 	if box == .Content_Box {
@@ -801,7 +818,13 @@ bg_color_box :: proc(ui: ^UI, s: ^Style) -> Bg_Box {
 // device `border` in physical px, so clips meet the border as drawn.
 @(private)
 paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -> (Rect, raster.Radii) {
-	if box == .Border_Box do return r, radii
+	switch box {
+	case .Border_Box, .Margin_Box:
+		return r, radii
+	case .No_Clip:
+		return {-1e6, -1e6, 2e6, 2e6}, {}
+	case .Padding_Box, .Content_Box:
+	}
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = border})
 	inner, ir := Rect(geo.inner), geo.inner_radii
 	if box == .Padding_Box do return inner, ir
@@ -815,63 +838,67 @@ paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale
 // radii and its borders in physical px, as painted.
 @(private)
 paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	images := bg_images(ui, s.bg_image)
-	for k := len(images) - 1; k >= 0; k -= 1 {
-		im := images[k]
-		if im.kind == .None do continue
-		area, _ := bg_box(lr, s, list_at(bg_boxes(ui, s.bg_origin, .Padding_Box), k))
-		if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
-		clip, clip_radii := paint_box(r, radii, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
-		if clip.w <= 0 || clip.h <= 0 do continue
-		img: ^raster.Image
-		natural: [2]f32
+	for k := len(bg_images(ui, s.bg_image)) - 1; k >= 0; k -= 1 do paint_bg_layer(ui, lr, s, k, r, radii, border, opacity, scale, .Padding_Box, out)
+}
+
+// Layer `k` of `s`'s background-* lists (or mask-* ones: masks position in
+// the border box by default, `default_origin`).
+@(private)
+paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, k: int, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, default_origin: Bg_Box, out: ^[dynamic]Draw_Cmd) {
+	im := bg_images(ui, s.bg_image)[k]
+	if im.kind == .None do return
+	area, _ := bg_box(lr, s, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
+	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
+	clip, clip_radii := paint_box(r, radii, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
+	if clip.w <= 0 || clip.h <= 0 do return
+	img: ^raster.Image
+	natural: [2]f32
+	if im.kind == .Url {
+		img = lookup_image(ui, im.url)
+		if img.w == 0 do return
+		natural = {f32(img.w), f32(img.h)}
+	}
+	tile := bg_tile_size(ui, s, list_at(bg_sizes(ui, s.bg_size), k), area, natural)
+	if tile.x <= 0 || tile.y <= 0 do return
+	rep := list_at(bg_repeats(ui, s.bg_repeat), k)
+	// round: a whole number of tiles fits; an auto other side keeps the ratio.
+	sz := list_at(bg_sizes(ui, s.bg_size), k)
+	for axis in 0 ..< 2 {
+		if rep[axis] != .Round do continue
+		span := area.w if axis == 0 else area.h
+		n := max(1, math.round(span / tile[axis]))
+		f := span / n / tile[axis]
+		tile[axis] *= f
+		other := 1 - axis
+		other_auto := sz.kind == .Lengths && (sz.h if axis == 0 else sz.w).unit == .Auto
+		if rep[other] != .Round && other_auto do tile[other] *= f
+	}
+	pos := list_at(bg_positions(ui, s.bg_position), k)
+	origin := [2]f32{
+		area.x + (area.w - tile.x) * pos[0].pct / 100 + bg_px(ui, pos[0].len, s.font_size, area.w - tile.x),
+		area.y + (area.h - tile.y) * pos[1].pct / 100 + bg_px(ui, pos[1].len, s.font_size, area.h - tile.y),
+	}
+	// space: as many whole tiles as fit, evenly spread (one: positioned).
+	step := tile
+	repeats := [2]bool{rep[0] == .Repeat || rep[0] == .Round, rep[1] == .Repeat || rep[1] == .Round}
+	counts := [2]int{1, 1}
+	for axis in 0 ..< 2 {
+		if rep[axis] != .Space do continue
+		span := area.w if axis == 0 else area.h
+		n := int(math.floor(span / tile[axis]))
+		if n >= 2 {
+			counts[axis] = n
+			step[axis] = tile[axis] + (span - f32(n) * tile[axis]) / f32(n - 1)
+			origin[axis] = area.x if axis == 0 else area.y
+		}
+	}
+	if counts[0] * counts[1] > 4096 do return // a pattern too fine to draw tile by tile
+	for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
+		t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
 		if im.kind == .Url {
-			img = lookup_image(ui, im.url)
-			if img.w == 0 do continue
-			natural = {f32(img.w), f32(img.h)}
-		}
-		tile := bg_tile_size(ui, s, list_at(bg_sizes(ui, s.bg_size), k), area, natural)
-		if tile.x <= 0 || tile.y <= 0 do continue
-		rep := list_at(bg_repeats(ui, s.bg_repeat), k)
-		// round: a whole number of tiles fits; an auto other side keeps the ratio.
-		sz := list_at(bg_sizes(ui, s.bg_size), k)
-		for axis in 0 ..< 2 {
-			if rep[axis] != .Round do continue
-			span := area.w if axis == 0 else area.h
-			n := max(1, math.round(span / tile[axis]))
-			f := span / n / tile[axis]
-			tile[axis] *= f
-			other := 1 - axis
-			other_auto := sz.kind == .Lengths && (sz.h if axis == 0 else sz.w).unit == .Auto
-			if rep[other] != .Round && other_auto do tile[other] *= f
-		}
-		pos := list_at(bg_positions(ui, s.bg_position), k)
-		origin := [2]f32{
-			area.x + (area.w - tile.x) * pos[0].pct / 100 + bg_px(ui, pos[0].len, s.font_size, area.w - tile.x),
-			area.y + (area.h - tile.y) * pos[1].pct / 100 + bg_px(ui, pos[1].len, s.font_size, area.h - tile.y),
-		}
-		// space: as many whole tiles as fit, evenly spread (one: positioned).
-		step := tile
-		repeats := [2]bool{rep[0] == .Repeat || rep[0] == .Round, rep[1] == .Repeat || rep[1] == .Round}
-		counts := [2]int{1, 1}
-		for axis in 0 ..< 2 {
-			if rep[axis] != .Space do continue
-			span := area.w if axis == 0 else area.h
-			n := int(math.floor(span / tile[axis]))
-			if n >= 2 {
-				counts[axis] = n
-				step[axis] = tile[axis] + (span - f32(n) * tile[axis]) / f32(n - 1)
-				origin[axis] = area.x if axis == 0 else area.y
-			}
-		}
-		if counts[0] * counts[1] > 4096 do continue // a pattern too fine to draw tile by tile
-		for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
-			t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
-			if im.kind == .Url {
-				append(out, Draw_Image{image = img, dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
-			} else {
-				paint_gradient(ui, s, im, t, clip, clip_radii, repeats, opacity, scale, out)
-			}
+			append(out, Draw_Image{image = img, dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
+		} else {
+			paint_gradient(ui, s, im, t, clip, clip_radii, repeats, opacity, scale, out)
 		}
 	}
 }

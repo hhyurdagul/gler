@@ -444,6 +444,16 @@ fn blend_rgb(m: u32, cb: vec3f, cs: vec3f) -> vec3f {
 
 // Source s over backdrop b (premultiplied) with blend mode m (not normal).
 fn blend_pixel(m: u32, s: vec4f, b: vec4f) -> vec4f {
+	// mask-composite: subtract (source-out), intersect (source-in), exclude (xor).
+	if (m == 17u) {
+		return s * (1.0 - b.a);
+	}
+	if (m == 18u) {
+		return s * b.a;
+	}
+	if (m == 19u) {
+		return s * (1.0 - b.a) + b * (1.0 - s.a);
+	}
 	if (m == 16u) {
 		return min(s + b, vec4f(1.0));
 	}
@@ -474,6 +484,12 @@ fn filter_src(q: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 		return vec4f(0.0);
 	}
 	return textureLoad(layer, q, 0);
+}
+
+// A float stored as its four bytes in an RGBA8 texel of the image atlas.
+fn edge_float(t: vec2i) -> f32 {
+	let c = vec4u(round(textureLoad(images, t, 0) * 255.0));
+	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
 @fragment
@@ -511,6 +527,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let rgb = clamp(vec3f(dot(f.fill.xyz, u) + f.fill.w, dot(f.stroke.xyz, u) + f.stroke.w, dot(f.inner.xyz, u) + f.inner.w), vec3f(0.0), vec3f(1.0));
 			let a = c.a * bitcast<vec4f>(f.inner_radii).x;
 			return vec4f(rgb * a, a);
+		}
+		if (which == 6u) {
+			// luminanceToAlpha (mask-mode: luminance), premultiplied.
+			let c = filter_src(t, box, clamp_edges);
+			return vec4f(dot(c.rgb, vec3f(0.2125, 0.7154, 0.0721)));
+		}
+		if (which == 7u) {
+			// The image times the mask's alpha (binding 1).
+			return textureLoad(layer, t, 0) * textureLoad(backdrop, t, 0).a;
 		}
 		if (which == 5u) {
 			let s = textureLoad(layer, t, 0);
@@ -558,6 +583,48 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	let lp = m * p + f.inv_t.xy;
 	let det = abs(determinant(m));
 	let k = select(0.0, inverseSqrt(det), det > 0.0);
+	if (f.kind == 11u) {
+		// A polygon: its edges are float bits in the image atlas, one float
+		// per texel from stroke.xy; has_border = count << 1 | even-odd. As
+		// raster.polygon_coverage: winding, then a ramp by edge distance.
+		let n = i32(f.has_border >> 1u);
+		let origin = vec2i(f.stroke.xy);
+		var winding = 0;
+		var dmin = 1e9;
+		for (var e = 0; e < n; e++) {
+			let a = vec2f(edge_float(origin + vec2i(4 * e, 0)), edge_float(origin + vec2i(4 * e + 1, 0)));
+			let b = vec2f(edge_float(origin + vec2i(4 * e + 2, 0)), edge_float(origin + vec2i(4 * e + 3, 0)));
+			let ab = b - a;
+			let l = dot(ab, ab);
+			var tt = 0.0;
+			if (l > 0.0) {
+				tt = clamp(dot(lp - a, ab) / l, 0.0, 1.0);
+			}
+			dmin = min(dmin, length(lp - (a + ab * tt)));
+			let cr = ab.x * (lp.y - a.y) - ab.y * (lp.x - a.x);
+			if (a.y <= lp.y) {
+				if (b.y > lp.y && cr > 0.0) {
+					winding += 1;
+				}
+			} else if (b.y <= lp.y && cr < 0.0) {
+				winding -= 1;
+			}
+		}
+		var inside = winding != 0;
+		if ((f.has_border & 1u) != 0u) {
+			inside = (winding & 1) != 0;
+		}
+		var kk = k;
+		if (!moved) {
+			kk = 1.0;
+		}
+		let d = dmin * kk;
+		var cov = clamp(0.5 - d, 0.0, 1.0);
+		if (inside) {
+			cov = clamp(0.5 + d, 0.0, 1.0);
+		}
+		return f.fill * cov * mask;
+	}
 	if (f.kind == 10u) {
 		// backdrop-filter: the filtered backdrop inside the rounded box
 		// `inner`, drawn first into the box's (clear) group.

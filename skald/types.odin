@@ -392,6 +392,7 @@ Style :: struct {
 	will_change:      u8,                // WILL_CHANGE_* bits
 	filter:           raster.Filters,    // filter, in px
 	backdrop_filter:  raster.Filters,
+	clip_path:        Clip_Ref,
 	resize:           Resize,
 	scroll_behavior:  Scroll_Behavior,
 	border_image:     Bg_Ref, // border-image-source (a one-image list), 0 = none
@@ -444,6 +445,14 @@ Style :: struct {
 	bg_origin:           Bg_Ref,
 	bg_clip:             Bg_Ref,
 	bg_attachment:       Bg_Ref,
+	mask_image:          Bg_Ref, // mask-* lists (mask.odin)
+	mask_mode:           Bg_Ref,
+	mask_repeat:         Bg_Ref,
+	mask_position:       Bg_Ref,
+	mask_size:           Bg_Ref,
+	mask_origin:         Bg_Ref,
+	mask_clip:           Bg_Ref,
+	mask_composite:      Bg_Ref,
 }
 
 MAX_SHADOWS :: 4

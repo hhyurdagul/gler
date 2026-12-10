@@ -216,6 +216,14 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `will-change` | `auto` \| property names, comma-separated | Naming a property that can make a stacking context (`opacity`, `transform`, `translate`, `rotate`, `scale`, `filter`, `backdrop-filter`, `isolation`, `mix-blend-mode`, `clip-path`, `mask`, `z-index`, `position`) makes one now; transform-like and filter names also make a containing block for absolute and fixed descendants. Other names do nothing |
 | `filter` | `none` \| functions, space-separated: `blur(length)` `brightness()` `contrast()` `grayscale()` `invert()` `opacity()` `saturate()` `sepia()` (number \| %) `hue-rotate(angle)` `drop-shadow(x y [blur] [color])` | The box and everything in it as one image, run through the functions in order (color functions on sRGB values, as Chromium does); blurs and shadows reach past the box. `blur()` and drop-shadow's blur are standard deviations. Makes a stacking context and a containing block for absolute and fixed descendants. Animatable when both lists have the same functions. `url()` (SVG filters) is an error; up to 8 functions |
 | `backdrop-filter` | as `filter` | What is painted under the box, within its rounded border box, run through the functions (edges mirrored) and drawn under its background; the box's opacity applies to it too. Makes a stacking context and a containing block |
+| `clip-path` | `none` \| basic shape \[box\] \| box. Shapes: `inset(t [r b l] [round radii])` `rect(t r b l [round radii])` (`auto` sides) `xywh(x y w h [round radii])` `circle([r] [at position])` `ellipse([rx ry] [at position])` (radii: length \| % \| `closest-side` \| `farthest-side`) `polygon([nonzero \| evenodd,] x y, …)` `path([nonzero \| evenodd,] "svg path data")`. Box: `border-box` (default) `padding-box` `content-box` `margin-box` (`fill-box` `stroke-box` `view-box` are the border box) | The box and everything in it, as one image, cut to the shape (anti-aliased). Lengths are in the reference box: % of its width for x, of its height for y; a circle's % of its diagonal / √2; `round` % of the reference box. Path data takes every command (`M L H V C S Q T A Z`, relative too), each subpath closed. A bare box clips to its rounded shape. The pointer passes through where it clips. Makes a stacking context. `url()` (SVG clip paths) is an error |
+| `mask` | layers, comma-separated: `[image] [position [/ size]] [repeat] [box [box \| no-clip]] [composite] [mode]` | Shorthand for all the `mask-*` below; a layer without a box is positioned and clipped in the border box |
+| `mask-image` | `none` \| image (as `background-image`), comma-separated | The box and everything in it, as one image, is multiplied by the mask: its layers composited bottom to top (`mask-composite`), each by its alpha or luminance (`mask-mode`). Layers place and repeat like background layers. Masks do not affect hit testing. Makes a stacking context unless every layer is `none` |
+| `mask-mode` | `match-source` \| `alpha` \| `luminance`, per layer | `match-source` is `alpha` for images and gradients; `luminance` uses the layer's luminance times its alpha |
+| `mask-repeat` `mask-position` `mask-size` | as `background-repeat`, `-position`, `-size`, per layer | |
+| `mask-origin` | `border-box` (default) `padding-box` `content-box` (`fill-box` `stroke-box` `view-box`: border box), per layer | The box a layer is positioned in |
+| `mask-clip` | as `mask-origin` \| `no-clip`, per layer | The box a layer paints within (`border-box` by default) |
+| `mask-composite` | `add` (default) \| `subtract` \| `intersect` \| `exclude`, per layer | How a layer combines with the layers under it: over them, cut out of them (source-out), where both are (source-in), or either but not both (xor). The bottom layer's is unused |
 | `font` | `[style] [weight] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-weight`, `font-size`, `line-height`, `font-family` and resets `font-variant-numeric`; `normal` resets one of the first two. The system keywords set the initial font (Inter). `small-caps`, `bolder`/`lighter` and font stretches are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
 | `font-size` | length \| % | |
@@ -480,7 +488,7 @@ the app.
 
 `::before`/`::after` and other pseudo-elements. These properties report
 "not supported yet":
-`clip-path`, `mask`, `text-transform`, `text-indent`,
+`text-transform`, `text-indent`,
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
 `writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,

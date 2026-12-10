@@ -56,7 +56,7 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 @(private)
 creates_context :: proc(ui: ^UI, i: u32) -> bool {
 	s := &ui.nodes[i].style
-	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0
+	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
 }
 
 // Node `i` paints (and hits) as a layer of its stacking context.
