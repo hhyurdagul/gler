@@ -57,6 +57,7 @@ window_open :: proc(ui: ^UI) -> string {
 		return fmt.tprintf("wgpu: %s", err)
 	}
 	window_sync_size(ui)
+	window_sync_theme(ui)
 	w.needs_redraw = true
 	return ""
 }
@@ -94,7 +95,15 @@ window_sync_size :: proc(ui: ^UI) {
 		gpu_configure(&w.gpu, w.pixel_size)
 	}
 	set_window_size(ui, {f32(lw), f32(lh)})
+	media_sync(ui) // the pixel density may have changed alone
 	w.needs_redraw = true
+}
+
+// Reads the system's light or dark theme (prefers-color-scheme).
+@(private)
+window_sync_theme :: proc(ui: ^UI) {
+	ui.media_system.color_scheme = .Dark if SDL.GetSystemTheme() == .DARK else .Light
+	media_sync(ui)
 }
 
 // Resizes the window (the `size` command); the layout follows the window.
@@ -302,6 +311,8 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .WINDOW_RESIZED, .WINDOW_PIXEL_SIZE_CHANGED, .WINDOW_DISPLAY_SCALE_CHANGED:
 		window_sync_size(ui)
 		record_size(ui)
+	case .SYSTEM_THEME_CHANGED:
+		window_sync_theme(ui)
 	case .WINDOW_EXPOSED:
 		w.needs_redraw = true
 	}

@@ -130,7 +130,7 @@ animation_values_are_validated :: proc(t: ^testing.T) {
 		"@keyframes k { from { width: 10px !important } } #x { animation-name: k }", // ignored, as CSS
 	}
 	bad := []string {
-		"@media screen { #x { color: red } }",
+		"@media screen { @keyframes k { from { opacity: 0 } } }",
 		"@keyframes none { from { opacity: 0 } }",
 		"@keyframes k { 120% { opacity: 0 } }",
 		"@keyframes k { from { opacity: 0 } middle { opacity: 1 } }",

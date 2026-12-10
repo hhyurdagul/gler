@@ -49,6 +49,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   css NAME                 remove stylesheet NAME
   errors                   every stylesheet error
   size W H                 resize the window
+  media                    what @media queries read: size, resolution, preferences
+  media FEATURE VALUE      emulate a preference (prefers-color-scheme dark, ...; VALUE auto: the system's)
+  matches QUERY            whether a media query list matches now
   quit                     make the app's wait return false
 `
 
@@ -479,6 +482,36 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		}
 		update(ui)
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v]`, ui.frame, ui.size.x, ui.size.y)
+
+	case "media":
+		switch len(args) {
+		case 0:
+		case 2:
+			if err := emulate_media(ui, args[0], args[1]); err != "" do return failed("%s", err), false
+			update(ui)
+		case:
+			return failed("usage: media | media FEATURE VALUE"), false
+		}
+		env := media_env(ui)
+		fmt.sbprintf(&b, `,"frame":%d,"width":%v,"height":%v,"resolution":%v`, ui.frame, env.size.x, env.size.y, env.scale)
+		for f in MEDIA_FEATURES do if f.type == .Discrete {
+			_, value := feature_now(f.name, &env)
+			fmt.sbprintf(&b, `,"%s":"%s"`, f.name, value)
+		}
+		strings.write_string(&b, `,"emulated":[`)
+		k := 0
+		for p in ui.media_overridden {
+			if k > 0 do strings.write_byte(&b, ',')
+			fmt.sbprintf(&b, `"%s"`, MEDIA_PREF_FEATURES[p])
+			k += 1
+		}
+		strings.write_byte(&b, ']')
+
+	case "matches":
+		if rest == "" do return failed("usage: matches QUERY"), false
+		yes, err := media_matches(ui, rest)
+		if err != "" do return failed("%s", err), false
+		fmt.sbprintf(&b, `,"matches":%v`, yes)
 
 	case "quit":
 		ui.quit = true

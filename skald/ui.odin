@@ -97,6 +97,10 @@ UI :: struct {
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
 	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)
+	media_system:    Media_Prefs, // the system's preferences (window code keeps it current)
+	media_override:  Media_Prefs, // emulate_media, for the features in media_overridden
+	media_overridden: bit_set[Media_Pref],
+	media_env:       Media_Env, // what @media rules were last evaluated against
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
@@ -149,6 +153,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
 	ui.size = {f32(w), f32(h)}
+	ui.media_system = DEFAULT_MEDIA_PREFS
 
 	ui.nodes = make_soa(#soa[dynamic]Node_Data, 0, 64)
 	ui.free_list = make([dynamic]u32)
@@ -299,6 +304,7 @@ set_window_size :: proc(ui: ^UI, size: [2]f32) {
 	ui.size = size
 	ui.dirty += {.Layout, .Paint}
 	if ui.units.used_viewport do ui.dirty += {.Style} // vw/vh values change
+	media_sync(ui)
 }
 
 // Current frame number. Increases each time `update` recomputes something.

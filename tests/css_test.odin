@@ -52,10 +52,10 @@ button.ghost:hover, #root > row .x {
 
 @(test)
 css_reports_errors_and_keeps_going :: proc(t: ^testing.T) {
-	sheet := css.parse(`@media screen { a { color: red } }
+	sheet := css.parse(`@layer base { a { color: red } }
 a:dir(ltr) { color: red }
 b { color red; width: 10px }
-c { :hover { color: blue } height: 4px }
+c { @import "x.css"; height: 4px }
 d::first-letter { color: red }
 [x] f { color: red }
 g > { color: red }
@@ -64,10 +64,10 @@ ok { opacity: 0.5 }
 	defer css.destroy(&sheet)
 
 	want := []string {
-		"1:1:at-rule '@media'",
+		"1:1:at-rule '@layer'",
 		"2:3:unsupported pseudo-class ':dir()'",
 		"3:5:expected ':' after 'color'",
-		"4:5:unexpected ':'",
+		"4:5:at-rule '@import'",
 		"5:4:unsupported pseudo-element '::first-letter'",
 		"6:1:attribute selectors are not supported",
 		"7:3:selector ends with a combinator",

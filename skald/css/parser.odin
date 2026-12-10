@@ -5,11 +5,18 @@ import "core:mem"
 import "core:strings"
 
 Stylesheet :: struct {
-	source:    string,
-	rules:     []Rule,
-	keyframes: []Keyframes,
-	errors:    []Error,
-	arena:     ^mem.Dynamic_Arena,
+	source:     string,
+	rules:      []Rule, // flattened: nested rules follow their parent, in cascade order
+	keyframes:  []Keyframes,
+	font_faces: []Font_Face,
+	errors:     []Error,
+	arena:      ^mem.Dynamic_Arena,
+}
+
+// An `@font-face { ... }` block.
+Font_Face :: struct {
+	decls:     []Declaration,
+	line, col: i32,
 }
 
 // An `@keyframes name { ... }` block.
@@ -27,9 +34,10 @@ Keyframe :: struct {
 }
 
 Rule :: struct {
-	selectors: []Selector,
-	decls:     []Declaration,
-	line:      i32,
+	selectors:  []Selector,
+	decls:      []Declaration,
+	line:       i32,
+	conditions: []^Condition, // the @media / @supports blocks around it, outermost first
 }
 
 Declaration :: struct {
@@ -176,41 +184,176 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	p.src = clone_string(source)
 	p.errors = make([dynamic]Error)
 	p.toks = tokenize(p.src, &p.errors)
-	rules := make([dynamic]Rule)
+	p.rules = make([dynamic]Rule)
 	p.keyframes = make([dynamic]Keyframes)
+	p.font_faces = make([dynamic]Font_Face)
+	p.conds = make([dynamic]^Condition)
+	parse_items(&p, nil, 0, 0)
+	return Stylesheet{source = p.src, rules = p.rules[:], keyframes = p.keyframes[:], font_faces = p.font_faces[:], errors = p.errors[:], arena = arena}
+}
 
+// The items of the stylesheet (depth 0) or of a block: style rules and
+// at-rules, and inside a style rule (`parent`, from line `line`) also
+// declarations. Declarations between nested rules become rules of their
+// own, so the flattened list keeps CSS order.
+@(private)
+parse_items :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
+	decls := make([dynamic]Declaration)
+	flush :: proc(p: ^Parser, parent: []Selector, decls: ^[dynamic]Declaration, line: i32) {
+		if len(decls) == 0 do return
+		d := make([]Declaration, len(decls))
+		copy(d, decls[:])
+		conds := make([]^Condition, len(p.conds))
+		copy(conds, p.conds[:])
+		append(&p.rules, Rule{selectors = parent, decls = d, line = line, conditions = conds})
+		clear(decls)
+	}
 	for {
-		skip_ws(&p)
-		t := cur(&p)
+		for cur(p).kind == .Whitespace || cur(p).kind == .Semicolon do p.i += 1
+		t := cur(p)
 		#partial switch t.kind {
 		case .EOF:
-			return Stylesheet{source = p.src, rules = rules[:], keyframes = p.keyframes[:], errors = p.errors[:], arena = arena}
-		case .At_Keyword:
-			if ascii_lower(t.text) == "keyframes" {
-				parse_keyframes(&p)
-			} else {
-				error_at(&p, t, "at-rule '@%s' is not supported", t.text)
-				skip_statement(&p)
-			}
-			continue
+			if depth > 0 do error_at(p, t, "unclosed '{' block")
+			flush(p, parent, &decls, line)
+			return
 		case .Close_Brace:
-			error_at(&p, t, "unexpected '}'")
 			p.i += 1
+			if depth == 0 {
+				error_at(p, t, "unexpected '}'")
+				continue
+			}
+			flush(p, parent, &decls, line)
+			return
+		case .At_Keyword:
+			flush(p, parent, &decls, line)
+			parse_at_rule(p, parent, depth, line)
 			continue
 		}
+		if parent != nil && starts_declaration(p) {
+			if d, ok := parse_one_declaration(p); ok do append(&decls, d)
+			continue
+		}
+		flush(p, parent, &decls, line)
+		parse_style_rule(p, parent, depth)
+	}
+}
 
-		prelude_start := p.i
-		for cur(&p).kind != .Open_Brace && cur(&p).kind != .EOF && cur(&p).kind != .Semicolon do p.i += 1
-		if cur(&p).kind != .Open_Brace {
-			error_at(&p, p.toks[prelude_start], "expected '{' after selector")
-			if cur(&p).kind == .Semicolon do p.i += 1
-			continue
+// Whether the tokens from the current one are a declaration (an identifier
+// whose statement ends at ';' or '}') rather than a nested rule (`{`).
+@(private)
+starts_declaration :: proc(p: ^Parser) -> bool {
+	if cur(p).kind != .Ident do return false
+	depth := 0
+	for k := p.i; k < len(p.toks); k += 1 {
+		#partial switch p.toks[k].kind {
+		case .Open_Paren, .Function, .Open_Bracket: depth += 1
+		case .Close_Paren, .Close_Bracket:          depth = max(depth - 1, 0)
+		case .Semicolon, .Close_Brace, .EOF:        if depth == 0 do return true
+		case .Open_Brace:                           if depth == 0 do return false
 		}
-		selectors, sel_ok := parse_selector_list(&p, p.toks[prelude_start:p.i])
-		rule_line := p.toks[prelude_start].line
+	}
+	return true
+}
+
+// `selectors { ... }`, the selectors current; nested in `parent` when set.
+@(private)
+parse_style_rule :: proc(p: ^Parser, parent: []Selector, depth: int) {
+	start := p.i
+	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
+	if cur(p).kind != .Open_Brace {
+		error_at(p, p.toks[start], "expected '{' after selector")
+		if cur(p).kind == .Semicolon do p.i += 1
+		return
+	}
+	if parent != nil {
+		for s in parent do if s.pseudo_element != .None {
+			error_at(p, p.toks[start], "rules cannot nest inside a pseudo-element ('%s')", s.text)
+			skip_block(p)
+			return
+		}
+	}
+	saved := p.nest
+	p.nest = parent
+	selectors, ok := parse_selector_list(p, trim_ws(p.toks[start:p.i]), nested = parent != nil)
+	p.nest = saved
+	if !ok {
+		skip_block(p)
+		return
+	}
+	p.i += 1 // '{'
+	parse_items(p, selectors, depth + 1, p.toks[start].line)
+}
+
+// An at-rule in a block at `depth` (in the style rule `parent` when set).
+@(private)
+parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
+	t := cur(p)
+	name := ascii_lower(t.text)
+	switch name {
+	case "keyframes":
+		if parent != nil || len(p.conds) > 0 {
+			error_at(p, t, "@keyframes must be at the top level")
+			skip_statement(p)
+			return
+		}
+		parse_keyframes(p)
+	case "font-face":
+		if parent != nil || len(p.conds) > 0 {
+			error_at(p, t, "@font-face must be at the top level")
+			skip_statement(p)
+			return
+		}
+		p.i += 1
+		skip_ws(p)
+		if cur(p).kind != .Open_Brace {
+			error_at(p, t, "expected '{' after '@font-face'")
+			skip_statement(p)
+			return
+		}
+		p.i += 1
+		append(&p.font_faces, Font_Face{decls = parse_declarations(p), line = t.line, col = t.col})
+	case "media", "supports":
+		p.i += 1
+		start := p.i
+		for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
+		if cur(p).kind != .Open_Brace {
+			error_at(p, t, "expected '{' after '@%s ...'", name)
+			if cur(p).kind == .Semicolon do p.i += 1
+			return
+		}
+		prelude := trim_ws(p.toks[start:p.i])
+		root: ^Cond
+		ok := true
+		switch {
+		case name == "supports":
+			if len(prelude) == 0 {
+				error_at(p, t, "@supports needs a condition")
+				ok = false
+			} else {
+				root, ok = parse_supports(p, prelude)
+			}
+		case len(prelude) == 0:
+			// `@media { ... }`: all.
+			root = new(Cond)
+			root.kind = .Media_Type
+			root.name = "all"
+		case:
+			root = parse_media_list(p, prelude)
+		}
+		if !ok {
+			skip_block(p)
+			return
+		}
+		c := new(Condition)
+		c^ = Condition{media = name == "media", root = root, line = t.line, col = t.col}
+		if len(prelude) > 0 do c.text = p.src[prelude[0].pos:prelude[len(prelude) - 1].end]
+		append(&p.conds, c)
 		p.i += 1 // '{'
-		decls := parse_declarations(&p)
-		if sel_ok do append(&rules, Rule{selectors = selectors, decls = decls, line = rule_line})
+		parse_items(p, parent, depth + 1, line)
+		pop(&p.conds)
+	case:
+		error_at(p, t, "at-rule '@%s' is not supported", t.text)
+		skip_statement(p)
 	}
 }
 
@@ -252,11 +395,15 @@ destroy :: proc(sheet: ^Stylesheet) {
 
 @(private)
 Parser :: struct {
-	src:       string,
-	toks:      [dynamic]Token,
-	i:         int,
-	errors:    [dynamic]Error,
-	keyframes: [dynamic]Keyframes,
+	src:        string,
+	toks:       [dynamic]Token,
+	i:          int,
+	errors:     [dynamic]Error,
+	rules:      [dynamic]Rule,
+	keyframes:  [dynamic]Keyframes,
+	font_faces: [dynamic]Font_Face,
+	conds:      [dynamic]^Condition, // the @media / @supports blocks open now
+	nest:       []Selector,          // the parent rule's selectors while parsing a nested one (`&`)
 }
 
 @(private)
@@ -417,6 +564,7 @@ skip_block :: proc(p: ^Parser) {
 	}
 }
 
+// Declarations up to the block's '}' (keyframes, @font-face).
 @(private)
 parse_declarations :: proc(p: ^Parser) -> []Declaration {
 	decls := make([dynamic]Declaration)
@@ -430,73 +578,81 @@ parse_declarations :: proc(p: ^Parser) -> []Declaration {
 		case .EOF:
 			error_at(p, t, "unclosed '{' block")
 			return decls[:]
-		case .Ident:
-		case:
-			error_at(p, t, "unexpected %s in declaration block (nested rules are not supported)", token_string(t))
-			skip_declaration(p)
-			continue
 		}
-
-		name_tok := t
-		p.i += 1
-		skip_ws(p)
-		if cur(p).kind != .Colon {
-			error_at(p, name_tok, "expected ':' after '%s'", name_tok.text)
-			skip_declaration(p)
-			continue
-		}
-		p.i += 1
-
-		start := p.i
-		depth := 0
-		nested := false
-		loop: for {
-			#partial switch cur(p).kind {
-			case .EOF:
-				break loop
-			case .Open_Paren, .Function, .Open_Bracket:
-				depth += 1
-			case .Close_Paren, .Close_Bracket:
-				depth = max(depth - 1, 0)
-			case .Semicolon:
-				if depth == 0 do break loop
-			case .Close_Brace:
-				break loop
-			case .Open_Brace:
-				nested = true
-				break loop
-			}
-			p.i += 1
-		}
-		if nested {
-			error_at(p, cur(p), "unexpected '{' (nested rules are not supported)")
-			skip_block(p)
-			continue
-		}
-
-		value := p.toks[start:p.i]
-		value = trim_ws(value)
-		important := false
-		if n := len(value); n >= 2 && value[n - 1].kind == .Ident && value[n - 1].text == "important" {
-			bang := trim_ws(value[:n - 1])
-			if m := len(bang); m >= 1 && bang[m - 1].kind == .Delim && bang[m - 1].text == "!" {
-				important = true
-				value = trim_ws(bang[:m - 1])
-			}
-		}
-		if len(value) == 0 {
-			error_at(p, name_tok, "empty value for '%s'", name_tok.text)
-			continue
-		}
-		append(&decls, Declaration {
-			name       = name_tok.text,
-			value      = value,
-			value_text = p.src[value[0].pos:value[len(value) - 1].end],
-			important  = important,
-			line       = name_tok.line,
-			col        = name_tok.col,
-		})
+		if d, ok := parse_one_declaration(p); ok do append(&decls, d)
 	}
+}
+
+// `name: value [!important]`, the name current; ends past its ';' (or at
+// the block's '}').
+@(private)
+parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
+	t := cur(p)
+	if t.kind != .Ident {
+		error_at(p, t, "unexpected %s in declaration block", token_string(t))
+		skip_declaration(p)
+		return {}, false
+	}
+	name_tok := t
+	p.i += 1
+	skip_ws(p)
+	if cur(p).kind != .Colon {
+		error_at(p, name_tok, "expected ':' after '%s'", name_tok.text)
+		skip_declaration(p)
+		return {}, false
+	}
+	p.i += 1
+
+	start := p.i
+	depth := 0
+	nested := false
+	loop: for {
+		#partial switch cur(p).kind {
+		case .EOF:
+			break loop
+		case .Open_Paren, .Function, .Open_Bracket:
+			depth += 1
+		case .Close_Paren, .Close_Bracket:
+			depth = max(depth - 1, 0)
+		case .Semicolon:
+			if depth == 0 do break loop
+		case .Close_Brace:
+			break loop
+		case .Open_Brace:
+			nested = true
+			break loop
+		}
+		p.i += 1
+	}
+	if nested {
+		error_at(p, cur(p), "unexpected '{' in a declaration")
+		skip_block(p)
+		return {}, false
+	}
+
+	value := p.toks[start:p.i]
+	if cur(p).kind == .Semicolon do p.i += 1
+	value = trim_ws(value)
+	important := false
+	if n := len(value); n >= 2 && value[n - 1].kind == .Ident && value[n - 1].text == "important" {
+		bang := trim_ws(value[:n - 1])
+		if m := len(bang); m >= 1 && bang[m - 1].kind == .Delim && bang[m - 1].text == "!" {
+			important = true
+			value = trim_ws(bang[:m - 1])
+		}
+	}
+	if len(value) == 0 {
+		error_at(p, name_tok, "empty value for '%s'", name_tok.text)
+		return {}, false
+	}
+	return Declaration {
+		name       = name_tok.text,
+		value      = value,
+		value_text = p.src[value[0].pos:value[len(value) - 1].end],
+		important  = important,
+		line       = name_tok.line,
+		col        = name_tok.col,
+	}, true
 }
 
 // Skips a broken declaration: to the next ';' at depth 0, or to the block's
@@ -528,8 +684,9 @@ trim_ws :: proc(toks: []Token) -> []Token {
 
 // A comma-separated selector list (commas inside functions belong to them).
 // `relative`: each selector may start with a combinator (`:has()`).
+// `nested`: a nested style rule's selectors (Parser.nest is the parent's).
 @(private)
-parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false) -> (sels: []Selector, ok: bool) {
+parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false, nested := false) -> (sels: []Selector, ok: bool) {
 	list := make([dynamic]Selector)
 	ok = true
 	start, depth := 0, 0
@@ -549,7 +706,7 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false) -> (se
 			ok = false
 			continue
 		}
-		sel, sel_ok := parse_selector(p, part, relative)
+		sel, sel_ok := parse_selector(p, part, relative, nested)
 		if !sel_ok {
 			ok = false
 			continue
@@ -574,14 +731,18 @@ matching_paren :: proc(toks: []Token, open: int) -> int {
 	return -1
 }
 
+// One complex selector. In a nested rule (`nested`), `&` is the parent's
+// selectors (as :is()); without `&` the selector is relative to the parent
+// (`> b` is `& > b`, `b` is `& b`).
 @(private)
-parse_selector :: proc(p: ^Parser, toks: []Token, relative := false) -> (sel: Selector, ok: bool) {
+parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := false) -> (sel: Selector, ok: bool) {
 	compounds := make([dynamic]Compound)
 	classes := make([dynamic]string, context.temp_allocator)
 	fns := make([dynamic]Pseudo_Fn, context.temp_allocator)
-	pending := Combinator.Descendant if relative else Combinator.None
+	pending := Combinator.Descendant if relative || nested else Combinator.None
 	in_compound := false
 	ids, cls, types: u32
+	has_amp := false
 
 	flush :: proc(compounds: ^[dynamic]Compound, classes: ^[dynamic]string, fns: ^[dynamic]Pseudo_Fn) {
 		c := &compounds[len(compounds) - 1]
@@ -777,9 +938,19 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false) -> (sel: Se
 					return {}, false
 				}
 				begin(&compounds, &in_compound, &pending, t)
+			case "&":
+				if p.nest == nil {
+					error_at(p, t, "'&' is only allowed in nested rules")
+					return {}, false
+				}
+				begin(&compounds, &in_compound, &pending, t)
+				append(&fns, Pseudo_Fn{kind = .Is, args = p.nest})
+				add_max(p.nest, &ids, &cls, &types)
+				for a in p.nest do sel.reach += a.reach
+				has_amp = true
 			case ">", "+", "~":
 				comb := Combinator.Child if t.text == ">" else .Next_Sibling if t.text == "+" else .Subsequent_Sibling
-				if len(compounds) == 0 && !relative {
+				if len(compounds) == 0 && !relative && !nested {
 					error_at(p, t, "selector cannot start with '%s'", t.text)
 					return {}, false
 				}
@@ -811,6 +982,14 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false) -> (sel: Se
 		return {}, false
 	}
 
+	if nested && !has_amp {
+		// Relative to the parent: an `&` compound in front.
+		amp := make([]Pseudo_Fn, 1)
+		amp[0] = Pseudo_Fn{kind = .Is, args = p.nest}
+		inject_at(&compounds, 0, Compound{combinator = .None, fns = amp, line = toks[0].line, col = toks[0].col})
+		add_max(p.nest, &ids, &cls, &types)
+		for a in p.nest do sel.reach += a.reach
+	}
 	sel.compounds = compounds[:]
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)
 	sel.text = p.src[toks[0].pos:toks[len(toks) - 1].end]

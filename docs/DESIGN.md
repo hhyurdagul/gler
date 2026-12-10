@@ -323,8 +323,15 @@ property: `docs/CSS.md`.
   allocated on first use; paint reads them with `pseudo_style`.
 - Cascade: `!important`, then specificity, then sheet order, then rule order.
   The built-in user-agent sheet (`skald:ua`) comes first.
+- The parser flattens nested rules (`&` becomes an `:is()` of the parent's
+  selectors) and conditional blocks into one rule list in CSS order; each
+  rule keeps the `@media`/`@supports` blocks around it. `@supports` is
+  decided when the sheet compiles. `@media` rules carry an `active` flag
+  that `media_sync` re-evaluates when the environment (window size, pixel
+  density, preferences, emulation) changes; a flag that flips restyles the
+  tree. `@font-face` blocks load before the sheet's rules compile.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
-- Layout is flexbox only. No block/inline flow, floats, tables, or nesting.
+- Layout is flexbox only. No block/inline flow, floats or tables.
 - Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
   are printed to stderr and available through the `errors` command.
 

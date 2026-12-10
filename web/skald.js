@@ -9,12 +9,20 @@ async function runSkald(wasmPath) {
 	const wgpu = new odin.WebGPUInterface(mem);
 	const encoder = new TextEncoder();
 	const decoder = new TextDecoder();
+	// matchMedia lists for skald_media_prefs, made once.
+	const queries = [
+		"(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)",
+		"(prefers-reduced-transparency: reduce)", "(prefers-contrast: more)",
+		"(prefers-contrast: less)", "(forced-colors: active)", "(hover: none)",
+		"(pointer: coarse)", "(pointer: none)",
+	].map((q) => window.matchMedia(q));
 	const imports = {
 		wgpu: wgpu.getInterface(),
 		skald: {
 			skald_clipboard_write: (ptr, len) => {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
 			},
+			skald_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
 		},
 	};
 	await odin.runWasm(wasmPath, null, imports, mem, 4);

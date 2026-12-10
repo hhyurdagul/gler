@@ -153,6 +153,9 @@ caused, so `diff` includes what the app changed in response.
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window |
+| `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
+| `media FEATURE VALUE` | as `media` | Emulates a preference, like devtools: `prefers-color-scheme` light/dark, `prefers-reduced-motion` and `prefers-reduced-transparency` no-preference/reduce, `prefers-contrast` no-preference/more/less/custom, `forced-colors` none/active, `hover` none/hover, `pointer` none/coarse/fine; VALUE `auto` returns to the system's. Matching rules restyle at once |
+| `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |
 | `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |

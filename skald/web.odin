@@ -27,6 +27,8 @@ foreign import skald_js "skald"
 foreign skald_js {
 	// navigator.clipboard.writeText
 	skald_clipboard_write :: proc(text: string) ---
+	// matchMedia results as bits (see web_sync_media)
+	skald_media_prefs :: proc() -> u32 ---
 }
 
 Window :: struct {
@@ -383,6 +385,7 @@ step :: proc(dt: f64) -> bool {
 	ui := web_ui
 	if ui == nil do return false
 	defer free_all(context.temp_allocator)
+	web_sync_media(ui)
 	web_dispatch(ui)
 	if ui.quit {
 		destroy(ui)
@@ -391,6 +394,25 @@ step :: proc(dt: f64) -> bool {
 	}
 	window_present(ui)
 	return true
+}
+
+// The browser's media preferences (prefers-color-scheme and the like),
+// read every frame: they change while the page runs.
+@(private)
+web_sync_media :: proc(ui: ^UI) {
+	bits := skald_media_prefs()
+	p := Media_Prefs {
+		color_scheme         = .Dark if bits & 1 != 0 else .Light,
+		reduced_motion       = bits & 2 != 0,
+		reduced_transparency = bits & 4 != 0,
+		forced_colors        = bits & 32 != 0,
+		hover                = bits & 64 == 0,
+		pointer              = .Coarse if bits & 128 != 0 else .None if bits & 256 != 0 else .Fine,
+	}
+	p.contrast = .More if bits & 8 != 0 else .Less if bits & 16 != 0 else .No_Preference
+	if p == ui.media_system do return
+	ui.media_system = p
+	media_sync(ui)
 }
 
 // What `wait` does between returns, without blocking: brings the UI up to

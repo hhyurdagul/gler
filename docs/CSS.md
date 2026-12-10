@@ -63,8 +63,7 @@ trees: prefer classes set by the app).
 
 Not supported (errors): attribute selectors (nodes have no attributes),
 other pseudo-elements (`::before`, `::after`, `::first-line`...), other
-pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...), nesting, at-rules
-other than `@keyframes`.
+pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
 
 ### Pseudo-elements
 
@@ -89,6 +88,62 @@ Every property accepts `inherit` and `initial`.
 Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a
 fallback is reported once and the declaration is skipped.
+
+## Nesting
+
+Style rules nest as in CSS Nesting. In a nested rule `&` is the parent's
+selectors (as `:is(...)`, with its specificity: the most specific of them);
+a nested selector without `&` is relative to the parent (`> text` is
+`& > text`, `.title` is `& .title`). Declarations after nested rules apply
+to the parent, in order. `@media` and `@supports` nest too; declarations
+directly inside them apply to the parent rule. Rules cannot nest inside a
+pseudo-element rule (`input::placeholder { &:hover {} }`).
+
+```css
+.card {
+  padding: 12px;
+  &:hover { background: #f4f5f7; }
+  > .title { font-weight: 600; }
+  @media (max-width: 600px) { padding: 6px; }
+}
+```
+
+## At-rules
+
+- `@media <query list> { rules }`: types `all`, `screen` (match) and
+  `print` (does not); `not`, `only`, `and`, `or`, nested parentheses;
+  features with `:` (`(min-width: 600px)`), in boolean context (`(hover)`)
+  or as ranges (`(400px <= width < 800px)`). Range features: `width`,
+  `height` (the window, logical px; `device-*` the same), `aspect-ratio`,
+  `resolution` (the window's pixel density, `dppx`/`x`/`dpi`/`dpcm`),
+  `color` (8), `color-index`, `monochrome`, `grid` (0). Discrete:
+  `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`,
+  `prefers-reduced-transparency`, `prefers-contrast`, `forced-colors`,
+  `hover`/`any-hover`, `pointer`/`any-pointer` (the system's on the web,
+  where the browser tells; natively the theme comes from the system, the
+  others are `no-preference`/`none`, `hover`, `fine`),
+  `prefers-reduced-data` (no-preference), `inverted-colors` (none),
+  `color-gamut` (srgb), `dynamic-range` (standard), `update` (fast),
+  `overflow-block`/`-inline` (scroll), `scripting` (enabled), `scan`
+  (progressive), `display-mode` (`standalone`; `browser` on the web).
+  Lengths in queries: `px`, `em`/`rem` (16px), `pt`, `cm`, `mm`, `in`. An
+  unknown or invalid query is reported and counts as `not all`; the rest
+  of its list still applies. Rules follow the window as it changes;
+  `sk.emulate_media(ui, feature, value)` (the `media` command) overrides a
+  preference and `sk.media_matches(ui, query)` evaluates a query.
+- `@supports <condition> { rules }`: `(property: value)` holds when Skald
+  parses that declaration, `selector(...)` when it parses that selector
+  (with known element kinds); `not`, `and`, `or`. Decided when the sheet is
+  added; rules in a false block are not checked or reported.
+- `@font-face { font-family; src; font-weight; font-style; font-display }`:
+  adds the first `src: url(path)` that reads as a font file (like
+  `sk.add_font`; `local()` and `format()` hints are skipped). `font-weight`
+  takes one weight (a range's first), `font-style` `normal`, `italic` or
+  `oblique`; `font-display` has no effect. Top level only.
+- `@keyframes`: see Animations. Top level only.
+
+Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
+`@scope`, `@page`, `@namespace`, `@counter-style`, `@starting-style`.
 
 ## Values
 

@@ -177,6 +177,8 @@ Compiled_Rule :: struct {
 	selectors: []css.Selector,
 	decls:     []Compiled_Decl,
 	elements:  css.Pseudo_Elements, // its selectors' pseudo-elements (.None: the node itself)
+	media:     []^css.Condition,    // the @media blocks around it
+	active:    bool,                // they all match now (media_sync)
 }
 
 @(private)
@@ -255,9 +257,31 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 
 	errors := make([dynamic]Style_Error, alloc)
 	for e in parsed.errors do append(&errors, Style_Error{sheet.name, e.line, e.col, e.message})
+	// Fonts first: font-family values name them.
+	for &ff in parsed.font_faces do if err := load_font_face(ui, &ff); err != "" {
+		append(&errors, Style_Error{sheet.name, ff.line, ff.col, strings.clone(err, alloc)})
+	}
 
 	rules := make([dynamic]Compiled_Rule, alloc)
-	for &r in parsed.rules {
+	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media validated / @supports result
+	rule_loop: for &r in parsed.rules {
+		media := make([dynamic]^css.Condition, alloc)
+		for c in r.conditions {
+			if c.media {
+				if c not_in checked {
+					checked[c] = true
+					if err := media_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@media %s: %s", c.text, err, allocator = alloc)})
+				}
+				append(&media, c)
+				continue
+			}
+			ok, known := checked[c]
+			if !known {
+				ok = supports_eval(ui, c.root)
+				checked[c] = ok
+			}
+			if !ok do continue rule_loop
+		}
 		sels := make([dynamic]css.Selector, alloc)
 		elements: css.Pseudo_Elements
 		for sel in r.selectors {
@@ -292,7 +316,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			}
 			append(&decls, cd)
 		}
-		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements})
+		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements, media = media[:], active = len(media) == 0})
 	}
 	sheet.rules = rules[:]
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
@@ -313,6 +337,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	}
 	if !replaced do append(&ui.sheets, sheet)
 	update_pseudo_elements(ui)
+	media_sync(ui, force = true)
 	clear_var_errors(ui)
 	ui.dirty = DIRTY_ALL
 	return sheet.errors
@@ -566,7 +591,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 		order: u64 = 0
 		for &rule in sheet.rules {
 			best: ^css.Selector
-			if element in rule.elements {
+			if rule.active && element in rule.elements {
 				for &sel in rule.selectors {
 					if sel.pseudo_element == element && (best == nil || sel.specificity > best.specificity) && match_selector(ui, i, sel.compounds) do best = &sel
 				}

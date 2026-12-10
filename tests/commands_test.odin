@@ -145,6 +145,9 @@ explain #inc
 css
 errors
 size 220 120
+media prefers-color-scheme dark
+matches (prefers-color-scheme: dark) and (min-width: 200px)
+media prefers-color-scheme auto
 screenshot after
 screenshot buttons/inc #inc
 `})
