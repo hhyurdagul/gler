@@ -105,6 +105,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Checkbox, .Toggle:
 		paint_indicator(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+	case .Dropdown:
+		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+		paint_chevron(ui, i, &s, opacity, scale, out)
 	}
 
 	if i == ui.root {

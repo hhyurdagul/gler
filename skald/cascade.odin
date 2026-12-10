@@ -41,6 +41,35 @@ input:placeholder-shown, textarea:placeholder-shown { color: #6b7079; }
 input:disabled, textarea:disabled { opacity: 0.5; }
 checkbox:disabled, toggle:disabled { opacity: 0.5; }
 checkbox:focus-visible, toggle:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
+dropdown {
+  padding: 6px 28px 6px 10px;
+  border: 1px solid #c9ccd3;
+  border-radius: 6px;
+  background-color: #ffffff;
+}
+dropdown:hover { border-color: #aeb2bb; }
+dropdown:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
+dropdown:disabled { opacity: 0.5; }
+/* The open popup (dropdown.odin); Skald places it, keep it fixed. */
+dropdown .options {
+  position: fixed;
+  z-index: 1000;
+  max-height: 280px;
+  overflow: auto;
+  padding: 4px;
+  border: 1px solid #c9ccd3;
+  border-radius: 8px;
+  background-color: #ffffff;
+}
+dropdown .option {
+  padding: 6px 10px;
+  border: none;
+  border-radius: 4px;
+  background-color: transparent;
+  text-align: start;
+}
+dropdown .option.highlight, dropdown .option:hover { background-color: #e9ebef; }
+dropdown .option.selected { font-weight: 600; }
 /* The window's title bar (titlebar.odin): on the app's own background, in
    its text color, so it matches any theme without app CSS. */
 #titlebar {
@@ -105,7 +134,7 @@ Compiled_Decl :: struct {
 }
 
 @(private)
-KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle"
+KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle, dropdown"
 
 // The first compound whose type selector names no element kind.
 @(private)

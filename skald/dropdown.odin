@@ -1,0 +1,205 @@
+package skald
+
+import "core:fmt"
+import "core:math"
+
+// Dropdown (a select): shows its current option; opening it builds a popup
+// as its child, `col .options` holding a `button .option` per option (the
+// current one also `.selected`, the keyboard's one `.highlight`), placed like
+// a fixed layer right below it (above when there is no room), so it escapes
+// scroll containers. The popup's nodes are real: CSS styles them and agents
+// see and click them. Choosing an option reports a Change event.
+//
+// Keys: Space, Enter or Alt+Down opens; while open Up/Down move the
+// highlight, Enter or Space chooses, Escape or Tab closes; while closed
+// Up/Down/Home/End change the value directly.
+
+@(private)
+Dropdown_Choice :: distinct i64 // action type of the popup's option buttons
+
+POPUP_GAP :: 4 // px between a dropdown and its popup
+
+// Index of the dropdown's current option.
+selected_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
+	return int(ui.nodes[index_of(ui, node, loc)].selected)
+}
+
+// Makes option `index` current (no Change event: the app did it).
+set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if index < 0 || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
+	set_option(ui, i, index)
+}
+
+@(private)
+set_option :: proc(ui: ^UI, i: u32, index: int) {
+	ui.nodes[i].selected = i32(index)
+	delete(ui.nodes[i].text, ui.allocator)
+	ui.nodes[i].text = clone(ui.nodes[i].options[index], ui.allocator)
+	ui.dirty += {.Layout, .Paint}
+}
+
+// The user chose option `index` of dropdown `i`: closes it, and reports a
+// Change event when the value changed.
+@(private)
+choose_option :: proc(ui: ^UI, i: u32, index: int) {
+	close_dropdown(ui)
+	if index < 0 || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
+	set_option(ui, i, index)
+	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+}
+
+@(private)
+open_dropdown :: proc(ui: ^UI, i: u32) {
+	if ui.open_dropdown == i || .Disabled in ui.nodes[i].flags do return
+	close_dropdown(ui)
+	options := ui.nodes[i].options
+	items := make([]Desc, len(options), context.temp_allocator)
+	sel := int(ui.nodes[i].selected)
+	for o, k in options {
+		class := "option selected highlight" if k == sel else "option"
+		items[k] = Desc{kind = .Button, class = class, text = o, action = Action{type = Dropdown_Choice, value = i64(k), name = "choose"}}
+	}
+	popup := build(ui, i, Desc{kind = .Col, class = "options", children = items})
+	ui.nodes[popup].flags += {.Popup}
+	ui.open_dropdown = i
+	ui.dropdown_highlight = sel
+	ui.dirty = DIRTY_ALL
+}
+
+@(private)
+close_dropdown :: proc(ui: ^UI) {
+	i := ui.open_dropdown
+	if i == 0 do return
+	ui.open_dropdown = 0
+	if popup := ui.nodes[i].first_child; popup != 0 {
+		detach(ui, popup)
+		remove_subtree(ui, popup)
+	}
+	ui.dirty = DIRTY_ALL
+}
+
+// Moves the open popup's keyboard highlight to option `k`.
+@(private)
+highlight_option :: proc(ui: ^UI, to: int) {
+	i := ui.open_dropdown
+	n := len(ui.nodes[i].options)
+	if n == 0 do return
+	k := clamp(to, 0, n - 1)
+	popup := ui.nodes[i].first_child
+	idx := 0
+	for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		set_class(ui, handle(ui, c), "highlight", idx == k)
+		if idx == k do scroll_into_view(ui, c)
+		idx += 1
+	}
+	ui.dropdown_highlight = k
+}
+
+// Node `n` is in a dropdown's popup.
+@(private)
+in_popup :: proc(ui: ^UI, n: u32) -> bool {
+	for a := n; a != 0; a = ui.nodes[a].parent do if .Popup in ui.nodes[a].flags do return true
+	return false
+}
+
+// Keys on a focused dropdown. Returns true when used.
+@(private)
+dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
+	if .Disabled in ui.nodes[i].flags do return false
+	n := len(ui.nodes[i].options)
+	if ui.open_dropdown == i {
+		#partial switch key {
+		case .Up, .Down:
+			highlight_option(ui, ui.dropdown_highlight + (-1 if key == .Up else 1))
+			return true
+		case .Home, .End:
+			highlight_option(ui, 0 if key == .Home else n - 1)
+			return true
+		case .Enter, .Space:
+			choose_option(ui, i, ui.dropdown_highlight)
+			return true
+		case .Escape:
+			close_dropdown(ui)
+			return true
+		case .Tab:
+			close_dropdown(ui) // and Tab moves focus as usual
+		}
+		return false
+	}
+	if mods != {} && !(mods == {.Alt} && key == .Down) do return false
+	#partial switch key {
+	case .Space, .Enter:
+		open_dropdown(ui, i)
+		return true
+	case .Down:
+		if mods == {.Alt} {
+			open_dropdown(ui, i)
+		} else {
+			choose_option(ui, i, int(ui.nodes[i].selected) + 1)
+		}
+		return true
+	case .Up:
+		choose_option(ui, i, int(ui.nodes[i].selected) - 1)
+		return true
+	case .Home, .End:
+		choose_option(ui, i, 0 if key == .Home else n - 1)
+		return true
+	}
+	return false
+}
+
+// Places the open popup below its dropdown (above when only there it fits),
+// at least as wide as the dropdown, kept in the window.
+@(private)
+place_popup :: proc(ui: ^UI, p: u32, axis: int) {
+	d := ui.nodes[p].parent
+	dr := ui.nodes[d].rect
+	fit := ui.nodes[p].fit
+	s := &ui.nodes[p].style
+	if axis == 0 {
+		w := min(max(fit.x, dr.w), ui.size.x)
+		x := clamp(dr.x, 0, max(0, ui.size.x - w))
+		ui.nodes[p].rect.x, ui.nodes[p].rect.w = x, w
+		return
+	}
+	h := fit.y
+	if v, ok := resolve(s.max_height, ui.size.y); ok do h = min(h, v)
+	below := dr.y + dr.h + POPUP_GAP
+	room_below := ui.size.y - below
+	room_above := dr.y - POPUP_GAP
+	y: f32
+	if h <= room_below || room_below >= room_above {
+		h = min(h, room_below)
+		y = below
+	} else {
+		h = min(h, room_above)
+		y = dr.y - POPUP_GAP - h
+	}
+	ui.nodes[p].rect.y, ui.nodes[p].rect.h = y, max(h, 0)
+}
+
+// The chevron at the dropdown's right, in its right padding.
+@(private)
+paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	r := ui.nodes[i].rect
+	face_index := face_for(ui, s.font, 400)
+	face := &ui.fonts.faces[face_index]
+	size := s.font_size * 0.6
+	mark := "\u25bc"
+	w := line_width(face, face.em_scale * size, mark)
+	room := s.padding[1]
+	x := r.x + r.w - s.border_width[1] - room / 2 - w / 2
+	glyph_h := (face.ascent - face.descent) * face.em_scale * size
+	baseline := math.round((r.y + (r.h - glyph_h) / 2) * scale + face.ascent * face.em_scale * size * scale)
+	color := s.color
+	color[3] = u8(f32(color[3]) * 0.6)
+	paint_line(ui, face_index, size * scale, mark, x * scale, baseline, color, opacity, out)
+}
+
+// `choose SEL TEXT`: the option whose text is TEXT.
+@(private)
+option_index :: proc(ui: ^UI, i: u32, text: string) -> (int, string) {
+	for o, k in ui.nodes[i].options do if o == text do return k, ""
+	return -1, fmt.tprintf("%s has no option %q (options: %q)", node_key(ui, i), text, ui.nodes[i].options)
+}

@@ -144,6 +144,10 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		}
 	} else {
 		content, min_content = measure_leaf(ui, i, axis)
+		// A leaf's children are out of the flow (a dropdown's popup).
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display != .None do measure(ui, c, axis)
+		}
 	}
 	edges := edge_sum(s)[axis]
 	size := content + edges
@@ -165,6 +169,15 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	offset := label_offset(ui, i)
 	if axis == 0 {
 		if is_field(kind) do return 0, 0 // the value scrolls inside; it never widens the box
+		if kind == .Dropdown {
+			// As wide as its widest option, so choosing one does not move things.
+			w: f32
+			for o in ui.nodes[i].options {
+				ow, _ := text_widths(ui, o, s)
+				w = max(w, ow)
+			}
+			return w, w
+		}
 		w, min_w: f32
 		if ui.nodes[i].text != "" || !is_checkable(kind) do w, min_w = text_widths(ui, ui.nodes[i].text, s)
 		return w + offset, min_w + offset
@@ -197,19 +210,24 @@ Flex_Item :: struct {
 // span, then theirs.
 @(private)
 arrange :: proc(ui: ^UI, i: u32, axis: int) {
-	if !is_container(ui.nodes[i].kind) do return
 	s := &ui.nodes[i].style
 	pos, size := span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)
 	avail := max(0, size - edge_sum(s)[axis])
-	if axis == main_axis(s) {
-		arrange_main(ui, i, axis, origin, avail)
-	} else {
-		arrange_cross(ui, i, axis, origin, avail)
+	if is_container(ui.nodes[i].kind) {
+		if axis == main_axis(s) {
+			arrange_main(ui, i, axis, origin, avail)
+		} else {
+			arrange_cross(ui, i, axis, origin, avail)
+		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None do continue
+		if .Popup in ui.nodes[c].flags {
+			place_popup(ui, c, axis)
+			continue
+		}
 		#partial switch cs.position {
 		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
 		case .Relative:         offset_relative(ui, c, axis, avail)

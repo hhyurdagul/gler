@@ -13,6 +13,8 @@ Desc :: struct {
 	placeholder: string,
 	disabled:    bool,
 	checked:     bool, // checkboxes and toggles
+	options:     []string, // dropdowns
+	selected:    int,      // dropdowns: index of the current option
 	action:      Action,
 	children:    []Desc,
 }
@@ -63,4 +65,10 @@ checkbox :: proc(label: string, checked := false, id := "", class := "", disable
 // An on/off switch with its label; behaves like a checkbox.
 toggle :: proc(label: string, on := false, id := "", class := "", disabled := false) -> Desc {
 	return Desc{kind = .Toggle, id = id, class = class, text = label, checked = on, disabled = disabled}
+}
+
+// A dropdown (a select) over `options`, showing option `selected`. Choosing
+// another reports a Change event; read it with `selected_index` or `get_text`.
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled}
 }

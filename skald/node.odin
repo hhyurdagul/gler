@@ -17,6 +17,7 @@ Node_Flag :: enum u8 {
 	Focus,
 	Focus_Visible, // focused from the keyboard (or any focused input), like :focus-visible
 	Checked,       // checkboxes and toggles
+	Popup,         // an open dropdown's popup
 }
 Node_Flags :: bit_set[Node_Flag; u8]
 
@@ -58,6 +59,8 @@ Node_Data :: struct {
 	scroll:       [2]f32,
 	scroll_max:   [2]f32,
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
+	options:      []string, // dropdowns
+	selected:     i32,      // dropdowns: index of the current option
 }
 
 root :: proc(ui: ^UI) -> Node {
@@ -97,6 +100,7 @@ add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node 
 remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
+	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do ui.open_dropdown = 0
 	detach(ui, i)
 	remove_subtree(ui, i)
 	ui.dirty = DIRTY_ALL
@@ -267,6 +271,15 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].action = desc.action
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
 	if desc.checked && is_checkable(desc.kind) do ui.nodes[i].flags += {.Checked}
+	if desc.kind == .Dropdown && len(desc.options) > 0 {
+		options := make([]string, len(desc.options), ui.allocator)
+		for o, k in desc.options do options[k] = clone(o, ui.allocator)
+		ui.nodes[i].options = options
+		sel := clamp(desc.selected, 0, len(options) - 1)
+		ui.nodes[i].selected = i32(sel)
+		delete(ui.nodes[i].text, ui.allocator)
+		ui.nodes[i].text = clone(options[sel], ui.allocator)
+	}
 	append_child(ui, parent, i)
 	for child in desc.children do build(ui, i, child)
 	ui.dirty = DIRTY_ALL
@@ -332,6 +345,9 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	delete(ui.nodes[i].placeholder, ui.allocator)
 	for c in ui.nodes[i].classes do delete(c, ui.allocator)
 	delete(ui.nodes[i].classes, ui.allocator)
+	for o in ui.nodes[i].options do delete(o, ui.allocator)
+	delete(ui.nodes[i].options, ui.allocator)
+	ui.nodes[i].options = nil
 	ui.nodes[i].id = ""
 	ui.nodes[i].text = ""
 	ui.nodes[i].placeholder = ""

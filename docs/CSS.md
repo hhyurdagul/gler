@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -160,6 +160,18 @@ pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
   as layers on top of the flow, ordered by `z-index` (`auto` = 0), then tree
   order; a negative `z-index` goes under the flow, above the window's
   background. Simpler than CSS: layers do not nest into stacking contexts.
+
+## Dropdowns
+
+An open dropdown's popup is its child `col.options`, holding one
+`button.option` per option; the current one also has `.selected`, the
+keyboard's one `.highlight`. Style them like any nodes
+(`dropdown .option.highlight { ... }`). Skald places the popup below the
+dropdown (above when only there it fits), at least as wide, in the window;
+its `max-height` bounds it and the UA sheet makes it `position: fixed`
+(keep it so: that is how it escapes scroll containers) with `z-index: 1000`.
+The chevron sits in the right padding (28px by default), in the text color
+at 60% alpha.
 
 ## Not yet supported
 

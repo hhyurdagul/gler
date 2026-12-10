@@ -33,7 +33,7 @@ focusable :: proc(ui: ^UI, i: u32) -> bool {
 	kind := ui.nodes[i].kind
 	if !is_control(kind) do return false
 	if .Disabled in ui.nodes[i].flags do return false
-	if in_titlebar(ui, i) do return false // window chrome is mouse-only, like native title bars
+	if in_titlebar(ui, i) || in_popup(ui, i) do return false // window chrome and popups are mouse-only
 	r := ui.nodes[i].rect
 	return r.w > 0 && r.h > 0 && !hidden(ui, i)
 }
@@ -53,6 +53,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == ui.focused do return
+	if ui.open_dropdown != 0 && i != ui.open_dropdown do close_dropdown(ui) // focus left it
 	if old := ui.focused; old != 0 {
 		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 	}

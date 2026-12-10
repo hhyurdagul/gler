@@ -43,8 +43,8 @@ window) and send commands with `./build/counter ctl COMMAND` until `ctl quit`
 one the user started too: every window app listens on its own socket by
 default and `ctl` finds it (`ctl list` when several run, then `--pid N`).
 Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
-`key primary+a backspace`), `fill SEL TEXT`; `examples/todo/smoke.txt` uses
-them all.
+`key primary+a backspace`), `fill SEL TEXT`, `choose SEL TEXT` (dropdowns);
+`examples/todo/smoke.txt` uses most of them.
 
 ## Layout
 

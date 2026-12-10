@@ -72,7 +72,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	_, face, scale, line_h := text_face(ui, s)
 	text := field_text(ui, i)
 	first := len(ui.lines)
-	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input // an input is one line
+	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
 	wrap_text(face, scale, text, width, wraps, s.overflow_wrap != .Normal, &ui.lines)
 	count := len(ui.lines) - first
 	ui.nodes[i].line_first = u32(first)
@@ -185,7 +185,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	}
 	top := content.y
 	#partial switch ui.nodes[i].kind {
-	case .Button, .Checkbox, .Toggle: top += (content.h - ui.nodes[i].text_size.y) / 2
+	case .Button, .Checkbox, .Toggle, .Dropdown: top += (content.h - ui.nodes[i].text_size.y) / 2
 	case .Textarea:                   top -= ui.nodes[i].text_scroll.y
 	}
 	src := node_lines(ui, i)

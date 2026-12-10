@@ -75,6 +75,8 @@ UI :: struct {
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
+	open_dropdown:  u32, // the dropdown whose popup is open, 0 = none
+	dropdown_highlight: int, // the open popup's keyboard highlight
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none

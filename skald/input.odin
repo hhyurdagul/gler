@@ -64,7 +64,10 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
-	if in_titlebar(ui, target) do return // window chrome: focus and selections stay
+	// A press outside an open dropdown closes it; one in its popup keeps the
+	// focus on the dropdown (the option acts on release).
+	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, target) do close_dropdown(ui)
+	if in_titlebar(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
 	if target != ui.selected do clear_text_selection(ui)
 	switch {
 	case target != 0 && focusable(ui, target):
@@ -104,6 +107,14 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
+	// A dropdown opens (or closes) when pressed and released on it.
+	if press != 0 && press == hit && ui.nodes[press].kind == .Dropdown {
+		if ui.open_dropdown == press {
+			close_dropdown(ui)
+		} else {
+			open_dropdown(ui, press)
+		}
+	}
 }
 
 // A key press from the keyboard or the `key` command. The focused input uses
@@ -118,6 +129,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		clipboard_set(ui, selected_text(ui))
 		return
 	}
+	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
 		return
@@ -139,6 +151,11 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 @(private)
 emit_action :: proc(ui: ^UI, i: u32) {
 	a := ui.nodes[i].action
+	if a.type == Dropdown_Choice {
+		// An option of the open popup: its dropdown is the popup's parent.
+		choose_option(ui, ui.nodes[ui.nodes[i].parent].parent, int(a.value))
+		return
+	}
 	if a.type == Window_Button {
 		window_button(ui, Window_Button(a.value))
 		return

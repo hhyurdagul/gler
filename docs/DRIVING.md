@@ -113,6 +113,7 @@ caused, so `diff` includes what the app changed in response.
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
+| `choose SEL TEXT` | `frame`, `result`, `diff` | Focuses the dropdown SEL and chooses its option TEXT (a Change event); fails listing the options when none matches |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); result `scrolled` or `already in view` |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
@@ -179,6 +180,12 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   tabbing into an input selects its value.
 - `enter` or `space` presses the focused button; `space` flips the focused
   checkbox or toggle (as does `click`; a Change event either way).
+- On a focused dropdown: `space`, `enter` or `alt+down` opens it; while
+  open, `up`/`down`/`home`/`end` move the highlight, `enter`/`space`
+  chooses, `escape`/`tab` closes; while closed, `up`/`down`/`home`/`end`
+  change its value. `click` on it opens the popup, which shows in `tree`
+  (`#lang/col[0]/button[2]` is its third option, clickable); a click
+  elsewhere closes it.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
 
 Without a window, copy and paste use an in-memory clipboard, so runs never
