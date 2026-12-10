@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:math"
+import "core:mem"
 import "core:strings"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
@@ -46,13 +47,15 @@ Draw_Transform :: struct {
 	m: Affine,
 }
 
-// An image stretched over `dest`, drawn inside the rounded box `mask`.
+// An image stretched over `dest`, drawn inside the rounded box `mask`; on
+// `repeat` axes `dest` is one tile of a pattern (background-repeat).
 Draw_Image :: struct {
 	image:   ^raster.Image, // owned by the UI's image table; stable while it lives
 	dest:    Rect,
 	mask:    Rect,
 	radii:   [4]f32,
 	opacity: f32,
+	repeat:  [2]bool,
 }
 
 // A box-shadow: `shape` blurred with `sigma` (0 = sharp) in `color`. An
@@ -76,6 +79,7 @@ Draw_Cmd :: union {
 	Draw_Image,
 	Draw_Shadow,
 	Draw_Transform,
+	Draw_Gradient,
 }
 
 // One clip in effect: the window bounds everything is cut to, and the
@@ -100,6 +104,9 @@ Paint_State :: struct {
 @(private)
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
+	// Data the new draw list points into (gradient stops).
+	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
+	mem.dynamic_arena_reset(&ui.paint_arena)
 	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY}
 	layers := layer_order(ui)
 	// The window and the flow (layers with a negative z-index go between the
@@ -183,10 +190,26 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	seen := s.visibility == .Visible
 	has_border := border != {} && s.border_color[3] > 0
 	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, false)
-	if seen && (s.background[3] > 0 || has_border) {
+	// Background color, image layers, then the border over them (combined
+	// with the fill when there are no images and the color fills the
+	// border box, so they meet without a seam).
+	images := seen && has_bg_images(ui, &s)
+	color_box := bg_color_box(ui, &s)
+	split := images || color_box != .Border_Box
+	if seen && !split && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, fill = s.background, border_color = s.border_color, opacity = opacity})
 	}
+	if seen && split {
+		if s.background[3] > 0 {
+			cb, cr := paint_box(r, border, &s, scale, color_box)
+			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
+		}
+		if images do paint_bg_images(ui, i, &s, r, border, opacity, scale, out)
+	}
 	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, true)
+	if seen && split && has_border {
+		append(out, Draw_Rect{rect = r, radii = s.radius * scale, border = border, border_color = s.border_color, opacity = opacity})
+	}
 
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
 	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
@@ -580,7 +603,9 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 		case Draw_Glyph:
 			raster.blend_mask(&canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
 		case Draw_Image:
-			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity)
+			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat)
+		case Draw_Gradient:
+			raster.fill_gradient(&canvas, raster.Gradient(d))
 		case Draw_Clip:
 			if d.on {
 				raster.set_clip(&canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})

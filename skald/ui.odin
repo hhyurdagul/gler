@@ -91,6 +91,8 @@ UI :: struct {
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	animations:     [dynamic]Running_Animation, // animation.odin
+	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
+	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
@@ -223,6 +225,7 @@ destroy :: proc(ui: ^UI) {
 	fonts_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
+	bg_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)

@@ -405,6 +405,14 @@ rects painted after the node's children.
   `raster.blurred_box` and the shader. Outer shadows multiply by one minus
   the border box's coverage, inset ones by the padding box's; the ink rect
   grows by a shadow's reach so culling keeps it.
+- Backgrounds (`background.odin`): each layer becomes a `Draw_Image`
+  (repeating on its axes by wrapping the sample point) or a `Draw_Gradient`
+  over its painting area. Gradient stops live in a per-paint arena
+  (`UI.paint_arena`, reset by `paint_tree`; the window's same-frame hash
+  covers them). The CPU evaluates t and the stops per pixel
+  (`raster.fill_gradient`); the GPU draws one instance per band between
+  two stops (kinds 4–6), each keeping the pixels whose t falls in its band,
+  which is the same piecewise-linear function.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
   alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
   hybrid laptops (~2 s). Creating a Vulkan instance loads every installed

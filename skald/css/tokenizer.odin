@@ -25,6 +25,7 @@ Token_Kind :: enum u8 {
 	Open_Bracket,
 	Close_Bracket,
 	Delim,         // text = the single character
+	Url,           // url(...) without quotes: text = the address
 }
 
 Token :: struct {
@@ -139,6 +140,25 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 			if peek(src, i) == '(' {
 				i += 1
 				tok.kind = .Function
+				// url( without a quote: the address up to ')' is one token (CSS).
+				if len(tok.text) == 3 && (tok.text[0] | 32) == 'u' && (tok.text[1] | 32) == 'r' && (tok.text[2] | 32) == 'l' {
+					j := i
+					for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n') do j += 1
+					if j >= len(src) || (src[j] != '"' && src[j] != '\'') {
+						end := j
+						for end < len(src) && src[end] != ')' do end += 1
+						if end >= len(src) {
+							append(errors, Error{tok.line, tok.col, "unclosed 'url('"})
+							i = end
+						} else {
+							i = end + 1
+						}
+						k := end
+						for k > j && (src[k - 1] == ' ' || src[k - 1] == '\t' || src[k - 1] == '\n') do k -= 1
+						tok.kind = .Url
+						tok.text = src[j:k]
+					}
+				}
 			} else {
 				tok.kind = .Ident
 			}
@@ -194,6 +214,7 @@ token_string :: proc(t: Token, allocator := context.temp_allocator) -> string {
 	case .Open_Bracket:  return "'['"
 	case .Close_Bracket: return "']'"
 	case .Delim:         return fmt.aprintf("'%s'", t.text, allocator = allocator)
+	case .Url:           return fmt.aprintf("'url(%s)'", t.text, allocator = allocator)
 	}
 	return "?"
 }

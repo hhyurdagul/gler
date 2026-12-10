@@ -220,13 +220,18 @@ Image :: struct {
 }
 
 // Draws `img` stretched over `dest`, inside the rounded box `mask` (radii
-// clamped like a box's), times `opacity`. Bilinear between pixel centers,
+// clamped like a box's), times `opacity`; on `repeat` axes `dest` is one
+// tile of a pattern filling the mask. Bilinear between pixel centers,
 // edges clamped; the GPU shader samples the same way.
-draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opacity: f32) {
+draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opacity: f32, repeat := [2]bool{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
-	lx, ly := max(dest.x, mask.x), max(dest.y, mask.y)
-	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(dest.x + dest.w, mask.x + mask.w) - lx, min(dest.y + dest.h, mask.y + mask.h) - ly})
+	// The destination's own edges only clip on axes that do not repeat.
+	db := dest
+	if repeat.x do db.x, db.w = mask.x - 1, mask.w + 2
+	if repeat.y do db.y, db.h = mask.y - 1, mask.h + 2
+	lx, ly := max(db.x, mask.x), max(db.y, mask.y)
+	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	iw, ih := f32(img.w), f32(img.h)
 	sx, sy := iw / dest.w, ih / dest.h
 	o := clamp(opacity, 0, 1) / 255
@@ -235,10 +240,13 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opa
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov := coverage_k(mask, rad, p.x, p.y, c.k) * coverage_k(dest, {}, p.x, p.y, c.k)
+			cov := coverage_k(mask, rad, p.x, p.y, c.k) * coverage_k(db, {}, p.x, p.y, c.k)
 			if cov <= 0 do continue
-			u := clamp((p.x - dest.x) * sx, 0.5, iw - 0.5) - 0.5
-			v := clamp((p.y - dest.y) * sy, 0.5, ih - 0.5) - 0.5
+			q := p - [2]f32{dest.x, dest.y}
+			if repeat.x do q.x -= math.floor(q.x / dest.w) * dest.w
+			if repeat.y do q.y -= math.floor(q.y / dest.h) * dest.h
+			u := clamp(q.x * sx, 0.5, iw - 0.5) - 0.5
+			v := clamp(q.y * sy, 0.5, ih - 0.5) - 0.5
 			src := sample(img, u, v) * o
 			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, cov * clip_mask(c, px, py))
 		}

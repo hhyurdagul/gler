@@ -24,6 +24,7 @@ GPU_KIND_BOX :: u32(0)
 GPU_KIND_GLYPH :: u32(1)
 GPU_KIND_IMAGE :: u32(2)
 GPU_KIND_SHADOW :: u32(3)
+GPU_KIND_GRADIENT :: u32(4) // + raster.Gradient_Kind: 4 linear, 5 radial, 6 conic
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl.
 Gpu_Instance :: struct {
@@ -178,10 +179,14 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 		case Draw_Image:
 			img := d.image
 			if img.w == 0 || d.opacity <= 0 do continue
-			// The quad: dest within mask, out to whole pixels for the edges' ramp.
-			x0, y0 := math.floor(max(d.dest.x, d.mask.x)), math.floor(max(d.dest.y, d.mask.y))
-			x1 := math.ceil(min(d.dest.x + d.dest.w, d.mask.x + d.mask.w))
-			y1 := math.ceil(min(d.dest.y + d.dest.h, d.mask.y + d.mask.h))
+			// The quad: dest within mask (the mask on repeated axes), out to
+			// whole pixels for the edges' ramp.
+			db := d.dest
+			if d.repeat.x do db.x, db.w = d.mask.x, d.mask.w
+			if d.repeat.y do db.y, db.h = d.mask.y, d.mask.h
+			x0, y0 := math.floor(max(db.x, d.mask.x)), math.floor(max(db.y, d.mask.y))
+			x1 := math.ceil(min(db.x + db.w, d.mask.x + d.mask.w))
+			y1 := math.ceil(min(db.y + db.h, d.mask.y + d.mask.h))
 			if x1 <= x0 || y1 <= y0 do continue
 			key := raw_data(img.pixels)
 			slot, placed := images.slots[key]
@@ -206,7 +211,37 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
 				clip = clip,
 				kind = GPU_KIND_IMAGE,
+				has_border = (1 if d.repeat.x else 0) | (2 if d.repeat.y else 0),
 			})
+		case Draw_Gradient:
+			// One instance per band between two stops: it keeps the pixels
+			// whose t falls in its band (the end bands reach past the ends
+			// unless the gradient repeats).
+			n := len(d.stops)
+			if n < 2 || d.opacity <= 0 || d.tile.w <= 0 || d.tile.h <= 0 do continue
+			first, period := d.stops[0].pos, d.stops[n - 1].pos - d.stops[0].pos
+			repeating := d.repeating && period > 1e-6
+			flags := (u32(1) if d.repeat.x else 0) | (2 if d.repeat.y else 0) | (4 if repeating else 0)
+			radii := raster.clamp_radii(d.radii, d.area.w, d.area.h)
+			for k in 0 ..< n - 1 {
+				a, b := d.stops[k], d.stops[k + 1]
+				band := flags
+				if k == 0 && !repeating do band |= 8
+				if k == n - 2 && !repeating do band |= 16
+				if b.pos <= a.pos && band & 24 == 0 do continue // a hard stop: no band
+				append(out, Gpu_Instance {
+					rect = {d.area.x, d.area.y, d.area.w, d.area.h},
+					radii = radii,
+					inner = d.geom,
+					inner_radii = {d.tile.x, d.tile.y, d.tile.w, d.tile.h},
+					fill = a.color * d.opacity,
+					stroke = b.color * d.opacity,
+					clip = clip,
+					kind = GPU_KIND_GRADIENT + u32(d.kind),
+					has_border = band,
+					params = {a.pos, b.pos, first, period},
+				})
+			}
 		case Draw_Shadow:
 			if d.opacity <= 0 || d.color[3] == 0 do continue
 			area := d.box

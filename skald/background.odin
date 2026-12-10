@@ -1,0 +1,1019 @@
+package skald
+
+import "core:fmt"
+import "core:math"
+import "core:mem"
+import "core:strings"
+import css "css"
+import raster "raster"
+
+// Background layers (CSS Backgrounds 3, CSS Images 3): `background-image`
+// (none, url(), linear-, radial- and conic-gradient() and their repeating
+// forms) with `background-size`, `-position`, `-repeat`, `-origin`, `-clip`
+// and `-attachment`, comma-separated per layer, and the `background`
+// shorthand. As in CSS the image list sets the number of layers and the
+// other lists cycle; the first layer paints on top; the background color
+// paints under all of them, clipped like the last layer. Lengths keep their
+// units until paint (they depend on the box). A url() names an image given
+// to `add_image`, else a file (image.odin). Gradients interpolate in
+// premultiplied sRGB; color hints are approximated with extra stops, which
+// CSS allows. Background properties do not animate (they change at once).
+
+MAX_BG_LAYERS :: 8
+MAX_STOPS :: 32
+
+// Index into `UI.bg_lists`, plus one; 0 = the initial value.
+Bg_Ref :: distinct u32
+
+Bg_Image_Kind :: enum u8 {
+	None,
+	Url,
+	Linear,
+	Radial,
+	Conic,
+}
+
+Radial_Extent :: enum u8 {
+	Farthest_Corner,
+	Closest_Side,
+	Farthest_Side,
+	Closest_Corner,
+	Explicit,
+}
+
+// A color stop or, with `hint`, a color hint (position only). Conic
+// positions are stored as percentages of a turn.
+Gradient_Stop :: struct {
+	color:   Color,
+	current: bool, // currentcolor
+	hint:    bool,
+	pos:     Length, // Auto: none given
+}
+
+// An offset along one axis: `pct`% of the free space (background-position)
+// or of the box (gradient centers), plus `len`.
+Bg_Offset :: struct {
+	pct: f32,
+	len: Length,
+}
+
+Bg_Image :: struct {
+	kind:      Bg_Image_Kind,
+	repeating: bool,
+	url:       string,
+	angle:     f32,   // linear: degrees, 0 = to top, clockwise; conic: `from`
+	corner:    [2]i8, // linear `to` a corner: x -1 left / 1 right, y -1 top / 1 bottom
+	circle:    bool,
+	extent:    Radial_Extent,
+	radii:     [2]Length, // explicit radial size (a circle uses [0])
+	at:        [2]Bg_Offset,
+	stops:     []Gradient_Stop,
+}
+
+Bg_Size_Kind :: enum u8 {
+	Lengths, // w and h; Auto = auto
+	Cover,
+	Contain,
+}
+
+Bg_Size :: struct {
+	kind: Bg_Size_Kind,
+	w, h: Length,
+}
+
+Bg_Repeat :: enum u8 {
+	Repeat,
+	No_Repeat,
+	Space,
+	Round,
+}
+
+Bg_Box :: enum u8 {
+	Border_Box,
+	Padding_Box,
+	Content_Box,
+}
+
+Bg_Attachment :: enum u8 {
+	Scroll,
+	Fixed, // positioned in the window, not scrolled
+}
+
+// One parsed background-* list; each longhand uses one slice.
+@(private)
+Bg_List :: struct {
+	images:      []Bg_Image,
+	sizes:       []Bg_Size,
+	positions:   [][2]Bg_Offset,
+	repeats:     [][2]Bg_Repeat,
+	boxes:       []Bg_Box,
+	attachments: []Bg_Attachment,
+}
+
+// --- Lists ---
+
+@(private)
+new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
+	if ui.bg_lists == nil do ui.bg_lists = make([dynamic]Bg_List, ui.allocator)
+	l := Bg_List {
+		images      = clone_slice(list.images, ui.allocator),
+		sizes       = clone_slice(list.sizes, ui.allocator),
+		positions   = clone_slice(list.positions, ui.allocator),
+		repeats     = clone_slice(list.repeats, ui.allocator),
+		boxes       = clone_slice(list.boxes, ui.allocator),
+		attachments = clone_slice(list.attachments, ui.allocator),
+	}
+	for &im in l.images {
+		im.url = clone(im.url, ui.allocator)
+		im.stops = clone_slice(im.stops, ui.allocator)
+	}
+	append(&ui.bg_lists, l)
+	return Bg_Ref(len(ui.bg_lists))
+}
+
+@(private)
+bg_destroy :: proc(ui: ^UI) {
+	for l in ui.bg_lists {
+		for im in l.images {
+			delete(im.url, ui.allocator)
+			delete(im.stops, ui.allocator)
+		}
+		delete(l.images, ui.allocator)
+		delete(l.sizes, ui.allocator)
+		delete(l.positions, ui.allocator)
+		delete(l.repeats, ui.allocator)
+		delete(l.boxes, ui.allocator)
+		delete(l.attachments, ui.allocator)
+	}
+	delete(ui.bg_lists)
+	if ui.paint_arena.block_allocator.procedure != nil do mem.dynamic_arena_destroy(&ui.paint_arena)
+}
+
+@(private)
+bg_images :: proc(ui: ^UI, ref: Bg_Ref) -> []Bg_Image {
+	@(static) none := [1]Bg_Image{{}}
+	return ui.bg_lists[ref - 1].images if ref != 0 else none[:]
+}
+
+@(private)
+bg_sizes :: proc(ui: ^UI, ref: Bg_Ref) -> []Bg_Size {
+	@(static) auto := [1]Bg_Size{{}}
+	return ui.bg_lists[ref - 1].sizes if ref != 0 else auto[:]
+}
+
+@(private)
+bg_positions :: proc(ui: ^UI, ref: Bg_Ref) -> [][2]Bg_Offset {
+	@(static) start := [1][2]Bg_Offset{{}}
+	return ui.bg_lists[ref - 1].positions if ref != 0 else start[:]
+}
+
+@(private)
+bg_repeats :: proc(ui: ^UI, ref: Bg_Ref) -> [][2]Bg_Repeat {
+	@(static) repeat := [1][2]Bg_Repeat{{}}
+	return ui.bg_lists[ref - 1].repeats if ref != 0 else repeat[:]
+}
+
+@(private)
+bg_boxes :: proc(ui: ^UI, ref: Bg_Ref, initial: Bg_Box) -> []Bg_Box {
+	@(static) border := [1]Bg_Box{.Border_Box}
+	@(static) padding := [1]Bg_Box{.Padding_Box}
+	if ref != 0 do return ui.bg_lists[ref - 1].boxes
+	return padding[:] if initial == .Padding_Box else border[:]
+}
+
+@(private)
+bg_attachments :: proc(ui: ^UI, ref: Bg_Ref) -> []Bg_Attachment {
+	@(static) scroll := [1]Bg_Attachment{.Scroll}
+	return ui.bg_lists[ref - 1].attachments if ref != 0 else scroll[:]
+}
+
+// --- Parsing ---
+
+@(private)
+BG_REPEAT_OPTIONS := []Keyword_Option{{"repeat", u8(Bg_Repeat.Repeat)}, {"no-repeat", u8(Bg_Repeat.No_Repeat)}, {"space", u8(Bg_Repeat.Space)}, {"round", u8(Bg_Repeat.Round)}}
+@(private)
+BG_BOX_OPTIONS := []Keyword_Option{{"border-box", u8(Bg_Box.Border_Box)}, {"padding-box", u8(Bg_Box.Padding_Box)}, {"content-box", u8(Bg_Box.Content_Box)}}
+@(private)
+BG_ATTACHMENT_OPTIONS := []Keyword_Option{{"scroll", u8(Bg_Attachment.Scroll)}, {"fixed", u8(Bg_Attachment.Fixed)}}
+
+// The background-* longhands and the `background` shorthand.
+@(private)
+parse_background :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	items, err := comma_items(comps, name)
+	if err != "" do return err
+	if len(items) > MAX_BG_LAYERS do return fmt.tprintf("'%s' takes at most %d layers", name, MAX_BG_LAYERS)
+	list: struct {
+		images:      [dynamic]Bg_Image,
+		sizes:       [dynamic]Bg_Size,
+		positions:   [dynamic][2]Bg_Offset,
+		repeats:     [dynamic][2]Bg_Repeat,
+		origins:     [dynamic]Bg_Box,
+		clips:       [dynamic]Bg_Box,
+		attachments: [dynamic]Bg_Attachment,
+	}
+	list.images = make([dynamic]Bg_Image, context.temp_allocator)
+	list.sizes = make([dynamic]Bg_Size, context.temp_allocator)
+	list.positions = make([dynamic][2]Bg_Offset, context.temp_allocator)
+	list.repeats = make([dynamic][2]Bg_Repeat, context.temp_allocator)
+	list.origins = make([dynamic]Bg_Box, context.temp_allocator)
+	list.clips = make([dynamic]Bg_Box, context.temp_allocator)
+	list.attachments = make([dynamic]Bg_Attachment, context.temp_allocator)
+	color: Value = Color{}
+	for item, k in items {
+		switch name {
+		case "background-image":
+			if len(item) != 1 do return "'background-image' takes one image per comma-separated layer"
+			im, e := parse_bg_image(item[0])
+			if e != "" do return e
+			append(&list.images, im)
+		case "background-size":
+			sz, e := parse_bg_size(item)
+			if e != "" do return e
+			append(&list.sizes, sz)
+		case "background-position":
+			pos, e := parse_bg_position(item, name)
+			if e != "" do return e
+			append(&list.positions, pos)
+		case "background-repeat":
+			rep, e := parse_bg_repeat(item)
+			if e != "" do return e
+			append(&list.repeats, rep)
+		case "background-origin", "background-clip":
+			if len(item) != 1 do return fmt.tprintf("'%s' takes one box per layer", name)
+			if item[0].tok.kind == .Ident && item[0].tok.text == "text" do return "'background-clip: text' is not supported"
+			v, e := parse_keyword(item[0], name, BG_BOX_OPTIONS)
+			if e != "" do return e
+			append(&list.origins if name == "background-origin" else &list.clips, Bg_Box(v.(Keyword)))
+		case "background-attachment":
+			if len(item) != 1 do return "'background-attachment' takes one value per layer"
+			if item[0].tok.kind == .Ident && item[0].tok.text == "local" do return "'background-attachment: local' is not supported (use scroll or fixed)"
+			v, e := parse_keyword(item[0], name, BG_ATTACHMENT_OPTIONS)
+			if e != "" do return e
+			append(&list.attachments, Bg_Attachment(v.(Keyword)))
+		case "background":
+			layer, c, e := parse_bg_layer(item, k == len(items) - 1)
+			if e != "" do return e
+			if c != nil do color = c
+			append(&list.images, layer.image)
+			append(&list.sizes, layer.size)
+			append(&list.positions, layer.position)
+			append(&list.repeats, layer.repeat)
+			append(&list.origins, layer.origin)
+			append(&list.clips, layer.clip)
+			append(&list.attachments, layer.attachment)
+		}
+	}
+	switch name {
+	case "background-image":      append(out, Prop_Value{.Background_Image, new_bg_list(ui, {images = list.images[:]})})
+	case "background-size":       append(out, Prop_Value{.Background_Size, new_bg_list(ui, {sizes = list.sizes[:]})})
+	case "background-position":   append(out, Prop_Value{.Background_Position, new_bg_list(ui, {positions = list.positions[:]})})
+	case "background-repeat":     append(out, Prop_Value{.Background_Repeat, new_bg_list(ui, {repeats = list.repeats[:]})})
+	case "background-origin":     append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]})})
+	case "background-clip":       append(out, Prop_Value{.Background_Clip, new_bg_list(ui, {boxes = list.clips[:]})})
+	case "background-attachment": append(out, Prop_Value{.Background_Attachment, new_bg_list(ui, {attachments = list.attachments[:]})})
+	case "background":
+		append(out, Prop_Value{.Background_Color, color})
+		append(out, Prop_Value{.Background_Image, new_bg_list(ui, {images = list.images[:]})})
+		append(out, Prop_Value{.Background_Size, new_bg_list(ui, {sizes = list.sizes[:]})})
+		append(out, Prop_Value{.Background_Position, new_bg_list(ui, {positions = list.positions[:]})})
+		append(out, Prop_Value{.Background_Repeat, new_bg_list(ui, {repeats = list.repeats[:]})})
+		append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]})})
+		append(out, Prop_Value{.Background_Clip, new_bg_list(ui, {boxes = list.clips[:]})})
+		append(out, Prop_Value{.Background_Attachment, new_bg_list(ui, {attachments = list.attachments[:]})})
+	}
+	return ""
+}
+
+@(private)
+Bg_Layer :: struct {
+	image:      Bg_Image,
+	size:       Bg_Size,
+	position:   [2]Bg_Offset,
+	repeat:     [2]Bg_Repeat,
+	origin:     Bg_Box,
+	clip:       Bg_Box,
+	attachment: Bg_Attachment,
+}
+
+// One layer of the shorthand: `<image> || <position> [/ <size>] ||
+// <repeat> || <attachment> || <box> [<box>]`, and a color in the last.
+@(private)
+parse_bg_layer :: proc(item: []Component, last: bool) -> (layer: Bg_Layer, color: Value, err: string) {
+	layer.origin, layer.clip = .Padding_Box, .Border_Box
+	have: bit_set[enum {Image, Position, Repeat, Attachment, Color}]
+	boxes := 0
+	is_pos :: proc(c: Component) -> bool {
+		#partial switch c.tok.kind {
+		case .Dimension, .Percentage: return true
+		case .Number:                 return c.tok.num == 0
+		case .Ident:
+			switch c.tok.text {
+			case "left", "right", "top", "bottom", "center": return true
+			}
+		}
+		return false
+	}
+	i := 0
+	for i < len(item) {
+		c := item[i]
+		t := c.tok
+		if t.kind == .Url || t.kind == .Function || (t.kind == .Ident && t.text == "none") {
+			// An image, unless it is a color function.
+			if !(t.kind == .Function && is_color_function(t.text)) {
+				if .Image in have do return {}, nil, "'background' takes one image per layer"
+				layer.image, err = parse_bg_image(c)
+				if err != "" do return
+				have += {.Image}
+				i += 1
+				continue
+			}
+		}
+		if t.kind == .Ident {
+			if _, ok := keyword_in(BG_REPEAT_OPTIONS, t.text); ok || t.text == "repeat-x" || t.text == "repeat-y" {
+				if .Repeat in have do return {}, nil, "'background' takes one repeat style per layer"
+				n := 1
+				if i + 1 < len(item) && item[i + 1].tok.kind == .Ident {
+					if _, ok2 := keyword_in(BG_REPEAT_OPTIONS, item[i + 1].tok.text); ok2 && t.text != "repeat-x" && t.text != "repeat-y" do n = 2
+				}
+				layer.repeat, err = parse_bg_repeat(item[i:i + n])
+				if err != "" do return
+				have += {.Repeat}
+				i += n
+				continue
+			}
+			if v, ok := keyword_in(BG_ATTACHMENT_OPTIONS, t.text); ok {
+				if .Attachment in have do return {}, nil, "'background' takes one attachment per layer"
+				layer.attachment = Bg_Attachment(v)
+				have += {.Attachment}
+				i += 1
+				continue
+			}
+			if t.text == "local" do return {}, nil, "'background-attachment: local' is not supported (use scroll or fixed)"
+			if v, ok := keyword_in(BG_BOX_OPTIONS, t.text); ok {
+				switch boxes {
+				case 0: layer.origin, layer.clip = Bg_Box(v), Bg_Box(v)
+				case 1: layer.clip = Bg_Box(v)
+				case:   return {}, nil, "'background' takes at most two boxes per layer"
+				}
+				boxes += 1
+				i += 1
+				continue
+			}
+		}
+		if is_pos(c) {
+			if .Position in have do return {}, nil, "'background' takes one position per layer"
+			j := i
+			for j < len(item) && j - i < 4 && is_pos(item[j]) do j += 1
+			layer.position, err = parse_bg_position(item[i:j], "background")
+			if err != "" do return
+			have += {.Position}
+			i = j
+			if i < len(item) && item[i].tok.kind == .Delim && item[i].tok.text == "/" {
+				i += 1
+				k := i
+				for k < len(item) && k - i < 2 {
+					x := item[k].tok
+					if !(x.kind == .Dimension || x.kind == .Percentage || (x.kind == .Number && x.num == 0) || (x.kind == .Ident && (x.text == "auto" || x.text == "cover" || x.text == "contain"))) do break
+					k += 1
+				}
+				if k == i do return {}, nil, "expected a size after '/' in 'background'"
+				layer.size, err = parse_bg_size(item[i:k])
+				if err != "" do return
+				i = k
+			}
+			continue
+		}
+		if t.kind == .Delim && t.text == "/" do return {}, nil, "a size in 'background' goes after a position: 'center / cover'"
+		if v, cerr := parse_color(c); cerr == "" {
+			if !last do return {}, nil, "only the last layer of 'background' may have a color"
+			if .Color in have do return {}, nil, "'background' takes one color"
+			color = v
+			have += {.Color}
+			i += 1
+			continue
+		}
+		return {}, nil, fmt.tprintf("unexpected %s in 'background'", css.token_string(t))
+	}
+	return
+}
+
+@(private)
+is_color_function :: proc(name: string) -> bool {
+	switch strings.to_lower(name, context.temp_allocator) {
+	case "rgb", "rgba", "hsl", "hsla", "hwb", "lab", "lch", "oklab", "oklch", "color", "color-mix":
+		return true
+	}
+	return false
+}
+
+@(private)
+parse_bg_image :: proc(c: Component) -> (im: Bg_Image, err: string) {
+	t := c.tok
+	#partial switch t.kind {
+	case .Ident:
+		if t.text == "none" do return {}, ""
+	case .Url:
+		return Bg_Image{kind = .Url, url = t.text}, ""
+	case .Function:
+		name := strings.to_lower(t.text, context.temp_allocator)
+		switch name {
+		case "url":
+			args, e := split_components(c.args)
+			if e != "" do return {}, e
+			if len(args) != 1 || args[0].tok.kind != .String do return {}, "url() takes one address"
+			return Bg_Image{kind = .Url, url = args[0].tok.text}, ""
+		case "linear-gradient", "repeating-linear-gradient":
+			return parse_gradient(c, .Linear, strings.has_prefix(name, "repeating"))
+		case "radial-gradient", "repeating-radial-gradient":
+			return parse_gradient(c, .Radial, strings.has_prefix(name, "repeating"))
+		case "conic-gradient", "repeating-conic-gradient":
+			return parse_gradient(c, .Conic, strings.has_prefix(name, "repeating"))
+		case "image-set", "cross-fade", "element", "paint":
+			return {}, fmt.tprintf("'%s()' is not supported", t.text)
+		}
+	}
+	return {}, fmt.tprintf("invalid image %s (expected none, url() or a gradient)", css.token_string(t))
+}
+
+@(private)
+parse_gradient :: proc(c: Component, kind: Bg_Image_Kind, repeating: bool) -> (im: Bg_Image, err: string) {
+	fn := c.tok.text
+	im = Bg_Image{kind = kind, repeating = repeating, angle = 180 if kind == .Linear else 0}
+	im.at = {{50, {}}, {50, {}}}
+	args, serr := split_components(c.args)
+	if serr != "" do return {}, serr
+	items, ierr := comma_items(args, fn)
+	if ierr != "" do return {}, ierr
+	first := 0
+	// The first item configures the gradient unless it is a color stop.
+	if len(items) > 0 {
+		if _, cerr := parse_color(items[0][0]); cerr != "" {
+			switch kind {
+			case .Linear: err = parse_linear_config(items[0], &im)
+			case .Radial: err = parse_radial_config(items[0], &im)
+			case .Conic:  err = parse_conic_config(items[0], &im)
+			case .None, .Url:
+			}
+			if err != "" do return {}, fmt.tprintf("%s in '%s()'", err, fn)
+			first = 1
+		}
+	}
+	stops := make([dynamic]Gradient_Stop, context.temp_allocator)
+	for item in items[first:] {
+		// A hint is a lone position between two color stops.
+		if len(item) == 1 {
+			if pos, ok := stop_position(item[0], kind); ok {
+				if len(stops) == 0 || stops[len(stops) - 1].hint do return {}, fmt.tprintf("a color hint in '%s()' must be between two color stops", fn)
+				append(&stops, Gradient_Stop{hint = true, pos = pos})
+				continue
+			}
+		}
+		col, cerr := parse_color(item[0])
+		if cerr != "" do return {}, fmt.tprintf("%s in '%s()'", cerr, fn)
+		stop := Gradient_Stop{}
+		if k, is_kw := col.(Keyword); is_kw && k == CURRENT_COLOR {
+			stop.current = true
+		} else {
+			stop.color = col.(Color)
+		}
+		if len(item) > 3 do return {}, fmt.tprintf("a color stop in '%s()' takes a color and at most two positions", fn)
+		if len(item) == 1 {
+			append(&stops, stop)
+			continue
+		}
+		for p in item[1:] {
+			pos, ok := stop_position(p, kind)
+			if !ok do return {}, fmt.tprintf("invalid stop position %s in '%s()'", css.token_string(p.tok), fn)
+			stop.pos = pos
+			append(&stops, stop)
+		}
+	}
+	colors := 0
+	for s in stops do if !s.hint do colors += 1
+	if colors < 2 do return {}, fmt.tprintf("'%s()' needs at least two color stops", fn)
+	if len(stops) > 0 && stops[len(stops) - 1].hint do return {}, fmt.tprintf("a color hint in '%s()' must be between two color stops", fn)
+	if len(stops) > MAX_STOPS / 2 do return {}, fmt.tprintf("'%s()' takes at most %d stops", fn, MAX_STOPS / 2)
+	im.stops = stops[:]
+	return
+}
+
+// A stop or hint position: a length or percentage (an angle or percentage
+// for conic gradients, stored as a percentage of a turn).
+@(private)
+stop_position :: proc(c: Component, kind: Bg_Image_Kind) -> (Length, bool) {
+	if kind == .Conic {
+		if c.tok.kind == .Percentage do return {f32(c.tok.num), .Percent}, true
+		a, err := parse_angle(c, "conic-gradient")
+		if err != "" do return {}, false
+		return {a / 360 * 100, .Percent}, true
+	}
+	l, err := parse_length(c, "gradient", {.Percent, .Negative})
+	return l, err == ""
+}
+
+@(private)
+parse_linear_config :: proc(item: []Component, im: ^Bg_Image) -> string {
+	if item[0].tok.kind == .Ident && item[0].tok.text == "to" {
+		if len(item) < 2 || len(item) > 3 do return "expected 'to' and a side or corner"
+		x, y: i8
+		for c in item[1:] {
+			if c.tok.kind != .Ident do return fmt.tprintf("invalid side %s", css.token_string(c.tok))
+			switch c.tok.text {
+			case "left", "right":
+				if x != 0 do return "two horizontal sides"
+				x = -1 if c.tok.text == "left" else 1
+			case "top", "bottom":
+				if y != 0 do return "two vertical sides"
+				y = -1 if c.tok.text == "top" else 1
+			case:
+				return fmt.tprintf("invalid side '%s'", c.tok.text)
+			}
+		}
+		if x != 0 && y != 0 {
+			im.corner = {x, y}
+		} else if x != 0 {
+			im.angle = 90 if x > 0 else 270
+		} else {
+			im.angle = 180 if y > 0 else 0
+		}
+		return ""
+	}
+	if len(item) != 1 do return "expected an angle or 'to' a side"
+	a, err := parse_angle(item[0], "linear-gradient")
+	if err != "" do return err
+	im.angle = a
+	return ""
+}
+
+@(private)
+parse_radial_config :: proc(item: []Component, im: ^Bg_Image) -> string {
+	i := 0
+	shape_set, size_set := false, false
+	sizes := make([dynamic]Length, context.temp_allocator)
+	for i < len(item) {
+		c := item[i]
+		if c.tok.kind == .Ident {
+			switch c.tok.text {
+			case "circle", "ellipse":
+				if shape_set do return "two shapes"
+				im.circle, shape_set = c.tok.text == "circle", true
+				i += 1
+				continue
+			case "closest-side", "farthest-side", "closest-corner", "farthest-corner":
+				if size_set do return "two sizes"
+				switch c.tok.text {
+				case "closest-side":    im.extent = .Closest_Side
+				case "farthest-side":   im.extent = .Farthest_Side
+				case "closest-corner":  im.extent = .Closest_Corner
+				case "farthest-corner": im.extent = .Farthest_Corner
+				}
+				size_set = true
+				i += 1
+				continue
+			case "at":
+				pos, err := parse_bg_position(item[i + 1:], "radial-gradient")
+				if err != "" do return err
+				im.at = pos
+				i = len(item)
+				continue
+			}
+		}
+		l, err := parse_length(c, "radial-gradient", {.Percent})
+		if err != "" do return err
+		if size_set && len(sizes) == 0 do return "two sizes"
+		append(&sizes, l)
+		size_set = true
+		i += 1
+	}
+	switch len(sizes) {
+	case 0:
+	case 1:
+		if shape_set && !im.circle do return "an ellipse takes two radii"
+		if sizes[0].unit == .Percent do return "a circle's radius cannot be a percentage"
+		im.circle, im.extent, im.radii = true, .Explicit, {sizes[0], sizes[0]}
+	case 2:
+		if im.circle do return "a circle takes one radius"
+		im.extent, im.radii = .Explicit, {sizes[0], sizes[1]}
+	case:
+		return "too many radii"
+	}
+	return ""
+}
+
+@(private)
+parse_conic_config :: proc(item: []Component, im: ^Bg_Image) -> string {
+	i := 0
+	for i < len(item) {
+		c := item[i]
+		if c.tok.kind == .Ident && c.tok.text == "from" && i + 1 < len(item) {
+			a, err := parse_angle(item[i + 1], "conic-gradient")
+			if err != "" do return err
+			im.angle = a
+			i += 2
+			continue
+		}
+		if c.tok.kind == .Ident && c.tok.text == "at" {
+			pos, err := parse_bg_position(item[i + 1:], "conic-gradient")
+			if err != "" do return err
+			im.at = pos
+			return ""
+		}
+		return fmt.tprintf("unexpected %s", css.token_string(c.tok))
+	}
+	return ""
+}
+
+// `auto`, lengths and percentages (one or two), `cover`, `contain`.
+@(private)
+parse_bg_size :: proc(item: []Component) -> (sz: Bg_Size, err: string) {
+	name :: "background-size"
+	if len(item) == 1 && item[0].tok.kind == .Ident {
+		switch item[0].tok.text {
+		case "cover":   return {kind = .Cover}, ""
+		case "contain": return {kind = .Contain}, ""
+		}
+	}
+	if len(item) == 0 || len(item) > 2 do return {}, "'background-size' takes cover, contain, or one or two sizes"
+	vals: [2]Length
+	for c, k in item {
+		vals[k], err = parse_length(c, name, {.Auto, .Percent})
+		if err != "" do return
+	}
+	return {kind = .Lengths, w = vals[0], h = vals[1] if len(item) == 2 else Length{}}, ""
+}
+
+@(private)
+parse_bg_repeat :: proc(item: []Component) -> (rep: [2]Bg_Repeat, err: string) {
+	name :: "background-repeat"
+	if len(item) == 1 && item[0].tok.kind == .Ident {
+		switch item[0].tok.text {
+		case "repeat-x": return {.Repeat, .No_Repeat}, ""
+		case "repeat-y": return {.No_Repeat, .Repeat}, ""
+		}
+	}
+	if len(item) == 0 || len(item) > 2 do return {}, "'background-repeat' takes one or two repeat styles"
+	for c, k in item {
+		v, e := parse_keyword(c, name, BG_REPEAT_OPTIONS)
+		if e != "" do return {}, e
+		rep[k] = Bg_Repeat(v.(Keyword))
+	}
+	if len(item) == 1 do rep[1] = rep[0]
+	return
+}
+
+// A position: 1 or 2 of keywords, lengths and percentages (x then y, keywords
+// may swap), or 3–4 values with edge offsets (`right 10px bottom 20px`).
+@(private)
+parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset, err: string) {
+	EXPECTED :: "a position: keywords (left, center, right, top, bottom), lengths or percentages"
+	if len(item) == 0 || len(item) > 4 do return {}, fmt.tprintf("'%s' takes %s", name, EXPECTED)
+	Axis_Kw :: struct {
+		axis:  int, // 0 x, 1 y, -1 either (center)
+		pct:   f32,
+		ok:    bool,
+	}
+	kw :: proc(c: Component) -> Axis_Kw {
+		if c.tok.kind != .Ident do return {}
+		switch c.tok.text {
+		case "left":   return {0, 0, true}
+		case "right":  return {0, 100, true}
+		case "top":    return {1, 0, true}
+		case "bottom": return {1, 100, true}
+		case "center": return {-1, 50, true}
+		}
+		return {}
+	}
+	length :: proc(c: Component, name: string) -> (Bg_Offset, string) {
+		if c.tok.kind == .Percentage do return {f32(c.tok.num), {}}, ""
+		l, err := parse_length(c, name, {.Negative})
+		return {0, l}, err
+	}
+	center := Bg_Offset{50, {}}
+	if len(item) <= 2 {
+		vals: [2]Bg_Offset
+		axes: [2]int
+		for c, k in item {
+			if a := kw(c); a.ok {
+				vals[k], axes[k] = {a.pct, {}}, a.axis
+			} else {
+				vals[k], err = length(c, name)
+				if err != "" do return
+				axes[k] = -2 // a length: x first, then y
+			}
+		}
+		if len(item) == 1 {
+			if axes[0] == 1 do return {center, vals[0]}, ""
+			return {vals[0], center}, ""
+		}
+		if axes[0] == 1 || axes[1] == 0 {
+			// Swapped keywords: only when both are keywords.
+			if axes[0] == -2 || axes[1] == -2 || axes[0] == 0 || axes[1] == 1 do return {}, fmt.tprintf("invalid position in '%s': x comes first (keywords may swap)", name)
+			return {vals[1], vals[0]}, ""
+		}
+		return {vals[0], vals[1]}, ""
+	}
+	// Edge offsets: keyword [offset] keyword [offset].
+	set: [2]bool
+	i := 0
+	for i < len(item) {
+		a := kw(item[i])
+		if !a.ok do return {}, fmt.tprintf("invalid position in '%s': with 3 or 4 values each offset follows a keyword", name)
+		off: Bg_Offset
+		has_off := false
+		if i + 1 < len(item) && !kw(item[i + 1]).ok {
+			if a.axis == -1 do return {}, fmt.tprintf("invalid position in '%s': center takes no offset", name)
+			off, err = length(item[i + 1], name)
+			if err != "" do return
+			has_off = true
+		}
+		axis := a.axis
+		if axis == -1 do axis = 1 if set[0] else 0
+		if set[axis] do return {}, fmt.tprintf("invalid position in '%s': two values for one axis", name)
+		set[axis] = true
+		v := Bg_Offset{a.pct, {}}
+		if has_off {
+			// From the far edge the offset counts back: right 10px = 100% - 10px.
+			v.pct += off.pct if a.pct == 0 else -off.pct
+			v.len = off.len
+			if a.pct == 100 do v.len.value = -v.len.value
+		}
+		pos[axis] = v
+		i += 2 if has_off else 1
+	}
+	if !set[0] do pos[0] = center
+	if !set[1] do pos[1] = center
+	return
+}
+
+// --- Paint ---
+
+// A gradient over one tile inside its painting area (raster.Gradient);
+// its stops live in UI.paint_arena until the next paint.
+Draw_Gradient :: distinct raster.Gradient
+
+// Length `l` in logical px: percentages of `ref`, font units of `fs`.
+@(private)
+bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
+	switch l.unit {
+	case .Auto:    return 0
+	case .Px:      return l.value
+	case .Percent: return l.value * ref / 100
+	case .Em:      return l.value * fs
+	case .Rem:     return l.value * ui.units.root_font
+	case .Vw:      return l.value * ui.size.x / 100
+	case .Vh:      return l.value * ui.size.y / 100
+	case .Vmin:    return l.value * min(ui.size.x, ui.size.y) / 100
+	case .Vmax:    return l.value * max(ui.size.x, ui.size.y) / 100
+	}
+	return 0
+}
+
+// The node's border, padding or content box, in logical px, and its radii.
+@(private)
+bg_box :: proc(ui: ^UI, i: u32, s: ^Style, box: Bg_Box) -> (r: Rect, radii: [4]f32) {
+	r = ui.nodes[i].rect
+	radii = s.radius
+	if box == .Border_Box do return
+	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = s.radius, border = s.border_width})
+	r, radii = Rect(geo.inner), geo.inner_radii
+	if box == .Content_Box {
+		p := s.padding
+		r = Rect{r.x + p[3], r.y + p[0], max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
+		radii = {max(0, radii[0] - max(p[0], p[3])), max(0, radii[1] - max(p[0], p[1])), max(0, radii[2] - max(p[2], p[1])), max(0, radii[3] - max(p[2], p[3]))}
+	}
+	return
+}
+
+// Whether node `i` has background images (then its border paints over them).
+@(private)
+has_bg_images :: proc(ui: ^UI, s: ^Style) -> bool {
+	if s.bg_image == 0 do return false
+	for im in bg_images(ui, s.bg_image) do if im.kind != .None do return true
+	return false
+}
+
+// The box the background color fills: the last layer's clip.
+@(private)
+bg_color_box :: proc(ui: ^UI, s: ^Style) -> Bg_Box {
+	n := len(bg_images(ui, s.bg_image))
+	return list_at(bg_boxes(ui, s.bg_clip, .Border_Box), n - 1)
+}
+
+// The border, padding or content box of a painted box: `r` and device
+// `border` in physical px, so clips meet the border as drawn.
+@(private)
+paint_box :: proc(r: Rect, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -> (Rect, [4]f32) {
+	radii := s.radius * scale
+	if box == .Border_Box do return r, radii
+	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = border})
+	inner, ir := Rect(geo.inner), geo.inner_radii
+	if box == .Padding_Box do return inner, ir
+	p := s.padding * scale
+	c := Rect{inner.x + p[3], inner.y + p[0], max(0, inner.w - p[1] - p[3]), max(0, inner.h - p[0] - p[2])}
+	return c, {max(0, ir[0] - max(p[0], p[3])), max(0, ir[1] - max(p[0], p[1])), max(0, ir[2] - max(p[2], p[1])), max(0, ir[3] - max(p[2], p[3]))}
+}
+
+// Paints node `i`'s background image layers, last first; `r` and `border`
+// are its border box and borders in physical px, as painted.
+@(private)
+paint_bg_images :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	images := bg_images(ui, s.bg_image)
+	for k := len(images) - 1; k >= 0; k -= 1 {
+		im := images[k]
+		if im.kind == .None do continue
+		area, _ := bg_box(ui, i, s, list_at(bg_boxes(ui, s.bg_origin, .Padding_Box), k))
+		if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
+		clip, clip_radii := paint_box(r, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
+		if clip.w <= 0 || clip.h <= 0 do continue
+		img: ^raster.Image
+		natural: [2]f32
+		if im.kind == .Url {
+			img = lookup_image(ui, im.url)
+			if img.w == 0 do continue
+			natural = {f32(img.w), f32(img.h)}
+		}
+		tile := bg_tile_size(ui, s, list_at(bg_sizes(ui, s.bg_size), k), area, natural)
+		if tile.x <= 0 || tile.y <= 0 do continue
+		rep := list_at(bg_repeats(ui, s.bg_repeat), k)
+		// round: a whole number of tiles fits; an auto other side keeps the ratio.
+		sz := list_at(bg_sizes(ui, s.bg_size), k)
+		for axis in 0 ..< 2 {
+			if rep[axis] != .Round do continue
+			span := area.w if axis == 0 else area.h
+			n := max(1, math.round(span / tile[axis]))
+			f := span / n / tile[axis]
+			tile[axis] *= f
+			other := 1 - axis
+			other_auto := sz.kind == .Lengths && (sz.h if axis == 0 else sz.w).unit == .Auto
+			if rep[other] != .Round && other_auto do tile[other] *= f
+		}
+		pos := list_at(bg_positions(ui, s.bg_position), k)
+		origin := [2]f32{
+			area.x + (area.w - tile.x) * pos[0].pct / 100 + bg_px(ui, pos[0].len, s.font_size, area.w - tile.x),
+			area.y + (area.h - tile.y) * pos[1].pct / 100 + bg_px(ui, pos[1].len, s.font_size, area.h - tile.y),
+		}
+		// space: as many whole tiles as fit, evenly spread (one: positioned).
+		step := tile
+		repeats := [2]bool{rep[0] == .Repeat || rep[0] == .Round, rep[1] == .Repeat || rep[1] == .Round}
+		counts := [2]int{1, 1}
+		for axis in 0 ..< 2 {
+			if rep[axis] != .Space do continue
+			span := area.w if axis == 0 else area.h
+			n := int(math.floor(span / tile[axis]))
+			if n >= 2 {
+				counts[axis] = n
+				step[axis] = tile[axis] + (span - f32(n) * tile[axis]) / f32(n - 1)
+				origin[axis] = area.x if axis == 0 else area.y
+			}
+		}
+		if counts[0] * counts[1] > 4096 do continue // a pattern too fine to draw tile by tile
+		for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
+			t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
+			if im.kind == .Url {
+				append(out, Draw_Image{image = img, dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
+			} else {
+				paint_gradient(ui, s, im, t, clip, clip_radii, repeats, opacity, scale, out)
+			}
+		}
+	}
+}
+
+// Tile size in logical px for a layer: background-size against the
+// positioning area, with the image's natural size (none for gradients).
+@(private)
+bg_tile_size :: proc(ui: ^UI, s: ^Style, sz: Bg_Size, area: Rect, natural: [2]f32) -> [2]f32 {
+	has_ratio := natural.x > 0 && natural.y > 0
+	switch sz.kind {
+	case .Cover, .Contain:
+		if !has_ratio do return {area.w, area.h}
+		f := max(area.w / natural.x, area.h / natural.y) if sz.kind == .Cover else min(area.w / natural.x, area.h / natural.y)
+		return natural * f
+	case .Lengths:
+		w_auto, h_auto := sz.w.unit == .Auto, sz.h.unit == .Auto
+		w, h := bg_px(ui, sz.w, s.font_size, area.w), bg_px(ui, sz.h, s.font_size, area.h)
+		switch {
+		case w_auto && h_auto: return natural if has_ratio else {area.w, area.h}
+		case w_auto:           return {h * natural.x / natural.y if has_ratio else area.w, h}
+		case h_auto:           return {w, w * natural.y / natural.x if has_ratio else area.h}
+		}
+		return {w, h}
+	}
+	return {}
+}
+
+// A gradient in tile `t` (physical px): geometry and stops resolved.
+@(private)
+paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: [4]f32, repeat: [2]bool, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	w, h := t.w, t.h
+	center := [2]f32{im.at[0].pct / 100 * w + bg_px(ui, im.at[0].len, s.font_size, w / scale) * scale, im.at[1].pct / 100 * h + bg_px(ui, im.at[1].len, s.font_size, h / scale) * scale}
+	geom: [4]f32
+	length: f32 // the gradient line's length in px, for stop lengths
+	switch im.kind {
+	case .Linear:
+		dir: [2]f32
+		if im.corner != {} {
+			// The 50% line runs through the other two corners.
+			v := [2]f32{f32(im.corner.x) * h, f32(im.corner.y) * w}
+			dir = v / math.sqrt(v.x * v.x + v.y * v.y)
+		} else {
+			a := im.angle * f32(math.PI) / 180
+			dir = {math.sin(a), -math.cos(a)}
+		}
+		length = abs(w * dir.x) + abs(h * dir.y)
+		if length <= 0 do return
+		geom = {w / 2, h / 2, dir.x / length, dir.y / length}
+	case .Radial:
+		r: [2]f32
+		dx := [2]f32{center.x, w - center.x}
+		dy := [2]f32{center.y, h - center.y}
+		switch im.extent {
+		case .Explicit:
+			r = {bg_px(ui, im.radii[0], s.font_size, w / scale) * scale, bg_px(ui, im.radii[1], s.font_size, h / scale) * scale}
+		case .Closest_Side, .Closest_Corner:
+			r = {min(abs(dx[0]), abs(dx[1])), min(abs(dy[0]), abs(dy[1]))}
+		case .Farthest_Side, .Farthest_Corner:
+			r = {max(abs(dx[0]), abs(dx[1])), max(abs(dy[0]), abs(dy[1]))}
+		}
+		if im.extent != .Explicit && im.circle {
+			if im.extent == .Closest_Side || im.extent == .Farthest_Side {
+				side := min(r.x, r.y) if im.extent == .Closest_Side else max(r.x, r.y)
+				r = {side, side}
+			} else {
+				corner := math.sqrt(r.x * r.x + r.y * r.y)
+				r = {corner, corner}
+			}
+		} else if im.extent == .Closest_Corner || im.extent == .Farthest_Corner {
+			r *= math.SQRT_TWO // an ellipse through the corner, the sides' ratio
+		}
+		if r.x <= 0 || r.y <= 0 do return
+		length = r.x
+		geom = {center.x, center.y, 1 / r.x, 1 / r.y}
+	case .Conic:
+		length = 1
+		geom = {center.x, center.y, im.angle / 360, 0}
+	case .None, .Url:
+		return
+	}
+	stops := resolve_stops(ui, s, im, length, scale)
+	if len(stops) < 2 do return
+	kinds := [Bg_Image_Kind]raster.Gradient_Kind{.None = .Linear, .Url = .Linear, .Linear = .Linear, .Radial = .Radial, .Conic = .Conic}
+	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = im.repeating, opacity = opacity})
+}
+
+// CSS's color stop fix-up: missing first/last positions are 0 and 100%,
+// positions never go back, unpositioned runs spread evenly; hints become
+// extra stops along their curve. Positions are fractions of the line.
+@(private)
+resolve_stops :: proc(ui: ^UI, s: ^Style, im: Bg_Image, length, scale: f32) -> []raster.Gradient_Stop {
+	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
+	n := len(im.stops)
+	pos := make([]f32, n, context.temp_allocator)
+	known := make([]bool, n, context.temp_allocator)
+	for st, k in im.stops {
+		if st.pos.unit == .Auto do continue
+		known[k] = true
+		pos[k] = st.pos.value / 100 if st.pos.unit == .Percent else bg_px(ui, st.pos, s.font_size, 0) * scale / length
+	}
+	if !known[0] do pos[0], known[0] = 0, true
+	if !known[n - 1] do pos[n - 1], known[n - 1] = 1, true
+	high := pos[0]
+	for k in 0 ..< n do if known[k] {
+		pos[k] = max(pos[k], high)
+		high = pos[k]
+	}
+	for k := 0; k < n; {
+		if known[k] {
+			k += 1
+			continue
+		}
+		j := k
+		for !known[j] do j += 1
+		a, b := pos[k - 1], pos[j]
+		for m in k ..< j do pos[m] = a + (b - a) * f32(m - k + 1) / f32(j - k + 1)
+		k = j
+	}
+	color_of :: proc(st: Gradient_Stop, current: Color) -> [4]f32 {
+		c := current if st.current else st.color
+		return raster.premultiply(c, 1)
+	}
+	out := make([dynamic]raster.Gradient_Stop, 0, MAX_STOPS, mem.dynamic_arena_allocator(&ui.paint_arena))
+	for st, k in im.stops {
+		if !st.hint {
+			append(&out, raster.Gradient_Stop{color_of(st, s.color), pos[k]})
+			continue
+		}
+		// A hint at h between stops a and b: the color is halfway at h, on
+		// the curve t^(log 0.5 / log h'), approximated by 7 inner stops.
+		a, b := im.stops[k - 1], im.stops[k + 1]
+		p0, p1 := pos[k - 1], pos[k + 1]
+		if p1 <= p0 do continue
+		hh := clamp((pos[k] - p0) / (p1 - p0), 0.001, 0.999)
+		e := math.ln(f32(0.5)) / math.ln(hh)
+		ca, cb := color_of(a, s.color), color_of(b, s.color)
+		for m in 1 ..= 7 {
+			x := f32(m) / 8
+			append(&out, raster.Gradient_Stop{ca + (cb - ca) * math.pow(x, e), p0 + (p1 - p0) * x})
+		}
+	}
+	return out[:]
+}

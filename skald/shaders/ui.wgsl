@@ -214,14 +214,75 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		return f.fill * a * mask;
 	}
 	if (f.kind == 2u) {
-		// Image: inner = mask box (radii), inner_radii = destination rect,
-		// stroke = atlas x, y and image size. Bilinear between pixel centers,
-		// clamped to the image's own texels (like raster.draw_image).
-		let cov = coverage(f.inner, f.radii, lp, k) * coverage(f.inner_radii, vec4f(0.0), lp, k);
+		// Image: inner = mask box (radii), inner_radii = destination rect (one
+		// tile on axes repeated by has_border bits 1, 2), stroke = atlas x, y
+		// and image size. Bilinear between pixel centers, clamped to the
+		// image's own texels (like raster.draw_image).
+		var db = f.inner_radii;
+		var q = lp - f.inner_radii.xy;
+		if ((f.has_border & 1u) != 0u) {
+			db.x = f.inner.x - 1.0;
+			db.z = f.inner.z + 2.0;
+			q.x = q.x - floor(q.x / f.inner_radii.z) * f.inner_radii.z;
+		}
+		if ((f.has_border & 2u) != 0u) {
+			db.y = f.inner.y - 1.0;
+			db.w = f.inner.w + 2.0;
+			q.y = q.y - floor(q.y / f.inner_radii.w) * f.inner_radii.w;
+		}
+		let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4f(0.0), lp, k);
 		let size = f.stroke.zw;
-		let local = clamp((lp - f.inner_radii.xy) / f.inner_radii.zw * size, vec2f(0.5), size - vec2f(0.5));
+		let local = clamp(q / f.inner_radii.zw * size, vec2f(0.5), size - vec2f(0.5));
 		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
+	}
+	if (f.kind >= 4u && f.kind <= 6u) {
+		// Gradient band (see raster.fill_gradient): rect/radii = painting
+		// area, inner = geometry, inner_radii = tile, fill and stroke = the
+		// band's two stop colors, params = their positions, then the first
+		// stop and the stops' span; has_border bits: repeat x, repeat y,
+		// repeating, reach below, reach above.
+		let tile = f.inner_radii;
+		var tb = tile;
+		var q = lp - tile.xy;
+		if ((f.has_border & 1u) != 0u) {
+			tb.x = f.rect.x - 1.0;
+			tb.z = f.rect.z + 2.0;
+			q.x = q.x - floor(q.x / tile.z) * tile.z;
+		}
+		if ((f.has_border & 2u) != 0u) {
+			tb.y = f.rect.y - 1.0;
+			tb.w = f.rect.w + 2.0;
+			q.y = q.y - floor(q.y / tile.w) * tile.w;
+		}
+		let d = q - f.inner.xy;
+		var t: f32;
+		if (f.kind == 4u) {
+			t = d.x * f.inner.z + d.y * f.inner.w + 0.5;
+		} else if (f.kind == 5u) {
+			t = length(d * f.inner.zw);
+		} else {
+			let turn = atan2(d.x, -d.y) / (2.0 * 3.14159265) - f.inner.z;
+			t = turn - floor(turn);
+		}
+		if ((f.has_border & 4u) != 0u) {
+			let first = f.params.z;
+			let period = f.params.w;
+			t = first + (t - first) - floor((t - first) / period) * period;
+		}
+		let below = (f.has_border & 8u) != 0u;
+		let above = (f.has_border & 16u) != 0u;
+		if ((!below && t < f.params.x) || (!above && t >= f.params.y)) {
+			discard;
+		}
+		var c: vec4f;
+		if (f.params.y > f.params.x) {
+			c = mix(f.fill, f.stroke, clamp((t - f.params.x) / (f.params.y - f.params.x), 0.0, 1.0));
+		} else {
+			c = select(f.stroke, f.fill, t < f.params.x);
+		}
+		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4f(0.0), lp, k);
+		return c * cov * mask;
 	}
 	if (f.kind == 3u) {
 		// Shadow: inner = the shape (radii), inner_radii = the box (radii in

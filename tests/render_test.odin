@@ -124,7 +124,10 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 #tilt { font-size: 18px; transform: skewX(-12deg) rotate(3deg); text-decoration: underline }
 #list { height: 40px; width: 120px; overflow: auto; background: #303540; border: 1px solid #f0c040; border-radius: 10px; rotate: 4deg }
 .row { height: 16px; flex-shrink: 0; background: #c05050; border-radius: 4px; margin: 2px }
-`)
+#grad { width: 120px; height: 40px; border-radius: 8px; border: 3px solid #f0c040; background: repeating-linear-gradient(30deg, #c33 0 6px, #fff 6px 12px), radial-gradient(circle at 20% 30%, #fff, #36c) padding-box }
+#cone { width: 40px; height: 40px; border-radius: 20px; background: conic-gradient(from 30deg, red, blue 40%, lime 40% 70%, red) }
+#dots { width: 60px; height: 30px; background: radial-gradient(circle, #36c 40%, transparent 42%) 0 0 / 12px 12px space #eef }
+`, {420, 520})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.col(id = "card"),
@@ -134,6 +137,9 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.button("Press", Msg.Inc, id = "btn"),
 		sk.input(value = "a value much wider than the input box", id = "field"),
 		sk.col(id = "list", children = {sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row"), sk.col(class = "row")}),
+		sk.col(id = "grad"),
+		sk.col(id = "cone"),
+		sk.col(id = "dots"),
 	}))
 	// Rows cut by the list's rounded, rotated edges (nested clip with the input's).
 	list := sk.rect(ui, sk.find(ui, "list"))

@@ -71,10 +71,8 @@ fallback is reported once and the declaration is skipped.
   the window's width, height, smaller or larger side; a resize recomputes
   them), `%` where noted, unitless `0`.
 - Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` (comma or
-  space syntax, optional `/ alpha`), `currentcolor`, `transparent`, and the
-  basic named colors (`black`, `white`, `red`, `green`, `blue`, `gray`,
-  `silver`, `maroon`, `purple`, `fuchsia`, `lime`, `olive`, `yellow`, `navy`,
-  `teal`, `aqua`, `orange`).
+  space syntax, optional `/ alpha`), `currentcolor`, `transparent`, and all
+  148 CSS named colors (any case: `RebeccaPurple`, `lightgoldenrodyellow`).
 
 ## Properties
 
@@ -102,7 +100,8 @@ fallback is reported once and the declaration is skipped.
 | `border-style` | `none` \| `solid` | One style for all sides |
 | `border-color` | color | One color for all sides; defaults to `currentcolor` |
 | `border-radius`, `border-*-*-radius` | 1–4 lengths | No elliptical radii |
-| `background`, `background-color` | color \| `none` | Colors only |
+| `background` | layers, comma-separated: `[image] [position [/ size]] [repeat] [attachment] [box [box]]`, a color in the last | Shorthand for all the `background-*` below (see Backgrounds); `none` clears them |
+| `background-color` | color | Paints under all image layers, clipped like the last layer (`background-clip`) |
 | `color` | color | |
 | `opacity` | number \| % | |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter |
@@ -262,6 +261,25 @@ its width. The picture is cut to the content box with the corners rounded
 by `border-radius` (less the border and padding): a radius of half the
 size makes a circle.
 
+## Backgrounds
+
+Each `background-*` property takes a comma-separated list, one item per
+layer; `background-image` sets the number of layers and the other lists
+cycle (as CSS). The first layer paints on top, the color under them all,
+the border over them.
+
+| Property | Values | Notes |
+|---|---|---|
+| `background-image` | `none` \| `url(src)` \| `linear-gradient()` `radial-gradient()` `conic-gradient()` and their `repeating-` forms | `src` is a name given to `sk.add_image`, else a file path, as for `image(src)`. Gradients take the CSS syntax: an angle or `to` a side or corner; `circle`/`ellipse`, an extent keyword or radii, `at` a position; `from` an angle `at` a position; color stops with zero to two positions, color hints. Colors interpolate in premultiplied sRGB; hints are approximated with 7 extra stops (allowed by CSS). Up to 16 stops |
+| `background-size` | `auto` \| length \| % (one or two) \| `cover` \| `contain` | % of the positioning area. A gradient has no natural size: `auto` is the area |
+| `background-position` | 1–2 of keywords, lengths, %; or 3–4 with edge offsets (`right 10px bottom 20%`) | % aligns that point of the image with that point of the area |
+| `background-repeat` | `repeat` `no-repeat` `space` `round`, one or two; `repeat-x` `repeat-y` | `space` spreads whole tiles (one tile is positioned instead); `round` stretches tiles to fit whole, an `auto` other side keeping the ratio. A `space` pattern of more than 4096 tiles is not drawn |
+| `background-origin` | `border-box` `padding-box` `content-box` | The positioning area. Default `padding-box` |
+| `background-clip` | `border-box` `padding-box` `content-box` | The painting area, rounded like that box. Default `border-box`; `text` is rejected |
+| `background-attachment` | `scroll` \| `fixed` | `fixed` positions the layer in the window (it does not scroll). `local` is rejected |
+
+Background properties do not transition or animate (they change at once).
+
 ## Transitions
 
 When a property's computed value changes (a class, `:hover`, a variable,
@@ -313,5 +331,5 @@ the app.
 ## Not yet supported
 
 grid,
-`background-image`, `::placeholder` and other
+`::placeholder` and other
 pseudo-elements (use `:placeholder-shown`), custom cursor images.

@@ -326,6 +326,14 @@ Style :: struct {
 	animation_direction: Anim_Ref,
 	animation_fill:      Anim_Ref,
 	animation_state:     Anim_Ref,
+	// background-* lists (background.odin); 0 = the initial value
+	bg_image:            Bg_Ref,
+	bg_size:             Bg_Ref,
+	bg_position:         Bg_Ref,
+	bg_repeat:           Bg_Ref,
+	bg_origin:           Bg_Ref,
+	bg_clip:             Bg_Ref,
+	bg_attachment:       Bg_Ref,
 }
 
 MAX_SHADOWS :: 4
