@@ -596,7 +596,7 @@ transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 do return
 	if now := clock_ms(ui); now != ui.anim_ms {
 		ui.anim_ms = now
-		ui.dirty += {.Style, .Layout, .Paint}
+		for &r in ui.transitions do restyle(ui, r.node.index)
 	}
 }
 

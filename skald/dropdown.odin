@@ -66,7 +66,7 @@ open_dropdown :: proc(ui: ^UI, i: u32) {
 	ui.nodes[popup].flags += {.Popup}
 	ui.open_dropdown = i
 	ui.dropdown_highlight = sel
-	ui.dirty = DIRTY_ALL
+	ui.dirty += {.Paint} // build marked the popup's styles and layout
 }
 
 @(private)
@@ -78,7 +78,7 @@ close_dropdown :: proc(ui: ^UI) {
 		detach(ui, popup)
 		remove_subtree(ui, popup)
 	}
-	ui.dirty = DIRTY_ALL
+	ui.dirty += {.Layout, .Paint}
 }
 
 // Moves the open popup's keyboard highlight to option `k`.

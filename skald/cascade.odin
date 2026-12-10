@@ -528,8 +528,53 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	env: Var_Env
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	transition_apply(ui, i, &style)
-	ui.nodes[i].style = style
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+	n := &ui.nodes[i]
+	if !same_layout(&n.style, &style) do ui.style_moved_layout = true
+	n.style = style
+	n.restyle, n.restyle_below = false, false
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		style_subtree(ui, c, &style, &env)
 	}
+}
+
+// Restyles the subtrees `restyle` marked. Their ancestors are cascaded again
+// only for the custom properties they pass down; their styles stay.
+@(private)
+restyle_nodes :: proc(ui: ^UI) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	root_env: Var_Env
+	restyle_walk(ui, ui.root, nil, &root_env)
+}
+
+@(private)
+restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env) {
+	n := &ui.nodes[i]
+	if n.restyle {
+		style_subtree(ui, i, parent_style, parent_env)
+		return
+	}
+	if !n.restyle_below do return
+	n.restyle_below = false
+	env: Var_Env
+	_ = cascade_node(ui, i, parent_style, parent_env, &env, nil)
+	style := n.style
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		restyle_walk(ui, c, &style, &env)
+	}
+}
+
+// Whether two styles lay out the same: only paint differs (colors, opacity,
+// radii, outlines, cursor, stacking, object-fit, transitions...).
+@(private)
+same_layout :: proc(a, b: ^Style) -> bool {
+	return a.display == b.display && a.direction == b.direction &&
+		a.width == b.width && a.height == b.height &&
+		a.min_width == b.min_width && a.min_height == b.min_height &&
+		a.max_width == b.max_width && a.max_height == b.max_height &&
+		a.flex_basis == b.flex_basis && a.flex_grow == b.flex_grow && a.flex_shrink == b.flex_shrink &&
+		a.padding == b.padding && a.margin == b.margin && a.border_width == b.border_width && a.gap == b.gap &&
+		a.align_items == b.align_items && a.align_self == b.align_self && a.justify == b.justify &&
+		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&
+		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
+		a.position == b.position && a.inset == b.inset
 }

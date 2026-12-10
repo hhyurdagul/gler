@@ -39,10 +39,31 @@ flowchart LR
   B --> H[Snapshot text + diff]
 ```
 
-Each stage runs only when its dirty bit is set (`UI.dirty`). Step 1 recomputes
-a whole stage when dirty; per-node invalidation is a later optimization.
-Painting is lazy too: the window paints when the frame changed (or the
-compositor asks for a redraw), screenshots paint their own list at scale 1.
+Each stage runs only when it is dirty (`UI.dirty`):
+
+- **Style**: a change marks only what it can affect (`restyle`, node.odin):
+  a class or state (hover, active, focus, checked, disabled) restyles that
+  node's subtree, hover and `:focus-within` chains only the nodes that
+  gained or lost the state, an added or removed node its neighbours
+  (`:first-child`, `:last-child`), a transition frame its animating nodes.
+  Ancestors on the way are cascaded again only for the custom properties
+  they pass down. Stylesheets, fonts and `mount` restyle everything.
+- **Layout** runs when content or sizes changed, or when a new style changed
+  something layout reads (`same_layout`, cascade.odin); a hover that only
+  recolors does not relayout. Layout itself is still whole-tree.
+- **Paint** builds the draw list from the visible part only: layout records
+  each node's ink (its box, outline, overflowing text and children; a scroll
+  container's is its own box), and paint skips subtrees whose ink misses the
+  current clip. The window paints when the frame changed (or the compositor
+  asks) and skips the GPU when the new draw list is identical to the one on
+  screen; screenshots paint their own list at scale 1.
+
+On a 2000-row list (6000 nodes, 800x600), a hover went from 8.6 ms to 0.1 ms
+per update, a transition frame from 10 ms to 0.01 ms, and a CPU render from
+15 ms to 7 ms (mostly rasterizing the canvas). Damaged-region GPU redraws are
+not done: the surface's textures are not kept between frames, so they would
+need an offscreen copy per frame, which costs about what redrawing the culled
+list does.
 
 ## Packages
 
@@ -322,8 +343,8 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
 | 6 | Web (`js_wasm32` + WebGPU) | planned |
 
-Known simplifications: whole-stage recompute on change (and a full redraw
-list per frame; scrolling relayouts too), left-to-right text only and no
+Known simplifications: layout recomputes the whole tree when it runs (and
+scrolling relayouts), left-to-right text only and no
 fallback fonts, line breaks only at spaces and `\n` (no full Unicode line
 breaking, no hyphenation), rectangular clips only (no
 rounded clipping), no smooth scrolling, the frame counter advances on every

@@ -24,6 +24,45 @@ layout_tree :: proc(ui: ^UI) {
 	root.rect.y, root.rect.h = 0, ui.size.y
 	arrange(ui, ui.root, 1)
 	scroll_pass(ui, ui.root, {})
+	ink_pass(ui, ui.root)
+}
+
+// Slack around every node's ink: glyphs and anti-aliasing reach a little
+// past their boxes.
+@(private)
+INK_SLACK :: 2
+
+// Bounds of all that node `i` and its descendants may paint, for culling:
+// its border box grown by its outline, text that overflows its content box,
+// and its children's ink. A scroll container clips its children, so its ink
+// is its own; layers (positioned boxes) paint on their own and are left out.
+@(private)
+ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
+	n := &ui.nodes[i]
+	s := &n.style
+	if s.display == .None {
+		n.ink = {}
+		return {}
+	}
+	r := n.rect
+	grow := max(s.outline_width + s.outline_offset, 0) + INK_SLACK
+	x0, y0, x1, y1 := r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow
+	if shows_text(n.kind) {
+		// Alignment may push overflowing text either way.
+		over := n.text_size - (([2]f32{r.w, r.h}) - edge_sum(s))
+		if over.x > 0 do x0, x1 = x0 - over.x, x1 + over.x
+		if over.y > 0 do y0, y1 = y0 - over.y, y1 + over.y
+	}
+	clipped := clips(ui, i)
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		ci := ink_pass(ui, c)
+		if clipped || is_layer(ui, c) || ci.w <= 0 do continue
+		x0, y0 = min(x0, ci.x), min(y0, ci.y)
+		x1, y1 = max(x1, ci.x + ci.w), max(y1, ci.y + ci.h)
+	}
+	n = &ui.nodes[i]
+	n.ink = {x0, y0, x1 - x0, y1 - y0}
+	return n.ink
 }
 
 @(private)

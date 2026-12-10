@@ -92,8 +92,12 @@ pop_clip :: proc(out: ^[dynamic]Draw_Cmd, clips: ^[dynamic]Rect) {
 
 @(private)
 paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, clip_stack: ^[dynamic]Rect, layers: []u32 = nil) {
+	if ui.nodes[i].style.display == .None do return
+	// Nothing it or its descendants paint can show: skip the whole subtree.
+	ink := scaled(ui.nodes[i].ink, scale)
+	view := clip_stack[len(clip_stack) - 1] if len(clip_stack) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
+	if ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y do return
 	s := ui.nodes[i].style
-	if s.display == .None do return
 	opacity := parent_opacity * s.opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)

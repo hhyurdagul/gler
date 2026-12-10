@@ -48,15 +48,14 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 			} else {
 				ui.nodes[i].flags -= {.Focus_Visible}
 			}
-			ui.dirty += {.Style}
+			restyle(ui, i)
 		}
 		return
 	}
 	if i == ui.focused do return
 	if ui.open_dropdown != 0 && i != ui.open_dropdown do close_dropdown(ui) // focus left it
-	if old := ui.focused; old != 0 {
-		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
-	}
+	old := ui.focused
+	if old != 0 do ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 	end_preedit(ui)
 	clear_undo(ui)
 	ui.focused = i
@@ -64,7 +63,19 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		ui.nodes[i].flags += {.Focus}
 		if visible || is_field(ui.nodes[i].kind) do ui.nodes[i].flags += {.Focus_Visible}
 	}
-	ui.dirty += {.Style, .Paint}
+	restyle_moved(ui, old, i)
+}
+
+// Restyles what moving a state from `old` to `new` changes: both nodes, and
+// the ancestors only one of them has (:focus-within).
+@(private)
+restyle_moved :: proc(ui: ^UI, old, new: u32) {
+	for a := old; a != 0; a = ui.nodes[a].parent {
+		if a == old || !is_ancestor_or_self(ui, a, new) do restyle(ui, a)
+	}
+	for a := new; a != 0; a = ui.nodes[a].parent {
+		if a == new || !is_ancestor_or_self(ui, a, old) do restyle(ui, a)
+	}
 }
 
 // Moves focus to the next (or previous) focusable node in tree order.

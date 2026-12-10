@@ -26,7 +26,8 @@ Config :: struct {
 }
 
 Dirty :: enum u8 {
-	Style,
+	Style,  // every node's style
+	Nodes,  // the styles of marked subtrees (restyle)
 	Layout,
 	Paint,
 }
@@ -81,6 +82,7 @@ UI :: struct {
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
+	style_moved_layout: bool, // a style pass changed something layout reads
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
@@ -213,13 +215,21 @@ destroy :: proc(ui: ^UI) {
 }
 
 // Recomputes every dirty stage. Returns true when anything changed, in which
-// case the frame counter advanced.
+// case the frame counter advanced. Styles are recomputed for the whole tree
+// (`.Style`) or only for marked subtrees (`.Nodes`, see `restyle`); layout
+// runs when asked (`.Layout`) or when a new style changed something layout
+// reads.
 update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
-	if .Style in ui.dirty do style_tree(ui)
-	if .Layout in ui.dirty || .Style in ui.dirty do layout_tree(ui)
+	if .Style in ui.dirty {
+		style_tree(ui)
+	} else if .Nodes in ui.dirty {
+		restyle_nodes(ui)
+	}
+	if .Layout in ui.dirty || ui.style_moved_layout do layout_tree(ui)
+	ui.style_moved_layout = false
 	scroll_inputs(ui)
 	ui.dirty = {}
 	ui.frame += 1

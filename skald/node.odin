@@ -65,6 +65,9 @@ Node_Data :: struct {
 	image:        ^raster.Image, // images: owned by the UI's image table
 	styled:       bool, // has had a style pass (transitions need a before-change style)
 	transitions:  u16,  // transitions running on it
+	restyle:       bool, // its subtree's styles must be recomputed
+	restyle_below: bool, // some descendant has `restyle`
+	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
 }
 
 root :: proc(ui: ^UI) -> Node {
@@ -105,9 +108,26 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
 	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do ui.open_dropdown = 0
+	prev, next := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling
 	detach(ui, i)
 	remove_subtree(ui, i)
-	ui.dirty = DIRTY_ALL
+	// The siblings may become :first-child or :last-child.
+	restyle(ui, prev)
+	restyle(ui, next)
+	ui.dirty += {.Layout, .Paint}
+}
+
+// Marks node `i`'s subtree for restyling: something its selectors read
+// changed (a class, a state, its children). The next `update` recomputes
+// those styles only, and layout only if they changed what layout reads.
+@(private)
+restyle :: proc(ui: ^UI, i: u32) {
+	if i == 0 do return
+	ui.nodes[i].restyle = true
+	for a := ui.nodes[i].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
+		ui.nodes[a].restyle_below = true
+	}
+	ui.dirty += {.Nodes, .Paint}
 }
 
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
@@ -123,7 +143,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
 		ui.nodes[i].anchor = ui.nodes[i].caret
 		if i == ui.focused do clear_undo(ui)
-		ui.dirty += {.Style} // :placeholder-shown
+		restyle(ui, i) // :placeholder-shown
 	}
 }
 
@@ -145,7 +165,7 @@ set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	} else {
 		ui.nodes[i].flags -= {.Checked}
 	}
-	ui.dirty += {.Style, .Paint}
+	restyle(ui, i)
 }
 
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
@@ -158,7 +178,7 @@ set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_locatio
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
-	ui.dirty = DIRTY_ALL
+	restyle(ui, i)
 }
 
 is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
@@ -194,7 +214,7 @@ set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_l
 		ui.nodes[i].classes = next
 	}
 	delete(old, ui.allocator)
-	ui.dirty = DIRTY_ALL
+	restyle(ui, i)
 }
 
 // Border box of `node` in window coordinates, as of the last `update`.
@@ -288,7 +308,9 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	}
 	append_child(ui, parent, i)
 	for child in desc.children do build(ui, i, child)
-	ui.dirty = DIRTY_ALL
+	restyle(ui, i)
+	restyle(ui, ui.nodes[i].prev_sibling) // no longer :last-child
+	ui.dirty += {.Layout}
 	return i
 }
 

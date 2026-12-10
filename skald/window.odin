@@ -2,6 +2,8 @@ package skald
 
 import "core:fmt"
 import "core:math"
+import "core:hash"
+import "core:slice"
 import "core:strings"
 import SDL "vendor:sdl3"
 import "vendor:wgpu"
@@ -17,6 +19,7 @@ Window :: struct {
 	scale:           f32,    // physical px per logical px
 	pixel_size:      [2]u32,
 	presented_frame: u64,
+	presented_hash:  u64, // of the draw list on screen: an identical one is not drawn again
 	needs_redraw:    bool,
 	shown:           bool,
 	wake_event:      u32,
@@ -138,8 +141,14 @@ window_present :: proc(ui: ^UI) {
 	if caret_tick(ui) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
 	paint_tree(ui, w.scale, &ui.draw)
-	if gpu_present(&w.gpu, ui.draw[:]) {
+	// A new frame that draws the same (a hover without hover styles, ...)
+	// leaves the screen as it is.
+	h := hash.fnv64a(slice.to_bytes(ui.draw[:]))
+	if h == w.presented_hash && !w.needs_redraw {
 		w.presented_frame = ui.frame
+	} else if gpu_present(&w.gpu, ui.draw[:]) {
+		w.presented_frame = ui.frame
+		w.presented_hash = h
 		w.needs_redraw = false
 	}
 	if !w.shown {

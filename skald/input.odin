@@ -257,19 +257,17 @@ hidden :: proc(ui: ^UI, i: u32) -> bool {
 // Disabled nodes never become active.
 @(private)
 set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
-	changed := false
 	for i in 1 ..< len(ui.nodes) {
 		if flag in ui.nodes[i].flags && !is_ancestor_or_self(ui, u32(i), target) {
 			ui.nodes[i].flags -= {flag}
-			changed = true
+			restyle(ui, u32(i))
 		}
 	}
 	for n := target; n != 0; n = ui.nodes[n].parent {
 		if flag == .Active && .Disabled in ui.nodes[n].flags do continue
 		if flag not_in ui.nodes[n].flags {
 			ui.nodes[n].flags += {flag}
-			changed = true
+			restyle(ui, n)
 		}
 	}
-	if changed do ui.dirty += {.Style}
 }
