@@ -5,8 +5,10 @@ import "core:strings"
 import sk "../../skald"
 
 // A todo list: type in the field, press Enter (or click Add); Escape clears
-// the field; × removes an item. Everything works from the keyboard too: Tab
-// moves between the field, Add and the remove buttons.
+// the field; the checkbox marks an item done, × removes it; the dropdown
+// shows all, active or done items. Everything works from the keyboard too:
+// Tab moves between the field, Add, the checkboxes, the remove buttons and
+// the filter.
 
 Msg :: enum {
 	Add,
@@ -15,12 +17,15 @@ Msg :: enum {
 
 STYLE :: #load("todo.css", string)
 
+FILTERS := []string{"All", "Active", "Done"}
+
 App :: struct {
 	ui:      ^sk.UI,
 	entry:   sk.Node,
 	add:     sk.Node,
 	items:   sk.Node,
 	count:   sk.Node,
+	filter:  sk.Node,
 	next_id: int,
 }
 
@@ -36,14 +41,18 @@ main :: proc() {
 			sk.button("Add", Msg.Add, id = "add", disabled = true),
 		}),
 		sk.col(id = "items"),
-		sk.text("0 items", id = "count"),
+		sk.row(id = "footer", children = {
+			sk.text("0 items", id = "count"),
+			sk.dropdown(FILTERS, id = "filter"),
+		}),
 	}))
 	app := App {
-		ui    = ui,
-		entry = sk.find(ui, "entry"),
-		add   = sk.find(ui, "add"),
-		items = sk.find(ui, "items"),
-		count = sk.find(ui, "count"),
+		ui     = ui,
+		entry  = sk.find(ui, "entry"),
+		add    = sk.find(ui, "add"),
+		items  = sk.find(ui, "items"),
+		count  = sk.find(ui, "count"),
+		filter = sk.find(ui, "filter"),
 	}
 	sk.focus(ui, app.entry)
 
@@ -53,7 +62,15 @@ main :: proc() {
 		for ev in sk.poll(ui) {
 			switch ev.kind {
 			case .Change:
-				sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")
+				if ev.node == app.entry {
+					sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")
+				} else if ev.node == app.filter {
+					apply_filter(&app)
+				} else { // an item's checkbox
+					row, _ := sk.parent(ui, ev.node)
+					sk.set_class(ui, row, "completed", sk.checked(ui, ev.node))
+					apply_filter(&app)
+				}
 			case .Submit:
 				add_item(&app)
 			case .Action:
@@ -82,10 +99,21 @@ add_item :: proc(app: ^App) {
 	if text == "" do return
 	app.next_id += 1
 	sk.add(app.ui, app.items, sk.row(id = fmt.tprintf("item-%d", app.next_id), class = "item", children = {
+		sk.checkbox("", class = "done"),
 		sk.text(text, class = "label"),
 		sk.button("×", Msg.Remove, class = "remove"),
 	}))
 	sk.set_text(app.ui, app.entry, "")
 	sk.set_disabled(app.ui, app.add, true)
 	sk.focus(app.ui, app.entry) // clicking Add moved focus to the button
+	apply_filter(app)
+}
+
+// Hides the items the filter leaves out (class `filtered`).
+apply_filter :: proc(app: ^App) {
+	mode := sk.selected_index(app.ui, app.filter)
+	for row in sk.children(app.ui, app.items) {
+		done := sk.has_class(app.ui, row, "completed")
+		sk.set_class(app.ui, row, "filtered", mode == 1 && done || mode == 2 && !done)
+	}
 }

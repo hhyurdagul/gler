@@ -33,10 +33,16 @@ Gpu :: struct {
 	instances_cap: int,
 	atlas_texture: wgpu.Texture,
 	atlas_view:    wgpu.TextureView,
+	image_texture: wgpu.Texture, // 1x1 until the first image, then ATLAS_SIZE square
+	image_view:    wgpu.TextureView,
+	image_size:    u32,
+	sampler:       wgpu.Sampler,
 	bind_group:    wgpu.BindGroup,
 	atlas:         Glyph_Atlas,
+	images:        Glyph_Atlas,
 	batch:         [dynamic]Gpu_Instance,
 	uploads:       [dynamic]Atlas_Upload,
+	image_uploads: [dynamic]Image_Upload,
 	allocator:     runtime.Allocator,
 }
 
@@ -124,9 +130,11 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 		nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = UI_SHADER},
 	})
 
-	entries := [2]wgpu.BindGroupLayoutEntry {
+	entries := [4]wgpu.BindGroupLayoutEntry {
 		{binding = 0, visibility = {.Vertex, .Fragment}, buffer = {type = .Uniform, minBindingSize = 16}},
 		{binding = 1, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._2D}},
+		{binding = 2, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._2D}},
+		{binding = 3, visibility = {.Fragment}, sampler = {type = .Filtering}},
 	}
 	g.bind_layout = wgpu.DeviceCreateBindGroupLayout(g.device, &{entryCount = len(entries), entries = raw_data(entries[:])})
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = 1, bindGroupLayouts = &g.bind_layout})
@@ -175,17 +183,50 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 		sampleCount = 1,
 	})
 	g.atlas_view = wgpu.TextureCreateView(g.atlas_texture, nil)
-	bind_entries := [2]wgpu.BindGroupEntry {
-		{binding = 0, buffer = g.globals, size = 16},
-		{binding = 1, textureView = g.atlas_view},
-	}
-	g.bind_group = wgpu.DeviceCreateBindGroup(g.device, &{layout = g.bind_layout, entryCount = len(bind_entries), entries = raw_data(bind_entries[:])})
+	g.sampler = wgpu.DeviceCreateSampler(g.device, &{
+		addressModeU = .ClampToEdge,
+		addressModeV = .ClampToEdge,
+		addressModeW = .ClampToEdge,
+		magFilter = .Linear,
+		minFilter = .Linear,
+		mipmapFilter = .Nearest,
+		lodMaxClamp = 32,
+		maxAnisotropy = 1,
+	})
+	gpu_image_texture(g, 1)
 
 	g.atlas.slots = make(map[rawptr][2]i32, allocator)
+	g.images.slots = make(map[rawptr][2]i32, allocator)
 	g.batch = make([dynamic]Gpu_Instance, allocator)
 	g.uploads = make([dynamic]Atlas_Upload, allocator)
+	g.image_uploads = make([dynamic]Image_Upload, allocator)
 	g.ready = true
 	return ""
+}
+
+// (Re)creates the image texture at `size` square and the bind group using it.
+@(private)
+gpu_image_texture :: proc(g: ^Gpu, size: u32) {
+	if g.bind_group != nil do wgpu.BindGroupRelease(g.bind_group)
+	if g.image_view != nil do wgpu.TextureViewRelease(g.image_view)
+	if g.image_texture != nil do wgpu.TextureRelease(g.image_texture)
+	g.image_size = size
+	g.image_texture = wgpu.DeviceCreateTexture(g.device, &{
+		usage = {.TextureBinding, .CopyDst},
+		dimension = ._2D,
+		size = {size, size, 1},
+		format = .RGBA8Unorm,
+		mipLevelCount = 1,
+		sampleCount = 1,
+	})
+	g.image_view = wgpu.TextureCreateView(g.image_texture, nil)
+	bind_entries := [4]wgpu.BindGroupEntry {
+		{binding = 0, buffer = g.globals, size = 16},
+		{binding = 1, textureView = g.atlas_view},
+		{binding = 2, textureView = g.image_view},
+		{binding = 3, sampler = g.sampler},
+	}
+	g.bind_group = wgpu.DeviceCreateBindGroup(g.device, &{layout = g.bind_layout, entryCount = len(bind_entries), entries = raw_data(bind_entries[:])})
 }
 
 @(private)
@@ -195,6 +236,9 @@ gpu_destroy :: proc(g: ^Gpu) {
 		wgpu.BindGroupRelease(g.bind_group)
 		wgpu.TextureViewRelease(g.atlas_view)
 		wgpu.TextureRelease(g.atlas_texture)
+		wgpu.TextureViewRelease(g.image_view)
+		wgpu.TextureRelease(g.image_texture)
+		wgpu.SamplerRelease(g.sampler)
 		if g.instances != nil do wgpu.BufferRelease(g.instances)
 		wgpu.BufferRelease(g.globals)
 		wgpu.RenderPipelineRelease(g.pipeline)
@@ -203,8 +247,10 @@ gpu_destroy :: proc(g: ^Gpu) {
 		wgpu.ShaderModuleRelease(g.module)
 		wgpu.QueueRelease(g.queue)
 		delete(g.atlas.slots)
+		delete(g.images.slots)
 		delete(g.batch)
 		delete(g.uploads)
+		delete(g.image_uploads)
 	}
 	if g.device != nil do wgpu.DeviceRelease(g.device)
 	if g.adapter != nil do wgpu.AdapterRelease(g.adapter)
@@ -241,7 +287,7 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 // Uploads what the frame needs and records one instanced draw into `view`.
 @(private)
 gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView) -> wgpu.CommandBuffer {
-	build_instances(draw, &g.atlas, &g.batch, &g.uploads)
+	build_instances(draw, &g.atlas, &g.images, &g.batch, &g.uploads, &g.image_uploads)
 	for u in g.uploads {
 		wgpu.QueueWriteTexture(
 			g.queue,
@@ -249,6 +295,17 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 			raw_data(u.data),
 			uint(len(u.data)),
 			&{bytesPerRow = u32(u.w), rowsPerImage = u32(u.h)},
+			&{u32(u.w), u32(u.h), 1},
+		)
+	}
+	if len(g.image_uploads) > 0 && g.image_size < ATLAS_SIZE do gpu_image_texture(g, ATLAS_SIZE)
+	for u in g.image_uploads {
+		wgpu.QueueWriteTexture(
+			g.queue,
+			&{texture = g.image_texture, origin = {u32(u.x), u32(u.y), 0}, aspect = .All},
+			raw_data(u.data),
+			uint(len(u.data) * 4),
+			&{bytesPerRow = u32(u.w) * 4, rowsPerImage = u32(u.h)},
 			&{u32(u.w), u32(u.h), 1},
 		)
 	}

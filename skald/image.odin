@@ -1,0 +1,186 @@
+package skald
+
+import "core:fmt"
+import img "core:image"
+import _ "core:image/jpeg"
+import "core:mem"
+import _ "core:image/png"
+import "core:os"
+import raster "raster"
+
+// Images: `image(src)` shows a PNG or JPEG. `src` is a name given to
+// `add_image` (bytes the app has, e.g. `#load`ed), else a file path, loaded
+// once. Pixels are kept premultiplied, the way both renderers draw them; one
+// image pixel is one logical px. An image that cannot be loaded stays empty
+// and shows as `broken` in the tree.
+
+// Longest side kept: larger images are scaled down when loaded, so any image
+// fits the GPU's image atlas.
+MAX_IMAGE_SIDE :: ATLAS_SIZE
+
+// Registers an image under `name` from encoded PNG or JPEG bytes, for
+// `image(name)`; replaces an earlier one of that name (its nodes show the
+// new one). Returns an error message, "" when loaded.
+add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
+	decoded, err := decode_image(data, ui.allocator)
+	if err != "" do return err
+	slot := image_slot(ui, name)
+	delete(slot.pixels, ui.allocator)
+	slot^ = decoded
+	ui.dirty = DIRTY_ALL
+	return ""
+}
+
+// Natural size of node's image in px ({0, 0} when broken).
+image_size :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]int {
+	p := ui.nodes[index_of(ui, node, loc)].image
+	return {p.w, p.h} if p != nil else {}
+}
+
+// The image named `src`, loaded from that file the first time.
+@(private)
+lookup_image :: proc(ui: ^UI, src: string) -> ^raster.Image {
+	if p, ok := ui.images[src]; ok do return p
+	slot := image_slot(ui, src)
+	data, rerr := os.read_entire_file(src, context.temp_allocator)
+	err: string
+	if rerr != nil {
+		err = fmt.tprintf("cannot read the file (%v)", rerr)
+	} else {
+		slot^, err = decode_image(data, ui.allocator)
+	}
+	if err != "" && !ui.config.quiet do fmt.eprintfln("skald: image %q: %s", src, err)
+	return slot
+}
+
+@(private)
+image_slot :: proc(ui: ^UI, name: string) -> ^raster.Image {
+	if p, ok := ui.images[name]; ok do return p
+	if ui.images == nil do ui.images = make(map[string]^raster.Image, ui.allocator)
+	p := new(raster.Image, ui.allocator)
+	ui.images[clone(name, ui.allocator)] = p
+	return p
+}
+
+@(private)
+images_destroy :: proc(ui: ^UI) {
+	for name, p in ui.images {
+		delete(name, ui.allocator)
+		delete(p.pixels, ui.allocator)
+		free(p, ui.allocator)
+	}
+	delete(ui.images)
+}
+
+// PNG or JPEG bytes to premultiplied RGBA8, scaled down to MAX_IMAGE_SIDE.
+@(private)
+decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Image, string) {
+	im, err := img.load_from_bytes(data, {.alpha_add_if_missing}, context.temp_allocator)
+	if err != nil do return {}, fmt.tprintf("not a PNG or JPEG image (%v)", err)
+	defer img.destroy(im, context.temp_allocator)
+	w, h, ch := im.width, im.height, im.channels
+	if w <= 0 || h <= 0 || ch < 1 || ch > 4 || (im.depth != 8 && im.depth != 16) {
+		return {}, fmt.tprintf("unsupported image (%dx%d, %d channels, %d bits)", w, h, ch, im.depth)
+	}
+	bytes := im.pixels[:]
+	wide := mem.slice_data_cast([]u16, bytes) // 16-bit samples are native-endian
+	channel := proc(bytes: []u8, wide: []u16, depth, k: int) -> u32 {
+		return u32(bytes[k]) if depth == 8 else u32(wide[k] >> 8)
+	}
+	full := make([][4]u8, w * h, context.temp_allocator)
+	for p in 0 ..< w * h {
+		base := p * ch
+		r, g, b, a: u32
+		switch ch {
+		case 1, 2:
+			r = channel(bytes, wide, im.depth, base)
+			g, b = r, r
+		case:
+			r = channel(bytes, wide, im.depth, base)
+			g = channel(bytes, wide, im.depth, base + 1)
+			b = channel(bytes, wide, im.depth, base + 2)
+		}
+		a = 255
+		if ch == 2 || ch == 4 do a = channel(bytes, wide, im.depth, base + ch - 1)
+		full[p] = {u8((r * a + 127) / 255), u8((g * a + 127) / 255), u8((b * a + 127) / 255), u8(a)}
+	}
+	// Box-filter down by a whole factor until the longest side fits.
+	f := max((max(w, h) + MAX_IMAGE_SIDE - 1) / MAX_IMAGE_SIDE, 1)
+	ow, oh := max(w / f, 1), max(h / f, 1)
+	out := make([][4]u8, ow * oh, allocator)
+	if f == 1 {
+		copy(out, full)
+	} else {
+		for y in 0 ..< oh {
+			for x in 0 ..< ow {
+				sum: [4]u32
+				for sy in y * f ..< min((y + 1) * f, h) {
+					for sx in x * f ..< min((x + 1) * f, w) {
+						q := full[sy * w + sx]
+						sum += {u32(q[0]), u32(q[1]), u32(q[2]), u32(q[3])}
+					}
+				}
+				n := u32(f * f)
+				out[y * ow + x] = {u8(sum[0] / n), u8(sum[1] / n), u8(sum[2] / n), u8(sum[3] / n)}
+			}
+		}
+	}
+	return raster.Image{w = ow, h = oh, pixels = out}, ""
+}
+
+// Where an image of natural size `natural` goes in `box` (object-fit,
+// centered: object-position is always 50% 50%).
+@(private)
+fit_image :: proc(fit: Object_Fit, box: Rect, natural: [2]f32) -> Rect {
+	size := [2]f32{box.w, box.h}
+	switch fit {
+	case .Fill:
+	case .Contain, .Cover, .Scale_Down:
+		k := min(box.w / natural.x, box.h / natural.y)
+		if fit == .Cover do k = max(box.w / natural.x, box.h / natural.y)
+		if fit == .Scale_Down do k = min(k, 1)
+		size = natural * k
+	case .None:
+		size = natural
+	}
+	return {box.x + (box.w - size.x) / 2, box.y + (box.h - size.y) / 2, size.x, size.y}
+}
+
+// Content size of an image along `axis`: its natural width (or the width its
+// definite height implies), then the height that keeps its aspect ratio at
+// the width it got.
+@(private)
+measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
+	p := ui.nodes[i].image
+	if p == nil || p.w == 0 do return 0
+	s := &ui.nodes[i].style
+	edges := edge_sum(s)
+	nat := [2]f32{f32(p.w), f32(p.h)}
+	if axis == 0 {
+		if _, has_w := resolve(s.width, -1); !has_w {
+			if h, ok := resolve(s.height, -1); ok do return max(h - edges.y, 0) * nat.x / nat.y
+		}
+		return nat.x
+	}
+	return max(ui.nodes[i].rect.w - edges.x, 0) * nat.y / nat.x
+}
+
+// The image in its content box, cut to the content box with its corners
+// rounded (the border radii less the border and padding).
+@(private)
+paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	p := ui.nodes[i].image
+	if p == nil || p.w == 0 do return
+	r := ui.nodes[i].rect
+	inset := s.border_width + s.padding // top, right, bottom, left
+	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
+	if box.w <= 0 || box.h <= 0 do return
+	radii := [4]f32 {
+		max(s.radius[0] - max(inset[0], inset[3]), 0),
+		max(s.radius[1] - max(inset[0], inset[1]), 0),
+		max(s.radius[2] - max(inset[2], inset[1]), 0),
+		max(s.radius[3] - max(inset[2], inset[3]), 0),
+	}
+	dest := fit_image(s.object_fit, box, {f32(p.w), f32(p.h)})
+	append(out, Draw_Image{image = p, dest = scaled(dest, scale), mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
+}

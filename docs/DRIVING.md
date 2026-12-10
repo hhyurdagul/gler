@@ -184,7 +184,7 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   open, `up`/`down`/`home`/`end` move the highlight, `enter`/`space`
   chooses, `escape`/`tab` closes; while closed, `up`/`down`/`home`/`end`
   change its value. `click` on it opens the popup, which shows in `tree`
-  (`#lang/col[0]/button[2]` is its third option, clickable); a click
+  (`#lang/col[0]/option[2]` is its third option, clickable); a click
   elsewhere closes it.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
 
@@ -194,14 +194,17 @@ touch your system clipboard and stay deterministic.
 ### Diffs
 
 `<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,
-`disabled`, `hover`, `active`, `focus`, `checked`), `<key> class "a" → "a b"`,
+`disabled`, `hover`, `active`, `focus`, `checked`, `broken`),
+`<key> class "a" → "a b"`,
 `<key> scroll x,y → x,y`, `<key> rect [x,y wxh] → [...]`,
 `added <node line>`, `removed <key>`. `<key>` is `#id`, or a path such as
 `#list/row[2]` for nodes without an id. `hover`/`active` are reported on
 the deepest node only. Scrolling is one `scroll` line: nodes that only moved
 because an ancestor scrolled get no `rect` line (only `+clipped`/`-clipped`
 when they leave or enter the view). Caret and selection moves are not
-diffed; `tree` shows them.
+diffed; `tree` shows them. An image's line shows its source
+(`image #logo src="logo.png" [...]`) and `broken` when it could not be
+loaded (it is then 0×0); a changed source diffs as `text`.
 
 ### Scrolling in `tree`
 

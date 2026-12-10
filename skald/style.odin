@@ -69,6 +69,7 @@ Prop :: enum u8 {
 	Bottom,
 	Left,
 	Z_Index,
+	Object_Fit,
 }
 
 PROP_NAMES := [Prop]string {
@@ -135,6 +136,7 @@ PROP_NAMES := [Prop]string {
 	.Bottom                     = "bottom",
 	.Left                       = "left",
 	.Z_Index                    = "z-index",
+	.Object_Fit                 = "object-fit",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-radius", "flex", "gap", "background", "outline", "overflow", "scrollbar-color", "inset"}
@@ -259,6 +261,14 @@ OVERFLOW_WRAP_OPTIONS := []Keyword_Option {
 	{"normal", u8(Overflow_Wrap.Normal)},
 	{"break-word", u8(Overflow_Wrap.Break_Word)},
 	{"anywhere", u8(Overflow_Wrap.Anywhere)},
+}
+@(private)
+OBJECT_FIT_OPTIONS := []Keyword_Option {
+	{"fill", u8(Object_Fit.Fill)},
+	{"contain", u8(Object_Fit.Contain)},
+	{"cover", u8(Object_Fit.Cover)},
+	{"none", u8(Object_Fit.None)},
+	{"scale-down", u8(Object_Fit.Scale_Down)},
 }
 @(private)
 CURSOR_OPTIONS := []Keyword_Option {
@@ -501,6 +511,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
 	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
 	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
+	case .Object_Fit:      v, err = parse_keyword(c, name, OBJECT_FIT_OPTIONS)
 	case .Cursor:          v, err = parse_keyword(c, name, CURSOR_OPTIONS)
 	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
 	case .Top, .Right, .Bottom, .Left:
@@ -1016,6 +1027,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .White_Space:                s.white_space = White_Space(v.(Keyword))
 	case .Overflow_Wrap:              s.overflow_wrap = Overflow_Wrap(v.(Keyword))
 	case .Cursor:                     s.cursor = Cursor(v.(Keyword))
+	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
@@ -1123,5 +1135,6 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Bottom:                     dst.inset[2] = src.inset[2]
 	case .Left:                       dst.inset[3] = src.inset[3]
 	case .Z_Index:                    dst.z_index, dst.has_z = src.z_index, src.has_z
+	case .Object_Fit:                 dst.object_fit = src.object_fit
 	}
 }

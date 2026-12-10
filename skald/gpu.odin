@@ -22,6 +22,7 @@ NO_CLIP :: [4]f32{-1e9, -1e9, 1e9, 1e9}
 
 GPU_KIND_BOX :: u32(0)
 GPU_KIND_GLYPH :: u32(1)
+GPU_KIND_IMAGE :: u32(2)
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl.
 Gpu_Instance :: struct {
@@ -43,8 +44,15 @@ Atlas_Upload :: struct {
 	data:       []u8,
 }
 
-// Shelf packer for glyph masks; slots are keyed by the mask's address, which
-// is stable for the life of the glyph cache.
+// An image (premultiplied RGBA8) to copy into the image atlas.
+Image_Upload :: struct {
+	x, y, w, h: i32,
+	data:       [][4]u8,
+}
+
+// Shelf packer for glyph masks and for images; slots are keyed by the
+// pixels' address, stable while the glyph cache or the image lives (a
+// replaced image has new pixels, so it is uploaded again).
 Glyph_Atlas :: struct {
 	x, y, row_h: i32,
 	slots:       map[rawptr][2]i32,
@@ -71,20 +79,25 @@ atlas_place :: proc(a: ^Glyph_Atlas, w, h: i32) -> ([2]i32, bool) {
 	return pos, true
 }
 
-// Converts a draw list into instances and the atlas uploads they need. If the
-// atlas fills up it is reset once and the whole frame is rebuilt.
+// Converts a draw list into instances and the atlas uploads they need. If an
+// atlas fills up both are reset once and the whole frame is rebuilt; images
+// that still do not fit are left out.
 @(private)
-build_instances :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload) {
+build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload) {
 	for attempt in 0 ..< 2 {
 		clear(out)
 		clear(uploads)
-		if attempt == 1 do atlas_reset(atlas)
-		if build_pass(draw, atlas, out, uploads) do return
+		clear(image_uploads)
+		if attempt == 1 {
+			atlas_reset(atlas)
+			atlas_reset(images)
+		}
+		if build_pass(draw, atlas, images, out, uploads, image_uploads, attempt == 1) do return
 	}
 }
 
 @(private)
-build_pass :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload) -> bool {
+build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic]Gpu_Instance, uploads: ^[dynamic]Atlas_Upload, image_uploads: ^[dynamic]Image_Upload, last: bool) -> bool {
 	clip := NO_CLIP
 	for cmd in draw {
 		switch d in cmd {
@@ -130,6 +143,38 @@ build_pass :: proc(draw: []Draw_Cmd, atlas: ^Glyph_Atlas, out: ^[dynamic]Gpu_Ins
 				fill = raster.premultiply(d.color, d.opacity),
 				clip = clip,
 				kind = GPU_KIND_GLYPH,
+			})
+		case Draw_Image:
+			img := d.image
+			if img.w == 0 || d.opacity <= 0 do continue
+			// The quad: dest within mask, out to whole pixels for the edges' ramp.
+			x0, y0 := math.floor(max(d.dest.x, d.mask.x)), math.floor(max(d.dest.y, d.mask.y))
+			x1 := math.ceil(min(d.dest.x + d.dest.w, d.mask.x + d.mask.w))
+			y1 := math.ceil(min(d.dest.y + d.dest.h, d.mask.y + d.mask.h))
+			if x1 <= x0 || y1 <= y0 do continue
+			key := raw_data(img.pixels)
+			slot, placed := images.slots[key]
+			if !placed {
+				pos, ok := atlas_place(images, i32(img.w), i32(img.h))
+				if !ok {
+					if last do continue
+					return false
+				}
+				images.slots[key] = pos
+				slot = pos
+				append(image_uploads, Image_Upload{pos.x, pos.y, i32(img.w), i32(img.h), img.pixels})
+			}
+			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, radii = d.radii})
+			o := clamp(d.opacity, 0, 1)
+			append(out, Gpu_Instance {
+				rect = {x0, y0, x1 - x0, y1 - y0},
+				radii = geo.outer_radii,
+				inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
+				inner_radii = {d.dest.x, d.dest.y, d.dest.w, d.dest.h},
+				fill = {o, o, o, o},
+				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
+				clip = clip,
+				kind = GPU_KIND_IMAGE,
 			})
 		}
 	}

@@ -2,6 +2,7 @@ package skald
 
 import "core:fmt"
 import "core:strings"
+import raster "raster"
 
 // Handle to a node. A handle to a removed node is stale; using it asserts.
 Node :: struct {
@@ -61,6 +62,7 @@ Node_Data :: struct {
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
 	options:      []string, // dropdowns
 	selected:     i32,      // dropdowns: index of the current option
+	image:        ^raster.Image, // images: owned by the UI's image table
 }
 
 root :: proc(ui: ^UI) -> Node {
@@ -113,6 +115,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
+	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, text) // the text is its source
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts over.
 		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
@@ -271,6 +274,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].action = desc.action
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
 	if desc.checked && is_checkable(desc.kind) do ui.nodes[i].flags += {.Checked}
+	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
 	if desc.kind == .Dropdown && len(desc.options) > 0 {
 		options := make([]string, len(desc.options), ui.allocator)
 		for o, k in desc.options do options[k] = clone(o, ui.allocator)

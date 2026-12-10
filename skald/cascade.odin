@@ -61,15 +61,9 @@ dropdown .options {
   border-radius: 8px;
   background-color: #ffffff;
 }
-dropdown .option {
-  padding: 6px 10px;
-  border: none;
-  border-radius: 4px;
-  background-color: transparent;
-  text-align: start;
-}
-dropdown .option.highlight, dropdown .option:hover { background-color: #e9ebef; }
-dropdown .option.selected { font-weight: 600; }
+option { padding: 6px 10px; border-radius: 4px; }
+option.highlight, option:hover { background-color: #e9ebef; }
+option.selected { font-weight: 600; }
 /* The window's title bar (titlebar.odin): on the app's own background, in
    its text color, so it matches any theme without app CSS. */
 #titlebar {
@@ -134,7 +128,7 @@ Compiled_Decl :: struct {
 }
 
 @(private)
-KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle, dropdown"
+KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option"
 
 // The first compound whose type selector names no element kind.
 @(private)

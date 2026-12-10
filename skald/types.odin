@@ -18,6 +18,8 @@ Kind :: enum u8 {
 	Checkbox, // a box that is checked or not, with its label
 	Toggle,   // an on/off switch, with its label
 	Dropdown, // shows its current option; opens a popup of options (a select)
+	Image,    // a PNG or JPEG
+	Option,   // an option in an open dropdown's popup
 }
 
 KIND_NAMES := [Kind]string {
@@ -31,6 +33,8 @@ KIND_NAMES := [Kind]string {
 	.Checkbox = "checkbox",
 	.Toggle   = "toggle",
 	.Dropdown = "dropdown",
+	.Image    = "image",
+	.Option   = "option",
 }
 
 // Text fields: the user edits their text.
@@ -54,7 +58,7 @@ is_control :: #force_inline proc(k: Kind) -> bool {
 // Nodes that show their `text` (a field shows its value).
 @(private)
 shows_text :: #force_inline proc(k: Kind) -> bool {
-	return k == .Text || k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown
+	return k == .Text || k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Option
 }
 
 Length_Unit :: enum u8 {
@@ -130,6 +134,15 @@ Overflow_Wrap :: enum u8 {
 	Normal,     // no: it overflows
 	Break_Word, // yes, when nothing else fits; does not lower the minimum width
 	Anywhere,   // yes, and the minimum width is one character
+}
+
+// How an image fills its content box (CSS `object-fit`), centered.
+Object_Fit :: enum u8 {
+	Fill,       // stretched to the box (the initial value)
+	Contain,    // as large as fits, aspect kept
+	Cover,      // covers the box, aspect kept, the rest cut off
+	None,       // natural size
+	Scale_Down, // none or contain, whichever is smaller
 }
 
 // Mouse cursor over a node (CSS `cursor`). Auto: text over fields and
@@ -232,4 +245,5 @@ Style :: struct {
 	inset:            [4]Length, // top, right, bottom, left (Auto = auto)
 	z_index:          i32,
 	has_z:            bool,      // z-index is not auto
+	object_fit:       Object_Fit,
 }

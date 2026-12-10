@@ -1,0 +1,119 @@
+package skald_tests
+
+import "core:log"
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// A w x h PNG: left half red, right half blue.
+@(private = "file")
+halves_png :: proc(w, h: int) -> []byte {
+	c := raster.make_canvas(w, h, {0, 0, 255, 255}, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w / 2 do c.pixels[y * w + x] = {255, 0, 0, 255}
+	data, ok := raster.encode_png(&c, context.temp_allocator)
+	assert(ok)
+	return data
+}
+
+RED :: [4]u8{255, 0, 0, 255}
+BLUE :: [4]u8{0, 0, 255, 255}
+
+@(test)
+image_sizes_and_fits :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start; gap: 0 }
+#wide { width: 80px }
+#short { height: 10px }
+.box { width: 80px; height: 80px }
+#contain { object-fit: contain }
+#cover { object-fit: cover }
+`, {400, 400})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_image(ui, "halves", halves_png(40, 20)), "")
+	testing.expect_value(t, sk.add_image(ui, "junk", {1, 2, 3}) != "", true)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.image("halves", id = "natural"),
+		sk.image("halves", id = "wide"),
+		sk.image("halves", id = "short"),
+		sk.image("halves", id = "contain", class = "box"),
+		sk.image("halves", id = "cover", class = "box"),
+	}))
+	sk.update(ui)
+	// Natural size; a set width or height scales the other by the aspect ratio.
+	expect_rect(t, ui, "natural", {0, 0, 40, 20})
+	expect_rect(t, ui, "wide", {0, 20, 80, 40})
+	expect_rect(t, ui, "short", {0, 60, 20, 10})
+	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "wide")), [2]int{40, 20})
+
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	at :: proc(c: ^raster.Canvas, r: sk.Rect, x, y: f32) -> [4]u8 {
+		return raster.pixel(c, int(r.x + x), int(r.y + y))
+	}
+	n := sk.rect(ui, sk.find(ui, "natural"))
+	testing.expect_value(t, at(&canvas, n, 5, 10), RED)
+	testing.expect_value(t, at(&canvas, n, 35, 10), BLUE)
+	// contain: 80x40 in the middle of the 80x80 box, white above and below.
+	c := sk.rect(ui, sk.find(ui, "contain"))
+	testing.expect_value(t, at(&canvas, c, 40, 10), WHITE)
+	testing.expect_value(t, at(&canvas, c, 10, 40), RED)
+	testing.expect_value(t, at(&canvas, c, 40, 70), WHITE)
+	// cover: 160x80, its middle shows; the box's edges are red and blue, no white.
+	v := sk.rect(ui, sk.find(ui, "cover"))
+	testing.expect_value(t, at(&canvas, v, 2, 2), RED)
+	testing.expect_value(t, at(&canvas, v, 77, 77), BLUE)
+}
+
+@(test)
+image_broken_until_added :: proc(t: ^testing.T) {
+	ui := new_ui(`#wrap { align-items: flex-start }`, {200, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "wrap", children = {sk.image("not-there.png", id = "pic")}))
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `image #pic src="not-there.png" broken [0,0 0x0]`), "%s", tree)
+	// Registering the name fixes the nodes that use it.
+	testing.expect_value(t, sk.add_image(ui, "not-there.png", halves_png(10, 6)), "")
+	tree = sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `image #pic src="not-there.png" [0,0 10x6]`), "%s", tree)
+	// Larger than MAX_IMAGE_SIDE: scaled down by a whole factor when loaded.
+	testing.expect_value(t, sk.add_image(ui, "huge", halves_png(sk.MAX_IMAGE_SIDE * 2 + 2, 6)), "")
+	sk.set_text(ui, sk.find(ui, "pic"), "huge")
+	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "pic")), [2]int{(sk.MAX_IMAGE_SIDE * 2 + 2) / 3, 2})
+}
+
+// Same pixels from the GPU as from the CPU rasterizer: scaled (bilinear),
+// rounded, contained, covered, translucent. Skipped without a GPU adapter.
+@(test)
+image_gpu_matches_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { padding: 7px; gap: 6px; align-items: flex-start; background: #fafafa }
+#big { width: 123px; border-radius: 18px }
+.box { width: 70px; height: 50px; background: #ddeeff; padding: 3px; border: 2px solid #333; border-radius: 12px }
+#contain { object-fit: contain }
+#cover { object-fit: cover; opacity: 0.6 }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.add_image(ui, "halves", halves_png(9, 5))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.image("halves", id = "big"),
+		sk.image("halves", id = "contain", class = "box"),
+		sk.image("halves", id = "cover", class = "box"),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		log.info("no GPU adapter; skipping")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	worst, spot := 0, 0
+	for p, k in cpu.pixels {
+		for ch in 0 ..< 4 {
+			if d := abs(int(p[ch]) - int(gpu.pixels[k][ch])); d > worst do worst, spot = d, k
+		}
+	}
+	// Filtering hardware weighs texels with 8-bit fractions: a level or two of drift.
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", spot % cpu.w, spot / cpu.w, worst, cpu.pixels[spot], gpu.pixels[spot])
+}

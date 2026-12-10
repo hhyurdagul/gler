@@ -134,6 +134,61 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 	}
 }
 
+// Decoded image: premultiplied RGBA8, row-major, top-left origin.
+Image :: struct {
+	w, h:   int,
+	pixels: [][4]u8,
+}
+
+// Draws `img` stretched over `dest`, inside the rounded box `mask` (radii
+// clamped like a box's), times `opacity`. Bilinear between pixel centers,
+// edges clamped; the GPU shader samples the same way.
+draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: [4]f32, opacity: f32) {
+	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 do return
+	rad := clamp_radii(radii, mask.w, mask.h)
+	cx0, cy0, cx1, cy1 := drawable(c)
+	x0 := max(int(math.floor(max(dest.x, mask.x))), cx0)
+	y0 := max(int(math.floor(max(dest.y, mask.y))), cy0)
+	x1 := min(int(math.ceil(min(dest.x + dest.w, mask.x + mask.w))), cx1)
+	y1 := min(int(math.ceil(min(dest.y + dest.h, mask.y + mask.h))), cy1)
+	iw, ih := f32(img.w), f32(img.h)
+	sx, sy := iw / dest.w, ih / dest.h
+	o := clamp(opacity, 0, 1) / 255
+	for y in y0 ..< y1 {
+		py := f32(y) + 0.5
+		v := clamp((py - dest.y) * sy, 0.5, ih - 0.5) - 0.5
+		for x in x0 ..< x1 {
+			px := f32(x) + 0.5
+			cov := coverage(mask, rad, px, py) * coverage(dest, {}, px, py)
+			if cov <= 0 do continue
+			u := clamp((px - dest.x) * sx, 0.5, iw - 0.5) - 0.5
+			src := sample(img, u, v) * o
+			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, cov)
+		}
+	}
+}
+
+// Bilinear sample at image coordinates (u, v), pixel centers at integers.
+@(private)
+sample :: #force_inline proc(img: ^Image, u, v: f32) -> [4]f32 {
+	ux, vy := math.floor(u), math.floor(v)
+	fx, fy := u - ux, v - vy
+	x0, y0 := int(ux), int(vy)
+	x1, y1 := min(x0 + 1, img.w - 1), min(y0 + 1, img.h - 1)
+	p00 := to_f32(img.pixels[y0 * img.w + x0])
+	p10 := to_f32(img.pixels[y0 * img.w + x1])
+	p01 := to_f32(img.pixels[y1 * img.w + x0])
+	p11 := to_f32(img.pixels[y1 * img.w + x1])
+	top := p00 + (p10 - p00) * fx
+	bottom := p01 + (p11 - p01) * fx
+	return top + (bottom - top) * fy
+}
+
+@(private)
+to_f32 :: #force_inline proc(p: [4]u8) -> [4]f32 {
+	return {f32(p[0]), f32(p[1]), f32(p[2]), f32(p[3])}
+}
+
 // Copies `r` (in pixels, clipped to the canvas) into a new canvas.
 crop :: proc(c: ^Canvas, r: Rect, allocator := context.allocator) -> Canvas {
 	x0 := clamp(int(math.floor(r.x)), 0, c.w)

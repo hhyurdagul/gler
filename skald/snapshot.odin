@@ -33,6 +33,7 @@ Snap_State :: enum u8 {
 	Active,
 	Focus,
 	Checked,
+	Broken, // an image that could not be loaded
 }
 Snap_States :: bit_set[Snap_State; u8]
 
@@ -44,6 +45,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Active   = "active",
 	.Focus    = "focus",
 	.Checked  = "checked",
+	.Broken   = "broken",
 }
 
 // Captures the tree after bringing it up to date.
@@ -68,6 +70,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Active in flags && .Active not_in child_flags do states += {.Active}
 	if .Focus in flags do states += {.Focus}
 	if .Checked in flags do states += {.Checked}
+	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
 		if v := visible_rect(ui, i); v.w <= 0 || v.h <= 0 do states += {.Clipped}
@@ -221,6 +224,7 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 		strings.write_string(b, c)
 	}
 	if shows_text(n.kind) do fmt.sbprintf(b, " %q", n.text)
+	if n.kind == .Image do fmt.sbprintf(b, " src=%q", n.text)
 	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
 	for s in n.states {
 		strings.write_byte(b, ' ')

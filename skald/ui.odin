@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem"
 import "core:os"
 import "core:time"
+import raster "raster"
 
 // Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
 SKALD_CONTROL :: #config(SKALD_CONTROL, true)
@@ -76,6 +77,7 @@ UI :: struct {
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
 	open_dropdown:  u32, // the dropdown whose popup is open, 0 = none
+	images:         map[string]^raster.Image, // image.odin: by name or path
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
@@ -187,6 +189,7 @@ destroy :: proc(ui: ^UI) {
 	for &s in ui.sheets do sheet_destroy(&s)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
+	images_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)

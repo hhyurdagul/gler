@@ -60,21 +60,35 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
-  `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`. CSS type
-  selectors use the lowercase kind name.
+  `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
+  `Option` (built by Skald inside an open dropdown). CSS type selectors use
+  the lowercase kind name.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
-  `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`;
+  `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`;
   `mount`/`add` turn them into nodes. Slice literals for children live on
   the caller's stack only for the duration of the call.
+- **Images** (`image.odin`): `image(src)` takes a name registered with
+  `add_image(ui, name, bytes)` (PNG or JPEG bytes, e.g. `#load`ed), else a
+  file path, loaded once into a table owned by the UI (pixels premultiplied
+  RGBA8; images over 2048 px a side are box-filtered down by a whole factor
+  so they fit the GPU atlas). `add_image` on a used name replaces the pixels
+  in place, so its nodes update; a source that cannot load leaves the node
+  `broken` (0×0). Both renderers sample bilinearly between pixel centers;
+  there are no mipmaps, so shrinking by more than 2× aliases. The GPU packs
+  images into one RGBA atlas (created at the first image), so a frame stays
+  one instanced draw; images that do not fit even after a reset are left
+  out of that frame.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label, filled with an opaque
   `accent-color` when checked.
 - **Dropdowns** (`dropdown.odin`): `dropdown(options, selected)`;
   `selected_index`/`set_selected`, `get_text` for the option. Opening one
-  builds its popup as real child nodes (flagged `Popup`), so CSS styles them,
-  `tree` shows them and clicks reach them; layout places the popup with
-  its own rule (below, or above when only there it fits) instead of insets.
+  builds its popup as real child nodes (flagged `Popup`): `option` nodes,
+  their own kind so an app's `button` rules cannot restyle them. CSS styles
+  them, `tree` shows them and clicks reach them; layout places the popup
+  with its own rule (below, or above when only there it fits) instead of
+  insets.
   Popup nodes take no focus: the dropdown keeps it, and moving focus or
   pressing outside closes the popup. Leaf nodes measure and place their
   out-of-flow children for this.

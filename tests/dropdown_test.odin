@@ -13,12 +13,12 @@ dropdown_by_mouse_keyboard_and_command :: proc(t: ^testing.T) {
 expect #lang "English"
 click #lang
 expect "#lang .options"
-click "#lang/col[0]/button[2]"
+click "#lang/col[0]/option[2]"
 expect #lang "Français"
 key down
 expect #lang "Türkçe"
 key space
-expect "#lang .option.highlight" "Türkçe"
+expect "#lang option.highlight" "Türkçe"
 key up up enter
 expect #lang "Deutsch"
 key space
@@ -47,6 +47,7 @@ dropdown_popup_escapes_and_flips :: proc(t: ^testing.T) {
 	ui := new_ui(`
 #list { height: 60px; overflow: auto; margin-top: 150px; flex-shrink: 0 }
 #spacer { height: 400px }
+button { padding: 40px }
 `, {300, 500})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {
@@ -59,7 +60,9 @@ dropdown_popup_escapes_and_flips :: proc(t: ^testing.T) {
 	r := sk.rect(ui, lang)
 	popup, ok := sk.node_at(ui, {r.x + 10, r.y + r.h + 20})
 	// Below the dropdown, outside #list's 60px box, and still hit: not clipped.
-	testing.expect(t, ok && sk.has_class(ui, popup, "option"))
+	testing.expect(t, ok && sk.node_kind(ui, popup) == .Option)
+	// Options are not buttons: the app's `button` rule leaves them alone.
+	testing.expect(t, sk.rect(ui, popup).h < 40)
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, !strings.contains(tree, `"Türkçe" clipped`), "%s", tree)
 
@@ -70,5 +73,5 @@ dropdown_popup_escapes_and_flips :: proc(t: ^testing.T) {
 	sk.update(ui)
 	r = sk.rect(ui, lang)
 	above, found := sk.node_at(ui, {r.x + 10, r.y - 10})
-	testing.expect(t, found && sk.has_class(ui, above, "option"))
+	testing.expect(t, found && sk.node_kind(ui, above) == .Option)
 }

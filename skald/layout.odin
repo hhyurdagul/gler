@@ -169,6 +169,10 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	offset := label_offset(ui, i)
 	if axis == 0 {
 		if is_field(kind) do return 0, 0 // the value scrolls inside; it never widens the box
+		if kind == .Image {
+			w := measure_image(ui, i, 0)
+			return w, w
+		}
 		if kind == .Dropdown {
 			// As wide as its widest option, so choosing one does not move things.
 			w: f32
@@ -181,6 +185,10 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		w, min_w: f32
 		if ui.nodes[i].text != "" || !is_checkable(kind) do w, min_w = text_widths(ui, ui.nodes[i].text, s)
 		return w + offset, min_w + offset
+	}
+	if kind == .Image {
+		h := measure_image(ui, i, 1)
+		return h, h
 	}
 	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x - offset)
 	if is_field(kind) {

@@ -34,10 +34,20 @@ Draw_Clip :: struct {
 	on:   bool,
 }
 
+// An image stretched over `dest`, drawn inside the rounded box `mask`.
+Draw_Image :: struct {
+	image:   ^raster.Image, // owned by the UI's image table; stable while it lives
+	dest:    Rect,
+	mask:    Rect,
+	radii:   [4]f32,
+	opacity: f32,
+}
+
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,
 	Draw_Clip,
+	Draw_Image,
 }
 
 // Builds the draw list for the laid-out tree at `scale` physical px per logical px.
@@ -94,7 +104,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 
 	switch ui.nodes[i].kind {
-	case .Text, .Button:
+	case .Text, .Button, .Option:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Input:
@@ -108,6 +118,8 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Dropdown:
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 		paint_chevron(ui, i, &s, opacity, scale, out)
+	case .Image:
+		paint_image(ui, i, &s, opacity, scale, out)
 	}
 
 	if i == ui.root {
@@ -369,6 +381,8 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 			})
 		case Draw_Glyph:
 			raster.blend_mask(&canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
+		case Draw_Image:
+			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity)
 		case Draw_Clip:
 			if d.on {
 				raster.set_clip(&canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})

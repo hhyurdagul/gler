@@ -71,7 +71,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 	if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
 		issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 	}
-	if (kind == .Text || kind == .Button) && ui.nodes[i].text != "" {
+	if (kind == .Text || kind == .Button || kind == .Option) && ui.nodes[i].text != "" {
 		c := input_content(ui, i)
 		need := ui.nodes[i].text_size
 		if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
@@ -83,7 +83,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 			issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
 		}
 	}
-	has_text := (kind == .Text || kind == .Button || is_checkable(kind)) && ui.nodes[i].text != "" || is_field(kind) && (ui.nodes[i].text != "" || ui.nodes[i].placeholder != "")
+	has_text := shows_text(kind) && ui.nodes[i].text != "" || is_field(kind) && ui.nodes[i].placeholder != ""
 	if has_text && !disabled && visible {
 		fg, bg := effective_colors(ui, i)
 		ratio := contrast_ratio(fg, bg)

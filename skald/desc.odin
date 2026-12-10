@@ -72,3 +72,10 @@ toggle :: proc(label: string, on := false, id := "", class := "", disabled := fa
 dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false) -> Desc {
 	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled}
 }
+
+// An image: `src` names one given to `add_image`, else a PNG or JPEG file
+// (loaded once). Its natural size is its pixel size; set `width` or
+// `height` in CSS to scale it (the other follows the aspect ratio).
+image :: proc(src: string, id := "", class := "") -> Desc {
+	return Desc{kind = .Image, id = id, class = class, text = src}
+}

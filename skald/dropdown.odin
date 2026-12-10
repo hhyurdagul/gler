@@ -4,18 +4,20 @@ import "core:fmt"
 import "core:math"
 
 // Dropdown (a select): shows its current option; opening it builds a popup
-// as its child, `col .options` holding a `button .option` per option (the
-// current one also `.selected`, the keyboard's one `.highlight`), placed like
-// a fixed layer right below it (above when there is no room), so it escapes
-// scroll containers. The popup's nodes are real: CSS styles them and agents
-// see and click them. Choosing an option reports a Change event.
+// as its child, `col.options` holding an `option` node per option (the
+// current one with class `selected`, the keyboard's one `highlight`), placed
+// like a fixed layer right below it (above when there is no room), so it
+// escapes scroll containers. The popup's nodes are real: CSS styles them and
+// agents see and click them. Choosing an option reports a Change event.
+// Options are their own kind, like HTML's <option>: an app's `button` rules
+// do not restyle them.
 //
 // Keys: Space, Enter or Alt+Down opens; while open Up/Down move the
 // highlight, Enter or Space chooses, Escape or Tab closes; while closed
 // Up/Down/Home/End change the value directly.
 
 @(private)
-Dropdown_Choice :: distinct i64 // action type of the popup's option buttons
+Dropdown_Choice :: distinct i64 // action type of the popup's options
 
 POPUP_GAP :: 4 // px between a dropdown and its popup
 
@@ -57,8 +59,8 @@ open_dropdown :: proc(ui: ^UI, i: u32) {
 	items := make([]Desc, len(options), context.temp_allocator)
 	sel := int(ui.nodes[i].selected)
 	for o, k in options {
-		class := "option selected highlight" if k == sel else "option"
-		items[k] = Desc{kind = .Button, class = class, text = o, action = Action{type = Dropdown_Choice, value = i64(k), name = "choose"}}
+		class := "selected highlight" if k == sel else ""
+		items[k] = Desc{kind = .Option, class = class, text = o, action = Action{type = Dropdown_Choice, value = i64(k), name = "choose"}}
 	}
 	popup := build(ui, i, Desc{kind = .Col, class = "options", children = items})
 	ui.nodes[popup].flags += {.Popup}

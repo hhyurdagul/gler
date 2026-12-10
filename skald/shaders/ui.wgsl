@@ -1,4 +1,4 @@
-// Skald UI shader: one instanced quad per box or glyph, in paint order.
+// Skald UI shader: one instanced quad per box, glyph or image, in paint order.
 // Coverage math matches skald/raster (pixel-center samples, 1px ramp), and
 // colors are premultiplied, blended with (One, OneMinusSrcAlpha).
 
@@ -9,6 +9,8 @@ struct Globals {
 
 @group(0) @binding(0) var<uniform> globals: Globals;
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var images: texture_2d<f32>; // premultiplied RGBA
+@group(0) @binding(3) var image_sampler: sampler;
 
 struct In {
 	@builtin(vertex_index) vi: u32,
@@ -84,6 +86,16 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
 		let a = textureLoad(atlas, texel, 0).r;
 		return f.fill * a;
+	}
+	if (f.kind == 2u) {
+		// Image: inner = mask box (radii), inner_radii = destination rect,
+		// stroke = atlas x, y and image size. Bilinear between pixel centers,
+		// clamped to the image's own texels (like raster.draw_image).
+		let cov = coverage(f.inner, f.radii, p) * coverage(f.inner_radii, vec4f(0.0), p);
+		let size = f.stroke.zw;
+		let local = clamp((p - f.inner_radii.xy) / f.inner_radii.zw * size, vec2f(0.5), size - vec2f(0.5));
+		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
+		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov;
 	}
 	let cov_out = coverage(f.rect, f.radii, p);
 	var cov_in = cov_out;

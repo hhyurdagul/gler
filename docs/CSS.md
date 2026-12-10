@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`, `option` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -120,6 +120,7 @@ fallback is reported once and the declaration is skipped.
 | `z-index` | `auto` \| integer | Paint and hit order of positioned boxes (see Positioning) |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
+| `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
 
 ## Layout model
 
@@ -163,15 +164,26 @@ pushing its parent past the window: `#list { flex: 1; overflow: auto }`.
 
 ## Dropdowns
 
-An open dropdown's popup is its child `col.options`, holding one
-`button.option` per option; the current one also has `.selected`, the
-keyboard's one `.highlight`. Style them like any nodes
-(`dropdown .option.highlight { ... }`). Skald places the popup below the
+An open dropdown's popup is its child `col.options`, holding one `option`
+node per option (its own kind, like HTML's `<option>`, so `button` rules do
+not reach it); the current one has class `selected`, the keyboard's one
+`highlight`. Style them like any nodes (`#lang option.highlight { ... }`).
+Skald places the popup below the
 dropdown (above when only there it fits), at least as wide, in the window;
 its `max-height` bounds it and the UA sheet makes it `position: fixed`
 (keep it so: that is how it escapes scroll containers) with `z-index: 1000`.
 The chevron sits in the right padding (28px by default), in the text color
 at 60% alpha.
+
+## Images
+
+An image's natural size is its pixel size (1 image pixel = 1 logical px).
+With only `width` or only `height` set, the other follows the aspect ratio;
+stretched by `align-items: stretch`, its main size follows from the cross
+size the same way. Like CSS replaced elements, flex never shrinks it below
+its width. The picture is cut to the content box with the corners rounded
+by `border-radius` (less the border and padding): a radius of half the
+size makes a circle.
 
 ## Not yet supported
 

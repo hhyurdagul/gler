@@ -17,6 +17,10 @@ expect "#item-2 .label" "Write the docs"
 expect #count "2 items"
 
 key tab
+expect "#item-1 .done:focus-visible"
+key space
+expect "#item-1.completed"
+key tab
 expect "#item-1 .remove:focus-visible"
 screenshot keyboard-focus
 key enter
@@ -34,6 +38,15 @@ expect #add:disabled
 fill #entry "Write the docs for wrapping text, text areas and everything else that changed today"
 key enter
 screenshot wrapped
+
+# Mark one done; the filter shows done items only, then all again.
+click "#item-2 .done"
+choose #filter "Done"
+expect "#item-3.filtered"
+click #filter
+screenshot filter
+key escape
+choose #filter "All"
 
 check
 

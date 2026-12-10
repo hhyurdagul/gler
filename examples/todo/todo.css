@@ -71,3 +71,17 @@ button.remove {
 button.remove:hover { color: var(--fg); }
 
 #count { color: var(--muted); }
+
+.item .done { padding: 4px; } /* 24x24 target around the 16px box */
+.item.completed .label { color: var(--muted); }
+.item.filtered { display: none; }
+
+#footer { align-items: center; justify-content: space-between; }
+#filter {
+  background: var(--surface);
+  border-color: var(--border);
+  color: var(--fg);
+}
+#filter:hover { border-color: var(--muted); }
+#filter .options { background: var(--surface); border-color: var(--border); }
+option.highlight, option:hover { background: var(--surface-hover); }
