@@ -660,6 +660,12 @@ device arrives).
   clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
   calls it (`shape_kbts_web.odin` declares the foreign procs), so text
   shapes identically on the desktop and the web.
+- Size: `make web` links with `-o:size`, then `wasm-opt -Oz` (binaryen)
+  shrinks each module and strips its names, producers and target-features
+  sections (it reads the features before dropping them). An example is
+  about 3.2 MB raw, 1.27 MB gzip, 0.91 MB brotli; the three embedded Inter
+  weights are about 0.9 MB of that raw (their TrueType hinting removed, as
+  stb_truetype never runs it).
 - Input: mouse on the canvas, keys on the page (`KeyboardEvent.code` for
   keys; Cmd works as Ctrl). Text comes through a transparent textarea
   `skald.js` keeps at the focused field's caret (`skald_ime`, synced from

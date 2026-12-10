@@ -56,6 +56,7 @@ web: $(KBTS_WASM)
 	$(ODIN) build examples/counter -out:$(WEB)/counter.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
+	for w in counter todo widgets; do wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c
 	@mkdir -p $(dir $@)

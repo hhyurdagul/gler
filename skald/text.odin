@@ -4,6 +4,11 @@ import "core:strings"
 import stbtt "vendor:stb/truetype"
 import kbts "vendor:kb_text_shape"
 
+// The bundled Inter weights carry no TrueType hinting (stb_truetype never
+// runs it) and no glyph names: `pyftsubset Inter-<w>.ttf --glyphs='*'
+// --unicodes='*' --layout-features='*' --layout-scripts='*' --name-IDs='*'
+// --name-languages='*' --notdef-outline --no-glyph-names --no-hinting
+// --legacy-kern`; outlines, metrics and layout tables are unchanged.
 @(private)
 inter_regular := #load("../assets/fonts/Inter-Regular.ttf")
 @(private)
