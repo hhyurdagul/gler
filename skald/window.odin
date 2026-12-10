@@ -27,10 +27,19 @@ Window :: struct {
 @(private)
 window_open :: proc(ui: ^UI) -> string {
 	w := &ui.window
+	// SDL picks X11 (Xwayland) over Wayland when the compositor lacks
+	// wp_fifo_v1, to protect GL/Vulkan FIFO frame pacing; our wgpu surface
+	// presents in Mailbox mode, so native Wayland is the better choice. A
+	// user's SDL_VIDEO_DRIVER still wins (env beats a normal-priority hint).
+	SDL.SetHint(SDL.HINT_VIDEO_DRIVER, "wayland,x11,cocoa,windows")
 	if !SDL.Init({.VIDEO}) do return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
-	w.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN})
+	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}
+	if ui.config.titlebar != .System do flags += {.BORDERLESS}
+	w.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
 	if w.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	// Borderless: our bar moves the window, our edges resize it.
+	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.handle, window_hit_test, ui)
 	w.wake_event = SDL.RegisterEvents(1)
 
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {

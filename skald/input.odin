@@ -56,6 +56,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
+	if in_titlebar(ui, target) do return // window chrome: focus and selections stay
 	if target != ui.selected do clear_text_selection(ui)
 	switch {
 	case target != 0 && focusable(ui, target):
@@ -83,7 +84,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	ui.pressed = 0
 	set_state_chain(ui, .Active, 0)
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
-		append(&ui.events, Event{kind = .Action, node = handle(ui, target), action = ui.nodes[target].action})
+		emit_action(ui, target)
 	}
 }
 
@@ -104,13 +105,23 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		return
 	}
 	if f != 0 && ui.nodes[f].kind == .Button && mods == {} && (key == .Enter || key == .Space) {
-		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil {
-			append(&ui.events, Event{kind = .Action, node = handle(ui, f), action = ui.nodes[f].action})
-		}
+		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f)
 		return
 	}
 	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
+}
+
+// A button's action: an Action event for the app, except the title bar's
+// buttons, which Skald handles itself.
+@(private)
+emit_action :: proc(ui: ^UI, i: u32) {
+	a := ui.nodes[i].action
+	if a.type == Window_Button {
+		window_button(ui, Window_Button(a.value))
+		return
+	}
+	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a})
 }
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if

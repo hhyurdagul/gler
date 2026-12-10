@@ -12,7 +12,11 @@ semantics. Anything not listed here is reported as an error with its
 - `sk.remove_stylesheet(ui, name)`, `sk.style_errors(ui)`.
 - The built-in sheet `skald:ua` comes first (see `UA_STYLESHEET` in
   `skald/cascade.odin`): Inter 14px on white, a default button and input
-  look, and a blue focus ring for buttons focused from the keyboard.
+  look, a blue focus ring for buttons focused from the keyboard, and the
+  window's title bar (`#titlebar`, `#window-title`, `#window-minimize`,
+  `#window-maximize`, `#window-close`; transparent, in the inherited text
+  color). Restyle the bar with id selectors: `#titlebar { background: … }`,
+  `#titlebar button:hover { … }`.
 - Fonts must be added (`sk.add_font`) before sheets that name them.
 - **Hot reload** (debug builds, `-define:SKALD_HOT_RELOAD=true|false` to
   override): when the file `name` sits next to the source file that calls

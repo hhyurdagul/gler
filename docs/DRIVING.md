@@ -19,8 +19,13 @@ file or a pipe).
 Without options the app opens its window and its socket. `sk.create` reads
 these options from the command line; set `Config.ignore_args` to keep
 `os.args` to yourself. Programs and tests can set `Config.headless`,
-`Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`
-or `Config.gpu` instead.
+`Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`,
+`Config.gpu` or `Config.titlebar` instead.
+
+A window app's tree starts with its title bar (`row #titlebar`, then the
+app's nodes): `click #window-close` closes the app, `#window-maximize`
+toggles maximize, `#window-minimize` minimizes. Headless apps and `run`
+have no title bar, so their trees and screenshots start with the app.
 
 ## Control socket
 

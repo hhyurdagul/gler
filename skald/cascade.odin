@@ -38,6 +38,40 @@ input {
 input:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
 input:placeholder-shown { color: #6b7079; }
 input:disabled { opacity: 0.5; }
+/* The window's title bar (titlebar.odin): on the app's own background, in
+   its text color, so it matches any theme without app CSS. */
+#titlebar {
+  flex-shrink: 0;
+  height: 34px;
+  align-items: center;
+  padding-left: 12px;
+  border-bottom-width: 1px;
+  border-style: solid;
+  border-color: rgba(128, 128, 128, 0.2);
+  user-select: none;
+}
+#window-title { flex: 1; font-size: 13px; font-weight: 600; color: inherit; opacity: 0.85; }
+/* Every box property app rules for 'button' might set, reset here (an id
+   in the selector outranks them). */
+#titlebar button {
+  width: 46px;
+  height: 33px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background-color: transparent;
+  color: inherit;
+  font-size: 16px;
+  font-weight: 400;
+  opacity: 0.8;
+}
+#titlebar button:hover { background-color: rgba(128, 128, 128, 0.2); opacity: 1; }
+#titlebar button:active { background-color: rgba(128, 128, 128, 0.3); }
+#titlebar #window-close:hover { background-color: #e81123; color: #ffffff; }
+#titlebar #window-close:active { background-color: #c50f1f; color: #ffffff; }
 `
 
 Style_Error :: struct {

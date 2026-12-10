@@ -18,10 +18,12 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          run the commands in FILE, or piped on stdin, without a
                          window, then exit (status 1 if one fails); screenshots
                          go to DIR (default screenshots/<file name>)
-  APP [--no-control | --control PATH] [--gpu low|high]
+  APP [--no-control | --control PATH] [--gpu low|high] [--titlebar skald|system|none]
                          run the app with its window; it accepts commands on
                          its control socket unless --no-control; --gpu picks
-                         the GPU: low = integrated (default), high = discrete
+                         the GPU: low = integrated (default), high = discrete;
+                         --titlebar: Skald's own bar (default), the system's
+                         decorations, or none (tiling window managers)
   APP ctl [--pid N | --control PATH] [--json] COMMAND...
                          send one command to the running app and print the reply
   APP ctl [--pid N | --control PATH] --file FILE
@@ -59,8 +61,8 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	case "--headless": mode = .Headless
 	case "run":        mode = .Run
 	case:
-		// A normal run (with the window); only --control PATH, --no-control and
-		// --gpu are ours.
+		// A normal run (with the window); only --control PATH, --no-control,
+		// --gpu and --titlebar are ours.
 		for a, i in args {
 			next := args[i + 1] if i + 1 < len(args) else ""
 			switch a {
@@ -78,6 +80,13 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 				case "low":  cfg.gpu = .Low_Power
 				case "high": cfg.gpu = .High_Performance
 				case:        usage_exit(fmt.tprintf("--gpu needs 'low' or 'high', got '%s'", next))
+				}
+			case "--titlebar":
+				switch next {
+				case "skald":  cfg.titlebar = .Skald
+				case "system": cfg.titlebar = .System
+				case "none":   cfg.titlebar = .None
+				case:          usage_exit(fmt.tprintf("--titlebar needs 'skald', 'system' or 'none', got '%s'", next))
 				}
 			}
 		}

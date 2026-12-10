@@ -79,6 +79,18 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
   has the last word). The control socket works with the window open: a
   helper thread waits on the sockets and wakes the event loop; commands run
   on the main thread.
+- **Title bar** (`titlebar.odin`): the window is borderless and Skald draws
+  its own bar, as Tern does: `row #titlebar` with `#window-title` and the
+  buttons `#window-minimize`, `#window-maximize`, `#window-close`, built as
+  the root's first child when the window opens (headless and `run` have
+  none). UA rules give it the app's background and text color; app CSS can
+  restyle it. Its buttons are handled by Skald (never Action events), take
+  no focus and are skipped by Tab. SDL's hit test makes the bar drag the
+  window and the 6 px edges resize it, natively on every platform.
+  `Config.titlebar` / `--titlebar`: `skald` (default), `system` (platform
+  decorations), `none`. On Linux SDL is asked for Wayland first: by itself
+  it picks Xwayland on compositors without `wp_fifo_v1` (niri), which only
+  matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
   with a real mouse. A `click` command calls the same `click`.

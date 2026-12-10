@@ -18,6 +18,7 @@ Config :: struct {
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
 	quiet:         bool,   // don't print stylesheet errors and status lines to stderr
 	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
+	titlebar:      Titlebar, // window decorations; zero = Skald draws the title bar
 	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
 	no_control:    bool,   // no control socket (see SKALD_CONTROL)
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, --no-control, ctl) from os.args
@@ -73,6 +74,7 @@ UI :: struct {
 	caret_on:       bool,      // the caret is in its visible phase
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
+	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
 
 	control:         Control,
 	pending:         [dynamic]Pending,
@@ -132,6 +134,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 			fmt.eprintfln("skald: cannot open a window: %s", err)
 			os.exit(1)
 		}
+		if ui.config.titlebar == .Skald do titlebar_build(ui)
 	}
 	// Window and headless apps listen on their own socket by default, so agents
 	// can drive an app they did not start (like Tern). Command runs and tests

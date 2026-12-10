@@ -33,6 +33,7 @@ focusable :: proc(ui: ^UI, i: u32) -> bool {
 	kind := ui.nodes[i].kind
 	if kind != .Button && kind != .Input do return false
 	if .Disabled in ui.nodes[i].flags do return false
+	if in_titlebar(ui, i) do return false // window chrome is mouse-only, like native title bars
 	r := ui.nodes[i].rect
 	return r.w > 0 && r.h > 0 && !hidden(ui, i)
 }
