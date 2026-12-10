@@ -70,9 +70,16 @@ fallback is reported once and the declaration is skipped.
   parent's), `rem` (the root's font size), `vw`, `vh`, `vmin`, `vmax` (1% of
   the window's width, height, smaller or larger side; a resize recomputes
   them), `%` where noted, unitless `0`.
-- Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `rgb()`/`rgba()` (comma or
-  space syntax, optional `/ alpha`), `currentcolor`, `transparent`, and all
-  148 CSS named colors (any case: `RebeccaPurple`, `lightgoldenrodyellow`).
+- Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `currentcolor`,
+  `transparent`, all 148 CSS named colors (any case: `RebeccaPurple`), and
+  the CSS Color 4 functions: `rgb()`/`rgba()` and `hsl()`/`hsla()` (comma or
+  space syntax), `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
+  `color()` (`srgb`, `srgb-linear`, `display-p3`, `xyz`, `xyz-d50`,
+  `xyz-d65`) and `color-mix()` (in `srgb`, `srgb-linear`, `lab`, `lch`,
+  `oklab`, `oklch`, `hsl`, `hwb`, `xyz*`, with hue methods), with optional
+  `/ alpha` and `none`. Colors are sRGB with 8 bits per channel:
+  out-of-gamut colors are clipped per channel. Not supported: relative
+  colors (`from`) and `currentcolor` inside `color-mix()`.
 
 ## Properties
 

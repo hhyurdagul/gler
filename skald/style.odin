@@ -1218,37 +1218,11 @@ parse_color :: proc(c: Component) -> (Value, string) {
 		}
 		return col, ""
 	case .Ident:
-		if t.text == "currentcolor" do return CURRENT_COLOR, ""
+		if strings.equal_fold(t.text, "currentcolor") do return CURRENT_COLOR, ""
 		for n in NAMED_COLORS do if strings.equal_fold(n.name, t.text) do return n.color, ""
 		return nil, fmt.tprintf("unknown color '%s'", t.text)
 	case .Function:
-		if t.text != "rgb" && t.text != "rgba" do return nil, fmt.tprintf("unsupported color function '%s()' (use rgb() or hex)", t.text)
-		vals: [4]f32 = {0, 0, 0, 1}
-		n := 0
-		for a in c.args {
-			#partial switch a.kind {
-			case .Whitespace, .Comma:
-				continue
-			case .Delim:
-				if a.text == "/" && n == 3 do continue
-				return nil, fmt.tprintf("unexpected %s in rgb()", css.token_string(a))
-			case .Number, .Percentage:
-				if n >= 4 do return nil, "too many values in rgb()"
-				v := f32(a.num)
-				if n < 3 {
-					if a.kind == .Percentage do v = v * 255 / 100
-					vals[n] = clamp(v, 0, 255)
-				} else {
-					if a.kind == .Percentage do v /= 100
-					vals[n] = clamp(v, 0, 1)
-				}
-				n += 1
-			case:
-				return nil, fmt.tprintf("unexpected %s in rgb()", css.token_string(a))
-			}
-		}
-		if n < 3 do return nil, "rgb() needs three values"
-		return Color{u8(vals[0] + 0.5), u8(vals[1] + 0.5), u8(vals[2] + 0.5), u8(vals[3] * 255 + 0.5)}, ""
+		return parse_color_function(c)
 	}
 	return nil, fmt.tprintf("invalid color %s", css.token_string(t))
 }
