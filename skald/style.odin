@@ -127,6 +127,11 @@ Prop :: enum u8 {
 	Justify_Self,
 	Box_Sizing,
 	Order,
+	Aspect_Ratio,
+	Object_Position,
+	Pointer_Events,
+	Resize,
+	Scroll_Behavior,
 }
 
 PROP_NAMES := [Prop]string {
@@ -250,26 +255,84 @@ PROP_NAMES := [Prop]string {
 	.Justify_Self               = "justify-self",
 	.Box_Sizing                 = "box-sizing",
 	.Order                      = "order",
+	.Aspect_Ratio               = "aspect-ratio",
+	.Object_Position            = "object-position",
+	.Pointer_Events             = "pointer-events",
+	.Resize                     = "resize",
+	.Scroll_Behavior            = "scroll-behavior",
 }
 
 SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
-// user-select is not inherited in CSS, but its `auto` follows a `none` parent;
-// inheriting it gives the same result for the cases Skald supports.
-INHERITED_PROPS :: bit_set[Prop]{.Color, .Font_Family, .Font_Size, .Font_Weight, .Line_Height, .Text_Align, .Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor, .Scrollbar_Thumb, .Scrollbar_Track, .Visibility, .Font_Style, .Font_Variant_Numeric, .Letter_Spacing}
-
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
 NOT_YET_SUPPORTED := [?]string {
-	"filter", "backdrop-filter", "text-shadow", "mix-blend-mode", "clip-path", "mask", "aspect-ratio", "object-position",
+	"filter", "backdrop-filter", "text-shadow", "mix-blend-mode", "clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
-	"direction", "pointer-events", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
-	"counter-increment", "resize", "scroll-snap-type", "scroll-behavior", "will-change", "isolation", "border-image",
+	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
+	"counter-increment", "scroll-snap-type", "will-change", "isolation", "border-image",
 	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
 }
 
 @(private)
 BOX_SIZING_OPTIONS := []Keyword_Option{{"border-box", u8(Box_Sizing.Border_Box)}, {"content-box", u8(Box_Sizing.Content_Box)}}
+// The SVG values act as auto on boxes.
+@(private)
+POINTER_EVENTS_OPTIONS := []Keyword_Option {
+	{"auto", u8(Pointer_Events.Auto)},
+	{"none", u8(Pointer_Events.None)},
+	{"visiblePainted", u8(Pointer_Events.Auto)},
+	{"visibleFill", u8(Pointer_Events.Auto)},
+	{"visibleStroke", u8(Pointer_Events.Auto)},
+	{"visible", u8(Pointer_Events.Auto)},
+	{"painted", u8(Pointer_Events.Auto)},
+	{"fill", u8(Pointer_Events.Auto)},
+	{"stroke", u8(Pointer_Events.Auto)},
+	{"all", u8(Pointer_Events.Auto)},
+	{"bounding-box", u8(Pointer_Events.Auto)},
+}
+// block and inline are vertical and horizontal in horizontal writing.
+@(private)
+RESIZE_OPTIONS := []Keyword_Option {
+	{"none", u8(Resize.None)},
+	{"both", u8(Resize.Both)},
+	{"horizontal", u8(Resize.Horizontal)},
+	{"vertical", u8(Resize.Vertical)},
+	{"block", u8(Resize.Vertical)},
+	{"inline", u8(Resize.Horizontal)},
+}
+@(private)
+SCROLL_BEHAVIOR_OPTIONS := []Keyword_Option{{"auto", u8(Scroll_Behavior.Auto)}, {"smooth", u8(Scroll_Behavior.Smooth)}}
+
+// `auto | <ratio> | auto && <ratio>`, a ratio being `w [/ h]` (h defaults
+// to 1; a zero side makes it auto). The value: 0 for auto, the ratio, or
+// minus it with auto.
+@(private)
+parse_aspect_ratio :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	EXPECTED :: "'aspect-ratio' takes auto, a ratio (width / height) or both"
+	auto, have_ratio := false, false
+	ratio: f32
+	for k := 0; k < len(comps); k += 1 {
+		c := comps[k]
+		if c.tok.kind == .Ident && c.tok.text == "auto" && !auto {
+			auto = true
+			continue
+		}
+		if c.tok.kind != .Number || have_ratio do return EXPECTED
+		w, h := f32(c.tok.num), f32(1)
+		if k + 1 < len(comps) && comps[k + 1].tok.kind == .Delim && comps[k + 1].tok.text == "/" {
+			if k + 2 >= len(comps) || comps[k + 2].tok.kind != .Number do return EXPECTED
+			h = f32(comps[k + 2].tok.num)
+			k += 2
+		}
+		if w < 0 || h < 0 do return "a ratio in 'aspect-ratio' cannot be negative"
+		if w > 0 && h > 0 do ratio = w / h
+		have_ratio = true
+	}
+	if !auto && !have_ratio do return EXPECTED
+	append(out, Prop_Value{.Aspect_Ratio, -ratio if auto else ratio})
+	return ""
+}
 
 Keyword :: distinct u8
 Global :: enum u8 {
@@ -324,7 +387,10 @@ Value :: union {
 	Cursor_Value,   // cursor with url() images
 	Grid_Ref,       // grid-template-*, grid-auto-* lists, grid-template-areas
 	Grid_Line,      // grid-row/column-start/end
+	Object_Position, // object-position
 }
+
+Object_Position :: distinct [2]Bg_Offset
 
 // A box-shadow list as written: lengths still in their units.
 Shadow_Specs :: struct {
@@ -921,6 +987,13 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 		append(out, Prop_Value{.Row_Gap, row}, Prop_Value{.Column_Gap, column})
 		return ""
+	case "aspect-ratio":
+		return parse_aspect_ratio(comps, out)
+	case "object-position":
+		pos, err := parse_bg_position(comps, name)
+		if err != "" do return err
+		append(out, Prop_Value{.Object_Position, Object_Position(pos)})
+		return ""
 	case "flex":
 		return parse_flex(comps, out)
 	case "font":
@@ -1029,6 +1102,10 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Justify_Items:   v, err = parse_keyword(c, name, JUSTIFY_ITEMS_OPTIONS)
 	case .Justify_Self:    v, err = parse_keyword(c, name, JUSTIFY_SELF_OPTIONS)
 	case .Box_Sizing:      v, err = parse_keyword(c, name, BOX_SIZING_OPTIONS)
+	case .Pointer_Events:  v, err = parse_keyword(c, name, POINTER_EVENTS_OPTIONS)
+	case .Resize:          v, err = parse_keyword(c, name, RESIZE_OPTIONS)
+	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
+	case .Aspect_Ratio, .Object_Position: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1566,6 +1643,7 @@ initial_style :: proc(kind: Kind) -> Style {
 		outline_width = 3,                 // medium
 		scale        = {1, 1},
 		transform_origin = {{50, .Percent}, {50, .Percent}},
+		object_position = {{50, {}}, {50, {}}},
 	}
 }
 
@@ -1638,6 +1716,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		s.oblique_angle = parent.oblique_angle
 		s.font_numeric = parent.font_numeric
 		s.letter_spacing = parent.letter_spacing
+		s.pointer_events = parent.pointer_events
 	}
 	initial := initial_style(kind)
 
@@ -1745,6 +1824,13 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Justify_Self:               s.justify_self = Align(v.(Keyword))
 	case .Box_Sizing:                 s.box_sizing = Box_Sizing(v.(Keyword))
 	case .Order:                      s.order = i32(v.(f32))
+	case .Aspect_Ratio:
+		r := v.(f32)
+		s.aspect_ratio, s.aspect_auto = abs(r), r < 0
+	case .Object_Position:            s.object_position = ([2]Bg_Offset)(v.(Object_Position))
+	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
+	case .Resize:                     s.resize = Resize(v.(Keyword))
+	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Grid_Template_Columns:      s.grid_template[0] = v.(Grid_Ref)
 	case .Grid_Template_Rows:         s.grid_template[1] = v.(Grid_Ref)
 	case .Grid_Auto_Columns:          s.grid_auto[0] = v.(Grid_Ref)
@@ -1793,7 +1879,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -1824,7 +1910,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -1900,7 +1986,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position:
 		}
 	}
 }
@@ -1934,6 +2020,11 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Justify_Self:               dst.justify_self = src.justify_self
 	case .Box_Sizing:                 dst.box_sizing = src.box_sizing
 	case .Order:                      dst.order = src.order
+	case .Aspect_Ratio:               dst.aspect_ratio, dst.aspect_auto = src.aspect_ratio, src.aspect_auto
+	case .Object_Position:            dst.object_position = src.object_position
+	case .Pointer_Events:             dst.pointer_events = src.pointer_events
+	case .Resize:                     dst.resize = src.resize
+	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Grid_Template_Columns:      dst.grid_template[0] = src.grid_template[0]
 	case .Grid_Template_Rows:         dst.grid_template[1] = src.grid_template[1]
 	case .Grid_Auto_Columns:          dst.grid_auto[0] = src.grid_auto[0]

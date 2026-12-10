@@ -122,27 +122,30 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 	return raster.Image{w = ow, h = oh, pixels = out}, ""
 }
 
-// Where an image of natural size `natural` goes in `box` (object-fit,
-// centered: object-position is always 50% 50%).
+// Where an image of natural size `natural` goes in `box`: sized by
+// object-fit, placed by object-position.
 @(private)
-fit_image :: proc(fit: Object_Fit, box: Rect, natural: [2]f32) -> Rect {
+fit_image :: proc(ui: ^UI, s: ^Style, box: Rect, natural: [2]f32) -> Rect {
 	size := [2]f32{box.w, box.h}
-	switch fit {
+	switch s.object_fit {
 	case .Fill:
 	case .Contain, .Cover, .Scale_Down:
 		k := min(box.w / natural.x, box.h / natural.y)
-		if fit == .Cover do k = max(box.w / natural.x, box.h / natural.y)
-		if fit == .Scale_Down do k = min(k, 1)
+		if s.object_fit == .Cover do k = max(box.w / natural.x, box.h / natural.y)
+		if s.object_fit == .Scale_Down do k = min(k, 1)
 		size = natural * k
 	case .None:
 		size = natural
 	}
-	return {box.x + (box.w - size.x) / 2, box.y + (box.h - size.y) / 2, size.x, size.y}
+	free := [2]f32{box.w - size.x, box.h - size.y}
+	at: [2]f32
+	for o, a in s.object_position do at[a] = o.pct / 100 * free[a] + bg_px(ui, o.len, s.font_size, free[a])
+	return {box.x + at.x, box.y + at.y, size.x, size.y}
 }
 
 // Content size of an image along `axis`: its natural width (or the width its
 // definite height implies), then the height that keeps its aspect ratio at
-// the width it got.
+// the width it got. An `aspect-ratio` without auto replaces the natural one.
 @(private)
 measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	p := ui.nodes[i].image
@@ -150,12 +153,17 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	s := &ui.nodes[i].style
 	edges := edge_sum(s)
 	nat := [2]f32{f32(p.w), f32(p.h)}
+	explicit := s.aspect_ratio > 0 && !s.aspect_auto
 	if axis == 0 {
 		if _, has_w := resolve(s.width, -1); !has_w {
-			if h, ok := box_size(s, s.height, 1, -1); ok do return max(h - edges.y, 0) * nat.x / nat.y
+			if h, ok := box_size(s, s.height, 1, -1); ok {
+				if explicit do return max(ratio_size(s, 0, h) - edges.x, 0)
+				return max(h - edges.y, 0) * nat.x / nat.y
+			}
 		}
 		return nat.x
 	}
+	if explicit do return max(ratio_size(s, 1, ui.nodes[i].rect.w) - edges.y, 0)
 	return max(ui.nodes[i].rect.w - edges.x, 0) * nat.y / nat.x
 }
 
@@ -170,6 +178,6 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(s, r.w, r.h), inset)
-	dest := fit_image(s.object_fit, box, {f32(p.w), f32(p.h)})
+	dest := fit_image(ui, s, box, {f32(p.w), f32(p.h)})
 	append(out, Draw_Image{image = p, dest = scaled(dest, scale), mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
 }

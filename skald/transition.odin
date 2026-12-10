@@ -20,8 +20,26 @@ import css "css"
 // Index into `UI.anim_lists`, plus one; 0 = the initial value.
 Anim_Ref :: distinct u32
 
-// A transition-property item: the longhands one name covers.
-Prop_Set :: bit_set[Prop; u128]
+// A set of properties (a transition-property item: the longhands one name
+// covers). Four words: Prop outgrows a 128-bit bit_set, and Odin's
+// array-backed bit_sets fail as constants.
+Prop_Set :: struct {
+	bits: [4]u64,
+}
+
+prop_has :: #force_inline proc(s: Prop_Set, p: Prop) -> bool {
+	return s.bits[u8(p) >> 6] & (1 << (u64(p) & 63)) != 0
+}
+
+prop_incl :: #force_inline proc(s: ^Prop_Set, p: Prop) {
+	s.bits[u8(p) >> 6] |= 1 << (u64(p) & 63)
+}
+
+// Every property.
+prop_all :: proc() -> (s: Prop_Set) {
+	for p in Prop do prop_incl(&s, p)
+	return
+}
 
 // An easing function (transition-timing-function).
 Timing :: struct {
@@ -121,7 +139,8 @@ transitions_running :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int
 // The value list `ref` holds for a longhand, or its initial value.
 @(private)
 anim_props :: proc(ui: ^UI, ref: Anim_Ref) -> []Prop_Set {
-	@(static) all := [1]Prop_Set{~Prop_Set{}}
+	@(static) all: [1]Prop_Set
+	if all[0] == {} do all[0] = prop_all()
 	return ui.anim_lists[ref - 1].props if ref != 0 else all[:]
 }
 
@@ -178,6 +197,7 @@ anim_destroy :: proc(ui: ^UI) {
 	}
 	delete(ui.anim_lists)
 	delete(ui.transitions)
+	delete(ui.smooth)
 	delete(ui.animations)
 }
 
@@ -228,7 +248,7 @@ parse_transition :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 			append(&timings, tf)
 		case "transition":
 			// Any order: a property (or all/none), a duration then a delay, an easing.
-			set := ~Prop_Set{}
+			set := prop_all()
 			duration, delay: i64
 			timing := EASE
 			have_prop, have_duration, have_delay, have_timing, none: bool
@@ -287,12 +307,12 @@ parse_transition :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 parse_transition_property :: proc(c: Component, name: string) -> (set: Prop_Set, none: bool, err: string) {
 	if c.tok.kind != .Ident do return {}, false, fmt.tprintf("invalid value %s for '%s' (expected a property name, all or none)", css.token_string(c.tok), name)
 	switch c.tok.text {
-	case "all":  return ~Prop_Set{}, false, ""
+	case "all":  return prop_all(), false, ""
 	case "none": return {}, true, ""
 	}
 	longhands := longhands_of(c.tok.text)
 	if longhands == nil do return {}, false, fmt.tprintf("%s in '%s'", unknown_property_message(c.tok.text), name)
-	for p in longhands do set += {p}
+	for p in longhands do prop_incl(&set, p)
 	return set, false, ""
 }
 
@@ -637,7 +657,7 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, timing: Timing, ok: bool) {
 	props := anim_props(ui, s.transition_property)
 	k := -1
-	for set, idx in props do if p in set do k = idx // the last mention wins
+	for set, idx in props do if prop_has(set, p) do k = idx // the last mention wins
 	if k < 0 do return
 	durations := anim_times(ui, s.transition_duration)
 	delays := anim_times(ui, s.transition_delay)
@@ -680,7 +700,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style) {
 	now := clock_ms(ui)
 	for p in ANIMATABLE {
 		// An animation drives it: no transition (it would fight the animation).
-		if p in n.animated {
+		if prop_has(n.animated, p) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
@@ -762,17 +782,18 @@ transition_tick :: proc(ui: ^UI) {
 @(private)
 anim_next_ms :: proc(ui: ^UI) -> i64 {
 	if ui.clock.paused do return -1
-	moving := len(ui.transitions) > 0
+	moving := len(ui.transitions) > 0 || len(ui.smooth) > 0
 	for &a in ui.animations do if !a.settled do moving = true
 	if !moving do return -1
 	return FRAME_MS
 }
 
-// Clock ms until every running transition has ended (0 when none run).
+// Clock ms until every running transition (and smooth scroll) has ended (0
+// when none run).
 @(private)
 transitions_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
-	left: i64
+	left := smooth_left_ms(ui)
 	for &r in ui.transitions do if valid(ui, r.node) do left = max(left, r.start + r.duration - now)
 	return left
 }

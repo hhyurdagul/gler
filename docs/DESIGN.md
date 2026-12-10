@@ -239,10 +239,16 @@ list does.
   extent and shifts descendants, so rects stay in window coordinates. Paint
   keeps a clip stack (nested clips intersect; renderers see the window
   bounds of the current clip plus the innermost rounded or rotated clip
-  shape). Hit testing skips clipped content, rounded corners too. The wheel
+  shape). Hit testing skips clipped content, rounded corners too, and boxes
+  with `pointer-events: none` (their descendants can still be hit). The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
   can move; PageUp/PageDown the one around the focus; focus and `click`
-  scroll their target into view. Snapshots compare unscrolled rects, so a
+  scroll their target into view. Programmatic scrolls (the `scroll` command,
+  `scroll_to_row`) follow `scroll-behavior`: smooth ones are `UI.smooth`
+  entries eased along the clock with the transitions; any user scroll of the
+  box stops one. A resizer (`resize.odin`, CSS `resize`) takes presses like
+  a scrollbar; the size it is dragged to lives in `Node_Data.resized` and
+  the cascade writes it over width and height. Snapshots compare unscrolled rects, so a
   diff reports one `scroll` line instead of every moved descendant.
   `node_at(ui, pos)` is the public hit test.
 - **Scrollbars** (`scrollbar.odin`): overlay thumbs drawn after a scroll

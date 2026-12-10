@@ -112,6 +112,8 @@ UI :: struct {
 	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
+	resizing:       Resize_Drag, // box whose resizer the held mouse button drags
+	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
@@ -269,6 +271,7 @@ destroy :: proc(ui: ^UI) {
 // reads.
 update :: proc(ui: ^UI) -> bool {
 	transition_tick(ui)
+	smooth_scroll_tick(ui)
 	tooltip_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false

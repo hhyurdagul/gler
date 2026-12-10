@@ -446,25 +446,28 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 		if active do apply_keyframes(ui, i, s, parent, kf, progress, list_at(anim_timings(ui, s.animation_timing), slot), &animated)
 	}
 	ui.nodes[i].animated = animated
-	if animated & {.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness} != {} do decorations_in_effect(s, parent)
+	for p in ([]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}) do if prop_has(animated, p) {
+		decorations_in_effect(s, parent)
+		break
+	}
 }
 
 // Each property `kf` names, at `progress` through it, into `s`.
 @(private)
 apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compiled_Keyframes, progress: f32, timing: Timing, animated: ^Prop_Set) {
 	@(static) interpolates: Prop_Set
-	if interpolates == {} do for p in ANIMATABLE do interpolates += {p}
+	if interpolates == {} do for p in ANIMATABLE do prop_incl(&interpolates, p)
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
 	props: Prop_Set
-	for f in kf.frames do for pv in f.values do props += {pv.prop}
+	for f in kf.frames do for pv in f.values do prop_incl(&props, pv.prop)
 	Point :: struct {
 		offset: f32,
 		value:  Value, // nil: the underlying value
 		timing: Timing,
 	}
 	for p in Prop {
-		if p not_in props do continue
+		if !prop_has(props, p) do continue
 		pts := make([dynamic]Point, context.temp_allocator)
 		for f in kf.frames {
 			v: Value
@@ -488,8 +491,8 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 		sa, sb := base, base
 		if a.value != nil do apply_value(&sa, p, a.value, parent, &initial)
 		if b.value != nil do apply_value(&sb, p, b.value, parent, &initial)
-		animated^ += {p}
-		if p in interpolates {
+		prop_incl(animated, p)
+		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(&sa, p)
 			vb, kb, okb := anim_get(&sb, p)
 			if oka && okb && ka != kb && p == .Transform {

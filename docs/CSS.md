@@ -180,6 +180,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `flex-basis` | length \| % \| `auto` | |
 | `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
 | `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
+| `aspect-ratio` | `auto` \| ratio (`w [/ h]`) \| `auto` and a ratio | A box with one size definite gets the other through the ratio: the width from a definite height (its own, or a row's definite height it stretches to), the height from the width layout gave it. Visible content can make it bigger, and that size is its automatic minimum (with `overflow` other than visible the ratio holds). Stretching across a flex line wins over the ratio; `box-sizing` picks the boxes it relates. On images, a ratio without `auto` replaces the natural one |
 | `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
 | `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` | Default `stretch` (`normal`) |
 | `align-self` | `auto` or an `align-items` value | |
@@ -235,7 +236,11 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `z-index` | `auto` \| integer | Paint and hit order of positioned boxes (see Positioning) |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at spaces, spaces at a wrap hanging past the line's end; `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
-| `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box; centered (`object-position` is always `50% 50%`) |
+| `object-fit` | `fill` \| `contain` \| `cover` \| `none` \| `scale-down` | How an image fills its content box |
+| `object-position` | a position, as `background-position` | Where the fitted image sits in its content box (it may overflow and is cut there). Default `50% 50%` |
+| `pointer-events` | `auto` \| `none` (the SVG values act as `auto`) | Inherited. `none`: the box is never hit (clicks, hover, cursor go to what is under it); a descendant with `auto` still is |
+| `resize` | `none` \| `both` \| `horizontal` \| `vertical` \| `block` \| `inline` | On boxes with `overflow` other than visible, and textareas (UA: `both`): a 12px grip in the padding box's bottom-right corner; dragging it sets the border box's width/height (not below the edges plus the grip; min-/max- still apply) |
+| `scroll-behavior` | `auto` \| `smooth` | Programmatic scrolls of the box (`scroll SEL`, `scroll_to_row`) ease over 300ms on the clock (`clock settle` finishes them); focus, the wheel and scrollbars scroll at once and stop a smooth scroll |
 | `visibility` | `visible` \| `hidden` \| `collapse` | `hidden` (and `collapse`, the same here): the node keeps its space but paints nothing of its own, is not hit, focused or clicked (`click` replies `hidden`); children may set `visible` again. Inherited |
 | `box-shadow` | `none` \| shadows, comma-separated: `[inset] x y [blur [spread]] [color]` | Up to 4. Outer shadows paint under the background and are cut out under the border box (they do not show through a translucent background); `inset` ones paint over the background, inside the padding box. Blur is a Gaussian with sigma = blur / 2, as browsers; spread grows (inset: shrinks) the shape and its radii. Color defaults to `currentcolor`. Not part of layout |
 | `transform` | `none` \| functions: `translate(x[, y])` `translateX()` `translateY()` `scale(x[, y])` `scaleX()` `scaleY()` `rotate(a)` `skew(x[, y])` `skewX()` `skewY()` `matrix(a, b, c, d, e, f)` | 2D only (3D functions are rejected), up to 8 functions. Lengths may be % of the border box; scales numbers or %; angles in `deg` `rad` `grad` `turn`. Moves how the box and its subtree paint and hit, never layout; the box becomes the containing block of its absolute and fixed descendants (CSS). Transforms paint in tree order: they do not start a stacking context of their own (Skald's layers stay flat). Transitions interpolate function by function when the lists match (the shorter padded with identity functions, so `none` works), else through decomposed matrices (CSS's 2D decomposition); lists with % then jump |
@@ -457,11 +462,10 @@ the app.
 
 `::before`/`::after` and other pseudo-elements. These properties report
 "not supported yet": `filter`, `backdrop-filter`, `text-shadow`,
-`mix-blend-mode`, `clip-path`, `mask`, `aspect-ratio`, `object-position`,
-`text-transform`, `text-indent`, `word-spacing`, `vertical-align`,
-`word-break`, `hyphens`, `tab-size`, `writing-mode`, `direction`,
-`pointer-events`, `float`, `clear`, `columns`, `list-style`, `content`,
-`quotes`, `counter-reset`, `counter-increment`, `resize`,
-`scroll-snap-type`, `scroll-behavior`, `will-change`, `isolation`,
-`border-image`, `appearance`, `line-clamp`, `font-variant`, `font-stretch`,
+`mix-blend-mode`, `clip-path`, `mask`, `text-transform`, `text-indent`,
+`word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
+`writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,
+`content`, `quotes`, `counter-reset`, `counter-increment`,
+`scroll-snap-type`, `will-change`, `isolation`, `border-image`,
+`appearance`, `line-clamp`, `font-variant`, `font-stretch`,
 `font-feature-settings`, `text-align-last`.

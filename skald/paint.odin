@@ -260,6 +260,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	if clipping do pop_clip(out, ps)
 	if seen && (clips(ui, i) || ui.nodes[i].kind == .Textarea) do paint_scrollbars(ui, i, opacity, scale, out)
+	if seen && resizable(ui, i) do paint_resizer(ui, i, opacity, scale, out)
 
 	// The outline goes around the border box, over the node's content, and
 	// follows its rounded corners.
@@ -463,8 +464,8 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 selection_colors :: proc(ui: ^UI, i: u32, s: ^Style) -> (bg: Color, fg: Color, recolor: bool) {
 	bg = s.accent_color
 	if st, set := pseudo_style(ui, i, .Selection); st != nil {
-		if .Background_Color in set do bg = st.background
-		if .Color in set do fg, recolor = st.color, true
+		if prop_has(set, .Background_Color) do bg = st.background
+		if prop_has(set, .Color) do fg, recolor = st.color, true
 	}
 	return
 }

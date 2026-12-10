@@ -312,7 +312,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			return {}, true
 		}
 		p := begin_pending(ui, origin, "")
-		p.result = "scrolled" if scroll_into_view(ui, node.index) else "already in view"
+		p.result = "scrolled" if scroll_into_view(ui, node.index, programmatic = true) else "already in view"
 		return {}, true
 
 	case "check":

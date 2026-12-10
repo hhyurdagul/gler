@@ -136,6 +136,7 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 // when it moved.
 @(private)
 scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	cancel_smooth(ui, i) // the user takes over
 	moved := false
 	for axis in 0 ..< 2 {
 		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
@@ -187,17 +188,20 @@ scroll_textarea :: proc(ui: ^UI, i: u32, dy: f32) -> bool {
 
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
 // that brings `i` into view, as browsers do for focus and scrollIntoView.
-// Returns true when anything scrolled.
+// `programmatic` (scrollIntoView, not focus) follows each container's
+// scroll-behavior. Returns true when anything scrolled (or started to).
 @(private)
-scroll_into_view :: proc(ui: ^UI, i: u32) -> bool {
+scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 	changed := false
+	pending: [2]f32 // how far smooth scrolls of inner containers will still move `i`
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue
 		update(ui)
 		r := ui.nodes[i].rect
 		pb := padding_box(ui, a)
-		node := [2][2]f32{{r.x, r.x + r.w}, {r.y, r.y + r.h}}
+		node := [2][2]f32{{r.x - pending.x, r.x + r.w - pending.x}, {r.y - pending.y, r.y + r.h - pending.y}}
 		box := [2][2]f32{{pb.x, pb.x + pb.w}, {pb.y, pb.y + pb.h}}
+		target := ui.nodes[a].scroll
 		for axis in 0 ..< 2 {
 			delta: f32
 			if node[axis][0] < box[axis][0] {
@@ -205,12 +209,16 @@ scroll_into_view :: proc(ui: ^UI, i: u32) -> bool {
 			} else if node[axis][1] > box[axis][1] {
 				delta = min(node[axis][1] - box[axis][1], node[axis][0] - box[axis][0]) // keep the start visible
 			}
-			next := clamp(ui.nodes[a].scroll[axis] + delta, 0, ui.nodes[a].scroll_max[axis])
-			if next != ui.nodes[a].scroll[axis] {
-				ui.nodes[a].scroll[axis] = next
-				ui.dirty += {.Layout, .Paint}
-				changed = true
-			}
+			target[axis] = clamp(target[axis] + delta, 0, ui.nodes[a].scroll_max[axis])
+		}
+		if programmatic {
+			if scroll_programmatic(ui, a, target) do changed = true
+			pending += target - ui.nodes[a].scroll // nonzero while it is still on its way
+		} else if target != ui.nodes[a].scroll {
+			cancel_smooth(ui, a)
+			ui.nodes[a].scroll = target
+			ui.dirty += {.Layout, .Paint}
+			changed = true
 		}
 	}
 	update(ui)
@@ -231,4 +239,84 @@ scroll_page :: proc(ui: ^UI, down: bool) -> bool {
 		}
 	}
 	return false
+}
+
+// A programmatic scroll on its way (scroll-behavior: smooth).
+Smooth_Scroll :: struct {
+	node:     Node,
+	from, to: [2]f32,
+	start:    i64, // clock ms
+}
+
+// How long a smooth scroll takes, eased in and out.
+@(private)
+SMOOTH_SCROLL_MS :: 300
+
+// Scrolls node `i` to `to` (clamped) as its scroll-behavior says: at once,
+// or smoothly over SMOOTH_SCROLL_MS from where it is now. Returns true when
+// it moves (or starts to).
+@(private)
+scroll_programmatic :: proc(ui: ^UI, i: u32, to: [2]f32) -> bool {
+	n := &ui.nodes[i]
+	target := [2]f32{clamp(to.x, 0, n.scroll_max.x), clamp(to.y, 0, n.scroll_max.y)}
+	k := smooth_index(ui, i)
+	if n.style.scroll_behavior == .Smooth {
+		if target == (ui.smooth[k].to if k >= 0 else n.scroll) do return false
+		m := Smooth_Scroll{handle(ui, i), n.scroll, target, clock_ms(ui)}
+		if k >= 0 {
+			ui.smooth[k] = m
+		} else {
+			if ui.smooth == nil do ui.smooth = make([dynamic]Smooth_Scroll, ui.allocator)
+			append(&ui.smooth, m)
+		}
+		return true
+	}
+	if k >= 0 do unordered_remove(&ui.smooth, k)
+	if target == n.scroll do return false
+	n.scroll = target
+	ui.dirty += {.Layout, .Paint}
+	return true
+}
+
+@(private)
+smooth_index :: proc(ui: ^UI, i: u32) -> int {
+	for &m, k in ui.smooth do if m.node.index == i && valid(ui, m.node) do return k
+	return -1
+}
+
+// Stops node `i`'s smooth scroll where it is (the user scrolled it).
+@(private)
+cancel_smooth :: proc(ui: ^UI, i: u32) {
+	if k := smooth_index(ui, i); k >= 0 do unordered_remove(&ui.smooth, k)
+}
+
+// Called by `update`: moves smooth scrolls along the clock.
+@(private)
+smooth_scroll_tick :: proc(ui: ^UI) {
+	if len(ui.smooth) == 0 do return
+	now := clock_ms(ui)
+	for k := len(ui.smooth) - 1; k >= 0; k -= 1 {
+		m := ui.smooth[k]
+		if !valid(ui, m.node) {
+			unordered_remove(&ui.smooth, k)
+			continue
+		}
+		t := clamp(f32(now - m.start) / SMOOTH_SCROLL_MS, 0, 1)
+		e := t * t * (3 - 2 * t)
+		n := &ui.nodes[m.node.index]
+		if next := m.from + (m.to - m.from) * e; next != n.scroll {
+			n.scroll = next
+			ui.dirty += {.Layout, .Paint}
+		}
+		if t >= 1 do unordered_remove(&ui.smooth, k)
+	}
+}
+
+// Clock ms until every smooth scroll has arrived.
+@(private)
+smooth_left_ms :: proc(ui: ^UI) -> i64 {
+	now := clock_ms(ui)
+	left: i64
+	for &m in ui.smooth do left = max(left, m.start + SMOOTH_SCROLL_MS - now)
+	return left
 }

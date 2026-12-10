@@ -41,6 +41,7 @@ scroll_state :: proc(ui: ^UI, i: u32, axis: int) -> (offset, limit, view: f32, b
 
 @(private)
 set_scroll_offset :: proc(ui: ^UI, i: u32, axis: int, offset: f32) {
+	cancel_smooth(ui, i) // the user takes over
 	_, limit, _, _, _ := scroll_state(ui, i, axis)
 	v := clamp(offset, 0, limit)
 	if ui.nodes[i].kind == .Textarea {

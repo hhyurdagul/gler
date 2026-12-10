@@ -270,11 +270,58 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	edges := edge_sum(s)[axis]
 	size := content + edges
 	ui.nodes[i].content_fit[axis] = min_content + edges
-	if v, ok := box_size(s, size_prop(s, axis), axis, -1); ok do size = max(v, edges)
-	if v, ok := box_size(s, max_prop(s, axis), axis, -1); ok do size = min(size, v)
+	if v, ok := box_size(s, size_prop(s, axis), axis, -1); ok {
+		size = max(v, edges)
+	} else if s.aspect_ratio > 0 && ui.nodes[i].kind != .Image {
+		// The size the ratio gives from the other axis; visible content can
+		// make the box bigger, and it is the box's automatic minimum.
+		if other, has := ratio_basis(ui, i, axis); has {
+			size = ratio_size(s, axis, other)
+			if s.overflow[axis] == .Visible {
+				size = max(size, ui.nodes[i].content_fit[axis] if axis == 0 else content + edges)
+				ui.nodes[i].content_fit[axis] = size
+			}
+		}
+	}
+	if v, ok := box_size(s, max_prop(s, axis), axis, -1); ok {
+		size = min(size, v)
+		// A definite maximum caps the automatic minimum too (CSS).
+		ui.nodes[i].content_fit[axis] = min(ui.nodes[i].content_fit[axis], v)
+	}
 	if v, ok := box_size(s, min_prop(s, axis), axis, -1); ok do size = max(size, v)
 	ui.nodes[i].fit[axis] = size
 	return size
+}
+
+// The other axis' border-box size an aspect ratio works from: a definite
+// height (its own, or a row's definite height it stretches to) for the
+// width; the width layout gave it for the height.
+@(private)
+ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
+	if axis == 1 do return ui.nodes[i].rect.w, true
+	s := &ui.nodes[i].style
+	if h, ok := box_size(s, s.height, 1, -1); ok do return h, true
+	p := ui.nodes[i].parent
+	if p == 0 || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
+	ps := &ui.nodes[p].style
+	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) do return 0, false
+	align := s.align_self if s.align_self != .Auto else ps.align_items
+	top, bottom := margin_autos(s, 1)
+	if align != .Stretch || top || bottom do return 0, false
+	ph, ok := box_size(ps, ps.height, 1, -1)
+	if !ok do return 0, false
+	b, a := margins(s, 1)
+	return max(0, ph - edge_sum(ps)[1] - b - a), true
+}
+
+// Size along `axis` an aspect ratio gives from the other axis' border-box
+// size: between border boxes, or content boxes with box-sizing: content-box.
+@(private)
+ratio_size :: proc(s: ^Style, axis: int, other: f32) -> f32 {
+	e := edge_sum(s)
+	r := s.aspect_ratio if axis == 0 else 1 / s.aspect_ratio
+	if s.box_sizing == .Content_Box do return max(other - e[1 - axis], 0) * r + e[axis]
+	return other * r
 }
 
 // Content size of a text, button, field, checkbox or toggle along `axis`

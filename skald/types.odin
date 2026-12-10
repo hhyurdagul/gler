@@ -191,13 +191,34 @@ Overflow_Wrap :: enum u8 {
 	Anywhere,   // yes, and the minimum width is one character
 }
 
-// How an image fills its content box (CSS `object-fit`), centered.
+// How an image fills its content box (CSS `object-fit`), placed by
+// `object-position`.
 Object_Fit :: enum u8 {
 	Fill,       // stretched to the box (the initial value)
 	Contain,    // as large as fits, aspect kept
 	Cover,      // covers the box, aspect kept, the rest cut off
 	None,       // natural size
 	Scale_Down, // none or contain, whichever is smaller
+}
+
+// Whether a box is a target for the mouse (CSS `pointer-events`).
+Pointer_Events :: enum u8 {
+	Auto,
+	None, // hits pass through to what is under it (its children still hit)
+}
+
+// Which way the user may resize a box by dragging its corner (CSS `resize`).
+Resize :: enum u8 {
+	None,
+	Both,
+	Horizontal,
+	Vertical,
+}
+
+// How programmatic scrolls move (CSS `scroll-behavior`).
+Scroll_Behavior :: enum u8 {
+	Auto,
+	Smooth,
 }
 
 // Mouse cursor over a node (CSS `cursor`). Auto: text over fields and
@@ -317,6 +338,8 @@ Style :: struct {
 	edge_fixed:       [2][4]f32, // padding, margin without their % parts (layout starts from these)
 	box_sizing:       Box_Sizing,
 	order:            i32,
+	aspect_ratio:     f32, // width / height; 0 = auto
+	aspect_auto:      bool, // `auto` too: an image keeps its natural ratio
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)
 	border_styles:    [4]Border_Style,
 	radius:           [4]Length_Pair, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
@@ -360,6 +383,10 @@ Style :: struct {
 	z_index:          i32,
 	has_z:            bool,      // z-index is not auto
 	object_fit:       Object_Fit,
+	object_position:  [2]Bg_Offset,
+	pointer_events:   Pointer_Events,
+	resize:           Resize,
+	scroll_behavior:  Scroll_Behavior,
 	visibility:       Visibility,
 	text_overflow:    Text_Overflow,
 	wrap:             Flex_Wrap,

@@ -104,6 +104,8 @@ cursor_image :: proc(ui: ^UI, ref: Cursor_Ref) -> (img: ^raster.Image, src: stri
 cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	update(ui)
 	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return .Default, 0
+	if ui.resizing.node != 0 do return resize_cursor(ui, ui.resizing.node), 0
+	if n := resizer_at(ui, pos); n != 0 do return resize_cursor(ui, n), 0
 	i := hit_test(ui, pos)
 	if i == 0 do return .Default, 0
 	s := &ui.nodes[i].style

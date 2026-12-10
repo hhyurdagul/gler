@@ -55,7 +55,8 @@ list_row :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (index: int, o
 	return 0, false
 }
 
-// Scrolls the list the least amount that shows row `index` whole.
+// Scrolls the list the least amount that shows row `index` whole, smoothly
+// when its scroll-behavior is smooth.
 scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	st := list_state(ui, i, loc)
@@ -71,10 +72,7 @@ scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 	} else if top + st.row_height > old + view {
 		next = top + st.row_height - view
 	}
-	next = clamp(next, 0, ui.nodes[i].scroll_max.y)
-	if next == old do return false
-	ui.nodes[i].scroll.y = next
-	ui.dirty += {.Layout, .Paint}
+	if !scroll_programmatic(ui, i, {ui.nodes[i].scroll.x, next}) do return false
 	update(ui)
 	return true
 }

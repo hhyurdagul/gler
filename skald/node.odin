@@ -59,6 +59,7 @@ Node_Data :: struct {
 	caret:        i32,
 	anchor:       i32,
 	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)
+	resized:      [2]f32, // border-box size the user dragged it to (CSS resize), 0 = none
 	// Scroll containers (overflow other than visible): offset of the content
 	// and how far it can go, in logical px.
 	scroll:       [2]f32,

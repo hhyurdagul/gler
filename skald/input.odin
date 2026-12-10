@@ -47,6 +47,8 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
 	switch {
+	case ui.resizing.node != 0:
+		resize_drag(ui, pos)
 	case ui.scroll_drag.node != 0:
 		scrollbar_drag(ui, pos)
 	case ui.sliding != 0:
@@ -68,6 +70,8 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	dismiss_tooltip(ui)
 	// A scrollbar takes the press: focus, selections and the pressed node stay.
 	if scrollbar_press(ui, pos) do return
+	// So does a resizer.
+	if resize_press(ui, pos) do return
 	target := hit_test(ui, pos)
 	ui.pressed = target
 	set_state_chain(ui, .Active, target)
@@ -96,6 +100,12 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 
 pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	record_release(ui, pos)
+	if ui.resizing.node != 0 {
+		resize_drag(ui, pos)
+		ui.resizing = {}
+		pointer_move(ui, pos)
+		return
+	}
 	if ui.scroll_drag.node != 0 {
 		ui.scroll_drag = {}
 		ui.dirty += {.Paint}
@@ -246,7 +256,7 @@ hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 			p = raster.affine_apply(inv, pos.x, pos.y)
 		}
 		if h := children(ui, i, p); h != 0 do return h
-		if inside(ui.nodes[i].rect, p) && ui.nodes[i].style.visibility == .Visible do return i
+		if inside(ui.nodes[i].rect, p) && ui.nodes[i].style.visibility == .Visible && ui.nodes[i].style.pointer_events == .Auto do return i
 		return 0
 	}
 	layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {

@@ -35,7 +35,7 @@ input, textarea {
   border-radius: 6px;
   background-color: #ffffff;
 }
-textarea { height: 80px; }
+textarea { height: 80px; resize: both; }
 input:focus, textarea:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
 input::placeholder, textarea::placeholder { color: #6b7079; }
 input:disabled, textarea:disabled { opacity: 0.5; }
@@ -688,7 +688,7 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 		for pv in values {
 			specified[pv.prop] = pv.value
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
-			if set != nil do set^ += {pv.prop}
+			if set != nil do prop_incl(set, pv.prop)
 		}
 	}
 	if element != .None do return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
@@ -772,6 +772,12 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
 	transition_apply(ui, i, &style)
 	animation_apply(ui, i, &style, parent_style)
+	// A box the user resized keeps the size it was dragged to (CSS resize).
+	for v, axis in ui.nodes[i].resized do if v > 0 {
+		l := Length{v - (edge_sum(&style)[axis] if style.box_sizing == .Content_Box else 0), .Px}
+		if axis == 0 do style.width = l
+		else do style.height = l
+	}
 	n := &ui.nodes[i]
 	if !same_layout(&n.style, &style) {
 		ui.style_moved_layout = true
@@ -830,7 +836,10 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.position == b.position && a.inset == b.inset &&
 		a.justify_items == b.justify_items && a.justify_self == b.justify_self &&
 		a.grid_template == b.grid_template && a.grid_auto == b.grid_auto && a.grid_areas == b.grid_areas &&
-		a.grid_flow == b.grid_flow && a.grid_lines == b.grid_lines
+		a.grid_flow == b.grid_flow && a.grid_lines == b.grid_lines &&
+		a.box_sizing == b.box_sizing && a.order == b.order && a.margin_auto == b.margin_auto &&
+		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct &&
+		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto
 }
 
 // Whether two styles that lay out the same also reach as far when painted
