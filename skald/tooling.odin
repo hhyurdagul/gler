@@ -30,7 +30,7 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          send FILE's commands one by one, stop at the first failure
   APP ctl list           running instances of APP and their sockets
   APP ctl help           this text and the command list
-  APP --help, -h         this text and the command list, without running the app
+  APP help, --help, -h   this text and the command list, without running the app
 Each app listens on <runtime dir>/skald/APP-PID.sock, readable and writable
 by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
@@ -55,7 +55,7 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	switch args[0] {
 	case "ctl":
 		os.exit(run_ctl(args[1:]))
-	case "--help", "-h":
+	case "help", "--help", "-h":
 		print_help()
 		os.exit(0)
 	case "--headless": mode = .Headless
