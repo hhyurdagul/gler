@@ -201,6 +201,12 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `border-style`, `border-*-style` | 1–4 of `none` `hidden` `solid` `dotted` `dashed` `double` `groove` `ridge` `inset` `outset` | `none`/`hidden` make the side's width 0. Sides meet on the line from the outer to the inner corner. Dashes are 2× the width with 1× gaps (3× and 2× under 3px), dots as wide as the line (round from 4px) with equal gaps, both stretched so a side starts and ends on one, as Chromium fits them; a dot's position can differ from a browser's by a pixel on thin borders, and dashes run straight along rounded corners. `double`: lines of a third of the width (rounded), solid under 3px. `groove`/`ridge`/`inset`/`outset` shade with Chromium's dark and lit faces (very dark colors lighten both, very light ones keep the lit face) |
 | `border-color`, `border-*-color` | 1–4 colors | Default `currentcolor` |
 | `border-radius`, `border-*-*-radius` | 1–4 lengths \| % [`/` 1–4 lengths \| %]; a corner: x [y] | Elliptical corners; % of the box's width (x) and height (y), so `50%` makes an ellipse. Overlapping radii scale down together (CSS). Content and clips inside the border use the radii less the border, per axis |
+| `border-image` | `source \|\| slice [/ width \| / width? / outset]? \|\| repeat` | Shorthand for the five below; `border` resets them (CSS) |
+| `border-image-source` | `none` \| an image (`url()` or a gradient) | Drawn instead of the border's styles once it loads (a missing image leaves the styles); not clipped by `border-radius`. A gradient's own size is the border image area |
+| `border-image-slice` | 1–4 numbers (image px) \| %, and `fill` | Where the image is cut into corners, edges and the middle (drawn with `fill` only). Default `100%` |
+| `border-image-width` | 1–4 numbers (times the border width) \| lengths \| % (of the area) \| `auto` (the slice) | The corners' and edges' size; scaled down together when they overlap. Default `1` |
+| `border-image-outset` | 1–4 numbers (times the border width) \| lengths | How far the image reaches past the border box (ink, not layout). Default `0` |
+| `border-image-repeat` | 1–2 of `stretch` `repeat` `round` `space` | How edges (and the middle) fill their side: stretched, repeated from the center out, a whole number scaled to fit, or whole tiles spread with even gaps (a spaced tile can sit a sub-pixel off a browser's). Slices are sampled on their own (no bleeding from neighbors); a conic gradient scaled unevenly keeps its angles |
 | `background` | layers, comma-separated: `[image] [position [/ size]] [repeat] [attachment] [box [box]]`, a color in the last | Shorthand for all the `background-*` below (see Backgrounds); `none` clears them |
 | `background-color` | color | Paints under all image layers, clipped like the last layer (`background-clip`) |
 | `color` | color | |
@@ -466,6 +472,6 @@ the app.
 `word-spacing`, `vertical-align`, `word-break`, `hyphens`, `tab-size`,
 `writing-mode`, `direction`, `float`, `clear`, `columns`, `list-style`,
 `content`, `quotes`, `counter-reset`, `counter-increment`,
-`scroll-snap-type`, `will-change`, `isolation`, `border-image`,
+`scroll-snap-type`, `will-change`, `isolation`,
 `appearance`, `line-clamp`, `font-variant`, `font-stretch`,
 `font-feature-settings`, `text-align-last`.

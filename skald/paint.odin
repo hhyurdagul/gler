@@ -55,7 +55,8 @@ Draw_Transform :: struct {
 }
 
 // An image stretched over `dest`, drawn inside the rounded box `mask`; on
-// `repeat` axes `dest` is one tile of a pattern (background-repeat).
+// `repeat` axes `dest` is one tile of a pattern (background-repeat). With
+// `src` (image px) only that part of the image is drawn, sampled within it.
 Draw_Image :: struct {
 	image:   ^raster.Image, // owned by the UI's image table; stable while it lives
 	dest:    Rect,
@@ -63,6 +64,7 @@ Draw_Image :: struct {
 	radii:   raster.Radii,
 	opacity: f32,
 	repeat:  [2]bool,
+	src:     Rect, // zero: the whole image
 }
 
 // A box-shadow: `shape` blurred with `sigma` (0 = sharp) in `color`. An
@@ -200,6 +202,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	for c, k in s.border_colors do has_border ||= border[k] > 0 && c[3] > 0
 	styles: [4]raster.Line_Style
 	for st, k in s.border_styles do styles[k] = line_style(st)
+	// A border image draws instead of the border's styles.
+	border_image := seen && border_image_ready(ui, &s)
+	if border_image do has_border = false
 	if seen && s.shadow_count > 0 do paint_shadows(&s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
 	// with the fill when there are no images and the color fills the
@@ -221,6 +226,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if seen && split && has_border {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
+	if border_image do paint_border_image(ui, &s, r, border, opacity, scale, out)
 
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
 	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
@@ -709,7 +715,7 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 		case Draw_Glyph:
 			raster.blend_mask(&canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
 		case Draw_Image:
-			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat)
+			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat, raster.Rect(d.src))
 		case Draw_Gradient:
 			raster.fill_gradient(&canvas, raster.Gradient(d))
 		case Draw_Clip:

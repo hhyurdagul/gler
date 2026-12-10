@@ -455,7 +455,15 @@ rects painted after the node's children.
   covers them). The CPU evaluates t and the stops per pixel
   (`raster.fill_gradient`); the GPU draws one instance per band between
   two stops (kinds 4–6), each keeping the pixels whose t falls in its band,
-  which is the same piecewise-linear function.
+  which is the same piecewise-linear function. `Draw_Image.src` draws part
+  of an image, sampled within it (GPU: in `params`).
+- Border images (`border_image.odin`): each of the nine slices becomes, per
+  tile, a `Draw_Image` of that `src` over the tile, or a `Draw_Gradient`
+  laid out in the image's space and mapped onto the tile (tile-relative
+  geometry scales per axis), masked to its cell in destination space: no
+  transform, so anisotropic scaling cannot blur edge anti-aliasing.
+  Repeated and rounded image slices are one `Draw_Image` wrapping its
+  sample point, so tiles meeting mid-pixel leave no seam.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
   alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
   hybrid laptops (~2 s). Creating a Vulkan instance loads every installed

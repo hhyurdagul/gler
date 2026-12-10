@@ -387,6 +387,11 @@ Style :: struct {
 	pointer_events:   Pointer_Events,
 	resize:           Resize,
 	scroll_behavior:  Scroll_Behavior,
+	border_image:     Bg_Ref, // border-image-source (a one-image list), 0 = none
+	border_image_slice:  Border_Image_Sides,
+	border_image_width:  Border_Image_Sides, // em resolved to px
+	border_image_outset: Border_Image_Sides,
+	border_image_repeat: [2]Image_Repeat,
 	visibility:       Visibility,
 	text_overflow:    Text_Overflow,
 	wrap:             Flex_Wrap,

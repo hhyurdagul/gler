@@ -49,6 +49,10 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 	r := n.rect
 	grow := max(s.outline_width + s.outline_offset, 0) + INK_SLACK
+	if s.border_image != 0 {
+		o := bi_outsets(s)
+		grow = max(grow, max(o[0], o[1], o[2], o[3]) + INK_SLACK)
+	}
 	for k in 0 ..< int(s.shadow_count) {
 		// An outer shadow reaches its offset, spread and 3 sigma past the box.
 		sh := s.shadows[k]

@@ -132,6 +132,11 @@ Prop :: enum u8 {
 	Pointer_Events,
 	Resize,
 	Scroll_Behavior,
+	Border_Image_Source,
+	Border_Image_Slice,
+	Border_Image_Width,
+	Border_Image_Outset,
+	Border_Image_Repeat,
 }
 
 PROP_NAMES := [Prop]string {
@@ -260,9 +265,14 @@ PROP_NAMES := [Prop]string {
 	.Pointer_Events             = "pointer-events",
 	.Resize                     = "resize",
 	.Scroll_Behavior            = "scroll-behavior",
+	.Border_Image_Source        = "border-image-source",
+	.Border_Image_Slice         = "border-image-slice",
+	.Border_Image_Width         = "border-image-width",
+	.Border_Image_Outset        = "border-image-outset",
+	.Border_Image_Repeat        = "border-image-repeat",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
+SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -270,7 +280,7 @@ NOT_YET_SUPPORTED := [?]string {
 	"filter", "backdrop-filter", "text-shadow", "mix-blend-mode", "clip-path", "mask",
 	"text-transform", "text-indent", "word-spacing", "vertical-align", "word-break", "hyphens", "tab-size", "writing-mode",
 	"direction", "float", "clear", "columns", "list-style", "content", "quotes", "counter-reset",
-	"counter-increment", "scroll-snap-type", "will-change", "isolation", "border-image",
+	"counter-increment", "scroll-snap-type", "will-change", "isolation",
 	"appearance", "line-clamp", "font-variant", "font-stretch", "font-feature-settings", "text-align-last",
 }
 
@@ -388,6 +398,7 @@ Value :: union {
 	Grid_Ref,       // grid-template-*, grid-auto-* lists, grid-template-areas
 	Grid_Line,      // grid-row/column-start/end
 	Object_Position, // object-position
+	Border_Image_Sides, // border-image-slice, -width, -outset
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -813,7 +824,9 @@ longhands_of :: proc(name: string) -> []Prop {
 		.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
 		.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style,
 		.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
+		.Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat,
 	}
+	@(static) border_image := BORDER_IMAGE_PROPS
 	@(static) border_color := BORDER_COLOR_PROPS
 	@(static) border_style := BORDER_STYLE_PROPS
 	@(static) border_side := [4][3]Prop {
@@ -856,6 +869,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	case "border-bottom": return border_side[2][:]
 	case "border-left":   return border_side[3][:]
 	case "border-radius": return radius[:]
+	case "border-image":  return border_image[:]
 	case "flex":          return flex[:]
 	case "gap":           return gap[:]
 	case "background":    return background[:]
@@ -987,6 +1001,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 		append(out, Prop_Value{.Row_Gap, row}, Prop_Value{.Column_Gap, column})
 		return ""
+	case "border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+		return parse_border_image(ui, name, comps, out)
 	case "aspect-ratio":
 		return parse_aspect_ratio(comps, out)
 	case "object-position":
@@ -1037,7 +1053,11 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		b := BORDER_WIDTH_PROPS
 		st := BORDER_STYLE_PROPS
 		co := BORDER_COLOR_PROPS
-		return parse_border(comps, name, b[:], st[:], co[:], BORDER_STYLE_OPTIONS, out)
+		if err := parse_border(comps, name, b[:], st[:], co[:], BORDER_STYLE_OPTIONS, out); err != "" do return err
+		// The border shorthand resets border-image too (CSS).
+		append(out, Prop_Value{.Border_Image_Source, Bg_Ref(0)}, Prop_Value{.Border_Image_Slice, BI_SLICE_INITIAL}, Prop_Value{.Border_Image_Width, BI_WIDTH_INITIAL},
+			Prop_Value{.Border_Image_Outset, BI_OUTSET_INITIAL}, Prop_Value{.Border_Image_Repeat, Keyword(0)})
+		return ""
 	case "overflow":
 		if len(comps) > 2 do return "'overflow' takes one or two values (x then y)"
 		x, err := parse_keyword(comps[0], name, OVERFLOW_OPTIONS)
@@ -1105,7 +1125,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Pointer_Events:  v, err = parse_keyword(c, name, POINTER_EVENTS_OPTIONS)
 	case .Resize:          v, err = parse_keyword(c, name, RESIZE_OPTIONS)
 	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
-	case .Aspect_Ratio, .Object_Position: // parsed by name
+	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat: // parsed by name
 	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
 		l: Length
 		l, err = parse_length(c, name, {.Percent})
@@ -1644,6 +1664,9 @@ initial_style :: proc(kind: Kind) -> Style {
 		scale        = {1, 1},
 		transform_origin = {{50, .Percent}, {50, .Percent}},
 		object_position = {{50, {}}, {50, {}}},
+		border_image_slice = BI_SLICE_INITIAL,
+		border_image_width = BI_WIDTH_INITIAL,
+		border_image_outset = BI_OUTSET_INITIAL,
 	}
 }
 
@@ -1687,6 +1710,8 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 			for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
 		case Length_Pair:
 			for &l in x do l = resolve_units(l, units)
+		case Border_Image_Sides:
+			for &l in x.lengths do l = resolve_units(l, units)
 		case Transform_List:
 			for &op in x.ops[:x.count] do if op.kind == .Translate {
 				for a in 0 ..< 2 {
@@ -1831,6 +1856,13 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
+	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
+	case .Border_Image_Slice:         s.border_image_slice = v.(Border_Image_Sides)
+	case .Border_Image_Width:         s.border_image_width = bi_px(v.(Border_Image_Sides), fs)
+	case .Border_Image_Outset:        s.border_image_outset = bi_px(v.(Border_Image_Sides), fs)
+	case .Border_Image_Repeat:
+		k := u8(v.(Keyword))
+		s.border_image_repeat = {Image_Repeat(k & 15), Image_Repeat(k >> 4)}
 	case .Grid_Template_Columns:      s.grid_template[0] = v.(Grid_Ref)
 	case .Grid_Template_Rows:         s.grid_template[1] = v.(Grid_Ref)
 	case .Grid_Auto_Columns:          s.grid_auto[0] = v.(Grid_Ref)
@@ -1879,7 +1911,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -1910,7 +1942,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position:
+		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
@@ -1986,7 +2018,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position:
+		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides:
 		}
 	}
 }
@@ -2025,6 +2057,11 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Pointer_Events:             dst.pointer_events = src.pointer_events
 	case .Resize:                     dst.resize = src.resize
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
+	case .Border_Image_Source:        dst.border_image = src.border_image
+	case .Border_Image_Slice:         dst.border_image_slice = src.border_image_slice
+	case .Border_Image_Width:         dst.border_image_width = src.border_image_width
+	case .Border_Image_Outset:        dst.border_image_outset = src.border_image_outset
+	case .Border_Image_Repeat:        dst.border_image_repeat = src.border_image_repeat
 	case .Grid_Template_Columns:      dst.grid_template[0] = src.grid_template[0]
 	case .Grid_Template_Rows:         dst.grid_template[1] = src.grid_template[1]
 	case .Grid_Auto_Columns:          dst.grid_auto[0] = src.grid_auto[0]

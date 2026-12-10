@@ -425,8 +425,8 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			q.y = q.y - floor(q.y / dest.w) * dest.w;
 		}
 		let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
-		let size = f.stroke.zw;
-		let local = clamp(q / dest.zw * size, vec2f(0.5), size - vec2f(0.5));
+		let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
+		let local = clamp(q / dest.zw * sub.zw, vec2f(0.5), sub.zw - vec2f(0.5)) + sub.xy;
 		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
 	}

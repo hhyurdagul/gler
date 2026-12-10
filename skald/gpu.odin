@@ -228,6 +228,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 			}
 			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, radii = d.radii})
 			o := clamp(d.opacity, 0, 1)
+			sub := d.src if d.src.w > 0 && d.src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
 				radii = pack_radii(geo.outer_radii),
@@ -238,6 +239,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, out: ^[dynamic
 				clip = clip,
 				kind = GPU_KIND_IMAGE,
 				has_border = (1 if d.repeat.x else 0) | (2 if d.repeat.y else 0),
+				params = float_bits({sub.x, sub.y, sub.w, sub.h}),
 			})
 		case Draw_Gradient:
 			// One instance per band between two stops: it keeps the pixels
