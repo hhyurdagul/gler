@@ -14,7 +14,8 @@ inter_bold := #load("../assets/fonts/Inter-Bold.ttf")
 @(private)
 Face_Kind :: enum u8 {
 	Outline,      // TrueType or CFF outlines (stb_truetype)
-	Cff2,         // CFF2 outlines at the default instance (font_cff2.odin)
+	Variable,     // TrueType outlines with gvar variations, at `coords` (font_gvar.odin)
+	Cff2,         // CFF2 outlines at `coords` (font_cff2.odin)
 	Color_Bitmap, // CBDT color bitmaps (font_cbdt.odin)
 }
 
@@ -23,7 +24,8 @@ Font_Face :: struct {
 	info:      stbtt.fontinfo, // cmap and metrics for every kind
 	kind:      Face_Kind,
 	cff2:      Cff2,
-	coords:    []f32, // CFF2 variation coordinates (normalized) for `weight`
+	gvar:      Gvar,
+	coords:    []f32, // variation coordinates (normalized) for `weight`
 	cbdt:      Cbdt,
 	data:      []byte, // owned when `owned` is set
 	owned:     bool,
@@ -158,14 +160,20 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, own
 }
 
 // A face from font data (the first font of a collection): TrueType and CFF
-// outlines through stb_truetype, CFF2 outlines (variable fonts at `weight`),
-// or CBDT color bitmaps.
+// outlines through stb_truetype (variable TrueType fonts at `weight`), CFF2
+// outlines (variable fonts at `weight`), or CBDT color bitmaps.
 @(private)
 load_face :: proc(data: []byte, weight: u16, italic, owned: bool, allocator := context.allocator) -> (face: Font_Face, ok: bool) {
 	face = Font_Face{data = data, owned = owned, weight = weight, italic = italic}
 	offset := stbtt.GetFontOffsetForIndex(raw_data(data), 0)
 	if offset < 0 do return
-	if !stbtt.InitFont(&face.info, raw_data(data), offset) {
+	if stbtt.InitFont(&face.info, raw_data(data), offset) {
+		if gv, has := gvar_init(data, int(offset)); has {
+			if coords := cff2_coords(data, int(offset), f32(weight), allocator); coords != nil {
+				face.gvar, face.coords, face.kind = gv, coords, .Variable
+			}
+		}
+	} else {
 		tables := bare_font_info(&face.info, data, int(offset)) or_return
 		switch {
 		case tables.cff2 != nil:

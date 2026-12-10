@@ -167,12 +167,12 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
 	return found
 }
 
-// A variable CFF2 face's weight-700 instance (sharing its data), or the face
+// A variable face's weight-700 instance (sharing its data), or the face
 // itself for other fonts.
 @(private)
 bold_variant :: proc(ui: ^UI, regular: int) -> int {
 	base := ui.fonts.faces[regular]
-	if base.kind != .Cff2 || base.coords == nil do return regular
+	if (base.kind != .Cff2 && base.kind != .Variable) || base.coords == nil do return regular
 	v := base
 	v.owned, v.weight = false, 700
 	v.coords = cff2_coords(base.data, int(base.info.fontstart), 700, ui.allocator)

@@ -425,10 +425,14 @@ once on the first missing character, ranked regular sans faces first and
 the broadest coverage first among equals (a pan-script font before one
 made for a few characters); the face loads on first use. Faces never move
 (`MAX_FACES` reserved), since pointers to them are held while shaping
-loads one. Faces stb_truetype cannot draw still use it for cmap and
-metrics (`bare_font_info`): CFF2 outlines (`font_cff2.odin`: variable
-fonts at the face's weight through fvar/avar and blend deltas; a bold
-style gets a weight-700 instance) rasterize through stb's rasterizer;
+loads one. Variable TrueType fonts (gvar) draw at the face's weight
+(`font_gvar.odin`: tuple deltas with IUP, composites, advances from
+phantom points, applied to kb_text_shape's default-instance advances).
+Faces stb_truetype cannot draw still use it for cmap and metrics
+(`bare_font_info`): CFF2 outlines (`font_cff2.odin`: variable fonts at
+the face's weight through fvar/avar and blend deltas) rasterize through
+stb's rasterizer. A bold style gets a variable fallback font's weight-700
+instance;
 CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
 are area-averaged to each size and drawn as images, or as their alpha for
 text shadows. With `line-height: normal`, a text node's line box takes

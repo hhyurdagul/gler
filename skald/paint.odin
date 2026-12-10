@@ -886,6 +886,8 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 			glyph.alpha = make([]u8, int(glyph.w * glyph.h), ui.allocator)
 			stbtt.MakeGlyphBitmapSubpixel(&face.info, raw_data(glyph.alpha), glyph.w, glyph.h, glyph.w, scale, scale, shift, 0, g)
 		}
+	case .Variable:
+		glyph = rasterize_shape(gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
 	case .Cff2:
 		glyph = rasterize_shape(cff2_glyph_shape(&face.cff2, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
 	case .Color_Bitmap:

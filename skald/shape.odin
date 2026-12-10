@@ -5,6 +5,7 @@ import "core:slice"
 import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
+import stbtt "vendor:stb/truetype"
 
 // Text shaping with kb_text_shape: ligatures, kerning and mark positioning
 // from the font's OpenType tables, and Unicode grapheme clusters for carets.
@@ -306,7 +307,15 @@ shape_run :: proc(face, run_face: ^Font_Face, sub: string, base: int, opts: Shap
 		from := len(glyphs)
 		for g in kb_glyph(&run) {
 			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
-			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = f32(g.AdvanceX) * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
+			adv := f32(g.AdvanceX)
+			if run_face.kind == .Variable {
+				// kb_text_shape measures the default instance: move to the
+				// face's (its GPOS adjustments kept).
+				base_adv, lsb: i32
+				stbtt.GetGlyphHMetrics(&run_face.info, i32(g.Id), &base_adv, &lsb)
+				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
+			}
+			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
 		}
 		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
 		append(&runs, [2]int{from, len(glyphs)})
