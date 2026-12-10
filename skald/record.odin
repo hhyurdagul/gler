@@ -147,7 +147,7 @@ record_press :: proc(ui: ^UI, pos: [2]f32) {
 	delete(r.press_key, ui.allocator)
 	r.press_key = ""
 	_, _, _, on_bar := scrollbar_at(ui, pos)
-	if hit := hit_test(ui, pos); hit != 0 && !on_bar && (ui.nodes[hit].kind == .Button || is_field(ui.nodes[hit].kind)) {
+	if hit := hit_test(ui, pos); hit != 0 && !on_bar && is_control(ui.nodes[hit].kind) {
 		r.press_key = strings.clone(node_key(ui, hit), ui.allocator)
 	}
 }

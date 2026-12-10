@@ -93,13 +93,17 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	}
 	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
 	pointer_move(ui, pos)
-	target := actionable(ui, hit_test(ui, pos))
-	pressed := actionable(ui, ui.pressed)
+	hit := hit_test(ui, pos)
+	press := ui.pressed
+	target := actionable(ui, hit)
+	pressed := actionable(ui, press)
 	ui.pressed = 0
 	set_state_chain(ui, .Active, 0)
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
 		emit_action(ui, target)
 	}
+	// A checkbox or toggle flips when pressed and released on it.
+	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
 }
 
 // A key press from the keyboard or the `key` command. The focused input uses
@@ -116,6 +120,10 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	}
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
+		return
+	}
+	if f != 0 && is_checkable(ui.nodes[f].kind) && mods == {} && key == .Space {
+		toggle_checked(ui, f)
 		return
 	}
 	if f != 0 && ui.nodes[f].kind == .Button && mods == {} && (key == .Enter || key == .Space) {

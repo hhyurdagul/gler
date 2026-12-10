@@ -31,7 +31,7 @@ semantics. Anything not listed here is reported as an error with its
 
 | Selector | Matches |
 |---|---|
-| `window`, `col`, `row`, `text`, `button`, `input`, `textarea` | Element kinds (type selectors) |
+| `window`, `col`, `row`, `text`, `button`, `input`, `textarea`, `checkbox`, `toggle` | Element kinds (type selectors) |
 | `*` | Any node |
 | `#id` | The node with that id |
 | `.class` | Nodes with that class |
@@ -42,6 +42,7 @@ semantics. Anything not listed here is reported as an error with its
 | `:focus-within` | The focused node and its ancestors |
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder with `color`) |
+| `:checked` | A checked checkbox or toggle |
 | `:first-child`, `:last-child` | Position among siblings |
 | `a b`, `a > b` | Descendant, child |
 | `a, b` | Selector list |

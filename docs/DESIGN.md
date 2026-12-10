@@ -60,11 +60,16 @@ compositor asks for a redraw), screenshots paint their own list at scale 1.
 - **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
-  `Button`, `Input`, `Textarea`. CSS type selectors use the lowercase kind
-  name.
+  `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`. CSS type selectors use
+  the lowercase kind name.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
-  `button`, `input`, `textarea`; `mount`/`add` turn them into nodes. Slice literals for
-  children live on the caller's stack only for the duration of the call.
+  `button`, `input`, `textarea`, `checkbox`, `toggle`; `mount`/`add` turn
+  them into nodes. Slice literals for children live on the caller's stack
+  only for the duration of the call.
+- **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
+  (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
+  the tree. The indicator is drawn before the label, filled with an opaque
+  `accent-color` when checked.
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.

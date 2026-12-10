@@ -15,6 +15,8 @@ Kind :: enum u8 {
 	Button,
 	Input,    // single-line text field
 	Textarea, // multi-line text field: wraps, scrolls vertically
+	Checkbox, // a box that is checked or not, with its label
+	Toggle,   // an on/off switch, with its label
 }
 
 KIND_NAMES := [Kind]string {
@@ -25,12 +27,32 @@ KIND_NAMES := [Kind]string {
 	.Button   = "button",
 	.Input    = "input",
 	.Textarea = "textarea",
+	.Checkbox = "checkbox",
+	.Toggle   = "toggle",
 }
 
 // Text fields: the user edits their text.
 @(private)
 is_field :: #force_inline proc(k: Kind) -> bool {
 	return k == .Input || k == .Textarea
+}
+
+// Checkboxes and toggles: a click or Space flips them.
+@(private)
+is_checkable :: #force_inline proc(k: Kind) -> bool {
+	return k == .Checkbox || k == .Toggle
+}
+
+// What a person operates: focusable, pressable, checked by `check`.
+@(private)
+is_control :: #force_inline proc(k: Kind) -> bool {
+	return k == .Button || is_field(k) || is_checkable(k)
+}
+
+// Nodes that show their `text` (a field shows its value).
+@(private)
+shows_text :: #force_inline proc(k: Kind) -> bool {
+	return k == .Text || k == .Button || is_field(k) || is_checkable(k)
 }
 
 Length_Unit :: enum u8 {

@@ -102,6 +102,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Textarea:
 		paint_textarea(ui, i, &s, opacity, scale, out, clip_stack)
 	case .Root, .Col, .Row:
+	case .Checkbox, .Toggle:
+		paint_indicator(ui, i, &s, opacity, scale, out)
+		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	}
 
 	if i == ui.root {

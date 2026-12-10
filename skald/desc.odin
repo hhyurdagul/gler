@@ -12,6 +12,7 @@ Desc :: struct {
 	text:        string, // inputs: the initial value
 	placeholder: string,
 	disabled:    bool,
+	checked:     bool, // checkboxes and toggles
 	action:      Action,
 	children:    []Desc,
 }
@@ -51,4 +52,15 @@ input :: proc(value := "", placeholder := "", id := "", class := "", disabled :=
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
 textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false) -> Desc {
 	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled}
+}
+
+// A checkbox with its label. A click or Space flips it and reports a Change
+// event; read it with `checked`.
+checkbox :: proc(label: string, checked := false, id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Checkbox, id = id, class = class, text = label, checked = checked, disabled = disabled}
+}
+
+// An on/off switch with its label; behaves like a checkbox.
+toggle :: proc(label: string, on := false, id := "", class := "", disabled := false) -> Desc {
+	return Desc{kind = .Toggle, id = id, class = class, text = label, checked = on, disabled = disabled}
 }

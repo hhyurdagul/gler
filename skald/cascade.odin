@@ -39,6 +39,8 @@ textarea { height: 80px; }
 input:focus, textarea:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
 input:placeholder-shown, textarea:placeholder-shown { color: #6b7079; }
 input:disabled, textarea:disabled { opacity: 0.5; }
+checkbox:disabled, toggle:disabled { opacity: 0.5; }
+checkbox:focus-visible, toggle:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
 /* The window's title bar (titlebar.odin): on the app's own background, in
    its text color, so it matches any theme without app CSS. */
 #titlebar {
@@ -103,7 +105,7 @@ Compiled_Decl :: struct {
 }
 
 @(private)
-KIND_LIST :: "window, col, row, text, button, input, textarea"
+KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle"
 
 // The first compound whose type selector names no element kind.
 @(private)
@@ -297,8 +299,9 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Focus_Visible:     ok = .Focus_Visible in flags
 		case .Focus_Within:      ok = ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused)
 		case .Disabled:          ok = .Disabled in flags
-		case .Enabled:           ok = (kind == .Button || is_field(kind)) && .Disabled not_in flags
+		case .Enabled:           ok = is_control(kind) && .Disabled not_in flags
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
+		case .Checked:           ok = .Checked in flags
 		case .First_Child:       ok = ui.nodes[i].parent != 0 && ui.nodes[i].prev_sibling == 0
 		case .Last_Child:        ok = ui.nodes[i].parent != 0 && ui.nodes[i].next_sibling == 0
 		case .Root:              ok = kind == .Root

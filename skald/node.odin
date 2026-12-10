@@ -16,6 +16,7 @@ Node_Flag :: enum u8 {
 	Active,
 	Focus,
 	Focus_Visible, // focused from the keyboard (or any focused input), like :focus-visible
+	Checked,       // checkboxes and toggles
 }
 Node_Flags :: bit_set[Node_Flag; u8]
 
@@ -119,6 +120,23 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 
 get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return ui.nodes[index_of(ui, node, loc)].text
+}
+
+// Whether a checkbox or toggle is checked.
+checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	return .Checked in ui.nodes[index_of(ui, node, loc)].flags
+}
+
+// Checks or unchecks a checkbox or toggle (no Change event: the app did it).
+set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if (.Checked in ui.nodes[i].flags) == on do return
+	if on {
+		ui.nodes[i].flags += {.Checked}
+	} else {
+		ui.nodes[i].flags -= {.Checked}
+	}
+	ui.dirty += {.Style, .Paint}
 }
 
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
@@ -248,6 +266,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	ui.nodes[i].action = desc.action
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
+	if desc.checked && is_checkable(desc.kind) do ui.nodes[i].flags += {.Checked}
 	append_child(ui, parent, i)
 	for child in desc.children do build(ui, i, child)
 	ui.dirty = DIRTY_ALL

@@ -172,17 +172,21 @@ wrap_paragraph :: proc(face: ^Font_Face, scale: f32, text: string, p0, p1: int, 
 }
 
 // The node's lines placed in its content box (window coordinates, logical px),
-// aligned by text-align; a button's block is centered vertically, a textarea's
-// scrolled.
+// aligned by text-align; a button's block is centered vertically, a
+// textarea's scrolled, a checkbox's label placed after its indicator.
 @(private)
 text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	s := &ui.nodes[i].style
 	_, _, _, line_h = text_face(ui, s)
 	content := input_content(ui, i)
+	if offset := label_offset(ui, i); offset > 0 {
+		content.x += offset
+		content.w -= offset
+	}
 	top := content.y
 	#partial switch ui.nodes[i].kind {
-	case .Button:   top += (content.h - ui.nodes[i].text_size.y) / 2
-	case .Textarea: top -= ui.nodes[i].text_scroll.y
+	case .Button, .Checkbox, .Toggle: top += (content.h - ui.nodes[i].text_size.y) / 2
+	case .Textarea:                   top -= ui.nodes[i].text_scroll.y
 	}
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)

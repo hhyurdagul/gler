@@ -631,7 +631,7 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 			}
 			strings.write_byte(b, ']')
 		}
-		if n.kind == .Text || n.kind == .Button || is_field(n.kind) {
+		if shows_text(n.kind) {
 			strings.write_string(b, `,"text":`)
 			write_json_string(b, n.text)
 		}

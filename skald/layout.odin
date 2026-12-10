@@ -155,22 +155,27 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	return size
 }
 
-// Content size of a text, button or field along `axis` (preferred, minimum).
-// Heights come after widths: the text wraps at the node's content width.
+// Content size of a text, button, field, checkbox or toggle along `axis`
+// (preferred, minimum). Heights come after widths: the text wraps at the
+// node's content width (a checkbox's label, beside its indicator).
 @(private)
 measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
 	kind := ui.nodes[i].kind
+	offset := label_offset(ui, i)
 	if axis == 0 {
 		if is_field(kind) do return 0, 0 // the value scrolls inside; it never widens the box
-		return text_widths(ui, ui.nodes[i].text, s)
+		w, min_w: f32
+		if ui.nodes[i].text != "" || !is_checkable(kind) do w, min_w = text_widths(ui, ui.nodes[i].text, s)
+		return w + offset, min_w + offset
 	}
-	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x)
+	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x - offset)
 	if is_field(kind) {
 		// One line tall at least; a textarea's text scrolls inside it.
 		_, _, _, line_h := text_face(ui, s)
 		return line_h, line_h
 	}
+	if is_checkable(kind) do h = max(h if ui.nodes[i].text != "" else 0, indicator_size(ui, i).y)
 	return h, h
 }
 

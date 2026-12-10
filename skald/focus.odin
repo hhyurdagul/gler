@@ -31,7 +31,7 @@ focused :: proc(ui: ^UI) -> (Node, bool) {
 @(private)
 focusable :: proc(ui: ^UI, i: u32) -> bool {
 	kind := ui.nodes[i].kind
-	if kind != .Button && !is_field(kind) do return false
+	if !is_control(kind) do return false
 	if .Disabled in ui.nodes[i].flags do return false
 	if in_titlebar(ui, i) do return false // window chrome is mouse-only, like native title bars
 	r := ui.nodes[i].rect

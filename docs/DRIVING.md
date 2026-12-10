@@ -177,7 +177,8 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   textarea (`fill #notes "one\ntwo"`) and drop it in an input.
 - `tab` / `shift+tab` move focus through buttons and fields in tree order;
   tabbing into an input selects its value.
-- `enter` or `space` presses the focused button.
+- `enter` or `space` presses the focused button; `space` flips the focused
+  checkbox or toggle (as does `click`; a Change event either way).
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
 
 Without a window, copy and paste use an in-memory clipboard, so runs never
@@ -186,7 +187,7 @@ touch your system clipboard and stay deterministic.
 ### Diffs
 
 `<key> text "a" → "b"`, `<key> +state` / `-state` (`hidden`, `clipped`,
-`disabled`, `hover`, `active`, `focus`), `<key> class "a" → "a b"`,
+`disabled`, `hover`, `active`, `focus`, `checked`), `<key> class "a" → "a b"`,
 `<key> scroll x,y → x,y`, `<key> rect [x,y wxh] → [...]`,
 `added <node line>`, `removed <key>`. `<key>` is `#id`, or a path such as
 `#list/row[2]` for nodes without an id. `hover`/`active` are reported on

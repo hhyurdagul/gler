@@ -32,6 +32,7 @@ Snap_State :: enum u8 {
 	Hover,
 	Active,
 	Focus,
+	Checked,
 }
 Snap_States :: bit_set[Snap_State; u8]
 
@@ -42,6 +43,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Hover    = "hover",
 	.Active   = "active",
 	.Focus    = "focus",
+	.Checked  = "checked",
 }
 
 // Captures the tree after bringing it up to date.
@@ -65,6 +67,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Hover in flags && .Hover not_in child_flags do states += {.Hover}
 	if .Active in flags && .Active not_in child_flags do states += {.Active}
 	if .Focus in flags do states += {.Focus}
+	if .Checked in flags do states += {.Checked}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
 		if v := visible_rect(ui, i); v.w <= 0 || v.h <= 0 do states += {.Clipped}
@@ -217,7 +220,7 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 		strings.write_string(b, " .")
 		strings.write_string(b, c)
 	}
-	if n.kind == .Text || n.kind == .Button || is_field(n.kind) do fmt.sbprintf(b, " %q", n.text)
+	if shows_text(n.kind) do fmt.sbprintf(b, " %q", n.text)
 	if n.placeholder != "" do fmt.sbprintf(b, " placeholder=%q", n.placeholder)
 	for s in n.states {
 		strings.write_byte(b, ' ')
