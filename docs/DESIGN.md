@@ -412,6 +412,29 @@ a flex or grid container's children (`mirror_children`) and right-aligns
 an input's text when it fits. No explicit embeddings or isolates (bidi
 control characters are not interpreted).
 
+Vertical writing (`vertical.odin`): a box in a vertical writing mode under
+a horizontal parent (an orthogonal root) lays out its subtree on its own.
+`measure` and `arrange` hand it to `measure_vertical`/`layout_vertical`,
+which swap the subtree's physical style fields (sizes, edges, insets,
+overflow, aspect ratio) into logical ones (x inline, y block), run the
+usual passes with the box as the layout root (`ui.vertical_inner`), swap
+them back and map the rects to the window (`to_physical`). The width pass
+lays it out once at an inline size fitting its definite height or the
+window's, for its sizes; the height pass lays it out at its final box.
+Descendants share its writing mode (compute_style), so there is never a
+frame inside a frame. Text keeps its geometry logical: `input_content`
+swaps a vertical text node's content box, so lines, carets, selections and
+hit testing need no change; a `V_Frame` maps the logical frame to the
+window line by line (`vmap`, `vunmap`; `vertical-lr` lines keep their
+over side on the right). `paint_node` paints a vertical text node's
+content with `ui.vframe` set and remaps the rects it emitted
+(`remap_cmds`); `paint_line` places glyphs itself: turned glyphs are their
+upright masks turned a quarter turn (`Glyph_Key.turn`, cached; the line's
+direction carries the subpixel offset), upright ones center on the
+primary font's central baseline. Shaping adds `vert` and gives upright
+glyphs their vertical advance (`Shape_Opts.vertical`), so wrapping and
+painting agree.
+
 Fallback (`fallback.odin`): a style's `Font_Id` indexes a resolved
 `font-family` list (its available families). `shape` splits a line into
 runs of graphemes by the face that draws them: the first face of the list

@@ -68,6 +68,7 @@ Glyph_Key :: struct {
 	face:  u16,
 	sub_x: u8, // horizontal subpixel offset in quarters of a pixel
 	slant: i8, // synthesized oblique, degrees (0 = upright)
+	turn:  u8, // vertical text: 1 a clockwise quarter turn, 3 counterclockwise
 	glyph: i32,
 	size:  u32, // font size in 1/64 px
 	blur:  u32, // Gaussian sigma in 1/8 px (text-shadow; 0 = sharp)

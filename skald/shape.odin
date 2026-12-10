@@ -64,6 +64,8 @@ Shape_Opts :: struct {
 	tab:        f32, // the tab stop interval in font units (tab-size)
 	fallbacks:  [MAX_FONT_LIST - 1]u16, // face index + 1; 0 ends
 	rtl:        bool, // a right-to-left paragraph (direction: rtl)
+	vertical:   u8, // vertical text: 1 mixed orientation, 2 upright ('vert'; upright glyphs advance vertically)
+	v_unit:     f32, // vertical text: px per font unit (synthesized vertical advances round to whole px)
 }
 
 @(private)
@@ -77,11 +79,19 @@ shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 		fallbacks  = list_fallbacks(ui, s),
 		rtl        = s.text_dir == .Rtl,
 	}
+	if s.writing_mode == .Vertical_Rl || s.writing_mode == .Vertical_Lr {
+		switch s.text_orientation {
+		case .Mixed:    o.vertical = 1
+		case .Upright:  o.vertical = 2
+		case .Sideways:
+		}
+	}
 	if s.font_features != 0 && int(s.font_features) < len(ui.fonts.feature_lists) do o.features = ui.fonts.feature_lists[s.font_features]
 	if s.font_size <= 0 do return o
 	unit := face.em_scale * s.font_size // px per font unit
 	o.spacing = s.letter_spacing / unit
 	o.word = s.word_spacing / unit
+	if o.vertical != 0 do o.v_unit = unit
 	if s.tab_size.unit == .Auto {
 		// A number of spaces, each as wide as it shows (spacing included).
 		advance, lsb: i32
@@ -122,6 +132,7 @@ shape_features :: proc(opts: Shape_Opts) -> []Feature {
 	if .Discretionary in opts.ligatures do append(&out, Feature{.dlig, 1})
 	if .Historical in opts.ligatures do append(&out, Feature{.hlig, 1})
 	if .No_Contextual in opts.ligatures do append(&out, Feature{.calt, 0})
+	if opts.vertical != 0 do append(&out, Feature{.vert, 1})
 	switch opts.caps {
 	case .Normal:
 	case .Small_Caps:      append(&out, Feature{.smcp, 1})
@@ -241,6 +252,26 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		g0 = g1
 	}
 	add_piece(&pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
+	if opts.vertical != 0 {
+		// Upright glyphs of vertical text advance by their vertical advance
+		// (vertical.odin), so lines measure as they show.
+		for &pc in pieces {
+			x: f32
+			for k in pc.first ..< pc.last {
+				g := &glyphs[k]
+				right := glyphs[k + 1].x if k + 1 < pc.last else pc.width
+				adv := right - g.x
+				cp, _ := utf8.decode_rune_in_string(text[g.cluster:])
+				if adv != 0 && (opts.vertical == 2 || upright_rune(cp)) {
+					gf := &ui.fonts.faces[g.face]
+					adv = vertical_advance(gf, g.id, opts.v_unit * gf.em_scale / face.em_scale) * gf.em_scale / face.em_scale
+				}
+				g.x = x
+				x += adv
+			}
+			pc.width = x
+		}
+	}
 
 	// Logical edges: each cluster's advance (its glyphs', whatever their
 	// order) spread over the graphemes it covers, in reading order.

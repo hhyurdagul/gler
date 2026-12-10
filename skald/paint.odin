@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:math"
+import "core:unicode/utf8"
 import "core:mem"
 import "core:strings"
 import raster "raster"
@@ -361,6 +362,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
 	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
 	if own_clip do push_clip(out, ps, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}, padding_radii(ui, i, scale))
+	// Vertical text paints in its logical frame; the rects it emits are
+	// mapped to the window after (vertical.odin).
+	frame, vertical := frame_of(ui, i, scale)
+	if vertical do ui.vframe = &frame
+	mark := len(out)
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
@@ -376,11 +382,20 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
 	case .Dropdown:
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+		if vertical {
+			// The chevron is placed in the window.
+			remap_cmds(&frame, out[mark:])
+			ui.vframe, vertical = nil, false
+		}
 		paint_chevron(ui, i, &s, opacity, scale, out)
 	case .Image:
 		paint_image(ui, i, &s, opacity, scale, out)
 	case .Slider:
 		paint_slider(ui, i, &s, opacity, scale, out)
+	}
+	if vertical {
+		remap_cmds(&frame, out[mark:])
+		ui.vframe = nil
 	}
 	if own_clip do pop_clip(out, ps)
 
@@ -460,13 +475,14 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		r.w - border[1] - border[3] - pad[1] - pad[3],
 		r.h - border[0] - border[2] - pad[0] - pad[2],
 	}
+	if vertical_text(ui, i) do content.w, content.h = content.h, content.w // its logical frame
 	face_index := style_face(ui, s)
 	face := &ui.fonts.faces[face_index]
 	size := s.font_size * scale
 	font_scale := face.em_scale * size
 	lh := node_line_height(ui, i) * scale
 	top := content.y + (content.h - lh) / 2
-	baseline := line_baseline(ui, face, ui.nodes[i].text_faces[:], size, top, lh)
+	baseline := line_baseline(ui, face, ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil, size, top, lh)
 
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
@@ -475,7 +491,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
 
-	push_clip(out, ps, content)
+	push_clip(out, ps, vclip(ui, content))
 	defer pop_clip(out, ps)
 
 	anchor := int(ui.nodes[i].anchor)
@@ -501,7 +517,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
 		if selecting && recolor {
 			for sp in spans {
-				push_clip(out, ps, snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh}))
+				push_clip(out, ps, vclip(ui, snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh})))
 				paint_line(ui, face_index, size, text, x0, baseline, sel_fg, opacity, out, run)
 				pop_clip(out, ps)
 			}
@@ -569,7 +585,10 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 // (logical px).
 @(private)
 baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
-	return line_baseline(ui, face, ui.nodes[i].text_faces[:], s.font_size * scale, top * scale, node_line_height(ui, i) * scale)
+	// Vertical text centers on its primary font (CSS's central baseline,
+	// as Chromium): fallback faces leave it be.
+	extra := ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil
+	return line_baseline(ui, face, extra, s.font_size * scale, top * scale, node_line_height(ui, i) * scale)
 }
 
 // The baseline of a line `lh` tall whose top is `top` (physical px), as
@@ -639,7 +658,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		lrun := run
 		lrun.opts = line_opts(ui, face, s, l.justify)
 		for sp in text_spans(ui, i, line, from - l.start, to - l.start, l.justify) {
-			push_clip(out, ps, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)))
+			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
 			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
 		}
@@ -733,6 +752,7 @@ paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, 
 		sh := s.text_shadows[k]
 		if sh.color[3] == 0 do continue
 		d := sh.offset * scale
+		if ui.vframe != nil do d = vunmap_offset(ui.vframe, d) // the offset is the window's
 		for &t, j in tinted {
 			t = decos[j]
 			if t.color[3] > 0 do t.color = sh.color
@@ -783,12 +803,36 @@ style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}, blur: f32 = 0, shadow := false) {
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
+	f := ui.vframe
 	for g in shape(ui, face, line, run.opts).glyphs {
 		// Tabs and other controls, and soft hyphens, advance but show nothing.
 		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		pen_y := baseline - g.offset.y * font_scale
-		if !shadow && ui.fonts.faces[g.face].kind == .Color_Bitmap {
+		gf := &ui.fonts.faces[g.face]
+		color_bitmap := !shadow && gf.kind == .Color_Bitmap
+		turn: u8
+		if f != nil {
+			// Vertical text (vertical.odin): pen positions in the window.
+			cp, _ := utf8.decode_rune_in_string(line[g.cluster:])
+			turn = 0 if color_bitmap else glyph_turn(f, cp)
+			if turn == 0 {
+				// Upright: centered on the line's central baseline (half
+				// way between the primary font's rounded ascent and
+				// descent), its vertical advance running down from where
+				// its advance starts.
+				a, d := math.round(face.ascent * font_scale), math.round(-face.descent * font_scale)
+				center := vmap(f, 0, (baseline - (a - d) / 2) / f.scale).x * f.scale
+				top := vmap(f, (x + g.x * font_scale) / f.scale, 0).y * f.scale
+				gs := gf.em_scale * size
+				pen_x = center - glyph_h_advance(gf, u16(g.id), gs) / 2 + g.offset.x * font_scale
+				pen_y = top + vertical_advance(gf, u16(g.id), gs) * gs * upright_baseline(gf) - g.offset.y * font_scale
+			} else {
+				p := vmap(f, pen_x / f.scale, pen_y / f.scale) * f.scale
+				pen_x, pen_y = p.x, p.y
+			}
+		}
+		if color_bitmap {
 			if cg, ok := color_glyph(ui, int(g.face), i32(g.id), size); ok {
 				k := size / cg.strike.ppem
 				dest := Rect{pen_x + f32(cg.strike.bearing_x) * k, pen_y - f32(cg.strike.bearing_y) * k, f32(cg.image.w), f32(cg.image.h)}
@@ -796,17 +840,33 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			}
 			continue
 		}
-		x_floor := math.floor(pen_x)
-		sub := u8(math.round((pen_x - x_floor) * 4))
-		if sub == 4 {
-			x_floor += 1
-			sub = 0
+		gx, gy: i32
+		glyph: Glyph
+		if turn == 0 {
+			x_floor := math.floor(pen_x)
+			sub := u8(math.round((pen_x - x_floor) * 4))
+			if sub == 4 {
+				x_floor += 1
+				sub = 0
+			}
+			glyph = get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur)
+			gx, gy = i32(x_floor), i32(math.round(pen_y))
+		} else {
+			// Turned: the line runs along y, which carries the subpixel
+			// offset (down for a clockwise turn, up for counterclockwise).
+			y_px := math.floor(pen_y) if turn == 1 else math.ceil(pen_y)
+			sub := u8(math.round(abs(pen_y - y_px) * 4))
+			if sub == 4 {
+				y_px += 1 if turn == 1 else -1
+				sub = 0
+			}
+			glyph = get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur, turn)
+			gx, gy = i32(math.round(pen_x)), i32(y_px)
 		}
-		glyph := get_glyph(ui, int(g.face), i32(g.id), size, sub, run.slant, blur)
 		if glyph.w > 0 && glyph.h > 0 {
 			append(out, Draw_Glyph {
-				x = i32(x_floor) + glyph.x0,
-				y = i32(math.round(pen_y)) + glyph.y0,
+				x = gx + glyph.x0,
+				y = gy + glyph.y0,
 				w = glyph.w,
 				h = glyph.h,
 				alpha = glyph.alpha,
@@ -875,11 +935,17 @@ downscale_image :: proc(src: ^raster.Image, w, h: int, allocator := context.allo
 // split between two pixels), then blurred by `blur` sigma. A color glyph's
 // is its bitmap's alpha (text shadows).
 @(private)
-get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0) -> Glyph {
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, glyph = g, size = u32(size * 64 + 0.5), blur = u32(blur * 8 + 0.5)}
+get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0, turn: u8 = 0) -> Glyph {
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = u32(blur * 8 + 0.5)}
 	if cached, ok := ui.fonts.glyphs[key]; ok do return cached
 	if key.blur > 0 {
-		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant), f32(key.blur) / 8, ui.allocator)
+		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant, 0, turn), f32(key.blur) / 8, ui.allocator)
+		ui.fonts.glyphs[key] = glyph
+		return glyph
+	}
+	if turn != 0 {
+		// Vertical text: the upright mask, a quarter turn.
+		glyph := turn_glyph(get_glyph(ui, face_index, g, size, sub, slant), turn, ui.allocator)
 		ui.fonts.glyphs[key] = glyph
 		return glyph
 	}

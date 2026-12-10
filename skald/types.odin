@@ -466,6 +466,8 @@ Style :: struct {
 	text_indent:      Length, // px or %
 	word_break:       Word_Break,
 	hyphens:          Hyphens,
+	writing_mode:     Writing_Mode,
+	text_orientation: Text_Orientation,
 	line_clamp:       i32, // lines shown at most (the last ends in "…"); 0 = none
 	text_align_last:  Text_Align_Last,
 	decoration:       Decoration, // this box's own text-decoration-* (color resolved)

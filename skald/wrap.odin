@@ -287,7 +287,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	}
 	top := content.y
 	#partial switch ui.nodes[i].kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab: top += (content.h - ui.nodes[i].text_size.y) / 2
+	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab: top += (content.h - frame_text_size(ui, i).y) / 2
 	case .Textarea:                   top -= ui.nodes[i].text_scroll.y
 	}
 	src := node_lines(ui, i)

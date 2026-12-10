@@ -222,6 +222,7 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 // content scrolls, so they add only their edges to the minimum).
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
+	if i != ui.vertical_inner && is_ortho_root(ui, i) do return measure_vertical(ui, i, axis)
 	if axis == 0 {
 		ns := &ui.nodes[i].style
 		if ns.padding_pct != {} || ns.margin_pct != {} do ns.padding, ns.margin = ns.edge_fixed[0], ns.edge_fixed[1]
@@ -403,6 +404,11 @@ Flex_Item :: struct {
 // span, then theirs.
 @(private)
 arrange :: proc(ui: ^UI, i: u32, axis: int) {
+	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+		// Its box is set; it lays out its subtree once its height is.
+		if axis == 1 do layout_vertical(ui, i, 0, true)
+		return
+	}
 	s := &ui.nodes[i].style
 	pos, size := span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)

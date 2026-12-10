@@ -74,7 +74,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 	ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
 	if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" && !ellipsized {
 		c := input_content(ui, i)
-		need := ui.nodes[i].text_size
+		need := frame_text_size(ui, i)
 		if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
 			issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
 		}

@@ -395,17 +395,19 @@ selected_text :: proc(ui: ^UI) -> string {
 
 // --- geometry -------------------------------------------------------------------
 
-// Content box of a node in logical px.
+// Content box of a node in logical px; for a node showing vertical text, in
+// its logical text frame (its width and height swapped; vertical.odin).
 @(private)
 input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	r := ui.nodes[i].rect
 	s := &ui.nodes[i].style
-	return Rect {
+	c := Rect {
 		r.x + s.border_width[3] + s.padding[3],
 		r.y + s.border_width[0] + s.padding[0],
 		r.w - s.border_width[1] - s.border_width[3] - s.padding[1] - s.padding[3],
 		r.h - s.border_width[0] - s.border_width[2] - s.padding[0] - s.padding[2],
 	}
+	return {c.x, c.y, c.h, c.w} if vertical_text(ui, i) else c
 }
 
 // Where an input's text starts within its content box (logical px, before
@@ -494,6 +496,7 @@ nearest_offset :: proc(ui: ^UI, i: u32, line: string, x: f32, justify: f32 = 0) 
 @(private)
 offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 	pos := to_local(ui, i, window_pos)
+	if f, vertical := frame_of(ui, i, 1); vertical do pos = vunmap(&f, pos)
 	text := field_text(ui, i)
 	at: int
 	if ui.nodes[i].kind == .Input {

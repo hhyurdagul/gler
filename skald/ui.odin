@@ -62,6 +62,8 @@ UI :: struct {
 
 	fonts:        Fonts,
 	hyphenator:   Hyphenator, // hyphen.odin, built on first use
+	vertical_inner: u32,      // the orthogonal root laying out its subtree (vertical.odin)
+	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 
 	dirty:        Dirty_Set,
 	frame:        u64,
