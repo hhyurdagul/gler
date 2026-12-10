@@ -1,10 +1,39 @@
 package skald_tests
 
 import "core:fmt"
+import "core:mem"
 import "core:slice"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
+
+// The text caches belong to the UI's allocator, not to whatever allocator is
+// current when they first fill (a UI on an arena, its first update under a
+// scratch allocator).
+@(test)
+text_caches_use_the_ui_allocator :: proc(t: ^testing.T) {
+	backing := make([]byte, 64 * mem.Megabyte)
+	defer delete(backing)
+	arena: mem.Arena
+	mem.arena_init(&arena, backing)
+	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true}, mem.arena_allocator(&arena))
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.text("Hello caches \u65e5\u672c")}))
+	scratch: mem.Scratch
+	testing.expect_value(t, mem.scratch_init(&scratch, 4 * mem.Megabyte), nil)
+	defer mem.scratch_destroy(&scratch)
+	{
+		context.allocator = mem.scratch_allocator(&scratch)
+		sk.update(ui)
+		c := sk.render(ui)
+		raster.destroy_canvas(&c)
+	}
+	testing.expect(t, len(ui.fonts.breaks) > 0 && len(ui.fonts.shaped) > 0)
+	testing.expect_value(t, ui.fonts.breaks.allocator.data, ui.allocator.data)
+	testing.expect_value(t, ui.fonts.shaped.allocator.data, ui.allocator.data)
+	testing.expect_value(t, ui.fonts.color_glyphs.allocator.data, ui.allocator.data)
+	testing.expect_value(t, ui.fonts.fallback.allocator.data, ui.allocator.data)
+}
 
 // text-transform, word-spacing, tab-size and word-break measured through
 // intrinsic widths (a one-column grid sized min- or max-content).
@@ -194,17 +223,17 @@ text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
 // are freed, the atlases are told, and a freed size renders the same again.
 @(test)
 text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
-	ui := new_ui("", {1800, 400})
+	ui := new_ui("", {1800, 100})
 	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Hamburgefonstiv", id = "t")}))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Hamburg", id = "t")}))
 	set_size :: proc(ui: ^sk.UI, k: int) {
-		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 100 + f32(k) * 0.3))
+		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
 	}
 	set_size(ui, 0)
 	first := sk.render(ui)
 	defer raster.destroy_canvas(&first)
 	evicted := false
-	for k in 1 ..< 200 {
+	for k in 1 ..< 30 { // a size is about 0.5 MB of masks: the budget is crossed within ten
 		set_size(ui, k)
 		sk.update(ui)
 		testing.expectf(t, ui.fonts.glyph_bytes <= sk.GLYPH_CACHE_BYTES, "size %d: %d bytes cached of %d", k, ui.fonts.glyph_bytes, sk.GLYPH_CACHE_BYTES)

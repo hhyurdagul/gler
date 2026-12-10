@@ -188,7 +188,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
   size instead of failing. Font sizes top out at 10000px (as in Blink),
   whatever the unit. A glyph whose bitmap would be wider or taller than 2048px
   (text from about 2000px up, the size of the GPU's glyph atlas) is drawn as
-  its filled outline instead (a text shadow's too, still blurred).
+  tiles of its mask instead, only those in view (a text shadow's too, still
+  blurred), so its cost follows the area it covers on screen.
   Blur sigmas are limited where noted (`filter`, `backdrop-filter`,
   `text-shadow`).
 - Colors: `#rgb`, `#rgba`, `#rrggbb`, `#rrggbbaa`, `currentcolor`,

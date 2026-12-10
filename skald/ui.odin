@@ -102,6 +102,8 @@ UI :: struct {
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
 	clip_shapes:    [dynamic]Clip_Shape, // parsed clip-path shapes (Clip_Ref - 1)
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
+	paint_ps:       ^Paint_State, // the clips and transform painting is in (set while paint_tree runs: huge glyphs paint only what shows)
+	paint_window:   Rect,         // the window in physical px (same)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
 	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)

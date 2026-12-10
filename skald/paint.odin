@@ -160,6 +160,8 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
 	mem.dynamic_arena_reset(&ui.paint_arena)
 	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY}
+	ui.paint_ps, ui.paint_window = &ps, {0, 0, ui.size.x * scale, ui.size.y * scale}
+	defer ui.paint_ps = nil
 	paint_context(ui, ui.root, scale, out, &ps)
 }
 
@@ -878,9 +880,6 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	f := ui.vframe
-	// Glyphs too large for a mask draw as outlines (a polygon each, in the
-	// paint arena), after the line's masks: through a blur for a shadow's.
-	huge := make([dynamic]Draw_Polygon, context.temp_allocator)
 	for g in shape(ui, face, line, run.opts).glyphs {
 		// Tabs and other controls, and soft hyphens, advance but show nothing.
 		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
@@ -919,9 +918,10 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		}
 		gx, gy: i32
 		glyph: Glyph
+		sub: u8
 		if turn == 0 {
 			x_floor := math.floor(pen_x)
-			sub := u8(math.round((pen_x - x_floor) * 4))
+			sub = u8(math.round((pen_x - x_floor) * 4))
 			if sub == 4 {
 				x_floor += 1
 				sub = 0
@@ -932,7 +932,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			// Turned: the line runs along y, which carries the subpixel
 			// offset (down for a clockwise turn, up for counterclockwise).
 			y_px := math.floor(pen_y) if turn == 1 else math.ceil(pen_y)
-			sub := u8(math.round(abs(pen_y - y_px) * 4))
+			sub = u8(math.round(abs(pen_y - y_px) * 4))
 			if sub == 4 {
 				y_px += 1 if turn == 1 else -1
 				sub = 0
@@ -951,22 +951,9 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				opacity = opacity,
 			})
 		} else if verts := huge_glyph_outline(gf, i32(g.id), gf.em_scale * size, run.slant); len(verts) > 0 {
-			edges := make([dynamic][4]f32, 0, 4 * len(verts), context.temp_allocator)
-			flatten_outline(verts, gf.em_scale * size, glyph_slant_tan(run.slant), turn, {pen_x, pen_y}, &edges)
-			owned := make([][4]f32, len(edges), mem.dynamic_arena_allocator(&ui.paint_arena))
-			copy(owned, edges[:])
-			append(&huge, Draw_Polygon{edges = owned, color = color, opacity = opacity})
+			paint_glyph_tiles(ui, int(g.face), verts, i32(g.id), size, {gx, gy}, sub, run.slant, turn, blur, color, opacity, out)
 		}
 	}
-	if len(huge) == 0 do return
-	if blur > 0 {
-		filters := new(raster.Filters, mem.dynamic_arena_allocator(&ui.paint_arena))
-		filters.count = 1
-		filters.ops[0] = {kind = .Blur, amount = min(blur, MAX_TEXT_BLUR_SIGMA)}
-		append(out, Draw_Group{opacity = 1, filters = filters})
-	}
-	for p in huge do append(out, p)
-	if blur > 0 do append(out, Draw_Group_End{})
 }
 
 // A color glyph's bitmap at a font size (area-averaged down from its
@@ -982,7 +969,6 @@ Color_Glyph :: struct {
 color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph, bool) {
 	key := Glyph_Key{face = u16(face_index), glyph = g, size = u32(size * 64 + 0.5)}
 	if cached, ok := color_glyph_cache_get(ui, key); ok do return cached, cached.image != nil
-	if ui.fonts.color_glyphs == nil do ui.fonts.color_glyphs = make(map[Glyph_Key]Color_Glyph, ui.allocator)
 	cg: Color_Glyph
 	if key.size == 0 {
 		if strike, ok := cbdt_glyph(&ui.fonts.faces[face_index].cbdt, int(g), max(f32)); ok {
@@ -1100,79 +1086,226 @@ glyph_slant_tan :: proc(slant: i8) -> f32 {
 	return math.tan(f32(slant) * f32(math.PI) / 180) if slant != 0 else 0
 }
 
-// How far (px) a flattened outline may stray from its curves.
+// The part of the window that shows what paints now, in the space painting is
+// in (the current transform's local space), in px: the innermost clip's
+// bounds within the window. A transform that cannot be inverted (it draws
+// nothing) shows nothing.
 @(private)
-OUTLINE_TOLERANCE :: 0.1
-
-// The segments a Bezier curve is cut into so that it strays at most
-// OUTLINE_TOLERANCE from them, given `dev` = (max second difference) * its
-// error factor: the chord's error is dev / n².
-@(private)
-curve_segments :: proc(dev: f32) -> int {
-	if !(dev > 0) do return 1
-	return clamp(int(math.ceil(math.sqrt(min(dev / OUTLINE_TOLERANCE, 65536)))), 1, 256)
+paint_visible :: proc(ui: ^UI) -> (view: Rect, shown: bool) {
+	ps := ui.paint_ps
+	if ps == nil do return Rect{-1e9, -1e9, 2e9, 2e9}, true
+	view = ui.paint_window
+	if len(ps.clips) > 0 do view = intersect(view, ps.clips[len(ps.clips) - 1].rect)
+	if view.w <= 0 || view.h <= 0 do return {}, false
+	if ps.xf == raster.IDENTITY do return view, true
+	inv, ok := raster.affine_invert(ps.xf)
+	if !ok do return {}, false
+	return xf_bounds(inv, view), true
 }
 
-// Appends the closed contours of outline `verts` (font units, y up) as edges
-// in window space: scaled by `scale` px per unit, slanted by `slant` (a
-// tangent: each point moves right by its height times it), turned (`turn`
-// 1 clockwise, 3 counterclockwise, as turn_glyph) and placed at `pen`.
-// Curves are cut into straight segments in window px, so they stay smooth
-// however large the glyph is.
+// An outline (font units, y up) sheared by `t` (x moves right by y times t),
+// for synthesized oblique at any size: the 16-bit points are scaled up by `k`
+// (as far as they fit, at most 64) so that rounding them to whole units costs
+// at most 1/(2k) of a font unit. `k` is 1 for t = 0, and `verts` is returned.
 @(private)
-flatten_outline :: proc(verts: []stbtt.vertex, scale, slant: f32, turn: u8, pen: [2]f32, out: ^[dynamic][4]f32) {
-	place :: proc(x, y: stbtt.vertex_type, scale, slant: f32, turn: u8, pen: [2]f32) -> [2]f32 {
-		u, v := f32(x) * scale + f32(y) * scale * slant, -f32(y) * scale
-		switch turn {
-		case 1: u, v = -v, u
-		case 3: u, v = v, -u
-		}
-		return pen + {u, v}
-	}
-	start, cur: [2]f32
-	line :: proc(out: ^[dynamic][4]f32, a, b: [2]f32) {
-		if a != b do append(out, [4]f32{a.x, a.y, b.x, b.y})
-	}
+shear_shape :: proc(verts: []stbtt.vertex, t: f32) -> (shape: []stbtt.vertex, k: f32) {
+	if t == 0 do return verts, 1
+	reach: f32 = 1
 	for v in verts {
-		p := place(v.x, v.y, scale, slant, turn, pen)
-		switch stbtt.vmove(v.type) {
-		case .vmove:
-			line(out, cur, start)
-			start, cur = p, p
-		case .vline:
-			line(out, cur, p)
-			cur = p
-		case .vcurve:
-			c := place(v.cx, v.cy, scale, slant, turn, pen)
-			d := cur - 2 * c + p
-			n := curve_segments(math.sqrt(d.x * d.x + d.y * d.y) / 4)
-			prev := cur
-			for k in 1 ..= n {
-				t := f32(k) / f32(n)
-				u := 1 - t
-				pt := cur * (u * u) + c * (2 * u * t) + p * (t * t)
-				line(out, prev, pt)
-				prev = pt
-			}
-			cur = p
-		case .vcubic:
-			c1 := place(v.cx, v.cy, scale, slant, turn, pen)
-			c2 := place(v.cx1, v.cy1, scale, slant, turn, pen)
-			d1, d2 := cur - 2 * c1 + c2, c1 - 2 * c2 + p
-			n := curve_segments(0.75 * max(math.sqrt(d1.x * d1.x + d1.y * d1.y), math.sqrt(d2.x * d2.x + d2.y * d2.y)))
-			prev := cur
-			for k in 1 ..= n {
-				t := f32(k) / f32(n)
-				u := 1 - t
-				pt := cur * (u * u * u) + c1 * (3 * u * u * t) + c2 * (3 * u * t * t) + p * (t * t * t)
-				line(out, prev, pt)
-				prev = pt
-			}
-			cur = p
-		case .none:
+		for p in ([3][2]f32{{f32(v.x), f32(v.y)}, {f32(v.cx), f32(v.cy)}, {f32(v.cx1), f32(v.cy1)}}) {
+			reach = max(reach, abs(p.x + p.y * t), abs(p.y))
 		}
 	}
-	line(out, cur, start)
+	k = min(32000 / reach, 64)
+	shape = make([]stbtt.vertex, len(verts), context.temp_allocator)
+	conv :: proc(x, y, k, t: f32) -> (stbtt.vertex_type, stbtt.vertex_type) {
+		return stbtt.vertex_type(clamp(math.round((x + y * t) * k), -32767, 32767)), stbtt.vertex_type(clamp(math.round(y * k), -32767, 32767))
+	}
+	for v, j in verts {
+		shape[j] = v
+		shape[j].x, shape[j].y = conv(f32(v.x), f32(v.y), k, t)
+		shape[j].cx, shape[j].cy = conv(f32(v.cx), f32(v.cy), k, t)
+		shape[j].cx1, shape[j].cy1 = conv(f32(v.cx1), f32(v.cy1), k, t)
+	}
+	return
+}
+
+// A huge glyph's outline as tiles of its mask drawn at `pen` (the glyph's
+// origin in the current space, whole px), as one ordinary mask draw each. Only
+// the tiles in view (paint_visible) are made, each rasterized by itself, so
+// the cost follows the outline's size and the area shown, not the glyph's
+// size; the glyph cache keeps them (the tile's index is in the key). A text
+// shadow's tiles are rasterized with the blur's reach around them, blurred
+// and cut back, so they join without a seam.
+@(private)
+paint_glyph_tiles :: proc(ui: ^UI, face_index: int, verts: []stbtt.vertex, g: i32, size: f32, pen: [2]i32, sub: u8, slant: i8, turn: u8, blur: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+	view, shown := paint_visible(ui)
+	if !shown do return
+	face := &ui.fonts.faces[face_index]
+	shape, k := shear_shape(verts, glyph_slant_tan(slant))
+	s := face.em_scale * size / k // px per point unit
+	shift := f32(sub) / 4
+	lo, hi := shape_bounds(shape)
+	// The upright glyph's pixels (x0..x1, y0..y1 from its pen), then the
+	// turned glyph's, as turn_glyph maps them.
+	ux0, ux1 := math.floor(lo.x * s + shift), math.ceil(hi.x * s + shift)
+	uy0, uy1 := math.floor(-hi.y * s), math.ceil(-lo.y * s)
+	bx0, bx1, by0, by1 := ux0, ux1, uy0, uy1
+	switch turn {
+	case 1: bx0, bx1, by0, by1 = -uy1, -uy0, ux0, ux1
+	case 3: bx0, bx1, by0, by1 = uy0, uy1, -ux1, -ux0
+	}
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = glyph_blur_step(blur), tiled = true}
+	reach: int
+	radii: [3]int
+	if key.blur > 0 do radii, reach = box_blur_radii(glyph_blur_sigma(key.blur))
+	pad := f32(reach)
+	// What shows of the glyph (and its blur), relative to the pen, in tiles.
+	x0, x1 := max(bx0 - pad, view.x - f32(pen.x)), min(bx1 + pad, view.x + view.w - f32(pen.x))
+	y0, y1 := max(by0 - pad, view.y - f32(pen.y)), min(by1 + pad, view.y + view.h - f32(pen.y))
+	if !(x1 > x0 && y1 > y0) do return
+	T :: f32(GLYPH_TILE)
+	tx0, tx1 := int(math.floor(x0 / T)), int(math.ceil(x1 / T))
+	ty0, ty1 := int(math.floor(y0 / T)), int(math.ceil(y1 / T))
+	if (tx1 - tx0) * (ty1 - ty0) > MAX_GLYPH_TILES || min(tx0, ty0) < -32768 || max(tx1, ty1) > 32767 do return
+	for ty in ty0 ..< ty1 do for tx in tx0 ..< tx1 {
+		key.tile = {i16(tx), i16(ty)}
+		tile, cached := glyph_cache_get(ui, key)
+		if !cached {
+			// The tile's cell within the glyph's box (grown by the blur).
+			cx0, cx1 := max(f32(tx) * T, bx0 - pad), min(f32(tx + 1) * T, bx1 + pad)
+			cy0, cy1 := max(f32(ty) * T, by0 - pad), min(f32(ty + 1) * T, by1 + pad)
+			if cx1 > cx0 && cy1 > cy0 do tile = rasterize_tile(shape, s, shift, turn, {i32(cx0), i32(cy0), i32(cx1), i32(cy1)}, radii, reach, ui.allocator)
+			tile = glyph_cache_put(ui, key, tile)
+		}
+		if tile.w > 0 && tile.h > 0 {
+			mask := tile.alpha
+			if tile.solid {
+				if ui.fonts.solid == nil {
+					ui.fonts.solid = make([]u8, GLYPH_TILE * GLYPH_TILE, ui.allocator)
+					mem.set(raw_data(ui.fonts.solid), 255, len(ui.fonts.solid))
+				}
+				mask = ui.fonts.solid
+			}
+			append(out, Draw_Glyph{x = pen.x + tile.x0, y = pen.y + tile.y0, w = tile.w, h = tile.h, alpha = mask, color = color, opacity = opacity})
+		}
+	}
+}
+
+// The pixels `rect` (x0, y0, x1, y1 from the pen, in the glyph as drawn) of an
+// outline scaled by `s` px per point unit and shifted right by `shift`,
+// turned by `turn` (as turn_glyph), blurred by boxes of `radii` (reach px
+// in all: the outline is rasterized that far around the rect) and cut to the
+// rect. Empty (no ink) when nothing of it shows.
+@(private)
+rasterize_tile :: proc(shape: []stbtt.vertex, s, shift: f32, turn: u8, rect: [4]i32, radii: [3]int, reach: int, allocator: runtime.Allocator) -> Glyph {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	r := i32(reach)
+	px0, py0, px1, py1 := rect[0] - r, rect[1] - r, rect[2] + r, rect[3] + r
+	// The same pixels before the turn.
+	ux0, uy0, ux1, uy1 := px0, py0, px1, py1
+	switch turn {
+	case 1: ux0, uy0, ux1, uy1 = py0, -px1, py1, -px0
+	case 3: ux0, uy0, ux1, uy1 = -py1, px0, -py0, px1
+	}
+	w, h := ux1 - ux0, uy1 - uy0
+	// stb_truetype lets edges start above a bitmap that does not begin at
+	// y = 0 (it expects the rest of a glyph there) but not above one that
+	// does: that one is made a row taller, from the row above.
+	above := i32(1 if uy0 == 0 else 0)
+	direct := turn == 0 && reach == 0 && above == 0
+	alpha := make([]u8, int(w) * int(h + above), allocator if direct else context.temp_allocator)
+	bm := stbtt._bitmap{w = w, h = h + above, stride = w, pixels = raw_data(alpha)}
+	stbtt.Rasterize(&bm, 0.35, raw_data(shape), i32(len(shape)), s, s, shift, 0, ux0, uy0 - above, true, nil)
+	alpha = alpha[int(above * w):]
+	pixels := Glyph{alpha = alpha, w = w, h = h, x0 = ux0, y0 = uy0}
+	if turn != 0 do pixels = turn_glyph(pixels, turn, context.temp_allocator)
+	if reach > 0 {
+		pixels.alpha = box_blur_alpha(pixels.alpha, int(pixels.w), int(pixels.h), radii)
+		pixels = crop_glyph(pixels, rect[0], rect[1], rect[2], rect[3])
+	}
+	ink, full := false, true
+	for v in pixels.alpha {
+		ink ||= v != 0
+		full &&= v == 255
+	}
+	if !ink {
+		if direct do delete(alpha, allocator)
+		return {}
+	}
+	if full && pixels.w == GLYPH_TILE && pixels.h == GLYPH_TILE {
+		// Inside the glyph: no mask of its own, all of them are the same.
+		if direct do delete(alpha, allocator)
+		return Glyph{w = pixels.w, h = pixels.h, x0 = pixels.x0, y0 = pixels.y0, solid = true}
+	}
+	if !direct {
+		owned := make([]u8, len(pixels.alpha), allocator)
+		copy(owned, pixels.alpha)
+		pixels.alpha = owned
+	}
+	return pixels
+}
+
+// The part of a mask within x0..x1, y0..y1 (a copy in the temp allocator).
+@(private)
+crop_glyph :: proc(g: Glyph, x0, y0, x1, y1: i32) -> Glyph {
+	out := Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
+	out.alpha = make([]u8, int(out.w) * int(out.h), context.temp_allocator)
+	for row in 0 ..< int(out.h) {
+		src := (row + int(y0 - g.y0)) * int(g.w) + int(x0 - g.x0)
+		copy(out.alpha[row * int(out.w):][:out.w], g.alpha[src:][:out.w])
+	}
+	return out
+}
+
+// The radii of three box blurs (widths 2r + 1) that together approximate a
+// Gaussian of `sigma` (the widths that match its variance, as in "Fastest
+// Gaussian blur" by Ivan Kutskir), and their reach: how far from a pixel the
+// blur takes ink (at most 3 sigma). Unlike a Gaussian kernel, they cost the
+// same at any sigma, which a tile of a huge glyph needs.
+@(private)
+box_blur_radii :: proc(sigma: f32) -> (radii: [3]int, reach: int) {
+	v := 12 * sigma * sigma
+	narrow := max(int(math.floor(math.sqrt(v / 3 + 1))), 1)
+	if narrow % 2 == 0 do narrow -= 1
+	n := f32(narrow)
+	wide_count := math.round((v - 3 * n * n - 12 * n - 9) / (-4 * n - 4))
+	for j in 0 ..< 3 {
+		radii[j] = (narrow - 1) / 2 if f32(j) < wide_count else (narrow + 1) / 2
+		reach += radii[j]
+	}
+	return
+}
+
+// A copy of the w×h mask `alpha` blurred by boxes of `radii` along x, then
+// along y (outside the mask is empty), in the temp allocator.
+@(private)
+box_blur_alpha :: proc(alpha: []u8, w, h: int, radii: [3]int) -> []u8 {
+	a, b := make([]f32, w * h, context.temp_allocator), make([]f32, w * h, context.temp_allocator)
+	for v, j in alpha do a[j] = f32(v)
+	// One line of n values `step` apart from `base`, summed over a window of
+	// 2 rr + 1 that slides along it.
+	line :: proc(src, dst: []f32, base, step, n, rr: int) {
+		inv := 1 / f32(2 * rr + 1)
+		sum: f32
+		for i in 0 ..< min(rr + 1, n) do sum += src[base + i * step]
+		for i in 0 ..< n {
+			dst[base + i * step] = sum * inv
+			if i + rr + 1 < n do sum += src[base + (i + rr + 1) * step]
+			if i - rr >= 0 do sum -= src[base + (i - rr) * step]
+		}
+	}
+	for rr in radii do if rr > 0 {
+		for y in 0 ..< h do line(a, b, y * w, 1, w, rr)
+		a, b = b, a
+	}
+	for rr in radii do if rr > 0 {
+		for x in 0 ..< w do line(a, b, x, w, h, rr)
+		a, b = b, a
+	}
+	out := make([]u8, w * h, context.temp_allocator)
+	for v, j in a do out[j] = u8(clamp(math.round(v), 0, 255))
+	return out
 }
 
 // An outline (font units, y up) rasterized at `scale` px per unit, shifted
@@ -1203,9 +1336,23 @@ color_glyph_mask :: proc(cg: Color_Glyph, size: f32, allocator := context.alloca
 }
 
 // The widest and tallest a glyph's mask gets, in px: the GPU atlas's size.
-// A glyph that would be bigger (text of about 2000px and up) draws as its
-// filled outline instead (flatten_outline).
+// A glyph that would be bigger (text of about 2000px and up) is drawn as
+// tiles of GLYPH_TILE px (paint_glyph_tiles), only those in view.
 MAX_GLYPH_SIDE :: ATLAS_SIZE
+
+// The side of a tile of a huge glyph, in px. The tile grid is the glyph's own
+// (counted from its pen), so scrolling does not move it and the cache keeps
+// the tiles. Tiles with no ink are not drawn and tiles of nothing but ink
+// share one mask, so what the GPU atlas holds is the glyph's edges: small
+// tiles keep that little (a 2600px '@' over a 3000 × 2800 window fits one
+// atlas), and 127 + the atlas's 1px gap makes 16 of them fit a row.
+@(private)
+GLYPH_TILE :: 127
+
+// The most tiles one glyph is drawn with: a glyph of this many tiles in view
+// (a window of about 16K × 16K px) is left out rather than allowed to stall a frame.
+@(private)
+MAX_GLYPH_TILES :: 16384
 
 // The widest and tallest a blurred glyph's mask grows by blurring, in px:
 // the blur is cut short (a glyph this large blurs by less) rather than the

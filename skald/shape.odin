@@ -401,7 +401,6 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		}
 	}
 	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen}
-	if ui.fonts.shaped == nil do ui.fonts.shaped = make(map[Shape_Key]Shaped, ui.allocator)
 	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator), opts}] = s
 	return s
 }

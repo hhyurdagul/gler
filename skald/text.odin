@@ -63,6 +63,7 @@ Fonts :: struct {
 	glyphs:        map[Glyph_Key]Glyph,
 	glyph_bytes:   int, // what `glyphs` holds (glyph_cost), trimmed at GLYPH_CACHE_BYTES
 	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
+	solid:         []u8, // GLYPH_TILE² px of full ink: the mask of every tile that is all ink (paint.odin)
 	color_bytes:   int, // what `color_glyphs` holds, trimmed at COLOR_GLYPH_CACHE_BYTES
 	// Set when a mask or bitmap was freed: the GPU atlases key them by
 	// address, which a new one may reuse (present_frame resets them).
@@ -78,13 +79,17 @@ Fonts :: struct {
 }
 
 // Rasterized glyph alpha mask, cached per face, glyph, size, subpixel offset
-// and synthetic slant.
+// and synthetic slant. A glyph too large for one mask is cached as tiles
+// (`tiled`): `tile` is a tile's index in the grid of GLYPH_TILE cells over the
+// glyph's own pixels, counted from its pen position.
 @(private)
 Glyph_Key :: struct {
 	face:  u16,
 	sub_x: u8, // horizontal subpixel offset in quarters of a pixel
 	slant: i8, // synthesized oblique, degrees (0 = upright)
 	turn:  u8, // vertical text: 1 a clockwise quarter turn, 3 counterclockwise
+	tiled: bool,
+	tile:  [2]i16,
 	glyph: i32,
 	size:  u32, // font size in 1/64 px
 	blur:  u32, // Gaussian sigma in 1/8 px (text-shadow; 0 = sharp)
@@ -96,6 +101,7 @@ Glyph :: struct {
 	w, h:   i32,
 	x0, y0: i32, // offset of the bitmap from the pen position on the baseline
 	used:   u64, // the frame that last drew it (cache eviction)
+	solid:  bool, // a GLYPH_TILE² tile of nothing but ink: `alpha` is empty, Fonts.solid stands for it
 }
 
 // Rasterized masks (and the emoji bitmaps) are cached for the life of the
@@ -223,7 +229,13 @@ fonts_init :: proc(ui: ^UI) {
 	f := &ui.fonts
 	f.faces = make([dynamic]Font_Face, 0, MAX_FACES, ui.allocator)
 	f.families = make([dynamic]Font_Family, ui.allocator)
+	// Every cache lives on ui.allocator, whatever allocator is current when
+	// it first fills.
 	f.glyphs = make(map[Glyph_Key]Glyph, ui.allocator)
+	f.color_glyphs = make(map[Glyph_Key]Color_Glyph, ui.allocator)
+	f.shaped = make(map[Shape_Key]Shaped, ui.allocator)
+	f.breaks = make(map[string]Text_Breaks, ui.allocator)
+	f.fallback = make(map[Fallback_Key]i32, ui.allocator)
 	f.lists = make([dynamic]Font_List, ui.allocator)
 	append(&f.lists, Font_List{count = 1}) // the initial font-family: Inter
 	f.feature_lists = make([dynamic]Feature_List, ui.allocator)
@@ -261,6 +273,7 @@ fonts_destroy :: proc(ui: ^UI) {
 	}
 	delete(f.faces)
 	delete(f.families)
+	delete(f.solid, ui.allocator)
 	delete(f.glyphs)
 	delete(f.color_glyphs)
 	delete(f.lists)

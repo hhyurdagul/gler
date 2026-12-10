@@ -161,7 +161,6 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
 			}
 		}
 	}
-	if f.fallback == nil do f.fallback = make(map[Fallback_Key]i32, ui.allocator)
 	f.fallback[key] = i32(found)
 	return found
 }

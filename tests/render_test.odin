@@ -1,6 +1,8 @@
 package skald_tests
 
+import "core:fmt"
 import "core:log"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -194,15 +196,17 @@ ink :: proc(c: ^raster.Canvas) -> int {
 
 // Glyph masks that do not fit the 2048² atlas are left out of the GPU frame
 // (the CPU draws them), the rest of the frame is still drawn and submitted.
-// 26 distinct glyphs at 600px need more than one atlas: the frame must end
+// 26 distinct glyphs at 800px (all of them painted: one line, though cut by
+// the window) need more than one atlas: the frame must end
 // well-formed, with the glyphs that fit drawn. Skipped without an adapter.
 @(test)
 render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
-	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 600px; line-height: 1 }`, {1200, 800})
+	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 800px; line-height: 1; white-space: nowrap }`, {500, 400})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", id = "t")}))
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
+	testing.expect(t, ui.fonts.glyph_bytes > sk.ATLAS_SIZE * sk.ATLAS_SIZE, "the masks need more than one atlas")
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
 		log.info("no GPU adapter; skipping")
@@ -230,16 +234,17 @@ worst_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
 }
 
 // A glyph whose mask would pass MAX_GLYPH_SIDE (the atlas's size) draws as
-// its outline: ink on both renderers, and the same.
+// tiles of its mask, the ones in view: ink on both renderers, and the same.
+// The 'W' is 2600px, mostly off the window.
 @(test)
 render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
-	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 2600px; line-height: 1 }`, {3000, 2800})
+	ui := new_ui(HUGE_CSS, {800, 600})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
-	// The 'W' is more than 2000px wide and covers some of its box.
-	testing.expect(t, ink(&cpu) > 100000)
+	testing.expect(t, ink(&cpu) > 20000)
+	testing.expect(t, ink(&cpu) < 400000) // not the whole window
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
 		log.info("no GPU adapter; skipping")
@@ -252,11 +257,12 @@ render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 }
 
-// The same glyph with a text shadow (offset, blurred): the shadow's outline
-// goes through the blur, so it is soft and offset, on both renderers.
+// The same glyph with a text shadow (offset, blurred): its tiles are blurred
+// with the blur's reach around them, so the shadow is soft and offset, on
+// both renderers.
 @(test)
 render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
-	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 2600px; line-height: 1; text-shadow: 60px 60px 40px #00f }`, {3000, 2800})
+	ui := new_ui(HUGE_CSS + `#t { text-shadow: 60px 60px 20px #00f }`, {800, 600})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
 	cpu := sk.render(ui)
@@ -267,7 +273,7 @@ render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
 		if p[2] > 200 && p[0] < 100 do blue += 1
 		if p[2] > p[0] + 40 && p[0] > 60 do soft += 1
 	}
-	testing.expect(t, blue > 10000)
+	testing.expect(t, blue > 5000)
 	testing.expect(t, soft > 1000)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
@@ -277,6 +283,126 @@ render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&gpu)
 	worst, at := worst_diff(&cpu, &gpu)
 	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
+// A 2600px glyph placed so that its top left is 700px left of and 400px above
+// the window.
+@(private = "file")
+HUGE_CSS :: `:root { background: #fff; color: #000 } #root { align-items: flex-start } #t { font-size: 2600px; line-height: 1; margin: -400px 0 0 -700px }
+`
+
+// How many tiles of huge glyphs the cache holds.
+@(private = "file")
+tile_count :: proc(ui: ^sk.UI) -> (n: int) {
+	for key in ui.fonts.glyphs do if key.tiled do n += 1
+	return
+}
+
+// Tiles are rasterized apart but join without a seam: a stem crossing the
+// tile grid in both directions is solid, with one edge profile all along;
+// and what a clipped box shows of a glyph is what the unclipped window shows
+// there (the tiles are the same, only fewer are made).
+@(test)
+render_huge_glyph_tiles_join_seamlessly :: proc(t: ^testing.T) {
+	// 'I' is a plain stem, about 330px wide and 2600px tall at 3600px: it
+	// crosses the tile grid (every 127px from the pen) on both axes.
+	ui := new_ui(HUGE_CSS + `#t { font-size: 3600px; margin: -300px 0 0 -100px }`, {900, 1700})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("I", id = "t")}))
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	row_span :: proc(c: ^raster.Canvas, y: int) -> (left, right: int) {
+		left, right = -1, -1
+		for x in 0 ..< c.w do if raster.pixel(c, x, y)[0] < 255 {
+			if left < 0 do left = x
+			right = x
+		}
+		return
+	}
+	top, bottom := -1, -1
+	for y in 0 ..< canvas.h do if l, _ := row_span(&canvas, y); l >= 0 {
+		if top < 0 do top = y
+		bottom = y
+	}
+	rows := bottom - top + 1
+	first, last := row_span(&canvas, top + 2) // the glyph's own top and bottom edges are not full rows
+	edges := [2][4]u8{raster.pixel(&canvas, first, top + 2), raster.pixel(&canvas, last, top + 2)}
+	for y in top + 2 ..= bottom - 2 {
+		left, right := row_span(&canvas, y)
+		// The same stem, edge pixels included (its edges are vertical), in
+		// every row and all of it black between.
+		testing.expectf(t, left == first && right == last && [2][4]u8{raster.pixel(&canvas, left, y), raster.pixel(&canvas, right, y)} == edges, "row %d: ink from %d to %d, expected %d to %d", y, left, right, first, last)
+		for x in left + 1 ..< right do if p := raster.pixel(&canvas, x, y); p != {0, 0, 0, 255} {
+			testing.expectf(t, false, "row %d: pixel %d is %v inside the stem", y, x, p)
+			return
+		}
+	}
+	testing.expect(t, rows > 1000, "the stem spans the tile rows")
+	testing.expect(t, last - first > 100, "the stem spans the tile columns' edge")
+}
+
+@(test)
+render_huge_glyph_clipped_box_matches_window :: proc(t: ^testing.T) {
+	plain := new_ui(HUGE_CSS, {1400, 1000})
+	defer sk.destroy(plain)
+	sk.mount(plain, sk.col(id = "root", children = {sk.text("W", id = "t")}))
+	full := sk.render(plain)
+	defer raster.destroy_canvas(&full)
+
+	// The glyph at the same place, inside a box that shows 300×200 of it.
+	boxed := new_ui(HUGE_CSS + `#box { margin: 150px 0 0 250px; width: 300px; height: 200px; overflow: hidden; flex-shrink: 0 } #t { margin: -550px 0 0 -950px }`, {1400, 1000})
+	defer sk.destroy(boxed)
+	sk.mount(boxed, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.text("W", id = "t")})}))
+	clipped := sk.render(boxed)
+	defer raster.destroy_canvas(&clipped)
+
+	diff, shown := 0, 0
+	for y in 150 ..< 350 do for x in 250 ..< 550 {
+		a, b := raster.pixel(&full, x, y), raster.pixel(&clipped, x, y)
+		if a != b do diff += 1
+		if a[0] < 255 do shown += 1
+	}
+	testing.expect(t, shown > 1000, "the box shows part of the glyph")
+	testing.expect_value(t, diff, 0)
+	testing.expectf(t, tile_count(boxed) > 0 && tile_count(boxed) <= 12, "the box needs at most 4 × 3 tiles, made %d", tile_count(boxed))
+	testing.expectf(t, tile_count(boxed) < tile_count(plain), "the window shows %d tiles, the box %d", tile_count(plain), tile_count(boxed))
+}
+
+// A huge heading rasterizes its tiles once: later frames find them in the
+// glyph cache (same masks, same entries), also after the cache is trimmed,
+// and a scroll only adds the tiles that come into view.
+@(test)
+render_huge_glyph_tiles_are_cached :: proc(t: ^testing.T) {
+	ui := new_ui(HUGE_CSS + `#box { width: 400px; height: 300px; overflow: auto; flex-shrink: 0 }`, {800, 600})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.text("@", id = "t")})}))
+	first := sk.render(ui)
+	defer raster.destroy_canvas(&first)
+	tiles := tile_count(ui)
+	bytes := ui.fonts.glyph_bytes
+	testing.expect(t, tiles > 0 && tiles <= 20) // 400 × 300 px of 127 px tiles
+	masks := make(map[rawptr]struct{}, context.temp_allocator)
+	for key, g in ui.fonts.glyphs do if key.tiled && len(g.alpha) > 0 do masks[raw_data(g.alpha)] = {}
+
+	sk.update(ui)
+	second := sk.render(ui)
+	defer raster.destroy_canvas(&second)
+	testing.expect_value(t, tile_count(ui), tiles)
+	testing.expect_value(t, ui.fonts.glyph_bytes, bytes)
+	for key, g in ui.fonts.glyphs do if key.tiled && len(g.alpha) > 0 {
+		_, same := masks[raw_data(g.alpha)]
+		testing.expect(t, same, "a later frame made a new mask")
+	}
+	testing.expect(t, slice.equal(first.pixels, second.pixels))
+
+	// Scrolled 1000px down: other tiles, each made once.
+	sk.scroll_to(ui, sk.find(ui, "box"), {0, 1000})
+	sk.update(ui)
+	scrolled := sk.render(ui)
+	defer raster.destroy_canvas(&scrolled)
+	testing.expect(t, tile_count(ui) > tiles)
+	testing.expectf(t, tile_count(ui) <= 3 * tiles, "%d tiles after the scroll, %d before", tile_count(ui), tiles)
+	testing.expect(t, !slice.equal(first.pixels, scrolled.pixels))
 }
 
 // A shape of more than 512 edges (40 cubic curves, 16 edges each) does not
@@ -387,4 +513,49 @@ render_gpu_deep_groups_match_cpu :: proc(t: ^testing.T) {
 	// Red all through (260 blends only round it a little toward the white
 	// under it): not blank, not a wrapped layer.
 	testing.expect(t, gpu.pixels[0][0] == 255 && gpu.pixels[0][1] < 16 && gpu.pixels[0][2] < 16)
+}
+
+// The tiled glyph is the glyph: at twice a size that is one mask, each 2×2
+// block of its pixels averages to the whole mask's pixel (up to the glyph's
+// own rounding of its place). The 800px window has tile joins in both ways;
+// the variants are synthesized oblique and the two sideways turns.
+@(test)
+render_huge_glyph_matches_the_whole_mask :: proc(t: ^testing.T) {
+	render :: proc(size: int, margin: [2]int, window: int, extra: string) -> raster.Canvas {
+		ui := new_ui(fmt.tprintf(":root {{ background: #fff; color: #000 }} #root {{ align-items: flex-start }} #t {{ font-size: %dpx; line-height: 1; margin: %dpx 0 0 %dpx; %s }}", size, margin.y, margin.x, extra), {window, window})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "root", children = {sk.text("W", id = "t")}))
+		return sk.render(ui)
+	}
+	// The top of the glyph, and (plain and turned) its feet: the baseline,
+	// which tiles start at, is in view. Each with the window offset that
+	// lines the two renders up (the size's rounding of the baseline, which
+	// turned text rounds along x).
+	Case :: struct {
+		place: [2]int,
+		extra: string,
+		shift: [2]int,
+	}
+	for v in ([?]Case{
+		{{-250, -250}, "", {0, -2}},
+		{{-250, -250}, "font-style: oblique 20deg", {0, -2}},
+		{{-250, -250}, "writing-mode: sideways-rl", {1, 0}},
+		{{-250, -250}, "writing-mode: sideways-lr", {-2, 0}},
+		{{-250, -900}, "", {0, -2}},
+		{{-250, -900}, "writing-mode: sideways-lr", {-2, 0}},
+	}) {
+		place := v.place
+		whole := render(1300, place, 400, v.extra)
+		defer raster.destroy_canvas(&whole)
+		tiled := render(2600, 2 * place + v.shift, 800, v.extra)
+		defer raster.destroy_canvas(&tiled)
+		sum: f32
+		for y in 0 ..< 400 do for x in 0 ..< 400 {
+			a := f32(raster.pixel(&whole, x, y)[0])
+			b: f32
+			for j in 0 ..< 2 do for i in 0 ..< 2 do b += f32(raster.pixel(&tiled, 2 * x + i, 2 * y + j)[0])
+			sum += abs(a - b / 4)
+		}
+		testing.expectf(t, sum / 160000 < 0.5 && ink(&whole) > 5000, "%v %q: mean difference %v (ink %d)", place, v.extra, sum / 160000, ink(&whole))
+	}
 }
