@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:time"
+import css "css"
 import raster "raster"
 
 // Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
@@ -93,6 +94,7 @@ UI :: struct {
 	animations:     [dynamic]Running_Animation, // animation.odin
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
+	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)

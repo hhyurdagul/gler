@@ -768,10 +768,11 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 	return 0
 }
 
-// The node's border, padding or content box, in logical px, and its radii.
+// A border box `lr`'s border, padding or content box, in logical px, and
+// its radii.
 @(private)
-bg_box :: proc(ui: ^UI, i: u32, s: ^Style, box: Bg_Box) -> (r: Rect, radii: [4]f32) {
-	r = ui.nodes[i].rect
+bg_box :: proc(lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: [4]f32) {
+	r = lr
 	radii = s.radius
 	if box == .Border_Box do return
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = s.radius, border = s.border_width})
@@ -813,15 +814,16 @@ paint_box :: proc(r: Rect, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -
 	return c, {max(0, ir[0] - max(p[0], p[3])), max(0, ir[1] - max(p[0], p[1])), max(0, ir[2] - max(p[2], p[1])), max(0, ir[3] - max(p[2], p[3]))}
 }
 
-// Paints node `i`'s background image layers, last first; `r` and `border`
-// are its border box and borders in physical px, as painted.
+// Paints the background image layers of the box `lr` (its border box in
+// logical px), last first; `r` and `border` are that box and its borders in
+// physical px, as painted.
 @(private)
-paint_bg_images :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	images := bg_images(ui, s.bg_image)
 	for k := len(images) - 1; k >= 0; k -= 1 {
 		im := images[k]
 		if im.kind == .None do continue
-		area, _ := bg_box(ui, i, s, list_at(bg_boxes(ui, s.bg_origin, .Padding_Box), k))
+		area, _ := bg_box(lr, s, list_at(bg_boxes(ui, s.bg_origin, .Padding_Box), k))
 		if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
 		clip, clip_radii := paint_box(r, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 		if clip.w <= 0 || clip.h <= 0 do continue

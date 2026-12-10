@@ -142,7 +142,7 @@ list does.
   `open_dialog`; `close_dialog`, `dialog_open`. Open, it has the `Open`
   flag (`:open`, `open` in the tree), which the UA sheet makes a fixed
   layer; layout centers it in the window within its min/max sizes, and
-  paint draws a backdrop (black at 40%, `DIALOG_BACKDROP`) under it.
+  paint draws its `::backdrop` (UA sheet: black at 40%) under it.
   Modality is enforced in two places: hit testing sends any point outside
   the top dialog (except the title bar) to the dialog itself, so clicks,
   hovers and wheels behind it go nowhere and `click` reports `covered`;
@@ -311,7 +311,13 @@ property: `docs/CSS.md`.
 - Selectors: type (kind), `*`, `#id`, `.class`, pseudo-classes `:hover`,
   `:active`, `:focus`, `:disabled`, `:enabled`, `:first-child`,
   `:last-child`, `:root`; combinators descendant (space) and child (`>`);
-  selector lists (`,`).
+  selector lists (`,`); a final pseudo-element (`::placeholder`,
+  `::selection`, `::backdrop`).
+- Pseudo-elements: each compiled rule records its selectors'
+  pseudo-elements, so a pass for one skips the others' rules. After a
+  node's style, `pseudo_styles` cascades the pseudo-elements it can show
+  and some sheet styles (inheriting from the node) into `Node_Data.pseudo`,
+  allocated on first use; paint reads them with `pseudo_style`.
 - Cascade: `!important`, then specificity, then sheet order, then rule order.
   The built-in user-agent sheet (`skald:ua`) comes first.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.

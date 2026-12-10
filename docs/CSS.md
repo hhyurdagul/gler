@@ -41,16 +41,29 @@ semantics. Anything not listed here is reported as an error with its
 | `:focus-visible` | The focused node when focus came from the keyboard (Tab, the `focus` command, `sk.focus`) or it is an input; a clicked button is focused but not focus-visible |
 | `:focus-within` | The focused node and its ancestors |
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons and inputs |
-| `:placeholder-shown` | An empty input showing its placeholder (style the placeholder with `color`) |
+| `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child` | Position among siblings |
 | `:open` | An open dialog or dropdown |
 | `a b`, `a > b` | Descendant, child |
 | `a, b` | Selector list |
+| `a::placeholder`, `a::selection`, `dialog::backdrop` | Pseudo-elements, last in a selector (see below) |
 
-Not supported (errors): attribute selectors, `+`/`~`, pseudo-elements,
-functional pseudo-classes (`:not()`, `:nth-child()`), nesting, at-rules
-other than `@keyframes`.
+Not supported (errors): attribute selectors, `+`/`~`, other pseudo-elements
+(`::before`, `::after`, `::first-line`...), functional pseudo-classes
+(`:not()`, `:nth-child()`), nesting, at-rules other than `@keyframes`.
+
+### Pseudo-elements
+
+A pseudo-element's style inherits from its node's; it counts as a type
+selector for specificity, and does not transition or animate. `select()`
+and the driving commands that take a selector refuse selectors with one.
+
+| Pseudo-element | Of | Properties used |
+|---|---|---|
+| `::placeholder` | `input`, `textarea` | The placeholder text: `color`, `opacity`, `font-*`, `letter-spacing`, `text-decoration*`. It sits on the field's line box; the field's own `color` styles only its value. UA sheet: `color: #6b7079` |
+| `::selection` | `text` and other text nodes, `input`, `textarea` | `background-color` (else the node's `accent-color` highlights) and `color` (selected glyphs repaint in it; decorations keep theirs) |
+| `::backdrop` | `dialog` | Its backgrounds (`background-color`, `background-image`...) and `opacity`, over the window under an open dialog. UA sheet: `background-color: rgba(0, 0, 0, 0.4)` |
 
 ## Cascade
 
@@ -236,7 +249,7 @@ A `dialog` is `display: none` until the app opens it; open, it matches
 2000`, `max-width` and `max-height` 90% (of the window), `overflow: auto`,
 20px padding, a 12px gap, a border, 10px radius and a white background.
 Skald centers it in the window (keep `position: fixed`; insets are not
-used) and draws a backdrop of black at 40% under it. Set its size with
+used) and draws its `::backdrop` (black at 40%) under it. Set its size with
 `width`/`height` (percentages are of the window).
 
 ## Tooltips
@@ -337,6 +350,4 @@ the app.
 
 ## Not yet supported
 
-grid,
-`::placeholder` and other
-pseudo-elements (use `:placeholder-shown`), custom cursor images.
+grid, `::before`/`::after` and other pseudo-elements, custom cursor images.

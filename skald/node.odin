@@ -2,6 +2,7 @@ package skald
 
 import "core:fmt"
 import "core:strings"
+import css "css"
 import raster "raster"
 
 // Handle to a node. A handle to a removed node is stale; using it asserts.
@@ -76,6 +77,7 @@ Node_Data :: struct {
 	animations:   u8,   // CSS animations it has (animation.odin)
 	animating:    u8,   // ...of them still moving (not paused or over)
 	animated:     Prop_Set, // properties its animations set in the last style pass
+	pseudo:       ^Pseudo_Styles, // its pseudo-elements' styles (cascade.odin), nil when none
 	restyle:       bool, // its subtree's styles must be recomputed
 	restyle_below: bool, // some descendant has `restyle`
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
@@ -415,4 +417,13 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].placeholder = ""
 	ui.nodes[i].tooltip = ""
 	ui.nodes[i].classes = nil
+	free(ui.nodes[i].pseudo, ui.allocator)
+	ui.nodes[i].pseudo = nil
+}
+
+// The styles of a node's pseudo-elements, and the properties rules declared
+// for each ({}: no rule styles it).
+Pseudo_Styles :: struct {
+	style: [css.Pseudo_Element]Style,
+	set:   [css.Pseudo_Element]Prop_Set,
 }

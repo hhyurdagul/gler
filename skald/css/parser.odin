@@ -78,6 +78,23 @@ PSEUDO_NAMES := [Pseudo]string {
 	.Open              = "open",
 }
 
+// A pseudo-element at the end of a selector: the rule styles that part of
+// the matched node instead of the node.
+Pseudo_Element :: enum u8 {
+	None,
+	Placeholder,
+	Selection,
+	Backdrop,
+}
+Pseudo_Elements :: bit_set[Pseudo_Element; u8]
+
+PSEUDO_ELEMENT_NAMES := [Pseudo_Element]string {
+	.None        = "",
+	.Placeholder = "placeholder",
+	.Selection   = "selection",
+	.Backdrop    = "backdrop",
+}
+
 Compound :: struct {
 	combinator: Combinator, // relation to the previous compound
 	type_name:  string,     // "" matches any type
@@ -88,9 +105,10 @@ Compound :: struct {
 }
 
 Selector :: struct {
-	compounds:   []Compound,
-	specificity: u32, // ids << 16 | classes+pseudos << 8 | types
-	text:        string,
+	compounds:      []Compound,
+	pseudo_element: Pseudo_Element,
+	specificity:    u32, // ids << 16 | classes+pseudos << 8 | types (+ pseudo-element)
+	text:           string,
 }
 
 // Parses `source` into rules. Everything, including a copy of the source, is
@@ -534,8 +552,24 @@ parse_selector :: proc(p: ^Parser, toks: []Token) -> (sel: Selector, ok: bool) {
 			ids += 1
 		case .Colon:
 			if i + 1 < len(toks) && toks[i + 1].kind == .Colon {
-				error_at(p, t, "pseudo-elements are not supported")
-				return {}, false
+				if i + 2 >= len(toks) || toks[i + 2].kind != .Ident {
+					error_at(p, t, "expected a pseudo-element name after '::'")
+					return {}, false
+				}
+				name := ascii_lower(toks[i + 2].text)
+				for pname, pe in PSEUDO_ELEMENT_NAMES do if pe != .None && pname == name do sel.pseudo_element = pe
+				if sel.pseudo_element == .None {
+					error_at(p, toks[i + 2], "unsupported pseudo-element '::%s' (supported: ::placeholder, ::selection, ::backdrop)", toks[i + 2].text)
+					return {}, false
+				}
+				for k in i + 3 ..< len(toks) do if toks[k].kind != .Whitespace {
+					error_at(p, toks[k], "nothing can follow the pseudo-element '::%s'", name)
+					return {}, false
+				}
+				begin(&compounds, &in_compound, &pending, t) // `::placeholder` alone is `*::placeholder`
+				types += 1
+				i = len(toks)
+				continue
 			}
 			if i + 1 >= len(toks) || toks[i + 1].kind != .Ident {
 				what := "end of selector" if i + 1 >= len(toks) else token_string(toks[i + 1])

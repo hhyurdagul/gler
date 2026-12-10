@@ -123,8 +123,8 @@ paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^P
 	set_xf(out, ps, raster.IDENTITY)
 	push_clip(out, ps, scaled(layer_clip(ui, l), scale))
 	if .Open in ui.nodes[l].flags {
-		// An open dialog dims everything under it.
-		append(out, Draw_Rect{rect = snap(Rect{0, 0, ui.size.x * scale, ui.size.y * scale}), fill = DIALOG_BACKDROP, opacity = 1})
+		// An open dialog's ::backdrop covers everything under it.
+		if bd, _ := pseudo_style(ui, l, .Backdrop); bd != nil do paint_backdrop(ui, bd, scale, out)
 	}
 	set_xf(out, ps, ancestor_xf(ui, l, scale))
 	paint_node(ui, l, ancestor_opacity(ui, l), scale, out, ps)
@@ -204,7 +204,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 			cb, cr := paint_box(r, border, &s, scale, color_box)
 			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
 		}
-		if images do paint_bg_images(ui, i, &s, r, border, opacity, scale, out)
+		if images do paint_bg_images(ui, ui.nodes[i].rect, &s, r, border, opacity, scale, out)
 	}
 	if seen && s.shadow_count > 0 do paint_shadows(&s, r, border, opacity, scale, out, true)
 	if seen && split && has_border {
@@ -218,6 +218,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
 		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+		if i == ui.selected do paint_selected_text(ui, i, &s, opacity, scale, out, ps)
 	case .Input:
 		paint_input(ui, i, &s, r, border, opacity, scale, out, ps)
 	case .Textarea:
@@ -320,20 +321,30 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	defer pop_clip(out, ps)
 
 	anchor := int(ui.nodes[i].anchor)
-	if focused && ui.preedit == "" && anchor != caret && s.accent_color[3] > 0 {
+	selecting := focused && ui.preedit == "" && anchor != caret
+	sel_bg, sel_fg, recolor := selection_colors(ui, i, s)
+	sel: Rect
+	if selecting {
 		a := x_at(ui, i, text, min(anchor, caret), x0, scale)
 		b := x_at(ui, i, text, max(anchor, caret), x0, scale)
-		append(out, Draw_Rect{rect = snap(Rect{a, top, b - a, lh}), fill = s.accent_color, opacity = opacity})
+		sel = snap(Rect{a, top, b - a, lh})
+		if sel_bg[3] > 0 do append(out, Draw_Rect{rect = sel, fill = sel_bg, opacity = opacity})
 	}
 
-	shown := text if text != "" else ui.nodes[i].placeholder
-	if shown != "" && s.color[3] > 0 {
+	if text == "" {
+		if ui.nodes[i].placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
+	} else if s.color[3] > 0 {
 		run := style_run(ui, face_index, s)
 		decos := text_decorations(ui, i, s)
-		x1 := x0 + line_width(ui, face, font_scale, shown, run.opts)
+		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, false, out)
-		paint_line(ui, face_index, size, shown, x0, baseline, s.color, opacity, out, run)
+		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, run)
 		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
+		if selecting && recolor {
+			push_clip(out, ps, sel)
+			paint_line(ui, face_index, size, text, x0, baseline, sel_fg, opacity, out, run)
+			pop_clip(out, ps)
+		}
 	}
 	if !focused do return
 
@@ -362,13 +373,15 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	text, caret := display_text(ui, i)
 	focused := i == ui.focused
 	anchor := int(ui.nodes[i].anchor)
-	if focused && ui.preedit == "" && anchor != caret do paint_text_selection(ui, i, s, opacity, scale, out)
+	selecting := focused && ui.preedit == "" && anchor != caret
+	if selecting do paint_text_selection(ui, i, s, opacity, scale, out)
 	lines, line_h := text_lines(ui, i)
 	if text != "" {
 		paint_text(ui, i, s, opacity, scale, out)
-	} else if ui.nodes[i].placeholder != "" && s.color[3] > 0 {
-		face_index, face, _, _ := text_face(ui, s)
-		paint_line(ui, face_index, s.font_size * scale, ui.nodes[i].placeholder, lines[0].x * scale, baseline_of(face, s, lines[0].y, scale), s.color, opacity, out, style_run(ui, face_index, s))
+		if selecting do paint_selected_text(ui, i, s, opacity, scale, out, ps)
+	} else if ui.nodes[i].placeholder != "" {
+		_, face, _, _ := text_face(ui, s)
+		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, line_height_px(face, s) * scale, opacity, scale, out)
 	}
 	if !focused do return
 
@@ -406,7 +419,8 @@ baseline_of :: proc(face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
 paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
 	lo, hi := min(a, b), max(a, b)
-	if lo == hi || s.accent_color[3] == 0 do return
+	bg, _, _ := selection_colors(ui, i, s)
+	if lo == hi || bg[3] == 0 do return
 	text := ui.nodes[i].text
 	lines, line_h := text_lines(ui, i)
 	for l in lines {
@@ -415,8 +429,74 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 		line := text[l.start:l.end]
 		x0 := l.x + input_text_x(ui, i, line, from - l.start)
 		x1 := l.x + input_text_x(ui, i, line, to - l.start)
-		append(out, Draw_Rect{rect = snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)), fill = s.accent_color, opacity = opacity})
+		append(out, Draw_Rect{rect = snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)), fill = bg, opacity = opacity})
 	}
+}
+
+// The selection's highlight (::selection's background-color, else
+// accent-color) and, when ::selection sets `color`, the selected text's color.
+@(private)
+selection_colors :: proc(ui: ^UI, i: u32, s: ^Style) -> (bg: Color, fg: Color, recolor: bool) {
+	bg = s.accent_color
+	if st, set := pseudo_style(ui, i, .Selection); st != nil {
+		if .Background_Color in set do bg = st.background
+		if .Color in set do fg, recolor = st.color, true
+	}
+	return
+}
+
+// The selected text again in ::selection's color, clipped to the selection
+// line by line (a text node or textarea).
+@(private)
+paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	_, fg, recolor := selection_colors(ui, i, s)
+	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
+	lo, hi := min(a, b), max(a, b)
+	if !recolor || lo == hi do return
+	face_index, face, _, _ := text_face(ui, s)
+	run := style_run(ui, face_index, s)
+	text := ui.nodes[i].text
+	lines, line_h := text_lines(ui, i)
+	for l in lines {
+		from, to := max(lo, l.start), min(hi, l.end)
+		if from >= to do continue
+		line := text[l.start:l.end]
+		x0 := l.x + input_text_x(ui, i, line, from - l.start)
+		x1 := l.x + input_text_x(ui, i, line, to - l.start)
+		push_clip(out, ps, snap(scaled(Rect{x0, l.y, x1 - x0, line_h}, scale)))
+		paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(face, s, l.y, scale), fg, opacity, out, run)
+		pop_clip(out, ps)
+	}
+}
+
+// A field's placeholder in its ::placeholder style (else the field's), on
+// the line box at `top` of height `lh` (physical px).
+@(private)
+paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	ts, op := s, opacity
+	if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, op = ph, opacity * ph.opacity
+	if ts.color[3] == 0 do return
+	face_index := style_face(ui, ts)
+	face := &ui.fonts.faces[face_index]
+	size := ts.font_size * scale
+	font_scale := face.em_scale * size
+	baseline := math.round(top + (lh - (face.ascent - face.descent) * font_scale) / 2 + face.ascent * font_scale)
+	text := ui.nodes[i].placeholder
+	run := style_run(ui, face_index, ts)
+	decos := text_decorations(ui, i, ts)
+	x1 := x + line_width(ui, face, font_scale, text, run.opts)
+	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, false, out)
+	paint_line(ui, face_index, size, text, x, baseline, ts.color, op, out, run)
+	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, true, out)
+}
+
+// An open dialog's ::backdrop: its background over the whole window.
+@(private)
+paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	win := Rect{0, 0, ui.size.x, ui.size.y}
+	r := snap(scaled(win, scale))
+	if bd.background[3] > 0 do append(out, Draw_Rect{rect = r, fill = bd.background, opacity = bd.opacity})
+	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, r, {}, bd.opacity, scale, out)
 }
 
 // The node's laid-out lines (wrap.odin), in its text color. With

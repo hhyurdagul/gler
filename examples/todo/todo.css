@@ -36,7 +36,7 @@
   color: var(--fg);
 }
 #entry:focus { border-color: var(--accent); outline: 1px solid var(--accent); }
-#entry:placeholder-shown { color: var(--muted); }
+#entry::placeholder { color: var(--muted); }
 
 button {
   padding: 8px 14px;

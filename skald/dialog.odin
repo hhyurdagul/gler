@@ -2,16 +2,13 @@ package skald
 
 // Modal dialogs. A `dialog` node is hidden (UA sheet: `display: none`) until
 // `open_dialog`: then it matches `:open`, which the UA sheet makes a fixed
-// layer, and Skald centers it in the window over a backdrop that dims
-// everything else. While a dialog is open the rest of the window is inert:
-// pointer input outside it lands on the dialog (the title bar still works),
-// only its nodes take focus, and Tab cycles within it. Escape closes the top
-// dialog and reports a Close event on it; focus returns to where it was
-// before the dialog opened. Dialogs stack: opening one from another makes
-// it the top one.
-
-// The backdrop's color (straight RGBA): black at 40%.
-DIALOG_BACKDROP :: Color{0, 0, 0, 102}
+// layer, and Skald centers it in the window over its `::backdrop` (UA
+// sheet: black at 40%) that dims everything else. While a dialog is open
+// the rest of the window is inert: pointer input outside it lands on the
+// dialog (the title bar still works), only its nodes take focus, and Tab
+// cycles within it. Escape closes the top dialog and reports a Close event
+// on it; focus returns to where it was before the dialog opened. Dialogs
+// stack: opening one from another makes it the top one.
 
 @(private)
 Modal :: struct {

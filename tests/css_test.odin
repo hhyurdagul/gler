@@ -56,7 +56,7 @@ css_reports_errors_and_keeps_going :: proc(t: ^testing.T) {
 a:nth-child(2) { color: red }
 b { color red; width: 10px }
 c { :hover { color: blue } height: 4px }
-d::before { color: red }
+d::first-letter { color: red }
 e + f { color: red }
 g > { color: red }
 ok { opacity: 0.5 }
@@ -68,7 +68,7 @@ ok { opacity: 0.5 }
 		"2:2:expected pseudo-class name",
 		"3:5:expected ':' after 'color'",
 		"4:5:unexpected ':'",
-		"5:2:pseudo-elements",
+		"5:4:unsupported pseudo-element '::first-letter'",
 		"6:3:combinator '+'",
 		"7:3:selector ends with a combinator",
 	}

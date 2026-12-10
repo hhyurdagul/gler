@@ -37,7 +37,7 @@ input, textarea {
 }
 textarea { height: 80px; }
 input:focus, textarea:focus { border-color: #2f6fed; outline: 1px solid #2f6fed; }
-input:placeholder-shown, textarea:placeholder-shown { color: #6b7079; }
+input::placeholder, textarea::placeholder { color: #6b7079; }
 input:disabled, textarea:disabled { opacity: 0.5; }
 checkbox:disabled, toggle:disabled { opacity: 0.5; }
 checkbox:focus-visible, toggle:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
@@ -69,6 +69,7 @@ option.selected { font-weight: 600; }
 /* Dialogs (dialog.odin): hidden until opened; Skald centers an open one in
    the window, over a backdrop. */
 dialog { display: none; }
+dialog::backdrop { background-color: rgba(0, 0, 0, 0.4); }
 dialog:open {
   display: flex;
   position: fixed;
@@ -175,6 +176,7 @@ Sheet :: struct {
 Compiled_Rule :: struct {
 	selectors: []css.Selector,
 	decls:     []Compiled_Decl,
+	elements:  css.Pseudo_Elements, // its selectors' pseudo-elements (.None: the node itself)
 }
 
 @(private)
@@ -215,6 +217,7 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.alloc
 		if c, bad := unknown_kind(sel); bad {
 			return nil, fmt.aprintf("bad selector '%s': unknown element kind '%s' (kinds: %s)", selector, c.type_name, KIND_LIST, allocator = allocator)
 		}
+		if sel.pseudo_element != .None do return nil, fmt.aprintf("bad selector '%s': pseudo-elements are not nodes", selector, allocator = allocator)
 	}
 	out := make([dynamic]Node, allocator)
 	walk :: proc(ui: ^UI, i: u32, sels: []css.Selector, limit: int, out: ^[dynamic]Node) {
@@ -255,6 +258,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	rules := make([dynamic]Compiled_Rule, alloc)
 	for &r in parsed.rules {
 		sels := make([dynamic]css.Selector, alloc)
+		elements: css.Pseudo_Elements
 		for sel in r.selectors {
 			if c, bad := unknown_kind(sel); bad {
 				msg := fmt.aprintf("unknown element kind '%s' (kinds: %s)", c.type_name, KIND_LIST, allocator = alloc)
@@ -262,6 +266,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 				continue
 			}
 			append(&sels, sel)
+			elements += {sel.pseudo_element}
 		}
 		if len(sels) == 0 do continue
 
@@ -286,7 +291,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			}
 			append(&decls, cd)
 		}
-		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:]})
+		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements})
 	}
 	sheet.rules = rules[:]
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
@@ -306,6 +311,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		}
 	}
 	if !replaced do append(&ui.sheets, sheet)
+	update_pseudo_elements(ui)
 	clear_var_errors(ui)
 	ui.dirty = DIRTY_ALL
 	return sheet.errors
@@ -317,6 +323,7 @@ remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
 		if s.name == name {
 			sheet_destroy(&s)
 			ordered_remove(&ui.sheets, i)
+			update_pseudo_elements(ui)
 			clear_var_errors(ui)
 			ui.dirty = DIRTY_ALL
 			return true
@@ -453,14 +460,18 @@ var_lookup :: proc(env: ^Var_Env, name: string) -> ([]css.Token, bool) {
 	return nil, false
 }
 
+// The declarations that apply to node `i` (or to its pseudo-element
+// `element`), in cascade order.
 @(private)
-collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match) {
+collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Pseudo_Element.None) {
 	for &sheet, si in ui.sheets {
 		order: u64 = 0
 		for &rule in sheet.rules {
 			best: ^css.Selector
-			for &sel in rule.selectors {
-				if (best == nil || sel.specificity > best.specificity) && match_selector(ui, i, sel.compounds) do best = &sel
+			if element in rule.elements {
+				for &sel in rule.selectors {
+					if sel.pseudo_element == element && (best == nil || sel.specificity > best.specificity) && match_selector(ui, i, sel.compounds) do best = &sel
+				}
 			}
 			if best == nil {
 				order += u64(len(rule.decls))
@@ -476,13 +487,53 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match) {
 	slice.sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
 }
 
-// Runs the cascade for node `i` and computes its style. `env` receives the
-// node's custom properties (chained to `parent_env`). When `track` is not nil
-// it records the winning declaration of each property.
+// The pseudo-elements some sheet styles.
 @(private)
-cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner) -> Style {
+update_pseudo_elements :: proc(ui: ^UI) {
+	ui.pseudo_elements = {}
+	for s in ui.sheets do for r in s.rules do ui.pseudo_elements += r.elements
+	ui.pseudo_elements -= {.None}
+}
+
+// Computes the styles of node `i`'s pseudo-elements (those it can show and
+// some rule matches), inheriting from its style; `env` holds its variables.
+@(private)
+pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
+	n := &ui.nodes[i]
+	can: css.Pseudo_Elements
+	if is_field(n.kind) do can += {.Placeholder}
+	if is_field(n.kind) || paints_text(n.kind) do can += {.Selection}
+	if n.kind == .Dialog do can += {.Backdrop}
+	can &= ui.pseudo_elements
+	if n.pseudo != nil do n.pseudo.set = {}
+	for e in can {
+		pe_env: Var_Env
+		set: Prop_Set
+		st := cascade_node(ui, i, &n.style, env, &pe_env, nil, e, &set)
+		if set == {} do continue
+		if n.pseudo == nil do n.pseudo = new(Pseudo_Styles, ui.allocator)
+		n.pseudo.style[e] = st
+		n.pseudo.set[e] = set
+	}
+}
+
+// Node `i`'s style for pseudo-element `e` and the properties rules declared
+// for it; nil when no rule styles it.
+@(private)
+pseudo_style :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element) -> (^Style, Prop_Set) {
+	p := ui.nodes[i].pseudo
+	if p == nil || p.set[e] == {} do return nil, {}
+	return &p.style[e], p.set[e]
+}
+
+// Runs the cascade for node `i` (or its pseudo-element `element`) and
+// computes its style. `env` receives the custom properties (chained to
+// `parent_env`). When `track` is not nil it records the winning declaration
+// of each property; `set` receives the properties declared.
+@(private)
+cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil) -> Style {
 	matches := make([dynamic]Match, context.temp_allocator)
-	collect_matches(ui, i, &matches)
+	collect_matches(ui, i, &matches, element)
 
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
@@ -510,8 +561,10 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 		for pv in values {
 			specified[pv.prop] = pv.value
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
+			if set != nil do set^ += {pv.prop}
 		}
 	}
+	if element != .None do return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
 	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size
 	s := compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
 	if i == ui.root do ui.units.root_font = s.font_size
@@ -599,6 +652,7 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 		ui.style_moved_ink = true
 	}
 	n.style = style
+	pseudo_styles(ui, i, &env)
 	n.restyle, n.restyle_below = false, false
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		style_subtree(ui, c, &style, &env)
