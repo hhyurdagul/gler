@@ -257,6 +257,13 @@ window_sync_text_input :: proc(ui: ^UI) {
 // Sleeps until window input, a control socket wake-up, the next caret blink
 // or the next stylesheet reload check, then handles every pending event.
 // Returns true when the app has events to handle.
+//
+// Pointer motion and wheel events that arrive together act once, as
+// browsers coalesce them per frame: the pointer moves to its last position
+// and the wheel scrolls by their sum. A touchpad or a fast wheel sends many
+// per frame, and each one costs an update (hover restyles, scrolling); they
+// go out before any other event, so a press or key sees the pointer where
+// it is.
 @(private)
 window_wait :: proc(ui: ^UI) -> bool {
 	e: SDL.Event
@@ -267,8 +274,35 @@ window_wait :: proc(ui: ^UI) -> bool {
 	} else if !SDL.WaitEvent(&e) {
 		return false
 	}
-	window_handle_event(ui, &e)
-	for SDL.PollEvent(&e) do window_handle_event(ui, &e)
+	Pointer_Batch :: struct {
+		moved:      bool,
+		pos:        [2]f32,
+		wheeled:    bool,
+		wheel_pos:  [2]f32,
+		wheel:      [2]f32,
+	}
+	flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
+		if b.moved do pointer_move(ui, b.pos)
+		// y > 0 is away from the user: scroll up. Natural scrolling is
+		// already applied by the system (`direction` only reports it).
+		if b.wheeled do pointer_wheel(ui, b.wheel_pos, b.wheel)
+		b^ = {}
+	}
+	batch: Pointer_Batch
+	for {
+		#partial switch e.type {
+		case .MOUSE_MOTION:
+			batch.moved, batch.pos = true, {e.motion.x, e.motion.y}
+		case .MOUSE_WHEEL:
+			batch.wheeled, batch.wheel_pos = true, {e.wheel.mouse_x, e.wheel.mouse_y}
+			batch.wheel += {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}
+		case:
+			flush(ui, &batch)
+			window_handle_event(ui, &e)
+		}
+		if !SDL.PollEvent(&e) do break
+	}
+	flush(ui, &batch)
 	return len(ui.events) > 0
 }
 
@@ -282,18 +316,12 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.quit = true
-	case .MOUSE_MOTION:
-		pointer_move(ui, {e.motion.x, e.motion.y})
 	case .MOUSE_BUTTON_DOWN:
 		if e.button.button == SDL.BUTTON_LEFT do pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
 	case .MOUSE_BUTTON_UP:
 		if e.button.button == SDL.BUTTON_LEFT do pointer_up(ui, {e.button.x, e.button.y})
 	case .WINDOW_MOUSE_LEAVE:
 		pointer_move(ui, {-1, -1})
-	case .MOUSE_WHEEL:
-		// y > 0 is away from the user: scroll up. Natural scrolling is already
-		// applied by the system (`direction` only reports it).
-		pointer_wheel(ui, {e.wheel.mouse_x, e.wheel.mouse_y}, {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
 	case .KEY_DOWN:
 		if key := sdl_key(e.key.key); key != .None do key_down(ui, key, sdl_mods(e.key.mod))
 	case .TEXT_INPUT:

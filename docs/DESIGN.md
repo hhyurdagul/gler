@@ -359,7 +359,16 @@ property: `docs/CSS.md`.
   `:has()` searches the subtree (or later siblings) with the node as the
   anchor its relative selectors start from. Each selector records what it
   reads beyond the node and its ancestors (`Selector_Reach`); `restyle`
-  widens to the parent's subtree (siblings, children) or the root (`:has`).
+  widens to the parent's subtree or the root (`:has`) only as far as the
+  change can reach: a class or state change through `+`, `~` and
+  `:nth-child(An+B of S)` (`Siblings`); adding or removing nodes also through
+  plain `:nth-*`/`*-of-type` positions (`Positions`) and `:empty`. One
+  `:nth-child` in a sheet used to make every hover restyle all the hovered
+  node's siblings (a whole track list in the music player).
+- Window input: pointer motion and wheel events that arrive together act
+  once per wake-up (`window_wait`): the last pointer position, the summed
+  wheel delta, flushed before any other event so a press sees the pointer
+  where it is. Browsers coalesce them per frame the same way.
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show

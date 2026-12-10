@@ -139,9 +139,9 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	detach(ui, i)
 	remove_subtree(ui, i)
 	// The siblings may become :first-child or :last-child (the parent :empty).
-	restyle(ui, prev)
-	restyle(ui, next)
-	if .Children in ui.selector_reach do restyle(ui, parent)
+	restyle(ui, prev, structural = true)
+	restyle(ui, next, structural = true)
+	if .Children in ui.selector_reach do restyle(ui, parent, structural = true)
 	ui.dirty += {.Layout, .Paint}
 }
 
@@ -152,12 +152,16 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 // children (:empty), the parent's subtree is restyled instead; with
 // :has(), the whole tree.
 @(private)
-restyle :: proc(ui: ^UI, i: u32) {
+restyle :: proc(ui: ^UI, i: u32, structural := false) {
 	if i == 0 do return
+	// A state or class change reaches siblings only through `+`, `~` and
+	// :nth-child(of S); adding or removing nodes (`structural`) also moves
+	// :nth-* positions and :empty.
+	widen := css.Selector_Reaches{.Siblings, .Positions, .Children} if structural else {.Siblings}
 	r := i
 	if .Has in ui.selector_reach {
 		r = ui.root
-	} else if ui.selector_reach & {.Siblings, .Children} != {} && ui.nodes[i].parent != 0 {
+	} else if ui.selector_reach & widen != {} && ui.nodes[i].parent != 0 {
 		r = ui.nodes[i].parent
 	}
 	ui.nodes[r].restyle = true
@@ -361,8 +365,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	case .Tabs:        build_tabs(ui, i, desc)
 	case:              for child in desc.children do build(ui, i, child)
 	}
-	restyle(ui, i)
-	restyle(ui, ui.nodes[i].prev_sibling) // no longer :last-child
+	restyle(ui, i, structural = true)
+	restyle(ui, ui.nodes[i].prev_sibling, structural = true) // no longer :last-child
 	ui.dirty += {.Layout}
 	return i
 }

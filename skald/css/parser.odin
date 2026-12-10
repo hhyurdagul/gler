@@ -131,9 +131,10 @@ Pseudo_Fn :: struct {
 // What a selector reads beyond the node and its ancestors, so a change
 // elsewhere must restyle it.
 Selector_Reach :: enum u8 {
-	Siblings, // `+`, `~`, :nth-*, :*-of-type: any sibling
-	Children, // :empty: its children
-	Has,      // :has(): descendants and later siblings
+	Siblings,  // `+`, `~`, :nth-child(An+B of S): earlier siblings' states and classes
+	Positions, // :nth-*, :*-of-type: where a node stands among its siblings (changes only when they are added or removed)
+	Children,  // :empty: its children
+	Has,       // :has(): descendants and later siblings
 }
 Selector_Reaches :: bit_set[Selector_Reach; u8]
 
@@ -894,7 +895,10 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 						return {}, false
 					}
 					fn.a, fn.b = a, b
-					sel.reach += {.Siblings}
+					// The position alone moves only with added or removed
+					// siblings; `of S` also reads the siblings' states.
+					sel.reach += {.Positions}
+					if fn.args != nil do sel.reach += {.Siblings}
 				}
 				begin(&compounds, &in_compound, &pending, t)
 				append(&fns, fn)
@@ -915,7 +919,7 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 					compounds[len(compounds) - 1].pseudos += {pseudo}
 					found = true
 					#partial switch pseudo {
-					case .First_Of_Type, .Last_Of_Type, .Only_Of_Type: sel.reach += {.Siblings}
+					case .First_Of_Type, .Last_Of_Type, .Only_Of_Type: sel.reach += {.Positions}
 					case .Empty:                                        sel.reach += {.Children}
 					}
 					break

@@ -144,7 +144,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			append_child(ui, li, row)
 		}
 		st.first, st.last, st.stale = first, last, false
-		restyle(ui, li) // :first-child and :last-child moved
+		restyle(ui, li, structural = true) // :first-child and :last-child moved
 	}
 	return changed
 }

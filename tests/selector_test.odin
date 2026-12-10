@@ -143,3 +143,46 @@ bad_selectors_are_reported :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// Restyles reach siblings only as far as the selectors read them: a class
+// or hover change through `+`, `~` and :nth-child(of S); :nth-child
+// positions when children come and go.
+@(test)
+selector_sibling_reach :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		text { color: #000000; font-size: 10px }
+		text:nth-child(2) { color: #ff0000 }
+		text:nth-child(2 of .on) { font-size: 30px }
+		.a:hover + text { opacity: 0.5 }
+	`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("a", id = "t1", class = "a"),
+		sk.text("b", id = "t2"),
+		sk.text("c", id = "t3"),
+		sk.text("d", id = "t4"),
+	}))
+	sk.update(ui)
+	style :: proc(ui: ^sk.UI, id: string) -> sk.Style {return sk.computed_style(ui, sk.find(ui, id))}
+
+	// :nth-child(2 of .on) reads the earlier siblings' classes.
+	sk.set_class(ui, sk.find(ui, "t1"), "on", true)
+	sk.set_class(ui, sk.find(ui, "t3"), "on", true)
+	sk.update(ui)
+	testing.expect_value(t, style(ui, "t3").font_size, 30)
+	sk.set_class(ui, sk.find(ui, "t1"), "on", false)
+	sk.update(ui)
+	testing.expect_value(t, style(ui, "t3").font_size, 10)
+
+	// `+` reads the previous sibling's hover.
+	r := sk.rect(ui, sk.find(ui, "t1"))
+	sk.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
+	sk.update(ui)
+	testing.expect_value(t, style(ui, "t2").opacity, 0.5)
+
+	// Removing the first child moves every :nth-child position.
+	sk.remove(ui, sk.find(ui, "t1"))
+	sk.update(ui)
+	testing.expect_value(t, style(ui, "t3").color, sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, style(ui, "t2").color, sk.Color{0, 0, 0, 255})
+}
