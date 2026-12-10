@@ -155,24 +155,3 @@ scroll_to_moves_a_container :: proc(t: ^testing.T) {
 	testing.expect(t, !sk.scroll_to(ui, list, {}), "already there")
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 }
-
-// On a running clock the wheel eases toward its target instead of jumping:
-// the first frame moves part of the way, quick wheels add up to one target,
-// and the scroll arrives exactly there.
-@(test)
-scroll_wheel_eases_to_its_target :: proc(t: ^testing.T) {
-	ui := new_ui(`#box { height: 100px; overflow: auto } .tall { height: 1000px; flex-shrink: 0 }`)
-	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(children = {sk.col(id = "box", children = {sk.col(class = "tall")})}))
-	sk.update(ui)
-	box := sk.find(ui, "box")
-	sk.run_clock(ui)
-	testing.expect(t, sk.pointer_wheel(ui, {50, 50}, {0, 40}))
-	testing.expect(t, sk.pointer_wheel(ui, {50, 50}, {0, 40}))
-	sk.pause_clock(ui)
-	mid := sk.scroll_offset(ui, box)
-	testing.expectf(t, mid.y > 0 && mid.y < 80, "eased part of the way, got %v", mid)
-	sk.step_clock(ui, 300)
-	sk.update(ui)
-	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 80})
-}

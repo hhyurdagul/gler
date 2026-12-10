@@ -273,13 +273,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   shape). Hit testing skips clipped content, rounded corners too, and boxes
   with `pointer-events: none` (their descendants can still be hit). The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
-  can move; with a window (a running clock) it moves a target the scroll
-  eases toward each frame (`scroll_wheel`: the distance left shrinks by e
-  every 45 ms, intermediate offsets on the device pixel grid), so wheel
-  notches and touchpad steps become continuous motion and quick ones add up;
-  on a paused clock it scrolls at once. Animation frames come at the
-  display's refresh interval (`frame_interval`, read from SDL; 16 ms
-  otherwise). PageUp/PageDown scroll the one around the focus; focus and `click`
+  can move, at once (the window coalesces a frame's wheel events into one
+  delta). Animation frames come at the display's refresh interval
+  (`frame_interval`, read from SDL; 16 ms otherwise). PageUp/PageDown scroll
+  the one around the focus; focus and `click`
   scroll their target into view. Programmatic scrolls (the `scroll` command,
   `scroll_to_row`, the app's `scroll_to`; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
