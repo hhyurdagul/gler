@@ -655,6 +655,27 @@ device arrives).
   as a data URL. Agents drive the page with `window.skald.run(command)`, the
   same commands and JSON replies as the socket (`docs/DRIVING.md`).
 
+## Accessibility
+
+`a11y.odin` builds the tree assistive technology sees on demand
+(`accessibility_tree`): the window first, then every node that shows in
+document order, each with a role (from its kind), a name (`label`, else
+its shown text with generated runs; a field's placeholder as a fallback),
+a description (its tooltip), a value (a field's text, a combo box's
+choice, a slider's value and range), states (focusable, focused,
+disabled, checked, selected, expandable/expanded, modal, editable,
+multiline) and its visible bounds. `display: none` and `visibility:
+hidden` boxes are left out (their visible descendants hang from the
+nearest box that shows); generated boxes are labels. Actions (`a11y_do`,
+`a11y_set_value`, `a11y_set_text`) go through the paths user input takes
+(a click, keys, the slider and editing procedures), so the app gets its
+usual events. `a11y_diff` compares two trees by node and names what changed
+(added, children, name, description, value, states, bounds): the platform
+backends keep the last tree they published and turn the diff into their
+events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
+`a11y_backend_poll` in the wait loop): `a11y_atspi.odin` (Linux),
+`a11y_web.odin` (the browser), `a11y_other.odin` (none).
+
 ## Driving
 
 One text command per line in, one JSON line out, two ways in. The control
@@ -704,7 +725,7 @@ separate CLI. Reference: `docs/DRIVING.md`.
 Known simplifications: layout recomputes the whole tree when it runs (and
 scrolling relayouts), Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
-no hyphenation), no smooth
+hyphenation patterns for US English only), no smooth
 scrolling, the frame counter advances on every recompute even when
 nothing visible changed. Transitions: no CSS reversal shortening, no
 transition events. Only the left

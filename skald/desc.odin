@@ -12,6 +12,7 @@ Desc :: struct {
 	text:        string, // inputs: the initial value
 	placeholder: string,
 	tooltip:     string, // shown when the pointer rests on it
+	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	disabled:    bool,
 	checked:     bool, // checkboxes and toggles
 	options:     []string, // dropdowns
@@ -53,14 +54,14 @@ button :: proc(text: string, on_click: $T, id := "", class := "", disabled := fa
 
 // A single-line text field. The app reads its value with `get_text` and hears
 // about edits through Change and Submit events (Enter) carrying the node.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip}
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
-textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip}
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A checkbox with its label. A click or Space flips it and reports a Change
@@ -76,15 +77,15 @@ toggle :: proc(label: string, on := false, id := "", class := "", disabled := fa
 
 // A dropdown (a select) over `options`, showing option `selected`. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
-dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled, tooltip = tooltip}
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from
 // `min` (0: any value). Dragging it or arrow keys report Change events; read
 // it with `slider_value`.
-slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip}
+slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A column of radios, one per option, with option `selected` checked (-1:
@@ -120,6 +121,6 @@ list :: proc(count: int, row_height: f32, id := "", class := "") -> Desc {
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file
 // (loaded once). Its natural size is its pixel size; set `width` or
 // `height` in CSS to scale it (the other follows the aspect ratio).
-image :: proc(src: string, id := "", class := "", tooltip := "") -> Desc {
-	return Desc{kind = .Image, id = id, class = class, text = src, tooltip = tooltip}
+image :: proc(src: string, id := "", class := "", tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Image, id = id, class = class, text = src, tooltip = tooltip, label = label}
 }

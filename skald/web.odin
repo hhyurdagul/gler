@@ -399,6 +399,7 @@ step :: proc(dt: f64) -> bool {
 	}
 	window_present(ui)
 	web_sync_ime(ui)
+	a11y_backend_sync(ui)
 	return true
 }
 

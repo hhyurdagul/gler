@@ -50,6 +50,7 @@ wait :: proc(ui: ^UI) -> bool {
 	for {
 		reload_poll(ui)
 		update(ui)
+		a11y_backend_sync(ui)
 		// Update can make events (a list's Fill): the app handles them before
 		// any command reply goes out, so replies show what it did.
 		if len(ui.events) > 0 do return true
@@ -58,6 +59,8 @@ wait :: proc(ui: ^UI) -> bool {
 		if run_step(ui) do return true
 		if ui.quit do return false
 		if control_process(ui) do return true
+		if ui.quit do return false
+		if a11y_backend_poll(ui) do return true
 		if ui.quit do return false
 		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
 		if window_is_open(ui) {

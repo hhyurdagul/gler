@@ -64,6 +64,7 @@ Node_Data :: struct {
 	// byte offsets at rune boundaries; the selection runs between them.
 	placeholder:  string,
 	tooltip:      string, // shown after the pointer rests on the node (tooltip.odin)
+	label:        string, // its accessible name, when set (a11y.odin)
 	caret:        i32,
 	anchor:       i32,
 	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)
@@ -329,6 +330,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].text = clone(desc.text, ui.allocator)
 	ui.nodes[i].placeholder = clone(desc.placeholder, ui.allocator)
 	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
+	ui.nodes[i].label = clone(desc.label, ui.allocator)
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	ui.nodes[i].action = desc.action
@@ -461,6 +463,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	delete(ui.nodes[i].text, ui.allocator)
 	delete(ui.nodes[i].placeholder, ui.allocator)
 	delete(ui.nodes[i].tooltip, ui.allocator)
+	delete(ui.nodes[i].label, ui.allocator)
 	for c in ui.nodes[i].classes do delete(c, ui.allocator)
 	delete(ui.nodes[i].classes, ui.allocator)
 	for o in ui.nodes[i].options do delete(o, ui.allocator)
@@ -470,6 +473,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].text = ""
 	ui.nodes[i].placeholder = ""
 	ui.nodes[i].tooltip = ""
+	ui.nodes[i].label = ""
 	ui.nodes[i].classes = nil
 	free(ui.nodes[i].pseudo, ui.allocator)
 	ui.nodes[i].pseudo = nil

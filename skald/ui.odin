@@ -66,6 +66,7 @@ UI :: struct {
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
 	has_generated: bool,           // some node has generated content
+	a11y_backend: A11y_Backend,    // the platform's accessibility bridge (a11y_*.odin)
 
 	dirty:        Dirty_Set,
 	frame:        u64,
@@ -244,6 +245,7 @@ destroy :: proc(ui: ^UI) {
 	fonts_destroy(ui)
 	hyphenator_destroy(ui)
 	generated_destroy(ui)
+	a11y_backend_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)
