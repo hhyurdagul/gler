@@ -233,17 +233,31 @@ exercise :: proc(css: string, rich: bool) {
 	render(ui)
 }
 
-// Where a worker keeps the input it is on: still there after a crash.
-work_path :: proc(name: string) -> string {
+// $TMPDIR/skald-fuzz: the workers' current directory, so commands that write
+// files at relative paths (`record FILE`, `screenshot NAME` past --out) write
+// there and never into the checkout. Every worker enters it (the same
+// directory, so the process-wide change is harmless).
+work_dir :: proc() -> string {
 	dir := os.get_env("TMPDIR", context.temp_allocator)
 	if dir == "" do dir = "/tmp"
 	dir = fmt.tprintf("%s/skald-fuzz", strings.trim_right(dir, "/"))
 	_ = os.make_directory(dir)
-	return fmt.aprintf("%s/%s-seed%d", dir, name, FUZZ_SEED)
+	return dir
+}
+
+enter_work_dir :: proc(t: ^testing.T) -> bool {
+	err := os.change_directory(work_dir())
+	return testing.expectf(t, err == nil, "cannot enter %s: %v", work_dir(), err)
+}
+
+// Where a worker keeps the input it is on: still there after a crash.
+work_path :: proc(name: string) -> string {
+	return fmt.aprintf("%s/%s-seed%d", work_dir(), name, FUZZ_SEED)
 }
 
 run_css :: proc(t: ^testing.T, k: int, mode: int) {
 	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	if !enter_work_dir(t) do return
 	c: Corpus
 	load_corpus(&c)
 	defer delete(c.sheets)
@@ -307,6 +321,7 @@ run_commands :: proc(script, out_dir: string) {
 // A few valid commands, then one or two with random arguments.
 run_cmd :: proc(t: ^testing.T, k: int) {
 	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	if !enter_work_dir(t) do return
 	r := seeded(k, 77)
 	path := work_path(fmt.tprintf("cmd%d.txt", k))
 	defer delete(path)
@@ -351,6 +366,7 @@ fuzz_repro :: proc(t: ^testing.T) {
 	data, err := os.read_entire_file(path, context.allocator)
 	if !testing.expectf(t, err == nil, "cannot read %s: %v", path, err) do return
 	defer delete(data)
+	if !enter_work_dir(t) do return // after reading FILE, which may be relative
 	if strings.has_suffix(path, ".css") {
 		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "")
 	} else {
