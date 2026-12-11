@@ -40,6 +40,16 @@ window_open :: proc(ui: ^UI) -> string {
 	// presents in Mailbox mode, so native Wayland is the better choice. A
 	// user's SDL_VIDEO_DRIVER still wins (env beats a normal-priority hint).
 	SDL.SetHint(SDL.HINT_VIDEO_DRIVER, "wayland,x11,cocoa,windows")
+	// On a compositor without server-side decorations (niri, GNOME) SDL
+	// manages every window through libdecor, and shows one by waiting for its
+	// first configure in the plugin's dispatch, without a timeout. libdecor's
+	// GTK plugin can poll for that event after another thread (Mesa's present
+	// queue, SDL's cursor thread) has already read it off the connection: the
+	// window never showed and the app hung at start, about one launch in five
+	// on niri. Without GTK, SDL starts libdecor's Cairo plugin, which takes
+	// events already read first. Skald uses nothing else of SDL's GTK side.
+	// (SDL 3.4 ignores SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR.)
+	SDL.SetHint("SDL_ENABLE_GTK", "0")
 	if !SDL.Init({.VIDEO}) do return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
 	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}

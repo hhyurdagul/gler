@@ -8,7 +8,7 @@ package skald
 
 Titlebar :: enum u8 {
 	Skald,  // borderless window with Skald's bar (default)
-	System, // the platform's decorations (on Wayland without server-side decorations: libdecor's)
+	System, // the platform's decorations (on Wayland without server-side decorations: libdecor's Cairo frame)
 	None,   // borderless, no bar (tiling window managers); edges still resize
 }
 
