@@ -54,6 +54,10 @@ run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 	defer sk.destroy(fast)
 	full := new_ui(sc.css, {160, 120})
 	defer sk.destroy(full)
+	// The twin's root class flips every step; a rule testing it before a
+	// descendant combinator (with a custom property nothing reads) makes
+	// that restyle the whole tree.
+	sk.add_stylesheet(full, "full-cascade.css", ".full-cascade * { --full-cascade: 1 }")
 	testing.expectf(t, len(sk.style_errors(fast)) == 0, "%s: %v", sc.name, sk.style_errors(fast))
 	mount_boxes(fast)
 	mount_boxes(full)
@@ -72,8 +76,12 @@ run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 		flip = !flip
 		sk.set_class(full, sk.root(full), "full-cascade", flip)
 		before := fast.cascades
+		before_full := full.cascades
 		sk.update(fast)
 		sk.update(full)
+		// Every node of the twin cascaded again: it is a full cascade.
+		nodes := count_nodes(full, sk.root(full))
+		testing.expectf(t, int(full.cascades - before_full) >= nodes, "%s, %s: the twin cascaded %d times for %d nodes", sc.name, at, full.cascades - before_full, nodes)
 		if step.action == nil {
 			cascades := fast.cascades - before
 			if sc.path == .Fast do testing.expectf(t, cascades == 0, "%s, %s: %d cascades on an animation frame", sc.name, at, cascades)
@@ -87,6 +95,13 @@ run_scene :: proc(t: ^testing.T, sc: Tick_Scene) {
 		testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s, %s: the render differs from a full cascade", sc.name, at)
 	}
 	if sc.path == .Restyle do testing.expectf(t, restyled, "%s: no animation frame restyled", sc.name)
+}
+
+@(private = "file")
+count_nodes :: proc(ui: ^sk.UI, n: sk.Node) -> int {
+	count := 1
+	for c in sk.children(ui, n) do count += count_nodes(ui, c)
+	return count
 }
 
 @(private = "file")

@@ -89,7 +89,7 @@ resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	axes := resize_axes(ui, d.node)
 	if axes.x do n.resized.x = max(size.x, least.x)
 	if axes.y do n.resized.y = max(size.y, least.y)
-	restyle(ui, d.node)
+	mark_self(ui, d.node) // its size, not what selectors match
 }
 
 // The grip: a triangle of small squares in the text color, half opaque.

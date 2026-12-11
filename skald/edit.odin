@@ -331,7 +331,7 @@ undo_redo :: proc(ui: ^UI, i: u32, from, to: ^[dynamic]Undo_Step) {
 @(private)
 value_changed :: proc(ui: ^UI, i: u32, old: string) {
 	ui.dirty += {.Layout, .Paint}
-	if (old == "") != (ui.nodes[i].text == "") do restyle(ui, i) // :placeholder-shown
+	if (old == "") != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 

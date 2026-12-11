@@ -109,6 +109,7 @@ UI :: struct {
 	paint_window:   Rect,         // the window in physical px (same)
 	pseudo_elements: css.Pseudo_Elements, // the pseudo-elements some sheet styles
 	selector_reach:  css.Selector_Reaches, // what the sheets' selectors read beyond ancestors (restyle widens to it)
+	style_index:     Style_Index, // the sheets' selectors by what they need, what a change restyles, parsed var() values (style_index.odin)
 	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)
 	grid_lists:      [dynamic]Grid_List, // grid templates and area maps (Grid_Ref - 1)
 	grid_names:      [dynamic]string,    // grid line and area names (Grid_Line.name - 1)
@@ -118,7 +119,7 @@ UI :: struct {
 	media_env:       Media_Env, // what @media rules were last evaluated against
 	anim_ms:        i64, // clock ms transitions and animations were last advanced at (transition_tick)
 	nodes_styled:   u64, // diagnostics: node styles computed so far, what the style stage cost (style_subtree); tests read it
-	cascades:       u64, // diagnostics: cascade runs so far (cascade_node: nodes, pseudo-elements, ancestors' custom properties); tests read it
+	cascades:       u64, // diagnostics: cascade runs so far (cascade_matches: nodes, pseudo-elements some rule matches; ancestors' own custom properties); tests read it
 	perf:           Perf, // the frame profiler (perf.odin), read with the `perf` command
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
@@ -258,6 +259,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.preedit)
 	delete(ui.clipboard)
 	for &s in ui.sheets do sheet_destroy(&s)
+	style_index_destroy(ui)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
 	hyphenator_destroy(ui)

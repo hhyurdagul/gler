@@ -183,6 +183,7 @@ Compiled_Rule :: struct {
 	elements:  css.Pseudo_Elements, // its selectors' pseudo-elements (.None: the node itself)
 	media:     []^css.Condition,    // the @media blocks around it
 	active:    bool,                // they all match now (media_sync)
+	order:     u32,                 // its first declaration's position among its sheet's declarations (cascade order)
 }
 
 @(private)
@@ -269,6 +270,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	}
 
 	rules := make([dynamic]Compiled_Rule, alloc)
+	decl_order: u32
 	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media validated / @supports result
 	rule_loop: for &r in parsed.rules {
 		media := make([dynamic]^css.Condition, alloc)
@@ -323,7 +325,8 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			}
 			append(&decls, cd)
 		}
-		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements, media = media[:], active = len(media) == 0})
+		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements, media = media[:], active = len(media) == 0, order = decl_order})
+		decl_order += u32(len(decls))
 	}
 	sheet.rules = rules[:]
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
@@ -343,7 +346,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		}
 	}
 	if !replaced do append(&ui.sheets, sheet)
-	update_pseudo_elements(ui)
+	index_sheets(ui)
 	media_sync(ui, force = true)
 	clear_var_errors(ui)
 	ui.dirty = DIRTY_ALL
@@ -356,7 +359,7 @@ remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
 		if s.name == name {
 			sheet_destroy(&s)
 			ordered_remove(&ui.sheets, i)
-			update_pseudo_elements(ui)
+			index_sheets(ui)
 			clear_var_errors(ui)
 			ui.dirty = DIRTY_ALL
 			return true
@@ -425,12 +428,17 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Enabled:           ok = is_operable(ui, i) && .Disabled not_in flags
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
 		case .Checked:           ok = .Checked in flags
-		case .First_Child:       ok = ui.nodes[i].parent != 0 && sibling(ui, i, false) == 0
-		case .Last_Child:        ok = ui.nodes[i].parent != 0 && sibling(ui, i, true) == 0
-		case .Only_Child:        ok = ui.nodes[i].parent != 0 && sibling(ui, i, false) == 0 && sibling(ui, i, true) == 0
-		case .First_Of_Type:     ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1
-		case .Last_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, true) == 1
-		case .Only_Of_Type:      ok = ui.nodes[i].parent != 0 && type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
+		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
+			if ui.nodes[i].parent == 0 do return false
+			note_siblings_read(ui, i, positions = true)
+			#partial switch p {
+			case .First_Child:   ok = sibling(ui, i, false) == 0
+			case .Last_Child:    ok = sibling(ui, i, true) == 0
+			case .Only_Child:    ok = sibling(ui, i, false) == 0 && sibling(ui, i, true) == 0
+			case .First_Of_Type: ok = type_position(ui, i, false) == 1
+			case .Last_Of_Type:  ok = type_position(ui, i, true) == 1
+			case .Only_Of_Type:  ok = type_position(ui, i, false) == 1 && type_position(ui, i, true) == 1
+			}
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
 		case .Open:              ok = .Open in flags || ui.open_dropdown == i
@@ -445,6 +453,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Has:       ok = has_relative(ui, i, fn.args)
 		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
 			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args)) do return false
+			note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
 			n: i32 = 1
 			for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) {
@@ -458,6 +467,19 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		if !ok do return false
 	}
 	return true
+}
+
+// Notes on node `i`'s parent that a selector read where `i` stands among its
+// siblings (`positions`) or their classes and states (`states`), so that
+// adding or removing a child, or a sibling's change, restyles its children
+// (`restyle_children`, `restyle_by` in node.odin). The notes hold until the
+// parent's subtree is styled again (`style_subtree`), which notes anew.
+@(private)
+note_siblings_read :: #force_inline proc(ui: ^UI, i: u32, positions := false, states := false) {
+	p := ui.nodes[i].parent
+	if p == 0 do return
+	if positions do ui.nodes[p].child_positions = true
+	if states do ui.nodes[p].child_siblings = true
 }
 
 // The previous sibling, or the next one when `next` (generated ::before and
@@ -535,9 +557,11 @@ match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, anchor: u32 =
 		}
 		return false
 	case .Next_Sibling:
+		note_siblings_read(ui, i, positions = true, states = true)
 		s := sibling(ui, i, false)
 		return s != 0 && match_selector(ui, s, rest, anchor)
 	case .Subsequent_Sibling:
+		note_siblings_read(ui, i, positions = true, states = true)
 		for s := sibling(ui, i, false); s != 0; s = sibling(ui, s, false) {
 			if match_selector(ui, s, rest, anchor) do return true
 		}
@@ -684,42 +708,44 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 }
 
 // The declarations that apply to node `i` (or to its pseudo-element
-// `element`), in cascade order.
+// `element`), in cascade order. Only the selectors whose rightmost compound
+// the node can match are tested (`Style_Index`); a rule several of whose
+// selectors match counts once, with the most specific (the first of
+// those).
 @(private)
 collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Pseudo_Element.None) {
-	for &sheet, si in ui.sheets {
-		order: u64 = 0
-		for &rule in sheet.rules {
-			best: ^css.Selector
-			if rule.active && element in rule.elements {
-				for &sel in rule.selectors {
-					if sel.pseudo_element == element && (best == nil || sel.specificity > best.specificity) && match_selector(ui, i, sel.compounds) do best = &sel
-				}
-			}
-			if best == nil {
-				order += u64(len(rule.decls))
-				continue
-			}
-			for &d in rule.decls {
-				key := u64(d.decl.important) << 63 | u64(best.specificity & 0xFFFFFF) << 32 | u64(si & 0xFF) << 24 | (order & 0xFFFFFF)
-				append(out, Match{key = key, decl = &d, sheet = &sheet, selector = best})
-				order += 1
-			}
+	ri := &ui.style_index.rules[element]
+	hits := make([dynamic]^Indexed_Selector, context.temp_allocator)
+	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector) {
+		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds) do append(hits, &e)
+	}
+	if id := ui.nodes[i].id; id != "" {
+		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits)
+	}
+	classes := ui.nodes[i].classes
+	class_loop: for c, k in classes {
+		for d in classes[:k] do if d == c do continue class_loop
+		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits)
+	}
+	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits)
+	test(ui, i, ri.any[:], &hits)
+	if len(hits) == 0 do return
+	slice.sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
+	for k := 0; k < len(hits); {
+		best := hits[k]
+		k += 1
+		for k < len(hits) && hits[k].rule == best.rule {
+			if hits[k].sel.specificity > best.sel.specificity do best = hits[k]
+			k += 1
+		}
+		sheet := &ui.sheets[best.sheet]
+		for &d, n in best.rule.decls {
+			order := u64(best.rule.order) + u64(n)
+			key := u64(d.decl.important) << 63 | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(best.sheet & 0xFF) << 24 | (order & 0xFFFFFF)
+			append(out, Match{key = key, decl = &d, sheet = sheet, selector = best.sel})
 		}
 	}
 	slice.sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
-}
-
-// The pseudo-elements some sheet styles, and how far their selectors reach.
-@(private)
-update_pseudo_elements :: proc(ui: ^UI) {
-	ui.pseudo_elements = {}
-	ui.selector_reach = {}
-	for s in ui.sheets do for r in s.rules {
-		ui.pseudo_elements += r.elements
-		for sel in r.selectors do ui.selector_reach += sel.reach
-	}
-	ui.pseudo_elements -= {.None}
 }
 
 // Computes the styles of node `i`'s pseudo-elements (those it can show and
@@ -741,9 +767,12 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	inherits := false
 	defer n.pseudo_inherits = inherits
 	for e in can {
+		matches := make([dynamic]Match, context.temp_allocator)
+		collect_matches(ui, i, &matches, e)
+		if len(matches) == 0 do continue // no rule styles it on this node
 		pe_env: Var_Env
 		set: Prop_Set
-		st := cascade_node(ui, i, &n.style, env, &pe_env, nil, e, &set, &inherits)
+		st := cascade_matches(ui, i, matches[:], &n.style, env, &pe_env, nil, e, &set, &inherits)
 		if set == {} do continue
 		if n.pseudo == nil do n.pseudo = new(Pseudo_Styles, ui.allocator)
 		// An inline ::before or ::after that stays is laid out and painted
@@ -780,10 +809,15 @@ pseudo_style :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element) -> (^Style, Prop_Se
 // then follows the parent's).
 @(private)
 cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
-	ui.cascades += 1
 	matches := make([dynamic]Match, context.temp_allocator)
 	collect_matches(ui, i, &matches, element)
+	return cascade_matches(ui, i, matches[:], parent_style, parent_env, env, track, element, set, inherits)
+}
 
+// Fills `env` with the custom properties `matches` declare, chained to
+// `parent_env`, their var() references substituted.
+@(private)
+custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) {
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
 	env.stack = nil
@@ -801,18 +835,59 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 		for later in env.vars[k + 1:] do overridden ||= later.name == env.vars[k].name
 		if !overridden do resolve_var(ui, env, k)
 	}
+}
 
-	specified: [Prop]Value
-	for m in matches {
+// A hash of the custom properties node `i` declares itself, as `env` (its
+// cascade's) resolved them; 0 when it declares none. Its children see
+// different variables only when this changes (or an ancestor's does).
+@(private)
+custom_properties_hash :: proc(env: ^Var_Env) -> u64 {
+	if len(env.vars) == 0 do return 0
+	h: u64 = 0xcbf29ce484222325
+	mix :: #force_inline proc(h: ^u64, v: u64) {
+		h^ = (h^ ~ v) * 0x100000001b3
+	}
+	for v in env.vars {
+		for b in transmute([]byte)v.name do mix(&h, u64(b))
+		mix(&h, u64(v.state) | 0x100)
+		if v.state == .Invalid do continue
+		for t in v.value {
+			mix(&h, u64(t.kind))
+			mix(&h, transmute(u64)t.num)
+			for b in transmute([]byte)t.text do mix(&h, u64(b))
+			mix(&h, 0x1ff)
+			for b in transmute([]byte)t.unit do mix(&h, u64(b))
+		}
+	}
+	return h | 1
+}
+
+// `cascade_node` on the declarations `collect_matches` found.
+@(private)
+cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
+	ui.cascades += 1
+	custom_properties(ui, matches, parent_env, env)
+	defer var_parse_free_retired(ui)
+
+	// The winning value of each property, in the compiled sheets or the
+	// var() parses (none of which change before compute_style returns).
+	specified: [Prop]^Value
+	for &m in matches {
 		if m.decl.custom do continue
 		values := m.decl.values
 		if m.decl.has_var {
 			buf := make([dynamic]css.Token)
 			err := substitute_vars(ui, env, m.decl.decl.value, 0, &buf)
 			if err == "" {
-				parsed := make([dynamic]Prop_Value, context.temp_allocator)
-				err = parse_declaration(ui, m.decl.decl.name, buf[:], &parsed)
-				values = parsed[:]
+				// The same tokens parse to the same values: parse each once.
+				cached, hash, found := var_parse_get(ui, m.decl, buf[:])
+				if found {
+					values = cached
+				} else {
+					parsed := make([dynamic]Prop_Value, context.temp_allocator)
+					err = parse_declaration(ui, m.decl.decl.name, buf[:], &parsed)
+					if err == "" do values = var_parse_put(ui, hash, m.decl, buf[:], parsed[:])
+				}
 			}
 			delete(buf)
 			if err != "" {
@@ -820,8 +895,8 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 				continue
 			}
 		}
-		for pv in values {
-			specified[pv.prop] = pv.value
+		for &pv in values {
+			specified[pv.prop] = &pv.value
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 			if set != nil do prop_incl(set, pv.prop)
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && !slice.contains(INHERITED[:], pv.prop) do inherits^ = true
@@ -922,15 +997,17 @@ Hidden_Above :: struct {
 @(private)
 style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
 	ui.nodes_styled += 1
+	n := &ui.nodes[i]
+	n.restyle, n.restyle_below, n.restyle_self = false, false, false
+	n.child_positions, n.child_siblings = false, false // its children's cascades note them again
 	env: Var_Env
 	inherits: bool
 	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
-	ui.nodes[i].inherits = inherits
-	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || ui.nodes[i].style.display == .None}
+	n.inherits = inherits
+	n.vars_hash = custom_properties_hash(&env)
+	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || n.style.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
 	pseudo_styles(ui, i, &env)
-	n := &ui.nodes[i]
-	n.restyle, n.restyle_below = false, false
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
 		style_subtree(ui, c, &style, &env, hidden)
@@ -969,32 +1046,109 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	return style
 }
 
-// Restyles the subtrees `restyle` marked. Their ancestors are cascaded again
-// only for the custom properties they pass down; their styles stay.
+// Restyles what `restyle` and its kin marked (node.odin): a `restyle` node
+// with its subtree; a `restyle_self` node alone, then those of its children
+// its new style reaches (`restyle_walk`). Ancestors on the way are cascaded
+// again only for the custom properties they declare, which they pass down;
+// their styles stay.
 @(private)
 restyle_nodes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	root_env: Var_Env
-	restyle_walk(ui, ui.root, nil, &root_env)
+	restyle_walk(ui, ui.root, nil, &root_env, {}, {})
+}
+
+// How a node's style changed, for its children (`restyle_walk`).
+@(private)
+Style_Change :: struct {
+	inherited: bool, // what children inherit (`same_inherited`) changed: they cascade again
+	any:       bool, // anything changed: children that take a property with `inherit` cascade again
 }
 
 @(private)
-restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
+restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above, parent: Style_Change) {
 	n := &ui.nodes[i]
 	if n.restyle {
 		style_subtree(ui, i, parent_style, parent_env, above)
 		return
 	}
-	if !n.restyle_below do return
+	// A `display: none` above it came or went: nothing in its subtree runs
+	// while hidden, so one with transitions or animations finishes its
+	// style again (the others' styles do not depend on it).
+	flipped := above.now != above.was
+	if n.restyle_self || parent.inherited || (parent.any && n.inherits) || (flipped && (n.transitions > 0 || n.animations > 0 || n.style.animation_name != 0)) {
+		restyle_node(ui, i, parent_style, parent_env, above)
+		return
+	}
+	if !n.restyle_below && !flipped do return
 	n.restyle_below = false
-	env: Var_Env
-	_ = cascade_node(ui, i, parent_style, parent_env, &env, nil)
-	style := n.style
-	hidden := above.now || style.display == .None // its style stays: hidden as before
+	env := parent_env
+	own: Var_Env
+	if n.vars_hash != 0 {
+		// Only for the custom properties it passes down.
+		matches := make([dynamic]Match, context.temp_allocator)
+		collect_matches(ui, i, &matches)
+		ui.cascades += 1
+		custom_properties(ui, matches[:], parent_env, &own)
+		env = &own
+	}
+	style := n.style // stays: hidden as before
+	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || style.display == .None}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue
-		restyle_walk(ui, c, &style, &env, Hidden_Above{now = hidden, was = hidden})
+		restyle_walk(ui, c, &style, env, hidden, {})
 	}
+}
+
+// Cascades node `i` again, then walks its children with what changed: a
+// child cascades again only when its parent's new style reaches it.
+@(private)
+restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above) {
+	ui.nodes_styled += 1
+	n := &ui.nodes[i]
+	below := n.restyle_below
+	n.restyle_self, n.restyle_below = false, false
+	old := n.style
+	old_vars := n.vars_hash
+	old_root_font := ui.units.root_font
+	env: Var_Env
+	inherits: bool
+	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
+	n.inherits = inherits
+	n.vars_hash = custom_properties_hash(&env)
+	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
+	style := finish_style(ui, i, &base, parent_style, hidden)
+	pseudo_styles(ui, i, &env)
+	// Other variables, or another root font size (rem), reach anywhere below.
+	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font
+	change := Style_Change{inherited = !same_inherited(&old, &style)}
+	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
+	if !whole && !below && !change.any && hidden.now == hidden.was do return
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue
+		if whole {
+			style_subtree(ui, c, &style, &env, hidden)
+		} else {
+			restyle_walk(ui, c, &style, &env, hidden, change)
+		}
+	}
+}
+
+// Whether two styles give children the same style: what they inherit
+// (`INHERITED`, as `compute_style` copies it) and the text decorations they
+// continue. (A child that takes another property with `inherit` notes it,
+// `Node_Data.inherits`.) Bytes are compared, so a difference only in
+// padding counts too, which costs a needless cascade and nothing else.
+@(private)
+same_inherited :: proc(a, b: ^Style) -> bool {
+	x, y: Style
+	for p in INHERITED {
+		copy_prop(&x, a, p)
+		copy_prop(&y, b, p)
+	}
+	x.decorations, x.decoration_count = a.decorations, a.decoration_count
+	y.decorations, y.decoration_count = b.decorations, b.decoration_count
+	return mem.compare_ptrs(&x, &y, size_of(Style)) == 0
 }
 
 // Whether two styles lay out the same: only paint differs (colors, opacity,

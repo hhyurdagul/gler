@@ -372,14 +372,14 @@ set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 	for i in 1 ..< len(ui.nodes) {
 		if flag in ui.nodes[i].flags && !is_ancestor_or_self(ui, u32(i), target) {
 			ui.nodes[i].flags -= {flag}
-			restyle(ui, u32(i))
+			restyle_flag(ui, u32(i), flag)
 		}
 	}
 	for n := target; n != 0; n = ui.nodes[n].parent {
 		if flag == .Active && .Disabled in ui.nodes[n].flags do continue
 		if flag not_in ui.nodes[n].flags {
 			ui.nodes[n].flags += {flag}
-			restyle(ui, n)
+			restyle_flag(ui, n, flag)
 		}
 	}
 	if flag == .Hover do tooltip_hover(ui, target)

@@ -62,12 +62,25 @@ flowchart LR
 
 Each stage runs only when it is dirty (`UI.dirty`):
 
-- **Style**: a change marks only what it can affect (`restyle`, node.odin):
-  a class or state (hover, active, focus, checked, disabled) restyles that
-  node's subtree, hover and `:focus-within` chains only the nodes that
-  gained or lost the state, an added or removed node its neighbours
-  (`:first-child`, `:last-child`). Ancestors on the way are cascaded again
-  only for the custom properties they pass down. A transition or animation
+- **Style**: a change marks only what it can affect (node.odin): a class
+  or state (hover, active, focus, checked, disabled) as the sheets' selectors
+  test it (`restyle_class`, `restyle_state`, by the `Invalidation` of that
+  class or state in `Style_Index`): the node alone where a rightmost compound
+  tests it, the descendants that can match the selectors that test it
+  further left (`.card:hover .play`: the card's `.play` descendants), its
+  parent's subtree where a sibling selector read it; hover and
+  `:focus-within` chains only the nodes that gained or lost the state. An
+  added or removed node restyles its siblings only when a selector read
+  their positions or siblings (the cascade notes that on their parent,
+  `child_positions`, `child_siblings`; `restyle_children`). A node restyled
+  alone (`restyle_node`) passes the change on to its children only when
+  what they read from it changed: what they inherit (`same_inherited`),
+  anything for a child that takes a property with `inherit`, its custom
+  properties or the root's font size (rem) for the whole subtree, and
+  whether `display: none` hides them, which only nodes running transitions
+  or animations act on (so showing or hiding a page cascades the page, not
+  its contents). Ancestors on the way are cascaded again only when they
+  declare custom properties, which they pass down. A transition or animation
   frame cascades nothing: the clock changes no selector match and no
   cascaded value, so each moving node keeps the style the cascade gave it
   (`ui.anim_base`) and a frame applies its transitions and animations to
@@ -79,8 +92,8 @@ Each stage runs only when it is dirty (`UI.dirty`):
   from it with `inherit` (in rules or keyframes, noted by the cascade); a
   node in a `display: none` subtree, or any frame where a whole-tree
   restyle is due. That restyle is not widened by `:has()` or sibling
-  selectors (`mark_restyle`). Stylesheets, fonts and `mount` restyle
-  everything.
+  selectors (`mark_restyle`). Stylesheets and fonts restyle everything; a
+  mounted or added subtree is styled whole.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin); a hover that only
   recolors does not relayout. Layout itself is still whole-tree, but text
@@ -472,14 +485,19 @@ property: `docs/CSS.md`.
   `:nth-*`); combinators descendant, child, `+`, `~`; selector lists; a
   final pseudo-element. Matching runs right to left (`match_selector`);
   `:has()` searches the subtree (or later siblings) with the node as the
-  anchor its relative selectors start from. Each selector records what it
-  reads beyond the node and its ancestors (`Selector_Reach`); `restyle`
-  widens to the parent's subtree or the root (`:has`) only as far as the
-  change can reach: a class or state change through `+`, `~` and
-  `:nth-child(An+B of S)` (`Siblings`); adding or removing nodes also through
-  plain `:nth-*`/`*-of-type` positions (`Positions`) and `:empty`. One
-  `:nth-child` in a sheet used to make every hover restyle all the hovered
-  node's siblings (a whole track list in the music player).
+  anchor its relative selectors start from. A node is matched only against
+  the selectors its rightmost compound allows: `Style_Index`
+  (style_index.odin) files each selector under its rightmost compound's id,
+  else first class, else element kind, else with those any node can match,
+  per pseudo-element, rebuilt when a sheet is added, replaced or removed;
+  `@media` rules stay filed and matching reads their `active` flag.
+  `collect_matches` tests the node's buckets and keeps cascade order (a rule
+  counts once, with its most specific matching selector). Each selector
+  records what it reads beyond the node and its ancestors
+  (`Selector_Reach`); a sheet with `:has()` makes every change restyle the
+  whole tree. One `:nth-child` in a sheet used to make every hover restyle
+  all the hovered node's siblings, and every row a virtual list built
+  restyle the whole list.
 - Window input: pointer motion and wheel events that arrive together are
   coalesced (`window_wait`, `Pointer_Batch`) in the order they came: a run
   of motion events acts once, at the last position, and a run of wheel
@@ -491,7 +509,8 @@ property: `docs/CSS.md`.
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
-  and some sheet styles (inheriting from the node) into `Node_Data.pseudo`,
+  and some rule matches on that node (inheriting from the node) into
+  `Node_Data.pseudo`,
   allocated on first use; paint reads them with `pseudo_style`.
 - Generated content (`generated.odin`): after styling, `generate_content`
   walks the tree in document order (element, ::before, children, ::after)
@@ -525,9 +544,15 @@ property: `docs/CSS.md`.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
   An element substitutes the `var()` references of its own custom properties
   (`resolve_var`, `cascade.odin`) and children inherit the result. A
-  declaration with `var()` is parsed again per node on every restyle, so the
-  list stores (grid, background/mask, transition/animation, clip-path) reuse
-  an equal list instead of appending.
+  declaration with `var()` is substituted per node; its parse is kept by
+  declaration and substituted tokens (`var_parse_get`, up to 1024, dropped
+  when sheets or font families change), so equal values parse once. The
+  list stores (grid, background/mask, transition/animation, clip-path) also
+  reuse an equal list instead of appending.
+- The cascade collects each property's winning value by pointer
+  (`cascade_matches`): the compiled sheets' values are never copied, and rem
+  and viewport units resolve on a copy of the one value that has them
+  (`apply_specified`).
 - Layout is flexbox and grid. No block/inline flow, floats or tables.
 - Errors carry `sheet:line:col`, a message and, for typos, a suggestion. They
   are printed to stderr and available through the `errors` command.

@@ -97,7 +97,7 @@ set_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag, on: bool) {
 	} else {
 		ui.nodes[i].flags -= {flag}
 	}
-	restyle(ui, i)
+	restyle_flag(ui, i, flag)
 }
 
 // The user chose option `k` of group `g`: reports a Change event when the

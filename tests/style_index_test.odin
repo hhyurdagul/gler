@@ -1,0 +1,536 @@
+package skald_tests
+
+import "core:fmt"
+import "core:slice"
+import "core:strings"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// The cascade only tests a node against the rules that can match it, keeps
+// the parses of var() values, and restyles after a change only what that
+// change can reach (by where selectors test the class or state, by what a
+// node's new style passes to its children). Each must give the styles a UI
+// built fresh with the same tree and sheets computes.
+
+@(private = "file")
+Rng :: struct {
+	s: u64,
+}
+
+@(private = "file")
+next :: proc(r: ^Rng, n: int) -> int {
+	r.s ~= r.s << 13
+	r.s ~= r.s >> 7
+	r.s ~= r.s << 17
+	return int(r.s % u64(n))
+}
+
+@(private = "file")
+pick :: proc(r: ^Rng, items: []string) -> string {
+	return items[next(r, len(items))]
+}
+
+@(private = "file")
+CLASSES := []string{"a", "b", "c", "d"}
+
+@(private = "file")
+random_selector :: proc(r: ^Rng, b: ^strings.Builder) {
+	SIMPLE := []string{".a", ".b", ".c", ".d", "row", "col", "text", "button", "checkbox", "input", "*", "#n3", "#n7", ":root"}
+	PSEUDO := []string {
+		"", "", "", "", ":hover", ":focus", ":focus-within", ":checked", ":disabled", ":enabled", ":first-child",
+		":last-child", ":nth-child(2n+1)", ":nth-child(odd of .a)", ":empty", ":not(.b)", ":is(.c, .d)",
+		":placeholder-shown", ":focus-visible", ":nth-last-of-type(2)", ":only-child", ":where(.a .b)", ":is(.a + .c)",
+		":not(:hover)", ".a", ".b",
+	}
+	COMBINATORS := []string{" ", " ", " > ", " + ", " ~ "}
+	n := 1 + next(r, 3)
+	for k in 0 ..< n {
+		if k > 0 do strings.write_string(b, pick(r, COMBINATORS))
+		strings.write_string(b, pick(r, SIMPLE))
+		strings.write_string(b, pick(r, PSEUDO))
+	}
+}
+
+@(private = "file")
+random_sheet :: proc(r: ^Rng, has: bool) -> string {
+	COLORS := []string{"#ff0000", "#00ff00", "#0000ff", "#123456", "#abcdef"}
+	DECLS := []string {
+		"color: %s", "background-color: %s", "--v: %s", "color: var(--v)", "background-color: var(--v, %s)",
+		"border: 1px solid var(--v)", "box-shadow: 0 1px 2px var(--v)", "background: linear-gradient(var(--v), %s)",
+		"padding: 3px", "padding: var(--w, 1px)", "--w: 5px", "font-size: 18px", "font-size: 1.5em", "width: 3rem",
+		"display: none", "display: flex", "text-decoration: underline", "letter-spacing: 1px", "font-weight: 700",
+		"background-color: inherit", "opacity: 0.5", "visibility: hidden", "text-transform: uppercase",
+		"line-height: 2", "position: absolute", "font-size: 20px", "--v: var(--w)",
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 3 + next(r, 6) {
+		media := next(r, 6) == 0
+		if media do strings.write_string(&b, "@media (prefers-color-scheme: dark) { ")
+		random_selector(r, &b)
+		if next(r, 3) == 0 {
+			strings.write_string(&b, ", ")
+			random_selector(r, &b)
+		}
+		if has && next(r, 4) == 0 do strings.write_string(&b, ":has(.a)")
+		strings.write_string(&b, " { ")
+		for _ in 0 ..< 1 + next(r, 3) {
+			d := pick(r, DECLS)
+			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
+			strings.write_string(&b, d)
+			strings.write_string(&b, "; ")
+		}
+		strings.write_string(&b, "}\n")
+		if media do strings.write_string(&b, "}\n")
+	}
+	if next(r, 3) == 0 do strings.write_string(&b, "input::placeholder { color: var(--v, #00ff00) }\nrow::before { content: \"*\"; color: var(--v) }\n")
+	return strings.to_string(b)
+}
+
+@(private = "file")
+random_desc :: proc(r: ^Rng, id: ^int, depth: int) -> sk.Desc {
+	id^ += 1
+	name := fmt.tprintf("n%d", id^)
+	class := strings.join([]string{pick(r, CLASSES), pick(r, CLASSES)}, " ", context.temp_allocator) if next(r, 2) == 0 else pick(r, CLASSES)
+	if depth < 3 && next(r, 3) > 0 {
+		children := make([]sk.Desc, 1 + next(r, 4), context.temp_allocator)
+		for &c in children do c = random_desc(r, id, depth + 1)
+		return sk.col(id = name, class = class, children = children) if next(r, 2) == 0 else sk.row(id = name, class = class, children = children)
+	}
+	switch next(r, 4) {
+	case 0: return sk.button("go", Msg.Inc, id = name, class = class)
+	case 1: return sk.checkbox("box", next(r, 2) == 0, id = name, class = class)
+	case 2: return sk.input("" if next(r, 2) == 0 else "v", placeholder = "p", id = name, class = class)
+	}
+	return sk.text("" if next(r, 3) == 0 else "t", id = name, class = class)
+}
+
+// The Desc that builds node `n` of `ui` as it is now.
+@(private = "file")
+desc_of :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
+	classes := make([dynamic]string, context.temp_allocator)
+	for c in CLASSES do if sk.has_class(ui, n, c) do append(&classes, c)
+	class := strings.join(classes[:], " ", context.temp_allocator)
+	id := sk.node_id(ui, n)
+	disabled := sk.is_disabled(ui, n)
+	#partial switch sk.node_kind(ui, n) {
+	case .Button:   return sk.button("go", Msg.Inc, id = id, class = class, disabled = disabled)
+	case .Checkbox: return sk.checkbox("box", sk.checked(ui, n), id = id, class = class, disabled = disabled)
+	case .Input:    return sk.input(sk.get_text(ui, n), placeholder = "p", id = id, class = class, disabled = disabled)
+	case .Text:     return sk.text(sk.get_text(ui, n), id = id, class = class)
+	}
+	kids := sk.children(ui, n)
+	children := make([]sk.Desc, len(kids), context.temp_allocator)
+	for c, k in kids do children[k] = desc_of(ui, c)
+	if sk.node_kind(ui, n) == .Row do return sk.row(id = id, class = class, children = children)
+	return sk.col(id = id, class = class, children = children)
+}
+
+@(private = "file")
+Sheet_Copy :: struct {
+	name, source: string,
+}
+
+@(private = "file")
+Scene :: struct {
+	ui:      ^sk.UI,
+	sheets:  [dynamic]Sheet_Copy,
+	dark:    bool,
+	pointer: [2]f32,
+	hover:   bool,
+}
+
+// A UI built fresh from `sc`'s tree, sheets and states.
+@(private = "file")
+fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
+	twin := new_ui("", {240, 360})
+	for s in sc.sheets do sk.add_stylesheet(twin, s.name, s.source)
+	if sc.dark do sk.emulate_media(twin, "prefers-color-scheme", "dark")
+	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
+	for c in sk.children(sc.ui, sk.root(sc.ui)) do sk.mount(twin, desc_of(sc.ui, c))
+	sk.update(twin)
+	if f, ok := sk.focused(sc.ui); ok {
+		if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found do sk.focus(twin, node)
+	}
+	// Scrolled as far (focus scrolls what it focuses into view).
+	nodes := make([dynamic]sk.Node, context.temp_allocator)
+	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
+	for n in nodes {
+		offset := sk.scroll_offset(sc.ui, n)
+		if offset == {} do continue
+		m := sk.root(twin)
+		if n != sk.root(sc.ui) do m = sk.find(twin, sk.node_id(sc.ui, n))
+		sk.scroll_to(twin, m, offset)
+	}
+	sk.update(twin)
+	if sc.hover do sk.pointer_move(twin, sc.pointer)
+	sk.update(twin)
+	return twin
+}
+
+// `s` without its references into the UI's list stores (backgrounds,
+// fonts...): another UI numbers them in the order it met them. The render
+// compares what they hold.
+@(private = "file")
+without_refs :: proc(s: sk.Style) -> sk.Style {
+	s := s
+	s.bg_image, s.bg_size, s.bg_position, s.bg_repeat, s.bg_origin, s.bg_clip, s.bg_attachment = 0, 0, 0, 0, 0, 0, 0
+	s.mask_image, s.mask_mode, s.mask_repeat, s.mask_position, s.mask_size, s.mask_origin, s.mask_clip, s.mask_composite = 0, 0, 0, 0, 0, 0, 0, 0
+	s.border_image, s.clip_path, s.cursor_image, s.font, s.font_features = 0, 0, 0, 0, 0
+	s.content, s.quotes, s.counter_reset, s.counter_increment, s.counter_set = 0, 0, 0, 0, 0
+	s.grid_template, s.grid_auto, s.grid_areas, s.grid_lines = {}, {}, 0, {}
+	s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay = 0, 0, 0, 0
+	s.animation_name, s.animation_duration, s.animation_timing, s.animation_delay = 0, 0, 0, 0
+	s.animation_count, s.animation_direction, s.animation_fill, s.animation_state = 0, 0, 0, 0
+	return s
+}
+
+@(private = "file")
+compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^sk.UI, a, b: sk.Node) -> bool {
+	what := sk.node_id(ui, a)
+	if !testing.expectf(t, without_refs(sk.computed_style(ui, a)) == without_refs(sk.computed_style(twin, b)), "%s: #%s (%v) differs from a UI built fresh", at, what, sk.node_kind(ui, a)) do return false
+	ka, kb := sk.children(ui, a), sk.children(twin, b)
+	if !testing.expectf(t, len(ka) == len(kb), "%s: #%s has %d children, %d in the fresh UI", at, what, len(ka), len(kb)) do return false
+	for c, k in ka do if !compare_styles(t, at, ui, twin, c, kb[k]) do return false
+	return true
+}
+
+@(private = "file")
+all_nodes :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Node) {
+	append(out, n)
+	for c in sk.children(ui, n) do all_nodes(ui, c, out)
+}
+
+@(private = "file")
+SHEET_NAMES := []string{"one.css", "two.css", "three.css"}
+
+// One random change through the API.
+@(private = "file")
+random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
+	ui := sc.ui
+	nodes := make([dynamic]sk.Node, context.temp_allocator)
+	all_nodes(ui, sk.root(ui), &nodes)
+	n := nodes[next(r, len(nodes))]
+	switch next(r, 12) {
+	case 0, 1, 2:
+		c := pick(r, CLASSES)
+		on := !sk.has_class(ui, n, c)
+		sk.set_class(ui, n, c, on)
+		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
+	case 3:
+		#partial switch sk.node_kind(ui, n) {
+		case .Checkbox:
+			sk.set_checked(ui, n, !sk.checked(ui, n))
+			return "checked"
+		case .Button, .Input:
+			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
+			return "disabled"
+		case .Text:
+			sk.set_text(ui, n, "" if sk.get_text(ui, n) != "" else "t")
+			return "text"
+		}
+	case 4:
+		if next(r, 4) == 0 {
+			sk.blur(ui)
+			return "blur"
+		}
+		sk.focus(ui, n)
+		return fmt.tprintf("focus #%s", sk.node_id(ui, n))
+	case 5:
+		sk.update(ui)
+		rc := sk.rect(ui, n)
+		sc.pointer, sc.hover = {rc.x + rc.w / 2, rc.y + rc.h / 2}, true
+		return fmt.tprintf("hover #%s", sk.node_id(ui, n))
+	case 6:
+		#partial switch sk.node_kind(ui, n) {
+		case .Root, .Col, .Row:
+			if len(nodes) < 60 {
+				sk.add(ui, n, random_desc(r, id, 2))
+				return fmt.tprintf("add under #%s", sk.node_id(ui, n))
+			}
+		}
+	case 7:
+		if n != sk.root(ui) {
+			what := fmt.tprintf("remove #%s", sk.node_id(ui, n))
+			sk.remove(ui, n)
+			return what
+		}
+	case 8:
+		if sk.node_kind(ui, n) == .Input {
+			sk.set_text(ui, n, "" if sk.get_text(ui, n) != "" else "v")
+			return "value"
+		}
+	case 9:
+		name := pick(r, SHEET_NAMES)
+		source := random_sheet(r, has)
+		sk.add_stylesheet(ui, name, source)
+		replaced := false
+		for &s in sc.sheets do if s.name == name {
+			s.source = source
+			replaced = true
+		}
+		if !replaced do append(&sc.sheets, Sheet_Copy{name, source})
+		return fmt.tprintf("sheet %s", name)
+	case 10:
+		if len(sc.sheets) > 2 {
+			k := 1 + next(r, len(sc.sheets) - 1)
+			sk.remove_stylesheet(ui, sc.sheets[k].name)
+			ordered_remove(&sc.sheets, k)
+			return "remove sheet"
+		}
+	case 11:
+		sc.dark = !sc.dark
+		sk.emulate_media(ui, "prefers-color-scheme", "dark" if sc.dark else "light")
+		return "media"
+	}
+	return "nothing"
+}
+
+@(private = "file")
+run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool) -> bool {
+	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
+	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator)}
+	defer sk.destroy(sc.ui)
+	// Some sheet always styles ::before: generated boxes inside a
+	// `display: none` subtree outlive the last ::before rule otherwise
+	// (generate_content stops walking), which this test is not about.
+	base := Sheet_Copy{"base.css", ".unused::before { content: \"\" }"}
+	append(&sc.sheets, base)
+	sk.add_stylesheet(sc.ui, base.name, base.source)
+	for k in 0 ..< 2 {
+		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has)}
+		append(&sc.sheets, s)
+		sk.add_stylesheet(sc.ui, s.name, s.source)
+	}
+	id := 0
+	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0))
+	sk.update(sc.ui)
+	for step in 0 ..< steps {
+		what := ""
+		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has))
+		sk.update(sc.ui)
+		if sc.hover {
+			// The pointer rests: hover follows what is under it now.
+			sk.pointer_move(sc.ui, {-100, -100})
+			sk.update(sc.ui)
+			sk.pointer_move(sc.ui, sc.pointer)
+			sk.update(sc.ui)
+		}
+		twin := fresh_twin(&sc)
+		at := fmt.tprintf("seed %d step %d (%s)", seed, step, what)
+		ok := compare_styles(t, at, sc.ui, twin, sk.root(sc.ui), sk.root(twin))
+		// Styles are compared after every step; the two renders (the cost
+		// of this test) after every fifth and the last.
+		if ok && (step % 5 == 4 || step == steps - 1) {
+			a := sk.render(sc.ui)
+			b := sk.render(twin)
+			ok = testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s: the render differs from a UI built fresh", at)
+			raster.destroy_canvas(&a)
+			raster.destroy_canvas(&b)
+		}
+		sk.destroy(twin)
+		if !ok {
+			for s in sc.sheets do fmt.eprintfln("%s:\n%s", s.name, s.source)
+			return false
+		}
+	}
+	return true
+}
+
+// Random sheets (classes, states, structural pseudo-classes, combinators,
+// custom properties, inherited and `inherit` values, @media) and random
+// changes (classes, states, focus, hover, nodes added and removed, sheets
+// added, replaced and removed, media flips): after each update every node's
+// style equals that of a UI built fresh.
+@(test)
+restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(1) ..= 40 do if !run_random(t, seed, 25, false) do return
+}
+
+// The same with :has() in sheets (which restyles the whole tree).
+@(test)
+restyles_with_has_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(100) ..= 110 do if !run_random(t, seed, 15, true) do return
+}
+
+// --- What a change costs ---------------------------------------------------------
+
+@(private = "file")
+LIST_CSS :: `
+:root { --muted: #888888 }
+.track { padding: 4px; color: var(--muted) }
+.track:hover { background-color: #333333 }
+.track.current { background-color: #444444 }
+.card:hover .play { opacity: 1 }
+.eq .bar:nth-child(2) { padding: 2px }
+.page.hidden { display: none }
+.num { font-weight: 700 }
+`
+
+@(private = "file")
+track_row :: proc(k: int) -> sk.Desc {
+	return sk.row(id = fmt.tprintf("track-%d", k), class = "track", children = sk.kids(
+		sk.text(fmt.tprintf("%d", k), class = "num"),
+		sk.text("Title", class = "title"),
+		sk.text("3:00", class = "len"),
+	))
+}
+
+@(private = "file")
+mount_pages :: proc(ui: ^sk.UI) -> (tracks: sk.Node) {
+	rows := make([]sk.Desc, 40, context.temp_allocator)
+	for &r, k in rows do r = track_row(k)
+	cards := make([]sk.Desc, 20, context.temp_allocator)
+	for &c, k in cards do c = sk.col(class = "card", children = sk.kids(sk.text(fmt.tprintf("Album %d", k)), sk.text("x", class = "play")))
+	sk.mount(ui, sk.row(class = "eq", children = sk.kids(sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"))))
+	sk.mount(ui, sk.col(id = "home", class = "page", children = cards))
+	tracks = sk.mount(ui, sk.col(id = "library", class = "page hidden", children = rows))
+	sk.update(ui)
+	return
+}
+
+// Moving the pointer from one track row to the next cascades the two rows
+// and the texts under the pointer, not the list or the rest of the tree.
+@(test)
+hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
+	ui := new_ui(LIST_CSS, {400, 3000})
+	defer sk.destroy(ui)
+	mount_pages(ui)
+	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
+	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
+	sk.update(ui)
+	hover :: proc(ui: ^sk.UI, id: string) {
+		r := sk.rect(ui, sk.find(ui, id))
+		sk.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
+		sk.update(ui)
+	}
+	hover(ui, "track-3")
+	before := ui.cascades
+	hover(ui, "track-4")
+	cascades := ui.cascades - before
+	// track-3 and its number text lose :hover, track-4 and its number gain
+	// it; the root passes its custom property down (no style of its own).
+	testing.expectf(t, cascades <= 6, "%d cascades for a hover moving to the next row", cascades)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "track-4")).background, [4]u8{0x33, 0x33, 0x33, 255})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "track-3")).background, [4]u8{})
+
+	// A hover that reaches descendants (`.card:hover .play`) cascades the
+	// card and its `.play`, not the other cards.
+	sk.set_class(ui, sk.find(ui, "home"), "hidden", false)
+	sk.set_class(ui, sk.find(ui, "library"), "hidden", true)
+	sk.update(ui)
+	cards := sk.children(ui, sk.find(ui, "home"))
+	r := sk.rect(ui, cards[2])
+	sk.pointer_move(ui, {r.x + 2, r.y + 2})
+	sk.update(ui)
+	r = sk.rect(ui, cards[3])
+	before = ui.cascades
+	sk.pointer_move(ui, {r.x + 2, r.y + 2})
+	sk.update(ui)
+	cascades = ui.cascades - before
+	// The two cards, the texts under the pointer, the two `.play` texts and
+	// the root's custom property.
+	testing.expectf(t, cascades <= 7, "%d cascades for a hover moving to the next card", cascades)
+	play := sk.children(ui, cards[3])[1]
+	testing.expect_value(t, sk.computed_style(ui, play).opacity, 1)
+}
+
+// Adding or removing a row restyles the rows a selector read the positions
+// of (`.eq .bar:nth-child(2)`: the bars), not the rows of a list no
+// positional selector reads.
+@(test)
+adding_and_removing_rows_cascades_only_what_positions_reach :: proc(t: ^testing.T) {
+	ui := new_ui(LIST_CSS, {400, 3000})
+	defer sk.destroy(ui)
+	tracks := mount_pages(ui)
+	before := ui.cascades
+	row := sk.add(ui, tracks, track_row(40))
+	sk.update(ui)
+	cascades := ui.cascades - before
+	// The new row and its three texts (and the root's custom property).
+	testing.expectf(t, cascades <= 5, "%d cascades for adding a row of 4 nodes", cascades)
+	before = ui.cascades
+	sk.remove(ui, row)
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before <= 1, "%d cascades for removing a row", ui.cascades - before)
+
+	// The bars: a selector reads their positions, so all of them restyle.
+	eq := sk.children(ui, sk.root(ui))[0]
+	before = ui.cascades
+	bar := sk.add(ui, eq, sk.col(class = "bar"))
+	sk.update(ui)
+	cascades = ui.cascades - before
+	testing.expectf(t, cascades >= 4 && cascades <= 5, "%d cascades for adding a fourth bar", cascades)
+	before = ui.cascades
+	sk.remove(ui, sk.children(ui, eq)[0])
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before >= 3 && ui.cascades - before <= 4, "%d cascades for removing the first bar", ui.cascades - before)
+	testing.expect_value(t, sk.computed_style(ui, bar).padding, [4]f32{})
+	testing.expect_value(t, sk.computed_style(ui, sk.children(ui, eq)[1]).padding, [4]f32{2, 2, 2, 2})
+}
+
+// Showing one page and hiding another (`.page.hidden { display: none }`)
+// cascades the two pages, not their contents: what their children inherit
+// did not change, and nothing in them runs a transition or animation.
+@(test)
+hiding_a_page_cascades_the_pages :: proc(t: ^testing.T) {
+	ui := new_ui(LIST_CSS, {400, 3000})
+	defer sk.destroy(ui)
+	mount_pages(ui)
+	before := ui.cascades
+	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
+	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
+	sk.update(ui)
+	cascades := ui.cascades - before
+	testing.expectf(t, cascades <= 3, "%d cascades for switching pages", cascades)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "home")).display, sk.Display.None)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "library")).display, sk.Display.Flex)
+	r := sk.rect(ui, sk.find(ui, "track-0"))
+	testing.expect(t, r.h > 0, "the shown page lays out")
+}
+
+// --- Parsed var() values -----------------------------------------------------------
+
+// A var() declaration that substitutes to different values on different
+// nodes, then to others when a class, a sheet or a font family changes what
+// its custom properties hold, gives each node its own value.
+@(test)
+var_values_follow_their_custom_properties :: proc(t: ^testing.T) {
+	SHEET :: `
+.p0 { --c: #ff0000 } .p1 { --c: #00ff00 } .p2 { --c: #0000ff }
+.cover { background: linear-gradient(var(--c), #000000); color: var(--c); font-family: var(--f, Inter) }
+`
+	ui := new_ui(SHEET)
+	defer sk.destroy(ui)
+	covers := make([]sk.Desc, 9, context.temp_allocator)
+	for &c, k in covers do c = sk.col(id = fmt.tprintf("c%d", k), class = fmt.tprintf("cover p%d", k % 3))
+	sk.mount(ui, sk.row(children = covers))
+	sk.update(ui)
+	color :: proc(ui: ^sk.UI, k: int) -> [4]u8 {return sk.computed_style(ui, sk.find(ui, fmt.tprintf("c%d", k))).color}
+	testing.expect_value(t, color(ui, 0), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, color(ui, 4), [4]u8{0, 255, 0, 255})
+	testing.expect_value(t, color(ui, 8), [4]u8{0, 0, 255, 255})
+
+	sk.set_class(ui, sk.find(ui, "c0"), "p0", false)
+	sk.set_class(ui, sk.find(ui, "c0"), "p2", true)
+	sk.update(ui)
+	testing.expect_value(t, color(ui, 0), [4]u8{0, 0, 255, 255})
+
+	// The sheet replaced: the declarations are new, so are their values.
+	sk.add_stylesheet(ui, "test.css", strings.concatenate({SHEET, ".p2 { --c: #ffff00 }"}, context.temp_allocator))
+	sk.update(ui)
+	testing.expect_value(t, color(ui, 0), [4]u8{255, 255, 0, 255})
+	testing.expect_value(t, color(ui, 3), [4]u8{255, 0, 0, 255})
+
+	// A family that was missing when the value first parsed is used once added.
+	sk.add_stylesheet(ui, "f.css", ".cover { --f: Extra, Inter }")
+	sk.update(ui)
+	without := sk.computed_style(ui, sk.find(ui, "c1")).font
+	testing.expect(t, sk.add_font(ui, "Extra", INTER_FOR_TEST), "add_font")
+	sk.update(ui)
+	with := sk.computed_style(ui, sk.find(ui, "c1")).font
+	testing.expect(t, with != without, "the added family is in the font list")
+}
+
+@(private = "file")
+INTER_FOR_TEST := #load("../assets/fonts/Inter-Regular.ttf")

@@ -1,0 +1,291 @@
+package skald
+
+import "core:mem"
+import "core:slice"
+import css "css"
+
+// What the sheets' selectors are indexed by, rebuilt whenever a sheet is
+// added, replaced or removed (`index_sheets`):
+// - each selector under what its rightmost compound requires (an id, else a
+//   class, else an element kind, else nothing), per pseudo-element, so a
+//   node is matched only against the rules that can apply to it
+//   (`collect_matches`). Rules inside @media stay indexed; matching reads
+//   their `active` flag, so a flip needs no rebuild;
+// - per class and state, which nodes a change of it can restyle
+//   (`restyle_class`, `restyle_state` in node.odin);
+// - the parsed values of `var()` declarations by their substituted tokens
+//   (`var_parse_get`), so a restyle parses each distinct value once.
+
+@(private)
+Indexed_Selector :: struct {
+	rule:  ^Compiled_Rule,
+	sel:   ^css.Selector,
+	sheet: u32, // its sheet's index in ui.sheets
+	seq:   u32, // document order over all sheets (a rule's selectors are consecutive)
+}
+
+@(private)
+Rule_Index :: struct {
+	ids, classes: map[string][dynamic]Indexed_Selector,
+	kinds:        [Kind][dynamic]Indexed_Selector,
+	any:          [dynamic]Indexed_Selector,
+}
+
+// Which nodes a change of one class or state on a node can restyle.
+@(private)
+Invalidation :: struct {
+	self:         bool, // a rightmost compound tests it: the node itself (and its pseudo-elements)
+	siblings:     bool, // a compound before `+` or `~`, or inside :nth-*(of S), tests it: its later siblings and their subtrees
+	deep_any:     bool, // a compound before ` ` or `>` tests it, in a selector whose rightmost compound any node can match: its subtree
+	deep_kinds:   bit_set[Kind; u32],       // ...in selectors whose rightmost compound needs one of these kinds,
+	deep_ids:     [dynamic]string,          // ids
+	deep_classes: [dynamic]string,          // or classes: those of its descendants
+}
+
+// The states a selector reads from the node's flags and focus: what
+// `restyle_state` invalidates (the structural pseudo-classes change only
+// with the tree, `restyle_children`).
+@(private)
+STATE_PSEUDOS :: css.Pseudo_Set{.Hover, .Active, .Focus, .Focus_Visible, .Focus_Within, .Disabled, .Enabled, .Placeholder_Shown, .Checked, .Empty, .Open}
+
+// The most `var()` declaration parses kept (`var_parse_get`); past it the
+// store starts over.
+@(private)
+VAR_PARSE_MAX :: 1024
+
+@(private)
+Var_Parse :: struct {
+	decl:   ^Compiled_Decl,
+	toks:   []css.Token, // the substituted value (texts point into the sheets)
+	values: []Prop_Value,
+}
+
+@(private)
+Style_Index :: struct {
+	arena:      ^mem.Dynamic_Arena, // the rule index and the invalidations
+	rules:      [css.Pseudo_Element]Rule_Index,
+	classes:    map[string]Invalidation,
+	states:     [css.Pseudo]Invalidation,
+	var_parses: map[u64]Var_Parse, // by var_parse_hash, on ui.allocator
+	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
+	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
+}
+
+// The rightmost compound's requirement a selector is indexed by.
+@(private)
+Selector_Key :: struct {
+	by:   enum u8 {Any, Id, Class, Kind},
+	name: string,
+	kind: Kind,
+}
+
+@(private)
+selector_key :: proc(c: ^css.Compound) -> Selector_Key {
+	if c.id != "" do return {by = .Id, name = c.id}
+	if len(c.classes) > 0 do return {by = .Class, name = c.classes[0]}
+	if c.type_name != "" {
+		for name, k in KIND_NAMES do if name == c.type_name do return {by = .Kind, kind = k}
+	}
+	return {}
+}
+
+// Rebuilds the index, the pseudo-elements the sheets style and what their
+// selectors reach after a sheet changed; forgets the parsed var() values.
+@(private)
+index_sheets :: proc(ui: ^UI) {
+	ui.pseudo_elements = {}
+	ui.selector_reach = {}
+	for s in ui.sheets do for r in s.rules {
+		ui.pseudo_elements += r.elements
+		for sel in r.selectors do ui.selector_reach += sel.reach
+	}
+	ui.pseudo_elements -= {.None}
+
+	x := &ui.style_index
+	var_parse_clear(ui)
+	if x.arena == nil {
+		x.arena = new(mem.Dynamic_Arena, ui.allocator)
+		mem.dynamic_arena_init(x.arena, ui.allocator, ui.allocator)
+	} else {
+		mem.dynamic_arena_free_all(x.arena)
+	}
+	x.rules = {}
+	x.states = {}
+	context.allocator = mem.dynamic_arena_allocator(x.arena)
+	x.classes = make(map[string]Invalidation)
+	for &ri in x.rules {
+		ri.ids = make(map[string][dynamic]Indexed_Selector)
+		ri.classes = make(map[string][dynamic]Indexed_Selector)
+	}
+	seq: u32
+	for &s, si in ui.sheets do for &r in s.rules do for &sel in r.selectors {
+		ri := &x.rules[sel.pseudo_element]
+		key := selector_key(&sel.compounds[len(sel.compounds) - 1])
+		e := Indexed_Selector{rule = &r, sel = &sel, sheet = u32(si), seq = seq}
+		seq += 1
+		switch key.by {
+		case .Id:
+			_, bucket, _, _ := map_entry(&ri.ids, key.name)
+			append(bucket, e)
+		case .Class:
+			_, bucket, _, _ := map_entry(&ri.classes, key.name)
+			append(bucket, e)
+		case .Kind:
+			append(&ri.kinds[key.kind], e)
+		case .Any:
+			append(&ri.any, e)
+		}
+		index_features(x, sel.compounds, key, {.Self})
+	}
+}
+
+@(private)
+Feature_Place :: enum u8 {
+	Self,     // in a rightmost compound (of the selector, or of an argument applying to the same node)
+	Deep,     // before a descendant or child combinator: the node is an ancestor
+	Siblings, // before `+` or `~`, or in :nth-*(of S): the node is an earlier sibling
+}
+
+// Notes where each class and state the compounds test sits; `key` is the
+// rightmost compound of the whole selector (the nodes a Deep change reaches).
+@(private)
+index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector_Key, rightmost: bit_set[Feature_Place]) {
+	last := len(compounds) - 1
+	for &c, k in compounds {
+		place := rightmost
+		if k < last {
+			#partial switch compounds[k + 1].combinator {
+			case .Next_Sibling, .Subsequent_Sibling: place = {.Siblings}
+			case:                                    place = {.Deep}
+			}
+		}
+		for class in c.classes {
+			_, inv, _, _ := map_entry(&x.classes, class)
+			invalidation_add(inv, place, key)
+		}
+		for p in c.pseudos & STATE_PSEUDOS do invalidation_add(&x.states[p], place, key)
+		for &fn in c.fns {
+			args_place := place
+			#partial switch fn.kind {
+			case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type: args_place += {.Siblings}
+			}
+			for &a in fn.args do index_features(x, a.compounds, key, args_place)
+		}
+	}
+}
+
+@(private)
+invalidation_add :: proc(inv: ^Invalidation, place: bit_set[Feature_Place], key: Selector_Key) {
+	if .Self in place do inv.self = true
+	if .Siblings in place do inv.siblings = true
+	if .Deep not_in place || inv.deep_any do return
+	switch key.by {
+	case .Any:   inv.deep_any = true
+	case .Kind:  inv.deep_kinds += {key.kind}
+	case .Id:    if !slice.contains(inv.deep_ids[:], key.name) do append(&inv.deep_ids, key.name)
+	case .Class: if !slice.contains(inv.deep_classes[:], key.name) do append(&inv.deep_classes, key.name)
+	}
+}
+
+// Whether node `i` is one a Deep invalidation reaches by its keys.
+@(private)
+invalidation_reaches :: proc(ui: ^UI, i: u32, inv: ^Invalidation) -> bool {
+	if ui.nodes[i].kind in inv.deep_kinds do return true
+	if id := ui.nodes[i].id; id != "" && slice.contains(inv.deep_ids[:], id) do return true
+	if len(inv.deep_classes) > 0 do for c in ui.nodes[i].classes do if slice.contains(inv.deep_classes[:], c) do return true
+	return false
+}
+
+@(private)
+style_index_destroy :: proc(ui: ^UI) {
+	x := &ui.style_index
+	var_parse_clear(ui)
+	delete(x.var_parses)
+	delete(x.var_retired)
+	if x.arena != nil {
+		mem.dynamic_arena_destroy(x.arena)
+		free(x.arena, ui.allocator)
+	}
+	x^ = {}
+}
+
+// --- var() declaration values -------------------------------------------------
+
+@(private)
+var_parse_hash :: proc(decl: ^Compiled_Decl, toks: []css.Token) -> u64 {
+	h: u64 = 0xcbf29ce484222325
+	mix :: #force_inline proc(h: ^u64, v: u64) {
+		h^ = (h^ ~ v) * 0x100000001b3
+	}
+	mix(&h, u64(uintptr(decl)))
+	for t in toks {
+		mix(&h, u64(t.kind))
+		mix(&h, transmute(u64)t.num)
+		for b in transmute([]byte)t.text do mix(&h, u64(b))
+		mix(&h, 0xff)
+		for b in transmute([]byte)t.unit do mix(&h, u64(b))
+	}
+	return h
+}
+
+@(private)
+same_tokens :: proc(a, b: []css.Token) -> bool {
+	if len(a) != len(b) do return false
+	for t, k in a {
+		u := b[k]
+		if t.kind != u.kind || t.num != u.num || t.text != u.text || t.unit != u.unit do return false
+	}
+	return true
+}
+
+// The values declaration `decl` parsed to when its var() references last
+// substituted to `toks`; `hash` keys `var_parse_put`.
+@(private)
+var_parse_get :: proc(ui: ^UI, decl: ^Compiled_Decl, toks: []css.Token) -> (values: []Prop_Value, hash: u64, ok: bool) {
+	x := &ui.style_index
+	if x.var_fonts != len(ui.fonts.families) {
+		var_parse_retire_all(ui) // the cascade running may point into them: freed when it ends
+		x.var_fonts = len(ui.fonts.families)
+	}
+	hash = var_parse_hash(decl, toks)
+	if e, found := &x.var_parses[hash]; found && e.decl == decl && same_tokens(e.toks, toks) do return e.values, hash, true
+	return nil, hash, false
+}
+
+// Keeps what `decl` parsed to from `toks`; returns the kept values.
+@(private)
+var_parse_put :: proc(ui: ^UI, hash: u64, decl: ^Compiled_Decl, toks: []css.Token, values: []Prop_Value) -> []Prop_Value {
+	x := &ui.style_index
+	if x.var_parses == nil do x.var_parses = make(map[u64]Var_Parse, ui.allocator)
+	if x.var_retired == nil do x.var_retired = make([dynamic]Var_Parse, ui.allocator)
+	if len(x.var_parses) >= VAR_PARSE_MAX do var_parse_retire_all(ui)
+	if old, found := x.var_parses[hash]; found do append(&x.var_retired, old)
+	e := Var_Parse{decl = decl, toks = slice.clone(toks, ui.allocator), values = slice.clone(values, ui.allocator)}
+	x.var_parses[hash] = e
+	return e.values
+}
+
+// Frees the parses replaced during the cascade that just ended.
+@(private)
+var_parse_free_retired :: proc(ui: ^UI) {
+	x := &ui.style_index
+	for e in x.var_retired {
+		delete(e.toks, ui.allocator)
+		delete(e.values, ui.allocator)
+	}
+	clear(&x.var_retired)
+}
+
+@(private)
+var_parse_retire_all :: proc(ui: ^UI) {
+	x := &ui.style_index
+	if len(x.var_parses) == 0 do return
+	for _, e in x.var_parses do append(&x.var_retired, e)
+	clear(&x.var_parses)
+}
+
+@(private)
+var_parse_clear :: proc(ui: ^UI) {
+	var_parse_retire_all(ui)
+	var_parse_free_retired(ui)
+}

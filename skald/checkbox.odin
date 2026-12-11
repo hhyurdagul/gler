@@ -36,7 +36,7 @@ toggle_checked :: proc(ui: ^UI, i: u32) {
 	} else {
 		ui.nodes[i].flags += {.Checked}
 	}
-	restyle(ui, i)
+	restyle_state(ui, i, {.Checked})
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 

@@ -2002,41 +2002,20 @@ INHERITED := [?]Prop {
 	.Text_Orientation, .Quotes, .Text_Align_Last, .Pointer_Events, .Text_Shadow,
 }
 
-// Computes a node's style from its specified values (nil = not set).
+// Computes a node's style from its specified values (nil = not set). The
+// values stay as they are: rem and viewport units resolve on a copy.
 @(private)
-compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units: ^Unit_Base) -> Style {
-	// rem and viewport units do not depend on the node: resolve them first.
-	for &v in specified^ {
-		#partial switch &x in v {
-		case Length:
-			x = resolve_units(x, units)
-		case Shadow_Specs:
-			for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
-		case Length_Pair:
-			for &l in x do l = resolve_units(l, units)
-		case Border_Image_Sides:
-			for &l in x.lengths do l = resolve_units(l, units)
-		case Filter_Specs:
-			for &op in x.ops[:x.count] do for &l in op.lengths do l = resolve_units(l, units)
-		case Transform_List:
-			for &op in x.ops[:x.count] do if op.kind == .Translate {
-				for a in 0 ..< 2 {
-					l := resolve_units({op.v[a], op.units[a]}, units)
-					op.v[a], op.units[a] = l.value, l.unit
-				}
-			}
-		}
-	}
+compute_style :: proc(kind: Kind, specified: ^[Prop]^Value, parent: ^Style, units: ^Unit_Base) -> Style {
 	s := initial_style(kind)
 	if parent != nil do for p in INHERITED do copy_prop(&s, parent, p)
 	initial := initial_style(kind)
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).
-	if v := specified[.Font_Size]; v != nil do apply_value(&s, .Font_Size, v, parent, &initial)
-	if v := specified[.Color]; v != nil do apply_value(&s, .Color, v, parent, &initial)
+	if v := specified[.Font_Size]; v != nil do apply_specified(&s, .Font_Size, v, parent, &initial, units)
+	if v := specified[.Color]; v != nil do apply_specified(&s, .Color, v, parent, &initial, units)
 	for v, prop in specified^ {
 		if v == nil || prop == .Font_Size || prop == .Color do continue
-		apply_value(&s, prop, v, parent, &initial)
+		apply_specified(&s, prop, v, parent, &initial, units)
 	}
 	for p, k in BORDER_COLOR_PROPS do if specified[p] == nil do s.border_colors[k] = s.color
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
@@ -2056,6 +2035,48 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 	// A vertical box's descendants share its writing mode (vertical.odin).
 	if parent != nil && is_vertical(parent.writing_mode) do s.writing_mode = parent.writing_mode
 	return s
+}
+
+// Applies specified value `v` with its rem and viewport units resolved
+// (they do not depend on the node).
+@(private)
+apply_specified :: proc(s: ^Style, prop: Prop, v: ^Value, parent, initial: ^Style, units: ^Unit_Base) {
+	#partial switch &x in v^ {
+	case Length:
+		if x.unit < .Rem do break
+		apply_value(s, prop, resolve_units(x, units), parent, initial)
+		return
+	case Shadow_Specs, Length_Pair, Border_Image_Sides, Filter_Specs, Transform_List:
+		r := v^
+		resolve_value_units(&r, units)
+		apply_value(s, prop, r, parent, initial)
+		return
+	}
+	apply_value(s, prop, v^, parent, initial)
+}
+
+// `v`'s rem and viewport lengths in px.
+@(private)
+resolve_value_units :: proc(v: ^Value, units: ^Unit_Base) {
+	#partial switch &x in v^ {
+	case Length:
+		x = resolve_units(x, units)
+	case Shadow_Specs:
+		for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
+	case Length_Pair:
+		for &l in x do l = resolve_units(l, units)
+	case Border_Image_Sides:
+		for &l in x.lengths do l = resolve_units(l, units)
+	case Filter_Specs:
+		for &op in x.ops[:x.count] do for &l in op.lengths do l = resolve_units(l, units)
+	case Transform_List:
+		for &op in x.ops[:x.count] do if op.kind == .Translate {
+			for a in 0 ..< 2 {
+				l := resolve_units({op.v[a], op.units[a]}, units)
+				op.v[a], op.units[a] = l.value, l.unit
+			}
+		}
+	}
 }
 
 // The decorations a box's text shows: its in-flow parent's (CSS propagates

@@ -102,7 +102,14 @@ Node_Data :: struct {
 	inherits:        bool,
 	pseudo_inherits: bool,
 	restyle:       bool, // its subtree's styles must be recomputed
-	restyle_below: bool, // some descendant has `restyle`
+	restyle_below: bool, // some descendant has `restyle` or `restyle_self`
+	restyle_self:  bool, // its style must be recomputed; its children's only where the new style reaches them (restyle_node)
+	// A selector read where its children stand among each other
+	// (`child_positions`) or their classes and states through `+`, `~` or
+	// :nth-*(of S) (`child_siblings`), noted by the cascade.
+	child_positions: bool,
+	child_siblings:  bool,
+	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
 }
 
@@ -149,36 +156,112 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 // Detaches node `i` and frees its subtree, restyling what its going changes.
 @(private)
 remove_node :: proc(ui: ^UI, i: u32) {
-	prev, next, parent := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling, ui.nodes[i].parent
+	parent := ui.nodes[i].parent
 	detach(ui, i)
 	remove_subtree(ui, i)
-	// The siblings may become :first-child or :last-child (the parent :empty).
-	restyle(ui, prev, structural = true)
-	restyle(ui, next, structural = true)
-	if .Children in ui.selector_reach do restyle(ui, parent, structural = true)
+	// Its going may change what its siblings match (:first-child, `+` ...).
+	restyle_children(ui, parent)
 	ui.dirty += {.Layout, .Paint}
 }
 
 // Marks node `i`'s subtree for restyling: something its selectors read
-// changed (a class, a state, its children). The next `update` recomputes
-// those styles only, and layout only if they changed what layout reads.
-// When sheets have selectors that read siblings (`+`, `~`, :nth-*) or
-// children (:empty), the parent's subtree is restyled instead; with
-// :has(), the whole tree.
+// changed that no narrower restyle below describes. The next `update`
+// recomputes those styles only, and layout only if they changed what
+// layout reads. With :has() in a sheet, the whole tree is restyled; when a
+// selector read `i`'s state from a sibling (`+`, `~`), its parent's subtree.
 @(private)
-restyle :: proc(ui: ^UI, i: u32, structural := false) {
+restyle :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
-	// A state or class change reaches siblings only through `+`, `~` and
-	// :nth-child(of S); adding or removing nodes (`structural`) also moves
-	// :nth-* positions and :empty.
-	widen := css.Selector_Reaches{.Siblings, .Positions, .Children} if structural else {.Siblings}
 	r := i
 	if .Has in ui.selector_reach {
 		r = ui.root
-	} else if ui.selector_reach & widen != {} && ui.nodes[i].parent != 0 {
-		r = ui.nodes[i].parent
+	} else if p := ui.nodes[i].parent; p != 0 && ui.nodes[p].child_siblings {
+		r = p
 	}
 	mark_restyle(ui, r)
+}
+
+// Restyles what class `class` coming or going on node `i` can change: by
+// where the sheets' selectors test it (`Invalidation`).
+@(private)
+restyle_class :: proc(ui: ^UI, i: u32, class: string) {
+	inv, _ := &ui.style_index.classes[class]
+	restyle_by(ui, i, inv)
+}
+
+// Restyles what node `i` gaining or losing the states (pseudo-classes)
+// `states` can change.
+@(private)
+restyle_state :: proc(ui: ^UI, i: u32, states: css.Pseudo_Set) {
+	for p in states do restyle_by(ui, i, &ui.style_index.states[p])
+}
+
+// Restyles what node flag `flag` coming or going on node `i` can change.
+@(private)
+restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
+	#partial switch flag {
+	case .Hover:         restyle_state(ui, i, {.Hover})
+	case .Active:        restyle_state(ui, i, {.Active})
+	case .Focus:         restyle_state(ui, i, {.Focus})
+	case .Focus_Visible: restyle_state(ui, i, {.Focus_Visible})
+	case .Checked:       restyle_state(ui, i, {.Checked})
+	case .Open:          restyle_state(ui, i, {.Open})
+	case .Disabled:      restyle_state(ui, i, {.Disabled, .Enabled})
+	case:                restyle(ui, i)
+	}
+}
+
+// A change on node `i` that selectors test as `inv` says: the node itself
+// when a rightmost compound tests it, the descendants a selector reaches
+// from it (all, or those of the rightmost compounds' kinds, ids and
+// classes), its later siblings' subtrees when a sibling selector read it.
+// Nothing when no selector tests it (nil).
+@(private)
+restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
+	if i == 0 do return
+	ui.dirty += {.Nodes, .Paint}
+	if .Has in ui.selector_reach {
+		mark_restyle(ui, ui.root)
+		return
+	}
+	if inv == nil do return
+	if p := ui.nodes[i].parent; inv.siblings && p != 0 && ui.nodes[p].child_siblings {
+		mark_restyle(ui, p)
+		return
+	}
+	if inv.deep_any {
+		mark_restyle(ui, i)
+		return
+	}
+	if inv.deep_kinds != {} || len(inv.deep_ids) > 0 || len(inv.deep_classes) > 0 {
+		mark_reached :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
+			for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+				if is_generated(ui, c) || ui.nodes[c].restyle do continue
+				if invalidation_reaches(ui, c, inv) do mark_self(ui, c)
+				mark_reached(ui, c, inv)
+			}
+		}
+		mark_reached(ui, i, inv)
+	}
+	if inv.self do mark_self(ui, i)
+}
+
+// Node `i`'s children were added, removed or reordered: restyles them all
+// when a selector read their positions or siblings (`child_positions`,
+// `child_siblings`), and `i` when sheets have :empty. (An added node is
+// styled anyway.)
+@(private)
+restyle_children :: proc(ui: ^UI, i: u32) {
+	if i == 0 do return
+	ui.dirty += {.Nodes, .Paint}
+	if .Has in ui.selector_reach {
+		mark_restyle(ui, ui.root)
+		return
+	}
+	if (ui.nodes[i].child_positions || ui.nodes[i].child_siblings) && !ui.nodes[i].restyle {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do mark_restyle(ui, c)
+	}
+	if .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 }
 
 // Marks subtree `i` for restyling without widening it to what selectors read:
@@ -186,6 +269,19 @@ restyle :: proc(ui: ^UI, i: u32, structural := false) {
 @(private)
 mark_restyle :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].restyle = true
+	mark_above(ui, i)
+}
+
+// Marks node `i` alone for restyling (`restyle_node`): its children follow
+// only where its new style reaches them.
+@(private)
+mark_self :: proc(ui: ^UI, i: u32) {
+	ui.nodes[i].restyle_self = true
+	mark_above(ui, i)
+}
+
+@(private)
+mark_above :: proc(ui: ^UI, i: u32) {
 	for a := ui.nodes[i].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
 		ui.nodes[a].restyle_below = true
 	}
@@ -200,14 +296,14 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(text, ui.allocator)
 	ui.dirty += {.Layout, .Paint}
-	if was_empty != (text == "") && .Children in ui.selector_reach do restyle(ui, i) // :empty
+	if was_empty != (text == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, text) // the text is its source
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts over.
 		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
 		ui.nodes[i].anchor = ui.nodes[i].caret
 		if i == ui.focused do clear_undo(ui)
-		restyle(ui, i) // :placeholder-shown
+		restyle_state(ui, i, {.Placeholder_Shown})
 	}
 }
 
@@ -234,7 +330,7 @@ set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	} else {
 		ui.nodes[i].flags -= {.Checked}
 	}
-	restyle(ui, i)
+	restyle_state(ui, i, {.Checked})
 }
 
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
@@ -247,7 +343,7 @@ set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_locatio
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
-	restyle(ui, i)
+	restyle_state(ui, i, {.Disabled, .Enabled, .Active})
 }
 
 is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
@@ -283,7 +379,7 @@ set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_l
 		ui.nodes[i].classes = next
 	}
 	delete(old, ui.allocator)
-	restyle(ui, i)
+	restyle_class(ui, i, class)
 }
 
 // Border box of `node` in window coordinates, as of the last `update`.
@@ -394,10 +490,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	case .Tabs:        build_tabs(ui, i, desc)
 	case:              for child in desc.children do build(ui, i, child)
 	}
-	restyle(ui, i, structural = true)
-	restyle(ui, ui.nodes[i].prev_sibling, structural = true) // no longer :last-child
-	// The parent is no longer :empty: that reaches its siblings (`+`, `~`).
-	if .Children in ui.selector_reach do restyle(ui, parent, structural = true)
+	mark_restyle(ui, i) // a new subtree: styled whole
+	// It may change what its siblings match (:last-child, `+` ...), and its
+	// parent is no longer :empty.
+	restyle_children(ui, parent)
 	ui.dirty += {.Layout}
 	return i
 }

@@ -61,7 +61,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 			} else {
 				ui.nodes[i].flags -= {.Focus_Visible}
 			}
-			restyle(ui, i)
+			restyle_state(ui, i, {.Focus_Visible})
 		}
 		return
 	}
@@ -80,15 +80,18 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	restyle_moved(ui, old, i)
 }
 
-// Restyles what moving a state from `old` to `new` changes: both nodes, and
-// the ancestors only one of them has (:focus-within).
+// Restyles what moving focus from `old` to `new` changes: both nodes
+// (:focus, :focus-visible), and the ancestors only one of them has
+// (:focus-within).
 @(private)
 restyle_moved :: proc(ui: ^UI, old, new: u32) {
 	for a := old; a != 0; a = ui.nodes[a].parent {
-		if a == old || !is_ancestor_or_self(ui, a, new) do restyle(ui, a)
+		if a == old do restyle_state(ui, a, {.Focus, .Focus_Visible, .Focus_Within})
+		else if !is_ancestor_or_self(ui, a, new) do restyle_state(ui, a, {.Focus_Within})
 	}
 	for a := new; a != 0; a = ui.nodes[a].parent {
-		if a == new || !is_ancestor_or_self(ui, a, old) do restyle(ui, a)
+		if a == new do restyle_state(ui, a, {.Focus, .Focus_Visible, .Focus_Within})
+		else if !is_ancestor_or_self(ui, a, old) do restyle_state(ui, a, {.Focus_Within})
 	}
 }
 

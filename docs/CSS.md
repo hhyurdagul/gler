@@ -56,10 +56,16 @@ semantics. Anything not listed here is reported as an error with its
 | `a::before`, `a::after`, `a::placeholder`, `a::selection`, `dialog::backdrop` | Pseudo-elements, last in a selector (see below); `:before` and `:after` with one colon too |
 
 Pseudo-class and pseudo-element names are case-insensitive. Restyling
-follows what selectors read: when a sheet uses `+`, `~`, `:nth-*`,
-`:*-of-type` or `:empty`, a change to a node restyles its parent's subtree;
-when one uses `:has()`, any change restyles the whole tree (costly on large
-trees: prefer classes set by the app).
+follows what selectors read: a class or state change restyles the node when
+a selector tests it on the node itself, the descendants a selector like
+`.card:hover .play` reaches (those that can match its last part), and the
+node's later siblings when a sibling selector (`+`, `~`, `:nth-child(of S)`)
+read it; a class no selector tests restyles nothing. Adding or removing a
+node restyles its siblings only when a selector read their positions
+(`:nth-*`, `:*-of-type`, `:first-child`...) or used `+` or `~` on them.
+Children are restyled when what they inherit from a restyled node changed.
+When a sheet uses `:has()`, any change restyles the whole tree (costly on
+large trees: prefer classes set by the app).
 
 Not supported (errors): attribute selectors (nodes have no attributes),
 other pseudo-elements (`::first-line`, `::first-letter`, `::marker`...),
