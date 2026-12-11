@@ -730,7 +730,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits)
 	test(ui, i, ri.any[:], &hits)
 	if len(hits) == 0 do return
-	slice.sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
+	sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
 	for k := 0; k < len(hits); {
 		best := hits[k]
 		k += 1
@@ -745,7 +745,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 			append(out, Match{key = key, decl = &d, sheet = sheet, selector = best.sel})
 		}
 	}
-	slice.sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
+	sort_by(out[:], proc(a, b: Match) -> bool { return a.key < b.key })
 }
 
 // Computes the styles of node `i`'s pseudo-elements (those it can show and

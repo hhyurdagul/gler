@@ -325,7 +325,7 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 			}
 			for off in f.offsets do append(&frames, Compiled_Frame{offset = off, values = values[:], timing = timing, has_timing = has_timing})
 		}
-		slice.stable_sort_by(frames[:], proc(a, b: Compiled_Frame) -> bool { return a.offset < b.offset })
+		sort_by(frames[:], proc(a, b: Compiled_Frame) -> bool { return a.offset < b.offset })
 		ck := Compiled_Keyframes{name = k.name, frames = frames[:]}
 		for f in ck.frames do for pv in f.values {
 			prop_incl(&ck.props, pv.prop)

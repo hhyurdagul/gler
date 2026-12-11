@@ -1,6 +1,5 @@
 package skald
 
-import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -212,7 +211,7 @@ list_system_fonts :: proc(ui: ^UI) {
 		read_system_font(&sf, ui.allocator)
 		append(&f.system, sf)
 	}
-	slice.sort_by(f.system[:], proc(a, b: System_Font) -> bool {
+	sort_by(f.system[:], proc(a, b: System_Font) -> bool {
 		if a.rank != b.rank do return a.rank < b.rank
 		if a.covered != b.covered do return a.covered > b.covered
 		return a.path < b.path
@@ -336,6 +335,6 @@ cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
 			append(&out, [2]rune{lo, hi})
 		}
 	}
-	slice.sort_by(out[:], proc(a, b: [2]rune) -> bool {return a[0] < b[0]})
+	sort_by(out[:], proc(a, b: [2]rune) -> bool {return a[0] < b[0]})
 	return out[:]
 }

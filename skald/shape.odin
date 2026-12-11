@@ -234,7 +234,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 	if len(f.shaped) > f.shape_limit {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
 		for key, s in f.shaped do if cache_stale(ui, s.used) do append(&old, Stale{s.used, key})
-		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
 		for e in old {
 			if len(f.shaped) <= f.shape_limit / 2 do break
 			key, s := delete_key(&f.shaped, e.key)
@@ -248,7 +248,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 		}
 		old := make([dynamic]Stale_Breaks, 0, len(f.breaks), context.temp_allocator)
 		for text, tb in f.breaks do if cache_stale(ui, tb.used) do append(&old, Stale_Breaks{tb.used, text})
-		slice.sort_by(old[:], proc(a, b: Stale_Breaks) -> bool {return a.used < b.used})
+		sort_by(old[:], proc(a, b: Stale_Breaks) -> bool {return a.used < b.used})
 		for e in old {
 			if f.break_bytes <= f.break_limit / 2 do break
 			text, tb := delete_key(&f.breaks, e.text)

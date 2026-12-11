@@ -7,7 +7,11 @@ VET   := -vet -strict-style
 BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
-RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
+RPATH_LD := $(if $(SKALD_RPATH),-Wl$(comma)-rpath$(comma)$(SKALD_RPATH))
+RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
+# Release apps: the linker drops sections nothing references and strips
+# symbols and debug info (an assertion still prints its message and place).
+RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
 
 .PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench web clean
 
@@ -62,11 +66,12 @@ music:
 	$(ODIN) build examples/music -out:$(BUILD)/music $(VET) -debug $(RPATH)
 
 # Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
-# ODIN_DEBUG, so it is off without -debug; stated here too): build/release/.
+# ODIN_DEBUG, so it is off without -debug; stated here too), linked small
+# (RELEASE_LINK): build/release/.
 release:
 	@mkdir -p $(BUILD)/release
 	for app in counter todo widgets music; do \
-		$(ODIN) build examples/$$app -out:$(BUILD)/release/$$app $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH) || exit 1; \
+		$(ODIN) build examples/$$app -out:$(BUILD)/release/$$app $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK) || exit 1; \
 	done
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
@@ -106,7 +111,7 @@ web: $(KBTS_WASM)
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/music -out:$(WEB)/music.wasm $(VET) $(WASM_FLAGS)
-	for w in counter todo widgets music; do wasm-opt -Oz --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
+	for w in counter todo widgets music; do wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c
 	@mkdir -p $(dir $@)

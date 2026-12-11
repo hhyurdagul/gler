@@ -1,6 +1,5 @@
 package skald
 
-import "core:slice"
 import raster "raster"
 
 // CSS positioning. `relative` shifts a box (and its subtree) by its insets
@@ -83,7 +82,7 @@ scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 	}
 	collect(ui, c, &out)
 	context.user_ptr = ui
-	slice.stable_sort_by(out[:], proc(a, b: u32) -> bool {
+	sort_by(out[:], proc(a, b: u32) -> bool {
 		ui := (^UI)(context.user_ptr)
 		return ui.nodes[a].style.z_index < ui.nodes[b].style.z_index
 	})

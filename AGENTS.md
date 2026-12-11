@@ -20,6 +20,15 @@ The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3
 and the Vulkan loader in the Nix store).
 
+On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
+the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
+so (on 6 cores). It keeps only what Skald uses: WGSL shaders in, the Vulkan
+backend and the OpenGL ES fallback; it is link-time optimized for size,
+aborts on a panic, and creates devices with wgpu's `MemoryUsage` memory hint
+(GPU memory taken in blocks from 8 MiB rather than 128 MiB; the C API has no
+field for it, so the flake patches the one line). A release app
+(`make release`) is about 7.3 MB. macOS uses the prebuilt release.
+
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
 every app off (`docs/DRIVING.md`). The test suite unsets `SKALD_A11Y` itself
@@ -48,7 +57,10 @@ The flake only provides these; any machine with them works:
   to `$(odin root)/vendor/wgpu/lib/wgpu-<os>-<arch>-release/` so that
   `lib/libwgpu_native.a` is inside (`vendor/wgpu/doc.odin` has the names). The
   build fails with a "Could not find the compiled WGPU Native library" panic
-  when it is missing.
+  when it is missing. This prebuilt library has every backend and shader
+  language, no cross-crate optimization and the 128 MiB memory blocks: apps
+  link the same but come out about 4.5 MB larger (a release `counter` about
+  11.8 MB instead of 7.3 MB).
 - Odin's other vendored C libraries (`stb`, `kb_text_shape`, `miniaudio`) built
   for your platform: on Linux run `vendor/stb/src/build_stb.sh`,
   `vendor/kb_text_shape/src/build_unix.sh` and
@@ -71,7 +83,7 @@ stylesheet hot reload (`build/release/`).
 | `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, 16 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; a crash leaves its input in `$TMPDIR/skald-fuzz/`, replay it with `make fuzz-repro FUZZ_REPRO=FILE` |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
-| `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, in `build/release/` |
+| `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections dropped and symbols and debug info stripped, in `build/release/` |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 | `make bench` | A report, not a gate: builds the music example like `release` into `build/bench/`, runs `examples/music/bench.txt` without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints one table through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage. Times vary from run to run, counters do not; fails when a command fails |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; needs WebGPU) |

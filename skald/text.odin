@@ -179,7 +179,7 @@ glyph_cache_trim :: proc(ui: ^UI) {
 	if f.glyph_bytes > GLYPH_CACHE_BYTES {
 		old := make([dynamic]Stale, 0, len(f.glyphs), context.temp_allocator)
 		for key, g in f.glyphs do if g.used < ui.frame do append(&old, Stale{g.used, key})
-		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
 		for e in old {
 			if f.glyph_bytes <= GLYPH_CACHE_BYTES / 2 do break
 			g := f.glyphs[e.key]
@@ -192,7 +192,7 @@ glyph_cache_trim :: proc(ui: ^UI) {
 	if f.color_bytes > COLOR_GLYPH_CACHE_BYTES {
 		old := make([dynamic]Stale, 0, len(f.color_glyphs), context.temp_allocator)
 		for key, g in f.color_glyphs do if g.used < ui.frame do append(&old, Stale{g.used, key})
-		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
 		for e in old {
 			if f.color_bytes <= COLOR_GLYPH_CACHE_BYTES / 2 do break
 			g := f.color_glyphs[e.key]

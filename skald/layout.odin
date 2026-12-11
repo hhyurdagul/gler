@@ -1,7 +1,6 @@
 package skald
 
 import "base:runtime"
-import "core:slice"
 import raster "raster"
 
 // Flexbox and grid, one axis at a time: widths first (bottom-up preferred
@@ -167,7 +166,7 @@ ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {
 		append(&kids, Keyed{ui.nodes[c].style.order, c})
 		reorder ||= ui.nodes[c].style.order != 0
 	}
-	if reorder do slice.stable_sort_by(kids[:], proc(a, b: Keyed) -> bool {return a.order < b.order})
+	if reorder do sort_by(kids[:], proc(a, b: Keyed) -> bool {return a.order < b.order})
 	out := make([]u32, len(kids), context.temp_allocator)
 	for k, j in kids do out[j] = k.node
 	return out

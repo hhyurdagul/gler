@@ -947,6 +947,24 @@ size. Outlines are border-only rects painted after the node's children.
   7, the GPU 35 (instance 6, adapter 4, device 16, shader and pipelines 7),
   the app's tree and stylesheet 10, the first update and paint 3, encoding
   the first frame 3 and submitting it 12 (one kernel call).
+- wgpu-native: on Linux the flake builds it from source with only what Skald
+  uses (WGSL shaders in; Vulkan, and OpenGL ES for the fallback above; no
+  SPIR-V or GLSL input, no other backends), link-time optimized at
+  opt-level "z", aborting on a panic, and with wgpu's `MemoryUsage` memory
+  hint patched in (the C API cannot pass one): the Vulkan allocator takes
+  GPU memory in blocks from 8 MiB instead of 128 MiB (on an Intel GPU 53
+  MiB less for an offscreen `render_gpu` session, 4 MiB less for a window,
+  where the driver's own pools and the swapchain are most of the 170 MiB).
+  The prebuilt release (the route without Nix, and macOS) has every backend
+  and shader language and keeps the 128 MiB blocks. The GL backend costs
+  about 0.4 MB of the binary.
+- Size: `make release` links with unused sections dropped and strips
+  symbols and debug info. A release app is about 7.3 MB (`music` 8.1 MB):
+  wgpu-native with Rust's runtime about 2 MB of code, Skald's own about
+  1.4 MB, Odin's core library about 0.5 MB, the three embedded Inter
+  weights about 0.9 MB, kb_text_shape about 0.55 MB (its Unicode tables
+  included). Sorting in the core goes through one small stable merge sort
+  (`sort.odin`) shared by every element type, not a sort compiled per type.
 - GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
   integrated; `High_Performance` = discrete), overridable with `--gpu
   low|high`. Skald never wakes the discrete GPU unless asked.
@@ -976,12 +994,13 @@ device arrives).
   clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
   calls it (`shape_kbts_web.odin` declares the foreign procs), so text
   shapes identically on the desktop and the web.
-- Size: `make web` links with `-o:size`, then `wasm-opt -Oz` (binaryen)
-  shrinks each module and strips its names, producers and target-features
-  sections (it reads the features before dropping them). An example is
-  about 3.2 MB raw, 1.27 MB gzip, 0.91 MB brotli; the three embedded Inter
-  weights are about 0.9 MB of that raw (their TrueType hinting removed, as
-  stb_truetype never runs it).
+- Size: `make web` links with `-o:size`, then `wasm-opt -Oz --converge`
+  (binaryen, its passes repeated until the module stops shrinking) shrinks
+  each module and strips its names, producers and target-features sections
+  (it reads the features before dropping them). An example is about 3.0 MB
+  raw, 1.20 MB gzip, 0.87 MB brotli; the three embedded Inter weights are
+  about 0.9 MB of that raw (their TrueType hinting removed, as stb_truetype
+  never runs it).
 - Input: mouse on the canvas, keys and pastes of the page that target the
   canvas, the mirror DOM or the IME textarea, or `<body>` while Skald is
   what the user last engaged (`skald_key_ours`; a page's own inputs keep

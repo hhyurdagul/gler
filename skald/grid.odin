@@ -2,7 +2,6 @@ package skald
 
 import "core:fmt"
 import "core:math"
-import "core:slice"
 import "core:strings"
 import css "css"
 
@@ -912,7 +911,7 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 		append(&items, it)
 	}
 	// Auto-placement follows order-modified document order.
-	slice.stable_sort_by(items[:], proc(x, y: Item) -> bool {return x.order < y.order})
+	sort_by(items[:], proc(x, y: Item) -> bool {return x.order < y.order})
 	// Implicit tracks before line 1 shift everything.
 	for axis in 0 ..< 2 do axes[axis].before = 1 - lo[axis]
 
@@ -1178,7 +1177,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		for k in int(ga[0]) ..< int(ga[1]) do if k < n && tracks[k].tr.max.kind == .Fr do flex = true
 		append(&contribs, Contrib{int(ga[0]), min(int(ga[1]), n), min_c, max_c, flex})
 	}
-	slice.sort_by(contribs[:], proc(x, y: Contrib) -> bool {
+	sort_by(contribs[:], proc(x, y: Contrib) -> bool {
 		if x.flex != y.flex do return !x.flex
 		return x.hi - x.lo < y.hi - y.lo
 	})

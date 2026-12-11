@@ -11,30 +11,76 @@
       forAllSystems = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
 
       # Odin's vendor:wgpu bindings are for this exact wgpu-native release and
-      # look for it under vendor/wgpu/lib/<release name>/.
-      wgpuVersion = "v29.0.1.1";
-      wgpuReleases = {
-        x86_64-linux = { name = "wgpu-linux-x86_64-release"; sha256 = "00vklskbx21996da3gn3aj0mb7k46s9xjp9fkyf3l4ag5p5plhpw"; };
-        aarch64-linux = { name = "wgpu-linux-aarch64-release"; sha256 = "044qzizna6myzk8av0riizww91hsba0j9i4607g49dh353w0s4xn"; };
-        x86_64-darwin = { name = "wgpu-macos-x86_64-release"; sha256 = "0lrdkzcsav2gqci3xf4536jrqvhy5jhpyylkid55yffqixf47q73"; };
-        aarch64-darwin = { name = "wgpu-macos-aarch64-release"; sha256 = "0bryma6xfiszaq1pvw5hiqlhd57wkia62sgv4r0njvg2i7qz2h86"; };
+      # look for it under vendor/wgpu/lib/<release name>/lib/.
+      wgpuVersion = "29.0.1.1";
+      wgpuReleaseNames = {
+        x86_64-linux = "wgpu-linux-x86_64-release";
+        aarch64-linux = "wgpu-linux-aarch64-release";
+        x86_64-darwin = "wgpu-macos-x86_64-release";
+        aarch64-darwin = "wgpu-macos-aarch64-release";
       };
+      # macOS uses the prebuilt release (every backend and shader language).
+      wgpuDarwinSha256 = {
+        x86_64-darwin = "0lrdkzcsav2gqci3xf4536jrqvhy5jhpyylkid55yffqixf47q73";
+        aarch64-darwin = "0bryma6xfiszaq1pvw5hiqlhd57wkia62sgv4r0njvg2i7qz2h86";
+      };
+
+      # Linux builds nixpkgs' wgpu-native (the same release) from source as a
+      # static library with only what Skald uses: WGSL shaders in, the Vulkan
+      # backend and the OpenGL ES fallback (gpu_start's last resort); no SPIR-V
+      # or GLSL shader input, no other backends. One link-time optimized
+      # codegen unit at opt-level "z", aborting on a panic without unwind
+      # tables (a panic cannot unwind into Odin anyway): a release app is about
+      # 4.5 MB smaller than with the prebuilt release, at the same frame cost.
+      wgpuFromSource = pkgs:
+        assert pkgs.lib.assertMsg (pkgs.wgpu-native.version == wgpuVersion)
+          "nixpkgs' wgpu-native is ${pkgs.wgpu-native.version}; vendor:wgpu needs ${wgpuVersion}";
+        pkgs.wgpu-native.overrideAttrs (old: {
+          pname = "wgpu-native-skald";
+          outputs = [ "out" ];
+          # wgpu-native creates every device with wgpu's default memory hint,
+          # Performance, whose Vulkan allocator takes memory in blocks
+          # starting at 128 MiB; MemoryUsage starts them at 8 MiB (measured
+          # on an Intel GPU: 53 MiB less for an offscreen session, 4 MiB less
+          # for a window). The C API has no field for the hint, so the line
+          # is patched (and the build fails if a new release changes it).
+          postPatch = (old.postPatch or "") + ''
+            substituteInPlace Cargo.toml \
+              --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
+            substituteInPlace src/conv.rs \
+              --replace-fail 'memory_hints: Default::default(),' 'memory_hints: wgt::MemoryHints::MemoryUsage,'
+          '';
+          cargoBuildNoDefaultFeatures = true;
+          cargoBuildFeatures = [ "wgsl" "vulkan" "gles" ];
+          env = old.env // {
+            CARGO_PROFILE_RELEASE_LTO = "fat";
+            CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1";
+            CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
+            CARGO_PROFILE_RELEASE_PANIC = "abort";
+            RUSTFLAGS = "-C force-unwind-tables=no";
+          };
+          doCheck = false; # the crate's tests would build it a second time
+          postInstall = ""; # nixpkgs' deletes the static library
+        });
     in
     {
       devShells = forAllSystems (pkgs:
         let
-          release = wgpuReleases.${pkgs.stdenv.hostPlatform.system};
-          wgpuNative = pkgs.fetchzip {
-            url = "https://github.com/gfx-rs/wgpu-native/releases/download/${wgpuVersion}/${release.name}.zip";
-            sha256 = release.sha256;
-            stripRoot = false;
-          };
+          system = pkgs.stdenv.hostPlatform.system;
+          releaseName = wgpuReleaseNames.${system};
+          wgpuNative =
+            if pkgs.stdenv.hostPlatform.isLinux then wgpuFromSource pkgs
+            else pkgs.fetchzip {
+              url = "https://github.com/gfx-rs/wgpu-native/releases/download/v${wgpuVersion}/${releaseName}.zip";
+              sha256 = wgpuDarwinSha256.${system};
+              stripRoot = false;
+            };
           # Odin's root (base/core/vendor) with the wgpu-native library added.
-          odinRoot = pkgs.runCommand "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.xorg.lndir ]; } ''
+          odinRoot = pkgs.runCommand "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } ''
             mkdir -p $out
             lndir -silent ${pkgs.odin}/share $out
             mkdir -p $out/vendor/wgpu/lib
-            ln -s ${wgpuNative} $out/vendor/wgpu/lib/${release.name}
+            ln -s ${wgpuNative} $out/vendor/wgpu/lib/${releaseName}
           '';
           runtimeLibs = with pkgs; [ sdl3 vulkan-loader ];
         in
