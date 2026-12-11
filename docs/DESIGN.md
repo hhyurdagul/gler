@@ -165,11 +165,12 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
   `slider`, `radio_group`, `tabs`, `dialog`, `list`;
   `mount`/`add` turn them into nodes and copy everything they need, so a
-  Desc retains nothing. Until then its slices (`children`, `options`, the
-  panels of `tabs`) are borrowed: a `children = {...}` literal lives in the
-  stack frame that wrote it, so a helper that returns a Desc builds its
-  children with `kids(...)` (a copy on the temp allocator, valid for the
-  rest of the event handler). Constructors of one kind take the same
+  Desc retains nothing. Until then it points at nothing in its maker's stack
+  frame either: the constructors copy the slices they are given (`children`,
+  `options`, the labels and panels of `tabs`) to the temp allocator, so a
+  helper can return `row(children = {...})` as it is; like a temp string
+  given as a text, the copy lasts for the rest of the event handler, where
+  the Desc is mounted. Constructors of one kind take the same
   trailing parameters in the same order (`id`, `class`, `disabled`,
   `tooltip`, `label`, where they apply); the ones that report an action
   take the content first and the enum value second (`button(text, msg)`,

@@ -363,11 +363,11 @@ LIST_CSS :: `
 
 @(private = "file")
 track_row :: proc(k: int) -> sk.Desc {
-	return sk.row(id = fmt.tprintf("track-%d", k), class = "track", children = sk.kids(
+	return sk.row(id = fmt.tprintf("track-%d", k), class = "track", children = {
 		sk.text(fmt.tprintf("%d", k), class = "num"),
 		sk.text("Title", class = "title"),
 		sk.text("3:00", class = "len"),
-	))
+	})
 }
 
 @(private = "file")
@@ -375,8 +375,8 @@ mount_pages :: proc(ui: ^sk.UI) -> (tracks: sk.Node) {
 	rows := make([]sk.Desc, 40, context.temp_allocator)
 	for &r, k in rows do r = track_row(k)
 	cards := make([]sk.Desc, 20, context.temp_allocator)
-	for &c, k in cards do c = sk.col(class = "card", children = sk.kids(sk.text(fmt.tprintf("Album %d", k)), sk.text("x", class = "play")))
-	sk.mount(ui, sk.row(class = "eq", children = sk.kids(sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"))))
+	for &c, k in cards do c = sk.col(class = "card", children = {sk.text(fmt.tprintf("Album %d", k)), sk.text("x", class = "play")})
+	sk.mount(ui, sk.row(class = "eq", children = {sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar")}))
 	sk.mount(ui, sk.col(id = "home", class = "page", children = cards))
 	tracks = sk.mount(ui, sk.col(id = "library", class = "page hidden", children = rows))
 	sk.update(ui)

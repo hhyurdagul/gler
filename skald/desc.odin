@@ -7,13 +7,16 @@ import "base:intrinsics"
 // copy every string and slice they need: nothing in a Desc is retained after
 // that call.
 //
-// Until then a Desc only borrows its slices (`children`, `options`, the
-// labels and panels of `tabs`). A compound literal such as
-// `children = {a, b}` lives in the stack frame of the procedure that wrote
-// it, so a helper that returns a Desc built from one hands back a dangling
-// slice. Build the children of a Desc returned from a helper with `kids`
-// (temp memory, valid for the rest of the event handler), or in memory that
-// outlives the helper, as the examples do for lists of options.
+// Until then a Desc points at nothing in its maker's stack frame: the
+// constructors copy the slices they are given (`children`, `options`, the
+// labels and panels of `tabs`) to the temp allocator, so a helper can return
+// `sk.row(children = {a, b})` as it is. That memory, like a temp string
+// (`fmt.tprintf`) given as a text or an id, lasts for the rest of the event
+// handler: pass the Desc to `mount` or `add` there, do not keep it.
+//
+//	track :: proc(t: Track) -> sk.Desc {
+//		return sk.row(class = "track", children = {sk.text(t.title), sk.text(t.length)})
+//	}
 Desc :: struct {
 	kind:        Kind,
 	id:          string,
@@ -35,24 +38,18 @@ Desc :: struct {
 	children:    []Desc,
 }
 
-// The children of a col, row or dialog built in a helper that returns the
-// Desc: copies `items` to the temp allocator, so they outlive the helper
-// (freed with the frame's temp memory, after the event handler: pass the Desc
-// to `mount` or `add` there, do not keep it).
-//
-//	track :: proc(t: Track) -> sk.Desc {
-//		return sk.row(class = "track", children = sk.kids(sk.text(t.title), sk.text(t.length)))
-//	}
-kids :: proc(items: ..Desc) -> []Desc {
+// A slice a Desc holds until it is mounted: a copy in temp memory.
+@(private)
+desc_slice :: proc(items: []$T) -> []T {
 	return clone_slice(items, context.temp_allocator)
 }
 
 col :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Col, id = id, class = class, children = children}
+	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children)}
 }
 
 row :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Row, id = id, class = class, children = children}
+	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children)}
 }
 
 text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
@@ -128,7 +125,7 @@ toggle :: proc(label: string, on := false, id := "", class := "", disabled := fa
 // A dropdown (a select) over `options`, showing option `selected`. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
 dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = options, selected = selected, disabled = disabled, tooltip = tooltip, label = label}
+	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from
@@ -143,7 +140,7 @@ slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id :
 // with `selected_index` or `get_text`. `label` names the group for assistive
 // technology.
 radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Radio_Group, id = id, class = class, options = options, selected = selected, disabled = disabled, tooltip = tooltip, label = label}
+	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // Tabs: a tab per label over `panels`, panel k showing while tab k is
@@ -152,14 +149,14 @@ radio_group :: proc(options: []string, selected := 0, id := "", class := "", dis
 // tabs node; read it with `selected_index` or `get_text`. `label` names the
 // tab list for assistive technology; `disabled` stops the user choosing.
 tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Tabs, id = id, class = class, options = labels, selected = selected, children = panels, disabled = disabled, tooltip = tooltip, label = label}
+	return Desc{kind = .Tabs, id = id, class = class, options = desc_slice(labels), selected = selected, children = desc_slice(panels), disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A modal dialog: hidden until `open_dialog`, then centered over the
 // window, which it makes inert until `close_dialog` or Escape (a Close
 // event).
 dialog :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Dialog, id = id, class = class, children = children}
+	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children)}
 }
 
 // A virtual list of `count` rows, each `row_height` px tall, that holds

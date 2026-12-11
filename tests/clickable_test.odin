@@ -216,11 +216,11 @@ expect "#track:focus-visible"
 @(private = "file")
 Cell :: enum {Pick}
 
-// A helper that returns a Desc built with `kids` hands back children that
-// outlive its stack frame.
+// A helper that returns a Desc built from a `children = {...}` literal hands
+// back children that outlive its stack frame: the constructors copy them.
 @(private = "file")
 card :: proc(title: string, n: int) -> sk.Desc {
-	return sk.row(id = fmt.tprintf("card-%d", n), children = sk.kids(sk.text(title), sk.text(fmt.tprintf("#%d", n))))
+	return sk.row(id = fmt.tprintf("card-%d", n), children = {sk.text(title), sk.text(fmt.tprintf("#%d", n))})
 }
 
 @(private = "file")
@@ -233,12 +233,12 @@ scribble :: proc() -> int {
 }
 
 @(test)
-kids_outlive_the_helper_that_returns_them :: proc(t: ^testing.T) {
+children_outlive_the_helper_that_returns_them :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer sk.destroy(ui)
 	a, b := card("First", 1), card("Second", 2)
 	testing.expect(t, scribble() != 0)
-	root := sk.mount(ui, sk.col(children = sk.kids(a, b)))
+	root := sk.mount(ui, sk.col(children = {a, b}))
 	sk.update(ui)
 	testing.expect_value(t, len(sk.children(ui, root)), 2)
 	testing.expect_value(t, sk.get_text(ui, sk.children(ui, sk.find(ui, "card-1"))[0]), "First")
