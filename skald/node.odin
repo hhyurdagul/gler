@@ -23,6 +23,7 @@ Node_Flag :: enum u8 {
 	Open,          // an open dialog (:open)
 	List_Row,      // a row a virtual list built (row_index is its index)
 	Generated,     // a ::before or ::after box (generated.odin)
+	Gen_Cleared,   // not displayed, and its subtree's generated content was removed for it (generated.odin)
 }
 Node_Flags :: bit_set[Node_Flag; u16]
 

@@ -238,3 +238,47 @@ generated_box_cursor :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.cursor_at(ui, {c.x + 2, c.y + 2}), sk.Cursor.Pointer)
 	testing.expect(t, sk.cursor_at(ui, {body.x + 2, body.y + 2}) != sk.Cursor.Pointer)
 }
+
+// Generated content inside a subtree that stops displaying goes with it:
+// when its rule is gone by the time the subtree shows again, nothing of it
+// is left (it used to stay, since nothing walks a hidden subtree and no
+// sheet styled ::before any more).
+@(test)
+generated_content_leaves_a_hidden_subtree :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root, #page { align-items: start }
+.hidden { display: none }
+`)
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "page", children = {sk.col(id = "c", children = {sk.text("body", id = "body")}), sk.text("label", id = "label")}),
+		sk.text("label", id = "plain"),
+	}))
+	sk.update(ui)
+	c, body := sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	testing.expect(t, body.y > c.y + 5, "the ::before box comes first")
+	testing.expect(t, w(ui, "label") > w(ui, "plain"), "the ::before run widens its text")
+
+	page := sk.find(ui, "page")
+	sk.set_class(ui, page, "hidden", true)
+	sk.update(ui)
+	testing.expect(t, sk.remove_stylesheet(ui, "marks.css"))
+	sk.update(ui)
+	sk.set_class(ui, page, "hidden", false)
+	sk.update(ui)
+	c, body = sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	testing.expect_value(t, body.y, c.y)
+	testing.expect_value(t, w(ui, "label"), w(ui, "plain"))
+
+	// Hidden and shown with the rule still there, the content comes back.
+	sk.add_stylesheet(ui, "marks.css", `#c::before { content: "box" } #label::before { content: ">> " }`)
+	sk.update(ui)
+	sk.set_class(ui, page, "hidden", true)
+	sk.update(ui)
+	sk.set_class(ui, page, "hidden", false)
+	sk.update(ui)
+	c, body = sk.rect(ui, sk.find(ui, "c")), sk.rect(ui, sk.find(ui, "body"))
+	testing.expect(t, body.y > c.y + 5, "the ::before box is back")
+	testing.expect(t, w(ui, "label") > w(ui, "plain"), "the ::before run is back")
+}

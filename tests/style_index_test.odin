@@ -291,12 +291,6 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
 	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator)}
 	defer sk.destroy(sc.ui)
-	// Some sheet always styles ::before: generated boxes inside a
-	// `display: none` subtree outlive the last ::before rule otherwise
-	// (generate_content stops walking), which this test is not about.
-	base := Sheet_Copy{"base.css", ".unused::before { content: \"\" }"}
-	append(&sc.sheets, base)
-	sk.add_stylesheet(sc.ui, base.name, base.source)
 	for k in 0 ..< 2 {
 		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has)}
 		append(&sc.sheets, s)

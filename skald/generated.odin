@@ -366,11 +366,21 @@ generate_content :: proc(ui: ^UI) {
 gen_walk :: proc(ui: ^UI, i: u32, st: ^Gen_State) {
 	if .Generated in ui.nodes[i].flags do return
 	if ui.nodes[i].style.display == .None {
-		// No boxes, no counters (CSS).
+		// No boxes, no counters (CSS): its generated content goes, and so
+		// does its subtree's, which this walk does not enter. Content left
+		// there would outlive the rule that made it once no sheet styles
+		// ::before or ::after any more (generate_content stops running),
+		// and show again with the subtree. Once per time it is hidden:
+		// nothing is generated under it meanwhile.
 		gen_place(ui, i, .Before, false, "", "", nil, st)
 		gen_place(ui, i, .After, false, "", "", nil, st)
+		if .Gen_Cleared not_in ui.nodes[i].flags {
+			gen_clear(ui, i, st)
+			ui.nodes[i].flags += {.Gen_Cleared}
+		}
 		return
 	}
+	ui.nodes[i].flags -= {.Gen_Cleared}
 	apply_counters(ui, st, &ui.nodes[i].style, ui.nodes[i].parent)
 	gen_pseudo(ui, i, .Before, st)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do gen_walk(ui, c, st)
@@ -382,6 +392,17 @@ gen_walk :: proc(ui: ^UI, i: u32, st: ^Gen_State) {
 		k += 1
 	}
 	resize(&st.counters, k)
+}
+
+// Removes the generated content of every node under `i`, whose own is gone
+// already (so no child met here is a generated box).
+@(private)
+gen_clear :: proc(ui: ^UI, i: u32, st: ^Gen_State) {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		gen_place(ui, c, .Before, false, "", "", nil, st)
+		gen_place(ui, c, .After, false, "", "", nil, st)
+		gen_clear(ui, c, st)
+	}
 }
 
 // counter-reset, then counter-increment, then counter-set of a box whose

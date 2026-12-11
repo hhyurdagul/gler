@@ -516,7 +516,10 @@ property: `docs/CSS.md`.
   walks the tree in document order (element, ::before, children, ::after)
   keeping the counters in scope (an instance per reset, scoped to the
   resetting box's parent, as CSS 2.1: its descendants and later siblings)
-  and the quote depth, and resolves `content`. A container's pseudo-element
+  and the quote depth, and resolves `content`. A `display: none` box has no
+  generated content and counts for no counter, and neither does anything
+  under it: the walk does not enter it, and removes what was generated there
+  when it stops displaying (`gen_clear`). A container's pseudo-element
   becomes a node of its own flagged `.Generated` (first or last child;
   `append_child` keeps app children before `::after`), styled with the
   pseudo-element's computed style (the style walk skips it); selectors
