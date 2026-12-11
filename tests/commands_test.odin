@@ -134,6 +134,85 @@ control_socket_answers_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 1)
 }
 
+// `perf`: the reply's shape, `perf reset` zeroing it, and its usage errors.
+// Times are wall clock: only their presence is checked.
+@(test)
+perf_command_replies :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-perf-test-%d.sock", posix.getpid())
+	ui := counter_ui({size = {200, 100}, control = path})
+	defer sk.destroy(ui)
+	client := Socket_Client {
+		path = path,
+		requests = {
+			`perf frames on 1.5`,
+			`hover #inc`,
+			`perf`,
+			`perf reset`,
+			`perf`,
+			`perf frames on 0`,
+			`perf frames sideways`,
+			`perf frames off`,
+			`quit`,
+		},
+		replies = make([dynamic]string, runtime.heap_allocator()),
+	}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+
+	r := client.replies[:]
+	testing.expect_value(t, len(r), 9)
+	if len(r) != 9 do return
+	STAGES :: []string{"update", "style", "layout", "scroll", "paint", "damage", "encode", "wait", "submit"}
+	COUNTERS :: []string{"frames", "presented", "skipped", "partial", "drawn_px", "cascades"}
+	perf_of :: proc(t: ^testing.T, reply: string) -> json.Object {
+		v, err := json.parse_string(reply, allocator = context.temp_allocator)
+		testing.expect_value(t, err, json.Error.None)
+		obj := v.(json.Object) or_else nil
+		testing.expect(t, obj["ok"].(json.Boolean) or_else false)
+		testing.expect(t, "frame" in obj)
+		return obj["perf"].(json.Object) or_else nil
+	}
+	stat :: proc(p: json.Object, group, name: string, field := "") -> f64 {
+		g := p[group].(json.Object) or_else nil
+		if field == "" do return f64(g[name].(json.Float) or_else -1)
+		s := g[name].(json.Object) or_else nil
+		return f64(s[field].(json.Float) or_else -1)
+	}
+
+	before := perf_of(t, r[2])
+	testing.expect(t, (before["since_ms"].(json.Float) or_else -1) >= 0)
+	testing.expect_value(t, before["frames_from"].(json.String) or_else "", "windowless")
+	testing.expect_value(t, before["scale"].(json.Float) or_else 0, 1.5)
+	for s in STAGES do for f in ([]string{"calls", "avg_us", "max_us", "last_us"}) {
+		testing.expectf(t, stat(before, "stages", s, f) >= 0, "stages.%s.%s missing", s, f)
+	}
+	for c in COUNTERS do testing.expectf(t, stat(before, "counters", c) >= 0, "counters.%s missing", c)
+	for g in ([]string{"nodes", "draw_cmds", "gpu_instances", "shapes", "glyphs"}) {
+		testing.expectf(t, stat(before, "gauges", g) >= 0, "gauges.%s missing", g)
+	}
+	// The hover restyled #inc and the windowless frame drew it, partly.
+	testing.expect(t, stat(before, "stages", "update", "calls") >= 1)
+	testing.expect(t, stat(before, "stages", "style", "calls") >= 1)
+	testing.expect(t, stat(before, "counters", "presented") >= 2) // `perf frames on` drew the frame whole
+	testing.expect(t, stat(before, "counters", "partial") >= 1)
+	testing.expect(t, stat(before, "counters", "cascades") >= 1)
+	testing.expect_value(t, stat(before, "gauges", "nodes"), 5) // the root and the app's four
+
+	testing.expect(t, strings.has_prefix(r[3], `{"ok":true,"frame":`))
+	after := perf_of(t, r[4])
+	for s in STAGES do testing.expectf(t, stat(after, "stages", s, "calls") == 0, "stages.%s.calls not reset", s)
+	for c in COUNTERS do testing.expectf(t, stat(after, "counters", c) == 0, "counters.%s not reset", c)
+	testing.expect_value(t, r[5], `{"ok":false,"error":"usage: perf frames on [SCALE] (0 < SCALE <= 8)"}`)
+	testing.expect_value(t, r[6], `{"ok":false,"error":"usage: perf | perf reset | perf frames on [SCALE] | perf frames off"}`)
+	testing.expect(t, strings.has_prefix(r[7], `{"ok":true,"frame":`))
+}
+
 // Peers that leave early: one finishes a command and dies in the middle of the
 // next, one half-closes after its request, then a regular client ends the run.
 @(private = "file")

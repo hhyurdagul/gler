@@ -53,6 +53,10 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   media                    what @media queries read: size, resolution, preferences
   media FEATURE VALUE      emulate a preference (prefers-color-scheme dark, ...; VALUE auto: the system's)
   matches QUERY            whether a media query list matches now
+  perf                     time per stage of updates and window frames (wall clock: varies run to run), frame counters
+  perf reset               start the times and counters over
+  perf frames on [SCALE] | perf frames off
+                           without a window: draw each changed frame's CPU side as a window would, at SCALE (1)
   quit                     make the app's wait return false
 `
 
@@ -516,6 +520,30 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		yes, err := media_matches(ui, rest)
 		if err != "" do return failed("%s", err), false
 		fmt.sbprintf(&b, `,"matches":%v`, yes)
+
+	case "perf":
+		switch {
+		case len(args) == 0:
+			write_perf(&b, ui)
+		case len(args) == 1 && args[0] == "reset":
+			perf_reset(ui)
+			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+		case len(args) >= 2 && len(args) <= 3 && args[0] == "frames" && args[1] == "on":
+			scale := 1.0
+			if len(args) == 3 {
+				ok: bool
+				scale, ok = strconv.parse_f64(args[2])
+				if !ok || !(scale > 0 && scale <= 8) do return failed("usage: perf frames on [SCALE] (0 < SCALE <= 8)"), false
+			}
+			if window_is_open(ui) do return failed("perf frames: the app has a window, whose frames are timed already"), false
+			perf_frames_on(ui, f32(scale))
+			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+		case len(args) == 2 && args[0] == "frames" && args[1] == "off":
+			perf_frames_off(ui)
+			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+		case:
+			return failed("usage: perf | perf reset | perf frames on [SCALE] | perf frames off"), false
+		}
 
 	case "quit":
 		ui.quit = true

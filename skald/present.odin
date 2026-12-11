@@ -1,5 +1,7 @@
 package skald
 
+import "core:time"
+
 // Draws the current frame on the window's GPU surface when it changed since
 // the one on screen, drawing again only where it changed (damage.odin).
 // Shared by the platforms (window.odin, web.odin), whose Window structs have
@@ -10,14 +12,19 @@ present_frame :: proc(ui: ^UI) {
 	if caret_tick(ui) do w.needs_redraw = true
 	if gpu_sync_atlas(&w.gpu, &ui.fonts) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
+	t := time.tick_now()
 	paint_tree(ui, w.scale, &ui.draw)
+	perf_add(&ui.perf, .Paint, t)
+	t = time.tick_now()
 	damage := draw_damage(&w.gpu.history, ui.draw[:], {w.gpu.config.width, w.gpu.config.height}, w.scale)
+	perf_add(&ui.perf, .Damage, t)
 	// A new frame that draws the same (a hover without hover styles, ...)
 	// leaves the screen as it is; one the screen must show again (exposed)
 	// shows the frame texture again.
 	if !damage.full && damage.count == 0 && !w.needs_redraw {
 		w.presented_frame = ui.frame
-	} else if gpu_present(&w.gpu, ui.draw[:], damage) {
+		ui.perf.skipped += 1
+	} else if gpu_present(&w.gpu, ui.draw[:], damage, &ui.perf) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
 	}

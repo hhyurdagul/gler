@@ -9,7 +9,7 @@ BUILD := build
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke web clean
+.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench web clean
 
 all: check test
 
@@ -76,6 +76,15 @@ smoke: counter todo widgets music
 	$(BUILD)/todo run examples/todo/smoke.txt --out screenshots/todo >/dev/null
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
+
+# A report, not a gate: the music example optimized (as in `release`) runs
+# examples/music/bench.txt without a window, drawing each frame's CPU side as
+# a window would (`perf frames on`); tools/bench.py prints the average µs per
+# stage and the counters of each scenario. Times vary from run to run.
+bench:
+	@mkdir -p $(BUILD)/bench
+	$(ODIN) build examples/music -out:$(BUILD)/bench/music $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
 # (?app=todo: todo.wasm, ?app=widgets: widgets.wasm, ?app=music: music.wasm).

@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:time"
 import raster "raster"
 import "vendor:wgpu"
 
@@ -705,10 +706,10 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 }
 
 // Draws one frame to the window surface, drawing again the part of the frame
-// texture `damage` covers. Returns false when the surface must be
-// reconfigured (the caller redraws next time).
+// texture `damage` covers, and times it into `perf`. Returns false when the
+// surface must be reconfigured (the caller redraws next time).
 @(private)
-gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage) -> bool {
+gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage, perf: ^Perf) -> bool {
 	// One frame in flight: Mailbox presents never block, so without this a
 	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
 	// than the GPU draws them and the screen falls behind. Waiting here lets
@@ -716,7 +717,9 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage) -> bool {
 	// frames themselves.
 	when ODIN_OS != .JS {
 		if g.has_in_flight {
+			waited := time.tick_now()
 			wgpu.DevicePoll(g.device, true, &g.in_flight)
+			perf_add(perf, .Wait, waited)
 			g.has_in_flight = false
 		}
 	}
@@ -739,8 +742,11 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage) -> bool {
 	defer wgpu.TextureRelease(st.texture)
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
+	t := time.tick_now()
 	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view, damage)
+	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
+	t = time.tick_now()
 	when ODIN_OS != .JS {
 		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})
 		g.has_in_flight = true
@@ -748,5 +754,7 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage) -> bool {
 		wgpu.QueueSubmit(g.queue, {cmd})
 	}
 	wgpu.SurfacePresent(g.surface)
+	perf_add(perf, .Submit, t)
+	perf_drawn(perf, &g.frame, {g.config.width, g.config.height})
 	return true
 }

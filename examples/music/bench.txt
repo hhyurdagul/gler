@@ -1,0 +1,1556 @@
+# Benchmark scenarios of the music player: `make bench` runs this file without
+# a window and prints the stage times and counters of each scenario as a table
+# (tools/bench.py). Every changed frame is also drawn as a window would draw
+# it at 1.8 px per CSS px (`perf frames on`). Each scenario ends with `perf`
+# then `perf reset`; the comment opening it names it.
+perf frames on 1.8
+
+# scenario startup: the first frames, at 931x1002
+size 931 1002
+perf
+perf reset
+
+# scenario to-library: open the library and a playlist in it
+click #nav-library
+click "#library-list .lib-3"
+perf
+perf reset
+
+# scenario equalizer: the clock runs 4.8 s in 8 ms steps on that page (animations)
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+clock step 8
+perf
+perf reset
+
+# scenario hover-rows: play, then the pointer moves down the rows and back
+click #play
+move 600 200
+move 600 213
+move 600 226
+move 600 239
+move 600 252
+move 600 265
+move 600 278
+move 600 291
+move 600 304
+move 600 317
+move 600 330
+move 600 343
+move 600 356
+move 600 369
+move 600 382
+move 600 395
+move 600 408
+move 600 421
+move 600 434
+move 600 447
+move 600 460
+move 600 473
+move 600 486
+move 600 499
+move 600 512
+move 600 525
+move 600 538
+move 600 551
+move 600 564
+move 600 577
+move 600 590
+move 600 603
+move 600 616
+move 600 629
+move 600 642
+move 600 655
+move 600 668
+move 600 681
+move 600 694
+move 600 707
+move 600 720
+move 600 733
+move 600 746
+move 600 759
+move 600 772
+move 600 785
+move 600 798
+move 600 811
+move 600 824
+move 600 837
+move 600 850
+move 600 863
+move 600 876
+move 600 889
+move 600 202
+move 600 215
+move 600 228
+move 600 241
+move 600 254
+move 600 267
+move 600 280
+move 600 293
+move 600 306
+move 600 319
+move 600 332
+move 600 345
+move 600 358
+move 600 371
+move 600 384
+move 600 397
+move 600 410
+move 600 423
+move 600 436
+move 600 449
+move 600 462
+move 600 475
+move 600 488
+move 600 501
+move 600 514
+move 600 527
+move 600 540
+move 600 553
+move 600 566
+move 600 579
+move 600 592
+move 600 605
+move 600 618
+move 600 631
+move 600 644
+move 600 657
+move 600 670
+move 600 683
+move 600 696
+move 600 709
+move 600 722
+move 600 735
+move 600 748
+move 600 761
+move 600 774
+move 600 787
+move 600 800
+move 600 813
+move 600 826
+move 600 839
+move 600 852
+move 600 865
+move 600 878
+move 600 891
+move 600 204
+move 600 217
+move 600 230
+move 600 243
+move 600 256
+move 600 269
+move 600 282
+move 600 295
+move 600 308
+move 600 321
+move 600 334
+move 600 347
+perf
+perf reset
+
+# scenario wheel-library: 200 wheel steps over the playlist
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+wheel 600 500 0 53
+perf
+perf reset
+
+# scenario navigate: home, search and library, again and again
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+click #nav-home
+click #nav-search
+click #nav-library
+perf
+perf reset
+
+# scenario search-typing: type into the search box and erase it, letter by letter
+click #nav-search
+focus #search-input
+type o
+type c
+type e
+type a
+type n
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type h
+type a
+type r
+type b
+type o
+type r
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type t
+type h
+type e
+key backspace
+key backspace
+key backspace
+type n
+type i
+type g
+type h
+type t
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type a
+key backspace
+type o
+type c
+type e
+type a
+type n
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type h
+type a
+type r
+type b
+type o
+type r
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type t
+type h
+type e
+key backspace
+key backspace
+key backspace
+type n
+type i
+type g
+type h
+type t
+key backspace
+key backspace
+key backspace
+key backspace
+key backspace
+type a
+key backspace
+perf
+perf reset
+
+# scenario resize-home: resize the window on the home page in 62 steps
+click #nav-home
+size 700 800
+size 707 803
+size 714 806
+size 721 809
+size 728 812
+size 735 815
+size 742 818
+size 749 821
+size 756 824
+size 763 827
+size 770 830
+size 777 833
+size 784 836
+size 791 839
+size 798 842
+size 805 845
+size 812 848
+size 819 851
+size 826 854
+size 833 857
+size 840 860
+size 847 863
+size 854 866
+size 861 869
+size 868 872
+size 875 875
+size 882 878
+size 889 881
+size 896 884
+size 903 887
+size 910 890
+size 917 893
+size 924 896
+size 931 899
+size 938 902
+size 945 905
+size 952 908
+size 959 911
+size 966 914
+size 973 917
+size 980 920
+size 987 923
+size 994 926
+size 1001 929
+size 1008 932
+size 1015 935
+size 1022 938
+size 1029 941
+size 1036 944
+size 1043 947
+size 1050 950
+size 1057 953
+size 1064 956
+size 1071 959
+size 1078 962
+size 1085 965
+size 1092 968
+size 1099 971
+size 1106 974
+size 1113 977
+perf
+perf reset
+
+# scenario album-hover: open an album and hover its rows
+size 931 1002
+click #album-2
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+hover #row-1
+hover #row-2
+hover #row-3
+hover #row-4
+hover #row-5
+hover #row-6
+hover #row-0
+perf
+perf reset
+
+# scenario wheel-home: wheel the home page down and up
+click #nav-home
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+wheel 600 500 0 -40
+perf
+perf reset

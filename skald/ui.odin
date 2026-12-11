@@ -119,6 +119,7 @@ UI :: struct {
 	anim_ms:        i64, // clock ms transitions and animations were last advanced at (transition_tick)
 	nodes_styled:   u64, // diagnostics: node styles computed so far, what the style stage cost (style_subtree); tests read it
 	cascades:       u64, // diagnostics: cascade runs so far (cascade_node: nodes, pseudo-elements, ancestors' custom properties); tests read it
+	perf:           Perf, // the frame profiler (perf.odin), read with the `perf` command
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
 	app:            rawptr, // `loop`'s copy of the app value
@@ -178,6 +179,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	if h <= 0 do h = 600
 	ui.size = {f32(w), f32(h)}
 	ui.media_system = DEFAULT_MEDIA_PREFS
+	ui.perf.since = time.tick_now()
 
 	ui.nodes = make_soa(#soa[dynamic]Node_Data, 0, 64)
 	ui.free_list = make([dynamic]u32)
@@ -238,6 +240,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
 	control_watch_stop(ui)
+	perf_frames_off(ui)
 	stop_recording(ui)
 	watch_destroy(ui)
 	window_close(ui)
@@ -298,6 +301,7 @@ destroy :: proc(ui: ^UI) {
 // runs when asked (`.Layout`) or when a new style changed something layout
 // reads.
 update :: proc(ui: ^UI) -> bool {
+	start := time.tick_now()
 	transition_tick(ui)
 	smooth_scroll_tick(ui)
 	tooltip_tick(ui)
@@ -317,6 +321,7 @@ update :: proc(ui: ^UI) -> bool {
 	// its ancestors (:focus, :focus-within), so the stages run once more.
 	if focus_fixup(ui) do update_stages(ui)
 	ui.frame += 1
+	perf_updated(ui, start)
 	return true
 }
 
@@ -325,17 +330,27 @@ update :: proc(ui: ^UI) -> bool {
 @(private)
 update_stages :: proc(ui: ^UI) {
 	ui.units.viewport = ui.size
+	t := time.tick_now()
+	restyled := true
 	if .Style in ui.dirty {
 		style_tree(ui)
 	} else if .Nodes in ui.dirty {
 		restyle_nodes(ui)
+	} else {
+		restyled = false
 	}
 	if ui.dirty & {.Style, .Nodes, .Layout} != {} do generate_content(ui)
+	if restyled {
+		perf_add(&ui.perf, .Style, t)
+		t = time.tick_now()
+	}
 	if .Layout in ui.dirty || ui.style_moved_layout || .Scroll in ui.dirty {
+		stage := Perf_Stage.Layout
 		if .Layout in ui.dirty || ui.style_moved_layout {
 			relayout(ui)
 		} else {
 			rescroll(ui)
+			stage = .Scroll
 		}
 		// Virtual lists build the rows that scrolled into view: style and
 		// lay them out too (again if that moved the view, a few times at most).
@@ -344,7 +359,9 @@ update_stages :: proc(ui: ^UI) {
 			restyle_nodes(ui)
 			generate_content(ui)
 			relayout(ui)
+			stage = .Layout
 		}
+		perf_add(&ui.perf, stage, t)
 	} else if ui.style_moved_ink {
 		ink_pass(ui, ui.root)
 	}

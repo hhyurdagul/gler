@@ -73,6 +73,7 @@ stylesheet hot reload (`build/release/`).
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
 | `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, in `build/release/` |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
+| `make bench` | A report, not a gate: builds the music example like `release` into `build/bench/`, runs `examples/music/bench.txt` without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints one table through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage. Times vary from run to run, counters do not; fails when a command fails |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
@@ -93,6 +94,11 @@ Keyboard and text: `focus SEL`, `type TEXT`, `key KEY...` (`key tab`,
 radio groups, tabs), `slide SEL VALUE` (sliders); `examples/todo/smoke.txt`
 and `examples/widgets/smoke.txt` use most of them.
 
+To see where an app's time goes, `ctl perf` (or `perf` in a commands file)
+replies the time per update and frame stage and the frame counters since
+the last `perf reset` (`docs/DRIVING.md`, Profiling); `make bench` tables
+the music example's scenarios.
+
 ## Layout
 
 - `skald/` public API and core stages, `window.odin` + `gpu_native.odin`
@@ -104,6 +110,8 @@ and `examples/widgets/smoke.txt` use most of them.
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
+- `tools/bench.py` turns the `perf` replies of a benchmark commands file
+  into the `make bench` table.
 - `assets/fonts/` bundled fonts, `assets/hyphen/` the US English
   hyphenation patterns (both embedded with `#load`).
 

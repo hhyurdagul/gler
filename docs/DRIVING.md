@@ -218,6 +218,9 @@ caused, so `diff` includes what the app changed in response.
 | `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
 | `media FEATURE VALUE` | as `media` | Emulates a preference, like devtools: `prefers-color-scheme` light/dark, `prefers-reduced-motion` and `prefers-reduced-transparency` no-preference/reduce, `prefers-contrast` no-preference/more/less/custom, `forced-colors` none/active, `hover` none/hover, `pointer` none/coarse/fine; VALUE `auto` returns to the system's. Matching rules restyle at once |
 | `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |
+| `perf` | `frame`, `perf` | Where the time of updates and frames went since the last reset, and what the frames did (see Profiling) |
+| `perf reset` | `frame` | Starts the times and counters over |
+| `perf frames on [SCALE]` \| `perf frames off` | `frame` | Without a window: each update that changes the frame also does a window frame's CPU side at SCALE px per CSS px (default 1), so `perf` times its paint, damage and encode stages; `on` first draws the current frame. Off by default; fails in an app with a window (its frames are timed anyway) |
 | `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not). Fails when the file could not be written or closed completely (a full disk), with the path and how many whole lines made it; `commands` counts only lines that were written |
@@ -455,6 +458,53 @@ over) show `animating` in `tree` (and `+animating` / `-animating` in diffs).
 
 Every reply that describes the UI carries `frame`. The frame advances
 whenever style, layout or paint is recomputed.
+
+### Profiling: `perf`
+
+Every app times its own work, always (a few clock reads per update and
+frame, nothing else), and `perf` reports it since the app started or the
+last `perf reset`:
+
+```text
+$ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
+...
+{"ok":true,"frame":5,"perf":{"since_ms":34.5,"frames_from":"windowless","scale":1.8,
+ "stages":{"update":{"calls":5,"avg_us":3597.99,"max_us":7052.84,"last_us":2493.28},
+  "style":{"calls":5,"avg_us":2602.36,"max_us":3909.58,"last_us":1752.46},...},
+ "counters":{"frames":5,"presented":3,"skipped":1,"partial":0,"drawn_px":7698240,"cascades":3327},
+ "gauges":{"nodes":467,"draw_cmds":916,"gpu_instances":759,...}}}
+```
+
+(The reply is one line; it is broken here to fit.)
+
+- `stages`: for each stage, how many times it ran (`calls`) and its average,
+  longest and last run in µs. `update` is a whole `update` that changed the
+  frame; inside it `style` (styles recomputed, with generated content),
+  `layout` (layout, with the rows virtual lists add as they scroll), `scroll`
+  (a scroll alone, boxes moved without a layout). A window frame:
+  `paint` (the draw list), `damage` (what changed since the frame on screen),
+  `encode` (the GPU instances and commands), `wait` (for the window's
+  previous frame still on the GPU; not in a browser, which paces frames
+  itself) and `submit` (handing the frame to the GPU and the screen). In a
+  browser, `skald.run("perf")` replies the same.
+- `counters`: `frames` (updates that changed the frame), `presented` (frames
+  drawn), `skipped` (frames that drew the same as the one on screen: nothing
+  to draw), `partial` (frames drawn again only where they changed),
+  `drawn_px` (the px those frames drew), `cascades` (style cascades run).
+- `gauges`, as things stand now: live `nodes`, the last frame's `draw_cmds`
+  and `gpu_instances`, laid-out text `lines`, and the text caches (`shapes`,
+  `text_breaks`, `text_break_bytes`, `glyphs`, `glyph_bytes`, `color_glyphs`,
+  `color_glyph_bytes`) and `images`.
+- `frames_from`: `window`, `windowless` (`perf frames on`) or `none` (no
+  frame stages run: an app without a window draws nothing), and `scale`, the
+  px per CSS px those frames have.
+
+Times are wall clock: they vary from run to run and machine to machine,
+while the counters and gauges of a run without a window are the same every
+time. To compare changes, time a fixed commands file without a window:
+`perf frames on 1.8` first, then each scenario followed by `perf` and `perf
+reset`, as `examples/music/bench.txt` does (`make bench` prints it as a
+table).
 
 ## Command files
 

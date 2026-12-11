@@ -107,6 +107,16 @@ Each stage runs only when it is dirty (`UI.dirty`):
   when they are the same; screenshots paint their own list at scale 1 and
   rasterize all of it.
 
+Every stage is timed, always (`UI.perf`, perf.odin): two monotonic clock
+reads around `update`, its style, layout and scroll stages, and a window
+frame's paint, damage, encode, wait and submit, summed per stage with frame
+counters (drawn, skipped, partial, px drawn, cascades); nothing allocates or
+formats until the `perf` command reads it (docs/DRIVING.md). Without a
+window, `perf frames on` runs a window frame's CPU side after each changed
+update through the window path's own procs (paint_tree, draw_damage,
+build_instances, draw_history_keep) on a `Gpu` without a device, so a
+commands file times frames headless (`make bench`).
+
 On a 2000-row list (6000 nodes, 800x600), a hover went from 8.6 ms to 0.1 ms
 per update, a transition frame from 10 ms to 0.01 ms, and a CPU render from
 15 ms to 7 ms (mostly rasterizing the canvas).
