@@ -156,6 +156,23 @@ scroll_to_moves_a_container :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 }
 
+// Overflow counts once the content's snapped edge passes the box's, as in
+// browsers: less than that is layout rounding, and the box neither scrolls
+// nor shows a bar. Past it, the whole fractional range scrolls.
+@(test)
+scroll_ignores_sub_pixel_overflow :: proc(t: ^testing.T) {
+	for c in ([]struct{width: string, scrolls: f32}{{"100.0001px", 0}, {"100.4px", 0}, {"100.7px", 0.7}}) {
+		ui := new_ui(fmt.tprintf(`#s {{ width: 100px; height: 50px; overflow: auto; flex-shrink: 0 }} #in {{ width: %s; height: 20px; flex-shrink: 0 }}`, c.width), {300, 300})
+		defer sk.destroy(ui)
+		s := sk.add(ui, sk.mount(ui, sk.col(id = "root")), sk.col(id = "s"))
+		sk.add(ui, s, sk.col(id = "in"))
+		sk.update(ui)
+		testing.expectf(t, sk.scroll_to(ui, s, {1000, 0}) == (c.scrolls > 0), "%s: scrolls", c.width)
+		got := sk.scroll_offset(ui, s).x
+		testing.expectf(t, abs(got - c.scrolls) < 1e-3, "%s: scrolled %v, want %v", c.width, got, c.scrolls)
+	}
+}
+
 @(test)
 scroll_extent_includes_descendant_overflow_and_absolute_boxes :: proc(t: ^testing.T) {
 	// A 400px box inside a 50px one inside the scroller: Chromium scrolls 300.

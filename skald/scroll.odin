@@ -192,9 +192,17 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 			case:                       far.x = pb.x + pad[3] + rows
 			}
 		}
-		limit := [2]f32{max(0, far.x + pad[1] - (pb.x + pb.w)), max(0, far.y + pad[2] - (pb.y + pb.h))}
-		if sign.x < 0 do limit.x = max(0, pb.x - (near.x - pad[3]))
-		if sign.y < 0 do limit.y = max(0, pb.y - (near.y - pad[0]))
+		// It overflows only when the content's edge, snapped to whole pixels,
+		// passes the padding box's snapped edge (browsers compare snapped
+		// scroll and client sizes): float error in the edges of deep
+		// descendants (6e-5 px on the music example's home page) must not
+		// make a box scroll, nor show a bar that moves nothing.
+		overflow :: proc(content, edge: f32) -> f32 {
+			return content - edge if math.round(content) > math.round(edge) else 0
+		}
+		limit := [2]f32{overflow(far.x + pad[1], pb.x + pb.w), overflow(far.y + pad[2], pb.y + pb.h)}
+		if sign.x < 0 do limit.x = overflow(pb.x, near.x - pad[3])
+		if sign.y < 0 do limit.y = overflow(pb.y, near.y - pad[0])
 		ui.nodes[i].scroll_max = limit
 		for axis in 0 ..< 2 do ui.nodes[i].scroll[axis] = clamp(ui.nodes[i].scroll[axis], 0, limit[axis])
 	} else {
