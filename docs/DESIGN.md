@@ -102,15 +102,14 @@ Each stage runs only when it is dirty (`UI.dirty`):
   each node's ink (its box, outline, overflowing text and children; a scroll
   container's is its own box), and paint skips subtrees whose ink misses the
   current clip. The window paints when the frame changed (or the compositor
-  asks) and skips the GPU when the new draw list is identical to the one on
-  screen; screenshots paint their own list at scale 1.
+  asks), compares the new draw list with the one in its frame texture, and
+  draws again only where they differ (Rendering: partial redraws), nothing
+  when they are the same; screenshots paint their own list at scale 1 and
+  rasterize all of it.
 
 On a 2000-row list (6000 nodes, 800x600), a hover went from 8.6 ms to 0.1 ms
 per update, a transition frame from 10 ms to 0.01 ms, and a CPU render from
-15 ms to 7 ms (mostly rasterizing the canvas). Damaged-region GPU redraws are
-not done: the surface's textures are not kept between frames, so they would
-need an offscreen copy per frame, which costs about what redrawing the culled
-list does.
+15 ms to 7 ms (mostly rasterizing the canvas).
 
 On 2500 nodes (100 cards of 6 rows of text, 1200x900): a text change that
 relayouts went from 6.8 ms to 1.3 ms per update with the segmentation cache,
@@ -161,7 +160,7 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   valid until it next changes (`strings.clone` to keep one).
 - **Public surface**: what apps call (constructors, node and input
   procedures, events) and what hosts and tests drive (`update`, `step_clock`,
-  `pointer_*`, `key_down`, `anim_next_ms`, `frame_hash`, `parse_tool_args`,
+  `pointer_*`, `key_down`, `anim_next_ms`, `parse_tool_args`,
   `render`, snapshots). Helpers of one stage (the property bit sets
   `prop_has`/`prop_incl`, `initial_style`, `is_known_property`, `a11y_diff`,
   tuning constants such as `SCROLLBAR_AUTO` or `GPU_KIND_*`) are
@@ -727,8 +726,8 @@ extra. The CPU draws a group into a transparent buffer per nesting depth
 and composites the drawn bounds (`raster.composite_group`, the W3C
 formulas); the GPU draws it into an offscreen texture per depth and
 composites it with one quad (kind 8), whose blend modes read a copy of the
-target under it (the frame itself goes offscreen when a blend mode reads
-it: a surface cannot be copied). A group's `filters` run before it
+target under it (the frame is drawn into a texture of its own, which can
+be copied, unlike a surface). A group's `filters` run before it
 composites, over its drawn bounds grown by their reach
 (`raster.filter_reach`): on the CPU in a float buffer
 (`raster.filter_region`), on the GPU as passes between four scratch
@@ -783,19 +782,56 @@ size. Outlines are border-only rects painted after the node's children.
   bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
-  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_stale`: it keys slots by mask address, which a new mask may reuse); a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
+  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. Present mode Mailbox when available (presenting
   never blocks, and a window the compositor hides still shows the latest
   frame once visible), else FIFO; frames are drawn only when something
-  changed. On the desktop one frame is in flight: `gpu_present` waits for
+  changed, and only where (partial redraws, below). On the desktop one frame is in flight: `gpu_present` waits for
   the previous submission first, so a burst of input (a touchpad, a
   free-spinning wheel) cannot queue frames faster than the GPU draws them;
   the input that arrives meanwhile goes into the next frame. A present that
   fails (the surface outdated, lost or timed out: it is configured again)
   leaves the frame unpresented, and `window_wait` then sleeps at most
   `PRESENT_RETRY_MS` instead of until the next event.
+- Partial redraws (`damage.odin`): the frame is drawn into a texture the
+  GPU keeps (`Gpu.main`), which a last pass draws onto the surface whole, so
+  each frame only has to draw what changed over the one before, on the
+  desktop and on the web alike (a canvas or swapchain texture may come back
+  empty; this one does not). Beside it the GPU keeps that frame's draw list
+  (`Draw_History`: the commands, copies of what they point to in the paint
+  arena, image versions) and, per command, `Draw_Info`: the window px it can
+  change (after its transform and clip, a pixel more for anti-aliasing,
+  spread by the filter reach of every group it is in), the clip and
+  transform it is drawn through, and for a group the box it composites
+  (what it draws plus its filters' reach) on its start, end and mask. A new
+  list is compared with it command by command (bytes, the data they point
+  to, the clip and transform in effect): the same start and end, then, when
+  both lists have as many commands (animations, hovers, a caret), the
+  commands that differ in place, else all in between. The damage is the
+  union of the px of the commands that differ, old and new, kept as up to
+  four disjoint rects (`MAX_DAMAGE_RECTS`; overlapping ones merge, one too
+  many merges the pair whose union adds least). A group changed in its
+  start, end or mask damages its whole box; one whose result depends on all
+  of its content (a mask, a child blending as a mask) gives every command in
+  it that box. A backdrop-filter that is drawn again reads what is under its
+  whole box, so the box joins the damage (until no other backdrop is
+  reached). The frame is drawn whole when the damage covers more than half
+  of it (`DAMAGE_FULL_SHARE`), when the texture is new (first frame, a new
+  size), when the surface was configured again (resize, an outdated or lost
+  surface), when the scale changed, and when the atlases were reset for
+  freed glyph masks (`gpu_sync_atlas`: a new mask at an old address would
+  compare equal). Otherwise `build_pass` leaves out every command whose px
+  miss the damage (a group as a whole, going on after its end with the
+  clip and transform there), clears the damage to the background with one
+  quad per rect, and the passes on the frame load it and draw each step once
+  per rect, scissored to it; group textures, filters and copies are not
+  scissored, so a group partly in the damage is drawn whole from what
+  reaches the damage. Nothing changed: no pass draws, the surface gets the
+  texture again only when it must be shown again (exposed). `render_gpu`
+  with a `Gpu_Session` draws frames the same way, on one GPU, which tests
+  compare to the bit with the frame drawn whole (`partial_test.odin`).
 - Polygons (clip-path shapes) send their edges as float texels, four per
   edge, 512 to an atlas row (as many rows as it takes, so a shape has no
   edge limit short of the atlas's size),
@@ -821,8 +857,8 @@ size. Outlines are border-only rects painted after the node's children.
 - Backgrounds (`background.odin`): each layer becomes a `Draw_Image`
   (repeating on its axes by wrapping the sample point) or a `Draw_Gradient`
   over its painting area. Gradient stops live in a per-paint arena
-  (`UI.paint_arena`, reset by `paint_tree`; the window's same-frame hash
-  covers them, as it does polygon edges and filters, which live there too,
+  (`UI.paint_arena`, reset by `paint_tree`; the window's frame comparison
+  compares them, as it does polygon edges and filters, which live there too,
   and an image's `version`, bumped when `add_image` replaces its pixels in
   place). The CPU evaluates t and the stops per pixel
   (`raster.fill_gradient`); the GPU draws one instance per band between
@@ -855,7 +891,8 @@ size. Outlines are border-only rects painted after the node's children.
   integrated; `High_Performance` = discrete), overridable with `--gpu
   low|high`. Skald never wakes the discrete GPU unless asked.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
-  `render` within 2 levels per channel.
+  `render` within 2 levels per channel. With a `Gpu_Session` it keeps its
+  GPU between calls and draws partial frames, as a window does.
 
 Native backends (Metal, D3D, Vulkan) can replace wgpu later behind the same
 draw list (`gpu.odin` is backend-independent).

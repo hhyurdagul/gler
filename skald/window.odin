@@ -20,7 +20,6 @@ Window :: struct {
 	scale:           f32,    // physical px per logical px
 	pixel_size:      [2]u32,
 	presented_frame: u64,
-	presented_hash:  u64, // of the draw list on screen: an identical one is not drawn again
 	needs_redraw:    bool,
 	shown:           bool,
 	wake_event:      u32,

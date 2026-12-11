@@ -435,49 +435,6 @@ flat_png :: proc(w, h: int, color: [4]u8) -> []byte {
 	return data
 }
 
-// The window skips a frame that hashes like the one it shows: the hash must
-// change with whatever the GPU reads, also what the draw list only points
-// to (an image's pixels replaced in place, polygon edges in the paint arena,
-// where the next paint puts the same addresses).
-@(test)
-frame_hash_follows_image_pixels_and_polygon_edges :: proc(t: ^testing.T) {
-	ui := new_ui(`
-:root { background: #fff }
-#root { align-items: flex-start }
-image { width: 20px; height: 10px }
-.p { width: 40px; height: 40px; background: #f00; clip-path: polygon(0 0, 100% 0, 100% 100%) }
-.q { clip-path: polygon(0 0, 100% 0, 0 100%) }
-.m { margin-left: 10px }
-`)
-	defer sk.destroy(ui)
-	testing.expect_value(t, sk.add_image(ui, "art", flat_png(20, 10, {255, 0, 0, 255})), "")
-	sk.mount(ui, sk.col(id = "root", children = {sk.image("art", id = "img"), sk.col(class = "p", id = "poly")}))
-	sk.update(ui)
-	base := sk.frame_hash(ui)
-	// A frame that draws the same is skipped.
-	testing.expect_value(t, sk.frame_hash(ui), base)
-
-	// Same size, other pixels.
-	testing.expect_value(t, sk.add_image(ui, "art", flat_png(20, 10, {0, 255, 0, 255})), "")
-	sk.update(ui)
-	recolored := sk.frame_hash(ui)
-	testing.expect(t, recolored != base)
-	testing.expect_value(t, sk.frame_hash(ui), recolored)
-
-	// Same number of points, another shape.
-	poly := sk.find(ui, "poly")
-	sk.set_class(ui, poly, "q", true)
-	sk.update(ui)
-	reshaped := sk.frame_hash(ui)
-	testing.expect(t, reshaped != recolored)
-
-	// Same shape, moved (the polygon is all that draws of the box).
-	sk.set_class(ui, poly, "q", false)
-	sk.set_class(ui, poly, "m", true)
-	sk.update(ui)
-	testing.expect(t, sk.frame_hash(ui) != recolored)
-}
-
 // Layers inside rounded and rotated clipping boxes are cut to the shape on
 // the GPU as on the CPU (a faded child, a relative one, a nested rounded
 // clip, a turned box with a layer in it).

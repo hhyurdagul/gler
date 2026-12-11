@@ -1,0 +1,390 @@
+package skald
+
+import "core:math"
+import "core:mem"
+import "core:slice"
+import raster "raster"
+
+// Partial redraws. The GPU keeps the frame it drew in a texture of its own
+// (gpu_wgpu.odin) and, beside it, the draw list of that frame: the commands,
+// copies of what they point to, and where each can change the window's pixels
+// (`Draw_Info`). The next frame's list is compared with it; the window px of
+// the commands that differ, old and new, are the damage, the only part of the
+// frame drawn again (over what the texture holds), from the commands that can
+// reach it. The texture then goes to the screen whole.
+
+// The most rects a frame's damage is kept in (disjoint): one more and the two
+// whose union adds the least area become that union.
+@(private)
+MAX_DAMAGE_RECTS :: 4
+
+// Damage covering more than this share of the window draws the whole frame:
+// it costs about the same, and needs neither the culling nor the clips.
+@(private)
+DAMAGE_FULL_SHARE :: 0.5
+
+// What a draw list command does beside its bytes: where it can change the
+// window, the data it points to, and the clip and transform it is drawn
+// through (the same command under another clip draws other pixels).
+// Compositing a group works pixel by pixel but for its filters, whose reach
+// spreads a change, backdrop-filters, which read their whole box
+// (draw_damage), and blending as a mask, which changes all the parent drew:
+// the change of a command in a group is its own px spread by that reach.
+@(private)
+Draw_Info :: struct {
+	// Window px (whole, within the window) whose pixels the command can
+	// change: what it draws, spread by the filters of the groups it is drawn
+	// in. A group's start, end and mask have all it composites (a mask that
+	// comes or goes changes all of it); a group blending as a mask has its
+	// parent's box too. Empty for state commands and for what draws nothing
+	// in the window.
+	bounds:  Rect,
+	data:    []byte, // what it points to (gradient stops, polygon edges, filters)
+	version: u32, // an image's version (`add_image` replaces pixels in place)
+	clip:    i32, // the Draw_Clip in effect (its index), -1 for none
+	xf:      i32, // the Draw_Transform in effect, -1 for none (identity)
+	end:     i32, // a Draw_Group: the index of its Draw_Group_End
+}
+
+// The part of the window a frame draws: all of it (`full`), or `count` rects
+// (window px, whole, disjoint); none when nothing changed. Rects covering
+// more than `limit` px make it all.
+@(private)
+Damage :: struct {
+	full:  bool,
+	count: int,
+	rects: [MAX_DAMAGE_RECTS + 1]Rect, // one spare for the rect being merged in
+	limit: f32,
+}
+
+// A backdrop-filter's box (window px, whole), the `at`th command.
+@(private)
+Backdrop_Box :: struct {
+	at:  int,
+	box: Rect,
+}
+
+// The frame in the GPU's frame texture, and the one being drawn.
+@(private)
+Draw_History :: struct {
+	draw:       [dynamic]Draw_Cmd, // its pointers are compared, never followed
+	info:       [dynamic]Draw_Info, // `data` copied into `arena`
+	arena:      mem.Dynamic_Arena,
+	size:       [2]u32,
+	scale:      f32,
+	valid:      bool, // false: the texture holds nothing usable (none drawn yet, a new surface, atlases reset)
+	// The frame being drawn: its commands' info and backdrop boxes, its size
+	// and scale; it becomes the history once it is drawn (draw_history_keep).
+	next:       [dynamic]Draw_Info,
+	backdrops:  [dynamic]Backdrop_Box,
+	next_size:  [2]u32,
+	next_scale: f32,
+}
+
+@(private)
+draw_history_init :: proc(h: ^Draw_History, allocator := context.allocator) {
+	h.draw = make([dynamic]Draw_Cmd, allocator)
+	h.info = make([dynamic]Draw_Info, allocator)
+	h.next = make([dynamic]Draw_Info, allocator)
+	h.backdrops = make([dynamic]Backdrop_Box, allocator)
+	mem.dynamic_arena_init(&h.arena, allocator, allocator)
+}
+
+@(private)
+draw_history_destroy :: proc(h: ^Draw_History) {
+	delete(h.draw)
+	delete(h.info)
+	delete(h.next)
+	delete(h.backdrops)
+	mem.dynamic_arena_destroy(&h.arena)
+	h^ = {}
+}
+
+// Where the frame `draw` (`size` px, at `scale`) differs from the one in the
+// history, which the GPU has in its frame texture. Fills the history's next
+// info, which `build_instances` culls by.
+@(private)
+draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32) -> Damage {
+	draw_info(draw, size, &h.next, &h.backdrops)
+	h.next_size, h.next_scale = size, scale
+	d: Damage
+	if !h.valid || h.size != size || h.scale != scale {
+		d.full = true
+		return d
+	}
+	d.limit = DAMAGE_FULL_SHARE * f32(size.x) * f32(size.y)
+	old, new := h.draw[:], draw
+	oi, ni := h.info[:], h.next[:]
+	n := min(len(old), len(new))
+	// Same start, same end (a command there also needs the same clip and
+	// transform: one in between may have changed them).
+	p := 0
+	for p < n && same_cmd(&old[p], &new[p], &oi[p], &ni[p]) do p += 1
+	s := 0
+	for s < n - p {
+		i, j := len(old) - 1 - s, len(new) - 1 - s
+		if !same_cmd(&old[i], &new[j], &oi[i], &ni[j]) || !same_state(old, &oi[i], new, &ni[j], p) do break
+		s += 1
+	}
+	if len(old) == len(new) {
+		// The same number of commands (an animation, a hover, a caret): the
+		// ones that differ in place.
+		for k in p ..< len(new) - s {
+			if d.full do return d
+			if same_cmd(&old[k], &new[k], &oi[k], &ni[k]) && same_state(old, &oi[k], new, &ni[k], p) do continue
+			damage_add(&d, oi[k].bounds)
+			damage_add(&d, ni[k].bounds)
+		}
+	} else {
+		for k in p ..< len(old) - s {
+			if d.full do return d
+			damage_add(&d, oi[k].bounds)
+		}
+		for k in p ..< len(new) - s {
+			if d.full do return d
+			damage_add(&d, ni[k].bounds)
+		}
+	}
+	// A backdrop-filter drawn again reads what is under its whole box: that
+	// must be drawn again too (what the texture holds there is the finished
+	// frame, the backdrop's own group and what is over it included).
+	grew := d.count > 0
+	for grew && !d.full {
+		grew = false
+		for b in h.backdrops do if damage_hits(&d, ni[b.at].bounds) && !damage_holds(&d, b.box) {
+			damage_add(&d, b.box)
+			grew = true
+		}
+	}
+	return d
+}
+
+// The frame `draw` was drawn into the frame texture: it is the history now
+// (its info computed by draw_damage, what it points to copied).
+@(private)
+draw_history_keep :: proc(h: ^Draw_History, draw: []Draw_Cmd) {
+	assert(len(h.next) == len(draw), "draw_damage was not run on this frame")
+	resize(&h.draw, len(draw))
+	copy(h.draw[:], draw)
+	h.info, h.next = h.next, h.info
+	mem.dynamic_arena_reset(&h.arena)
+	alloc := mem.dynamic_arena_allocator(&h.arena)
+	for &inf in h.info do if len(inf.data) > 0 {
+		owned := make([]byte, len(inf.data), alloc)
+		copy(owned, inf.data)
+		inf.data = owned
+	}
+	h.size, h.scale, h.valid = h.next_size, h.next_scale, true
+}
+
+// The info of each command of `draw` (into `out`), and the boxes of its
+// backdrop-filters. Groups as build_pass draws them: what is drawn grows the
+// open group's box, which its filters spread and the window cuts.
+@(private)
+draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, backdrops: ^[dynamic]Backdrop_Box) {
+	resize(out, len(draw))
+	clear(backdrops)
+	frame := Rect{0, 0, f32(size.x), f32(size.y)}
+	open := make([dynamic]Open_Group_Box, context.temp_allocator)
+	reach: [4]f32 // the open groups' filters' together
+	clip := frame
+	xf := raster.IDENTITY
+	clip_at, xf_at := i32(-1), i32(-1)
+	for cmd, k in draw {
+		inf := &out[k]
+		inf^ = {clip = clip_at, xf = xf_at, end = -1}
+		switch d in cmd {
+		case Draw_Clip:
+			c, _ := clip_of(d)
+			clip = intersect(frame, Rect{c.x, c.y, c.z - c.x, c.w - c.y})
+			clip_at = i32(k)
+			continue
+		case Draw_Transform:
+			xf, xf_at = d.m, i32(k)
+			continue
+		case Draw_Group:
+			r: [4]f32
+			if d.filters != nil {
+				inf.data = mem.ptr_to_bytes(d.filters)
+				r = raster.filter_reach(d.filters)
+			}
+			append(&open, Open_Group_Box{at = k, mask = -1, reach = r})
+			reach += r
+			continue
+		case Draw_Mask:
+			open[len(open) - 1].mask = k
+			continue
+		case Draw_Group_End:
+			g := pop(&open)
+			reach -= g.reach
+			b := g.box
+			if b.w > 0 do b = Rect{b.x - g.reach[0], b.y - g.reach[1], b.w + g.reach[0] + g.reach[2], b.h + g.reach[1] + g.reach[3]}
+			if raster.is_mask_op(draw[g.at].(Draw_Group).blend) && len(open) > 0 {
+				// It changes what is under it wherever its parent drew.
+				parent := open[len(open) - 1].box
+				if parent.w > 0 do b = parent if b.w <= 0 else union_rect(b, parent)
+			}
+			b = intersect(b, frame)
+			grow_box(open[:], b)
+			bounds := spread(b, reach, frame)
+			out[g.at].bounds, out[g.at].end = bounds, i32(k)
+			if g.mask >= 0 do out[g.mask].bounds = bounds
+			inf.bounds = bounds
+			continue
+		case Draw_Backdrop:
+			if d.filters != nil do inf.data = mem.ptr_to_bytes(d.filters)
+			own := cmd_bounds(cmd, xf, clip)
+			grow_box(open[:], own)
+			inf.bounds = spread(own, reach, frame)
+			if inf.bounds.w > 0 do append(backdrops, Backdrop_Box{at = k, box = spread(own, {}, frame)})
+			continue
+		case Draw_Gradient:
+			inf.data = slice.to_bytes(d.stops)
+		case Draw_Polygon:
+			inf.data = slice.to_bytes(d.edges)
+		case Draw_Image:
+			inf.version = d.image.version
+		case Draw_Rect, Draw_Glyph, Draw_Shadow:
+		}
+		own := cmd_bounds(cmd, xf, clip) // within the window: so is the clip
+		grow_box(open[:], own)
+		inf.bounds = spread(own, reach, frame)
+	}
+}
+
+// A group draw_info is in.
+@(private = "file")
+Open_Group_Box :: struct {
+	at:    int,
+	mask:  int, // its Draw_Mask, -1 for none
+	box:   Rect, // what is drawn in it, window px
+	reach: [4]f32, // its filters'
+}
+
+// What is drawn grows the innermost open group's box.
+@(private = "file")
+grow_box :: proc(open: []Open_Group_Box, r: Rect) {
+	if len(open) == 0 || r.w <= 0 || r.h <= 0 do return
+	top := &open[len(open) - 1]
+	top.box = r if top.box.w <= 0 else union_rect(top.box, r)
+}
+
+// `r` spread by `reach` (left, top, right, bottom) and a pixel more on each
+// side (anti-aliasing), within `frame` (whole px from 0), out to whole px.
+@(private = "file")
+spread :: proc(r: Rect, reach: [4]f32, frame: Rect) -> Rect {
+	if r.w <= 0 || r.h <= 0 do return {}
+	x0, y0 := max(r.x - reach[0] - 1, 0), max(r.y - reach[1] - 1, 0)
+	x1, y1 := min(r.x + r.w + reach[2] + 1, frame.w), min(r.y + r.h + reach[3] + 1, frame.h)
+	if x1 <= x0 || y1 <= y0 do return {}
+	// Not negative: truncation floors, and ceils with one more for a fraction.
+	fx0, fy0, fx1, fy1 := f32(int(x0)), f32(int(y0)), f32(int(x1)), f32(int(y1))
+	if fx1 < x1 do fx1 += 1
+	if fy1 < y1 do fy1 += 1
+	return Rect{fx0, fy0, fx1 - fx0, fy1 - fy0}
+}
+
+// The clip build_pass applies for `d`: its rect out to whole px (NO_CLIP when
+// it ends clipping), and `d` itself when it also clips by a shape.
+@(private)
+clip_of :: proc(d: Draw_Clip) -> ([4]f32, Draw_Clip) {
+	if !d.on do return NO_CLIP, {}
+	c := [4]f32{math.floor(d.rect.x), math.floor(d.rect.y), math.ceil(d.rect.x + d.rect.w), math.ceil(d.rect.y + d.rect.h)}
+	return c, d if d.shaped else {}
+}
+
+// Whether two commands draw the same: the same bytes (pointers into the paint
+// arena aside, whose contents are compared instead) and image versions.
+@(private = "file")
+same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
+	if ai.version != bi.version || len(ai.data) != len(bi.data) || (len(ai.data) > 0 && !slice.equal(ai.data, bi.data)) do return false
+	if mem.compare_ptrs(a, b, size_of(Draw_Cmd)) == 0 do return true
+	// The paint arena's addresses move when an earlier command takes more
+	// or less of it: compare without them.
+	pa, pb := a^, b^
+	#partial switch &d in pa {
+	case Draw_Gradient: d.stops = nil
+	case Draw_Polygon:  d.edges = nil
+	case Draw_Group:    d.filters = nil
+	case Draw_Backdrop: d.filters = nil
+	case:               return false
+	}
+	#partial switch &d in pb {
+	case Draw_Gradient: d.stops = nil
+	case Draw_Polygon:  d.edges = nil
+	case Draw_Group:    d.filters = nil
+	case Draw_Backdrop: d.filters = nil
+	case:               return false
+	}
+	return mem.compare_ptrs(&pa, &pb, size_of(Draw_Cmd)) == 0
+}
+
+// Whether two commands are drawn through the same clip and transform (the
+// first `same` commands of both lists are the same).
+@(private = "file")
+same_state :: proc(old: []Draw_Cmd, oi: ^Draw_Info, new: []Draw_Cmd, ni: ^Draw_Info, same: int) -> bool {
+	equal :: proc(old: []Draw_Cmd, i: i32, new: []Draw_Cmd, j: i32, same: int) -> bool {
+		if i == j && int(i) < same do return true // none, or the same one
+		if i < 0 || j < 0 do return false
+		return mem.compare_ptrs(&old[i], &new[j], size_of(Draw_Cmd)) == 0
+	}
+	return equal(old, oi.clip, new, ni.clip, same) && equal(old, oi.xf, new, ni.xf, same)
+}
+
+// Adds `r` (whole px) to the damage, keeping its rects disjoint and at most
+// MAX_DAMAGE_RECTS.
+@(private)
+damage_add :: proc(d: ^Damage, r: Rect) {
+	if d.full || r.w <= 0 || r.h <= 0 || damage_holds(d, r) do return
+	d.rects[d.count] = r
+	d.count += 1
+	for {
+		// Overlapping rects become their union (draws repeated per rect
+		// must not blend twice).
+		merged := false
+		outer: for i in 0 ..< d.count do for j in i + 1 ..< d.count {
+			if !overlaps(d.rects[i], d.rects[j]) do continue
+			d.rects[i] = union_rect(d.rects[i], d.rects[j])
+			d.rects[j] = d.rects[d.count - 1]
+			d.count -= 1
+			merged = true
+			break outer
+		}
+		if merged do continue
+		if d.count <= MAX_DAMAGE_RECTS do break
+		// Too many: the two whose union adds the least area.
+		bi, bj, best := 0, 1, f32(math.F32_MAX)
+		for i in 0 ..< d.count do for j in i + 1 ..< d.count {
+			a, b := d.rects[i], d.rects[j]
+			u := union_rect(a, b)
+			if cost := u.w * u.h - a.w * a.h - b.w * b.h; cost < best do bi, bj, best = i, j, cost
+		}
+		d.rects[bi] = union_rect(d.rects[bi], d.rects[bj])
+		d.rects[bj] = d.rects[d.count - 1]
+		d.count -= 1
+	}
+	area: f32
+	for q in d.rects[:d.count] do area += q.w * q.h
+	if area > d.limit do d.full = true
+}
+
+@(private = "file")
+overlaps :: proc(a, b: Rect) -> bool {
+	return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h
+}
+
+// Whether `r` reaches into the damage.
+@(private)
+damage_hits :: proc(d: ^Damage, r: Rect) -> bool {
+	if d.full do return r.w > 0 && r.h > 0
+	if r.w <= 0 || r.h <= 0 do return false
+	for q in d.rects[:d.count] do if overlaps(q, r) do return true
+	return false
+}
+
+// Whether one of the damage's rects holds all of `r`.
+@(private = "file")
+damage_holds :: proc(d: ^Damage, r: Rect) -> bool {
+	for q in d.rects[:d.count] do if r.x >= q.x && r.y >= q.y && r.x + r.w <= q.x + q.w && r.y + r.h <= q.y + q.h do return true
+	return false
+}

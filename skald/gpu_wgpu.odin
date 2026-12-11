@@ -20,12 +20,14 @@ UI_SHADER :: #load("shaders/ui.wgsl", string)
 GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
 
 // What the last frame did with textures: what it uploaded (glyph masks,
-// images; a frame that draws what the one before drew uploads nothing), and
-// how much memory the group textures it left alive take.
+// images; a frame that draws what the one before drew uploads nothing), how
+// much memory the group textures it left alive take, and how many px of the
+// frame it drew again (all of them, those that changed, or none).
 Gpu_Stats :: struct {
 	uploads:     int,
 	bytes:       int,
 	layer_bytes: int,
+	drawn_px:    int,
 }
 
 // A pass's globals (the target's size and corner) sit this many bytes apart
@@ -68,7 +70,8 @@ Gpu :: struct {
 	big_textures:  map[rawptr]Gpu_Big_Texture,
 	frame_no:      u64,
 	// Offscreen targets: one per group depth, as large as the biggest group
-	// there, the frame itself (when a blend mode or a backdrop reads it) and
+	// there, the frame itself (`main`, kept between frames: a frame draws
+	// again only what changed, `history`, then goes to the target whole) and
 	// the backdrop copy at the frame's size, four scratch textures for
 	// filters; `empty` binds group 1 for everything else, `transient` bind
 	// groups live for one frame.
@@ -80,6 +83,8 @@ Gpu :: struct {
 	transient:     [dynamic]wgpu.BindGroup,
 	layer_size:    [2]u32,
 	allocator:     runtime.Allocator,
+	history:       Draw_History,
+	atlas_epoch:   u64, // the glyph cache's `atlas_epoch` the atlases hold masks of
 	// The last window frame submitted (desktop): the next one waits for it.
 	in_flight:     wgpu.SubmissionIndex,
 	has_in_flight: bool,
@@ -213,6 +218,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.big_textures = make(map[rawptr]Gpu_Big_Texture, g.allocator)
 	g.layers = make([dynamic]Gpu_Layer, g.allocator)
 	g.transient = make([dynamic]wgpu.BindGroup, g.allocator)
+	draw_history_init(&g.history, g.allocator)
 	g.ready = true
 	return ""
 }
@@ -261,13 +267,14 @@ layer_alloc :: proc(need, frame: [2]u32) -> [2]u32 {
 	return {round(need.x, frame.x), round(need.y, frame.y)}
 }
 
-// Offscreen targets for a `size` frame: group textures holding `need[d]` px
-// at depth d + 1 (what the biggest group there covers), the frame texture
-// when `main`, the scratch textures when `scratch`. All go when the size
-// changes; group textures past the depth and GPU_IDLE_LAYERS go too, and
-// one is made again when it is too small or much larger than needed.
+// Offscreen targets for a `size` frame: the frame texture, group textures
+// holding `need[d]` px at depth d + 1 (what the biggest group there covers),
+// the backdrop copy when `copies` or groups need it, the scratch textures
+// when `scratch`. All go when the size changes; group textures past the
+// depth and GPU_IDLE_LAYERS go too, and one is made again when it is too
+// small or much larger than needed.
 @(private)
-gpu_layers :: proc(g: ^Gpu, size: [2]u32, need: [][2]u32, main, scratch: bool) {
+gpu_layers :: proc(g: ^Gpu, size: [2]u32, need: [][2]u32, copies, scratch: bool) {
 	if g.layer_size != size {
 		for &l in g.layers do gpu_release_layer(&l)
 		clear(&g.layers)
@@ -280,7 +287,7 @@ gpu_layers :: proc(g: ^Gpu, size: [2]u32, need: [][2]u32, main, scratch: bool) {
 		l := pop(&g.layers)
 		gpu_release_layer(&l)
 	}
-	if g.backdrop.texture == nil do g.backdrop = gpu_layer(g, size, {.TextureBinding, .CopyDst})
+	if (len(need) > 0 || copies || scratch) && g.backdrop.texture == nil do g.backdrop = gpu_layer(g, size, {.TextureBinding, .CopyDst})
 	usage := wgpu.TextureUsageFlags{.RenderAttachment, .TextureBinding, .CopySrc}
 	for len(g.layers) < len(need) do append(&g.layers, Gpu_Layer{})
 	for n, d in need {
@@ -292,9 +299,9 @@ gpu_layers :: proc(g: ^Gpu, size: [2]u32, need: [][2]u32, main, scratch: bool) {
 		l^ = gpu_layer(g, want, usage)
 		l.group = gpu_layer_group(g, l.view, g.backdrop.view)
 	}
-	if main && g.main.texture == nil {
+	if g.main.texture == nil {
 		g.main = gpu_layer(g, size, usage)
-		g.main.group = gpu_layer_group(g, g.main.view, g.backdrop.view)
+		g.main.group = gpu_layer_group(g, g.main.view, g.empty.view)
 	}
 	if scratch && g.scratch[0].texture == nil {
 		for &l in g.scratch do l = gpu_layer(g, size, {.RenderAttachment, .TextureBinding})
@@ -420,6 +427,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		delete(g.frame.big)
 		delete(g.layers)
 		delete(g.transient)
+		draw_history_destroy(&g.history)
 	}
 	if g.device != nil do wgpu.DeviceRelease(g.device)
 	if g.adapter != nil do wgpu.AdapterRelease(g.adapter)
@@ -432,10 +440,11 @@ gpu_destroy :: proc(g: ^Gpu) {
 // to be shown, so presenting never blocks and a window the compositor is not
 // showing (another workspace, scrolled away) still shows the latest frame
 // once visible. Skald draws only on change, so this costs nothing. FIFO
-// (always available) otherwise.
+// (always available) otherwise. The next frame is drawn whole.
 @(private)
 gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	if g.surface == nil || size.x == 0 || size.y == 0 do return
+	g.history.valid = false
 	mode := wgpu.PresentMode.Fifo
 	if caps, status := wgpu.SurfaceGetCapabilities(g.surface, g.adapter); status == .Success {
 		for m in caps.presentModes[:caps.presentModeCount] do if m == .Mailbox do mode = .Mailbox
@@ -464,14 +473,25 @@ Gpu_Target :: struct {
 	origin:  [2]u32,
 }
 
-// Uploads what the frame needs and records its draws into `view`.
+// Uploads what the frame needs and records its draws: the part of the frame
+// texture `damage` covers (all of it when the texture is new), then the
+// whole frame texture into `view`. The frame becomes the history the next
+// one's damage is found by (draw_damage, run on `draw` before).
 @(private)
-gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView) -> wgpu.CommandBuffer {
+gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView, damage: Damage) -> wgpu.CommandBuffer {
 	f := &g.frame
-	build_instances(draw, &g.atlas, &g.images, f, size)
+	dmg := damage
+	if g.main.texture == nil || g.layer_size != size do dmg.full = true // a new frame texture holds nothing yet
+	build_instances(draw, g.history.next[:], dmg, &g.atlas, &g.images, f, size)
 	validate_ops(f.ops[:], len(f.instances))
+	draw_history_keep(&g.history, draw)
 	g.stats = {}
 	g.frame_no += 1
+	if f.damage.full {
+		g.stats.drawn_px = int(size.x) * int(size.y)
+	} else {
+		for r in f.damage.rects[:f.damage.count] do g.stats.drawn_px += int(r.w) * int(r.h)
+	}
 	for u in f.uploads {
 		wgpu.QueueWriteTexture(
 			g.queue,
@@ -498,6 +518,16 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		g.stats.bytes += len(u.data) * 4
 	}
 	for b in f.big do gpu_big_texture(g, b.key, b.image)
+	// Images left out of a partial frame are still on it: their textures stay.
+	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw {
+		d, is_image := cmd.(Draw_Image)
+		if !is_image do continue
+		key := image_key(d.image)
+		if t, found := g.big_textures[key]; found {
+			t.used = g.frame_no
+			g.big_textures[key] = t
+		}
+	}
 	gpu_sweep_big_textures(g)
 
 	count := len(f.instances)
@@ -510,12 +540,11 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 	wgpu.QueueWriteBuffer(g.queue, g.instances, 0, raw_data(f.instances), uint(count * size_of(Gpu_Instance)))
 
 	// How big the group textures at each depth must be (the biggest group's
-	// box), how many passes there are (each has its own globals), whether
-	// filters run, and whether a step reads the frame itself: then the frame
-	// draws offscreen (a surface cannot be copied from).
+	// box), how many passes there are (each has its own globals), and
+	// whether filters run or a step copies a texture.
 	need := make([dynamic][2]u32, context.temp_allocator)
-	passes: u32 = 1 // the offscreen frame's last pass
-	reads_frame, filters := false, false
+	passes: u32 = 1 // the frame texture onto the target
+	copies, filters := false, false
 	for op in f.ops {
 		#partial switch op.kind {
 		case .Open:
@@ -527,7 +556,7 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 				n^ = {max(n.x, r[2] - r[0]), max(n.y, r[3] - r[1])}
 			}
 		case .Copy:
-			reads_frame ||= op.src.kind == .Frame
+			copies = true
 		case .Filter:
 			filters = true
 			passes += 1
@@ -540,7 +569,7 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
 		g.bind_group = gpu_bind_group(g, g.image_view)
 	}
-	if len(need) > 0 || reads_frame || filters || len(g.layers) > GPU_IDLE_LAYERS do gpu_layers(g, size, need[:], reads_frame, filters)
+	gpu_layers(g, size, need[:], copies, filters)
 
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
@@ -571,15 +600,14 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		wgpu.RenderPassEncoderEnd(pass)
 		wgpu.RenderPassEncoderRelease(pass)
 	}
-	// A step's texture (the frame: drawn offscreen when it is read).
-	tex :: proc(g: ^Gpu, regions: [][4]u32, r: Gpu_Ref, view: wgpu.TextureView, size: [2]u32, reads_frame: bool) -> Gpu_Target {
+	// A step's texture.
+	tex :: proc(g: ^Gpu, regions: [][4]u32, r: Gpu_Ref) -> Gpu_Target {
 		whole :: proc(l: ^Gpu_Layer) -> Gpu_Target {
 			return {view = l.view, texture = l.texture, layer = l, size = l.size}
 		}
 		switch r.kind {
 		case .Frame:
-			if reads_frame do return whole(&g.main)
-			return {view = view, size = size}
+			return whole(&g.main)
 		case .Layer:
 			t := whole(&g.layers[r.index - 1])
 			t.origin = {regions[r.region][0], regions[r.region][1]}
@@ -591,6 +619,17 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		}
 		return {}
 	}
+	// Instances first ..< first+count; on the frame, within the damage only.
+	draw_in :: proc(pass: wgpu.RenderPassEncoder, d: ^Damage, on_frame: bool, first, count: int) {
+		if d.full || !on_frame {
+			wgpu.RenderPassEncoderDraw(pass, 6, u32(count), 0, u32(first))
+			return
+		}
+		for r in d.rects[:d.count] {
+			wgpu.RenderPassEncoderSetScissorRect(pass, u32(r.x), u32(r.y), u32(r.w), u32(r.h))
+			wgpu.RenderPassEncoderDraw(pass, 6, u32(count), 0, u32(first))
+		}
+	}
 	// Group 1 with `a` and `b` (a layer's prebuilt one with the backdrop).
 	pair :: proc(g: ^Gpu, a, b: ^Gpu_Layer) -> wgpu.BindGroup {
 		if b == &g.backdrop && a.group != nil do return a.group
@@ -599,36 +638,38 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 		return bg
 	}
 	pass: wgpu.RenderPassEncoder
+	on_frame := false // the open pass draws on the frame
 	for op in f.ops {
 		switch op.kind {
 		case .Draw:
 			if op.image == 0 {
-				wgpu.RenderPassEncoderDraw(pass, 6, u32(op.count), 0, u32(op.first))
+				draw_in(pass, &f.damage, on_frame, op.first, op.count)
 				break
 			}
 			// An image with a texture of its own: group 0 with it as the images.
 			bg := gpu_bind_group(g, g.big_textures[f.big[op.image - 1].key].view)
 			append(&g.transient, bg)
 			wgpu.RenderPassEncoderSetBindGroup(pass, 0, bg, {g.pass_globals})
-			wgpu.RenderPassEncoderDraw(pass, 6, u32(op.count), 0, u32(op.first))
+			draw_in(pass, &f.damage, on_frame, op.first, op.count)
 			wgpu.RenderPassEncoderSetBindGroup(pass, 0, g.bind_group, {g.pass_globals})
 		case .Open:
-			t := tex(g, f.regions[:], op.dst, view, size, reads_frame)
-			clear := wgpu.Color{1, 1, 1, 1} if op.dst.kind == .Frame else {0, 0, 0, 0}
+			t := tex(g, f.regions[:], op.dst)
+			on_frame = op.dst.kind == .Frame
+			clear := wgpu.Color{1, 1, 1, 1} if on_frame else {0, 0, 0, 0}
 			pass = begin(g, encoder, t, .Clear if op.clear else .Load, clear, count, &slot)
 		case .Close:
 			end(pass)
 		case .Filter:
-			dst := tex(g, f.regions[:], op.dst, view, size, reads_frame)
-			src := tex(g, f.regions[:], op.src, view, size, reads_frame)
-			aux := tex(g, f.regions[:], op.aux, view, size, reads_frame)
+			dst := tex(g, f.regions[:], op.dst)
+			src := tex(g, f.regions[:], op.src)
+			aux := tex(g, f.regions[:], op.aux)
 			p := begin(g, encoder, dst, .Clear, {0, 0, 0, 0}, count, &slot)
 			wgpu.RenderPassEncoderSetPipeline(p, g.overwrite)
 			wgpu.RenderPassEncoderSetBindGroup(p, 1, pair(g, src.layer, aux.layer))
 			wgpu.RenderPassEncoderDraw(p, 6, 1, 0, u32(op.first))
 			end(p)
 		case .Copy:
-			from := tex(g, f.regions[:], op.src, view, size, reads_frame)
+			from := tex(g, f.regions[:], op.src)
 			// The part of the box the source texture covers (all of it,
 			// unless a group's box was drawn short).
 			b := op.bounds
@@ -643,21 +684,19 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 				)
 			}
 		case .Composite:
-			src := tex(g, f.regions[:], op.src, view, size, reads_frame)
+			src := tex(g, f.regions[:], op.src)
 			if op.blend != .Normal do wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, pair(g, src.layer, &g.backdrop))
-			wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(op.first))
+			draw_in(pass, &f.damage, on_frame, op.first, 1)
 			wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty.group)
 		}
 	}
-	if reads_frame {
-		// The frame, drawn offscreen, onto the target.
-		pass = begin(g, encoder, {view = view, size = size}, .Clear, {1, 1, 1, 1}, count, &slot)
-		wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.main.group)
-		wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
-		end(pass)
-	}
+	// The frame texture onto the target.
+	pass = begin(g, encoder, {view = view, size = size}, .Clear, {1, 1, 1, 1}, count, &slot)
+	wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.main.group)
+	wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
+	end(pass)
 	cmd := wgpu.CommandEncoderFinish(encoder, nil)
 	for bg in g.transient do wgpu.BindGroupRelease(bg)
 	clear(&g.transient)
@@ -665,10 +704,11 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 	return cmd
 }
 
-// Draws one frame to the window surface. Returns false when the surface must
-// be reconfigured (the caller redraws next time).
+// Draws one frame to the window surface, drawing again the part of the frame
+// texture `damage` covers. Returns false when the surface must be
+// reconfigured (the caller redraws next time).
 @(private)
-gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd) -> bool {
+gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage) -> bool {
 	// One frame in flight: Mailbox presents never block, so without this a
 	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
 	// than the GPU draws them and the screen falls behind. Waiting here lets
@@ -699,7 +739,7 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd) -> bool {
 	defer wgpu.TextureRelease(st.texture)
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
-	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view)
+	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view, damage)
 	defer wgpu.CommandBufferRelease(cmd)
 	when ODIN_OS != .JS {
 		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})

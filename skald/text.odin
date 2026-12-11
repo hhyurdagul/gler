@@ -65,9 +65,10 @@ Fonts :: struct {
 	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
 	solid:         []u8, // GLYPH_TILE² px of full ink: the mask of every tile that is all ink (paint.odin)
 	color_bytes:   int, // what `color_glyphs` holds, trimmed at COLOR_GLYPH_CACHE_BYTES
-	// Set when a mask or bitmap was freed: the GPU atlases key them by
-	// address, which a new one may reuse (present_frame resets them).
-	atlas_stale:   bool,
+	// Counts the trims that freed a mask or bitmap: the GPU atlases key them
+	// by address, which a new one may reuse (a GPU that saw another count
+	// resets them, gpu_sync_atlas).
+	atlas_epoch:   u64,
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds
@@ -185,7 +186,7 @@ glyph_cache_trim :: proc(ui: ^UI) {
 			f.glyph_bytes -= glyph_cost(g)
 			delete(g.alpha, ui.allocator)
 			delete_key(&f.glyphs, e.key)
-			f.atlas_stale = true
+			f.atlas_epoch += 1
 		}
 	}
 	if f.color_bytes > COLOR_GLYPH_CACHE_BYTES {
@@ -201,7 +202,7 @@ glyph_cache_trim :: proc(ui: ^UI) {
 				free(g.image, ui.allocator)
 			}
 			delete_key(&f.color_glyphs, e.key)
-			f.atlas_stale = true
+			f.atlas_epoch += 1
 		}
 	}
 }

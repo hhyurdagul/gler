@@ -93,7 +93,8 @@ Gpu_Big_Image :: struct {
 
 // Everything the backend needs to draw one frame: the instances, the steps
 // that draw them, the boxes of the group surfaces, the uploads for the
-// atlases and the images that get textures of their own.
+// atlases and the images that get textures of their own, and the part of
+// the frame they draw again (passes on the frame draw only within it).
 @(private)
 Gpu_Frame :: struct {
 	instances:     [dynamic]Gpu_Instance,
@@ -102,6 +103,7 @@ Gpu_Frame :: struct {
 	uploads:       [dynamic]Atlas_Upload,
 	image_uploads: [dynamic]Image_Upload,
 	big:           [dynamic]Gpu_Big_Image,
+	damage:        Damage,
 }
 
 // A step of a frame:
@@ -239,9 +241,13 @@ big_image :: proc(big: ^[dynamic]Gpu_Big_Image, key: rawptr, img: ^raster.Image)
 // left out (images never are: see ATLAS_IMAGE_SIDE), so the steps are always
 // whole: balanced passes ending with the composite of the frame
 // (`validate_ops`).
+// Unless `damage` is full, only the commands that reach into it (`info`,
+// draw_info) are drawn, over the frame as the last one left it, and the
+// damage is cleared to the background first; with no damage the frame stays.
 // The last instance composites a whole `size` frame drawn offscreen.
 @(private)
-build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, f: ^Gpu_Frame, size: [2]u32) {
+build_instances :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: Damage, atlas, images: ^Glyph_Atlas, f: ^Gpu_Frame, size: [2]u32) {
+	f.damage = damage
 	for attempt in 0 ..< 2 {
 		clear(&f.instances)
 		clear(&f.ops)
@@ -253,7 +259,7 @@ build_instances :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, f: ^Gpu_F
 			atlas_reset(atlas)
 			atlas_reset(images)
 		}
-		if build_pass(draw, atlas, images, f, size, attempt == 1) do return
+		if build_pass(draw, info, &f.damage, atlas, images, f, size, attempt == 1) do return
 	}
 }
 
@@ -383,7 +389,7 @@ filter_pass :: proc(fr: ^Gpu_Frame, box: [4]u32, mirror_edges: bool, p: Filter_P
 }
 
 @(private)
-build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, fr: ^Gpu_Frame, size: [2]u32, last: bool) -> bool {
+build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, images: ^Glyph_Atlas, fr: ^Gpu_Frame, size: [2]u32, last: bool) -> bool {
 	out, ops := &fr.instances, &fr.ops
 	uploads, image_uploads := &fr.uploads, &fr.image_uploads
 	clip := NO_CLIP
@@ -427,11 +433,30 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, fr: ^Gpu_Frame
 		b := &top.mask_bounds if top.masked else &top.bounds
 		b^ = r if b.w <= 0 else union_rect(b^, r)
 	}
+	frame := Rect{0, 0, f32(size.x), f32(size.y)}
+	partial := !damage.full
+	if partial && damage.count == 0 {
+		append(out, layer_instance(frame, {}, 1, .Normal))
+		return true
+	}
 	// Surfaces drawn into: the frame, then a group's (or mask's) per depth.
 	surfaces := make([dynamic]Gpu_Ref, context.temp_allocator)
 	append(&surfaces, Gpu_Ref{kind = .Frame})
 	append(&fr.regions, [4]u32{0, 0, size.x, size.y})
-	append(ops, Gpu_Op{kind = .Open, dst = {kind = .Frame}, clear = true})
+	append(ops, Gpu_Op{kind = .Open, dst = {kind = .Frame}, clear = !partial})
+	// Damage starts again from the background (the frame's clear color).
+	if partial do for r in damage.rects[:damage.count] {
+		append(out, Gpu_Instance {
+			rect = {r.x, r.y, r.w, r.h},
+			inner = {r.x, r.y, r.w, r.h},
+			fill = {1, 1, 1, 1},
+			clip = NO_CLIP,
+			kind = GPU_KIND_BOX,
+			xf = {1, 0, 0, 1},
+			clip_xf = {1, 0, 0, 1},
+			clip_shape = {0, 0, -1, -1},
+		})
+	}
 	push_surface :: proc(surfaces: ^[dynamic]Gpu_Ref, ops: ^[dynamic]Gpu_Op, regions: ^[dynamic][4]u32) -> Gpu_Ref {
 		append(regions, [4]u32{0, 0, 1, 1})
 		r := Gpu_Ref{kind = .Layer, index = u32(len(surfaces)), region = u32(len(regions) - 1)}
@@ -439,9 +464,26 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, fr: ^Gpu_Frame
 		append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Open, dst = r, clear = true})
 		return r
 	}
-	frame := Rect{0, 0, f32(size.x), f32(size.y)}
 	run := 0
-	for cmd in draw {
+	for i := 0; i < len(draw); i += 1 {
+		cmd := draw[i]
+		if partial {
+			// What cannot reach the damage is left out: a group as a whole,
+			// going on past its end with the clip and transform in effect there.
+			#partial switch _ in cmd {
+			case Draw_Clip, Draw_Transform, Draw_Mask, Draw_Group_End:
+			case Draw_Group:
+				if damage_hits(damage, info[i].bounds) do break
+				i = int(info[i].end)
+				clip, shaped = NO_CLIP, {}
+				if at := info[i].clip; at >= 0 do clip, shaped = clip_of(draw[at].(Draw_Clip))
+				xf = raster.IDENTITY
+				if at := info[i].xf; at >= 0 do xf = draw[at].(Draw_Transform).m
+				continue
+			case:
+				if !damage_hits(damage, info[i].bounds) do continue
+			}
+		}
 		from := len(out)
 		defer stamp(out, from, xf, &shaped)
 		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
@@ -555,12 +597,7 @@ build_pass :: proc(draw: []Draw_Cmd, atlas, images: ^Glyph_Atlas, fr: ^Gpu_Frame
 		case Draw_Transform:
 			xf = d.m
 		case Draw_Clip:
-			clip = NO_CLIP
-			shaped = {}
-			if d.on {
-				clip = {math.floor(d.rect.x), math.floor(d.rect.y), math.ceil(d.rect.x + d.rect.w), math.ceil(d.rect.y + d.rect.h)}
-				if d.shaped do shaped = d
-			}
+			clip, shaped = clip_of(d)
 		case Draw_Rect:
 			if d.rect.w <= 0 || d.rect.h <= 0 || d.opacity <= 0 do continue
 			box := raster.Box {

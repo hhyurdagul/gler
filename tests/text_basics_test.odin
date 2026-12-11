@@ -232,16 +232,17 @@ text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
 	set_size(ui, 0)
 	first := sk.render(ui)
 	defer raster.destroy_canvas(&first)
+	epoch := ui.fonts.atlas_epoch
 	evicted := false
 	for k in 1 ..< 30 { // a size is about 0.5 MB of masks: the budget is crossed within ten
 		set_size(ui, k)
 		sk.update(ui)
 		testing.expectf(t, ui.fonts.glyph_bytes <= sk.GLYPH_CACHE_BYTES, "size %d: %d bytes cached of %d", k, ui.fonts.glyph_bytes, sk.GLYPH_CACHE_BYTES)
-		evicted ||= ui.fonts.atlas_stale
+		evicted ||= ui.fonts.atlas_epoch != epoch
 		c := sk.render(ui)
 		raster.destroy_canvas(&c)
 	}
-	testing.expect(t, evicted, "freed masks reach the atlases (atlas_stale)")
+	testing.expect(t, evicted, "freed masks reach the atlases (atlas_epoch)")
 	// The count tracks what the map holds.
 	bytes := 0
 	for key, g in ui.fonts.glyphs do bytes += size_of(key) + size_of(g) + len(g.alpha)

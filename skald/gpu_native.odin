@@ -92,9 +92,11 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 }
 
 // Renders `draw` into an offscreen texture and reads it back as a canvas
-// (premultiplied RGBA). Used to check the GPU against the CPU rasterizer.
+// (premultiplied RGBA): the frame texture drawn again within `damage`
+// (draw_damage), as a window draws it. Used to check the GPU against the CPU
+// rasterizer, and partial frames against whole ones.
 @(private)
-gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
+gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, damage: Damage, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
 	target := wgpu.DeviceCreateTexture(g.device, &{
 		usage = {.RenderAttachment, .CopySrc},
 		dimension = ._2D,
@@ -111,7 +113,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
 	defer wgpu.BufferRelease(readback)
 
-	draw_cmd := gpu_encode(g, draw, size, view)
+	draw_cmd := gpu_encode(g, draw, size, view, damage)
 	defer wgpu.CommandBufferRelease(draw_cmd)
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
@@ -149,25 +151,45 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 	return canvas, true
 }
 
+// For tests of what a window draws frame after frame: a GPU kept between
+// `render_gpu` calls, which draws each frame over the one before, again
+// only where they differ, as a window does (`full`: the whole frame, the
+// reference a partial frame must equal). Free it with `end_gpu_session`.
+Gpu_Session :: struct {
+	gpu:  Gpu,
+	full: bool,
+}
+
+end_gpu_session :: proc(s: ^Gpu_Session) {
+	gpu_destroy(&s.gpu)
+}
+
 // Renders the current frame on the GPU without a window, for checks and
 // tests. Returns false when no GPU is available. The pixels are allocated
 // with `allocator` (`context.allocator` by default: the caller frees them).
 // With `frames` > 1 it draws the frame that often on the same device (as a
 // window repeating a frame would) and returns the last; `stats` gets what
-// that last one uploaded.
-render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: ^Gpu_Stats = nil) -> (raster.Canvas, bool) {
+// that last one uploaded and drew. Each call starts a GPU of its own, unless
+// it draws in `session` (started by the first call that does).
+render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: ^Gpu_Stats = nil, session: ^Gpu_Session = nil) -> (raster.Canvas, bool) {
 	update(ui)
 	caret_tick(ui)
-	g: Gpu
-	if gpu_start(&g, ui.config.gpu, nil, nil, context.temp_allocator) != "" do return {}, false
-	defer gpu_destroy(&g)
+	own: Gpu
+	g := &own
+	if session != nil do g = &session.gpu
+	if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
+	defer if session == nil do gpu_destroy(g)
+	gpu_sync_atlas(g, &ui.fonts)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
+	size := [2]u32{u32(ui.size.x), u32(ui.size.y)}
 	canvas: raster.Canvas
 	ok: bool
 	for _ in 0 ..< max(frames, 1) {
 		raster.destroy_canvas(&canvas, allocator)
-		canvas, ok = gpu_read_pixels(&g, draw[:], {u32(ui.size.x), u32(ui.size.y)}, allocator)
+		damage := draw_damage(&g.history, draw[:], size, 1)
+		if session != nil && session.full do damage.full = true
+		canvas, ok = gpu_read_pixels(g, draw[:], size, damage, allocator)
 		if !ok do return {}, false
 	}
 	if stats != nil do stats^ = g.stats
