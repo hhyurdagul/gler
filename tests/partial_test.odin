@@ -330,6 +330,29 @@ SCENES := []Scene {
 		},
 	},
 	{
+		// A lopsided scale stretches the anti-aliasing ramp of the squeezed
+		// box's long edges over several px: they are damage too.
+		name = "lopsided scale",
+		css = `
+:root { background: #fff }
+#root { padding: 20px; gap: 14px; align-items: flex-start }
+#bar { width: 200px; height: 40px; background: #36c; transform-origin: 0 0; transform: scaleX(0.015) }
+#bar.b { transform: scaleX(0.03) }
+#flat { width: 120px; height: 60px; background: #c33; border-radius: 6px; scale: 1 0.02 }
+#flat.b { background: #3a3 }
+`,
+		size = {260, 160},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "bar"), sk.col(id = "flat")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {toggle(ui, "bar", "b")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "bar", "b")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
+		},
+	},
+	{
 		name = "resize",
 		css = `
 :root { background: #fff }

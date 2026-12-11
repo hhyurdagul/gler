@@ -802,10 +802,12 @@ size. Outlines are border-only rects painted after the node's children.
   empty; this one does not). Beside it the GPU keeps that frame's draw list
   (`Draw_History`: the commands, copies of what they point to in the paint
   arena, image versions) and, per command, `Draw_Info`: the window px it can
-  change (after its transform and clip, a pixel more for anti-aliasing,
-  spread by the filter reach of every group it is in), the clip and
-  transform it is drawn through, and for a group the box it composites
-  (what it draws plus its filters' reach) on its start, end and mask. A new
+  change (after its transform and clip, a pixel more for anti-aliasing and,
+  under a transform, the whole quad the GPU draws for it, which a lopsided
+  scale stretches by several px; spread by the filter reach of every group
+  it is in), the clip and transform it is drawn through, and for a group the
+  box it composites (what it draws plus its filters' reach) on its start,
+  end and mask. A new
   list is compared with it command by command (bytes, the data they point
   to, the clip and transform in effect): the same start and end, then, when
   both lists have as many commands (animations, hovers, a caret), the
@@ -813,9 +815,10 @@ size. Outlines are border-only rects painted after the node's children.
   union of the px of the commands that differ, old and new, kept as up to
   four disjoint rects (`MAX_DAMAGE_RECTS`; overlapping ones merge, one too
   many merges the pair whose union adds least). A group changed in its
-  start, end or mask damages its whole box; one whose result depends on all
-  of its content (a mask, a child blending as a mask) gives every command in
-  it that box. A backdrop-filter that is drawn again reads what is under its
+  start, end or mask damages its whole box (a child that blends as a mask:
+  also what its parent drew so far, which it changes); a change inside a
+  group damages its own px only, spread by the reach of the filters around
+  it. A backdrop-filter that is drawn again reads what is under its
   whole box, so the box joins the damage (until no other backdrop is
   reached). The frame is drawn whole when the damage covers more than half
   of it (`DAMAGE_FULL_SHARE`), when the texture is new (first frame, a new
