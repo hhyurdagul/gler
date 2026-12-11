@@ -19,6 +19,7 @@ STYLE :: #load("music.css", string)
 // or tile) carry an index as `ev.action.data`, noted per message.
 Msg :: enum {
 	Tick,          // the progress timer
+	Audio_Rest,    // a pause has faded out: the audio device may stop
 	Nav_Home,
 	Nav_Library,
 	Nav_Search,
@@ -58,6 +59,7 @@ REPEAT_LABELS := [Repeat_Mode]string{.Off = "Repeat", .All = "Repeat: all", .One
 
 SEEK_STEP_MS :: 5000
 TICK_MS :: 250
+AUDIO_REST_MS :: 500 // from a pause to stopping the audio device (the fade is shorter)
 
 // Actions that Space does not trigger: a focused track row, card or nav item
 // hears Space as play/pause, as in desktop players (Enter still opens or
@@ -80,6 +82,7 @@ App :: struct {
 	pos_ms:      i64, // position at `anchor` (clock ms) while playing, else the position
 	anchor:      i64,
 	timer:       sk.Timer,
+	rest:        sk.Timer, // stops the audio device some time after a pause; 0 = none
 	shuffle:     bool,
 	repeat:      Repeat_Mode,
 	volume:      f64, // 0..100, what the slider shows when not muted
@@ -152,8 +155,8 @@ main :: proc() {
 	start_queue(&app, album_tracks(0), 0, play = false)
 
 	// Real sound only for a window: command runs and headless apps stay
-	// silent (their clock is paused anyway).
-	if sk.window_is_open(ui) do audio_open()
+	// silent (their clock is paused anyway). The first play opens the device.
+	if sk.window_is_open(ui) do audio_enable()
 	audio_set_volume(f32(app.volume / 100))
 
 	sk.loop(ui, app, handle)
@@ -392,6 +395,9 @@ on_action :: proc(app: ^App, msg: Msg, data: int) {
 	switch msg {
 	case .Tick:
 		tick(app)
+	case .Audio_Rest:
+		app.rest = 0
+		audio_rest()
 	case .Nav_Home:
 		show_page(app, .Home)
 	case .Nav_Library:
@@ -652,10 +658,13 @@ set_playing :: proc(app: ^App, on: bool) {
 		tr := catalog.tracks[app.track]
 		audio_load(tr.seed, tr.secs, app.pos_ms)
 		app.timer = sk.every(ui, TICK_MS, Msg.Tick)
+		sk.stop_timer(ui, app.rest)
+		app.rest = 0
 	} else if !on && app.playing {
 		app.pos_ms = position(app)
 		sk.stop_timer(ui, app.timer)
 		app.timer = 0
+		if audio_running() do app.rest = sk.after(ui, AUDIO_REST_MS, Msg.Audio_Rest)
 	}
 	app.playing = on
 	audio_set_playing(on)
