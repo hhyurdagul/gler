@@ -41,15 +41,22 @@ window_open :: proc(ui: ^UI) -> string {
 	SDL.SetHint(SDL.HINT_VIDEO_DRIVER, "wayland,x11,cocoa,windows")
 	// On a compositor without server-side decorations (niri, GNOME) SDL
 	// manages every window through libdecor, and shows one by waiting for its
-	// first configure in the plugin's dispatch, without a timeout. libdecor's
-	// GTK plugin can poll for that event after another thread (Mesa's present
-	// queue, SDL's cursor thread) has already read it off the connection: the
-	// window never showed and the app hung at start, about one launch in five
-	// on niri. Without GTK, SDL starts libdecor's Cairo plugin, which takes
-	// events already read first. Skald uses nothing else of SDL's GTK side.
-	// (SDL 3.4 ignores SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR.)
+	// first configure inside libdecor's dispatch, without a timeout. With
+	// libdecor's GTK plugin that wait sometimes never returned on niri, about
+	// one launch in five (the main thread in poll() under
+	// libdecor_plugin_gtk_dispatch: no window, no reply on the control
+	// socket; why is not known), and starting GTK took over 100 ms. Without
+	// GTK, SDL starts libdecor off the main thread, where the GTK plugin
+	// refuses to run, and libdecor takes its Cairo plugin or its built-in one
+	// (window_linux.odin): no hang in 80 launches. Skald uses nothing else of
+	// SDL's GTK side. (SDL_VIDEO_WAYLAND_ALLOW_LIBDECOR only counts in SDL
+	// builds that load libdecor at run time; one linked against it, as on
+	// NixOS, ignores the hint.)
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
-	if !SDL.Init({.VIDEO}) do return fmt.tprintf("SDL_Init: %s", SDL.GetError())
+	decor := window_decor_begin(ui.config.titlebar != .System)
+	started := SDL.Init({.VIDEO})
+	window_decor_end(decor)
+	if !started do return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
 	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}
 	if ui.config.titlebar != .System do flags += {.BORDERLESS}
@@ -58,6 +65,20 @@ window_open :: proc(ui: ^UI) -> string {
 	// Borderless: our bar moves the window, our edges resize it.
 	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.handle, window_hit_test, ui)
 	w.wake_event = SDL.RegisterEvents(1)
+	// On Wayland a window has nothing on screen before its first frame, and
+	// the compositor says which size and scale it gets only once the window
+	// asks to be shown (a tiling one rarely gives the size asked for). So the
+	// handshake comes first: the app's first layout and frame are then the
+	// final ones, and the swapchain is made once, at that size. (Drawing a
+	// frame first cost a layout, a frame and a swapchain at the size asked
+	// for, none of which was ever shown: SDL detaches the surface's buffer
+	// before it gives the surface its role.) Elsewhere showing a window maps
+	// it at once, empty, so there the first frame is drawn before it shows
+	// (window_present).
+	if SDL.GetCurrentVideoDriver() == "wayland" {
+		SDL.ShowWindow(w.handle)
+		w.shown = true
+	}
 
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
@@ -98,20 +119,23 @@ window_sync_size :: proc(ui: ^UI) {
 	lw, lh, pw, ph: i32
 	SDL.GetWindowSize(w.handle, &lw, &lh)
 	SDL.GetWindowSizeInPixels(w.handle, &pw, &ph)
-	w.scale = SDL.GetWindowPixelDensity(w.handle)
-	if w.scale <= 0 do w.scale = 1
+	scale := SDL.GetWindowPixelDensity(w.handle)
+	if scale <= 0 do scale = 1
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
 	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
 	}
+	// One change can come as several events (resized, pixel size, display
+	// scale): only the first has anything to draw again.
 	pixels := [2]u32{u32(pw), u32(ph)}
+	if pixels != w.pixel_size || scale != w.scale do w.needs_redraw = true
+	w.scale = scale
 	if pixels != w.pixel_size {
 		w.pixel_size = pixels
 		gpu_configure(&w.gpu, w.pixel_size)
 	}
 	set_window_size(ui, {f32(lw), f32(lh)})
 	media_sync(ui) // the pixel density may have changed alone
-	w.needs_redraw = true
 }
 
 // Reads the system's light or dark theme (prefers-color-scheme).

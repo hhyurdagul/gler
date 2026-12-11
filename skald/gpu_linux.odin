@@ -7,18 +7,21 @@ import "core:strings"
 
 // Creating a Vulkan instance loads every installed driver, and loading a
 // discrete GPU's driver (NVIDIA, a hybrid laptop's AMD card) wakes that GPU
-// from runtime suspend: about 2 s. For Gpu_Preference.Low_Power the loader
-// is limited to the driver of the GPU that drives the display (`boot_vga`).
+// from runtime suspend: about 2 s. The software driver (lavapipe) brings
+// LLVM with it: 25 MB resident. For Gpu_Preference.Low_Power the loader is
+// limited to the driver of the GPU that drives the display (`boot_vga`).
 
 @(private = "file")
 DRIVER_SELECT :: "VK_LOADER_DRIVERS_SELECT"
 
 // Limits the Vulkan loader's drivers until `gpu_unlimit_drivers`. Changes
-// nothing and returns false when the user already chose drivers through the
-// loader's variables, or the display GPU is not Intel or AMD.
+// nothing and returns false when the user chose the drivers through the
+// loader's variables, or the display GPU is not Intel or AMD. Drivers the
+// user only disabled (VK_LOADER_DRIVERS_DISABLE, e.g. `*nvidia*` to keep a
+// discrete GPU asleep) stay disabled: the loader applies both filters.
 @(private)
 gpu_limit_drivers :: proc() -> bool {
-	for name in ([]string{DRIVER_SELECT, "VK_LOADER_DRIVERS_DISABLE", "VK_DRIVER_FILES", "VK_ICD_FILENAMES"}) {
+	for name in ([]string{DRIVER_SELECT, "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"}) {
 		if _, set := os.lookup_env(name, context.temp_allocator); set do return false
 	}
 	for card in 0 ..< 16 {

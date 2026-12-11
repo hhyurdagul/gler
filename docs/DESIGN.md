@@ -886,10 +886,28 @@ size. Outlines are border-only rects painted after the node's children.
 - Startup: wgpu starts with Vulkan/Metal/D3D12 and falls back to OpenGL
   alone, last: starting the GL backend (EGL) wakes a sleeping discrete GPU on
   hybrid laptops (~2 s). Creating a Vulkan instance loads every installed
-  driver, which wakes it too, so with `Low_Power` on Linux Skald sets
+  driver, which wakes it too and brings in the software driver's LLVM (25 MB
+  resident, 30 ms), so with `Low_Power` on Linux Skald sets
   `VK_LOADER_DRIVERS_SELECT` to the display GPU's driver (`boot_vga`: Intel
-  or AMD) while the instance is created, unless the user set the loader's
-  variables. A window is ready ~60–90 ms after exec.
+  or AMD) while the instance is created, unless the user chose the drivers
+  through the loader's variables (`VK_LOADER_DRIVERS_SELECT`,
+  `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`); drivers the
+  user only disabled (`VK_LOADER_DRIVERS_DISABLE`) stay disabled. On Wayland
+  the window asks to be shown before anything is drawn (nothing is on screen
+  until its first frame), so the size and scale the compositor gives it are
+  known before the app's first layout and one frame is drawn; elsewhere the
+  first frame is drawn before the window is mapped, so it never shows empty.
+  On a compositor without server-side decorations SDL manages every window
+  through libdecor: a borderless window (Skald's title bar, or none) makes
+  it run its built-in plugin, which draws and loads nothing; `titlebar =
+  .System` gets its Cairo frame. Its GTK plugin is never used (100 ms more,
+  and its wait for the first configure hung one launch in five on niri),
+  and what libdecor prints about plugins while SDL starts is kept off stderr
+  (`window_linux.odin`). From `main` to the first frame on screen the music
+  example takes about 75 ms (a Meteor Lake laptop, niri, Mesa): fonts 3, SDL
+  7, the GPU 35 (instance 6, adapter 4, device 16, shader and pipelines 7),
+  the app's tree and stylesheet 10, the first update and paint 3, encoding
+  the first frame 3 and submitting it 12 (one kernel call).
 - GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
   integrated; `High_Performance` = discrete), overridable with `--gpu
   low|high`. Skald never wakes the discrete GPU unless asked.
