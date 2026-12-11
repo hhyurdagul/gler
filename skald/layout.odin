@@ -35,12 +35,65 @@ layout_tree :: proc(ui: ^UI) {
 @(private)
 INK_SLACK :: 2
 
-// Bounds of all that node `i` and its descendants may paint, for culling:
-// its border box grown by its outline, text that overflows its content box,
-// and its children's ink. A scroll container clips its children, so its ink
-// is its own; layers (positioned boxes) paint on their own and are left out.
+// Bounds of all that node `i` and its descendants may paint, for culling
+// (paint, and hit testing: they hold the boxes too): its border box grown
+// by its outline, text that overflows its content box, and its children's
+// ink. A scroll container clips its children, so its ink is its own; layers
+// (positioned boxes) paint on their own and are left out. `ink_pass` sets
+// it for `i`'s whole subtree, children first.
 @(private)
 ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
+	if ui.nodes[i].style.display != .None {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do ink_pass(ui, c)
+	}
+	return ink_node(ui, i)
+}
+
+// The most nodes `ink_update` takes one by one: past it, the whole tree's
+// ink is computed.
+@(private)
+INK_NODES_MAX :: 32
+
+// Node `i`'s style changed how far it paints but not its layout (a shadow,
+// an outline, a transform, whether it is a layer): its ink is computed
+// again when the update's stages end (`ink_update`), unless layout runs.
+@(private)
+ink_moved :: proc(ui: ^UI, i: u32) {
+	if len(ui.ink_nodes) <= INK_NODES_MAX do append(&ui.ink_nodes, i)
+}
+
+// Ink again for the nodes `ink_moved` noted: each one's own, then its
+// ancestors' for as long as theirs change with it (its parent's always: a
+// box that became a layer, or stopped being one, leaves or joins it).
+@(private)
+ink_update :: proc(ui: ^UI) {
+	if len(ui.ink_nodes) > INK_NODES_MAX {
+		ink_pass(ui, ui.root)
+		return
+	}
+	for i in ui.ink_nodes {
+		if ui.nodes[i].parent == 0 && i != ui.root do continue // removed since
+		for n := i; n != 0; n = ui.nodes[n].parent {
+			was := ui.nodes[n].ink
+			if ink_node(ui, n) == was && n != i do break
+		}
+	}
+	when CHECKED {
+		// A pass over the whole tree changes nothing more (compared as bits:
+		// an ink that overflowed to NaN is still the same ink).
+		kept := make([]Rect, len(ui.nodes), context.temp_allocator)
+		for k in 1 ..< len(ui.nodes) do kept[k] = ui.nodes[k].ink
+		ink_pass(ui, ui.root)
+		for k in 1 ..< len(ui.nodes) {
+			now := ui.nodes[k].ink
+			assert(transmute([4]u32)now == transmute([4]u32)kept[k], "skald: ink_update left a node's ink other than a whole pass gives")
+		}
+	}
+}
+
+// Node `i`'s ink from its box and style and its children's ink as it stands.
+@(private)
+ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 	n := &ui.nodes[i]
 	s := &n.style
 	if s.display == .None {
@@ -85,17 +138,15 @@ ink_pass :: proc(ui: ^UI, i: u32) -> Rect {
 		if over.x > 0 do x0, x1 = x0 - over.x, x1 + over.x
 		if over.y > 0 do y0, y1 = y0 - over.y, y1 + over.y
 	}
-	clipped := clips(ui, i)
-	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		ci := ink_pass(ui, c)
-		if clipped || is_layer(ui, c) || ci.w <= 0 do continue
+	if !clips(ui, i) do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		ci := ui.nodes[c].ink
+		if is_layer(ui, c) || ci.w <= 0 do continue
 		x0, y0 = min(x0, ci.x), min(y0, ci.y)
 		x1, y1 = max(x1, ci.x + ci.w), max(y1, ci.y + ci.h)
 	}
-	n = &ui.nodes[i]
 	n.ink = {x0, y0, x1 - x0, y1 - y0}
 	// A transform moves all of it (in the parent's space).
-	if is_transformed(&n.style) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
+	if is_transformed(s) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
 	return n.ink
 }
 

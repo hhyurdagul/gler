@@ -114,7 +114,9 @@ Each stage runs only when it is dirty (`UI.dirty`):
 - **Paint** builds the draw list from the visible part only: layout records
   each node's ink (its box, outline, overflowing text and children; a scroll
   container's is its own box), and paint skips subtrees whose ink misses the
-  current clip. The window paints when the frame changed (or the compositor
+  current clip; hit testing skips the ones whose ink misses the point (the
+  ink holds every box in the subtree's flow). The window paints when the
+  frame changed (or the compositor
   asks), compares the new draw list with the one in its frame texture, and
   draws again only where they differ (Rendering: partial redraws), nothing
   when they are the same; screenshots paint their own list at scale 1 and
@@ -434,14 +436,21 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   testing, which is what lets a fixed dropdown escape a scroll container.
   Stacking contexts nest (CSS 2.1 Appendix E): `scope_layers` lists a
   context's layers (positioned descendants and child contexts up to the next
-  context) by z-index; paint and hit testing walk the same order.
+  context) by z-index; paint and hit testing walk the same order. Whether a
+  node is a context, a layer, or not displayed is asked of every node by
+  every paint and hit test, so it is kept as flags beside the style
+  (`stacking_sync`, called where a node's style is stored); tests and
+  `-debug` builds check the flags against the styles as they walk.
 - **Transforms** (`transform.odin`): a node's matrix (`node_matrix`: origin,
   translate, rotate, scale, the list) maps its layout box into its parent's
   space; layout never sees it. Paint carries the product down the tree as a
   `Draw_Transform` command (layers start from their ancestors' product);
   ink is the transformed bounds, so culling holds, and a style change that
-  only moves ink (transform, shadow, outline) reruns `ink_pass` without a
-  layout. Hit testing maps the point through each transformed node's
+  only moves ink (transform, shadow, outline) computes the ink again
+  without a layout: that node's, then its ancestors' while theirs change
+  with it (`ink_update`; the whole tree's past 32 such nodes), so a running
+  animation costs what it moves, not a pass over every node. Hit testing
+  maps the point through each transformed node's
   inverse; pointer handlers (text, sliders, scrollbars) use `to_local`, and
   `click`/`hover` aim at the transformed center (`to_screen`).
 - **Usability checks** (`check_usability`, the `check` command): covered

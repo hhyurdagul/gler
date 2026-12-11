@@ -574,8 +574,9 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 		}
 	}
 	if !same_layout(&gn.style, ps) do st.changed = true
-	if !same_ink(&gn.style, ps) do ui.style_moved_ink = true
+	if !same_ink(&gn.style, ps) do ink_moved(ui, g)
 	gn.style = ps^
+	stacking_sync(ui, g)
 	gn.styled = true
 }
 

@@ -54,32 +54,61 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 	return ui.nodes[i].parent
 }
 
-// Node `i` starts a stacking context.
+// Node `i` starts a stacking context. Whether it does, whether it is a layer
+// and whether it is displayed at all are asked of every node by every paint
+// and hit test, so they are kept as flags beside its style (`stacking_sync`)
+// rather than read from a dozen of its fields each time.
 @(private)
-creates_context :: proc(ui: ^UI, i: u32) -> bool {
-	s := &ui.nodes[i].style
-	return i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
+creates_context :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return .Context in ui.nodes[i].flags
 }
 
 // Node `i` paints (and hits) as a layer of its stacking context.
 @(private)
-is_layer :: proc(ui: ^UI, i: u32) -> bool {
-	s := &ui.nodes[i].style
-	return i != ui.root && s.display != .None && (s.position != .Static || creates_context(ui, i))
+is_layer :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return .Layer in ui.nodes[i].flags
 }
 
+// What node `i`'s style makes it: a stacking context, a layer, not displayed.
+@(private = "file")
+stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
+	s := &ui.nodes[i].style
+	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
+	if ctx do flags += {.Context}
+	if s.display == .None {
+		flags += {.Undisplayed}
+	} else if i != ui.root && (s.position != .Static || ctx) {
+		flags += {.Layer}
+	}
+	return
+}
+
+// Sets node `i`'s stacking flags from its style: called wherever a node's
+// style is stored (a new node's, `finish_style`, generated content).
+@(private)
+stacking_sync :: proc(ui: ^UI, i: u32) {
+	ui.nodes[i].flags = ui.nodes[i].flags - STACKING_FLAGS + stacking_of(ui, i)
+}
+
+@(private = "file")
+STACKING_FLAGS :: Node_Flags{.Context, .Layer, .Undisplayed}
+
 // The layers context `c` stacks, in paint order (bottom first): by z-index,
-// then tree order.
+// then tree order. None when it is not displayed (the root: any other is
+// never asked).
 @(private)
 scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 	out := make([dynamic]u32, context.temp_allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
 		for k := ui.nodes[i].first_child; k != 0; k = ui.nodes[k].next_sibling {
-			if ui.nodes[k].style.display == .None do continue
-			if is_layer(ui, k) do append(out, k)
-			if !creates_context(ui, k) do collect(ui, k, out)
+			flags := ui.nodes[k].flags
+			when CHECKED do assert(flags & STACKING_FLAGS == stacking_of(ui, k), "skald: a node's stacking flags do not match its style")
+			if .Undisplayed in flags do continue
+			if .Layer in flags do append(out, k)
+			if .Context not_in flags && ui.nodes[k].first_child != 0 do collect(ui, k, out)
 		}
 	}
+	if .Undisplayed in ui.nodes[c].flags do return nil
 	collect(ui, c, &out)
 	context.user_ptr = ui
 	sort_by(out[:], proc(a, b: u32) -> bool {

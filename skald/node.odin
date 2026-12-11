@@ -24,6 +24,9 @@ Node_Flag :: enum u8 {
 	List_Row,      // a row a virtual list built (row_index is its index)
 	Generated,     // a ::before or ::after box (generated.odin)
 	Gen_Cleared,   // not displayed, and its subtree's generated content was removed for it (generated.odin)
+	Context,       // starts a stacking context, by its style (stacking_sync, position.odin)
+	Layer,         // paints and hits as a layer of its stacking context, by its style (same)
+	Undisplayed,   // display: none, by its style (same)
 }
 Node_Flags :: bit_set[Node_Flag; u16]
 
@@ -462,6 +465,7 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 	}
 	gen := ui.nodes[i].gen
 	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}}
+	stacking_sync(ui, i)
 	return i
 }
 

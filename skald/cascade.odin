@@ -784,7 +784,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 			if !same_layout(old, &st) {
 				ui.style_moved_layout = true
 			} else if !same_ink(old, &st) {
-				ui.style_moved_ink = true
+				ink_moved(ui, i)
 			}
 		}
 		n.pseudo.style[e] = st
@@ -1040,9 +1040,10 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	if !same_layout(&n.style, &style) {
 		ui.style_moved_layout = true
 	} else if !same_ink(&n.style, &style) {
-		ui.style_moved_ink = true
+		ink_moved(ui, i)
 	}
 	n.style = style
+	stacking_sync(ui, i)
 	return style
 }
 

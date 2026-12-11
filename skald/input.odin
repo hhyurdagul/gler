@@ -303,6 +303,11 @@ hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
 hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), p) do return 0
 	for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+		// Its ink holds its box and its flow's: a point that lies outside it
+		// hits none of them. (Stated so that an ink which overflowed to
+		// infinity or NaN skips nothing, as paint's culling.)
+		ink := ui.nodes[c].ink
+		if p.x < ink.x || p.y < ink.y || p.x >= ink.x + ink.w || p.y >= ink.y + ink.h do continue
 		if is_layer(ui, c) do continue // hit as a layer
 		if h := hit_node(ui, c, p); h != 0 do return h
 	}

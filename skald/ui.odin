@@ -10,6 +10,12 @@ import raster "raster"
 // Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
 SKALD_CONTROL :: #config(SKALD_CONTROL, true)
 
+// Tests and -debug builds check what is kept up to date piecewise (a node's
+// stacking flags, ink after a style moved it) against what computing it
+// whole gives, as they go.
+@(private)
+CHECKED :: ODIN_DEBUG || ODIN_TEST
+
 Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
@@ -122,7 +128,7 @@ UI :: struct {
 	cascades:       u64, // diagnostics: cascade runs so far (cascade_matches: nodes, pseudo-elements some rule matches; ancestors' own custom properties); tests read it
 	perf:           Perf, // the frame profiler (perf.odin), read with the `perf` command
 	style_moved_layout: bool, // a style pass changed something layout reads
-	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
+	ink_nodes:          [dynamic]u32, // ...or only how far these nodes paint (shadows, outlines, transforms: ink_moved, layout.odin)
 	app:            rawptr, // `loop`'s copy of the app value
 	app_size:       int,
 	app_handle:     App_Handler,
@@ -193,6 +199,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.events = make([dynamic]Event)
 	ui.batch = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
+	ui.ink_nodes = make([dynamic]u32)
 	ui.lists = make(map[u32]List_State)
 	ui.modals = make([dynamic]Modal)
 	ui.pending = make([dynamic]Pending)
@@ -281,6 +288,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.events)
 	delete(ui.batch)
 	delete(ui.lines)
+	delete(ui.ink_nodes)
 	delete(ui.modals)
 	delete(ui.lists)
 	delete(ui.timers)
@@ -364,10 +372,11 @@ update_stages :: proc(ui: ^UI) {
 			stage = .Layout
 		}
 		perf_add(&ui.perf, stage, t)
-	} else if ui.style_moved_ink {
-		ink_pass(ui, ui.root)
+	} else if len(ui.ink_nodes) > 0 {
+		ink_update(ui)
 	}
-	ui.style_moved_layout, ui.style_moved_ink = false, false
+	ui.style_moved_layout = false
+	clear(&ui.ink_nodes)
 	scroll_inputs(ui)
 	ui.dirty = {}
 }
