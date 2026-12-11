@@ -963,10 +963,13 @@ size. Outlines are border-only rects painted after the node's children.
   and its wait for the first configure hung one launch in five on niri),
   and what libdecor prints about plugins while SDL starts is kept off stderr
   (`window_linux.odin`). From `main` to the first frame on screen the music
-  example takes about 75 ms (a Meteor Lake laptop, niri, Mesa): fonts 3, SDL
-  7, the GPU 35 (instance 6, adapter 4, device 16, shader and pipelines 7),
-  the app's tree and stylesheet 10, the first update and paint 3, encoding
-  the first frame 3 and submitting it 12 (one kernel call).
+  example takes about 70 ms (a Meteor Lake laptop, niri, Mesa; the median of
+  6 launches of an optimized build): fonts 4, SDL 7, the GPU 25 (instance 6,
+  adapter 4, device 5, shader and pipelines 9), the app's tree and
+  stylesheet 6, the first update and paint 3, encoding the first frame 8 and
+  submitting it 17 (one kernel call, the driver's first execbuffer). Shown
+  and idle it keeps about 40 MB resident (17 MB of it its own, the rest
+  mapped libraries and drivers) and does not wake.
 - wgpu-native: on Linux the flake builds it from source with only what Skald
   uses (WGSL shaders in; Vulkan, and OpenGL ES for the fallback above; no
   SPIR-V or GLSL input, no other backends), link-time optimized at
@@ -1192,8 +1195,12 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
-Known simplifications: layout recomputes the whole tree when it runs (and
-scrolling relayouts), Unicode line breaking
+Known simplifications: layout recomputes the whole tree when it runs, and a
+scroll shifts every box again (`rescroll`): about 0.5 µs a node for a
+layout and 0.12 µs for a scroll (on a scratch tree of 10,000 nodes, an
+optimized build: a text change 4 to 5 ms, a wheel step 1.2 ms; a hover
+0.35 ms and a frame of one running animation 0.17 ms, which walk only what
+is not culled). Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns for US English only), smooth scrolling
 (`scroll-behavior: smooth`) eases only programmatic scrolls (the `scroll`

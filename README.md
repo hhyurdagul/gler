@@ -47,6 +47,30 @@ sk.mount(ui, sk.col(id = "root", children = {
 sk.loop(ui, app, handle_events)
 ```
 
+## Size and speed
+
+Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
+`make release` builds of the music example.
+
+| | |
+|---|---|
+| App binary | 7.3 MB (the music player 8.1 MB): wgpu, the text shaper and the fonts are inside; SDL3 and the Vulkan loader are the shared libraries it loads |
+| Web example | 3.0 MB of wasm, 0.87 MB with brotli |
+| Start | about 70 ms from `main` to the first frame on screen |
+| Memory | about 40 MB resident with the window open |
+| Idle | no wakeups |
+| A frame while the pointer moves over list rows | 0.09 ms |
+| A frame of a running animation | 0.08 ms |
+| A frame of a page change | 0.17 ms |
+| A frame while a list of 2,000 rows scrolls | 0.29 ms |
+| A frame while typing in the search field | 0.41 ms |
+
+The frame times are the CPU time of Skald's stages for one changed frame
+(update, paint, damage, encode) with about 530 nodes in a 931×1002 window
+at 1.8 px per CSS px, as `make bench` reports them; the GPU driver's submit
+comes on top. `perf` in a running app shows all of them live
+([docs/DRIVING.md](docs/DRIVING.md)).
+
 ## Make targets
 
 | Target | What it does |
