@@ -101,6 +101,7 @@ UI :: struct {
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	animations:     [dynamic]Running_Animation, // animation.odin
+	anim_base:      map[u32]Style, // cascaded styles of nodes with transitions or animations, by node (finish_style)
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
 	clip_shapes:    [dynamic]Clip_Shape, // parsed clip-path shapes (Clip_Ref - 1)
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
@@ -115,8 +116,9 @@ UI :: struct {
 	media_override:  Media_Prefs, // emulate_media, for the features in media_overridden
 	media_overridden: bit_set[Media_Pref],
 	media_env:       Media_Env, // what @media rules were last evaluated against
-	anim_ms:        i64, // clock ms of the last style pass that moved transitions
+	anim_ms:        i64, // clock ms transitions and animations were last advanced at (transition_tick)
 	nodes_styled:   u64, // diagnostics: node styles computed so far, what the style stage cost (style_subtree); tests read it
+	cascades:       u64, // diagnostics: cascade runs so far (cascade_node: nodes, pseudo-elements, ancestors' custom properties); tests read it
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
 	app:            rawptr, // `loop`'s copy of the app value

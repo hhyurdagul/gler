@@ -66,11 +66,21 @@ Each stage runs only when it is dirty (`UI.dirty`):
   a class or state (hover, active, focus, checked, disabled) restyles that
   node's subtree, hover and `:focus-within` chains only the nodes that
   gained or lost the state, an added or removed node its neighbours
-  (`:first-child`, `:last-child`), a transition or animation frame its
-  animating nodes only (`mark_restyle`: the clock changes no selector match,
-  so `:has()` and sibling selectors do not widen it). Ancestors on the way
-  are cascaded again only for the custom properties they pass down.
-  Stylesheets, fonts and `mount` restyle everything.
+  (`:first-child`, `:last-child`). Ancestors on the way are cascaded again
+  only for the custom properties they pass down. A transition or animation
+  frame cascades nothing: the clock changes no selector match and no
+  cascaded value, so each moving node keeps the style the cascade gave it
+  (`ui.anim_base`) and a frame applies its transitions and animations to
+  that again (`transition_tick`), as browsers do. Only where the moving
+  values reach other nodes' styles is the node's subtree restyled
+  (`tick_restyles`): an inherited property (`INHERITED`, the list
+  `compute_style` copies), `display`, `position`, text decorations,
+  counters and `content`; a child or pseudo-element that takes a property
+  from it with `inherit` (in rules or keyframes, noted by the cascade); a
+  node in a `display: none` subtree, or any frame where a whole-tree
+  restyle is due. That restyle is not widened by `:has()` or sibling
+  selectors (`mark_restyle`). Stylesheets, fonts and `mount` restyle
+  everything.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin); a hover that only
   recolors does not relayout. Layout itself is still whole-tree, but text
@@ -1022,9 +1032,11 @@ separate CLI. Reference: `docs/DRIVING.md`.
   computed style is compared with its previous target, and running ones
   write the value for the current clock into the style before children
   inherit it. While any run, each move of the clock (a running clock wakes
-  the loop every 16 ms) restyles only the animating nodes' subtrees
-  (`restyle`); layout runs only when a new value changes something layout
-  reads (a width, a padding), not for colors or opacity.
+  the loop every 16 ms) advances them on the moving nodes' stored cascaded
+  styles without a cascade, or restyles those nodes' subtrees when the
+  values reach other nodes (see Style above); layout runs only when a new
+  value changes something layout reads (a width, a padding), not for
+  colors, opacity or transforms.
 - Animations (`animation.odin`) run in the same pass, after transitions:
   `@keyframes` blocks are compiled with their sheet (declarations through
   the same `parse_declaration`), and each node's animations (`ui.animations`,

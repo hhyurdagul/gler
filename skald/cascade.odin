@@ -738,10 +738,12 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		for s, e in n.pseudo.set do if s != {} do had += {e}
 		n.pseudo.set = {}
 	}
+	inherits := false
+	defer n.pseudo_inherits = inherits
 	for e in can {
 		pe_env: Var_Env
 		set: Prop_Set
-		st := cascade_node(ui, i, &n.style, env, &pe_env, nil, e, &set)
+		st := cascade_node(ui, i, &n.style, env, &pe_env, nil, e, &set, &inherits)
 		if set == {} do continue
 		if n.pseudo == nil do n.pseudo = new(Pseudo_Styles, ui.allocator)
 		// An inline ::before or ::after that stays is laid out and painted
@@ -773,9 +775,12 @@ pseudo_style :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element) -> (^Style, Prop_Se
 // Runs the cascade for node `i` (or its pseudo-element `element`) and
 // computes its style. `env` receives the custom properties (chained to
 // `parent_env`). When `track` is not nil it records the winning declaration
-// of each property; `set` receives the properties declared.
+// of each property; `set` receives the properties declared; `inherits` is
+// set when some non-inherited property is declared `inherit` (its value
+// then follows the parent's).
 @(private)
-cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil) -> Style {
+cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
+	ui.cascades += 1
 	matches := make([dynamic]Match, context.temp_allocator)
 	collect_matches(ui, i, &matches, element)
 
@@ -819,6 +824,7 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 			specified[pv.prop] = pv.value
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 			if set != nil do prop_incl(set, pv.prop)
+			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && !slice.contains(INHERITED[:], pv.prop) do inherits^ = true
 		}
 	}
 	if element != .None do return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
@@ -917,10 +923,36 @@ Hidden_Above :: struct {
 style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
 	ui.nodes_styled += 1
 	env: Var_Env
-	style := cascade_node(ui, i, parent_style, parent_env, &env, nil)
-	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || ui.nodes[i].style.display == .None}
+	inherits: bool
+	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
+	ui.nodes[i].inherits = inherits
+	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || ui.nodes[i].style.display == .None}
+	style := finish_style(ui, i, &base, parent_style, hidden)
+	pseudo_styles(ui, i, &env)
+	n := &ui.nodes[i]
+	n.restyle, n.restyle_below = false, false
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
+		style_subtree(ui, c, &style, &env, hidden)
+	}
+}
+
+// Turns node `i`'s cascaded style `base` into the style it shows (running
+// transitions and animations at the clock, the size the user resized it
+// to), notes whether that moved layout or only ink, and stores it. While
+// transitions or animations run on it, it keeps `base` in `ui.anim_base`,
+// so a clock tick redoes only this step (`transition_tick`).
+@(private)
+finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden: Hidden_Above) -> Style {
+	style := base^
 	transition_apply(ui, i, &style, hidden)
 	animation_apply(ui, i, &style, parent_style, hidden.now)
+	if ui.nodes[i].transitions > 0 || ui.nodes[i].animations > 0 {
+		if ui.anim_base == nil do ui.anim_base = make(map[u32]Style, ui.allocator)
+		ui.anim_base[i] = base^
+	} else if len(ui.anim_base) > 0 {
+		delete_key(&ui.anim_base, i)
+	}
 	// A box the user resized keeps the size it was dragged to (CSS resize).
 	for v, axis in ui.nodes[i].resized do if v > 0 {
 		l := Length{v - (edge_sum(&style)[axis] if style.box_sizing == .Content_Box else 0), .Px}
@@ -934,12 +966,7 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 		ui.style_moved_ink = true
 	}
 	n.style = style
-	pseudo_styles(ui, i, &env)
-	n.restyle, n.restyle_below = false, false
-	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
-		style_subtree(ui, c, &style, &env, hidden)
-	}
+	return style
 }
 
 // Restyles the subtrees `restyle` marked. Their ancestors are cascaded again

@@ -95,6 +95,12 @@ Node_Data :: struct {
 	animating:    u8,   // ...of them still moving (not paused or over)
 	animated:     Prop_Set, // properties its animations set in the last style pass
 	pseudo:       ^Pseudo_Styles, // its pseudo-elements' styles (cascade.odin), nil when none
+	// A value from its parent's style through `inherit` (of a property that
+	// does not inherit by default): in its own rules or keyframes, or in
+	// its pseudo-elements' rules (from its own style). An animation tick
+	// then restyles the parent, or the node, with its subtree.
+	inherits:        bool,
+	pseudo_inherits: bool,
 	restyle:       bool, // its subtree's styles must be recomputed
 	restyle_below: bool, // some descendant has `restyle`
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
@@ -492,6 +498,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 		hide_tooltip(ui)
 	}
 	free_node_data(ui, i)
+	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1
 	append(&ui.free_list, i)

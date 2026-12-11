@@ -55,8 +55,10 @@ PLAY_OPTIONS := []Keyword_Option{{"running", u8(Play_State.Running)}, {"paused",
 // a later keyframe at the same offset wins).
 @(private)
 Compiled_Keyframes :: struct {
-	name:   string,
-	frames: []Compiled_Frame,
+	name:     string,
+	frames:   []Compiled_Frame,
+	props:    Prop_Set, // the properties its frames set
+	inherits: bool,     // some frame takes a non-inherited property from the parent (`inherit`)
 }
 
 @(private)
@@ -324,7 +326,12 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 			for off in f.offsets do append(&frames, Compiled_Frame{offset = off, values = values[:], timing = timing, has_timing = has_timing})
 		}
 		slice.stable_sort_by(frames[:], proc(a, b: Compiled_Frame) -> bool { return a.offset < b.offset })
-		append(&out, Compiled_Keyframes{name = k.name, frames = frames[:]})
+		ck := Compiled_Keyframes{name = k.name, frames = frames[:]}
+		for f in ck.frames do for pv in f.values {
+			prop_incl(&ck.props, pv.prop)
+			if g, is_global := pv.value.(Global); is_global && g == .Inherit && !slice.contains(INHERITED[:], pv.prop) do ck.inherits = true
+		}
+		append(&out, ck)
 	}
 	return out[:]
 }
@@ -420,6 +427,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		if name == "" do continue
 		kf := find_keyframes(ui, name)
 		if kf == nil do continue
+		if kf.inherits do ui.nodes[i].inherits = true
 		k := find_animation(ui, i, slot)
 		if k < 0 {
 			if ui.animations == nil do ui.animations = make([dynamic]Running_Animation, ui.allocator)

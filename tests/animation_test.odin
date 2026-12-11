@@ -234,8 +234,9 @@ animation_delay_wakes_at_its_start :: proc(t: ^testing.T) {
 	testing.expectf(t, next > 0 && next <= 16, "a moves: next frame in %d ms", next)
 }
 
-// The clock moving an animation changes no selector match: a :has() or a
-// sibling combinator in a sheet must not widen its restyle (every frame of a
+// The clock moving an animation changes no selector match and no cascaded
+// value: a :has() or a sibling combinator in a sheet must not widen its
+// frames, which advance the animation without cascading (every frame of a
 // spinner would cascade the whole tree).
 @(test)
 animation_tick_restyles_only_the_animated_node :: proc(t: ^testing.T) {
@@ -256,10 +257,10 @@ animation_tick_restyles_only_the_animated_node :: proc(t: ^testing.T) {
 			sk.col(children = kids[:]),
 		}))
 		sk.update(ui)
-		before := ui.nodes_styled
+		before, cascades := ui.nodes_styled, ui.cascades
 		sk.step_clock(ui, 250)
 		testing.expect(t, sk.update(ui))
-		testing.expectf(t, ui.nodes_styled - before == 1, "%s: %d node styles for one animation frame", rules, ui.nodes_styled - before)
+		testing.expectf(t, ui.nodes_styled == before && ui.cascades == cascades, "%s: %d node styles, %d cascades for one animation frame", rules, ui.nodes_styled - before, ui.cascades - cascades)
 		testing.expect(t, near(opacity(ui, "spin"), 0.25))
 	}
 }

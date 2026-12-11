@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -10,7 +11,8 @@ import raster "raster"
 // style; `transition_apply` compares it with the target the node had and,
 // for a property whose `transition-*` lists give it a duration, starts a
 // transition from the value on screen. While transitions run, `update`
-// recomputes styles whenever the clock moved, so a paused clock (headless,
+// advances them whenever the clock moved (`transition_tick`: on the node's
+// stored cascaded style, without a cascade), so a paused clock (headless,
 // tests) moves them only with `clock step`. Children inherit the animated
 // values, as in CSS. Nothing starts on a node first styled, or in a
 // `display: none` subtree on either side of the change (no before-change style).
@@ -231,6 +233,7 @@ anim_destroy :: proc(ui: ^UI) {
 	delete(ui.transitions)
 	delete(ui.smooth)
 	delete(ui.animations)
+	delete(ui.anim_base)
 }
 
 // Comma-separated items of a value.
@@ -822,10 +825,15 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 }
 
 // Called by `update`: while transitions and animations run and the clock
-// moved, the nodes whose values change are restyled (which advances them).
-// The clock changes no selector match, so only their subtrees are marked,
-// not the wider reach a class change gets (`mark_restyle`). One still in its
-// delay shows what it did, so it waits. Drops the ones of removed nodes.
+// moved, the nodes whose values change get them advanced. The clock changes
+// no selector match and no cascaded value, so such a node's style is its
+// stored cascaded one (`ui.anim_base`) with its transitions and animations
+// applied again (`tick_node`): no cascade, and its pseudo-elements and
+// subtree keep their styles. Where that would not be what a restyle gives
+// (`tick_restyles`) its subtree is restyled instead, as far as the clock
+// reaches (`mark_restyle`), not the wider reach a class change gets. One
+// still in its delay shows what it did, so it waits. Drops the ones of
+// removed nodes.
 @(private)
 transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
@@ -835,11 +843,93 @@ transition_tick :: proc(ui: ^UI) {
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)
 	}
-	if now := clock_ms(ui); now != ui.anim_ms {
-		ui.anim_ms = now
-		for &r in ui.transitions do if r.start <= now do mark_restyle(ui, r.node.index)
-		for &a in ui.animations do if !a.settled && animation_wait_ms(ui, &a, now) == 0 do mark_restyle(ui, a.node.index)
+	now := clock_ms(ui)
+	if now == ui.anim_ms do return
+	ui.anim_ms = now
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	// Per node: the properties its transitions and animations set, and
+	// whether any of them moves now.
+	Ticking :: struct {
+		props: Prop_Set,
+		moves: bool,
 	}
+	nodes := make(map[u32]Ticking, context.temp_allocator)
+	for &r in ui.transitions {
+		_, t, _, _ := map_entry(&nodes, r.node.index)
+		prop_incl(&t.props, r.prop)
+		t.moves ||= r.start <= now
+	}
+	for &a in ui.animations {
+		_, t, _, _ := map_entry(&nodes, a.node.index)
+		if kf := find_keyframes(ui, a.name); kf != nil do for w in 0 ..< len(t.props.bits) do t.props.bits[w] |= kf.props.bits[w]
+		t.moves ||= !a.settled && animation_wait_ms(ui, &a, now) == 0
+	}
+	reach: Prop_Set
+	for p in INHERITED do prop_incl(&reach, p)
+	for p in TICK_REACHING do prop_incl(&reach, p)
+	// Every restyle is marked before any node takes the short way: one
+	// inside a marked subtree is left to the restyle.
+	fast := make([dynamic]u32, context.temp_allocator)
+	for i, t in nodes {
+		if !t.moves do continue
+		if tick_restyles(ui, i, t.props, reach) {
+			mark_restyle(ui, i)
+		} else {
+			append(&fast, i)
+		}
+	}
+	for i in fast do tick_node(ui, i)
+}
+
+// Properties other nodes' styles read besides the inherited ones: whether
+// descendants are hidden (`display`), the text decorations children
+// continue (and `position`, which decides whether a box continues its
+// parent's), and what generated content counts and shows.
+@(private)
+TICK_REACHING := [?]Prop {
+	.Display, .Position,
+	.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness,
+	.Counter_Reset, .Counter_Increment, .Counter_Set, .Content,
+}
+
+// Whether a tick moving `props` (what node `i`'s transitions and
+// animations set) must restyle its subtree rather than only advance its
+// values (`tick_node`):
+// - a whole-tree restyle is due (a sheet, vw units): the stored cascaded
+//   style may be stale;
+// - what moves reaches other nodes' styles (`reach`): its pseudo-elements
+//   and children inherit it, or read it (TICK_REACHING);
+// - a pseudo-element or child takes a non-inherited property from it with
+//   `inherit` (recorded by the cascade, for any such property);
+// - `display: none` hides it, where nothing runs (a restyle drops them).
+@(private)
+tick_restyles :: proc(ui: ^UI, i: u32, props, reach: Prop_Set) -> bool {
+	if .Style in ui.dirty do return true
+	for w in 0 ..< len(props.bits) do if props.bits[w] & reach.bits[w] != 0 do return true
+	if ui.nodes[i].pseudo_inherits do return true
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if ui.nodes[c].inherits do return true
+	base, stored := ui.anim_base[i]
+	if !stored || base.display == .None do return true
+	for a := i; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return true
+	return false
+}
+
+// Advances the transitions and animations of node `i` at the clock on its
+// stored cascaded style, as `style_subtree` would after cascading it; its
+// parent's style is what it inherited. Nothing to do inside a subtree
+// marked for restyling (it is restyled).
+@(private)
+tick_node :: proc(ui: ^UI, i: u32) {
+	for a := i; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].restyle do return
+	base := ui.anim_base[i]
+	parent_style: Style
+	ps: ^Style
+	if p := ui.nodes[i].parent; p != 0 {
+		parent_style = ui.nodes[p].style
+		ps = &parent_style
+	}
+	finish_style(ui, i, &base, ps, {})
+	ui.dirty += {.Paint}
 }
 
 // Real-time ms until the next frame transitions, animations and smooth

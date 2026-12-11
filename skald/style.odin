@@ -1987,6 +1987,21 @@ resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 	return l
 }
 
+// Inherited properties: a node's style starts from its parent's values of
+// these. What else reads the parent's style (`inherit`, text decorations) is
+// in `compute_style` and `apply_value`; the animation tick
+// (`tick_restyles`) relies on this being the whole list.
+@(private)
+INHERITED := [?]Prop {
+	.Color, .Font_Family, .Font_Weight, .Font_Size, .Line_Height, .Text_Align, .Direction,
+	.Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor,
+	.Scrollbar_Thumb, .Scrollbar_Track, .Visibility, .Font_Style, .Font_Variant_Numeric,
+	.Font_Stretch, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian,
+	.Font_Variant_Position, .Font_Feature_Settings, .Letter_Spacing, .Word_Spacing,
+	.Tab_Size, .Text_Transform, .Text_Indent, .Word_Break, .Hyphens, .Writing_Mode,
+	.Text_Orientation, .Quotes, .Text_Align_Last, .Pointer_Events, .Text_Shadow,
+}
+
 // Computes a node's style from its specified values (nil = not set).
 @(private)
 compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units: ^Unit_Base) -> Style {
@@ -2013,42 +2028,7 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]Value, parent: ^Style, units
 		}
 	}
 	s := initial_style(kind)
-	if parent != nil {
-		s.color = parent.color
-		s.font = parent.font
-		s.font_weight = parent.font_weight
-		s.font_size = parent.font_size
-		s.line_height = parent.line_height
-		s.text_align = parent.text_align
-		s.text_dir = parent.text_dir
-		s.accent_color = parent.accent_color
-		s.user_select = parent.user_select
-		s.white_space = parent.white_space
-		s.overflow_wrap = parent.overflow_wrap
-		s.cursor, s.cursor_image = parent.cursor, parent.cursor_image
-		s.scrollbar_thumb = parent.scrollbar_thumb
-		s.scrollbar_track = parent.scrollbar_track
-		s.visibility = parent.visibility
-		s.font_style = parent.font_style
-		s.oblique_angle = parent.oblique_angle
-		s.font_numeric = parent.font_numeric
-		s.font_stretch = parent.font_stretch
-		s.font_ligatures, s.font_caps = parent.font_ligatures, parent.font_caps
-		s.font_east_asian, s.font_position = parent.font_east_asian, parent.font_position
-		s.font_features = parent.font_features
-		s.letter_spacing = parent.letter_spacing
-		s.word_spacing = parent.word_spacing
-		s.tab_size = parent.tab_size
-		s.text_transform = parent.text_transform
-		s.text_indent = parent.text_indent
-		s.word_break = parent.word_break
-		s.hyphens = parent.hyphens
-		s.writing_mode, s.text_orientation = parent.writing_mode, parent.text_orientation
-		s.quotes = parent.quotes
-		s.text_align_last = parent.text_align_last
-		s.pointer_events = parent.pointer_events
-		s.text_shadows, s.text_shadow_count = parent.text_shadows, parent.text_shadow_count
-	}
+	if parent != nil do for p in INHERITED do copy_prop(&s, parent, p)
 	initial := initial_style(kind)
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).

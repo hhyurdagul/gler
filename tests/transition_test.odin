@@ -240,10 +240,10 @@ transition_tick_restyles_only_the_transitioning_node :: proc(t: ^testing.T) {
 		fade := sk.find(ui, "fade")
 		sk.set_class(ui, fade, "on", true) // the class change itself restyles as far as the sheet reaches
 		sk.update(ui)
-		before := ui.nodes_styled
+		before, cascades := ui.nodes_styled, ui.cascades
 		sk.step_clock(ui, 250)
 		testing.expect(t, sk.update(ui))
-		testing.expectf(t, ui.nodes_styled - before == 1, "%s: %d node styles for one transition frame", rules, ui.nodes_styled - before)
+		testing.expectf(t, ui.nodes_styled == before && ui.cascades == cascades, "%s: %d node styles, %d cascades for one transition frame", rules, ui.nodes_styled - before, ui.cascades - cascades)
 		testing.expectf(t, abs(sk.computed_style(ui, fade).opacity - 0.75) < 1e-3, "a quarter of the way: %v", sk.computed_style(ui, fade).opacity)
 	}
 }
