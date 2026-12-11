@@ -140,8 +140,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			k := int(ui.nodes[c].row_index)
 			if .List_Row in ui.nodes[c].flags {
 				if st.stale || k < first || k >= last {
-					detach(ui, c)
-					remove_subtree(ui, c)
+					drop_subtree(ui, c)
 				} else {
 					have[k] = c
 				}

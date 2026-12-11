@@ -85,8 +85,8 @@ close_dropdown :: proc(ui: ^UI) {
 	ui.open_dropdown = 0
 	restyle_state(ui, i, {.Open})
 	if popup := ui.nodes[i].first_child; popup != 0 {
-		detach(ui, popup)
-		remove_subtree(ui, popup)
+		drop_subtree(ui, popup)
+		restyle_children(ui, i) // :empty again, whatever the sheets test :open with
 	}
 	ui.dirty += {.Layout, .Paint}
 }

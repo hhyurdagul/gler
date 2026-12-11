@@ -119,3 +119,23 @@ hiding_a_tooltip_restyles_root_children :: proc(t: ^testing.T) {
 	testing.expect(t, !shown, "the tooltip hid")
 	testing.expect_value(t, background(ui, "c"), red)
 }
+
+// Removing a subtree that holds keyboard focus blurs it while the tree is
+// whole: the ancestors that stay lose :focus-within, however far up.
+@(test)
+removing_the_focused_node_drops_focus_within :: proc(t: ^testing.T) {
+	ui := new_ui(`col:focus-within { height: 40px }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "outer", children = {sk.col(id = "p", children = {sk.col(id = "q", children = {sk.button("go", Msg.Inc, id = "b")})})}))
+	sk.update(ui)
+	testing.expect(t, sk.focus(ui, sk.find(ui, "b")), "focus")
+	sk.update(ui)
+	height :: proc(ui: ^sk.UI, id: string) -> sk.Length {return sk.computed_style(ui, sk.find(ui, id)).height}
+	testing.expect_value(t, height(ui, "outer"), sk.Length{40, .Px})
+	sk.remove(ui, sk.find(ui, "q")) // the focused button goes with it
+	sk.update(ui)
+	_, has_focus := sk.focused(ui)
+	testing.expect(t, !has_focus, "blurred")
+	testing.expect_value(t, height(ui, "p"), sk.Length{})
+	testing.expect_value(t, height(ui, "outer"), sk.Length{})
+}

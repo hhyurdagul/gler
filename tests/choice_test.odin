@@ -113,3 +113,36 @@ expect #settings "About"
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `tab[1] "Advanced" hover checked`) && strings.contains(tree, `text #about "About Skald" hidden`), "tree:\n%s", tree)
 }
+
+// Disabling a group after it is built disables its items, as building it
+// disabled does: they match :disabled and take no focus; enabling it brings
+// them back.
+@(test)
+set_disabled_on_a_group_reaches_its_items :: proc(t: ^testing.T) {
+	ui := new_ui(`radio:disabled, tab:disabled { color: #ff0000 }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.radio_group(SIZES, id = "size"),
+		sk.tabs({"A", "B"}, id = "tabs"),
+	}))
+	size, tabs := sk.find(ui, "size"), sk.find(ui, "tabs")
+	radio := sk.children(ui, size)[0]
+	tab := sk.children(ui, sk.children(ui, tabs)[0])[1]
+	red := [4]u8{255, 0, 0, 255}
+	sk.update(ui)
+	testing.expect(t, sk.computed_style(ui, radio).color != red && sk.computed_style(ui, tab).color != red)
+
+	sk.set_disabled(ui, size, true)
+	sk.set_disabled(ui, tabs, true)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, radio).color, red)
+	testing.expect_value(t, sk.computed_style(ui, tab).color, red)
+	testing.expect(t, sk.is_disabled(ui, radio) && sk.is_disabled(ui, tab))
+	testing.expect(t, !sk.focus(ui, radio), "a disabled group's radio takes no focus")
+
+	sk.set_disabled(ui, size, false)
+	sk.set_disabled(ui, tabs, false)
+	sk.update(ui)
+	testing.expect(t, sk.computed_style(ui, radio).color != red && sk.computed_style(ui, tab).color != red)
+	testing.expect(t, !sk.is_disabled(ui, radio) && !sk.is_disabled(ui, tab))
+}

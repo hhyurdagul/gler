@@ -231,7 +231,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Radio groups and tabs** (`choice.odin`): `radio_group(options,
   selected)` builds a `radio` per option; `tabs(labels, panels, selected)`
   a `tab-list` of `tab`s and a `tab-panel` around each panel. Both take
-  `disabled`, `tooltip` and `label` like the other controls. The group
+  `disabled`, `tooltip` and `label` like the other controls; a disabled
+  group's items are disabled with it, built that way or by `set_disabled`
+  on the group (they match `:disabled` and take no focus). The group
   node holds the options and the choice (its text is the chosen option, so
   `expect #size Large` works); the chosen item and panel carry the
   `Checked` flag, which the UA sheet uses to show the panel. A click on an

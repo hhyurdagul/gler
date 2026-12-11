@@ -158,11 +158,20 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 @(private)
 remove_node :: proc(ui: ^UI, i: u32) {
 	parent := ui.nodes[i].parent
-	detach(ui, i)
-	remove_subtree(ui, i)
+	drop_subtree(ui, i)
 	// Its going may change what its siblings match (:first-child, `+` ...).
 	restyle_children(ui, parent)
 	ui.dirty += {.Layout, .Paint}
+}
+
+// Detaches node `i` and frees its subtree. Keyboard focus inside it goes
+// first, while the tree is whole: blurring restyles the focused node's
+// ancestors, and the ones that stay must lose :focus-within.
+@(private)
+drop_subtree :: proc(ui: ^UI, i: u32) {
+	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
+	detach(ui, i)
+	remove_subtree(ui, i)
 }
 
 // Marks node `i`'s subtree for restyling: something its selectors read
@@ -334,8 +343,20 @@ set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	restyle_state(ui, i, {.Checked})
 }
 
+// Disables or enables a node. A radio group's radios and a tabs' tabs go
+// with it, as when it is built `disabled`.
 set_disabled :: proc(ui: ^UI, node: Node, disabled: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	disable_node(ui, i, disabled)
+	if is_choice_group(ui.nodes[i].kind) {
+		for c := ui.nodes[items_parent(ui, i)].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if choice_group(ui, c) == i do disable_node(ui, c, disabled)
+		}
+	}
+}
+
+@(private)
+disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	if (.Disabled in ui.nodes[i].flags) == disabled do return
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}

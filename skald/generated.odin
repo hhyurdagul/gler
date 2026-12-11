@@ -544,8 +544,7 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 	g := n.gen_node[slot]
 	gkind := Kind.Image if url != "" && text == "" else Kind.Text
 	if g != 0 && (!box || ui.nodes[g].kind != gkind) {
-		detach(ui, g)
-		remove_subtree(ui, g)
+		drop_subtree(ui, g)
 		ui.nodes[i].gen_node[slot] = 0
 		g = 0
 		st.changed = true
