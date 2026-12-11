@@ -15,6 +15,7 @@ present_frame :: proc(ui: ^UI) {
 	t := time.tick_now()
 	paint_tree(ui, w.scale, &ui.draw)
 	perf_add(&ui.perf, .Paint, t)
+	ui.perf.draw_cmds = len(ui.draw)
 	t = time.tick_now()
 	damage := draw_damage(&w.gpu.history, ui.draw[:], {w.gpu.config.width, w.gpu.config.height}, w.scale)
 	perf_add(&ui.perf, .Damage, t)
@@ -24,7 +25,7 @@ present_frame :: proc(ui: ^UI) {
 	if !damage.full && damage.count == 0 && !w.needs_redraw {
 		w.presented_frame = ui.frame
 		ui.perf.skipped += 1
-	} else if gpu_present(&w.gpu, ui.draw[:], damage, &ui.perf) {
+	} else if gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
 	}

@@ -55,3 +55,28 @@ perf_frames_present_changed_frames_and_skip_unchanged :: proc(t: ^testing.T) {
 	testing.expectf(t, p.drawn_px >= 80 * 80 && p.drawn_px < 400 * 400 / 4, "drawn_px %d", p.drawn_px)
 	testing.expect(t, p.instances > 0)
 }
+
+// The frame kept for the next one's damage keeps what its commands point to
+// (gradient stops in the paint arena) through a frame that draws nothing and
+// the next frame's paint: a gradient that changes is found changed, and
+// only there.
+@(test)
+perf_frames_keep_the_drawn_frame_across_a_skipped_one :: proc(t: ^testing.T) {
+	ui := sk.create({size = {200, 260}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nmove 40 120\nexpect #b:hover\nmove 40 200\nexpect #c:hover\n"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "perf.css", `
+#a, #b, #c { width: 40px; height: 40px; margin: 20px }
+#a, #c { background: linear-gradient(red, blue) }
+#c:hover { background: linear-gradient(green, yellow) }
+`)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	p := &ui.perf
+	testing.expect_value(t, p.frames, 2)
+	testing.expect_value(t, p.skipped, 1)
+	testing.expect_value(t, p.presented, 1)
+	testing.expect_value(t, p.partial, 1)
+	// #c's 40x40 px, and the pixel around it.
+	testing.expectf(t, p.drawn_px >= 40 * 40 && p.drawn_px <= 44 * 44, "drawn_px %d", p.drawn_px)
+}

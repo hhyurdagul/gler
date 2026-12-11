@@ -51,6 +51,7 @@ Perf :: struct {
 	partial:   u64,       // frames drawn only where they changed
 	drawn_px:  u64,       // px the drawn frames drew again
 	instances: int,       // GPU instances of the last frame drawn
+	draw_cmds: int,       // commands of the last frame painted (on the window, or windowless)
 	// Windowless frames (`perf frames on [SCALE]`): a GPU without a device,
 	// whose history, atlases and frame the window path's procs fill.
 	scale:     f32,
@@ -111,6 +112,7 @@ perf_frame :: proc(ui: ^UI) {
 	t := time.tick_now()
 	paint_tree(ui, p.scale, &ui.draw)
 	perf_add(p, .Paint, t)
+	p.draw_cmds = len(ui.draw)
 	t = time.tick_now()
 	damage := draw_damage(&g.history, ui.draw[:], size, p.scale)
 	perf_add(p, .Damage, t)
@@ -121,7 +123,7 @@ perf_frame :: proc(ui: ^UI) {
 	t = time.tick_now()
 	build_instances(ui.draw[:], g.history.next[:], damage, &g.atlas, &g.images, &g.frame, size)
 	validate_ops(g.frame.ops[:], len(g.frame.instances))
-	draw_history_keep(&g.history, ui.draw[:])
+	draw_history_keep(&g.history, &ui.draw, &ui.paint_arena)
 	perf_add(p, .Encode, t)
 	perf_drawn(p, &g.frame, size)
 }
@@ -191,5 +193,5 @@ write_perf :: proc(b: ^strings.Builder, ui: ^UI) {
 	}
 	fmt.sbprintf(b, `}},"counters":{{"frames":%d,"presented":%d,"skipped":%d,"partial":%d,"drawn_px":%d,"cascades":%d}}`, p.frames, p.presented, p.skipped, p.partial, p.drawn_px, ui.cascades - p.cascades)
 	f := &ui.fonts
-	fmt.sbprintf(b, `,"gauges":{{"nodes":%d,"draw_cmds":%d,"gpu_instances":%d,"lines":%d,"shapes":%d,"text_breaks":%d,"text_break_bytes":%d,"glyphs":%d,"glyph_bytes":%d,"color_glyphs":%d,"color_glyph_bytes":%d,"images":%d}}}}`, len(ui.nodes) - 1 - len(ui.free_list), len(ui.draw), p.instances, len(ui.lines), len(f.shaped), len(f.breaks), f.break_bytes, len(f.glyphs), f.glyph_bytes, len(f.color_glyphs), f.color_bytes, len(ui.images))
+	fmt.sbprintf(b, `,"gauges":{{"nodes":%d,"draw_cmds":%d,"gpu_instances":%d,"lines":%d,"shapes":%d,"text_breaks":%d,"text_break_bytes":%d,"glyphs":%d,"glyph_bytes":%d,"color_glyphs":%d,"color_glyph_bytes":%d,"images":%d}}}}`, len(ui.nodes) - 1 - len(ui.free_list), p.draw_cmds, p.instances, len(ui.lines), len(f.shaped), len(f.breaks), f.break_bytes, len(f.glyphs), f.glyph_bytes, len(f.color_glyphs), f.color_bytes, len(ui.images))
 }

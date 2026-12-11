@@ -3,6 +3,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:mem"
 import raster "raster"
 import "vendor:wgpu"
 
@@ -91,12 +92,13 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	return gpu_setup(g)
 }
 
-// Renders `draw` into an offscreen texture and reads it back as a canvas
-// (premultiplied RGBA): the frame texture drawn again within `damage`
+// Renders the frame painted into `draw` (with `arena`, both handed to the
+// history: gpu_encode) into an offscreen texture and reads it back as a
+// canvas (premultiplied RGBA): the frame texture drawn again within `damage`
 // (draw_damage), as a window draws it. Used to check the GPU against the CPU
 // rasterizer, and partial frames against whole ones.
 @(private)
-gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, damage: Damage, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
+gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, damage: Damage, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
 	target := wgpu.DeviceCreateTexture(g.device, &{
 		usage = {.RenderAttachment, .CopySrc},
 		dimension = ._2D,
@@ -113,7 +115,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, damage: Damage,
 	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
 	defer wgpu.BufferRelease(readback)
 
-	draw_cmd := gpu_encode(g, draw, size, view, damage)
+	draw_cmd := gpu_encode(g, draw, arena, size, view, damage)
 	defer wgpu.CommandBufferRelease(draw_cmd)
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
@@ -180,16 +182,17 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 	if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
 	defer if session == nil do gpu_destroy(g)
 	gpu_sync_atlas(g, &ui.fonts)
-	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
-	paint_tree(ui, 1, &draw)
 	size := [2]u32{u32(ui.size.x), u32(ui.size.y)}
 	canvas: raster.Canvas
 	ok: bool
 	for _ in 0 ..< max(frames, 1) {
 		raster.destroy_canvas(&canvas, allocator)
-		damage := draw_damage(&g.history, draw[:], size, 1)
+		// Painted again each time, as a window repeating a frame does: the
+		// last one drawn went to the history.
+		paint_tree(ui, 1, &ui.draw)
+		damage := draw_damage(&g.history, ui.draw[:], size, 1)
 		if session != nil && session.full do damage.full = true
-		canvas, ok = gpu_read_pixels(g, draw[:], size, damage, allocator)
+		canvas, ok = gpu_read_pixels(g, &ui.draw, &ui.paint_arena, size, damage, allocator)
 		if !ok do return {}, false
 	}
 	if stats != nil do stats^ = g.stats

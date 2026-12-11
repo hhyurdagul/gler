@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:mem"
 import "core:time"
 import raster "raster"
 import "vendor:wgpu"
@@ -476,16 +477,17 @@ Gpu_Target :: struct {
 
 // Uploads what the frame needs and records its draws: the part of the frame
 // texture `damage` covers (all of it when the texture is new), then the
-// whole frame texture into `view`. The frame becomes the history the next
-// one's damage is found by (draw_damage, run on `draw` before).
+// whole frame texture into `view`. The frame painted into `draw` (with
+// `arena`) becomes the history the next one's damage is found by
+// (draw_damage, run on it before), which hands back another list and arena
+// to paint into.
 @(private)
-gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureView, damage: Damage) -> wgpu.CommandBuffer {
+gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, view: wgpu.TextureView, damage: Damage) -> wgpu.CommandBuffer {
 	f := &g.frame
 	dmg := damage
 	if g.main.texture == nil || g.layer_size != size do dmg.full = true // a new frame texture holds nothing yet
-	build_instances(draw, g.history.next[:], dmg, &g.atlas, &g.images, f, size)
+	build_instances(draw[:], g.history.next[:], dmg, &g.atlas, &g.images, f, size)
 	validate_ops(f.ops[:], len(f.instances))
-	draw_history_keep(&g.history, draw)
 	g.stats = {}
 	g.frame_no += 1
 	if f.damage.full {
@@ -493,34 +495,34 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 	} else {
 		for r in f.damage.rects[:f.damage.count] do g.stats.drawn_px += int(r.w) * int(r.h)
 	}
-	for u in f.uploads {
+	for r in atlas_regions(f.uploads[:], u8) {
 		wgpu.QueueWriteTexture(
 			g.queue,
-			&{texture = g.atlas_texture, origin = {u32(u.x), u32(u.y), 0}, aspect = .All},
-			raw_data(u.data),
-			uint(len(u.data)),
-			&{bytesPerRow = u32(u.w), rowsPerImage = u32(u.h)},
-			&{u32(u.w), u32(u.h), 1},
+			&{texture = g.atlas_texture, origin = {u32(r.x), u32(r.y), 0}, aspect = .All},
+			raw_data(r.data),
+			uint(len(r.data)),
+			&{bytesPerRow = u32(r.w), rowsPerImage = u32(r.h)},
+			&{u32(r.w), u32(r.h), 1},
 		)
 		g.stats.uploads += 1
-		g.stats.bytes += len(u.data)
+		g.stats.bytes += len(r.data)
 	}
 	if len(f.image_uploads) > 0 && g.image_size < ATLAS_SIZE do gpu_image_texture(g, ATLAS_SIZE)
-	for u in f.image_uploads {
+	for r in atlas_regions(f.image_uploads[:], [4]u8) {
 		wgpu.QueueWriteTexture(
 			g.queue,
-			&{texture = g.image_texture, origin = {u32(u.x), u32(u.y), 0}, aspect = .All},
-			raw_data(u.data),
-			uint(len(u.data) * 4),
-			&{bytesPerRow = u32(u.w) * 4, rowsPerImage = u32(u.h)},
-			&{u32(u.w), u32(u.h), 1},
+			&{texture = g.image_texture, origin = {u32(r.x), u32(r.y), 0}, aspect = .All},
+			raw_data(r.data),
+			uint(len(r.data) * 4),
+			&{bytesPerRow = u32(r.w) * 4, rowsPerImage = u32(r.h)},
+			&{u32(r.w), u32(r.h), 1},
 		)
 		g.stats.uploads += 1
-		g.stats.bytes += len(u.data) * 4
+		g.stats.bytes += len(r.data) * 4
 	}
 	for b in f.big do gpu_big_texture(g, b.key, b.image)
 	// Images left out of a partial frame are still on it: their textures stay.
-	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw {
+	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw[:] {
 		d, is_image := cmd.(Draw_Image)
 		if !is_image do continue
 		key := image_key(d.image)
@@ -702,14 +704,16 @@ gpu_encode :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, view: wgpu.TextureVi
 	for bg in g.transient do wgpu.BindGroupRelease(bg)
 	clear(&g.transient)
 	for l in g.layers do g.stats.layer_bytes += int(l.size.x * l.size.y) * 4
+	draw_history_keep(&g.history, draw, arena)
 	return cmd
 }
 
-// Draws one frame to the window surface, drawing again the part of the frame
-// texture `damage` covers, and times it into `perf`. Returns false when the
-// surface must be reconfigured (the caller redraws next time).
+// Draws the frame painted into `draw` (with `arena`, both handed to the
+// history: gpu_encode) to the window surface, drawing again the part of the
+// frame texture `damage` covers, and times it into `perf`. Returns false
+// when the surface must be reconfigured (the caller redraws next time).
 @(private)
-gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage, perf: ^Perf) -> bool {
+gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, damage: Damage, perf: ^Perf) -> bool {
 	// One frame in flight: Mailbox presents never block, so without this a
 	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
 	// than the GPU draws them and the screen falls behind. Waiting here lets
@@ -743,7 +747,7 @@ gpu_present :: proc(g: ^Gpu, draw: []Draw_Cmd, damage: Damage, perf: ^Perf) -> b
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
 	t := time.tick_now()
-	cmd := gpu_encode(g, draw, {g.config.width, g.config.height}, view, damage)
+	cmd := gpu_encode(g, draw, arena, {g.config.width, g.config.height}, view, damage)
 	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
 	t = time.tick_now()

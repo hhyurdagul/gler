@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import "core:mem"
 import "core:slice"
@@ -7,11 +8,11 @@ import raster "raster"
 
 // Partial redraws. The GPU keeps the frame it drew in a texture of its own
 // (gpu_wgpu.odin) and, beside it, the draw list of that frame: the commands,
-// copies of what they point to, and where each can change the window's pixels
-// (`Draw_Info`). The next frame's list is compared with it; the window px of
-// the commands that differ, old and new, are the damage, the only part of the
-// frame drawn again (over what the texture holds), from the commands that can
-// reach it. The texture then goes to the screen whole.
+// the paint arena they point into, and where each can change the window's
+// pixels (`Draw_Info`). The next frame's list is compared with it; the window
+// px of the commands that differ, old and new, are the damage, the only part
+// of the frame drawn again (over what the texture holds), from the commands
+// that can reach it. The texture then goes to the screen whole.
 
 // The most rects a frame's damage is kept in (disjoint): one more and the two
 // whose union adds the least area become that union.
@@ -64,12 +65,16 @@ Backdrop_Box :: struct {
 	box: Rect,
 }
 
-// The frame in the GPU's frame texture, and the one being drawn.
+// The frame in the GPU's frame texture, and the one being drawn. The kept
+// frame's list and arena are the painter's own (UI.draw, UI.paint_arena)
+// taken over when it was drawn, the painter getting the ones they replace
+// to paint the next frame into: two lists and two arenas take turns, never
+// copied.
 @(private)
 Draw_History :: struct {
 	draw:       [dynamic]Draw_Cmd, // its pointers are compared, never followed
-	info:       [dynamic]Draw_Info, // `data` copied into `arena`
-	arena:      mem.Dynamic_Arena,
+	arena:      mem.Dynamic_Arena, // what `draw` and `info` point to
+	info:       [dynamic]Draw_Info,
 	size:       [2]u32,
 	scale:      f32,
 	valid:      bool, // false: the texture holds nothing usable (none drawn yet, a new surface, atlases reset)
@@ -83,11 +88,9 @@ Draw_History :: struct {
 
 @(private)
 draw_history_init :: proc(h: ^Draw_History, allocator := context.allocator) {
-	h.draw = make([dynamic]Draw_Cmd, allocator)
 	h.info = make([dynamic]Draw_Info, allocator)
 	h.next = make([dynamic]Draw_Info, allocator)
 	h.backdrops = make([dynamic]Backdrop_Box, allocator)
-	mem.dynamic_arena_init(&h.arena, allocator, allocator)
 }
 
 @(private)
@@ -96,7 +99,7 @@ draw_history_destroy :: proc(h: ^Draw_History) {
 	delete(h.info)
 	delete(h.next)
 	delete(h.backdrops)
-	mem.dynamic_arena_destroy(&h.arena)
+	if h.arena.block_allocator.procedure != nil do mem.dynamic_arena_destroy(&h.arena)
 	h^ = {}
 }
 
@@ -159,21 +162,19 @@ draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32
 	return d
 }
 
-// The frame `draw` was drawn into the frame texture: it is the history now
-// (its info computed by draw_damage, what it points to copied).
+// The frame painted into `draw` (with `arena`) was drawn into the frame
+// texture: it is the history now (its info computed by draw_damage). The
+// history takes the list and the arena and gives back the ones it held (empty,
+// with the same allocators, the first time), which the next frame is painted
+// into.
 @(private)
-draw_history_keep :: proc(h: ^Draw_History, draw: []Draw_Cmd) {
-	assert(len(h.next) == len(draw), "draw_damage was not run on this frame")
-	resize(&h.draw, len(draw))
-	copy(h.draw[:], draw)
+draw_history_keep :: proc(h: ^Draw_History, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena) {
+	assert(len(h.next) == len(draw^), "draw_damage was not run on this frame")
+	h.draw, draw^ = draw^, h.draw
+	h.arena, arena^ = arena^, h.arena
+	if draw.allocator.procedure == nil do draw.allocator = h.draw.allocator
+	if arena.block_allocator.procedure == nil do mem.dynamic_arena_init(arena, h.arena.block_allocator, h.arena.used_blocks.allocator)
 	h.info, h.next = h.next, h.info
-	mem.dynamic_arena_reset(&h.arena)
-	alloc := mem.dynamic_arena_allocator(&h.arena)
-	for &inf in h.info do if len(inf.data) > 0 {
-		owned := make([]byte, len(inf.data), alloc)
-		copy(owned, inf.data)
-		inf.data = owned
-	}
 	h.size, h.scale, h.valid = h.next_size, h.next_scale, true
 }
 
@@ -298,7 +299,7 @@ clip_of :: proc(d: Draw_Clip) -> ([4]f32, Draw_Clip) {
 @(private = "file")
 same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
 	if ai.version != bi.version || len(ai.data) != len(bi.data) || (len(ai.data) > 0 && !slice.equal(ai.data, bi.data)) do return false
-	if mem.compare_ptrs(a, b, size_of(Draw_Cmd)) == 0 do return true
+	if runtime.memory_equal(a, b, size_of(Draw_Cmd)) do return true
 	// The paint arena's addresses move when an earlier command takes more
 	// or less of it: compare without them.
 	pa, pb := a^, b^
@@ -316,7 +317,7 @@ same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
 	case Draw_Backdrop: d.filters = nil
 	case:               return false
 	}
-	return mem.compare_ptrs(&pa, &pb, size_of(Draw_Cmd)) == 0
+	return runtime.memory_equal(&pa, &pb, size_of(Draw_Cmd))
 }
 
 // Whether two commands are drawn through the same clip and transform (the
@@ -326,7 +327,7 @@ same_state :: proc(old: []Draw_Cmd, oi: ^Draw_Info, new: []Draw_Cmd, ni: ^Draw_I
 	equal :: proc(old: []Draw_Cmd, i: i32, new: []Draw_Cmd, j: i32, same: int) -> bool {
 		if i == j && int(i) < same do return true // none, or the same one
 		if i < 0 || j < 0 do return false
-		return mem.compare_ptrs(&old[i], &new[j], size_of(Draw_Cmd)) == 0
+		return runtime.memory_equal(&old[i], &new[j], size_of(Draw_Cmd))
 	}
 	return equal(old, oi.clip, new, ni.clip, same) && equal(old, oi.xf, new, ni.xf, same)
 }

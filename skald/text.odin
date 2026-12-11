@@ -32,6 +32,7 @@ Font_Face :: struct {
 	cmap:      []byte, // codepoint subtable to the end of 'cmap' (sfnt.odin)
 	hmtx:      []byte,
 	h_metrics: int, // hhea.numberOfHMetrics
+	space:     int, // the space's advance, font units (tab stops, shape_opts)
 	glyphs:    int, // maxp.numGlyphs
 	gvar:      Gvar,
 	coords:    []f32, // variation coordinates (normalized) for `weight`
@@ -177,6 +178,7 @@ glyph_cache_trim :: proc(ui: ^UI) {
 		key:  Glyph_Key,
 	}
 	if f.glyph_bytes > GLYPH_CACHE_BYTES {
+		line_masks_mark(ui) // the masks lines drew without a lookup
 		old := make([dynamic]Stale, 0, len(f.glyphs), context.temp_allocator)
 		for key, g in f.glyphs do if g.used < ui.frame do append(&old, Stale{g.used, key})
 		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
@@ -377,6 +379,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.kind = .Color_Bitmap
 	}
 	line_metrics(&face, s.start)
+	face.space = face_advance(&face, face_glyph(&face, ' '))
 	if !shaper_init(&face) {
 		delete(face.coords, allocator)
 		return face, "the text shaper cannot read the font"

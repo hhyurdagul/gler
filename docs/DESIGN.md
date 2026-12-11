@@ -750,6 +750,13 @@ that last drew them; when a cache outgrows its budget (`GLYPH_CACHE_BYTES`,
 recently drawn down to half of it (`glyph_cache_trim`, beside `shape_cache_trim`),
 never one the last frame drew, as the draw list points at them. A font-size
 transition therefore does not keep a set of masks per intermediate size.
+A shaped line also keeps the masks paint last drew it with (`Line_Masks`):
+drawn again at the same pen x, size, slant and blur (an unchanged label in a
+repainted frame) its glyphs fall on the same subpixel offsets, so it takes
+them from there instead of looking each up. They are valid while the cache
+freed nothing since (`atlas_epoch`); horizontal text only. Before a trim
+the masks count as drawn when their line last was (`line_masks_mark`), as
+the lookups would have marked them.
 
 Paint produces a draw list in physical pixels (`Draw_Rect` with
 per-corner elliptical radii (`raster.Radii`: x, y per corner), a fill, and
@@ -821,7 +828,7 @@ size. Outlines are border-only rects painted after the node's children.
   bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
-  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
+  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. Present mode Mailbox when available (presenting
@@ -839,8 +846,10 @@ size. Outlines are border-only rects painted after the node's children.
   each frame only has to draw what changed over the one before, on the
   desktop and on the web alike (a canvas or swapchain texture may come back
   empty; this one does not). Beside it the GPU keeps that frame's draw list
-  (`Draw_History`: the commands, copies of what they point to in the paint
-  arena, image versions) and, per command, `Draw_Info`: the window px it can
+  (`Draw_History`: the commands and the paint arena they point into, taken
+  over from paint when the frame is drawn, paint getting the list and arena
+  they replace for the next frame, so two of each take turns and nothing is
+  copied; image versions) and, per command, `Draw_Info`: the window px it can
   change (after its transform and clip, a pixel more for anti-aliasing and,
   under a transform, the whole quad the GPU draws for it, which a lopsided
   scale stretches by several px; spread by the filter reach of every group

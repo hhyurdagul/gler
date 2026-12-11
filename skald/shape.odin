@@ -39,6 +39,7 @@ Shaped :: struct {
 	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
 	used:   u64, // the frame that last asked for it (cache eviction)
+	masks:  Line_Masks, // what paint_line last drew it with (paint.odin)
 }
 
 @(private)
@@ -95,8 +96,7 @@ shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 	if o.vertical != 0 do o.v_unit = unit
 	if s.tab_size.unit == .Auto {
 		// A number of spaces, each as wide as it shows (spacing included).
-		advance := face_advance(face, face_glyph(face, ' '))
-		o.tab = s.tab_size.value * (f32(advance) + o.spacing + o.word)
+		o.tab = s.tab_size.value * (f32(face.space) + o.spacing + o.word)
 	} else {
 		o.tab = s.tab_size.value / unit
 	}
@@ -201,6 +201,7 @@ shaper_init :: proc(face: ^Font_Face) -> bool {
 shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
 	delete(key.text, ui.allocator)
 	delete(s.glyphs, ui.allocator)
+	delete(s.masks.glyphs, ui.allocator)
 	if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
 	delete(s.edges, ui.allocator)
 	delete(s.rtl, ui.allocator)
@@ -264,12 +265,23 @@ shape_cache_trim :: proc(ui: ^UI) {
 // right to left.
 @(private)
 shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> Shaped {
+	return shaped_entry(ui, face, text, opts)^
+}
+
+// shape's cache entry, valid until the next line is shaped (a static empty
+// one for "", which is never changed).
+@(private)
+shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> ^Shaped {
 	@(static) empty_edges := [1]f32{0}
-	if text == "" do return Shaped{edges = empty_edges[:], carets = empty_edges[:]}
+	@(static) empty: Shaped
+	if text == "" {
+		empty = Shaped{edges = empty_edges[:], carets = empty_edges[:]}
+		return &empty
+	}
 	key := Shape_Key{face.index, text, opts}
 	if s, ok := &ui.fonts.shaped[key]; ok {
 		s.used = ui.frame
-		return s^
+		return s
 	}
 
 	// Pieces: runs of graphemes of one face and bidi level, each shaped in
@@ -453,8 +465,7 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		}
 	}
 	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen, used = ui.frame}
-	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator), opts}] = s
-	return s
+	return map_insert(&ui.fonts.shaped, Shape_Key{face.index, clone(text, ui.allocator), opts}, s)
 }
 
 // Shapes `sub` (the text from byte `base`; one direction, right to left

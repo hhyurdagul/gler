@@ -193,6 +193,38 @@ ink :: proc(c: ^raster.Canvas) -> int {
 	return n
 }
 
+// Masks the glyph cache frees reset the GPU's atlases (a new mask may take a
+// freed one's address): the frames after upload into them again, one write
+// per atlas shelf their new masks are in (not one per mask), and draw as the
+// CPU does. The text changes size every frame (a transition does), so each
+// frame has new masks and the cache is trimmed every few.
+@(test)
+render_gpu_uploads_again_after_an_atlas_reset :: proc(t: ^testing.T) {
+	ui := new_ui("", {1800, 120})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Hamburg", id = "t")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	epoch := ui.fonts.atlas_epoch
+	for k in 0 ..< 24 {
+		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
+		stats: sk.Gpu_Stats
+		gpu, ok := sk.render_gpu(ui, stats = &stats, session = &s)
+		if !ok {
+			no_gpu(t, "render_gpu_uploads_again_after_an_atlas_reset")
+			return
+		}
+		defer raster.destroy_canvas(&gpu)
+		cpu := sk.render(ui)
+		defer raster.destroy_canvas(&cpu)
+		// Seven new masks of up to about 250 px a side: one shelf, or two.
+		testing.expectf(t, stats.uploads >= 1 && stats.uploads <= 2, "size %d: %d uploads", k, stats.uploads)
+		worst, at := worst_diff(&cpu, &gpu)
+		testing.expectf(t, worst <= 2, "size %d: pixel (%d,%d) differs by %d: cpu %v, gpu %v", k, at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	}
+	testing.expect(t, ui.fonts.atlas_epoch != epoch, "the glyph cache was trimmed, the atlases reset")
+}
+
 // Glyph masks that do not fit the 2048² atlas are left out of the GPU frame
 // (the CPU draws them), the rest of the frame is still drawn and submitted.
 // 26 distinct glyphs at 800px (all of them painted: one line, though cut by

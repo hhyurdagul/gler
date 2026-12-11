@@ -211,6 +211,46 @@ atlas_place :: proc(a: ^Glyph_Atlas, w, h: i32) -> ([2]i32, bool) {
 	return pos, true
 }
 
+// A part of an atlas written at once: `w` × `h` texels at x, y.
+@(private)
+Atlas_Region :: struct($T: typeid) {
+	x, y, w, h: i32,
+	data:       []T,
+}
+
+// A frame's uploads to an atlas (masks or images, texels of type `T`) as one
+// region per shelf they are in, each written to the texture at once: the
+// packer fills a shelf left to right, so the new slots of a shelf lie side
+// by side, and the rectangle over them (as tall as the tallest) holds no
+// other slot in use. What they leave of it is written clear. Temp-allocated.
+@(private)
+atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
+	out := make([dynamic]Atlas_Region(T), 0, 4, context.temp_allocator)
+	for start := 0; start < len(uploads); {
+		first := uploads[start]
+		end := start + 1
+		x0, x1, h := first.x, first.x + first.w, first.h
+		for end < len(uploads) && uploads[end].y == first.y {
+			u := uploads[end]
+			x0, x1, h = min(x0, u.x), max(x1, u.x + u.w), max(h, u.h)
+			end += 1
+		}
+		if end == start + 1 {
+			append(&out, Atlas_Region(T){x = first.x, y = first.y, w = first.w, h = first.h, data = first.data})
+		} else {
+			w := int(x1 - x0)
+			data := make([]T, w * int(h), context.temp_allocator)
+			for u in uploads[start:end] {
+				uw := int(u.w)
+				for row in 0 ..< int(u.h) do copy(data[row * w + int(u.x - x0):][:uw], u.data[row * uw:][:uw])
+			}
+			append(&out, Atlas_Region(T){x = x0, y = first.y, w = x1 - x0, h = h, data = data})
+		}
+		start = end
+	}
+	return out[:]
+}
+
 // An image's slot in the image atlas: its pixels' address and version (the
 // address alone can come back for new pixels once the old are freed).
 @(private)

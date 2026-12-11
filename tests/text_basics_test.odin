@@ -218,6 +218,39 @@ text_basics_break_all_keeps_glue :: proc(t: ^testing.T) {
 	testing.expectf(t, w(ui, "p_min") == w(ui, "p_max"), "no break before '!': min %v, \"a!\" %v", w(ui, "p_min"), w(ui, "p_max"))
 }
 
+// A line drawn again where it was takes the masks it took before without
+// asking the glyph cache for each: they still count as drawn, so a cache
+// trimmed by text at other sizes frees those first and keeps the line's
+// (it does not rasterize them again every few frames).
+@(test)
+text_line_masks_stay_cached_while_drawn :: proc(t: ^testing.T) {
+	ui := new_ui("", {1800, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Kept", id = "keep"), sk.text("Hamburg", id = "t")}))
+	set_size :: proc(ui: ^sk.UI, k: int) {
+		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #keep {{ font-size: 40px; line-height: 1; color: #000000 }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
+	}
+	masks :: proc(ui: ^sk.UI, out: ^map[rawptr]bool) {
+		for key, g in ui.fonts.glyphs do if key.size == 40 * 64 && len(g.alpha) > 0 do out[raw_data(g.alpha)] = true
+	}
+	set_size(ui, 0)
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+	before := make(map[rawptr]bool, context.temp_allocator)
+	masks(ui, &before)
+	testing.expect(t, len(before) > 0, "the line's masks are cached")
+	epoch := ui.fonts.atlas_epoch
+	for k in 1 ..< 30 { // a size of #t is about 0.5 MB of masks: the budget is crossed within ten
+		set_size(ui, k)
+		c = sk.render(ui)
+		raster.destroy_canvas(&c)
+	}
+	testing.expect(t, ui.fonts.atlas_epoch != epoch, "the glyph cache was trimmed")
+	after := make(map[rawptr]bool, context.temp_allocator)
+	masks(ui, &after)
+	for p in before do testing.expectf(t, p in after, "a mask of the line drawn in every frame was freed")
+}
+
 // Rendering the same text at many font sizes (a transition does) keeps the
 // rasterized glyph cache within its budget: the least recently drawn masks
 // are freed, the atlases are told, and a freed size renders the same again.

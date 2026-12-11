@@ -355,16 +355,17 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		for l in negatives do paint_layer(ui, l, scale, out, ps)
 		return
 	}
-	s := ui.nodes[i].style
+	// Nothing paints changes nodes: the style is read in place.
+	s := &ui.nodes[i].style
 	// A transform applies to the box and everything in it.
 	parent_xf := ps.xf
-	if is_transformed(&s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
+	if is_transformed(s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
 	defer set_xf(out, ps, parent_xf)
 	// Opacity is the stacking context's (a group, or folded into what it draws).
 	opacity := parent_opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
-	radii := box_radii(&s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
+	radii := box_radii(s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
 	// visibility: hidden paints nothing of its own; its children may.
 	seen := s.visibility == .Visible
 	has_border := false
@@ -372,30 +373,30 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	styles: [4]raster.Line_Style
 	for st, k in s.border_styles do styles[k] = line_style(st)
 	// A border image draws instead of the border's styles.
-	border_image := seen && border_image_ready(ui, &s)
+	border_image := seen && border_image_ready(ui, s)
 	if border_image do has_border = false
-	if seen && s.shadow_count > 0 do paint_shadows(&s, r, radii, border, opacity, scale, out, false)
+	if seen && s.shadow_count > 0 do paint_shadows(s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
 	// with the fill when there are no images and the color fills the
 	// border box, so they meet without a seam).
-	images := seen && has_bg_images(ui, &s)
-	color_box := bg_color_box(ui, &s)
+	images := seen && has_bg_images(ui, s)
+	color_box := bg_color_box(ui, s)
 	split := images || color_box != .Border_Box
 	if seen && !split && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, fill = s.background, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
 	if seen && split {
 		if s.background[3] > 0 {
-			cb, cr := paint_box(r, radii, border, &s, scale, color_box)
+			cb, cr := paint_box(r, radii, border, s, scale, color_box)
 			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
 		}
-		if images do paint_bg_images(ui, ui.nodes[i].rect, &s, r, radii, border, opacity, scale, out)
+		if images do paint_bg_images(ui, ui.nodes[i].rect, s, r, radii, border, opacity, scale, out)
 	}
-	if seen && s.shadow_count > 0 do paint_shadows(&s, r, radii, border, opacity, scale, out, true)
+	if seen && s.shadow_count > 0 do paint_shadows(s, r, radii, border, opacity, scale, out, true)
 	if seen && split && has_border {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
-	if border_image do paint_border_image(ui, &s, r, border, opacity, scale, out)
+	if border_image do paint_border_image(ui, s, r, border, opacity, scale, out)
 
 	// A clipping box clips its own text too (text-overflow: clip/ellipsis).
 	own_clip := seen && clips(ui, i) && paints_text(ui.nodes[i].kind) && !is_field(ui.nodes[i].kind)
@@ -407,29 +408,29 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	mark := len(out)
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
-		if i == ui.selected do paint_text_selection(ui, i, &s, opacity, scale, out)
-		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
-		if i == ui.selected do paint_selected_text(ui, i, &s, opacity, scale, out, ps)
+		if i == ui.selected do paint_text_selection(ui, i, s, opacity, scale, out)
+		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
+		if i == ui.selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	case .Input:
-		paint_input(ui, i, &s, r, border, opacity, scale, out, ps)
+		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
 	case .Textarea:
-		paint_textarea(ui, i, &s, opacity, scale, out, ps)
+		paint_textarea(ui, i, s, opacity, scale, out, ps)
 	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List:
 	case .Checkbox, .Toggle, .Radio:
-		paint_indicator(ui, i, &s, opacity, scale, out)
-		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+		paint_indicator(ui, i, s, opacity, scale, out)
+		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
 	case .Dropdown:
-		if ui.nodes[i].text != "" do paint_text(ui, i, &s, opacity, scale, out)
+		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
 		if vertical {
 			// The chevron is placed in the window.
 			remap_cmds(&frame, out[mark:])
 			ui.vframe, vertical = nil, false
 		}
-		paint_chevron(ui, i, &s, opacity, scale, out)
+		paint_chevron(ui, i, s, opacity, scale, out)
 	case .Image:
-		paint_image(ui, i, &s, opacity, scale, out)
+		paint_image(ui, i, s, opacity, scale, out)
 	case .Slider:
-		paint_slider(ui, i, &s, opacity, scale, out)
+		paint_slider(ui, i, s, opacity, scale, out)
 	}
 	if vertical {
 		remap_cmds(&frame, out[mark:])
@@ -608,7 +609,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 			a, b := max(from, l.start), min(to, l.end)
 			if a >= b do continue
 			x0, x1 := line_x(ui, i, text, l, a), line_x(ui, i, text, l, b)
-			y := baseline_of(ui, i, face, s, l.y, scale) + thin
+			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
 			append(out, Draw_Rect{rect = snap(Rect{x0 * scale, y, (x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
 		}
 	}
@@ -620,9 +621,9 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 }
 
 // Physical-px baseline of a line of node `i`'s text whose top is `top`
-// (logical px).
+// (logical px); `line_h` is the node's line height (text_lines).
 @(private)
-baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, scale: f32) -> f32 {
+baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, line_h, scale: f32) -> f32 {
 	if has_runs(ui, i) {
 		_, above := run_line_box(ui, i)
 		return math.round(top * scale) + above * scale
@@ -630,7 +631,7 @@ baseline_of :: proc(ui: ^UI, i: u32, face: ^Font_Face, s: ^Style, top, scale: f3
 	// Vertical text centers on its primary font (CSS's central baseline,
 	// as Chromium): fallback faces leave it be.
 	extra := ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil
-	return line_baseline(ui, face, extra, s.font_size * scale, top * scale, node_line_height(ui, i) * scale)
+	return line_baseline(ui, face, extra, s.font_size * scale, top * scale, line_h * scale)
 }
 
 // The baseline of a line `lh` tall whose top is `top` (physical px), as
@@ -723,7 +724,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		lrun.opts = line_opts(ui, face, s, l.justify)
 		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
 			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
-			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, scale), fg, opacity, out, lrun)
+			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, line_h, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
 		}
 	}
@@ -770,7 +771,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
 	text := field_text(ui, i)
-	lines, _ := text_lines(ui, i)
+	lines, line_h := text_lines(ui, i)
 	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
 	clamped := ui.nodes[i].clamped
 	c := input_content(ui, i)
@@ -807,7 +808,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 				line, x = ellipsize(ui, face, s.font_size, line, room, lrun.opts), left
 				w = line_width(ui, face, font_scale, line, lrun.opts)
 			}
-			baseline := baseline_of(ui, i, face, s, l.y, scale)
+			baseline := baseline_of(ui, i, face, s, l.y, line_h, scale)
 			if pass == 0 {
 				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
@@ -889,6 +890,64 @@ style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 	return run
 }
 
+// What paint_line last drew a shaped line's glyphs with, kept with the line
+// (Shaped.masks): drawn again at the same pen x, size, slant and blur, its
+// glyphs fall on the same subpixel offsets, so they take the same masks,
+// without a glyph cache lookup each. Horizontal text only. Valid while the
+// glyph cache freed nothing since (`epoch`, Fonts.atlas_epoch); before it
+// trims, the masks count as drawn when the line last was (line_masks_mark).
+@(private)
+Line_Masks :: struct {
+	key:    Line_Masks_Key,
+	drawn:  u64, // the frame that last drew the line
+	glyphs: []Line_Mask, // one per glyph; nil until drawn
+}
+
+@(private)
+Line_Masks_Key :: struct {
+	x, size: f32, // physical px
+	blur:    u32, // glyph_blur_step
+	slant:   i8,
+	shadow:  bool,
+	epoch:   u64,
+}
+
+// How a glyph of a line was drawn: not at all (a control, no cache entry),
+// from a mask without ink, from mask `alpha` placed at window x `x` and
+// `y0` below its pen, or another way it takes again each time (a color
+// glyph, a huge glyph's tiles). `sub` is the mask's subpixel offset.
+@(private)
+Line_Mask :: struct {
+	alpha:      []u8,
+	x, y0, w, h: i32,
+	sub:        u8,
+	kind:       enum u8 {
+		Skip,
+		Empty,
+		Mask,
+		Other,
+	},
+}
+
+// Marks the masks the lines took from their Line_Masks as drawn when the
+// lines were, as the glyph cache lookups they replaced would have (its trim
+// frees the least recently drawn).
+@(private)
+line_masks_mark :: proc(ui: ^UI) {
+	f := &ui.fonts
+	for _, &s in f.shaped {
+		m := &s.masks
+		if m.glyphs == nil || m.key.epoch != f.atlas_epoch do continue
+		size := u32(m.key.size * 64 + 0.5)
+		for lm, k in m.glyphs {
+			if lm.kind != .Mask && lm.kind != .Empty do continue
+			g := s.glyphs[k]
+			key := Glyph_Key{face = g.face, sub_x = lm.sub, slant = m.key.slant, glyph = i32(g.id), size = size, blur = m.key.blur}
+			if e, ok := &f.glyphs[key]; ok do e.used = max(e.used, m.drawn)
+		}
+	}
+}
+
 // Shaped glyphs of one line starting at pen position `x` on `baseline`
 // (physical px; `size` is the font size in physical px), blurred by a
 // Gaussian of `blur` sigma (physical px) for text shadows. Color (emoji)
@@ -898,9 +957,41 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	f := ui.vframe
-	for g in shape(ui, face, line, run.opts).glyphs {
+	sh := shaped_entry(ui, face, line, run.opts)
+	// Horizontal text drawn as it was last time takes the masks it took
+	// then; drawn otherwise, it keeps the ones it takes now.
+	memo: ^Line_Masks
+	reuse := false
+	if f == nil && len(sh.glyphs) > 0 {
+		memo = &sh.masks
+		key := Line_Masks_Key{x = x, size = size, blur = glyph_blur_step(blur), slant = run.slant, shadow = shadow, epoch = ui.fonts.atlas_epoch}
+		reuse = memo.glyphs != nil && memo.key == key
+		if !reuse {
+			if len(memo.glyphs) != len(sh.glyphs) {
+				delete(memo.glyphs, ui.allocator)
+				memo.glyphs = make([]Line_Mask, len(sh.glyphs), ui.allocator)
+			}
+			memo.key = key
+		}
+		memo.drawn = ui.frame
+	}
+	for g, gi in sh.glyphs {
+		if reuse {
+			m := &memo.glyphs[gi]
+			switch m.kind {
+			case .Skip, .Empty:
+				continue
+			case .Mask:
+				append(out, Draw_Glyph{x = m.x, y = i32(raster.px_round(baseline - g.offset.y * font_scale)) + m.y0, w = m.w, h = m.h, alpha = m.alpha, color = color, opacity = opacity})
+				continue
+			case .Other: // drawn the long way below
+			}
+		}
+		kept: Line_Mask
+		defer if memo != nil && !reuse do memo.glyphs[gi] = kept
 		// Tabs and other controls, and soft hyphens, advance but show nothing.
 		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
+		kept.kind = .Other
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		pen_y := baseline - g.offset.y * font_scale
 		gf := &ui.fonts.faces[g.face]
@@ -968,8 +1059,11 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				color = color,
 				opacity = opacity,
 			})
+			kept = Line_Mask{alpha = glyph.alpha, x = gx + glyph.x0, y0 = glyph.y0, w = glyph.w, h = glyph.h, sub = sub, kind = .Mask}
 		} else if verts := huge_glyph_outline(gf, i32(g.id), gf.em_scale * size, run.slant); len(verts) > 0 {
 			paint_glyph_tiles(ui, int(g.face), verts, i32(g.id), size, {gx, gy}, sub, run.slant, turn, blur, color, opacity, out)
+		} else {
+			kept = Line_Mask{sub = sub, kind = .Empty}
 		}
 	}
 }
