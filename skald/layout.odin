@@ -342,7 +342,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 // A box whose content scrolls (overflow auto or scroll) adds only its edges:
 // Skald goes further than CSS here, so a scrolling list does not hold every
 // box around it open. Clipping alone (overflow hidden) keeps the content's
-// minimum. min-width/min-height raise it.
+// minimum. A min-width/min-height replaces all of that.
 @(private)
 min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> f32 {
 	cs := &ui.nodes[c].style
@@ -357,7 +357,10 @@ min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> f32 {
 	} else if cs.overflow[axis] == .Auto || cs.overflow[axis] == .Scroll {
 		out = edge_sum(cs)[axis]
 	}
-	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok do out = max(out, lo)
+	// An explicit minimum replaces the automatic one (CSS: it applies only
+	// while min-width/min-height is auto), so `min-width: 0` lets a clipped
+	// item shrink below its content.
+	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok do out = max(lo, edge_sum(cs)[axis])
 	return out
 }
 
@@ -477,17 +480,18 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 			place_dialog(ui, c, axis)
 			continue
 		}
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) {
-			place_tooltip(ui, c, axis)
-			continue
-		}
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // placed below, once its owner is arranged
 		#partial switch cs.position {
 		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
 		case .Relative:         offset_relative(ui, c, axis, avail)
 		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if ui.nodes[c].style.display != .None do arrange(ui, c, axis)
+		if ui.nodes[c].style.display == .None do continue
+		// The tooltip is the window's last child: its owner's box is set by
+		// now, and a tooltip goes where the owner is.
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+		arrange(ui, c, axis)
 	}
 }
 
@@ -692,15 +696,24 @@ resolve_flexible :: proc(items: []Flex_Item, space: f32) {
 	}
 	if hyp_sum == space do return
 
-	for _ in 0 ..= len(items) {
+	initial_free: f32
+	for pass in 0 ..= len(items) {
 		used: f32
 		active := false
+		factor_sum: f32
 		for it in items {
 			used += it.size if it.frozen else it.base
-			if !it.frozen do active = true
+			if !it.frozen {
+				active = true
+				factor_sum += it.grow if growing else it.shrink
+			}
 		}
 		if !active do break
 		free := space - used
+		if pass == 0 do initial_free = free
+		// Flexbox 9.7 step 4b: factors that sum to less than 1 hand out only
+		// that fraction of the initial free space.
+		if factor_sum < 1 && abs(initial_free * factor_sum) < abs(free) do free = initial_free * factor_sum
 
 		weight_sum: f32
 		for it in items do if !it.frozen do weight_sum += it.grow if growing else it.shrink * it.base

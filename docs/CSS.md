@@ -87,8 +87,14 @@ and the driving commands that take a selector refuse selectors with one.
 
 `!important` first, then specificity (ids, classes + pseudo-classes, types),
 then sheet order, then rule order. Inherited properties: `color`,
-`font-family`, `font-size`, `font-weight`, `line-height`, `text-align`,
-`accent-color`, `user-select`, `visibility`.
+`font-family`, `font-size`, `font-weight`, `font-style`, `font-stretch`,
+`font-variant-ligatures`, `font-variant-caps`, `font-variant-east-asian`,
+`font-variant-position`, `font-variant-numeric`, `font-feature-settings`,
+`line-height`, `letter-spacing`, `word-spacing`, `tab-size`, `text-align`,
+`text-align-last`, `text-indent`, `text-transform`, `text-shadow`,
+`white-space`, `overflow-wrap`, `word-break`, `hyphens`, `direction`,
+`writing-mode`, `text-orientation`, `quotes`, `accent-color`, `user-select`,
+`cursor`, `scrollbar-color`, `pointer-events`, `visibility`.
 Every property accepts `inherit` and `initial`.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
@@ -170,7 +176,10 @@ too.
   WOFF files are not. `font-weight`
   takes one weight (a range's first), `font-style` `normal`, `italic` or
   `oblique`, `font-stretch` a keyword or percentage (a range's first);
-  `font-display` has no effect. Top level only.
+  `font-display` has no effect. Adding a sheet again (a reload, `css NAME PATH`,
+  a replacing `add_stylesheet`) reuses the face a family already has of the
+  same file contents, weight, style and stretch, so reloads do not pile up
+  faces (at most 256 are kept). Top level only.
 - `@keyframes`: see Animations. Top level only.
 
 Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
@@ -217,7 +226,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `min-width`, `min-height` | length \| % \| `auto` | `auto` = content size |
 | `max-width`, `max-height` | length \| % \| `none` | |
 | `flex` | `none` \| `auto` \| grow [shrink] [basis] \| basis | `flex: 1` = `1 1 0px` |
-| `flex-grow`, `flex-shrink` | number | |
+| `flex-grow`, `flex-shrink` | number | Factors that sum to less than 1 hand out only that fraction of the free space (`flex-grow: 0.5` on the only item takes half of it), as in CSS Flexbox 9.7 |
 | `flex-basis` | length \| % \| `auto` | |
 | `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
 | `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
@@ -311,7 +320,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `caret-color` | color \| `auto` | Inputs: the caret; `auto` = `currentcolor`. Not inherited (CSS inherits it). The caret blinks (500 ms on, 500 ms off) and stays on after 10 s without changes |
 | `accent-color` | color | Inputs and text nodes: the selection highlight, drawn under the text; use a translucent color. Default `rgba(47, 111, 237, 0.35)` |
 | `user-select` | `auto` \| `text` \| `none` \| `all` | Text nodes: whether the mouse can select their text (`auto` = yes); `all` selects the whole text on one click. Buttons never, inputs always. Inherited (CSS gives the same result through `auto`) |
-| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Inside one rounded or rotated clip, an outer rounded or rotated clip cuts by its bounding box only |
+| `overflow`, `overflow-x`, `overflow-y` | `visible` \| `hidden` \| `clip` \| `auto` \| `scroll` | Not `visible`: the box clips its children (and its own text) to its padding box, rounded by its `border-radius` (less its borders, as CSS), for painting and hit testing alike, and becomes a scroll container. `auto`/`scroll` scroll with the wheel, PageUp/PageDown and an overlay scrollbar (`scroll`: always shown; `auto`: while the box is hovered); `hidden`/`clip` only scroll into view (focus, `click`, `scroll SEL`). `visible` next to a non-visible axis computes to `auto`. Layers (positioned boxes, opacity, transform, z-index, filter) are cut like the flow, by the innermost rounded or rotated clipping ancestor in their clip chain. Inside one rounded or rotated clip, an outer rounded or rotated clip cuts by its bounding box only |
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
 | `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, `pointer` over an enabled clickable box (`sk.clickable`) and its content (but a field or control inside it), the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
@@ -362,7 +371,9 @@ every box around it, so no ancestor needs `min-height: 0`. As in CSS, a
 box with a definite `width`/`height`, or one its `aspect-ratio` sizes,
 counts that size there (a row holding a 220px clipped cover stays 220px
 tall), and `overflow: hidden` alone (an ellipsized label, rounded
-clipping) counts its content.
+clipping) counts its content. An explicit `min-width`/`min-height` replaces
+the automatic minimum altogether, as in CSS (`min-width: 0` lets a clipped
+item shrink below its content, in a flex row and in an `auto` grid track).
 
 ## Grid
 
@@ -448,10 +459,10 @@ scales it). Set its length with `width`; the UA sheet gives it `width:
 
 ## Radio groups and tabs
 
-A `radio-group` is a column (`gap: 6px`) of `radio` nodes, each an indicator
-and its label; the chosen one is `:checked`: a ring unchecked, an opaque
-`accent-color` disc with a white dot checked. Lay the group out in a row
-with `flex-direction: row`.
+A `radio-group` is a column (`gap: 6px`) of `radio` nodes (`min-height: 24px`,
+the label centered), each an indicator and its label; the chosen one is
+`:checked`: a ring unchecked, an opaque `accent-color` disc with a white dot
+checked. Lay the group out in a row with `flex-direction: row`.
 
 `tabs` is a column holding a `tab-list` row of `tab` nodes, then one
 `tab-panel` per tab around the app's panel. The chosen tab and its panel

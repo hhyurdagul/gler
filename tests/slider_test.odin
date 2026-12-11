@@ -132,3 +132,42 @@ slider_range_changes :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.slider_value(ui, seek), 10)
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 }
+
+// Values are `min + k * step`, also when the minimum has more decimals than
+// the step, and so is their text.
+@(test)
+slider_grid_starts_at_the_minimum :: proc(t: ^testing.T) {
+	ui := new_ui("#root { align-items: flex-start; padding: 20px; gap: 10px }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.slider(0.25, min = 0.25, max = 10, step = 1, id = "a"),
+		sk.slider(1, min = 0.5, max = 3, step = 1, id = "b"),
+	}))
+	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	testing.expect_value(t, sk.slider_value(ui, a), 0.25)
+	testing.expect_value(t, sk.get_text(ui, a), "0.25")
+	sk.focus(ui, a)
+	sk.key_down(ui, .Right)
+	testing.expect_value(t, sk.slider_value(ui, a), 1.25)
+	testing.expect_value(t, sk.get_text(ui, a), "1.25")
+	sk.key_down(ui, .Right)
+	testing.expect_value(t, sk.slider_value(ui, a), 2.25)
+	sk.key_down(ui, .Page_Up)
+	testing.expect_value(t, sk.slider_value(ui, a), 3.25)
+	sk.set_slider_value(ui, a, 7.9)
+	testing.expect_value(t, sk.slider_value(ui, a), 8.25)
+
+	// The minimum itself is reachable: 0.5 snaps to 0.5, not to 0 or 1.
+	testing.expect_value(t, sk.slider_value(ui, b), 1.5)
+	sk.set_slider_value(ui, b, 0)
+	testing.expect_value(t, sk.slider_value(ui, b), 0.5)
+	testing.expect_value(t, sk.get_text(ui, b), "0.5")
+	// The last whole step stays on the grid.
+	sk.set_slider_value(ui, b, 3)
+	testing.expect_value(t, sk.slider_value(ui, b), 2.5)
+
+	// A new minimum changes the decimals of the text as well.
+	sk.set_slider_range(ui, b, 0, 3)
+	testing.expect_value(t, sk.slider_value(ui, b), 3)
+	testing.expect_value(t, sk.get_text(ui, b), "3")
+}

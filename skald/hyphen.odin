@@ -20,6 +20,7 @@ HYPH_LEFT :: 2
 @(private)
 HYPH_RIGHT :: 3
 
+@(private)
 SOFT_HYPHEN :: "\u00AD"
 
 // Built on first use (`hyphens: auto`). Keys and values slice `letters` and

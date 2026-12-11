@@ -1,6 +1,5 @@
 package skald_tests
 
-import "core:log"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -104,7 +103,7 @@ image_gpu_matches_cpu :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&cpu)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "image_gpu_matches_cpu")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)

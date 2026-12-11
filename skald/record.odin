@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
@@ -15,7 +16,9 @@ import "core:strings"
 Recording :: struct {
 	path:     string, // absolute, owned
 	file:     Sys_File,
-	commands: int,
+	allocator: runtime.Allocator,
+	commands: int, // complete lines written to the file
+	err:      string, // the first write or close error, owned; "" while all is well
 	merging:  Record_Merge,
 	typed:    strings.Builder,
 	keys:     strings.Builder,
@@ -36,6 +39,7 @@ Record_Merge :: enum u8 {
 	Wheel,
 }
 
+@(private)
 DRAG_THRESHOLD :: 3 // px the pointer moves while held before a click becomes a drag
 
 // Starts recording input to `path` (created or truncated): what reaches the
@@ -45,26 +49,33 @@ start_recording :: proc(ui: ^UI, path: string) -> string {
 	if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
 	f, err := sys_create(path)
 	if err != "" do return err
+	if herr := sys_append(f, "# Recorded by skald; replay with: APP run FILE\n"); herr != "" {
+		sys_close(f)
+		return fmt.tprintf("cannot write %s: %s", path, herr)
+	}
 	r := new(Recording, ui.allocator)
+	r.allocator = ui.allocator
 	r.path = strings.clone(absolute(path), ui.allocator)
 	r.file = f
 	r.typed = strings.builder_make(ui.allocator)
 	r.keys = strings.builder_make(ui.allocator)
 	ui.recording = r
-	sys_append(f, "# Recorded by skald; replay with: APP run FILE\n")
 	record_size(ui)
 	return ""
 }
 
-// Stops recording; returns the file's path (temp allocated) and the number of
-// commands written. Does nothing when not recording.
-stop_recording :: proc(ui: ^UI) -> (path: string, commands: int) {
+// Stops recording; returns the file's path (temp allocated), the number of
+// commands written and the first error writing or closing the file, "" when
+// the file is complete (temp allocated). Does nothing when not recording.
+stop_recording :: proc(ui: ^UI) -> (path: string, commands: int, err: string) {
 	r := ui.recording
-	if r == nil do return "", 0
+	if r == nil do return "", 0, ""
 	record_flush(ui)
-	sys_close(r.file)
+	if cerr := sys_close(r.file); cerr != "" do record_failed(r, cerr)
 	path = strings.clone(r.path, context.temp_allocator)
 	commands = r.commands
+	err = strings.clone(r.err, context.temp_allocator)
+	delete(r.err, ui.allocator)
 	delete(r.path, ui.allocator)
 	delete(r.press_key, ui.allocator)
 	strings.builder_destroy(&r.typed)
@@ -80,11 +91,22 @@ record_line :: proc(ui: ^UI, line: string) {
 	write_record_line(ui.recording, line)
 }
 
+// Writes one line in one write. Only a line that was written whole counts;
+// after the first failure nothing more is written (the file is incomplete
+// anyway) and `r.err` keeps the reason.
 @(private)
 write_record_line :: proc(r: ^Recording, line: string) {
-	sys_append(r.file, line)
-	sys_append(r.file, "\n")
+	if r.err != "" do return
+	if err := sys_append(r.file, strings.concatenate({line, "\n"}, context.temp_allocator)); err != "" {
+		record_failed(r, err)
+		return
+	}
 	r.commands += 1
+}
+
+@(private)
+record_failed :: proc(r: ^Recording, err: string) {
+	if r.err == "" do r.err = strings.clone(err, r.allocator)
 }
 
 // Writes the merged line in progress, if any.

@@ -272,10 +272,24 @@ starts_declaration :: proc(p: ^Parser) -> bool {
 @(private)
 parse_style_rule :: proc(p: ^Parser, parent: []Selector, depth: int) {
 	start := p.i
-	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
+	// At the top level `;` and `}` belong to the prelude (the rule is invalid
+	// as a whole); in a block they end the statement.
+	stray := false
+	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF {
+		if cur(p).kind == .Semicolon || cur(p).kind == .Close_Brace {
+			if parent != nil do break
+			stray = true
+		}
+		p.i += 1
+	}
 	if cur(p).kind != .Open_Brace {
 		error_at(p, p.toks[start], "expected '{{' after selector")
 		if cur(p).kind == .Semicolon do p.i += 1
+		return
+	}
+	if stray {
+		error_at(p, p.toks[start], "stray ';' or '}}' in a selector")
+		skip_block(p)
 		return
 	}
 	if depth >= MAX_RULE_DEPTH {
@@ -549,13 +563,16 @@ clone_string :: proc(s: string) -> string {
 }
 
 // Skips to the end of the current statement: past the next top-level ';' or
-// past a balanced `{...}` block, whichever comes first.
+// past a balanced `{...}` block, whichever comes first; stops before a '}'
+// that closes the enclosing block.
 @(private)
 skip_statement :: proc(p: ^Parser) {
 	for {
 		#partial switch cur(p).kind {
 		case .EOF:
 			return
+		case .Close_Brace:
+			return // the enclosing block's end; the caller consumes it
 		case .Semicolon:
 			p.i += 1
 			return
@@ -658,7 +675,7 @@ parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
 	if cur(p).kind == .Semicolon do p.i += 1
 	value = trim_ws(value)
 	important := false
-	if n := len(value); n >= 2 && value[n - 1].kind == .Ident && value[n - 1].text == "important" {
+	if n := len(value); n >= 2 && value[n - 1].kind == .Ident && ascii_lower(value[n - 1].text) == "important" {
 		bang := trim_ws(value[:n - 1])
 		if m := len(bang); m >= 1 && bang[m - 1].kind == .Delim && bang[m - 1].text == "!" {
 			important = true

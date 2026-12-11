@@ -5,8 +5,8 @@
 // transforms), and the fragment stage maps each pixel back.
 
 struct Globals {
-	viewport: vec2f, // target size in physical px
-	pad: vec2f,
+	viewport: vec2f, // target texture's size in physical px
+	origin: vec2f, // the window px of its top-left texel (group textures cover part of the window)
 };
 
 @group(0) @binding(0) var<uniform> globals: Globals;
@@ -81,7 +81,7 @@ fn vs_main(v: In) -> Out {
 	let local = v.rect.xy - vec2f(margin) + corners[v.vi] * (v.rect.zw + vec2f(2.0 * margin));
 	let p = m * local + v.xlate.xy;
 	var o: Out;
-	o.pos = vec4f(p.x / globals.viewport.x * 2.0 - 1.0, 1.0 - p.y / globals.viewport.y * 2.0, 0.0, 1.0);
+	o.pos = vec4f((p.x - globals.origin.x) / globals.viewport.x * 2.0 - 1.0, 1.0 - (p.y - globals.origin.y) / globals.viewport.y * 2.0, 0.0, 1.0);
 	o.rect = v.rect;
 	o.radii = v.radii;
 	o.inner = v.inner;
@@ -469,21 +469,41 @@ fn blend_pixel(m: u32, s: vec4f, b: vec4f) -> vec4f {
 	return vec4f(s.a * mixed + (1.0 - s.a) * b.rgb, s.a + b.a * (1.0 - s.a));
 }
 
-// A filter pass's source at texel q: transparent outside the box (x0, y0,
-// x1, y1), or with `mirror_edges` (a backdrop) reflected back into it.
-fn filter_src(q: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
+// The group texture `layer` (or `backdrop`) at window px t, whose top-left
+// texel is at window px o (a group's texture covers part of the window);
+// transparent outside it.
+fn load_layer(t: vec2i, o: vec2i) -> vec4f {
+	let q = t - o;
+	if (any(q < vec2i(0)) || any(q >= vec2i(textureDimensions(layer)))) {
+		return vec4f(0.0);
+	}
+	return textureLoad(layer, q, 0);
+}
+
+fn load_backdrop(t: vec2i, o: vec2i) -> vec4f {
+	let q = t - o;
+	if (any(q < vec2i(0)) || any(q >= vec2i(textureDimensions(backdrop)))) {
+		return vec4f(0.0);
+	}
+	return textureLoad(backdrop, q, 0);
+}
+
+// A filter pass's source (`layer` with its corner at o) at window px q:
+// transparent outside the box (x0, y0, x1, y1), or with `mirror_edges` (a
+// backdrop) reflected back into it.
+fn filter_src(q: vec2i, o: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 	let lo = vec2i(box.xy);
 	let hi = vec2i(box.zw) - vec2i(1);
 	if (mirror_edges) {
 		var m = q;
 		m = select(m, 2 * lo - m - vec2i(1), m < lo);
 		m = select(m, 2 * hi - m + vec2i(1), m > hi);
-		return textureLoad(layer, clamp(m, lo, hi), 0);
+		return load_layer(clamp(m, lo, hi), o);
 	}
 	if (any(q < lo) || any(q > hi)) {
 		return vec4f(0.0);
 	}
-	return textureLoad(layer, q, 0);
+	return load_layer(q, o);
 }
 
 // Float number `i` of a polygon's edges (x0 y0 x1 y1 for each edge), stored as
@@ -496,15 +516,16 @@ fn edge_float(origin: vec2i, i: i32) -> f32 {
 
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
-	let p = f.pos.xy; // pixel center, physical px, origin top-left
+	let p = f.pos.xy + globals.origin; // pixel center, window px (physical, origin top-left)
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
 	}
 	if (f.kind == 8u) {
-		// A group's texture at this pixel, at fill.x opacity; a blend mode
-		// (has_border) mixes it with the backdrop copy and writes the result.
+		// A group's texture at this pixel (its corner at radii.xy), at fill.x
+		// opacity; a blend mode (has_border) mixes it with the backdrop copy
+		// and writes the result.
 		let t = vec2i(floor(p));
-		let s = textureLoad(layer, t, 0) * f.fill.x;
+		let s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
 		if (f.has_border == 0u) {
 			return s;
 		}
@@ -517,11 +538,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// along x or y (of the alpha moved by stroke.yz for a shadow, then
 		// colored fill), or the image over its shadow.
 		let t = vec2i(floor(p));
+		let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
+		let ao = vec2i(f.radii.zw);
 		let which = f.has_border & 255u;
 		let box = bitcast<vec4f>(f.params);
 		let clamp_edges = (f.has_border & 256u) != 0u;
 		if (which == 0u) {
-			let c = filter_src(t, box, clamp_edges);
+			let c = filter_src(t, so, box, clamp_edges);
 			if (c.a <= 0.0) {
 				return vec4f(0.0);
 			}
@@ -532,16 +555,16 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		if (which == 6u) {
 			// luminanceToAlpha (mask-mode: luminance), premultiplied.
-			let c = filter_src(t, box, clamp_edges);
+			let c = filter_src(t, so, box, clamp_edges);
 			return vec4f(dot(c.rgb, vec3f(0.2125, 0.7154, 0.0721)));
 		}
 		if (which == 7u) {
 			// The image times the mask's alpha (binding 1).
-			return textureLoad(layer, t, 0) * textureLoad(backdrop, t, 0).a;
+			return load_layer(t, so) * load_backdrop(t, ao).a;
 		}
 		if (which == 5u) {
-			let s = textureLoad(layer, t, 0);
-			return s + textureLoad(backdrop, t, 0) * (1.0 - s.a);
+			let s = load_layer(t, so);
+			return s + load_backdrop(t, ao) * (1.0 - s.a);
 		}
 		let sigma = f.stroke.x;
 		var dir = vec2i(0, 1);
@@ -554,14 +577,14 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		var acc = vec4f(0.0);
 		if (sigma < 0.01) {
-			acc = filter_src(t - shift, box, clamp_edges);
+			acc = filter_src(t - shift, so, box, clamp_edges);
 		} else {
 			let r = i32(ceil(3.0 * sigma));
 			var sum = 0.0;
 			for (var i = -r; i <= r; i++) {
 				let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
 				sum += w;
-				acc += filter_src(t - shift + dir * i, box, clamp_edges) * w;
+				acc += filter_src(t - shift + dir * i, so, box, clamp_edges) * w;
 			}
 			acc /= sum;
 		}

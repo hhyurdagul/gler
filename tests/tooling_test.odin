@@ -1,6 +1,9 @@
 package skald_tests
 
+import "core:fmt"
+import "core:os"
 import "core:strings"
+import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 
@@ -161,6 +164,10 @@ ctl_args_happy_paths :: proc(t: ^testing.T) {
 	testing.expect_value(t, ctl.file, "cmds.txt")
 	testing.expect_value(t, len(ctl.rest), 0)
 
+	ctl, err = sk.parse_ctl_args({"--timeout", "5", "tree"})
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, ctl.timeout, 5)
+
 	ctl, err = sk.parse_ctl_args({"list"})
 	testing.expect_value(t, err, "")
 	testing.expect_value(t, ctl.rest[0], "list")
@@ -185,6 +192,9 @@ ctl_args_errors :: proc(t: ^testing.T) {
 		{"--pid", "0", "tree"},
 		{"--pid", "-3", "tree"},
 		{"--control", "--json", "tree"},
+		{"--timeout"},
+		{"--timeout", "0", "tree"},
+		{"--timeout", "soon", "tree"},
 		{"--pid", "5", "--control", "/tmp/a.sock", "tree"},
 		{"--file", "cmds.txt", "tree"},
 	}
@@ -192,4 +202,111 @@ ctl_args_errors :: proc(t: ^testing.T) {
 		_, err := sk.parse_ctl_args(args)
 		testing.expectf(t, err != "", "%v: expected a usage error", args)
 	}
+}
+
+@(test)
+control_dir_must_be_ours_and_closed_to_others :: proc(t: ^testing.T) {
+	base := socket_test_dir("ctl4")
+	defer os.remove_all(base)
+	testing.expect_value(t, sk.private_dir(base, false), "")
+
+	// Created on demand, closed to others.
+	made := fmt.tprintf("%s/made", base)
+	testing.expect_value(t, sk.private_dir(made, false) != "", true)
+	testing.expect_value(t, sk.private_dir(made, true), "")
+	testing.expect_value(t, sk.private_dir(made, false), "")
+	st: posix.stat_t
+	posix.lstat(strings.clone_to_cstring(made, context.temp_allocator), &st)
+	testing.expect(t, st.st_mode & {.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH} == {})
+
+	// Open to others (another account could rename sockets in it): refused.
+	open := fmt.tprintf("%s/open", base)
+	posix.mkdir(strings.clone_to_cstring(open, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH})
+	posix.chmod(strings.clone_to_cstring(open, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH})
+	testing.expect(t, strings.contains(sk.private_dir(open, true), "accessible to other users"))
+
+	// A link (it could point into someone else's directory) or a file: refused.
+	link := fmt.tprintf("%s/link", base)
+	testing.expect_value(t, os.symlink(made, link), nil)
+	testing.expect(t, strings.contains(sk.private_dir(link, true), "not a directory"))
+	file := fmt.tprintf("%s/file", base)
+	testing.expect_value(t, os.write_entire_file(file, "x"), nil)
+	testing.expect(t, strings.contains(sk.private_dir(file, true), "not a directory"))
+}
+
+@(test)
+instance_discovery_probes_only_what_it_must :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl6a")
+	defer os.remove_all(dir)
+	live_path := fmt.tprintf("%s/app-11.sock", dir)
+	stale_path := fmt.tprintf("%s/app-12.sock", dir)
+	file_path := fmt.tprintf("%s/app-13.sock", dir)
+	other_path := fmt.tprintf("%s/other-14.sock", dir)
+	live := bind_socket(live_path, 4)
+	defer posix.close(live)
+	posix.close(bind_socket(stale_path, -1))
+	testing.expect_value(t, os.write_entire_file(file_path, "not a socket"), nil)
+	posix.close(bind_socket(other_path, -1)) // another program's, never touched
+
+	// With a pid, only that entry is looked at: the stale one stays.
+	found := sk.scan_instances(dir, "app", 11, 200)
+	testing.expect_value(t, len(found), 1)
+	testing.expect(t, os.exists(stale_path))
+
+	// A full scan lists the live app, reaps the stale socket, and leaves
+	// anything that is not a socket (or not this program's) alone.
+	found = sk.scan_instances(dir, "app", 0, 200)
+	testing.expect_value(t, len(found), 1)
+	if len(found) == 1 {
+		testing.expect_value(t, found[0].pid, 11)
+		testing.expect(t, !found[0].busy)
+	}
+	testing.expect(t, !os.exists(stale_path))
+	data, _ := os.read_entire_file(file_path, context.temp_allocator)
+	testing.expect_value(t, string(data), "not a socket")
+	testing.expect(t, os.exists(other_path))
+}
+
+@(test)
+unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl6b")
+	defer os.remove_all(dir)
+
+	// An app that never accepts: its backlog fills, further connects wait.
+	jammed := fmt.tprintf("%s/app-21.sock", dir)
+	srv := bind_socket(jammed, 0)
+	defer posix.close(srv)
+	holders: [16]posix.FD
+	filled := 0
+	for ; filled < len(holders); filled += 1 {
+		conn, res, _ := sk.dial(jammed, 50)
+		if res != .Connected do break
+		holders[filled] = conn
+	}
+	defer for i in 0 ..< filled do posix.close(holders[i])
+	testing.expect(t, filled < len(holders), "the backlog never filled")
+
+	found := sk.scan_instances(dir, "app", 0, 100)
+	testing.expect_value(t, len(found), 1)
+	if len(found) == 1 do testing.expect(t, found[0].busy)
+	testing.expect(t, os.exists(jammed)) // busy is not stale
+
+	_, err := sk.connect_control(jammed, 100)
+	testing.expect(t, strings.contains(err, "timed out"), err)
+
+	// A socket nobody listens on is called stale, not a timeout.
+	stale := fmt.tprintf("%s/app-22.sock", dir)
+	posix.close(bind_socket(stale, -1))
+	_, err = sk.connect_control(stale, 100)
+	testing.expect(t, strings.contains(err, "stale"), err)
+
+	// An app that accepts but never answers: the reply wait ends.
+	silent := fmt.tprintf("%s/app-23.sock", dir)
+	srv2 := bind_socket(silent, 4)
+	defer posix.close(srv2)
+	conn, cerr := sk.connect_control(silent, 1000)
+	testing.expect_value(t, cerr, "")
+	defer sk.disconnect(&conn)
+	_, rerr := sk.round_trip(&conn, "tree", 150)
+	testing.expect(t, strings.contains(rerr, "no reply within"), rerr)
 }

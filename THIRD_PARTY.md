@@ -1,0 +1,31 @@
+# Third-party code and data
+
+Skald itself has no license yet. What it bundles or links:
+
+## Bundled in this repository
+
+| What | Where | License |
+|---|---|---|
+| [Inter](https://github.com/rsms/inter) (Regular, SemiBold, Bold), the default font, embedded in every binary | `assets/fonts/` | SIL Open Font License 1.1, [`assets/fonts/LICENSE-Inter.txt`](assets/fonts/LICENSE-Inter.txt) |
+| US English hyphenation patterns (`hyph-en-us`) from the [hyph-utf8](https://www.hyphenation.org/tex) package, embedded for `hyphens: auto` | `assets/hyphen/` | Gerard D.C. Kuiken's permissive notice (copying and distribution permitted in any medium without royalty, provided the notice is preserved), [`assets/hyphen/LICENSE-hyph-en-us.txt`](assets/hyphen/LICENSE-hyph-en-us.txt) |
+
+## Linked from Odin's `vendor:` tree (not copied here)
+
+These come with the Odin distribution (`$(odin root)/vendor/`) and are linked
+into the binaries; Skald does not modify them. Each ships its license next to
+its sources there.
+
+| What | Used for | License |
+|---|---|---|
+| [kb_text_shape](https://github.com/JimmyLefevre/kb) (Jimmy Lefevre's `kb_text_shape.h`; `vendor:kb_text_shape`). Also compiled to wasm32 by `make web` (`web/kb_text_shape_wasm.c`) | Unicode text shaping, bidi, line breaking | zlib (`vendor/kb_text_shape/src/LICENSE`) |
+| [stb_truetype](https://github.com/nothings/stb) (`vendor:stb/truetype`) | Glyph outlines and metrics | MIT or public domain (Unlicense), at your option |
+| [miniaudio](https://miniaud.io) (`vendor:miniaudio`) | Audio output of `examples/music` only | public domain (Unlicense) or MIT-0, at your option |
+| [wgpu-native](https://github.com/gfx-rs/wgpu-native) v29.0.1.1 (`vendor:wgpu`, linked statically on Linux; the flake downloads the release) | GPU rendering on the desktop (Vulkan, Metal, D3D12) | MIT or Apache-2.0, at your option; it bundles [wgpu](https://github.com/gfx-rs/wgpu) and [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga) under the same terms |
+| [SDL3](https://libsdl.org) (`vendor:sdl3`, the system library) | Window, input, clipboard, IME on the desktop | zlib |
+
+The browser build uses the page's own WebGPU, `odin.js` and `wgpu.js` from
+Odin's root (`core/sys/wasm/js/odin.js` and `vendor/wgpu/wgpu.js`, copied to
+`build/web/`), under Odin's license (BSD-3-Clause, [odin-lang.org](https://odin-lang.org)).
+
+Verify a license against the copy you actually build with: the versions pinned
+by `flake.nix`/`flake.lock` and the Odin release in use decide the exact text.

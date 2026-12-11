@@ -2,7 +2,6 @@ package music
 
 import "core:fmt"
 import "core:slice"
-import "core:strconv"
 import "core:strings"
 import sk "../../skald"
 
@@ -16,19 +15,21 @@ import sk "../../skald"
 
 STYLE :: #load("music.css", string)
 
+// What a click reports. Messages that stand for many nodes (every card, row
+// or tile) carry an index as `ev.action.data`, noted per message.
 Msg :: enum {
 	Tick,          // the progress timer
 	Nav_Home,
 	Nav_Library,
 	Nav_Search,
-	Open_Playlist, // a sidebar playlist or a home quick pick (#playlist-N, #quick-N)
-	Open_Album,    // an album card (#album-N, #found-N)
-	Play_Album,    // the play button on a card's cover
+	Open_Playlist, // a sidebar playlist or a home quick pick (#playlist-N, #quick-N): data is N
+	Open_Album,    // an album card (#album-N, #found-N): data is N
+	Play_Album,    // the play button on a card's cover: data is the album
 	Play_View,     // the big Play button of an album or playlist page
-	Play_Row,      // a track row of the album or playlist page (#row-K)
-	Play_Result,   // a track row of the search results (#result-T)
-	Play_Library,  // a library row (#lib-T)
-	Browse_Tag,    // a search category tile (#tag-K)
+	Play_Row,      // a track row of the album or playlist page (#row-K; its data is K)
+	Play_Result,   // a track row of the search results (#result-T): data is its position in the list
+	Play_Library,  // a library row: data is its track (the row's index)
+	Browse_Tag,    // a search category tile (#tag-K): data is K
 	Show_Playing,  // the cover and title in the player: open its album
 	Toggle_Play,
 	Prev,
@@ -67,6 +68,7 @@ App :: struct {
 	ui:          ^sk.UI,
 	view_list:   int, // the playlist the view page shows, -1 for an album
 	view_tracks: [dynamic]int, // its rows' tracks, in order
+	found:       [dynamic]int, // the tracks the search results list, in order
 
 	// Playback. The queue is what Next walks through, in `order` (shuffled
 	// or not); `qpos` indexes `order`.
@@ -158,25 +160,12 @@ main :: proc() {
 	audio_close()
 }
 
-// The children of a Desc built in a helper must outlive it: copy them to
-// the temp allocator (freed after the event handler, once nodes are built).
-kids :: proc(items: ..sk.Desc) -> []sk.Desc {
-	return slice.clone(items, context.temp_allocator)
-}
-
 icon :: proc(name: string) -> sk.Desc {
 	return sk.col(class = fmt.tprintf("icon i-%s", name))
 }
 
 cover_class :: proc(palette, art: int, size: string) -> string {
 	return fmt.tprintf("cover %s p%d a%d", size, palette, art)
-}
-
-// The trailing number of a node's id: "album-12" → 12.
-id_number :: proc(ui: ^sk.UI, node: sk.Node) -> int {
-	id := sk.node_id(ui, node)
-	n, _ := strconv.parse_int(id[strings.last_index_byte(id, '-') + 1:])
-	return n
 }
 
 album_tracks :: proc(a: int) -> []int {
@@ -191,44 +180,44 @@ album_tracks :: proc(a: int) -> []int {
 sidebar :: proc() -> sk.Desc {
 	lists := make([]sk.Desc, len(catalog.playlists), context.temp_allocator)
 	for p, k in catalog.playlists {
-		lists[k] = sk.clickable(Msg.Open_Playlist, sk.row(id = fmt.tprintf("playlist-%d", k), class = "side-list", children = kids(
+		lists[k] = sk.clickable(sk.row(id = fmt.tprintf("playlist-%d", k), class = "side-list", children = sk.kids(
 			sk.col(class = cover_class(p.palette, p.art, "tiny")),
-			sk.col(class = "side-list-text", children = kids(
+			sk.col(class = "side-list-text", children = sk.kids(
 				sk.text(p.title, class = "side-list-title"),
 				sk.text(fmt.tprintf("Playlist • %s", songs_text(len(p.tracks))), class = "side-list-sub"),
 			)),
-		)))
+		)), Msg.Open_Playlist, data = k)
 	}
-	return sk.col(id = "sidebar", children = kids(
-		sk.row(id = "brand", children = kids(sk.col(id = "logo"), sk.text("Skald Music", id = "brand-name"))),
-		sk.col(id = "nav", children = kids(
+	return sk.col(id = "sidebar", children = sk.kids(
+		sk.row(id = "brand", children = sk.kids(sk.col(id = "logo"), sk.text("Skald Music", id = "brand-name"))),
+		sk.col(id = "nav", children = sk.kids(
 			nav_item("home", "Home", Msg.Nav_Home),
 			nav_item("search", "Search", Msg.Nav_Search),
 			nav_item("library", "Your Library", Msg.Nav_Library),
 		)),
-		sk.row(class = "side-head", children = kids(sk.text("Playlists", class = "side-title"))),
+		sk.row(class = "side-head", children = sk.kids(sk.text("Playlists", class = "side-title"))),
 		sk.col(id = "playlists", children = lists),
 	))
 }
 
 nav_item :: proc(name, label: string, msg: Msg) -> sk.Desc {
-	return sk.clickable(msg, sk.row(id = fmt.tprintf("nav-%s", name), class = "nav-item", children = kids(icon(name), sk.text(label))))
+	return sk.clickable(sk.row(id = fmt.tprintf("nav-%s", name), class = "nav-item", children = sk.kids(icon(name), sk.text(label))), msg)
 }
 
 home_page :: proc() -> sk.Desc {
 	quick := make([]sk.Desc, len(catalog.playlists), context.temp_allocator)
 	for p, k in catalog.playlists {
-		quick[k] = sk.clickable(Msg.Open_Playlist, sk.row(id = fmt.tprintf("quick-%d", k), class = "quick", children = kids(
+		quick[k] = sk.clickable(sk.row(id = fmt.tprintf("quick-%d", k), class = "quick", children = sk.kids(
 			sk.col(class = cover_class(p.palette, p.art, "small")),
 			sk.text(p.title, class = "quick-title"),
-		)))
+		)), Msg.Open_Playlist, data = k)
 	}
 	cards := make([]sk.Desc, HOME_ALBUMS, context.temp_allocator)
 	for &c, a in cards do c = album_card(a, "album")
-	return sk.col(id = "home", class = "page", children = kids(
+	return sk.col(id = "home", class = "page", children = sk.kids(
 		sk.text("Good evening", class = "page-title"),
 		sk.col(id = "quick-grid", children = quick),
-		sk.row(class = "section-head", children = kids(
+		sk.row(class = "section-head", children = sk.kids(
 			sk.text("Made for you", class = "section-title"),
 			sk.text(fmt.tprintf("%d albums", HOME_ALBUMS), class = "section-sub"),
 		)),
@@ -240,14 +229,14 @@ home_page :: proc() -> sk.Desc {
 // hover) plays it. `prefix` keeps ids unique between home and search.
 album_card :: proc(a: int, prefix: string) -> sk.Desc {
 	al := catalog.albums[a]
-	return sk.clickable(Msg.Open_Album, sk.col(id = fmt.tprintf("%s-%d", prefix, a), class = "card", children = kids(
-		sk.col(class = cover_class(al.palette, al.art, "card-cover"), children = kids(
+	return sk.clickable(sk.col(id = fmt.tprintf("%s-%d", prefix, a), class = "card", children = sk.kids(
+		sk.col(class = cover_class(al.palette, al.art, "card-cover"), children = sk.kids(
 			sk.text(cover_word(al.title), class = "mark"),
-			sk.clickable(Msg.Play_Album, sk.col(id = fmt.tprintf("%s-play-%d", prefix, a), class = "cover-play", children = kids(icon("play"))), label = fmt.tprintf("Play %s", al.title)),
+			sk.clickable(sk.col(id = fmt.tprintf("%s-play-%d", prefix, a), class = "cover-play", children = sk.kids(icon("play"))), Msg.Play_Album, data = a, label = fmt.tprintf("Play %s", al.title)),
 		)),
 		sk.text(al.title, class = "card-title"),
 		sk.text(fmt.tprintf("%d • %s", al.year, al.artist), class = "card-sub"),
-	)), label = fmt.tprintf("%s by %s", al.title, al.artist))
+	)), Msg.Open_Album, data = a, label = fmt.tprintf("%s by %s", al.title, al.artist))
 }
 
 // The word printed on a cover: the title's longest word, in capitals (CSS).
@@ -258,13 +247,13 @@ cover_word :: proc(title: string) -> string {
 }
 
 library_page :: proc() -> sk.Desc {
-	return sk.col(id = "library", class = "page", children = kids(
-		sk.row(class = "page-head", children = kids(
+	return sk.col(id = "library", class = "page", children = sk.kids(
+		sk.row(class = "page-head", children = sk.kids(
 			sk.text("Your Library", class = "page-title"),
 			sk.text(fmt.tprintf("%s, %s", songs_text(TRACK_COUNT), length_text(library_secs())), class = "section-sub"),
 		)),
 		track_head(true),
-		sk.list(TRACK_COUNT, 56, id = "library-list"),
+		sk.clickable(sk.list(TRACK_COUNT, 56, id = "library-list"), Msg.Play_Library), // rows report their index
 	))
 }
 
@@ -275,8 +264,8 @@ library_secs :: proc() -> int {
 }
 
 search_page :: proc() -> sk.Desc {
-	return sk.col(id = "search", class = "page", children = kids(
-		sk.row(id = "search-box", children = kids(
+	return sk.col(id = "search", class = "page", children = sk.kids(
+		sk.row(id = "search-box", children = sk.kids(
 			icon("search"),
 			sk.input(id = "search-input", placeholder = "What do you want to listen to?", label = "Search"),
 		)),
@@ -294,44 +283,55 @@ track_head :: proc(with_album: bool) -> sk.Desc {
 	return sk.row(class = "track-head", children = cells[:])
 }
 
-// A track row: number (an equalizer while it plays), title and artist,
-// album (for mixed lists), length.
-track_row :: proc(id: string, num, t: int, with_album: bool, msg: Msg) -> sk.Desc {
+// The cells of a track row: number (an equalizer while it plays), title and
+// artist, album (for mixed lists), length.
+track_cells :: proc(num, t: int, with_album: bool) -> []sk.Desc {
 	tr := catalog.tracks[t]
 	al := catalog.albums[tr.album]
 	cells := make([dynamic]sk.Desc, context.temp_allocator)
-	append(&cells, sk.col(class = "num-cell", children = kids(
+	append(&cells, sk.col(class = "num-cell", children = sk.kids(
 		sk.text(fmt.tprint(num), class = "num"),
-		sk.row(class = "eq", children = kids(sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"))),
+		sk.row(class = "eq", children = sk.kids(sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"))),
 	)))
 	if with_album do append(&cells, sk.col(class = cover_class(al.palette, al.art, "tiny")))
-	append(&cells, sk.col(class = "t-main", children = kids(sk.text(tr.title, class = "t-title"), sk.text(al.artist, class = "t-artist"))))
+	append(&cells, sk.col(class = "t-main", children = sk.kids(sk.text(tr.title, class = "t-title"), sk.text(al.artist, class = "t-artist"))))
 	if with_album do append(&cells, sk.text(al.title, class = "t-album"))
 	append(&cells, sk.text(clock_text(tr.secs), class = "t-time"))
-	return sk.clickable(msg, sk.row(id = id, class = "track", children = cells[:]), label = fmt.tprintf("%s by %s", tr.title, al.artist))
+	return cells[:]
+}
+
+// What assistive technology calls a track row.
+track_label :: proc(t: int) -> string {
+	tr := catalog.tracks[t]
+	return fmt.tprintf("%s by %s", tr.title, catalog.albums[tr.album].artist)
+}
+
+// A clickable track row that reports `msg` with its position `data`.
+track_row :: proc(id: string, num, t: int, with_album: bool, msg: Msg, data: int) -> sk.Desc {
+	return sk.clickable(sk.row(id = id, class = "track", children = track_cells(num, t, with_album)), msg, data = data, label = track_label(t))
 }
 
 player_bar :: proc() -> sk.Desc {
-	return sk.row(id = "player", children = kids(
-		sk.clickable(Msg.Show_Playing, sk.row(id = "np", children = kids(
+	return sk.row(id = "player", children = sk.kids(
+		sk.clickable(sk.row(id = "np", children = sk.kids(
 			sk.col(id = "np-cover", class = "cover small"),
-			sk.col(id = "np-text", children = kids(sk.text("", id = "np-title"), sk.text("", id = "np-artist"))),
-		)), label = "Show the playing album"),
-		sk.col(id = "transport", children = kids(
-			sk.row(id = "controls", children = kids(
+			sk.col(id = "np-text", children = sk.kids(sk.text("", id = "np-title"), sk.text("", id = "np-artist"))),
+		)), Msg.Show_Playing, label = "Show the playing album"),
+		sk.col(id = "transport", children = sk.kids(
+			sk.row(id = "controls", children = sk.kids(
 				control("shuffle", "Shuffle", Msg.Shuffle),
 				control("prev", "Previous", Msg.Prev),
 				control("play", "Play", Msg.Toggle_Play),
 				control("next", "Next", Msg.Next),
 				control("repeat", "Repeat", Msg.Repeat),
 			)),
-			sk.row(id = "progress", children = kids(
+			sk.row(id = "progress", children = sk.kids(
 				sk.text("0:00", id = "elapsed", class = "time"),
 				sk.slider(0, 0, 100, 1, id = "seek", label = "Seek"),
 				sk.text("-0:00", id = "remaining", class = "time"),
 			)),
 		)),
-		sk.row(id = "side-controls", children = kids(
+		sk.row(id = "side-controls", children = sk.kids(
 			control("mute", "Mute", Msg.Mute),
 			sk.slider(70, 0, 100, 1, id = "volume", label = "Volume"),
 		)),
@@ -339,7 +339,7 @@ player_bar :: proc() -> sk.Desc {
 }
 
 control :: proc(name, label: string, msg: Msg) -> sk.Desc {
-	return sk.clickable(msg, sk.col(id = name, class = "ctl", children = kids(icon(name))), label = label)
+	return sk.clickable(sk.col(id = name, class = "ctl", children = sk.kids(icon(name))), msg, label = label)
 }
 
 // --- Events -----------------------------------------------------------------
@@ -352,7 +352,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			if ev.key == .Space && msg in SPACE_PLAYS {
 				set_playing(app, !app.playing)
 			} else {
-				on_action(app, msg, ev.node)
+				on_action(app, msg, ev.action.data)
 			}
 		case .Change:
 			switch ev.node {
@@ -372,14 +372,22 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			if sk.is_key(ev, .Left) do seek_to(app, position(app) - SEEK_STEP_MS)
 			if sk.is_key(ev, .Right) do seek_to(app, position(app) + SEEK_STEP_MS)
 		case .Fill:
-			row := sk.add(ui, ev.node, track_row(fmt.tprintf("lib-%d", ev.index), ev.index + 1, ev.index, true, .Play_Library))
-			sk.set_class(ui, row, "current", ev.index == app.track)
+			// The row Skald built is the clickable track row: it only
+			// takes its look, its cells and a class naming its track (so a
+			// commands file can find row N: `.lib-N`).
+			sk.set_class(ui, ev.node, "track", true)
+			sk.set_class(ui, ev.node, fmt.tprintf("lib-%d", ev.index), true)
+			sk.set_class(ui, ev.node, "current", ev.index == app.track)
+			sk.set_label(ui, ev.node, track_label(ev.index))
+			for cell in track_cells(ev.index + 1, ev.index, true) do sk.add(ui, ev.node, cell)
 		case .Submit, .Close:
 		}
 	}
 }
 
-on_action :: proc(app: ^App, msg: Msg, node: sk.Node) {
+// `data` is the integer the clicked node carries: a playlist, album, track or
+// row index, as its message says.
+on_action :: proc(app: ^App, msg: Msg, data: int) {
 	ui := app.ui
 	switch msg {
 	case .Tick:
@@ -392,11 +400,11 @@ on_action :: proc(app: ^App, msg: Msg, node: sk.Node) {
 		show_page(app, .Search)
 		sk.focus(ui, app.search)
 	case .Open_Playlist:
-		open_view(app, -1, id_number(ui, node))
+		open_view(app, -1, data)
 	case .Open_Album:
-		open_view(app, id_number(ui, node), -1)
+		open_view(app, data, -1)
 	case .Play_Album:
-		start_queue(app, album_tracks(id_number(ui, node)), 0)
+		start_queue(app, album_tracks(data), 0)
 	case .Play_View:
 		if len(app.view_tracks) > 0 && is_view_queued(app) {
 			set_playing(app, !app.playing)
@@ -404,23 +412,16 @@ on_action :: proc(app: ^App, msg: Msg, node: sk.Node) {
 			start_queue(app, app.view_tracks[:], 0)
 		}
 	case .Play_Row:
-		start_queue(app, app.view_tracks[:], id_number(ui, node))
+		start_queue(app, app.view_tracks[:], data)
 	case .Play_Result:
 		// The queue is the songs the search shows.
-		rows := sk.children(ui, sk.find(ui, "found-rows"))
-		ids := make([]int, len(rows), context.temp_allocator)
-		at := 0
-		for n, k in rows {
-			ids[k] = id_number(ui, n)
-			if n == node do at = k
-		}
-		start_queue(app, ids, at)
+		start_queue(app, app.found[:], data)
 	case .Play_Library:
 		all := make([]int, TRACK_COUNT, context.temp_allocator)
 		for &t, k in all do t = k
-		start_queue(app, all, id_number(ui, node))
+		start_queue(app, all, data)
 	case .Browse_Tag:
-		sk.set_text(ui, app.search, TAGS[id_number(ui, node)])
+		sk.set_text(ui, app.search, TAGS[data])
 		refresh_search(app)
 	case .Show_Playing:
 		open_view(app, catalog.tracks[app.track].album, -1)
@@ -486,39 +487,41 @@ open_view :: proc(app: ^App, album, list: int) {
 		palette, art = p.palette, p.art
 	}
 	rows := make([]sk.Desc, len(app.view_tracks), context.temp_allocator)
-	for t, k in app.view_tracks do rows[k] = track_row(fmt.tprintf("row-%d", k), k + 1, t, album < 0, .Play_Row)
+	for t, k in app.view_tracks do rows[k] = track_row(fmt.tprintf("row-%d", k), k + 1, t, album < 0, .Play_Row, k)
 
 	if app.pages[.View] != {} do sk.remove(ui, app.pages[.View])
-	app.pages[.View] = sk.add(ui, app.content, sk.col(id = "view", class = fmt.tprintf("page p%d", palette), children = kids(
-		sk.row(id = "hero", children = kids(
-			sk.col(class = cover_class(palette, art, "big"), children = kids(sk.text(cover_word(title), class = "mark"))),
-			sk.col(id = "hero-text", children = kids(
+	app.pages[.View] = sk.add(ui, app.content, sk.col(id = "view", class = fmt.tprintf("page p%d", palette), children = sk.kids(
+		sk.row(id = "hero", children = sk.kids(
+			sk.col(class = cover_class(palette, art, "big"), children = sk.kids(sk.text(cover_word(title), class = "mark"))),
+			sk.col(id = "hero-text", children = sk.kids(
 				sk.text(kicker, class = "kicker"),
 				sk.text(title, id = "view-title"),
-				sk.row(id = "hero-meta", children = kids(sk.text(by, id = "view-by"), sk.text(meta, id = "view-meta"))),
+				sk.row(id = "hero-meta", children = sk.kids(sk.text(by, id = "view-by"), sk.text(meta, id = "view-meta"))),
 			)),
 		)),
-		sk.row(id = "view-actions", children = kids(
-			sk.clickable(Msg.Play_View, sk.col(id = "view-play", children = kids(icon("play"))), label = fmt.tprintf("Play %s", title)),
+		sk.row(id = "view-actions", children = sk.kids(
+			sk.clickable(sk.col(id = "view-play", children = sk.kids(icon("play"))), Msg.Play_View, label = fmt.tprintf("Play %s", title)),
 		)),
-		sk.col(id = "view-tracks", children = kids(track_head(album < 0), sk.col(id = "view-rows", children = rows))),
+		sk.col(id = "view-tracks", children = sk.kids(track_head(album < 0), sk.col(id = "view-rows", children = rows))),
 	)))
 	show_page(app, .View)
 	mark_current(app)
+	show_view_play(app, title)
 }
 
 refresh_search :: proc(app: ^App) {
 	ui := app.ui
 	query := strings.to_lower(strings.trim_space(sk.get_text(ui, app.search)), context.temp_allocator)
 	for n in sk.children(ui, app.search_body) do sk.remove(ui, n)
+	clear(&app.found)
 	sk.scroll_to(ui, app.pages[.Search], {0, 0})
 	if query == "" {
 		tiles := make([]sk.Desc, len(TAGS), context.temp_allocator)
 		for tag, k in TAGS {
-			tiles[k] = sk.clickable(Msg.Browse_Tag, sk.col(id = fmt.tprintf("tag-%d", k), class = fmt.tprintf("tag p%d", (k * 7 + 2) % PALETTES), children = kids(
+			tiles[k] = sk.clickable(sk.col(id = fmt.tprintf("tag-%d", k), class = fmt.tprintf("tag p%d", (k * 7 + 2) % PALETTES), children = sk.kids(
 				sk.text(tag, class = "tag-title"),
 				sk.col(class = cover_class((k * 7 + 2) % PALETTES, k % ARTS, "tag-cover")),
-			)))
+			)), Msg.Browse_Tag, data = k)
 		}
 		sk.add(ui, app.search_body, sk.text("Browse all", class = "section-title"))
 		sk.add(ui, app.search_body, sk.col(id = "tags", children = tiles))
@@ -535,10 +538,13 @@ refresh_search :: proc(app: ^App) {
 	for tr, t in catalog.tracks {
 		if !strings.contains(tr.key, query) do continue
 		found += 1
-		if len(rows) < 30 do append(&rows, track_row(fmt.tprintf("result-%d", t), len(rows) + 1, t, true, .Play_Result))
+		if len(rows) < 30 {
+			append(&rows, track_row(fmt.tprintf("result-%d", t), len(rows) + 1, t, true, .Play_Result, len(rows)))
+			append(&app.found, t)
+		}
 	}
 	if len(cards) == 0 && len(rows) == 0 {
-		sk.add(ui, app.search_body, sk.col(id = "no-results", children = kids(
+		sk.add(ui, app.search_body, sk.col(id = "no-results", children = sk.kids(
 			sk.text(fmt.tprintf("No results found for “%s”", sk.get_text(ui, app.search)), class = "section-title"),
 			sk.text("Check the spelling, or try fewer or different words.", class = "section-sub"),
 		)))
@@ -549,11 +555,11 @@ refresh_search :: proc(app: ^App) {
 		sk.add(ui, app.search_body, sk.col(id = "found-grid", class = "album-grid", children = cards[:]))
 	}
 	if len(rows) > 0 {
-		sk.add(ui, app.search_body, sk.row(class = "section-head", children = kids(
+		sk.add(ui, app.search_body, sk.row(class = "section-head", children = sk.kids(
 			sk.text("Songs", class = "section-title"),
 			sk.text(fmt.tprintf("%d of %s", len(rows), songs_text(found)), id = "found-count", class = "section-sub"),
 		)))
-		sk.add(ui, app.search_body, sk.col(id = "found-songs", children = kids(track_head(true), sk.col(id = "found-rows", children = rows[:]))))
+		sk.add(ui, app.search_body, sk.col(id = "found-songs", children = sk.kids(track_head(true), sk.col(id = "found-rows", children = rows[:]))))
 	}
 	mark_current(app)
 }
@@ -565,10 +571,11 @@ mark_current :: proc(app: ^App) {
 		for n, k in sk.children(ui, rows) do sk.set_class(ui, n, "current", app.view_tracks[k] == app.track)
 	}
 	if rows, ok := sk.try_find(ui, "found-rows"); ok {
-		for n in sk.children(ui, rows) do sk.set_class(ui, n, "current", id_number(ui, n) == app.track)
+		for n, k in sk.children(ui, rows) do sk.set_class(ui, n, "current", app.found[k] == app.track)
 	}
 	for row in sk.children(ui, app.library) {
-		for n in sk.children(ui, row) do sk.set_class(ui, n, "current", id_number(ui, n) == app.track)
+		k, _ := sk.list_row(ui, row)
+		sk.set_class(ui, row, "current", k == app.track)
 	}
 }
 
@@ -655,8 +662,19 @@ set_playing :: proc(app: ^App, on: bool) {
 	sk.set_class(ui, app.play, "playing", on)
 	sk.set_label(ui, app.play, "Pause" if on else "Play")
 	sk.set_class(ui, app.root, "playing", on)
-	if view_play, ok := sk.try_find(ui, "view-play"); ok do sk.set_class(ui, view_play, "playing", on && is_view_queued(app))
+	if title, ok := sk.try_find(ui, "view-title"); ok do show_view_play(app, sk.get_text(ui, title))
 	show_progress(app)
+}
+
+// The view page's big button: a pause icon named "Pause <title>" while the
+// page's queue plays, else a play icon named "Play <title>".
+show_view_play :: proc(app: ^App, title: string) {
+	ui := app.ui
+	view_play, ok := sk.try_find(ui, "view-play")
+	if !ok do return
+	pausing := app.playing && is_view_queued(app)
+	sk.set_class(ui, view_play, "playing", pausing)
+	sk.set_label(ui, view_play, fmt.tprintf("%s %s", "Pause" if pausing else "Play", title))
 }
 
 // Whether the queue is the album or playlist the view page shows.

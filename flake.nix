@@ -44,7 +44,7 @@
               odin
               ols
               gnumake
-              python3 # PNG inspection helpers in tests/scripts
+              python3 # `python3 -m http.server -d build/web` serves the web build (AGENTS.md)
               sdl3
               vulkan-loader
               # The web build: kb_text_shape (C) compiled to wasm32, and

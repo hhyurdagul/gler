@@ -38,6 +38,7 @@ Shaped :: struct {
 	carets: []f32,
 	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
+	used:   u64, // the frame that last asked for it (cache eviction)
 }
 
 @(private)
@@ -160,9 +161,15 @@ shape_features :: proc(opts: Shape_Opts) -> []Feature {
 	return out[:]
 }
 
-// Cached shapes beyond this are dropped at the start of the next update.
+// The shape cache holds at most this many entries, and the break cache this
+// many text bytes, before the next update frees the entries asked for least
+// recently (down to half): never one a recent frame asked for (the last
+// layout's working set stays, so a layout bigger than the cap still hits).
+// `Fonts.shape_limit` and `break_limit` start at these.
 @(private)
 SHAPE_CACHE_MAX :: 4096
+@(private)
+BREAK_CACHE_BYTES :: 1 << 20
 
 // kb_text_shape is built without the C runtime: it allocates through this.
 // Frees carry no size, so each block starts with its own.
@@ -191,23 +198,65 @@ shaper_init :: proc(face: ^Font_Face) -> bool {
 }
 
 @(private)
+shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
+	delete(key.text, ui.allocator)
+	delete(s.glyphs, ui.allocator)
+	if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
+	delete(s.edges, ui.allocator)
+	delete(s.rtl, ui.allocator)
+}
+
+@(private)
 shape_cache_clear :: proc(ui: ^UI) {
-	for k, s in ui.fonts.shaped {
-		delete(k.text, ui.allocator)
-		delete(s.glyphs, ui.allocator)
-		if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
-		delete(s.edges, ui.allocator)
-		delete(s.rtl, ui.allocator)
-	}
+	for k, s in ui.fonts.shaped do shaped_free(ui, k, s)
 	clear(&ui.fonts.shaped)
 }
 
-// Called at the start of `update`, when no shapes or glyph masks are in use.
+// Whether an entry last asked for in frame `used` is out of use at the start
+// of the next update: not asked for in the last frame or the one before (what
+// the last layout and the paint after it used).
+@(private)
+cache_stale :: proc(ui: ^UI, used: u64) -> bool {
+	return used + 1 < ui.frame
+}
+
+// Called at the start of `update`, when no shapes or glyph masks are in use:
+// over its limit, a cache frees its stale entries, least recently used first,
+// until it is back to half.
 @(private)
 shape_cache_trim :: proc(ui: ^UI) {
 	glyph_cache_trim(ui)
-	if len(ui.fonts.shaped) > SHAPE_CACHE_MAX do shape_cache_clear(ui)
-	if ui.fonts.break_bytes > BREAK_CACHE_BYTES do breaks_clear(ui)
+	f := &ui.fonts
+	Stale :: struct {
+		used: u64,
+		key:  Shape_Key,
+	}
+	if len(f.shaped) > f.shape_limit {
+		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
+		for key, s in f.shaped do if cache_stale(ui, s.used) do append(&old, Stale{s.used, key})
+		slice.sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		for e in old {
+			if len(f.shaped) <= f.shape_limit / 2 do break
+			key, s := delete_key(&f.shaped, e.key)
+			shaped_free(ui, key, s)
+		}
+	}
+	if f.break_bytes > f.break_limit {
+		Stale_Breaks :: struct {
+			used: u64,
+			text: string,
+		}
+		old := make([dynamic]Stale_Breaks, 0, len(f.breaks), context.temp_allocator)
+		for text, tb in f.breaks do if cache_stale(ui, tb.used) do append(&old, Stale_Breaks{tb.used, text})
+		slice.sort_by(old[:], proc(a, b: Stale_Breaks) -> bool {return a.used < b.used})
+		for e in old {
+			if f.break_bytes <= f.break_limit / 2 do break
+			text, tb := delete_key(&f.breaks, e.text)
+			f.break_bytes -= len(text)
+			delete(text, ui.allocator)
+			free(raw_data(tb.grapheme), ui.allocator) // `soft` shares the allocation
+		}
+	}
 }
 
 // `text` shaped with `face` (one line: no '\n'), laid out as one line:
@@ -218,7 +267,10 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 	@(static) empty_edges := [1]f32{0}
 	if text == "" do return Shaped{edges = empty_edges[:], carets = empty_edges[:]}
 	key := Shape_Key{face.index, text, opts}
-	if s, ok := ui.fonts.shaped[key]; ok do return s
+	if s, ok := &ui.fonts.shaped[key]; ok {
+		s.used = ui.frame
+		return s^
+	}
 
 	// Pieces: runs of graphemes of one face and bidi level, each shaped in
 	// its direction (glyph x from the piece's left edge).
@@ -233,9 +285,9 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 	fallbacks := opts.fallbacks
 	glyphs := make([dynamic]Shaped_Glyph, 0, len(text), ui.allocator)
 	pieces := make([dynamic]Piece, context.temp_allocator)
-	add_piece :: proc(pieces: ^[dynamic]Piece, glyphs: ^[dynamic]Shaped_Glyph, face, run_face: ^Font_Face, text: string, a, b: int, level: u8, opts: Shape_Opts) {
+	add_piece :: proc(ui: ^UI, pieces: ^[dynamic]Piece, glyphs: ^[dynamic]Shaped_Glyph, face, run_face: ^Font_Face, text: string, a, b: int, level: u8, opts: Shape_Opts) {
 		first := len(glyphs)
-		w := shape_run(face, run_face, text[a:b], a, opts, level & 1 == 1, glyphs)
+		w := shape_run(ui, face, run_face, text[a:b], a, opts, level & 1 == 1, glyphs)
 		append(pieces, Piece{start = a, end = b, level = level, first = first, last = len(glyphs), width = w})
 	}
 	run_start, run_face, run_level := 0, -1, u8(0)
@@ -247,12 +299,12 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 		lv := levels[g0] if levels != nil else 0
 		if run_face < 0 do run_face, run_level = f, lv
 		if f != run_face || lv != run_level {
-			add_piece(&pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
+			add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
 			run_start, run_face, run_level = g0, f, lv
 		}
 		g0 = g1
 	}
-	add_piece(&pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
+	add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
 	if opts.vertical != 0 {
 		// Upright glyphs of vertical text advance by their vertical advance
 		// (vertical.odin), so lines measure as they show.
@@ -400,44 +452,33 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 			}
 		}
 	}
-	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen}
+	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen, used = ui.frame}
 	ui.fonts.shaped[Shape_Key{face.index, clone(text, ui.allocator), opts}] = s
 	return s
 }
 
 // Shapes `sub` (the text from byte `base`; one direction, right to left
 // when `rtl`) with `run_face`, appending its glyphs in visual order with x
-// from its left edge, in `face`'s font units; returns its width.
+// from its left edge, in `face`'s font units; returns its width. A long
+// left-to-right run is shaped in pieces cut after spaces (shape_split.odin).
 @(private)
-shape_run :: proc(face, run_face: ^Font_Face, sub: string, base: int, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
-	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
-	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
-	for _, off in sub do append(&starts, i32(base + off))
-	k := run_face.em_scale / face.em_scale
-	ctx := run_face.shaper
-	kb_shape(ctx, sub, shape_features(opts), rtl)
+shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
+	features := shape_features(opts)
 	// kb_text_shape's runs (by script) come in reading order, each one's
 	// glyphs left to right: right to left, the runs go right to left. A run
 	// of neutrals alone it resolves left to right: in a right-to-left piece
 	// its glyphs are reversed too.
 	first := len(glyphs)
 	runs := make([dynamic][2]int, context.temp_allocator)
-	run: kbts.run
-	for kb_run(ctx, &run) {
-		from := len(glyphs)
-		for g in kb_glyph(&run) {
-			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
-			adv := f32(g.AdvanceX)
-			if run_face.kind == .Variable {
-				// kb_text_shape measures the default instance: move to the
-				// face's (its GPOS adjustments kept).
-				base_adv := face_advance(run_face, int(g.Id))
-				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
-			}
-			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
+	if !rtl && len(sub) > ui.fonts.segment_bytes {
+		for at := 0; at < len(sub); {
+			end := shape_segment_end(run_face.shaper, sub, at, ui.fonts.segment_bytes, features)
+			if end < len(sub) do ui.fonts.shape_cuts += 1
+			shape_segment(face, run_face, sub[at:end], base + at, features, false, glyphs, &runs)
+			at = end
 		}
-		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
-		append(&runs, [2]int{from, len(glyphs)})
+	} else {
+		shape_segment(face, run_face, sub, base, features, rtl, glyphs, &runs)
 	}
 	if rtl && len(runs) > 1 {
 		laid := make([]Shaped_Glyph, len(glyphs) - first, context.temp_allocator)
@@ -458,6 +499,35 @@ shape_run :: proc(face, run_face: ^Font_Face, sub: string, base: int, opts: Shap
 	return x
 }
 
+// One kb_text_shape pass over `sub`: appends its glyphs, each one's x its
+// advance, and the extent of each of kbts' runs in `glyphs` to `runs`.
+@(private)
+shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, features: []Feature, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph, runs: ^[dynamic][2]int) {
+	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
+	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
+	for _, off in sub do append(&starts, i32(base + off))
+	k := run_face.em_scale / face.em_scale
+	ctx := run_face.shaper
+	kb_shape(ctx, sub, features, rtl)
+	run: kbts.run
+	for kb_run(ctx, &run) {
+		from := len(glyphs)
+		for g in kb_glyph(&run) {
+			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
+			adv := f32(g.AdvanceX)
+			if run_face.kind == .Variable {
+				// kb_text_shape measures the default instance: move to the
+				// face's (its GPOS adjustments kept).
+				base_adv := face_advance(run_face, int(g.Id))
+				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
+			}
+			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
+		}
+		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
+		append(runs, [2]int{from, len(glyphs)})
+	}
+}
+
 // Bidi embedding levels of `text` per byte (paragraph right to left when
 // `rtl`), from kb_text_shape's resolved directions (UAX #9): right-to-left
 // runs at 1, left-to-right ones at 0 (2 in a right-to-left paragraph, or a
@@ -476,14 +546,13 @@ bidi_levels :: proc(text: string, rtl: bool) -> []u8 {
 		}
 		if !strong do return nil
 	}
-	breaks := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
 	Dir_Run :: struct {
 		start: int,
 		rtl:   bool,
 	}
 	runs := make([dynamic]Dir_Run, context.temp_allocator)
 	append(&runs, Dir_Run{0, rtl})
-	for b in breaks[:min(kb_breaks(text, breaks, rtl), len(breaks))] {
+	for b in kb_breaks(text, rtl) {
 		if .DIRECTION not_in b.Flags || b.Position < 0 || int(b.Position) >= len(text) do continue
 		r := Dir_Run{int(b.Position), b.Direction == .KBTS_DIRECTION_RTL}
 		if runs[len(runs) - 1].start == r.start {
@@ -537,33 +606,93 @@ is_number_run :: proc(s: string) -> bool {
 	return digit
 }
 
+// kb_text_shape's breaks of `text` (UTF-8; directions resolved in a
+// paragraph that is right to left when `rtl`): one entry per byte offset
+// 0..len(text) that has any, in the order the offsets first came up, their
+// flags merged (the last direction and script win). Temp-allocated. What
+// kbts.BreakEntireString returns, without its search of every earlier break
+// for each new one (quadratic in the text's length): the position table
+// finds them at once.
+@(private)
+kb_breaks :: proc(text: string, rtl := false) -> []kbts.break_type {
+	out := make([dynamic]kbts.break_type, 0, len(text) + 1, context.temp_allocator)
+	at := make([]i32, len(text) + 1, context.temp_allocator) // index + 1 in `out` of the break at each offset
+	state: kbts.break_state
+	kb_break_begin(&state, rtl)
+	pos := 0
+	for pos < len(text) {
+		// kbts.DecodeUtf8 (which kb_text_shape shapes with): lax, an invalid
+		// sequence is the codepoint 0 and one byte.
+		cp, size, valid := rune(0), 1, false
+		first := text[pos]
+		follow := 0
+		switch first >> 4 {
+		case 0 ..= 7:  cp, valid = rune(first & 0x7F), true
+		case 0xC, 0xD: cp, follow, valid = rune(first & 0x1F), 1, true
+		case 0xE:      cp, follow, valid = rune(first & 0xF), 2, true
+		case 0xF:      cp, follow, valid = rune(first & 7), 3, true
+		}
+		if valid && len(text) - pos > follow {
+			for k in 1 ..= follow {
+				c := text[pos + k]
+				if c & 0xC0 != 0x80 {
+					valid = false
+					break
+				}
+				cp = cp << 6 | rune(c & 0x3F)
+			}
+		} else {
+			valid = false
+		}
+		if valid {
+			size = follow + 1
+		} else {
+			cp = 0
+		}
+		pos += size
+		kb_break_add(&state, cp, size, pos >= len(text))
+		b: kbts.break_type
+		for kb_break_next(&state, &b) {
+			if b.Position < 0 || int(b.Position) > len(text) do continue
+			if k := at[b.Position]; k != 0 {
+				e := &out[k - 1]
+				e.Flags += b.Flags
+				if .SCRIPT in b.Flags do e.Script = b.Script
+				if .DIRECTION in b.Flags do e.Direction = b.Direction
+			} else {
+				append(&out, b)
+				at[b.Position] = i32(len(out))
+			}
+		}
+	}
+	return out[:]
+}
+
 // The segmentation of one text, from one kb_text_shape pass: grapheme
 // cluster boundaries (grapheme[p] for byte offsets 0..len; 0 and len always)
 // and UAX #14 soft line breaks (soft[p], never at 0). Cached per UI by text
-// (layout re-segments every paragraph otherwise) and dropped with the
+// (layout re-segments every paragraph otherwise) and trimmed with the
 // shape cache; read-only, valid until the next update.
 @(private)
 Text_Breaks :: struct {
 	grapheme, soft: []bool, // one allocation, `grapheme` first
+	used:           u64, // the frame that last asked for it (cache eviction)
 }
-
-// Text bytes the segmentation cache holds before the next update drops it.
-@(private)
-BREAK_CACHE_BYTES :: 1 << 20
 
 @(private)
 text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
-	if tb, ok := ui.fonts.breaks[text]; ok do return tb
+	if tb, ok := &ui.fonts.breaks[text]; ok {
+		tb.used = ui.frame
+		return tb^
+	}
 	n := len(text) + 1
 	both := make([]bool, 2 * n, ui.allocator)
-	tb := Text_Breaks{both[:n], both[n:]}
+	tb := Text_Breaks{grapheme = both[:n], soft = both[n:], used = ui.frame}
 	tb.grapheme[0] = true
 	tb.grapheme[len(text)] = true
 	if text != "" {
-		raw := make([]kbts.break_type, 4 * len(text) + 8, context.temp_allocator)
-		for b in raw[:min(kb_breaks(text, raw), len(raw))] {
+		for b in kb_breaks(text) {
 			p := int(b.Position)
-			if p < 0 || p > len(text) do continue
 			if .GRAPHEME in b.Flags do tb.grapheme[p] = true
 			if .LINE_SOFT in b.Flags && p > 0 do tb.soft[p] = true
 		}

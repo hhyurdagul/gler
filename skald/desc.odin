@@ -3,8 +3,17 @@ package skald
 import "base:intrinsics"
 @(require) import "core:reflect" // used by the polymorphic `make_action`
 
-// Plain description of a subtree; `mount` and `add` turn it into nodes.
-// Nothing in a Desc is retained: strings and children are copied.
+// Plain description of a subtree; `mount` and `add` turn it into nodes, which
+// copy every string and slice they need: nothing in a Desc is retained after
+// that call.
+//
+// Until then a Desc only borrows its slices (`children`, `options`, the
+// labels and panels of `tabs`). A compound literal such as
+// `children = {a, b}` lives in the stack frame of the procedure that wrote
+// it, so a helper that returns a Desc built from one hands back a dangling
+// slice. Build the children of a Desc returned from a helper with `kids`
+// (temp memory, valid for the rest of the event handler), or in memory that
+// outlives the helper, as the examples do for lists of options.
 Desc :: struct {
 	kind:        Kind,
 	id:          string,
@@ -26,6 +35,18 @@ Desc :: struct {
 	children:    []Desc,
 }
 
+// The children of a col, row or dialog built in a helper that returns the
+// Desc: copies `items` to the temp allocator, so they outlive the helper
+// (freed with the frame's temp memory, after the event handler: pass the Desc
+// to `mount` or `add` there, do not keep it).
+//
+//	track :: proc(t: Track) -> sk.Desc {
+//		return sk.row(class = "track", children = sk.kids(sk.text(t.title), sk.text(t.length)))
+//	}
+kids :: proc(items: ..Desc) -> []Desc {
+	return clone_slice(items, context.temp_allocator)
+}
+
 col :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
 	return Desc{kind = .Col, id = id, class = class, children = children}
 }
@@ -38,8 +59,9 @@ text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
 	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip}
 }
 
-// A button that reports `on_click` (any enum value) when clicked.
-button :: proc(text: string, on_click: $T, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
+// A button that reports `on_click` (any enum value) when clicked, with the
+// integer `data` (an index, say) readable as `ev.action.data`.
+button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
 	return Desc {
 		kind = .Button,
 		id = id,
@@ -47,32 +69,37 @@ button :: proc(text: string, on_click: $T, id := "", class := "", disabled := fa
 		text = text,
 		disabled = disabled,
 		tooltip = tooltip,
-		action = make_action(on_click),
+		action = make_action(on_click, data),
 	}
 }
 
 // Makes the col or row `desc` clickable, like an HTML <button> holding other
 // content: a click on it, or Enter/Space while it has focus, reports
-// `on_click`. It is a tab stop, matches :hover, :active and :focus-visible,
-// shows the pointer cursor (unless CSS sets `cursor`), and is a button to
-// assistive technology, named `label`, else by its shown descendants' text.
-// A control inside it (a button, an input, ...) keeps its own clicks;
-// `set_disabled` stops it.
+// `on_click` (an enum value, as for `button`, with the integer `data` readable
+// as `ev.action.data`). It is a tab stop, matches :hover, :active and
+// :focus-visible, shows the pointer cursor (unless CSS sets `cursor`), and is
+// a button to assistive technology, named `label`, else by its shown
+// descendants' text. A control inside it (a button, an input, ...) keeps its
+// own clicks; `set_disabled` stops it.
 //
-//	sk.clickable(Msg.Play, sk.row(class = "track", children = {sk.text("Song"), sk.text("3:12")}))
-clickable :: proc(on_click: $T, desc: Desc, label := "", loc := #caller_location) -> Desc where intrinsics.type_is_enum(T) {
-	assert(desc.kind == .Col || desc.kind == .Row, "skald: clickable takes a col or a row", loc)
+// For a `list`, every row it builds is clickable: the event's node is the
+// row and `ev.action.data` is the row's index (`data` is not used).
+//
+//	sk.clickable(sk.row(class = "track", children = {sk.text("Song"), sk.text("3:12")}), Msg.Play, data = 3)
+//	sk.clickable(sk.list(2000, 56, id = "songs"), Msg.Play) // ev.action.data: the row
+clickable :: proc(desc: Desc, on_click: $T, data := 0, label := "", loc := #caller_location) -> Desc where intrinsics.type_is_enum(T) {
+	assert(desc.kind == .Col || desc.kind == .Row || desc.kind == .List, "skald: clickable takes a col, a row or a list", loc)
 	d := desc
-	d.action = make_action(on_click)
+	d.action = make_action(on_click, data)
 	if label != "" do d.label = label
 	return d
 }
 
-// The Action reporting enum value `v`.
+// The Action reporting enum value `v` with payload `data`.
 @(private)
-make_action :: proc(v: $T) -> Action where intrinsics.type_is_enum(T) {
+make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T) {
 	name, _ := reflect.enum_name_from_value(v)
-	return Action{type = T, value = i64(v), name = name}
+	return Action{type = T, value = i64(v), name = name, data = data}
 }
 
 // A single-line text field. The app reads its value with `get_text` and hears
@@ -113,17 +140,19 @@ slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id :
 
 // A column of radios, one per option, with option `selected` checked (-1:
 // none yet). Choosing another reports a Change event on the group; read it
-// with `selected_index` or `get_text`.
-radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false) -> Desc {
-	return Desc{kind = .Radio_Group, id = id, class = class, options = options, selected = selected, disabled = disabled}
+// with `selected_index` or `get_text`. `label` names the group for assistive
+// technology.
+radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Radio_Group, id = id, class = class, options = options, selected = selected, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // Tabs: a tab per label over `panels`, panel k showing while tab k is
 // chosen. Without panels the tabs only report choices (the app swaps
 // content itself). Choosing another tab reports a Change event on the
-// tabs node; read it with `selected_index` or `get_text`.
-tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "") -> Desc {
-	return Desc{kind = .Tabs, id = id, class = class, options = labels, selected = selected, children = panels}
+// tabs node; read it with `selected_index` or `get_text`. `label` names the
+// tab list for assistive technology; `disabled` stops the user choosing.
+tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
+	return Desc{kind = .Tabs, id = id, class = class, options = labels, selected = selected, children = panels, disabled = disabled, tooltip = tooltip, label = label}
 }
 
 // A modal dialog: hidden until `open_dialog`, then centered over the
@@ -137,6 +166,7 @@ dialog :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
 // nodes only for the rows in view: each row that comes into view is an
 // empty `row` announced with a Fill event (`ev.node`, `ev.index`); add its
 // content then. Style it as a scroll container (it is `overflow: auto`).
+// `clickable(list(...), msg)` makes the rows clickable.
 list :: proc(count: int, row_height: f32, id := "", class := "") -> Desc {
 	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height}
 }

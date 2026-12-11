@@ -254,17 +254,60 @@ window_sync_text_input :: proc(ui: ^UI) {
 	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])
 }
 
+// The pointer motion or wheel input `window_wait` holds back to merge with
+// the input that follows. Public only so tests can drive it without SDL.
+Pointer_Batch :: struct {
+	pending: enum u8 {
+		None,
+		Move,
+		Wheel,
+	},
+	pos:     [2]f32, // Move: the pointer's last position; Wheel: where the wheel turned
+	delta:   [2]f32, // Wheel: logical px, positive y scrolls down
+}
+
+// Takes pointer motion to `pos`. Moves in a row merge into the last one; a
+// wheel input held back goes out first, so it scrolls what was under the
+// pointer when it turned.
+pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
+	if b.pending == .Wheel do pointer_batch_flush(ui, b)
+	b.pending, b.pos = .Move, pos
+}
+
+// Takes a wheel turn of `delta` at `pos`. Turns in a row at the same position
+// merge into their sum (they hit the same scroller); one anywhere else, or
+// after motion, goes out after what came before it.
+pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32) {
+	if b.pending == .Wheel && b.pos == pos {
+		b.delta += delta
+		return
+	}
+	pointer_batch_flush(ui, b)
+	b.pending, b.pos, b.delta = .Wheel, pos, delta
+}
+
+// Acts on the held-back input, if any.
+pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
+	switch b.pending {
+	case .None:
+	case .Move: pointer_move(ui, b.pos)
+	case .Wheel: pointer_wheel(ui, b.pos, b.delta)
+	}
+	b^ = {}
+}
+
 // Sleeps until window input, a control socket wake-up, the next caret blink
 // or the next stylesheet reload check, then handles every pending event; with
 // `block` false it only handles what is pending now. Returns true when the
 // app has events to handle.
 //
-// Pointer motion and wheel events that arrive together act once, as
-// browsers coalesce them per frame: the pointer moves to its last position
-// and the wheel scrolls by their sum. A touchpad or a fast wheel sends many
-// per frame, and each one costs an update (hover restyles, scrolling); they
-// go out before any other event, so a press or key sees the pointer where
-// it is.
+// Pointer motion and wheel events that arrive together are coalesced, as
+// browsers do per frame (`Pointer_Batch`): a run of motion events moves the
+// pointer once, to the last position, and a run of wheel events at one
+// position scrolls once by their sum. A touchpad or a fast wheel sends many
+// per frame, and each one costs an update (hover restyles, scrolling). They
+// act in the order they came and before any other event, so a press or key
+// sees the pointer where it is.
 @(private)
 window_wait :: proc(ui: ^UI, block: bool) -> bool {
 	e: SDL.Event
@@ -273,41 +316,34 @@ window_wait :: proc(ui: ^UI, block: bool) -> bool {
 	} else {
 		next := caret_next_blink(ui)
 		if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+		// A frame that did not reach the screen (a failed present) is tried
+		// again soon, not when the next event happens to come. A window
+		// without pixels (minimized) has no surface to try.
+		if ui.window.pixel_size.x > 0 && ui.window.pixel_size.y > 0 {
+			if r := present_retry_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+		}
 		if next >= 0 {
 			if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink, animate or check
 		} else if !SDL.WaitEvent(&e) {
 			return false
 		}
 	}
-	Pointer_Batch :: struct {
-		moved:      bool,
-		pos:        [2]f32,
-		wheeled:    bool,
-		wheel_pos:  [2]f32,
-		wheel:      [2]f32,
-	}
-	flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
-		if b.moved do pointer_move(ui, b.pos)
-		// y > 0 is away from the user: scroll up. Natural scrolling is
-		// already applied by the system (`direction` only reports it).
-		if b.wheeled do pointer_wheel(ui, b.wheel_pos, b.wheel)
-		b^ = {}
-	}
 	batch: Pointer_Batch
 	for {
 		#partial switch e.type {
 		case .MOUSE_MOTION:
-			batch.moved, batch.pos = true, {e.motion.x, e.motion.y}
+			pointer_batch_move(ui, &batch, {e.motion.x, e.motion.y})
 		case .MOUSE_WHEEL:
-			batch.wheeled, batch.wheel_pos = true, {e.wheel.mouse_x, e.wheel.mouse_y}
-			batch.wheel += {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}
+			// y > 0 is away from the user: scroll up. Natural scrolling is
+			// already applied by the system (`direction` only reports it).
+			pointer_batch_wheel(ui, &batch, {e.wheel.mouse_x, e.wheel.mouse_y}, {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
 		case:
-			flush(ui, &batch)
+			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
 		}
 		if !SDL.PollEvent(&e) do break
 	}
-	flush(ui, &batch)
+	pointer_batch_flush(ui, &batch)
 	return len(ui.events) > 0
 }
 

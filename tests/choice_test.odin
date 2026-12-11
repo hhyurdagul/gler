@@ -61,6 +61,16 @@ choose #size "Huge"
 }
 
 @(test)
+default_radios_are_a_24px_target :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.radio_group(SIZES, selected = 1, id = "size")}))
+	issues := sk.check_usability(ui, sk.find(ui, "size"), allocator = context.temp_allocator)
+	for issue in issues do testing.expect_value(t, issue.kind != .Small_Target, true)
+	for r in sk.children(ui, sk.find(ui, "size")) do testing.expect(t, sk.rect(ui, r).h >= 24, "radio is shorter than 24px")
+}
+
+@(test)
 tabs_show_the_chosen_panel :: proc(t: ^testing.T) {
 	commands := `
 expect #settings "General"

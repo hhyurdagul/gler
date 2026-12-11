@@ -16,7 +16,7 @@ text_caches_use_the_ui_allocator :: proc(t: ^testing.T) {
 	defer delete(backing)
 	arena: mem.Arena
 	mem.arena_init(&arena, backing)
-	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true}, mem.arena_allocator(&arena))
+	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.arena_allocator(&arena))
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.text("Hello caches \u65e5\u672c")}))
 	scratch: mem.Scratch
@@ -251,4 +251,40 @@ text_glyph_cache_stays_within_budget :: proc(t: ^testing.T) {
 	again := sk.render(ui)
 	defer raster.destroy_canvas(&again)
 	testing.expect(t, slice.equal(first.pixels, again.pixels), "a re-rendered size shows the same pixels")
+}
+
+// Over its limit a text cache frees the entries no recent frame asked for,
+// least recently used first, and keeps the last layout's working set: a
+// layout bigger than the limit still hits its caches (clearing everything
+// made every update past the limit start from nothing).
+@(test)
+text_caches_trim_only_stale_entries :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { width: 300px }`)
+	defer sk.destroy(ui)
+	ui.fonts.shape_limit = 40
+	ui.fonts.break_limit = 1500
+	many := make([]sk.Desc, 120, context.temp_allocator)
+	for &d, i in many do d = sk.text(fmt.tprintf("distinct line %d of the working set", i))
+	sk.mount(ui, sk.col(id = "root", children = many))
+	sk.update(ui)
+	shapes, bytes := len(ui.fonts.shaped), ui.fonts.break_bytes
+	testing.expect(t, shapes > ui.fonts.shape_limit && bytes > ui.fonts.break_limit)
+	sk.update(ui) // idle: the working set of the last layout stays
+	testing.expect_value(t, len(ui.fonts.shaped), shapes)
+	testing.expect_value(t, ui.fonts.break_bytes, bytes)
+
+	// A small tree replaces it; two frames on, the old entries are stale and
+	// go down to half the limit, the new tree's stay.
+	for _ in 0 ..< 3 {
+		sk.remove(ui, sk.find(ui, "root"))
+		sk.mount(ui, sk.col(id = "root", children = {sk.text("small text")}))
+		sk.update(ui)
+	}
+	testing.expectf(t, len(ui.fonts.shaped) <= ui.fonts.shape_limit / 2, "shapes %d", len(ui.fonts.shaped))
+	testing.expectf(t, ui.fonts.break_bytes <= ui.fonts.break_limit / 2, "break bytes %d", ui.fonts.break_bytes)
+	kept := false
+	for k in ui.fonts.shaped do kept ||= k.text == "small text"
+	testing.expect(t, kept)
+	kept = "small text" in ui.fonts.breaks
+	testing.expect(t, kept)
 }

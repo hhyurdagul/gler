@@ -32,7 +32,7 @@ Font :: struct {
 // A UI of 400×300 px with `fonts` added (all must load) before `css`.
 @(private = "file")
 fallback_ui :: proc(t: ^testing.T, css: string, fonts: []Font) -> ^sk.UI {
-	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	for f in fonts do testing.expectf(t, sk.add_font(ui, f.family, f.data), "add_font %s", f.family)
 	sk.add_stylesheet(ui, "t.css", css)
 	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
@@ -640,6 +640,15 @@ synthetic_font_with :: proc(version: int, cp: rune, tag: string, table: []byte) 
 	return sfnt(version, tables[:])
 }
 
+// The shared tables (maxp 1.0, glyph 1 maps from `cp`, advance 600, ascent 800,
+// descent -200, short 'loca') plus the tables `tags[i]` = `tables[i]`, as a
+// TrueType font.
+synthetic_truetype_with :: proc(cp: rune, tags: []string, tables: [][]byte) -> []byte {
+	all := base_tables(cp, 800, -200, 600, 50, true)
+	for tag, i in tags do append(&all, Table{tag, tables[i]})
+	return sfnt(0x00010000, all[:])
+}
+
 synthetic_buf :: proc(size: int) -> [dynamic]byte {
 	return buf(size)
 }
@@ -656,4 +665,32 @@ synthetic_put32 :: proc(b: ^[dynamic]byte, v: int) {
 // `font` has (see expect_fallback_square).
 check_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text: string) {
 	expect_fallback_square(t, family, font, text)
+}
+
+// Adding a stylesheet again (a reload, `css NAME PATH`, a replacing
+// add_stylesheet) must not register its @font-face fonts again: faces would
+// pile up to the 256 a UI holds, after which fonts stop loading and system
+// fallback fails for good.
+@(test)
+font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sheet := `@font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) } #t { font-family: F }`
+	sk.mount(ui, sk.col(children = {sk.text("Reload", id = "t")}))
+	faces := len(ui.fonts.faces)
+	for i in 0 ..< 300 {
+		errs := sk.add_stylesheet(ui, "ff.css", sheet)
+		if len(errs) != 0 {
+			testing.expectf(t, false, "reload %d: %s", i, errs[0].message)
+			break
+		}
+	}
+	testing.expect_value(t, len(ui.fonts.faces), faces + 1)
+	// Another font, another weight of the same family, and the family's own
+	// glyphs still load after the reloads.
+	errs := sk.add_stylesheet(ui, "ff2.css", `@font-face { font-family: F; src: url(assets/fonts/Inter-Bold.ttf); font-weight: 700 } @font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) }`)
+	testing.expect_value(t, len(errs), 0)
+	testing.expect_value(t, len(ui.fonts.faces), faces + 2)
+	sk.update(ui)
+	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 0)
 }

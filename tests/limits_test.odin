@@ -82,6 +82,21 @@ limits_huge_lengths_are_clamped :: proc(t: ^testing.T) {
 	raster.destroy_canvas(&c)
 }
 
+// An exponent in a number (`1e30px`) is read as one huge length, clamped.
+@(test)
+limits_exponent_lengths_are_clamped :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 1e30px; height: 1e400px; margin-left: -1e+30px; padding-top: 1e1px }`)
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.col(id = "a"))
+	sk.update(ui)
+	s := sk.computed_style(ui, sk.find(ui, "a"))
+	testing.expect_value(t, s.width, sk.Length{sk.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.height, sk.Length{sk.MAX_LENGTH, .Px})
+	testing.expect_value(t, s.margin[3], -sk.MAX_LENGTH)
+	testing.expect_value(t, s.padding[0], 10)
+}
+
 // The review's trigger: a button in a row with an infinite height (its label
 // is centred in the box) crashed the glyph blit.
 @(test)

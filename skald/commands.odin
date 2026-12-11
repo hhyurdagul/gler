@@ -6,6 +6,7 @@ import "core:mem"
 import "core:encoding/base64"
 import "core:strconv"
 import "core:strings"
+import "core:unicode/utf8"
 
 // Commands: one text line in, one JSON line out. They come from a commands
 // file or pipe (`APP run [FILE]`) or the control socket (`APP ctl`).
@@ -431,7 +432,8 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		switch {
 		case len(args) == 1 && args[0] == "stop":
 			if ui.recording == nil do return failed("not recording"), false
-			path, n := stop_recording(ui)
+			path, n, write_err := stop_recording(ui)
+			if write_err != "" do return failed("recording to %s is incomplete (%d commands written): %s", path, n, write_err), false
 			strings.write_string(&b, `,"recording":`)
 			write_json_string(&b, path)
 			fmt.sbprintf(&b, `,"active":false,"commands":%d`, n)
@@ -442,6 +444,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
 		case len(args) == 0:
 			if ui.recording == nil do return failed("not recording"), false
+			if ui.recording.err != "" do return failed("recording to %s has failed (%d commands written): %s; `record stop` ends it", ui.recording.path, ui.recording.commands, ui.recording.err), false
 			strings.write_string(&b, `,"recording":`)
 			write_json_string(&b, ui.recording.path)
 			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
@@ -788,11 +791,24 @@ write_errors :: proc(b: ^strings.Builder, errs: []Style_Error) {
 	strings.write_byte(b, ']')
 }
 
+// Writes `s` as a JSON string. Bytes that are not valid UTF-8 (text from a
+// file, say) go out as U+FFFD, so the reply stays valid JSON.
 @(private)
 write_json_string :: proc(b: ^strings.Builder, s: string) {
 	strings.write_byte(b, '"')
-	for i in 0 ..< len(s) {
+	for i := 0; i < len(s); {
 		ch := s[i]
+		if ch >= 0x80 {
+			r, width := utf8.decode_rune_in_string(s[i:])
+			if r == utf8.RUNE_ERROR && width == 1 {
+				strings.write_rune(b, utf8.RUNE_ERROR)
+			} else {
+				strings.write_string(b, s[i:i + width])
+			}
+			i += width
+			continue
+		}
+		i += 1
 		switch ch {
 		case '"':  strings.write_string(b, `\"`)
 		case '\\': strings.write_string(b, `\\`)

@@ -33,6 +33,20 @@ present_frame :: proc(ui: ^UI) {
 	}
 }
 
+// How soon (real ms) a window tries again to show a frame that could not be
+// presented (the surface was outdated, lost or timed out; it is configured
+// again, but nothing else would make the window draw until an event came).
+PRESENT_RETRY_MS :: 20
+
+// Real ms until the window should try again to show the current frame,
+// PRESENT_RETRY_MS when the screen does not show it yet (a failed present),
+// -1 when it does; `sk.wait` sleeps no longer than this.
+present_retry_ms :: proc(ui: ^UI) -> i64 {
+	w := &ui.window
+	if w.presented_frame == ui.frame && !w.needs_redraw do return -1
+	return PRESENT_RETRY_MS
+}
+
 // What the next frame's pixels depend on, as a hash: the commands, and the
 // data they point to (which later frames overwrite in place: gradient stops,
 // polygon edges and filters live in the paint arena, which hands out the
@@ -62,7 +76,8 @@ draw_hash :: proc(draw: []Draw_Cmd) -> u64 {
 
 // The hash a window would compare to decide whether the frame at `scale`
 // physical px per logical px changed since the one it shows (the frame is
-// laid out, as `update` leaves it).
+// laid out, as `update` leaves it). Public for hosts that skip identical
+// frames, and for tests of what the hash follows.
 frame_hash :: proc(ui: ^UI, scale: f32 = 1) -> u64 {
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, scale, &draw)

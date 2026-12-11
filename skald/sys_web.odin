@@ -79,7 +79,11 @@ sys_create :: proc(path: string) -> (Sys_File, string) {
 }
 
 @(private)
-sys_append :: proc(f: Sys_File, s: string) {}
+sys_append :: proc(f: Sys_File, s: string) -> string {
+	return NO_FILES
+}
 
 @(private)
-sys_close :: proc(f: Sys_File) {}
+sys_close :: proc(f: Sys_File) -> string {
+	return ""
+}

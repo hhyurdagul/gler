@@ -134,3 +134,77 @@ expect #done "yes"
 	testing.expect_value(t, sk.run_failure(ui), "")
 	testing.expect_value(t, n, 2)
 }
+
+// A handler that stops a timer whose firing is later in the same batch:
+// that firing is cancelled, as a browser's clearTimeout cancels a due
+// callback.
+@(test)
+timer_stop_cancels_a_firing_in_the_same_batch :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	_ = sk.after(ui, 10, Tick.Fast)
+	slow := sk.after(ui, 10, Tick.Slow)
+	sk.step_clock(ui, 10)
+	testing.expect(t, sk.wait(ui)) // makes the batch of both firings
+	fast, slow_seen := 0, 0
+	for ev in sk.poll(ui) {
+		msg := sk.action(ev, Tick) or_continue
+		if msg == .Fast {
+			fast += 1
+			sk.stop_timer(ui, slow)
+		} else if msg == .Slow {
+			slow_seen += 1
+		}
+	}
+	testing.expect_value(t, fast, 1)
+	testing.expect_value(t, slow_seen, 0)
+}
+
+// Events carry their timer, so two timers of one enum value are told apart
+// and stopping one leaves the other's firing alone; a firing not yet in a
+// batch (raised by the app's own calls) is dropped too.
+@(test)
+timer_events_carry_their_timer :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	a := sk.after(ui, 10, Tick.Once)
+	b := sk.after(ui, 10, Tick.Once)
+	c := sk.after(ui, 20, Tick.Once)
+	sk.step_clock(ui, 10)
+	testing.expect(t, sk.wait(ui))
+	got: [dynamic]sk.Timer
+	defer delete(got)
+	for ev in sk.poll(ui) {
+		_ = sk.action(ev, Tick) or_continue
+		append(&got, ev.timer)
+		if ev.timer == a {
+			sk.step_clock(ui, 10)
+			sk.update(ui) // c fires into the next batch
+			sk.stop_timer(ui, c)
+			sk.stop_timer(ui, b)
+		}
+	}
+	testing.expect_value(t, len(got), 1)
+	testing.expect_value(t, got[0], a)
+	testing.expect_value(t, len(ui.events), 0) // the next batch holds nothing of c
+}
+
+// A delay or interval too large for the clock is due at the end of time, not
+// at a wrapped moment (which made `every(max(int))` fire at every update).
+@(test)
+timer_huge_values_do_not_wrap :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	step(ui, 5)
+	sk.every(ui, max(int), Tick.Fast)
+	sk.after(ui, max(int), Tick.Slow)
+	sk.after(ui, 30 * 24 * 3600 * 1000, Tick.Once)
+	step(ui, 1000)
+	testing.expect_value(t, len(ui.events), 0)
+	step(ui, 30 * 24 * 3600 * 1000)
+	testing.expect_value(t, len(ui.events), 1)
+	testing.expect_value(t, fired(ui, .Once), 1)
+}

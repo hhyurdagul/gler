@@ -1,5 +1,6 @@
 package skald
 
+import "core:bytes"
 import "core:strings"
 
 // Control: a local socket where every client line is a command and every
@@ -14,10 +15,24 @@ Control :: struct {
 	clients:     [dynamic]Client,
 	next_client: u64,
 	watcher:     ^Control_Watcher, // set while a window is open
+	backlog:     bool,             // the last turn ran out of its command budget with lines left
+	sock_dev:    u64,              // identity of the socket file this app bound (control_posix.odin),
+	sock_ino:    u64,              // so shutdown unlinks only that file
 }
 
+// What one peer can make the app hold or do (docs/DRIVING.md, "Limits").
+MAX_LINE :: 1024 * 1024 // bytes in one command line, checked as the bytes arrive
 @(private)
-MAX_LINE :: 16 * 1024 * 1024
+MAX_INBUF :: 2 * MAX_LINE // unread command bytes buffered per client; reading pauses there
+MAX_CLIENTS :: 32 // open connections; further ones are closed at once
+@(private)
+OUT_HIGH :: 256 * 1024 // unsent reply bytes after which a client's commands wait
+@(private)
+MAX_OUTBUF :: 16 * 1024 * 1024 // unsent reply bytes a client may hold: over it, it is dropped
+@(private)
+STALL_MS :: 30_000 // a client that takes no reply bytes for this long is dropped
+@(private)
+MAX_TURN :: 16 // commands run per `control_process` call, so the window gets its turns
 
 @(private)
 Client :: struct {
@@ -25,6 +40,8 @@ Client :: struct {
 	fd:     i32,
 	inbuf:  [dynamic]u8,
 	outbuf: [dynamic]u8,
+	line:   int,  // bytes of the line being received, newline excluded
+	stalled: i64, // monotonic ms the peer last stopped taking reply bytes, 0 = not stalled
 	eof:    bool, // the peer is done sending; its complete lines in inbuf still run
 	mute:   bool, // replies can't be written any more and are dropped
 	closed: bool, // the connection failed: nothing more is read, run or written
@@ -35,14 +52,45 @@ control_path :: proc(ui: ^UI) -> string {
 	return ui.control.path if ui.control.active else ""
 }
 
-// Runs every complete command line from every client. Stops early and returns
-// true when a command produced events the app must handle first.
+// Whether the line being received stays within MAX_LINE once `chunk` is
+// added: checked as bytes arrive, so a peer cannot make the app buffer more
+// than that before a newline.
+@(private)
+line_fits :: proc(cl: ^Client, chunk: []u8) -> bool {
+	rest := chunk
+	for {
+		nl := bytes.index_byte(rest, '\n')
+		if nl < 0 {
+			cl.line += len(rest)
+			return cl.line <= MAX_LINE
+		}
+		if cl.line + nl > MAX_LINE do return false
+		cl.line = 0
+		rest = rest[nl + 1:]
+	}
+}
+
+// Runs complete command lines from the clients, at most MAX_TURN per call
+// (then `backlog` is set and the loop gives the window its turn before
+// calling again). A client with a lot of unsent replies waits until it takes
+// them. Stops early and returns true when a command produced events the app
+// must handle first.
 @(private)
 control_process :: proc(ui: ^UI) -> bool {
+	ui.control.backlog = false
+	ran := 0
 	for ci := 0; ci < len(ui.control.clients); ci += 1 {
+		was_full := len(ui.control.clients[ci].inbuf) >= MAX_INBUF
+		defer if ci < len(ui.control.clients) && was_full && len(ui.control.clients[ci].inbuf) < MAX_INBUF {
+			control_poke(ui) // reading this client resumes
+		}
 		for len(ui.pending) == 0 {
 			c := &ui.control.clients[ci]
-			if c.closed do break
+			if c.closed || len(c.outbuf) > OUT_HIGH do break
+			if ran >= MAX_TURN {
+				ui.control.backlog = true
+				return false
+			}
 			nl := -1
 			for b, k in c.inbuf {
 				if b == '\n' {
@@ -50,12 +98,10 @@ control_process :: proc(ui: ^UI) -> bool {
 					break
 				}
 			}
-			if nl < 0 {
-				if len(c.inbuf) > MAX_LINE do c.closed = true
-				break
-			}
+			if nl < 0 do break
 			line := strings.clone(string(c.inbuf[:nl]), context.temp_allocator)
 			remove_range(&c.inbuf, 0, nl + 1)
+			ran += 1
 			if strings.trim_space(line) == "" do continue
 			id := c.id
 			reply, deferred := execute(ui, line, id)
@@ -70,6 +116,11 @@ control_process :: proc(ui: ^UI) -> bool {
 send_line :: proc(ui: ^UI, client: Origin, line: string) {
 	for &c in ui.control.clients {
 		if c.id != client || c.closed || c.mute do continue
+		client_flush(&c) // make room before judging the backlog
+		if len(c.outbuf) > 0 && len(c.outbuf) + len(line) + 1 > MAX_OUTBUF {
+			c.closed = true // it does not read what it asked for
+			return
+		}
 		append(&c.outbuf, ..transmute([]u8)line)
 		append(&c.outbuf, '\n')
 		client_flush(&c)

@@ -298,3 +298,68 @@ caret_goal_resets_with_focus :: proc(t: ^testing.T) {
 	caret, _ := sk.selection(ui, b)
 	testing.expect_value(t, caret, 3) // column 0 of the second line
 }
+
+// Two side-by-side scrollers for the window's pointer coalescing.
+@(private = "file")
+two_scrollers :: proc() -> (ui: ^sk.UI, a, b: [2]f32) {
+	ui = new_ui(`
+		#row { flex-direction: row }
+		.pane { width: 100px; height: 100px; flex-shrink: 0; overflow: auto }
+		.tall { height: 400px; flex-shrink: 0 }
+	`)
+	sk.mount(ui, sk.row(id = "row", children = {
+		sk.col(id = "a", class = "pane", children = {sk.col(class = "tall")}),
+		sk.col(id = "b", class = "pane", children = {sk.col(class = "tall")}),
+	}))
+	sk.update(ui)
+	ra, rb := sk.rect(ui, sk.find(ui, "a")), sk.rect(ui, sk.find(ui, "b"))
+	return ui, {ra.x + 10, ra.y + 10}, {rb.x + 10, rb.y + 10}
+}
+
+// Wheel over pane A, motion to pane B, wheel over B in one wake-up: each
+// pane takes its own turn, in order (the batch used to send both deltas to
+// the last position).
+@(test)
+pointer_batch_keeps_wheel_and_motion_in_order :: proc(t: ^testing.T) {
+	ui, pos_a, pos_b := two_scrollers()
+	defer sk.destroy(ui)
+	batch: sk.Pointer_Batch
+	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 30})
+	sk.pointer_batch_move(ui, &batch, pos_b)
+	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 20})
+	sk.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 30})
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 20})
+}
+
+// Turns of the wheel at different positions with no motion between: also
+// separate; at one position they merge into one scroll by their sum.
+@(test)
+pointer_batch_merges_only_wheel_turns_at_one_position :: proc(t: ^testing.T) {
+	ui, pos_a, pos_b := two_scrollers()
+	defer sk.destroy(ui)
+	batch: sk.Pointer_Batch
+	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 10})
+	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 15})
+	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 7})
+	sk.pointer_batch_wheel(ui, &batch, pos_a, {0, 5})
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 25}) // the first two turns went out
+	sk.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 30})
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 7})
+}
+
+// A run of motion acts once, at the last position; a wheel turn after it
+// scrolls what the pointer ended on.
+@(test)
+pointer_batch_merges_motion :: proc(t: ^testing.T) {
+	ui, pos_a, pos_b := two_scrollers()
+	defer sk.destroy(ui)
+	batch: sk.Pointer_Batch
+	sk.pointer_batch_move(ui, &batch, pos_a)
+	sk.pointer_batch_move(ui, &batch, pos_b)
+	sk.pointer_batch_wheel(ui, &batch, pos_b, {0, 12})
+	sk.pointer_batch_flush(ui, &batch)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 0})
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 12})
+}

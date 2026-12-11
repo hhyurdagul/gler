@@ -47,12 +47,20 @@ kb_glyph :: proc(run: ^kbts.run) -> (^kbts.glyph, bool) {
 	return g, bool(ok)
 }
 
-// Unicode breaks of `text` into `breaks` (directions resolved in a
-// paragraph that is right to left when `rtl`); returns how many there are.
+// The streaming break API (kb_breaks in shape.odin drives it).
 @(private)
-kb_breaks :: proc(text: string, breaks: []kbts.break_type, rtl := false) -> int {
-	flags := make([]kbts.break_flags, len(breaks), context.temp_allocator)
-	nb, nf: i32
-	kbts.BreakEntireStringUtf8(.KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {}, text, breaks, &nb, flags, &nf)
-	return int(nb)
+kb_break_begin :: proc(state: ^kbts.break_state, rtl: bool) {
+	kbts.BreakBegin(state, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {})
+}
+
+@(private)
+kb_break_add :: proc(state: ^kbts.break_state, cp: rune, size: int, last: bool) {
+	kbts.BreakAddCodepoint(state, cp, i32(size), b32(last))
+}
+
+@(private)
+kb_break_next :: proc(state: ^kbts.break_state, b: ^kbts.break_type) -> bool {
+	r, ok := kbts.Break(state)
+	b^ = r
+	return bool(ok)
 }

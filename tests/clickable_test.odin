@@ -13,12 +13,12 @@ CSS :: `#track { width: 600px; height: 48px; gap: 8px; align-items: center } #li
 @(private = "file")
 mount_track :: proc(ui: ^sk.UI, label := "") {
 	sk.mount(ui, sk.col(children = {
-		sk.clickable(Act.Play, sk.row(id = "track", children = {
+		sk.clickable(sk.row(id = "track", children = {
 			sk.text("Song", id = "title"),
 			sk.text("Artist", id = "artist"),
 			sk.button("♥", Act.Like, id = "like"),
 			sk.input(id = "note", label = "Note"),
-		}), label = label),
+		}), Act.Play, label = label),
 		sk.button("After", Act.Like, id = "after"),
 	}))
 	sk.update(ui)
@@ -211,4 +211,61 @@ expect "#track:focus-visible"
 	}
 	testing.expect_value(t, sk.run_failure(ui), "")
 	testing.expect_value(t, n, 4)
+}
+
+@(private = "file")
+Cell :: enum {Pick}
+
+// A helper that returns a Desc built with `kids` hands back children that
+// outlive its stack frame.
+@(private = "file")
+card :: proc(title: string, n: int) -> sk.Desc {
+	return sk.row(id = fmt.tprintf("card-%d", n), children = sk.kids(sk.text(title), sk.text(fmt.tprintf("#%d", n))))
+}
+
+@(private = "file")
+scribble :: proc() -> int {
+	junk: [512]int
+	for &j, k in junk do j = k * 7 + 1
+	sum := 0
+	for j in junk do sum += j
+	return sum
+}
+
+@(test)
+kids_outlive_the_helper_that_returns_them :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	a, b := card("First", 1), card("Second", 2)
+	testing.expect(t, scribble() != 0)
+	root := sk.mount(ui, sk.col(children = sk.kids(a, b)))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.children(ui, root)), 2)
+	testing.expect_value(t, sk.get_text(ui, sk.children(ui, sk.find(ui, "card-1"))[0]), "First")
+	testing.expect_value(t, sk.get_text(ui, sk.children(ui, sk.find(ui, "card-2"))[1]), "#2")
+}
+
+// Buttons and clickable boxes that share one message tell their events apart
+// by the integer given with them.
+@(test)
+actions_carry_an_integer_payload :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("A", Cell.Pick, data = 7, id = "a"),
+		sk.clickable(sk.row(id = "b", children = {sk.text("B")}), Cell.Pick, data = -3),
+		sk.button("C", Cell.Pick, id = "c"),
+	}))
+	sk.update(ui)
+	want := [?]struct {id: string, data: int}{{"a", 7}, {"b", -3}, {"c", 0}}
+	for w in want {
+		clear(&ui.events)
+		node := sk.find(ui, w.id)
+		testing.expect_value(t, sk.click(ui, node), sk.Click_Result.Clicked)
+		evs := actions(ui)
+		testing.expect_value(t, len(evs), 1)
+		msg, ok := sk.action(evs[0], Cell)
+		testing.expect(t, ok && msg == .Pick && evs[0].node == node, w.id)
+		testing.expect_value(t, evs[0].action.data, w.data)
+	}
 }

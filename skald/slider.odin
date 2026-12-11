@@ -11,7 +11,7 @@ import "core:strconv"
 // keeps it under the pointer) and drags it; Left/Down and Right/Up move one
 // step, PageDown/PageUp a tenth of the range, Home/End to the ends. Every
 // change reports a Change event. The value is also the node's text
-// (formatted with as many decimals as the step has), so `tree`, `expect`
+// (formatted with as many decimals as the step and the minimum have), so `tree`, `expect`
 // and diffs show it.
 
 // The slider's value.
@@ -35,6 +35,11 @@ set_slider_range :: proc(ui: ^UI, node: Node, min, max: f64, loc := #caller_loca
 	if r == ui.nodes[i].range do return
 	ui.nodes[i].range = r
 	set_value(ui, i, snap_value(ui, i, ui.nodes[i].value))
+	if text := format_value(ui, i, context.temp_allocator); text != ui.nodes[i].text {
+		// The new minimum can change the decimals of an unchanged value.
+		delete(ui.nodes[i].text, ui.allocator)
+		ui.nodes[i].text = clone(text, ui.allocator)
+	}
 	ui.dirty += {.Paint}
 }
 
@@ -64,8 +69,9 @@ slide_to :: proc(ui: ^UI, i: u32, v: f64) {
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
-// `v` clamped to the range and rounded to the nearest step (the last whole
-// step when the range is not a multiple of it), at the step's decimals.
+// `v` clamped to the range and rounded to the nearest step from the minimum
+// (the last whole step when the range is not a multiple of it), at the
+// decimals the step and the minimum need.
 @(private)
 snap_value :: proc(ui: ^UI, i: u32, v: f64) -> f64 {
 	lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
@@ -74,8 +80,15 @@ snap_value :: proc(ui: ^UI, i: u32, v: f64) -> f64 {
 	if step <= 0 do return x
 	x = lo + math.round((x - lo) / step) * step
 	if x > hi do x -= step
-	p := math.pow(10, f64(step_decimals(step)))
+	p := math.pow(10, f64(value_decimals(ui, i)))
 	return clamp(math.round(x * p) / p, lo, hi)
+}
+
+// Decimals the values of slider `i` (`min + k * step`) are shown and rounded
+// at: those of the step and of the minimum, which the grid starts from.
+@(private)
+value_decimals :: proc(ui: ^UI, i: u32) -> int {
+	return max(step_decimals(ui.nodes[i].step), step_decimals(ui.nodes[i].range[0]))
 }
 
 // Decimals a step needs: 0 for 1 or 5, 1 for 0.5, 2 for 0.25 (at most 9).
@@ -92,7 +105,7 @@ step_decimals :: proc(step: f64) -> int {
 format_value :: proc(ui: ^UI, i: u32, allocator := context.allocator) -> string {
 	v := ui.nodes[i].value
 	if v == 0 do v = 0 // no "-0"
-	if ui.nodes[i].step > 0 do return fmt.aprintf("%.*f", step_decimals(ui.nodes[i].step), v, allocator = allocator)
+	if ui.nodes[i].step > 0 do return fmt.aprintf("%.*f", value_decimals(ui, i), v, allocator = allocator)
 	buf: [64]byte
 	return clone(float_text(buf[:], v), allocator)
 }

@@ -79,6 +79,17 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		if a11y_backend_poll(ui) do return true
 		if ui.quit do return false
 		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
+		if ui.control.backlog {
+			// A client sent more commands than one turn runs: the window and
+			// the sockets get their turn, then the rest runs.
+			if window_is_open(ui) {
+				window_present(ui)
+				if window_wait(ui, false) do return true
+			} else {
+				control_io(ui, 0)
+			}
+			continue
+		}
 		if len(ui.events) > 0 {
 			// Held-back timer events: input and the frame had their turn
 			// (commands above, the window and the socket here).

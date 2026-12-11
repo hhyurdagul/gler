@@ -21,19 +21,59 @@ runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3
 and the Vulkan loader in the Nix store).
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
-`SKALD_A11Y=1` puts headless apps, `run` and tests on it too, `SKALD_A11Y=0`
-keeps every app off (`docs/DRIVING.md`).
+`SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
+every app off (`docs/DRIVING.md`). The test suite unsets `SKALD_A11Y` itself
+(`tests/machine_test.odin`).
+
+### Platforms
+
+Linux (Wayland, X11) and the web are the supported platforms; CI runs
+`make check test smoke` on Linux only. macOS and Windows have never been
+built or run (`make check` type-checks the core for `windows_amd64`; `darwin_arm64`
+also checks clean once wgpu-native's macOS library is in Odin's `vendor/wgpu/lib`): the code is written to be portable, but macOS has no accessibility
+backend and its system-font directories are untested, and Windows has no
+control socket (`--headless` and `ctl` do not work), no accessibility
+backend, and the Makefile is POSIX-only. `docs/DESIGN.md` ("Platforms") has the
+table; keep it true when a platform gains or loses something.
+
+### Building without Nix
+
+The flake only provides these; any machine with them works:
+
+- **Odin** `dev-2026-12` (the nightly the flake pins; `odin version`). The
+  Makefile finds its root with `odin root` unless `ODIN_ROOT` is set.
+- **wgpu-native v29.0.1.1** (the release `vendor:wgpu` is written for): download
+  `wgpu-<os>-<arch>-release.zip` from
+  <https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1> and unpack it
+  to `$(odin root)/vendor/wgpu/lib/wgpu-<os>-<arch>-release/` so that
+  `lib/libwgpu_native.a` is inside (`vendor/wgpu/doc.odin` has the names). The
+  build fails with a "Could not find the compiled WGPU Native library" panic
+  when it is missing.
+- Odin's other vendored C libraries (`stb`, `kb_text_shape`, `miniaudio`) built
+  for your platform: on Linux run `vendor/stb/src/build_stb.sh`,
+  `vendor/kb_text_shape/src/build_unix.sh` and
+  `vendor/miniaudio/src/build_miniaudio.sh` once (a C compiler and `ar`).
+- **SDL3** (`libSDL3`, development files and runtime) and the **Vulkan loader**
+  (`libvulkan.so.1`, with a driver) on Linux. When they are not on the default
+  library path, set `SKALD_RPATH=/dir1:/dir2` so the Makefile bakes it into
+  the apps' runpath, or use `LD_LIBRARY_PATH`.
+- For `make web` only: **clang** (with the `wasm32` target), **lld**
+  (`wasm-ld`), **binaryen** (`wasm-opt`) and `python3` to serve `build/web/`.
+
+Then `make check test` as usual, `make release` for optimized apps without
+stylesheet hot reload (`build/release/`).
 
 ## Commands
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`), the core and `examples/music` also for `js_wasm32` |
-| `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs |
+| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`), the core also for `windows_amd64`, the core and `examples/music` also for `js_wasm32` |
+| `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, 16 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; a crash leaves its input in `$TMPDIR/skald-fuzz/`, replay it with `make fuzz-repro FUZZ_REPRO=FILE` |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
+| `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, in `build/release/` |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
-| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; needs WebGPU) |
+| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; needs WebGPU) |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -87,7 +127,13 @@ and `examples/widgets/smoke.txt` use most of them.
   are reported as data, never panics. Programmer errors (stale handles) assert.
 - Rendering changes go into both renderers (`skald/raster` and
   `shaders/ui.wgsl`); `render_gpu_matches_cpu` in `tests/render_test.odin`
-  keeps them pixel-equal. Tests create UIs with `no_window = true`.
+  keeps them pixel-equal. Tests create UIs with `no_window = true`, and with
+  `no_system_fonts = true` (`new_ui` in `tests/style_test.odin`) wherever text
+  could contain characters Inter lacks, so measured widths do not depend on
+  the machine's fonts. A test that cannot run on this machine (no GPU adapter,
+  hot reload compiled out) says so with `log.warn` instead of returning silently (a missing GPU also
+  fails when `SKALD_REQUIRE_GPU=1`); fixtures go to the temp directory, not
+  the source tree.
 - To look at a real window on niri:
   `niri msg action screenshot-window --id ID --path ABS.png` (ids from
   `niri msg --json windows`; it also replaces the clipboard).

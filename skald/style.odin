@@ -1036,6 +1036,7 @@ longhands_of :: proc(name: string) -> []Prop {
 	return nil
 }
 
+@(private)
 is_known_property :: proc(name: string) -> bool {
 	return longhands_of(name) != nil
 }
@@ -1360,7 +1361,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else if c.tok.kind == .Number && c.tok.num == f64(i32(c.tok.num)) {
 			v = f32(c.tok.num)
 		} else {
-			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", c.tok.text)
+			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
 		}
 	case .Scrollbar_Width: v, err = parse_keyword(c, name, SCROLLBAR_WIDTH_OPTIONS)
 	case .White_Space:
@@ -1570,8 +1571,11 @@ parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 		if len(comps) > 3 do return "'flex' takes at most three values"
 		numbers := 0
 		have_basis := false
+		prev_number := false
 		for c in comps {
-			if c.tok.kind == .Number && !have_basis && numbers < 2 {
+			is_number := c.tok.kind == .Number && numbers < 2 && (numbers == 0 || prev_number)
+			prev_number = is_number
+			if is_number {
 				n, err := parse_number(c, "flex", 0, max(f32))
 				if err != "" do return err
 				if numbers == 0 {
@@ -1615,6 +1619,7 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 		sp := Shadow_Spec{current = true}
 		lengths := 0
 		have_color := false
+		lengths_ended := false // a color followed a length: no more lengths
 		for c in group {
 			if c.tok.kind == .Ident && c.tok.text == "inset" {
 				if prop == .Text_Shadow do return "'text-shadow' has no 'inset'"
@@ -1623,6 +1628,7 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 				continue
 			}
 			if c.tok.kind == .Dimension || c.tok.kind == .Number {
+				if lengths_ended do return "the lengths of a shadow must be contiguous (no color between them)"
 				if lengths == max_lengths {
 					if prop == .Text_Shadow do return "a text shadow takes at most three lengths (x y blur)"
 					return "a shadow takes at most four lengths (x y blur spread)"
@@ -1641,6 +1647,7 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 				sp.color, sp.current = rgba, false
 			}
 			have_color = true
+			if lengths > 0 do lengths_ended = true
 		}
 		if lengths < 2 do return "a shadow needs an x and a y offset"
 		specs.items[specs.count] = sp
@@ -1659,7 +1666,9 @@ shadow_list :: proc(s: ^Style, p: Prop) -> (^[MAX_SHADOWS]Shadow, ^u8) {
 
 // `will-change` bits: a property named there can make a stacking context, or
 // a containing block for positioned descendants (CSS asks for both now).
+@(private)
 WILL_CHANGE_CONTEXT :: 1
+@(private)
 WILL_CHANGE_BLOCK :: 2
 
 // `will-change`: `auto`, or comma-separated property names (any ident;
@@ -1925,6 +1934,7 @@ parse_color :: proc(c: Component) -> (Value, string) {
 	return nil, fmt.tprintf("invalid color %s", css.token_string(t))
 }
 
+@(private)
 initial_style :: proc(kind: Kind) -> Style {
 	return Style {
 		direction    = .Row if kind == .Row || kind == .Tab_List else .Column,

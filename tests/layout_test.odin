@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 
@@ -154,4 +155,71 @@ ratio_and_clipped_boxes_hold_their_container_open :: proc(t: ^testing.T) {
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "head")).h >= 40, "the clipped title keeps its line: %v", sk.rect(ui, sk.find(ui, "head")))
 	// A scrolling box with no size still adds only its edges.
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "stack")).h, 0)
+}
+
+@(test)
+layout_flex_factors_below_one_hand_out_a_fraction :: proc(t: ^testing.T) {
+	// 300px free, flex-grow 0.5: half of it (Chromium: width 250), not all.
+	grow := new_ui("#root { flex-direction: row; align-items: flex-start } #a { width: 100px; height: 10px; flex-grow: 0.5 }", {400, 300})
+	defer sk.destroy(grow)
+	root := sk.mount(grow, sk.row(id = "root"))
+	sk.add(grow, root, sk.col(id = "a"))
+	sk.update(grow)
+	expect_rect(t, grow, "a", {0, 0, 250, 10})
+
+	// Two items, factors 0.25 and 0.25: half of the 200px free space, 1:1.
+	two := new_ui("#root { flex-direction: row; align-items: flex-start; width: 300px } #a, #b { width: 50px; height: 10px; flex-grow: 0.25 }", {400, 300})
+	defer sk.destroy(two)
+	root = sk.mount(two, sk.row(id = "root", children = {sk.col(id = "a"), sk.col(id = "b")}))
+	sk.update(two)
+	expect_rect(t, two, "a", {0, 0, 100, 10})
+	expect_rect(t, two, "b", {100, 0, 100, 10})
+
+	// flex-shrink 0.5 on a 500px item in 400px: shrinks by half of the 100px (450).
+	shrink := new_ui("#root { flex-direction: row; align-items: flex-start } #a { width: 500px; height: 10px; flex-shrink: 0.5 }", {400, 300})
+	defer sk.destroy(shrink)
+	root = sk.mount(shrink, sk.row(id = "root"))
+	sk.add(shrink, root, sk.col(id = "a"))
+	sk.update(shrink)
+	expect_rect(t, shrink, "a", {0, 0, 450, 10})
+
+	// Factors that add up to 1 still use all of it.
+	full := new_ui("#root { flex-direction: row; align-items: flex-start } #a { width: 100px; height: 10px; flex-grow: 1 }", {400, 300})
+	defer sk.destroy(full)
+	root = sk.mount(full, sk.row(id = "root"))
+	sk.add(full, root, sk.col(id = "a"))
+	sk.update(full)
+	expect_rect(t, full, "a", {0, 0, 400, 10})
+}
+
+@(test)
+layout_min_width_replaces_the_automatic_minimum_in_intrinsic_sizes :: proc(t: ^testing.T) {
+	// A flex row in an auto grid track: its clipped item with `min-width: 0`
+	// adds nothing to the row's minimum, so the track fits the 100px grid
+	// and the item clips its 200px content.
+	build :: proc(item_css: string) -> ^sk.UI {
+		ui := new_ui(strings.concatenate({`#root { align-items: flex-start } #g { display: grid; width: 100px; grid-template-columns: auto }
+#r { flex-direction: row; height: 10px } #in { width: 200px; height: 10px; flex-shrink: 0 } #a { overflow: hidden; height: 10px; `, item_css, " }"}, context.temp_allocator))
+		root := sk.mount(ui, sk.col(id = "root"))
+		g := sk.add(ui, root, sk.col(id = "g"))
+		r := sk.add(ui, g, sk.row(id = "r"))
+		a := sk.add(ui, r, sk.col(id = "a"))
+		sk.add(ui, a, sk.col(id = "in"))
+		sk.update(ui)
+		return ui
+	}
+	zero := build("min-width: 0")
+	defer sk.destroy(zero)
+	expect_rect(t, zero, "r", {0, 0, 100, 10})
+	expect_rect(t, zero, "a", {0, 0, 100, 10})
+
+	// Without it, the clipped item keeps the content's width as its minimum.
+	auto := build("min-width: auto")
+	defer sk.destroy(auto)
+	expect_rect(t, auto, "r", {0, 0, 200, 10})
+
+	// A larger explicit minimum is the minimum.
+	big := build("min-width: 150px")
+	defer sk.destroy(big)
+	expect_rect(t, big, "a", {0, 0, 150, 10})
 }

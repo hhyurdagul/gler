@@ -19,6 +19,7 @@ import "core:math"
 @(private)
 Dropdown_Choice :: distinct i64 // action type of the popup's options
 
+@(private)
 POPUP_GAP :: 4 // px between a dropdown and its popup
 
 // Index of the current option of a dropdown, radio group or tabs (-1: a
@@ -161,33 +162,36 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 }
 
 // Places the open popup below its dropdown (above when only there it fits),
-// at least as wide as the dropdown, kept in the window.
+// at least as wide as the dropdown, kept in the window. The dropdown's rect
+// is still unscrolled here: the popup follows where scrolling puts it.
 @(private)
 place_popup :: proc(ui: ^UI, p: u32, axis: int) {
 	d := ui.nodes[p].parent
 	dr := ui.nodes[d].rect
+	sh := scroll_shift(ui, d)
+	dr.x -= sh.x
+	dr.y -= sh.y
+	pos, size := popup_span(ui, p, axis, dr)
+	set_span(&ui.nodes[p].rect, axis, pos + scroll_shift(ui, p)[axis], size)
+}
+
+// The popup `p`'s extent along `axis` for a dropdown at `dr` (window px).
+@(private)
+popup_span :: proc(ui: ^UI, p: u32, axis: int, dr: Rect) -> (pos, size: f32) {
 	fit := ui.nodes[p].fit
 	s := &ui.nodes[p].style
 	if axis == 0 {
 		w := min(max(fit.x, dr.w), ui.size.x)
-		x := clamp(dr.x, 0, max(0, ui.size.x - w))
-		ui.nodes[p].rect.x, ui.nodes[p].rect.w = x, w
-		return
+		return clamp(dr.x, 0, max(0, ui.size.x - w)), w
 	}
 	h := fit.y
 	if v, ok := resolve(s.max_height, ui.size.y); ok do h = min(h, v)
 	below := dr.y + dr.h + POPUP_GAP
 	room_below := ui.size.y - below
 	room_above := dr.y - POPUP_GAP
-	y: f32
-	if h <= room_below || room_below >= room_above {
-		h = min(h, room_below)
-		y = below
-	} else {
-		h = min(h, room_above)
-		y = dr.y - POPUP_GAP - h
-	}
-	ui.nodes[p].rect.y, ui.nodes[p].rect.h = y, max(h, 0)
+	if h <= room_below || room_below >= room_above do return below, max(min(h, room_below), 0)
+	h = min(h, room_above)
+	return dr.y - POPUP_GAP - h, max(h, 0)
 }
 
 // The chevron at the dropdown's right, in its right padding.

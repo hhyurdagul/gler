@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -253,4 +254,103 @@ will_change_transform_contains_fixed :: proc(t: ^testing.T) {
 	sk.add(ui, box, sk.col(id = "fixed"))
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "fixed")), sk.Rect{40, 40, 20, 20})
+}
+
+// A layer (position, opacity, z-index, ...) inside a clipping box is cut to
+// the box's rounded padding box, as Chromium cuts it: the same corner pixel
+// as for a child in the flow, and the pointer passes through there.
+@(private = "file")
+LAYER_CLIP_CSS :: `
+:root { background: #000000 }
+#root { width: 300px; height: 300px }
+.card { position: absolute; left: 20px; top: 20px; width: 100px; height: 100px; border-radius: 50px; overflow: hidden }
+.fill { width: 100px; height: 100px; background: #ffffff }
+`
+
+@(private = "file")
+expect_pixel :: proc(t: ^testing.T, c: ^raster.Canvas, x, y: int, want: [3]u8, what: string) {
+	got := raster.pixel(c, x, y)
+	near := true
+	for ch in 0 ..< 3 do near &&= abs(int(got[ch]) - int(want[ch])) <= 4 // opacity 0.99 over black
+	testing.expectf(t, near, "%s at (%d,%d): %v, want %v", what, x, y, got.rgb, want)
+}
+
+@(test)
+layer_in_rounded_clip_is_cut_to_the_corner :: proc(t: ^testing.T) {
+	for fill_css in ([]string{"", "opacity: 0.99", "position: relative", "position: relative; z-index: 1", "position: absolute; left: 0; top: 0; z-index: 1", "will-change: opacity"}) {
+		ui := new_ui(LAYER_CLIP_CSS, {300, 300})
+		defer sk.destroy(ui)
+		sk.add_stylesheet(ui, "fill.css", strings.concatenate({".fill { ", fill_css, " }"}, context.temp_allocator))
+		sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "card", id = "card", children = {sk.col(class = "fill", id = "fill")})}))
+		sk.update(ui)
+		c := sk.render(ui)
+		defer raster.destroy_canvas(&c)
+		expect_pixel(t, &c, 23, 23, {0, 0, 0}, fill_css)
+		expect_pixel(t, &c, 117, 117, {0, 0, 0}, fill_css)
+		expect_pixel(t, &c, 70, 70, {255, 255, 255}, fill_css)
+		n, ok := sk.node_at(ui, {23, 23})
+		testing.expectf(t, ok && sk.node_id(ui, n) != "fill", "corner hit '%s': %v", fill_css, sk.node_id(ui, n))
+		n, ok = sk.node_at(ui, {70, 70})
+		testing.expectf(t, ok && sk.node_id(ui, n) == "fill", "center hit '%s': %v", fill_css, sk.node_id(ui, n))
+	}
+}
+
+// The innermost shaped clip of a layer's chain is exact: a rounded box in a
+// rounded box cuts by the inner one (the corner between them shows the
+// outer's background), and plain clipping boxes between a rounded one and
+// the layer do not hide it.
+@(test)
+layer_in_nested_rounded_clips :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #000000 }
+#root { width: 300px; height: 300px }
+#outer { position: absolute; left: 20px; top: 20px; width: 120px; height: 120px; border-radius: 60px; overflow: hidden; background: #880000 }
+#inner { margin: 10px; width: 100px; height: 100px; border-radius: 50px; overflow: hidden }
+#plain { position: absolute; left: 160px; top: 20px; width: 100px; height: 100px; border-radius: 50px; overflow: hidden }
+#mid { width: 100px; height: 100px; overflow: hidden }
+.fill { width: 100px; height: 100px; background: #ffffff; opacity: 0.99 }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "outer", children = {sk.col(id = "inner", children = {sk.col(class = "fill", id = "f1")})}),
+		sk.col(id = "plain", children = {sk.col(id = "mid", children = {sk.col(class = "fill", id = "f2")})}),
+	}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// Inside the outer circle, outside the inner one (the outer's background).
+	expect_pixel(t, &c, 100, 100, {255, 255, 255}, "inner center")
+	expect_pixel(t, &c, 120, 120, {136, 0, 0}, "between the circles")
+	expect_pixel(t, &c, 23, 23, {0, 0, 0}, "outside the outer circle")
+	expect_pixel(t, &c, 163, 23, {0, 0, 0}, "rounded box behind a plain clip")
+	expect_pixel(t, &c, 210, 70, {255, 255, 255}, "rounded box behind a plain clip, center")
+	n, _ := sk.node_at(ui, {120, 120})
+	testing.expect_value(t, sk.node_id(ui, n), "inner")
+	n, _ = sk.node_at(ui, {100, 100})
+	testing.expect_value(t, sk.node_id(ui, n), "f1")
+	n, _ = sk.node_at(ui, {163, 23})
+	testing.expect_value(t, sk.node_id(ui, n), "plain")
+}
+
+// A layer in a rotated clipping box is cut to the turned box.
+@(test)
+layer_in_rotated_clip_is_cut_to_the_turned_box :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #000000 }
+#root { width: 300px; height: 300px }
+#card { position: absolute; left: 100px; top: 100px; width: 100px; height: 100px; overflow: hidden; transform: rotate(45deg) }
+#fill { position: relative; width: 100px; height: 100px; background: #ffffff }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "card", children = {sk.col(id = "fill")})}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	expect_pixel(t, &c, 150, 150, {255, 255, 255}, "center")
+	expect_pixel(t, &c, 150, 100, {255, 255, 255}, "turned box's inside near the old top edge")
+	expect_pixel(t, &c, 106, 106, {0, 0, 0}, "old box corner, outside the turned box")
+	n, ok := sk.node_at(ui, {150, 150})
+	testing.expectf(t, ok && sk.node_id(ui, n) == "fill", "center hit: %v", sk.node_id(ui, n))
+	n, _ = sk.node_at(ui, {106, 106})
+	testing.expect_value(t, sk.node_id(ui, n), "root")
 }

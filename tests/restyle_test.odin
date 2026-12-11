@@ -57,3 +57,65 @@ restyle_matches_a_full_pass :: proc(t: ^testing.T) {
 	after := sk.rect(ui, sk.find(ui, "lc"))
 	testing.expect_value(t, after.x - before.x, 8)
 }
+
+// A child added to an :empty element ends its :empty, which reaches the
+// element's own later siblings through `+` and `~`.
+@(test)
+adding_a_child_restyles_siblings_of_an_empty_element :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.box:empty + .hint { color: #ff0000 }
+.box:empty ~ .later { color: #00ff00 }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "col", children = {
+		sk.row(id = "box", class = "box"),
+		sk.text("hint", id = "hint", class = "hint"),
+		sk.text("later", id = "later", class = "later"),
+	}))
+	sk.update(ui)
+	color :: proc(ui: ^sk.UI, id: string) -> [4]u8 {return sk.computed_style(ui, sk.find(ui, id)).color}
+	empty_hint, empty_later := color(ui, "hint"), color(ui, "later")
+	testing.expect_value(t, empty_hint, [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, empty_later, [4]u8{0, 255, 0, 255})
+
+	sk.add(ui, sk.find(ui, "box"), sk.text("child", id = "child"))
+	sk.update(ui)
+	testing.expect(t, color(ui, "hint") != empty_hint, "`:empty + .hint` stopped matching")
+	testing.expect(t, color(ui, "later") != empty_later, "`:empty ~ .later` stopped matching")
+
+	// Emptied again, the rules match again.
+	sk.remove(ui, sk.find(ui, "child"))
+	sk.update(ui)
+	testing.expect_value(t, color(ui, "hint"), empty_hint)
+	testing.expect_value(t, color(ui, "later"), empty_later)
+}
+
+// A tooltip is a last child of the window while it shows: hiding it makes the
+// previous child :last-child again.
+@(test)
+hiding_a_tooltip_restyles_root_children :: proc(t: ^testing.T) {
+	ui := new_ui(":root > :nth-last-child(1) { background: #ff0000 }", {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.button("A", Msg.Inc, id = "a", tooltip = "tip"))
+	sk.mount(ui, sk.button("B", Msg.Inc, id = "b"))
+	sk.mount(ui, sk.button("C", Msg.Inc, id = "c"))
+	sk.update(ui)
+	background :: proc(ui: ^sk.UI, id: string) -> [4]u8 {return sk.computed_style(ui, sk.find(ui, id)).background}
+	red := [4]u8{255, 0, 0, 255}
+	testing.expect_value(t, background(ui, "c"), red)
+
+	ra := sk.rect(ui, sk.find(ui, "a"))
+	sk.pointer_move(ui, {ra.x + 2, ra.y + 2})
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	_, shown := tooltip_node(ui)
+	testing.expect(t, shown, "the tooltip shows")
+	testing.expect(t, background(ui, "c") != red, "the tooltip is the last child now")
+
+	rb := sk.rect(ui, sk.find(ui, "b"))
+	sk.pointer_move(ui, {rb.x + 2, rb.y + 2})
+	sk.update(ui)
+	_, shown = tooltip_node(ui)
+	testing.expect(t, !shown, "the tooltip hid")
+	testing.expect_value(t, background(ui, "c"), red)
+}

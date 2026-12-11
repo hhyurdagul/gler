@@ -9,6 +9,7 @@ import raster "raster"
 // the content, so node rects stay in window coordinates.
 
 // Logical px one wheel notch scrolls.
+@(private)
 WHEEL_STEP :: 40
 
 @(private)
@@ -92,14 +93,24 @@ visible_rect :: proc(ui: ^UI, i: u32) -> Rect {
 // scrolling.
 @(private)
 ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	return ui.nodes[i].scrolled
+	s := ui.nodes[i].scrolled
+	for a := i; a != 0; a = ui.nodes[a].parent {
+		// Inside a list row: what the rows' placement left out (list_row_shift).
+		if .List_Row in ui.nodes[a].flags {
+			l := ui.nodes[a].parent
+			st := ui.lists[l]
+			s[list_axis(ui, l)] += scroll_sign(ui, l)[list_axis(ui, l)] * f32(f64(st.first) * f64(st.row_height))
+			break
+		}
+	}
+	return s
 }
 
 // Per physical axis, which way node `i`'s scroll offset moves its content
 // in the window: -1 where its writing mode starts its content at the far
 // side (vertical-rl and sideways-rl blocks stack leftward, sideways-lr
 // lines run upward), so the offset counts from the start of its content
-// and its content overflows past the near side.
+// and its content extents past the near side.
 @(private)
 scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	switch ui.nodes[i].style.writing_mode {
@@ -110,27 +121,65 @@ scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	return {1, 1}
 }
 
+// A scroll container's scrollable overflow in unshifted window coordinates:
+// the padding box grown to hold the content (`near`: the smallest x and y,
+// `far`: the largest).
+@(private)
+Scroll_Extent :: struct {
+	near, far: [2]f32,
+}
+
+// Per clipping box, its scrollable overflow, as CSS defines it: the border
+// boxes of every descendant whose nearest clipping box (along clip_parent: the
+// parent for boxes in the flow, the containing block for absolute ones) is
+// that box, so what a clipping child holds stays inside it, and an absolute
+// box counts for its containing block's scroller. The margins of the boxes in
+// its flow count too. One preorder walk, before scroll_pass shifts anything.
+@(private)
+scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
+	out := make([]Scroll_Extent, len(ui.nodes), context.temp_allocator)
+	scope := make([]u32, len(ui.nodes), context.temp_allocator) // the nearest clipping box, a box itself included
+	walk :: proc(ui: ^UI, i: u32, out: []Scroll_Extent, scope: []u32) {
+		cp := clip_parent(ui, i)
+		owner := scope[cp] if cp != 0 else 0
+		if owner != 0 && i != owner {
+			r := ui.nodes[i].rect
+			m: [4]f32
+			if ui.nodes[i].parent == owner && !out_of_flow(&ui.nodes[i].style) do m = ui.nodes[i].style.margin
+			o := &out[owner]
+			o.near = {min(o.near.x, r.x - m[3]), min(o.near.y, r.y - m[0])}
+			o.far = {max(o.far.x, r.x + r.w + m[1]), max(o.far.y, r.y + r.h + m[2])}
+		}
+		if clips(ui, i) {
+			pb := padding_box(ui, i)
+			out[i] = Scroll_Extent{near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
+			scope[i] = i
+		} else {
+			scope[i] = owner
+		}
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display != .None do walk(ui, c, out, scope)
+		}
+	}
+	walk(ui, ui.root, out, scope)
+	return out
+}
+
 // After arrange: clamps each container's scroll to its content and moves the
 // node by `shift`, the scroll of its clip chain: its parent's for boxes in the
 // flow, its containing block's for absolute ones, none for fixed ones.
 @(private)
 scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
+	scroll_walk(ui, i, shift, scroll_extents(ui))
+}
+
+@(private)
+scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 	if clips(ui, i) {
-		// Extent of the content, from the unshifted child rects (boxes in the flow).
 		pb := padding_box(ui, i)
 		pad := ui.nodes[i].style.padding
 		sign := scroll_sign(ui, i)
-		near := [2]f32{pb.x + pb.w, pb.y + pb.h}
-		far := [2]f32{pb.x, pb.y}
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
-			if cs.display == .None || out_of_flow(cs) do continue
-			cr := ui.nodes[c].rect
-			near.x = min(near.x, cr.x - cs.margin[3])
-			near.y = min(near.y, cr.y - cs.margin[0])
-			far.x = max(far.x, cr.x + cr.w + cs.margin[1])
-			far.y = max(far.y, cr.y + cr.h + cs.margin[2])
-		}
+		near, far := extents[i].near, extents[i].far
 		if ui.nodes[i].kind == .List {
 			// Exactly its rows' length along its block axis: rows past a
 			// lowered count still exist until realized away and must not
@@ -162,8 +211,14 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 		if out_of_flow(&ui.nodes[c].style) {
 			cp := clip_parent(ui, c)
 			child = ui.nodes[cp].scrolled + ui.nodes[cp].scroll * scroll_sign(ui, cp) if cp != 0 else {}
+		} else if .List_Row in ui.nodes[c].flags && ui.nodes[i].kind == .List {
+			// Rows sit relative to the first one built (arrange_list), so the
+			// scroll they move by is relative to it too: small numbers, exact
+			// however far the list has scrolled.
+			axis := list_axis(ui, i)
+			child[axis] = shift[axis] + list_row_shift(ui, i)
 		}
-		scroll_pass(ui, c, child)
+		scroll_walk(ui, c, child, extents)
 	}
 }
 
@@ -180,6 +235,70 @@ rescroll :: proc(ui: ^UI) {
 	unscroll(ui, ui.root)
 	scroll_pass(ui, ui.root, {})
 	ink_pass(ui, ui.root)
+	// A popup or tooltip placed from its anchor reads the scroll offsets.
+	if overlays_stale(ui) do relayout(ui)
+}
+
+// Layout, again once when a popup or tooltip was placed from scroll offsets
+// that the scroll pass then clamped.
+@(private)
+relayout :: proc(ui: ^UI) {
+	layout_tree(ui)
+	if overlays_stale(ui) do layout_tree(ui)
+}
+
+// How far scrolling moves node `i`, as `scroll_pass` computes it from the
+// offsets now: its rect + this = where layout put it. Arrange (which runs
+// before the pass) uses it to place overlays from their anchors' real spots.
+@(private)
+scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	in_flow := !out_of_flow(&ui.nodes[i].style)
+	p := ui.nodes[i].parent if in_flow else clip_parent(ui, i)
+	if p == 0 do return {}
+	above := scroll_shift(ui, p)
+	shift := above
+	if clips(ui, p) do shift += ui.nodes[p].scroll * scroll_sign(ui, p)
+	if in_flow && .List_Row in ui.nodes[i].flags && ui.nodes[p].kind == .List {
+		// Rows move relative to the first one built, as in the pass.
+		axis := list_axis(ui, p)
+		shift[axis] = above[axis] + list_row_shift(ui, p)
+	}
+	return shift
+}
+
+// Whether the open dropdown's popup or the shown tooltip sits somewhere
+// other than where its anchor, as scrolled now, puts it.
+@(private)
+overlays_stale :: proc(ui: ^UI) -> bool {
+	off :: proc(ui: ^UI, n: u32, axis: int, pos, size: f32) -> bool {
+		p, s := span(ui.nodes[n].rect, axis)
+		return abs(p - pos) > 0.01 || abs(s - size) > 0.01
+	}
+	if d := ui.open_dropdown; d != 0 {
+		if p := ui.nodes[d].first_child; p != 0 && .Popup in ui.nodes[p].flags && ui.nodes[p].style.display != .None {
+			for axis in 0 ..< 2 {
+				pos, size := popup_span(ui, p, axis, ui.nodes[d].rect)
+				if off(ui, p, axis, pos, size) do return true
+			}
+		}
+	}
+	if t := ui.tooltip; t != 0 && ui.tip_owner != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
+		for axis in 0 ..< 2 {
+			pos, size := tooltip_span(ui, t, axis, ui.nodes[ui.tip_owner].rect)
+			if off(ui, t, axis, pos, size) do return true
+		}
+	}
+	return false
+}
+
+// Content may have moved under a still pointer (a scroll that is not the
+// wheel's: keys, scrollbars, smooth scrolls, the app, focus): the hover goes
+// to what is there now, as browsers do after a scroll. Returns true when it
+// changed something to restyle.
+@(private)
+refresh_hover :: proc(ui: ^UI) {
+	if .Hover not_in ui.nodes[ui.root].flags do return // the pointer is not over the window
+	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
 }
 
 // Scrolls node `i` by `delta` (window px) on the axes the user may scroll.
@@ -217,8 +336,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 			moved = scroll_by(ui, n, delta)
 		}
 		if moved {
-			update(ui)
-			set_state_chain(ui, .Hover, hit_test(ui, ui.pointer)) // content moved under the pointer
+			update(ui) // moves the hover along with the content
 			return true
 		}
 	}

@@ -14,7 +14,8 @@ import raster "raster"
 // and shows as `broken` in the tree.
 
 // Longest side kept: larger images are scaled down when loaded, so any image
-// fits the GPU's image atlas.
+// fits a texture of its own on the GPU (and a few photos cannot take all its
+// memory).
 MAX_IMAGE_SIDE :: ATLAS_SIZE
 
 // Registers an image under `name` from encoded PNG or JPEG bytes, for

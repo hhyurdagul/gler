@@ -1,0 +1,72 @@
+# Skald
+
+Skald is a retained-mode GUI framework for [Odin](https://odin-lang.org). It
+draws every pixel itself (no native widgets, no browser engine): a tree of
+nodes in Odin, styled by a CSS subset, laid out with flexbox and grid, shaped
+with kb_text_shape and rasterized on the GPU (wgpu) or the CPU. The same app
+runs in a window on Linux and in a browser through WebGPU. Every app binary
+can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
+so an agent or a script can use it without extra tools.
+
+Status: Linux and the web are supported. macOS and Windows have never been
+built; see "Platforms" in [docs/DESIGN.md](docs/DESIGN.md). No license has been
+chosen yet. Third-party code and fonts are listed in
+[THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Quick start
+
+Everything builds inside the Nix dev shell (Odin, wgpu-native, SDL3, the
+Vulkan loader, make). Without Nix, see "Building without Nix" in
+[AGENTS.md](AGENTS.md).
+
+```sh
+nix develop                # or `direnv allow` once; then every command below
+make counter               # builds build/counter
+./build/counter            # opens its window
+```
+
+A window-less run: commands in, replies and PNG screenshots out.
+
+```sh
+printf 'tree\nclick #inc\nexplain #inc\nscreenshot /tmp/counter\n' | ./build/counter run
+./build/counter --headless &       # or drive an app that is already open
+./build/counter ctl click '#inc'
+./build/counter ctl quit
+```
+
+An app is a tree built once and changed through handles, a stylesheet, and an
+event loop (`examples/counter/main.odin` is the whole program):
+
+```odin
+ui := sk.create({title = "Counter", size = {360, 220}})
+sk.add_stylesheet(ui, "counter.css", STYLE)
+sk.mount(ui, sk.col(id = "root", children = {
+	sk.text(id = "count", text = "0"),
+	sk.button(id = "inc", text = "+", on_click = Msg.Increment),
+}))
+sk.loop(ui, app, handle_events)
+```
+
+## Make targets
+
+| Target | What it does |
+|---|---|
+| `make check` | Type-check the core (native and `js_wasm32`), the examples, `tests` and `tests/fuzz` with `-vet -strict-style` |
+| `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
+| `make fuzz` | Random stylesheets and command files against a UI holding every widget |
+| `make counter`, `todo`, `widgets`, `music` | Debug builds of the examples in `build/` |
+| `make release` | The examples with `-o:speed` and no stylesheet hot reload, in `build/release/` |
+| `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
+| `make web` | The examples for the browser in `build/web/` (needs clang, lld and binaryen; serve with `python3 -m http.server -d build/web`) |
+| `make clean` | Remove `build/` and `screenshots/` |
+
+## Documentation
+
+- [docs/DESIGN.md](docs/DESIGN.md): architecture, pipeline, platforms and what
+  is simplified; the source of truth for design decisions.
+- [docs/CSS.md](docs/CSS.md): the supported CSS (selectors, properties, at-rules,
+  units) and what is rejected.
+- [docs/DRIVING.md](docs/DRIVING.md): command line options, the control socket,
+  every command, assistive technology.
+- [AGENTS.md](AGENTS.md): working on Skald: environment, conventions, workflow,
+  building without Nix.

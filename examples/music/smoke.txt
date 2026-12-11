@@ -66,6 +66,18 @@ expect #elapsed "0:00"
 click #prev
 expect #np-title "Wild Dream"
 
+# Reopening the playing album shows its big button as Pause; it pauses.
+click #nav-home
+click #np
+expect #view-title "Harbor of the Satellite"
+expect "#view-play.playing"
+click #view-play
+expect "#play:not(.playing)"
+expect "#view-play:not(.playing)"
+click #view-play
+expect "#play.playing"
+expect "#view-play.playing"
+
 # At a track's end the next one plays (repeat off).
 slide #seek 261
 clock step 1000
@@ -131,12 +143,12 @@ expect "#found-grid .card:first-child .card-title" "Neon Machine"
 
 # The library: 2000 tracks in a virtual list; rows exist only in view.
 click #nav-library
-expect "#lib-0 .t-title" "Static Thunder"
+expect "#library-list .lib-0 .t-title" "Static Thunder"
 scroll #library-list 1500
-expect "#lib-1500 .t-title" "Island of the Winter"
-click #lib-1500
+expect "#library-list .lib-1500 .t-title" "Island of the Winter"
+click "#library-list .lib-1500"
 expect #np-title "Island of the Winter"
-expect "#lib-1500.current"
+expect "#library-list .lib-1500.current"
 clock settle
 screenshot library
 

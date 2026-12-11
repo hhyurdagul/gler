@@ -1,0 +1,18 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: DeterminateSystems/nix-installer-action@main
+      - uses: DeterminateSystems/magic-nix-cache-action@main
+      # No GPU on the runner: the CPU/GPU parity tests log a warning and
+      # skip (SKALD_REQUIRE_GPU=1 would fail them). The tests set
+      # no_system_fonts and SKALD_A11Y=0, so they do not depend on the runner.
+      - name: check, test, smoke
+        run: nix develop -c make check test smoke

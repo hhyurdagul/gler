@@ -4,21 +4,38 @@ package skald
 import "core:os"
 import "core:strings"
 
-// System font files for fallback: the directories fontconfig is configured
-// with (its <dir>s, following <include>s) and the usual ones, walked
-// recursively.
+// System font files for fallback, walked recursively. Linux and the BSDs: the
+// directories fontconfig is configured with (its <dir>s, following
+// <include>s) and the usual ones. macOS: /System/Library/Fonts,
+// /Library/Fonts and ~/Library/Fonts. Windows: %WINDIR%\Fonts and the
+// per-user %LOCALAPPDATA%\Microsoft\Windows\Fonts.
 
 @(private)
 sys_font_files :: proc(allocator := context.allocator) -> []string {
 	dirs := make([dynamic]string, context.temp_allocator)
-	home := os.get_env("HOME", context.temp_allocator)
-	data_home := os.get_env("XDG_DATA_HOME", context.temp_allocator)
-	if data_home == "" && home != "" do data_home = strings.concatenate({home, "/.local/share"}, context.temp_allocator)
-	conf := os.get_env("FONTCONFIG_FILE", context.temp_allocator)
-	read_fontconfig(conf if conf != "" else "/etc/fonts/fonts.conf", home, data_home, &dirs, 0)
-	if data_home != "" do append(&dirs, strings.concatenate({data_home, "/fonts"}, context.temp_allocator))
-	if home != "" do append(&dirs, strings.concatenate({home, "/.fonts"}, context.temp_allocator))
-	append(&dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+	when ODIN_OS == .Windows {
+		windir := os.get_env("WINDIR", context.temp_allocator)
+		if windir == "" do windir = os.get_env("SystemRoot", context.temp_allocator)
+		if windir == "" do windir = `C:\Windows`
+		append(&dirs, strings.concatenate({windir, `\Fonts`}, context.temp_allocator))
+		if local := os.get_env("LOCALAPPDATA", context.temp_allocator); local != "" {
+			append(&dirs, strings.concatenate({local, `\Microsoft\Windows\Fonts`}, context.temp_allocator))
+		}
+	} else when ODIN_OS == .Darwin {
+		append(&dirs, "/System/Library/Fonts", "/Library/Fonts")
+		if home := os.get_env("HOME", context.temp_allocator); home != "" {
+			append(&dirs, strings.concatenate({home, "/Library/Fonts"}, context.temp_allocator))
+		}
+	} else {
+		home := os.get_env("HOME", context.temp_allocator)
+		data_home := os.get_env("XDG_DATA_HOME", context.temp_allocator)
+		if data_home == "" && home != "" do data_home = strings.concatenate({home, "/.local/share"}, context.temp_allocator)
+		conf := os.get_env("FONTCONFIG_FILE", context.temp_allocator)
+		read_fontconfig(conf if conf != "" else "/etc/fonts/fonts.conf", home, data_home, &dirs, 0)
+		if data_home != "" do append(&dirs, strings.concatenate({data_home, "/fonts"}, context.temp_allocator))
+		if home != "" do append(&dirs, strings.concatenate({home, "/.fonts"}, context.temp_allocator))
+		append(&dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+	}
 	out := make([dynamic]string, allocator)
 	seen := make(map[string]bool, context.temp_allocator)
 	for d in dirs do walk_font_dir(d, &out, &seen, allocator, 0)

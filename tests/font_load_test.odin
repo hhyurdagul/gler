@@ -146,7 +146,7 @@ damaged_fonts :: proc(font: []byte, outlines: string) -> []Damaged {
 // A 400×100 UI.
 @(private = "file")
 text_ui :: proc() -> ^sk.UI {
-	return sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true})
+	return sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 }
 
 // Styles #a and #b black on white in `family` then Inter (`family`'s fonts
@@ -410,7 +410,7 @@ font_face_rule_reports_damaged_file :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(path, INTER[:300]), nil)
 	defer os.remove(path)
 
-	ui := sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true})
+	ui := sk.create({size = {400, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	css := fmt.tprintf(
 		`

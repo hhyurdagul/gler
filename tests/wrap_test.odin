@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -286,4 +287,50 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	elapsed := time.duration_seconds(time.tick_since(start))
 	testing.expectf(t, elapsed < 1.0, "32 KB paragraph of runs with tabs took %.2f s", elapsed)
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
+}
+
+// What a paragraph's shape came to, copied out of a UI that is gone.
+@(private = "file")
+Shaped_Copy :: struct {
+	glyphs: [][5]f32, // id, x, offset x, offset y, cluster
+	edges:  []f32,
+	cuts:   int,
+}
+
+@(private = "file")
+shape_paragraph :: proc(text: string, segment_bytes: int) -> (out: Shaped_Copy) {
+	ui := new_ui(`#root { width: 300px }`)
+	defer sk.destroy(ui)
+	ui.fonts.segment_bytes = segment_bytes
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
+	sk.update(ui)
+	for k, s in ui.fonts.shaped do if k.text == text {
+		out.glyphs = make([][5]f32, len(s.glyphs), context.temp_allocator)
+		for g, i in s.glyphs do out.glyphs[i] = {f32(g.id), g.x, g.offset.x, g.offset.y, f32(g.cluster)}
+		out.edges = make([]f32, len(s.edges), context.temp_allocator)
+		copy(out.edges, s.edges)
+	}
+	out.cuts = ui.fonts.shape_cuts
+	return
+}
+
+// kb_text_shape takes time quadratic in the length of a run, so a long run is
+// shaped in pieces cut after spaces, where the glyphs come out the same
+// shaped apart as together: kerning against a space or contextual forms that
+// reach over one (Inter's hyphens between capitals) forbid a cut.
+@(test)
+long_runs_shape_in_pieces_with_the_glyphs_of_the_whole :: proc(t: ^testing.T) {
+	prose := strings.repeat("The quick Brown fox jumped over AVA, Tokyo WAVE Type fi ffl 10 x 20 ", 80, context.temp_allocator)
+	caps := strings.repeat("A - B C-D (E) 1 - 2 x 3 -> F = G ", 160, context.temp_allocator)
+	for text, name in ([]string{prose, caps}) {
+		whole := shape_paragraph(text, max(int))
+		testing.expect_value(t, whole.cuts, 0)
+		testing.expect(t, len(whole.glyphs) > 1000)
+		for segment in ([]int{1024, 64}) {
+			cut := shape_paragraph(text, segment)
+			testing.expectf(t, slice.equal(cut.glyphs, whole.glyphs), "text %d, pieces of %d bytes: glyphs differ", name, segment)
+			testing.expectf(t, slice.equal(cut.edges, whole.edges), "text %d, pieces of %d bytes: edges differ", name, segment)
+			if name == 0 do testing.expectf(t, cut.cuts > 0, "prose, pieces of %d bytes: no cut was taken", segment)
+		}
+	}
 }

@@ -39,6 +39,13 @@ foreign skald_js {
 	// Applies a batch of accessibility changes to the mirror DOM (format:
 	// a11y_web.odin); an empty one takes it down.
 	skald_a11y :: proc(batch: []byte) ---
+	// Whether the keydown being handled is Skald's: it targets the canvas,
+	// the mirror DOM or the IME textarea (or nothing, while Skald is what the
+	// user last engaged), not the hosting page's own input.
+	skald_key_ours :: proc() -> bool ---
+	// The id of the canvas the window opens on (see window_open); the page
+	// must have it.
+	skald_canvas :: proc(id: string) ---
 }
 
 Window :: struct {
@@ -68,6 +75,7 @@ web_ui: ^UI
 @(private)
 web_clipboard: string
 
+@(private)
 DOUBLE_CLICK_MS :: 500
 
 @(private)
@@ -82,6 +90,7 @@ window_open :: proc(ui: ^UI) -> string {
 	w.open = true
 	w.scale = 1
 	ui.config.titlebar = .None // the browser frames the page
+	skald_canvas(w.canvas)
 
 	js.add_event_listener(w.canvas, .Mouse_Down, ui, web_mouse_down)
 	js.add_event_listener(w.canvas, .Mouse_Out, ui, web_mouse_out)
@@ -308,6 +317,8 @@ web_wheel :: proc(e: js.Event) {
 @(private)
 web_key_down :: proc(e: js.Event) {
 	ui := (^UI)(e.user_data)
+	// The page's other elements keep their keys (a hosting page's inputs).
+	if !skald_key_ours() do return
 	k := e.key
 	mods: Mods
 	if k.ctrl || k.meta do mods += {.Ctrl} // Cmd works as the primary modifier on a Mac
@@ -496,6 +507,17 @@ skald_run :: proc "c" (n: i32) -> i32 {
 skald_reply :: proc "c" () -> [^]byte {
 	if web_ui == nil do return nil
 	return raw_data(web_ui.bridge_reply.buf)
+}
+
+// The canvas's CSS box or the device pixel ratio changed (skald.js watches
+// both: the window's resize event does not cover them all).
+@(export)
+skald_resized :: proc "c" () {
+	context = runtime.default_context()
+	defer free_all(context.temp_allocator)
+	ui := web_ui
+	if ui == nil || !ui.window.open do return
+	window_sync_size(ui)
 }
 
 // The page's paste event: the system clipboard's text, pasted like

@@ -150,8 +150,12 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: []Draw_Cmd, size: [2]u32, allocator: runt
 }
 
 // Renders the current frame on the GPU without a window, for checks and
-// tests. Returns false when no GPU is available.
-render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, bool) {
+// tests. Returns false when no GPU is available. The pixels are allocated
+// with `allocator` (`context.allocator` by default: the caller frees them).
+// With `frames` > 1 it draws the frame that often on the same device (as a
+// window repeating a frame would) and returns the last; `stats` gets what
+// that last one uploaded.
+render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: ^Gpu_Stats = nil) -> (raster.Canvas, bool) {
 	update(ui)
 	caret_tick(ui)
 	g: Gpu
@@ -159,5 +163,13 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator) -> (raster.Canvas, b
 	defer gpu_destroy(&g)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
-	return gpu_read_pixels(&g, draw[:], {u32(ui.size.x), u32(ui.size.y)}, allocator)
+	canvas: raster.Canvas
+	ok: bool
+	for _ in 0 ..< max(frames, 1) {
+		raster.destroy_canvas(&canvas, allocator)
+		canvas, ok = gpu_read_pixels(&g, draw[:], {u32(ui.size.x), u32(ui.size.y)}, allocator)
+		if !ok do return {}, false
+	}
+	if stats != nil do stats^ = g.stats
+	return canvas, true
 }

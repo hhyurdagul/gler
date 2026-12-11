@@ -71,6 +71,10 @@ Fonts :: struct {
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds
+	shape_limit:   int, // entries `shaped` may hold before the next update trims it (SHAPE_CACHE_MAX)
+	break_limit:   int, // text bytes `breaks` may hold before the next update trims it (BREAK_CACHE_BYTES)
+	segment_bytes: int, // a left-to-right run longer than this is shaped in pieces (SHAPE_SEGMENT_BYTES, shape_split.odin)
+	shape_cuts:    int, // the cuts taken so far (statistics)
 	lists:         [dynamic]Font_List, // resolved font-family lists (fallback.odin)
 	feature_lists: [dynamic]Feature_List, // font-feature-settings lists (0: normal)
 	system:        [dynamic]System_Font,
@@ -203,6 +207,8 @@ glyph_cache_trim :: proc(ui: ^UI) {
 }
 
 // Registers a TrueType/OpenType face under `family`. The data is copied.
+// Adding a face the family already has (same data, weight, italic and
+// stretch) changes nothing: a stylesheet's @font-face reloads with it.
 // Add fonts before the stylesheets that name them. An `italic` face serves
 // `font-style: italic` and `oblique`; without one, they are synthesized.
 // `stretch` (percent) is the face's width for font-stretch; a variable font
@@ -214,6 +220,7 @@ add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, itali
 // `add_font`, returning why the font did not load ("" when it did).
 @(private)
 add_font_checked :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic: bool, stretch: f32) -> string {
+	if family_has_face(ui, family, data, weight, italic, stretch) do return ""
 	owned := make([]byte, len(data), ui.allocator)
 	copy(owned, data)
 	if err := add_face(ui, family, owned, weight, italic, true, stretch); err != "" {
@@ -222,6 +229,18 @@ add_font_checked :: proc(ui: ^UI, family: string, data: []byte, weight: u16, ita
 	}
 	ui.dirty = DIRTY_ALL
 	return ""
+}
+
+// Whether family `family` has a face of exactly this font file and style.
+@(private)
+family_has_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic: bool, stretch: f32) -> bool {
+	for fam in ui.fonts.families do if strings.equal_fold(fam.name, family) {
+		for fi in fam.faces {
+			f := &ui.fonts.faces[fi]
+			if f.weight == weight && f.italic == italic && f.stretch == stretch && slice.equal(f.data, data) do return true
+		}
+	}
+	return false
 }
 
 @(private)
@@ -234,6 +253,7 @@ fonts_init :: proc(ui: ^UI) {
 	f.glyphs = make(map[Glyph_Key]Glyph, ui.allocator)
 	f.color_glyphs = make(map[Glyph_Key]Color_Glyph, ui.allocator)
 	f.shaped = make(map[Shape_Key]Shaped, ui.allocator)
+	f.shape_limit, f.break_limit, f.segment_bytes = SHAPE_CACHE_MAX, BREAK_CACHE_BYTES, SHAPE_SEGMENT_BYTES
 	f.breaks = make(map[string]Text_Breaks, ui.allocator)
 	f.fallback = make(map[Fallback_Key]i32, ui.allocator)
 	f.lists = make([dynamic]Font_List, ui.allocator)

@@ -1,6 +1,7 @@
 package skald
 
 import "core:slice"
+import raster "raster"
 
 // CSS positioning. `relative` shifts a box (and its subtree) by its insets
 // after layout. `absolute` takes it out of the flex flow and places it in its
@@ -107,6 +108,20 @@ layer_clip :: proc(ui: ^UI, i: u32) -> Rect {
 		if clips(ui, a) do r = intersect(r, xf_bounds(full_xf(ui, a, 1), padding_box(ui, a)))
 	}
 	return r
+}
+
+// The innermost clipping ancestor in layer `i`'s clip chain that cuts a
+// shape, not just a box: rounded corners (less its borders), or a transform
+// that turns its padding box. 0 when every clip is an axis-aligned rect, so
+// `layer_clip` is exact. As in the flow, an outer shaped clip cuts by its
+// bounds only.
+@(private)
+layer_clip_shape :: proc(ui: ^UI, i: u32) -> u32 {
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
+		if !clips(ui, a) do continue
+		if padding_radii(ui, a) != {} || !raster.affine_axis_aligned(full_xf(ui, a, 1)) do return a
+	}
+	return 0
 }
 
 // Places an absolute or fixed box along `axis` in its containing block.

@@ -1,8 +1,8 @@
 # Skald design
 
 Skald is a retained-mode GUI framework for Odin. One codebase draws every pixel
-itself, so an app looks identical on Wayland/X11, macOS, Windows and the web.
-It is built to be driven by AI agents as easily as by people.
+itself, so an app draws the same pixels on every platform it runs on (see
+"Platforms" below for which those are). It is built to be driven by AI agents as easily as by people.
 
 This file is the source of truth for architecture decisions. Change it in the
 same commit as any change that contradicts it.
@@ -25,6 +25,27 @@ same commit as any change that contradicts it.
    action, deterministic screenshots with layout JSON, structured errors.
 6. **Strict.** Unsupported CSS is an error with a location and a suggestion,
    never silently ignored.
+
+## Platforms
+
+The core (style, layout, text, CPU raster, commands) is portable Odin with no
+OS calls outside `sys_*`. What runs where, as of today:
+
+| | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU) | macOS | Windows |
+|---|---|---|---|---|
+| Built and tested | yes (CI, `make check test smoke`) | built and driven in Chromium; no automated test | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | **never built or run**: untested; the Makefile is POSIX-only |
+| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU, DOM input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native in theory |
+| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | **no**: `control_other.odin` has no socket, so `--headless` and `ctl` do not work (`run` and `Config.commands` do) |
+| Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
+| System-font fallback | fontconfig dirs, `/usr/share/fonts`, `~/.local/share/fonts` | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
+| Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
+
+Linux and the web are the supported platforms. macOS and Windows are
+ports in progress: the code is written to be portable and the pieces that
+exist are expected to work, but nothing has been built there and the gaps in
+the table are real. Pixel output of the CPU rasterizer (screenshots) does not
+depend on the platform; windows differ by GPU driver within the tolerances
+`render_gpu_matches_cpu` allows.
 
 ## Pipeline
 
@@ -55,10 +76,18 @@ Each stage runs only when it is dirty (`UI.dirty`):
   recolors does not relayout. Layout itself is still whole-tree, but text
   segmentation (grapheme and line-break opportunities, `text_breaks`) is
   cached per text beside the shapes, so a relayout re-measures from caches.
+  Over their limits (4096 shapes, 1 MB of text) the caches drop the entries
+  no recent frame asked for, least recently used first, never the last
+  layout's working set.
 - **Scroll** alone (`.Scroll`: wheel, scrollbars, scroll-into-view, smooth
   scrolls) skips measure and arrange, which never read offsets: `rescroll`
   puts boxes back where arrange left them and reruns the scroll shifts and
   ink. Virtual lists that scroll new rows into view still lay those out.
+  The exception is an open dropdown popup or a shown tooltip: arrange places
+  it from its anchor's scrolled position (`scroll_shift`), so a scroll that
+  moves the anchor lays out again (`overlays_stale`). After any scroll,
+  `update` re-hit-tests the hover under a pointer that is in the window
+  (`refresh_hover`), which also moves the tooltip's owner.
 - **Paint** builds the draw list from the visible part only: layout records
   each node's ink (its box, outline, overflowing text and children; a scroll
   container's is its own box), and paint skips subtrees whose ink misses the
@@ -103,19 +132,44 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
   `slider`, `radio_group`, `tabs`, `dialog`, `list`;
-  `mount`/`add` turn them into nodes. Slice literals for children live on
-  the caller's stack only for the duration of the call.
+  `mount`/`add` turn them into nodes and copy everything they need, so a
+  Desc retains nothing. Until then its slices (`children`, `options`, the
+  panels of `tabs`) are borrowed: a `children = {...}` literal lives in the
+  stack frame that wrote it, so a helper that returns a Desc builds its
+  children with `kids(...)` (a copy on the temp allocator, valid for the
+  rest of the event handler). Constructors of one kind take the same
+  trailing parameters in the same order (`id`, `class`, `disabled`,
+  `tooltip`, `label`, where they apply); the ones that report an action
+  take the content first and the enum value second (`button(text, msg)`,
+  `clickable(desc, msg)`).
+- **Memory of results**: results an app keeps or frees itself (snapshots,
+  screenshots, `render`, `explain`, `check_usability`) default to
+  `context.allocator` and take an `allocator`; views for the handler at
+  hand (`children`, `select`, `style_errors`, `accessibility_tree`,
+  `key_string`) default to the temp allocator. Strings the getters
+  `get_text`, `node_id` and `tooltip` return are borrowed from the node and
+  valid until it next changes (`strings.clone` to keep one).
+- **Public surface**: what apps call (constructors, node and input
+  procedures, events) and what hosts and tests drive (`update`, `step_clock`,
+  `pointer_*`, `key_down`, `anim_next_ms`, `frame_hash`, `parse_tool_args`,
+  `render`, snapshots). Helpers of one stage (the property bit sets
+  `prop_has`/`prop_incl`, `initial_style`, `is_known_property`, `a11y_diff`,
+  tuning constants such as `SCROLLBAR_AUTO` or `GPU_KIND_*`) are
+  `@(private)`: a test of one observes it through those public procedures.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG or JPEG bytes, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
-  RGBA8; images over 2048 px a side are box-filtered down by a whole factor
-  so they fit the GPU atlas). `add_image` on a used name replaces the pixels
+  RGBA8; images over 2048 px a side are box-filtered down by a whole factor,
+  so one fits a GPU texture). `add_image` on a used name replaces the pixels
   in place, so its nodes update; a source that cannot load leaves the node
   `broken` (0×0). Both renderers sample bilinearly between pixel centers;
   there are no mipmaps, so shrinking by more than 2× aliases. The GPU packs
-  images into one RGBA atlas (created at the first image), so a frame stays
-  one instanced draw; images that do not fit even after a reset are left
-  out of that frame.
+  images of up to 256 px a side (`ATLAS_IMAGE_SIDE`) into one RGBA atlas
+  (created at the first image), so a frame of icons stays one instanced
+  draw; a larger image, or one the atlas has no room for, gets a texture of
+  its own at its natural size, drawn as a run of its own with that texture
+  bound as the images. Those textures are uploaded once and kept while frames
+  draw them, so no image is left out and a steady frame uploads nothing.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label, filled with an opaque
@@ -133,8 +187,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
   `slider_value`/`set_slider_value`, `slider_range`/`set_slider_range`
   (keeps the step, re-snaps the value). Values snap to `min` plus a multiple
-  of `step` (rounded to the step's decimals, so 0.1 steps add up exactly)
-  and keep inside the range. The node's text is the formatted value, so
+  of `step` (rounded to the decimals the step and `min` have, so 0.1 steps
+  add up exactly and `min = 0.25, step = 1` gives 0.25, 1.25, ...) and keep
+  inside the range. The node's text is the formatted value, so
   the tree, `expect` and diffs need nothing slider-specific; the snapshot
   adds the range and step. A press moves the thumb to the pointer (or
   grabs it where it was pressed) and drags it until the release; each move
@@ -142,7 +197,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   as in HTML).
 - **Radio groups and tabs** (`choice.odin`): `radio_group(options,
   selected)` builds a `radio` per option; `tabs(labels, panels, selected)`
-  a `tab-list` of `tab`s and a `tab-panel` around each panel. The group
+  a `tab-list` of `tab`s and a `tab-panel` around each panel. Both take
+  `disabled`, `tooltip` and `label` like the other controls. The group
   node holds the options and the choice (its text is the chosen option, so
   `expect #size Large` works); the chosen item and panel carry the
   `Checked` flag, which the UA sheet uses to show the panel. A click on an
@@ -182,8 +238,13 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `row.list-row` nodes (flag `List_Row`, their index in `row_index`) and
   announced with a `Fill` event (`ev.index`); the app adds their content.
   Then the new rows are styled and laid out in the same update. Layout
-  places rows at `index × row_height` and measures the list as all its
-  rows; the scroll range covers them all. `set_list_count`,
+  places rows at `index × row_height` from the first row built, and the
+  scroll shift is relative to it too (a window coordinate of 1e8 px is not
+  exact in f32, the offset from the rows in view is), and measures the list
+  as all its rows; the scroll range covers them all. `clickable(list(...), msg)`
+  makes every row a clickable box: its Action event has the row as `ev.node`
+  and its index as `ev.action.data` (the list node itself carries no action).
+  `set_list_count`,
   `refresh_list` (rebuild the rows in view), `list_row`, `scroll_to_row`.
   `wait` hands events `update` made to the app before it answers commands,
   so a reply (and the next screenshot) shows filled rows; a row removed
@@ -192,7 +253,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   batch; `valid(ui, ev.node)` tells). Rows are fixed height; focus inside a
   row that scrolls away is lost with the row.
 - **Actions**: Odin has no closures, so a button stores an enum value
-  (`typeid` + integer + name). `action(ev, Msg) -> (Msg, bool)` decodes it.
+  (`typeid` + integer + name) and an integer payload (`data`: an index, say,
+  for many nodes sharing one message; `ev.action.data`).
+  `action(ev, Msg) -> (Msg, bool)` decodes it.
   Exhaustive `switch` on the enum makes unhandled messages a compile error.
   Any node can carry one; a `col` or `row` that does (`clickable`) acts as
   a button (`is_clickable_box`): it is operable (`is_operable`: focus,
@@ -205,9 +268,12 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   selection.
 - **Timers** (`timer.odin`): `every`/`after` keep a list on the UI (due
   clock ms, interval, Action); `update` turns each due one into an Action
-  event without a node, at most once per update (a late or long step
+  event without a node, carrying the `Timer` (`ev.timer`), at most once per update (a late or long step
   coalesces; a repeating timer keeps its phase when on time, else counts
-  from now). `next_tick_ms` wakes the loop for the next one on a running
+  from now). `stop_timer` also cancels the timer's events not yet handled
+  (the rest of the batch the app is working through becomes empty Action
+  events, later ones are dropped); due times saturate instead of wrapping,
+  and the wait is capped at max(i32) ms. `next_tick_ms` wakes the loop for the next one on a running
   clock; on a paused one only `clock step` reaches them. The `clock`
   command's `update` fires them, so `run_step`/`control_process` see events
   and hand them to the app before the next command; the web frame loop and
@@ -230,7 +296,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   themselves) `poll` shows the events raised since they were last cleared.
   With no window and no commands, `wait` returns false at once. Closing the
   window ends the loop.
-- **Window**: opens by default (SDL3: Wayland, X11, macOS, Windows). No window
+- **Window**: opens by default (SDL3: Wayland and X11 on Linux; macOS and
+  Windows through the same code, untested, see "Platforms"). No window
   with `Config.no_window`, `Config.headless` or commands (`run`).
   SDL mouse events feed `pointer_move/down/up`; window size changes resize
   the layout (the `size` command resizes the window, and the window manager
@@ -291,14 +358,20 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   anything else or changing the text drops it.
 - **Scroll containers** (`overflow` not `visible`): layout places content as
   if unscrolled, then a pass clamps each `scroll` offset to the content's
-  extent and shifts descendants, so rects stay in window coordinates. Paint
+  extent (the border boxes of everything whose nearest clipping box it is:
+  what clipping children hold stays inside them, absolute boxes whose
+  containing block is the scroller or a box inside it count) and shifts
+  descendants, so rects stay in window coordinates. Paint
   keeps a clip stack (nested clips intersect; renderers see the window
   bounds of the current clip plus the innermost rounded or rotated clip
-  shape). Hit testing skips clipped content, rounded corners too, and boxes
+  shape). A layer (own clip stack, `paint_layer`) starts from `layer_clip`,
+  the bounds of its clip chain, plus the innermost shaped clipping ancestor
+  (`layer_clip_shape`). Hit testing skips clipped content, rounded corners
+  too (layers as well), and boxes
   with `pointer-events: none` (their descendants can still be hit). The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
-  can move, at once (the window coalesces a frame's wheel events into one
-  delta). Animation frames come at the display's refresh interval
+  can move, at once (the window sums a run of wheel events at one position
+  into one delta). Animation frames come at the display's refresh interval
   (`frame_interval`, read from SDL; 16 ms otherwise) while something moves;
   a transition or animation in its delay wakes the loop at its start
   (`anim_next_ms`), and one inside a `display: none` subtree does not run.
@@ -388,10 +461,14 @@ property: `docs/CSS.md`.
   plain `:nth-*`/`*-of-type` positions (`Positions`) and `:empty`. One
   `:nth-child` in a sheet used to make every hover restyle all the hovered
   node's siblings (a whole track list in the music player).
-- Window input: pointer motion and wheel events that arrive together act
-  once per wake-up (`window_wait`): the last pointer position, the summed
-  wheel delta, flushed before any other event so a press sees the pointer
-  where it is. Browsers coalesce them per frame the same way.
+- Window input: pointer motion and wheel events that arrive together are
+  coalesced (`window_wait`, `Pointer_Batch`) in the order they came: a run
+  of motion events acts once, at the last position, and a run of wheel
+  events at one position acts once, by the summed delta. Motion between two
+  wheel turns, or a turn at another position, ends the run, so each turn
+  scrolls what was under the pointer when it turned. All of it is flushed
+  before any other event so a press sees the pointer where it is. Browsers
+  coalesce them per frame the same way.
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
@@ -489,7 +566,13 @@ evenly over the graphemes it covers); carets, arrow keys, Backspace and
 Delete move by grapheme cluster (kb_text_shape's segmentation).
 `stb_truetype`'s rasterizer draws the glyphs (outlines Skald reads itself,
 below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
-allocates through Odin's heap.
+allocates through Odin's heap. kb_text_shape takes time quadratic in the
+length of a run (an insertion sort in its lookups), so a left-to-right run
+over 1 KB is shaped in pieces cut after a space (`shape_split.odin`), at a
+cut where the glyphs around it are the same shaped whole as shaped apart
+(kerning, ligatures and contextual alternates that reach over a space rule a
+cut out); shorter text is shaped whole. Its streaming break API replaces
+`BreakEntireString`, which searches every earlier break for each new one.
 
 Bidi: `shape` resolves embedding levels from kb_text_shape's directions
 (UAX #9; right-to-left runs at 1, left-to-right ones at 0, or 2 in a
@@ -546,8 +629,11 @@ with the character, else a system font, and an emoji presentation
 sequence (U+FE0F, or a default-emoji character) a color font first. Each
 run is shaped with its own face; its glyphs carry their face and positions
 in the primary face's units, so edges, widths and carets stay in one
-space. System fonts (desktop): the files under fontconfig's `<dir>`s
-(following `<include>`s) and the usual directories, each one's cmap read
+space. System fonts (desktop; `Config.no_system_fonts` turns them off):
+Linux and the BSDs read the files under fontconfig's `<dir>`s
+(following `<include>`s) and the usual directories, macOS
+`/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`, Windows
+`%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each one's cmap is read
 once on the first missing character, ranked regular sans faces first and
 the broadest coverage first among equals (a pan-script font before one
 made for a few characters); the face loads on first use. Faces never move
@@ -656,7 +742,17 @@ GPU encodes a frame as ops over surfaces (`Gpu_Ref`: frame, a depth's
 layer, a backdrop copy, a scratch texture) that `gpu_encode` interprets;
 a mask draws into the layer one deeper than its content. Nesting depth is
 not limited: layers are created when a frame needs them, and all but the
-first four are freed by the next frame (each is a full-window texture).
+first four are freed by the next frame. A layer's texture covers what the
+groups at its depth draw, not the window: each group has a box (its drawn
+bounds within the window, `Gpu_Frame.regions`) whose corner is the texture's
+texel (0, 0), each pass gets the texture's size and that corner in its own
+slot of the globals uniform (a dynamic offset: the vertex stage subtracts
+the corner, the fragment stage adds it back, so instances stay in window
+px), and composites and filter passes carry the corner of the texture they
+read in `radii` (reads outside a texture are transparent). The texture is
+the biggest box at its depth, in steps of 128 px, made again when too small
+or four times too large; deep nesting costs the size of what is drawn, not
+a window per level.
 Hit testing
 honors the clip shape (`clip_allows`), not masks. Rects snap
 to whole pixels (in their local space), border and outline widths to
@@ -686,7 +782,10 @@ size. Outlines are border-only rects painted after the node's children.
   changed. On the desktop one frame is in flight: `gpu_present` waits for
   the previous submission first, so a burst of input (a touchpad, a
   free-spinning wheel) cannot queue frames faster than the GPU draws them;
-  the input that arrives meanwhile goes into the next frame.
+  the input that arrives meanwhile goes into the next frame. A present that
+  fails (the surface outdated, lost or timed out: it is configured again)
+  leaves the frame unpresented, and `window_wait` then sleeps at most
+  `PRESENT_RETRY_MS` instead of until the next event.
 - Polygons (clip-path shapes) send their edges as float texels, four per
   edge, 512 to an atlas row (as many rows as it takes, so a shape has no
   edge limit short of the atlas's size),
@@ -755,8 +854,12 @@ draw list (`gpu.odin` is backend-independent).
 
 `-target:js_wasm32` builds the same app for a browser with WebGPU (`make
 web`: `build/web/`, serve it over HTTP). The page has a `<canvas
-id="skald">` sized by its CSS (`Config.canvas` names another); the canvas
-backing store follows its CSS size times `devicePixelRatio`. Platform code
+id="skald">` sized by its CSS (`Config.canvas` names another: the app tells
+`skald.js` which when it opens its window, `skald_canvas`, and a page without
+it fails the load); the canvas
+backing store follows its CSS size times `devicePixelRatio`: `skald.js`
+re-syncs it (`skald_resized`) on a `ResizeObserver` on the canvas and a
+`matchMedia` resolution listener, besides the window's `resize`. Platform code
 is `web.odin` (DOM input listeners, cursor, clipboard, the frame loop) and
 `sys_web.odin`; everything above them is shared, including the WebGPU
 renderer (`gpu_wgpu.odin`, set up asynchronously: frames start once the
@@ -772,8 +875,11 @@ device arrives).
   about 3.2 MB raw, 1.27 MB gzip, 0.91 MB brotli; the three embedded Inter
   weights are about 0.9 MB of that raw (their TrueType hinting removed, as
   stb_truetype never runs it).
-- Input: mouse on the canvas, keys on the page (`KeyboardEvent.code` for
-  keys; Cmd works as Ctrl). Text comes through a transparent textarea
+- Input: mouse on the canvas, keys and pastes of the page that target the
+  canvas, the mirror DOM or the IME textarea, or `<body>` while Skald is
+  what the user last engaged (`skald_key_ours`; a page's own inputs keep
+  their keys: Backspace, Tab, paste, ...; `KeyboardEvent.code` for keys;
+  Cmd works as Ctrl). Text comes through a transparent textarea
   `skald.js` keeps at the focused field's caret (`skald_ime`, synced from
   `ime_area` after each frame and each input event, as the desktop places
   SDL's IME area): its `input` events type text (`skald_text`), its
@@ -803,7 +909,7 @@ device arrives).
   accessibility tree. Focusable nodes get `tabindex=-1` (a slider's
   `<input>` always, so it never joins the page's Tab order, and `disabled`
   while its node is): when Skald's focus moves, DOM focus follows to the
-  element, whose keys still reach Skald's window listener. While a modal
+  element, whose keys still reach Skald's key listener. While a modal
   dialog is open, every element outside it (its ancestors aside) is
   `inert`, so assistive technology can neither read nor focus what the
   dialog covers. A focused text field is the IME textarea's instead: it
@@ -843,11 +949,13 @@ descendants' text names it. `display: none` and `visibility: hidden` boxes
 are left out (their visible descendants hang from the nearest box that
 shows); generated boxes are labels. Actions (`a11y_do`, `a11y_set_value`,
 `a11y_set_text`) go through the paths user input takes (a click, keys, the
-slider and editing procedures), so the app gets its usual events.
+slider and editing procedures), so the app gets its usual events; Activate
+on a clickable box reports that box's own action (not a click at its
+centre, which a control inside it could take).
 `a11y_set_text` cleans the text as typing does (`field_value`) and
 replaces only the part that differs from the field's text, so the caret
 stays where the edit was (or goes where the caller's editor has it, its
-`caret`). `a11y_diff` compares two trees by node and names what changed
+`caret`). The package-internal `a11y_diff` compares two trees by node and names what changed
 (added, children, name, description, value, states, bounds): the platform
 backends keep the last tree they published and turn the diff into their
 events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
@@ -858,7 +966,8 @@ On Linux `a11y_atspi.odin` speaks AT-SPI2 through a small D-Bus client of
 its own (`dbus.odin`: Unix transports, EXTERNAL authentication, the wire
 format, non-blocking I/O; no libdbus). It connects once a window is open, or
 with `SKALD_A11Y=1` (`0` keeps it off): the session bus's `org.a11y.Bus`
-gives the accessibility bus (`AT_SPI_BUS_ADDRESS` overrides it), where the
+gives the accessibility bus (`AT_SPI_BUS_ADDRESS` overrides it, and
+`Config.a11y_bus`, which also connects without a window, that), where the
 app embeds its root under the registry's desktop as GTK and Qt do. Each
 step is a message and its reply, driven from the wait loop, so the UI
 thread never blocks; any failure leaves the backend off for good. Objects:
@@ -874,8 +983,11 @@ come from `a11y_diff` after each update: a StateChanged for every AT-SPI
 state bit that flipped, those derived from others too (collapsed,
 enabled/sensitive, showing from the bounds, has-tooltip), since clients
 cache state sets and update them only from events. Events go only while
-the registry reports event listeners, counted by bus name (the registry
-deregisters a client's listeners whenever any client leaves the bus):
+the registry reports event listeners, counted by bus name: only signals
+whose sender is the registry's unique name count (the sender of its first
+reply; the match rules say `sender=` too), since any client of the bus can
+send them, and the bus's `NameOwnerChanged` drops a listener that left
+(the registry deregisters a client's listeners then, too):
 without assistive technology no tree is built until something asks.
 Clients get an empty `Cache.GetItems` and ask for each object. While a
 window sleeps in SDL_WaitEvent a helper thread waits on the bus socket and
@@ -887,7 +999,7 @@ polls the bus in `control_io`.
 One text command per line in, one JSON line out, two ways in. The control
 socket: every app with a window, and every `--headless` app, listens by
 default (like Tern), so an agent can drive an app it did not start:
-`<runtime dir>/skald/APP-PID.sock`, readable and writable by the user only.
+`<runtime dir>/skald/APP-PID.sock` (a `0700` directory of the user, checked before use), readable and writable by the user only.
 The same binary is the client (`APP ctl COMMAND`) and finds the running
 instance itself. Off with `--no-control`, `Config.no_control` or
 `-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
@@ -897,7 +1009,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 
 ## Determinism rules
 
-- Bundled fonts only; no system font lookup in headless mode.
+- Text metrics come from the bundled fonts and the app's `add_font`s. System
+  fonts are only a fallback for characters none of them has (CJK, emoji), so a
+  text with such characters measures differently on machines with different
+  fonts; `Config.no_system_fonts` removes that dependency (the tests set it).
 - No wall-clock time in style, layout or paint: they read the UI clock
   (`clock_ms`), which follows real time only with a window. Without one it
   starts paused at 0 and moves only with `clock step MS` (or `clock
@@ -932,8 +1047,11 @@ separate CLI. Reference: `docs/DRIVING.md`.
 Known simplifications: layout recomputes the whole tree when it runs (and
 scrolling relayouts), Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
-hyphenation patterns for US English only), no smooth
-scrolling, the frame counter advances on every recompute even when
+hyphenation patterns for US English only), smooth scrolling
+(`scroll-behavior: smooth`) eases only programmatic scrolls (the `scroll`
+command, `scroll_to`, `scroll_to_row`); focus reveals, the wheel and
+scrollbar drags move at once and cancel an easing one, and there is no
+momentum or touch fling, the frame counter advances on every recompute even when
 nothing visible changed. Transitions: no CSS reversal shortening, no
 transition events. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no

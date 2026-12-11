@@ -1,7 +1,6 @@
 package skald_tests
 
 import "core:fmt"
-import "core:log"
 import "core:slice"
 import "core:strings"
 import "core:testing"
@@ -166,7 +165,7 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&cpu)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_matches_cpu")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -209,7 +208,7 @@ render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
 	testing.expect(t, ui.fonts.glyph_bytes > sk.ATLAS_SIZE * sk.ATLAS_SIZE, "the masks need more than one atlas")
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_glyphs_past_the_atlas")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -247,7 +246,7 @@ render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	testing.expect(t, ink(&cpu) < 400000) // not the whole window
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_glyph_larger_than_the_atlas")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -277,7 +276,7 @@ render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
 	testing.expect(t, soft > 1000)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_huge_glyph_shadow_matches_cpu")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -419,7 +418,7 @@ render_gpu_polygon_with_many_edges_matches_cpu :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&cpu, 50, 50), [4]u8{255, 0, 0, 255})
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_polygon_with_many_edges_matches_cpu")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -479,6 +478,58 @@ image { width: 20px; height: 10px }
 	testing.expect(t, sk.frame_hash(ui) != recolored)
 }
 
+// Layers inside rounded and rotated clipping boxes are cut to the shape on
+// the GPU as on the CPU (a faded child, a relative one, a nested rounded
+// clip, a turned box with a layer in it).
+@(test)
+render_gpu_layers_in_shaped_clips_match_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #101820 }
+#root { width: 300px; height: 200px }
+.card { position: absolute; top: 10px; width: 80px; height: 80px; border-radius: 40px; overflow: hidden; border: 4px solid #f0c040 }
+.fill { width: 80px; height: 80px; background: linear-gradient(135deg, #ffffff, #3a6ea5) }
+#a { left: 10px } #a .fill { opacity: 0.9 }
+#b { left: 110px } #b .fill { position: relative; z-index: 1 }
+#c { left: 210px; border-radius: 30px } #c .fill { position: relative; border-radius: 20px }
+#outer { position: absolute; left: 10px; top: 110px; width: 80px; height: 80px; border-radius: 40px; overflow: hidden; background: #800000 }
+#inner { margin: 8px; width: 64px; height: 64px; border-radius: 32px; overflow: hidden }
+#inner .fill { width: 64px; height: 64px; opacity: 0.99 }
+#turn { position: absolute; left: 130px; top: 110px; width: 70px; height: 70px; overflow: hidden; transform: rotate(30deg); border-radius: 10px }
+#turn .fill { position: relative; width: 70px; height: 70px }
+`, {300, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(class = "card", id = "a", children = {sk.col(class = "fill")}),
+		sk.col(class = "card", id = "b", children = {sk.col(class = "fill")}),
+		sk.col(class = "card", id = "c", children = {sk.col(class = "fill")}),
+		sk.col(id = "outer", children = {sk.col(id = "inner", children = {sk.col(class = "fill")})}),
+		sk.col(id = "turn", children = {sk.col(class = "fill")}),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		no_gpu(t, "render_gpu_layers_in_shaped_clips_match_cpu")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, gpu.w, cpu.w)
+	testing.expect_value(t, gpu.h, cpu.h)
+	if gpu.w != cpu.w || gpu.h != cpu.h do return
+	worst, at := 0, 0
+	for p, k in cpu.pixels {
+		q := gpu.pixels[k]
+		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
+			worst, at = d, k
+		}
+	}
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	// The card's corner (inside its square, outside its circle) is the
+	// window background, not the fill, on both.
+	bg := raster.pixel(&cpu, 16, 16)
+	testing.expect_value(t, bg.rgb, [3]u8{0x10, 0x18, 0x20})
+}
+
 // More nested groups than a u8 surface index holds, each its own texture:
 // a 260-deep frame must render, and the same as the CPU.
 @(test)
@@ -497,7 +548,7 @@ render_gpu_deep_groups_match_cpu :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&cpu)
 	gpu, ok := sk.render_gpu(ui)
 	if !ok {
-		log.info("no GPU adapter; skipping")
+		no_gpu(t, "render_gpu_deep_groups_match_cpu")
 		return
 	}
 	defer raster.destroy_canvas(&gpu)
@@ -558,4 +609,162 @@ render_huge_glyph_matches_the_whole_mask :: proc(t: ^testing.T) {
 		}
 		testing.expectf(t, sum / 160000 < 0.5 && ink(&whole) > 5000, "%v %q: mean difference %v (ink %d)", place, v.extra, sum / 160000, ink(&whole))
 	}
+}
+
+// A w x h PNG that changes along both axes (red with x, blue with y).
+@(private = "file")
+ramp_png :: proc(w, h: int) -> []byte {
+	c := raster.make_canvas(w, h, {0, 0, 0, 255}, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w do c.pixels[y * w + x] = {u8(x * 255 / w), 40, u8(y * 255 / h), 255}
+	data, ok := raster.encode_png(&c, context.temp_allocator)
+	assert(ok)
+	return data
+}
+
+// Two images of 1100² together do not fit the 2048² image atlas, though CSS
+// shows them as 100px thumbnails: the second used to vanish and both atlases
+// were reset and uploaded again every frame. Each image too large for the
+// atlas gets a texture of its own, drawn in paint order between the atlas's
+// own images and boxes, the same as the CPU; the frame drawn again uploads
+// nothing.
+@(test)
+render_gpu_large_images_match_cpu_and_stay_uploaded :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { flex-direction: row; padding: 4px; gap: 4px; align-items: flex-start }
+.i { width: 100px; height: 100px }
+#small { width: 24px; height: 24px; margin-left: -30px; margin-top: 10px }
+#p1 { margin-left: -10px; opacity: 0.8 }
+#box { width: 30px; height: 60px; background: #0a0; margin-left: -50px; margin-top: 20px }
+`, {400, 120})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_image(ui, "p0", ramp_png(1100, 1100)), "")
+	testing.expect_value(t, sk.add_image(ui, "p1", flat_png(1100, 1100, {0, 200, 0, 255})), "")
+	testing.expect_value(t, sk.add_image(ui, "small", ramp_png(12, 12)), "")
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.image("p0", id = "p0", class = "i"),
+		sk.image("small", id = "small"),
+		sk.image("p1", id = "p1", class = "i"),
+		sk.col(id = "box"),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	stats: sk.Gpu_Stats
+	gpu, ok := sk.render_gpu(ui, stats = &stats)
+	if !ok {
+		no_gpu(t, "render_gpu_large_images_match_cpu_and_stay_uploaded")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	// A pixel of the second image (flat green at 80%, under nothing else).
+	testing.expect(t, gpu.pixels[60 * gpu.w + 190][1] > 150 && gpu.pixels[60 * gpu.w + 190][0] > 40, "the second large image is drawn")
+	testing.expect_value(t, stats.uploads, 3) // the two large images, and the small one in the atlas
+
+	again := sk.Gpu_Stats{}
+	repeat, ok2 := sk.render_gpu(ui, frames = 3, stats = &again)
+	testing.expect(t, ok2)
+	defer raster.destroy_canvas(&repeat)
+	testing.expect_value(t, again.uploads, 0)
+	testing.expect_value(t, again.bytes, 0)
+	worst, at = worst_diff(&gpu, &repeat)
+	testing.expect_value(t, worst, 0)
+}
+
+// Each nesting depth of groups has a texture. It covers what the groups at
+// that depth draw, not the window: 120 nested opacity groups of about 30px in
+// a 1200² window kept 120 full-window textures (690 MB), and the same drawing
+// is within a few MB now, and the same as the CPU's.
+@(test)
+render_gpu_deep_groups_take_memory_by_their_size :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } .n { opacity: 0.99; width: 30px; height: 20px; padding: 0px; background: #f00 } .x { width: 10px; height: 10px; background: #f00 }`, {1200, 1200})
+	defer sk.destroy(ui)
+	d := sk.col(class = "x")
+	for _ in 0 ..< 120 {
+		ch := make([]sk.Desc, 2, context.temp_allocator)
+		ch[0] = d
+		ch[1] = sk.col(class = "x")
+		d = sk.col(class = "n", children = ch)
+	}
+	sk.mount(ui, d)
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	stats: sk.Gpu_Stats
+	gpu, ok := sk.render_gpu(ui, stats = &stats)
+	if !ok {
+		no_gpu(t, "render_gpu_deep_groups_take_memory_by_their_size")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	// A texture per depth (and a few idle ones), each a step or two of 128px,
+	// never the window's 5.7 MB.
+	testing.expectf(t, stats.layer_bytes > 0 && stats.layer_bytes < 16 * 1024 * 1024, "group textures take %d bytes", stats.layer_bytes)
+	// Red all through the stack, white around it.
+	testing.expect(t, gpu.pixels[5 * gpu.w + 5][0] > 240 && gpu.pixels[5 * gpu.w + 5][1] < 30)
+	testing.expect_value(t, gpu.pixels[100 * gpu.w + 600], [4]u8{255, 255, 255, 255})
+}
+
+// A group's texture covers only the part of the window its content draws in,
+// from its own corner: opacity, blend modes, filters (blur, drop-shadow),
+// backdrop-filter and a clip-path (a masked group), nested, away from the
+// window's corner and partly out of the window, all as the CPU draws them.
+@(test)
+render_gpu_group_textures_cover_their_content :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 24px 10px; gap: 8px; align-items: flex-start }
+.g { opacity: 0.5; width: 80px; height: 40px }
+.a { width: 60px; height: 30px; background: #f00 }
+.b { width: 60px; height: 30px; background: #00f; margin-top: -15px; margin-left: 15px }
+#m { mix-blend-mode: multiply; width: 60px; height: 30px; background: #0f0; margin-top: -20px }
+#f { filter: blur(3px); width: 60px; height: 30px; background: #808 }
+#ds { filter: drop-shadow(5px 4px 3px #000); width: 40px; height: 24px; background: #fa0 }
+#bd { backdrop-filter: blur(4px); width: 60px; height: 40px; margin-top: -30px; background: rgba(255, 255, 255, 0.3) }
+#cp { clip-path: circle(22px); width: 44px; height: 44px; background: #0aa }
+#off { opacity: 0.6; width: 70px; height: 20px; background: #f80; margin-left: -30px }
+#nest { opacity: 0.9; width: 70px; height: 50px; background: #ccc; margin-left: 60px }
+#nest > div { opacity: 0.5; width: 40px; height: 30px; background: #05f; margin: 5px 40px 0 -20px }
+`, {260, 560})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(class = "g", children = {sk.col(class = "a"), sk.col(class = "b")}),
+		sk.col(id = "m"),
+		sk.col(id = "f"),
+		sk.col(id = "ds"),
+		sk.col(id = "bd"),
+		sk.col(id = "cp"),
+		sk.col(id = "off"),
+		sk.col(id = "nest", children = {sk.col()}),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		no_gpu(t, "render_gpu_group_textures_cover_their_content")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 4, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
+// A frame the window could not present (an outdated or lost surface) is not
+// on the screen: the wait for events must be short then, or it stays blank
+// until the next input. When the screen shows the frame the wait is not cut.
+@(test)
+present_failure_retries_soon :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 10px; height: 10px; background: #f00 }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	w := &ui.window
+	w.presented_frame, w.needs_redraw = ui.frame, false
+	testing.expect_value(t, sk.present_retry_ms(ui), -1)
+	w.presented_frame = ui.frame - 1 // the present of this frame failed
+	testing.expect_value(t, sk.present_retry_ms(ui), sk.PRESENT_RETRY_MS)
+	w.presented_frame, w.needs_redraw = ui.frame, true // exposed or resized, not drawn yet
+	testing.expect_value(t, sk.present_retry_ms(ui), sk.PRESENT_RETRY_MS)
 }

@@ -7,8 +7,8 @@ import "core:unicode/utf8"
 // Accessibility: the tree assistive technology sees, built from the node
 // tree on demand (`accessibility_tree`), the actions it can take
 // (`a11y_do` and friends, which act as user input would, so the app gets
-// its usual events), and the changes between two trees (`a11y_diff`), from
-// which the platform backends (AT-SPI on Linux: a11y_atspi.odin; the
+// its usual events), and, inside the package, the changes between two trees
+// (`a11y_diff`), from which the platform backends (AT-SPI on Linux: a11y_atspi.odin; the
 // browser's mirror DOM: a11y_web.odin) raise their events.
 //
 // Boxes that do not show (display: none, visibility: hidden) are left out;
@@ -106,6 +106,13 @@ set_label :: proc(ui: ^UI, node: Node, label: string, loc := #caller_location) {
 	ui.dirty += {.Paint} // the backends sync after the next update
 }
 
+// `node`'s own accessible name (set_label or a constructor's `label`), ""
+// for none. Borrowed from the node: valid until the label next changes or
+// the node is removed; clone it to keep it longer.
+get_label :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+	return ui.nodes[index_of(ui, node, loc)].label
+}
+
 // Names `node` by what `label` shows (its text and its descendants'), as
 // HTML's <label for> and aria-labelledby do, when `node` has no label of its
 // own (set_label). For a control whose label is a separate text node. `{}`:
@@ -119,7 +126,8 @@ set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_locatio
 }
 
 // The accessibility tree of the UI as of its last update: the window at
-// index 0, every node in document order after its parent.
+// index 0, every node in document order after its parent. Allocated with
+// `allocator`, the temp allocator by default.
 accessibility_tree :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Accessible {
 	out := make([dynamic]Accessible, allocator)
 	kids := make([dynamic][dynamic]i32, context.temp_allocator)
@@ -310,6 +318,14 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 			emit_action(ui, i) // chooses it and closes the popup
 			return true
 		}
+		if is_clickable_box(ui, i) {
+			// The box itself, not whatever a click at its centre would
+			// hit (a control inside it keeps its own action).
+			update(ui)
+			if hidden(ui, i) || !reachable(ui, i) do return false
+			emit_action(ui, i)
+			return true
+		}
 		if click(ui, node) == .Clicked do return true
 		// Covered or scrolled away: the keyboard does it.
 		if !focus(ui, node) do return false
@@ -384,6 +400,7 @@ common_ends :: proc(a, b: string) -> (pre, suf: int) {
 }
 
 // What changed about a node between two trees.
+@(private)
 A11y_Change_Kind :: enum u8 {
 	Added,     // new in the tree
 	Children,  // children added, removed or moved
@@ -394,6 +411,7 @@ A11y_Change_Kind :: enum u8 {
 	Bounds,
 }
 
+@(private)
 A11y_Change :: struct {
 	node:  Node,
 	index: i32, // in the new tree
@@ -402,6 +420,7 @@ A11y_Change :: struct {
 
 // The nodes of `cur` that are new or differ from `prev` (matched by node);
 // a node gone from the tree shows as a Children change of its parent.
+@(private)
 a11y_diff :: proc(prev, cur: []Accessible, allocator := context.temp_allocator) -> []A11y_Change {
 	before := make(map[Node]i32, len(prev), context.temp_allocator)
 	for a, k in prev do before[a.node] = i32(k)

@@ -58,7 +58,7 @@ recording_turns_input_into_a_replayable_commands_file :: proc(t: ^testing.T) {
 	sk.pointer_wheel(ui, {50, 50}, {0, 40})                          // nothing scrolls, still input
 	sk.pointer_wheel(ui, {50, 50}, {0, 40})
 	sk.click(ui, sk.children(ui, sk.children(ui, sk.find(ui, "root"))[3])[0]) // no id: a key path
-	_, n := sk.stop_recording(ui)
+	_, n, _ := sk.stop_recording(ui)
 	clicks := 0
 	for ev in sk.poll(ui) do if ev.kind == .Action do clicks += 1
 	sk.destroy(ui)
@@ -134,4 +134,37 @@ click "#root/row[3]"
 	}
 	testing.expect_value(t, decs, 1)
 	testing.expect_value(t, sk.run_failure(ui), `keys.txt:4: click "#root/row[3]": no node matches '#root/row[3]'`)
+}
+
+// The file stops taking writes (a full disk): the recording must say so
+// instead of reporting commands it never wrote.
+@(test)
+recording_reports_a_failing_file :: proc(t: ^testing.T) {
+	if ODIN_OS != .Linux do return // needs /dev/full
+	path := fmt.tprintf("/tmp/skald-record-full-%d.txt", posix.getpid())
+	defer os.remove(path)
+	ui := form_ui()
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	sk.click(ui, sk.find(ui, "name")) // written: `click "#name"`
+	// Point the recording's descriptor at /dev/full, which refuses every write.
+	full := posix.open("/dev/full", {.WRONLY})
+	testing.expect(t, full >= 0)
+	posix.dup2(full, posix.FD(os.fd(ui.recording.file)))
+	posix.close(full)
+	sk.click(ui, sk.find(ui, "save"))
+	sk.click(ui, sk.find(ui, "name"))
+	_, n, err := sk.stop_recording(ui)
+	testing.expect(t, err != "", "the lost writes must be reported")
+	// Only lines that were written whole count: size and the first click.
+	testing.expect_value(t, n, 2)
+}
+
+@(test)
+recording_to_an_unwritable_file_fails_at_start :: proc(t: ^testing.T) {
+	if ODIN_OS != .Linux do return
+	ui := form_ui()
+	defer sk.destroy(ui)
+	testing.expect(t, sk.start_recording(ui, "/dev/full") != "")
+	testing.expect(t, ui.recording == nil)
 }

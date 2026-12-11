@@ -7,7 +7,9 @@ import "core:time"
 // starts paused at 0, so screenshots are deterministic. `clock step MS`
 // moves a paused clock; `clock run` lets it follow real time from there.
 
+@(private)
 CARET_BLINK_MS :: 500     // on, then off, for this long each
+@(private)
 CARET_BLINK_STOP_MS :: 10_000 // idle this long: the caret stays on (no wake-ups)
 
 @(private)

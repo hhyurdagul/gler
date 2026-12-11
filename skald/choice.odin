@@ -22,7 +22,7 @@ build_tabs :: proc(ui: ^UI, g: u32, desc: Desc) {
 	fmt.assertf(len(desc.children) == 0 || len(desc.children) == len(desc.options), "skald: tabs need one panel per label (%d labels, %d panels)", len(desc.options), len(desc.children))
 	sel := int(ui.nodes[g].selected)
 	list := build(ui, g, Desc{kind = .Tab_List})
-	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel})
+	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel, disabled = desc.disabled})
 	for p, k in desc.children do build(ui, g, Desc{kind = .Tab_Panel, checked = k == sel, children = []Desc{p}})
 }
 

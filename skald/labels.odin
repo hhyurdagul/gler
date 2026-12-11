@@ -5,9 +5,13 @@ import "core:math"
 // Labeled screenshots: every visible button and input gets an outline and a
 // tag with its key (`#id` or a path), the selector an agent types to reach it.
 
+@(private)
 LABEL_COLOR :: Color{214, 36, 127, 255} // magenta, rare in UIs
+@(private)
 LABEL_DISABLED :: Color{128, 128, 128, 255}
+@(private)
 LABEL_FONT_SIZE :: 11
+@(private)
 LABEL_PAD :: 3
 
 @(private)

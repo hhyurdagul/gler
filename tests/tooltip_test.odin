@@ -4,7 +4,6 @@ import "core:strings"
 import "core:testing"
 import sk "../skald"
 
-@(private = "file")
 tooltip_node :: proc(ui: ^sk.UI) -> (sk.Node, bool) {
 	for c in sk.children(ui, sk.root(ui)) do if sk.node_kind(ui, c) == .Tooltip do return c, true
 	return {}, false
@@ -90,4 +89,40 @@ expect tooltip "At the bottom"
 	low := sk.rect(ui, sk.find(ui, "low"))
 	tr := sk.rect(ui, tip)
 	testing.expect_value(t, tr.y + tr.h, low.y - 6)
+}
+
+// The tooltip sits below its owner where scrolling has put it, and follows
+// scrolls while the pointer stays on the owner.
+@(test)
+tooltip_follows_a_scrolled_owner :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#list { height: 100px; overflow: auto; flex-shrink: 0 }
+#pad { height: 100px; flex-shrink: 0 }
+#owner { height: 200px; flex-shrink: 0 }
+#after { height: 400px; flex-shrink: 0 }
+`, {300, 700})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "list", children = {sk.col(id = "pad"), sk.text("Owner", id = "owner", tooltip = "Tip"), sk.col(id = "after")}),
+	}))
+	sk.update(ui)
+	list, owner := sk.find(ui, "list"), sk.find(ui, "owner")
+	testing.expect(t, sk.scroll_to(ui, list, {0, 40}))
+	sk.update(ui)
+	sk.pointer_move(ui, {10, 80}) // inside the visible part of the owner
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	tip, ok := tooltip_node(ui)
+	testing.expect(t, ok)
+	owner_r := sk.rect(ui, owner)
+	testing.expect_value(t, owner_r.y, 60)
+	testing.expect_value(t, sk.rect(ui, tip).y, owner_r.y + owner_r.h + 6)
+
+	testing.expect(t, sk.scroll_to(ui, list, {0, 90}))
+	sk.update(ui)
+	tip, ok = tooltip_node(ui)
+	testing.expect(t, ok, "the pointer is still on the owner")
+	owner_r = sk.rect(ui, owner)
+	testing.expect_value(t, owner_r.y, 10)
+	testing.expect_value(t, sk.rect(ui, tip).y, owner_r.y + owner_r.h + 6)
 }

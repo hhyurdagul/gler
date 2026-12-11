@@ -26,11 +26,14 @@ Node_Flag :: enum u8 {
 }
 Node_Flags :: bit_set[Node_Flag; u16]
 
-// What a button reports when clicked: an enum value plus its type and name.
+// What a button reports when clicked: an enum value plus its type and name,
+// and the integer payload given with it (`button`, `clickable`; a virtual
+// list row's is its index), read as `ev.action.data`.
 Action :: struct {
 	type:  typeid,
 	value: i64,
 	name:  string,
+	data:  int,
 }
 
 Node_Data :: struct {
@@ -134,6 +137,12 @@ add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node 
 remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
+	remove_node(ui, i)
+}
+
+// Detaches node `i` and frees its subtree, restyling what its going changes.
+@(private)
+remove_node :: proc(ui: ^UI, i: u32) {
 	prev, next, parent := ui.nodes[i].prev_sibling, ui.nodes[i].next_sibling, ui.nodes[i].parent
 	detach(ui, i)
 	remove_subtree(ui, i)
@@ -196,6 +205,11 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	}
 }
 
+// The node's text: an input's value, a button's or text's content, the shown
+// option of a dropdown or radio group, a slider's formatted value. The string
+// is borrowed from the node: it stays valid until the node's text next
+// changes (`set_text`, typing, undo, a choice, `remove`), so `strings.clone`
+// it to keep it past the event being handled.
 get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return ui.nodes[index_of(ui, node, loc)].text
 }
@@ -276,6 +290,8 @@ computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
 	return ui.nodes[index_of(ui, node, loc)].style
 }
 
+// The node's id, "" for none. The string is borrowed from the node: it stays
+// valid until the node is removed; clone it to keep it longer.
 node_id :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return ui.nodes[index_of(ui, node, loc)].id
 }
@@ -290,7 +306,8 @@ parent :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
 	return handle(ui, p), true
 }
 
-// Children of `node` in order, as a slice allocated with `allocator`.
+// Children of `node` in order, as a slice allocated with `allocator`: the temp
+// allocator by default (a view for the handler at hand, not to keep).
 children :: proc(ui: ^UI, node: Node, allocator := context.temp_allocator, loc := #caller_location) -> []Node {
 	i := index_of(ui, node, loc)
 	out := make([dynamic]Node, allocator)
@@ -344,7 +361,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].label = clone(desc.label, ui.allocator)
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
-	ui.nodes[i].action = desc.action
+	if desc.kind != .List do ui.nodes[i].action = desc.action // a list's belongs to its rows
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
 	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
 	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
@@ -364,7 +381,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
-	if desc.kind == .List do ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1)}
+	if desc.kind == .List do ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1), action = desc.action}
 	append_child(ui, parent, i)
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
@@ -373,6 +390,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	}
 	restyle(ui, i, structural = true)
 	restyle(ui, ui.nodes[i].prev_sibling, structural = true) // no longer :last-child
+	// The parent is no longer :empty: that reaches its siblings (`+`, `~`).
+	if .Children in ui.selector_reach do restyle(ui, parent, structural = true)
 	ui.dirty += {.Layout}
 	return i
 }

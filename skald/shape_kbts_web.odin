@@ -23,7 +23,9 @@ foreign kbts_wasm {
 	ShapePopFeature :: proc(Context: ^kbts.shape_context, FeatureTag: kbts.feature_tag) -> b32 ---
 	ShapeRun :: proc(Context: ^kbts.shape_context, Run: ^kbts.run) -> b32 ---
 	GlyphIteratorNext :: proc(It: ^kbts.glyph_iterator, Glyph: ^^kbts.glyph) -> b32 ---
-	BreakEntireStringUtf8 :: proc(Direction: kbts.direction, JapaneseLineBreakStyle: kbts.japanese_line_break_style, ConfigFlags: kbts.break_config_flags, Utf8: [^]byte, Length: c.int, Breaks: [^]kbts.break_type, BreakCapacity: c.int, BreakCount: ^c.int, BreakFlags: [^]kbts.break_flags, BreakFlagCapacity: c.int, BreakFlagCount: ^c.int) ---
+	BreakBegin :: proc(State: ^kbts.break_state, ParagraphDirection: kbts.direction, JapaneseLineBreakStyle: kbts.japanese_line_break_style, ConfigFlags: kbts.break_config_flags) ---
+	BreakAddCodepoint :: proc(State: ^kbts.break_state, Codepoint: rune, PositionIncrement: c.int, EndOfText: b32) ---
+	Break :: proc(State: ^kbts.break_state, Break: ^kbts.break_type) -> b32 ---
 }
 
 @(private)
@@ -63,10 +65,18 @@ kb_glyph :: proc(run: ^kbts.run) -> (^kbts.glyph, bool) {
 	return g, bool(ok)
 }
 
+// The streaming break API (kb_breaks in shape.odin drives it).
 @(private)
-kb_breaks :: proc(text: string, breaks: []kbts.break_type, rtl := false) -> int {
-	flags := make([]kbts.break_flags, len(breaks), context.temp_allocator)
-	nb, nf: c.int
-	BreakEntireStringUtf8(.KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {}, raw_data(text), c.int(len(text)), raw_data(breaks), c.int(len(breaks)), &nb, raw_data(flags), c.int(len(flags)), &nf)
-	return int(nb)
+kb_break_begin :: proc(state: ^kbts.break_state, rtl: bool) {
+	BreakBegin(state, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {})
+}
+
+@(private)
+kb_break_add :: proc(state: ^kbts.break_state, cp: rune, size: int, last: bool) {
+	BreakAddCodepoint(state, cp, c.int(size), b32(last))
+}
+
+@(private)
+kb_break_next :: proc(state: ^kbts.break_state, b: ^kbts.break_type) -> bool {
+	return bool(Break(state, b))
 }

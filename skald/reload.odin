@@ -12,6 +12,7 @@ import "core:time"
 // use the embedded source.
 
 SKALD_HOT_RELOAD :: #config(SKALD_HOT_RELOAD, ODIN_DEBUG)
+@(private)
 RELOAD_POLL_MS :: 250
 
 @(private)

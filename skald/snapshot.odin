@@ -54,7 +54,9 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Open      = "open",
 }
 
-// Captures the tree after bringing it up to date.
+// Captures the tree after bringing it up to date. The nodes (and their
+// strings) are allocated with `allocator`, `context.allocator` by default:
+// a snapshot is kept to compare with a later one, and the caller frees it.
 take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	update(ui)
 	out := make([dynamic]Snap_Node, allocator)
@@ -146,6 +148,9 @@ round_rect :: proc(r: Rect) -> [4]i32 {
 //	window "Counter" 360x220 frame=3
 //	  col #root [0,0 360x220]
 //	    button #inc "+" hover action=Increment [196,128 48x35]
+//
+// The string is allocated with `allocator` (`context.allocator` by default:
+// the caller frees it).
 snapshot_text :: proc(ui: ^UI, allocator := context.allocator) -> string {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	nodes := take_snapshot(ui, context.temp_allocator)
@@ -258,7 +263,8 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 	fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])
 }
 
-// Human-readable changes between two snapshots, one per line.
+// Human-readable changes between two snapshots, one per line, allocated with
+// `allocator` (`context.allocator` by default: the caller frees them).
 diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocator) -> []string {
 	out := make([dynamic]string, allocator)
 	old := make(map[string]int, context.temp_allocator)
@@ -307,6 +313,8 @@ same_strings :: proc(a, b: []string) -> bool {
 
 // Explains how `node` got its style and box: matched rules in cascade order,
 // the declaration behind each property, inherited values and the box model.
+// The text is allocated with `allocator` (`context.allocator` by default: the
+// caller frees it).
 explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #caller_location) -> string {
 	i := index_of(ui, node, loc)
 	update(ui)

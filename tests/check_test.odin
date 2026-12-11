@@ -1,5 +1,7 @@
 package skald_tests
 
+import "core:fmt"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 
@@ -46,4 +48,36 @@ usability_checks_find_each_problem :: proc(t: ^testing.T) {
 	// Options: a smaller target size accepts the 16px button.
 	small := sk.check_usability(ui, sk.find(ui, "tiny"), {min_target = 16}, context.temp_allocator)
 	testing.expect_value(t, len(small), 0)
+}
+
+@(test)
+check_skips_what_an_open_dialog_made_inert :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #111111 }
+#behind { width: 16px; height: 16px; padding: 0; border: none }
+#inside { width: 16px; height: 16px; padding: 0; border: none }
+#ok { width: 80px; height: 32px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("x", Msg.Inc, id = "behind"),
+		sk.button("fine", Msg.Inc, id = "ok"),
+	}))
+	sk.mount(ui, sk.dialog(id = "confirm", children = {sk.button("x", Msg.Dec, id = "inside")}))
+
+	ids :: proc(ui: ^sk.UI, issues: []sk.Issue) -> (out: [dynamic]string) {
+		out = make([dynamic]string, context.temp_allocator)
+		for it in issues do append(&out, fmt.tprintf("%s:%v", sk.node_id(ui, it.node), it.kind))
+		return
+	}
+	closed := ids(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	testing.expect_value(t, len(closed), 2) // the 16px button: small target, text cut off
+	for c in closed do testing.expectf(t, strings.has_prefix(c, "behind:"), "got %v", closed[:])
+
+	// With the dialog open, what is behind it is neither covered by the
+	// backdrop nor a target: only the dialog itself is audited.
+	sk.open_dialog(ui, sk.find(ui, "confirm"))
+	open := ids(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	testing.expect_value(t, len(open), 2)
+	for c in open do testing.expectf(t, strings.has_prefix(c, "inside:"), "got %v", open[:]) // none behind, none covered
 }

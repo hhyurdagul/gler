@@ -1,17 +1,22 @@
 ODIN  ?= odin
+# Odin's root (core, vendor): the Nix shell exports it; otherwise ask Odin.
+# Always with one trailing slash, whichever way it was given.
+ODIN_ROOT ?= $(shell $(ODIN) root)
+ODIN_ROOT := $(patsubst %/,%,$(ODIN_ROOT))/
 VET   := -vet -strict-style
 BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
 RPATH := $(if $(SKALD_RPATH),-extra-linker-flags:"-Wl$(comma)-rpath$(comma)$(SKALD_RPATH)")
 
-.PHONY: all check test fuzz fuzz-repro counter todo widgets music smoke web clean
+.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke web clean
 
 all: check test
 
 check:
 	$(ODIN) check skald -no-entry-point $(VET)
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
+	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/todo $(VET)
 	$(ODIN) check examples/widgets $(VET)
@@ -21,7 +26,9 @@ check:
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
-# apps) so its test runs.
+# apps) so its test runs. The two GPU parity tests skip (with a warning in the
+# log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
+# failure: `SKALD_REQUIRE_GPU=1 make test`.
 TEST_FLAGS := $(VET) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true
 
 test:
@@ -53,6 +60,14 @@ widgets:
 music:
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/music -out:$(BUILD)/music $(VET) -debug $(RPATH)
+
+# Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
+# ODIN_DEBUG, so it is off without -debug; stated here too): build/release/.
+release:
+	@mkdir -p $(BUILD)/release
+	for app in counter todo widgets music; do \
+		$(ODIN) build examples/$$app -out:$(BUILD)/release/$$app $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH) || exit 1; \
+	done
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.

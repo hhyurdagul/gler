@@ -111,6 +111,15 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 				i += 1
 				for i < len(src) && is_digit(src[i]) do i += 1
 			}
+			// Exponent (CSS Syntax): `e`/`E`, an optional sign, then a digit.
+			if e := peek(src, i); e == 'e' || e == 'E' {
+				n := peek(src, i + 1)
+				sign := 1 if n == '+' || n == '-' else 0
+				if is_digit(peek(src, i + 1 + sign)) {
+					i += 1 + sign
+					for i < len(src) && is_digit(src[i]) do i += 1
+				}
+			}
 			tok.num, _ = strconv.parse_f64(src[start:i])
 			if peek(src, i) == '%' {
 				i += 1

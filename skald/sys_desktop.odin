@@ -60,6 +60,12 @@ sys_args :: proc() -> []string {
 	return os.args
 }
 
+// The program's name without directory or extension ("app" when unknown).
+@(private)
+program_name :: proc() -> string {
+	return os.stem(os.args[0]) if len(os.args) > 0 else "app"
+}
+
 // Modification time and size of the regular file `path`; ok = false when it
 // is not one or cannot be read.
 @(private)
@@ -77,12 +83,18 @@ sys_create :: proc(path: string) -> (Sys_File, string) {
 	return f, ""
 }
 
+// Writes all of `s`; "" on success, else why it failed (temp allocated).
 @(private)
-sys_append :: proc(f: Sys_File, s: string) {
-	os.write_string(f, s)
+sys_append :: proc(f: Sys_File, s: string) -> string {
+	n, err := os.write_string(f, s)
+	if err != nil do return fmt.tprintf("%v", err)
+	if n < len(s) do return "short write"
+	return ""
 }
 
+// Closes `f`, flushing what the system still holds; "" on success.
 @(private)
-sys_close :: proc(f: Sys_File) {
-	os.close(f)
+sys_close :: proc(f: Sys_File) -> string {
+	if err := os.close(f); err != nil do return fmt.tprintf("%v", err)
+	return ""
 }

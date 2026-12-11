@@ -7,6 +7,7 @@ import "core:slice"
 import "core:strings"
 import css "css"
 
+@(private)
 UA_SHEET_NAME :: "skald:ua"
 
 // Built-in defaults, applied before every other sheet.
@@ -107,8 +108,9 @@ list { overflow: auto; }
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }
 slider:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
-/* Radio groups and tabs (choice.odin). */
+/* Radio groups and tabs (choice.odin). A radio is at least a 24px target. */
 radio-group { gap: 6px; }
+radio { min-height: 24px; }
 radio:disabled { opacity: 0.5; }
 radio:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; border-radius: 4px; }
 tab-list { flex-shrink: 0; gap: 2px; border-bottom-width: 1px; border-style: solid; border-color: #c9ccd3; }
@@ -208,8 +210,10 @@ unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 }
 
 // Nodes matching a CSS selector list, in document order (`limit` > 0 stops
-// after that many). Returns an error message for an invalid selector.
-select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.allocator) -> ([]Node, string) {
+// after that many). Returns an error message for an invalid selector. Like
+// `children`, the result is a view for immediate use: it is allocated with
+// `allocator`, the temp allocator by default.
+select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_allocator) -> ([]Node, string) {
 	update(ui)
 	parsed := css.parse_selectors(selector, context.temp_allocator)
 	defer css.destroy(&parsed)
@@ -362,7 +366,8 @@ remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
 }
 
 // Every current stylesheet error: parse/compile errors of all sheets plus
-// errors found while resolving var() during the last style pass.
+// errors found while resolving var() during the last style pass. Allocated
+// with `allocator`, the temp allocator by default.
 style_errors :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Style_Error {
 	out := make([dynamic]Style_Error, allocator)
 	for s in ui.sheets do append(&out, ..s.errors)

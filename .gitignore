@@ -1,7 +1,6 @@
 /build/
 *.png
 !assets/**/*.png
-!tests/golden/**/*.png
 .direnv/
 result
 /screenshots/

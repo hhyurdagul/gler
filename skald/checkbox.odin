@@ -8,6 +8,7 @@ import "core:math"
 // tinted) in the text color. A click or Space flips it and reports a Change
 // event.
 
+@(private)
 CHECK_GAP :: 8 // px between the indicator and the label
 
 // Size of node `i`'s indicator: about 1em square, a toggle 1.8em wide.

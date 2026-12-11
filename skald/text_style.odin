@@ -41,6 +41,7 @@ DECORATION_STYLE_OPTIONS := []Keyword_Option {
 }
 
 // The synthesized slant of `italic` and a bare `oblique` (CSS: 14deg).
+@(private)
 DEFAULT_OBLIQUE :: 14
 
 @(private)
@@ -80,9 +81,10 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 				style = Keyword(Font_Style.Italic)
 				if t.text == "oblique" {
 					angle: f32 = DEFAULT_OBLIQUE
-					if k + 1 < len(comps) && comps[k + 1].tok.kind == .Dimension {
+					if k + 1 < len(comps) && comps[k + 1].tok.kind == .Dimension && is_angle_unit(comps[k + 1].tok.unit) {
 						a, err := parse_angle(comps[k + 1], "font")
 						if err != "" do return err
+						if a < -90 || a > 90 do return "the angle in 'font: oblique' must be between -90deg and 90deg"
 						angle = a
 						k += 1
 					}
@@ -170,6 +172,14 @@ parse_font_style :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> strin
 		return ""
 	}
 	return fmt.tprintf("invalid value '%s' for 'font-style' %s", comps[0].tok.text, EXPECTED)
+}
+
+@(private)
+is_angle_unit :: proc(unit: string) -> bool {
+	switch unit {
+	case "deg", "grad", "rad", "turn": return true
+	}
+	return false
 }
 
 // An angle in degrees (deg, grad, rad, turn; a bare 0).

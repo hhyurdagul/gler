@@ -261,3 +261,31 @@ grid_huge_declarations_lay_out_fast :: proc(t: ^testing.T) {
 	r = sk.rect(wide, sk.find(wide, "c1"))
 	testing.expectf(t, r.w > 9000 && r.h > 9000, "c1 = %v", r)
 }
+
+@(test)
+grid_min_width_zero_shrinks_a_clipped_item_in_an_auto_track :: proc(t: ^testing.T) {
+	build :: proc(item_css: string) -> ^sk.UI {
+		ui := grid_ui(fmt.tprintf("#g {{ width: 100px; grid-template-columns: auto }} #c1 {{ overflow: hidden; height: 10px; %s }} #big {{ width: 200px; height: 10px; flex-shrink: 0 }}", item_css), 1)
+		sk.add(ui, sk.find(ui, "c1"), sk.col(id = "big"))
+		sk.update(ui)
+		return ui
+	}
+	// Chromium: the track takes the 100px there is and the item clips.
+	zero := build("min-width: 0")
+	defer sk.destroy(zero)
+	expect_rect(t, zero, "c1", {0, 0, 100, 10})
+	expect_rect(t, zero, "g", {0, 0, 100, 10})
+
+	// With the automatic minimum, the content's width is the track's minimum.
+	auto := build("")
+	defer sk.destroy(auto)
+	expect_rect(t, auto, "c1", {0, 0, 200, 10})
+
+	// A bigger explicit minimum is the track's minimum; a smaller one lowers it.
+	wide := build("min-width: 150px")
+	defer sk.destroy(wide)
+	expect_rect(t, wide, "c1", {0, 0, 150, 10})
+	small := build("min-width: 30px")
+	defer sk.destroy(small)
+	expect_rect(t, small, "c1", {0, 0, 100, 10})
+}

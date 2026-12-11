@@ -4,7 +4,7 @@ import "core:testing"
 import sk "../skald"
 
 @(private = "file")
-Act :: enum {Save}
+Act :: enum {Save, Other}
 
 @(private = "file")
 acc :: proc(tree: []sk.Accessible, node: sk.Node) -> ^sk.Accessible {
@@ -99,31 +99,6 @@ a11y_actions_act_as_input :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.selected_index(ui, color), 0)
 	testing.expect(t, .Expanded not_in acc(sk.accessibility_tree(ui), color).states, "choosing closes it")
-}
-
-// The diff names what changed between two trees.
-@(test)
-a11y_diff_reports_changes :: proc(t: ^testing.T) {
-	ui := new_ui()
-	defer sk.destroy(ui)
-	mount_form(ui)
-	before := sk.accessibility_tree(ui)
-	hello, form := sk.find(ui, "hello"), sk.find(ui, "form")
-	sk.set_text(ui, hello, "Bye")
-	added := sk.add(ui, form, sk.text("New"))
-	sk.focus(ui, sk.find(ui, "save"))
-	sk.update(ui)
-	after := sk.accessibility_tree(ui)
-	changes := sk.a11y_diff(before, after)
-	kinds :: proc(changes: []sk.A11y_Change, node: sk.Node) -> bit_set[sk.A11y_Change_Kind] {
-		for c in changes do if c.node == node do return c.kinds
-		return {}
-	}
-	testing.expect(t, .Name in kinds(changes, hello), "renamed")
-	testing.expect(t, .Added in kinds(changes, added), "added")
-	testing.expect(t, .Children in kinds(changes, form), "its parent's children changed")
-	testing.expect(t, .States in kinds(changes, sk.find(ui, "save")), "focused")
-	testing.expect_value(t, kinds(changes, sk.find(ui, "volume")), bit_set[sk.A11y_Change_Kind]{})
 }
 
 // Setting a field's text replaces only what differs, so the caret stays
@@ -237,7 +212,9 @@ a11y_labelled_by_names_a_control :: proc(t: ^testing.T) {
 	sk.set_label(ui, done, "Done")
 	sk.update(ui)
 	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "Done")
+	testing.expect_value(t, sk.get_label(ui, done), "Done")
 	sk.set_label(ui, done, "")
+	testing.expect_value(t, sk.get_label(ui, done), "")
 	sk.remove(ui, item)
 	sk.update(ui)
 	testing.expect_value(t, acc(sk.accessibility_tree(ui), done).name, "")
@@ -263,4 +240,55 @@ a11y_modal_makes_the_rest_inert :: proc(t: ^testing.T) {
 	sk.close_dialog(ui, sk.find(ui, "dialog"))
 	sk.update(ui)
 	testing.expect(t, .Inert not_in acc(sk.accessibility_tree(ui), sk.find(ui, "volume")).states, "closed")
+}
+
+// Activating a clickable box through assistive technology presses the box
+// itself, even when a control inside it covers the box's centre.
+@(test)
+a11y_activate_presses_the_named_box :: proc(t: ^testing.T) {
+	ui := new_ui("#card { width: 200px; height: 40px } #inner { flex: 1 }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.clickable(sk.row(id = "card", children = {sk.button("Like", Act.Other, id = "inner")}), Act.Save),
+	}))
+	sk.update(ui)
+	card, inner := sk.find(ui, "card"), sk.find(ui, "inner")
+	r := sk.rect(ui, card)
+	hit, _ := sk.node_at(ui, {r.x + r.w / 2, r.y + r.h / 2})
+	testing.expect(t, hit == inner, "the button covers the card's centre")
+	testing.expect(t, sk.a11y_do(ui, card, .Activate))
+	events := sk.poll(ui)
+	testing.expect_value(t, len(events), 1)
+	msg, ok := sk.action(events[0], Act)
+	testing.expect(t, ok && msg == .Save && events[0].node == card, "the card reports its own action")
+
+	// A card behind an open dialog is out of reach, as for a click.
+	clear(&ui.events)
+	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Act.Other, id = "ok")}))
+	sk.open_dialog(ui, sk.find(ui, "dialog"))
+	testing.expect(t, !sk.a11y_do(ui, card, .Activate))
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+}
+
+// Radio groups and tabs take the label, tooltip and disabled parameters of
+// the other constructors.
+@(test)
+a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.radio_group({"S", "M"}, id = "size", label = "Size", tooltip = "Pick one"),
+		sk.tabs({"A", "B"}, {sk.text("a"), sk.text("b")}, id = "tabs", label = "Sections", tooltip = "Switch", disabled = true),
+	}))
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	size, tabs := sk.find(ui, "size"), sk.find(ui, "tabs")
+	testing.expect_value(t, acc(tree, size).name, "Size")
+	testing.expect_value(t, acc(tree, size).description, "Pick one")
+	testing.expect_value(t, sk.tooltip(ui, tabs), "Switch")
+	testing.expect_value(t, acc(tree, tabs).name, "Sections")
+	testing.expect(t, sk.is_disabled(ui, tabs))
+	sk.set_selected(ui, tabs, 0)
+	testing.expect_value(t, sk.click(ui, sk.children(ui, sk.children(ui, tabs)[0])[1]), sk.Click_Result.Disabled)
+	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
 }

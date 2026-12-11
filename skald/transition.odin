@@ -25,19 +25,23 @@ Anim_Ref :: distinct u32
 // A set of properties (a transition-property item: the longhands one name
 // covers). Four words: Prop outgrows a 128-bit bit_set, and Odin's
 // array-backed bit_sets fail as constants.
+@(private)
 Prop_Set :: struct {
 	bits: [4]u64,
 }
 
+@(private)
 prop_has :: #force_inline proc(s: Prop_Set, p: Prop) -> bool {
 	return s.bits[u8(p) >> 6] & (1 << (u64(p) & 63)) != 0
 }
 
+@(private)
 prop_incl :: #force_inline proc(s: ^Prop_Set, p: Prop) {
 	s.bits[u8(p) >> 6] |= 1 << (u64(p) & 63)
 }
 
 // Every property.
+@(private)
 prop_all :: proc() -> (s: Prop_Set) {
 	for p in Prop do prop_incl(&s, p)
 	return
@@ -841,7 +845,8 @@ transition_tick :: proc(ui: ^UI) {
 // Real-time ms until the next frame transitions, animations and smooth
 // scrolls need, -1 when none does or the clock is paused: one every refresh
 // while something moves, and at its start for what is still in its delay
-// (it shows what it did until then).
+// (it shows what it did until then). Public for hosts with a loop of their
+// own (`loop` and `wait` use it) and for tests of that scheduling.
 anim_next_ms :: proc(ui: ^UI) -> i64 {
 	if ui.clock.paused do return -1
 	soonest :: proc(sooner, ms: i64) -> i64 {

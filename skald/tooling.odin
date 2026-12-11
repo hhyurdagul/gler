@@ -25,20 +25,22 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          the GPU: low = integrated (default), high = discrete;
                          --titlebar: Skald's own bar (default), the system's
                          decorations, or none (tiling window managers)
-  APP ctl [--pid N | --control PATH] [--json] COMMAND...
-                         send one command to the running app and print the reply
-  APP ctl [--pid N | --control PATH] --file FILE
+  APP ctl [--pid N | --control PATH] [--timeout SECONDS] [--json] COMMAND...
+                         send one command to the running app and print the reply;
+                         gives up when the app takes longer than SECONDS (30)
+  APP ctl [--pid N | --control PATH] [--timeout SECONDS] --file FILE
                          send FILE's commands one by one, stop at the first failure
   APP ctl list           running instances of APP and their sockets
   APP ctl help           this text and the command list
   APP help, --help, -h   this text and the command list, without running the app
-Each app listens on <runtime dir>/skald/APP-PID.sock, readable and writable
-by your user only. ctl finds it: with one APP running no option is needed;
+Each app listens on <runtime dir>/skald/APP-PID.sock (without a runtime dir:
+<tmp dir>/skald-UID/), readable and writable by your user only. ctl finds it: with one APP running no option is needed;
 with several, pick one with --pid (ctl list shows them).
 `
 
-// The command line is parsed by pure procs (public so tests can drive them
-// without os.args) that return a usage mistake as an error string.
+// The command line is parsed by pure procs that return a usage mistake as an
+// error string. They are public for apps that read their own command line
+// (`Config.ignore_args`) and for tests, which cannot set os.args.
 
 // What the command line asks for, besides the Config fields it sets.
 Tool_Action :: enum u8 {
@@ -222,11 +224,16 @@ parse_size :: proc(s: string) -> ([2]int, bool) {
 	return {w, h}, true
 }
 
+// How long `ctl` waits for the app to accept a connection and to answer one
+// command (--timeout).
+CTL_TIMEOUT_S :: 30
+
 // What `APP ctl ...` asks for.
 Ctl_Args :: struct {
 	path: string, // --control
 	file: string, // --file
 	pid:  int,    // --pid
+	timeout: int, // --timeout: seconds per connect, send and reply; 0 = CTL_TIMEOUT_S
 	raw:  bool,   // --json
 	rest: []string, // COMMAND... (or list, help)
 }
@@ -253,6 +260,13 @@ parse_ctl_args :: proc(args: []string) -> (ctl: Ctl_Args, err: string) {
 			if !ok || n <= 0 do return {}, fmt.tprintf("bad --pid '%s'", value)
 			ctl.pid = n
 			i += 1
+		case "--timeout":
+			value, err = option_value(args, i, "a number of seconds")
+			if err != "" do return {}, err
+			n, ok := strconv.parse_int(value, 10)
+			if !ok || n <= 0 || n > 86400 do return {}, fmt.tprintf("bad --timeout '%s' (seconds, at least 1)", value)
+			ctl.timeout = n
+			i += 1
 		case "--json":
 			ctl.raw = true
 		case:
@@ -276,13 +290,15 @@ run_ctl :: proc(args: []string) -> int {
 	ctl, perr := parse_ctl_args(args)
 	if perr != "" do usage_exit(perr)
 	path, file, pid, raw, rest := ctl.path, ctl.file, ctl.pid, ctl.raw, ctl.rest
+	timeout_ms := (ctl.timeout if ctl.timeout > 0 else CTL_TIMEOUT_S) * 1000
 	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") {
 		print_help()
 		return 0 if len(rest) > 0 else 2
 	}
 	if file == "" && rest[0] == "list" {
-		instances := find_instances()
-		for inst in instances do fmt.printfln("%d  %s", inst.pid, inst.path)
+		instances, derr := find_instances()
+		for inst in instances do fmt.printfln("%d  %s%s", inst.pid, inst.path, "  (not answering)" if inst.busy else "")
+		if derr != "" do fmt.eprintfln("skald: %s", derr)
 		if len(instances) == 0 do fmt.eprintfln("skald: no running %s with a control socket", program_name())
 		return 0 if len(instances) > 0 else 1
 	}
@@ -294,7 +310,7 @@ run_ctl :: proc(args: []string) -> int {
 		}
 		path = p
 	}
-	conn, err := connect_control(path)
+	conn, err := connect_control(path, timeout_ms)
 	if err != "" {
 		fmt.eprintfln("skald: %s", err)
 		return 1
@@ -310,7 +326,7 @@ run_ctl :: proc(args: []string) -> int {
 		for line in strings.split_lines(string(data), context.temp_allocator) {
 			trimmed := strings.trim_space(line)
 			if trimmed == "" || strings.has_prefix(trimmed, "#") do continue
-			reply, terr := round_trip(&conn, trimmed)
+			reply, terr := round_trip(&conn, trimmed, timeout_ms)
 			if terr != "" {
 				fmt.eprintfln("skald: %s", terr)
 				return 1
@@ -322,7 +338,7 @@ run_ctl :: proc(args: []string) -> int {
 		return 0
 	}
 
-	reply, terr := round_trip(&conn, command_line(rest))
+	reply, terr := round_trip(&conn, command_line(rest), timeout_ms)
 	if terr != "" {
 		fmt.eprintfln("skald: %s", terr)
 		return 1
@@ -335,7 +351,8 @@ run_ctl :: proc(args: []string) -> int {
 @(private)
 pick_instance :: proc(pid: int) -> (path: string, msg: string) {
 	program := program_name()
-	instances := find_instances()
+	instances, err := find_instances(pid) // with a pid, only that entry is probed
+	if err != "" do return "", err
 	if pid != 0 {
 		for inst in instances do if inst.pid == pid do return inst.path, ""
 		return "", fmt.tprintf("no running %s with pid %d has a control socket (ctl list shows them)", program, pid)
@@ -348,7 +365,7 @@ pick_instance :: proc(pid: int) -> (path: string, msg: string) {
 	}
 	b := strings.builder_make(context.temp_allocator)
 	fmt.sbprintf(&b, "%d instances of %s are running; pick one with --pid:", len(instances), program)
-	for inst in instances do fmt.sbprintf(&b, "\n  %d  %s", inst.pid, inst.path)
+	for inst in instances do fmt.sbprintf(&b, "\n  %d  %s%s", inst.pid, inst.path, "  (not answering)" if inst.busy else "")
 	return "", strings.to_string(b)
 }
 

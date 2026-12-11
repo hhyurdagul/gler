@@ -1,4 +1,5 @@
-// Loads a Skald app built for js_wasm32 onto <canvas id="skald"> and adds
+// Loads a Skald app built for js_wasm32 onto its <canvas> (id "skald", or the
+// app's Config.canvas: the app names it when it opens its window) and adds
 // window.skald.run(command): runs a command (click #inc, tree, screenshot
 // shot, ...) like the desktop control socket and returns its JSON reply as an
 // object. Needs odin.js and wgpu.js (copied next to it by `make web`).
@@ -42,7 +43,8 @@ async function runSkald(wasmPath) {
 	// canvas, but nothing is display: none or visibility: hidden, which would
 	// take it out of the page's accessibility tree. The IME textarea lives in
 	// it, so its position is in Skald's px too.
-	const canvas = document.getElementById("skald");
+	let canvas = null; // the app's canvas (skald_canvas)
+	let exports = null; // the module's exports, once it has loaded
 	const mirror = document.createElement("div");
 	mirror.id = "skald-a11y";
 	const sheet = document.createElement("style");
@@ -50,7 +52,6 @@ async function runSkald(wasmPath) {
 		+ "#skald-a11y * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }";
 	document.head.appendChild(sheet);
 	mirror.appendChild(ime);
-	canvas.after(mirror);
 	// ARIA roles by Skald's Role (a11y.odin, same order).
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
@@ -75,6 +76,7 @@ async function runSkald(wasmPath) {
 
 	// Puts the container over the canvas.
 	function place() {
+		if (!canvas) return;
 		const r = canvas.getBoundingClientRect();
 		const w = size[0] || r.width, h = size[1] || r.height;
 		Object.assign(mirror.style, {
@@ -82,9 +84,37 @@ async function runSkald(wasmPath) {
 			transform: `scale(${w > 0 ? r.width / w : 1}, ${h > 0 ? r.height / h : 1})`,
 		});
 	}
-	place();
 	window.addEventListener("resize", place);
 	window.addEventListener("scroll", place, { capture: true, passive: true });
+
+	// Whose keys and pastes these are. Skald's window listeners see every key
+	// of the page, so a page that hosts the canvas next to its own inputs
+	// would lose Backspace, Tab, arrows and paste there. Input is Skald's
+	// when it targets the canvas, the mirror DOM (with the IME textarea) or,
+	// with focus nowhere (the target is <body>), while Skald is the last
+	// thing the user engaged: true at load, false once focus or a press went
+	// to something else on the page, true again when it comes back.
+	let engaged = true;
+	const inside = (t) => t === canvas || (t instanceof Node && mirror.contains(t));
+	const ours = (t) => inside(t) || ((t === document.body || t === document.documentElement) && engaged);
+	// A press on the canvas is Skald's, so DOM focus must follow: the canvas's
+	// mousedown is default-prevented (no focus change, no text selection),
+	// which would leave it on the page's input, still taking the keys.
+	// Focus goes to the IME textarea while a field is focused, else nowhere.
+	let imeActive = false; // a field is focused (skald_ime)
+	document.addEventListener("pointerdown", (e) => {
+		engaged = inside(e.target);
+		const a = document.activeElement;
+		if (e.target === canvas && a && a !== document.body && !mirror.contains(a)) {
+			a.blur();
+			if (imeActive) ime.focus({ preventScroll: true });
+		}
+	}, true);
+	document.addEventListener("focusin", (e) => { engaged = inside(e.target); }, true);
+	// The last keydown's verdict, read by Skald's own handler (skald_key_ours)
+	// that runs after this capturing one.
+	let keyOurs = true;
+	window.addEventListener("keydown", (e) => { keyOurs = ours(e.target); }, true);
 
 	function attr(el, name, value) {
 		if (value === null) {
@@ -315,6 +345,7 @@ async function runSkald(wasmPath) {
 			},
 			skald_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
 			skald_ime: (active, x, y, w, h, caret) => {
+				imeActive = active;
 				if (!active) {
 					ime.blur();
 					ime.value = "";
@@ -324,10 +355,22 @@ async function runSkald(wasmPath) {
 				if (document.activeElement !== ime) ime.focus({ preventScroll: true });
 			},
 			skald_a11y: apply,
+			// The app opens its window on the canvas with this id: the mirror
+			// goes after it, and it is watched for CSS size changes (below). A
+			// page without it fails the load.
+			skald_canvas: (ptr, len) => {
+				const id = mem.loadString(ptr, len);
+				canvas = document.getElementById(id);
+				if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`skald: the page has no <canvas id="${id}">`);
+				canvas.after(mirror);
+				place();
+				new ResizeObserver(() => exports?.skald_resized()).observe(canvas);
+			},
+			skald_key_ours: () => keyOurs,
 		},
 	};
 	await odin.runWasm(wasmPath, null, imports, mem, 4);
-	const exports = mem.exports;
+	exports = mem.exports;
 
 	// Copies `text` into the module's input buffer; returns its length.
 	function put(text) {
@@ -348,9 +391,29 @@ async function runSkald(wasmPath) {
 
 	// The system clipboard reaches the page only through paste events.
 	document.addEventListener("paste", (e) => {
+		if (!ours(e.target)) return; // the page's own input
 		e.preventDefault();
 		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
 	});
+
+	// The canvas's drawing buffer and Skald's size follow its CSS box and the
+	// device pixel ratio (skald_resized, which is window_sync_size). The window's
+	// resize event covers only some changes: a container that changes size
+	// (flex or grid layout, a sidebar) and a move to a monitor with another
+	// ratio fire none. A ResizeObserver on the canvas (skald_canvas) covers the
+	// first; matchMedia names the current ratio, so its listener fires once when
+	// the ratio changes and is armed again for the new one.
+	let ratio = null;
+	function watchRatio() {
+		ratio?.removeEventListener("change", onRatio);
+		ratio = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+		ratio.addEventListener("change", onRatio);
+	}
+	function onRatio() {
+		watchRatio();
+		exports.skald_resized();
+	}
+	watchRatio();
 
 	// Typed and composed text. A composition shows as the field's preedit
 	// until it ends; then (and for plain typing) the text is typed in. The

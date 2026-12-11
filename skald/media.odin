@@ -74,6 +74,7 @@ Media_Env :: struct {
 }
 
 // The preferences in effect: the system's, with the emulated ones.
+@(private)
 media_prefs :: proc(ui: ^UI) -> Media_Prefs {
 	p := ui.media_system
 	o := ui.media_override

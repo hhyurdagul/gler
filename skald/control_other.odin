@@ -17,15 +17,15 @@ default_control_path :: proc() -> string {
 	return ""
 }
 
-@(private)
 Instance :: struct {
 	pid:  int,
 	path: string,
+	busy: bool,
 }
 
 @(private)
-find_instances :: proc() -> []Instance {
-	return nil
+find_instances :: proc(only_pid := 0) -> (instances: []Instance, err: string) {
+	return nil, ""
 }
 
 @(private)
@@ -58,18 +58,14 @@ control_poke :: proc(ui: ^UI) {}
 @(private)
 client_flush :: proc(cl: ^Client) {}
 
-@(private)
 Connection :: struct {}
 
-@(private)
-connect_control :: proc(path: string) -> (conn: Connection, err: string) {
+connect_control :: proc(path: string, timeout_ms: int) -> (conn: Connection, err: string) {
 	return {}, "ctl is not supported on this platform yet"
 }
 
-@(private)
 disconnect :: proc(conn: ^Connection) {}
 
-@(private)
-round_trip :: proc(conn: ^Connection, line: string) -> (string, string) {
+round_trip :: proc(conn: ^Connection, line: string, timeout_ms: int) -> (string, string) {
 	return "", "ctl is not supported on this platform yet"
 }

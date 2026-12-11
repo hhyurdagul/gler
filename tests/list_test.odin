@@ -86,3 +86,101 @@ scroll #log 10000
 	for sk.wait(ui) do fill_rows(ui)
 	testing.expect_value(t, sk.run_failure(ui), `log.txt:5: scroll #log 10000: #log has rows 0 to 9999; "10000" is not one`)
 }
+
+@(test)
+list_rows_keep_their_spacing_far_down_a_huge_list :: proc(t: ^testing.T) {
+	// 3e6 rows of 33px: 1e8px of content, where f32 steps by 8px.
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(3_000_000, 33, id = "log"))
+	sk.update(ui)
+	fill_rows(ui)
+	testing.expect(t, sk.scroll_to_row(ui, log, 2_999_990))
+	sk.update(ui)
+	fill_rows(ui)
+	sk.update(ui)
+
+	rows := sk.children(ui, log)
+	testing.expect(t, len(rows) > 10)
+	view := sk.rect(ui, log)
+	prev: sk.Rect
+	for row, k in rows {
+		r := sk.rect(ui, row)
+		testing.expectf(t, r.h == 33, "row %d: h = %v", k, r.h)
+		if k > 0 do testing.expectf(t, r.y - prev.y == 33, "row %d: y = %v after %v", k, r.y, prev.y)
+		prev = r
+	}
+	// The target row is whole in view (nothing hides it behind the edge).
+	target: Maybe(sk.Rect)
+	found := false
+	for row in rows {
+		if idx, _ := sk.list_row(ui, row); idx == 2_999_990 {
+			target, found = sk.rect(ui, row), true
+		}
+	}
+	testing.expect(t, found)
+	r, _ := target.?
+	testing.expectf(t, r.y >= view.y && r.y + r.h <= view.y + view.h, "row at %v, view %v", r, view)
+}
+
+@(private = "file")
+Pick :: enum {Row}
+
+// A clickable list builds clickable rows: the Action event's node is the
+// row, its data the row's index, and a control inside a row keeps its clicks.
+@(test)
+clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 } .list-row { align-items: center } #log button { width: 40px; height: 20px }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.clickable(sk.list(1000, 30, id = "log"), Pick.Row))
+	sk.update(ui)
+	for ev in sk.poll(ui) {
+		if ev.kind != .Fill do continue
+		sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+		if ev.index == 2 do sk.add(ui, ev.node, sk.button("x", Pick.Row, data = -1, id = "inner"))
+	}
+	clear(&ui.events)
+	sk.update(ui)
+
+	rows := sk.children(ui, log)
+	testing.expect_value(t, sk.click(ui, rows[4]), sk.Click_Result.Clicked)
+	evs := sk.poll(ui)
+	testing.expect_value(t, len(evs), 1)
+	msg, ok := sk.action(evs[0], Pick)
+	testing.expect(t, ok && msg == .Row && evs[0].node == rows[4], "the row reports the action")
+	testing.expect_value(t, evs[0].action.data, 4)
+	clear(&ui.events)
+
+	// The keyboard: the row is a tab stop; its action carries its index.
+	sk.focus(ui, rows[1])
+	sk.key_down(ui, .Enter)
+	evs = sk.poll(ui)
+	testing.expect_value(t, len(evs), 1)
+	testing.expect_value(t, evs[0].action.data, 1)
+	testing.expect_value(t, evs[0].key, sk.Key.Enter)
+	clear(&ui.events)
+
+	// A button inside a row keeps its own action and payload.
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "inner")), sk.Click_Result.Clicked)
+	evs = sk.poll(ui)
+	testing.expect_value(t, len(evs), 1)
+	testing.expect_value(t, evs[0].node, sk.find(ui, "inner"))
+	testing.expect_value(t, evs[0].action.data, -1)
+	clear(&ui.events)
+
+	// Rows built later (after scrolling) carry their own index; assistive
+	// technology sees list items that can be activated.
+	sk.pointer_wheel(ui, {150, 150}, {0, 3000})
+	sk.update(ui)
+	for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+	clear(&ui.events)
+	sk.update(ui)
+	rows = sk.children(ui, log)
+	idx, _ := sk.list_row(ui, rows[len(rows) / 2])
+	testing.expect(t, idx > 90)
+	testing.expect(t, sk.a11y_do(ui, rows[len(rows) / 2], .Activate))
+	evs = sk.poll(ui)
+	testing.expect_value(t, len(evs), 1)
+	testing.expect_value(t, evs[0].action.data, idx)
+	for a in sk.accessibility_tree(ui) do if a.node == rows[0] do testing.expect_value(t, a.role, sk.Role.List_Item)
+}

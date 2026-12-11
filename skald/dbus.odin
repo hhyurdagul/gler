@@ -14,7 +14,7 @@ import "core:unicode/utf8"
 // byte order in, little-endian out) and non-blocking I/O. Messages are
 // written straight into the output buffer (`dbus_begin` .. `dbus_end`) and
 // read in place from the input buffer: a received message's strings point
-// into it until the next `dbus_next`.
+// into it until the next `dbus_next` or `dbus_read`.
 
 @(private)
 Dbus_Type :: enum u8 {
@@ -45,7 +45,7 @@ Dbus_Conn :: struct {
 	name:      string, // our unique name, once Ready
 	inbuf:     [dynamic]u8,
 	outbuf:    [dynamic]u8,
-	consumed:  int, // bytes of inbuf the last message took; dropped by the next dbus_next
+	consumed:  int, // bytes at the start of inbuf already taken by messages; dropped by the next dbus_read, once for all of them
 	allocator: mem.Allocator,
 }
 
@@ -204,21 +204,36 @@ dbus_close :: proc(conn: ^Dbus_Conn) {
 // Writes what the socket takes now; false when the connection broke.
 @(private)
 dbus_flush :: proc(conn: ^Dbus_Conn) -> bool {
-	for len(conn.outbuf) > 0 {
-		n := posix.send(conn.fd, raw_data(conn.outbuf), len(conn.outbuf), {.NOSIGNAL})
+	sent := 0
+	ok := true
+	for sent < len(conn.outbuf) {
+		rest := conn.outbuf[sent:]
+		n := posix.send(conn.fd, raw_data(rest), len(rest), {.NOSIGNAL})
 		if n > 0 {
-			remove_range(&conn.outbuf, 0, int(n))
+			sent += int(n)
 			continue
 		}
-		return n < 0 && would_block()
+		ok = n < 0 && would_block()
+		break
 	}
-	return true
+	// What was not taken moves to the front once, not after every send.
+	if sent == len(conn.outbuf) {
+		clear(&conn.outbuf)
+	} else if sent > 0 {
+		remove_range(&conn.outbuf, 0, sent)
+	}
+	return ok
 }
 
 // Reads what arrived; false when the connection broke or the bus closed it.
 @(private)
 dbus_read :: proc(conn: ^Dbus_Conn) -> bool {
 	CHUNK :: 64 * 1024
+	// The messages handled since the last read go in one move, however many.
+	if conn.consumed > 0 {
+		remove_range(&conn.inbuf, 0, conn.consumed)
+		conn.consumed = 0
+	}
 	for {
 		had := len(conn.inbuf)
 		resize(&conn.inbuf, had + CHUNK)
@@ -235,37 +250,38 @@ dbus_read :: proc(conn: ^Dbus_Conn) -> bool {
 @(private)
 dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 	for {
-		if conn.consumed > 0 {
-			remove_range(&conn.inbuf, 0, conn.consumed)
+		if conn.consumed == len(conn.inbuf) {
+			clear(&conn.inbuf)
 			conn.consumed = 0
 		}
+		pending := conn.inbuf[conn.consumed:]
 		switch conn.state {
 		case .Closed:
 			return false
 		case .Auth:
-			end := strings.index(string(conn.inbuf[:]), "\r\n")
+			end := strings.index(string(pending), "\r\n")
 			if end < 0 {
-				if len(conn.inbuf) > 4096 do dbus_close(conn)
+				if len(pending) > 4096 do dbus_close(conn)
 				return false
 			}
-			if !strings.has_prefix(string(conn.inbuf[:end]), "OK ") {
+			if !strings.has_prefix(string(pending[:end]), "OK ") {
 				dbus_close(conn) // REJECTED: no way in
 				return false
 			}
-			conn.consumed = end + 2
+			conn.consumed += end + 2
 			append(&conn.outbuf, "BEGIN\r\n")
 			conn.state = .Hello
 			w: Dbus_Writer
 			w, conn.hello = dbus_begin(conn, .Method_Call, {destination = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus", member = "Hello"})
 			dbus_end(&w)
 		case .Hello, .Ready:
-			size := dbus_parse(conn.inbuf[:], m)
+			size := dbus_parse(pending, m)
 			if size == 0 do return false
 			if size < 0 {
 				dbus_close(conn)
 				return false
 			}
-			conn.consumed = size
+			conn.consumed += size
 			if conn.state == .Hello && m.reply_serial == conn.hello && (m.type == .Method_Return || m.type == .Error) {
 				name := dbus_r_str(&m.body)
 				if m.type == .Error || !m.body.ok {

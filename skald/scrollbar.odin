@@ -7,9 +7,13 @@ package skald
 // pressing the track pages toward the pointer. CSS: `scrollbar-width: auto |
 // thin | none`, `scrollbar-color: auto | THUMB TRACK`.
 
+@(private)
 SCROLLBAR_AUTO :: 8
+@(private)
 SCROLLBAR_THIN :: 5
+@(private)
 SCROLLBAR_INSET :: 2      // gap between the bar and the box's edges
+@(private)
 SCROLLBAR_MIN_THUMB :: 24
 
 @(private)

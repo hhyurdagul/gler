@@ -35,7 +35,8 @@ Check_Options :: struct {
 }
 
 // Runs every check on `node` and its subtree (the whole window when invalid).
-// Messages are allocated with `allocator`.
+// The issues and their messages are allocated with `allocator`
+// (`context.allocator` by default: the caller frees them).
 check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, allocator := context.allocator) -> []Issue {
 	update(ui)
 	opts := options
@@ -51,6 +52,10 @@ check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, all
 check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, allocator: runtime.Allocator) {
 	s := &ui.nodes[i].style
 	if s.display == .None do return
+	// While a dialog is open everything outside it is inert: a person cannot
+	// reach it, so it is neither covered nor a target. Its ancestors stay on
+	// the way to the dialog.
+	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do return
 	kind := ui.nodes[i].kind
 	r := ui.nodes[i].rect
 	disabled := .Disabled in ui.nodes[i].flags

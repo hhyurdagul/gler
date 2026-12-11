@@ -180,7 +180,7 @@ build_tree :: proc(ui: ^sk.UI, rich: bool) {
 		sk.tabs({"T1", "T2"}, {sk.text("p1"), sk.text("p2")}, id = "tabs"),
 		sk.list(50, 20, id = "list"),
 		sk.col(id = "box", class = "box", children = {sk.col(id = "inner", class = "inner b"), sk.text(second, id = "t2")}),
-		sk.clickable(Msg.B, sk.row(id = "ck", children = {sk.text("click")})),
+		sk.clickable(sk.row(id = "ck", children = {sk.text("click")}), Msg.B),
 		sk.image("nope.png", id = "img"),
 	}))
 }

@@ -17,10 +17,10 @@ import SDL "vendor:sdl3"
 // technology on Linux talk to apps over the accessibility bus, a D-Bus bus
 // of its own (dbus.odin is the client).
 //
-// The app connects once a window is open, or with SKALD_A11Y=1 (headless
-// runs, tests; SKALD_A11Y=0 keeps it off): the session bus's org.a11y.Bus
+// The app connects once a window is open, or with SKALD_A11Y=1 or
+// `Config.a11y_bus` (headless runs, tests; SKALD_A11Y=0 keeps it off): the session bus's org.a11y.Bus
 // gives the accessibility bus's address (AT_SPI_BUS_ADDRESS overrides it, as
-// for libatspi), then the app embeds its root under the registry's desktop
+// for libatspi, and `Config.a11y_bus` that), then the app embeds its root under the registry's desktop
 // as GTK and Qt do. Every step is a message and its reply, driven by
 // `a11y_backend_poll`, so nothing blocks the UI thread; any failure leaves the
 // backend off for good.
@@ -41,6 +41,7 @@ A11y_Backend :: struct {
 	call:      u32,       // the connection step's call in flight
 	listing:   u32,       // ...and the call for the registered event listeners
 	listeners: map[string]int, // events registered, by listener's bus name (keys in ui.allocator): no events without
+	registry:  string,    // the registry's unique name (ui.allocator), from its first reply: only it is believed about listeners
 	desktop:   [2]string, // the registry's desktop (bus name, path): the root's parent
 	app_id:    i32,       // the registry's id for the app
 	locale:    string,
@@ -74,6 +75,9 @@ ATSPI_NULL :: "/org/a11y/atspi/null"
 ATSPI_EVENT :: "org.a11y.atspi.Event.Object"
 @(private)
 ATSPI_REGISTRY :: "org.a11y.atspi.Registry"
+// The bus daemon: its name, and the sender of its signals.
+@(private)
+DBUS_BUS :: "org.freedesktop.DBus"
 
 // Brings assistive technology up to date after an update.
 @(private)
@@ -146,9 +150,11 @@ a11y_start :: proc(ui: ^UI) {
 	switch os.get_env("SKALD_A11Y", context.temp_allocator) {
 	case "0": return
 	case "1":
-	case:     if !window_is_open(ui) do return
+	case:     if !window_is_open(ui) && ui.config.a11y_bus == "" do return
 	}
-	if addr := os.get_env("AT_SPI_BUS_ADDRESS", context.temp_allocator); addr != "" {
+	addr := ui.config.a11y_bus
+	if addr == "" do addr = os.get_env("AT_SPI_BUS_ADDRESS", context.temp_allocator)
+	if addr != "" {
 		if !dbus_open(&b.bus, addr, ui.allocator) do return
 		b.link = .Bus
 	} else {
@@ -184,6 +190,7 @@ a11y_stop :: proc(ui: ^UI) {
 	virtual.arena_destroy(&b.arena)
 	for k in b.listeners do delete(k, ui.allocator)
 	delete(b.listeners)
+	delete(b.registry, ui.allocator)
 	delete(b.desktop[0], ui.allocator)
 	delete(b.desktop[1], ui.allocator)
 	delete(b.locale, ui.allocator)
@@ -259,9 +266,15 @@ a11y_embed :: proc(b: ^A11y_Backend) {
 	w, b.call = dbus_begin(c, .Method_Call, {destination = ATSPI_REGISTRY, path = ATSPI_ROOT, interface = "org.a11y.atspi.Socket", member = "Embed", signature = "(so)"})
 	a11y_w_ref(&w, c.name, ATSPI_ROOT)
 	dbus_end(&w)
-	for member in ([2]string{"EventListenerRegistered", "EventListenerDeregistered"}) {
-		w, _ = dbus_begin(c, .Method_Call, {destination = "org.freedesktop.DBus", path = "/org/freedesktop/DBus", interface = "org.freedesktop.DBus", member = "AddMatch", signature = "s", flags = DBUS_NO_REPLY_EXPECTED})
-		dbus_w_str(&w, fmt.tprintf("type='signal',interface='%s',member='%s'", ATSPI_REGISTRY, member))
+	// Only the registry's own signals, and the bus's news of clients leaving.
+	rules := [3]string {
+		fmt.tprintf("type='signal',sender='%s',interface='%s',member='EventListenerRegistered'", ATSPI_REGISTRY, ATSPI_REGISTRY),
+		fmt.tprintf("type='signal',sender='%s',interface='%s',member='EventListenerDeregistered'", ATSPI_REGISTRY, ATSPI_REGISTRY),
+		"type='signal',sender='" + DBUS_BUS + "',interface='" + DBUS_BUS + "',member='NameOwnerChanged'",
+	}
+	for rule in rules {
+		w, _ = dbus_begin(c, .Method_Call, {destination = DBUS_BUS, path = "/org/freedesktop/DBus", interface = DBUS_BUS, member = "AddMatch", signature = "s", flags = DBUS_NO_REPLY_EXPECTED})
+		dbus_w_str(&w, rule)
 		dbus_end(&w)
 	}
 	w, b.listing = dbus_begin(c, .Method_Call, {destination = ATSPI_REGISTRY, path = "/org/a11y/atspi/registry", interface = ATSPI_REGISTRY, member = "GetRegisteredEvents"})
@@ -282,12 +295,14 @@ a11y_reply :: proc(ui: ^UI, m: ^Dbus_Message) {
 			a11y_stop(ui)
 			return
 		}
+		a11y_from_registry(b, m.sender, learn = true)
 		b.desktop = {clone(name, ui.allocator), clone(path, ui.allocator)}
 		b.link = .Ready
 	case b.listing != 0 && m.reply_serial == b.listing:
 		// a(ss): one entry per listener and event, its bus name first
 		// (newer registries add fields).
 		b.listing = 0
+		if !a11y_from_registry(b, m.sender, learn = true) do return
 		if m.type != .Method_Return || !strings.has_prefix(m.signature, "a(s") || dbus_sig_len(m.signature) != len(m.signature) do return
 		elem := m.signature[1:]
 		end := dbus_r_array(&m.body, 8)
@@ -304,18 +319,41 @@ a11y_reply :: proc(ui: ^UI, m: ^Dbus_Message) {
 	}
 }
 
-// The registry's news of event listeners. It deregisters every event of a
-// listener (event "") whenever any client leaves the bus, so listeners are
-// counted by bus name.
+// Whether `sender` is the registry. Its unique name is that of whoever
+// answers the first call we sent it (`learn`): a reply can only come from the
+// peer that was called. Without that name nothing is believed.
+@(private)
+a11y_from_registry :: proc(b: ^A11y_Backend, sender: string, learn := false) -> bool {
+	if b.registry == "" && learn && sender != "" do b.registry = clone(sender, b.bus.allocator)
+	return b.registry != "" && sender == b.registry
+}
+
+// The news of event listeners: the registry's own (any other client of the
+// bus could send the same signal, and would make the app build its tree for
+// every frame), and the bus's of a client leaving. The registry deregisters
+// every event of a listener (event "") when a client leaves, too; listeners
+// are counted by bus name.
 @(private)
 a11y_signal :: proc(ui: ^UI, m: ^Dbus_Message) {
-	if m.interface != ATSPI_REGISTRY || !strings.has_prefix(m.signature, "ss") do return
-	bus := dbus_r_str(&m.body)
-	event := dbus_r_str(&m.body)
-	if !m.body.ok do return
-	switch m.member {
-	case "EventListenerRegistered":   a11y_listener_add(ui, bus)
-	case "EventListenerDeregistered": a11y_listener_remove(ui, bus, event)
+	b := &ui.a11y_backend
+	switch m.interface {
+	case ATSPI_REGISTRY:
+		if !a11y_from_registry(b, m.sender) || !strings.has_prefix(m.signature, "ss") do return
+		bus := dbus_r_str(&m.body)
+		event := dbus_r_str(&m.body)
+		if !m.body.ok do return
+		switch m.member {
+		case "EventListenerRegistered":   a11y_listener_add(ui, bus)
+		case "EventListenerDeregistered": a11y_listener_remove(ui, bus, event)
+		}
+	case DBUS_BUS:
+		// NameOwnerChanged(name, old owner, new owner): a client that left
+		// the bus takes its listeners with it.
+		if m.sender != DBUS_BUS || m.member != "NameOwnerChanged" || m.signature != "sss" do return
+		name := dbus_r_str(&m.body)
+		dbus_r_str(&m.body)
+		owner := dbus_r_str(&m.body)
+		if m.body.ok && owner == "" && strings.has_prefix(name, ":") do a11y_listener_remove(ui, name, "")
 	}
 }
 

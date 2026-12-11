@@ -16,16 +16,21 @@
 <script src="wgpu.js"></script>
 <script src="skald.js"></script>
 <script>
-	// ?app=todo loads todo.wasm; counter by default.
+	// ?app=todo loads todo.wasm; counter by default. Only the built examples
+	// load: the name becomes a URL, and a module from anywhere else would run
+	// in this page's origin.
+	const APPS = ["counter", "todo", "widgets", "music"];
 	const app = new URLSearchParams(location.search).get("app") || "counter";
-	document.title = app;
-	if (!navigator.gpu) {
-		document.body.insertAdjacentHTML("beforeend", "<pre id=error>This browser has no WebGPU.</pre>");
+	const fail = (text) => {
+		document.body.insertAdjacentHTML("beforeend", "<pre id=error></pre>");
+		document.getElementById("error").textContent = text;
+	};
+	if (!APPS.includes(app)) {
+		fail(`Unknown app. Known: ${APPS.join(", ")}.`);
 	} else {
-		runSkald(app + ".wasm").catch((e) => {
-			document.body.insertAdjacentHTML("beforeend", "<pre id=error></pre>");
-			document.getElementById("error").textContent = String(e);
-		});
+		document.title = app;
+		if (!navigator.gpu) fail("This browser has no WebGPU.");
+		else runSkald(app + ".wasm").catch((e) => fail(String(e)));
 	}
 </script>
 </body>

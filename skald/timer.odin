@@ -3,8 +3,8 @@ package skald
 import "base:intrinsics"
 
 // Timers on the UI clock (clock.odin): each firing is an Action event
-// carrying the timer's enum value, with no node (`ev.node` is the zero
-// Node), handed to the app like a button's. `update` fires the ones that
+// carrying the timer's enum value and its `Timer` (`ev.timer`), with no node
+// (`ev.node` is the zero Node), handed to the app like a button's. `update` fires the ones that
 // are due, so `wait` wakes for them, the browser's frame loop fires them,
 // and on a paused clock (no window: run FILE, tests) they fire only when the
 // clock is stepped (`clock step MS`, `step_clock`), keeping runs
@@ -37,10 +37,30 @@ after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, loc := #caller_location) -> T
 	return start_timer(ui, i64(delay_ms), 0, make_action(on_fire))
 }
 
-// Stops a timer: it fires no more. Does nothing for 0 or a timer that has
+// Stops a timer: it fires no more, and a firing already made but not yet
+// handled (the app is working through a batch whose later event is this
+// timer's) is cancelled too, as a browser's clearTimeout cancels a callback
+// that is due but has not run. Does nothing for 0 or a timer that has
 // finished (a fired `after`) or was stopped.
 stop_timer :: proc(ui: ^UI, t: Timer) {
 	if t == 0 do return
+	// The batch the app is handling must not move or shrink under its loop:
+	// a cancelled event stays in place as an empty Action (no node, no
+	// timer, `action` decodes as nothing). Events not handed out yet go.
+	// Without a `wait` (empty batch) `poll` shows `ui.events`, so those stay
+	// in place as well.
+	for &ev in ui.batch do if ev.timer == t do ev = {}
+	if len(ui.batch) == 0 {
+		for &ev in ui.events do if ev.timer == t do ev = {}
+	} else {
+		for k := 0; k < len(ui.events); {
+			if ui.events[k].timer == t {
+				ordered_remove(&ui.events, k)
+			} else {
+				k += 1
+			}
+		}
+	}
 	for r, k in ui.timers {
 		if r.id != t do continue
 		ordered_remove(&ui.timers, k)
@@ -48,11 +68,19 @@ stop_timer :: proc(ui: ^UI, t: Timer) {
 	}
 }
 
+// `a + b` for non-negative `b`, held at the largest i64: a timer started
+// with a huge delay is due at the end of time, not at a wrapped moment.
+@(private)
+saturating_add :: proc(a, b: i64) -> i64 {
+	if a > max(i64) - b do return max(i64)
+	return a + b
+}
+
 @(private)
 start_timer :: proc(ui: ^UI, delay, interval: i64, action: Action) -> Timer {
 	if ui.timers == nil do ui.timers = make([dynamic]Running_Timer, ui.allocator)
 	ui.last_timer += 1
-	append(&ui.timers, Running_Timer{id = ui.last_timer, due = clock_ms(ui) + delay, interval = interval, action = action})
+	append(&ui.timers, Running_Timer{id = ui.last_timer, due = saturating_add(clock_ms(ui), delay), interval = interval, action = action})
 	return ui.last_timer
 }
 
@@ -69,13 +97,13 @@ timers_tick :: proc(ui: ^UI) {
 			k += 1
 			continue
 		}
-		append(&ui.events, Event{kind = .Action, action = r.action})
+		append(&ui.events, Event{kind = .Action, action = r.action, timer = r.id})
 		if r.interval == 0 {
 			ordered_remove(&ui.timers, k)
 			continue
 		}
-		r.due += r.interval
-		if r.due <= now do r.due = now + r.interval
+		r.due = saturating_add(r.due, r.interval)
+		if r.due <= now do r.due = saturating_add(now, r.interval)
 		k += 1
 	}
 }
@@ -90,12 +118,14 @@ timer_events_only :: proc(events: []Event) -> bool {
 }
 
 // Real-time ms until the next timer fires, -1 for none (or when the clock
-// is paused: then only `clock step` fires them).
+// is paused: then only `clock step` fires them). At most max(i32): the wait
+// calls that sleep this long (SDL, poll) take a 32-bit count of ms, and
+// waking early for a timer further away than ~24 days only re-waits.
 @(private)
 timer_next_ms :: proc(ui: ^UI) -> i64 {
 	if len(ui.timers) == 0 || ui.clock.paused do return -1
 	now := clock_ms(ui)
 	next := ui.timers[0].due
 	for r in ui.timers[1:] do next = min(next, r.due)
-	return max(0, next - now)
+	return clamp(next - now, 0, i64(max(i32)))
 }

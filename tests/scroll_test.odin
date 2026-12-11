@@ -155,3 +155,103 @@ scroll_to_moves_a_container :: proc(t: ^testing.T) {
 	testing.expect(t, !sk.scroll_to(ui, list, {}), "already there")
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 }
+
+@(test)
+scroll_extent_includes_descendant_overflow_and_absolute_boxes :: proc(t: ^testing.T) {
+	// A 400px box inside a 50px one inside the scroller: Chromium scrolls 300.
+	nested := new_ui(`#s { height: 100px; overflow: auto; flex-shrink: 0 } #w { height: 50px; flex-shrink: 0 } #in { height: 400px; flex-shrink: 0 }`, {300, 300})
+	defer sk.destroy(nested)
+	s := sk.add(nested, sk.mount(nested, sk.col(id = "root")), sk.col(id = "s"))
+	sk.add(nested, sk.add(nested, s, sk.col(id = "w")), sk.col(id = "in"))
+	sk.update(nested)
+	testing.expect(t, sk.scroll_to(nested, s, {0, 1000}))
+	sk.update(nested)
+	testing.expect_value(t, sk.scroll_offset(nested, s), [2]f32{0, 300})
+
+	// An absolute box whose containing block is the scroller: 320 - 100.
+	abs := new_ui(`#s { height: 100px; overflow: auto; flex-shrink: 0; position: relative } #abs { position: absolute; top: 300px; height: 20px; width: 20px }`, {300, 300})
+	defer sk.destroy(abs)
+	s = sk.add(abs, sk.mount(abs, sk.col(id = "root")), sk.col(id = "s"))
+	sk.add(abs, s, sk.col(id = "abs"))
+	sk.update(abs)
+	sk.scroll_to(abs, s, {0, 1000})
+	sk.update(abs)
+	testing.expect_value(t, sk.scroll_offset(abs, s), [2]f32{0, 220})
+
+	// ... also through a positioned, unclipped box inside the scroller.
+	deep := new_ui(`#s { height: 100px; overflow: auto; flex-shrink: 0 } #p { position: relative; height: 10px; flex-shrink: 0 } #abs { position: absolute; top: 300px; height: 20px; width: 20px }`, {300, 300})
+	defer sk.destroy(deep)
+	s = sk.add(deep, sk.mount(deep, sk.col(id = "root")), sk.col(id = "s"))
+	sk.add(deep, sk.add(deep, s, sk.col(id = "p")), sk.col(id = "abs"))
+	sk.update(deep)
+	sk.scroll_to(deep, s, {0, 1000})
+	sk.update(deep)
+	testing.expect_value(t, sk.scroll_offset(deep, s), [2]f32{0, 220}) // the box sits 300px below its containing block
+
+	// What a clipping child holds stays inside it, and an absolute box whose
+	// containing block is outside the scroller is not part of its content.
+	clipped := new_ui(`#s { height: 100px; overflow: auto; flex-shrink: 0 } #w { height: 50px; overflow: hidden; flex-shrink: 0 } #in { height: 400px; flex-shrink: 0 } #abs { position: absolute; top: 250px; height: 20px; width: 20px }`, {300, 300})
+	defer sk.destroy(clipped)
+	s = sk.add(clipped, sk.mount(clipped, sk.col(id = "root")), sk.col(id = "s"))
+	w := sk.add(clipped, s, sk.col(id = "w"))
+	sk.add(clipped, w, sk.col(id = "in"))
+	sk.add(clipped, s, sk.col(id = "abs"))
+	sk.update(clipped)
+	testing.expect(t, !sk.scroll_to(clipped, s, {0, 1000}))
+	testing.expect_value(t, sk.scroll_offset(clipped, s), [2]f32{0, 0})
+}
+
+// Scrolls that are not the wheel's (the app's, PageDown) move content under a
+// still pointer: hover, and the tooltip's owner, follow.
+@(test)
+hover_follows_content_after_any_scroll :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { flex: 1 }
+#header { height: 40px }
+#list { flex: 1; overflow: auto }
+.row { height: 30px; flex-shrink: 0; background: #000000 }
+.row:hover { background: #ff0000 }
+`, {300, 200})
+	defer sk.destroy(ui)
+	rows := make([]sk.Desc, 20, context.temp_allocator)
+	for &r, k in rows do r = sk.button(fmt.tprintf("row %d", k), Msg.Inc, id = fmt.tprintf("row-%d", k), class = "row", tooltip = "tip" if k == 1 else "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Header", id = "header"), sk.col(id = "list", children = rows)}))
+	sk.update(ui)
+	list := sk.find(ui, "list")
+	hovered :: proc(ui: ^sk.UI, k: int) -> bool {
+		return sk.computed_style(ui, sk.find(ui, fmt.tprintf("row-%d", k))).background == [4]u8{255, 0, 0, 255}
+	}
+
+	sk.pointer_move(ui, {20, 80}) // row 1 (y 70..100)
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	testing.expect(t, hovered(ui, 1))
+	_, shown := tooltip_node(ui)
+	testing.expect(t, shown, "row 1's tooltip shows")
+
+	testing.expect(t, sk.scroll_to(ui, list, {0, 30}))
+	sk.update(ui)
+	sk.update(ui)
+	testing.expect(t, !hovered(ui, 1), "row 1 left the pointer")
+	testing.expect(t, hovered(ui, 2), "row 2 is under the pointer")
+	_, shown = tooltip_node(ui)
+	testing.expect(t, !shown, "row 1's tooltip left with its row")
+
+	// PageDown scrolls by 90% of the list's height (144px).
+	sk.key_down(ui, .Page_Down)
+	sk.update(ui)
+	sk.update(ui)
+	offset := sk.scroll_offset(ui, list).y
+	testing.expect(t, offset > 30)
+	under := int((80 - 40 + offset) / 30)
+	for k in 0 ..< 20 do testing.expectf(t, hovered(ui, k) == (k == under), "row %d hover after PageDown (under the pointer: %d)", k, under)
+
+	// Before any pointer motion nothing is hovered by a scroll.
+	ui2 := new_ui(".row { height: 30px; flex-shrink: 0 } .row:hover { background: #ff0000 } #list { height: 100px; overflow: auto; flex-shrink: 0 }", {300, 200})
+	defer sk.destroy(ui2)
+	sk.mount(ui2, sk.col(id = "list", children = {sk.col(class = "row", id = "r0"), sk.col(class = "row", id = "r1"), sk.col(class = "row", id = "r2"), sk.col(class = "row", id = "r3"), sk.col(class = "row", id = "r4")}))
+	sk.update(ui2)
+	sk.scroll_to(ui2, sk.find(ui2, "list"), {0, 40})
+	sk.update(ui2)
+	for k in 0 ..< 5 do testing.expect_value(t, sk.computed_style(ui2, sk.find(ui2, fmt.tprintf("r%d", k))).background, [4]u8{})
+}

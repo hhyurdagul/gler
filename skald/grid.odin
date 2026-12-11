@@ -82,6 +82,7 @@ Grid_Flows :: bit_set[Grid_Flow; u8]
 // explicitly placed lines and spans reach before line 1 and past the
 // explicit grid: the clamp CSS Grid allows and Firefox applies (Chromium's
 // is 1,000,000). Placement indices stay far below the i32 they are stored in.
+@(private)
 GRID_MAX_TRACKS :: 10000
 
 // --- storage ----------------------------------------------------------------

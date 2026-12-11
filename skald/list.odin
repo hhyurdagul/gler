@@ -9,7 +9,8 @@ import "core:math"
 // enter are built as empty `row` nodes (class `list-row`), each announced to
 // the app with a Fill event carrying the row and its index: the app adds
 // the row's content then, so a list of a million rows costs what its view
-// shows. Its scroll range covers every row. A list's children are its rows:
+// shows. A list made `clickable` builds clickable rows (the Action event's
+// node is the row, its `data` the row's index). Its scroll range covers every row. A list's children are its rows:
 // add content to rows, not to the list.
 //
 // Replies to commands wait until the app filled the rows they brought into
@@ -24,6 +25,7 @@ List_State :: struct {
 	first:      int, // rows [first, last) have nodes
 	last:       int,
 	stale:      bool, // every row must be rebuilt (refresh_list)
+	action:     Action, // clickable(list, msg): every row reports it, with its index as data
 }
 
 // How many rows the list stands for.
@@ -63,18 +65,33 @@ scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) 
 	update(ui)
 	if st.count == 0 do return false
 	k := clamp(index, 0, st.count - 1)
-	top := f32(k) * st.row_height
-	view := list_view_height(ui, i)
+	// Offsets past 1.6e7 px are not whole pixels in f32: round the target
+	// toward showing the row whole.
+	top := f64(k) * f64(st.row_height)
+	view := f64(list_view_height(ui, i))
 	axis := list_axis(ui, i)
 	to := ui.nodes[i].scroll
-	if top < to[axis] {
-		to[axis] = top
-	} else if top + st.row_height > to[axis] + view {
-		to[axis] = top + st.row_height - view
+	if top < f64(to[axis]) {
+		to[axis] = f32_at_most(top)
+	} else if top + f64(st.row_height) > f64(to[axis]) + view {
+		to[axis] = f32_at_least(top + f64(st.row_height) - view)
 	}
 	if !scroll_programmatic(ui, i, to) do return false
 	update(ui)
 	return true
+}
+
+// The f32 closest to `v` that is not above (below) it.
+@(private)
+f32_at_most :: proc(v: f64) -> f32 {
+	f := f32(v)
+	return f if f64(f) <= v else math.nextafter(f, -math.F32_MAX)
+}
+
+@(private)
+f32_at_least :: proc(v: f64) -> f32 {
+	f := f32(v)
+	return f if f64(f) >= v else math.nextafter(f, math.F32_MAX)
 }
 
 @(private)
@@ -135,6 +152,10 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			row, ok := have[k]
 			if !ok {
 				row = build(ui, li, Desc{kind = .Row, class = "list-row"})
+				if st.action.type != nil {
+					ui.nodes[row].action = st.action
+					ui.nodes[row].action.data = k
+				}
 				ui.nodes[row].flags += {.List_Row}
 				ui.nodes[row].row_index = i32(k)
 				append(&ui.events, Event{kind = .Fill, node = handle(ui, row), index = k})
@@ -149,14 +170,29 @@ realize_lists :: proc(ui: ^UI) -> bool {
 	return changed
 }
 
-// The main axis of a list: each row at its index, `row_height` tall.
+// The main axis of a list: each row `row_height` tall, placed from the first
+// one built. Distances from the window's origin reach 1e8 px in a long list,
+// beyond what f32 holds to the pixel, so rows are not placed at their index
+// but relative to the first row built, and scroll_pass moves them by the
+// scroll relative to it too (list_row_shift).
 @(private)
 arrange_list :: proc(ui: ^UI, i: u32, origin: f32) {
-	rh := ui.lists[i].row_height
+	st := ui.lists[i]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if .List_Row not_in ui.nodes[c].flags || ui.nodes[c].style.display == .None do continue
-		set_span(&ui.nodes[c].rect, 1, origin + f32(ui.nodes[c].row_index) * rh, rh)
+		set_span(&ui.nodes[c].rect, 1, origin + f32(int(ui.nodes[c].row_index) - st.first) * st.row_height, st.row_height)
 	}
+}
+
+// How far scrolling moves the rows of list `i` along its block axis, in the
+// frame arrange_list placed them in (the first row built at the content
+// start): the scroll offset less the distance to that row, which f64 holds
+// exactly. The caller applies the writing mode's sign.
+@(private)
+list_row_shift :: proc(ui: ^UI, i: u32) -> f32 {
+	st := ui.lists[i]
+	axis := list_axis(ui, i)
+	return scroll_sign(ui, i)[axis] * f32(f64(ui.nodes[i].scroll[axis]) - f64(st.first) * f64(st.row_height))
 }
 
 // A removed row's Fill event (not handled yet) must not reach the app.

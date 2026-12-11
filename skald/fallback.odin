@@ -206,6 +206,7 @@ list_system_fonts :: proc(ui: ^UI) {
 	f := &ui.fonts
 	f.system_listed = true
 	f.system = make([dynamic]System_Font, ui.allocator)
+	if ui.config.no_system_fonts do return
 	for path in sys_font_files(context.temp_allocator) {
 		sf := System_Font{path = clone(path, ui.allocator), rank = font_file_rank(path), face = -1, bold = -1}
 		read_system_font(&sf, ui.allocator)
@@ -220,7 +221,7 @@ list_system_fonts :: proc(ui: ^UI) {
 
 @(private)
 font_file_rank :: proc(path: string) -> int {
-	name := strings.to_lower(path[strings.last_index_byte(path, '/') + 1:], context.temp_allocator)
+	name := strings.to_lower(path[strings.last_index_any(path, `/\`) + 1:], context.temp_allocator)
 	rank := 0
 	STYLED :: [?]string{"bold", "italic", "oblique", "light", "thin", "black", "heavy", "medium", "semibold", "extrabold", "condensed", "narrow", "demi", "book", "rotated"}
 	for s in STYLED do if strings.contains(name, s) {

@@ -4,23 +4,26 @@ Every Skald app binary can be inspected and driven by agents and tests with
 nothing else installed. Commands are plain text, one per line; each gets one
 JSON reply line. There are two ways in: the app's control socket (for a
 running app, with or without a window) and `run` (a batch of commands from a
-file or a pipe).
+file or a pipe). Replies are always valid JSON: bytes of app text that are
+not valid UTF-8 come back as U+FFFD.
 
 | Run | Use |
 |---|---|
 | `APP [--no-control \| --control PATH] [--gpu low\|high] [--titlebar skald\|system\|none]` | The app as usual, with its window and its control socket, so the running app can be driven from another terminal; clicks and hovers show in the window. `--no-control` turns the socket off; `--control PATH` listens at PATH instead. `--gpu` picks the GPU: `low` = integrated (default), `high` = discrete. `--titlebar` picks the decorations: Skald's own bar (default), the `system`'s, or `none` (tiling window managers). |
 | `APP --headless [--size WxH] [--out DIR] [--control PATH]` | No window, control socket open, until `quit`. Cannot be combined with `--no-control` (nothing could drive it). |
 | `APP run [FILE] [--size WxH] [--out DIR]` | No window, no socket. Runs the commands in FILE, or piped on stdin, prints each reply on stdout and exits (status 1 at the first failing command). For repeatable checks, CI and one-shot batches. |
-| `APP ctl [--pid N \| --control PATH] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. |
-| `APP ctl [--pid N \| --control PATH] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). |
-| `APP ctl list` | Running instances of APP (pid and socket). |
+| `APP ctl [--pid N \| --control PATH] [--timeout SECONDS] [--json] COMMAND...` | Sends one command to the running app over its control socket and prints the reply. Gives up (status 1) when the app does not accept the connection or answer within SECONDS (default 30): an app paused in a debugger. |
+| `APP ctl [--pid N \| --control PATH] [--timeout SECONDS] --file FILE` | Sends FILE's commands one by one; stops at the first failure (status 1). SECONDS applies to each command. |
+| `APP ctl list` | Running instances of APP (pid and socket; `(not answering)` for one that does not accept connections right now). |
 | `APP help`, `APP --help`, `APP -h`, `APP ctl help` | Options and commands, without starting the app. |
 
 Without options the app opens its window and its socket. `sk.create` reads
 these options from the command line; set `Config.ignore_args` to keep
 `os.args` to yourself. Programs and tests can set `Config.headless`,
 `Config.control`, `Config.commands`, `Config.no_window`, `Config.no_control`,
-`Config.gpu` or `Config.titlebar` instead.
+`Config.gpu`, `Config.titlebar` or `Config.no_system_fonts` (text with characters
+the bundled font lacks then never takes a system font: the same metrics on
+every machine) instead.
 
 A window app's tree starts with its title bar (`row #titlebar`, then the
 app's nodes): `click #window-close` closes the app, `#window-maximize`
@@ -31,16 +34,42 @@ have no title bar, so their trees and screenshots start with the app.
 
 On by default for every app with a window and for `--headless`, like Tern:
 an agent can drive an app it did not start. Each app listens on
-`<$XDG_RUNTIME_DIR | $TMPDIR | /tmp>/skald/APP-PID.sock`, created readable
-and writable by your user only, and removes it on exit. `ctl` finds it: with
-one instance of APP running no option is needed; with several it lists them
-and `--pid N` picks one (`ctl list` shows them too). Sockets left by a
-crashed app are removed when `ctl` looks. `run` and tests (`Config.no_window`)
+`$XDG_RUNTIME_DIR/skald/APP-PID.sock`; without `$XDG_RUNTIME_DIR` the
+directory is `<$TMPDIR | /tmp>/skald-UID/`, one per user, never a name shared
+between accounts. The app creates the directory with mode `0700` and uses it
+only when it is a real directory (not a link) that belongs to you and no
+one else can enter; otherwise it refuses to open a socket and says why
+(a directory someone else made there stays untouched). The socket is
+readable and writable by your user only (an app that cannot make it so does
+not listen), and removed on exit, but only while it is still the file the
+app bound: a socket another process put at that path meanwhile is left
+alone. `ctl` finds it: with one instance of APP running no option is needed;
+with several it lists them and `--pid N` picks one (`ctl list` shows them
+too; with `--pid` only that instance's socket is touched). Before sending
+anything `ctl` checks that the process at the other end of the socket runs as
+your user (`SO_PEERCRED`, `getpeereid`) and refuses otherwise. A socket left
+by a crashed app (it exists, nothing listens: connecting is refused) is
+removed when `ctl` looks or when an app starts on its path; a path that is
+not a socket is never removed, and neither is a socket whose app is merely
+busy (a connection that is not accepted in time is a timeout, not a stale
+socket). Opening and removing a path are serialized with a lock file next to
+it (`PATH.lock`, gone again afterwards). `run` and tests (`Config.no_window`)
 open no socket.
 
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
 with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
-listens at a fixed path instead; it refuses a path a live app already uses.
+listens at a fixed path instead; it refuses a path a live app already uses
+and a path that exists and is not a socket (the file is not touched).
+
+Limits, so one peer cannot make the app hold memory or stall: at most 32
+connections are open (more are closed at once); a command line is at most
+1 MiB (a longer one is detected while it arrives and drops the connection);
+at most 2 MiB of a client's unread commands are buffered (the rest waits in
+the kernel, holding the peer back); a client whose unsent replies pass 256 KiB
+gets no further command run until it reads them, is dropped when a reply
+would take them past 16 MiB, and when it takes no reply bytes for 30 s; and
+each turn of the app's loop runs at most 16 commands before the window gets
+its turn (so a pipeline of thousands of commands cannot freeze it).
 
 A command is a line ending in a newline. A client that closes or stops
 sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still
@@ -63,7 +92,7 @@ clicked (frame 3)
 $ ./build/counter ctl quit
 ```
 
-Windows gets the socket with its window backend.
+Windows has no socket yet (`control_other.odin`): `--headless` and `ctl` do not work there; `run` and `Config.commands` do.
 
 With a window open, `size W H` asks the window manager for that size; the
 reply has the size the window really got (a tiling compositor may refuse).
@@ -79,7 +108,12 @@ look at what a screen reader sees without a window:
 `SKALD_A11Y=1 ./build/todo --headless &`, then walk the desktop's
 applications with any AT-SPI client. `SKALD_A11Y=0` keeps every app off the
 bus. `AT_SPI_BUS_ADDRESS` names the accessibility bus directly (else the
-session bus's `org.a11y.Bus` gives it). A control whose label is a separate
+session bus's `org.a11y.Bus` gives it); `Config.a11y_bus` does the same from
+code (a D-Bus address such as `unix:path=/tmp/bus`), wins over both and
+joins the bus even without a window, which is how the tests give an app a
+fake bus. Only the registry (`org.a11y.atspi.Registry`, whoever answers the
+app's first call to it) is believed about event listeners, and a listener
+that leaves the bus is forgotten. A control whose label is a separate
 text node gets its name from it with `sk.set_labelled_by(ui, control,
 label)` (clients see the LABELLED_BY / LABEL_FOR relations too), or from
 `set_label` / a `label =` argument.
@@ -186,7 +220,7 @@ caused, so `diff` includes what the app changed in response.
 | `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |
 | `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
-| `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not) |
+| `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not). Fails when the file could not be written or closed completely (a full disk), with the path and how many whole lines made it; `commands` counts only lines that were written |
 | `clock` | `clock`, `paused`, `transitions`, `animations` | The UI clock in ms, whether it is paused and how many CSS transitions and animations run |
 | `clock pause` \| `clock run` | `clock`, `paused`, `transitions`, `animations` | Stops the clock / lets it follow real time again from where it stands |
 | `clock step MS` | `clock`, `paused`, `transitions`, `animations` | Pauses the clock and moves it forward MS ms; app timers that came due fire, and the app handles them before the next command |
@@ -206,6 +240,10 @@ caused, so `diff` includes what the app changed in response.
 
 Disabled controls are exempt from `covered`, `small-target` and
 `low-contrast`, as in WCAG. Content scrolled out of view is not a problem.
+While a dialog is open everything outside the topmost one (except the window
+title bar) is inert, so `check` audits the dialog only: the nodes behind it
+are neither reported as `covered` nor checked at all (close the dialog to
+check them).
 Apps can run the same checks: `sk.check_usability(ui, node, options)`.
 
 ### Click results
@@ -282,7 +320,7 @@ wheel and `pageup`/`pagedown` scroll it like any scroll container.
 
 ### Clickable boxes
 
-`sk.clickable(on_click, desc, label = "")` makes a `col` or `row` act as a
+`sk.clickable(desc, on_click, data = 0, label = "")` makes a `col` or `row` act as a
 button holding other content (an HTML `<button>` with a layout): a track
 row, a card. It shows as itself with its action in `tree`
 (`row #track-3 .track action=Play [...]`), and `click SEL` (on it or
@@ -292,10 +330,10 @@ keyboard presses also set `ev.key` (`.Enter`, `.Space`; `.None` for a
 click), so an app can keep Space for a shortcut of its own.
 
 ```odin
-sk.clickable(Msg.Play, sk.row(id = "track-3", class = "track", children = {
+sk.clickable(sk.row(id = "track-3", class = "track", children = {
 	sk.text("Song"), sk.text("Artist"),
 	sk.button("♥", Msg.Like), // keeps its own clicks
-}))
+}), Msg.Play, data = 3) // ev.action.data == 3
 ```
 
 It is a tab stop with `:hover`, `:active` and `:focus-visible` (the UA
@@ -304,14 +342,22 @@ and `check` and labeled screenshots treat it as a control. A button, input
 or other control inside keeps its own clicks, and a press on its text
 starts no selection. `set_disabled` stops it (`click` replies `disabled`).
 Assistive technology sees a button named `label`, else by its shown
-descendants' text.
+descendants' text; its Activate action presses the box itself.
+
+`sk.clickable(sk.list(...), Msg.Pick)` makes every row of a virtual list a
+clickable box: the Action event's node is the row (`ev.node`, as for Fill)
+and `ev.action.data` its index, so the app needs no clickable inside the
+rows it fills. (To assistive technology the row stays a list item.)
 
 ### Timers
 
 `sk.every(ui, interval_ms, msg)` and `sk.after(ui, delay_ms, msg)` start a
 repeating or one-shot timer on the UI clock (see Time); `sk.stop_timer(ui,
 timer)` stops it (0, or a finished timer, is fine). Each firing reaches the
-app as an Action event carrying `msg`, with `ev.node` the zero Node. A
+app as an Action event carrying `msg` and the timer (`ev.timer`), with
+`ev.node` the zero Node. Stopping a timer also cancels its firing that is
+already in the batch being handled, like a browser's `clearTimeout`: the
+event stays in the batch as an empty Action (`sk.action` decodes nothing). A
 timer fires at most once per wake-up: after a late wake-up or a long `clock
 step` the app gets one event, not the missed ones, so work out elapsed
 time from `sk.clock_ms(ui)` rather than by counting ticks. A repeating

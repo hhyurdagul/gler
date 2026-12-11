@@ -261,13 +261,16 @@ fade :: proc(cmd: ^Draw_Cmd, o: f32) {
 }
 
 // A layer and its subtree in its own clip chain (window space, not the
-// clips around where it paints), with its ancestors' transforms.
+// clips around where it paints), with its ancestors' transforms. The
+// innermost rounded or rotated clipping ancestor cuts it by its shape, as
+// it cuts its flow.
 @(private)
 paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	prev_xf, prev_clips := ps.xf, ps.clips
 	ps.clips = make([dynamic]Clip_State, context.temp_allocator)
 	set_xf(out, ps, raster.IDENTITY)
 	push_clip(out, ps, scaled(layer_clip(ui, l), scale))
+	if a := layer_clip_shape(ui, l); a != 0 do push_clip_shape(out, ps, ui, a, scale)
 	if .Open in ui.nodes[l].flags {
 		// An open dialog's ::backdrop covers everything under it.
 		if bd, _ := pseudo_style(ui, l, .Backdrop); bd != nil do paint_backdrop(ui, bd, scale, out)
@@ -307,6 +310,20 @@ push_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, r: Rect, radii: ras
 	if radii != {} || !raster.affine_axis_aligned(ps.xf) {
 		c.shaped, c.shape, c.radii, c.xf = true, r, radii, ps.xf
 	}
+	append(&ps.clips, c)
+	append(out, clip_cmd(c))
+}
+
+// Cuts the clip in effect to node `a`'s (rounded, maybe rotated) padding
+// box, as the flow inside `a` is cut, for a layer that paints elsewhere than
+// in `a`'s walk; the clip's bounds already hold it.
+@(private)
+push_clip_shape :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, ui: ^UI, a: u32, scale: f32) {
+	r := snap(scaled(ui.nodes[a].rect, scale))
+	b := device_borders(ui.nodes[a].style.border_width, scale)
+	c := ps.clips[len(ps.clips) - 1]
+	c.shaped, c.radii, c.xf = true, padding_radii(ui, a, scale), full_xf(ui, a, scale)
+	c.shape = Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}
 	append(&ps.clips, c)
 	append(out, clip_cmd(c))
 }
@@ -839,6 +856,7 @@ paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, 
 	}
 }
 
+@(private)
 ELLIPSIS :: "\u2026"
 
 // `line` cut at the last grapheme boundary that leaves room for "…" within
@@ -1338,6 +1356,7 @@ color_glyph_mask :: proc(cg: Color_Glyph, size: f32, allocator := context.alloca
 // The widest and tallest a glyph's mask gets, in px: the GPU atlas's size.
 // A glyph that would be bigger (text of about 2000px and up) is drawn as
 // tiles of GLYPH_TILE px (paint_glyph_tiles), only those in view.
+@(private)
 MAX_GLYPH_SIDE :: ATLAS_SIZE
 
 // The side of a tile of a huge glyph, in px. The tile grid is the glyph's own
@@ -1357,6 +1376,7 @@ MAX_GLYPH_TILES :: 16384
 // The widest and tallest a blurred glyph's mask grows by blurring, in px:
 // the blur is cut short (a glyph this large blurs by less) rather than the
 // mask growing.
+@(private)
 MAX_BLUR_SIDE :: MAX_GLYPH_SIDE / 2
 
 // The largest sigma of a text-shadow blur, in device px (a `blur radius` of
@@ -1480,6 +1500,8 @@ device_borders :: proc(b: [4]f32, scale: f32) -> [4]f32 {
 
 // Rasterizes the current frame on the CPU at 1 physical px per logical px.
 // With `labels`, buttons and inputs are outlined and tagged with their keys.
+// The pixels are allocated with `allocator` (`context.allocator` by default:
+// the caller frees them).
 render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> raster.Canvas {
 	update(ui)
 	caret_tick(ui)
@@ -1643,7 +1665,8 @@ cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 }
 
 // PNG of the whole window, or of `node`'s border box when `node` is valid;
-// `labels` as in `render`.
+// `labels` as in `render`. The bytes are allocated with `allocator`
+// (`context.allocator` by default: the caller frees them).
 screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, labels := false) -> (data: []byte, ok: bool) {
 	canvas := render(ui, context.temp_allocator, labels)
 	if valid(ui, node) {

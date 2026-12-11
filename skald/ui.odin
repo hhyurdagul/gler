@@ -24,7 +24,9 @@ Config :: struct {
 	canvas:        string, // web: id of the <canvas> the UI draws on; "" = "skald"
 	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
 	no_control:    bool,   // no control socket (see SKALD_CONTROL)
+	no_system_fonts: bool, // fallback uses only the added and bundled fonts, never the system's (deterministic text metrics, tests)
 	ignore_args:   bool,   // don't read Skald's options (--headless, run, --control, --no-control, ctl) from os.args
+	a11y_bus:      string, // Linux: D-Bus address of the accessibility bus (AT-SPI), instead of AT_SPI_BUS_ADDRESS or the session bus's answer; joins it even without a window (SKALD_A11Y=0 still keeps off); "" = as usual
 }
 
 Tool_Mode :: enum u8 {
@@ -114,7 +116,7 @@ UI :: struct {
 	media_overridden: bit_set[Media_Pref],
 	media_env:       Media_Env, // what @media rules were last evaluated against
 	anim_ms:        i64, // clock ms of the last style pass that moved transitions
-	nodes_styled:   u64, // node styles computed so far: what the style stage cost (style_subtree)
+	nodes_styled:   u64, // diagnostics: node styles computed so far, what the style stage cost (style_subtree); tests read it
 	style_moved_layout: bool, // a style pass changed something layout reads
 	style_moved_ink:    bool, // ...or only how far a node paints (shadows, outlines, transforms)
 	app:            rawptr, // `loop`'s copy of the app value
@@ -168,6 +170,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.config.commands_name = clone(cfg.commands_name, allocator)
 	ui.config.out_dir = clone(cfg.out_dir, allocator)
 	ui.config.canvas = clone(cfg.canvas, allocator)
+	ui.config.a11y_bus = clone(cfg.a11y_bus, allocator)
 	w, h := cfg.size.x, cfg.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
@@ -280,6 +283,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.config.commands_name)
 	delete(ui.config.out_dir)
 	delete(ui.config.canvas)
+	delete(ui.config.a11y_bus)
 	if ui.app != nil do mem.free_with_size(ui.app, ui.app_size, ui.allocator)
 	strings.builder_destroy(&ui.bridge_reply)
 	free(ui)
@@ -298,7 +302,14 @@ update :: proc(ui: ^UI) -> bool {
 	timers_tick(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
+	scrolled := .Scroll in ui.dirty
 	update_stages(ui)
+	// Content scrolled under a still pointer: the hover (and with it the
+	// tooltip's owner) follows what is there now.
+	if scrolled {
+		refresh_hover(ui)
+		if ui.dirty != {} do update_stages(ui)
+	}
 	// Focus fixup, as browsers do it: a node that the new styles hide (or a
 	// dialog now covers) cannot keep keyboard focus. Blurring restyles it and
 	// its ancestors (:focus, :focus-within), so the stages run once more.
@@ -320,7 +331,7 @@ update_stages :: proc(ui: ^UI) {
 	if ui.dirty & {.Style, .Nodes, .Layout} != {} do generate_content(ui)
 	if .Layout in ui.dirty || ui.style_moved_layout || .Scroll in ui.dirty {
 		if .Layout in ui.dirty || ui.style_moved_layout {
-			layout_tree(ui)
+			relayout(ui)
 		} else {
 			rescroll(ui)
 		}
@@ -330,7 +341,7 @@ update_stages :: proc(ui: ^UI) {
 			if !realize_lists(ui) do break
 			restyle_nodes(ui)
 			generate_content(ui)
-			layout_tree(ui)
+			relayout(ui)
 		}
 	} else if ui.style_moved_ink {
 		ink_pass(ui, ui.root)

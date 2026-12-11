@@ -12,6 +12,7 @@ package skald
 // it shows after `clock step 500`, so screenshots stay deterministic.
 
 TOOLTIP_DELAY_MS :: 500
+@(private)
 TOOLTIP_GAP :: 6 // px between the node and its tooltip, and kept from the window's sides
 
 // Sets (or with "" removes) the tooltip of `node`.
@@ -30,7 +31,9 @@ set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) 
 	}
 }
 
-// The tooltip text of `node`, "" for none.
+// The tooltip text of `node`, "" for none. The string is borrowed from the
+// node: it stays valid until the tooltip next changes (`set_tooltip`) or the
+// node is removed; clone it to keep it longer.
 tooltip :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return ui.nodes[index_of(ui, node, loc)].tooltip
 }
@@ -66,9 +69,7 @@ hide_tooltip :: proc(ui: ^UI) {
 	t := ui.tooltip
 	if t == 0 do return
 	ui.tooltip = 0
-	detach(ui, t)
-	remove_subtree(ui, t)
-	ui.dirty += {.Layout, .Paint}
+	remove_node(ui, t) // its siblings may become :last-child or change position
 }
 
 // Called by `update`: shows the owner's tooltip once the delay has passed.
@@ -90,21 +91,29 @@ tooltip_next_ms :: proc(ui: ^UI) -> i64 {
 }
 
 // Places the tooltip along `axis`: centered under its owner (above it when
-// it fits only there), within its max size and the window.
+// it fits only there), within its max size and the window. The owner's rect
+// is still unscrolled here: the tooltip follows where scrolling puts it.
 @(private)
 place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 	anchor := ui.nodes[ui.tip_owner].rect
+	sh := scroll_shift(ui, ui.tip_owner)
+	anchor.x -= sh.x
+	anchor.y -= sh.y
+	pos, size := tooltip_span(ui, t, axis, anchor)
+	set_span(&ui.nodes[t].rect, axis, pos + scroll_shift(ui, t)[axis], size)
+}
+
+// The tooltip `t`'s extent along `axis` for an owner at `anchor` (window px).
+@(private)
+tooltip_span :: proc(ui: ^UI, t: u32, axis: int, anchor: Rect) -> (pos, size: f32) {
 	s := &ui.nodes[t].style
-	size := ui.nodes[t].fit[axis]
+	size = ui.nodes[t].fit[axis]
 	if v, ok := box_size(s, max_prop(s, axis), axis, ui.size[axis]); ok do size = min(size, v)
 	size = min(size, ui.size[axis])
 	if axis == 0 {
-		x := clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, ui.size.x - size - TOOLTIP_GAP))
-		ui.nodes[t].rect.x, ui.nodes[t].rect.w = x, size
-		return
+		return clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, ui.size.x - size - TOOLTIP_GAP)), size
 	}
 	below := anchor.y + anchor.h + TOOLTIP_GAP
-	y := below
-	if below + size > ui.size.y && anchor.y - TOOLTIP_GAP - size >= 0 do y = anchor.y - TOOLTIP_GAP - size
-	ui.nodes[t].rect.y, ui.nodes[t].rect.h = y, size
+	if below + size > ui.size.y && anchor.y - TOOLTIP_GAP - size >= 0 do return anchor.y - TOOLTIP_GAP - size, size
+	return below, size
 }

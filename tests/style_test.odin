@@ -12,9 +12,12 @@ Msg :: enum {
 	Dec,
 }
 
+// no_system_fonts: text with characters Inter lacks (CJK, emoji) measures the
+// same on every machine instead of taking a width from whatever fonts are
+// installed.
 @(private)
 new_ui :: proc(css: string = "", size := [2]int{400, 300}) -> ^sk.UI {
-	ui := sk.create({size = size, quiet = true, ignore_args = true, no_window = true})
+	ui := sk.create({size = size, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	if css != "" do sk.add_stylesheet(ui, "test.css", css)
 	return ui
 }
@@ -212,4 +215,45 @@ style_outline_caret_and_input_states :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, form).opacity, 0.5)                   // :focus-within
 	testing.expect_value(t, sk.computed_style(ui, f).color, sk.Color{0x11, 0x22, 0x33, 255}) // value shown
+}
+
+@(test)
+style_value_grammar_edges :: proc(t: ^testing.T) {
+	good := []string {
+		"font: oblique 12px sans-serif",
+		"font: oblique 10deg 12px sans-serif",
+		"flex: 10px 1 2",
+		"flex: 1 2 10px",
+		"box-shadow: 1px 2px red",
+		"box-shadow: red 1px 2px 3px",
+	}
+	bad := []string {
+		"font: oblique 200deg 12px sans-serif",
+		"flex: 1 10px 2",
+		"box-shadow: 1px red 2px",
+		"z-index: 1.5",
+	}
+	for decl in good {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+	for decl in bad {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
+		if decl == "z-index: 1.5" && len(sk.style_errors(ui)) == 1 {
+			testing.expectf(t, strings.contains(sk.style_errors(ui)[0].message, "1.5"), "message: %s", sk.style_errors(ui)[0].message)
+		}
+		sk.destroy(ui)
+	}
+
+	// `font: oblique 12px`: the size is 12px, the angle the default.
+	ui := new_ui("#x { font: oblique 12px sans-serif }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "x"))
+	sk.update(ui)
+	s := sk.computed_style(ui, sk.find(ui, "x"))
+	testing.expect_value(t, s.font_size, 12)
+	testing.expect_value(t, s.font_style, sk.Font_Style.Oblique)
+	testing.expect_value(t, s.oblique_angle, 14)
 }

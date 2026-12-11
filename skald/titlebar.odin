@@ -20,6 +20,7 @@ Window_Button :: enum u8 {
 	Close,
 }
 
+@(private)
 RESIZE_EDGE :: 6 // px at the window's edges that resize it (borderless windows)
 
 @(private)

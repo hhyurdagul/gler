@@ -14,6 +14,7 @@ import ma "vendor:miniaudio"
 // silently: only `audio.open` differs.
 
 SAMPLE_RATE :: 48_000
+FADE_SILENT :: 0.0005 // below this a fade counts as silent
 
 Audio :: struct {
 	device:     ma.device,
@@ -38,7 +39,7 @@ Audio :: struct {
 	seen_gen:   u64,
 	song:       Song,
 	pos:        i64,
-	fade:       f32, // 0..1: pause, resume and seeks ramp to avoid clicks
+	fade:       f32, // 0..1: pause, resume, seeks and track changes ramp to avoid clicks
 	gain:       f32, // follows `volume` smoothly
 }
 
@@ -102,24 +103,28 @@ audio_position_ms :: proc() -> (i64, bool) {
 @(private = "file")
 audio_callback :: proc "c" (device: ^ma.device, output, input: rawptr, frame_count: u32) {
 	a := &audio
-	if gen := sync.atomic_load(&a.gen); gen != a.seen_gen {
-		a.seen_gen = gen
-		seed := sync.atomic_load(&a.seed)
-		secs := sync.atomic_load(&a.secs)
-		if seed != a.song.seed || secs != a.song.frames / SAMPLE_RATE do song_init(&a.song, seed, secs, SAMPLE_RATE)
-		a.pos = sync.atomic_load(&a.seek)
-		a.fade = 0
-	}
 	playing := bool(sync.atomic_load(&a.playing))
 	volume := transmute(f32)sync.atomic_load(&a.volume)
-	target: f32 = 1 if playing else 0
 	out := ([^]f32)(output)
 	audible: u64
 	for i in 0 ..< int(frame_count) {
+		// A new position, track or seek waits until the old one has faded out
+		// (it keeps playing meanwhile), so the switch never cuts the signal.
+		pending := sync.atomic_load(&a.gen) != a.seen_gen
+		if pending && a.fade <= FADE_SILENT {
+			a.seen_gen = sync.atomic_load(&a.gen)
+			seed := sync.atomic_load(&a.seed)
+			secs := sync.atomic_load(&a.secs)
+			if seed != a.song.seed || secs != a.song.frames / SAMPLE_RATE do song_init(&a.song, seed, secs, SAMPLE_RATE)
+			a.pos = sync.atomic_load(&a.seek)
+			a.fade = 0
+			pending = false
+		}
+		target: f32 = 1 if playing && !pending else 0
 		a.fade += (target - a.fade) * 0.002 // ~10 ms
 		a.gain += (volume - a.gain) * 0.001
 		l, r: f32
-		if playing || a.fade > 0.0005 {
+		if (playing && !pending) || a.fade > FADE_SILENT {
 			l, r = song_sample(&a.song, a.pos)
 			a.pos += 1
 		}

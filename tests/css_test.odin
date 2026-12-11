@@ -261,3 +261,55 @@ css_nesting_is_limited :: proc(t: ^testing.T) {
 	testing.expectf(t, nested_error_count(sheet.errors) >= 1, "selector(): %v", sheet.errors[:min(len(sheet.errors), 3)])
 	css.destroy(&sheet)
 }
+
+// CSS-7: an unknown at-rule without ';' ends at the enclosing '}', so the next
+// rule survives. CSS-10: at the top level `;` is part of the prelude, so the
+// whole rule is dropped. CSS-11: `!important` is case-insensitive.
+@(test)
+css_recovery_and_important_case :: proc(t: ^testing.T) {
+	sheet := css.parse(`row { @apply foo } text { color: #ff0000 }`)
+	testing.expect_value(t, len(sheet.errors), 1) // only "@apply is not supported"
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 do testing.expect_value(t, sheet.rules[0].selectors[0].text, "text")
+	css.destroy(&sheet)
+
+	sheet = css.parse(`#zz; text { color: #ff0000 } row { color: #00ff00 }`)
+	testing.expect_value(t, len(sheet.errors), 1)
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 do testing.expect_value(t, sheet.rules[0].selectors[0].text, "row")
+	css.destroy(&sheet)
+
+	sheet = css.parse(`text { color: #ff0000 !IMPORTANT; width: 1px !Important }`)
+	testing.expect_value(t, len(sheet.errors), 0)
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 {
+		testing.expect_value(t, len(sheet.rules[0].decls), 2)
+		for d in sheet.rules[0].decls do testing.expect(t, d.important)
+	}
+	css.destroy(&sheet)
+}
+
+// Numbers carry an exponent when `e` is followed by digits or sign+digits;
+// `1em` stays 1 with unit em.
+@(test)
+css_tokenizer_reads_exponents :: proc(t: ^testing.T) {
+	Case :: struct { src: string, num: f64, unit: string, kind: css.Token_Kind }
+	cases := []Case{
+		{"1e3px", 1000, "px", .Dimension},
+		{"2.5E-2", 0.025, "", .Number},
+		{"1e+2", 100, "", .Number},
+		{"1em", 1, "em", .Dimension},
+		{"1e", 1, "e", .Dimension},
+		{"1e-x", 1, "e-x", .Dimension},
+		{"3e2%", 300, "", .Percentage},
+	}
+	for c in cases {
+		errs: [dynamic]css.Error
+		defer delete(errs)
+		toks := css.tokenize(c.src, &errs)
+		defer delete(toks)
+		testing.expectf(t, len(toks) == 2, "%s: %d tokens", c.src, len(toks))
+		if len(toks) != 2 do continue
+		testing.expectf(t, toks[0].kind == c.kind && toks[0].num == c.num && toks[0].unit == c.unit, "%s: %v", c.src, toks[0])
+	}
+}

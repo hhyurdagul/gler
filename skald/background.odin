@@ -19,7 +19,9 @@ import raster "raster"
 // premultiplied sRGB; color hints are approximated with extra stops, which
 // CSS allows. Background properties do not animate (they change at once).
 
+@(private)
 MAX_BG_LAYERS :: 8
+@(private)
 MAX_STOPS :: 32
 
 // Index into `UI.bg_lists`, plus one; 0 = the initial value.
@@ -741,11 +743,18 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 		return {vals[0], vals[1]}, ""
 	}
 	// Edge offsets: keyword [offset] keyword [offset].
+	// `center` takes the axis the other keyword leaves, so it is placed last.
 	set: [2]bool
+	entries: [2]struct {
+		axis: int,
+		v:    Bg_Offset,
+	}
+	n := 0
 	i := 0
 	for i < len(item) {
 		a := kw(item[i])
 		if !a.ok do return {}, fmt.tprintf("invalid position in '%s': with 3 or 4 values each offset follows a keyword", name)
+		if n == 2 do return {}, fmt.tprintf("invalid position in '%s': two values for one axis", name)
 		off: Bg_Offset
 		has_off := false
 		if i + 1 < len(item) && !kw(item[i + 1]).ok {
@@ -754,10 +763,6 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 			if err != "" do return
 			has_off = true
 		}
-		axis := a.axis
-		if axis == -1 do axis = 1 if set[0] else 0
-		if set[axis] do return {}, fmt.tprintf("invalid position in '%s': two values for one axis", name)
-		set[axis] = true
 		v := Bg_Offset{a.pct, {}}
 		if has_off {
 			// From the far edge the offset counts back: right 10px = 100% - 10px.
@@ -765,8 +770,20 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 			v.len = off.len
 			if a.pct == 100 do v.len.value = -v.len.value
 		}
-		pos[axis] = v
+		entries[n] = {a.axis, v}
+		n += 1
 		i += 2 if has_off else 1
+	}
+	for e in entries[:n] do if e.axis >= 0 {
+		if set[e.axis] do return {}, fmt.tprintf("invalid position in '%s': two values for one axis", name)
+		set[e.axis] = true
+		pos[e.axis] = e.v
+	}
+	for e in entries[:n] do if e.axis == -1 {
+		axis := 1 if set[0] else 0
+		if set[axis] do return {}, fmt.tprintf("invalid position in '%s': two values for one axis", name)
+		set[axis] = true
+		pos[axis] = e.v
 	}
 	if !set[0] do pos[0] = center
 	if !set[1] do pos[1] = center

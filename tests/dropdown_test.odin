@@ -75,3 +75,49 @@ button { padding: 40px }
 	above, found := sk.node_at(ui, {r.x + 10, r.y - 10})
 	testing.expect(t, found && sk.node_kind(ui, above) == .Option)
 }
+
+// The popup sits right below the dropdown where scrolling has put it, and
+// follows later scrolls while it is open.
+@(test)
+dropdown_popup_follows_a_scrolled_anchor :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#list { height: 100px; overflow: auto; flex-shrink: 0 }
+#pad { height: 100px; flex-shrink: 0 }
+#after { height: 400px; flex-shrink: 0 }
+`, {300, 500})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "list", children = {sk.col(id = "pad"), sk.dropdown(LANGS, id = "lang"), sk.col(id = "after")}),
+	}))
+	sk.update(ui)
+	list, lang := sk.find(ui, "list"), sk.find(ui, "lang")
+	testing.expect(t, sk.scroll_to(ui, list, {0, 80}))
+	sk.update(ui)
+	testing.expect_value(t, sk.click(ui, lang), sk.Click_Result.Clicked)
+	sk.update(ui)
+	popup := sk.children(ui, lang)[0]
+	below :: proc(ui: ^sk.UI, lang, popup: sk.Node) -> [2]f32 {
+		r := sk.rect(ui, lang)
+		return {sk.rect(ui, popup).y, r.y + r.h + 4}
+	}
+	got := below(ui, lang, popup)
+	testing.expect_value(t, got[0], got[1])
+	testing.expect_value(t, sk.rect(ui, lang).y, 20)
+
+	// Scrolling only (the fast path) moves the open popup along.
+	testing.expect(t, sk.scroll_to(ui, list, {0, 20}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, lang).y, 80)
+	got = below(ui, lang, popup)
+	testing.expect_value(t, got[0], got[1])
+
+	// A relayout that shrinks the content clamps the scroll: the popup is
+	// placed from where the dropdown ends up.
+	sk.scroll_to(ui, list, {0, 90})
+	sk.update(ui)
+	sk.remove(ui, sk.find(ui, "after"))
+	sk.update(ui)
+	testing.expect(t, sk.scroll_offset(ui, list).y < 90, "clamped")
+	got = below(ui, lang, popup)
+	testing.expect_value(t, got[0], got[1])
+}

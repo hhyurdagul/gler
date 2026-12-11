@@ -6,6 +6,8 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
+import "core:unicode/utf8"
+import "core:encoding/json"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -345,4 +347,254 @@ commands_screenshot_of_a_hidden_node :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, "hide.css", `#count { display: none }`)
 	counter_loop(ui)
 	testing.expectf(t, strings.contains(sk.run_failure(ui), "#count has no visible box to capture"), "got %q", sk.run_failure(ui))
+}
+
+// A private (0700) scratch directory for sockets under /tmp, unique per test.
+// The caller removes it. Never the real runtime directory of a running app.
+socket_test_dir :: proc(name: string) -> string {
+	dir := fmt.aprintf("/tmp/skald-%s-%d", name, posix.getpid(), allocator = context.temp_allocator)
+	cdir := strings.clone_to_cstring(dir, context.temp_allocator)
+	posix.mkdir(cdir, {.IRUSR, .IWUSR, .IXUSR})
+	posix.chmod(cdir, {.IRUSR, .IWUSR, .IXUSR})
+	return dir
+}
+
+// A raw socket bound at `path` (listening when `backlog` >= 0), -1 on failure.
+bind_socket :: proc(path: string, backlog: int) -> posix.FD {
+	addr: posix.sockaddr_un
+	addr.sun_family = .UNIX
+	for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
+	when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
+	fd := posix.socket(.UNIX, .STREAM)
+	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK {
+		posix.close(fd)
+		return -1
+	}
+	if backlog >= 0 && posix.listen(fd, c.int(backlog)) != .OK {
+		posix.close(fd)
+		return -1
+	}
+	return fd
+}
+
+@(private = "file")
+socket_info :: proc(path: string) -> (st: posix.stat_t, is_socket: bool) {
+	if posix.lstat(strings.clone_to_cstring(path, context.temp_allocator), &st) != .OK do return {}, false
+	return st, posix.S_ISSOCK(st.st_mode)
+}
+
+@(test)
+control_open_keeps_files_and_live_listeners :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl3a")
+	defer os.remove_all(dir)
+
+	// A path that is a regular file is refused, and the file stays.
+	file := fmt.tprintf("%s/notes.txt", dir)
+	testing.expect_value(t, os.write_entire_file(file, "precious"), nil)
+	ui := counter_ui({control = file})
+	testing.expect(t, !ui.control.active)
+	data, _ := os.read_entire_file(file, context.temp_allocator)
+	testing.expect_value(t, string(data), "precious")
+	sk.destroy(ui)
+
+	// A second app on a live app's path is refused; the live one keeps it.
+	path := fmt.tprintf("%s/live.sock", dir)
+	first := counter_ui({control = path})
+	second := counter_ui({control = path})
+	testing.expect(t, first.control.active)
+	testing.expect(t, !second.control.active)
+	sk.destroy(second)
+	fd := connect_socket(path)
+	testing.expect(t, fd >= 0)
+	posix.close(fd)
+	sk.destroy(first)
+	testing.expect(t, !os.exists(path))
+	testing.expect(t, !os.exists(fmt.tprintf("%s.lock", path)))
+}
+
+@(test)
+control_open_replaces_stale_sockets_and_close_keeps_foreign_ones :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl3b")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/app.sock", dir)
+
+	// A socket nobody listens on (the app that bound it crashed) is replaced.
+	stale := bind_socket(path, -1)
+	testing.expect(t, stale >= 0)
+	posix.close(stale)
+	ui := counter_ui({control = path})
+	testing.expect(t, ui.control.active)
+	fd := connect_socket(path)
+	testing.expect(t, fd >= 0)
+	posix.close(fd)
+
+	// Someone else's socket at the path by the time this app exits is theirs.
+	os.remove(path)
+	other := bind_socket(path, 4)
+	testing.expect(t, other >= 0)
+	before, _ := socket_info(path)
+	sk.destroy(ui)
+	after, still_socket := socket_info(path)
+	testing.expect(t, still_socket)
+	testing.expect_value(t, after.st_ino, before.st_ino)
+	posix.close(other)
+}
+
+// Tells the app to quit, on a connection of its own (so a test never hangs).
+@(private = "file")
+send_quit :: proc(path: string) {
+	fd := connect_socket(path)
+	if fd < 0 do return
+	defer posix.close(fd)
+	bye := "quit\n"
+	posix.send(fd, raw_data(bye), c.size_t(len(bye)), {.NOSIGNAL})
+	buf: [256]u8
+	posix.recv(fd, raw_data(buf[:]), len(buf), {})
+}
+
+@(private = "file")
+Flood :: struct {
+	path:    string,
+	replies: int,
+	valid:   int, // replies that are `tree` replies
+	closed:  bool,
+}
+
+// Pipelines many commands, reads nothing for a while (the app has to hold
+// the replies back), then reads them all.
+@(private = "file")
+run_flood :: proc(f: ^Flood) {
+	COMMANDS :: 4000
+	defer send_quit(f.path)
+	fd := connect_socket(f.path)
+	if fd < 0 do return
+	defer posix.close(fd)
+	timeout := posix.timeval{tv_sec = 10}
+	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
+	sent: int
+	for sent < len(req) {
+		rest := req[sent:]
+		n := posix.send(fd, raw_data(rest), c.size_t(len(rest)), {.NOSIGNAL})
+		if n <= 0 do return
+		sent += int(n)
+	}
+	posix.shutdown(fd, .WR) // the app answers everything, then closes
+	time.sleep(100 * time.Millisecond)
+	got := make([dynamic]u8, context.temp_allocator)
+	for {
+		buf: [64 * 1024]u8
+		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
+		if n <= 0 do break
+		append(&got, ..buf[:n])
+	}
+	for line in strings.split_lines(string(got[:]), context.temp_allocator) {
+		if line == "" do continue
+		f.replies += 1
+		if strings.has_prefix(line, `{"ok":true,"frame":`) && strings.contains(line, `,"tree":`) do f.valid += 1
+	}
+}
+
+@(test)
+control_pipelined_commands_are_all_answered_in_turns :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl5a")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/app.sock", dir)
+	ui := counter_ui({control = path})
+	defer sk.destroy(ui)
+	f := Flood{path = path}
+	th := thread.create_and_start_with_poly_data(&f, run_flood)
+	counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+	// Every `tree` was answered, though the replies far exceed what the
+	// socket holds.
+	testing.expect_value(t, f.valid, 4000)
+	testing.expect_value(t, f.replies, 4000)
+}
+
+@(private = "file")
+Abuser :: struct {
+	path:        string,
+	too_long:    bool, // an over-long line got the connection closed
+	over_cap:    bool, // the connection past the cap was closed
+	capped_live: bool, // a connection within the cap still worked meanwhile
+}
+
+// Whether the peer closed `fd` (EOF or reset) within 5 s.
+@(private = "file")
+peer_closed :: proc(fd: posix.FD) -> bool {
+	timeout := posix.timeval{tv_sec = 5}
+	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	for {
+		buf: [4096]u8
+		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
+		if n > 0 do continue
+		return n == 0 || posix.errno() != .EAGAIN
+	}
+}
+
+@(private = "file")
+run_abuser :: proc(a: ^Abuser) {
+	defer send_quit(a.path)
+	if fd := connect_socket(a.path); fd >= 0 {
+		chunk := strings.repeat("a", 64 * 1024, context.temp_allocator)
+		for _ in 0 ..= sk.MAX_LINE / len(chunk) {
+			if posix.send(fd, raw_data(chunk), c.size_t(len(chunk)), {.NOSIGNAL}) <= 0 do break
+		}
+		a.too_long = peer_closed(fd)
+		posix.close(fd)
+	}
+	fds: [sk.MAX_CLIENTS]posix.FD
+	opened := 0
+	defer for i in 0 ..< opened do posix.close(fds[i]) // before the quit: the slots are free again
+	for i in 0 ..< sk.MAX_CLIENTS {
+		fds[i] = connect_socket(a.path)
+		if fds[i] < 0 do return
+		opened += 1
+	}
+	if extra := connect_socket(a.path); extra >= 0 {
+		a.over_cap = peer_closed(extra)
+		posix.close(extra)
+	}
+	req := "expect #count 0\n"
+	posix.send(fds[0], raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
+	buf: [4096]u8
+	n := posix.recv(fds[0], raw_data(buf[:]), len(buf), {})
+	a.capped_live = n > 0 && strings.has_prefix(string(buf[:n]), `{"ok":true`)
+}
+
+@(test)
+control_limits_line_length_and_clients :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl5b")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/app.sock", dir)
+	ui := counter_ui({control = path})
+	defer sk.destroy(ui)
+	a := Abuser{path = path}
+	th := thread.create_and_start_with_poly_data(&a, run_abuser)
+	counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect(t, a.too_long, "a line over MAX_LINE must drop the client")
+	testing.expect(t, a.over_cap, "a connection past MAX_CLIENTS must be closed")
+	testing.expect(t, a.capped_live, "clients within the cap keep working")
+}
+
+@(test)
+json_replies_replace_malformed_utf8 :: proc(t: ^testing.T) {
+	dir := fmt.tprintf("/tmp/skald-utf8-%d", posix.getpid())
+	defer os.remove_all(dir)
+	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, out_dir = dir, commands = "screenshot s\n"})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("bad \xff\xc3( ok \u00e9 \xf0\x9f\x98\x80 \xed\xa0\x80", id = "label")}))
+	for sk.wait(ui) {}
+	testing.expect_value(t, sk.run_failure(ui), "")
+	data, err := os.read_entire_file(fmt.tprintf("%s/s.json", dir), context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	testing.expect(t, utf8.valid_string(string(data)))
+	_, perr := json.parse(data, allocator = context.temp_allocator)
+	testing.expect_value(t, perr, json.Error.None)
+	// Each malformed byte is one U+FFFD; valid sequences pass through.
+	testing.expect(t, strings.contains(string(data), "bad \ufffd\ufffd( ok \u00e9 \U0001F600 \ufffd\ufffd\ufffd"), string(data))
 }
