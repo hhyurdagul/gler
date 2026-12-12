@@ -447,7 +447,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		duration := f32(list_at(anim_times(ui, s.animation_duration), slot))
 		delay := f32(list_at(anim_times(ui, s.animation_delay), slot))
 		count := list_at(anim_counts(ui, s.animation_count), slot)
-		if duration <= 0 && count == INFINITE do count = 0 // an endless zero-length animation is over at once
+		if duration <= 0 && count == INFINITE do count = 1 // an endless zero-length animation is over at once, at its end state
 		progress, active, ended := animation_progress(f32(elapsed) - delay, max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
 		settled := paused || ended
 		if settled != a.settled {
@@ -501,8 +501,8 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
 		eased := ease(a.timing, local)
 		sa, sb := base, base
-		if a.value != nil do apply_value(&sa, p, a.value, parent, &initial)
-		if b.value != nil do apply_value(&sb, p, b.value, parent, &initial)
+		if a.value != nil do apply_specified(&sa, p, &a.value, parent, &initial, &ui.units)
+		if b.value != nil do apply_specified(&sb, p, &b.value, parent, &initial, &ui.units)
 		prop_incl(animated, p)
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(&sa, p)

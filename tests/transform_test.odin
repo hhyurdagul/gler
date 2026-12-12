@@ -160,3 +160,99 @@ transform_values_are_validated :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+@(private = "file")
+rot_xf :: proc(deg: f32) -> raster.Affine {
+	r := deg * math.PI / 180
+	return {math.cos(r), math.sin(r), -math.sin(r), math.cos(r), 0, 0}
+}
+
+@(private = "file")
+scale_xf :: proc(x, y: f32) -> raster.Affine {
+	return {x, 0, 0, y, 0, 0}
+}
+
+@(private = "file")
+skew_x_xf :: proc(deg: f32) -> raster.Affine {
+	return {1, 0, math.tan(deg * math.PI / 180), 1, 0, 0}
+}
+
+// A transition from `from` to `to` (unlike lists, so both go through
+// decomposed matrices), stopped `at` ms into 1000: the matrix it shows.
+@(private = "file")
+transition_matrix_at :: proc(from, to: string, at: i64) -> (m: [6]f32) {
+	ui := new_ui(fmt.tprintf("#b {{ width: 100px; height: 40px; transform: %s; transition: transform 1000ms linear }} #b.to {{ transform: %s }}", from, to))
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col())
+	b := sk.add(ui, root, sk.col(id = "b"))
+	sk.update(ui)
+	sk.set_class(ui, b, "to", true)
+	sk.update(ui)
+	sk.step_clock(ui, at)
+	sk.update(ui)
+	op := sk.computed_style(ui, b).transform.ops[0]
+	return op.v if op.kind == .Matrix else {}
+}
+
+// Decomposing a matrix and putting it back together gives the same matrix,
+// at both ends of a transition between unlike transform lists.
+@(test)
+transform_decomposition_round_trips :: proc(t: ^testing.T) {
+	Case :: struct {
+		css: string,
+		m:   raster.Affine,
+	}
+	cases := [?]Case {
+		{"rotate(90deg) skewX(45deg)", raster.affine_mul(rot_xf(90), skew_x_xf(45))},
+		{"scale(2, 1) rotate(30deg)", raster.affine_mul(scale_xf(2, 1), rot_xf(30))},
+		{"scale(-1, 2) rotate(20deg)", raster.affine_mul(scale_xf(-1, 2), rot_xf(20))},
+		{"skewX(30deg) scale(1.5, 0.5) rotate(-70deg)", raster.affine_mul(skew_x_xf(30), raster.affine_mul(scale_xf(1.5, 0.5), rot_xf(-70)))},
+		{"rotate(20deg) scale(0, 2)", raster.affine_mul(rot_xf(20), scale_xf(0, 2))},
+		{"rotate(20deg) scale(2, 0)", raster.affine_mul(rot_xf(20), scale_xf(2, 0))},
+		{"scale(0)", scale_xf(0, 0)},
+	}
+	end := raster.Affine{1, 0, 0, 1, 5, 7}
+	for c in cases {
+		m := transition_matrix_at(c.css, "matrix(1, 0, 0, 1, 5, 7)", 0)
+		testing.expectf(t, is_near(m, c.m, 1e-4), "%s at the start: %v, want %v", c.css, m, c.m)
+		// Almost at the end: the other list's matrix.
+		m = transition_matrix_at(c.css, "matrix(1, 0, 0, 1, 5, 7)", 999)
+		testing.expectf(t, is_near(m, end, 0.05), "%s near the end: %v, want %v", c.css, m, end)
+	}
+}
+
+@(private = "file")
+is_near :: proc(v: [6]f32, m: raster.Affine, tol: f32) -> bool {
+	w := [6]f32{m.a, m.b, m.c, m.d, m.e, m.f}
+	for k in 0 ..< 6 do if abs(v[k] - w[k]) > tol do return false
+	return true
+}
+
+// A collapsed scale has no remaining shape of its own: growing out of
+// scale(0) scales linearly, not with the square of the progress.
+@(test)
+transform_from_zero_scale_grows_linearly :: proc(t: ^testing.T) {
+	m := transition_matrix_at("scale(0)", "rotate(90deg)", 500)
+	h := 0.5 * f32(math.cos(math.PI / 4))
+	want := raster.Affine{h, h, -h, h, 0, 0}
+	testing.expectf(t, is_near(m, want, 1e-3), "halfway: %v, want %v", m, want)
+}
+
+@(test)
+transform_scale_percent_is_finite :: proc(t: ^testing.T) {
+	ui := new_ui(`#x { transform: scale(1e39%); scale: 1e39% }`)
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	root := sk.mount(ui, sk.col())
+	x := sk.add(ui, root, sk.col(id = "x"))
+	sk.update(ui)
+	s := sk.computed_style(ui, x)
+	op := s.transform.ops[0]
+	testing.expectf(t, finite(op.v[0]) && finite(op.v[1]), "transform scale: %v", op.v)
+	testing.expectf(t, finite(s.scale.x) && finite(s.scale.y), "scale: %v", s.scale)
+}
+
+@(private = "file")
+finite :: proc(x: f32) -> bool {
+	return !math.is_nan(x) && !math.is_inf(x)
+}

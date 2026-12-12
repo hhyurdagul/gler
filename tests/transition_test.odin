@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -246,4 +247,109 @@ transition_tick_restyles_only_the_transitioning_node :: proc(t: ^testing.T) {
 		testing.expectf(t, ui.nodes_styled == before && ui.cascades == cascades, "%s: %d node styles, %d cascades for one transition frame", rules, ui.nodes_styled - before, ui.cascades - cascades)
 		testing.expectf(t, abs(sk.computed_style(ui, fade).opacity - 0.75) < 1e-3, "a quarter of the way: %v", sk.computed_style(ui, fade).opacity)
 	}
+}
+
+@(private = "file")
+fade_in :: proc(css: string) -> (ui: ^sk.UI, node: sk.Node) {
+	ui = new_ui(css)
+	root := sk.mount(ui, sk.col())
+	node = sk.add(ui, root, sk.col(id = "b"))
+	sk.update(ui)
+	sk.set_class(ui, node, "on", true)
+	sk.update(ui)
+	return
+}
+
+// A time too long for an i64 (or the clock's sums) is capped, not wrapped
+// into a negative duration that never transitions.
+@(test)
+transition_times_and_steps_are_capped :: proc(t: ^testing.T) {
+	{
+		ui, b := fade_in(`#b { width: 10px; height: 10px; opacity: 0; transition: opacity 1e30s linear } #b.on { opacity: 1 }`)
+		defer sk.destroy(ui)
+		testing.expect_value(t, len(sk.style_errors(ui)), 0)
+		testing.expect_value(t, sk.transitions_running(ui, b), 1)
+	}
+	steps := []string{"steps(1e30)", "steps(2147483647, jump-both)", "steps(2147483647, jump-none)"}
+	for timing in steps {
+		ui, b := fade_in(fmt.tprintf(`#b {{ width: 10px; height: 10px; opacity: 0; transition: opacity 100ms {} }} #b.on {{ opacity: 1 }}`, timing))
+		defer sk.destroy(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", timing, sk.style_errors(ui))
+		sk.step_clock(ui, 50)
+		sk.update(ui)
+		o := sk.computed_style(ui, b).opacity
+		testing.expectf(t, abs(o - 0.5) < 0.01, "%s halfway: opacity %v", timing, o)
+	}
+}
+
+@(test)
+transition_easing_overshoot_is_finite_and_sizes_stay_positive :: proc(t: ^testing.T) {
+	{
+		ui, b := fade_in(`#b { width: 10px; height: 10px; outline-offset: 0; transition: outline-offset 100ms cubic-bezier(0, 1e39, 1, 1) } #b.on { outline-offset: 10px }`)
+		defer sk.destroy(ui)
+		testing.expect_value(t, len(sk.style_errors(ui)), 0)
+		sk.step_clock(ui, 50)
+		sk.update(ui)
+		o := sk.computed_style(ui, b).outline_offset
+		testing.expectf(t, !math.is_nan(o) && !math.is_inf(o), "outline-offset %v", o)
+	}
+	// A spring that dips far below its start would take sizes negative.
+	ui, b := fade_in(`
+#b { width: 10px; height: 10px; padding: 10px; row-gap: 10px; line-height: 10px; border: 10px solid #000;
+	transition: width 100ms cubic-bezier(0.25, -10, 0.25, 1), padding-left 100ms cubic-bezier(0.25, -10, 0.25, 1),
+	row-gap 100ms cubic-bezier(0.25, -10, 0.25, 1), border-left-width 100ms cubic-bezier(0.25, -10, 0.25, 1) }
+#b.on { width: 20px; padding-left: 20px; row-gap: 20px; border-left-width: 20px }
+`)
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	sk.step_clock(ui, 20)
+	sk.update(ui)
+	s := sk.computed_style(ui, b)
+	testing.expectf(t, s.width.value >= 0, "width %v", s.width)
+	testing.expectf(t, s.padding[3] >= 0, "padding-left %v", s.padding[3])
+	testing.expectf(t, s.gap[0] >= 0, "row-gap %v", s.gap[0])
+	testing.expectf(t, s.border_width[3] >= 0, "border-left-width %v", s.border_width[3])
+}
+
+@(test)
+easing_functions_need_commas_and_idents :: proc(t: ^testing.T) {
+	good := []string {
+		"cubic-bezier(0.1, 0.2, 0.3, 0.4)",
+		"cubic-bezier( 0.1 , 0.2 ,0.3, 1 )",
+		"steps(4, jump-end)",
+		"steps(3)",
+		"steps(2, start)",
+	}
+	bad := []string {
+		"cubic-bezier(0.1 0.2, 0.3, 0.4)",
+		"cubic-bezier(0.1 0.2 0.3 0.4)",
+		"cubic-bezier(0.1, 0.2, 0.3, 0.4,)",
+		"cubic-bezier(, 0.1, 0.2, 0.3, 0.4)",
+		"cubic-bezier(0.1,, 0.2, 0.3, 0.4)",
+		"steps(2 end)",
+		"steps(2, \"end\")",
+		"steps(2, 3)",
+		"steps(2,)",
+	}
+	for f in good {
+		ui := new_ui(fmt.tprintf("#x {{ transition-timing-function: %s; animation-timing-function: %s }}", f, f))
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", f, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+	for f in bad {
+		ui := new_ui(fmt.tprintf("#x {{ transition-timing-function: %s }}", f))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail", f)
+		sk.destroy(ui)
+	}
+}
+
+// A transition of a node that is gone does not keep the loop awake.
+@(test)
+transition_of_removed_node_wants_no_frame :: proc(t: ^testing.T) {
+	ui, b := fade_in(`#b { width: 10px; height: 10px; opacity: 0; transition: opacity 1s linear } #b.on { opacity: 1 }`)
+	defer sk.destroy(ui)
+	sk.run_clock(ui)
+	testing.expect(t, sk.anim_next_ms(ui) > 0)
+	sk.remove(ui, b)
+	testing.expect_value(t, sk.anim_next_ms(ui), -1)
 }

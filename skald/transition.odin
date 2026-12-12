@@ -362,7 +362,9 @@ parse_time :: proc(c: Component, name: string, negative_ok: bool) -> (i64, strin
 	case:      return 0, fmt.tprintf("unsupported time unit '%s' in '%s' (use ms or s)", c.tok.unit, name)
 	}
 	if ms < 0 && !negative_ok do return 0, fmt.tprintf("'%s' cannot be negative", name)
-	return i64(math.round(ms)), ""
+	// Limited like lengths: i64(1e30) is not defined, and a time this long
+	// would overflow the clock sums.
+	return i64(math.round(clamp(ms, -MAX_LENGTH, MAX_LENGTH))), ""
 }
 
 // An easing function; ok = false when `c` is not one (an error is set only
@@ -382,15 +384,30 @@ parse_timing :: proc(c: Component) -> (t: Timing, ok: bool, err: string) {
 		}
 		return {}, false, ""
 	case .Function:
+		// Arguments: values separated by single commas.
 		args := make([dynamic]css.Token, context.temp_allocator)
-		for a in c.args do if a.kind != .Whitespace && a.kind != .Comma do append(&args, a)
+		want_value := true
+		for a in c.args {
+			switch {
+			case a.kind == .Whitespace:
+			case a.kind == .Comma:
+				if want_value do return {}, false, fmt.tprintf("unexpected ',' in %s()", c.tok.text)
+				want_value = true
+			case !want_value:
+				return {}, false, fmt.tprintf("%s() takes values separated by commas", c.tok.text)
+			case:
+				append(&args, a)
+				want_value = false
+			}
+		}
+		if want_value && len(args) > 0 do return {}, false, fmt.tprintf("%s() ends with a comma", c.tok.text)
 		switch c.tok.text {
 		case "cubic-bezier":
 			if len(args) != 4 do return {}, false, "cubic-bezier() takes four numbers"
 			p: [4]f32
 			for a, k in args {
 				if a.kind != .Number do return {}, false, fmt.tprintf("unexpected %s in cubic-bezier()", css.token_string(a))
-				p[k] = f32(a.num)
+				p[k] = clamp_length(f32(a.num))
 			}
 			if p[0] < 0 || p[0] > 1 || p[2] < 0 || p[2] > 1 do return {}, false, "cubic-bezier() x values must be between 0 and 1"
 			return {kind = .Bezier, p = p}, true, ""
@@ -398,8 +415,9 @@ parse_timing :: proc(c: Component) -> (t: Timing, ok: bool, err: string) {
 			if len(args) < 1 || len(args) > 2 || args[0].kind != .Number || args[0].num != math.floor(args[0].num) || args[0].num < 1 {
 				return {}, false, "steps() takes a whole number of steps, then optionally jump-start, jump-end, jump-none, jump-both, start or end"
 			}
-			t = {kind = .Steps, steps = i32(args[0].num)}
+			t = {kind = .Steps, steps = i32(min(args[0].num, MAX_LENGTH))}
 			if len(args) == 2 {
+				if args[1].kind != .Ident do return {}, false, fmt.tprintf("unexpected %s in steps()", css.token_string(args[1]))
 				switch args[1].text {
 				case "jump-start", "start": t.jump = .Start
 				case "jump-end", "end":     t.jump = .End
@@ -663,6 +681,7 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 		return c
 	}
 	x := v[0]
+	nn := max(x, 0) // an easing that overshoots must not take a size below zero
 	#partial switch p {
 	case .Background_Color:  s.background = color(v)
 	case .Color:             s.color = color(v)
@@ -680,33 +699,33 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
 	case .Font_Size:         s.font_size = max(x, 0)
 	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
-	case .Width:             s.width = {x, unit}
-	case .Height:            s.height = {x, unit}
-	case .Min_Width:         s.min_width = {x, unit}
-	case .Min_Height:        s.min_height = {x, unit}
-	case .Max_Width:         s.max_width = {x, unit}
-	case .Max_Height:        s.max_height = {x, unit}
-	case .Flex_Basis:        s.flex_basis = {x, unit}
-	case .Line_Height:       s.line_height = {x, unit}
-	case .Padding_Top:       s.padding[0] = x
-	case .Padding_Right:     s.padding[1] = x
-	case .Padding_Bottom:    s.padding[2] = x
-	case .Padding_Left:      s.padding[3] = x
+	case .Width:             s.width = {nn, unit}
+	case .Height:            s.height = {nn, unit}
+	case .Min_Width:         s.min_width = {nn, unit}
+	case .Min_Height:        s.min_height = {nn, unit}
+	case .Max_Width:         s.max_width = {nn, unit}
+	case .Max_Height:        s.max_height = {nn, unit}
+	case .Flex_Basis:        s.flex_basis = {nn, unit}
+	case .Line_Height:       s.line_height = {nn, unit}
+	case .Padding_Top:       s.padding[0] = nn
+	case .Padding_Right:     s.padding[1] = nn
+	case .Padding_Bottom:    s.padding[2] = nn
+	case .Padding_Left:      s.padding[3] = nn
 	case .Margin_Top:        s.margin[0] = x
 	case .Margin_Right:      s.margin[1] = x
 	case .Margin_Bottom:     s.margin[2] = x
 	case .Margin_Left:       s.margin[3] = x
-	case .Row_Gap:           s.gap[0] = x
-	case .Column_Gap:        s.gap[1] = x
-	case .Border_Top_Width:  s.border_width[0] = x
-	case .Border_Right_Width: s.border_width[1] = x
-	case .Border_Bottom_Width: s.border_width[2] = x
-	case .Border_Left_Width: s.border_width[3] = x
+	case .Row_Gap:           s.gap[0] = nn
+	case .Column_Gap:        s.gap[1] = nn
+	case .Border_Top_Width:  s.border_width[0] = nn
+	case .Border_Right_Width: s.border_width[1] = nn
+	case .Border_Bottom_Width: s.border_width[2] = nn
+	case .Border_Left_Width: s.border_width[3] = nn
 	case .Border_Top_Left_Radius:     s.radius[0] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
 	case .Border_Top_Right_Radius:    s.radius[1] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
 	case .Border_Bottom_Right_Radius: s.radius[2] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
 	case .Border_Bottom_Left_Radius:  s.radius[3] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
-	case .Outline_Width:     s.outline_width = x
+	case .Outline_Width:     s.outline_width = nn
 	case .Outline_Offset:    s.outline_offset = x
 	case .Top:               s.inset[0] = {x, unit}
 	case .Right:             s.inset[1] = {x, unit}
@@ -752,7 +771,6 @@ drop_transition :: proc(ui: ^UI, k: int) {
 @(private)
 transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	n := &ui.nodes[i]
-	old := n.style
 	first := !n.styled
 	n.styled = true
 	if n.transitions == 0 && (first || s.transition_duration == 0 && s.transition_delay == 0) do return
@@ -762,6 +780,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		for k := len(ui.transitions) - 1; k >= 0; k -= 1 do if ui.transitions[k].node.index == i do drop_transition(ui, k)
 		return
 	}
+	old := n.style
 	now := clock_ms(ui)
 	for p in ANIMATABLE {
 		// An animation drives it: no transition (it would fight the animation).
@@ -945,7 +964,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	frame := frame_interval(ui)
 	next: i64 = frame if len(ui.smooth) > 0 else -1
-	for &r in ui.transitions do next = soonest(next, r.start - now if r.start > now else frame)
+	for &r in ui.transitions do if valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
 	for &a in ui.animations {
 		if a.settled || !valid(ui, a.node) do continue
 		wait := animation_wait_ms(ui, &a, now)

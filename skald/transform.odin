@@ -127,7 +127,7 @@ parse_transform_fn :: proc(c: Component) -> (op: Transform_Op, err: string) {
 // A scale factor: a number or a percentage.
 @(private)
 scale_number :: proc(c: Component, name: string) -> (f32, string) {
-	if c.tok.kind == .Percentage do return f32(c.tok.num) / 100, ""
+	if c.tok.kind == .Percentage do return clamp_length(f32(c.tok.num / 100)), ""
 	return parse_number(c, name, min(f32), max(f32))
 }
 
@@ -380,7 +380,9 @@ anim_matrix :: proc(v: Anim_Vec, ops: u64) -> (m: Affine, ok: bool) {
 }
 
 // CSS 2D decomposition: translate x y, scale x y, angle (deg), then the
-// remaining 2x2 (m11 m12 m21 m22).
+// remaining 2x2 (m11 m12 m21 m22): the matrix is `recompose`d as
+// translate · rotate(angle) · remaining · scale. (m11 m12) and (m21 m22) are
+// the matrix's first and second column, as in `Affine`.
 @(private)
 decompose :: proc(m: Affine) -> (d: Anim_Vec) {
 	r0, r1 := [2]f32{m.a, m.b}, [2]f32{m.c, m.d}
@@ -391,12 +393,20 @@ decompose :: proc(m: Affine) -> (d: Anim_Vec) {
 	}
 	if sx != 0 do r0 /= sx
 	if sy != 0 do r1 /= sy
+	// A collapsed axis has no direction of its own: complete the frame so
+	// the remaining matrix stays a rotation-free unit one (instead of a zero
+	// column that would square the scale while interpolating).
+	switch {
+	case sx == 0 && sy == 0: r0, r1 = {1, 0}, {0, 1}
+	case sx == 0:            r0 = {r1.y, -r1.x}
+	case sy == 0:            r1 = {-r0.y, r0.x}
+	}
 	angle := math.atan2(r0.y, r0.x)
 	if angle != 0 {
-		sn, cs := -r0.y, r0.x
-		m11, m12, m21, m22 := r0.x, r0.y, r1.x, r1.y
-		r0 = {cs * m11 + sn * m21, cs * m12 + sn * m22}
-		r1 = {-sn * m11 + cs * m21, -sn * m12 + cs * m22}
+		// Remaining = rotate(-angle) · [r0 r1] (left-multiplied: rotate comes first in `recompose`).
+		cs, sn := r0.x, r0.y
+		r0 = {cs * r0.x + sn * r0.y, -sn * r0.x + cs * r0.y}
+		r1 = {cs * r1.x + sn * r1.y, -sn * r1.x + cs * r1.y}
 	}
 	d[0], d[1], d[2], d[3], d[4] = m.e, m.f, sx, sy, angle * 180 / f32(math.PI)
 	d[5], d[6], d[7], d[8] = r0.x, r0.y, r1.x, r1.y

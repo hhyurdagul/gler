@@ -348,8 +348,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `text-overflow` | `clip` \| `ellipsis` | On a box with `overflow` other than `visible` (which also clips its own text): a line wider than the content box is cut at its edge, or with `ellipsis` at the last grapheme that leaves room for "…" (the line then starts at the left). Use with `white-space: pre` for one-line labels. `check` does not report ellipsized text as cut off |
 | `transition` | items `[property \| all \| none] [duration] [easing] [delay]`, comma-separated | Shorthand for the four below (see Transitions) |
 | `transition-property` | `all` \| `none` \| property names, comma-separated | Which properties animate; a shorthand name covers its longhands (initial `all`) |
-| `transition-duration`, `transition-delay` | times (`200ms`, `0.2s`), comma-separated; a delay may be negative | Initial `0s` |
-| `transition-timing-function` | `linear` `ease` `ease-in` `ease-out` `ease-in-out` `step-start` `step-end` `cubic-bezier(x1, y1, x2, y2)` `steps(n[, jump-start \| jump-end \| jump-none \| jump-both \| start \| end])`, comma-separated | Initial `ease` |
+| `transition-duration`, `transition-delay` | times (`200ms`, `0.2s`), comma-separated; a delay may be negative | Initial `0s`. Times are capped at about 9 hours (33554431 ms) |
+| `transition-timing-function` | `linear` `ease` `ease-in` `ease-out` `ease-in-out` `step-start` `step-end` `cubic-bezier(x1, y1, x2, y2)` `steps(n[, jump-start \| jump-end \| jump-none \| jump-both \| start \| end])`, comma-separated | Initial `ease`. Arguments are separated by commas (`steps(2 end)` is an error); `cubic-bezier` y values and the step count are capped like lengths. An easing that overshoots never takes a size (`width`, `padding`, `gap`, `border-width`, ...) below 0 |
 
 ## Layout model
 
@@ -580,14 +580,14 @@ the `animation-*` properties, not inherited, comma-separated like
 | `animation-name` | `none` \| names | An animation starts when its name appears in the list and stops when it leaves (or the node or an ancestor gets `display: none`: nothing runs, and costs no frames, in a hidden subtree, and the animation starts over when it is shown); a slot whose name changes starts over |
 | `animation-duration`, `animation-delay` | times | Delay may be negative (starts part way) |
 | `animation-timing-function` | easing functions | Applies between each pair of keyframes; a keyframe's own `animation-timing-function` overrides it from that keyframe on |
-| `animation-iteration-count` | `infinite` \| number ≥ 0 | Fractions stop part way |
+| `animation-iteration-count` | `infinite` \| number ≥ 0 | Fractions stop part way. An endless animation with a zero duration is over at once (at its last keyframe with `forwards` or `both`) |
 | `animation-direction` | `normal` `reverse` `alternate` `alternate-reverse` | |
 | `animation-fill-mode` | `none` `forwards` `backwards` `both` | Whether the first keyframe holds during the delay, the last after the end |
 | `animation-play-state` | `running` `paused` | Paused time does not count |
 
 Keyframes without a 0% or 100% use the property's underlying value there;
 the last keyframe at the same offset wins per property, and the last
-`@keyframes` with a name wins. Properties that transition interpolate the
+`@keyframes` with a name wins. `rem` and viewport units in keyframes resolve as in rules. Properties that transition interpolate the
 same way (transform lists included); the others flip half way between two
 keyframes. Later animations in the list override earlier ones; animated
 values are inherited and lay out like any other (an animated width

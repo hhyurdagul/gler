@@ -264,3 +264,48 @@ animation_tick_restyles_only_the_animated_node :: proc(t: ^testing.T) {
 		testing.expect(t, near(opacity(ui, "spin"), 0.25))
 	}
 }
+
+// rem and viewport units inside @keyframes resolve like they do in rules.
+@(test)
+keyframes_resolve_rem_and_viewport_units :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes size { from { width: 10rem; font-size: 2rem; margin-left: 25vw } to { width: 10rem; font-size: 2rem; margin-left: 25vw } }
+@keyframes move { from { transform: translateX(50vw) } to { transform: translateX(50vw) } }
+:root { font-size: 20px }
+#a { height: 10px; animation: size 100ms linear forwards }
+#b { width: 10px; height: 10px; animation: move 100ms linear forwards }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	a := sk.computed_style(ui, sk.find(ui, "a"))
+	testing.expect_value(t, a.width, sk.Length{200, .Px})
+	testing.expect_value(t, a.font_size, 40)
+	testing.expect_value(t, a.margin[3], 100)
+	b := sk.computed_style(ui, sk.find(ui, "b"))
+	testing.expect_value(t, b.transform.ops[0].v[0], 200)
+	testing.expect_value(t, b.transform.ops[0].units[0], sk.Length_Unit.Px)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).width, sk.Length{200, .Px})
+}
+
+// An endless animation with no duration is over at once, at its end state.
+@(test)
+zero_duration_infinite_animation_ends_at_100_percent :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes grow { from { margin-left: 10px } to { margin-left: 50px } }
+#a { animation: grow 0s infinite forwards }
+#b { margin-left: 3px; animation: grow 0s infinite }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+	sk.update(ui)
+	sk.step_clock(ui, 10)
+	sk.update(ui)
+	margin :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.computed_style(ui, sk.find(ui, id)).margin[3]}
+	testing.expect_value(t, margin(ui, "a"), 50) // forwards: the last keyframe
+	testing.expect_value(t, margin(ui, "b"), 3) // no fill: nothing
+	testing.expect_value(t, sk.animations_running(ui, sk.find(ui, "a")), 0)
+}
