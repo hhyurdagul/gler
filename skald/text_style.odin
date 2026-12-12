@@ -135,12 +135,7 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 	}
 	if k >= len(comps) do return "'font' needs a family after the size"
 	// The family: the tokens from that component on.
-	start := len(toks)
-	for t, j in toks do if t.pos == comps[k].tok.pos {
-		start = j
-		break
-	}
-	if err = parse_font_family(ui, toks[start:], out); err != "" do return err
+	if err = parse_font_family(ui, toks[comps[k].at:], out); err != "" do return err
 	append(out, Prop_Value{.Font_Style, style}, Prop_Value{.Font_Weight, weight}, Prop_Value{.Font_Size, size},
 		Prop_Value{.Line_Height, line_height}, Prop_Value{.Font_Variant_Numeric, NORMAL}, Prop_Value{.Font_Stretch, stretch},
 		Prop_Value{.Font_Variant_Ligatures, NORMAL}, Prop_Value{.Font_Variant_Caps, Keyword(caps)},
@@ -182,6 +177,13 @@ is_angle_unit :: proc(unit: string) -> bool {
 	return false
 }
 
+// `degrees` limited to ±MAX_LENGTH, as lengths are: sin and cos of an
+// infinity are NaN.
+@(private)
+clamp_angle :: proc(degrees: f64) -> f32 {
+	return f32(clamp(degrees, -MAX_LENGTH, MAX_LENGTH))
+}
+
 // An angle in degrees (deg, grad, rad, turn; a bare 0).
 @(private)
 parse_angle :: proc(c: Component, name: string) -> (f32, string) {
@@ -191,10 +193,10 @@ parse_angle :: proc(c: Component, name: string) -> (f32, string) {
 		if t.num == 0 do return 0, ""
 	case .Dimension:
 		switch t.unit {
-		case "deg":  return f32(t.num), ""
-		case "grad": return f32(t.num * 0.9), ""
-		case "rad":  return f32(t.num * 180 / math.PI), ""
-		case "turn": return f32(t.num * 360), ""
+		case "deg":  return clamp_angle(t.num), ""
+		case "grad": return clamp_angle(t.num * 0.9), ""
+		case "rad":  return clamp_angle(t.num * 180 / math.PI), ""
+		case "turn": return clamp_angle(t.num * 360), ""
 		}
 	}
 	return 0, fmt.tprintf("invalid angle %s in '%s' (use deg, rad, grad or turn)", css.token_string(t), name)
@@ -262,7 +264,7 @@ parse_thickness :: proc(c: Component, name: string) -> (Value, string) {
 	if c.tok.kind == .Ident && c.tok.text == "from-font" do return Length{1, .Auto}, ""
 	if c.tok.kind == .Percentage {
 		if c.tok.num < 0 do return nil, fmt.tprintf("negative value in '%s'", name)
-		return Length{f32(c.tok.num) / 100, .Em}, ""
+		return Length{clamp_length(f32(c.tok.num) / 100), .Em}, ""
 	}
 	l, err := parse_length(c, name, {})
 	return l, err
@@ -510,7 +512,7 @@ parse_font_feature_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]
 			switch {
 			case c.kind == .Ident && c.text == "on":  value = 1
 			case c.kind == .Ident && c.text == "off": value = 0
-			case c.kind == .Number && c.num >= 0 && c.num == f64(i64(c.num)) && c.num < 65536: value = i32(c.num)
+			case c.kind == .Number && is_integer(c.num, 0, 65535): value = i32(c.num)
 			case: return fmt.tprintf("invalid value %s for a feature in '%s' (on, off or a non-negative integer)", css.token_string(c), name)
 			}
 		}

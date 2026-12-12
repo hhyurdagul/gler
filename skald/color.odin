@@ -26,6 +26,17 @@ Channel :: struct {
 	kind: Channel_Kind,
 }
 
+// The largest magnitude a color component takes: past it the conversions
+// (cubes, products, sums of infinities) would overflow to NaN, and every
+// color that large clips to the same channel anyway.
+@(private)
+COLOR_CHANNEL_MAX :: 1e12
+
+@(private)
+clamp_channel :: proc(v: f64) -> f64 {
+	return clamp(v, -COLOR_CHANNEL_MAX, COLOR_CHANNEL_MAX) if v == v else 0
+}
+
 // The three channels and the alpha of a color function, in either the
 // legacy comma syntax (when `legacy_ok`) or the space syntax with `/ alpha`.
 @(private)
@@ -52,10 +63,10 @@ read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [
 				continue
 			}
 		case .Number:
-			append(&vals, Channel{t.num, .Number})
+			append(&vals, Channel{clamp_channel(t.num), .Number})
 			continue
 		case .Percentage:
-			append(&vals, Channel{t.num, .Percent})
+			append(&vals, Channel{clamp_channel(t.num), .Percent})
 			continue
 		case .Dimension:
 			a, aerr := parse_angle(c, fn)
@@ -150,7 +161,7 @@ parse_color_function :: proc(c: Component) -> (Value, string) {
 		} else {
 			h: f64
 			h, e3 = hue(ch[2], fn)
-			x, y = polar_to_ab(x, h)
+			x, y = polar_to_ab(max(x, 0), h) // a negative chroma is 0
 		}
 		if e := first_error(e1, e2, e3); e != "" do return nil, e
 		rgb = gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50({l, x, y}))))
@@ -164,7 +175,7 @@ parse_color_function :: proc(c: Component) -> (Value, string) {
 		} else {
 			h: f64
 			h, e3 = hue(ch[2], fn)
-			x, y = polar_to_ab(x, h)
+			x, y = polar_to_ab(max(x, 0), h)
 		}
 		if e := first_error(e1, e2, e3); e != "" do return nil, e
 		rgb = gamma(oklab_to_linear({l, x, y}))
@@ -214,6 +225,7 @@ color_mix :: proc(comps: []Component) -> (Value, string) {
 	if len(head) < 2 || head[0].tok.kind != .Ident || head[0].tok.text != "in" || head[1].tok.kind != .Ident do return nil, "'color-mix()' starts with 'in <color space>'"
 	space := strings.to_lower(head[1].tok.text, context.temp_allocator)
 	method := "shorter"
+	have_method := len(head) == 4
 	if len(head) == 4 && head[3].tok.kind == .Ident && head[3].tok.text == "hue" && head[2].tok.kind == .Ident {
 		method = head[2].tok.text
 		switch method {
@@ -253,31 +265,38 @@ color_mix :: proc(comps: []Component) -> (Value, string) {
 	if sum == 0 do return nil, "the percentages in 'color-mix()' add up to 0%"
 	t := pct[1] / sum
 	alpha_scale := min(sum, 100) / 100
-	// To the space (premultiplied), mix, and back.
-	polar := 2 // index of the hue channel, -1 when none
-	to_space :: proc(c: Color, space: string) -> (v: [3]f64, alpha: f64, polar: int, ok: bool) {
+	// To the space (premultiplied), mix, and back. A hue is powerless when
+	// the color is achromatic there (gray, white, black, `transparent`): it
+	// takes the other color's hue instead of dragging the mix around the wheel.
+	to_space :: proc(c: Color, space: string) -> (v: [3]f64, alpha: f64, polar: int, powerless, ok: bool) {
 		rgb := [3]f64{f64(c[0]) / 255, f64(c[1]) / 255, f64(c[2]) / 255}
 		alpha = f64(c[3]) / 255
 		polar = -1
 		switch space {
 		case "srgb":                   v = rgb
 		case "srgb-linear":            v = linear(rgb)
+		case "display-p3":             v = gamma(xyz_to_p3(linear_to_xyz(linear(rgb))))
 		case "xyz", "xyz-d65":         v = linear_to_xyz(linear(rgb))
 		case "xyz-d50":                v = d65_to_d50(linear_to_xyz(linear(rgb)))
 		case "lab":                    v = xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))
-		case "lch":                    v, polar = to_polar(xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))), 2
+		case "lch":
+			v, polar = to_polar(xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))), 2
+			powerless = v[1] < ACHROMATIC_LCH
 		case "oklab":                  v = linear_to_oklab(linear(rgb))
-		case "oklch":                  v, polar = to_polar(linear_to_oklab(linear(rgb))), 2
-		case "hsl":                    v, polar = rgb_to_hsl(rgb), 0
-		case "hwb":                    v, polar = rgb_to_hwb(rgb), 0
-		case:                          return {}, 0, -1, false
+		case "oklch":
+			v, polar = to_polar(linear_to_oklab(linear(rgb))), 2
+			powerless = v[1] < ACHROMATIC_OKLCH
+		case "hsl":                    v, polar, powerless = rgb_to_hsl(rgb), 0, rgb[0] == rgb[1] && rgb[1] == rgb[2]
+		case "hwb":                    v, polar, powerless = rgb_to_hwb(rgb), 0, rgb[0] == rgb[1] && rgb[1] == rgb[2]
+		case:                          return {}, 0, -1, false, false
 		}
-		return v, alpha, polar, true
+		return v, alpha, polar, powerless, true
 	}
 	from_space :: proc(v: [3]f64, space: string) -> [3]f64 {
 		switch space {
 		case "srgb":           return v
 		case "srgb-linear":    return gamma(v)
+		case "display-p3":     return gamma(xyz_to_linear(mat3(P3_TO_XYZ, linear(v))))
 		case "xyz", "xyz-d65": return gamma(xyz_to_linear(v))
 		case "xyz-d50":        return gamma(xyz_to_linear(d50_to_d65(v)))
 		case "lab":            return gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(v))))
@@ -289,12 +308,16 @@ color_mix :: proc(comps: []Component) -> (Value, string) {
 		}
 		return v
 	}
-	a, aa, pa, oka := to_space(cols[0], space)
-	b, ab, _, _ := to_space(cols[1], space)
+	a, aa, pa, a_powerless, oka := to_space(cols[0], space)
+	b, ab, _, b_powerless, _ := to_space(cols[1], space)
 	if !oka do return nil, fmt.tprintf("unsupported color space '%s' in 'color-mix()'", head[1].tok.text)
-	polar = pa
+	polar := pa
+	if polar < 0 && have_method do return nil, fmt.tprintf("'%s hue' in 'color-mix()' needs a polar color space (hsl, hwb, lch, oklch), not '%s'", method, space)
 	if polar >= 0 {
 		h0, h1 := a[polar], b[polar]
+		// A powerless hue takes the other color's.
+		if a_powerless do h0 = h1
+		if b_powerless do h1 = h0
 		d := h1 - h0
 		switch method {
 		case "shorter":
@@ -344,6 +367,8 @@ D65_TO_D50 :: M3{{1.0479297925449969, 0.022946870601609652, -0.05019226628920524
 @(private)
 P3_TO_XYZ :: M3{{0.4865709486482162, 0.26566769316909306, 0.1982172852343625}, {0.2289745640697488, 0.6917385218365064, 0.079286914093745}, {0, 0.04511338185890264, 1.043944368900976}}
 @(private)
+XYZ_TO_P3 :: M3{{2.493496911941425, -0.9313836179191238, -0.40271078445071684}, {-0.8294889695615747, 1.762664060318346, 0.023624685841943584}, {0.03584583024378436, -0.07617238926804178, 0.9568845240076872}}
+@(private)
 OKLAB_TO_LMS :: M3{{1, 0.3963377773761749, 0.2158037573099136}, {1, -0.1055613458156586, -0.0638541728258133}, {1, -0.0894841775298119, -1.2914855480194092}}
 @(private)
 LMS_TO_XYZ :: M3{{1.2268798758459243, -0.5578149944602171, 0.2813910456659647}, {-0.0405757452148008, 1.1122868032803170, -0.0717110580655164}, {-0.0763729366746601, -0.4214933324022432, 1.5869240198367816}}
@@ -376,6 +401,16 @@ gamma :: proc(c: [3]f64) -> (out: [3]f64) {
 @(private) xyz_to_linear :: proc(v: [3]f64) -> [3]f64 {return mat3(XYZ_TO_LINEAR, v)}
 @(private) d50_to_d65 :: proc(v: [3]f64) -> [3]f64 {return mat3(D50_TO_D65, v)}
 @(private) d65_to_d50 :: proc(v: [3]f64) -> [3]f64 {return mat3(D65_TO_D50, v)}
+
+@(private) xyz_to_p3 :: proc(v: [3]f64) -> [3]f64 {return mat3(XYZ_TO_P3, v)}
+
+// The chroma below which a hue is powerless: far above what converting a
+// gray from 8-bit sRGB leaves (1e-8 in oklch, 1e-13 in lch), far below the
+// chroma of the least colorful non-gray (0.0015 in oklch, 0.2 in lch).
+@(private)
+ACHROMATIC_OKLCH :: 1e-4
+@(private)
+ACHROMATIC_LCH :: 1e-2
 
 @(private)
 KAPPA :: 24389.0 / 27.0
@@ -489,7 +524,10 @@ rgb_to_hwb :: proc(rgb: [3]f64) -> [3]f64 {
 @(private)
 to_color :: proc(rgb: [3]f64, alpha: f64) -> Color {
 	c: Color
-	for k in 0 ..< 3 do c[k] = u8(math.round(clamp(rgb[k], 0, 1) * 255))
-	c[3] = u8(math.round(clamp(alpha, 0, 1) * 255))
+	to_u8 :: proc(v: f64) -> u8 {
+		return u8(math.round(clamp(v, 0, 1) * 255)) if v == v else 0
+	}
+	for k in 0 ..< 3 do c[k] = to_u8(rgb[k])
+	c[3] = to_u8(alpha)
 	return c
 }

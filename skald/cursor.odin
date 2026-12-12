@@ -60,7 +60,7 @@ parse_cursor :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 			for a in 0 ..< 2 {
 				t := item[1 + a].tok
 				if t.kind != .Number || t.num < 0 do return "a cursor hotspot is two non-negative numbers (image pixels): url(...) x y"
-				images[k].hotspot[a] = f32(t.num)
+				images[k].hotspot[a] = clamp_length(f32(t.num))
 			}
 		case:
 			return "a cursor image is url(...) or url(...) x y"

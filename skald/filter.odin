@@ -76,8 +76,8 @@ parse_filter_fn :: proc(c: Component) -> (op: Filter_Spec, err: string) {
 		if len(args) == 1 {
 			a := args[0]
 			#partial switch a.tok.kind {
-			case .Number:     op.amount = f32(a.tok.num)
-			case .Percentage: op.amount = f32(a.tok.num) / 100
+			case .Number:     op.amount = clamp_length(f32(a.tok.num))
+			case .Percentage: op.amount = clamp_length(f32(a.tok.num)) / 100
 			case:             return {}, fmt.tprintf("invalid value %s in '%s()' (expected a number or percentage)", css.token_string(a.tok), fn)
 			}
 			if op.amount < 0 do return {}, fmt.tprintf("negative value in '%s()'", fn)

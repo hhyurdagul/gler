@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import css "css"
 
@@ -226,7 +227,7 @@ parse_counters :: proc(ui: ^UI, prop: Prop, name: string, comps: []Component, de
 		e := Counter_Entry{t.text, default}
 		if k + 1 < len(comps) && comps[k + 1].tok.kind == .Number {
 			n := comps[k + 1].tok.num
-			if n != f64(i64(n)) do return fmt.tprintf("'%s' takes integers", name)
+			if n != math.floor(n) do return fmt.tprintf("'%s' takes integers", name) // an infinity is not one's whole
 			e.value = i32(clamp(n, f64(min(i32)), f64(max(i32))))
 			k += 1
 		}

@@ -262,7 +262,7 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 		}
 		if !digits do return 0, false
 		v, ok := strconv.parse_f32(d[start:i^])
-		return v, ok
+		return clamp_length(v), ok // like any length: an infinity or NaN breaks the arcs and edges
 	}
 	flag :: proc(d: string, i: ^int) -> (bool, bool) {
 		skip(d, i)
@@ -398,43 +398,46 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 @(private)
 arc :: proc(out: ^[dynamic][4]f32, a, b: [2]f32, rx_in, ry_in, rotation: f32, large, sweep: bool) {
 	if a == b do return
-	rx, ry := rx_in, ry_in
-	if rx == 0 || ry == 0 {
+	if rx_in == 0 || ry_in == 0 {
 		append(out, [4]f32{a.x, a.y, b.x, b.y})
 		return
 	}
-	phi := rotation * math.PI / 180
+	// In f64: the squares and products of coordinates up to MAX_LENGTH
+	// overflow f32.
+	phi := f64(rotation) * math.PI / 180
 	cs, sn := math.cos(phi), math.sin(phi)
-	h := (a - b) / 2
+	h := [2]f64{f64(a.x - b.x) / 2, f64(a.y - b.y) / 2}
 	x1 := cs * h.x + sn * h.y
 	y1 := -sn * h.x + cs * h.y
+	rx, ry := f64(rx_in), f64(ry_in)
 	lambda := (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
 	if lambda > 1 {
 		rx *= math.sqrt(lambda)
 		ry *= math.sqrt(lambda)
 	}
-	num := rx * rx * ry * ry - rx * rx * y1 * y1 - ry * ry * x1 * x1
-	den := rx * rx * y1 * y1 + ry * ry * x1 * x1
-	k := math.sqrt(max(0, num / den)) if den > 0 else 0
+	// The center offset's scale: sqrt(1 / lambda - 1) for the radii as scaled
+	// (0 when they were just grown to fit).
+	k := 0.0
+	if lam := (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry); lam > 0 do k = math.sqrt(max(0, 1 / lam - 1))
 	if large == sweep do k = -k
 	cx1, cy1 := k * rx * y1 / ry, -k * ry * x1 / rx
-	m := (a + b) / 2
-	c := [2]f32{cs * cx1 - sn * cy1 + m.x, sn * cx1 + cs * cy1 + m.y}
-	angle :: proc(u, v: [2]f32) -> f32 {
+	m := [2]f64{f64(a.x + b.x) / 2, f64(a.y + b.y) / 2}
+	c := [2]f64{cs * cx1 - sn * cy1 + m.x, sn * cx1 + cs * cy1 + m.y}
+	angle :: proc(u, v: [2]f64) -> f64 {
 		return math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y)
 	}
-	u := [2]f32{(x1 - cx1) / rx, (y1 - cy1) / ry}
-	w := [2]f32{(-x1 - cx1) / rx, (-y1 - cy1) / ry}
+	u := [2]f64{(x1 - cx1) / rx, (y1 - cy1) / ry}
+	w := [2]f64{(-x1 - cx1) / rx, (-y1 - cy1) / ry}
 	t0 := angle({1, 0}, u)
 	dt := angle(u, w)
 	if !sweep && dt > 0 do dt -= 2 * math.PI
 	if sweep && dt < 0 do dt += 2 * math.PI
-	steps := max(4, int(math.ceil(abs(dt) / (math.PI / 16))))
+	steps := max(4, int(math.ceil(abs(dt) / (math.PI / 16)))) // |dt| <= 2 pi
 	prev := a
 	for s in 1 ..= steps {
-		t := t0 + dt * f32(s) / f32(steps)
+		t := t0 + dt * f64(s) / f64(steps)
 		ex, ey := rx * math.cos(t), ry * math.sin(t)
-		p := [2]f32{cs * ex - sn * ey + c.x, sn * ex + cs * ey + c.y} if s < steps else b
+		p := [2]f32{f32(cs * ex - sn * ey + c.x), f32(sn * ex + cs * ey + c.y)} if s < steps else b
 		append(out, [4]f32{prev.x, prev.y, p.x, p.y})
 		prev = p
 	}
@@ -478,8 +481,11 @@ clip_geometry :: proc(ui: ^UI, i: u32) -> (r: Rect, radii: raster.Radii, edges: 
 			box.x + box.w * sh.at[0].pct / 100 + bg_px(ui, sh.at[0].len, fs, box.w),
 			box.y + box.h * sh.at[1].pct / 100 + bg_px(ui, sh.at[1].len, fs, box.h),
 		}
-		near := [2]f32{min(c.x - box.x, box.x + box.w - c.x), min(c.y - box.y, box.y + box.h - c.y)}
-		far := [2]f32{max(c.x - box.x, box.x + box.w - c.x), max(c.y - box.y, box.y + box.h - c.y)}
+		// Distances to the sides' lines (the center may be outside the box).
+		dx := [2]f32{abs(c.x - box.x), abs(box.x + box.w - c.x)}
+		dy := [2]f32{abs(c.y - box.y), abs(box.y + box.h - c.y)}
+		near := [2]f32{min(dx[0], dx[1]), min(dy[0], dy[1])}
+		far := [2]f32{max(dx[0], dx[1]), max(dy[0], dy[1])}
 		rad: [2]f32
 		for axis in 0 ..< 2 {
 			l := sh.v[axis]

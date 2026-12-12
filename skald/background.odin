@@ -326,14 +326,19 @@ Bg_Layer :: struct {
 	origin:     Bg_Box,
 	clip:       Bg_Box,
 	attachment: Bg_Attachment,
+	mode:       u8, // a mask layer's Mask_Mode
+	op:         u8, // a mask layer's Mask_Op
 }
 
 // One layer of the shorthand: `<image> || <position> [/ <size>] ||
-// <repeat> || <attachment> || <box> [<box>]`, and a color in the last.
+// <repeat> || <attachment> || <box> [<box>]`, and a color in the last. A
+// `mask` layer (`mask`) has no attachment or color but a mode and a
+// compositing operator, a `no-clip`, and boxes that default to the border box.
 @(private)
-parse_bg_layer :: proc(item: []Component, last: bool) -> (layer: Bg_Layer, color: Value, err: string) {
+parse_bg_layer :: proc(item: []Component, last: bool, mask := false) -> (layer: Bg_Layer, color: Value, err: string) {
 	layer.origin, layer.clip = .Padding_Box, .Border_Box
-	have: bit_set[enum {Image, Position, Repeat, Attachment, Color}]
+	if mask do layer.origin = .Border_Box
+	have: bit_set[enum {Image, Position, Repeat, Attachment, Color, Mode, Op, No_Clip}]
 	boxes := 0
 	is_pos :: proc(c: Component) -> bool {
 		#partial switch c.tok.kind {
@@ -374,6 +379,30 @@ parse_bg_layer :: proc(item: []Component, last: bool) -> (layer: Bg_Layer, color
 				i += n
 				continue
 			}
+			if mask {
+				if v, ok := keyword_in(MASK_MODE_OPTIONS, t.text); ok {
+					if .Mode in have do return {}, nil, "'mask' takes one mode per layer"
+					layer.mode = v
+					have += {.Mode}
+					i += 1
+					continue
+				}
+				if v, ok := keyword_in(MASK_OP_OPTIONS, t.text); ok {
+					if .Op in have do return {}, nil, "'mask' takes one compositing operator per layer"
+					layer.op = v
+					have += {.Op}
+					i += 1
+					continue
+				}
+				if t.text == "no-clip" {
+					if .No_Clip in have || boxes > 1 do return {}, nil, "'mask' takes at most one 'no-clip' with one box"
+					layer.clip = .No_Clip
+					have += {.No_Clip}
+					i += 1
+					continue
+				}
+				if t.text == "scroll" || t.text == "fixed" do return {}, nil, fmt.tprintf("'%s' is not a mask value", t.text)
+			}
 			if v, ok := keyword_in(BG_ATTACHMENT_OPTIONS, t.text); ok {
 				if .Attachment in have do return {}, nil, "'background' takes one attachment per layer"
 				layer.attachment = Bg_Attachment(v)
@@ -382,10 +411,13 @@ parse_bg_layer :: proc(item: []Component, last: bool) -> (layer: Bg_Layer, color
 				continue
 			}
 			if t.text == "local" do return {}, nil, "'background-attachment: local' is not supported (use scroll or fixed)"
-			if v, ok := keyword_in(BG_BOX_OPTIONS, t.text); ok {
+			if v, ok := keyword_in(MASK_BOX_OPTIONS if mask else BG_BOX_OPTIONS, t.text); ok {
 				switch boxes {
-				case 0: layer.origin, layer.clip = Bg_Box(v), Bg_Box(v)
-				case 1: layer.clip = Bg_Box(v)
+				case 0:
+					layer.origin = Bg_Box(v)
+					if .No_Clip not_in have do layer.clip = Bg_Box(v)
+				case 1: if .No_Clip in have do return {}, nil, "'mask' takes at most one box next to 'no-clip'"
+					layer.clip = Bg_Box(v)
 				case:   return {}, nil, "'background' takes at most two boxes per layer"
 				}
 				boxes += 1
@@ -532,7 +564,7 @@ parse_gradient :: proc(c: Component, kind: Bg_Image_Kind, repeating: bool) -> (i
 @(private)
 stop_position :: proc(c: Component, kind: Bg_Image_Kind) -> (Length, bool) {
 	if kind == .Conic {
-		if c.tok.kind == .Percentage do return {f32(c.tok.num), .Percent}, true
+		if c.tok.kind == .Percentage do return {clamp_length(f32(c.tok.num)), .Percent}, true
 		a, err := parse_angle(c, "conic-gradient")
 		if err != "" do return {}, false
 		return {a / 360 * 100, .Percent}, true
@@ -714,7 +746,7 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 		return {}
 	}
 	length :: proc(c: Component, name: string) -> (Bg_Offset, string) {
-		if c.tok.kind == .Percentage do return {f32(c.tok.num), {}}, ""
+		if c.tok.kind == .Percentage do return {clamp_length(f32(c.tok.num)), {}}, ""
 		l, err := parse_length(c, name, {.Negative})
 		return {0, l}, err
 	}
@@ -904,12 +936,14 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, k: int, r: Rect, radii: ras
 		if rep[axis] != .Round do continue
 		span := area.w if axis == 0 else area.h
 		n := max(1, math.round(span / tile[axis]))
+		if math.is_inf(n) do continue // a tile too small to count
 		f := span / n / tile[axis]
 		tile[axis] *= f
 		other := 1 - axis
 		other_auto := sz.kind == .Lengths && (sz.h if axis == 0 else sz.w).unit == .Auto
 		if rep[other] != .Round && other_auto do tile[other] *= f
 	}
+	if tile.x <= 0 || tile.y <= 0 do return // rounded down to nothing (an empty area)
 	pos := list_at(bg_positions(ui, s.bg_position), k)
 	origin := [2]f32{
 		area.x + (area.w - tile.x) * pos[0].pct / 100 + bg_px(ui, pos[0].len, s.font_size, area.w - tile.x),
@@ -922,14 +956,15 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, k: int, r: Rect, radii: ras
 	for axis in 0 ..< 2 {
 		if rep[axis] != .Space do continue
 		span := area.w if axis == 0 else area.h
-		n := int(math.floor(span / tile[axis]))
-		if n >= 2 {
+		fit := math.floor(span / tile[axis])
+		if fit > 4096 do return // a pattern too fine to draw tile by tile
+		if n := int(fit); n >= 2 {
 			counts[axis] = n
 			step[axis] = tile[axis] + (span - f32(n) * tile[axis]) / f32(n - 1)
 			origin[axis] = area.x if axis == 0 else area.y
 		}
 	}
-	if counts[0] * counts[1] > 4096 do return // a pattern too fine to draw tile by tile
+	if counts[0] * counts[1] > 4096 do return // (each count is at most 4096: no overflow)
 	for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
 		t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
 		if im.kind == .Url {

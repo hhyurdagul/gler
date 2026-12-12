@@ -80,7 +80,7 @@ parse_bi_sides :: proc(comps: []Component, prop: Prop) -> (s: Border_Image_Sides
 		#partial switch c.tok.kind {
 		case .Number:
 			if c.tok.num < 0 do return {}, fmt.tprintf("'%s' cannot be negative", name)
-			s.lengths[n], s.number[n] = {f32(c.tok.num), .Px}, true
+			s.lengths[n], s.number[n] = {clamp_length(f32(c.tok.num)), .Px}, true
 		case .Ident:
 			if prop != .Border_Image_Width || c.tok.text != "auto" do return {}, fmt.tprintf("invalid value %s for '%s'", css.token_string(c.tok), name)
 			s.lengths[n] = {}
@@ -176,9 +176,11 @@ parse_border_image :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dyn
 				if k >= len(comps) || comps[k].tok.kind != .Delim || comps[k].tok.text != "/" do break
 				k += 1
 				j = k
-				for j < len(comps) && !(comps[j].tok.kind == .Delim && comps[j].tok.text == "/") && comps[j].tok.kind != .Function && !(comps[j].tok.kind == .Ident && comps[j].tok.text != "auto") do j += 1
+				for j < len(comps) && !(comps[j].tok.kind == .Delim && comps[j].tok.text == "/") && comps[j].tok.kind != .Function && comps[j].tok.kind != .Url && !(comps[j].tok.kind == .Ident && comps[j].tok.text != "auto") do j += 1
 				if j == k {
 					if part == 1 do return "'border-image' needs an outset after the second '/'"
+					// Only `/ / outset` has nothing between the slashes.
+					if k >= len(comps) || comps[k].tok.kind != .Delim || comps[k].tok.text != "/" do return "'border-image' needs a width or an outset after '/'"
 					continue
 				}
 				prop := Prop.Border_Image_Width if part == 0 else .Border_Image_Outset
@@ -289,7 +291,7 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 		wrap := [2]bool{img != nil && (modes.x == .Repeat || modes.x == .Round), img != nil && (modes.y == .Repeat || modes.y == .Round)}
 		if wrap.x do count.x = 1
 		if wrap.y do count.y = 1
-		if count.x * count.y > 4096 do continue
+		if count.x > 4096 || count.y > 4096 || count.x * count.y > 4096 do continue
 		for ty in 0 ..< count.y do for tx in 0 ..< count.x {
 			t := Rect{first.x + f32(tx) * step.x, first.y + f32(ty) * step.y, tile.x, tile.y}
 			vis := intersect(t, dst)
@@ -320,6 +322,18 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	return true
 }
 
+// The most tiles a border image draws in one cell, per axis: past it a
+// pattern is too fine and the cell is left empty.
+@(private)
+MAX_TILES :: 4096
+
+// `n` tiles as a count, at most MAX_TILES + 1 (an infinite or huge number is
+// not safe to cast).
+@(private)
+tile_count :: proc(n: f32) -> int {
+	return int(min(math.ceil(n), MAX_TILES + 1))
+}
+
 // Tiles along one axis of a slice's cell: the first's position, the step,
 // the tile size and the count (repeat: centered, cut at the ends; round: a
 // whole number stretched to fit; space: whole tiles, the rest between).
@@ -334,13 +348,15 @@ tile_run :: proc(mode: Image_Repeat, start, span, tile: f32) -> (first, step, si
 		center := start + (span - tile) / 2
 		before := math.ceil((center - start) / tile)
 		first = center - before * tile
-		return first, tile, tile, int(math.ceil((start + span - first) / tile))
+		return first, tile, tile, tile_count((start + span - first) / tile)
 	case .Round:
 		n := max(1, math.round(span / tile))
-		return start, span / n, span / n, int(n)
+		if math.is_inf(n) do return start, span, span, MAX_TILES + 1 // too fine to draw
+		return start, span / n, span / n, tile_count(n)
 	case .Space:
 		n := math.floor(span / tile)
 		if n < 1 do return start, 0, tile, 0
+		if n > MAX_TILES do return start, span, span, MAX_TILES + 1
 		gap := (span - n * tile) / (n + 1)
 		return start + gap, tile + gap, tile, int(n)
 	}

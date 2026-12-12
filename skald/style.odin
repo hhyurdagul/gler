@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import css "css"
 import raster "raster"
@@ -346,7 +347,7 @@ PROP_NAMES := [Prop]string {
 	.Counter_Set                = "counter-set",
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
+SHORTHANDS := [?]string{"padding", "margin", "font", "font-variant", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -423,14 +424,16 @@ parse_aspect_ratio :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> str
 			continue
 		}
 		if c.tok.kind != .Number || have_ratio do return EXPECTED
-		w, h := f32(c.tok.num), f32(1)
+		w, h := c.tok.num, f64(1)
 		if k + 1 < len(comps) && comps[k + 1].tok.kind == .Delim && comps[k + 1].tok.text == "/" {
 			if k + 2 >= len(comps) || comps[k + 2].tok.kind != .Number do return EXPECTED
-			h = f32(comps[k + 2].tok.num)
+			h = comps[k + 2].tok.num
 			k += 2
 		}
 		if w < 0 || h < 0 do return "a ratio in 'aspect-ratio' cannot be negative"
-		if w > 0 && h > 0 do ratio = w / h
+		// Sides past the largest length count as it (1e40 / 1e40 is 1, not
+		// infinity over infinity); the ratio stays between 1/MAX and MAX.
+		if w > 0 && h > 0 do ratio = f32(clamp(min(w, MAX_LENGTH) / min(h, MAX_LENGTH), 1.0 / MAX_LENGTH, MAX_LENGTH))
 		have_ratio = true
 	}
 	if !auto && !have_ratio do return EXPECTED
@@ -525,6 +528,7 @@ Prop_Value :: struct {
 Component :: struct {
 	tok:  css.Token,
 	args: []css.Token, // contents of a function, without the closing ')'
+	at:   int,         // the index of its first token in the tokens it was split from
 }
 
 @(private)
@@ -1295,7 +1299,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		l, err = parse_length(c, name, {.Percent})
 		v = Length_Pair{l, l}
 	case .Order:
-		if c.tok.kind != .Number || c.tok.num != f64(i64(c.tok.num)) || abs(c.tok.num) > 1e6 do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
+		if c.tok.kind != .Number || !is_integer(c.tok.num, -1e6, 1e6) do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
 		v = f32(c.tok.num)
 	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
 	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
@@ -1319,7 +1323,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Tab_Size: // a number of spaces, or a length
 		if c.tok.kind == .Number {
 			if c.tok.num < 0 do return "'tab-size' must not be negative"
-			v = Length{f32(c.tok.num), .Auto}
+			v = Length{clamp_length(f32(c.tok.num)), .Auto}
 		} else {
 			v, err = parse_length(c, name, {})
 		}
@@ -1327,7 +1331,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Line_Clamp:
 		if c.tok.kind == .Ident && c.tok.text == "none" {
 			v = f32(0)
-		} else if c.tok.kind != .Number || c.tok.num != f64(i64(c.tok.num)) || c.tok.num < 1 || c.tok.num > 1e6 {
+		} else if c.tok.kind != .Number || !is_integer(c.tok.num, 1, 1e6) {
 			return fmt.tprintf("invalid value %s for 'line-clamp' (none or a positive integer)", css.token_string(c.tok))
 		} else {
 			v = f32(c.tok.num)
@@ -1358,7 +1362,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case .Z_Index:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = Keyword(0) // auto: anything but a number
-		} else if c.tok.kind == .Number && c.tok.num == f64(i32(c.tok.num)) {
+		} else if c.tok.kind == .Number && is_integer(c.tok.num, f64(min(i32)), f64(max(i32))) {
 			v = f32(c.tok.num)
 		} else {
 			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
@@ -1380,24 +1384,14 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		v, err = parse_length(c, name, {.None, .Percent})
 	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
 		v, err = parse_length(c, name, {.Percent})
-	case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
-	     .Row_Gap, .Column_Gap:
+	case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width, .Outline_Width:
+		v, err = parse_line_width(c, name)
+	case .Row_Gap, .Column_Gap:
 		v, err = parse_length(c, name, {})
 	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
 		v, err = parse_length(c, name, {.Negative, .Percent, .Auto})
 	case .Outline_Offset:
 		v, err = parse_length(c, name, {.Negative})
-	case .Outline_Width:
-		if c.tok.kind == .Ident {
-			switch c.tok.text {
-			case "thin":   v = Length{1, .Px}
-			case "medium": v = Length{3, .Px}
-			case "thick":  v = Length{5, .Px}
-			case:          v, err = parse_length(c, name, {})
-			}
-		} else {
-			v, err = parse_length(c, name, {})
-		}
 	case .Flex_Grow, .Flex_Shrink:
 		v, err = parse_number(c, name, 0, max(f32))
 	case .Opacity:
@@ -1810,13 +1804,13 @@ split_components :: proc(toks: []css.Token) -> ([]Component, string) {
 				if depth > 0 do j += 1
 			}
 			if j >= len(toks) do return nil, fmt.tprintf("unclosed '%s('", t.text)
-			append(&out, Component{tok = t, args = toks[i + 1:j]})
+			append(&out, Component{tok = t, args = toks[i + 1:j], at = i})
 			i = j + 1
 			continue
 		case .Open_Paren, .Open_Bracket, .Open_Brace, .Close_Paren, .Close_Bracket, .Semicolon, .Colon:
 			return nil, fmt.tprintf("unexpected %s in value", css.token_string(t))
 		}
-		append(&out, Component{tok = t})
+		append(&out, Component{tok = t, at = i})
 		i += 1
 	}
 	return out[:], ""
@@ -1851,10 +1845,31 @@ clamp_length :: #force_inline proc(x: f32) -> f32 {
 	return clamp(x, -MAX_LENGTH, MAX_LENGTH)
 }
 
+// Whether `n` is a whole number in [lo, hi]: checked before any integer cast,
+// which is undefined (and traps on the web) for NaN and out of range values.
+@(private)
+is_integer :: #force_inline proc(n, lo, hi: f64) -> bool {
+	return n >= lo && n <= hi && n == math.floor(n)
+}
+
 // `n` em at font size `fs`, in px.
 @(private)
 em_px :: #force_inline proc(n, fs: f32) -> f32 {
 	return clamp_length(n * fs)
+}
+
+// A border or outline width: a length (not negative), or thin (1px), medium
+// (3px) or thick (5px).
+@(private)
+parse_line_width :: proc(c: Component, name: string) -> (Length, string) {
+	if c.tok.kind == .Ident {
+		switch c.tok.text {
+		case "thin":   return {1, .Px}, ""
+		case "medium": return {3, .Px}, ""
+		case "thick":  return {5, .Px}, ""
+		}
+	}
+	return parse_length(c, name, {})
 }
 
 @(private)
@@ -1962,7 +1977,7 @@ initial_style :: proc(kind: Kind) -> Style {
 // What `rem` and viewport units resolve against while styles are computed.
 @(private)
 Unit_Base :: struct {
-	root_font:     f32,    // rem: the root's font size (the initial 16px for the root itself)
+	root_font:     f32,    // rem: the root's font size (the initial 16px for its own font-size)
 	viewport:      [2]f32, // vw, vh: the window
 	used_viewport: bool,   // some value used vw/vh/vmin/vmax: a resize restyles
 }
@@ -2012,6 +2027,9 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]^Value, parent: ^Style, unit
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).
 	if v := specified[.Font_Size]; v != nil do apply_specified(&s, .Font_Size, v, parent, &initial, units)
+	// The root's own font-size takes rem as the initial size; its other
+	// properties (and every other node) take it as the root's font size.
+	if kind == .Root && parent == nil do units.root_font = s.font_size
 	if v := specified[.Color]; v != nil do apply_specified(&s, .Color, v, parent, &initial, units)
 	for v, prop in specified^ {
 		if v == nil || prop == .Font_Size || prop == .Color do continue
@@ -2103,6 +2121,18 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		src := initial
 		if g == .Inherit && parent != nil do src = parent
 		copy_prop(s, src, prop)
+		// The initial value of these colors is currentcolor, not transparent.
+		if src == initial {
+			#partial switch prop {
+			case .Border_Top_Color:        s.border_colors[0] = s.color
+			case .Border_Right_Color:      s.border_colors[1] = s.color
+			case .Border_Bottom_Color:     s.border_colors[2] = s.color
+			case .Border_Left_Color:       s.border_colors[3] = s.color
+			case .Caret_Color:             s.caret_color = s.color
+			case .Outline_Color:           s.outline_color = s.color
+			case .Text_Decoration_Color:   s.decoration.color = s.color
+			}
+		}
 		return
 	}
 	px :: proc(v: Value, font_size: f32) -> f32 {
@@ -2336,13 +2366,13 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
 	case .Position:                   s.position = Position(v.(Keyword))
-	case .Top:                        s.inset[0] = v.(Length)
-	case .Right:                      s.inset[1] = v.(Length)
-	case .Bottom:                     s.inset[2] = v.(Length)
-	case .Left:                       s.inset[3] = v.(Length)
+	case .Top:                        s.inset[0] = len_value(v, fs)
+	case .Right:                      s.inset[1] = len_value(v, fs)
+	case .Bottom:                     s.inset[2] = len_value(v, fs)
+	case .Left:                       s.inset[3] = len_value(v, fs)
 	case .Z_Index:
 		if n, ok := v.(f32); ok {
-			s.z_index, s.has_z = i32(n), true
+			s.z_index, s.has_z = i32(clamp(n, -2147483520, 2147483520)), true // f32 rounds 2^31 - 1 up to 2^31
 		} else {
 			s.z_index, s.has_z = 0, false
 		}

@@ -194,8 +194,11 @@ Compiled_Decl :: struct {
 	has_var: bool,         // value contains var(): a property is parsed per node after substitution, a custom property is substituted on its element
 }
 
+// The element kinds a type selector names, for error messages.
 @(private)
-KIND_LIST :: "window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option"
+kind_list :: proc() -> string {
+	return strings.join(slice.enumerated_array(&KIND_NAMES), ", ", context.temp_allocator)
+}
 
 // The first compound whose type selector names no element kind.
 @(private)
@@ -225,7 +228,7 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_
 	sels := parsed.rules[0].selectors
 	for sel in sels {
 		if c, bad := unknown_kind(sel); bad {
-			return nil, fmt.aprintf("bad selector '%s': unknown element kind '%s' (kinds: %s)", selector, c.type_name, KIND_LIST, allocator = allocator)
+			return nil, fmt.aprintf("bad selector '%s': unknown element kind '%s' (kinds: %s)", selector, c.type_name, kind_list(), allocator = allocator)
 		}
 		if sel.pseudo_element != .None do return nil, fmt.aprintf("bad selector '%s': pseudo-elements are not nodes", selector, allocator = allocator)
 	}
@@ -294,7 +297,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		elements: css.Pseudo_Elements
 		for sel in r.selectors {
 			if c, bad := unknown_kind(sel); bad {
-				msg := fmt.aprintf("unknown element kind '%s' (kinds: %s)", c.type_name, KIND_LIST, allocator = alloc)
+				msg := fmt.aprintf("unknown element kind '%s' (kinds: %s)", c.type_name, kind_list(), allocator = alloc)
 				append(&errors, Style_Error{sheet.name, c.line, c.col, msg})
 				continue
 			}
@@ -625,6 +628,7 @@ Var_State :: enum u8 {
 	Pending,  // `value` still has var() references (this element's own declaration)
 	Resolving,
 	Invalid,  // guaranteed-invalid: an error, a cycle or too large an expansion
+	Unset,    // declared `initial` (or `inherit`ing nothing): not set, what a var() fallback is for
 }
 
 @(private)
@@ -662,6 +666,7 @@ var_lookup :: proc(ui: ^UI, env: ^Var_Env, name: string) -> ([]css.Token, Var_St
 			switch v.state {
 			case .Resolved: return v.value, .Found
 			case .Invalid:  return nil, .Invalid
+			case .Unset:    return nil, .Missing // and not the inherited one
 			case .Pending:
 				resolve_var(ui, e, k)
 				if e.vars[k].state == .Resolved do return e.vars[k].value, .Found
@@ -692,8 +697,7 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 	env.vars[k].state = .Resolving
 	if env.stack == nil do env.stack = make([dynamic]int, context.temp_allocator)
 	append(&env.stack, k)
-	buf := make([dynamic]css.Token)
-	defer delete(buf)
+	buf := make([dynamic]css.Token, context.temp_allocator)
 	err := substitute_vars(ui, env, env.vars[k].value, 0, &buf)
 	pop(&env.stack)
 	v := &env.vars[k]
@@ -703,7 +707,7 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 		report_var_error(ui, v.match^, err)
 		return
 	}
-	v.value = slice.clone(buf[:], context.temp_allocator)
+	v.value = buf[:]
 	v.state = .Resolved
 }
 
@@ -824,7 +828,21 @@ custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) 
 	pending := false
 	for &m in matches {
 		if !m.decl.custom do continue
-		append(&env.vars, Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m})
+		entry := Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m}
+		if !m.decl.has_var do if keyword, wide := css_wide_keyword(entry.value); wide {
+			switch keyword {
+			case "initial": // not set: guaranteed-invalid, so var(--x, fallback) takes the fallback
+				entry.value, entry.state = nil, .Unset
+			case "inherit", "unset": // custom properties inherit: the parent's value
+				entry.value, entry.state = nil, .Unset
+				if inherited, status := var_lookup(ui, parent_env, entry.name); status == .Found {
+					entry.value, entry.state = inherited, .Resolved
+				} else if status == .Invalid {
+					entry.state = .Invalid
+				}
+			}
+		}
+		append(&env.vars, entry)
 		pending ||= m.decl.has_var
 	}
 	// Custom properties are computed where they are declared; children
@@ -835,6 +853,21 @@ custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) 
 		for later in env.vars[k + 1:] do overridden ||= later.name == env.vars[k].name
 		if !overridden do resolve_var(ui, env, k)
 	}
+}
+
+// `initial`, `inherit` or `unset` when `toks` is just that.
+@(private)
+css_wide_keyword :: proc(toks: []css.Token) -> (string, bool) {
+	word := ""
+	for t in toks {
+		if t.kind == .Whitespace do continue
+		if t.kind != .Ident || word != "" do return "", false
+		word = t.text
+	}
+	switch word {
+	case "initial", "inherit", "unset": return word, true
+	}
+	return "", false
 }
 
 // A hash of the custom properties node `i` declares itself, as `env` (its
@@ -876,7 +909,7 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 		if m.decl.custom do continue
 		values := m.decl.values
 		if m.decl.has_var {
-			buf := make([dynamic]css.Token)
+			buf := make([dynamic]css.Token, context.temp_allocator)
 			err := substitute_vars(ui, env, m.decl.decl.value, 0, &buf)
 			if err == "" {
 				// The same tokens parse to the same values: parse each once.
@@ -889,7 +922,6 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 					if err == "" do values = var_parse_put(ui, hash, m.decl, buf[:], parsed[:])
 				}
 			}
-			delete(buf)
 			if err != "" {
 				report_var_error(ui, m, err)
 				continue
@@ -903,10 +935,8 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 		}
 	}
 	if element != .None do return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
-	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size
-	s := compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
-	if i == ui.root do ui.units.root_font = s.font_size
-	return s
+	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size // for its own font-size (compute_style then takes its computed one)
+	return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
 }
 
 @(private)
@@ -1046,6 +1076,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		}
 	}
 	n := &ui.nodes[i]
+	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if !same_layout(&n.style, &style) {
 		ui.style_moved_layout = true
 	} else if !same_ink(&n.style, &style) {
@@ -1186,7 +1217,20 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.grid_flow == b.grid_flow && a.grid_lines == b.grid_lines &&
 		a.box_sizing == b.box_sizing && a.order == b.order && a.margin_auto == b.margin_auto &&
 		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct &&
-		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto
+		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto &&
+		same_containing_block_role(a, b)
+}
+
+// Whether two styles either both make their node the containing block of its
+// absolute and fixed descendants (a transform, a filter, a backdrop-filter or a
+// will-change that does, `containing_block`) or both do not: toggling one moves
+// those descendants, so layout runs again.
+@(private)
+same_containing_block_role :: proc(a, b: ^Style) -> bool {
+	role :: proc(s: ^Style) -> bool {
+		return is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.will_change & WILL_CHANGE_BLOCK != 0
+	}
+	return role(a) == role(b)
 }
 
 // Whether two styles that lay out the same also reach as far when painted

@@ -94,46 +94,16 @@ parse_mask :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynamic]Pro
 			if e != "" do return e
 			append(&ops, v)
 		case "mask":
-			// The mask-only keywords, then the rest as a background layer.
-			rest := make([dynamic]Component, context.temp_allocator)
-			mode, op := u8(Mask_Mode.Match_Source), u8(Mask_Op.Add)
-			no_clip, boxes := false, 0
-			for c in item {
-				if c.tok.kind == .Ident {
-					if v, e := parse_keyword(c, name, MASK_MODE_OPTIONS); e == "" {
-						mode = u8(v.(Keyword))
-						continue
-					}
-					if v, e := parse_keyword(c, name, MASK_OP_OPTIONS); e == "" {
-						op = u8(v.(Keyword))
-						continue
-					}
-					if c.tok.text == "no-clip" {
-						no_clip = true
-						continue
-					}
-					if v, e := parse_keyword(c, name, MASK_BOX_OPTIONS); e == "" {
-						boxes += 1
-						b := c
-						b.tok.text = BG_BOX_OPTIONS[v.(Keyword)].name
-						append(&rest, b)
-						continue
-					}
-				}
-				append(&rest, c)
-			}
-			layer, _, e := parse_bg_layer(rest[:], false)
+			layer, _, e := parse_bg_layer(item, false, mask = true)
 			if e != "" do return e
-			if boxes == 0 do layer.origin, layer.clip = .Border_Box, .Border_Box
-			if no_clip do layer.clip = .No_Clip
 			append(&images, layer.image)
 			append(&sizes, layer.size)
 			append(&positions, layer.position)
 			append(&repeats, layer.repeat)
 			append(&origins, layer.origin)
 			append(&clips, layer.clip)
-			append(&modes, mode)
-			append(&ops, op)
+			append(&modes, layer.mode)
+			append(&ops, layer.op)
 		}
 	}
 	switch name {

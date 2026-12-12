@@ -360,3 +360,46 @@ limits_text_shadow_transition_does_not_fill_the_glyph_cache :: proc(t: ^testing.
 	// 6% ratios beyond.
 	testing.expectf(t, blurred > 0 && blurred <= 100, "%d blurred glyphs cached", blurred)
 }
+
+// Numbers past what f32 holds (an infinity once parsed) reach layout, matrices
+// and filters as finite values: no NaN from infinity times zero or over
+// infinity.
+@(test)
+limits_huge_numbers_are_bounded :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { white-space: pre; tab-size: 1e40; aspect-ratio: 1e40 / 1e40; z-index: 2147483647;
+	filter: contrast(1e39) hue-rotate(1e39deg);
+	border-image: linear-gradient(red, blue) 10 / 1 / 1e39 }
+`)
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.text("a\tb", id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	s := sk.computed_style(ui, sk.find(ui, "a"))
+	testing.expect_value(t, s.tab_size, sk.Length{sk.MAX_LENGTH, .Auto})
+	testing.expect_value(t, s.aspect_ratio, 1)
+	testing.expectf(t, s.z_index >= 2147483520, "z-index %v", s.z_index)
+	testing.expect_value(t, s.filter.ops[0].amount, sk.MAX_LENGTH)
+	angle := s.filter.ops[1].amount
+	testing.expectf(t, !math.is_nan(angle) && !math.is_inf(angle), "hue-rotate angle %v", angle)
+	testing.expect_value(t, s.border_image_outset.lengths[0].value, sk.MAX_LENGTH)
+	r := sk.rect(ui, sk.find(ui, "a"))
+	testing.expectf(t, finite_rect(r), "rect %v is not finite", r)
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+}
+
+// A tile count is checked per axis before the axes multiply: 4e9 tiles by
+// 4e9 wrapped an int negative and slipped under the cap.
+@(test)
+limits_tiny_tiles_are_skipped :: proc(t: ^testing.T) {
+	for repeat in ([]string{"space", "round", "repeat"}) {
+		c, took := render_css(
+			fmt.tprintf("#a {{ width: 100px; height: 100px; background: linear-gradient(red, blue) 0 0 / 0.000000025px 0.000000025px %s; border: 10px solid; border-image: linear-gradient(red, blue) 0.0000000001 %s }}", repeat, repeat),
+			proc(ui: ^sk.UI) {sk.mount(ui, sk.col(id = "a"))},
+		)
+		raster.destroy_canvas(&c)
+		testing.expectf(t, took < BUDGET, "%s: render took %v", repeat, took)
+	}
+}
