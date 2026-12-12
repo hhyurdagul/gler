@@ -427,7 +427,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		if name == "" do continue
 		kf := find_keyframes(ui, name)
 		if kf == nil do continue
-		if kf.inherits do ui.nodes[i].inherits = true
+		if kf.inherits do ui.nodes[i].marks += {.Inherits}
 		k := find_animation(ui, i, slot)
 		if k < 0 {
 			if ui.animations == nil do ui.animations = make([dynamic]Running_Animation, ui.allocator)

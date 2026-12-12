@@ -183,7 +183,7 @@ Each stage runs only when it is dirty (`UI.dirty`):
   `:focus-within` chains only the nodes that gained or lost the state. An
   added or removed node restyles its siblings only when a selector read
   their positions or siblings (the cascade notes that on their parent,
-  `child_positions`, `child_siblings`; `restyle_children`). A node restyled
+  `Style_Mark.Child_Positions`, `.Child_Siblings`; `restyle_children`). A node restyled
   alone (`restyle_node`) passes the change on to its children only when
   what they read from it changed: what they inherit (`same_inherited`),
   anything for a child that takes a property with `inherit`, its custom

@@ -581,7 +581,7 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 	gn.style = ps^
 	if same do keep_used_edges(&gn.style, used_padding, used_margin)
 	stacking_sync(ui, g)
-	gn.styled = true
+	gn.marks += {.Styled}
 }
 
 // Whether node `i` is generated content (a ::before or ::after box).

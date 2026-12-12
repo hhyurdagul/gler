@@ -99,30 +99,39 @@ Node_Data :: struct {
 	range:        [2]f64,   // sliders: min, max
 	step:         f64,      // sliders: 0 = any value
 	image:        ^raster.Image, // images: owned by the UI's image table
-	styled:       bool, // has had a style pass (transitions need a before-change style)
 	transitions:  u16,  // transitions running on it
 	animations:   u8,   // CSS animations it has (animation.odin)
 	animating:    u8,   // ...of them still moving (not paused or over)
 	animated:     Prop_Set, // properties its animations set in the last style pass
 	pseudo:       [^]Pseudo_Style,       // its pseudo-elements' styles, one per element in `pseudo_els` (cascade.odin, pseudo_entries)
 	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
-	// A value from its parent's style through `inherit` (of a property that
-	// does not inherit by default): in its own rules or keyframes, or in
-	// its pseudo-elements' rules (from its own style). An animation tick
-	// then restyles the parent, or the node, with its subtree.
-	inherits:        bool,
-	pseudo_inherits: bool,
-	restyle:       bool, // its subtree's styles must be recomputed
-	restyle_below: bool, // some descendant has `restyle` or `restyle_self`
-	restyle_self:  bool, // its style must be recomputed; its children's only where the new style reaches them (restyle_node)
-	// A selector read where its children stand among each other
-	// (`child_positions`) or their classes and states through `+`, `~` or
-	// :nth-*(of S) (`child_siblings`), noted by the cascade.
-	child_positions: bool,
-	child_siblings:  bool,
+	marks:        Style_Marks, // the style pass's notes on it (Style_Mark)
 	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
 }
+
+// What the style pass notes on a node, one bit each (`Node_Data.marks`).
+@(private)
+Style_Mark :: enum u8 {
+	Styled, // has had a style pass (transitions need a before-change style)
+	// A value from its parent's style through `inherit` (of a property that
+	// does not inherit by default): in its own rules or keyframes
+	// (Inherits), or in its pseudo-elements' rules, from its own style
+	// (Pseudo_Inherits). An animation tick then restyles the parent, or the
+	// node, with its subtree.
+	Inherits,
+	Pseudo_Inherits,
+	Restyle,       // its subtree's styles must be recomputed
+	Restyle_Below, // some descendant has Restyle or Restyle_Self
+	Restyle_Self,  // its style must be recomputed; its children's only where the new style reaches them (restyle_node)
+	// A selector read where its children stand among each other
+	// (Child_Positions) or their classes and states through `+`, `~` or
+	// :nth-*(of S) (Child_Siblings), noted by the cascade.
+	Child_Positions,
+	Child_Siblings,
+}
+@(private)
+Style_Marks :: bit_set[Style_Mark; u8]
 
 root :: proc(ui: ^UI) -> Node {
 	return handle(ui, ui.root)
@@ -197,7 +206,7 @@ restyle :: proc(ui: ^UI, i: u32) {
 	r := i
 	if .Has in ui.selector_reach {
 		r = ui.root
-	} else if p := ui.nodes[i].parent; p != 0 && ui.nodes[p].child_siblings {
+	} else if p := ui.nodes[i].parent; p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		r = p
 	}
 	mark_restyle(ui, r)
@@ -247,7 +256,7 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 		return
 	}
 	if inv == nil do return
-	if p := ui.nodes[i].parent; inv.siblings && p != 0 && ui.nodes[p].child_siblings {
+	if p := ui.nodes[i].parent; inv.siblings && p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		mark_restyle(ui, p)
 		return
 	}
@@ -258,7 +267,7 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 	if inv.deep_kinds != {} || len(inv.deep_ids) > 0 || len(inv.deep_classes) > 0 {
 		mark_reached :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 			for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-				if is_generated(ui, c) || ui.nodes[c].restyle do continue
+				if is_generated(ui, c) || .Restyle in ui.nodes[c].marks do continue
 				if invalidation_reaches(ui, c, inv) do mark_self(ui, c)
 				mark_reached(ui, c, inv)
 			}
@@ -269,8 +278,8 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 }
 
 // Node `i`'s children were added, removed or reordered: restyles them all
-// when a selector read their positions or siblings (`child_positions`,
-// `child_siblings`), and `i` when sheets have :empty. (An added node is
+// when a selector read their positions or siblings (Child_Positions,
+// Child_Siblings), and `i` when sheets have :empty. (An added node is
 // styled anyway.)
 @(private)
 restyle_children :: proc(ui: ^UI, i: u32) {
@@ -280,7 +289,7 @@ restyle_children :: proc(ui: ^UI, i: u32) {
 		mark_restyle(ui, ui.root)
 		return
 	}
-	if (ui.nodes[i].child_positions || ui.nodes[i].child_siblings) && !ui.nodes[i].restyle {
+	if ui.nodes[i].marks & {.Child_Positions, .Child_Siblings} != {} && .Restyle not_in ui.nodes[i].marks {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do mark_restyle(ui, c)
 	}
 	if .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
@@ -290,7 +299,7 @@ restyle_children :: proc(ui: ^UI, i: u32) {
 // for a change no selector can see (the clock moving an animation).
 @(private)
 mark_restyle :: proc(ui: ^UI, i: u32) {
-	ui.nodes[i].restyle = true
+	ui.nodes[i].marks += {.Restyle}
 	mark_above(ui, i)
 }
 
@@ -298,14 +307,14 @@ mark_restyle :: proc(ui: ^UI, i: u32) {
 // only where its new style reaches them.
 @(private)
 mark_self :: proc(ui: ^UI, i: u32) {
-	ui.nodes[i].restyle_self = true
+	ui.nodes[i].marks += {.Restyle_Self}
 	mark_above(ui, i)
 }
 
 @(private)
 mark_above :: proc(ui: ^UI, i: u32) {
-	for a := ui.nodes[i].parent; a != 0 && !ui.nodes[a].restyle_below; a = ui.nodes[a].parent {
-		ui.nodes[a].restyle_below = true
+	for a := ui.nodes[i].parent; a != 0 && (.Restyle_Below not_in ui.nodes[a].marks); a = ui.nodes[a].parent {
+		ui.nodes[a].marks += {.Restyle_Below}
 	}
 	ui.dirty += {.Nodes, .Paint}
 }

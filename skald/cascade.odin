@@ -481,8 +481,8 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 note_siblings_read :: #force_inline proc(ui: ^UI, i: u32, positions := false, states := false) {
 	p := ui.nodes[i].parent
 	if p == 0 do return
-	if positions do ui.nodes[p].child_positions = true
-	if states do ui.nodes[p].child_siblings = true
+	if positions do ui.nodes[p].marks += {.Child_Positions}
+	if states do ui.nodes[p].marks += {.Child_Siblings}
 }
 
 // The previous sibling, or the next one when `next` (generated ::before and
@@ -769,7 +769,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		p.set = {}
 	}
 	inherits := false
-	defer n.pseudo_inherits = inherits
+	defer n.marks = n.marks + {.Pseudo_Inherits} if inherits else n.marks - {.Pseudo_Inherits}
 	for e in can {
 		matches := make([dynamic]Match, context.temp_allocator)
 		collect_matches(ui, i, &matches, e)
@@ -1073,12 +1073,12 @@ Hidden_Above :: struct {
 style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
 	ui.nodes_styled += 1
 	n := &ui.nodes[i]
-	n.restyle, n.restyle_below, n.restyle_self = false, false, false
-	n.child_positions, n.child_siblings = false, false // its children's cascades note them again
+	// Its children's cascades note Child_Positions and Child_Siblings again.
+	n.marks -= {.Restyle, .Restyle_Below, .Restyle_Self, .Child_Positions, .Child_Siblings}
 	env: Var_Env
 	inherits: bool
 	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
-	n.inherits = inherits
+	n.marks = n.marks + {.Inherits} if inherits else n.marks - {.Inherits}
 	n.vars_hash = custom_properties_hash(&env)
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || n.style.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
@@ -1125,7 +1125,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	if !same_layout(ui, &n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was
 		// never laid out.
-		if n.styled && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
+		if .Styled in n.marks && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
 		mark_layout(ui, i, {.Style})
 	} else {
 		keep_used_edges(&style, n.style.padding, n.style.margin)
@@ -1158,7 +1158,7 @@ Style_Change :: struct {
 @(private)
 restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above, parent: Style_Change) {
 	n := &ui.nodes[i]
-	if n.restyle {
+	if .Restyle in n.marks {
 		style_subtree(ui, i, parent_style, parent_env, above)
 		return
 	}
@@ -1166,12 +1166,12 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	// while hidden, so one with transitions or animations finishes its
 	// style again (the others' styles do not depend on it).
 	flipped := above.now != above.was
-	if n.restyle_self || parent.inherited || (parent.any && n.inherits) || (flipped && (n.transitions > 0 || n.animations > 0 || n.style.animation_name != 0)) {
+	if .Restyle_Self in n.marks || parent.inherited || (parent.any && .Inherits in n.marks) || (flipped && (n.transitions > 0 || n.animations > 0 || n.style.animation_name != 0)) {
 		restyle_node(ui, i, parent_style, parent_env, above)
 		return
 	}
-	if !n.restyle_below && !flipped do return
-	n.restyle_below = false
+	if .Restyle_Below not_in n.marks && !flipped do return
+	n.marks -= {.Restyle_Below}
 	env := parent_env
 	own: Var_Env
 	if n.vars_hash != 0 {
@@ -1196,15 +1196,15 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above) {
 	ui.nodes_styled += 1
 	n := &ui.nodes[i]
-	below := n.restyle_below
-	n.restyle_self, n.restyle_below = false, false
+	below := .Restyle_Below in n.marks
+	n.marks -= {.Restyle_Self, .Restyle_Below}
 	old := n.style
 	old_vars := n.vars_hash
 	old_root_font := ui.units.root_font
 	env: Var_Env
 	inherits: bool
 	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
-	n.inherits = inherits
+	n.marks = n.marks + {.Inherits} if inherits else n.marks - {.Inherits}
 	n.vars_hash = custom_properties_hash(&env)
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
@@ -1227,7 +1227,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 // Whether two styles give children the same style: what they inherit
 // (`INHERITED`, as `compute_style` copies it) and the text decorations they
 // continue. (A child that takes another property with `inherit` notes it,
-// `Node_Data.inherits`.) Bytes are compared (pooled values by their record
+// `Style_Mark.Inherits`.) Bytes are compared (pooled values by their record
 // index), so a difference only in padding counts too, which costs a
 // needless cascade and nothing else.
 @(private)

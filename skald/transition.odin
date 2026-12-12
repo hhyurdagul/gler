@@ -774,8 +774,8 @@ drop_transition :: proc(ui: ^UI, k: int) {
 @(private)
 transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	n := &ui.nodes[i]
-	first := !n.styled
-	n.styled = true
+	first := .Styled not_in n.marks
+	n.marks += {.Styled}
 	if n.transitions == 0 && (first || s.transition_duration == 0 && s.transition_delay == 0) do return
 	if first || hidden.now || hidden.was {
 		// No before-change style to start from (a node inside a display: none
@@ -928,8 +928,8 @@ TICK_REACHING := [?]Prop {
 tick_restyles :: proc(ui: ^UI, i: u32, props, reach: Prop_Set) -> bool {
 	if .Style in ui.dirty do return true
 	for w in 0 ..< len(props.bits) do if props.bits[w] & reach.bits[w] != 0 do return true
-	if ui.nodes[i].pseudo_inherits do return true
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if ui.nodes[c].inherits do return true
+	if .Pseudo_Inherits in ui.nodes[i].marks do return true
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if .Inherits in ui.nodes[c].marks do return true
 	base, stored := ui.anim_base[i]
 	if !stored || base.display == .None do return true
 	for a := i; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return true
@@ -942,7 +942,7 @@ tick_restyles :: proc(ui: ^UI, i: u32, props, reach: Prop_Set) -> bool {
 // marked for restyling (it is restyled).
 @(private)
 tick_node :: proc(ui: ^UI, i: u32) {
-	for a := i; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].restyle do return
+	for a := i; a != 0; a = ui.nodes[a].parent do if .Restyle in ui.nodes[a].marks do return
 	base := ui.anim_base[i]
 	parent_style: Style
 	ps: ^Style
