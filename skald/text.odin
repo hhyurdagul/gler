@@ -1,5 +1,6 @@
 package skald
 
+import "core:math"
 import "core:slice"
 import "core:strings"
 import kbts "vendor:kb_text_shape"
@@ -36,6 +37,7 @@ Font_Face :: struct {
 	glyphs:    int, // maxp.numGlyphs
 	gvar:      Gvar,
 	coords:    []f32, // variation coordinates (normalized) for `weight`
+	hvar:      []byte, // 'HVAR' of a variable CFF2 face: its advances at `coords` (font_cff2.odin)
 	cbdt:      Cbdt,
 	data:      []byte, // owned when `owned` is set
 	owned:     bool,
@@ -371,6 +373,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.cff, ok = cff2_init(s.tables[.Cff2])
 		if !ok do return face, "table 'CFF2' is damaged"
 		face.coords = variation_coords(data, s.start, f32(weight), stretch, allocator)
+		if face.coords != nil do face.hvar, _ = cff2_table(data, s.start, "HVAR")
 		face.kind = .Cff
 	case:
 		ok: bool
@@ -380,6 +383,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 	}
 	line_metrics(&face, s.start)
 	face.space = face_advance(&face, face_glyph(&face, ' '))
+	if face.hvar != nil do face.space += int(math.round(hvar_advance_delta(face.hvar, face_glyph(&face, ' '), face.coords)))
 	if !shaper_init(&face) {
 		delete(face.coords, allocator)
 		return face, "the text shaper cannot read the font"
@@ -411,20 +415,17 @@ line_metrics :: proc(face: ^Font_Face, start: int) {
 	upem := 1 / face.em_scale
 	face.underline = {-upem * 0.1, upem / 14}
 	face.strike = {upem * 0.3, upem / 14}
-	d := face.data
-	be16 :: proc(d: []byte, at: int) -> int {return int(d[at]) << 8 | int(d[at + 1])}
 	signed :: proc(v: int) -> f32 {return f32(v - 0x10000 if v >= 0x8000 else v)}
-	if start + 12 > len(d) do return
-	for k in 0 ..< be16(d, start + 4) {
-		rec := start + 12 + 16 * k
-		if rec + 16 > len(d) do return
-		at := be16(d, rec + 8) << 16 | be16(d, rec + 10)
-		switch string(d[rec:rec + 4]) {
-		case "post":
-			if at + 12 <= len(d) do face.underline = {signed(be16(d, at + 8)), signed(be16(d, at + 10))}
-		case "OS/2":
-			if at + 30 <= len(d) do face.strike = {signed(be16(d, at + 28)), signed(be16(d, at + 26))}
-		}
+	// Each table must hold the fields read: its own length, not the file's.
+	if post, ok := cff2_table(face.data, start, "post"); ok && len(post) >= 12 {
+		thickness, _ := sfnt_u16(post, 10)
+		position, _ := sfnt_u16(post, 8)
+		face.underline = {signed(position), signed(thickness)}
+	}
+	if os2, ok := cff2_table(face.data, start, "OS/2"); ok && len(os2) >= 30 {
+		thickness, _ := sfnt_u16(os2, 26)
+		position, _ := sfnt_u16(os2, 28)
+		face.strike = {signed(position), signed(thickness)}
 	}
 	face.underline[1] = max(face.underline[1], 1)
 	face.strike[1] = max(face.strike[1], 1)
@@ -464,10 +465,13 @@ face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, italic := false, stretch: 
 @(private)
 family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false, stretch: f32 = 100) -> int {
 	fam := ui.fonts.families[family if family < len(ui.fonts.families) else 0]
-	best, best_dist := fam.faces[0], max(int)
+	best, best_dist := fam.faces[0], max(i64)
 	for fi in fam.faces {
 		f := &ui.fonts.faces[fi]
-		d := int(abs(f.stretch - stretch) * 100) * 100_000 + (0 if f.italic == italic else 10_000) + abs(int(f.weight) - int(weight))
+		// 64-bit: `int` is 32 bits on wasm, where a stretch far from the face's
+		// (a percentage in the thousands) would overflow it; the clamp keeps
+		// the float conversion in range.
+		d := i64(min(abs(f.stretch - stretch), 1e6) * 100) * 100_000 + (0 if f.italic == italic else 10_000) + i64(abs(int(f.weight) - int(weight)))
 		if d < best_dist {
 			best, best_dist = fi, d
 		}

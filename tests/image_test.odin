@@ -116,3 +116,21 @@ image_gpu_matches_cpu :: proc(t: ^testing.T) {
 	// Filtering hardware weighs texels with 8-bit fractions: a level or two of drift.
 	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", spot % cpu.w, spot / cpu.w, worst, cpu.pixels[spot], gpu.pixels[spot])
 }
+
+// Scaling down a skinny image by a whole factor averages the pixels that are
+// there: a 1-pixel-wide column keeps its color (it is not halved, as if the
+// missing neighbor were transparent black).
+@(test)
+image_skinny_scaled_down_keeps_color :: proc(t: ^testing.T) {
+	ui := new_ui("", {100, 100})
+	defer sk.destroy(ui)
+	w, h := 1, sk.MAX_IMAGE_SIDE * 2
+	testing.expect_value(t, sk.add_image(ui, "skinny", halves_png(w, h)), "")
+	slot := ui.images["skinny"]
+	testing.expect_value(t, slot.w, 1)
+	testing.expect_value(t, slot.h, sk.MAX_IMAGE_SIDE)
+	for p in slot.pixels do if p != BLUE {
+		testing.expectf(t, false, "pixel %v, want %v", p, BLUE)
+		break
+	}
+}

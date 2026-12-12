@@ -95,6 +95,9 @@ cbdt_strike_glyph :: proc(c: ^Cbdt, strike, glyph: int) -> (Cbdt_Glyph, bool) {
 		return {}, false
 	}
 	ppem_y, _ := cbdt_u8(c.cblc, rec + 45)
+	if ppem_y == 0 {
+		return {}, false // a strike of no size: paint divides by its ppem
+	}
 	array_off, _ := cbdt_u32(c.cblc, rec)
 	num_subtables, _ := cbdt_u32(c.cblc, rec + 8)
 	// Offsets are checked against the table before becoming ints, which are

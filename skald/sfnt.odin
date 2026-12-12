@@ -171,14 +171,29 @@ sfnt_table_tag :: proc(t: Sfnt_Table) -> string {
 	return ""
 }
 
-// The Unicode subtable (platform 0, or Windows 1 and 10; the last such record
-// wins), else the Windows symbol one, from its start to the end of 'cmap'.
+// The Unicode subtable (platform 0, or Windows 1 and 10) in a format
+// `cmap_glyph` reads, else the Windows symbol one, from its start to the end of
+// 'cmap'. Among several the last record wins: kb_text_shape, which maps the
+// codepoints to the glyphs that are drawn, takes the last subtable in a format
+// it knows, so coverage (face_covers) must be judged on the same one. A format
+// 14 subtable (variation selectors, which maps no codepoint) never shadows
+// the one before it.
 @(private)
 sfnt_cmap :: proc(cmap: []byte) -> (sub: []byte, err: string) {
-	count, count_ok := sfnt_u16(cmap, 2)
-	records, records_ok := cff2_slice(cmap, 4, 8 * count)
-	if !count_ok || !records_ok do return nil, "table 'cmap' is cut off in its encoding records"
-	unicode, symbol: []byte
+	unicode, symbol, ok := cmap_subtables(cmap)
+	if !ok do return nil, "table 'cmap' is cut off in its encoding records"
+	if unicode >= 0 do return cmap[unicode:], ""
+	if symbol >= 0 do return cmap[symbol:], ""
+	return nil, "table 'cmap' has no Unicode subtable inside it"
+}
+
+// Where the Unicode and the symbol subtable start in 'cmap' (-1: none), per
+// `sfnt_cmap`'s rules; `ok` is false when the table is cut off in its records.
+@(private)
+cmap_subtables :: proc(cmap: []byte) -> (unicode, symbol: int, ok: bool) {
+	unicode, symbol = -1, -1
+	count := sfnt_u16(cmap, 2) or_return
+	records := cff2_slice(cmap, 4, 8 * count) or_return
 	for k in 0 ..< count {
 		rec := records[8 * k:][:8]
 		platform, _ := sfnt_u16(rec, 0)
@@ -186,15 +201,17 @@ sfnt_cmap :: proc(cmap: []byte) -> (sub: []byte, err: string) {
 		at, at_ok := cff2_read(rec, 4, 4)
 		// A subtable starts with its format and length.
 		if _, in_table := cff2_slice(cmap, at, 4); !at_ok || !in_table do continue
-		table := cmap[at:]
+		switch format, _ := sfnt_u16(cmap, at); format {
+		case 0, 4, 6, 12, 13:
+		case:
+			continue
+		}
 		switch {
-		case platform == 0, platform == 3 && (encoding == 1 || encoding == 10): unicode = table
-		case platform == 3 && encoding == 0:                                    symbol = table
+		case platform == 0, platform == 3 && (encoding == 1 || encoding == 10): unicode = at
+		case platform == 3 && encoding == 0:                                    symbol = at
 		}
 	}
-	if unicode != nil do return unicode, ""
-	if symbol != nil do return symbol, ""
-	return nil, "table 'cmap' has no Unicode subtable inside it"
+	return unicode, symbol, true
 }
 
 // 'loca' for `glyphs` glyphs (one more entry than glyphs): head says its
@@ -273,14 +290,18 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 		lo, hi := 0, n
 		for lo < hi {
 			mid := (lo + hi) / 2
-			first, _ := cff2_read(sub, 16 + 12 * mid, 4)
-			last, _ := cff2_read(sub, 16 + 12 * mid + 4, 4)
+			first, first_ok := cff2_read(sub, 16 + 12 * mid, 4)
+			last, last_ok := cff2_read(sub, 16 + 12 * mid + 4, 4)
+			glyph, glyph_ok := cff2_read(sub, 16 + 12 * mid + 8, 4)
+			if !first_ok || !last_ok || !glyph_ok do return 0
 			switch {
 			case c < first: hi = mid
 			case c > last:  lo = mid + 1
 			case:
-				glyph, _ := cff2_read(sub, 16 + 12 * mid + 8, 4)
-				return glyph + (c - first if format == 12 else 0)
+				// A glyph id is 16 bits: a sum past that (which could also wrap
+				// where `int` is 32 bits) names no glyph.
+				g := i64(glyph) + i64(c - first) if format == 12 else i64(glyph)
+				return int(g) if g <= 0xFFFF else 0
 			}
 		}
 	}
@@ -292,7 +313,7 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 @(private)
 face_glyph :: proc(face: ^Font_Face, cp: rune) -> int {
 	g := cmap_glyph(face.cmap, cp)
-	return g if g < face.glyphs else 0
+	return g if g >= 0 && g < face.glyphs else 0
 }
 
 // Glyph `g`'s horizontal advance in font units: 'hmtx's longHorMetric, the

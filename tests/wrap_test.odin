@@ -334,3 +334,57 @@ long_runs_shape_in_pieces_with_the_glyphs_of_the_whole :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Control characters paint nothing and take no room; a tab (or any control)
+// next to letters measures as if it were not there when tab-size is 0.
+@(test)
+text_controls_and_tab_size_zero_take_no_room :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 24px; line-height: 30px }
+#zero { tab-size: 0 }
+#four { tab-size: 4 }
+`, {600, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("ab", id = "plain"),
+		sk.text("a\x01b", id = "ctl"),
+		sk.text("a\rb", id = "cr"),
+		sk.text("a\tb", id = "zero"),
+		sk.text("a\tb", id = "four"),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	plain := w(ui, "plain")
+	testing.expect_value(t, w(ui, "ctl"), plain)
+	testing.expect_value(t, w(ui, "cr"), plain)
+	testing.expect_value(t, w(ui, "zero"), plain)
+	testing.expectf(t, w(ui, "four") > plain + 8, "tab-size 4 reaches a stop: %v", w(ui, "four"))
+}
+
+// A tab in a line with right-to-left text reaches its tab stop as painted, as
+// wrapping measured it: the line's ink ends at its box's right edge.
+@(test)
+wrap_tabs_in_bidi_text_paint_where_they_measure :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 20px; line-height: 24px; color: #000000; background: #ffffff; tab-size: 8 }
+`, {600, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\u05D0\tb", id = "ltr_after"),
+		sk.text("\u05D0\t\u05D1", id = "inside"),
+		sk.text("b\t\u05D0", id = "rtl_last"),
+	}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for id in ([?]string{"ltr_after", "inside", "rtl_last"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		right := -1
+		for x in int(r.x) ..< int(r.x + r.w) + 20 do for y in int(r.y) ..< int(r.y + r.h) {
+			if raster.pixel(&c, x, y).r < 128 {
+				right = x
+				break
+			}
+		}
+		testing.expectf(t, right >= int(r.x + r.w) - 6 && right <= int(r.x + r.w), "%s: ink ends at %d, box ends at %v", id, right, r.x + r.w)
+	}
+}

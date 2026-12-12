@@ -1,5 +1,6 @@
 package skald
 
+import "core:hash"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -39,6 +40,7 @@ Fallback_Key :: struct {
 	cp:    rune,
 	emoji: bool,
 	bold:  bool,
+	seq:   u32, // a multi-codepoint emoji sequence: a hash of it (else 0), as its letters alone may have no bitmap
 }
 
 // The index of `list` in the UI's font lists (added when new; the initial
@@ -70,20 +72,38 @@ face_covers :: proc(face: ^Font_Face, cp: rune) -> bool {
 	return true
 }
 
+// Whether `face` draws grapheme `cluster`: its first character (`face_covers`),
+// or, for color bitmaps, what the font's substitutions make of the whole
+// cluster: a flag or a keycap is one ligature glyph with a bitmap, while the
+// regional indicators or the digit alone may have none.
+@(private)
+face_covers_cluster :: proc(face: ^Font_Face, cluster: string) -> bool {
+	cp, size := utf8.decode_rune_in_string(cluster)
+	if face_covers(face, cp) do return true
+	if face.kind != .Color_Bitmap || size >= len(cluster) do return false
+	glyphs := make([dynamic]Shaped_Glyph, context.temp_allocator)
+	runs := make([dynamic][2]int, context.temp_allocator)
+	shape_segment(face, face, cluster, 0, nil, false, &glyphs, &runs)
+	for g in glyphs do if g.id == 0 || !cbdt_has(&face.cbdt, int(g.id)) do return false
+	return len(glyphs) > 0
+}
+
 // The face for grapheme `cluster` of text set in `primary` with list
 // fallbacks `fallbacks`; system faces are bold when `primary` is.
 @(private)
 cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string) -> int {
-	cp, _ := utf8.decode_rune_in_string(cluster)
+	cp, size := utf8.decode_rune_in_string(cluster)
 	if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) do return primary
 	emoji := emoji_presentation(cluster)
 	bold := ui.fonts.faces[primary].weight >= 600
 	if emoji {
+		// A color font the author put first (or listed) beats the system's.
+		if f := &ui.fonts.faces[primary]; f.kind == .Color_Bitmap && face_covers_cluster(f, cluster) do return primary
 		for fb in fallbacks {
 			if fb == 0 do break
-			if f := &ui.fonts.faces[fb - 1]; f.kind == .Color_Bitmap && face_covers(f, cp) do return int(fb - 1)
+			if f := &ui.fonts.faces[fb - 1]; f.kind == .Color_Bitmap && face_covers_cluster(f, cluster) do return int(fb - 1)
 		}
-		if f := system_fallback(ui, cp, true, bold); f >= 0 && ui.fonts.faces[f].kind == .Color_Bitmap do return f
+		if f := system_fallback(ui, cp, true, bold, cluster if size < len(cluster) else ""); f >= 0 && ui.fonts.faces[f].kind == .Color_Bitmap do return f
 	}
 	if face_covers(&ui.fonts.faces[primary], cp) do return primary
 	for fb in fallbacks {
@@ -136,11 +156,13 @@ default_emoji :: proc(cp: rune) -> bool {
 }
 
 // A system face with a glyph for `cp` (color fonts first for emoji, last
-// otherwise), at weight 700 when `bold` and the font is variable, or -1.
+// otherwise), at weight 700 when `bold` and the font is variable, or -1. For
+// an emoji sequence (`sequence`, more than one character) a color font
+// qualifies when it draws the whole sequence (`face_covers_cluster`).
 @(private)
-system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
+system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool, sequence := "") -> int {
 	f := &ui.fonts
-	key := Fallback_Key{cp, emoji, bold}
+	key := Fallback_Key{cp, emoji, bold, hash.fnv32a(transmute([]byte)sequence) if sequence != "" else 0}
 	if hit, ok := f.fallback[key]; ok do return int(hit)
 	if !f.system_listed do list_system_fonts(ui)
 	found := -1
@@ -150,7 +172,7 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool) -> int {
 			if !sf.usable || sf.color != color || !ranges_have(sf.ranges, cp) do continue
 			if sf.face == -1 do sf.face = load_system_face(ui, sf.path)
 			if sf.face < 0 do continue
-			if face_covers(&f.faces[sf.face], cp) {
+			if face_covers(&f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(&f.faces[sf.face], sequence)) {
 				found = sf.face
 				if bold {
 					if sf.bold == -1 do sf.bold = bold_variant(ui, sf.face)
@@ -255,7 +277,13 @@ load_system_face :: proc(ui: ^UI, path: string) -> int {
 	return -2
 }
 
-// Reads a system font's table directory and cmap (not the whole file).
+// The largest 'cmap' table a system font may have for its coverage to be read
+// (real ones are some hundred KB; a corrupt length must not size an allocation).
+@(private)
+SYSTEM_CMAP_MAX :: 16 << 20
+
+// Reads a system font's table directory and cmap (not the whole file). A file
+// that is not an sfnt font, or whose tables lie outside it, is not usable.
 @(private)
 read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
 	head := sys_read_at(sf.path, 0, 12, context.temp_allocator)
@@ -268,6 +296,7 @@ read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
 		head = sys_read_at(sf.path, start, 12, context.temp_allocator)
 		if len(head) < 12 do return
 	}
+	if !sfnt_signature(string(head[:4])) do return
 	n := int(be16(head, 4))
 	dir := sys_read_at(sf.path, start + 12, 16 * n, context.temp_allocator)
 	if len(dir) < 16 * n do return
@@ -281,7 +310,7 @@ read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
 		case "CBDT":                 sf.color = true
 		}
 	}
-	if cmap_at < 0 || (!outlines && !sf.color) do return
+	if cmap_at < 0 || cmap_len <= 0 || cmap_len > SYSTEM_CMAP_MAX || (!outlines && !sf.color) do return
 	cmap := sys_read_at(sf.path, cmap_at, cmap_len, context.temp_allocator)
 	sf.ranges = cmap_ranges(cmap, allocator)
 	for r in sf.ranges do sf.covered += int(r[1] - r[0]) + 1
@@ -298,43 +327,46 @@ be32 :: #force_inline proc(b: []byte, at: int) -> u32 {
 	return u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3])
 }
 
-// The codepoint ranges a cmap table maps (its Unicode format 12 subtable,
-// else format 4), sorted.
+// The codepoint ranges a cmap table maps (its Unicode subtable, the one
+// `sfnt_cmap` reads, when that is format 4, 12 or 13), sorted, overlapping or
+// touching ranges merged (`ranges_have` bisects them).
 @(private)
 cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
-	if len(cmap) < 4 do return nil
-	n := int(be16(cmap, 2))
-	if 4 + 8 * n > len(cmap) do return nil
-	best, best_format := -1, 0
-	for k in 0 ..< n {
-		platform, encoding := be16(cmap, 4 + 8 * k), be16(cmap, 4 + 8 * k + 2)
-		unicode := platform == 0 || (platform == 3 && (encoding == 1 || encoding == 10))
-		at := int(be32(cmap, 4 + 8 * k + 4))
-		if !unicode || at < 0 || at + 2 > len(cmap) do continue
-		format := int(be16(cmap, at))
-		if (format == 12 && best_format != 12) || (format == 4 && best_format == 0) do best, best_format = at, format
-	}
+	best, _, _ := cmap_subtables(cmap)
+	if best < 0 do return nil
+	best_format := int(be16(cmap, best))
 	out := make([dynamic][2]rune, allocator)
 	switch best_format {
-	case 12:
-		if best + 16 > len(cmap) do return nil
-		groups := int(be32(cmap, best + 12))
+	case 12, 13:
+		if best + 16 > len(cmap) do break
+		groups := min(int(be32(cmap, best + 12)), (len(cmap) - best - 16) / 12)
 		for g in 0 ..< groups {
 			at := best + 16 + 12 * g
-			if at + 12 > len(cmap) do break
-			append(&out, [2]rune{rune(be32(cmap, at)), rune(be32(cmap, at + 4))})
+			lo, hi := be32(cmap, at), be32(cmap, at + 4)
+			if lo > hi || hi > 0x10FFFF do continue
+			append(&out, [2]rune{rune(lo), rune(hi)})
 		}
 	case 4:
-		if best + 14 > len(cmap) do return nil
+		if best + 14 > len(cmap) do break
 		segs := int(be16(cmap, best + 6)) / 2
 		ends, starts := best + 14, best + 16 + 2 * segs
-		if starts + 2 * segs > len(cmap) do return nil
+		if starts + 2 * segs > len(cmap) do break
 		for s in 0 ..< segs {
 			lo, hi := rune(be16(cmap, starts + 2 * s)), rune(be16(cmap, ends + 2 * s))
-			if lo == 0xFFFF do continue
+			if lo == 0xFFFF || lo > hi do continue
 			append(&out, [2]rune{lo, hi})
 		}
 	}
 	sort_by(out[:], proc(a, b: [2]rune) -> bool {return a[0] < b[0]})
+	merged := 0
+	for r in out {
+		if merged > 0 && r[0] <= out[merged - 1][1] + 1 {
+			out[merged - 1][1] = max(out[merged - 1][1], r[1])
+		} else {
+			out[merged] = r
+			merged += 1
+		}
+	}
+	resize(&out, merged)
 	return out[:]
 }

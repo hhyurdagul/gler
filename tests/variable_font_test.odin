@@ -29,7 +29,7 @@ put16s :: proc(b: ^[dynamic]byte, values: ..int) {
 }
 
 @(private = "file")
-variable_font :: proc() -> []byte {
+variable_font :: proc(origin := 0) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0) // contours, bbox, last point, no instructions
 	append(&glyf, 1, 1, 1, 1) // on curve, 16-bit coordinates
@@ -64,7 +64,7 @@ variable_font :: proc() -> []byte {
 	put16s(&data, B_SIZE, 0xA000, 0, 0x4000) // wdth peak 1
 	append(&data, 0) // A: every point (phantom points included)
 	append(&data, 0x47) // 8 words: x
-	put16s(&data, 0, 0, 0, 0, 0, 100, 0, 0)
+	put16s(&data, 0, 0, 0, 0, origin, 100 + origin, 0, 0) // the origin phantom point (4) moves by `origin`
 	append(&data, 0x47) // 8 words: y
 	put16s(&data, 0, 200, 200, 0, 0, 0, 0, 0)
 	append(&data, 3, 0x02, 0, 2, 3) // B: 3 points, one byte-run: 0, 2, 5
@@ -189,4 +189,42 @@ variable_font_width_infers_untouched_points :: proc(t: ^testing.T) {
 	testing.expect_value(t, wide.x1 - wide.x0, 70)
 	testing.expect_value(t, wide.y1 - wide.y0, 70)
 	testing.expectf(t, wide.dark == 70 * 70, "wide outline is a solid rectangle, got %d dark pixels of %d", wide.dark, 70 * 70)
+}
+
+// The origin phantom point's delta moves the glyph's origin, so the outline
+// shifts the other way (as FreeType translates by -pp1.x): with the origin
+// delta +100 units (10 px at 100 px) the advance, the difference of the two
+// phantom deltas, still grows by 100, and the square sits 10 px further left.
+@(test)
+variable_font_origin_phantom_point_shifts_the_outline :: proc(t: ^testing.T) {
+	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 900))
+	testing.expect(t, sk.add_font(ui, "O", variable_font(100), 900))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+text { position: absolute; top: 20px; left: 50px; font-size: 100px; line-height: 100px; color: #000000; font-weight: 900 }
+#plain { font-family: V }
+#moved { font-family: O; top: 190px }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "plain"), sk.text("\uE070", id = "moved")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// The dark pixels' columns of the text box's rows (ink() looks only just
+	// beside the box, which the shifted square leaves).
+	columns :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (x0, x1: int, r: sk.Rect) {
+		r = sk.rect(ui, sk.find(ui, id))
+		x0, x1 = 1 << 30, -1
+		for y in int(r.y) ..< int(r.y + r.h) do for x in 0 ..< c.w {
+			if raster.pixel(c, x, y).r >= 128 do continue
+			x0, x1 = min(x0, x), max(x1, x + 1)
+		}
+		return
+	}
+	p0, p1, rp := columns(ui, &c, "plain")
+	m0, m1, rm := columns(ui, &c, "moved")
+	testing.expect_value(t, rm.w, rp.w)
+	testing.expect_value(t, p0, int(rp.x) + 5)
+	testing.expect_value(t, m0, int(rm.x) - 5)
+	testing.expect_value(t, m1 - m0, p1 - p0)
 }

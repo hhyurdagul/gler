@@ -12,6 +12,8 @@ CFF2_MAX_STACK :: 513
 CFF2_MAX_DEPTH :: 10 // subroutine nesting
 @(private)
 CFF2_MAX_OPS :: 65536 // per glyph, against looping or exploding subroutines
+@(private)
+CFF2_MAX_VERTS :: 65536 // per glyph: one hlineto draws up to 513, so ops alone do not bound the outline
 
 @(private)
 Cff2_Index :: struct {
@@ -671,7 +673,7 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 		}
 
 		r.ops += 1
-		if r.ops > CFF2_MAX_OPS {
+		if r.ops > CFF2_MAX_OPS || len(r.verts) > CFF2_MAX_VERTS {
 			return .Fail
 		}
 		op := b0
@@ -896,4 +898,65 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 		r.sp = 0
 	}
 	return .End
+}
+
+// Glyph `glyph`'s advance-width delta at `coords` from an 'HVAR' table (its
+// ItemVariationStore and advance-width DeltaSetIndexMap), in font units; 0 for
+// anything the table does not say or says outside itself. CFF2 outlines have
+// no phantom points to carry it, as 'glyf' has in 'gvar'.
+@(private)
+hvar_advance_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> f32 {
+	delta, ok := hvar_delta(hvar, glyph, coords)
+	return delta if ok else 0
+}
+
+@(private)
+hvar_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> (delta: f32, ok: bool) {
+	store_at := cff2_read(hvar, 4, 4) or_return
+	map_at := cff2_read(hvar, 8, 4) or_return
+	if store_at == 0 || store_at >= len(hvar) || glyph < 0 do return
+
+	vs := hvar[store_at:]
+	outer, inner := 0, glyph
+	if map_at != 0 {
+		// DeltaSetIndexMap: format (0: 16-bit count, 1: 32-bit), entryFormat
+		// (bits 0-3: inner index bits - 1, 4-5: entry bytes - 1), count, entries.
+		format := cff2_read(hvar, map_at, 1) or_return
+		entry_format := cff2_read(hvar, map_at + 1, 1) or_return
+		count_size := 2 if format == 0 else 4
+		if format > 1 do return
+		count := cff2_read(hvar, map_at + 2, count_size) or_return
+		if count == 0 do return
+		size := (entry_format >> 4 & 3) + 1
+		entry := cff2_read(hvar, map_at + 2 + count_size + min(glyph, count - 1) * size, size) or_return
+		bits := uint(entry_format & 0xF) + 1
+		outer, inner = entry >> bits, entry & (1 << bits - 1)
+	}
+	groups := cff2_read(vs, 6, 2) or_return
+	if outer >= groups do return
+	data := cff2_read(vs, 8 + 4 * outer, 4) or_return
+	items := cff2_read(vs, data, 2) or_return
+	short_count := cff2_read(vs, data + 2, 2) or_return
+	regions := cff2_read(vs, data + 4, 2) or_return
+	wide := short_count & 0x8000 != 0
+	short_count &= 0x7FFF
+	if inner >= items || short_count > regions || regions > CFF2_MAX_STACK do return
+	small, big := 1, 2
+	if wide do small, big = 2, 4
+	row_size := big * short_count + small * (regions - short_count)
+	row := cff2_slice(vs, data + 6 + 2 * regions + inner * row_size, row_size) or_return
+	scalars: [CFF2_MAX_STACK]f32
+	table := Cff2{vstore = vs}
+	cff2_scalars(&table, outer, coords, scalars[:regions]) or_return
+	at := 0
+	for r in 0 ..< regions {
+		size := big if r < short_count else small
+		v := cff2_read(row, at, size) or_return
+		at += size
+		// Sign-extend.
+		bits := uint(8 * size)
+		signed := v - (1 << bits if v >= 1 << (bits - 1) else 0)
+		delta += scalars[r] * f32(signed)
+	}
+	return delta, true
 }

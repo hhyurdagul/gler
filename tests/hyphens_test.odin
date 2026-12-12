@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -95,4 +96,34 @@ hyphens_right_to_left_selection :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, {f32(hl0) + 10, r.y + 10})
 	caret, _ := sk.selection(ui, node)
 	testing.expect_value(t, caret, 1)
+}
+
+// A word beside punctuation that is not a letter (curly quotes, an ellipsis)
+// or a no-break space is still a word of ASCII letters: it hyphenates. One
+// beside an accented letter is left alone.
+@(test)
+hyphens_auto_works_beside_curly_punctuation :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 16px; line-height: 20px; color: #000000 }
+.min { display: grid; grid-template-columns: min-content }
+.auto { hyphens: auto }
+`, {500, 400})
+	defer sk.destroy(ui)
+	words := [?]string{"hyphenation", "\u201Chyphenation\u201D", "hyphenation\u2026", "\u00A0hyphenation", "hyphenation\u00E9"}
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for w, k in words {
+		append(&kids, sk.col(class = "min", children = {sk.text(w, id = fmt.tprintf("m%d", k))}))
+		append(&kids, sk.col(class = "min auto", children = {sk.text(w, id = fmt.tprintf("a%d", k))}))
+	}
+	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	sk.update(ui)
+	for w, k in words {
+		manual := sk.rect(ui, sk.find(ui, fmt.tprintf("m%d", k))).w
+		auto := sk.rect(ui, sk.find(ui, fmt.tprintf("a%d", k))).w
+		if k == 4 {
+			testing.expectf(t, auto == manual, "%q beside an accented letter is left alone: %v of %v", w, auto, manual)
+		} else {
+			testing.expectf(t, auto < manual * 0.6, "%q hyphenates: min-content %v of %v", w, auto, manual)
+		}
+	}
 }

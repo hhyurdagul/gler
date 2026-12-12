@@ -68,3 +68,21 @@ direction_rtl_mirrors_layout :: proc(t: ^testing.T) {
 	testing.expect(t, ink(&c, int(txt.x + txt.w) - 30, int(txt.x + txt.w), y0, y1), "ink at the right end")
 	testing.expect(t, !ink(&c, int(txt.x), int(txt.x) + 100, y0, y1), "no ink at the left")
 }
+
+// A directional mark at the end of a line is a strong character: the
+// neutral before it is resolved between two right-to-left characters, not
+// taken for a trailing neutral of the paragraph. "א!‏" shows "!" left of the
+// letter, so the far left of the line is the end of the run.
+@(test)
+bidi_trailing_rlm_keeps_its_level :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #a { width: 300px; font-size: 20px }`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0!\u200F", id = "a")}))
+	sk.update(ui)
+	n := sk.find(ui, "a")
+	r := sk.rect(ui, n)
+	sk.pointer_down(ui, {r.x + 2, r.y + r.h / 2})
+	sk.pointer_up(ui, {r.x + 2, r.y + r.h / 2})
+	caret, _ := sk.selection(ui, n)
+	testing.expect_value(t, caret, len("\u05D0!\u200F"))
+}

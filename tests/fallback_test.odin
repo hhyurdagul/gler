@@ -460,6 +460,12 @@ base_tables :: proc(cp: rune, ascent, descent, advance, lsb: int, maxp_v1: bool)
 // TrueType outlines: glyph 1 is the square (clockwise, on-curve points).
 @(private = "file")
 glyf_font :: proc(cp: rune, ascent := 800, descent := -200) -> []byte {
+	tables := glyf_tables(cp, ascent, descent)
+	return sfnt(0x00010000, tables[:])
+}
+
+@(private = "file")
+glyf_tables :: proc(cp: rune, ascent := 800, descent := -200) -> [dynamic]Table {
 	g := buf(36)
 	put16(&g, 1) // numberOfContours
 	put16(&g, 50) // xMin
@@ -478,7 +484,7 @@ glyf_font :: proc(cp: rune, ascent := 800, descent := -200) -> []byte {
 	put16(&loca, len(g) / 2)
 	tables := base_tables(cp, ascent, descent, 600, 50, true)
 	append(&tables, Table{"glyf", g[:]}, Table{"loca", loca[:]})
-	return sfnt(0x00010000, tables[:])
+	return tables
 }
 
 // A CFF2 table: header, Top DICT (CharStrings, FDArray), an empty Global
@@ -536,7 +542,7 @@ cff2_font :: proc(cp: rune) -> []byte {
 // 20×20 PNG of `color` (index format 1, image format 17). The em advance is
 // the strike's 20 px.
 @(private = "file")
-cbdt_font :: proc(cp: rune, color: [4]u8) -> []byte {
+cbdt_font :: proc(cp: rune, color: [4]u8, glyph := 1, glyphs := 2, cmap: []byte = nil, gsub: []byte = nil) -> []byte {
 	png := solid_png(20, 20, color)
 
 	cbdt := buf(16 + len(png))
@@ -562,12 +568,12 @@ cbdt_font :: proc(cp: rune, color: [4]u8) -> []byte {
 		// advance SB, max before BL, min after BL, padding.
 		append(&cblc, 16, byte(0x100 - 4), 20, 1, 0, 0, 0, 0, 16, byte(0x100 - 4), 0, 0)
 	}
-	put16(&cblc, 1) // startGlyphIndex
-	put16(&cblc, 1) // endGlyphIndex
+	put16(&cblc, glyph) // startGlyphIndex
+	put16(&cblc, glyph) // endGlyphIndex
 	append(&cblc, 20, 20, 32, 1) // ppemX, ppemY, bitDepth, flags: horizontal
 	// IndexSubTableArray
-	put16(&cblc, 1) // firstGlyphIndex
-	put16(&cblc, 1) // lastGlyphIndex
+	put16(&cblc, glyph) // firstGlyphIndex
+	put16(&cblc, glyph) // lastGlyphIndex
 	put32(&cblc, 8) // additionalOffsetToIndexSubtable
 	// IndexSubTable format 1
 	put16(&cblc, 1) // indexFormat
@@ -579,6 +585,10 @@ cbdt_font :: proc(cp: rune, color: [4]u8) -> []byte {
 
 	tables := base_tables(cp, 800, -200, 1000, 0, false)
 	append(&tables, Table{"CBDT", cbdt[:]}, Table{"CBLC", cblc[:]})
+	if cmap != nil do tables[0].data = cmap
+	if gsub != nil do append(&tables, Table{"GSUB", gsub})
+	maxp := tables[4].data // 0.5: numGlyphs at 4
+	maxp[4], maxp[5] = byte(glyphs >> 8), byte(glyphs)
 	return sfnt(0x00010000, tables[:])
 }
 
@@ -630,6 +640,26 @@ synthetic_cff2_font :: proc(cp: rune) -> []byte {
 
 synthetic_cbdt_font :: proc(cp: rune, color: [4]u8) -> []byte {
 	return cbdt_font(cp, color)
+}
+
+// A color font whose bitmap is glyph `glyph` of `glyphs`, with its own 'cmap'
+// and, when given, 'GSUB' tables.
+synthetic_cbdt_font_with :: proc(color: [4]u8, glyph, glyphs: int, cmap, gsub: []byte) -> []byte {
+	return cbdt_font(0, color, glyph, glyphs, cmap, gsub)
+}
+
+// The square font of `glyf_font` with the tables named by `tags` replaced
+// (or added): `tables[i]` is the table `tags[i]`.
+synthetic_glyf_font_with :: proc(cp: rune, tags: []string, tables: [][]byte) -> []byte {
+	all := glyf_tables(cp)
+	for tag, i in tags {
+		replaced := false
+		for &tb in all do if tb.tag == tag {
+			tb.data, replaced = tables[i], true
+		}
+		if !replaced do append(&all, Table{tag, tables[i]})
+	}
+	return sfnt(0x00010000, all[:])
 }
 
 // The shared tables (maxp 0.5, glyph 1 maps from `cp`) plus one table, as an

@@ -293,8 +293,10 @@ gvar_load :: proc(st: ^Gvar_Load, glyph, depth: int) -> (ok: bool) {
 	dx, dy := buf[:n + 4], buf[n + 4:]
 	pts := st.pts[base:]
 	gvar_deltas(st.g, glyph, st.coords, pts, st.ends[ends:], base, dx, dy) or_return
+	// The origin phantom point (n) moves the glyph's origin: the outline
+	// shifts the other way (FreeType's translation by -pp1.x).
 	for &p, i in pts {
-		p.x = gvar_round(f32(p.x) + dx[i])
+		p.x = gvar_round(f32(p.x) + dx[i] - dx[n])
 		p.y = gvar_round(f32(p.y) + dy[i])
 	}
 	return true
@@ -446,8 +448,9 @@ gvar_composite :: proc(st: ^Gvar_Load, glyph: int, data: []byte, depth: int) -> 
 				oy += f32(gvar_round(dy[i]))
 			}
 			if c.flags & 0x800 != 0 && c.flags & 0x1000 == 0 { 	// SCALED_COMPONENT_OFFSET
-				ox *= math.sqrt(m[0] * m[0] + m[1] * m[1])
-				oy *= math.sqrt(m[2] * m[2] + m[3] * m[3])
+				// As FreeType: the lengths of the matrix's rows (xx, xy), (yy, yx).
+				ox *= math.sqrt(m[0] * m[0] + m[2] * m[2])
+				oy *= math.sqrt(m[3] * m[3] + m[1] * m[1])
 			}
 		} else {
 			// Point matching: the child's point a2 lands on the parent's point a1.
@@ -463,6 +466,11 @@ gvar_composite :: proc(st: ^Gvar_Load, glyph: int, data: []byte, depth: int) -> 
 			p.x = gvar_round(m[0] * x + m[2] * y + ox)
 			p.y = gvar_round(m[1] * x + m[3] * y + oy)
 		}
+	}
+	if dx != nil && dx[n] != 0 {
+		// The composite's own origin phantom point (n): see gvar_load.
+		shift := gvar_round(dx[n])
+		for &p in st.pts[base:] do p.x -= shift
 	}
 	return true
 }

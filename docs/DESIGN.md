@@ -700,12 +700,17 @@ run is shaped with its own face; its glyphs carry their face and positions
 in the primary face's units, so edges, widths and carets stay in one
 space. System fonts (desktop; `Config.no_system_fonts` turns them off):
 Linux and the BSDs read the files under fontconfig's `<dir>`s
-(following `<include>`s) and the usual directories, macOS
+(from `FONTCONFIG_FILE`, searched in `FONTCONFIG_PATH`, else
+`/etc/fonts/fonts.conf`; following `<include>`s, `prefix="xdg"` counting
+from `XDG_DATA_HOME` for a `<dir>` and `XDG_CONFIG_HOME` for an `<include>`,
+XML comments skipped) and the usual directories, following symlinks to
+directories (a directory is walked once), macOS
 `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`, Windows
 `%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each one's cmap is read
 once on the first missing character, ranked regular sans faces first and
 the broadest coverage first among equals (a pan-script font before one
-made for a few characters); the face loads on first use. Faces never move
+made for a few characters); a file that is not an sfnt font, or whose
+'cmap' length is over 16 MiB, is skipped (reads never go past the file); the face loads on first use. Faces never move
 (`MAX_FACES` reserved), since pointers to them are held while shaping
 loads one. Font files are not trusted (`add_font`, `@font-face` and
 system fonts can all hand over a damaged one): `sfnt_parse` (`sfnt.odin`)
@@ -723,8 +728,9 @@ IUP, composites, advances from phantom points, applied to
 kb_text_shape's default-instance advances), varied at the face's weight
 when the font has gvar and fvar, else static; CFF and CFF2 outlines
 (`font_cff2.odin`, `font_cff1.odin`: CFF2 variable fonts at the face's
-weight through fvar/avar and blend deltas) share one Type 2 charstring
-interpreter. A bold style gets a variable fallback font's weight-700
+weight through fvar/avar and blend deltas, their advances through 'HVAR')
+share one Type 2 charstring interpreter, which refuses a glyph of more than
+65536 vertices (as it does one of more than 65536 operators). A bold style gets a variable fallback font's weight-700
 instance;
 CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
 are area-averaged to each size and drawn as images, or as their alpha for

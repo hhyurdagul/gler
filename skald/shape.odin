@@ -399,8 +399,9 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		}
 		pen = edges[len(text)]
 	}
-	if opts.tab > 0 && levels == nil && strings.index_byte(text, '\t') >= 0 {
-		// Tabs reach the next tab stop (left to right text).
+	if opts.tab > 0 && strings.index_byte(text, '\t') >= 0 {
+		// Tabs reach the next tab stop, counted along the logical line (as
+		// wrap_paragraph does, so lines measure as they show).
 		shift := make([]f32, len(text) + 1, context.temp_allocator) // added before byte p
 		extra: f32
 		for p in 0 ..< len(text) {
@@ -413,7 +414,17 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		shift[len(text)] = extra
 		for &e, p in edges do e += shift[p]
 		for &pc in pieces {
-			for k in pc.first ..< pc.last do glyphs[k].x += shift[glyphs[k].cluster] - shift[pc.start]
+			for k in pc.first ..< pc.last {
+				g := &glyphs[k]
+				if pc.level & 1 == 0 {
+					g.x += shift[g.cluster] - shift[pc.start]
+				} else {
+					// Right to left, what is logically after a glyph is on its left.
+					q := int(g.cluster) + 1
+					for q < len(text) && !bounds[q] do q += 1
+					g.x += shift[pc.end] - shift[q]
+				}
+			}
 			pc.width += shift[pc.end] - shift[pc.start]
 		}
 		pen += extra
@@ -531,8 +542,17 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 				// face's (its GPOS adjustments kept).
 				base_adv := face_advance(run_face, int(g.Id))
 				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
+			} else if run_face.hvar != nil {
+				// CFF2: the advance's variation is in 'HVAR'.
+				adv += hvar_advance_delta(run_face.hvar, int(g.Id), run_face.coords)
 			}
-			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = {f32(g.OffsetX) * k, f32(g.OffsetY) * k}, cluster = starts[cp]})
+			off := [2]f32{f32(g.OffsetX) * k, f32(g.OffsetY) * k}
+			if sub[int(starts[cp]) - base] < 0x20 {
+				// A control character paints nothing (paint_line): it takes no
+				// room either (a tab gets its width from its tab stop).
+				adv, off = 0, {}
+			}
+			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = off, cluster = starts[cp]})
 		}
 		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
 		append(runs, [2]int{from, len(glyphs)})
@@ -583,6 +603,8 @@ bidi_levels :: proc(text: string, rtl: bool) -> []u8 {
 	// strong character take the paragraph's direction (UAX #9 N1/N2 against
 	// the paragraph's start and end; a number counts as right to left).
 	neutral :: proc(cp: rune) -> bool {
+		// The directional marks (LRM, RLM, ALM) are strong: they keep their level.
+		if cp == 0x200E || cp == 0x200F || cp == 0x061C do return false
 		return !unicode.is_letter(cp) && !unicode.is_digit(cp) && !unicode.is_combining(cp)
 	}
 	para: u8 = 1 if rtl else 0

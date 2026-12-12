@@ -80,6 +80,9 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 		return {}, fmt.tprintf("unsupported image (%dx%d, %d channels, %d bits)", w, h, ch, im.depth)
 	}
 	bytes := im.pixels[:]
+	if len(bytes) < w * h * ch * (im.depth / 8) {
+		return {}, fmt.tprintf("damaged image (%d bytes of pixels for %dx%d, %d channels, %d bits)", len(bytes), w, h, ch, im.depth)
+	}
 	wide := mem.slice_data_cast([]u16, bytes) // 16-bit samples are native-endian
 	channel := proc(bytes: []u8, wide: []u16, depth, k: int) -> u32 {
 		return u32(bytes[k]) if depth == 8 else u32(wide[k] >> 8)
@@ -111,13 +114,14 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 		for y in 0 ..< oh {
 			for x in 0 ..< ow {
 				sum: [4]u32
+				n: u32 // the pixels summed: fewer than f * f where the image's edge cuts the block
 				for sy in y * f ..< min((y + 1) * f, h) {
 					for sx in x * f ..< min((x + 1) * f, w) {
 						q := full[sy * w + sx]
 						sum += {u32(q[0]), u32(q[1]), u32(q[2]), u32(q[3])}
+						n += 1
 					}
 				}
-				n := u32(f * f)
 				out[y * ow + x] = {u8(sum[0] / n), u8(sum[1] / n), u8(sum[2] / n), u8(sum[3] / n)}
 			}
 		}

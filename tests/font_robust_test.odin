@@ -1,0 +1,523 @@
+package skald_tests
+
+import "core:fmt"
+import "core:os"
+import "core:sync"
+import "core:sys/posix"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// Font parsing details that damaged or unusual fonts reach, against tiny
+// fonts built here (fallback_test.odin's builders): which 'cmap' subtable is
+// read, how far a charstring may draw, what the line metrics tables may say.
+
+@(private = "file")
+BLACK3 :: [3]u8{0, 0, 0}
+
+// "A" then `text` set in Inter then `family` (`font` added first): whether
+// the font's square (fallback_test.odin: 20×28 px at 40px, 2px right of its
+// pen) is drawn solid in the text color.
+@(private = "file")
+square_drawn :: proc(t: ^testing.T, family: string, font: []byte, text: string, system_fonts := false) -> bool {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system_fonts})
+	defer sk.destroy(ui)
+	if font != nil do testing.expectf(t, sk.add_font(ui, family, font), "add_font %s", family)
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+#t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #000000; font-family: Inter, Sq }
+`)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.text(text, id = "t"))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	sx0, sx1 := int(r.x + r.w) - 22, int(r.x + r.w) - 2
+	base := int(r.y) + 39
+	for y in base - 25 ..< base - 3 do for x in sx0 + 3 ..< sx1 - 3 {
+		if raster.pixel(&c, x, y).rgb != BLACK3 do return false
+	}
+	return true
+}
+
+// 'cmap' builders: `cmap_of` takes (platform, encoding, subtable) records.
+
+@(private = "file")
+Cmap_Record :: struct {
+	platform, encoding: int,
+	sub:                []byte,
+}
+
+@(private = "file")
+cmap_of :: proc(records: []Cmap_Record) -> []byte {
+	b := synthetic_buf(128)
+	synthetic_put16(&b, 0)
+	synthetic_put16(&b, len(records))
+	at := 4 + 8 * len(records)
+	for r in records {
+		synthetic_put16(&b, r.platform)
+		synthetic_put16(&b, r.encoding)
+		synthetic_put32(&b, at)
+		at += len(r.sub)
+	}
+	for r in records do append(&b, ..r.sub)
+	return b[:]
+}
+
+// Format 12: (first, last, glyph of first) groups.
+@(private = "file")
+cmap12 :: proc(groups: [][3]int) -> []byte {
+	b := synthetic_buf(64)
+	synthetic_put16(&b, 12)
+	synthetic_put16(&b, 0)
+	synthetic_put32(&b, 16 + 12 * len(groups))
+	synthetic_put32(&b, 0)
+	synthetic_put32(&b, len(groups))
+	for g in groups do for v in g do synthetic_put32(&b, v)
+	return b[:]
+}
+
+// Format 4 over (start, end, idDelta) segments sorted by end, closed by 0xFFFF.
+@(private = "file")
+cmap4 :: proc(segs: [][3]int) -> []byte {
+	n := len(segs) + 1
+	b := synthetic_buf(64)
+	synthetic_put16(&b, 4)
+	synthetic_put16(&b, 16 + 8 * n)
+	synthetic_put16(&b, 0)
+	synthetic_put16(&b, 2 * n)
+	for _ in 0 ..< 3 do synthetic_put16(&b, 0) // searchRange, entrySelector, rangeShift (unused)
+	for s in segs do synthetic_put16(&b, s[1])
+	synthetic_put16(&b, 0xFFFF)
+	synthetic_put16(&b, 0) // reservedPad
+	for s in segs do synthetic_put16(&b, s[0])
+	synthetic_put16(&b, 0xFFFF)
+	for s in segs do synthetic_put16(&b, s[2] & 0xFFFF)
+	synthetic_put16(&b, 1)
+	for _ in 0 ..< n do synthetic_put16(&b, 0) // idRangeOffset
+	return b[:]
+}
+
+// Format 14 (variation selectors) with no records: a subtable nothing can look codepoints up in.
+@(private = "file")
+cmap14 :: proc() -> []byte {
+	b := synthetic_buf(16)
+	synthetic_put16(&b, 14)
+	synthetic_put32(&b, 10)
+	synthetic_put32(&b, 0)
+	return b[:]
+}
+
+// A format 14 (variation selectors) subtable never shadows the Unicode one
+// before it: it maps no codepoint, and kb_text_shape (which picks the glyphs
+// drawn) skips it. Fonts list it last, so its record used to win.
+@(test)
+cmap_skips_variation_selector_subtables :: proc(t: ^testing.T) {
+	wide := cmap12({{0xF0100, 0xF0100, 1}})
+	bmp := cmap4({{0xE100, 0xE100, 1 - 0xE100}})
+	cases := [?]struct {
+		name:    string,
+		cp:      rune,
+		text:    string,
+		records: []Cmap_Record,
+	} {
+		{"format 4, then 14", 0xE100, "A\uE100", {{0, 3, bmp}, {0, 5, cmap14()}}},
+		{"format 12, then 14", 0xF0100, "A\U000F0100", {{0, 4, wide}, {0, 5, cmap14()}}},
+		{"format 4, 12, then 14", 0xF0100, "A\U000F0100", {{3, 1, bmp}, {3, 10, wide}, {0, 5, cmap14()}}},
+		{"format 4 alone", 0xE100, "A\uE100", {{3, 1, bmp}}},
+		{"format 4, then 12", 0xF0100, "A\U000F0100", {{3, 1, bmp}, {3, 10, wide}}},
+	}
+	for c in cases {
+		font := synthetic_glyf_font_with(c.cp, {"cmap"}, {cmap_of(c.records)})
+		testing.expectf(t, square_drawn(t, "Sq", font, c.text), "%s: the character is not drawn from the font", c.name)
+	}
+}
+
+// A CFF2 charstring of `calls` calls of a global subroutine that draws 513
+// zero-length lines, then the square the other builders draw. Past the vertex
+// cap the glyph is refused as a whole.
+@(private = "file")
+cff2_vertex_bomb_table :: proc(calls: int) -> []byte {
+	num :: proc(b: ^[dynamic]byte, v: int) {
+		append(b, 28)
+		synthetic_put16(b, v)
+	}
+	dict_int :: proc(b: ^[dynamic]byte, v: int) {
+		append(b, 29)
+		synthetic_put32(b, v)
+	}
+	sub := synthetic_buf(520)
+	for _ in 0 ..< 513 do append(&sub, 139) // operand 0, the most the stack holds
+	append(&sub, 6) // hlineto: a vertex for each
+	cs := synthetic_buf(512)
+	num(&cs, 50)
+	num(&cs, 0)
+	append(&cs, 21) // rmoveto
+	for _ in 0 ..< calls do append(&cs, 32, 29) // -107 + bias 107: subroutine 0; callgsubr
+	for v in ([6]int{500, 0, 0, 700, -500, 0}) do num(&cs, v)
+	append(&cs, 5) // rlineto
+
+	TOP_LEN :: 13
+	FD_LEN :: 11
+	gsubrs := 5 + TOP_LEN
+	charstrings := gsubrs + 4 + 1 + 2 * 2 + len(sub)
+	fd_array := charstrings + 4 + 1 + 3 * 2 + len(cs)
+	private_at := fd_array + 4 + 1 + 2 + FD_LEN
+
+	b := synthetic_buf(1024)
+	append(&b, 2, 0, 5) // major, minor, headerSize
+	synthetic_put16(&b, TOP_LEN)
+	dict_int(&b, charstrings)
+	append(&b, 17) // CharStrings
+	dict_int(&b, fd_array)
+	append(&b, 12, 36) // FDArray
+	synthetic_put32(&b, 1) // Global Subr INDEX: one subroutine
+	append(&b, 2)
+	synthetic_put16(&b, 1)
+	synthetic_put16(&b, 1 + len(sub))
+	append(&b, ..sub[:])
+	synthetic_put32(&b, 2) // CharStrings INDEX: glyph 0 empty, glyph 1
+	append(&b, 2)
+	synthetic_put16(&b, 1)
+	synthetic_put16(&b, 1)
+	synthetic_put16(&b, 1 + len(cs))
+	append(&b, ..cs[:])
+	synthetic_put32(&b, 1) // FDArray INDEX
+	append(&b, 1, 1, 1 + FD_LEN)
+	dict_int(&b, 0) // Private: size 0
+	dict_int(&b, private_at)
+	append(&b, 18)
+	assert(len(b) == private_at)
+	return b[:]
+}
+
+@(private = "file")
+cff2_vertex_bomb :: proc(calls: int) -> []byte {
+	return synthetic_font_with(0x4F54544F, 0xE001, "CFF2", cff2_vertex_bomb_table(calls))
+}
+
+// One hlineto draws up to 513 vertices, so the op cap alone lets a glyph of a
+// few hundred bytes draw tens of millions: a glyph with more than 65536
+// vertices draws nothing, one within the cap still draws.
+@(test)
+charstring_vertex_cap :: proc(t: ^testing.T) {
+	testing.expect(t, square_drawn(t, "Sq", cff2_vertex_bomb(100), "A\uE001"), "51,300 vertices: the glyph draws")
+	testing.expect(t, !square_drawn(t, "Sq", cff2_vertex_bomb(150), "A\uE001"), "76,950 vertices: the glyph is refused")
+}
+
+// 'post' shorter than its fields: the underline keeps its default instead of
+// reading the bytes of whatever table follows ('post' is not last in the
+// file here: the 'zzzz' table behind it holds a thick underline at -200).
+@(test)
+line_metrics_stay_inside_their_table :: proc(t: ^testing.T) {
+	post := []byte{0, 3, 0, 0}
+	after := []byte{0, 0, 0, 0, 0xFF, 0x38, 0, 200, 0, 0, 0, 0} // underlinePosition -200, thickness 200, were it 'post'
+	font := synthetic_glyf_font_with(0xE100, {"post", "zzzz"}, {post, after})
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Sq", font))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+#t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 150px; color: #000000; font-family: Sq; text-decoration: underline; text-decoration-thickness: from-font }
+`)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.text("\uE100", id = "t"))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	rows := 0
+	for y in int(r.y) ..< int(r.y + r.h) {
+		if raster.pixel(&c, int(r.x) + 30, y).r < 128 do rows += 1
+	}
+	// The square is 70 rows; the default underline (1/14 em) 7 more, where the
+	// bytes of the table behind 'post' would make it 20.
+	testing.expectf(t, rows == 77, "%d dark rows in the glyph's column", rows)
+}
+
+// A strike of ppem 0 is not a strike: its glyphs are not drawn (not scaled by
+// an infinite factor).
+@(test)
+color_strike_of_size_zero_is_unusable :: proc(t: ^testing.T) {
+	font := synthetic_cbdt_font(0x1F600, {255, 0, 0, 255})
+	// BitmapSize.ppemY: byte 45 of the first record, at 8 in CBLC.
+	for k in 0 ..< int(font[4]) << 8 | int(font[5]) {
+		rec := 12 + 16 * k
+		if string(font[rec:][:4]) != "CBLC" do continue
+		at := int(font[rec + 8]) << 24 | int(font[rec + 9]) << 16 | int(font[rec + 10]) << 8 | int(font[rec + 11])
+		font[at + 8 + 45] = 0
+	}
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Emo", font))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+#t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
+`)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.text("\U0001F600", id = "t"))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	red := 0
+	for p in c.pixels do if p.r == 255 && p.g == 0 && p.b == 0 do red += 1
+	testing.expect_value(t, red, 0)
+}
+
+// Color emoji: the keycap sequence 1 U+FE0F U+20E3 is one glyph of a color
+// font ('GSUB' joins the three), which has no bitmap for the digit alone.
+
+@(private = "file")
+RED4 :: [4]u8{255, 0, 0, 255}
+@(private = "file")
+GREEN4 :: [4]u8{0, 255, 0, 255}
+
+// Glyphs: 0 .notdef, 1 the digit (no bitmap), 2 the keycap (the bitmap), 3
+// U+FE0F and 4 U+20E3 (no bitmaps); a 'liga' lookup makes 1 3 4 into 2.
+@(private = "file")
+keycap_font :: proc(color: [4]u8) -> []byte {
+	cmap := cmap_of({{3, 10, cmap12({{0x31, 0x31, 1}, {0x20E3, 0x20E3, 4}, {0xFE0F, 0xFE0F, 3}})}})
+	g := synthetic_buf(96)
+	p := proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	p(&g, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	p(&g, 1) // ScriptList: DFLT, its Script table 8 on
+	append(&g, 'D', 'F', 'L', 'T')
+	p(&g, 8, 4, 0) // Script: default LangSys 4 on, no others
+	p(&g, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	p(&g, 1) // FeatureList: liga, its table 8 on
+	append(&g, 'l', 'i', 'g', 'a')
+	p(&g, 8, 0, 1, 0) // Feature: no params, lookup 0
+	p(&g, 1, 4) // LookupList: lookup at 4
+	p(&g, 4, 0, 1, 8) // Lookup: ligature substitution, subtable 8 on
+	p(&g, 1, 8, 1, 14) // LigatureSubstFormat1: coverage at 8, one set at 14
+	p(&g, 1, 1, 1) // Coverage: glyph 1
+	p(&g, 1, 4) // LigatureSet: one ligature at 4
+	p(&g, 2, 3, 3, 4) // Ligature: glyph 2 from 1 + 3 4
+	assert(len(g) == 44 + 4 + 8 + 8 + 6 + 4 + 8)
+	return synthetic_cbdt_font_with(color, 2, 5, cmap, g[:])
+}
+
+@(private = "file")
+count_color :: proc(c: ^raster.Canvas, x0, y0, x1, y1: int, want: [4]u8) -> (hit, total: int) {
+	for y in y0 ..< y1 do for x in x0 ..< x1 {
+		if raster.pixel(c, x, y).rgb == want.rgb do hit += 1
+		total += 1
+	}
+	return
+}
+
+// The keycap draws the font's bitmap, whole, where the digit alone has none.
+@(test)
+keycap_sequence_uses_color_font_ligature :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Emo", keycap_font(RED4)))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+#t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
+`)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.text("1\uFE0F\u20E3", id = "t"))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	testing.expect_value(t, r.w, 40)
+	base := int(r.y) + 39
+	hit, total := count_color(&c, 24, base - 28, 56, base + 4, RED4)
+	testing.expectf(t, hit == total, "%d of %d bitmap pixels red", hit, total)
+}
+
+// System fonts: found through the directories of the environment, the files
+// that are not fonts or lie about their tables skipped.
+
+@(private = "file")
+Env_Var :: struct {
+	name, value: string, // "" unsets
+	had:         bool,
+}
+
+@(private = "file")
+env_lock: sync.Mutex
+
+// Sets `vars` and returns what to put back.
+@(private = "file")
+env_set :: proc(vars: []Env_Var) -> []Env_Var {
+	saved := make([]Env_Var, len(vars), context.temp_allocator)
+	for v, k in vars {
+		old, had := os.lookup_env(v.name, context.temp_allocator)
+		saved[k] = {v.name, old, had}
+		if v.value == "" {
+			_ = os.unset_env(v.name)
+		} else {
+			_ = os.set_env(v.name, v.value)
+		}
+	}
+	return saved
+}
+
+@(private = "file")
+env_restore :: proc(saved: []Env_Var) {
+	for v in saved {
+		if v.had {
+			_ = os.set_env(v.name, v.value)
+		} else {
+			_ = os.unset_env(v.name)
+		}
+	}
+}
+
+@(private = "file")
+put_file :: proc(path: string, data: []byte) {
+	for k := len(path) - 1; k > 0; k -= 1 do if path[k] == '/' {
+		_ = os.make_directory_all(path[:k])
+		break
+	}
+	assert(os.write_entire_file(path, data) == nil)
+}
+
+// `font` with its 'cmap' directory record claiming `size` bytes.
+@(private = "file")
+with_cmap_length :: proc(font: []byte, size: int) -> []byte {
+	f := make([]byte, len(font), context.temp_allocator)
+	copy(f, font)
+	for k in 0 ..< int(f[4]) << 8 | int(f[5]) {
+		rec := 12 + 16 * k
+		if string(f[rec:][:4]) != "cmap" do continue
+		f[rec + 12], f[rec + 13], f[rec + 14], f[rec + 15] = byte(size >> 24), byte(size >> 16), byte(size >> 8), byte(size)
+	}
+	return f
+}
+
+// Every scenario sets the environment fontconfig's lookup reads, makes its
+// fonts under `root`, and checks which characters the system supplies.
+@(test)
+system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
+	sync.mutex_guard(&env_lock)
+	root := fmt.tprintf("/tmp/skald-sysfont-%d", posix.getpid())
+	defer os.remove_all(root)
+	none := fmt.tprintf("%s/none", root)
+	good :: proc(cp: rune) -> []byte {return synthetic_glyf_font(cp)}
+	scenario :: proc(t: ^testing.T, name, root: string, vars: []Env_Var, drawn, absent: []rune) {
+		saved := env_set(vars)
+		defer env_restore(saved)
+		for cp in drawn do testing.expectf(t, square_drawn(t, "", nil, fmt.tprintf("A%c", cp), true), "%s: U+%X is not drawn from a system font", name, cp)
+		for cp in absent do testing.expectf(t, !square_drawn(t, "", nil, fmt.tprintf("A%c", cp), true), "%s: U+%X is drawn from a font it should not come from", name, cp)
+	}
+
+	// A table length no file holds, a file that is not a font, and a good font.
+	dir := fmt.tprintf("%s/a/data/fonts", root)
+	put_file(fmt.tprintf("%s/huge.ttf", dir), with_cmap_length(good(0xF0101), 0xFFFFFFFF))
+	put_file(fmt.tprintf("%s/noise.ttf", dir), transmute([]byte)string("not a font, but with a name that looks like one and bytes enough to be read"))
+	put_file(fmt.tprintf("%s/ok.ttf", dir), good(0xF0100))
+	scenario(t, "damaged files", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/a/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0100}, {})
+
+	// A symlink to a directory is followed (even to its own directory).
+	put_file(fmt.tprintf("%s/b/real/ok.ttf", root), good(0xF0102))
+	_ = os.make_directory_all(fmt.tprintf("%s/b/data/fonts", root))
+	_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/b/data/fonts/link", root))
+	_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/b/real/loop", root))
+	scenario(t, "symlinked directory", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/b/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0102}, {})
+
+	// <include prefix="xdg"> counts from XDG_CONFIG_HOME; a commented <dir> is not one.
+	put_file(fmt.tprintf("%s/c/included/ok.ttf", root), good(0xF0103))
+	put_file(fmt.tprintf("%s/c/commented/no.ttf", root), good(0xF0104))
+	put_file(fmt.tprintf("%s/c/main.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><!-- <dir>%s/c/commented</dir> -->\n<include ignore_missing=\"yes\" prefix=\"xdg\">fontconfig/fonts.conf</include></fontconfig>", root))
+	put_file(fmt.tprintf("%s/c/cfg/fontconfig/fonts.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/c/included</dir></fontconfig>", root))
+	scenario(t, "xdg include and comment", root, {{name = "FONTCONFIG_FILE", value = fmt.tprintf("%s/c/main.conf", root)}, {name = "XDG_CONFIG_HOME", value = fmt.tprintf("%s/c/cfg", root)}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/c/nodata", root)}, {name = "FONTCONFIG_PATH"}}, {0xF0103}, {0xF0104})
+
+	// A relative FONTCONFIG_FILE is looked up in FONTCONFIG_PATH.
+	put_file(fmt.tprintf("%s/d/etc/my.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/d/fonts</dir></fontconfig>", root))
+	put_file(fmt.tprintf("%s/d/fonts/ok.ttf", root), good(0xF0105))
+	scenario(t, "FONTCONFIG_PATH", root, {{name = "FONTCONFIG_FILE", value = "my.conf"}, {name = "FONTCONFIG_PATH", value = fmt.tprintf("%s/d/missing:%s/d/etc", root, root)}, {name = "XDG_CONFIG_HOME"}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/d/nodata", root)}}, {0xF0105}, {})
+
+	// Nested 'cmap' segments (a font's own oddity) still count as coverage: the
+	// outer segment holds U+E110, past the inner one that ends first.
+	nested := cmap_of({{3, 1, cmap4({{0xE105, 0xE106, 0}, {0xE100, 0xE120, 1 - 0xE110}})}})
+	put_file(fmt.tprintf("%s/e/data/fonts/nested.ttf", root), synthetic_glyf_font_with(0xE110, {"cmap"}, {nested}))
+	scenario(t, "nested segments", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/e/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xE110}, {})
+}
+
+// An author's color font wins over the system's for an emoji, whichever the
+// system has; the keycap of a system color font is found through its ligature.
+@(test)
+color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
+	sync.mutex_guard(&env_lock)
+	root := fmt.tprintf("/tmp/skald-sysemoji-%d", posix.getpid())
+	defer os.remove_all(root)
+	put_file(fmt.tprintf("%s/data/fonts/green.ttf", root), synthetic_cbdt_font(0x1F600, GREEN4))
+	put_file(fmt.tprintf("%s/data/fonts/keycap.ttf", root), keycap_font(GREEN4))
+	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = fmt.tprintf("%s/none", root)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	defer env_restore(saved)
+
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Emo", synthetic_cbdt_font(0x1F600, RED4)))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+.t { position: absolute; left: 20px; font-size: 40px; line-height: 50px; color: #0000ff }
+#own { top: 20px; font-family: Emo }
+#key { top: 100px; font-family: Inter }
+`)
+	root_node := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root_node, sk.text("\U0001F600", id = "own", class = "t"))
+	sk.add(ui, root_node, sk.text("1\uFE0F\u20E3", id = "key", class = "t"))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	own := int(sk.rect(ui, sk.find(ui, "own")).y) + 39
+	hit, total := count_color(&c, 24, own - 28, 56, own + 4, RED4)
+	testing.expectf(t, hit == total, "own font: %d of %d bitmap pixels red", hit, total)
+	green, _ := count_color(&c, 0, 0, 400, 80, GREEN4)
+	testing.expect_value(t, green, 0)
+	key := int(sk.rect(ui, sk.find(ui, "key")).y) + 39
+	hit, total = count_color(&c, 24, key - 28, 56, key + 4, GREEN4)
+	testing.expectf(t, hit == total, "system keycap: %d of %d bitmap pixels green", hit, total)
+}
+
+// A variable CFF2 font: 'wght' 400..900 (default 400), the square of glyph 1
+// (advance 600) and an 'HVAR' that adds 200 to glyph 1's advance at wght 900.
+@(private = "file")
+cff2_variable_font :: proc() -> []byte {
+	p := proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	fvar := synthetic_buf(40)
+	p(&fvar, 1, 0, 16, 2, 1, 20, 0, 0)
+	append(&fvar, 'w', 'g', 'h', 't')
+	for v in ([3]int{400, 400, 900}) do synthetic_put32(&fvar, v << 16)
+	p(&fvar, 0, 256)
+	hvar := synthetic_buf(64)
+	p(&hvar, 1, 0)
+	synthetic_put32(&hvar, 20) // ItemVariationStore
+	synthetic_put32(&hvar, 0) // advance mapping: none, glyph = inner index
+	synthetic_put32(&hvar, 0)
+	synthetic_put32(&hvar, 0)
+	p(&hvar, 1) // store format
+	synthetic_put32(&hvar, 12) // region list
+	p(&hvar, 1) // one data set
+	synthetic_put32(&hvar, 22)
+	p(&hvar, 1, 1, 0, 0x4000, 0x4000) // regions: 1 axis, 1 region: 0, 1, 1
+	p(&hvar, 2, 1, 1, 0) // two items, one short delta, one region, region 0
+	p(&hvar, 0, 200) // glyph 0: 0; glyph 1: +200
+	return synthetic_truetype_with(0xE001, {"CFF2", "fvar", "HVAR"}, {cff2_vertex_bomb_table(0), fvar[:], hvar[:]})
+}
+
+// A CFF2 face's advances follow 'HVAR': glyph 1 is 24 px wide at 40px at the
+// default weight and 32 at wght 900.
+@(test)
+cff2_advance_follows_hvar :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	font := cff2_variable_font()
+	testing.expect(t, sk.add_font(ui, "V", font, 400))
+	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start }
+text { font-family: V; font-size: 40px }
+#bold { font-weight: 900 }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "regular"), sk.text("\uE001", id = "bold")}))
+	sk.update(ui)
+	regular, bold := sk.rect(ui, sk.find(ui, "regular")).w, sk.rect(ui, sk.find(ui, "bold")).w
+	testing.expectf(t, abs(regular - 24) < 0.01, "regular advance %v", regular)
+	testing.expectf(t, abs(bold - 32) < 0.01, "bold advance %v", bold)
+}

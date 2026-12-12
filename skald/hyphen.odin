@@ -1,6 +1,7 @@
 package skald
 
 import "core:strings"
+import "core:unicode"
 import "core:unicode/utf8"
 
 // Hyphenation (`hyphens`): soft hyphens (U+00AD) are break opportunities
@@ -146,13 +147,21 @@ hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
 		}
 		start := k
 		for k < len(text) && is_letter(text[k]) do k += 1
-		// A word next to other letters (accented, a soft hyphen) is left
-		// alone: it is not all ASCII, or its author placed the breaks.
+		// A word next to other letters (accented, a combining mark, a soft
+		// hyphen) is left alone: it is not all ASCII, or its author placed
+		// the breaks. Punctuation (a curly quote, a dash, an ellipsis) or a
+		// no-break space next to it does not make it another word.
+		part_of_word :: proc(r: rune) -> bool {
+			return r == 0xAD || unicode.is_letter(r) || unicode.is_combining(r)
+		}
 		if start > 0 {
 			r, _ := utf8.decode_last_rune_in_string(text[:start])
-			if r >= 0x80 do continue
+			if r >= 0x80 && part_of_word(r) do continue
 		}
-		if k < len(text) && text[k] >= 0x80 do continue
+		if k < len(text) && text[k] >= 0x80 {
+			r, _ := utf8.decode_rune_in_string(text[k:])
+			if part_of_word(r) do continue
+		}
 		hyphenate_word(h, text[start:k], out[start:k + 1])
 	}
 	return out
