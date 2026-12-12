@@ -31,10 +31,10 @@ same commit as any change that contradicts it.
 The core (style, layout, text, CPU raster, commands) is portable Odin with no
 OS calls outside `sys_*`. What runs where, as of today:
 
-| | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU) | macOS | Windows |
+| | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU or CPU) | macOS | Windows |
 |---|---|---|---|---|
-| Built and tested | yes (CI, `make check test smoke`) | built and driven in Chromium; no automated test | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | **never built or run**: untested; the Makefile is POSIX-only |
-| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU, DOM input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native in theory |
+| Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | **never built or run**: untested; the Makefile is POSIX-only |
+| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native in theory |
 | Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | **no**: `control_other.odin` has no socket, so `--headless` and `ctl` do not work (`run` and `Config.commands` do) |
 | Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
 | System-font fallback | fontconfig dirs, `/usr/share/fonts`, `~/.local/share/fonts` | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
@@ -511,7 +511,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 An app hands its state and a handler to `sk.loop`, which calls the handler
 with each round's events and destroys the UI when the app ends. It runs on
 the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
-returns; each animation frame and each input event calls back in):
+returns; skald.js calls back in on input and on the animation frames the UI
+asks for):
 
 ```odin
 sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
@@ -554,8 +555,9 @@ property: `docs/CSS.md`.
   events at one position acts once, by the summed delta. Motion between two
   wheel turns, or a turn at another position, ends the run, so each turn
   scrolls what was under the pointer when it turned. All of it is flushed
-  before any other event so a press sees the pointer where it is. Browsers
-  coalesce them per frame the same way.
+  before any other event so a press sees the pointer where it is. In a
+  browser `skald.js` holds them back the same way until the next frame or
+  other input.
 - Pseudo-elements: each compiled rule records its selectors'
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
@@ -1070,7 +1072,7 @@ draw list (`gpu.odin` is backend-independent).
 
 ## Web
 
-`-target:js_wasm32` builds the same app for a browser with WebGPU (`make
+`-target:js_wasm32` builds the same app for a browser (`make
 web`: `build/web/`, serve it over HTTP). The page has a `<canvas
 id="skald">` sized by its CSS (`Config.canvas` names another: the app tells
 `skald.js` which when it opens its window, `skald_canvas`, and a page without
@@ -1078,10 +1080,43 @@ it fails the load); the canvas
 backing store follows its CSS size times `devicePixelRatio`: `skald.js`
 re-syncs it (`skald_resized`) on a `ResizeObserver` on the canvas and a
 `matchMedia` resolution listener, besides the window's `resize`. Platform code
-is `web.odin` (DOM input listeners, cursor, clipboard, the frame loop) and
+is `web.odin` (input, cursor, clipboard, frames, the CPU backend) and
 `sys_web.odin`; everything above them is shared, including the WebGPU
 renderer (`gpu_wgpu.odin`, set up asynchronously: frames start once the
 device arrives).
+
+- Loading: `index.html` starts fetching the module before its scripts load;
+  `skald.js` compiles it as it downloads (`instantiateStreaming`, when the
+  server says `application/wasm`) while the browser looks for a WebGPU
+  adapter, and runs the app (`main`: fonts, stylesheets, the app's tree)
+  without waiting for one: the adapter's answer (`skald_webgpu`) chooses
+  the backend when it comes. Frames before then are skipped, the UI still
+  updating and answering commands.
+- Backends (`Web_Backend`): with WebGPU the window draws on the GPU as on
+  the desktop. Without it (no `navigator.gpu`, no adapter, a device or
+  pipelines refused before the canvas took a WebGPU context, or the page's
+  `?gpu=off`, `runSkald(wasm, {gpu: false})`) it draws on the CPU: the same
+  draw list and damage (`present_frame`), rasterized by `skald/raster` (as
+  screenshots are, `raster_draw`) into a frame it keeps, and copied to the
+  canvas's 2D context with `putImageData`, only the damaged rects of a
+  partial frame. Those are also all it rasterizes: each damaged rect in
+  turn, every clip of the list cut to it, unless the list has a filter or a
+  backdrop-filter (whose blur reads px around it), which rasterizes the
+  frame whole. The canvas then shows exactly what `screenshot` renders
+  (`make web-smoke` checks it). At 931x1002 CSS px in headless Chromium a
+  whole frame of the music example costs 35 to 60 ms, a hover 0.5 to 2 ms
+  and a frame of its running animation 0.2 ms.
+- Frames on demand: nothing runs while nothing changes. Every input
+  handler, command, resize, media change and the GPU getting ready calls
+  `skald_wake`, which asks for one animation frame; the frame
+  (`skald_frame`) updates, draws and says when the next is due
+  (`web_next_ms`: now while something is left to handle or show or a
+  transition or animation runs, else after the next timer, tooltip or caret
+  blink, else never), and `skald.js` asks for that frame (a timeout first
+  when it is more than a frame away). `window.skald.frames` counts the
+  frames run; an idle page runs none. The media queries Skald reads
+  (`prefers-color-scheme` and the rest) are read when the window opens and
+  when one fires its `change` event (`skald_media_changed`), not per frame.
 
 - kb_text_shape is compiled from its single header to a wasm32 object by
   clang (`web/kb_text_shape_wasm.c`) and linked in; the same Odin wrapper
@@ -1094,7 +1129,8 @@ device arrives).
   raw, 1.20 MB gzip, 0.87 MB brotli; the three embedded Inter weights are
   about 0.9 MB of that raw (their TrueType hinting removed, as stb_truetype
   never runs it).
-- Input: mouse on the canvas, keys and pastes of the page that target the
+- Input: pointer events (mouse, pen, touch) on the canvas, keys and pastes
+  of the page that target the
   canvas, the mirror DOM or the IME textarea, or `<body>` while Skald is
   what the user last engaged (`skald_key_ours`; a page's own inputs keep
   their keys: Backspace, Tab, paste, ...; Cmd works as Ctrl). A letter key
@@ -1115,17 +1151,24 @@ device arrives).
   or digit while Alt is held (AltGr, which reports Ctrl+Alt on Windows; a
   Mac's Option) is text for the textarea, not a key for the app. On a Mac
   Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
-  line's ends. The wheel turns where its event happened (`skald.js` notes the
-  position: odin.js does not pass it), mouse points go through the canvas's
+  line's ends. Pointer events come from `skald.js` (`skald_pointer_down`
+  and the rest), which captures the pointer while it is pressed (moves and
+  the release keep coming off the canvas). Mouse and pen press and drag;
+  the primary finger is a tap (a press and release where it went down)
+  unless it moves 8 px, then it scrolls what is under where it went down
+  (as a wheel turned the other way), coasting after a flick with an
+  exponential slowdown until it stops or nothing scrolls; the canvas has
+  `touch-action: none`. Points go through the canvas's
   box on screen (a CSS transform on the canvas scales them), and a window
-  that loses focus with the button down releases it where the pointer was.
+  that loses focus (or the browser cancelling the pointer) with the button
+  down releases it where the pointer was.
 - Closing the window (`destroy`) removes every DOM listener it added and
   frees its cursor images; a WebGPU adapter or device that arrives after
-  that is released, not used (`web_window_gen`). A browser with WebGPU but no
-  usable adapter (`requestAdapter` resolves null, which the wgpu.js shim
-  passes on as a success) fails the load, and an adapter or device that
-  errors is reported with `skald_failed`: the page shows why (the element
-  `#error`, made if the page has none) instead of a blank canvas.
+  that is released, not used (`web_window_gen`). A WebGPU adapter or device
+  that is refused (or never comes back usable: `requestAdapter` resolves
+  null on a blocklisted GPU, which the wgpu.js shim passes on as a success,
+  so `skald.js` asks first) makes the window draw on the CPU; the console
+  says why.
 - Clipboard: copying writes through `navigator.clipboard`; pasting takes the
   page's `paste` event (browsers give pages the clipboard only there).
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
@@ -1134,7 +1177,10 @@ device arrives).
   against the one last published and the changes go to the page as one
   binary batch (`skald_a11y`: removals, then whole records of the new and
   changed nodes, with their children where those changed); nothing goes
-  when nothing changed. The mirror has one element per node, nested as the
+  when nothing changed. The container is placed over the canvas (its box
+  read) only when Skald's size changes, the canvas's box does
+  (`ResizeObserver`) or the page scrolls or resizes, not per batch. The
+  mirror has one element per node, nested as the
   tree is, each at its bounds (the container is scaled from Skald's px,
   which are CSS px, to the canvas's CSS box), with its ARIA role (the window
   an `application`, labels `role=none` text, sliders an `<input
@@ -1318,4 +1364,4 @@ momentum or touch fling, the frame counter advances on every recompute even when
 nothing visible changed. Transitions: no CSS reversal shortening, no
 transition events. Only the left
 mouse button is used; selection autoscroll moves only with the pointer (no
-timer). Web: no touch input.
+timer). Web: one finger only (no pinch or two-finger scroll).

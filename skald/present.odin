@@ -3,7 +3,8 @@ package skald
 import "core:time"
 
 // Draws the current frame on the window's GPU surface when it changed since
-// the one on screen, drawing again only where it changed (damage.odin).
+// the one on screen, drawing again only where it changed (damage.odin); a
+// browser without WebGPU rasterizes it on the CPU instead (web.odin).
 // Shared by the platforms (window.odin, web.odin), whose Window structs have
 // these fields.
 @(private)
@@ -16,8 +17,10 @@ present_frame :: proc(ui: ^UI) {
 	paint_tree(ui, w.scale, &ui.draw)
 	perf_add(&ui.perf, .Paint, t)
 	ui.perf.draw_cmds = len(ui.draw)
+	size := [2]u32{w.gpu.config.width, w.gpu.config.height}
+	when ODIN_OS == .JS do if w.backend == .Cpu do size = w.pixel_size
 	t = time.tick_now()
-	damage := draw_damage(&w.gpu.history, ui.draw[:], {w.gpu.config.width, w.gpu.config.height}, w.scale)
+	damage := draw_damage(&w.gpu.history, ui.draw[:], size, w.scale)
 	perf_add(&ui.perf, .Damage, t)
 	// A new frame that draws the same (a hover without hover styles, ...)
 	// leaves the screen as it is; one the screen must show again (exposed)
@@ -25,10 +28,22 @@ present_frame :: proc(ui: ^UI) {
 	if !damage.full && damage.count == 0 && !w.needs_redraw {
 		w.presented_frame = ui.frame
 		ui.perf.skipped += 1
-	} else if gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf) {
+	} else if window_draw(ui, damage) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
 	}
+}
+
+// Draws the frame painted into `ui.draw` with `damage`: on the GPU, or in a
+// browser without WebGPU with the CPU rasterizer. Returns false when the
+// frame is not on the screen (see gpu_present).
+@(private)
+window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
+	w := &ui.window
+	when ODIN_OS == .JS {
+		if w.backend == .Cpu do return web_cpu_present(ui, damage)
+	}
+	return gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf)
 }
 
 // Starts the GPU's atlases over when the glyph cache freed masks or bitmaps

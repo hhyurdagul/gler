@@ -3,20 +3,41 @@
 // window.skald.run(command): runs a command (click #inc, tree, screenshot
 // shot, ...) like the desktop control socket and returns its JSON reply as an
 // object. Needs odin.js and wgpu.js (copied next to it by `make web`).
-async function runSkald(wasmPath) {
+//
+// `wasm` is the module's URL, or the Response promise of a fetch the page
+// already started (index.html starts it before these scripts load). The app
+// draws with WebGPU where the browser has an adapter, else (or with
+// `options.gpu` false) on the CPU (web.odin, Web_Backend). Frames run only
+// when something changed (`wake`): an idle page does nothing.
+async function runSkald(wasm, options = {}) {
+	// The module downloads (and compiles, as it arrives) while the browser
+	// looks for a WebGPU adapter, which can take a while (a GPU process to
+	// start; SwiftShader's takes 300 ms), and while the app starts: the module
+	// is told what was found (skald_webgpu) when it is.
+	const response = typeof wasm === "string" ? fetch(wasm) : wasm;
+	const adapter = options.gpu === false || !navigator.gpu ? Promise.resolve(null) : navigator.gpu.requestAdapter().catch(() => null);
 	const memory = new WebAssembly.Memory({ initial: 256, maximum: 16384 }); // 16 MiB, grows to 1 GiB
 	const mem = new odin.WasmMemoryInterface();
 	mem.setMemory(memory);
 	const wgpu = new odin.WebGPUInterface(mem);
 	const encoder = new TextEncoder();
 	const decoder = new TextDecoder();
-	// matchMedia lists for skald_media_prefs, made once.
+	// matchMedia lists for skald_media_prefs, made once. Skald reads them when
+	// its window opens and when one changes (skald_media_changed), not per
+	// frame.
 	const queries = [
 		"(prefers-color-scheme: dark)", "(prefers-reduced-motion: reduce)",
 		"(prefers-reduced-transparency: reduce)", "(prefers-contrast: more)",
 		"(prefers-contrast: less)", "(forced-colors: active)", "(hover: none)",
 		"(pointer: coarse)", "(pointer: none)",
 	].map((q) => window.matchMedia(q));
+	for (const q of queries) {
+		q.addEventListener("change", () => {
+			if (!exports) return;
+			flush();
+			exports.skald_media_changed();
+		});
+	}
 	// The IME textarea: transparent, at the focused field's caret, focused
 	// while a field is (skald_ime). Typing, compositions, dead keys and emoji
 	// pickers reach it; its text goes to the field (skald_text, skald_preedit).
@@ -74,11 +95,16 @@ async function runSkald(wasmPath) {
 	let composing = false;
 	let compositionStart = 0; // where the composition starts in the textarea's text
 
-	// Puts the container over the canvas.
+	// Puts the container over the canvas: when Skald's size changes (apply),
+	// the canvas's box does (its ResizeObserver) or the page scrolls or
+	// resizes, not on every batch (reading the canvas's box can lay the page
+	// out).
+	let placed = [0, 0]; // Skald's size when the container was placed
 	function place() {
 		if (!canvas) return;
 		const r = canvas.getBoundingClientRect();
 		const w = size[0] || r.width, h = size[1] || r.height;
+		placed = [size[0], size[1]];
 		Object.assign(mirror.style, {
 			left: `${r.left}px`, top: `${r.top}px`, width: `${w}px`, height: `${h}px`,
 			transform: `scale(${w > 0 ? r.width / w : 1}, ${h > 0 ? r.height / h : 1})`,
@@ -112,29 +138,196 @@ async function runSkald(wasmPath) {
 	}, true);
 	document.addEventListener("focusin", (e) => { engaged = inside(e.target); }, true);
 	// The last keydown's verdict, read by Skald's own handler (skald_key_ours)
-	// that runs after this capturing one.
+	// that runs after this capturing one. Held-back pointer input goes first
+	// (see flush), as it does before a blur.
 	let keyOurs = true;
-	window.addEventListener("keydown", (e) => { keyOurs = ours(e.target); }, true);
-	// Where the last wheel event happened (client px), for skald_wheel_at:
-	// odin.js hands the module a wheel event's deltas but not its position.
-	// This capturing listener runs before Skald's own, on the canvas.
-	let wheelAt = [0, 0];
-	window.addEventListener("wheel", (e) => { wheelAt = [e.clientX, e.clientY]; }, { capture: true, passive: true });
-	// An error the page should show (the window cannot draw): the app's
-	// canvas stays blank otherwise. It goes in the element #error, the one a
-	// page keeps for load errors (index.html), made here when there is none.
-	function showError(text) {
-		let pre = document.getElementById("error");
-		if (!pre) {
-			pre = document.createElement("pre");
-			pre.id = "error";
-			Object.assign(pre.style, {
-				position: "fixed", inset: "0", margin: "0", padding: "24px", color: "#f88",
-				font: "14px monospace", whiteSpace: "pre-wrap", pointerEvents: "none",
-			});
-			document.body.appendChild(pre);
+	window.addEventListener("keydown", (e) => {
+		keyOurs = ours(e.target);
+		flush();
+	}, true);
+	window.addEventListener("blur", () => flush(), true);
+
+	// --- Frames ---
+	//
+	// Skald asks for a frame when something changed (skald_wake: input, a
+	// command, a resize, the GPU getting ready); a frame (skald_frame) says
+	// when the next is due: at the next animation frame while something moves
+	// (a transition, a flick), after a timeout for a timer, tooltip or caret
+	// blink, or never until the next wake. An idle page runs no frames.
+	// `frames` counts them (window.skald.frames).
+	const FRAME_MS = 16;
+	let frameId = 0, timer = 0, inFrame = false, frames = 0;
+	function wake() {
+		if (inFrame || frameId || !exports) return;
+		if (timer) {
+			clearTimeout(timer);
+			timer = 0;
 		}
-		pre.textContent = text;
+		frameId = requestAnimationFrame(frame);
+	}
+	function frame(now) {
+		frameId = 0;
+		frames++;
+		inFrame = true;
+		let next;
+		try {
+			flush();
+			if (flick) coast(now);
+			next = exports.skald_frame();
+		} finally {
+			inFrame = false;
+		}
+		if (next === -2) { // the app quit
+			exports._end?.();
+			exports = null;
+			return;
+		}
+		if (flick) next = 0;
+		if (next < 0) return;
+		if (next <= FRAME_MS) {
+			frameId = requestAnimationFrame(frame);
+		} else {
+			timer = setTimeout(() => {
+				timer = 0;
+				wake();
+			}, next);
+		}
+	}
+
+	// --- Pointer input (web.odin, skald_pointer_down) ---
+	//
+	// Motion and wheel turns are held back until the next frame or the next
+	// other input (flush), as the desktop's Pointer_Batch does: a run of moves
+	// goes out as the last one, a run of turns at one place as their sum (a
+	// touchpad sends many a frame, each one an update otherwise).
+	let held = null; // {x, y} a move, or {wheel: true, x, y, dx, dy, mode}
+	function flush() {
+		const h = held;
+		if (!h || !exports) return;
+		held = null;
+		if (h.wheel) exports.skald_wheel(h.x, h.y, h.dx, h.dy, h.mode);
+		else exports.skald_pointer_move(h.x, h.y);
+	}
+	function holdMove(x, y) {
+		if (held?.wheel) flush();
+		held = { x, y };
+		wake();
+	}
+	function holdWheel(x, y, dx, dy, mode) {
+		if (held?.wheel && held.x === x && held.y === y && held.mode === mode) {
+			held.dx += dx;
+			held.dy += dy;
+			return;
+		}
+		flush();
+		held = { wheel: true, x, y, dx, dy, mode };
+		wake();
+	}
+	// A finger is a tap (a press and release where it went down) unless it
+	// moves TOUCH_SLOP px: then it drags what is under where it went down, as
+	// a wheel turned the other way, and a flick (still moving when it lifts)
+	// coasts on, slowing down (FLICK_MS), until it stops or nothing scrolls.
+	// One finger only; mice and pens press and drag as they are.
+	const TOUCH_SLOP = 8, FLICK_MS = 325, FLICK_MIN = 0.1, FLICK_STOP = 0.02; // css px, ms, px per ms
+	let touch = null; // {id, x0, y0 (where it went down), x, y, t (last move), vx, vy (px per ms), scrolling}
+	let flick = null; // {x, y (where it scrolls), vx, vy, t}
+	function coast(now) {
+		const f = flick;
+		const dt = Math.min(now - f.t, 50); // a late frame does not jump
+		f.t = now;
+		if (dt <= 0) return;
+		const k = Math.exp(-dt / FLICK_MS);
+		f.vx *= k;
+		f.vy *= k;
+		if (Math.hypot(f.vx, f.vy) < FLICK_STOP || !exports.skald_wheel(f.x, f.y, f.vx * dt, f.vy * dt, 0)) flick = null;
+	}
+	function pointerDown(e) {
+		flick = null;
+		if (e.pointerType === "touch") {
+			if (!e.isPrimary) return;
+			touch = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, vx: 0, vy: 0, scrolling: false };
+			canvas.setPointerCapture(e.pointerId);
+			return;
+		}
+		if (e.button !== 0) return;
+		flush();
+		canvas.setPointerCapture(e.pointerId);
+		exports.skald_pointer_down(e.clientX, e.clientY, e.timeStamp);
+	}
+	function pointerMove(e) {
+		if (e.pointerType !== "touch") {
+			// The left button went down or up while another was held: pointer
+			// events report that as a move (a chorded button change).
+			if (e.button === 0) (e.buttons & 1 ? pointerDown : pointerUp)(e);
+			else holdMove(e.clientX, e.clientY);
+			return;
+		}
+		const t = touch;
+		if (!t || e.pointerId !== t.id) return;
+		if (!t.scrolling && Math.hypot(e.clientX - t.x0, e.clientY - t.y0) < TOUCH_SLOP) return;
+		t.scrolling = true;
+		const dx = t.x - e.clientX, dy = t.y - e.clientY, dt = e.timeStamp - t.t;
+		if (dt > 0) {
+			t.vx = 0.8 * (dx / dt) + 0.2 * t.vx;
+			t.vy = 0.8 * (dy / dt) + 0.2 * t.vy;
+		}
+		t.x = e.clientX;
+		t.y = e.clientY;
+		t.t = e.timeStamp;
+		holdWheel(t.x0, t.y0, dx, dy, 0);
+	}
+	function pointerUp(e) {
+		if (e.pointerType !== "touch") {
+			if (e.button !== 0) return;
+			flush();
+			exports.skald_pointer_up(e.clientX, e.clientY);
+			return;
+		}
+		const t = touch;
+		if (!t || e.pointerId !== t.id) return;
+		touch = null;
+		flush();
+		if (!t.scrolling) {
+			exports.skald_pointer_down(t.x0, t.y0, e.timeStamp);
+			exports.skald_pointer_up(t.x0, t.y0);
+		} else if (e.timeStamp - t.t < 100 && Math.hypot(t.vx, t.vy) > FLICK_MIN) {
+			flick = { x: t.x0, y: t.y0, vx: t.vx, vy: t.vy, t: performance.now() };
+			wake();
+		}
+	}
+	// The browser took the pointer (a lost capture also follows every
+	// release, when Skald has nothing pressed any more).
+	function pointerCancel(e) {
+		if (e.pointerType === "touch") {
+			if (touch?.id === e.pointerId) touch = null;
+			return;
+		}
+		flush();
+		exports.skald_pointer_cancel();
+	}
+	// Takes the canvas's pointer input (while the app runs: not after it quit).
+	function listen(canvas) {
+		const on = (type, handle, options) => canvas.addEventListener(type, (e) => { if (exports) handle(e); }, options);
+		canvas.style.touchAction = "none"; // fingers are Skald's, not the page's panning and zooming
+		on("pointerdown", pointerDown);
+		on("pointermove", pointerMove);
+		on("pointerup", pointerUp);
+		on("pointercancel", pointerCancel);
+		on("lostpointercapture", pointerCancel);
+		on("pointerleave", (e) => {
+			if (touch?.id === e.pointerId) return;
+			flush();
+			exports.skald_pointer_leave();
+		});
+		on("wheel", (e) => {
+			e.preventDefault(); // the UI scrolls, not the page
+			flick = null;
+			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode);
+		}, { passive: false });
+		// No text selection or focus change on the page (see the pointerdown
+		// listener above), no context menu.
+		canvas.addEventListener("mousedown", (e) => { if (e.button === 0) e.preventDefault(); });
+		canvas.addEventListener("contextmenu", (e) => e.preventDefault());
 	}
 
 	function attr(el, name, value) {
@@ -216,7 +409,7 @@ async function runSkald(wasmPath) {
 		} finally {
 			applying = false;
 		}
-		place();
+		if (size[0] !== placed[0] || size[1] !== placed[1]) place();
 	}
 
 	// Gives `e` the element its role takes (a slider's is an
@@ -360,7 +553,11 @@ async function runSkald(wasmPath) {
 		ime.setSelectionRange(Math.min(a, c), Math.max(a, c), c < a ? "backward" : "forward");
 	}
 
+	// The CPU backend's canvas context (skald_blit), made on its first frame:
+	// a canvas WebGPU draws on has none.
+	let context2d = null;
 	const imports = {
+		...odin.setupDefaultImports(mem, null, memory),
 		wgpu: wgpu.getInterface(),
 		skald: {
 			skald_clipboard_write: (ptr, len) => {
@@ -379,39 +576,48 @@ async function runSkald(wasmPath) {
 			},
 			skald_a11y: apply,
 			// The app opens its window on the canvas with this id: the mirror
-			// goes after it, and it is watched for CSS size changes (below). A
-			// page without it fails the load.
+			// goes after it, pointer input is taken from it, and it is watched
+			// for CSS size changes (below). A page without it fails the load.
 			skald_canvas: (ptr, len) => {
 				const id = mem.loadString(ptr, len);
 				canvas = document.getElementById(id);
 				if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`skald: the page has no <canvas id="${id}">`);
 				canvas.after(mirror);
 				place();
-				new ResizeObserver(() => exports?.skald_resized()).observe(canvas);
+				listen(canvas);
+				new ResizeObserver(() => {
+					place();
+					exports?.skald_resized();
+				}).observe(canvas);
 			},
 			skald_key_ours: () => keyOurs,
-			skald_wheel_at: (ptr) => {
-				const v = new DataView(memory.buffer, ptr, 16);
-				v.setFloat64(0, wheelAt[0], true);
-				v.setFloat64(8, wheelAt[1], true);
-			},
 			skald_is_mac: () => /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? ""),
-			skald_failed: (ptr, len) => showError(mem.loadString(ptr, len)),
+			skald_wake: wake,
+			skald_blit: (ptr, w, h, x, y, bw, bh) => {
+				context2d ??= canvas.getContext("2d", { alpha: false });
+				context2d.putImageData(new ImageData(new Uint8ClampedArray(memory.buffer, ptr, w * h * 4), w, h), 0, 0, x, y, bw, bh);
+			},
 		},
 	};
-	// requestAdapter resolves null when the browser has WebGPU but no usable
-	// adapter (a blocklisted GPU, no driver), which wgpu.js hands to the module
-	// as a success: nothing would ever draw or say why. Asked here first, the
-	// page says so. (A device that is refused later reaches the module as an
-	// error: skald_failed.)
-	const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
-	if (!adapter) {
-		const reason = "No WebGPU adapter: this browser or machine cannot run the app.";
-		showError(reason);
-		throw new Error(reason);
+	const { instance } = await instantiate(await response, imports);
+	exports = instance.exports;
+	mem.setExports(exports);
+	exports._start(); // main: the app starts and opens its window
+	wake();
+	// The app's window draws once it knows how (requestAdapter resolves null
+	// when the browser has WebGPU but no usable adapter: a blocklisted GPU, no
+	// driver).
+	adapter.then((a) => exports?.skald_webgpu(!!a));
+
+	// Compiles the module as it downloads (instantiateStreaming), unless the
+	// server does not say it is wasm (application/wasm), which that needs.
+	async function instantiate(res, imports) {
+		if (!res.ok) throw new Error(`skald: ${res.url}: ${res.status} ${res.statusText}`);
+		if (WebAssembly.instantiateStreaming && res.headers.get("Content-Type")?.startsWith("application/wasm")) {
+			return WebAssembly.instantiateStreaming(res, imports);
+		}
+		return WebAssembly.instantiate(await res.arrayBuffer(), imports);
 	}
-	await odin.runWasm(wasmPath, null, imports, mem, 4);
-	exports = mem.exports;
 
 	// Copies `text` into the module's input buffer; returns its length.
 	function put(text) {
@@ -423,10 +629,16 @@ async function runSkald(wasmPath) {
 
 	window.skald = {
 		run(command) {
+			if (!exports) throw new Error("skald: no app is running");
+			flush();
 			const n = exports.skald_run(put(command));
 			if (n === 0) throw new Error("skald: no app is running");
 			const ptr = exports.skald_reply();
 			return JSON.parse(decoder.decode(new Uint8Array(memory.buffer, ptr, n)));
+		},
+		// Animation frames the page has run (an idle page runs none).
+		get frames() {
+			return frames;
 		},
 	};
 
@@ -434,6 +646,7 @@ async function runSkald(wasmPath) {
 	document.addEventListener("paste", (e) => {
 		if (!ours(e.target)) return; // the page's own input
 		e.preventDefault();
+		flush();
 		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
 	});
 
@@ -475,6 +688,7 @@ async function runSkald(wasmPath) {
 	});
 	ime.addEventListener("compositionend", (e) => {
 		composing = false;
+		flush();
 		exports.skald_preedit(put(""), -1);
 		if (e.data) exports.skald_text(put(e.data));
 		// What moved while the composition lasted (focus to another field, a
@@ -485,6 +699,7 @@ async function runSkald(wasmPath) {
 	});
 	ime.addEventListener("input", (e) => {
 		if (composing || e.isComposing || !field) return;
+		flush();
 		if (e.inputType === "insertText") {
 			if (e.data) exports.skald_text(put(e.data));
 		} else if (!/Composition/.test(e.inputType ?? "") && ime.value !== field.value) {
@@ -499,6 +714,7 @@ async function runSkald(wasmPath) {
 	// the nearest node up the tree that takes either.
 	mirror.addEventListener("click", (e) => {
 		if (e.target === ime) return;
+		flush();
 		for (let el = e.target; el && el !== mirror; el = el.parentElement) {
 			const n = el.skald;
 			if (n && (exports.skald_a11y_do(n.i, n.g, ACTIVATE) || exports.skald_a11y_do(n.i, n.g, FOCUS))) break;
@@ -515,6 +731,7 @@ async function runSkald(wasmPath) {
 	mirror.addEventListener("input", (e) => {
 		const n = e.target.skald;
 		if (n?.role !== SLIDER) return;
+		flush();
 		exports.skald_a11y_set_value(n.i, n.g, e.target.valueAsNumber);
 		e.target.value = n.now;
 	});

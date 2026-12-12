@@ -12,32 +12,31 @@
 </head>
 <body>
 <canvas id="skald"></canvas>
+<script>
+	// ?app=todo loads todo.wasm; counter by default. Only the built examples
+	// load: the name becomes a URL, and a module from anywhere else would run
+	// in this page's origin. ?gpu=off draws on the CPU even with WebGPU.
+	const APPS = ["counter", "todo", "widgets", "music"];
+	const params = new URLSearchParams(location.search);
+	const app = params.get("app") || "counter";
+	// The module starts downloading now, while the scripts below load.
+	const wasm = APPS.includes(app) ? fetch(app + ".wasm") : null;
+</script>
 <script src="odin.js"></script>
 <script src="wgpu.js"></script>
 <script src="skald.js"></script>
 <script>
-	// ?app=todo loads todo.wasm; counter by default. Only the built examples
-	// load: the name becomes a URL, and a module from anywhere else would run
-	// in this page's origin.
-	const APPS = ["counter", "todo", "widgets", "music"];
-	const app = new URLSearchParams(location.search).get("app") || "counter";
-	// skald.js shows an error of the running app (no WebGPU adapter) in the
-	// same element.
 	const fail = (text) => {
-		let pre = document.getElementById("error");
-		if (!pre) {
-			pre = document.createElement("pre");
-			pre.id = "error";
-			document.body.appendChild(pre);
-		}
+		const pre = document.createElement("pre");
+		pre.id = "error";
 		pre.textContent = text;
+		document.body.appendChild(pre);
 	};
-	if (!APPS.includes(app)) {
+	if (!wasm) {
 		fail(`Unknown app. Known: ${APPS.join(", ")}.`);
 	} else {
 		document.title = app;
-		if (!navigator.gpu) fail("This browser has no WebGPU.");
-		else runSkald(app + ".wasm").catch((e) => fail(String(e)));
+		runSkald(wasm, { gpu: params.get("gpu") !== "off" }).catch((e) => fail(String(e)));
 	}
 </script>
 </body>

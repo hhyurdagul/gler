@@ -4,7 +4,7 @@ Skald is a retained-mode GUI framework for [Odin](https://odin-lang.org). It
 draws every pixel itself (no native widgets, no browser engine): a tree of
 nodes in Odin, styled by a CSS subset, laid out with flexbox and grid, shaped
 with kb_text_shape and rasterized on the GPU (wgpu) or the CPU. The same app
-runs in a window on Linux and in a browser through WebGPU. Every app binary
+runs in a window on Linux and in a browser (WebGPU, or the CPU without it). Every app binary
 can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 

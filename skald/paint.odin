@@ -1846,8 +1846,16 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
 	paint_tree(ui, 1, &draw)
 	if labels do paint_labels(ui, &draw)
-	w, h := int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y))
-	canvas := raster.make_canvas(w, h, {255, 255, 255, 255}, allocator)
+	canvas := raster.make_canvas(int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y)), {255, 255, 255, 255}, allocator)
+	raster_draw(&canvas, draw[:])
+	return canvas
+}
+
+// Rasterizes the draw list `draw` (canvas px) onto `canvas` as the GPU draws
+// it: `render`'s, and the browser's frames where it has no WebGPU (web.odin).
+@(private)
+raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
+	w, h := canvas.w, canvas.h
 	// Groups draw into transparent buffers (one per nesting depth, cleared
 	// where composited), then composite onto what is under them; a group's
 	// mask draws into the next depth's buffer (`under` is the content).
@@ -1880,7 +1888,7 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 		}
 		switch d in cmd {
 		case Draw_Rect:
-			raster.fill_box(&canvas, raster.Box {
+			raster.fill_box(canvas, raster.Box {
 				rect = raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h},
 				radii = d.radii,
 				border = d.border,
@@ -1890,27 +1898,27 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 				opacity = d.opacity,
 			})
 		case Draw_Glyph:
-			raster.blend_mask(&canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
+			raster.blend_mask(canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
 		case Draw_Image:
-			raster.draw_image(&canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat, raster.Rect(d.src))
+			raster.draw_image(canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat, raster.Rect(d.src))
 		case Draw_Gradient:
-			raster.fill_gradient(&canvas, raster.Gradient(d))
+			raster.fill_gradient(canvas, raster.Gradient(d))
 		case Draw_Clip:
 			if d.on {
-				raster.set_clip(&canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})
+				raster.set_clip(canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})
 				if d.shaped {
-					raster.set_clip_shape(&canvas, raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h}, d.radii, d.xf)
+					raster.set_clip_shape(canvas, raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h}, d.radii, d.xf)
 				} else {
-					raster.clear_clip_shape(&canvas)
+					raster.clear_clip_shape(canvas)
 				}
 			} else {
-				raster.clear_clip(&canvas)
-				raster.clear_clip_shape(&canvas)
+				raster.clear_clip(canvas)
+				raster.clear_clip_shape(canvas)
 			}
 		case Draw_Transform:
-			raster.set_transform(&canvas, d.m)
+			raster.set_transform(canvas, d.m)
 		case Draw_Shadow:
-			raster.fill_shadow(&canvas, raster.Shadow_Box {
+			raster.fill_shadow(canvas, raster.Shadow_Box {
 				shape = raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h},
 				radii = d.radii,
 				sigma = d.sigma,
@@ -1964,12 +1972,11 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 				for y in my0 ..< my1 do for x in mx0 ..< mx1 do mask[y * w + x] = {}
 			}
 		case Draw_Backdrop:
-			raster.filter_backdrop(&canvas, frames[len(frames) - 1].under, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, d.radii, d.filters)
+			raster.filter_backdrop(canvas, frames[len(frames) - 1].under, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, d.radii, d.filters)
 		case Draw_Polygon:
-			raster.fill_polygon(&canvas, d.edges, d.evenodd, d.color, d.opacity)
+			raster.fill_polygon(canvas, d.edges, d.evenodd, d.color, d.opacity)
 		}
 	}
-	return canvas
 }
 
 // The window pixels a drawing command can touch through transform `xf`,

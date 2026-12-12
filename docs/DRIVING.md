@@ -150,6 +150,11 @@ lags behind the UI. Differences from the socket:
 - `size W H` resizes the canvas; the page's CSS may override it on the next
   layout of the page.
 - There is no title bar: trees and screenshots start with the app.
+- The page draws only when something changed: `skald.frames` counts the
+  animation frames it has run (none while it is idle), and a command that
+  only reads (`tree`, `perf`) runs none. `index.html?gpu=off` draws on the
+  CPU, as a browser without WebGPU does; the canvas then shows exactly what
+  `screenshot` renders.
 
 The page also keeps a mirror of the app for screen readers over the canvas
 (`#skald-a11y`, `docs/DESIGN.md` "Web"), so a client can read the UI as
@@ -500,10 +505,12 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   `layout` (layout, with the rows virtual lists add as they scroll), `scroll`
   (a scroll alone, boxes moved without a layout). A window frame:
   `paint` (the draw list), `damage` (what changed since the frame on screen),
-  `encode` (the GPU instances and commands), `wait` (for the window's
+  `encode` (the GPU instances and commands; in a browser without WebGPU,
+  rasterizing the frame on the CPU), `wait` (for the window's
   previous frame still on the GPU; not in a browser, which paces frames
-  itself) and `submit` (handing the frame to the GPU and the screen). In a
-  browser, `skald.run("perf")` replies the same.
+  itself) and `submit` (handing the frame to the GPU and the screen; on the
+  CPU, copying it to the canvas). In a browser, `skald.run("perf")` replies
+  the same.
 - `counters`: `frames` (updates that changed the frame), `presented` (frames
   drawn), `skipped` (frames that drew the same as the one on screen: nothing
   to draw), `partial` (frames drawn again only where they changed),
@@ -521,8 +528,9 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   `fonts_us` (the bundled faces and their shapers), `stylesheet_us` (the
   user-agent stylesheet), `window_us` (opening the window, the GPU included;
   0 without one), `gpu_us` (the GPU's adapter, device, surface and
-  pipelines; 0 without a window and in a browser, where it starts
-  asynchronously) and `first_frame_us` (from `create` to the first frame
+  pipelines; 0 without a window; in a browser, from asking for them, which
+  waits for the page to know whether it has WebGPU, to the pipelines, or
+  to choosing the CPU) and `first_frame_us` (from `create` to the first frame
   drawn, the app's own setup and `mount` included; 0 before one).
 - `gauges`, as things stand now: live `nodes`, the last frame's `draw_cmds`
   and `gpu_instances`, laid-out text `lines`, and the text caches (`shapes`,
