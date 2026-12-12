@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -324,4 +325,59 @@ mask_clip_path_icon_keeps_opacity :: proc(t: ^testing.T) {
 	b := sk.rect(ui, sk.find(ui, "b"))
 	testing.expect_value(t, raster.pixel(&c, int(b.x + 1), int(b.y + 10)), [4]u8{0, 0, 255, 255}) // its border, inside the shape
 	testing.expect_value(t, raster.pixel(&c, int(b.x + b.w - 5), int(b.y + b.h - 5)), [4]u8{0, 0, 0, 255})
+}
+
+// The mask shorthand takes its keywords as the grammar places them: not
+// between the parts of a position, and no scroll/fixed.
+@(test)
+mask_shorthand_rejects_stitched_and_foreign_keywords :: proc(t: ^testing.T) {
+	bad := []string {
+		"mask: linear-gradient(black, transparent) 10px alpha 20px",
+		"mask: linear-gradient(black, transparent) scroll",
+		"mask: linear-gradient(black, transparent) fixed",
+		"mask: linear-gradient(black, transparent) alpha luminance",
+		"mask: linear-gradient(black, transparent) add exclude",
+		"mask: linear-gradient(black, transparent) red",
+	}
+	for decl in bad {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+	good := []string {
+		"mask: luminance linear-gradient(black, transparent) exclude no-clip",
+		"mask: linear-gradient(black, transparent) 10px 20px / 30px padding-box content-box alpha",
+		"mask: linear-gradient(black, transparent) repeat-x subtract, none",
+		"mask: no-clip border-box url(a.png)",
+	}
+	for decl in good {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}
+
+// closest-side measures to the side lines even when the center lies outside
+// the box: nothing of the box shows (the circle only touches the edge), and
+// no negative radius reaches the painter.
+@(test)
+clip_path_closest_side_with_the_center_outside :: proc(t: ^testing.T) {
+	for shape in ([]string{"circle(closest-side at 50% -20px)", "ellipse(closest-side closest-side at -30px 50%)", "circle(farthest-side at 50% -20px)"}) {
+		ui := new_ui(fmt.tprintf("#a {{ width: 100px; height: 100px; background: #ff0000; clip-path: %s }}", shape), {200, 200})
+		sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
+		sk.update(ui)
+		c := sk.render(ui)
+		r := sk.rect(ui, sk.find(ui, "a"))
+		lit := 0
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+			if c.pixels[y * c.w + x][0] == 255 && c.pixels[y * c.w + x][1] == 0 do lit += 1
+		}
+		if shape[:6] == "circle" && shape[7:10] == "far" {
+			testing.expectf(t, lit > 0, "%s: the farthest-side circle shows", shape)
+		} else {
+			testing.expectf(t, lit == 0, "%s: %d red pixels show", shape, lit)
+		}
+		raster.destroy_canvas(&c)
+		sk.destroy(ui)
+	}
 }

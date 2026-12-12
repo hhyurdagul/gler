@@ -251,3 +251,52 @@ var_transition_and_animation_lists_do_not_grow_per_restyle :: proc(t: ^testing.T
 	testing.expect_value(t, len(sk.style_errors(ui)), 0)
 	testing.expect_value(t, list_counts(ui), before)
 }
+
+// `initial` un-sets a custom property (var() takes its fallback) and
+// `inherit` / `unset` take the parent's, even where a rule above set it.
+@(test)
+var_initial_and_inherit_keywords :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#p { --c: #ff0000 }
+#a { --c: initial; color: var(--c, #0000ff) }
+#b { --c: inherit; color: var(--c, #0000ff) }
+#d { --c: unset; color: var(--c, #0000ff) }
+#e { color: var(--c, #0000ff) }
+#a2 { color: var(--c, #00ff00) }
+#n { --c: inherit; color: var(--c, #123456) }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "p", children = {
+		sk.col(id = "a", children = {sk.col(id = "a2")}),
+		sk.col(id = "b"),
+		sk.col(id = "d"),
+		sk.col(id = "e"),
+	}))
+	sk.add(ui, sk.find(ui, "e"), sk.col(id = "n"))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	color :: proc(ui: ^sk.UI, id: string) -> sk.Color {return sk.computed_style(ui, sk.find(ui, id)).color}
+	testing.expect_value(t, color(ui, "a"), sk.Color{0, 0, 255, 255})  // initial: the fallback
+	testing.expect_value(t, color(ui, "a2"), sk.Color{0, 255, 0, 255}) // and below it too
+	testing.expect_value(t, color(ui, "b"), sk.Color{255, 0, 0, 255})  // inherit: the parent's
+	testing.expect_value(t, color(ui, "d"), sk.Color{255, 0, 0, 255})  // unset: inherited
+	testing.expect_value(t, color(ui, "e"), sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, color(ui, "n"), sk.Color{255, 0, 0, 255})
+}
+
+// A font family given by var(): the family starts at the token after the
+// size, found by index, not by comparing source positions (those of tokens
+// from another stylesheet may equal the size's).
+@(test)
+var_font_family_through_var_in_another_sheet :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "vars.css", ":root { --f: Inter }")
+	sk.mount(ui, sk.col(id = "a"))
+	for pad in 0 ..< 24 {
+		sk.add_stylesheet(ui, "use.css", fmt.tprintf("#a {{%s font: 12px var(--f) }}", strings.repeat(" ", pad, context.temp_allocator)))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "padding %d: %v", pad, sk.style_errors(ui))
+	}
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).font_size, 12)
+}

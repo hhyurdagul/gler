@@ -108,11 +108,14 @@ then sheet order, then rule order. Inherited properties: `color`,
 `white-space`, `overflow-wrap`, `word-break`, `hyphens`, `direction`,
 `writing-mode`, `text-orientation`, `quotes`, `accent-color`, `user-select`,
 `cursor`, `scrollbar-color`, `pointer-events`, `visibility`.
-Every property accepts `inherit` and `initial`.
+Every property accepts `inherit` and `initial`. `initial` on `border-color`,
+`outline-color`, `caret-color` and `text-decoration-color` is `currentcolor`.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a
-fallback is reported once and the declaration is skipped.
+fallback is reported once and the declaration is skipped. A custom property
+set to `initial` is unset (its `var()` takes the fallback, whatever an
+ancestor set); `inherit` and `unset` take the parent's value.
 
 A custom property is computed on the element that declares it: `var()`
 references in its value are substituted there (against the properties the
@@ -211,13 +214,14 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 ## Values
 
 - Lengths: `px`, `em` (relative to the node's font size; for `font-size`, the
-  parent's), `rem` (the root's font size), `vw`, `vh`, `vmin`, `vmax` (1% of
+  parent's), `rem` (the root's font size; the root's own `font-size` takes the initial 16px, its other properties its computed font size), `vw`, `vh`, `vmin`, `vmax` (1% of
   the window's width, height, smaller or larger side; a resize recomputes
   them), `%` where noted, unitless `0`.
 - Limits: lengths and numbers are clamped to ±33554431 (2^25 - 1; px, or
   the factor of `em`/`rem`/`%`/`vw`...), the size Chromium's layout saturates
   at, so a huge or infinite value (a very long digit string) lays out as that
-  size instead of failing. Font sizes top out at 10000px (as in Blink),
+  size instead of failing; angles (as degrees), percentages in positions and
+  filters, `tab-size` and border-image numbers are clamped the same. Font sizes top out at 10000px (as in Blink),
   whatever the unit. A glyph whose bitmap would be wider or taller than 2048px
   (text from about 2000px up, the size of the GPU's glyph atlas) is drawn as
   tiles of its mask instead, only those in view (a text shadow's too, still
@@ -230,9 +234,13 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
   space syntax), `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()`,
   `color()` (`srgb`, `srgb-linear`, `display-p3`, `xyz`, `xyz-d50`,
   `xyz-d65`) and `color-mix()` (in `srgb`, `srgb-linear`, `lab`, `lch`,
-  `oklab`, `oklch`, `hsl`, `hwb`, `xyz*`, with hue methods), with optional
+  `oklab`, `oklch`, `hsl`, `hwb`, `display-p3`, `xyz*`; hue methods only in
+  `hsl`, `hwb`, `lch`, `oklch`; a gray, white, black or `transparent` has no
+  hue there, so the mix takes the other color's), with optional
   `/ alpha` and `none`. Colors are sRGB with 8 bits per channel:
-  out-of-gamut colors are clipped per channel. Not supported: relative
+  out-of-gamut colors are clipped per channel, also between the colors of a
+  `color-mix()` (it mixes the 8-bit colors), a negative chroma is 0, and a
+  component past ±1e12 counts as that. Not supported: relative
   colors (`from`) and `currentcolor` inside `color-mix()`.
 
 ## Properties
@@ -290,7 +298,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `filter` | `none` \| functions, space-separated: `blur(length)` `brightness()` `contrast()` `grayscale()` `invert()` `opacity()` `saturate()` `sepia()` (number \| %) `hue-rotate(angle)` `drop-shadow(x y [blur] [color])` | The box and everything in it as one image, run through the functions in order (color functions on sRGB values, as Chromium does); blurs and shadows reach past the box. `blur()` and drop-shadow's blur are standard deviations, at most 532 device px (Skia's limit for blur filters; a larger value blurs by 532px, the same on the CPU and the GPU). Makes a stacking context and a containing block for absolute and fixed descendants. Animatable when both lists have the same functions. `url()` (SVG filters) is an error; up to 8 functions |
 | `backdrop-filter` | as `filter` | What is painted under the box, within its rounded border box, run through the functions (edges mirrored) and drawn under its background; the box's opacity applies to it too. Makes a stacking context and a containing block |
 | `clip-path` | `none` \| basic shape \[box\] \| box. Shapes: `inset(t [r b l] [round radii])` `rect(t r b l [round radii])` (`auto` sides) `xywh(x y w h [round radii])` `circle([r] [at position])` `ellipse([rx ry] [at position])` (radii: length \| % \| `closest-side` \| `farthest-side`) `polygon([nonzero \| evenodd,] x y, …)` `path([nonzero \| evenodd,] "svg path data")`. Box: `border-box` (default) `padding-box` `content-box` `margin-box` (`fill-box` `stroke-box` `view-box` are the border box) | The box and everything in it, as one image, cut to the shape (anti-aliased). Lengths are in the reference box: % of its width for x, of its height for y; a circle's % of its diagonal / √2; `round` % of the reference box. Path data takes every command (`M L H V C S Q T A Z`, relative too), each subpath closed; after `Z` only a command may follow (a number is an error, as in CSS, where an invalid path makes the declaration invalid). A bare box clips to its rounded shape. The pointer passes through where it clips. Makes a stacking context. `url()` (SVG clip paths) is an error |
-| `mask` | layers, comma-separated: `[image] [position [/ size]] [repeat] [box [box \| no-clip]] [composite] [mode]` | Shorthand for all the `mask-*` below; a layer without a box is positioned and clipped in the border box |
+| `mask` | layers, comma-separated: `[image] [position [/ size]] [repeat] [box [box \| no-clip]] [composite] [mode]` | Shorthand for all the `mask-*` below; a layer without a box is positioned and clipped in the border box. The keywords (composite, mode, `no-clip`, boxes) stand between the parts, not inside a position or a repeat pair; `scroll` and `fixed` are errors |
 | `mask-image` | `none` \| image (as `background-image`), comma-separated | The box and everything in it, as one image, is multiplied by the mask: its layers composited bottom to top (`mask-composite`), each by its alpha or luminance (`mask-mode`). Layers place and repeat like background layers. Masks do not affect hit testing. Makes a stacking context unless every layer is `none` |
 | `mask-mode` | `match-source` \| `alpha` \| `luminance`, per layer | `match-source` is `alpha` for images and gradients; `luminance` uses the layer's luminance times its alpha |
 | `mask-repeat` `mask-position` `mask-size` | as `background-repeat`, `-position`, `-size`, per layer | |

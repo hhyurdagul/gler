@@ -79,3 +79,19 @@ col { border-image: url(a.png) url(b.png) }
 col { border-image-width: -1 }`)
 	testing.expect_value(t, len(errs), 4)
 }
+
+// `/ width` and `/ outset` stop at an unquoted url(); a dangling `/` is an
+// error.
+@(test)
+border_image_slash_forms :: proc(t: ^testing.T) {
+	for decl in ([]string{"border-image: 27 / 10px url(a.png) round", "border-image: url(a.png) 27 / 1 / 2px stretch", "border-image: 27 / / 4px url(a.png)"}) {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+	for decl in ([]string{"border-image: url(a.png) 27 /", "border-image: linear-gradient(red, blue) 27 / / ", "border-image: 27 / round url(a.png)"}) {
+		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}

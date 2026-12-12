@@ -369,7 +369,7 @@ limits_huge_numbers_are_bounded :: proc(t: ^testing.T) {
 	ui := new_ui(`
 #a { white-space: pre; tab-size: 1e40; aspect-ratio: 1e40 / 1e40; z-index: 2147483647;
 	filter: contrast(1e39) hue-rotate(1e39deg);
-	border-image: linear-gradient(red, blue) 10 / 1 / 1e39 }
+	border-image: linear-gradient(red, blue) 10 / 1 / 1e39; counter-reset: c 1e39 }
 `)
 	defer sk.destroy(ui)
 	root := sk.mount(ui, sk.col(id = "root"))

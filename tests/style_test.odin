@@ -257,3 +257,88 @@ style_value_grammar_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.font_style, sk.Font_Style.Oblique)
 	testing.expect_value(t, s.oblique_angle, 14)
 }
+
+// top/right/bottom/left/inset in em are px at the node's font size (they were
+// left unresolved, which laid the box out as if auto).
+@(test)
+style_inset_resolves_em :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#p { position: relative; width: 200px; height: 100px }
+#a { position: absolute; top: 2em; left: 1.5em; font-size: 10px; width: 10px; height: 10px }
+#b { position: absolute; inset: 1em; font-size: 20px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "p", children = {sk.col(id = "a"), sk.col(id = "b")})}))
+	sk.update(ui)
+	s := sk.computed_style(ui, sk.find(ui, "a"))
+	testing.expect_value(t, s.inset[0], sk.Length{20, .Px})
+	testing.expect_value(t, s.inset[3], sk.Length{15, .Px})
+	p := sk.rect(ui, sk.find(ui, "p"))
+	a := sk.rect(ui, sk.find(ui, "a"))
+	testing.expect_value(t, a.y - p.y, 20)
+	testing.expect_value(t, a.x - p.x, 15)
+	b := sk.rect(ui, sk.find(ui, "b"))
+	testing.expect_value(t, b.w, 160) // 200 - 2 * 20
+	testing.expect_value(t, b.h, 60)
+}
+
+// thin, medium and thick work in the border-*-width longhands, as in
+// border-width and outline-width.
+@(test)
+style_line_width_keywords_in_longhands :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { border: 1px solid; border-top-width: thin; border-right-width: medium; border-bottom-width: thick; outline: solid; outline-width: thick }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	s := sk.computed_style(ui, sk.find(ui, "a"))
+	testing.expect_value(t, s.border_width, [4]f32{1, 3, 5, 1})
+	testing.expect_value(t, s.outline_width, 5)
+}
+
+// The initial value of the color properties is currentcolor, not transparent.
+@(test)
+style_initial_colors_are_currentcolor :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { color: #336699; border: 2px solid #ff0000; outline: 1px solid #00ff00; caret-color: #0000ff; text-decoration: underline #ffff00 }
+#a { border-color: initial; outline-color: initial; caret-color: initial; text-decoration-color: initial }
+#b { color: #cc3300; border-top-color: initial }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b")}))
+	sk.update(ui)
+	a := sk.computed_style(ui, sk.find(ui, "a"))
+	cc := sk.Color{0x33, 0x66, 0x99, 255}
+	testing.expect_value(t, a.border_colors, [4]sk.Color{cc, cc, cc, cc})
+	testing.expect_value(t, a.outline_color, cc)
+	testing.expect_value(t, a.caret_color, cc)
+	testing.expect_value(t, a.decoration.color, cc)
+	b := sk.computed_style(ui, sk.find(ui, "b"))
+	testing.expect_value(t, b.border_colors[0], sk.Color{0xcc, 0x33, 0, 255})
+}
+
+// A number past the integer range is an error, not a cast of garbage.
+@(test)
+style_integer_properties_reject_out_of_range :: proc(t: ^testing.T) {
+	for decl in ([]string{"order: 1e300", "line-clamp: 1e300", "z-index: 1e300", "z-index: 3000000000", "order: 1e309"}) {
+		ui := new_ui(fmt.tprintf("#a {{ %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+}
+
+// Every element kind appears in a bad selector's message; font and
+// font-variant are suggested for typos.
+@(test)
+style_error_messages_list_every_kind_and_shorthand :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	_, err := sk.select(ui, "div")
+	for kind in ([]string{"slider", "radio-group", "tabs", "dialog", "tooltip", "list"}) {
+		testing.expectf(t, strings.contains(err, kind), "%s missing from %s", kind, err)
+	}
+	errs := sk.add_stylesheet(ui, "typo.css", "#x { font-varient: normal }")
+	testing.expect_value(t, len(errs), 1)
+	if len(errs) == 1 do testing.expectf(t, strings.contains(errs[0].message, "'font-variant'"), "%s", errs[0].message)
+}

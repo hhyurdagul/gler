@@ -175,3 +175,78 @@ hiding_the_root_hides_its_layers :: proc(t: ^testing.T) {
 	for p, k in hidden.pixels do if same && p != fresh.pixels[k] do same = false
 	testing.expect(t, same, "hiding the root after showing it differs from hiding it first")
 }
+
+// A transform (or filter, backdrop-filter, will-change: transform) makes its
+// box the containing block of its absolute descendants: toggling one moves
+// them, so layout runs again.
+@(test)
+restyle_containing_block_modifiers_relayout :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { padding: 20px }
+#box { width: 200px; height: 100px; margin-left: 50px }
+#pin { position: absolute; left: 10px; top: 10px; width: 10px; height: 10px }
+.t #box { transform: translate(0, 0) }
+.f #box { filter: blur(0.5px) }
+.b #box { backdrop-filter: blur(0.5px) }
+.w #box { will-change: transform }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.col(id = "pin")})}))
+	sk.update(ui)
+	before := sk.rect(ui, sk.find(ui, "pin"))
+	for class in ([]string{"t", "f", "b", "w"}) {
+		sk.set_class(ui, sk.root(ui), class, true)
+		sk.update(ui)
+		in_box := sk.rect(ui, sk.find(ui, "pin"))
+		box := sk.rect(ui, sk.find(ui, "box"))
+		testing.expectf(t, in_box.x == box.x + 10 && in_box.y == box.y + 10, ".%s: pin %v is not placed in the box %v", class, in_box, box)
+		testing.expectf(t, in_box != before, ".%s: pin did not move", class)
+		sk.set_class(ui, sk.root(ui), class, false)
+		sk.update(ui)
+		testing.expectf(t, sk.rect(ui, sk.find(ui, "pin")) == before, ".%s off: pin is back", class)
+	}
+}
+
+// The root's own rem is its computed font size for everything but its own
+// font-size, which takes the initial one.
+@(test)
+restyle_rem_on_the_root :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { font-size: 10px; padding: 2rem }
+#a { width: 5rem; height: 1rem }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	root := sk.computed_style(ui, sk.root(ui))
+	testing.expect_value(t, root.padding, [4]f32{20, 20, 20, 20})
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 50)
+
+	ui2 := new_ui(`:root { font-size: 2rem }`)
+	defer sk.destroy(ui2)
+	sk.mount(ui2, sk.col())
+	sk.update(ui2)
+	testing.expect_value(t, sk.computed_style(ui2, sk.root(ui2)).font_size, 32)
+}
+
+// An animated root font-size carries rem with it.
+@(test)
+restyle_rem_follows_an_animated_root_font_size :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { font-size: 10px; transition: font-size 100ms linear }
+:root.big { font-size: 30px }
+#a { width: 1rem; height: 10px }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 10)
+	sk.set_class(ui, sk.root(ui), "big", true)
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 20)
+	sk.settle_clock(ui)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 30)
+}

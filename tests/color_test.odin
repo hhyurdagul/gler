@@ -81,3 +81,83 @@ color_functions_match_chromium :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A hue is powerless where a color is achromatic (transparent, gray, white):
+// the mix takes the other color's instead of sweeping around the wheel.
+@(test)
+color_mix_powerless_hues_follow_the_other_color :: proc(t: ^testing.T) {
+	Case :: struct {
+		mix, want: string,
+	}
+	cases := []Case {
+		{"color-mix(in hsl, transparent, blue)", "rgb(0 0 255 / 50%)"},
+		{"color-mix(in hsl, blue, transparent)", "rgb(0 0 255 / 50%)"},
+		{"color-mix(in hwb, transparent, blue)", "rgb(0 0 255 / 50%)"},
+		// oklch(blue) = 0.452014 0.313214 264.052; white has L 1, C 0.
+		{"color-mix(in oklch, white, blue)", "oklch(0.726007 0.156607 264.052)"},
+		{"color-mix(in oklch, blue, white)", "oklch(0.726007 0.156607 264.052)"},
+		{"color-mix(in lch, gray, red 0%)", "gray"},
+	}
+	for c in cases {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }} #y {{ color: %s }}", c.mix, c.want))
+		root := sk.mount(ui, sk.col(id = "x", children = {sk.col(id = "y")}))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.mix, sk.style_errors(ui))
+		got := sk.computed_style(ui, root).color
+		want := sk.computed_style(ui, sk.find(ui, "y")).color
+		ok := true
+		for k in 0 ..< 4 do if abs(int(got[k]) - int(want[k])) > 2 do ok = false
+		testing.expectf(t, ok, "%s: got %v, want %v (%s)", c.mix, got, want, c.want)
+		sk.destroy(ui)
+	}
+}
+
+// A hue method means nothing in a rectangular space; display-p3 mixes.
+@(test)
+color_mix_spaces_and_hue_methods :: proc(t: ^testing.T) {
+	for decl in ([]string{"color-mix(in srgb shorter hue, red, blue)", "color-mix(in oklab longer hue, red, blue)"}) {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", decl))
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
+	Case :: struct {
+		css:  string,
+		want: sk.Color,
+	}
+	for c in ([]Case{
+		{"color-mix(in display-p3, #336699, #336699)", {0x33, 0x66, 0x99, 255}},
+		{"color-mix(in display-p3, black, white)", {128, 128, 128, 255}},
+	}) {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
+		root := sk.mount(ui, sk.col(id = "x"))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
+		got := sk.computed_style(ui, root).color
+		ok := true
+		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > 1 do ok = false
+		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
+		sk.destroy(ui)
+	}
+}
+
+// Huge components clip instead of becoming NaN; a negative chroma is 0, not
+// a hue turned half way round.
+@(test)
+color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
+	pairs := [][2]string {
+		{"lch(50 -40 120)", "lch(50 0 120)"},
+		{"oklch(0.6 -0.2 30)", "oklch(0.6 0 30)"},
+		{"hsl(1e309 50% 50%)", "hsl(1e12 50% 50%)"},
+		{"oklab(1e309 1e309 -1e309)", "oklab(1e12 1e12 -1e12)"},
+		{"color(srgb 1e309 -1e309 0.5)", "color(srgb 1 0 0.5)"},
+	}
+	for p in pairs {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }} #y {{ color: %s }}", p[0], p[1]))
+		root := sk.mount(ui, sk.col(id = "x", children = {sk.col(id = "y")}))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", p[0], sk.style_errors(ui))
+		got, want := sk.computed_style(ui, root).color, sk.computed_style(ui, sk.find(ui, "y")).color
+		testing.expectf(t, got == want, "%s: got %v, want %v (%s)", p[0], got, want, p[1])
+		sk.destroy(ui)
+	}
+}
