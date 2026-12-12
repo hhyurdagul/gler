@@ -30,7 +30,7 @@ check:
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
-# apps) so its test runs. The two GPU parity tests skip (with a warning in the
+# apps) so its test runs. The GPU parity tests skip (with a warning in the
 # log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
 # failure: `SKALD_REQUIRE_GPU=1 make test`.
 TEST_FLAGS := $(VET) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true
@@ -111,9 +111,9 @@ web: $(KBTS_WASM)
 	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
 	$(ODIN) build examples/music -out:$(WEB)/music.wasm $(VET) $(WASM_FLAGS)
-	for w in counter todo widgets music; do wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm; done
+	for w in counter todo widgets music; do wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm.tmp || exit 1; mv $(WEB)/$$w.wasm.tmp $(WEB)/$$w.wasm; done
 
-$(KBTS_WASM): web/kb_text_shape_wasm.c
+$(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h
 	@mkdir -p $(dir $@)
 	clang --target=wasm32 -O2 -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
 

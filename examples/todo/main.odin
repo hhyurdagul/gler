@@ -82,7 +82,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 				sk.remove(ui, row)
 			}
 		case .Key:
-			if sk.is_key(ev, .Escape) {
+			if f, ok := sk.focused(ui); ok && f == app.entry && sk.is_key(ev, .Escape) {
 				sk.set_text(ui, app.entry, "")
 				sk.set_disabled(ui, app.add, true)
 			}

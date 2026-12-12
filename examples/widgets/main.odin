@@ -76,6 +76,7 @@ main :: proc() {
 			case .Change:
 				if ev.node == app.volume do sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
 			case .Fill:
+				if !sk.valid(ui, ev.node) do continue
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("%d B", (ev.index * 7919) % 4096), class = "size"))
 			case .Action:

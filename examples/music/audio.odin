@@ -25,8 +25,9 @@ Audio :: struct {
 	open:       bool,
 	running:    bool, // the device is started (its callback runs)
 
-	// Written by the app. `gen` is bumped last: the callback reloads the
-	// rest when it changes.
+	// Written by the app (a seqlock): `gen` is odd while audio_load writes
+	// the rest and even when they agree; the callback reloads when it
+	// differs from what it saw, and only from an even, unchanged `gen`.
 	seed:       u64,
 	secs:       i64,
 	seek:       i64, // frame to continue from
@@ -93,10 +94,15 @@ audio_close :: proc() {
 
 // Loads a track (or seeks in the current one) at `pos_ms`.
 audio_load :: proc(seed: u64, secs: int, pos_ms: i64) {
+	seek := pos_ms * SAMPLE_RATE / 1000
+	sync.atomic_add(&audio.gen, 1) // odd: being written
 	sync.atomic_store(&audio.seed, seed)
 	sync.atomic_store(&audio.secs, i64(secs))
-	sync.atomic_store(&audio.seek, pos_ms * SAMPLE_RATE / 1000)
+	sync.atomic_store(&audio.seek, seek)
 	sync.atomic_add(&audio.gen, 1)
+	// A device at rest keeps its last frame: where the callback will
+	// continue is what a resume must see, not the position it rested at.
+	if !audio.running do sync.atomic_store(&audio.frame, seek)
 }
 
 // Playing starts the device when it is not running: opened at the first
@@ -150,13 +156,19 @@ audio_callback :: proc "c" (device: ^ma.device, output, input: rawptr, frame_cou
 		// (it keeps playing meanwhile), so the switch never cuts the signal.
 		pending := sync.atomic_load(&a.gen) != a.seen_gen
 		if pending && a.fade <= FADE_SILENT {
-			a.seen_gen = sync.atomic_load(&a.gen)
+			// Seqlock read: an odd `gen`, or one that moved meanwhile, means
+			// audio_load is mid-write; try again on the next frame.
+			g := sync.atomic_load(&a.gen)
 			seed := sync.atomic_load(&a.seed)
 			secs := sync.atomic_load(&a.secs)
-			if seed != a.song.seed || secs != a.song.frames / SAMPLE_RATE do song_init(&a.song, seed, secs, SAMPLE_RATE)
-			a.pos = sync.atomic_load(&a.seek)
-			a.fade = 0
-			pending = false
+			seek := sync.atomic_load(&a.seek)
+			if g & 1 == 0 && g == sync.atomic_load(&a.gen) {
+				a.seen_gen = g
+				if seed != a.song.seed || secs != a.song.frames / SAMPLE_RATE do song_init(&a.song, seed, secs, SAMPLE_RATE)
+				a.pos = seek
+				a.fade = 0
+				pending = false
+			}
 		}
 		target: f32 = 1 if playing && !pending else 0
 		a.fade += (target - a.fade) * 0.002 // ~10 ms
@@ -244,8 +256,22 @@ song_init :: proc "contextless" (s: ^Song, seed: u64, secs: i64, rate: f64) {
 TAU :: 2 * math.PI
 
 @(private = "file")
-midi_hz :: proc "contextless" (m: int) -> f64 {
+midi_hz_exact :: proc "contextless" (m: int) -> f64 {
 	return 440 * math.pow(2, f64(m - 69) / 12)
+}
+
+// The pitches the song uses, computed once: no pow on the audio thread.
+@(private = "file")
+HZ: [128]f64
+
+@(init, private = "file")
+init_hz :: proc "contextless" () {
+	for m in 0 ..< len(HZ) do HZ[m] = midi_hz_exact(m)
+}
+
+@(private = "file")
+midi_hz :: proc "contextless" (m: int) -> f64 {
+	return HZ[m] if uint(m) < len(HZ) else midi_hz_exact(m)
 }
 
 // MIDI note of scale degree `d` (any integer) in octave `octave` of the key.

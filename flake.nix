@@ -82,7 +82,7 @@
             mkdir -p $out/vendor/wgpu/lib
             ln -s ${wgpuNative} $out/vendor/wgpu/lib/${releaseName}
           '';
-          runtimeLibs = with pkgs; [ sdl3 vulkan-loader ];
+          runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optional stdenv.hostPlatform.isLinux vulkan-loader;
         in
         {
           default = pkgs.mkShell {
@@ -92,13 +92,12 @@
               gnumake
               python3 # `python3 -m http.server -d build/web` serves the web build (AGENTS.md)
               sdl3
-              vulkan-loader
               # The web build: kb_text_shape (C) compiled to wasm32, and
               # wasm-opt shrinking the linked modules.
               llvmPackages.clang-unwrapped
               lld
               binaryen
-            ];
+            ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.vulkan-loader;
             # SKALD_RPATH is baked into binaries by the Makefile, so apps built
             # here also run from a plain terminal.
             shellHook = ''

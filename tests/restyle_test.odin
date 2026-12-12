@@ -2,6 +2,7 @@ package skald_tests
 
 import "core:testing"
 import sk "../skald"
+import "../skald/raster"
 
 // Partial restyles (only the subtrees a change can affect) must give the
 // styles a full pass would.
@@ -138,4 +139,39 @@ removing_the_focused_node_drops_focus_within :: proc(t: ^testing.T) {
 	testing.expect(t, !has_focus, "blurred")
 	testing.expect_value(t, height(ui, "p"), sk.Length{})
 	testing.expect_value(t, height(ui, "outer"), sk.Length{})
+}
+
+// Layers under a root that is not displayed must not paint: the render after
+// hiding the root equals a UI built hidden from the start.
+@(test)
+hiding_the_root_hides_its_layers :: proc(t: ^testing.T) {
+	css := `
+:root { background: #ffffff }
+:root.gone { display: none }
+#box { position: absolute; left: 20px; top: 20px; width: 60px; height: 60px; background: #ff0000 }
+`
+	build :: proc(ui: ^sk.UI) {
+		sk.mount(ui, sk.col(id = "page", children = {sk.col(id = "box")}))
+	}
+	a := new_ui(css, {120, 120})
+	defer sk.destroy(a)
+	build(a)
+	shown := sk.render(a)
+	defer raster.destroy_canvas(&shown)
+	testing.expect_value(t, raster.pixel(&shown, 40, 40), [4]u8{255, 0, 0, 255})
+	sk.set_class(a, sk.root(a), "gone", true)
+	hidden := sk.render(a)
+	defer raster.destroy_canvas(&hidden)
+
+	b := new_ui(css, {120, 120})
+	defer sk.destroy(b)
+	build(b)
+	sk.set_class(b, sk.root(b), "gone", true)
+	fresh := sk.render(b)
+	defer raster.destroy_canvas(&fresh)
+
+	testing.expect_value(t, raster.pixel(&hidden, 40, 40) == [4]u8{255, 0, 0, 255}, false)
+	same := len(hidden.pixels) == len(fresh.pixels)
+	for p, k in hidden.pixels do if same && p != fresh.pixels[k] do same = false
+	testing.expect(t, same, "hiding the root after showing it differs from hiding it first")
 }

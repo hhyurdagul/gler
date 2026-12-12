@@ -136,6 +136,13 @@ the music example's scenarios.
 - Every tree or state change goes through the procedures in `skald/node.odin`,
   `skald/input.odin`, `skald/focus.odin` or `skald/edit.odin` so dirty bits,
   events and command replies stay correct.
+- Remove a subtree with `drop_subtree`, never `detach` + `remove_subtree`: it
+  blurs focus inside the subtree first, while the tree is whole.
+- Call `stacking_sync` wherever a node's style is stored (a new node's,
+  `finish_style`, generated content): stacking context, layer and
+  not-displayed flags are kept beside the style and read by every paint and
+  hit test. Tests and `-debug` builds (`CHECKED`) assert that they match the
+  style, and the other piecewise-kept state (ink) against computing it whole.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
 - New CSS properties: add parsing and computing in `skald/style.odin`, list
