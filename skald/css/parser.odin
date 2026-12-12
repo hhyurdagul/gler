@@ -9,6 +9,7 @@ Stylesheet :: struct {
 	rules:      []Rule, // flattened: nested rules follow their parent, in cascade order
 	keyframes:  []Keyframes,
 	font_faces: []Font_Face,
+	conditions: []^Condition, // every @media / @supports block, outermost first
 	errors:     []Error,
 	arena:      ^mem.Dynamic_Arena,
 }
@@ -201,8 +202,9 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	p.keyframes = make([dynamic]Keyframes)
 	p.font_faces = make([dynamic]Font_Face)
 	p.conds = make([dynamic]^Condition)
+	p.all_conds = make([dynamic]^Condition)
 	parse_items(&p, nil, 0, 0)
-	return Stylesheet{source = p.src, rules = p.rules[:], keyframes = p.keyframes[:], font_faces = p.font_faces[:], errors = p.errors[:], arena = arena}
+	return Stylesheet{source = p.src, rules = p.rules[:], keyframes = p.keyframes[:], font_faces = p.font_faces[:], conditions = p.all_conds[:], errors = p.errors[:], arena = arena}
 }
 
 // The items of the stylesheet (depth 0) or of a block: style rules and
@@ -385,8 +387,11 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		c^ = Condition{media = name == "media", root = root, line = t.line, col = t.col}
 		if len(prelude) > 0 do c.text = p.src[prelude[0].pos:prelude[len(prelude) - 1].end]
 		append(&p.conds, c)
+		append(&p.all_conds, c)
 		p.i += 1 // '{'
+		c.errors[0] = len(p.errors)
 		parse_items(p, parent, depth + 1, line)
+		c.errors[1] = len(p.errors)
 		pop(&p.conds)
 	case:
 		error_at(p, t, "at-rule '@%s' is not supported", t.text)
@@ -440,13 +445,24 @@ Parser :: struct {
 	keyframes:  [dynamic]Keyframes,
 	font_faces: [dynamic]Font_Face,
 	conds:      [dynamic]^Condition, // the @media / @supports blocks open now
+	all_conds:  [dynamic]^Condition, // every one, in order of appearance
 	nest:       []Selector,          // the parent rule's selectors while parsing a nested one (`&`)
+	amp_seen:   bool,                // `&` came up in the selector being parsed, directly or inside :is() and the like
 	depth:      int,                 // selector / condition nesting being parsed now (MAX_NESTING_DEPTH)
 }
 
+// `s` lowercased: `s` itself when it has no capitals, otherwise a copy on
+// `allocator`. Strings kept in the stylesheet need `context.allocator` (the
+// sheet's arena); the temp default is for comparing only.
 @(private)
-ascii_lower :: proc(s: string) -> string {
-	b := make([]byte, len(s), context.temp_allocator)
+ascii_lower :: proc(s: string, allocator := context.temp_allocator) -> string {
+	upper := false
+	for c in transmute([]byte)s do if c >= 'A' && c <= 'Z' {
+		upper = true
+		break
+	}
+	if !upper do return s
+	b := make([]byte, len(s), allocator)
 	for c, k in transmute([]byte)s do b[k] = c + 32 if c >= 'A' && c <= 'Z' else c
 	return string(b)
 }
@@ -687,7 +703,7 @@ parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
 		return {}, false
 	}
 	return Declaration {
-		name       = name_tok.text,
+		name       = name_tok.text if strings.has_prefix(name_tok.text, "--") else ascii_lower(name_tok.text, context.allocator),
 		value      = value,
 		value_text = p.src[value[0].pos:value[len(value) - 1].end],
 		important  = important,
@@ -735,7 +751,7 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false, nested
 		if i < len(toks) {
 			#partial switch toks[i].kind {
 			case .Function, .Open_Paren: depth += 1
-			case .Close_Paren:           depth -= 1
+			case .Close_Paren:           depth = max(depth - 1, 0)
 			}
 			if toks[i].kind != .Comma || depth > 0 do continue
 		}
@@ -784,7 +800,11 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 	pending := Combinator.Descendant if relative || nested else Combinator.None
 	in_compound := false
 	ids, cls, types: u32
-	has_amp := false
+	leading_comb := false // starts with a combinator: relative to `&` even when it names `&` itself
+	// `&` inside a functional pseudo-class counts for the selector around it.
+	outer_amp := p.amp_seen
+	p.amp_seen = false
+	defer p.amp_seen = outer_amp || p.amp_seen
 
 	flush :: proc(compounds: ^[dynamic]Compound, classes: ^[dynamic]string, fns: ^[dynamic]Pseudo_Fn) {
 		c := &compounds[len(compounds) - 1]
@@ -833,7 +853,7 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 				return {}, false
 			}
 			begin(&compounds, &in_compound, &pending, t)
-			compounds[len(compounds) - 1].type_name = t.text
+			compounds[len(compounds) - 1].type_name = ascii_lower(t.text, context.allocator)
 			types += 1
 		case .Hash:
 			begin(&compounds, &in_compound, &pending, t)
@@ -930,13 +950,18 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 						list, list_ok := parse_selector_list(p, rest)
 						p.depth -= 1
 						if !list_ok do return {}, false
+						for a in list do if a.pseudo_element != .None {
+							error_at(p, toks[i + 1], "pseudo-elements cannot be inside ':%s()'", fname)
+							return {}, false
+						}
 						fn.args = list
 						add_max(list, &ids, &cls, &types)
 						for a in list do sel.reach += a.reach
 					}
-					a, b, anb_ok := parse_anb(p.src[anb[0].pos:anb[len(anb) - 1].end])
+					anb_text := tokens_text(p, anb)
+					a, b, anb_ok := parse_anb(anb_text)
 					if !anb_ok {
-						error_at(p, anb[0], "invalid An+B '%s' in ':%s()' (like 2n+1, odd, even, 3)", p.src[anb[0].pos:anb[len(anb) - 1].end], fname)
+						error_at(p, anb[0], "invalid An+B '%s' in ':%s()' (like 2n+1, odd, even, 3)", anb_text, fname)
 						return {}, false
 					}
 					fn.a, fn.b = a, b
@@ -1004,13 +1029,14 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 				append(&fns, Pseudo_Fn{kind = .Is, args = p.nest})
 				add_max(p.nest, &ids, &cls, &types)
 				for a in p.nest do sel.reach += a.reach
-				has_amp = true
+				p.amp_seen = true
 			case ">", "+", "~":
 				comb := Combinator.Child if t.text == ">" else .Next_Sibling if t.text == "+" else .Subsequent_Sibling
 				if len(compounds) == 0 && !relative && !nested {
 					error_at(p, t, "selector cannot start with '%s'", t.text)
 					return {}, false
 				}
+				if len(compounds) == 0 do leading_comb = true
 				if in_compound {
 					flush(&compounds, &classes, &fns)
 					in_compound = false
@@ -1039,7 +1065,7 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 		return {}, false
 	}
 
-	if nested && !has_amp {
+	if nested && (!p.amp_seen || leading_comb) {
 		// Relative to the parent: an `&` compound in front.
 		amp := make([]Pseudo_Fn, 1)
 		amp[0] = Pseudo_Fn{kind = .Is, args = p.nest}
@@ -1051,6 +1077,24 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)
 	sel.text = p.src[toks[0].pos:toks[len(toks) - 1].end]
 	return sel, true
+}
+
+// The source text of `toks`, a comment between two of them a space (the
+// tokens stay apart, as in CSS); the source's own slice when there are none.
+@(private)
+tokens_text :: proc(p: ^Parser, toks: []Token) -> string {
+	gap := false
+	for k in 1 ..< len(toks) do if toks[k - 1].end != toks[k].pos {
+		gap = true
+		break
+	}
+	if !gap do return p.src[toks[0].pos:toks[len(toks) - 1].end]
+	b := strings.builder_make(context.temp_allocator)
+	for t, k in toks {
+		if k > 0 && toks[k - 1].end != t.pos do strings.write_byte(&b, ' ')
+		strings.write_string(&b, p.src[t.pos:t.end])
+	}
+	return strings.to_string(b)
 }
 
 // An+B (`2n+1`, `-n + 3`, `odd`, `even`, `5`): no space inside An or B,

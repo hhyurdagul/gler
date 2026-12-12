@@ -528,3 +528,35 @@ var_values_follow_their_custom_properties :: proc(t: ^testing.T) {
 
 @(private = "file")
 INTER_FOR_TEST := #load("../assets/fonts/Inter-Regular.ttf")
+
+// A nested rule whose rightmost compound is `&` (or `&:hover`) is filed under
+// what the parent selector requires, not in the list every node is tested
+// against; rules with nothing left to apply are not indexed at all.
+@(test)
+nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.card { color: #111111; &:hover { color: #222222 } &:not(.x) { opacity: 0.5 } > text { color: #333333 } }
+#hero { &:focus { color: #444444 } }
+.a, .b { &:hover { color: #555555 } }
+:is(row, col):hover { color: #666666 }
+.empty { bogus-thing: 1 }
+`)
+	defer sk.destroy(ui)
+	ri := &ui.style_index.rules[.None]
+	// Only `.a, .b { &:hover }` (two parents) and `:is(row, col):hover` stay.
+	testing.expectf(t, len(ri.any) == 3, "%d selectors in the match-anything bucket", len(ri.any))
+	testing.expect(t, "card" in ri.classes)
+	testing.expect(t, "hero" in ri.ids)
+	testing.expect(t, "empty" not_in ri.classes)
+
+	// And the cascade agrees with an unindexed match.
+	card := sk.mount(ui, sk.col(id = "card", class = "card", children = {sk.text("x", id = "kid")}))
+	sk.mount(ui, sk.col(id = "hero"))
+	sk.update(ui)
+	r := sk.rect(ui, card)
+	sk.pointer_move(ui, {r.x + 1, r.y + 1})
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, card).color, sk.Color{0x22, 0x22, 0x22, 255})
+	testing.expect_value(t, sk.computed_style(ui, card).opacity, 0.5)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "kid")).color, sk.Color{0x33, 0x33, 0x33, 255})
+}

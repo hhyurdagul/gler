@@ -86,6 +86,11 @@ selector_key :: proc(c: ^css.Compound) -> Selector_Key {
 	if c.type_name != "" {
 		for name, k in KIND_NAMES do if name == c.type_name do return {by = .Kind, kind = k}
 	}
+	// `&` (the parent's selectors as :is()) or an :is() / :where() of one
+	// selector: the node matches that selector's rightmost compound too.
+	for &fn in c.fns do if (fn.kind == .Is || fn.kind == .Where) && len(fn.args) == 1 {
+		if key := selector_key(&fn.args[0].compounds[len(fn.args[0].compounds) - 1]); key.by != .Any do return key
+	}
 	return {}
 }
 
@@ -96,6 +101,7 @@ index_sheets :: proc(ui: ^UI) {
 	ui.pseudo_elements = {}
 	ui.selector_reach = {}
 	for s in ui.sheets do for r in s.rules {
+		if len(r.decls) == 0 do continue // nothing left after compiling: it styles nothing
 		ui.pseudo_elements += r.elements
 		for sel in r.selectors do ui.selector_reach += sel.reach
 	}
@@ -118,7 +124,7 @@ index_sheets :: proc(ui: ^UI) {
 		ri.classes = make(map[string][dynamic]Indexed_Selector)
 	}
 	seq: u32
-	for &s, si in ui.sheets do for &r in s.rules do for &sel in r.selectors {
+	for &s, si in ui.sheets do for &r in s.rules do if len(r.decls) > 0 do for &sel in r.selectors {
 		ri := &x.rules[sel.pseudo_element]
 		key := selector_key(&sel.compounds[len(sel.compounds) - 1])
 		e := Indexed_Selector{rule = &r, sel = &sel, sheet = u32(si), seq = seq}

@@ -1,6 +1,7 @@
 package skald_css
 
 import "core:fmt"
+import "core:mem"
 import "core:strconv"
 import "core:strings"
 
@@ -8,13 +9,13 @@ Token_Kind :: enum u8 {
 	EOF,
 	Whitespace,
 	Ident,         // text = name
-	Function,      // text = name, the '(' is consumed
+	Function,      // text = name (lowercased), the '(' is consumed
 	At_Keyword,    // text = name without '@'
 	Hash,          // text = name without '#'
-	String,        // text = contents without quotes, escapes kept verbatim
+	String,        // text = contents without quotes, escapes decoded (`\2022`, `\"`, `\` + newline)
 	Number,        // num
 	Percentage,    // num
-	Dimension,     // num, unit
+	Dimension,     // num, unit (lowercased)
 	Colon,
 	Semicolon,
 	Comma,
@@ -49,6 +50,10 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 	i := 0
 	line: i32 = 1
 	line_start := 0
+	// A byte order mark at the start is not part of the first name.
+	if strings.has_prefix(src, "\xEF\xBB\xBF") {
+		i, line_start = 3, 3
+	}
 
 	newline_scan :: proc(src: string, from, to: int, line: ^i32, line_start: ^int) {
 		for j in from ..< to {
@@ -89,17 +94,20 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 
 		case c == '"' || c == '\'':
 			i += 1
-			for i < len(src) && src[i] != c && src[i] != '\n' {
-				// A backslash takes the next byte with it, unless the source ends.
-				if src[i] == '\\' && i + 1 < len(src) do i += 1
+			for i < len(src) && src[i] != c && !is_newline(src[i]) {
+				// A backslash takes the next byte with it (both of a CRLF), unless the source ends.
+				if src[i] == '\\' && i + 1 < len(src) {
+					i += 1
+					if src[i] == '\r' && peek(src, i + 1) == '\n' do i += 1
+				}
 				i += 1
 			}
 			newline_scan(src, start, i, &line, &line_start) // an escaped newline stays inside the string
 			if i >= len(src) || src[i] != c {
 				append(errors, Error{tok.line, tok.col, "unclosed string"})
-				tok.text = src[start + 1:min(i, len(src))]
+				tok.text = unescape_string(src[start + 1:min(i, len(src))], allocator)
 			} else {
-				tok.text = src[start + 1:i]
+				tok.text = unescape_string(src[start + 1:i], allocator)
 				i += 1
 			}
 			tok.kind = .String
@@ -128,7 +136,7 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 				unit_start := i
 				for i < len(src) && is_name_char(src[i]) do i += 1
 				tok.kind = .Dimension
-				tok.unit = src[unit_start:i]
+				tok.unit = ascii_lower(src[unit_start:i], allocator) // units are case-insensitive
 			} else {
 				tok.kind = .Number
 			}
@@ -151,10 +159,11 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 			if peek(src, i) == '(' {
 				i += 1
 				tok.kind = .Function
+				tok.text = ascii_lower(tok.text, allocator) // function names are case-insensitive
 				// url( without a quote: the address up to ')' is one token (CSS).
 				if len(tok.text) == 3 && (tok.text[0] | 32) == 'u' && (tok.text[1] | 32) == 'r' && (tok.text[2] | 32) == 'l' {
 					j := i
-					for j < len(src) && (src[j] == ' ' || src[j] == '\t' || src[j] == '\n') do j += 1
+					for j < len(src) && is_ws(src[j]) do j += 1
 					if j >= len(src) || (src[j] != '"' && src[j] != '\'') {
 						end := j
 						for end < len(src) && src[end] != ')' do end += 1
@@ -164,8 +173,9 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 						} else {
 							i = end + 1
 						}
+						newline_scan(src, start, i, &line, &line_start)
 						k := end
-						for k > j && (src[k - 1] == ' ' || src[k - 1] == '\t' || src[k - 1] == '\n') do k -= 1
+						for k > j && is_ws(src[k - 1]) do k -= 1
 						tok.kind = .Url
 						tok.text = src[j:k]
 					}
@@ -200,6 +210,51 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 
 	append(&toks, Token{kind = .EOF, line = line, col = i32(len(src) - line_start) + 1, pos = i32(len(src)), end = i32(len(src))})
 	return toks
+}
+
+// A string's contents with CSS escapes decoded: `\` and one to six hex digits
+// (and one whitespace after them) are that code point (U+FFFD for 0, a
+// surrogate or past U+10FFFF), `\` and a newline is nothing, `\` and any
+// other character is that character. Returns `s` itself when it has none.
+@(private)
+unescape_string :: proc(s: string, allocator: mem.Allocator) -> string {
+	if strings.index_byte(s, '\\') < 0 do return s
+	b := strings.builder_make(0, len(s), allocator)
+	i := 0
+	for i < len(s) {
+		c := s[i]
+		i += 1
+		if c != '\\' {
+			strings.write_byte(&b, c)
+			continue
+		}
+		if i >= len(s) do break
+		c = s[i]
+		switch {
+		case is_hex(c):
+			v: u32
+			for n := 0; n < 6 && i < len(s) && is_hex(s[i]); n += 1 {
+				v = v * 16 + u32(hex_value(s[i]))
+				i += 1
+			}
+			if i < len(s) && is_ws(s[i]) {
+				if s[i] == '\r' && peek(s, i + 1) == '\n' do i += 1
+				i += 1
+			}
+			r := rune(v)
+			if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) do r = 0xFFFD
+			strings.write_rune(&b, r)
+		case c == '\r':
+			i += 1
+			if peek(s, i) == '\n' do i += 1
+		case c == '\n' || c == '\f':
+			i += 1
+		case:
+			strings.write_byte(&b, c)
+			i += 1
+		}
+	}
+	return strings.to_string(b)
 }
 
 // Human-readable form of a token for error messages.
@@ -238,6 +293,22 @@ peek :: #force_inline proc(s: string, i: int) -> u8 {
 @(private)
 is_ws :: #force_inline proc(c: u8) -> bool {
 	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f'
+}
+
+@(private)
+is_newline :: #force_inline proc(c: u8) -> bool {
+	return c == '\n' || c == '\r' || c == '\f'
+}
+
+@(private)
+is_hex :: #force_inline proc(c: u8) -> bool {
+	return is_digit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
+}
+
+@(private)
+hex_value :: #force_inline proc(c: u8) -> u8 {
+	if is_digit(c) do return c - '0'
+	return (c | 32) - 'a' + 10
 }
 
 @(private)

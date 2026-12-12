@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:testing"
 import css "../skald/css"
@@ -312,4 +313,204 @@ css_tokenizer_reads_exponents :: proc(t: ^testing.T) {
 		if len(toks) != 2 do continue
 		testing.expectf(t, toks[0].kind == c.kind && toks[0].num == c.num && toks[0].unit == c.unit, "%s: %v", c.src, toks[0])
 	}
+}
+
+// IMP-01: the names a condition keeps (`@media (MIN-WIDTH: ...)`, `@supports
+// (COLOR: red)`, a media type in capitals) are lowercase copies; they must
+// not live in the temp allocator, which the event loop frees every turn.
+@(test)
+css_condition_names_outlive_the_temp_allocator :: proc(t: ^testing.T) {
+	buf := make([]byte, 64 * 1024)
+	defer delete(buf)
+	scratch: mem.Arena
+	mem.arena_init(&scratch, buf)
+	saved := context.temp_allocator
+	context.temp_allocator = mem.arena_allocator(&scratch)
+	sheet := css.parse(`@media SCREEN and (MIN-WIDTH: 100px) and (400px <= WIDTH <= 900px) and (HOVER) { a { color: red } }
+@supports (COLOR: red) and (not (DISPLAY: FLEX)) { a { color: red } }`)
+	q := css.parse_media_queries("PRINT, (MAX-Width: 50px)")
+	context.temp_allocator = saved
+	defer css.destroy(&sheet)
+	defer css.destroy_media_queries(&q)
+	for &b in buf do b = 0xAA // what freeing and reusing the temp memory leaves behind
+
+	testing.expect_value(t, len(sheet.errors), 0)
+	names := make([dynamic]string, context.temp_allocator)
+	collect :: proc(c: ^css.Cond, out: ^[dynamic]string) {
+		if c.kind == .Feature || c.kind == .Media_Type || c.kind == .Supports_Decl do append(out, c.name)
+		for k in c.children do collect(k, out)
+	}
+	for r in sheet.rules do for c in r.conditions do collect(c.root, &names)
+	collect(q.root, &names)
+	want := []string{"screen", "width", "width", "hover", "color", "display", "print", "width"}
+	testing.expect_value(t, len(names), len(want))
+	for w, k in want do if k < len(names) do testing.expect_value(t, names[k], w)
+}
+
+// An unsupported selector() is a false condition, not a syntax error, so
+// `not selector(...)` and `... or (display: flex)` work.
+@(test)
+css_supports_selector_unsupported_is_false :: proc(t: ^testing.T) {
+	sheet := css.parse(`@supports selector(:bogus) { a { color: red } }
+@supports not selector(a[x]) { a { color: red } }
+@supports selector(a >) or (display: flex) { a { color: red } }`)
+	defer css.destroy(&sheet)
+	testing.expectf(t, len(sheet.errors) == 0, "%v", sheet.errors)
+	testing.expect_value(t, len(sheet.rules), 3)
+	for r in sheet.rules do testing.expect_value(t, len(r.conditions), 1)
+}
+
+// Malformed text around a stray ')' does not make later commas look
+// top-level inside a function.
+@(test)
+css_stray_close_paren_keeps_the_list_split :: proc(t: ^testing.T) {
+	sheet := css.parse(`a ), b:is(c, d) { color: red }`)
+	defer css.destroy(&sheet)
+	testing.expectf(t, len(sheet.errors) == 1, "%v", sheet.errors)
+	q := css.parse_media_queries("screen ), (min-width: 1px), print")
+	defer css.destroy_media_queries(&q)
+	testing.expect(t, q.root != nil && len(q.root.children) == 3)
+}
+
+@(test)
+css_tokenizer_unquoted_url_keeps_line_numbers :: proc(t: ^testing.T) {
+	sheet := css.parse("a { background: url(\n  x.png\n  ) }\nb { color: red; bogus-thing }")
+	defer css.destroy(&sheet)
+	testing.expect_value(t, len(sheet.rules), 2)
+	if len(sheet.rules) == 2 do testing.expect_value(t, sheet.rules[1].line, 4)
+	testing.expect_value(t, len(sheet.errors), 1)
+	if len(sheet.errors) == 1 do testing.expect_value(t, sheet.errors[0].line, 4)
+}
+
+@(test)
+css_tokenizer_crlf :: proc(t: ^testing.T) {
+	// A quoted url with CRLF around its string, and an escaped CRLF inside one.
+	sheet := css.parse("a { background: url(\r\n\"x.png\"\r\n) }\r\nb { content: \"x\\\r\ny\" }\r\nc { color: red }")
+	defer css.destroy(&sheet)
+	testing.expectf(t, len(sheet.errors) == 0, "%v", sheet.errors)
+	testing.expect_value(t, len(sheet.rules), 3)
+	if len(sheet.rules) == 3 {
+		testing.expect_value(t, sheet.rules[2].line, 6)
+		d := sheet.rules[0].decls[0]
+		strs := 0
+		for tok in d.value do if tok.kind == .String do strs += 1
+		testing.expect_value(t, strs, 1)
+		for tok in sheet.rules[1].decls[0].value do if tok.kind == .String do testing.expect_value(t, tok.text, "xy")
+	}
+}
+
+@(test)
+css_string_escapes_are_decoded :: proc(t: ^testing.T) {
+	Case :: struct {
+		src, want: string,
+	}
+	cases := []Case {
+		{`"a\"b"`, `a"b`},
+		{`'a\'b'`, `a'b`},
+		{`"a\\b"`, `a\b`},
+		{`"\2022 x"`, "\u2022x"},
+		{`"\2022x"`, "\u2022x"},
+		{`"\000041B"`, "AB"},
+		{`"\41"`, "A"},
+		{`"\a b"`, "\nb"},
+		{`"\0"`, "\uFFFD"},
+		{`"\110000"`, "\uFFFD"},
+		{`"\D800"`, "\uFFFD"},
+		{"\"x\\\ny\"", "xy"},
+		{`"plain"`, "plain"},
+	}
+	for c in cases {
+		errors := make([dynamic]css.Error, context.temp_allocator)
+		toks := css.tokenize(c.src, &errors, context.temp_allocator)
+		testing.expectf(t, len(errors) == 0 && len(toks) == 2 && toks[0].kind == .String && toks[0].text == c.want, "%q: got %v %v", c.src, toks[0].text, errors)
+	}
+}
+
+@(test)
+css_leading_bom_is_ignored :: proc(t: ^testing.T) {
+	sheet := css.parse("\xEF\xBB\xBFrow { color: red }\nbad {")
+	defer css.destroy(&sheet)
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 {
+		testing.expect_value(t, sheet.rules[0].selectors[0].compounds[0].type_name, "row")
+		testing.expect_value(t, sheet.rules[0].selectors[0].compounds[0].col, 1)
+	}
+}
+
+@(test)
+css_type_selectors_and_property_names_ignore_case :: proc(t: ^testing.T) {
+	sheet := css.parse("ROW.Big, Button { COLOR: red; --Mixed-Case: 1 }")
+	defer css.destroy(&sheet)
+	testing.expect_value(t, len(sheet.rules), 1)
+	if len(sheet.rules) == 1 {
+		r := sheet.rules[0]
+		testing.expect_value(t, r.selectors[0].compounds[0].type_name, "row")
+		testing.expect_value(t, r.selectors[0].compounds[0].classes[0], "Big") // class names do not
+		testing.expect_value(t, r.selectors[1].compounds[0].type_name, "button")
+		testing.expect_value(t, r.decls[0].name, "color")
+		testing.expect_value(t, r.decls[1].name, "--Mixed-Case") // custom properties do not
+	}
+}
+
+// `&` anywhere in a nested selector, including inside :is() / :not() /
+// :where() / :has(), makes it a plain selector; a leading combinator keeps
+// the selector relative to the parent even when it names `&` itself.
+@(test)
+css_nesting_amp_placement :: proc(t: ^testing.T) {
+	sheet := css.parse(`.a { :is(&, .x) .y { color: red } :not(&) { color: red } > & { color: red } .z { color: red } }`)
+	defer css.destroy(&sheet)
+	testing.expectf(t, len(sheet.errors) == 0, "%v", sheet.errors)
+	rules := make([dynamic]css.Rule, context.temp_allocator)
+	for r in sheet.rules do if len(r.decls) > 0 do append(&rules, r)
+	testing.expect_value(t, len(rules), 4)
+	if len(rules) != 4 do return
+	// `:is(&, .x) .y`: two compounds, no extra `&` in front of the first.
+	s := rules[0].selectors[0]
+	testing.expect_value(t, len(s.compounds), 2)
+	testing.expect_value(t, s.compounds[0].fns[0].kind, css.Pseudo_Fn_Kind.Is)
+	testing.expect_value(t, len(s.compounds[0].fns[0].args), 2)
+	testing.expect_value(t, s.compounds[1].classes[0], "y")
+	// `:not(&)`: one compound.
+	testing.expect_value(t, len(rules[1].selectors[0].compounds), 1)
+	// `> &`: `& > &`.
+	s = rules[2].selectors[0]
+	testing.expect_value(t, len(s.compounds), 2)
+	if len(s.compounds) == 2 {
+		testing.expect_value(t, s.compounds[0].combinator, css.Combinator.None)
+		testing.expect_value(t, s.compounds[1].combinator, css.Combinator.Child)
+	}
+	// `.z` without `&`: `& .z`.
+	s = rules[3].selectors[0]
+	testing.expect_value(t, len(s.compounds), 2)
+}
+
+// An+B may hold comments; a pseudo-element cannot hide in `of S`.
+@(test)
+css_nth_child_comments_and_pseudo_elements :: proc(t: ^testing.T) {
+	sheet := css.parse(`row:nth-child(2n/**/+1) { color: red } row:nth-child(/*x*/odd/*y*/) { color: red } row:nth-child(2/**/n) { color: red } row:nth-child(2n of text::before) { color: red }`)
+	defer css.destroy(&sheet)
+	testing.expectf(t, len(sheet.errors) == 2, "%v", sheet.errors)
+	testing.expect_value(t, len(sheet.rules), 2)
+	for r in sheet.rules {
+		fn := r.selectors[0].compounds[0].fns[0]
+		testing.expect_value(t, fn.a, 2)
+		testing.expect(t, fn.b == 1)
+	}
+}
+
+// Units and function names are ASCII case-insensitive; the tokens carry
+// them lowercase, so every value parser and `var()` sees one spelling.
+@(test)
+css_units_and_function_names_ignore_case :: proc(t: ^testing.T) {
+	errors := make([dynamic]css.Error, context.temp_allocator)
+	toks := css.tokenize("10PX 2.5Em RGB(1) VAR(--Ab) Url(\"x\")", &errors, context.temp_allocator)
+	got := make([dynamic]string, context.temp_allocator)
+	for tok in toks do #partial switch tok.kind {
+	case .Dimension: append(&got, tok.unit)
+	case .Function:  append(&got, tok.text)
+	}
+	testing.expect_value(t, len(errors), 0)
+	want := []string{"px", "em", "rgb", "var", "url"}
+	testing.expect_value(t, len(got), len(want))
+	for w, k in want do if k < len(got) do testing.expect_value(t, got[k], w)
 }

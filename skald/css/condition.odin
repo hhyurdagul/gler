@@ -1,6 +1,7 @@
 package skald_css
 
 import "core:mem"
+import "core:strings"
 
 // A media query list parsed on its own (`(min-width: 600px), print`);
 // free it with `destroy_media_queries`.
@@ -42,6 +43,7 @@ destroy_media_queries :: proc(q: ^Media_Queries) {
 
 Cond_Kind :: enum u8 {
 	Never,             // a query that cannot match (unknown, or invalid)
+	Unknown,           // @media: a feature Skald does not know or a value it cannot read; neither true nor false (`media_validate` sets it)
 	Media_Type,        // name: all, screen, print, ...
 	Feature,           // name, then n comparisons of the feature with values
 	Supports_Decl,     // (name: values[0])
@@ -78,6 +80,7 @@ Condition :: struct {
 	root:      ^Cond, // @media: Or of its queries
 	text:      string,
 	line, col: i32,
+	errors:    [2]int, // the errors the block's contents gave: [from, to) in Stylesheet.errors
 }
 
 // `@media` prelude: a comma-separated list of queries.
@@ -91,7 +94,7 @@ parse_media_list :: proc(p: ^Parser, toks: []Token) -> ^Cond {
 		if i < len(toks) {
 			#partial switch toks[i].kind {
 			case .Function, .Open_Paren: depth += 1
-			case .Close_Paren:           depth -= 1
+			case .Close_Paren:           depth = max(depth - 1, 0)
 			}
 			if toks[i].kind != .Comma || depth > 0 do continue
 		}
@@ -118,7 +121,7 @@ parse_media_query :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 	i := 0
 	t := toks[0]
 	if t.kind == .Ident {
-		word := ascii_lower(t.text)
+		word := ascii_lower(t.text, context.allocator)
 		negate := false
 		if word == "not" || word == "only" {
 			k := 1
@@ -127,7 +130,7 @@ parse_media_query :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 				negate = word == "not"
 				i = k
 				t = toks[k]
-				word = ascii_lower(t.text)
+				word = ascii_lower(t.text, context.allocator)
 			} else if word == "only" {
 				error_at(p, t, "expected a media type after 'only'")
 				return nil, false
@@ -262,17 +265,26 @@ parse_in_parens :: proc(p: ^Parser, raw: []Token, media: bool, after_not: bool) 
 	}
 	inner := trim_ws(toks[1:len(toks) - 1])
 	if t.kind == .Function {
-		name := ascii_lower(t.text)
+		name := ascii_lower(t.text, context.allocator)
 		if !media && name == "selector" {
 			if p.depth >= MAX_NESTING_DEPTH {
 				error_at(p, t, "'selector(' is nested too deeply (at most %d levels)", MAX_NESTING_DEPTH)
 				return nil, false
 			}
+			// A selector Skald cannot parse makes the condition false (so
+			// `not selector(...)` holds); it is no syntax error.
+			errors_before := len(p.errors)
 			p.depth += 1
 			sels, ok := parse_selector_list(p, inner)
 			p.depth -= 1
-			if !ok do return nil, false
 			c := new(Cond)
+			if !ok {
+				// Only the depth limit stays an error.
+				for e in p.errors[errors_before:] do if strings.contains(e.message, "nested too deeply") do return nil, false
+				resize(&p.errors, errors_before)
+				c^ = Cond{kind = .Never, name = "selector", line = t.line, col = t.col}
+				return c, true
+			}
 			c^ = Cond{kind = .Supports_Selector, selectors = sels, line = t.line, col = t.col}
 			return c, true
 		}
@@ -322,7 +334,7 @@ parse_supports_decl :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 		return nil, false
 	}
 	c := new(Cond)
-	c^ = Cond{kind = .Supports_Decl, name = ascii_lower(toks[0].text), line = toks[0].line, col = toks[0].col}
+	c^ = Cond{kind = .Supports_Decl, name = ascii_lower(toks[0].text, context.allocator), line = toks[0].line, col = toks[0].col}
 	c.values[0] = value
 	return c, true
 }
@@ -391,13 +403,13 @@ parse_feature :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 			error_at(p, toks[0], "expected a media feature name, got %s", token_string(toks[0]))
 			return nil, false
 		}
-		c.name = ascii_lower(segs[0][0].text)
+		c.name = ascii_lower(segs[0][0].text, context.allocator)
 	case colon:
 		if !is_name(segs[0]) {
 			error_at(p, toks[0], "expected a media feature name before ':'")
 			return nil, false
 		}
-		name := ascii_lower(segs[0][0].text)
+		name := ascii_lower(segs[0][0].text, context.allocator)
 		c.n, c.cmps[0], c.values[0] = 1, .Eq, segs[1][:]
 		if len(name) > 4 && (name[:4] == "min-" || name[:4] == "max-") {
 			c.cmps[0] = .Ge if name[:4] == "min-" else .Le
@@ -408,12 +420,12 @@ parse_feature :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 	case len(ops) == 1:
 		c.range = true
 		if is_name(segs[0]) && !is_name(segs[1]) {
-			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[0][0].text), 1, ops[0], segs[1][:]
+			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[0][0].text, context.allocator), 1, ops[0], segs[1][:]
 		} else if is_name(segs[1]) && !is_name(segs[0]) {
-			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[1][0].text), 1, flip(ops[0]), segs[0][:]
+			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[1][0].text, context.allocator), 1, flip(ops[0]), segs[0][:]
 		} else if is_name(segs[0]) {
 			// `(width = height)` style: treat the left as the feature.
-			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[0][0].text), 1, ops[0], segs[1][:]
+			c.name, c.n, c.cmps[0], c.values[0] = ascii_lower(segs[0][0].text, context.allocator), 1, ops[0], segs[1][:]
 		} else {
 			error_at(p, toks[0], "a media range compares a feature name with a value")
 			return nil, false
@@ -429,7 +441,7 @@ parse_feature :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 			error_at(p, toks[0], "a media range 'a < name < b' points both comparisons the same way")
 			return nil, false
 		}
-		c.name, c.n = ascii_lower(segs[1][0].text), 2
+		c.name, c.n = ascii_lower(segs[1][0].text, context.allocator), 2
 		c.cmps[0], c.values[0] = flip(ops[0]), segs[0][:]
 		c.cmps[1], c.values[1] = ops[1], segs[2][:]
 	case:

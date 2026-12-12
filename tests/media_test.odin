@@ -178,3 +178,128 @@ nested_rules_resolve_like_css_nesting :: proc(t: ^testing.T) {
 	}
 	_ = fmt.tprint
 }
+
+// A feature Skald does not know is "unknown", not false: `or` with a true
+// part holds, `and` with a false part is false and so `not` of that is true.
+// The unknown feature is still reported.
+@(test)
+media_unknown_features_use_three_valued_logic :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@media ((unknown-thing) or (min-width: 100px)) { #a { width: 11px } }
+@media not ((unknown-thing) and (min-width: 99999px)) { #a { height: 12px } }
+@media ((unknown-thing) and (min-width: 100px)) { #a { opacity: 0.5 } }
+@media not ((unknown-thing) or (min-width: 100px)) { #a { color: #ff0000 } }
+@media not (unknown-thing) { #a { background: #00ff00 } }
+`, {400, 300})
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 5)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	s := sk.computed_style(ui, a)
+	testing.expect_value(t, sk.rect(ui, a).w, 11)
+	testing.expect_value(t, sk.rect(ui, a).h, 12)
+	testing.expect_value(t, s.opacity, 1)
+	testing.expect_value(t, s.color == sk.Color{255, 0, 0, 255}, false)
+	testing.expect_value(t, s.background, sk.Color{})
+}
+
+// The window's density is an f32: 1.8 must equal `1.8dppx`, and only one of
+// <, = and > can hold.
+@(test)
+media_resolution_compares_at_f32_precision :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	ui.window.scale = 1.8
+	Case :: struct {
+		query: string,
+		want:  bool,
+	}
+	cases := []Case {
+		{"(resolution: 1.8dppx)", true},
+		{"(min-resolution: 1.8dppx)", true},
+		{"(max-resolution: 1.8dppx)", true},
+		{"(resolution <= 1.8dppx)", true},
+		{"(resolution >= 1.8x)", true},
+		{"(resolution < 1.8dppx)", false},
+		{"(resolution > 1.8dppx)", false},
+		{"(resolution: 172.8dpi)", true},
+		{"(resolution > 1.79dppx)", true},
+		{"(resolution < 1.81dppx)", true},
+		{"(resolution: 1.7dppx)", false},
+	}
+	for c in cases {
+		got, err := sk.media_matches(ui, c.query)
+		testing.expectf(t, err == "" && got == c.want, "%s: got %v (%s), want %v", c.query, got, err, c.want)
+	}
+}
+
+@(test)
+media_rejects_negative_ratios_and_resolutions :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	for q in ([]string{"(min-resolution: -1dppx)", "(aspect-ratio: -1/2)", "(min-aspect-ratio: -2)"}) {
+		_, err := sk.media_matches(ui, q)
+		testing.expectf(t, err != "", "%s should be invalid", q)
+	}
+	// An integer far past i64 neither traps nor matches.
+	for q in ([]string{"(color: 1e300)", "(color: 1e999)", "(min-color: 1e30)"}) {
+		got, err := sk.media_matches(ui, q)
+		testing.expectf(t, err == "" && !got, "%s: got %v (%s)", q, got, err)
+	}
+}
+
+@(test)
+emulate_media_bad_value_keeps_the_override :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	for feature in ([]string{"prefers-reduced-motion", "prefers-reduced-transparency"}) {
+		testing.expect_value(t, sk.emulate_media(ui, feature, "reduce"), "")
+		testing.expect(t, sk.emulate_media(ui, feature, "bogus") != "")
+		got, _ := sk.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
+		testing.expectf(t, got, "%s: a rejected value cleared the override", feature)
+		testing.expect_value(t, sk.emulate_media(ui, feature, "auto"), "")
+		got, _ = sk.media_matches(ui, fmt.tprintf("(%s: reduce)", feature))
+		testing.expectf(t, !got, "%s: auto did not clear it", feature)
+	}
+}
+
+// An @supports selector() Skald cannot parse is false, not an error; the
+// block is dropped silently, `not` flips it.
+@(test)
+supports_unsupported_selector_is_false :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@supports selector(:bogus) { #a { width: 90px } }
+@supports not selector(a[x]) { #a { height: 4px } }
+@supports selector(> >) or (display: flex) { #a { opacity: 0.5 } }
+@supports not selector(:is(row, col)) { #a { width: 91px } }
+`, {400, 300})
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, a).w, 400) // neither 90 nor 91
+	testing.expect_value(t, sk.rect(ui, a).h, 4)
+	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.5)
+}
+
+// A false @supports block is skipped whole: its syntax errors (a selector
+// or declaration that does not parse) are not reported; a true one's are.
+@(test)
+supports_false_block_reports_no_syntax_errors :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@supports (nonsense-prop: 1) {
+  row:bogus { color: red }
+  row { color red; width: 1px }
+  @media (min-width) { @supports (nonsense: 1) { text:other { color: red } } }
+}
+@supports (display: flex) { row:bogus { color: red } }
+row:bogus { color: red }
+`)
+	defer sk.destroy(ui)
+	errs := sk.style_errors(ui)
+	testing.expectf(t, len(errs) == 2, "%v", errs)
+	if len(errs) == 2 {
+		testing.expect_value(t, errs[0].line, 7)
+		testing.expect_value(t, errs[1].line, 8)
+	}
+}

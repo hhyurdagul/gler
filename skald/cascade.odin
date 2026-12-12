@@ -263,7 +263,13 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	sheet.name = clone(name, alloc)
 
 	errors := make([dynamic]Style_Error, alloc)
-	for e in parsed.errors do append(&errors, Style_Error{sheet.name, e.line, e.col, e.message})
+	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media validated / @supports result
+	for c in parsed.conditions do if !c.media do checked[c] = supports_eval(ui, c.root)
+	// What a false @supports block holds is skipped whole: its syntax errors are not reported.
+	error_loop: for e, k in parsed.errors {
+		for c in parsed.conditions do if !c.media && !checked[c] && k >= c.errors[0] && k < c.errors[1] do continue error_loop
+		append(&errors, Style_Error{sheet.name, e.line, e.col, e.message})
+	}
 	// Fonts first: font-family values name them.
 	for &ff in parsed.font_faces do if err := load_font_face(ui, &ff); err != "" {
 		append(&errors, Style_Error{sheet.name, ff.line, ff.col, strings.clone(err, alloc)})
@@ -271,7 +277,6 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 
 	rules := make([dynamic]Compiled_Rule, alloc)
 	decl_order: u32
-	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media validated / @supports result
 	rule_loop: for &r in parsed.rules {
 		media := make([dynamic]^css.Condition, alloc)
 		for c in r.conditions {
@@ -283,12 +288,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 				append(&media, c)
 				continue
 			}
-			ok, known := checked[c]
-			if !known {
-				ok = supports_eval(ui, c.root)
-				checked[c] = ok
-			}
-			if !ok do continue rule_loop
+			if !checked[c] do continue rule_loop
 		}
 		sels := make([dynamic]css.Selector, alloc)
 		elements: css.Pseudo_Elements

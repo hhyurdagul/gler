@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import css "css"
 
@@ -143,8 +144,10 @@ emulate_media :: proc(ui: ^UI, feature, value: string) -> string {
 		case "auto":
 		case:                 bad = true
 		}
-		if pref == .Reduced_Motion do o.reduced_motion = v
-		else do o.reduced_transparency = v
+		if !bad {
+			if pref == .Reduced_Motion do o.reduced_motion = v
+			else do o.reduced_transparency = v
+		}
 	case "prefers-contrast":
 		pref = .Contrast
 		switch value {
@@ -289,6 +292,7 @@ feature_value :: proc(type: Feature_Type, toks: []css.Token) -> (v: f64, ident: 
 		return 0, "", "expected a length (px, em, rem, pt, cm, mm, in)"
 	case .Ratio:
 		if t.kind != .Number do return 0, "", "expected a ratio like 16/9"
+		if t.num < 0 do return 0, "", "expected a ratio like 16/9 (not negative)"
 		if len(toks) == 1 do return t.num, "", ""
 		if len(toks) == 3 && toks[1].kind == .Delim && toks[1].text == "/" && toks[2].kind == .Number && toks[2].num > 0 {
 			return t.num / toks[2].num, "", ""
@@ -296,6 +300,7 @@ feature_value :: proc(type: Feature_Type, toks: []css.Token) -> (v: f64, ident: 
 		return 0, "", "expected a ratio like 16/9"
 	case .Resolution:
 		if len(toks) != 1 || t.kind != .Dimension do return 0, "", "expected a resolution (dppx, x, dpi, dpcm)"
+		if t.num < 0 do return 0, "", "expected a resolution (not negative)"
 		switch strings.to_lower(t.unit, context.temp_allocator) {
 		case "dppx", "x": return t.num, "", ""
 		case "dpi":       return t.num / 96, "", ""
@@ -303,7 +308,7 @@ feature_value :: proc(type: Feature_Type, toks: []css.Token) -> (v: f64, ident: 
 		}
 		return 0, "", "expected a resolution (dppx, x, dpi, dpcm)"
 	case .Integer:
-		if len(toks) != 1 || t.kind != .Number || t.num != f64(i64(t.num)) do return 0, "", "expected an integer"
+		if len(toks) != 1 || t.kind != .Number || t.num != math.trunc(t.num) do return 0, "", "expected an integer"
 		return t.num, "", ""
 	case .Discrete:
 		if len(toks) != 1 || t.kind != .Ident do return 0, "", "expected a keyword"
@@ -361,81 +366,122 @@ feature_now :: proc(name: string, env: ^Media_Env) -> (f64, string) {
 	return 0, ""
 }
 
-// Checks a media condition's features and values; an invalid query in a
-// list becomes Never (`not all`), as in CSS. Returns the first error.
+// Checks a media condition's features and values and returns the first
+// error. A feature Skald does not know, or with a value it cannot read,
+// becomes Unknown: neither true nor false (CSS's <general-enclosed>), so
+// `((unknown) or (min-width: 100px))` still holds where the second part does.
+// An invalid query in a list is `not all` (it parsed as Never).
 @(private)
 media_validate :: proc(c: ^css.Cond) -> string {
+	first := ""
 	#partial switch c.kind {
-	case .Or:
-		first := ""
-		for &q in c.children {
-			if err := media_validate(q); err != "" {
-				if first == "" do first = err
-				q.kind = .Never
-			}
-		}
-		return first
-	case .And, .Not:
-		for q in c.children do if err := media_validate(q); err != "" do return err
+	case .Or, .And, .Not:
+		for q in c.children do if err := media_validate(q); err != "" && first == "" do first = err
 	case .Feature:
-		f, known := feature_info(c.name)
-		if !known do return fmt.tprintf("unknown media feature '%s'", c.name)
-		if (c.prefixed || c.range) && f.type == .Discrete do return fmt.tprintf("'%s' takes no min-/max- prefix or range", c.name)
-		for k in 0 ..< int(c.n) {
-			_, ident, err := feature_value(f.type, c.values[k])
-			if err != "" do return fmt.tprintf("'%s': %s", c.name, err)
-			if f.type == .Discrete {
-				ok := false
-				for v in f.values do if v == ident do ok = true
-				if !ok do return fmt.tprintf("invalid value '%s' for '%s' (%s)", ident, c.name, strings.join(f.values, ", ", context.temp_allocator))
-			}
+		if err := media_feature_error(c); err != "" {
+			c.kind = .Unknown
+			return err
+		}
+	}
+	return first
+}
+
+@(private)
+media_feature_error :: proc(c: ^css.Cond) -> string {
+	f, known := feature_info(c.name)
+	if !known do return fmt.tprintf("unknown media feature '%s'", c.name)
+	if (c.prefixed || c.range) && f.type == .Discrete do return fmt.tprintf("'%s' takes no min-/max- prefix or range", c.name)
+	for k in 0 ..< int(c.n) {
+		_, ident, err := feature_value(f.type, c.values[k])
+		if err != "" do return fmt.tprintf("'%s': %s", c.name, err)
+		if f.type == .Discrete {
+			ok := false
+			for v in f.values do if v == ident do ok = true
+			if !ok do return fmt.tprintf("invalid value '%s' for '%s' (%s)", ident, c.name, strings.join(f.values, ", ", context.temp_allocator))
 		}
 	}
 	return ""
 }
 
+// Three-valued truth of a media condition.
+@(private)
+Truth :: enum u8 {
+	False,
+	True,
+	Unknown,
+}
+
 @(private)
 media_eval :: proc(c: ^css.Cond, env: ^Media_Env) -> bool {
+	return media_truth(c, env) == .True
+}
+
+@(private)
+media_truth :: proc(c: ^css.Cond, env: ^Media_Env) -> Truth {
 	switch c.kind {
 	case .Never, .Supports_Decl, .Supports_Selector:
-		return false
+		return .False
+	case .Unknown:
+		return .Unknown
 	case .Media_Type:
-		return c.name == "all" || c.name == "screen"
+		return .True if c.name == "all" || c.name == "screen" else .False
 	case .And:
-		for q in c.children do if !media_eval(q, env) do return false
-		return true
+		out := Truth.True
+		for q in c.children {
+			switch media_truth(q, env) {
+			case .False:   return .False
+			case .Unknown: out = .Unknown
+			case .True:
+			}
+		}
+		return out
 	case .Or:
-		for q in c.children do if media_eval(q, env) do return true
-		return false
+		out := Truth.False
+		for q in c.children {
+			switch media_truth(q, env) {
+			case .True:    return .True
+			case .Unknown: out = .Unknown
+			case .False:
+			}
+		}
+		return out
 	case .Not:
-		return !media_eval(c.children[0], env)
+		switch media_truth(c.children[0], env) {
+		case .False:   return .True
+		case .True:    return .False
+		case .Unknown: return .Unknown
+		}
 	case .Feature:
 		f, _ := feature_info(c.name)
 		now, now_ident := feature_now(c.name, env)
 		if c.n == 0 {
 			// Boolean context: anything but zero / none / no-preference.
-			if f.type == .Discrete do return now_ident != "none" && now_ident != "no-preference"
-			return now != 0
+			if f.type == .Discrete do return .True if now_ident != "none" && now_ident != "no-preference" else .False
+			return .True if now != 0 else .False
 		}
 		for k in 0 ..< int(c.n) {
 			v, ident, _ := feature_value(f.type, c.values[k])
 			if f.type == .Discrete {
-				if ident != now_ident do return false
+				if ident != now_ident do return .False
 				continue
 			}
+			// The window's size and density are f32: values within f32's
+			// rounding of each other are equal, so `1.8dppx` matches a 1.8
+			// scale and exactly one of <, = and > holds.
+			eps := 1e-6 * min(max(1, abs(v)), 1e30)
 			ok: bool
 			switch c.cmps[k] {
-			case .Lt: ok = now < v
-			case .Le: ok = now <= v + 1e-9
-			case .Eq: ok = abs(now - v) < 1e-9
-			case .Ge: ok = now >= v - 1e-9
-			case .Gt: ok = now > v
+			case .Lt: ok = now < v - eps
+			case .Le: ok = now <= v + eps
+			case .Eq: ok = abs(now - v) <= eps
+			case .Ge: ok = now >= v - eps
+			case .Gt: ok = now > v + eps
 			}
-			if !ok do return false
+			if !ok do return .False
 		}
-		return true
+		return .True
 	}
-	return false
+	return .False
 }
 
 // @supports: a declaration Skald parses, a selector it knows.
@@ -458,7 +504,7 @@ supports_eval :: proc(ui: ^UI, c: ^css.Cond) -> bool {
 		return false
 	case .Not:
 		return !supports_eval(ui, c.children[0])
-	case .Never, .Media_Type, .Feature:
+	case .Never, .Unknown, .Media_Type, .Feature:
 	}
 	return false
 }

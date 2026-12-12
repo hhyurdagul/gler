@@ -186,3 +186,54 @@ selector_sibling_reach :: proc(t: ^testing.T) {
 	testing.expect_value(t, style(ui, "t3").color, sk.Color{255, 0, 0, 255})
 	testing.expect_value(t, style(ui, "t2").color, sk.Color{0, 0, 0, 255})
 }
+
+// Element type selectors and property names are ASCII case-insensitive;
+// class names and custom properties are not.
+@(test)
+type_selectors_and_property_names_ignore_case :: proc(t: ^testing.T) {
+	ui := tree(`TEXT.a { COLOR: #ff0000; --Mixed: #00ff00; background-color: var(--Mixed) } Col { opacity: 0.5 } .a { Padding: 3px } .A { width: 1px }`)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	t1 := sk.find(ui, "t1") // class a
+	testing.expect_value(t, sk.computed_style(ui, t1).color, sk.Color{255, 0, 0, 255})
+	testing.expect_value(t, sk.computed_style(ui, t1).background, sk.Color{0, 255, 0, 255})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "t2")).color == sk.Color{255, 0, 0, 255}, false)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 0.5)
+	testing.expect_value(t, sk.computed_style(ui, t1).padding, [4]f32{3, 3, 3, 3})
+	nodes, err := sk.select(ui, "TEXT:NTH-CHILD(2)", allocator = context.temp_allocator)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(nodes), 1)
+}
+
+// `&` inside :is() makes the selector non-relative (it used to read
+// `col :is(col)`); a leading combinator is relative to the parent even with
+// `&` in it.
+@(test)
+nesting_amp_inside_functions_and_after_a_combinator :: proc(t: ^testing.T) {
+	ui := tree(`
+col {
+  :is(&) { opacity: 0.5 }
+  > & { padding: 7px }
+}
+`)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	// `:is(&)` is `:is(col)`: the root col too, not only a col inside a col.
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "root")).opacity, 0.5)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).opacity, 0.5)
+	// `> &` is `col > col`: the list and the box, not the root.
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "list")).padding, [4]f32{7, 7, 7, 7})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "box")).padding, [4]f32{7, 7, 7, 7})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "root")).padding, [4]f32{})
+}
+
+@(test)
+values_ignore_case_in_units_and_function_names :: proc(t: ^testing.T) {
+	ui := tree(`row, col { --Gap: 3PX } #box { WIDTH: 10PX; HEIGHT: VAR(--Gap); background-color: RGB(255 0 0) }`)
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	box := sk.find(ui, "box")
+	testing.expect_value(t, sk.rect(ui, box).w, 10)
+	testing.expect_value(t, sk.rect(ui, box).h, 3)
+	testing.expect_value(t, sk.computed_style(ui, box).background, sk.Color{255, 0, 0, 255})
+}

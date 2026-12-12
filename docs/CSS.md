@@ -27,6 +27,13 @@ semantics. Anything not listed here is reported as an error with its
   checks right away. Release builds, `run FILE` and apps without a loop use
   only the embedded source.
 
+Syntax is read as in CSS: a leading byte order mark is ignored, CRLF and LF
+lines both count, and the escapes in a string (`"\2022"`, `"\""`, `"\\"`,
+a backslash before a newline) are decoded. Element type selectors, property
+names, units, function names (`VAR()`, `RGB()`) and at-rule names are ASCII
+case-insensitive, as are the pseudo-class and media names below; class names, ids and custom property
+names are not.
+
 ## Selectors
 
 | Selector | Matches |
@@ -125,7 +132,10 @@ each level repeats the last cannot grow without bound.
 Style rules nest as in CSS Nesting. In a nested rule `&` is the parent's
 selectors (as `:is(...)`, with its specificity: the most specific of them);
 a nested selector without `&` is relative to the parent (`> text` is
-`& > text`, `.title` is `& .title`). Declarations after nested rules apply
+`& > text`, `.title` is `& .title`; one that starts with a combinator is
+always relative, even with `&` after it: `> &` is `& > &`). An `&` anywhere in
+the selector, inside `:is()`, `:not()`, `:where()` or `:has()` too, makes it
+a plain selector. Declarations after nested rules apply
 to the parent, in order. `@media` and `@supports` nest too; declarations
 directly inside them apply to the parent rule. Rules cannot nest inside a
 pseudo-element rule (`input::placeholder { &:hover {} }`).
@@ -164,13 +174,20 @@ too.
   (progressive), `display-mode` (`standalone`; `browser` on the web).
   Lengths in queries: `px`, `em`/`rem` (16px), `pt`, `cm`, `mm`, `in`. An
   unknown or invalid query is reported and counts as `not all`; the rest
-  of its list still applies. Rules follow the window as it changes;
+  of its list still applies. An unknown feature or an unreadable value inside
+  a condition is neither true nor false (as in CSS): `((unknown) or
+  (min-width: 100px))` holds where the second part does, and `not
+  ((unknown) and (min-width: 99999px))` holds; it is still reported. Values
+  are compared at the precision of the window's size and density (`f32`):
+  `1.8dppx` matches a 1.8 scale. Negative ratios and resolutions are invalid. Rules follow the window as it changes;
   `sk.emulate_media(ui, feature, value)` (the `media` command) overrides a
   preference and `sk.media_matches(ui, query)` evaluates a query.
 - `@supports <condition> { rules }`: `(property: value)` holds when Skald
   parses that declaration, `selector(...)` when it parses that selector
-  (with known element kinds); `not`, `and`, `or`. Decided when the sheet is
-  added; rules in a false block are not checked or reported.
+  (with known element kinds; a selector Skald cannot parse makes it false
+  instead of an error, so `not selector(:unknown)` holds); `not`, `and`,
+  `or`. Decided when the sheet is added; rules in a false block are not
+  checked or reported, syntax errors in it included.
 - `@font-face { font-family; src; font-weight; font-style; font-stretch; font-display }`:
   adds the first `src: url(path)` that reads as a font file (like
   `sk.add_font`; `local()` and `format()` hints are skipped). A file that is
