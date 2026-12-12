@@ -89,13 +89,17 @@ clip_mask :: #force_inline proc(c: ^Canvas, px, py: f32) -> f32 {
 	return coverage_k(c.shape, c.shape_radii, p.x, p.y, c.shape_k)
 }
 
-// The canvas pixels local rect `r` may touch, within the drawable area (one
-// more pixel around a transformed rect, for its anti-aliased edge).
+// The canvas pixels local rect `r` may touch, within the drawable area. A
+// transformed rect grows by what the GPU's quad does (one canvas px of the
+// transform's mean scale, 1/k local units, and one px more for rounding),
+// where its anti-aliasing ramp can still be seen: under a lopsided scale the
+// ramp is several px wide along the stretched axis.
 @(private)
 span :: proc(c: ^Canvas, r: Rect) -> (x0, y0, x1, y1: int) {
 	b := r
 	if c.moved {
-		b = affine_bounds(c.xf, r)
+		m := 1 / c.k
+		b = affine_bounds(c.xf, Rect{r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m})
 		b = Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}
 	}
 	cx0, cy0, cx1, cy1 := drawable(c)
@@ -286,10 +290,13 @@ Image :: struct {
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}, src := Rect{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
-	// The destination's own edges only clip on axes that do not repeat.
+	// The destination's own edges only clip on axes that do not repeat (a
+	// pixel past the mask on the others, where a pixel can be more than one
+	// local unit: a shrunk box).
 	db := dest
-	if repeat.x do db.x, db.w = mask.x - 1, mask.w + 2
-	if repeat.y do db.y, db.h = mask.y - 1, mask.h + 2
+	e := tile_reach(c.k)
+	if repeat.x do db.x, db.w = mask.x - e, mask.w + 2 * e
+	if repeat.y do db.y, db.h = mask.y - e, mask.h + 2 * e
 	lx, ly := max(db.x, mask.x), max(db.y, mask.y)
 	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	sub := src if src.w > 0 && src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
@@ -314,6 +321,14 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
 		}
 	}
+}
+
+// How far past a repeating pattern's mask its tile box is taken to reach, in
+// local units (one canvas px): the box's own anti-aliasing ramp must not
+// reach pixels the mask covers. The GPU shader computes the same.
+@(private)
+tile_reach :: #force_inline proc(k: f32) -> f32 {
+	return max(1, 1 / k) if k > 0 else 1
 }
 
 // Bilinear sample at image coordinates (u, v), pixel centers at integers.

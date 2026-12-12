@@ -250,6 +250,7 @@ filter_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, f: ^Filters) {
 // its edges mirrored, drawn into the canvas (the group) inside the box,
 // anti-aliased.
 filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^Filters) {
+	if c.singular do return
 	b := affine_bounds(c.xf, r) if c.moved else r
 	cx0, cy0, cx1, cy1 := drawable(c)
 	x0, y0 := max(px_floor(b.x), cx0), max(px_floor(b.y), cy0)

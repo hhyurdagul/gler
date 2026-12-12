@@ -858,7 +858,10 @@ size. Outlines are border-only rects painted after the node's children.
   CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
-  browsers and the CPU path. Present mode Mailbox when available (presenting
+  browsers and the CPU path. A window surface that does not offer
+  `BGRA8Unorm` (OpenGL ES, some browsers) is configured with `RGBA8Unorm`,
+  else another format that does not encode (`surface_format`), and a
+  second pipeline of that format draws the frame texture onto it. Present mode Mailbox when available (presenting
   never blocks, and a window the compositor hides still shows the latest
   frame once visible), else FIFO; frames are drawn only when something
   changed, and only where (partial redraws, below). On the desktop one frame is in flight: `gpu_present` waits for
@@ -867,7 +870,10 @@ size. Outlines are border-only rects painted after the node's children.
   the input that arrives meanwhile goes into the next frame. A present that
   fails (the surface outdated, lost or timed out: it is configured again)
   leaves the frame unpresented, and `window_wait` then sleeps at most
-  `PRESENT_RETRY_MS` instead of until the next event.
+  `PRESENT_RETRY_MS` instead of until the next event; so does a window that
+  is not visible (the surface gives no texture: minimized, hidden), which
+  looks again every `OCCLUDED_RETRY_MS` until it is shown, so the screen
+  then has the current frame.
 - Partial redraws (`damage.odin`): the frame is drawn into a texture the
   GPU keeps (`Gpu.main`), which a last pass draws onto the surface whole, so
   each frame only has to draw what changed over the one before, on the
@@ -894,8 +900,12 @@ size. Outlines are border-only rects painted after the node's children.
   also what its parent drew so far, which it changes); a change inside a
   group damages its own px only, spread by the reach of the filters around
   it. A backdrop-filter that is drawn again reads what is under its
-  whole box, so the box joins the damage (until no other backdrop is
-  reached). The frame is drawn whole when the damage covers more than half
+  whole box, so the box joins the damage, spread by the filters of the
+  groups around it like its own px (until no other backdrop is reached).
+  Two commands draw alike when their field values are equal (not their
+  bytes: padding, -0 and +0, and addresses in the paint arena differ), and
+  the clip and transform they are drawn through count as none once they
+  are ended or the identity. The frame is drawn whole when the damage covers more than half
   of it (`DAMAGE_FULL_SHARE`), when the texture is new (first frame, a new
   size), when the surface was configured again (resize, an outdated or lost
   surface), when the scale changed, and when the atlases were reset for

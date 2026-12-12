@@ -17,9 +17,28 @@ import "vendor:wgpu"
 UI_SHADER :: #load("shaders/ui.wgsl", string)
 
 // BGRA8Unorm (not sRGB): blending happens on gamma-encoded values, like the
-// CPU rasterizer and browsers, so both renderers produce the same pixels.
+// CPU rasterizer and browsers, so both renderers produce the same pixels. The
+// frame texture and every group texture have it; a window surface that does
+// not offer it gets the frame texture drawn onto it by a pipeline of its own
+// (`Gpu.present`).
 @(private)
 GPU_FORMAT :: wgpu.TextureFormat.BGRA8Unorm
+
+// The format to configure a surface that offers `formats` with: GPU_FORMAT,
+// else RGBA8Unorm, else another one that does not encode (sRGB would
+// brighten the already encoded colors), else the first offered (the colors
+// are off but the window shows), GPU_FORMAT when none is listed.
+surface_format :: proc(formats: []wgpu.TextureFormat) -> wgpu.TextureFormat {
+	srgb :: proc(f: wgpu.TextureFormat) -> bool {
+		#partial switch f {
+		case .BGRA8UnormSrgb, .RGBA8UnormSrgb: return true
+		}
+		return false
+	}
+	for want in ([]wgpu.TextureFormat{GPU_FORMAT, .RGBA8Unorm}) do for f in formats do if f == want do return f
+	for f in formats do if !srgb(f) do return f
+	return formats[0] if len(formats) > 0 else GPU_FORMAT
+}
 
 // What the last frame did with textures: what it uploaded (glyph masks,
 // images; a frame that draws what the one before drew uploads nothing), how
@@ -51,6 +70,7 @@ Gpu :: struct {
 	layout:        wgpu.PipelineLayout,
 	pipeline:      wgpu.RenderPipeline,
 	overwrite:     wgpu.RenderPipeline, // writes a blended composite's result as is
+	present:       wgpu.RenderPipeline, // `pipeline` for a surface whose format is not GPU_FORMAT (nil otherwise)
 	globals:       wgpu.Buffer, // one GLOBALS_STRIDE slot per pass of a frame
 	globals_cap:   u32, // slots
 	pass_globals:  u32, // the open pass's slot's byte offset
@@ -91,6 +111,7 @@ Gpu :: struct {
 	in_flight:     wgpu.SubmissionIndex,
 	has_in_flight: bool,
 	present_error: bool, // the last present failed with an error that was reported
+	occluded:      bool, // the surface gave no texture because the window is not visible
 }
 
 // A texture and its view; `group` binds it (and the backdrop) as group 1.
@@ -136,53 +157,8 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	group_layouts := [2]wgpu.BindGroupLayout{g.bind_layout, g.layer_layout}
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = len(group_layouts), bindGroupLayouts = raw_data(group_layouts[:])})
 
-	attributes := [15]wgpu.VertexAttribute {
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, inner_radii)), shaderLocation = 3},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, fill)), shaderLocation = 4},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, stroke)), shaderLocation = 5},
-		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
-		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip)), shaderLocation = 8},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, params)), shaderLocation = 9},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xf)), shaderLocation = 10},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_xf)), shaderLocation = 11},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xlate)), shaderLocation = 12},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_shape)), shaderLocation = 13},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, clip_radii)), shaderLocation = 14},
-	}
-	vertex_buffer := wgpu.VertexBufferLayout {
-		stepMode = .Instance,
-		arrayStride = size_of(Gpu_Instance),
-		attributeCount = len(attributes),
-		attributes = raw_data(attributes[:]),
-	}
-	blend := wgpu.BlendState {
-		color = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
-		alpha = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
-	}
-	pipeline := wgpu.RenderPipelineDescriptor {
-		layout = g.layout,
-		vertex = {module = g.module, entryPoint = "vs_main", bufferCount = 1, buffers = &vertex_buffer},
-		fragment = &{
-			module = g.module,
-			entryPoint = "fs_main",
-			targetCount = 1,
-			targets = &wgpu.ColorTargetState{format = GPU_FORMAT, blend = &blend, writeMask = wgpu.ColorWriteMaskFlags_All},
-		},
-		primitive = {topology = .TriangleList},
-		multisample = {count = 1, mask = 0xFFFFFFFF},
-	}
-	g.pipeline = wgpu.DeviceCreateRenderPipeline(g.device, &pipeline)
-	pipeline.fragment = &{
-		module = g.module,
-		entryPoint = "fs_main",
-		targetCount = 1,
-		targets = &wgpu.ColorTargetState{format = GPU_FORMAT, writeMask = wgpu.ColorWriteMaskFlags_All},
-	}
-	g.overwrite = wgpu.DeviceCreateRenderPipeline(g.device, &pipeline)
+	g.pipeline = gpu_pipeline(g, GPU_FORMAT, true)
+	g.overwrite = gpu_pipeline(g, GPU_FORMAT, false)
 
 	g.globals_cap = 8
 	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
@@ -223,6 +199,51 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	draw_history_init(&g.history, g.allocator)
 	g.ready = true
 	return ""
+}
+
+// A pipeline drawing instances into targets of `format`: blending them over
+// what is there, or (`blended` false) writing what they give as is.
+@(private)
+gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool) -> wgpu.RenderPipeline {
+	attributes := [15]wgpu.VertexAttribute {
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
+		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
+		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, inner_radii)), shaderLocation = 3},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, fill)), shaderLocation = 4},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, stroke)), shaderLocation = 5},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip)), shaderLocation = 8},
+		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, params)), shaderLocation = 9},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xf)), shaderLocation = 10},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_xf)), shaderLocation = 11},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xlate)), shaderLocation = 12},
+		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_shape)), shaderLocation = 13},
+		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, clip_radii)), shaderLocation = 14},
+	}
+	vertex_buffer := wgpu.VertexBufferLayout {
+		stepMode = .Instance,
+		arrayStride = size_of(Gpu_Instance),
+		attributeCount = len(attributes),
+		attributes = raw_data(attributes[:]),
+	}
+	blend := wgpu.BlendState {
+		color = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
+		alpha = {operation = .Add, srcFactor = .One, dstFactor = .OneMinusSrcAlpha},
+	}
+	return wgpu.DeviceCreateRenderPipeline(g.device, &{
+		layout = g.layout,
+		vertex = {module = g.module, entryPoint = "vs_main", bufferCount = 1, buffers = &vertex_buffer},
+		fragment = &{
+			module = g.module,
+			entryPoint = "fs_main",
+			targetCount = 1,
+			targets = &wgpu.ColorTargetState{format = format, blend = &blend if blended else nil, writeMask = wgpu.ColorWriteMaskFlags_All},
+		},
+		primitive = {topology = .TriangleList},
+		multisample = {count = 1, mask = 0xFFFFFFFF},
+	})
 }
 
 // A `size` texture in the frame's format.
@@ -409,6 +430,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		wgpu.BufferRelease(g.globals)
 		wgpu.RenderPipelineRelease(g.pipeline)
 		wgpu.RenderPipelineRelease(g.overwrite)
+		if g.present != nil do wgpu.RenderPipelineRelease(g.present)
 		wgpu.PipelineLayoutRelease(g.layout)
 		wgpu.BindGroupLayoutRelease(g.bind_layout)
 		wgpu.BindGroupLayoutRelease(g.layer_layout)
@@ -448,14 +470,20 @@ gpu_configure :: proc(g: ^Gpu, size: [2]u32) {
 	if g.surface == nil || size.x == 0 || size.y == 0 do return
 	g.history.valid = false
 	mode := wgpu.PresentMode.Fifo
+	format := GPU_FORMAT
 	if caps, status := wgpu.SurfaceGetCapabilities(g.surface, g.adapter); status == .Success {
 		for m in caps.presentModes[:caps.presentModeCount] do if m == .Mailbox do mode = .Mailbox
+		format = surface_format(caps.formats[:caps.formatCount])
 		wgpu.SurfaceCapabilitiesFreeMembers(caps)
+	}
+	if format != g.config.format {
+		if g.present != nil do wgpu.RenderPipelineRelease(g.present)
+		g.present = gpu_pipeline(g, format, true) if format != GPU_FORMAT else nil
 	}
 	g.config = wgpu.SurfaceConfiguration {
 		device      = g.device,
 		usage       = {.RenderAttachment},
-		format      = GPU_FORMAT,
+		format      = format,
 		width       = size.x,
 		height      = size.y,
 		presentMode = mode,
@@ -477,12 +505,12 @@ Gpu_Target :: struct {
 
 // Uploads what the frame needs and records its draws: the part of the frame
 // texture `damage` covers (all of it when the texture is new), then the
-// whole frame texture into `view`. The frame painted into `draw` (with
+// whole frame texture into `view`, a texture of `format`. The frame painted into `draw` (with
 // `arena`) becomes the history the next one's damage is found by
 // (draw_damage, run on it before), which hands back another list and arena
 // to paint into.
 @(private)
-gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, view: wgpu.TextureView, damage: Damage) -> wgpu.CommandBuffer {
+gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, view: wgpu.TextureView, format: wgpu.TextureFormat, damage: Damage) -> wgpu.CommandBuffer {
 	f := &g.frame
 	dmg := damage
 	if g.main.texture == nil || g.layer_size != size do dmg.full = true // a new frame texture holds nothing yet
@@ -697,6 +725,7 @@ gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena,
 	}
 	// The frame texture onto the target.
 	pass = begin(g, encoder, {view = view, size = size}, .Clear, {1, 1, 1, 1}, count, &slot)
+	if format != GPU_FORMAT do wgpu.RenderPassEncoderSetPipeline(pass, g.present)
 	wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.main.group)
 	wgpu.RenderPassEncoderDraw(pass, 6, 1, 0, u32(count - 1))
 	end(pass)
@@ -711,7 +740,10 @@ gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena,
 // Draws the frame painted into `draw` (with `arena`, both handed to the
 // history: gpu_encode) to the window surface, drawing again the part of the
 // frame texture `damage` covers, and times it into `perf`. Returns false
-// when the surface must be reconfigured (the caller redraws next time).
+// when the frame is not on the screen: the surface had to be configured
+// again, or the window is not visible (`occluded`); the caller tries again
+// (the frame texture and its history still hold the last frame drawn, so
+// the next one is drawn over it as usual).
 @(private)
 gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, damage: Damage, perf: ^Perf) -> bool {
 	// One frame in flight: Mailbox presents never block, so without this a
@@ -736,18 +768,20 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 		gpu_configure(g, {g.config.width, g.config.height})
 		return false
 	case .Occluded:
-		return true
+		g.occluded = true
+		if st.texture != nil do wgpu.TextureRelease(st.texture)
+		return false
 	case .Error:
 		if !g.present_error do fmt.eprintln("skald: cannot get the window's surface texture")
 		g.present_error = true
 		return false
 	}
-	g.present_error = false
+	g.present_error, g.occluded = false, false
 	defer wgpu.TextureRelease(st.texture)
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
 	t := time.tick_now()
-	cmd := gpu_encode(g, draw, arena, {g.config.width, g.config.height}, view, damage)
+	cmd := gpu_encode(g, draw, arena, {g.config.width, g.config.height}, view, g.config.format, damage)
 	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
 	t = time.tick_now()

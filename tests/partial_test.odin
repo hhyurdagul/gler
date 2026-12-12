@@ -222,6 +222,28 @@ SCENES := []Scene {
 		steps = {{tick, .Partial}, {tick, .Partial}, {tick, .Partial}, {proc(ui: ^sk.UI) {toggle(ui, "other", "on")}, .Any}},
 	},
 	{
+		// The backdrop's box is redrawn when what is under it changes, and
+		// so is the blur around it that the box's own filter spreads.
+		name = "backdrop-filter in a blurred group",
+		css = `
+:root { background: #fff }
+#stage { position: relative; width: 240px; height: 140px }
+#under { position: absolute; left: 80px; top: 50px; width: 30px; height: 30px; background: #e33 }
+#under.b { background: #33e }
+#under.c { left: 100px }
+#glass { position: absolute; left: 70px; top: 40px; width: 80px; height: 60px; backdrop-filter: blur(3px) saturate(2); filter: blur(5px); background: rgba(255, 255, 255, 0.2) }
+`,
+		size = {240, 140},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "under"), sk.col(id = "glass")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {toggle(ui, "under", "b")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "under", "c")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "under", "b")}, .Partial},
+		},
+	},
+	{
 		name = "masked and clip-path icons",
 		css = `
 :root { background: #fff }
@@ -350,6 +372,52 @@ SCENES := []Scene {
 			{proc(ui: ^sk.UI) {toggle(ui, "bar", "b")}, .Partial},
 			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
 			{proc(ui: ^sk.UI) {toggle(ui, "flat", "b")}, .Partial},
+		},
+	},
+	{
+		// A clip that comes and goes on one box (its children are cut where
+		// they were not) leaves the commands after it as they were, in a
+		// list with a different state: only the box's own commands change.
+		name = "a clip on an earlier sibling",
+		css = `
+:root { background: #fff }
+#root { padding: 10px; gap: 6px; align-items: flex-start }
+.bar { width: 280px; height: 30px; background: #36c; border-radius: 4px }
+#first { width: 60px; height: 30px; background: #c33 }
+#first.clip { overflow: hidden }
+#first > col { width: 20px; height: 10px; background: #fc0 }
+`,
+		size = {300, 400},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {
+				sk.col(id = "first", children = {sk.col()}),
+				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
+				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
+				sk.col(class = "bar"), sk.col(class = "bar"), sk.col(class = "bar"),
+			}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {toggle(ui, "first", "clip")}, .Partial},
+			{proc(ui: ^sk.UI) {toggle(ui, "first", "clip")}, .Partial},
+		},
+	},
+	{
+		// -0 and +0 are the same px: a box that moves by a fraction that
+		// snaps to the same edges changes nothing on screen.
+		name = "a sub-pixel move that snaps to the same pixels",
+		css = `
+:root { background: #fff }
+#root { align-items: flex-start }
+#box { width: 50px; height: 30px; background: #3a3 }
+#box.s { margin-left: -0.4px }
+`,
+		size = {120, 60},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
+			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
 		},
 	},
 	{

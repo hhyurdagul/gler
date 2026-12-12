@@ -115,7 +115,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
 	defer wgpu.BufferRelease(readback)
 
-	draw_cmd := gpu_encode(g, draw, arena, size, view, damage)
+	draw_cmd := gpu_encode(g, draw, arena, size, view, GPU_FORMAT, damage)
 	defer wgpu.CommandBufferRelease(draw_cmd)
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)

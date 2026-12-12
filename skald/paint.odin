@@ -414,7 +414,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		if i == ui.selected do paint_text_selection(ui, i, s, opacity, scale, out)
-		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
+		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if i == ui.selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	case .Input:
 		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
@@ -423,9 +423,9 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List:
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, s, opacity, scale, out)
-		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
+		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 	case .Dropdown:
-		if ui.nodes[i].text != "" do paint_text(ui, i, s, opacity, scale, out)
+		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if vertical {
 			// The chevron is placed in the window.
 			remap_cmds(&frame, out[mark:])
@@ -466,6 +466,13 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		ls := line_style(s.outline_style)
 		append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 	}
+}
+
+// Whether node `i` has text to paint: its own, or generated runs (a
+// ::before or ::after on a node with no text of its own).
+@(private)
+shows_own_text :: proc(ui: ^UI, i: u32) -> bool {
+	return ui.nodes[i].text != "" || has_runs(ui, i)
 }
 
 // Whether a border covers its whole ring with opaque paint, so the box's
@@ -590,7 +597,8 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		start := int(ui.nodes[i].caret)
 		a := x_at(ui, i, text, start, x0, scale)
 		b := x_at(ui, i, text, start + len(ui.preedit), x0, scale)
-		append(out, Draw_Rect{rect = snap(Rect{a, baseline + thin, b - a, thin}), fill = s.color, opacity = opacity})
+		// In right-to-left text the composition's start is its right end.
+		append(out, Draw_Rect{rect = snap(Rect{min(a, b), baseline + thin, abs(b - a), thin}), fill = s.color, opacity = opacity})
 	}
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
@@ -603,8 +611,8 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 // box, not the content box).
 @(private)
 paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
-	r, b := ui.nodes[i].rect, s.border_width
-	push_clip(out, ps, scaled(Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, scale))
+	r, b := snap(scaled(ui.nodes[i].rect, scale)), device_borders(s.border_width, scale)
+	push_clip(out, ps, Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, padding_radii(ui, i, scale))
 	defer pop_clip(out, ps)
 
 	text, caret := display_text(ui, i)
@@ -631,7 +639,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 			if a >= b do continue
 			x0, x1 := line_x(ui, i, text, l, a), line_x(ui, i, text, l, b)
 			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
-			append(out, Draw_Rect{rect = snap(Rect{x0 * scale, y, (x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
+			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
 		}
 	}
 	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
@@ -959,7 +967,7 @@ line_masks_mark :: proc(ui: ^UI) {
 	for _, &s in f.shaped {
 		m := &s.masks
 		if m.glyphs == nil || m.key.epoch != f.atlas_epoch do continue
-		size := u32(m.key.size * 64 + 0.5)
+		size := glyph_size_key(m.key.size)
 		for lm, k in m.glyphs {
 			if lm.kind != .Mask && lm.kind != .Empty do continue
 			g := s.glyphs[k]
@@ -1100,7 +1108,7 @@ Color_Glyph :: struct {
 
 @(private)
 color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph, bool) {
-	key := Glyph_Key{face = u16(face_index), glyph = g, size = u32(size * 64 + 0.5)}
+	key := Glyph_Key{face = u16(face_index), glyph = g, size = glyph_size_key(size)}
 	if cached, ok := color_glyph_cache_get(ui, key); ok do return cached, cached.image != nil
 	cg: Color_Glyph
 	if key.size == 0 {
@@ -1112,6 +1120,12 @@ color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph
 		w, h := max(raster.px_round(f32(full.image.w) * k), 1), max(raster.px_round(f32(full.image.h) * k), 1)
 		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
 	}
+	// The GPU keeps big images' textures by their pixels' address and
+	// version: an evicted glyph's address comes back for another one, which
+	// must not take the old one's texture. The cache's eviction count
+	// (Fonts.atlas_epoch) differs between the two (the first was created
+	// before the eviction that freed it, the second after).
+	if cg.image != nil do cg.image.version = u32(ui.fonts.atlas_epoch)
 	cg = color_glyph_cache_put(ui, key, cg)
 	return cg, cg.image != nil
 }
@@ -1142,13 +1156,23 @@ downscale_image :: proc(src: ^raster.Image, w, h: int, allocator := context.allo
 	return out
 }
 
+// A font size of `size` physical px as a Glyph_Key's `size` (1/64 px),
+// limited to 2^31 (no glyph near that is drawn: a mask or tile that size
+// does not fit anything), so a huge or NaN size never leaves the range of a
+// u32 (converting out of it traps on the web).
+@(private)
+glyph_size_key :: proc(size: f32) -> u32 {
+	if !(size > 0) do return 0
+	return u32(min(size * 64 + 0.5, f32(1 << 31)))
+}
+
 // A glyph's alpha mask, slanted by `slant` degrees (synthesized oblique:
 // each row shifts right by its height above the baseline times tan(slant),
 // split between two pixels), then blurred by `blur` sigma. A color glyph's
 // is its bitmap's alpha (text shadows).
 @(private)
 get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i8 = 0, blur: f32 = 0, turn: u8 = 0) -> Glyph {
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = glyph_blur_step(blur)}
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = glyph_size_key(size), blur = glyph_blur_step(blur)}
 	if cached, ok := glyph_cache_get(ui, key); ok do return cached
 	if key.blur > 0 {
 		glyph := blur_glyph(get_glyph(ui, face_index, g, size, sub, slant, 0, turn), glyph_blur_sigma(key.blur), ui.allocator)
@@ -1288,7 +1312,7 @@ paint_glyph_tiles :: proc(ui: ^UI, face_index: int, verts: []stbtt.vertex, g: i3
 	case 1: bx0, bx1, by0, by1 = -uy1, -uy0, ux0, ux1
 	case 3: bx0, bx1, by0, by1 = uy0, uy1, -ux1, -ux0
 	}
-	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = u32(size * 64 + 0.5), blur = glyph_blur_step(blur), tiled = true}
+	key := Glyph_Key{face = u16(face_index), sub_x = sub, slant = slant, turn = turn, glyph = g, size = glyph_size_key(size), blur = glyph_blur_step(blur), tiled = true}
 	reach: int
 	radii: [3]int
 	if key.blur > 0 do radii, reach = box_blur_radii(glyph_blur_sigma(key.blur))
@@ -1298,9 +1322,11 @@ paint_glyph_tiles :: proc(ui: ^UI, face_index: int, verts: []stbtt.vertex, g: i3
 	y0, y1 := max(by0 - pad, view.y - f32(pen.y)), min(by1 + pad, view.y + view.h - f32(pen.y))
 	if !(x1 > x0 && y1 > y0) do return
 	T :: f32(GLYPH_TILE)
-	tx0, tx1 := int(math.floor(x0 / T)), int(math.ceil(x1 / T))
-	ty0, ty1 := int(math.floor(y0 / T)), int(math.ceil(y1 / T))
-	if (tx1 - tx0) * (ty1 - ty0) > MAX_GLYPH_TILES || min(tx0, ty0) < -32768 || max(tx1, ty1) > 32767 do return
+	// Limited like raster pixels, so that neither the conversion nor the
+	// product below can wrap (an int is 32 bits on the web).
+	tx0, tx1 := raster.px_floor(x0 / T), raster.px_ceil(x1 / T)
+	ty0, ty1 := raster.px_floor(y0 / T), raster.px_ceil(y1 / T)
+	if min(tx0, ty0) < -32768 || max(tx1, ty1) > 32767 || i64(tx1 - tx0) * i64(ty1 - ty0) > MAX_GLYPH_TILES do return
 	for ty in ty0 ..< ty1 do for tx in tx0 ..< tx1 {
 		key.tile = {i16(tx), i16(ty)}
 		tile, cached := glyph_cache_get(ui, key)
@@ -1529,37 +1555,40 @@ glyph_blur_sigma :: proc(step: u32) -> f32 {
 }
 
 // A copy of a glyph's mask blurred by a Gaussian of `sigma` px (at most
-// MAX_TEXT_BLUR_SIGMA), grown by 3 sigma on each side, within MAX_BLUR_SIDE
-// (separable: rows, then columns).
+// MAX_TEXT_BLUR_SIGMA), grown by 3 sigma on each side, as far as
+// MAX_BLUR_SIDE allows (separable: rows, then columns). A mask that cannot
+// grow is still blurred, its edges spilling out of the mask.
 @(private)
 blur_glyph :: proc(g: Glyph, sigma: f32, allocator: runtime.Allocator) -> Glyph {
 	if g.w <= 0 || g.h <= 0 do return {}
 	gw, gh := int(g.w), int(g.h)
-	r := min(int(math.ceil(3 * sigma)), max(MAX_BLUR_SIDE - max(gw, gh), 0) / 2)
-	kernel := make([]f32, 2 * r + 1, context.temp_allocator)
+	reach := int(math.ceil(3 * sigma)) // the kernel's
+	r := min(reach, max(MAX_BLUR_SIDE - max(gw, gh), 0) / 2) // what the mask grows by
+	kernel := make([]f32, 2 * reach + 1, context.temp_allocator)
 	sum: f32
 	for &k, j in kernel {
-		d := f32(j - r)
+		d := f32(j - reach)
 		k = math.exp(-d * d / (2 * sigma * sigma))
 		sum += k
 	}
 	for &k in kernel do k /= sum
-	w, h := gw + 2 * r, gh + 2 * r
-	rows := make([]f32, w * gh, context.temp_allocator)
+	kw, kh := gw + 2 * reach, gh + 2 * reach
+	rows := make([]f32, kw * gh, context.temp_allocator)
 	for y in 0 ..< gh do for x in 0 ..< gw {
 		v := f32(g.alpha[y * gw + x])
 		if v == 0 do continue
-		for k, j in kernel do rows[y * w + x + j] += v * k
+		for k, j in kernel do rows[y * kw + x + j] += v * k
 	}
-	cols := make([]f32, w * h, context.temp_allocator)
-	for y in 0 ..< gh do for x in 0 ..< w {
-		v := rows[y * w + x]
+	cols := make([]f32, kw * kh, context.temp_allocator)
+	for y in 0 ..< gh do for x in 0 ..< kw {
+		v := rows[y * kw + x]
 		if v == 0 do continue
-		for k, j in kernel do cols[(y + j) * w + x] += v * k
+		for k, j in kernel do cols[(y + j) * kw + x] += v * k
 	}
+	w, h, trim := gw + 2 * r, gh + 2 * r, reach - r
 	out := Glyph{w = i32(w), h = i32(h), x0 = g.x0 - i32(r), y0 = g.y0 - i32(r)}
 	out.alpha = make([]u8, w * h, allocator)
-	for v, k in cols do out.alpha[k] = u8(min(255, math.round(v)))
+	for y in 0 ..< h do for x in 0 ..< w do out.alpha[y * w + x] = u8(min(255, math.round(cols[(y + trim) * kw + x + trim])))
 	return out
 }
 

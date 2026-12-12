@@ -57,7 +57,7 @@ struct Out {
 // The inverse of the affine (2x2 m, translation t), packed like the input.
 fn invert(m: mat2x2f, t: vec2f) -> array<vec2f, 3> {
 	let det = determinant(m);
-	if (det == 0.0) {
+	if (abs(det) < 1e-12) {
 		return array<vec2f, 3>(vec2f(0.0), vec2f(0.0), vec2f(-1e9));
 	}
 	let inv = mat2x2f(vec2f(m[1][1], -m[0][1]), vec2f(-m[1][0], m[0][0])) * (1.0 / det);
@@ -514,6 +514,15 @@ fn edge_float(origin: vec2i, i: i32) -> f32 {
 	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
+// How far past a repeating pattern's mask its tile box reaches, in local
+// units (one px where k px span a unit; raster.tile_reach).
+fn tile_reach(k: f32) -> f32 {
+	if (k > 0.0) {
+		return max(1.0, 1.0 / k);
+	}
+	return 1.0;
+}
+
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
 	let p = f.pos.xy + globals.origin; // pixel center, window px (physical, origin top-left)
@@ -529,7 +538,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		if (f.has_border == 0u) {
 			return s;
 		}
-		return blend_pixel(f.has_border, s, textureLoad(backdrop, t, 0));
+		return blend_pixel(f.has_border, s, load_backdrop(t, vec2i(0)));
 	}
 	if (f.kind == 9u) {
 		// A filter pass (gpu.odin Filter_Pass in has_border's low byte; bit 8:
@@ -657,7 +666,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// backdrop-filter: the filtered backdrop inside the rounded box
 		// `inner`, drawn first into the box's (clear) group.
 		let t = vec2i(floor(p));
-		return textureLoad(layer, t, 0) * coverage(f.inner, f.radii, lp, k) * mask;
+		return load_layer(t, vec2i(0)) * coverage(f.inner, f.radii, lp, k) * mask;
 	}
 	if (f.kind == 1u) {
 		var a: f32;
@@ -685,14 +694,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		var db = bitcast<vec4f>(f.inner_radii);
 		let dest = db;
 		var q = lp - dest.xy;
+		let e = tile_reach(k);
 		if ((f.has_border & 1u) != 0u) {
-			db.x = f.inner.x - 1.0;
-			db.z = f.inner.z + 2.0;
+			db.x = f.inner.x - e;
+			db.z = f.inner.z + 2.0 * e;
 			q.x = q.x - floor(q.x / dest.z) * dest.z;
 		}
 		if ((f.has_border & 2u) != 0u) {
-			db.y = f.inner.y - 1.0;
-			db.w = f.inner.w + 2.0;
+			db.y = f.inner.y - e;
+			db.w = f.inner.w + 2.0 * e;
 			q.y = q.y - floor(q.y / dest.w) * dest.w;
 		}
 		let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
@@ -714,14 +724,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let params = bitcast<vec4f>(f.params);
 		var tb = tile;
 		var q = lp - tile.xy;
+		let e = tile_reach(k);
 		if ((f.has_border & 1u) != 0u) {
-			tb.x = f.rect.x - 1.0;
-			tb.z = f.rect.z + 2.0;
+			tb.x = f.rect.x - e;
+			tb.z = f.rect.z + 2.0 * e;
 			q.x = q.x - floor(q.x / tile.z) * tile.z;
 		}
 		if ((f.has_border & 2u) != 0u) {
-			tb.y = f.rect.y - 1.0;
-			tb.w = f.rect.w + 2.0;
+			tb.y = f.rect.y - e;
+			tb.w = f.rect.w + 2.0 * e;
 			q.y = q.y - floor(q.y / tile.w) * tile.w;
 		}
 		let d = q - f.inner.xy;
@@ -731,7 +742,11 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		} else if (f.kind == 5u) {
 			t = length(d * f.inner.zw);
 		} else {
-			let turn = atan2(d.x, -d.y) / (2.0 * 3.14159265) - f.inner.z;
+			// At the center there is no angle: the start's (raster.gradient_t).
+			var turn = -f.inner.z;
+			if (d.x != 0.0 || d.y != 0.0) {
+				turn = atan2(d.x, -d.y) / (2.0 * 3.14159265) - f.inner.z;
+			}
 			t = turn - floor(turn);
 		}
 		if ((f.has_border & 4u) != 0u) {

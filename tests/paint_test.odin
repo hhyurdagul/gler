@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
+import "vendor:wgpu"
 
 // Regressions of the CPU rasterizer and the GPU renderer (drawing commands,
 // the draw list and its damage). Scenes that must look the same on both
@@ -140,4 +141,337 @@ empty_mask_layers_still_composite :: proc(t: ^testing.T) {
 		testing.expectf(t, raster.pixel(&c, 25, 25).rgb == want, "mask-composite: %s: the center is %v, want %v", cs.composite, raster.pixel(&c, 25, 25).rgb, want)
 		same_on_gpu(t, ui, fmt.tprintf("mask-composite: %s with a none layer", cs.composite))
 	}
+}
+
+// A text-bearing node with no text of its own but a ::before or ::after (an
+// icon button, a counter label) still paints its generated text.
+@(test)
+generated_text_paints_on_a_node_without_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start; font-size: 20px; line-height: 24px; color: #000; background: #fff }
+#label::before { content: "WW"; color: #f00 }
+#icon { background: #fff; border: none; padding: 0; color: #000 }
+#icon::after { content: "WW"; color: #00f }
+`, {120, 80})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("", id = "label"), sk.button("", Msg.Inc, id = "icon")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	ink :: proc(c: ^raster.Canvas, r: sk.Rect, want: [3]u8) -> (n: int) {
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+			p := raster.pixel(c, x, y)
+			if p.rgb == want do n += 1
+		}
+		return
+	}
+	label, icon := sk.rect(ui, sk.find(ui, "label")), sk.rect(ui, sk.find(ui, "icon"))
+	testing.expectf(t, label.w > 0, "the empty label has the width of its ::before: %v", label)
+	testing.expectf(t, ink(&c, label, {255, 0, 0}) > 20, "the ::before of an empty text node paints: %d red px", ink(&c, label, {255, 0, 0}))
+	testing.expectf(t, ink(&c, icon, {0, 0, 255}) > 20, "the ::after of an empty button paints: %d blue px", ink(&c, icon, {0, 0, 255}))
+}
+
+// A textarea's text is cut by its padding box as the box is drawn: rounded
+// corners, and borders in whole device px. A selection's highlight on the
+// first line reaches into the corner of the (square) padding box, which the
+// rounded one cuts.
+@(test)
+textarea_content_is_clipped_by_the_rounded_padding_box :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start; padding: 10px; background: #fff }
+#ta { width: 120px; height: 70px; padding: 0; border: 2px solid #ccc; border-radius: 24px; background: #fff; color: #000; font-size: 20px; accent-color: #f00 }
+`, {160, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.textarea(value = "WWWWWWWWWW WWWWWWWWWW", id = "ta")}))
+	ta := sk.find(ui, "ta")
+	sk.focus(ui, ta)
+	sk.set_selection(ui, ta, 0, 21)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, ta)
+	corner := raster.pixel(&c, int(r.x) + 3, int(r.y) + 3) // inside the square padding box, outside its rounded edge
+	testing.expectf(t, corner.rgb != [3]u8{255, 0, 0}, "the highlight reaches the padding box's square corner: %v", corner.rgb)
+	red := 0
+	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if raster.pixel(&c, x, y).rgb == ([3]u8{255, 0, 0}) do red += 1
+	testing.expectf(t, red > 500, "the highlight shows inside the box: %d px", red)
+}
+
+// A box squeezed on one axis (scaleX(0.015) is 3px of 200) has an
+// anti-aliasing ramp stretched over several px along the other: both
+// renderers draw it as far out as it reaches.
+@(test)
+lopsided_scales_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 20px; gap: 14px; align-items: flex-start }
+#bar { width: 200px; height: 40px; background: #36c; transform-origin: 0 0; transform: scaleX(0.015) }
+#flat { width: 120px; height: 60px; background: #c33; border-radius: 6px; scale: 1 0.02 }
+#thin { width: 100px; height: 30px; background: #3a3; border: 2px solid #000; transform-origin: 0 0; transform: scale(0.03, 1.2) rotate(4deg) }
+`, {260, 220})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "bar"), sk.col(id = "flat"), sk.col(id = "thin")}))
+	same_on_gpu(t, ui, "lopsided scales")
+}
+
+// Dashes and dots are fitted to the side's length the same on both: sides
+// whose count is a half (1px dots on 8px, 4px dots on 8, 16 and 24px, 2px
+// dashes on 11 and 21px) round alike.
+@(test)
+dashed_and_dotted_borders_fit_alike_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 6px; gap: 6px; flex-direction: row; flex-wrap: wrap; align-items: flex-start }
+#root > col { box-sizing: border-box; background: #fff }
+#b0 { width: 8px; height: 8px; border: 1px dotted #000 }
+#b1 { width: 8px; height: 17px; border: 1px dotted #000 }
+#b2 { width: 16px; height: 24px; border: 4px dotted #00c }
+#b3 { width: 24px; height: 16px; border: 4px dotted #00c }
+#b4 { width: 8px; height: 32px; border: 4px dotted #00c }
+#b5 { width: 11px; height: 21px; border: 2px dashed #c00 }
+#b6 { width: 21px; height: 11px; border: 2px dashed #c00 }
+#b7 { width: 13px; height: 18px; border: 1px dashed #070 }
+`, {180, 120})
+	defer sk.destroy(ui)
+	kids := make([]sk.Desc, 8, context.temp_allocator)
+	for &kid, k in kids do kid = sk.col(id = fmt.tprintf("b%d", k))
+	sk.mount(ui, sk.col(id = "root", children = kids))
+	same_on_gpu(t, ui, "dashed and dotted borders")
+}
+
+// A backdrop-filter over a transformed box blurs what is under the box's
+// outline, whose edges the blur mirrors: the same box on both.
+@(test)
+transformed_backdrop_filters_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#stage { position: relative; width: 300px; height: 200px; background: repeating-linear-gradient(90deg, #e33 0 5px, #33e 5px 10px) }
+.glass { position: absolute; width: 80px; height: 60px; backdrop-filter: blur(5px); border-radius: 10px }
+#g1 { left: 20px; top: 20px; transform: rotate(10deg) }
+#g2 { left: 130px; top: 30px; transform: scale(1.2, 0.8) }
+#g3 { left: 220px; top: 20px; transform: scale(0); background: #000 }
+#g4 { left: 30px; top: 120px; transform: scale(0.00001, 1) }
+#g5 { left: 140px; top: 120px; backdrop-filter: blur(3px) brightness(1.5); transform: skewX(20deg) }
+`, {300, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "g1", class = "glass"), sk.col(id = "g2", class = "glass"), sk.col(id = "g3", class = "glass"), sk.col(id = "g4", class = "glass"), sk.col(id = "g5", class = "glass")}))
+	same_on_gpu(t, ui, "transformed backdrop-filters", 3)
+}
+
+// A backdrop-filter drop-shadow over a backdrop with transparent parts (the
+// backdrop of a box in a group is what the group holds so far): the shadow
+// of what lies outside the box is nothing, on both.
+@(test)
+backdrop_drop_shadow_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#g { position: relative; opacity: 0.9; width: 160px; height: 100px }
+#bar { position: absolute; left: 96px; top: 0; width: 60px; height: 100px; background: #e33 }
+#glass { position: absolute; left: 20px; top: 20px; width: 80px; height: 60px; backdrop-filter: drop-shadow(-8px 0 0 #000) }
+`, {180, 120})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "bar"), sk.col(id = "glass")}))
+	same_on_gpu(t, ui, "backdrop-filter: drop-shadow")
+}
+
+// A window surface that does not offer BGRA8Unorm (OpenGL ES, some browsers
+// list RGBA8Unorm first or alone) is configured with a format it has, one
+// that does not encode again if it can.
+@(test)
+the_surface_format_is_one_the_surface_offers :: proc(t: ^testing.T) {
+	F :: wgpu.TextureFormat
+	testing.expect_value(t, sk.surface_format({.RGBA8Unorm, .BGRA8Unorm}), F.BGRA8Unorm)
+	testing.expect_value(t, sk.surface_format({.RGBA8UnormSrgb, .RGBA8Unorm}), F.RGBA8Unorm)
+	testing.expect_value(t, sk.surface_format({.RGBA8Unorm}), F.RGBA8Unorm)
+	testing.expect_value(t, sk.surface_format({.BGRA8UnormSrgb, .RGBA16Float}), F.RGBA16Float)
+	testing.expect_value(t, sk.surface_format({.RGBA8UnormSrgb, .BGRA8UnormSrgb}), F.RGBA8UnormSrgb)
+	testing.expect_value(t, sk.surface_format({}), F.BGRA8Unorm)
+}
+
+// A window that is not visible keeps trying to show the current frame, less
+// often than one whose surface was just configured again.
+@(test)
+occluded_window_retries_less_often :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 10px; height: 10px; background: #f00 }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	w := &ui.window
+	w.presented_frame, w.needs_redraw = ui.frame - 1, false
+	w.gpu.occluded = true
+	retry := sk.present_retry_ms(ui)
+	testing.expectf(t, retry > sk.PRESENT_RETRY_MS, "an occluded window waits longer than a failed present: %d ms", retry)
+	w.presented_frame = ui.frame
+	testing.expect_value(t, sk.present_retry_ms(ui), -1) // when the screen shows the frame nothing is pending
+}
+
+// A repeating gradient has a color at every pixel: where the wrapped
+// position lands on the end of its span by rounding (periods of 1px, 0.5px,
+// 0.25px put pixel centers right on it), the first or last color shows, as
+// on the CPU, not a hole. (Which of the two colors a pixel exactly on a hard
+// stop has is the arithmetic's choice, so the pixels are not compared, only
+// that none is left out.) Radial and conic ones too, their center included.
+@(test)
+repeating_gradients_have_no_holes_on_the_gpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 6px; gap: 6px; align-items: flex-start }
+.g { width: 90px; height: 24px }
+#a { background: repeating-linear-gradient(90deg, #e33 0 0.5px, #33e 0.5px 1px) }
+#b { background: repeating-linear-gradient(90deg, #e33 0 0.25px, #33e 0.25px 0.5px) }
+#c { background: repeating-linear-gradient(45deg, #e33 0 1px, #33e 1px 2px) }
+#d { background: repeating-radial-gradient(circle at 0 0, #e33 0 1px, #33e 1px 2px) }
+#e { background: repeating-conic-gradient(from 90deg at 50% 50%, #e33 0 10%, #33e 10% 20%) }
+#f { background: conic-gradient(from 0deg at 0 0, #e33, #33e) }
+`, {110, 220})
+	defer sk.destroy(ui)
+	ids := []string{"a", "b", "c", "d", "e", "f"}
+	kids := make([]sk.Desc, len(ids), context.temp_allocator)
+	for &kid, k in kids do kid = sk.col(id = ids[k], class = "g")
+	sk.mount(ui, sk.col(id = "root", children = kids))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		no_gpu(t, "repeating_gradients_have_no_holes_on_the_gpu")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	for id in ids {
+		r := sk.rect(ui, sk.find(ui, id))
+		holes := [2]int{}
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+			if raster.pixel(&cpu, x, y).rgb == ([3]u8{255, 255, 255}) do holes[0] += 1
+			if raster.pixel(&gpu, x, y).rgb == ([3]u8{255, 255, 255}) do holes[1] += 1
+		}
+		testing.expectf(t, holes == {}, "#%s: pixels with no color, on the CPU %d, on the GPU %d", id, holes[0], holes[1])
+	}
+}
+
+// The point a conic gradient turns around has a position (atan2(0, 0) is
+// not defined in WGSL): the GPU draws the same there as the CPU, with the
+// center on a pixel center.
+@(test)
+conic_gradient_center_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 4px; gap: 4px; align-items: flex-start }
+#a { width: 91px; height: 25px; background: conic-gradient(from 0deg at 50% 50%, #e33, #33e, #e33) }
+#b { width: 21px; height: 21px; background: conic-gradient(from 30deg at 50% 50%, #e33 0 25%, #33e 25% 50%, #3a3 50% 75%, #e33 75%) }
+`, {110, 70})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a"), sk.col(id = "b")}))
+	same_on_gpu(t, ui, "conic gradient center")
+}
+
+// Corner radii past what a half float holds (65504) do not turn a box to
+// nothing: a box 140000px square with the largest radius, seen through its
+// left edge's middle, is its fill.
+@(test)
+huge_corner_radii_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#big { position: absolute; left: -20px; top: -69950px; width: 140000px; height: 140000px; border-radius: 70000px; background: #36c }
+`, {120, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "big"))
+	same_on_gpu(t, ui, "radii past a half float")
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	testing.expect_value(t, raster.pixel(&c, 60, 50).rgb, [3]u8{0x33, 0x66, 0xcc})
+}
+
+// A background tile repeated over a box that is shrunk (scale(0.1): a pixel
+// is 10 units) fills the box to its edges as an unrepeated one does: the
+// tile's own box does not fade it there.
+@(test)
+repeated_backgrounds_do_not_fade_at_small_scales :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 10.3px; gap: 40px; align-items: flex-start }
+.b { width: 400px; height: 120px; transform-origin: 0 0; transform: scale(0.1) }
+#plain { background: #f00 }
+#tiled { background: linear-gradient(#f00, #f00) 0 0 / 20px 20px repeat }
+#image { background: url(red.png) 0 0 / 20px 20px repeat }
+`, {60, 460})
+	defer sk.destroy(ui)
+	c0 := raster.make_canvas(4, 4, {255, 0, 0, 255}, context.temp_allocator)
+	png, ok := raster.encode_png(&c0, context.temp_allocator)
+	assert(ok)
+	testing.expect_value(t, sk.add_image(ui, "red.png", png), "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "plain", class = "b"), sk.col(id = "tiled", class = "b"), sk.col(id = "image", class = "b")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	plain, tiled, image := sk.rect(ui, sk.find(ui, "plain")), sk.rect(ui, sk.find(ui, "tiled")), sk.rect(ui, sk.find(ui, "image"))
+	// (the box starts a third of a px into its first pixel: the edge's px
+	// are partly covered, and a faded tile shows there)
+	for y in 0 ..< 14 do for x in 0 ..< 44 {
+		want := raster.pixel(&cpu, int(plain.x) + x, int(plain.y) + y)
+		for other, k in ([2]sk.Rect{tiled, image}) {
+			name := "tiled gradient" if k == 0 else "tiled image"
+			// the same offset in the box, the same place within its px grid
+			got := raster.pixel(&cpu, int(other.x) + x, int(other.y) + y)
+			d := max(abs(int(got.r) - int(want.r)), abs(int(got.g) - int(want.g)), abs(int(got.b) - int(want.b)))
+			if !testing.expectf(t, d <= 2, "%s at %d,%d: %v, unrepeated %v", name, x, y, got, want) do return
+		}
+	}
+	same_on_gpu(t, ui, "repeated backgrounds at scale 0.1")
+}
+
+// The longest horizontal run of `want` pixels in a row of `r`.
+@(private = "file")
+longest_run :: proc(c: ^raster.Canvas, r: sk.Rect, want: [3]u8) -> (longest: int) {
+	for y in int(r.y) ..< int(r.y + r.h) {
+		run := 0
+		for x in int(r.x) ..< int(r.x + r.w) {
+			run = run + 1 if raster.pixel(c, x, y).rgb == want else 0
+			longest = max(longest, run)
+		}
+	}
+	return
+}
+
+// The underline of an IME composition in right-to-left text runs from its
+// end to its start on screen (the start is the right one): it is drawn, in
+// an input and in a textarea, not a rect of negative width.
+@(test)
+ime_underline_is_drawn_in_right_to_left_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 10px; gap: 10px; align-items: flex-start }
+.f { width: 220px; direction: rtl; font-size: 16px; color: #f00; background: #fff; border: 1px solid #ccc; caret-color: transparent }
+#ta { height: 50px }
+`, {260, 130})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.input(value = "", id = "in", class = "f"), sk.textarea(value = "", id = "ta", class = "f")}))
+	for id in ([]string{"in", "ta"}) {
+		sk.focus(ui, sk.find(ui, id))
+		sk.set_preedit(ui, "\u05D0\u05D1\u05D2\u05D3\u05D4\u05D5\u05D6\u05D7")
+		c := sk.render(ui)
+		r := sk.rect(ui, sk.find(ui, id))
+		// glyph boxes (or nothing, without Hebrew in the font) are far shorter
+		// than eight advances
+		testing.expectf(t, longest_run(&c, r, {255, 0, 0}) >= 40, "#%s: the composition's underline is not drawn", id)
+		raster.destroy_canvas(&c)
+		sk.set_preedit(ui, "")
+	}
+}
+
+// A text shadow's blur on a glyph whose mask is 1024px or more (the size
+// the blurred mask may reach in all) is not dropped: its edges are soft.
+@(test)
+text_shadow_blurs_a_glyph_past_the_blur_size :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#t { font-size: 1500px; line-height: 1; margin: -600px 0 0 -50px; color: transparent; text-shadow: 0 0 20px #000 }
+`, {600, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("I", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	soft := 0 // the most pixels of a row that are neither the shadow's ink nor the page
+	for y in 0 ..< c.h {
+		n := 0
+		for x in 0 ..< c.w do if p := raster.pixel(&c, x, y); p.r > 30 && p.r < 225 do n += 1
+		soft = max(soft, n)
+	}
+	testing.expectf(t, soft >= 15, "the shadow's edges are soft over %d px of a row, sharp edges would take 2", soft)
 }

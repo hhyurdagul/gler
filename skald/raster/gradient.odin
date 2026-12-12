@@ -44,7 +44,9 @@ gradient_t :: proc(kind: Gradient_Kind, geom: [4]f32, q: [2]f32) -> f32 {
 		x, y := d.x * geom[2], d.y * geom[3]
 		return math.sqrt(x * x + y * y)
 	case .Conic:
-		turn := math.atan2(d.x, -d.y) / (2 * f32(math.PI)) - geom[2]
+		// At the center there is no angle (atan2(0, 0) is not defined in
+		// WGSL): the start's, as the shader takes it.
+		turn := -geom[2] if d == {} else math.atan2(d.x, -d.y) / (2 * f32(math.PI)) - geom[2]
 		return turn - math.floor(turn)
 	}
 	return 0
@@ -71,8 +73,9 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	radii := clamp_radii(g.radii, g.area.w, g.area.h)
 	// The tile clips on axes that do not repeat.
 	tb := g.tile
-	if g.repeat.x do tb.x, tb.w = g.area.x - 1, g.area.w + 2
-	if g.repeat.y do tb.y, tb.h = g.area.y - 1, g.area.h + 2
+	e := tile_reach(c.k)
+	if g.repeat.x do tb.x, tb.w = g.area.x - e, g.area.w + 2 * e
+	if g.repeat.y do tb.y, tb.h = g.area.y - e, g.area.h + 2 * e
 	x0, y0, x1, y1 := span(c, g.area)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5

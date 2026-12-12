@@ -157,11 +157,15 @@ Gpu_Instance :: struct {
 	clip_radii:  [4]u32, // clamped
 }
 
-// Radii as the shader reads them: f16 x in the low half, y in the high.
+// Radii as the shader reads them: f16 x in the low half, y in the high (a
+// radius past the largest half float, 65504, stays that: not infinity).
 @(private)
 pack_radii :: proc(r: raster.Radii) -> [4]u32 {
+	half :: proc(v: f32) -> u32 {
+		return u32(transmute(u16)f16(clamp(v, 0, 65504)))
+	}
 	out: [4]u32
-	for c, k in r do out[k] = u32(transmute(u16)f16(c.x)) | u32(transmute(u16)f16(c.y)) << 16
+	for c, k in r do out[k] = half(c.x) | half(c.y) << 16
 	return out
 }
 
@@ -252,11 +256,20 @@ atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
 }
 
 // An image's slot in the image atlas: its pixels' address and version (the
-// address alone can come back for new pixels once the old are freed).
+// address alone can come back for new pixels once the old are freed). A
+// polygon's slot there (polygon_key) is odd, an image's even: where a hash
+// is cut to the width of a pointer (the web: 32 bits), an image never takes a
+// polygon's slot, whose texels are read as edges.
 @(private)
 image_key :: proc(img: ^raster.Image) -> rawptr {
 	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.version)}
-	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(id[:])) | 1))
+	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 1))
+}
+
+// A polygon's slot in the image atlas, by its edges' texels.
+@(private)
+polygon_key :: proc(texels: [][4]u8) -> rawptr {
+	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
 }
 
 // Images up to this many px a side are packed into the image atlas (a
@@ -375,9 +388,12 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, box: [4]u32, mirror_edges
 			filter_pass(fr, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {op.amount, 0, 0, 0}})
 			cur = dst
 		case .Drop_Shadow:
+			// The shadow of the image's alpha moved and blurred, with
+			// transparency past the box (raster.filter_buffer), also in a
+			// backdrop: only blurs mirror its edges.
 			t1, t2, dst := pick_scratch(&taken), pick_scratch(&taken), pick_scratch(&taken)
-			filter_pass(fr, box, mirror_edges, .Shadow_X, cur, cur, t1, {stroke = {op.amount, math.round(op.offset.x), math.round(op.offset.y), 0}})
-			filter_pass(fr, box, mirror_edges, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = raster.premultiply(op.color, 1)})
+			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, math.round(op.offset.x), math.round(op.offset.y), 0}})
+			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = raster.premultiply(op.color, 1)})
 			filter_pass(fr, box, mirror_edges, .Over, cur, t2, dst, {})
 			cur = dst
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
@@ -577,7 +593,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			run = len(out)
 			grow(groups[:], Rect{x0, y0, x1 - x0, y1 - y0})
 		case Draw_Backdrop:
-			b := intersect(cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}), frame)
+			// The filters run over the box's bounds under the transform,
+			// within the clip and the frame, exactly as
+			// raster.filter_backdrop's (the blur mirrors its edges there).
+			b := intersect(intersect(xf_bounds(xf, d.rect), Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}), frame)
 			if b.w <= 0 || b.h <= 0 || d.filters == nil do continue
 			flush(ops, out, &run)
 			box := [4]u32{u32(math.floor(b.x)), u32(math.floor(b.y)), u32(math.ceil(b.x + b.w)), u32(math.ceil(b.y + b.h))}
@@ -614,7 +633,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				rel := e - {b.x, b.y, b.x, b.y}
 				for v, j in rel do texels[4 * k + j] = transmute([4]u8)(math.round(v * 64) / 64)
 			}
-			key := rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
+			key := polygon_key(texels)
 			slot, placed := images.slots[key]
 			if !placed {
 				pos, ok := atlas_place(images, i32(row_w), i32(rows))
@@ -753,9 +772,12 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			radii := raster.clamp_radii(d.radii, d.area.w, d.area.h)
 			for k in 0 ..< n - 1 {
 				a, b := d.stops[k], d.stops[k + 1]
+				// The end bands reach past the stops; of a repeating gradient
+				// they keep what rounding leaves of the wrapped t outside
+				// the span (the CPU takes the first or last color there).
 				band := flags
-				if k == 0 && !repeating do band |= 8
-				if k == n - 2 && !repeating do band |= 16
+				if k == 0 do band |= 8
+				if k == n - 2 do band |= 16
 				if b.pos <= a.pos && band & 24 == 0 do continue // a hard stop: no band
 				append(out, Gpu_Instance {
 					rect = {d.area.x, d.area.y, d.area.w, d.area.h},

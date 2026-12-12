@@ -50,11 +50,17 @@ gpu_sync_atlas :: proc(g: ^Gpu, fonts: ^Fonts) -> bool {
 // again, but nothing else would make the window draw until an event came).
 PRESENT_RETRY_MS :: 20
 
+// The same for a window that is not visible (minimized, hidden: the surface
+// gives no texture): it looks again now and then, so the screen shows the
+// current frame once the window is, without a wake-up every few ms meanwhile.
+OCCLUDED_RETRY_MS :: 250
+
 // Real ms until the window should try again to show the current frame,
-// PRESENT_RETRY_MS when the screen does not show it yet (a failed present),
-// -1 when it does; `sk.wait` sleeps no longer than this.
+// PRESENT_RETRY_MS (OCCLUDED_RETRY_MS while the window is not visible) when
+// the screen does not show it yet (a failed present), -1 when it does;
+// `sk.wait` sleeps no longer than this.
 present_retry_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
 	if w.presented_frame == ui.frame && !w.needs_redraw do return -1
-	return PRESENT_RETRY_MS
+	return OCCLUDED_RETRY_MS if w.gpu.occluded else PRESENT_RETRY_MS
 }
