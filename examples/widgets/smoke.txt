@@ -34,7 +34,9 @@ expect #summary "Medium, volume 40"
 choose #tabs List
 expect "#rows text" "Row 1"
 scroll #rows 5000
-expect "#rows .list-row:last-child text" "Row 5004"
+# The first row built: 3 rows of overscan above the view (the view's end
+# falls on a row boundary here, where the last row built depends on rounding).
+expect "#rows .list-row:first-child text" "Row 4988"
 screenshot list
 
 choose #tabs About
