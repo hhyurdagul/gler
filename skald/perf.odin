@@ -138,8 +138,8 @@ perf_frames_on :: proc(ui: ^UI, scale: f32) {
 	if p.offscreen == nil {
 		g := new(Gpu, ui.allocator)
 		g.allocator = ui.allocator
-		g.atlas.slots = make(map[rawptr][2]i32, ui.allocator)
-		g.images.slots = make(map[rawptr][2]i32, ui.allocator)
+		g.atlas.slots = make(map[u64][2]i32, ui.allocator)
+		g.images.slots = make(map[u64][2]i32, ui.allocator)
 		g.frame.instances = make([dynamic]Gpu_Instance, ui.allocator)
 		g.frame.ops = make([dynamic]Gpu_Op, ui.allocator)
 		g.frame.regions = make([dynamic][4]u32, ui.allocator)

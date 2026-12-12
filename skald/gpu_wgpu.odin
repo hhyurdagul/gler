@@ -89,7 +89,7 @@ Gpu :: struct {
 	stats:         Gpu_Stats,
 	// Textures of images too large for the image atlas, kept while frames
 	// draw them (`frame_no` counts frames).
-	big_textures:  map[rawptr]Gpu_Big_Texture,
+	big_textures:  map[u64]Gpu_Big_Texture,
 	frame_no:      u64,
 	// Offscreen targets: one per group depth, as large as the biggest group
 	// there, the frame itself (`main`, kept between frames: a frame draws
@@ -185,15 +185,15 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.empty = gpu_layer(g, {1, 1}, {.TextureBinding})
 	g.empty.group = gpu_layer_group(g, g.empty.view, g.empty.view)
 
-	g.atlas.slots = make(map[rawptr][2]i32, g.allocator)
-	g.images.slots = make(map[rawptr][2]i32, g.allocator)
+	g.atlas.slots = make(map[u64][2]i32, g.allocator)
+	g.images.slots = make(map[u64][2]i32, g.allocator)
 	g.frame.instances = make([dynamic]Gpu_Instance, g.allocator)
 	g.frame.ops = make([dynamic]Gpu_Op, g.allocator)
 	g.frame.regions = make([dynamic][4]u32, g.allocator)
 	g.frame.uploads = make([dynamic]Atlas_Upload, g.allocator)
 	g.frame.image_uploads = make([dynamic]Image_Upload, g.allocator)
 	g.frame.big = make([dynamic]Gpu_Big_Image, g.allocator)
-	g.big_textures = make(map[rawptr]Gpu_Big_Texture, g.allocator)
+	g.big_textures = make(map[u64]Gpu_Big_Texture, g.allocator)
 	g.layers = make([dynamic]Gpu_Layer, g.allocator)
 	g.transient = make([dynamic]wgpu.BindGroup, g.allocator)
 	draw_history_init(&g.history, g.allocator)
@@ -365,7 +365,7 @@ gpu_image_texture :: proc(g: ^Gpu, size: u32) {
 // The texture of image `key`, uploaded when it has none or one of another
 // size, marked as drawn in this frame.
 @(private)
-gpu_big_texture :: proc(g: ^Gpu, key: rawptr, img: ^raster.Image) {
+gpu_big_texture :: proc(g: ^Gpu, key: u64, img: ^raster.Image) {
 	t, found := g.big_textures[key]
 	size := [2]int{img.w, img.h}
 	if !found || t.size != size {
@@ -401,7 +401,7 @@ gpu_big_texture :: proc(g: ^Gpu, key: rawptr, img: ^raster.Image) {
 // Releases the image textures the frame did not draw.
 @(private)
 gpu_sweep_big_textures :: proc(g: ^Gpu) {
-	gone := make([dynamic]rawptr, context.temp_allocator)
+	gone := make([dynamic]u64, context.temp_allocator)
 	for key, t in g.big_textures do if t.used != g.frame_no do append(&gone, key)
 	for key in gone {
 		t := g.big_textures[key]

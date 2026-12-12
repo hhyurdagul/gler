@@ -87,7 +87,7 @@ Gpu_Ref :: struct {
 // A texture of its own for an image too large for the image atlas.
 @(private)
 Gpu_Big_Image :: struct {
-	key:   rawptr, // image_key
+	key:   u64, // image_key
 	image: ^raster.Image,
 }
 
@@ -191,7 +191,7 @@ Image_Upload :: struct {
 // replaced image has new pixels, so it is uploaded again).
 Glyph_Atlas :: struct {
 	x, y, row_h: i32,
-	slots:       map[rawptr][2]i32,
+	slots:       map[u64][2]i32,
 }
 
 @(private)
@@ -255,21 +255,20 @@ atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
 	return out[:]
 }
 
-// An image's slot in the image atlas: its pixels' address and version (the
-// address alone can come back for new pixels once the old are freed). A
-// polygon's slot there (polygon_key) is odd, an image's even: where a hash
-// is cut to the width of a pointer (the web: 32 bits), an image never takes a
-// polygon's slot, whose texels are read as edges.
+// An image's slot in the image atlas: a 64-bit hash of its pixels' address
+// and version (the address alone can come back for new pixels once the old
+// are freed). A polygon's slot there (polygon_key) is odd, an image's even,
+// so an image never takes a polygon's slot, whose texels are read as edges.
 @(private)
-image_key :: proc(img: ^raster.Image) -> rawptr {
+image_key :: proc(img: ^raster.Image) -> u64 {
 	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.version)}
-	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 1))
+	return hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 1
 }
 
 // A polygon's slot in the image atlas, by its edges' texels.
 @(private)
-polygon_key :: proc(texels: [][4]u8) -> rawptr {
-	return rawptr(uintptr(hash.fnv64a(mem.slice_to_bytes(texels)) | 1))
+polygon_key :: proc(texels: [][4]u8) -> u64 {
+	return hash.fnv64a(mem.slice_to_bytes(texels)) | 1
 }
 
 // Images up to this many px a side are packed into the image atlas (a
@@ -282,7 +281,7 @@ ATLAS_IMAGE_SIDE :: 256
 // The frame's `big` image `key`, added when it is the first use: its number
 // for `Gpu_Op.image` (one more than its place).
 @(private)
-big_image :: proc(big: ^[dynamic]Gpu_Big_Image, key: rawptr, img: ^raster.Image) -> u32 {
+big_image :: proc(big: ^[dynamic]Gpu_Big_Image, key: u64, img: ^raster.Image) -> u32 {
 	for b, k in big do if b.key == key do return u32(k + 1)
 	append(big, Gpu_Big_Image{key = key, image = img})
 	return u32(len(big))
@@ -694,7 +693,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			// A mask larger than the atlas never fits: skip it at once
 			// instead of resetting both atlases to find that out.
 			if d.w > ATLAS_SIZE || d.h > ATLAS_SIZE do continue
-			key := raw_data(d.alpha)
+			key := u64(uintptr(raw_data(d.alpha)))
 			slot, placed := atlas.slots[key]
 			if !placed {
 				pos, ok := atlas_place(atlas, d.w, d.h)
