@@ -41,6 +41,16 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 	return 0
 }
 
+// The width of node `i`'s containing block's padding box (the window's for a
+// block that has none).
+@(private)
+containing_block_width :: proc(ui: ^UI, i: u32) -> f32 {
+	cb := containing_block(ui, i)
+	if cb == 0 do return ui.size.x
+	b := ui.nodes[cb].style.border_width
+	return max(0, ui.nodes[cb].rect.w - b[1] - b[3])
+}
+
 // The next ancestor whose clipping and scrolling apply to node `i`: the
 // parent for boxes in the flow, the containing block for absolute ones,
 // none for fixed ones.
@@ -52,6 +62,16 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 	case .Static, .Relative:
 	}
 	return ui.nodes[i].parent
+}
+
+// The next box a wheel, key or bar press passes to when node `i` cannot take
+// it: its clip parent; a fixed box (clipped by no scroller) hands over to
+// the root, as a browser's viewport takes what the page's fixed boxes cannot.
+@(private)
+scroll_parent :: proc(ui: ^UI, i: u32) -> u32 {
+	p := clip_parent(ui, i)
+	if p == 0 && i != ui.root && ui.nodes[i].style.position == .Fixed do return ui.root
+	return p
 }
 
 // Node `i` starts a stacking context. Whether it does, whether it is a layer

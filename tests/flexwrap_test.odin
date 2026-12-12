@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -96,4 +97,96 @@ flex_wrap_restyle_relays_out :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, at(ui, "i3"), [2]f32{210, 0})
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "box")).h, 20)
+}
+
+@(private = "file")
+mount_wrapped_cards :: proc(ui: ^sk.UI) {
+	root := sk.mount(ui, sk.col(id = "root"))
+	box := sk.add(ui, root, sk.col(id = "box"))
+	for k in 0 ..< 3 {
+		card := sk.add(ui, box, sk.col(id = fmt.tprintf("c%d", k), class = "card"))
+		inner := sk.add(ui, card, sk.col(id = fmt.tprintf("in%d", k)))
+		sk.add(ui, inner, sk.text("aaaa bbbb cccc dddd eeee ffff gggg hhhh"))
+	}
+	sk.update(ui)
+}
+
+// A wrapping column breaks its lines from its items' heights; text nested
+// two boxes down wraps at the width the items get, on the first frame as on
+// every later one.
+@(test)
+flex_wrap_column_lines_do_not_depend_on_the_previous_frame :: proc(t: ^testing.T) {
+	ui := new_ui(
+		"#root { align-items: flex-start } #box { flex-flow: column wrap; width: 300px; height: 100px; gap: 5px; align-items: flex-start } .card { flex-shrink: 0 } #in0 { width: 120px }",
+		{400, 300},
+	)
+	defer sk.destroy(ui)
+	mount_wrapped_cards(ui)
+	first := [3][2]f32{}
+	for id, k in ([3]string{"c0", "c1", "c2"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		first[k] = {r.x, r.y}
+	}
+	sk.set_window_size(ui, {401, 300}) // lays out again
+	sk.update(ui)
+	for id, k in ([3]string{"c0", "c1", "c2"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		testing.expectf(t, first[k] == [2]f32{r.x, r.y}, "%s moved between frames: %v then %v", id, first[k], [2]f32{r.x, r.y})
+	}
+}
+
+// A wrapped column's lines honor flex-basis and percentage heights.
+@(test)
+flex_wrap_column_uses_flex_basis_and_percent_heights :: proc(t: ^testing.T) {
+	for decl in ([]string{"flex-basis: 40px", "height: 40%"}) {
+		ui := new_ui(
+			strings.concatenate({"#root { align-items: flex-start } #box { flex-flow: column wrap; height: 100px; gap: 5px; align-items: flex-start } .item { width: 10px; flex-shrink: 0; ", decl, " }"}, context.temp_allocator),
+			{400, 300},
+		)
+		mount_items(ui)
+		// Two 40px items fit 100px with the gap; the third starts a column.
+		testing.expectf(t, at(ui, "i1") == [2]f32{0, 45}, "%s: i1 at %v", decl, at(ui, "i1"))
+		testing.expectf(t, at(ui, "i2").x > 0 && at(ui, "i2").y == 0, "%s: i2 at %v", decl, at(ui, "i2"))
+		sk.destroy(ui)
+	}
+}
+
+// An auto-height wrapping column under a max-height is as tall as its
+// longest line, and a flex-basis sizes an auto-sized item.
+@(test)
+flex_wrap_column_is_as_tall_as_its_longest_line :: proc(t: ^testing.T) {
+	ui := new_ui(
+		"#root { align-items: flex-start } #box { flex-flow: column wrap; max-height: 100px; gap: 5px; align-items: flex-start } .item { width: 10px; flex: 0 0 40px }",
+		{400, 300},
+	)
+	defer sk.destroy(ui)
+	mount_items(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "box")).h, 85)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "i4")).h, 40)
+}
+
+// A percentage height is of the container, not of the line the item is in.
+@(test)
+flex_wrap_percent_height_is_of_the_container :: proc(t: ^testing.T) {
+	ui := new_ui(WRAP_BASE + "#box { height: 100px } .item { height: 50% }", {400, 300})
+	defer sk.destroy(ui)
+	mount_items(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "i0")).h, 50)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "i3")).h, 50)
+}
+
+// A wrapped box whose children are all display: none still collapses them
+// (their old boxes do not linger).
+@(test)
+flex_wrap_hides_display_none_children_of_an_empty_wrap :: proc(t: ^testing.T) {
+	ui := new_ui(WRAP_BASE + "#box { height: 100px } #gone { height: 20px } #gone.off { display: none }", {400, 300})
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	box := sk.add(ui, root, sk.row(id = "box"))
+	gone := sk.add(ui, box, sk.col(id = "gone"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, gone).h, 20)
+	sk.set_class(ui, gone, "off", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, gone).h, 0)
 }

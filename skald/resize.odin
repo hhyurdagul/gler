@@ -34,7 +34,7 @@ resizer_rect :: proc(ui: ^UI, i: u32) -> Rect {
 // The resizable box whose grip is under window point `pos`, 0 if none.
 @(private)
 resizer_at :: proc(ui: ^UI, pos: [2]f32) -> u32 {
-	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
+	for n := hit_test(ui, pos); n != 0; n = scroll_parent(ui, n) {
 		if !resizable(ui, n) do continue
 		p := to_local(ui, n, pos)
 		r := resizer_rect(ui, n)

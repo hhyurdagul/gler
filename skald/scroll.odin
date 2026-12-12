@@ -109,14 +109,18 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 // Per physical axis, which way node `i`'s scroll offset moves its content
 // in the window: -1 where its writing mode starts its content at the far
 // side (vertical-rl and sideways-rl blocks stack leftward, sideways-lr
-// lines run upward), so the offset counts from the start of its content
+// lines run upward, a horizontal rtl box starts at its right), so the offset counts from the start of its content
 // and its content extents past the near side.
 @(private)
 scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	switch ui.nodes[i].style.writing_mode {
 	case .Vertical_Rl, .Sideways_Rl: return {-1, 1}
 	case .Sideways_Lr:               return {1, -1}
-	case .Horizontal_Tb, .Vertical_Lr:
+	case .Vertical_Lr:
+	case .Horizontal_Tb:
+		// direction: rtl starts the content at the right edge and overflows
+		// leftward (layout mirrors it: mirror_children).
+		if ui.nodes[i].style.text_dir == .Rtl do return {-1, 1}
 	}
 	return {1, 1}
 }
@@ -156,6 +160,18 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 			scope[i] = i
 		} else {
 			scope[i] = owner
+		}
+		// Text that runs past its box (nowrap, a box sized smaller) is
+		// scrollable overflow too; fields scroll their text inside.
+		n := &ui.nodes[i]
+		if s := scope[i]; s != 0 && paints_text(n.kind) && !is_field(n.kind) && n.style.display != .None {
+			r := n.rect
+			s_ := &n.style
+			o := &out[s]
+			o.far = {
+				max(o.far.x, r.x + s_.border_width[3] + s_.padding[3] + n.text_size.x + label_offset(ui, i)),
+				max(o.far.y, r.y + s_.border_width[0] + s_.padding[0] + n.text_size.y),
+			}
 		}
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display != .None do walk(ui, c, out, scope)
@@ -283,7 +299,9 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 		return abs(p - pos) > 0.01 || abs(s - size) > 0.01
 	}
 	if d := ui.open_dropdown; d != 0 {
-		if p := ui.nodes[d].first_child; p != 0 && .Popup in ui.nodes[p].flags && ui.nodes[p].style.display != .None {
+		p := ui.nodes[d].first_child
+		for p != 0 && (.Popup not_in ui.nodes[p].flags) do p = ui.nodes[p].next_sibling // generated boxes may come first
+		if p != 0 && ui.nodes[p].style.display != .None {
 			for axis in 0 ..< 2 {
 				pos, size := popup_span(ui, p, axis, ui.nodes[d].rect)
 				if off(ui, p, axis, pos, size) do return true
@@ -336,7 +354,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
 	dismiss_tooltip(ui)
-	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
+	for n := hit_test(ui, pos); n != 0; n = scroll_parent(ui, n) {
 		moved: bool
 		if ui.nodes[n].kind == .Textarea {
 			moved = scroll_textarea(ui, n, delta)
@@ -430,7 +448,7 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 @(private)
 scroll_page :: proc(ui: ^UI, down: bool) -> bool {
 	start := ui.focused if ui.focused != 0 else hit_test(ui, ui.pointer)
-	for n := start; n != 0; n = ui.nodes[n].parent {
+	for n := start; n != 0; n = scroll_parent(ui, n) {
 		if !clips(ui, n) || !user_scrollable(ui, n, 1) do continue
 		page := math.max(padding_box(ui, n).h * 0.9, WHEEL_STEP)
 		if scroll_by(ui, n, {0, page if down else -page}) {
@@ -519,6 +537,17 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			continue
 		}
 		n := &ui.nodes[m.node.index]
+		if !clips(ui, m.node.index) {
+			// It does not scroll any more (overflow: visible): nothing to move.
+			unordered_remove(&ui.smooth, k)
+			continue
+		}
+		// The content may have shrunk since it started: stay within it.
+		for axis in 0 ..< 2 {
+			ui.smooth[k].to[axis] = clamp(m.to[axis], 0, n.scroll_max[axis])
+			ui.smooth[k].from[axis] = clamp(m.from[axis], 0, n.scroll_max[axis])
+		}
+		m = ui.smooth[k]
 		t := clamp(f32(now - m.start) / SMOOTH_SCROLL_MS, 0, 1)
 		e := t * t * (3 - 2 * t)
 		if next := m.from + (m.to - m.from) * e; next != n.scroll {

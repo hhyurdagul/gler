@@ -74,6 +74,7 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 	w := f32(SCROLLBAR_THIN if s.scrollbar_width == .Thin else SCROLLBAR_AUTO)
 	_, _, _, _, other := scroll_state(ui, i, 1 - axis)
 	corner := w + SCROLLBAR_INSET if other else 0 // leave the corner to the other bar
+	if resizable(ui, i) do corner = max(corner, RESIZER) // and to the resize grip
 	if axis == 1 {
 		track = {box.x + box.w - w - SCROLLBAR_INSET, box.y + SCROLLBAR_INSET, w, box.h - 2 * SCROLLBAR_INSET - corner}
 	} else {
@@ -107,7 +108,7 @@ scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, o
 	inside :: proc(r: Rect, p: [2]f32) -> bool {
 		return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
 	}
-	for n := hit_test(ui, pos); n != 0; n = ui.nodes[n].parent {
+	for n := hit_test(ui, pos); n != 0; n = scroll_parent(ui, n) {
 		p := to_local(ui, n, pos)
 		for ax in 0 ..< 2 {
 			track, thumb, shown := scrollbar_rects(ui, n, ax)
@@ -160,7 +161,7 @@ scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	scroller := i if ui.nodes[i].kind == .Textarea else 0
 	if scroller == 0 {
-		for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
+		for a := scroll_parent(ui, i); a != 0; a = scroll_parent(ui, a) {
 			if user_scrollable(ui, a, 1) {
 				scroller = a
 				break

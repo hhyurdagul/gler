@@ -136,7 +136,7 @@ dismiss_top_modal :: proc(ui: ^UI) -> bool {
 @(private)
 place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	s := &ui.nodes[i].style
-	avail := ui.size[axis]
+	avail := layout_window(ui)[axis]
 	size := ui.nodes[i].fit[axis]
 	if v, ok := box_size(s, size_prop(s, axis), axis, avail); ok do size = v
 	if v, ok := box_size(s, max_prop(s, axis), axis, avail); ok do size = min(size, v)

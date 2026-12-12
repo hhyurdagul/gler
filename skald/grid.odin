@@ -699,7 +699,9 @@ parse_grid_template :: proc(ui: ^UI, t: []css.Token, prop: string, out: ^[dynami
 		if len(parts) == 2 {
 			cols_ref, err = parse_track_list(ui, parts[1], prop, true)
 			if err != "" do return err
-			if l := grid_list(ui, cols_ref); l.auto_at >= 0 do return fmt.tprintf("'%s' with areas cannot repeat(auto-fill) columns", prop)
+			l := grid_list(ui, cols_ref)
+			if l == nil do return fmt.tprintf("'%s' with areas needs an explicit column track list after '/', not none", prop)
+			if l.auto_at >= 0 do return fmt.tprintf("'%s' with areas cannot repeat(auto-fill) columns", prop)
 		}
 	} else {
 		if len(parts) != 2 do return fmt.tprintf("'%s' takes rows / columns", prop)
@@ -863,6 +865,27 @@ definite_span :: proc(start, end: int) -> Item_Span {
 	}
 }
 
+// The far edge of `span n name` from definite line `from`: the nth line
+// named `name` counting forwards (or backwards). Implicit lines carry the
+// name when the explicit grid has too few.
+@(private)
+named_span_edge :: proc(ui: ^UI, a: ^Grid_Axis, sp: Grid_Line, from: int, forwards: bool, area_axis: int, areas: ^Grid_List) -> int {
+	l := named_lines(ui, a, ui.grid_names[sp.name - 1], area_axis, areas)
+	k := max(int(sp.n), 1)
+	if forwards {
+		for line in l do if line > from {
+			k -= 1
+			if k == 0 do return line
+		}
+		return max(from, a.explicit + 1) + k
+	}
+	for j := len(l) - 1; j >= 0; j -= 1 do if l[j] < from {
+		k -= 1
+		if k == 0 do return l[j]
+	}
+	return min(from, 1) - k
+}
+
 @(private)
 item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas: ^Grid_List) -> Item_Span {
 	start, has_start := resolve_line(ui, a, s, false, area_axis, areas)
@@ -874,8 +897,10 @@ item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas
 		if end < start do start, end = end, start
 		return definite_span(start, end)
 	case has_start:
+		if e.kind == .Span && e.name != 0 do return definite_span(start, named_span_edge(ui, a, e, start, true, area_axis, areas))
 		return definite_span(start, start + span_of(e))
 	case has_end:
+		if s.kind == .Span && s.name != 0 do return definite_span(named_span_edge(ui, a, s, end, false, area_axis, areas), end)
 		return definite_span(end - span_of(s), end)
 	}
 	return {span = max(span_of(s) if s.kind == .Span else span_of(e), 1)}
@@ -1184,7 +1209,15 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 
 	is_intrinsic_min :: proc(t: ^Track_State) -> bool {return t.tr.min.kind != .Length && !t.collapsed}
 	for ct in contribs {
-		if ct.flex do continue
+		if ct.flex {
+			// `1fr` is minmax(auto, 1fr): a single-track item's minimum
+			// contribution raises the flexible track's base size.
+			if ct.hi - ct.lo == 1 {
+				t := &tracks[ct.lo]
+				if is_intrinsic_min(t) do t.base = max(t.base, ct.min)
+			}
+			continue
+		}
 		span := ct.hi - ct.lo
 		if span <= 0 do continue
 		if span == 1 {
@@ -1410,6 +1443,8 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	n := len(sizes)
 	used := sum_tracks(s, axis, sizes, collapsed)
 	left := avail - used
+	vn := 0 // tracks that take space: auto-fit's collapsed ones do not
+	for c in collapsed do if !c do vn += 1
 	// Content distribution.
 	start, between: f32 = 0, gap
 	dist: Align_Content
@@ -1430,14 +1465,14 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	case .Center: start = left / 2
 	case .End:    start = left
 	case .Space_Between:
-		if n > 1 && left > 0 do between += left / f32(n - 1)
+		if vn > 1 && left > 0 do between += left / f32(vn - 1)
 	case .Space_Around:
-		if left > 0 && n > 0 {
-			start = left / f32(n) / 2
-			between += left / f32(n)
+		if left > 0 && vn > 0 {
+			start = left / f32(vn) / 2
+			between += left / f32(vn)
 		}
 	case .Space_Evenly:
-		if left > 0 do start, between = left / f32(n + 1), gap + left / f32(n + 1)
+		if left > 0 do start, between = left / f32(vn + 1), gap + left / f32(vn + 1)
 	}
 	// Track starts; a collapsed track takes no gap.
 	pos := make([]f32, n, context.temp_allocator)
@@ -1464,6 +1499,6 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		} else {
 			align = cs.align_self if cs.align_self != .Auto else s.align_items
 		}
-		place_aligned(ui, c, axis, area_start, max(0, area_end - area_start), align)
+		place_aligned(ui, c, axis, area_start, max(0, area_end - area_start), align, max(0, area_end - area_start))
 	}
 }

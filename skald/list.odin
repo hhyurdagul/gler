@@ -125,11 +125,22 @@ list_view_height :: proc(ui: ^UI, i: u32) -> f32 {
 realize_lists :: proc(ui: ^UI) -> bool {
 	changed := false
 	for li, &st in ui.lists {
-		if hidden(ui, li) do continue
+		// `visibility: hidden` boxes are laid out and keep their rows, so
+		// showing the list again finds them; only display: none has no layout.
+		undisplayed := false
+		for n := li; n != 0; n = ui.nodes[n].parent do if ui.nodes[n].style.display == .None do undisplayed = true
+		if undisplayed do continue
 		rh := max(st.row_height, 1)
-		top := ui.nodes[li].scroll[list_axis(ui, li)]
-		first := clamp(int(top / rh) - LIST_OVERSCAN, 0, st.count)
-		last := clamp(int(math.ceil((top + list_view_height(ui, li)) / rh)) + LIST_OVERSCAN, first, st.count)
+		axis := list_axis(ui, li)
+		// The rows the padding box shows, as content coordinates: padding
+		// before the first row shows rows scrolled past the content start.
+		pb := padding_box(ui, li)
+		pad := ui.nodes[li].style.padding
+		before := pad[0] if axis == 1 else (pad[1] if scroll_sign(ui, li).x < 0 else pad[3])
+		top := ui.nodes[li].scroll[axis] - before
+		length := pb.h if axis == 1 else pb.w
+		first := clamp(int(math.floor(top / rh)) - LIST_OVERSCAN, 0, st.count)
+		last := clamp(int(math.ceil((top + length) / rh)) + LIST_OVERSCAN, first, st.count)
 		if first == st.first && last == st.last && !st.stale do continue
 		changed = true
 
@@ -178,7 +189,11 @@ realize_lists :: proc(ui: ^UI) -> bool {
 arrange_list :: proc(ui: ^UI, i: u32, origin: f32) {
 	st := ui.lists[i]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if .List_Row not_in ui.nodes[c].flags || ui.nodes[c].style.display == .None do continue
+		if ui.nodes[c].style.display == .None {
+			hide_subtree(ui, c, 1, origin)
+			continue
+		}
+		if .List_Row not_in ui.nodes[c].flags do continue
 		set_span(&ui.nodes[c].rect, 1, origin + f32(int(ui.nodes[c].row_index) - st.first) * st.row_height, st.row_height)
 	}
 }

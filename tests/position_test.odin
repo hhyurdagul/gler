@@ -120,3 +120,19 @@ position_values :: proc(t: ^testing.T) {
 	errs := sk.add_stylesheet(ui, "bad.css", `#a { z-index: 1.5 }`)
 	testing.expect_value(t, len(errs), 1)
 }
+
+// Percentage margins and paddings of an absolute box are of its containing
+// block's width, not of its parent's.
+@(test)
+absolute_percent_margin_resolves_against_the_containing_block :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#cb { position: relative; width: 200px; height: 100px }
+#p { width: 100px; height: 50px }
+#a { position: absolute; left: 0; top: 0; width: 20px; height: 10px; margin-left: 10% }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "wrap", children = {sk.col(id = "cb", children = {sk.col(id = "p", children = {sk.col(id = "a")})})}))
+	sk.update(ui)
+	cb := sk.rect(ui, sk.find(ui, "cb"))
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).x, cb.x + 20)
+}

@@ -184,3 +184,30 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 	testing.expect_value(t, evs[0].action.data, idx)
 	for a in sk.accessibility_tree(ui) do if a.node == rows[0] do testing.expect_value(t, a.role, sk.Role.List_Item)
 }
+
+// A list that was `visibility: hidden` is laid out and keeps its rows, so
+// showing it again does not leave it blank.
+@(test)
+list_hidden_by_visibility_still_builds_its_rows :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 } #log.hide { visibility: hidden }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(100, 30, id = "log", class = "hide"))
+	sk.update(ui)
+	sk.set_class(ui, log, "hide", false)
+	sk.update(ui)
+	testing.expect_value(t, len(sk.children(ui, log)), 13)
+}
+
+// Rows scrolled under the list's padding show there: they are built too.
+@(test)
+list_builds_rows_under_its_padding :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1; padding: 200px 0 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(100, 30, id = "log"))
+	sk.update(ui)
+	testing.expect(t, sk.scroll_to(ui, log, {0, 500}))
+	sk.update(ui)
+	first, ok := sk.list_row(ui, sk.children(ui, log)[0])
+	// The padding box starts 200px above the first row's start: row 10 is its first one.
+	testing.expectf(t, ok && first <= 10, "first row built: %d", first)
+}

@@ -1032,9 +1032,18 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	}
 	// A box the user resized keeps the size it was dragged to (CSS resize).
 	for v, axis in ui.nodes[i].resized do if v > 0 {
+		// A percentage padding is only known at layout: size the border box
+		// itself then, so the box does not jump when the drag starts.
+		if style.box_sizing == .Content_Box && style.padding_pct != {} do style.box_sizing = .Border_Box
 		l := Length{v - (edge_sum(&style)[axis] if style.box_sizing == .Content_Box else 0), .Px}
 		if axis == 0 do style.width = l
 		else do style.height = l
+		// Along a flex container's main axis the size is the item's basis
+		// (a flex-basis would override the width) and it no longer grows.
+		if parent_style != nil && parent_style.display != .Grid && main_axis(parent_style) == axis {
+			style.flex_basis = l
+			style.flex_grow = 0
+		}
 	}
 	n := &ui.nodes[i]
 	if !same_layout(&n.style, &style) {

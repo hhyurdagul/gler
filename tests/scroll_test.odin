@@ -272,3 +272,18 @@ hover_follows_content_after_any_scroll :: proc(t: ^testing.T) {
 	sk.update(ui2)
 	for k in 0 ..< 5 do testing.expect_value(t, sk.computed_style(ui2, sk.find(ui2, fmt.tprintf("r%d", k))).background, [4]u8{})
 }
+
+// Text that runs past its own box (nowrap in a narrow box) is part of the
+// scroller's overflow.
+@(test)
+scroll_extent_counts_overflowing_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#view { width: 100px; height: 40px; overflow: auto; flex-shrink: 0 }
+#t { width: 50px; white-space: nowrap; flex-shrink: 0 }
+`, {300, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "view", children = {sk.text("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", id = "t")})}))
+	sk.update(ui)
+	testing.expect(t, sk.scroll_to(ui, sk.find(ui, "view"), {1000, 0}))
+	testing.expect(t, sk.scroll_offset(ui, sk.find(ui, "view")).x > 100)
+}

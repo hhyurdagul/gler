@@ -309,3 +309,46 @@ events_ending_a_composition_lays_the_field_out :: proc(t: ^testing.T) {
 	raster.destroy_canvas(&c)
 	testing.expect_value(t, sk.get_text(ui, ta), "hello world")
 }
+
+// A resized flex item keeps the size it was dragged to along the main axis,
+// whatever its flex-basis and grow factor say.
+@(test)
+resize_drag_overrides_the_flex_basis :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#row { flex-direction: row; width: 300px; align-items: flex-start }
+#a, #b { flex: 1; height: 60px; overflow: hidden }
+#a { resize: both }
+`, {400, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.row(id = "row", children = {sk.col(id = "a"), sk.col(id = "b")}))
+	a = sk.find(ui, "a")
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	testing.expect_value(t, r.w, 150)
+	grip := [2]f32{r.x + r.w - 4, r.y + r.h - 4}
+	sk.pointer_down(ui, grip)
+	sk.pointer_move(ui, {grip.x - 50, grip.y})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, a).w, 100)
+	sk.pointer_up(ui, {grip.x - 50, grip.y})
+}
+
+// A content-box item with a percentage padding follows the drag exactly
+// instead of jumping by the padding.
+@(test)
+resize_drag_of_a_content_box_with_percent_padding_does_not_jump :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { box-sizing: content-box; width: 100px; height: 60px; padding-left: 10%; overflow: hidden; resize: both; align-self: flex-start }
+`, {300, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	testing.expect_value(t, r.w, 130) // 100 + 10% of 300
+	grip := [2]f32{r.x + r.w - 4, r.y + r.h - 4}
+	sk.pointer_down(ui, grip)
+	sk.pointer_move(ui, {grip.x + 10, grip.y})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, a).w, 140)
+	sk.pointer_up(ui, {grip.x + 10, grip.y})
+}

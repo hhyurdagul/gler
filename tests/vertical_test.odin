@@ -334,7 +334,7 @@ vertical_list_scrolls_along_its_rows :: proc(t: ^testing.T) {
 }
 
 // A vertical textarea's text scrolls across, so does its bar: at its
-// bottom, starting at the right (vertical-rl).
+// bottom, starting at the right (vertical-rl), short of the resize grip.
 @(test)
 vertical_textarea_scrolls_across :: proc(t: ^testing.T) {
 	ui := new_ui(`
@@ -353,7 +353,7 @@ textarea { position: absolute; left: 50px; top: 20px; writing-mode: vertical-rl;
 		return ink_bounds(&c, r, reddish)
 	}
 	x0, y0, x1, y1 := thumb(ui, r)
-	testing.expectf(t, y0 > int(r.y + r.h) - 15 && x1 - x0 > y1 - y0 && x1 > int(r.x + r.w) - 6, "thumb %d,%d..%d,%d in %v", x0, y0, x1, y1, r)
+	testing.expectf(t, y0 > int(r.y + r.h) - 15 && x1 - x0 > y1 - y0 && x1 > int(r.x + r.w) - 20, "thumb %d,%d..%d,%d in %v", x0, y0, x1, y1, r)
 	testing.expect(t, sk.pointer_wheel(ui, {r.x + 50, r.y + 50}, {-40, 0}))
 	nx0, _, _, _ := thumb(ui, r)
 	testing.expectf(t, nx0 < x0, "thumb moved from x %d to %d", x0, nx0)
@@ -387,4 +387,25 @@ vertical_resize_block_is_horizontal :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, {125, 75})
 	r := sk.rect(ui, box)
 	testing.expect_value(t, [2]f32{r.w, r.h}, [2]f32{130, 60})
+}
+
+// An inline box's rounded corner in vertical text lands on the corner the
+// box turns it to: the logical top-left one is the window's top-right.
+@(test)
+vertical_inline_box_radii_turn_with_the_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#t { writing-mode: vertical-rl; width: 100px; height: 100px; font-size: 16px; line-height: 20px; color: #ffffff }
+#t::before { content: ""; padding: 20px; background: #ff0000; border-radius: 20px 0 0 0 }
+`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.text("abc", id = "t")}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	x0, y0, x1, y1 := ink_bounds(&c, {0, 0, 200, 200}, reddish)
+	testing.expect(t, x1 > x0 && y1 > y0, "the box is drawn")
+	testing.expect(t, reddish(raster.pixel(&c, x0, y0)), "top-left corner square")
+	testing.expect(t, !reddish(raster.pixel(&c, x1, y0)), "top-right corner rounded")
+	testing.expect(t, reddish(raster.pixel(&c, x1, y1)), "bottom-right corner square")
 }

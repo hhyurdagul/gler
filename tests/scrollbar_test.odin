@@ -125,3 +125,37 @@ selection_drag_scrolls_a_textarea :: proc(t: ^testing.T) {
 	caret, anchor := sk.selection(ui, sk.find(ui, "notes"))
 	testing.expect(t, caret > anchor) // and selected downward
 }
+
+// A textarea's one scrollbar leaves the corner to its resize grip: pressing
+// the grip resizes, pressing the bar above it scrolls.
+@(test)
+scrollbar_leaves_the_corner_to_the_resize_grip :: proc(t: ^testing.T) {
+	ui := new_ui(`textarea { width: 120px; height: 80px; line-height: 20px }`, {300, 300})
+	defer sk.destroy(ui)
+	ta := sk.mount(ui, sk.col(children = {sk.textarea("1\n2\n3\n4\n5\n6\n7\n8\n9\n10", id = "ta")}))
+	ta = sk.find(ui, "ta")
+	sk.update(ui)
+	r := sk.rect(ui, ta)
+	sk.pointer_move(ui, {r.x + 20, r.y + 20}) // hovering shows the bar
+	grip := [2]f32{r.x + r.w - 5, r.y + r.h - 5}
+	sk.pointer_down(ui, grip)
+	testing.expect_value(t, ui.resizing.node, ta.index)
+	sk.pointer_up(ui, grip)
+}
+
+// A fixed box inside a scroller is not clipped or scrolled by it, so the
+// wheel over it does not scroll that scroller.
+@(test)
+wheel_over_a_fixed_box_skips_the_scroller_it_sits_in :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#view { width: 100px; height: 100px; overflow: auto; flex-shrink: 0 }
+#tall { height: 400px; flex-shrink: 0 }
+#pop { position: fixed; left: 150px; top: 0; width: 50px; height: 50px }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "view", children = {sk.col(id = "tall"), sk.col(id = "pop")})}))
+	sk.update(ui)
+	testing.expect(t, !sk.pointer_wheel(ui, {170, 20}, {0, 50}))
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "view")), [2]f32{0, 0})
+	testing.expect(t, sk.pointer_wheel(ui, {20, 20}, {0, 50})) // over the scroller itself
+}

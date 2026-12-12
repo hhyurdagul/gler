@@ -143,6 +143,7 @@ grid_values_are_validated :: proc(t: ^testing.T) {
 		"grid-template-columns: repeat(auto-fill, 10px) repeat(auto-fit, 10px)",
 		"grid-template-columns: repeat(0, 10px)",
 		"grid-template-columns: subgrid",
+		"grid-template: \"a b\" / none",
 		"grid-template-areas: \"a b\" \"a\"",
 		"grid-template-areas: \"a b a\"",
 		"grid-row: 0",
@@ -288,4 +289,40 @@ grid_min_width_zero_shrinks_a_clipped_item_in_an_auto_track :: proc(t: ^testing.
 	small := build("min-width: 30px")
 	defer sk.destroy(small)
 	expect_rect(t, small, "c1", {0, 0, 100, 10})
+}
+
+// `1fr` is minmax(auto, 1fr): an item wider than its share keeps its
+// width and the other flexible track takes what is left.
+@(test)
+grid_fr_track_keeps_its_item_minimum :: proc(t: ^testing.T) {
+	ui := grid_ui("#g { width: 200px; grid-template-columns: 1fr 1fr } #c1 { width: 150px; height: 10px }", 2)
+	defer sk.destroy(ui)
+	expect_rect(t, ui, "c1", {0, 0, 150, 10})
+	expect_rect(t, ui, "c2", {150, 0, 50, 10})
+}
+
+// `span 2 name` runs to the second line of that name, from either edge.
+@(test)
+grid_named_span_counts_named_lines :: proc(t: ^testing.T) {
+	ui := grid_ui(
+		`#g { width: 250px; grid-template-columns: 50px [b] 50px 50px [b] 50px 50px; grid-auto-rows: 10px }
+#c1 { grid-column: 1 / span 2 b }
+#c2 { grid-column: span 1 b / 6; grid-row: 2 }`,
+		2,
+	)
+	defer sk.destroy(ui)
+	expect_rect(t, ui, "c1", {0, 0, 150, 10})
+	expect_rect(t, ui, "c2", {150, 10, 100, 10})
+}
+
+// auto-fit's collapsed tracks take no part in distributing the free space.
+@(test)
+grid_auto_fit_collapsed_tracks_do_not_split_free_space :: proc(t: ^testing.T) {
+	ui := grid_ui(
+		"#g { width: 400px; justify-content: space-between; grid-template-columns: repeat(auto-fit, 50px); grid-auto-rows: 10px }",
+		2,
+	)
+	defer sk.destroy(ui)
+	expect_rect(t, ui, "c1", {0, 0, 50, 10})
+	expect_rect(t, ui, "c2", {350, 0, 50, 10})
 }

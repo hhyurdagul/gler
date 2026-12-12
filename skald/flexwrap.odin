@@ -58,7 +58,18 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		ui.nodes[c].rect.w = ui.nodes[c].fit[0]
+		// Its descendants' widths follow from that width (text wraps at
+		// them), as the width pass will lay them out.
+		arrange(ui, c, 0)
 		h := measure(ui, c, 1)
+		// A flex-basis or a percentage height resolves against the
+		// container's definite height.
+		ref := avail if definite else -1
+		basis, has_basis := box_size(cs, cs.flex_basis, 1, ref)
+		if !has_basis && cs.height.unit == .Percent do basis, has_basis = box_size(cs, cs.height, 1, ref)
+		if has_basis do h = max(basis, edge_sum(cs)[1])
+		if lo, ok := box_size(cs, cs.min_height, 1, ref); ok do h = max(h, lo)
+		if hi, ok := box_size(cs, cs.max_height, 1, ref); ok do h = min(h, max(hi, edge_sum(cs)[1]))
 		b, a := margins(cs, 1)
 		need := h + b + a
 		if !first && definite && used + s.gap[0] + need > avail + 0.01 {
@@ -78,6 +89,30 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	for w in widths do content += w
 	if len(widths) > 1 do content += s.gap[1] * f32(len(widths) - 1)
 	return
+}
+
+// A wrapping column's main length: its longest line (the lines were broken
+// at measure time, column_lines), not all its items end to end.
+@(private)
+column_length :: proc(ui: ^UI, i: u32) -> f32 {
+	s := &ui.nodes[i].style
+	sums := make([dynamic]f32, context.temp_allocator)
+	counts := make([dynamic]int, context.temp_allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None || out_of_flow(cs) do continue
+		line := int(ui.nodes[c].flex_line)
+		for len(sums) <= line {
+			append(&sums, 0)
+			append(&counts, 0)
+		}
+		b, a := margins(cs, 1)
+		sums[line] += ui.nodes[c].fit[1] + b + a
+		counts[line] += 1
+	}
+	longest: f32
+	for sum, line in sums do longest = max(longest, sum + s.gap[0] * f32(max(counts[line] - 1, 0)))
+	return longest
 }
 
 // A wrapping container's lines along its cross axis: each as large as its
@@ -123,6 +158,9 @@ line_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (sizes, mins: []f32) {
 @(private)
 arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if ui.nodes[c].style.display == .None do hide_subtree(ui, c, axis, origin)
+	}
 	sizes, _ := line_sizes(ui, i, axis)
 	n := len(sizes)
 	if n == 0 do return
@@ -161,12 +199,8 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	if s.wrap == .Wrap_Reverse do for k in 0 ..< n do pos[k] = origin + avail - (pos[k] - origin) - sizes[k]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
-		if cs.display == .None {
-			hide_subtree(ui, c, axis, origin)
-			continue
-		}
-		if out_of_flow(cs) do continue
+		if cs.display == .None || out_of_flow(cs) do continue
 		k := ui.nodes[c].flex_line
-		place_cross(ui, c, s, axis, pos[k], sizes[k])
+		place_cross(ui, c, s, axis, pos[k], sizes[k], avail) // % sizes are of the container, not the line
 	}
 }

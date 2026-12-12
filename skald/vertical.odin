@@ -129,7 +129,8 @@ to_physical :: proc(r: Rect, p: Rect, m: Writing_Mode) -> Rect {
 map_subtree :: proc(ui: ^UI, i: u32, p: Rect, m: Writing_Mode, root: bool) {
 	n := &ui.nodes[i]
 	if !root do n.rect = to_physical(n.rect, p, m)
-	n.text_size = {n.text_size.y, n.text_size.x}
+	// A display: none node was not laid out, so its text size is not logical.
+	if n.style.display != .None do n.text_size = {n.text_size.y, n.text_size.x}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do map_subtree(ui, c, p, m, false)
 }
 
@@ -140,6 +141,14 @@ measure_vertical :: proc(ui: ^UI, r: u32, axis: int) -> f32 {
 	if axis == 1 do return ui.nodes[r].fit[1] // from the width pass
 	layout_vertical(ui, r, false)
 	return ui.nodes[r].fit[0]
+}
+
+// The window's size in the axes layout works in: swapped while the window's
+// root lays its subtree out in logical coordinates (`:root { writing-mode:
+// vertical-rl }`), where an overlay centers or clamps against it.
+@(private)
+layout_window :: proc(ui: ^UI) -> [2]f32 {
+	return ui.size.yx if ui.vertical_inner == ui.root else ui.size
 }
 
 // The height of node `i`'s containing block (its parent's content box; an
@@ -447,6 +456,10 @@ remap_cmds :: proc(f: ^V_Frame, cmds: []Draw_Cmd) {
 			permute_sides(&d.border, sides, false)
 			permute_sides(&d.border_colors, sides, false)
 			permute_sides(&d.border_styles, sides, false)
+			// And each corner on the one it turns to (its radii swap x and y).
+			src := d.radii
+			turn := 3 if f.mode == .Sideways_Lr else 1
+			for k in 0 ..< 4 do d.radii[(k + turn) % 4] = {src[k].y, src[k].x}
 		case Draw_Polygon:
 			for &e in d.edges {
 				a, b := vmap(f, e[0] / s, e[1] / s), vmap(f, e[2] / s, e[3] / s)

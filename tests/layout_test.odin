@@ -223,3 +223,64 @@ layout_min_width_replaces_the_automatic_minimum_in_intrinsic_sizes :: proc(t: ^t
 	defer sk.destroy(big)
 	expect_rect(t, big, "a", {0, 0, 150, 10})
 }
+
+// A percentage max-width caps the automatic minimum size too: a wide child
+// does not hold its item open past the cap.
+@(test)
+percent_max_width_caps_the_automatic_minimum :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#row { flex-direction: row; width: 300px; align-items: flex-start }
+#a { max-width: 50% }
+#inner { width: 200px; height: 10px; flex-shrink: 0 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "row", children = {sk.col(id = "a", children = {sk.col(id = "inner")})}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 150)
+}
+
+// flex-basis sizes an auto item in the container's measure too.
+@(test)
+flex_basis_counts_when_the_container_sizes_to_its_content :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#wrap { align-items: flex-start }
+#row { flex-direction: row; gap: 10px; align-items: flex-start }
+.it { flex: 0 0 40px; height: 10px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "wrap", children = {sk.row(id = "row", children = {sk.col(class = "it"), sk.col(class = "it")})}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "row")).w, 90)
+}
+
+// In an rtl row the margins keep their physical sides.
+@(test)
+rtl_row_keeps_margins_on_their_sides :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#row { direction: rtl; width: 200px; align-items: flex-start }
+#a { width: 50px; height: 10px; margin-left: 10px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "wrap", children = {sk.row(id = "row", children = {sk.col(id = "a")})}))
+	sk.update(ui)
+	// The item sits at the right edge with its 10px left margin beside it.
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).x, 150)
+}
+
+// An rtl box starts its content at the right and scrolls leftward.
+@(test)
+rtl_overflow_scrolls :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#box { direction: rtl; flex-direction: row; width: 100px; height: 20px; overflow-x: auto; align-items: flex-start }
+.it { width: 80px; height: 10px; flex-shrink: 0 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "wrap", children = {sk.row(id = "box", children = {sk.col(id = "a", class = "it"), sk.col(id = "b", class = "it")})}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).x, 20) // first item at the right edge
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")).x, -60)
+	sk.scroll_to(ui, sk.find(ui, "box"), {1000, 0})
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "box")).x, 60)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")).x, 0)
+}
