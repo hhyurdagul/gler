@@ -165,7 +165,7 @@ walk_caches_destroy :: proc(ui: ^UI) {
 scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 	if .Undisplayed in ui.nodes[c].flags do return nil
 	// A tree changed since the last layout may hold removed nodes.
-	if .Layout in ui.dirty do return collect_layers(ui, c, context.temp_allocator)
+	if ui.dirty & {.Layout, .Layout_Nodes} != {} do return collect_layers(ui, c, context.temp_allocator)
 	lc := &ui.layer_cache
 	if lc.pruned != lc.gen {
 		// Contexts that went keep nothing.

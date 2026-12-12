@@ -585,7 +585,7 @@ row_index :: proc(ui: ^UI, i: u32, scale: f32) -> (kids: []u32, axis: int, state
 	if k < 0 do return
 	state = .Unknown
 	// A tree changed since the last layout may hold removed nodes.
-	if .Layout in ui.dirty do return
+	if ui.dirty & {.Layout, .Layout_Nodes} != {} do return
 	e := &ui.rows.index[k]
 	if !e.built || e.gen != ui.rows.gen {
 		e.built, e.gen, e.scale = true, ui.rows.gen, 0
