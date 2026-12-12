@@ -493,22 +493,29 @@ keep_used_edges :: proc(s: ^Style, padding, margin: [4]f32) {
 	s.padding, s.margin = padding, margin
 }
 
-// A container's in-flow order: by `order`, then tree order.
+// A container's in-flow order: by `order`, then tree order (one array;
+// sorted only when some child has an order).
 @(private)
 ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {
-	Keyed :: struct {
-		order: i32,
-		node:  u32,
-	}
-	kids := make([dynamic]Keyed, context.temp_allocator)
+	n := 0
 	reorder := false
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		append(&kids, Keyed{ui.nodes[c].style.order, c})
+		n += 1
 		reorder ||= ui.nodes[c].style.order != 0
 	}
-	if reorder do sort_by(kids[:], proc(a, b: Keyed) -> bool {return a.order < b.order})
-	out := make([]u32, len(kids), context.temp_allocator)
-	for k, j in kids do out[j] = k.node
+	out := make([]u32, n, context.temp_allocator)
+	k := 0
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		out[k] = c
+		k += 1
+	}
+	if reorder {
+		context.user_ptr = ui
+		sort_by(out, proc(a, b: u32) -> bool {
+			ui := (^UI)(context.user_ptr)
+			return ui.nodes[a].style.order < ui.nodes[b].style.order
+		})
+	}
 	return out
 }
 

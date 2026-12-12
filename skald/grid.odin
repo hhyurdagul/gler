@@ -1430,11 +1430,13 @@ sum_tracks :: proc(s: ^Style, axis: int, sizes: []f32, collapsed: []bool) -> f32
 arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
 	axes: [2]Grid_Axis
-	if axis == 0 {
+	if l := grid_list(ui, s.grid_template[0]); axis == 0 && l != nil && l.auto_at >= 0 {
+		// Columns repeat to fill the width: placed again at it.
 		axes = grid_place(ui, i, {avail, -1})
 		ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
 		ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
 	} else {
+		// Placement does not read the width: measuring placed the items.
 		axes = grid_axes(ui, i)
 	}
 	a := &axes[axis]
