@@ -439,6 +439,8 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 
 // An author's color font wins over the system's for an emoji, whichever the
 // system has; the keycap of a system color font is found through its ligature.
+// A fonts.conf of its own names the only font directory, so the machine's
+// emoji font (in /usr/share/fonts on most distributions) is not scanned.
 @(test)
 color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
@@ -446,7 +448,9 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	defer os.remove_all(root)
 	put_file(fmt.tprintf("%s/data/fonts/green.ttf", root), synthetic_cbdt_font(0x1F600, GREEN4))
 	put_file(fmt.tprintf("%s/data/fonts/keycap.ttf", root), keycap_font(GREEN4))
-	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = fmt.tprintf("%s/none", root)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	conf := fmt.tprintf("%s/fonts.conf", root)
+	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/data/fonts</dir></fontconfig>", root))
+	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
 	defer env_restore(saved)
 
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})

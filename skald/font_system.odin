@@ -44,9 +44,13 @@ sys_font_files :: proc(allocator := context.allocator) -> []string {
 		if env.data_home == "" && env.home != "" do env.data_home = strings.concatenate({env.home, "/.local/share"}, context.temp_allocator)
 		if env.config_home == "" && env.home != "" do env.config_home = strings.concatenate({env.home, "/.config"}, context.temp_allocator)
 		read_fontconfig(fontconfig_main(), env, &dirs, 0)
-		if env.data_home != "" do append(&dirs, strings.concatenate({env.data_home, "/fonts"}, context.temp_allocator))
-		if env.home != "" do append(&dirs, strings.concatenate({env.home, "/.fonts"}, context.temp_allocator))
-		append(&dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+		// As fontconfig does: its configuration names the directories. The
+		// usual ones only without a configuration (or one naming none).
+		if len(dirs) == 0 {
+			if env.data_home != "" do append(&dirs, strings.concatenate({env.data_home, "/fonts"}, context.temp_allocator))
+			if env.home != "" do append(&dirs, strings.concatenate({env.home, "/.fonts"}, context.temp_allocator))
+			append(&dirs, "/usr/share/fonts", "/usr/local/share/fonts")
+		}
 	}
 	out := make([dynamic]string, allocator)
 	seen := make(map[string]bool, context.temp_allocator)

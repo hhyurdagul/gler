@@ -37,7 +37,7 @@ OS calls outside `sys_*`. What runs where, as of today:
 | Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native in theory |
 | Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | **no**: `control_other.odin` has no socket, so `--headless` and `ctl` do not work (`run` and `Config.commands` do) |
 | Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
-| System-font fallback | fontconfig dirs, `/usr/share/fonts`, `~/.local/share/fonts` | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
+| System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
 
 Linux and the web are the supported platforms. macOS and Windows are
@@ -943,8 +943,11 @@ Linux and the BSDs read the files under fontconfig's `<dir>`s
 (from `FONTCONFIG_FILE`, searched in `FONTCONFIG_PATH`, else
 `/etc/fonts/fonts.conf`; following `<include>`s, `prefix="xdg"` counting
 from `XDG_DATA_HOME` for a `<dir>` and `XDG_CONFIG_HOME` for an `<include>`,
-XML comments skipped) and the usual directories, following symlinks to
-directories (a directory is walked once), macOS
+XML comments skipped), as fontconfig does only those; without a
+configuration (or one naming no directory) the usual ones
+(`XDG_DATA_HOME/fonts`, `~/.fonts`, `/usr/share/fonts`,
+`/usr/local/share/fonts`); symlinks to
+directories are followed (a directory is walked once); macOS
 `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`, Windows
 `%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each one's cmap is read
 once on the first missing character, ranked regular sans faces first and
