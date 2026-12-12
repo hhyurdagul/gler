@@ -56,6 +56,29 @@ text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
 	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip}
 }
 
+// A paragraph of spans: a text node whose text is its spans' (`span`,
+// `link`) in order, laid out and wrapped as one inline text (lines break
+// across them, on one baseline), each span in its own style.
+//
+//	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "") -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children)}
+}
+
+// A run of a paragraph's text (a child of a `para` or `text`) in its own
+// style: CSS selects it as `span`, its id and classes.
+span :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
+	return Desc{kind = .Span, id = id, class = class, text = text, tooltip = tooltip}
+}
+
+// A span that reports `on_click` (an enum value, as for `button`, with the
+// integer `data` readable as `ev.action.data`) when clicked, or when Enter
+// is pressed while it has focus. It is a tab stop, matches :hover, :active
+// and :focus-visible, and is a link to assistive technology.
+link :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
+	return Desc{kind = .Link, id = id, class = class, text = text, disabled = disabled, tooltip = tooltip, action = make_action(on_click, data)}
+}
+
 // A button that reports `on_click` (any enum value) when clicked, with the
 // integer `data` (an index, say) readable as `ev.action.data`.
 button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {

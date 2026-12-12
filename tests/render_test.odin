@@ -185,6 +185,56 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 }
 
+// Paragraphs of spans (runs.odin) draw the same on the GPU: span
+// backgrounds, borders and rounded corners, decorations of every style,
+// opacity, text shadows, a focused link's outline around each of its boxes
+// (it wraps), a right-to-left paragraph and a selection across spans.
+@(test)
+render_gpu_matches_cpu_spans :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #1b1d22 }
+#root { padding: 10px; gap: 10px; align-items: flex-start; font-size: 15px }
+#p { width: 220px; line-height: 1.6 }
+.code { font-size: 13px; background: #eef0f4; border: 1px solid #c9ccd3; border-radius: 4px; padding: 0 4px; margin: 0 2px }
+.b { font-weight: 700; text-decoration: line-through wavy #d03030 }
+.dot { text-decoration: underline dotted #3060d0; opacity: 0.6 }
+.dbl { text-decoration: overline double; text-shadow: 1px 2px 2px rgba(0, 0, 0, 0.5) }
+.big { font-size: 24px; color: #308040 }
+#r { direction: rtl; width: 220px }
+.pill { background: #ffe08a; border-radius: 8px; padding: 2px 6px }
+`, {280, 260})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.para(id = "p", children = {
+			sk.span("Call "), sk.span("render(ui)", class = "code"), sk.span(" with "), sk.span("bold", class = "b"),
+			sk.span(" and "), sk.span("dotted", class = "dot"), sk.span(" or "), sk.span("double", class = "dbl"),
+			sk.span(" BIG ", class = "big"), sk.link("a link that wraps to the next line", Msg.Inc, id = "l"),
+		}),
+		sk.para(id = "r", children = {sk.span("one "), sk.span("two", class = "pill"), sk.span(" three")}),
+	}))
+	sk.update(ui)
+	// A selection from the first span into the big one, then the link
+	// focused from the keyboard (:focus-visible: the UA outline).
+	p := sk.rect(ui, sk.find(ui, "p"))
+	sk.pointer_down(ui, {p.x + 2, p.y + 8})
+	sk.pointer_move(ui, {p.x + p.w - 10, p.y + 30})
+	sk.pointer_up(ui, {p.x + p.w - 10, p.y + 30})
+	sk.focus(ui, sk.find(ui, "l"))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	gpu, ok := sk.render_gpu(ui)
+	if !ok {
+		no_gpu(t, "render_gpu_matches_cpu_spans")
+		return
+	}
+	defer raster.destroy_canvas(&gpu)
+	testing.expect_value(t, gpu.w, cpu.w)
+	testing.expect_value(t, gpu.h, cpu.h)
+	if gpu.w != cpu.w || gpu.h != cpu.h do return
+	worst, at := worst_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+}
+
 // Pixels darker than mid grey (black text on white).
 @(private = "file")
 ink :: proc(c: ^raster.Canvas) -> int {

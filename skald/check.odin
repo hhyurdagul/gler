@@ -76,7 +76,9 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 		interactive := is_operable(ui, i) && !disabled
 
 		if interactive && visible {
-			center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
+			// A wrapped link's bounds hold other text: its first box is aimed at.
+			aim := v if !is_span(kind) else intersect(aim_rect(ui, i), Rect{0, 0, ui.size.x, ui.size.y})
+			center := to_screen(ui, i, {aim.x + aim.w / 2, aim.y + aim.h / 2})
 			// Nothing at all (0) is under a point outside the window: that is
 			// an Off_Window, not a cover.
 			if top := hit_test(ui, center); top != 0 {
@@ -88,11 +90,12 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 				}
 			}
 		}
-		if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
+		// A link in a sentence is as tall as its text (WCAG's inline exception).
+		if interactive && kind != .Link && (r.w < opts.min_target || r.h < opts.min_target) {
 			issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 		}
 		ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
-		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" && !ellipsized {
+		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && (ui.nodes[i].text != "" || has_spans(ui, i)) && !ellipsized {
 			c := input_content(ui, i)
 			need := frame_text_size(ui, i)
 			if need.x > c.w + 0.5 || need.y > c.h + 0.5 {

@@ -98,9 +98,9 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		a := strings.rune_count(text[:ui.nodes[i].anchor])
 		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	} else if i == ui.selected && ui.nodes[i].caret != ui.nodes[i].anchor {
-		text := ui.nodes[i].text
-		c := strings.rune_count(text[:ui.nodes[i].caret])
-		a := strings.rune_count(text[:ui.nodes[i].anchor])
+		text := content_text(ui, i) // a paragraph's spans' too
+		c := strings.rune_count(text[:min(int(ui.nodes[i].caret), len(text))])
+		a := strings.rune_count(text[:min(int(ui.nodes[i].anchor), len(text))])
 		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	}
 	info: string

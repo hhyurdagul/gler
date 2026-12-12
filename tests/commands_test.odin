@@ -136,6 +136,42 @@ control_socket_answers_commands :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 1)
 }
 
+// `tree` shows a paragraph's spans and links with their text; `click` on a
+// link activates it (on a plain span it presses the paragraph's text);
+// `expect` reads a span's text.
+@(test)
+commands_click_and_show_spans :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-spans-test-%d.sock", posix.getpid())
+	ui := sk.create({quiet = true, ignore_args = true, no_window = true, size = {300, 100}, control = path})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("0", id = "count"),
+		sk.para(id = "p", children = {sk.span("Read ", id = "s"), sk.span("this", class = "b"), sk.span(" or "), sk.link("count it", Msg.Inc, id = "l")}),
+	}))
+	client := Socket_Client {
+		path = path,
+		requests = {`tree #p`, `click #l`, `click #s`, `expect #l "count it"`, `focus #l`, `key enter`, `quit`},
+		replies = make([dynamic]string, runtime.heap_allocator()),
+	}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	n := counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+	r := client.replies[:]
+	testing.expect_value(t, len(r), 7)
+	if len(r) != 7 do return
+	testing.expectf(t, strings.contains(r[0], `text #p \"\"`) && strings.contains(r[0], `span #s \"Read \"`) && strings.contains(r[0], `span #p/span[1] .b \"this\"`) && strings.contains(r[0], `link #l \"count it\" action=Inc`), "tree: %s", r[0])
+	testing.expectf(t, strings.contains(r[1], `"result":"clicked"`) && strings.contains(r[1], `#count text \"0\" → \"1\"`), "click #l: %s", r[1])
+	testing.expectf(t, strings.contains(r[2], `"result":"clicked"`) && !strings.contains(r[2], `#count`), "click #s: %s", r[2])
+	testing.expectf(t, strings.has_prefix(r[3], `{"ok":true`), "expect #l: %s", r[3])
+	testing.expectf(t, strings.contains(r[5], `#count text \"1\" → \"2\"`), "key enter: %s", r[5])
+	testing.expect_value(t, n, 2)
+}
+
 // `perf`: the reply's shape, `perf reset` zeroing it, and its usage errors.
 // Times are wall clock: only their presence is checked.
 @(test)
@@ -346,7 +382,7 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 	} {
 		{"click #inc\nexpect #count 5\nclick #inc\n", 1, `check.txt:2: expect #count 5: #count shows "1", expected "5"`},
 		{"click #missing\n", 0, `check.txt:1: click #missing: no node matches '#missing'`},
-		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option, slider, radio-group, radio, tabs, tab-list, tab, tab-panel, dialog, tooltip, list)`},
+		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option, slider, radio-group, radio, tabs, tab-list, tab, tab-panel, dialog, tooltip, list, span, link)`},
 		{"frobnicate\n", 0, `check.txt:1: frobnicate: unknown command 'frobnicate' (send 'help' for the list)`},
 		{"click \"#inc\n", 0, `check.txt:1: click "#inc: unclosed quote`},
 		{"check\ncheck --target 100 #inc\n", 0, "check.txt:2: check --target 100 #inc: 1 usability problem:\n  small-target: #inc is 39x31, smaller than 100x100"},

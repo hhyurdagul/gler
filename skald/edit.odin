@@ -380,7 +380,7 @@ value_changed :: proc(ui: ^UI, i: u32, old: string) {
 select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	at := offset_at(ui, i, pos)
 	ui.caret_goal = -1
-	text := ui.nodes[i].text
+	text := content_text(ui, i) // a paragraph's: its spans' too
 	switch {
 	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All):
 		ui.nodes[i].anchor = 0
@@ -421,7 +421,7 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 // Text nodes whose text the mouse can select: `user-select` other than none.
 @(private)
 selectable :: proc(ui: ^UI, i: u32) -> bool {
-	return ui.nodes[i].kind == .Text && ui.nodes[i].text != "" && ui.nodes[i].style.user_select != .None
+	return ui.nodes[i].kind == .Text && (ui.nodes[i].text != "" || has_spans(ui, i)) && ui.nodes[i].style.user_select != .None
 }
 
 // Drops the text node selection, if any.
@@ -435,13 +435,15 @@ clear_text_selection :: proc(ui: ^UI) {
 	ui.dirty += {.Paint}
 }
 
-// The selected text of the selected text node, or "".
+// The selected text of the selected text node (temp-allocated across a
+// paragraph's spans), or "".
 @(private)
 selected_text :: proc(ui: ^UI) -> string {
 	i := ui.selected
 	if i == 0 do return ""
-	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
-	return ui.nodes[i].text[min(a, b):max(a, b)]
+	text := content_text(ui, i)
+	a, b := min(int(ui.nodes[i].anchor), len(text)), min(int(ui.nodes[i].caret), len(text))
+	return text[min(a, b):max(a, b)]
 }
 
 // --- geometry -------------------------------------------------------------------
@@ -569,11 +571,13 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 		if line_h > 0 do k = clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
 		if runs := node_runs(ui, i); runs != nil {
-			// The nearest caret in the node's own text as the line shows
-			// it; a line without it is before or after it.
+			// The nearest caret in the node's content (its own text, its
+			// spans) as the line shows it, in the piece under the point or
+			// nearest to it; a line without content is before or after it.
 			pieces, _ := run_pieces(ui, i, text, l, runs)
+			content := content_pieces(pieces, runs)
 			at = l.start
-			if p := own_piece(ui, i, pieces, runs); p != nil do at = p.lo + min(nearest_offset(ui, i, p.str, pos.x - p.x, l.justify, tab_from = p.tab), p.hi - p.lo)
+			if p := piece_at(ui, i, l, content, runs, pos.x); p != nil do at = p.lo + min(nearest_offset(ui, runs[p.run].node, p.str, pos.x - p.x, l.justify, tab_from = p.tab), p.hi - p.lo)
 			return value_offset(ui, i, max(min(at, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0))
 		}
 		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))
@@ -587,7 +591,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 @(private)
 value_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	at := at
-	value := ui.nodes[i].text
+	value := content_text(ui, i)
 	if i == ui.focused && ui.preedit != "" {
 		caret := int(ui.nodes[i].caret)
 		if at >= caret + len(ui.preedit) {

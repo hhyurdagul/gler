@@ -383,6 +383,18 @@ by its content or index instead. To reach any row, `scroll #log 5000`
 then select inside it (`click "#log .list-row:last-child button"`). The
 wheel and `pageup`/`pagedown` scroll it like any scroll container.
 
+### Spans and links
+
+A paragraph's spans and links show in `tree` under it, each with its text
+(`text #p ""`, then `span #s "Read "`, `link #l "count it" action=Open
+[x,y wxh]`; a span's rect bounds its boxes on the lines it is on). `click
+SEL` on a link presses the center of its first box that shows (a wrapped
+link's bounds hold other text) and reports its action; on a plain span it
+presses the paragraph's text (starting no action). `focus SEL` and `key
+enter` activate a link too; `expect SEL TEXT` reads a span's text. `check`
+does not report a link as a small target (it is as tall as its text, as
+WCAG's inline exception has it).
+
 ### Clickable boxes
 
 `sk.clickable(desc, on_click, data = 0, label = "")` makes a `col` or `row` act as a

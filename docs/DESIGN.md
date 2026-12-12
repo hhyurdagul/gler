@@ -291,12 +291,12 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Skald inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  `Tab_Panel` nodes Skald builds for it, `Dialog`, `Tooltip` (built by
-  Skald), `List`. CSS type selectors use the lowercase kind name, with `-`
+  Skald), `List`, `Span` and `Link` (runs of a paragraph's text, below).
+  CSS type selectors use the lowercase kind name, with `-`
   for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`, `radio_group`, `tabs`, `dialog`, `list`;
+  `slider`, `radio_group`, `tabs`, `dialog`, `list`, `para`, `span`, `link`;
   `mount`/`add` turn them into nodes and copy everything they need, so a
   Desc retains nothing. Until then it points at nothing in its maker's stack
   frame either: the constructors copy the slices they are given (`children`,
@@ -534,8 +534,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
   focus; `primary+c` copies it when no input takes the key. One selection at
-  a time, within one text node (no selection across nodes yet); pressing
-  anything else or changing the text drops it.
+  a time, within one text node (no selection across nodes yet): a
+  paragraph's runs across its spans (a press on a plain span selects in its
+  paragraph; offsets are in `content_text`); pressing anything else or
+  changing the text (a span's too) drops it.
 - **Scroll containers** (`overflow` not `visible`): layout places content as
   if unscrolled, then a pass clamps each `scroll` offset to the content's
   extent (the border boxes of everything whose nearest clipping box it is:
@@ -723,6 +725,25 @@ property: `docs/CSS.md`.
   highlights and hit testing share) and paints run by run
   (`paint_runs_line`); carets and selections offset by the ::before text
   (`gen_shift`).
+- Spans (inline formatting context, `runs.odin`): a text node's `span` and
+  `link` children are runs after its own text, generalizing the ::before /
+  ::after runs from three to N: `node_runs` lists before, own, each
+  displayed span, after (`Text_Run.node` names whose text each is), so
+  wrapping, measuring, the shared line box, painting and hit testing are
+  the same code; breaks fall anywhere in the paragraph's text, across span
+  boundaries. Spans are real nodes (styled, matched, focused, in `tree` and
+  the accessibility tree as links) but never boxes of the flow: measure and
+  arrange skip them, `span_style` resets what an inline box cannot have, and
+  they are never stacking contexts or layers. A span's text or style change
+  marks its paragraph (`mark_layout`), which alone wraps again; arrange
+  notes each paragraph it reaches (`UI.lay_paras`) and, once its lines are
+  laid out, `place_spans` sets each span's rect to the bounds of its boxes
+  (vertical text's mapped to the window), so CHECKED compares span rects
+  and ink like any node's. Hit testing goes to `span_at` inside a paragraph
+  (the span whose box on the line under the point spans it); `click` aims at
+  a span's first box. Paint draws a paragraph's lines piece by piece (each
+  span's box, then the selection's highlight over boxes, then text); a
+  span's own paint is only its outline around each box.
 - Cascade: `!important`, then specificity, then sheet order, then rule order.
   The built-in user-agent sheet (`skald:ua`) comes first.
 - The parser flattens nested rules (`&` becomes an `:is()` of the parent's

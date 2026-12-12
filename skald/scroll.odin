@@ -146,7 +146,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 	walk :: proc(ui: ^UI, i: u32, out: []Scroll_Extent, scope: []u32) {
 		cp := clip_parent(ui, i)
 		owner := scope[cp] if cp != 0 else 0
-		if owner != 0 && i != owner {
+		if owner != 0 && i != owner && !is_span(ui.nodes[i].kind) { // a span is part of its paragraph's text
 			r := ui.nodes[i].rect
 			m: [4]f32
 			if ui.nodes[i].parent == owner && !out_of_flow(&ui.nodes[i].style) do m = ui.nodes[i].style.margin
@@ -164,7 +164,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 		// Text that runs past its box (nowrap, a box sized smaller) is
 		// scrollable overflow too; fields scroll their text inside.
 		n := &ui.nodes[i]
-		if s := scope[i]; s != 0 && paints_text(n.kind) && !is_field(n.kind) && n.style.display != .None {
+		if s := scope[i]; s != 0 && paints_text(n.kind) && !is_field(n.kind) && !is_span(n.kind) && n.style.display != .None {
 			r := n.rect
 			s_ := &n.style
 			o := &out[s]
@@ -243,7 +243,8 @@ content_shift :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
 
 // The shift of node `i`'s child `c`: `flow` (content_shift) for one in the
 // flow; positioned ones move with their clip chain's (an ancestor of `c`,
-// shifted before it).
+// shifted before it); a paragraph's spans with its text (its own shift:
+// a text node's scroll offset does not move its text).
 @(private)
 child_shift :: #force_inline proc(ui: ^UI, i, c: u32, flow: [2]f32) -> [2]f32 {
 	child := flow
@@ -259,6 +260,8 @@ child_shift :: #force_inline proc(ui: ^UI, i, c: u32, flow: [2]f32) -> [2]f32 {
 		// however far the list has scrolled.
 		axis := list_axis(ui, i)
 		child[axis] = ui.nodes[i].scrolled[axis] + list_row_shift(ui, i)
+	} else if ui.nodes[i].kind == .Text && is_span(ui.nodes[c].kind) {
+		child = ui.nodes[i].scrolled
 	}
 	return child
 }
@@ -415,7 +418,7 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 @(private)
 overlays_stale :: proc(ui: ^UI) -> bool {
 	off :: proc(ui: ^UI, n: u32, axis: int, pos, size: f32) -> bool {
-		p, s := span(ui.nodes[n].rect, axis)
+		p, s := axis_span(ui.nodes[n].rect, axis)
 		return abs(p - pos) > 0.01 || abs(s - size) > 0.01
 	}
 	if d := ui.open_dropdown; d != 0 {

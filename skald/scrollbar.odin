@@ -172,7 +172,7 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	axis := textarea_axis(ui, i) if scroller == i else 1
 	box := padding_box(ui, scroller)
 	lp := to_local(ui, scroller, pos)
-	start, size := span(box, axis)
+	start, size := axis_span(box, axis)
 	over: f32
 	if lp[axis] < start do over = lp[axis] - start
 	if lp[axis] > start + size do over = lp[axis] - (start + size)

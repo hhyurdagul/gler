@@ -37,6 +37,7 @@ Role :: enum u8 {
 	Image,
 	Slider,
 	Tooltip,
+	Link,      // a link span in a paragraph (whose name holds its text too)
 }
 
 ROLE_NAMES := [Role]string {
@@ -61,6 +62,7 @@ ROLE_NAMES := [Role]string {
 	.Image        = "image",
 	.Slider       = "slider",
 	.Tooltip      = "tooltip",
+	.Link         = "link",
 }
 
 A11y_State :: enum u8 {
@@ -154,9 +156,11 @@ a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, out: ^[dynamic]Accessible, kids:
 		if parent >= 0 do append(&kids[parent], at)
 	}
 	// Generated runs are part of the node's name; generated boxes are
-	// labels (an empty one is left out).
+	// labels (an empty one is left out). A paragraph's spans are part of
+	// its name too; its links are children of their own.
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) && ui.nodes[c].text == "" do continue
+		if ui.nodes[c].kind == .Span do continue
 		a11y_walk(ui, c, at, out, kids)
 	}
 }
@@ -187,6 +191,8 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	case .Dialog:      return .Dialog
 	case .Tooltip:     return .Tooltip
 	case .List:        return .List
+	case .Link:        return .Link
+	case .Span:        return .Label
 	}
 	return .Group
 }
@@ -285,7 +291,7 @@ a11y_shown_text :: proc(ui: ^UI, i: u32) -> string {
 			return
 		}
 		if shows && !is_container(n.kind) && n.kind != .Image do add(b, field_text(ui, i))
-		for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, false, b)
+		for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_span(ui.nodes[c].kind) do collect(ui, c, false, b) // spans: in its text
 	}
 	b := strings.builder_make(context.temp_allocator)
 	collect(ui, i, true, &b)
@@ -318,7 +324,7 @@ a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	if focusable(ui, i) do out += {.Focus}
 	if a11y_disabled(ui, i) do return out // focus still reaches a disabled group's items
 	#partial switch n.kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option: out += {.Activate}
+	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option, .Link: out += {.Activate}
 	case .Dropdown:                                          out += {.Activate, .Expand, .Collapse}
 	case .Slider:                                            out += {.Increment, .Decrement}
 	case .Col, .Row:                                         if is_clickable_box(ui, i) do out += {.Activate}
@@ -355,7 +361,7 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 		if click(ui, node) == .Clicked do return true
 		// Covered or scrolled away: the keyboard does it.
 		if !focus(ui, node) do return false
-		key_down(ui, .Space)
+		key_down(ui, .Enter if ui.nodes[i].kind == .Link else .Space)
 		return true
 	case .Expand, .Collapse:
 		open := ui.open_dropdown == i

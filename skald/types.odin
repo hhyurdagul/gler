@@ -32,6 +32,8 @@ Kind :: enum u8 {
 	Dialog,      // a modal dialog: hidden until opened, then centered over the window
 	Tooltip,     // a node's tooltip, shown after the pointer rests on it (built by Skald)
 	List,        // a virtual list: nodes only for the rows in view
+	Span,        // a run of a paragraph's text in its own style (a text node's child; runs.odin)
+	Link,        // a span that reports an action when clicked or Enter is pressed on it
 }
 
 KIND_NAMES := [Kind]string {
@@ -57,6 +59,14 @@ KIND_NAMES := [Kind]string {
 	.Dialog      = "dialog",
 	.Tooltip     = "tooltip",
 	.List        = "list",
+	.Span        = "span",
+	.Link        = "link",
+}
+
+// Spans and links: inline runs of their paragraph's text (runs.odin).
+@(private)
+is_span :: #force_inline proc(k: Kind) -> bool {
+	return k == .Span || k == .Link
 }
 
 // Text fields: the user edits their text.
@@ -86,7 +96,7 @@ is_choice_group :: #force_inline proc(k: Kind) -> bool {
 // What a person operates: focusable, pressable, checked by `check`.
 @(private)
 is_control :: #force_inline proc(k: Kind) -> bool {
-	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider || k == .Radio || k == .Tab
+	return k == .Button || is_field(k) || is_checkable(k) || k == .Dropdown || k == .Slider || k == .Radio || k == .Tab || k == .Link
 }
 
 // A col or row made clickable (`clickable`): it acts as a button.
@@ -110,10 +120,10 @@ acts_as_button :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 }
 
 // Nodes whose `text` the tree shows (a field's value, a slider's value, a
-// group's chosen option).
+// group's chosen option). A span's text paints as part of its paragraph's.
 @(private)
 shows_text :: #force_inline proc(k: Kind) -> bool {
-	return k == .Text || k == .Button || is_field(k) || has_indicator(k) || k == .Dropdown || k == .Option || k == .Slider || k == .Tab || is_choice_group(k) || k == .Tooltip
+	return k == .Text || k == .Button || is_field(k) || has_indicator(k) || k == .Dropdown || k == .Option || k == .Slider || k == .Tab || is_choice_group(k) || k == .Tooltip || is_span(k)
 }
 
 // Nodes that draw their `text` as text (a slider's value and a group's

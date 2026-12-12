@@ -172,6 +172,7 @@ UI :: struct {
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
+	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
@@ -229,6 +230,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.batch = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
 	ui.lay_spans = make([dynamic][2]f32)
+	ui.lay_paras = make([dynamic]u32)
 	ui.lay_epoch = 1
 	ui.ink_nodes = make([dynamic]u32)
 	ui.lists = make(map[u32]List_State)
@@ -347,6 +349,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.batch)
 	delete(ui.lines)
 	delete(ui.lay_spans)
+	delete(ui.lay_paras)
 	delete(ui.ink_nodes)
 	delete(ui.modals)
 	delete(ui.lists)

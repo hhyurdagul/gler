@@ -71,10 +71,17 @@ lay_set :: #force_inline proc(ui: ^UI, i: u32, flags: Lay_Flags) {
 }
 
 // Node `i` lays out differently (`.Self`: its text, content or children;
-// `.Style`: its style): the next update lays out what that can change.
+// `.Style`: its style): the next update lays out what that can change. A
+// span's text and style are its paragraph's content: the paragraph is laid
+// out again (the span's own marks have its ink computed again).
 @(private)
 mark_layout :: proc(ui: ^UI, i: u32, flags := Lay_Flags{.Self}) {
-	lay_add(ui, i, flags)
+	if p := ui.nodes[i].parent; p != 0 && is_span(ui.nodes[i].kind) {
+		lay_set(ui, i, flags)
+		lay_add(ui, p, {.Self})
+	} else {
+		lay_add(ui, i, flags)
+	}
 	ui.dirty += {.Layout_Nodes}
 }
 
@@ -157,6 +164,9 @@ layout_passes :: proc(ui: ^UI) {
 	measure(ui, r, 1) // text wraps at the widths just arranged
 	ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
 	arrange(ui, r, 1, force)
+	// Spans go where their paragraphs' lines, now laid out, put them.
+	for p in ui.lay_paras do place_spans(ui, p)
+	clear(&ui.lay_paras)
 	for k in 1 ..< len(ui.nodes) do ui.nodes[k].box = ui.nodes[k].rect
 	scroll_pass(ui, r, {})
 	if ui.lay_all || len(ui.ink_nodes) > INK_NODES_MAX {
@@ -556,7 +566,7 @@ max_prop :: proc(s: ^Style, axis: int) -> Length {
 }
 
 @(private)
-span :: proc(r: Rect, axis: int) -> (pos, size: f32) {
+axis_span :: proc(r: Rect, axis: int) -> (pos, size: f32) {
 	if axis == 0 do return r.x, r.w
 	return r.y, r.h
 }
@@ -647,9 +657,10 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		}
 	} else {
 		content, min_content = measure_leaf(ui, i, axis)
-		// A leaf's children are out of the flow (a dropdown's popup).
+		// A leaf's children are out of the flow (a dropdown's popup); a
+		// paragraph's spans are part of its text.
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].style.display != .None do measure(ui, c, axis)
+			if ui.nodes[c].style.display != .None && !is_span(ui.nodes[c].kind) do measure(ui, c, axis)
 		}
 	}
 	edges := edge_sum(s)[axis]
@@ -827,6 +838,8 @@ Flex_Item :: struct {
 // placed against a containing block are placed again.
 @(private)
 arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
+	// Its spans are placed once its lines and box are (layout_passes).
+	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
 	if i != ui.vertical_inner && is_ortho_root(ui, i) {
 		ui.lay_ortho = true
 		// Its box is set; it lays out its subtree once its height is.
@@ -834,7 +847,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		return
 	}
 	s := &ui.nodes[i].style
-	pos, size := span(ui.nodes[i].rect, axis)
+	pos, size := axis_span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)
 	avail := max(0, size - edge_sum(s)[axis])
 	// The children's spans as the last layout left them, to tell which
@@ -842,7 +855,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	base := len(ui.lay_spans)
 	if !ui.lay_all {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			p, z := span(ui.nodes[c].rect, axis)
+			p, z := axis_span(ui.nodes[c].rect, axis)
 			append(&ui.lay_spans, [2]f32{p, z})
 		}
 	}
@@ -908,7 +921,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		k += 1
 		if ui.nodes[c].style.display == .None do continue
 		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
-		p, z := span(ui.nodes[c].rect, axis)
+		p, z := axis_span(ui.nodes[c].rect, axis)
 		moved := p != was[0] || z != was[1]
 		// A new width rewraps its text: its height is measured again (also
 		// when percentage paddings, resolved again, may change its content

@@ -122,7 +122,7 @@ cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	if s.cursor != .Auto do return s.cursor, s.cursor_image
 	if is_field(ui.nodes[i].kind) && .Disabled not_in ui.nodes[i].flags do return .Text, s.cursor_image
 	if b := clickable_box_of(ui, i); b != 0 do return .Default if .Disabled in ui.nodes[b].flags else .Pointer, s.cursor_image
-	if selectable(ui, i) do return .Text, s.cursor_image
+	if selectable(ui, text_owner(ui, i)) do return .Text, s.cursor_image // a span: its paragraph's text
 	return .Default, s.cursor_image
 }
 

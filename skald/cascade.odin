@@ -104,6 +104,10 @@ tooltip {
 /* Virtual lists (list.odin): a scroll container whose rows Skald places. */
 list { overflow: auto; }
 .list-row { align-items: center; }
+/* Links (runs.odin): spans that report an action, a tab stop each. */
+link { color: #2f6fed; text-decoration: underline; cursor: pointer; }
+link:disabled { opacity: 0.5; cursor: default; }
+link:focus-visible { outline: 2px solid #2f6fed; outline-offset: 1px; border-radius: 2px; }
 /* Sliders (slider.odin): 24px tall with the thumb, a comfortable target. */
 slider { width: 160px; padding: 4px 0; }
 slider:disabled { opacity: 0.5; }
@@ -1121,6 +1125,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		}
 	}
 	n := &ui.nodes[i]
+	if is_span(n.kind) do span_style(&style) // what does not apply to an inline box
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if !same_layout(ui, &n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was

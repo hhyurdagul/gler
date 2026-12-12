@@ -76,7 +76,7 @@ async function runSkald(wasm, options = {}) {
 	// ARIA roles by Skald's Role (a11y.odin, same order).
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
-		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip",
+		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 	];
 	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
 		OPTION = 11, TAB = 13, SLIDER = 19;

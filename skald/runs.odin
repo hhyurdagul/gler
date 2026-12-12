@@ -14,8 +14,15 @@ import raster "raster"
 // padding and borders do not move lines). Lines are as tall as the tallest
 // run's line box, aligned on one baseline. In a right-to-left paragraph the
 // boxes show right to left, each whole (bidi reorders text within a run, not
-// across runs). The node's caret and selection stay in its own text
+// across runs). The node's caret and selection stay in its content
 // (offsets shift by the ::before text).
+//
+// A text node's spans (`span`, `link`: nodes of their own, its children)
+// are runs the same way, after its own text: its content is its own text
+// and then each displayed span's (`content_text`), one inline formatting
+// context. Layout gives each span the bounds of its boxes on the lines it
+// is on (`place_spans`), hit testing finds the span under a point
+// (`span_at`), and its selection runs across them.
 
 @(private)
 Text_Run :: struct {
@@ -23,18 +30,68 @@ Text_Run :: struct {
 	style:       ^Style,
 	face:        int,
 	lead, trail: f32, // inline-start and inline-end margin, border and padding, px
+	node:        u32, // the node whose text it is: the text node, a span; 0 for ::before/::after
 }
 
 @(private)
 has_runs :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 	g := ui.nodes[i].gen_inline
-	return g[0] || g[1]
+	return g[0] || g[1] || has_spans(ui, i)
 }
 
-// Where the node's own text starts in its displayed text.
+// Whether text node `i` holds spans (its children; a text node without
+// children answers at once).
+@(private)
+has_spans :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_span(ui.nodes[c].kind) do return true
+	return false
+}
+
+// Whether span `c` shows in its paragraph (`display: none` takes it out).
+@(private)
+span_shown :: #force_inline proc(ui: ^UI, c: u32) -> bool {
+	return is_span(ui.nodes[c].kind) && ui.nodes[c].style.display != .None
+}
+
+// The text node a press on node `i` selects in: a span's paragraph (a link
+// takes presses itself), else `i`.
+@(private)
+text_owner :: proc(ui: ^UI, i: u32) -> u32 {
+	return ui.nodes[i].parent if i != 0 && ui.nodes[i].kind == .Span else i
+}
+
+// Where the node's content starts in its displayed text.
 @(private)
 gen_shift :: proc(ui: ^UI, i: u32) -> int {
 	return len(ui.nodes[i].gen_text[0]) if ui.nodes[i].gen_inline[0] else 0
+}
+
+// A span's computed style without what does not apply to an inline box:
+// positioning, z-index, transforms, filters, clipping, masks, blending,
+// box shadows, border images, overflow, and percentage paddings and
+// margins (their px parts stay). Its opacity applies to its own text and
+// box (it is never a stacking context).
+@(private)
+span_style :: proc(s: ^Style) {
+	s.position, s.inset, s.has_z, s.z_index = .Static, {}, false, 0
+	s.transform, s.filter, s.backdrop_filter, s.clip_path, s.mask_image = 0, 0, 0, 0, 0
+	s.isolate, s.blend, s.will_change = false, .Normal, 0
+	s.shadows, s.border_image, s.overflow = 0, 0, {.Visible, .Visible}
+	if s.padding_pct != {} || s.margin_pct != {} {
+		s.padding_pct, s.margin_pct = {}, {}
+		s.padding, s.margin = s.edge_fixed[0], s.edge_fixed[1]
+	}
+}
+
+// The node's content, which its caret and selection offsets are in: its
+// text, then its displayed spans' (temp-allocated when it has spans).
+@(private)
+content_text :: proc(ui: ^UI, i: u32) -> string {
+	if !has_spans(ui, i) do return ui.nodes[i].text
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, ui.nodes[i].text)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if span_shown(ui, c) do strings.write_string(&b, ui.nodes[c].text)
+	return strings.to_string(b)
 }
 
 // The node's displayed text: its runs around `own` (temp-allocated), each
@@ -42,13 +99,17 @@ gen_shift :: proc(ui: ^UI, i: u32) -> int {
 @(private)
 run_text :: proc(ui: ^UI, i: u32, own: string) -> string {
 	n := &ui.nodes[i]
-	b, a := "", ""
-	if n.gen_inline[0] do b = transform_text(n.gen_text[0], pseudo_entry(ui, i, .Before).style.text_transform)
-	if n.gen_inline[1] do a = transform_text(n.gen_text[1], pseudo_entry(ui, i, .After).style.text_transform)
-	return strings.concatenate({b, own, a}, context.temp_allocator)
+	b := strings.builder_make(context.temp_allocator)
+	if n.gen_inline[0] do strings.write_string(&b, transform_text(n.gen_text[0], pseudo_entry(ui, i, .Before).style.text_transform))
+	strings.write_string(&b, own)
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if span_shown(ui, c) do strings.write_string(&b, transform_text(ui.nodes[c].text, ui.nodes[c].style.text_transform))
+	}
+	if n.gen_inline[1] do strings.write_string(&b, transform_text(n.gen_text[1], pseudo_entry(ui, i, .After).style.text_transform))
+	return strings.to_string(b)
 }
 
-// Node `i`'s runs in reading order, nil without generated runs.
+// Node `i`'s runs in reading order, nil without generated runs or spans.
 @(private)
 node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	if !has_runs(ui, i) do return nil
@@ -58,15 +119,23 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	sides := run_sides(ui, i)
 	start, end := sides[3], sides[1]
 	if n.style.text_dir == .Rtl do start, end = end, start
-	box :: proc(ui: ^UI, a, b: int, s: ^Style, start, end: int) -> Text_Run {
-		return {a, b, s, style_face(ui, s), s.margin[start] + s.border_width[start] + s.padding[start], s.margin[end] + s.border_width[end] + s.padding[end]}
+	box :: proc(ui: ^UI, a, b: int, s: ^Style, start, end: int, node: u32) -> Text_Run {
+		return {a, b, s, style_face(ui, s), s.margin[start] + s.border_width[start] + s.padding[start], s.margin[end] + s.border_width[end] + s.padding[end], node}
 	}
 	out := make([dynamic]Text_Run, 0, 3, context.temp_allocator)
-	b := len(n.gen_text[0]) if n.gen_inline[0] else 0
-	o := b + len(n.text)
-	if n.gen_inline[0] do append(&out, box(ui, 0, b, &pseudo_entry(ui, i, .Before).style, start, end))
-	append(&out, Text_Run{b, o, &ui.nodes[i].style, style_face(ui, &ui.nodes[i].style), 0, 0})
-	if n.gen_inline[1] do append(&out, box(ui, o, o + len(n.gen_text[1]), &pseudo_entry(ui, i, .After).style, start, end))
+	at := len(n.gen_text[0]) if n.gen_inline[0] else 0
+	if n.gen_inline[0] do append(&out, box(ui, 0, at, &pseudo_entry(ui, i, .Before).style, start, end, 0))
+	spans := has_spans(ui, i)
+	if !spans || n.text != "" {
+		append(&out, Text_Run{at, at + len(n.text), &ui.nodes[i].style, style_face(ui, &ui.nodes[i].style), 0, 0, i})
+		at += len(n.text)
+	}
+	if spans do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !span_shown(ui, c) do continue
+		append(&out, box(ui, at, at + len(ui.nodes[c].text), &ui.nodes[c].style, start, end, c))
+		at += len(ui.nodes[c].text)
+	}
+	if n.gen_inline[1] do append(&out, box(ui, at, at + len(n.gen_text[1]), &pseudo_entry(ui, i, .After).style, start, end, 0))
 	return out[:]
 }
 
@@ -244,23 +313,33 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 	return out[:], x - l.x
 }
 
+// What paint_runs_line paints of a line.
+@(private)
+Runs_Part :: enum u8 {
+	Boxes, // the inline boxes' backgrounds and borders
+	Text,  // the text, its shadows and decorations
+}
+
 // Line `l` of node `i` as `pieces` (run_pieces) of its `runs`: each box's
 // background and borders, then its text's shadows, decorations and glyphs
-// (in `color` instead of the runs' own when given; only the node's own run
-// then).
+// (in `color` instead of the runs' own when given; only its content's runs,
+// its own text and its spans', then), or the `parts` asked. A span with
+// `visibility: hidden` paints nothing and keeps its room.
 @(private)
-paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil) {
+paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Text}) {
 	_, above := run_line_box(ui, i)
 	baseline := math.round(l.y * scale) + above * scale
 	own_only := color != nil
 	sides := run_sides(ui, i)
 	rtl := ui.nodes[i].style.text_dir == .Rtl
 	for pass in 0 ..< 2 {
+		if Runs_Part(pass) not_in parts do continue
 		for p in pieces {
 			r := runs[p.run]
 			s := r.style
-			own := s == &ui.nodes[i].style
-			if own_only && !own do continue
+			own := r.node == i
+			if own_only && r.node == 0 do continue
+			if s.visibility == .Hidden && !own do continue
 			face := &ui.fonts.faces[r.face]
 			size := s.font_size * scale
 			grun := style_run(ui, r.face, s)
@@ -290,7 +369,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 				}
 				continue
 			}
-			op := opacity * (1 if own_only || own else s.opacity)
+			op := opacity * (1 if own else s.opacity)
 			decos := text_decorations(ui, i, s)
 			if !own_only do paint_text_shadows(ui, s, r.face, grun, decos, p.str, x0 * scale, x1 * scale, baseline, scale, op, out)
 			if len(decos) > 0 && !own_only do paint_decorations(face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
@@ -300,12 +379,130 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 	}
 }
 
-// The piece of node `i`'s own text among `pieces`, nil when the line has
-// none.
+// The pieces of node `i`'s content among `pieces` (its own text's, its
+// spans'; not ::before or ::after), in reading order.
 @(private)
-own_piece :: proc(ui: ^UI, i: u32, pieces: []Run_Piece, runs: []Text_Run) -> ^Run_Piece {
-	for &p in pieces do if runs[p.run].style == &ui.nodes[i].style do return &p
-	return nil
+content_pieces :: proc(pieces: []Run_Piece, runs: []Text_Run) -> []Run_Piece {
+	out := make([dynamic]Run_Piece, 0, len(pieces), context.temp_allocator)
+	for p in pieces do if runs[p.run].node != 0 do append(&out, p)
+	return out[:]
+}
+
+// The piece of `pieces` (some of one line's pieces) nearest to logical x
+// `x`: the one whose box it is in, else the closest; nil for none.
+@(private)
+piece_at :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, x: f32) -> ^Run_Piece {
+	best: ^Run_Piece
+	best_d := max(f32)
+	_, above := run_line_box(ui, i)
+	for &p in pieces {
+		b := piece_box(ui, i, l, p, runs[p.run], above)
+		d := max(b.x - x, x - (b.x + b.w), 0)
+		if d < best_d do best, best_d = &p, d
+	}
+	return best
+}
+
+// The border box piece `p` of line `l` paints (paint_runs_line, at scale 1:
+// logical px in node `i`'s text frame; `above`: run_line_box's): its
+// content area, its font's ascent and descent about the baseline, with its
+// padding and borders; its inline-start and inline-end sides only where it
+// starts and ends.
+@(private)
+piece_box :: proc(ui: ^UI, i: u32, l: Text_Line, p: Run_Piece, r: Text_Run, above: f32) -> Rect {
+	s := r.style
+	sides := run_sides(ui, i)
+	rtl := ui.nodes[i].style.text_dir == .Rtl
+	face := &ui.fonts.faces[r.face]
+	pad, bw: [4]f32
+	for j in 0 ..< 4 do pad[j], bw[j] = s.padding[sides[j]], s.border_width[sides[j]]
+	left_shown, right_shown := p.ends if rtl else p.starts, p.starts if rtl else p.ends
+	if !left_shown do pad[3], bw[3] = 0, 0
+	if !right_shown do pad[1], bw[1] = 0, 0
+	baseline := math.round(l.y) + above
+	asc, desc := math.round(face.ascent * face.em_scale * s.font_size), math.round(-face.descent * face.em_scale * s.font_size)
+	left, right := p.x - pad[3] - bw[3], p.x + p.w + pad[1] + bw[1]
+	top, bottom := baseline - asc - pad[0] - bw[0], baseline + desc + pad[2] + bw[2]
+	return {left, top, right - left, bottom - top}
+}
+
+// A span's box on one line (span_boxes).
+@(private)
+Span_Box :: struct {
+	node: u32,
+	rect: Rect, // window coordinates, logical px
+}
+
+// The boxes of text node `i`'s spans, line by line in reading order, where
+// its rect puts them (vertical text's mapped to the window).
+@(private)
+span_boxes :: proc(ui: ^UI, i: u32) -> []Span_Box {
+	out := make([dynamic]Span_Box, context.temp_allocator)
+	runs := node_runs(ui, i)
+	if len(runs) == 0 do return out[:]
+	text := field_text(ui, i)
+	lines, _ := text_lines(ui, i)
+	f, vertical := frame_of(ui, i, 1)
+	_, above := run_line_box(ui, i)
+	for l in lines {
+		pieces, _ := run_pieces(ui, i, text, l, runs)
+		for p in pieces {
+			r := runs[p.run]
+			if r.node == 0 || r.node == i do continue
+			b := piece_box(ui, i, l, p, r, above)
+			if vertical do b = vmap_rect(&f, b)
+			append(&out, Span_Box{r.node, b})
+		}
+	}
+	return out[:]
+}
+
+// Sets the rects of text node `i`'s spans (layout, once the node's box and
+// lines are set): the bounds of each one's boxes. A span with none (not
+// displayed, or on lines line-clamp drops) gets an empty rect at the
+// content box's start.
+@(private)
+place_spans :: proc(ui: ^UI, i: u32) {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_span(ui.nodes[c].kind) do ui.nodes[c].rect.w = -1
+	for b in span_boxes(ui, i) {
+		r := &ui.nodes[b.node].rect
+		r^ = b.rect if r.w < 0 else union_rect(r^, b.rect)
+	}
+	s := &ui.nodes[i].style
+	at := ui.nodes[i].rect
+	at.x += s.border_width[3] + s.padding[3]
+	at.y += s.border_width[0] + s.padding[0]
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_span(ui.nodes[c].kind) && ui.nodes[c].rect.w < 0 do ui.nodes[c].rect = {at.x, at.y, 0, 0}
+	}
+}
+
+// The span of text node `i` at `p` (in `i`'s layout space): the one whose
+// box on the line at p's height spans p along the line; 0 for none, or
+// when that span does not take the pointer (`visibility: hidden`,
+// `pointer-events: none`): the node itself is hit there.
+@(private)
+span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
+	pos := p
+	if f, vertical := frame_of(ui, i, 1); vertical do pos = vunmap(&f, pos)
+	runs := node_runs(ui, i)
+	if len(runs) == 0 do return 0
+	lines, line_h := text_lines(ui, i)
+	if line_h <= 0 || pos.y < lines[0].y do return 0
+	k := int(math.floor((pos.y - lines[0].y) / line_h))
+	if k >= len(lines) do return 0
+	l := lines[k]
+	pieces, _ := run_pieces(ui, i, field_text(ui, i), l, runs)
+	_, above := run_line_box(ui, i)
+	for q in pieces {
+		r := runs[q.run]
+		if r.node == 0 || r.node == i do continue
+		b := piece_box(ui, i, l, q, r, above)
+		if pos.x < b.x || pos.x >= b.x + b.w do continue
+		s := &ui.nodes[r.node].style
+		return r.node if s.visibility == .Visible && s.pointer_events == .Auto else 0
+	}
+	return 0
 }
 
 // The fallback faces a node's runs use (other than each run's own face),

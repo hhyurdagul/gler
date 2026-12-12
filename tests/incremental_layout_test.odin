@@ -90,12 +90,30 @@ Msg :: enum {
 	Go,
 }
 
+// A paragraph of 1 to 4 spans of random words (a link now and then).
+@(private = "file")
+span_para :: proc(r: ^Rng, class := "") -> sk.Desc {
+	kids := make([]sk.Desc, 1 + next(r, 4), context.temp_allocator)
+	for &k in kids do k = random_span(r)
+	return sk.para(class = class, children = kids)
+}
+
+@(private = "file")
+random_span :: proc(r: ^Rng) -> sk.Desc {
+	w := words(r, 1 + next(r, 5))
+	switch next(r, 4) {
+	case 0: return sk.link(w, Msg.Go)
+	case 1: return sk.span(w, class = CLASSES[next(r, len(CLASSES))])
+	}
+	return sk.span(strings.concatenate({w, " "}, context.temp_allocator))
+}
+
 @(private = "file")
 initial :: proc(r: ^Rng) -> sk.Desc {
 	cells := make([]sk.Desc, 6, context.temp_allocator)
 	for &c in cells do c = sk.text(words(r, 1 + next(r, 6)))
 	paras := make([]sk.Desc, 10, context.temp_allocator)
-	for &p in paras do p = sk.text(words(r, 4 + next(r, 30)))
+	for &p, k in paras do p = span_para(r) if k % 3 == 1 else sk.text(words(r, 4 + next(r, 30)))
 	items := make([]sk.Desc, 8, context.temp_allocator)
 	for &it, k in items do it = sk.row(class = "w1" if k % 2 == 0 else "", children = {sk.text(words(r, 2)), sk.button("+", Msg.Go)})
 	return sk.col(id = "page", children = {
@@ -106,7 +124,7 @@ initial :: proc(r: ^Rng) -> sk.Desc {
 		sk.col(class = "abs", children = {sk.text(words(r, 4))}),
 		sk.textarea(long_text(r), class = "h1"),
 		sk.list(30, 18, class = "scroll"),
-		sk.col(children = {sk.text(words(r, 8), class = "clamp"), sk.row(children = {sk.text(words(r, 5)), sk.text(words(r, 3))})}),
+		sk.col(children = {sk.text(words(r, 8), class = "clamp"), span_para(r, "clamp"), sk.row(children = {sk.text(words(r, 5)), span_para(r)})}),
 	})
 }
 
@@ -130,19 +148,22 @@ change :: proc(ui: ^sk.UI, r: ^Rng) {
 	kind := sk.node_kind(ui, n)
 	switch next(r, 11) {
 	case 0, 1:
-		if kind == .Text || kind == .Button do sk.set_text(ui, n, words(r, 1 + next(r, 12)))
+		if kind == .Text || kind == .Button || kind == .Span || kind == .Link do sk.set_text(ui, n, words(r, 1 + next(r, 12)))
 	case 2, 3:
 		c := CLASSES[next(r, len(CLASSES))]
 		sk.set_class(ui, n, c, !sk.has_class(ui, n, c))
 	case 4:
 		if kind == .Col || kind == .Row {
 			d: sk.Desc
-			switch next(r, 3) {
+			switch next(r, 4) {
 			case 0: d = sk.text(words(r, 1 + next(r, 10)))
 			case 1: d = sk.row(children = {sk.text(words(r, 2)), sk.text(words(r, 1))})
 			case 2: d = sk.col(class = CLASSES[next(r, len(CLASSES))], children = {sk.text(words(r, 3))})
+			case 3: d = span_para(r)
 			}
 			sk.add(ui, n, d)
+		} else if kind == .Text {
+			sk.add(ui, n, random_span(r)) // a text gains a span after its own text
 		}
 	case 5:
 		if len(nodes) > 12 do sk.remove(ui, n)
@@ -195,7 +216,15 @@ describe :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
 	text := sk.get_text(ui, n)
 	id := sk.node_id(ui, n)
 	#partial switch sk.node_kind(ui, n) {
-	case .Text:     return sk.text(text, id = id, class = class)
+	case .Text:
+		// Its spans after its own text.
+		d := sk.text(text, id = id, class = class)
+		kids := sk.children(ui, n)
+		d.children = make([]sk.Desc, len(kids), context.temp_allocator)
+		for c, k in kids do d.children[k] = describe(ui, c)
+		return d
+	case .Span:     return sk.span(text, id = id, class = class)
+	case .Link:     return sk.link(text, Msg.Go, id = id, class = class)
 	case .Button:   return sk.button(text, Msg.Go, id = id, class = class)
 	case .Input:    return sk.input(text, id = id, class = class)
 	case .Textarea: return sk.textarea(text, id = id, class = class)

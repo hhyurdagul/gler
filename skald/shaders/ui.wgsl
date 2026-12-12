@@ -72,11 +72,16 @@ fn vs_main(v: In) -> Out {
 	);
 	let m = mat2x2f(v.xf.xy, v.xf.zw);
 	let moved = any(v.xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(v.xlate.xy != vec2f(0.0));
-	// A transformed quad grows by a pixel for its edges' anti-aliasing ramp.
+	// A transformed quad grows by a pixel for its edges' anti-aliasing ramp;
+	// so does a box's (a fill or border, kinds 0 and 7) whose edges fall
+	// between pixel centers: the half-covered pixel past a fractional edge
+	// (a decoration starting mid-pixel) is drawn, as on the CPU.
 	var margin = 0.0;
 	let k = sqrt(abs(determinant(m)));
 	if (moved && k > 0.0) {
 		margin = 1.0 / k;
+	} else if (v.kind == 0u || v.kind == 7u) {
+		margin = 1.0;
 	}
 	let local = v.rect.xy - vec2f(margin) + corners[v.vi] * (v.rect.zw + vec2f(2.0 * margin));
 	let p = m * local + v.xlate.xy;

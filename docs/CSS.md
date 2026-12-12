@@ -523,6 +523,35 @@ row:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px }`).
 There is no default `:disabled` look. `cursor: auto` over it and its content
 shows `pointer` (a field inside keeps `text`).
 
+## Spans and links
+
+A paragraph (`sk.para`, or `sk.text` with children) shows its own text and
+then its `span` and `link` children's (`sk.span`, `sk.link`) as one inline
+text: lines break across span boundaries, every span sits on one baseline
+and a line is as tall as its tallest span's line box. Spans are nodes for
+selectors (`span.b`, `#p > span:first-child`, `link:hover`, `link:focus-visible`,
+`:disabled`) and inherit from their paragraph. What applies to a span: the
+font properties (`font-family`, `-size`, `-weight`, `-style`, `-stretch`,
+variants and features), `color`, `opacity` (its text and box only),
+`background-color`, `border-*` and `border-radius`, `padding` and `margin`
+(the inline sides take room where the span starts and ends; the block
+sides paint around its text without moving lines; percentages count 0),
+`text-decoration-*`, `text-shadow`, `letter-spacing`, `word-spacing`,
+`text-transform`, `visibility`, `pointer-events`, `cursor`, `outline` (around
+each of its boxes) and `display: none` (takes its text out). Everything
+else computes to its initial value (`position`, `z-index`, `transform`,
+`filter`, `backdrop-filter`, `clip-path`, `mask`, `mix-blend-mode`,
+`isolation`, `box-shadow`, `border-image`, `overflow`) or is read from the
+paragraph (`white-space`, `text-align`, `line-clamp`, `direction` for line
+order, wrapping); `vertical-align` is always `baseline`. Spans have no
+`::before`/`::after` (the paragraph's still show around them).
+
+The UA sheet styles links: `link { color: #2f6fed; text-decoration:
+underline; cursor: pointer }`, `link:disabled { opacity: 0.5; cursor:
+default }`, `link:focus-visible { outline: 2px solid #2f6fed; outline-offset:
+1px; border-radius: 2px }`. A plain span shows the text cursor where its
+paragraph's text is selectable.
+
 ## Tooltips
 
 A shown tooltip is a `tooltip` node, the window's last child. The UA sheet

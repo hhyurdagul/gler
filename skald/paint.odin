@@ -360,6 +360,17 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	// Nothing paints changes nodes: the style is read in place.
 	s := &ui.nodes[i].style
+	if is_span(ui.nodes[i].kind) {
+		// Its boxes and text paint with its paragraph's lines (runs.odin);
+		// its outline goes around each of its boxes, over the text.
+		if s.visibility == .Visible && s.outline_width > 0 {
+			for b in span_boxes(ui, ui.nodes[i].parent) do if b.node == i {
+				r := snap(scaled(b.rect, scale))
+				paint_outline(s, r, box_radii(ui, s, b.rect.w, b.rect.h) * scale, parent_opacity * s.opacity, scale, out)
+			}
+		}
+		return
+	}
 	// A transform applies to the box and everything in it.
 	parent_xf := ps.xf
 	if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
@@ -411,14 +422,15 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	mark := len(out)
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
-		if i == ui.selected do paint_text_selection(ui, i, s, opacity, scale, out)
+		// With runs, paint_text puts the highlight over their boxes.
+		if i == ui.selected && !has_runs(ui, i) do paint_text_selection(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if i == ui.selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	case .Input:
 		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
 	case .Textarea:
 		paint_textarea(ui, i, s, opacity, scale, out, ps)
-	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List:
+	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List, .Span, .Link:
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
@@ -453,15 +465,20 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 
 	// The outline goes around the border box, over the node's content, and
 	// follows its rounded corners.
-	if seen && s.outline_width > 0 && s.outline_color[3] > 0 {
-		w := max(1, math.floor(s.outline_width * scale))
-		grow := s.outline_offset * scale + w
-		ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
-		ring_radii: raster.Radii
-		for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow)
-		ls := line_style(s.outline_style)
-		append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
-	}
+	if seen do paint_outline(s, r, radii, opacity, scale, out)
+}
+
+// Style `s`'s outline around the box `r` with corners `radii` (physical px).
+@(private = "file")
+paint_outline :: proc(s: ^Style, r: Rect, radii: raster.Radii, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	if s.outline_width <= 0 || s.outline_color[3] == 0 do return
+	w := max(1, math.floor(s.outline_width * scale))
+	grow := s.outline_offset * scale + w
+	ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
+	ring_radii: raster.Radii
+	for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow)
+	ls := line_style(s.outline_style)
+	append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 }
 
 // What paint culls against: the clip in effect, or the window.
@@ -494,17 +511,17 @@ paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd
 			if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, ps) // layers paint on their own
 			n += 1
 		}
-		if state == .None && n >= ROW_INDEX_MIN do row_index_note(ui, i)
+		if state == .None && n >= ROW_INDEX_MIN && ui.nodes[i].kind != .Text do row_index_note(ui, i) // a paragraph's spans paint with it
 		return
 	}
 	view := paint_view(ui, ps, scale)
-	v0, vs := span(view, axis)
+	v0, vs := axis_span(view, axis)
 	v1 := v0 + vs
 	// The first kid not wholly before the view, then the first wholly past it.
 	lo, hi := 0, len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		p, s := span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		p, s := axis_span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
 		if p + s <= v0 {
 			lo = mid + 1
 		} else {
@@ -515,7 +532,7 @@ paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd
 	hi = len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		p, _ := span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		p, _ := axis_span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
 		if p >= v1 {
 			hi = mid
 		} else {
@@ -654,7 +671,7 @@ inks_in_order :: proc(ui: ^UI, kids: []u32, axis: int, scale: f32) -> bool {
 	for c, k in kids {
 		r := ui.nodes[c].ink
 		if scale > 0 do r = xf_bounds(raster.IDENTITY, scaled(r, scale))
-		p, s := span(r, axis)
+		p, s := axis_span(r, axis)
 		e := p + s
 		if k > 0 && !(p0 <= p && e0 <= e) do return false
 		p0, e0 = p, e
@@ -877,30 +894,38 @@ line_baseline :: proc(ui: ^UI, face: ^Font_Face, extra: []u16, size, top, lh: f3
 	return math.round(top) + math.floor((lh - ascent - descent) / 2) + ascent
 }
 
-// Highlight under the selected part of a text node or textarea, line by line.
+// Highlight under the selected part of a text node or textarea, line by line
+// (a node with runs: paint_runs_selection).
 @(private)
 paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	shift := gen_shift(ui, i) // the selection is in the node's own text
-	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
+	a, b := int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
 	lo, hi := min(a, b), max(a, b)
 	bg, _, _ := selection_colors(ui, i, s)
 	if lo == hi || bg[3] == 0 do return
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
-	runs := node_runs(ui, i)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
-		if runs != nil {
-			pieces, _ := run_pieces(ui, i, text, l, runs)
-			if p := own_piece(ui, i, pieces, runs); p != nil do for sp in text_spans(ui, i, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
-				append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
-			}
-			continue
-		}
 		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
 			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
+	}
+}
+
+// The highlight under the selected part of line `l` of selected node `i`
+// (displayed `text`) with `runs`: over the content's pieces (its own text,
+// its spans), between their boxes and their text (paint_text).
+@(private)
+paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, text: string, l: Text_Line, runs: []Text_Run, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	shift := gen_shift(ui, i) // the selection is in the node's content
+	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
+	from, to := max(min(a, b), l.start), min(max(a, b), l.end)
+	bg, _, _ := selection_colors(ui, i, s)
+	if from >= to || bg[3] == 0 do return
+	pieces, _ := run_pieces(ui, i, text, l, runs)
+	for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
+		append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 	}
 }
 
@@ -935,9 +960,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		if from >= to do continue
 		if runs != nil {
 			pieces, _ := run_pieces(ui, i, text, l, runs)
-			p := own_piece(ui, i, pieces, runs)
-			if p == nil do continue
-			for sp in text_spans(ui, i, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
+			for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
 				push_clip(out, ps, vclip(ui, snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, fg)
 				pop_clip(out, ps)
@@ -1023,12 +1046,19 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
 			overflows := !last && cut && l.width > room + 0.5
 			if runs != nil {
-				// Generated runs paint run by run (runs.odin).
+				// Generated runs and spans paint run by run (runs.odin); a
+				// selection's highlight goes over their boxes, under the text.
 				if pass == 0 do continue
 				pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 				dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 				for &p in pieces do p.x += dx
-				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
+				if i == ui.selected {
+					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
+					paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
+					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Text})
+				} else {
+					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
+				}
 				continue
 			}
 			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width

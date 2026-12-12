@@ -81,7 +81,8 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	// focus on the dropdown (the option acts on release).
 	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, target) do close_dropdown(ui)
 	if in_titlebar(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
-	if target != ui.selected do clear_text_selection(ui)
+	owner := text_owner(ui, target) // a span selects in its paragraph
+	if owner != ui.selected do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
 		set_focus(ui, target, false)
@@ -98,11 +99,11 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 		} else {
 			blur(ui)
 		}
-	case target != 0 && selectable(ui, target):
+	case owner != 0 && selectable(ui, owner):
 		blur(ui)
-		ui.selected = target
-		select_at(ui, target, pos, clicks)
-		ui.selecting = target
+		ui.selected = owner
+		select_at(ui, owner, pos, clicks)
+		ui.selecting = owner
 	case:
 		blur(ui)
 	}
@@ -183,6 +184,10 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		if .Disabled not_in ui.nodes[f].flags && ui.nodes[f].action.type != nil do emit_action(ui, f, key)
 		return
 	}
+	if f != 0 && ui.nodes[f].kind == .Link && mods == {} && key == .Enter {
+		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key)
+		return
+	}
 	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
 }
@@ -207,7 +212,7 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if
 // a scroll container hides it, then move, press, release at the center of its
-// visible part.
+// visible part (a span's: of its first box that shows).
 click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	i := index_of(ui, node, loc)
 	update(ui)
@@ -218,7 +223,7 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	// it, so the window cuts the box only when nothing transforms it, and the
 	// point it is clicked at is then checked on the screen.
 	window := Rect{0, 0, ui.size.x, ui.size.y}
-	v := clipped_rect(ui, i)
+	v := aim_rect(ui, i)
 	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
 	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
 	center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
@@ -238,11 +243,30 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 // clip_parent), not by the window: transforms may still bring it in.
 @(private)
 clipped_rect :: proc(ui: ^UI, i: u32) -> Rect {
-	r := ui.nodes[i].rect
+	return clip_by_ancestors(ui, i, ui.nodes[i].rect)
+}
+
+// Rect `r` of node `i` cut by `i`'s clipping ancestors.
+@(private = "file")
+clip_by_ancestors :: proc(ui: ^UI, i: u32, r: Rect) -> Rect {
+	r := r
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
 	}
 	return r
+}
+
+// What a click on node `i` aims at the center of: its clipped_rect, or a
+// span's first box that shows (a wrapped span's bounds hold other text).
+@(private)
+aim_rect :: proc(ui: ^UI, i: u32) -> Rect {
+	if !is_span(ui.nodes[i].kind) do return clipped_rect(ui, i)
+	for b in span_boxes(ui, ui.nodes[i].parent) {
+		if b.node != i do continue
+		v := clip_by_ancestors(ui, i, b.rect)
+		if v.w > 0 && v.h > 0 do return v
+	}
+	return {}
 }
 
 // The node drawn at window point `pos` (what a click there would press).
@@ -326,6 +350,15 @@ hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
 @(private = "file")
 hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), p) do return 0
+	if ui.nodes[i].kind == .Text && has_spans(ui, i) {
+		// A paragraph: its spans are parts of its lines (span_at), its other
+		// children boxes.
+		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+			if is_span(ui.nodes[c].kind) || misses_ink(ui, c, p) || is_layer(ui, c) do continue
+			if h := hit_node(ui, c, p); h != 0 do return h
+		}
+		return span_at(ui, i, p)
+	}
 	kids, axis, state := row_index(ui, i, 0)
 	if state != .Ordered {
 		n := 0
@@ -344,7 +377,7 @@ hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	lo, hi := 0, len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		s, l := span(ui.nodes[kids[mid]].ink, axis)
+		s, l := axis_span(ui.nodes[kids[mid]].ink, axis)
 		if q >= s + l {
 			lo = mid + 1
 		} else {
@@ -355,7 +388,7 @@ hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	hi = len(kids)
 	for lo < hi {
 		mid := (lo + hi) / 2
-		s, _ := span(ui.nodes[kids[mid]].ink, axis)
+		s, _ := axis_span(ui.nodes[kids[mid]].ink, axis)
 		if q < s {
 			hi = mid
 		} else {

@@ -89,10 +89,16 @@ is_layer :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 	return .Layer in ui.nodes[i].flags
 }
 
-// What node `i`'s style makes it: a stacking context, a layer, not displayed.
+// What node `i`'s style makes it: a stacking context, a layer, not
+// displayed. A span paints in its paragraph's lines: never a context or a
+// layer (its opacity applies to its own text and box).
 @(private = "file")
 stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 	s := &ui.nodes[i].style
+	if is_span(ui.nodes[i].kind) {
+		if s.display == .None do flags += {.Undisplayed}
+		return
+	}
 	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
 	if ctx do flags += {.Context}
 	if s.display == .None {
@@ -274,7 +280,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	if cb != 0 {
 		// The containing block's padding box along `axis`.
 		b := ui.nodes[cb].style.border_width
-		pos, size := span(ui.nodes[cb].rect, axis)
+		pos, size := axis_span(ui.nodes[cb].rect, axis)
 		before := b[3] if axis == 0 else b[0]
 		after := b[1] if axis == 0 else b[2]
 		cb_pos, cb_size = pos + before, max(0, size - before - after)
@@ -314,6 +320,6 @@ offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
 	end, has_end := resolve(s.inset[1] if axis == 0 else s.inset[2], ref)
 	d := start if has_start else (-end if has_end else 0)
 	if d == 0 do return
-	pos, size := span(ui.nodes[i].rect, axis)
+	pos, size := axis_span(ui.nodes[i].rect, axis)
 	set_span(&ui.nodes[i].rect, axis, pos + d, size)
 }

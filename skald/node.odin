@@ -190,7 +190,10 @@ remove_node :: proc(ui: ^UI, i: u32) {
 @(private)
 drop_subtree :: proc(ui: ^UI, i: u32) {
 	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
-	if p := ui.nodes[i].parent; p != 0 do mark_layout(ui, p)
+	if p := ui.nodes[i].parent; p != 0 {
+		mark_layout(ui, p)
+		if p == ui.selected && is_span(ui.nodes[i].kind) do clear_text_selection(ui) // its offsets are in the paragraph's text
+	}
 	detach(ui, i)
 	remove_subtree(ui, i)
 }
@@ -322,7 +325,8 @@ mark_above :: proc(ui: ^UI, i: u32) {
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ui.nodes[i].text == text do return
-	if i == ui.selected do clear_text_selection(ui)
+	// The selection's offsets are in its paragraph's text (a span's too).
+	if i == ui.selected || (is_span(ui.nodes[i].kind) && ui.nodes[i].parent == ui.selected) do clear_text_selection(ui)
 	was_empty := ui.nodes[i].text == ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
@@ -501,6 +505,10 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 
 @(private)
 build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
+	if is_span(desc.kind) {
+		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
+		if parent == ui.selected do clear_text_selection(ui) // its offsets are in the paragraph's text
+	}
 	i := alloc_node(ui, desc.kind)
 	if desc.id != "" {
 		if _, exists := ui.ids[desc.id]; exists do fmt.panicf("skald: duplicate node id %q", desc.id)
