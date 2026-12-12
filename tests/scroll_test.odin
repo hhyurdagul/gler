@@ -287,3 +287,144 @@ scroll_extent_counts_overflowing_text :: proc(t: ^testing.T) {
 	testing.expect(t, sk.scroll_to(ui, sk.find(ui, "view"), {1000, 0}))
 	testing.expect(t, sk.scroll_offset(ui, sk.find(ui, "view")).x > 100)
 }
+
+@(private = "file")
+Scroll_Rng :: struct {
+	s: u64,
+}
+
+@(private = "file")
+roll :: proc(r: ^Scroll_Rng, n: int) -> int {
+	r.s ~= r.s << 13
+	r.s ~= r.s >> 7
+	r.s ~= r.s << 17
+	return int(r.s % u64(n))
+}
+
+// Scrolling moves only the content of the containers that scrolled, from
+// where it was. After random wheel steps, programmatic and smooth scrolls
+// (several containers moving in one update), hovers and z-index changes, in
+// nested scrollers holding absolute boxes (some escaping to an outer
+// containing block), fixed boxes, layers above and below the flow and
+// fractional sizes, every box is where a full layout puts it and the same
+// nodes are hit. Checked builds also compare each incremental pass with the
+// whole one, the layers kept per context and the bisected flows with
+// computing them afresh.
+@(test)
+incremental_scroll_matches_full_layout :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#outer { height: 260px; width: 300px; overflow: auto; position: relative; flex-shrink: 0; scroll-behavior: smooth }
+.row { height: 37.3px; flex-shrink: 0; margin-bottom: 1.7px; background: #102030 }
+.inner { height: 90.5px; flex-shrink: 0; overflow: auto; scroll-behavior: smooth; background: #203040 }
+.rel { position: relative }
+.abs { position: absolute; top: 13.5px; left: 20.25px; width: 30px; height: 30px; background: #ff0000 }
+.fix { position: fixed; top: 7px; left: 320px; width: 20px; height: 20px; background: #00ff00 }
+.z { position: relative; z-index: 3; left: 3.5px }
+.zn { position: relative; z-index: -1 }
+.lift { z-index: 7 }
+.wide { width: 500.5px; height: 20px; flex-shrink: 0 }
+.tr { transform: translate(5px, 3px) }
+#side { position: absolute; left: 320px; top: 40px; width: 70px; height: 200px; overflow: auto }
+`, {400, 300})
+	defer sk.destroy(ui)
+	id := 0
+	next_id :: proc(id: ^int) -> string {
+		id^ += 1
+		return fmt.tprintf("n%d", id^)
+	}
+	items := make([dynamic]sk.Desc, context.temp_allocator)
+	for k in 0 ..< 48 {
+		switch {
+		case k % 7 == 0:
+			rows := make([]sk.Desc, 13, context.temp_allocator)
+			for &r, j in rows {
+				switch j {
+				case 1:
+					// In an inner scroller that is not positioned, an
+					// absolute box belongs to #outer and does not
+					// scroll with it.
+					r = sk.col(id = next_id(&id), class = "abs")
+				case 4:
+					r = sk.col(id = next_id(&id), class = "row rel", children = {sk.col(id = next_id(&id), class = "abs")})
+				case:
+					r = sk.col(id = next_id(&id), class = "row")
+				}
+			}
+			append(&items, sk.col(id = next_id(&id), class = "inner rel" if k % 14 == 0 else "inner", children = rows))
+		case k % 5 == 1:
+			append(&items, sk.col(id = next_id(&id), class = "row", children = {sk.col(id = next_id(&id), class = "abs")}))
+		case k % 9 == 2:
+			append(&items, sk.col(id = next_id(&id), class = "row", children = {sk.col(id = next_id(&id), class = "fix")}))
+		case k % 4 == 3:
+			append(&items, sk.col(id = next_id(&id), class = "row z"))
+		case k % 6 == 5:
+			append(&items, sk.col(id = next_id(&id), class = "row zn"))
+		case k % 11 == 4:
+			append(&items, sk.col(id = next_id(&id), class = "wide"))
+		case k % 13 == 6:
+			append(&items, sk.col(id = next_id(&id), class = "row tr", children = {sk.text("moved", id = next_id(&id))}))
+		case:
+			append(&items, sk.text(fmt.tprintf("row %d", k), id = next_id(&id), class = "row"))
+		}
+	}
+	side := make([]sk.Desc, 50, context.temp_allocator)
+	for &r in side do r = sk.col(id = next_id(&id), class = "row")
+	sk.mount(ui, sk.col(children = {sk.col(id = "outer", children = items[:]), sk.col(id = "side", children = side)}))
+	sk.update(ui)
+
+	scrollers := make([dynamic]sk.Node, context.temp_allocator)
+	append(&scrollers, sk.find(ui, "outer"), sk.find(ui, "side"))
+	for k in 1 ..= id {
+		n := sk.find(ui, fmt.tprintf("n%d", k))
+		if sk.has_class(ui, n, "inner") do append(&scrollers, n)
+	}
+	rects := make([]sk.Rect, id + 1, context.temp_allocator)
+	near :: proc(a, b: sk.Rect) -> bool {
+		d := [4]f32{a.x - b.x, a.y - b.y, a.w - b.w, a.h - b.h}
+		for v in d do if abs(v) > 0.01 do return false
+		return true
+	}
+	rng := Scroll_Rng{s = 0x9e3779b97f4a7c15}
+	DELTAS := [?]f32{-90, -40, -13.7, 25, 60, 120, 300}
+	for step in 0 ..< 160 {
+		switch roll(&rng, 6) {
+		case 0, 1:
+			pos := [2]f32{f32(roll(&rng, 400)), f32(roll(&rng, 300))}
+			delta := [2]f32{0, DELTAS[roll(&rng, len(DELTAS))]}
+			if roll(&rng, 4) == 0 do delta = {DELTAS[roll(&rng, len(DELTAS))], 0}
+			sk.pointer_wheel(ui, pos, delta)
+		case 2:
+			sk.scroll_to(ui, scrollers[roll(&rng, len(scrollers))], {f32(roll(&rng, 300)), f32(roll(&rng, 900)) + 0.37})
+			if roll(&rng, 2) == 0 do sk.scroll_to(ui, scrollers[roll(&rng, len(scrollers))], {0, f32(roll(&rng, 400))})
+		case 3:
+			sk.step_clock(ui, i64(40 + roll(&rng, 120)))
+		case 4:
+			sk.pointer_move(ui, {f32(roll(&rng, 400)), f32(roll(&rng, 300))})
+		case 5:
+			n := sk.find(ui, fmt.tprintf("n%d", 1 + roll(&rng, id)))
+			sk.set_class(ui, n, "lift", !sk.has_class(ui, n, "lift"))
+		}
+		sk.update(ui)
+		if step % 4 != 3 do continue
+		for k in 1 ..= id do rects[k] = sk.rect(ui, sk.find(ui, fmt.tprintf("n%d", k)))
+		probes: [16][2]f32
+		hits: [16]sk.Node
+		for &p, j in probes {
+			p = {f32(roll(&rng, 400)), f32(roll(&rng, 300))}
+			hits[j], _ = sk.node_at(ui, p)
+		}
+		// Two full layouts, back at the same size.
+		sk.set_window_size(ui, {401, 300})
+		sk.update(ui)
+		sk.set_window_size(ui, {400, 300})
+		sk.update(ui)
+		for k in 1 ..= id {
+			full := sk.rect(ui, sk.find(ui, fmt.tprintf("n%d", k)))
+			testing.expectf(t, near(rects[k], full), "step %d, n%d: %v after scrolling, %v after layout", step, k, rects[k], full)
+		}
+		for p, j in probes {
+			hit, _ := sk.node_at(ui, p)
+			testing.expectf(t, hit == hits[j], "step %d: %v hits %v after scrolling, %v after layout", step, p, hits[j], hit)
+		}
+	}
+}

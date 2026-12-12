@@ -320,20 +320,66 @@ hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
 }
 
 // Node `i`'s flow children at `p` in `i`'s space: a clipping box hides them
-// outside its (rounded) padding box.
+// outside its (rounded) padding box. A long run of them in order along an
+// axis (`row_index`) is searched by bisection for the ones whose ink spans
+// `p` along it.
 @(private = "file")
 hit_children :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	if clips(ui, i) && !inside_rounded(padding_box(ui, i), padding_radii(ui, i), p) do return 0
-	for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
-		// Its ink holds its box and its flow's: a point that lies outside it
-		// hits none of them. (Stated so that an ink which overflowed to
-		// infinity or NaN skips nothing, as paint's culling.)
-		ink := ui.nodes[c].ink
-		if p.x < ink.x || p.y < ink.y || p.x >= ink.x + ink.w || p.y >= ink.y + ink.h do continue
-		if is_layer(ui, c) do continue // hit as a layer
+	kids, axis, state := row_index(ui, i, 0)
+	if state != .Ordered {
+		n := 0
+		for c := ui.nodes[i].last_child; c != 0; c = ui.nodes[c].prev_sibling {
+			n += 1
+			if !misses_ink(ui, c, p) && !is_layer(ui, c) { // layers are hit as layers
+				if h := hit_node(ui, c, p); h != 0 do return h
+			}
+		}
+		if state == .None && n >= ROW_INDEX_MIN do row_index_note(ui, i)
+		return 0
+	}
+	// Past the last kid whose ink ends at or before `p`, before the first
+	// that starts after it.
+	q := p[axis]
+	lo, hi := 0, len(kids)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		s, l := span(ui.nodes[kids[mid]].ink, axis)
+		if q >= s + l {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	first := lo
+	hi = len(kids)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		s, _ := span(ui.nodes[kids[mid]].ink, axis)
+		if q < s {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	when CHECKED {
+		for c, k in kids do if k < first || k >= lo do assert(misses_ink(ui, c, p), "skald: bisection skipped a child that a point hits")
+	}
+	for k := lo - 1; k >= first; k -= 1 {
+		c := kids[k]
+		if misses_ink(ui, c, p) do continue
 		if h := hit_node(ui, c, p); h != 0 do return h
 	}
 	return 0
+}
+
+// Node `c`'s ink holds its box and its flow's: a point that lies outside it
+// hits none of them. (Stated so that an ink which overflowed to infinity or
+// NaN skips nothing, as paint's culling.)
+@(private = "file")
+misses_ink :: #force_inline proc(ui: ^UI, c: u32, p: [2]f32) -> bool {
+	ink := ui.nodes[c].ink
+	return p.x < ink.x || p.y < ink.y || p.x >= ink.x + ink.w || p.y >= ink.y + ink.h
 }
 
 // Node `i` and its flow at `p` in its parent's space (a transform maps it
@@ -393,20 +439,35 @@ hidden :: proc(ui: ^UI, i: u32) -> bool {
 }
 
 // Moves `flag` (Hover or Active) to `target` and its ancestors, like CSS.
-// Disabled nodes never become active.
+// Disabled nodes never become active. Only the nodes that hold it now (the
+// chain it was last moved to, `ui.state_chains`) can lose it.
 @(private)
 set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
-	for i in 1 ..< len(ui.nodes) {
-		if flag in ui.nodes[i].flags && !is_ancestor_or_self(ui, u32(i), target) {
-			ui.nodes[i].flags -= {flag}
-			restyle_flag(ui, u32(i), flag)
+	assert(flag == .Hover || flag == .Active)
+	chain := &ui.state_chains[0 if flag == .Hover else 1]
+	for n in chain {
+		// A node removed since holds no flags (another may have its index).
+		if flag in ui.nodes[n].flags && !is_ancestor_or_self(ui, n, target) {
+			ui.nodes[n].flags -= {flag}
+			restyle_flag(ui, n, flag)
 		}
 	}
+	clear(chain)
+	if chain.allocator.procedure == nil do chain^ = make([dynamic]u32, ui.allocator)
 	for n := target; n != 0; n = ui.nodes[n].parent {
 		if flag == .Active && .Disabled in ui.nodes[n].flags do continue
 		if flag not_in ui.nodes[n].flags {
 			ui.nodes[n].flags += {flag}
 			restyle_flag(ui, n, flag)
+		}
+		append(chain, n)
+	}
+	when CHECKED {
+		for i in 1 ..< len(ui.nodes) {
+			if flag not_in ui.nodes[i].flags do continue
+			held := false
+			for n in chain do held ||= n == u32(i)
+			assert(held, "skald: a node holds :hover or :active off the pointer's chain")
 		}
 	}
 	if flag == .Hover do tooltip_hover(ui, target)

@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -107,4 +108,82 @@ an_overflowed_ink_is_still_hit :: proc(t: ^testing.T) {
 	r := sk.rect(ui, sk.find(ui, "t"))
 	hit, ok := sk.node_at(ui, {r.x + 2, r.y + 2})
 	testing.expect(t, ok && hit == sk.find(ui, "t"), "the text is hit")
+}
+
+// Long flows of children in order (a column of rows, reversed or not, a
+// wrapping grid) are culled and hit by bisection; one out of order (`order`)
+// one by one.
+// Either way every row in view paints and is hit, as rows scroll, change
+// size, go, come, become layers or stop being displayed. (Checked builds
+// assert that each child bisection skips would have been culled, and that
+// the indexed children are the flow's.)
+@(test)
+long_flows_paint_and_hit_every_row_in_view :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { gap: 4px; padding: 3px }
+.flow { width: 120px; height: 230px; overflow: auto; flex-shrink: 0 }
+#rev { flex-direction: column-reverse }
+#mixed .r:nth-child(3n) { order: -1 }
+#grid { width: 150px; flex-direction: row; flex-wrap: wrap; align-content: flex-start }
+.r { height: 17.5px; width: 50px; flex-shrink: 0; background: #ff0000 }
+.r:nth-child(even) { background: #0000ff }
+.tall { height: 41px }
+.gone { display: none }
+.lay { position: relative; left: 60px }
+`, {600, 260})
+	defer sk.destroy(ui)
+	COUNT :: 90
+	flows := [?]string{"col", "rev", "grid", "mixed"}
+	descs: [len(flows)]sk.Desc
+	for f, k in flows {
+		rows := make([]sk.Desc, COUNT, context.temp_allocator)
+		for &r, j in rows do r = sk.col(id = fmt.tprintf("%s-%d", f, j), class = "r")
+		descs[k] = sk.col(id = f, class = "flow", children = rows)
+	}
+	sk.mount(ui, sk.row(id = "root", children = descs[:]))
+	sk.update(ui)
+
+	check :: proc(t: ^testing.T, ui: ^sk.UI, flows: []string, what: string) {
+		canvas := sk.render(ui)
+		defer raster.destroy_canvas(&canvas)
+		for f in flows {
+			view := sk.rect(ui, sk.find(ui, f))
+			seen := 0
+			for j in 0 ..< COUNT {
+				n, ok := sk.try_find(ui, fmt.tprintf("%s-%d", f, j))
+				if !ok || sk.has_class(ui, n, "gone") do continue
+				r := sk.rect(ui, n)
+				c := [2]f32{r.x + 10, r.y + r.h / 2}
+				if c.y < view.y + 1 || c.y >= view.y + view.h - 1 || c.x >= view.x + view.w do continue
+				seen += 1
+				hit, _ := sk.node_at(ui, c)
+				testing.expectf(t, hit == n, "%s: %s-%d at %v is not hit (%v is)", what, f, j, c, hit)
+				want := sk.computed_style(ui, n).background
+				testing.expectf(t, raster.pixel(&canvas, int(c.x), int(c.y)) == want, "%s: %s-%d does not paint at %v", what, f, j, c)
+			}
+			testing.expectf(t, seen > 4, "%s: %s shows rows", what, f)
+		}
+	}
+	check(t, ui, flows[:], "at first")
+	for f in flows {
+		sk.scroll_to(ui, sk.find(ui, f), {0, 700})
+		sk.update(ui)
+	}
+	check(t, ui, flows[:], "scrolled")
+	for f in flows {
+		sk.set_class(ui, sk.find(ui, fmt.tprintf("%s-%d", f, 50)), "lay", true)
+		sk.set_class(ui, sk.find(ui, fmt.tprintf("%s-%d", f, 51)), "gone", true)
+		sk.set_class(ui, sk.find(ui, fmt.tprintf("%s-%d", f, 53)), "tall", true)
+		sk.remove(ui, sk.find(ui, fmt.tprintf("%s-%d", f, 47)))
+		sk.add(ui, sk.find(ui, f), sk.col(id = fmt.tprintf("%s-x", f), class = "r"))
+		sk.update(ui)
+	}
+	check(t, ui, flows[:], "changed")
+	for f in flows {
+		sk.scroll_to(ui, sk.find(ui, f), {0, 640.25})
+		sk.update(ui)
+		v := sk.rect(ui, sk.find(ui, f))
+		sk.pointer_wheel(ui, {v.x + 20, v.y + 20}, {0, 37})
+	}
+	check(t, ui, flows[:], "scrolled again")
 }

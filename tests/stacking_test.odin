@@ -354,3 +354,53 @@ layer_in_rotated_clip_is_cut_to_the_turned_box :: proc(t: ^testing.T) {
 	n, _ = sk.node_at(ui, {106, 106})
 	testing.expect_value(t, sk.node_id(ui, n), "root")
 }
+
+// The layers a context stacks are kept between paints and hit tests: a
+// z-index changed by a style alone (no layout), a box that becomes a layer,
+// stops being displayed or comes back reorders them at once, for paint and
+// for hits alike.
+@(test)
+kept_layers_follow_z_index_and_display :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { width: 300px; height: 200px; background: #ffffff }
+.box { position: absolute; left: 50px; top: 50px; width: 100px; height: 100px }
+#a { background: #ff0000; z-index: 1 }
+#b { background: #0000ff; z-index: 2 }
+#c { width: 100px; height: 100px; margin-left: 50px; margin-top: 50px; background: #00ff00 }
+#a.up { z-index: 3 }
+.flat { position: static }
+.none { display: none }
+.lift { position: relative; z-index: 5 }
+`, {300, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "c"), sk.col(id = "a", class = "box"), sk.col(id = "b", class = "box")}))
+	sk.update(ui)
+	top :: proc(t: ^testing.T, ui: ^sk.UI, want: string, color: [3]u8, what: string) {
+		c := sk.render(ui)
+		defer raster.destroy_canvas(&c)
+		expect_pixel(t, &c, 100, 100, color, what)
+		n, ok := sk.node_at(ui, {100, 100})
+		testing.expectf(t, ok && sk.node_id(ui, n) == want, "%s: %s is hit, not %s", what, sk.node_id(ui, n), want)
+	}
+	top(t, ui, "b", {0, 0, 255}, "b over a")
+	a, b, c := sk.find(ui, "a"), sk.find(ui, "b"), sk.find(ui, "c")
+	sk.set_class(ui, a, "up", true)
+	sk.update(ui)
+	top(t, ui, "a", {255, 0, 0}, "a raised")
+	sk.set_class(ui, a, "none", true)
+	sk.update(ui)
+	top(t, ui, "b", {0, 0, 255}, "a hidden")
+	sk.set_class(ui, b, "flat", true)
+	sk.update(ui)
+	top(t, ui, "c", {0, 255, 0}, "b in the flow under c")
+	sk.set_class(ui, a, "none", false)
+	sk.update(ui)
+	top(t, ui, "a", {255, 0, 0}, "a back")
+	sk.set_class(ui, c, "lift", true)
+	sk.update(ui)
+	top(t, ui, "c", {0, 255, 0}, "c lifted over a")
+	sk.set_class(ui, a, "up", false)
+	sk.set_class(ui, c, "lift", false)
+	sk.update(ui)
+	top(t, ui, "a", {255, 0, 0}, "a over the flow")
+}

@@ -354,9 +354,7 @@ clip_cmd :: proc(c: Clip_State) -> Draw_Clip {
 paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, negatives: []u32 = nil) {
 	if ui.nodes[i].style.display == .None do return
 	// Nothing it or its flow paints can show: skip them.
-	ink := xf_bounds(ps.xf, scaled(ui.nodes[i].ink, scale))
-	view := ps.clips[len(ps.clips) - 1].rect if len(ps.clips) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
-	if ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y {
+	if outside_view(xf_bounds(ps.xf, scaled(ui.nodes[i].ink, scale)), paint_view(ui, ps, scale)) {
 		for l in negatives do paint_layer(ui, l, scale, out, ps)
 		return
 	}
@@ -448,9 +446,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	// A scroll container clips its children to its (rounded) padding box.
 	clipping := clips(ui, i) && ui.nodes[i].first_child != 0
 	if clipping do push_clip(out, ps, Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}, padding_radii(ui, i, scale))
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, ps) // layers paint on their own
-	}
+	if ui.nodes[i].first_child != 0 do paint_flow(ui, i, opacity, scale, out, ps)
 	if clipping do pop_clip(out, ps)
 	if seen && (clips(ui, i) || ui.nodes[i].kind == .Textarea) do paint_scrollbars(ui, i, opacity, scale, out)
 	if seen && resizable(ui, i) do paint_resizer(ui, i, opacity, scale, out)
@@ -466,6 +462,204 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		ls := line_style(s.outline_style)
 		append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 	}
+}
+
+// What paint culls against: the clip in effect, or the window.
+@(private = "file")
+paint_view :: #force_inline proc(ui: ^UI, ps: ^Paint_State, scale: f32) -> Rect {
+	return ps.clips[len(ps.clips) - 1].rect if len(ps.clips) > 0 else Rect{0, 0, ui.size.x * scale, ui.size.y * scale}
+}
+
+// Whether `ink` lies wholly past an edge of `view`. (Stated so that an ink
+// which overflowed to infinity or NaN is never culled.)
+@(private = "file")
+outside_view :: #force_inline proc(ink, view: Rect) -> bool {
+	return ink.x >= view.x + view.w || ink.y >= view.y + view.h || ink.x + ink.w <= view.x || ink.y + ink.h <= view.y
+}
+
+// Node `i`'s children in its flow (layers paint on their own). A long run of
+// them in order along an axis (`row_index`) paints only the ones that reach
+// the view along it, found by bisection: paint_node would cull each of the
+// others (wholly before or past the view along that axis) and draw nothing.
+@(private = "file")
+paint_flow :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
+	// Without a transform the scaled inks are what paint_node culls by.
+	kids: []u32
+	axis := 0
+	state := Row_State.Unknown
+	if ps.xf == raster.IDENTITY do kids, axis, state = row_index(ui, i, scale)
+	if state != .Ordered {
+		n := 0
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if !is_layer(ui, c) do paint_node(ui, c, opacity, scale, out, ps) // layers paint on their own
+			n += 1
+		}
+		if state == .None && n >= ROW_INDEX_MIN do row_index_note(ui, i)
+		return
+	}
+	view := paint_view(ui, ps, scale)
+	v0, vs := span(view, axis)
+	v1 := v0 + vs
+	// The first kid not wholly before the view, then the first wholly past it.
+	lo, hi := 0, len(kids)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		p, s := span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		if p + s <= v0 {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	first := lo
+	hi = len(kids)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		p, _ := span(xf_bounds(ps.xf, scaled(ui.nodes[kids[mid]].ink, scale)), axis)
+		if p >= v1 {
+			hi = mid
+		} else {
+			lo = mid + 1
+		}
+	}
+	when CHECKED {
+		for c, k in kids do if k < first || k >= lo do assert(outside_view(xf_bounds(ps.xf, scaled(ui.nodes[c].ink, scale)), view), "skald: bisection skipped a child that paints")
+	}
+	for c in kids[first:lo] do paint_node(ui, c, opacity, scale, out, ps)
+}
+
+// Boxes with at least this many children have them indexed for culling.
+@(private)
+ROW_INDEX_MIN :: 32
+
+// The most boxes indexed at once.
+@(private)
+ROW_INDEX_MAX :: 64
+
+// A box's children that paint and hit in its flow (neither layers nor
+// `display: none`), in tree order, for culling by bisection: built from the
+// tree and the inks of `gen` and valid until they change.
+@(private)
+Row_Index :: struct {
+	gen:    u64,
+	built:  bool,
+	kids:   [dynamic]u32,
+	axis:   int,  // the axis their inks are in order along (both edges), -1 none
+	scale:  f32,  // the paint scale `scaled` was found at, 0 = not yet
+	scaled: bool, // they are in order there too, as paint scales them
+}
+
+@(private)
+Row_Indexes :: struct {
+	gen:   u64, // bumped whenever an ink, the tree or a node's stacking flags change
+	nodes: [dynamic]u32, // the boxes indexed
+	index: [dynamic]Row_Index,
+}
+
+@(private)
+Row_State :: enum u8 {
+	None,    // the box is not indexed
+	Unknown, // indexed, but its children cannot be bisected now
+	Ordered,
+}
+
+@(private)
+rows_destroy :: proc(ui: ^UI) {
+	for &e in ui.rows.index do delete(e.kids)
+	delete(ui.rows.index)
+	delete(ui.rows.nodes)
+}
+
+// Box `i`'s indexed children and the axis they are in order along, when
+// bisecting them is exact: their inks' edges in order as hit testing reads
+// them (`scale` 0), or as paint scales them.
+@(private)
+row_index :: proc(ui: ^UI, i: u32, scale: f32) -> (kids: []u32, axis: int, state: Row_State) {
+	if len(ui.rows.nodes) == 0 do return
+	k := -1
+	for n, j in ui.rows.nodes {
+		if n != i do continue
+		k = j
+		break
+	}
+	if k < 0 do return
+	state = .Unknown
+	// A tree changed since the last layout may hold removed nodes.
+	if .Layout in ui.dirty do return
+	e := &ui.rows.index[k]
+	if !e.built || e.gen != ui.rows.gen {
+		e.built, e.gen, e.scale = true, ui.rows.gen, 0
+		clear(&e.kids)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].flags & {.Layer, .Undisplayed} == {} do append(&e.kids, c)
+		}
+		if len(e.kids) < ROW_INDEX_MIN {
+			delete(e.kids)
+			unordered_remove(&ui.rows.index, k)
+			unordered_remove(&ui.rows.nodes, k)
+			return nil, 0, .None
+		}
+		e.axis = -1
+		for a in ([2]int{1, 0}) {
+			if !inks_in_order(ui, e.kids[:], a, 0) do continue
+			e.axis = a
+			break
+		}
+	}
+	if e.axis < 0 do return
+	if scale > 0 && e.scale != scale {
+		e.scale = scale
+		e.scaled = inks_in_order(ui, e.kids[:], e.axis, scale)
+	}
+	if scale > 0 && !e.scaled do return
+	when CHECKED {
+		n := 0
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].flags & {.Layer, .Undisplayed} != {} do continue
+			assert(n < len(e.kids) && e.kids[n] == c, "skald: a box's indexed children differ from its flow")
+			n += 1
+		}
+		assert(n == len(e.kids), "skald: a box's indexed children differ from its flow")
+	}
+	return e.kids[:], e.axis, .Ordered
+}
+
+// Box `i` has many children: the next paint or hit test indexes them.
+@(private)
+row_index_note :: proc(ui: ^UI, i: u32) {
+	if len(ui.rows.nodes) >= ROW_INDEX_MAX {
+		// Room from boxes that went.
+		for k := len(ui.rows.nodes) - 1; k >= 0; k -= 1 {
+			if .Alive in ui.nodes[ui.rows.nodes[k]].flags do continue
+			delete(ui.rows.index[k].kids)
+			unordered_remove(&ui.rows.index, k)
+			unordered_remove(&ui.rows.nodes, k)
+		}
+		if len(ui.rows.nodes) >= ROW_INDEX_MAX do return
+	}
+	if ui.rows.nodes.allocator.procedure == nil {
+		ui.rows.nodes = make([dynamic]u32, ui.allocator)
+		ui.rows.index = make([dynamic]Row_Index, ui.allocator)
+	}
+	append(&ui.rows.nodes, i)
+	append(&ui.rows.index, Row_Index{kids = make([dynamic]u32, ui.allocator)})
+}
+
+// Whether the inks of `kids` start and end in order along `axis` (neither
+// edge goes back; a NaN is in no order), unscaled or at the paint `scale`,
+// computed as the culling tests compute them.
+@(private = "file")
+inks_in_order :: proc(ui: ^UI, kids: []u32, axis: int, scale: f32) -> bool {
+	p0, e0: f32
+	for c, k in kids {
+		r := ui.nodes[c].ink
+		if scale > 0 do r = xf_bounds(raster.IDENTITY, scaled(r, scale))
+		p, s := span(r, axis)
+		e := p + s
+		if k > 0 && !(p0 <= p && e0 <= e) do return false
+		p0, e0 = p, e
+	}
+	return true
 }
 
 // Whether node `i` has text to paint: its own, or generated runs (a

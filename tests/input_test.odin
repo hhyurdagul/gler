@@ -483,3 +483,35 @@ end_key_on_a_line_wrapped_at_a_space :: proc(t: ^testing.T) {
 	caret, _ := sk.selection(ui, area)
 	testing.expect_value(t, sk.get_text(ui, area)[caret:caret + 1], " ")
 }
+
+// :hover and :active leave every node the pointer left, also when the node
+// that was under it went away with the subtree it was in.
+@(test)
+hover_leaves_a_removed_subtree_and_its_ancestors :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.box { width: 100px; height: 40px; flex-shrink: 0; background: #000000 }
+.box:hover { background: #ff0000 }
+#outer:hover { color: #ff0000 }
+`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "outer", children = {sk.col(id = "wrap", children = {sk.col(id = "a", class = "box")}), sk.col(id = "b", class = "box")}))
+	sk.update(ui)
+	red :: [4]u8{255, 0, 0, 255}
+	ra := sk.rect(ui, sk.find(ui, "a"))
+	sk.pointer_move(ui, {ra.x + 5, ra.y + 5})
+	sk.pointer_down(ui, {ra.x + 5, ra.y + 5})
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).background, red)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "outer")).color, red)
+	sk.remove(ui, sk.find(ui, "wrap"))
+	sk.update(ui)
+	sk.pointer_up(ui, {250, 250})
+	sk.pointer_move(ui, {250, 250}) // over the window only
+	sk.update(ui)
+	testing.expect(t, sk.computed_style(ui, sk.find(ui, "outer")).color != red, "outer is no longer hovered")
+	rb := sk.rect(ui, sk.find(ui, "b"))
+	sk.pointer_move(ui, {rb.x + 5, rb.y + 5})
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "b")).background, red)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "outer")).color, red)
+}

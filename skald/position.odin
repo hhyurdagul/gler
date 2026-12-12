@@ -107,18 +107,112 @@ stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 // style is stored (a new node's, `finish_style`, generated content).
 @(private)
 stacking_sync :: proc(ui: ^UI, i: u32) {
-	ui.nodes[i].flags = ui.nodes[i].flags - STACKING_FLAGS + stacking_of(ui, i)
+	flags := ui.nodes[i].flags - STACKING_FLAGS + stacking_of(ui, i)
+	if flags == ui.nodes[i].flags do return
+	ui.nodes[i].flags = flags
+	// What some context stacks, and which children paint in a flow, may
+	// have changed with it.
+	stacking_changed(ui)
 }
 
 @(private = "file")
 STACKING_FLAGS :: Node_Flags{.Context, .Layer, .Undisplayed}
 
+// The layers each stacking context stacks, kept from one paint or hit test
+// to the next (`scope_layers`): what a context stacks changes only with the
+// tree (every change of it lays out again), a node's stacking flags
+// (`stacking_sync`) or a layer's z-index, which each use compares.
+@(private)
+Layer_Cache :: struct {
+	gen:     u64, // bumped when what any context stacks may have changed
+	pruned:  u64, // the gen entries of contexts that went were last dropped at
+	entries: map[u32]Layer_Entry,
+}
+
+@(private)
+Layer_Entry :: struct {
+	gen:    u64,
+	layers: [dynamic]u32, // in paint order
+	z:      [dynamic]i32, // each one's z-index when they were sorted
+}
+
+// The tree, or some node's stacking flags, changed: the layers of every
+// context and the flows indexed for culling are found again.
+@(private)
+stacking_changed :: proc(ui: ^UI) {
+	ui.layer_cache.gen += 1
+	ui.rows.gen += 1
+}
+
+// Frees what paint, hit testing and the scroll and pointer state keep
+// between updates.
+@(private)
+walk_caches_destroy :: proc(ui: ^UI) {
+	for _, &e in ui.layer_cache.entries {
+		delete(e.layers)
+		delete(e.z)
+	}
+	delete(ui.layer_cache.entries)
+	rows_destroy(ui)
+	delete(ui.rescrolled)
+	for c in ui.state_chains do delete(c)
+}
+
 // The layers context `c` stacks, in paint order (bottom first): by z-index,
 // then tree order. None when it is not displayed (the root: any other is
-// never asked).
+// never asked). Valid until the next update.
 @(private)
 scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
-	out := make([dynamic]u32, context.temp_allocator)
+	if .Undisplayed in ui.nodes[c].flags do return nil
+	// A tree changed since the last layout may hold removed nodes.
+	if .Layout in ui.dirty do return collect_layers(ui, c, context.temp_allocator)
+	lc := &ui.layer_cache
+	if lc.pruned != lc.gen {
+		// Contexts that went keep nothing.
+		lc.pruned = lc.gen
+		gone := make([dynamic]u32, context.temp_allocator)
+		for k in lc.entries do if !creates_context(ui, k) || .Alive not_in ui.nodes[k].flags do append(&gone, k)
+		for k in gone {
+			delete(lc.entries[k].layers)
+			delete(lc.entries[k].z)
+			delete_key(&lc.entries, k)
+		}
+	}
+	if lc.entries.allocator.procedure == nil do lc.entries = make(map[u32]Layer_Entry, ui.allocator)
+	_, e, _, _ := map_entry(&lc.entries, c)
+	fresh := e.gen == lc.gen && e.layers.allocator.procedure != nil
+	if fresh {
+		for l, k in e.layers {
+			if ui.nodes[l].style.z_index == e.z[k] do continue
+			fresh = false
+			break
+		}
+	}
+	if !fresh {
+		if e.layers.allocator.procedure == nil {
+			e.layers = make([dynamic]u32, ui.allocator)
+			e.z = make([dynamic]i32, ui.allocator)
+		}
+		found := collect_layers(ui, c, context.temp_allocator)
+		resize(&e.layers, len(found))
+		resize(&e.z, len(found))
+		copy(e.layers[:], found)
+		for l, k in found do e.z[k] = ui.nodes[l].style.z_index
+		e.gen = lc.gen
+	}
+	when CHECKED {
+		want := collect_layers(ui, c, context.temp_allocator)
+		ok := len(want) == len(e.layers)
+		for l, k in want do ok &&= e.layers[k] == l
+		assert(ok, "skald: a context's kept layers differ from what its tree stacks")
+	}
+	return e.layers[:]
+}
+
+// The layers context `c` stacks, found by walking its tree, sorted.
+@(private = "file")
+collect_layers :: proc(ui: ^UI, c: u32, allocator := context.allocator) -> []u32 {
+	out := make([dynamic]u32, allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
 		for k := ui.nodes[i].first_child; k != 0; k = ui.nodes[k].next_sibling {
 			flags := ui.nodes[k].flags
@@ -128,11 +222,8 @@ scope_layers :: proc(ui: ^UI, c: u32) -> []u32 {
 			if .Context not_in flags && ui.nodes[k].first_child != 0 do collect(ui, k, out)
 		}
 	}
-	if .Undisplayed in ui.nodes[c].flags do return nil
 	collect(ui, c, &out)
-	context.user_ptr = ui
-	sort_by(out[:], proc(a, b: u32) -> bool {
-		ui := (^UI)(context.user_ptr)
+	sort_by_ctx(out[:], ui, proc(ui: ^UI, a, b: u32) -> bool {
 		return ui.nodes[a].style.z_index < ui.nodes[b].style.z_index
 	})
 	return out[:]

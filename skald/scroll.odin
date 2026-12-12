@@ -228,29 +228,85 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 	ui.nodes[i].rect.x -= shift.x
 	ui.nodes[i].rect.y -= shift.y
 	ui.nodes[i].scrolled = shift
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		// Children in the flow move with this node's scroll; positioned ones
-		// with their clip chain's (already shifted: it is an ancestor).
-		child := shift + ui.nodes[i].scroll * scroll_sign(ui, i)
-		if out_of_flow(&ui.nodes[c].style) {
-			cp := clip_parent(ui, c)
-			child = ui.nodes[cp].scrolled + ui.nodes[cp].scroll * scroll_sign(ui, cp) if cp != 0 else {}
-		} else if .List_Row in ui.nodes[c].flags && ui.nodes[i].kind == .List {
-			// Rows sit relative to the first one built (arrange_list), so the
-			// scroll they move by is relative to it too: small numbers, exact
-			// however far the list has scrolled.
-			axis := list_axis(ui, i)
-			child[axis] = shift[axis] + list_row_shift(ui, i)
-		}
-		scroll_walk(ui, c, child, extents)
+	if c := ui.nodes[i].first_child; c != 0 {
+		flow := content_shift(ui, i)
+		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents)
 	}
 }
 
-// Only scroll offsets moved (`.Scroll`): puts every box back where arrange
-// left it, then shifts and culls again; measure and arrange never read
-// scroll offsets.
+// How far node `i`'s scroll moves the children in its flow: its own shift
+// (`scrolled`, set) and its offset.
+@(private)
+content_shift :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
+	return ui.nodes[i].scrolled + ui.nodes[i].scroll * scroll_sign(ui, i)
+}
+
+// The shift of node `i`'s child `c`: `flow` (content_shift) for one in the
+// flow; positioned ones move with their clip chain's (an ancestor of `c`,
+// shifted before it).
+@(private)
+child_shift :: #force_inline proc(ui: ^UI, i, c: u32, flow: [2]f32) -> [2]f32 {
+	child := flow
+	flags := ui.nodes[c].flags
+	// Only a layer (or a box not displayed) can be positioned: most boxes
+	// are answered from their flags, without reading their style.
+	if flags & {.Layer, .Undisplayed} != {} && out_of_flow(&ui.nodes[c].style) {
+		cp := clip_parent(ui, c)
+		child = content_shift(ui, cp) if cp != 0 else {}
+	} else if .List_Row in flags && ui.nodes[i].kind == .List {
+		// Rows sit relative to the first one built (arrange_list), so the
+		// scroll they move by is relative to it too: small numbers, exact
+		// however far the list has scrolled.
+		axis := list_axis(ui, i)
+		child[axis] = ui.nodes[i].scrolled[axis] + list_row_shift(ui, i)
+	}
+	return child
+}
+
+// The most scroll containers whose offsets moved that `rescroll` shifts the
+// content of one by one; past it, the whole tree is shifted again.
+@(private)
+RESCROLL_MAX :: 8
+
+// Node `i`'s scroll offset moved: the next update shifts its content.
+@(private)
+scroll_moved :: proc(ui: ^UI, i: u32) {
+	ui.dirty += {.Scroll, .Paint}
+	if len(ui.rescrolled) > RESCROLL_MAX do return // the whole tree goes again
+	for n in ui.rescrolled do if n == i do return
+	if ui.rescrolled.allocator.procedure == nil do ui.rescrolled = make([dynamic]u32, ui.allocator)
+	append(&ui.rescrolled, i)
+}
+
+// Only scroll offsets moved (`.Scroll`): measure and arrange never read
+// them, so the boxes inside each container that scrolled move from where
+// they are by how far their shift changed, and their ink is computed again
+// (`rescroll_subtree`). Rects come out as putting every box back where
+// arrange left it and shifting it again would make them (`rescroll_whole`,
+// which does that for the whole tree when too many containers moved; under
+// CHECKED, after each incremental pass, to compare).
 @(private)
 rescroll :: proc(ui: ^UI) {
+	whole := len(ui.rescrolled) == 0 || len(ui.rescrolled) > RESCROLL_MAX
+	for c in ui.rescrolled do whole ||= .Alive not_in ui.nodes[c].flags || !clips(ui, c)
+	if whole {
+		rescroll_whole(ui)
+	} else {
+		for c in ui.rescrolled do rescroll_subtree(ui, c)
+		// Ink a style moved without layout (rescroll_whole's pass did it).
+		if len(ui.ink_nodes) > 0 do ink_update(ui)
+		when CHECKED do rescroll_check(ui)
+	}
+	clear(&ui.rescrolled)
+	ui.rows.gen += 1 // inks moved
+	// A popup or tooltip placed from its anchor reads the scroll offsets.
+	if overlays_stale(ui) do relayout(ui)
+}
+
+// Puts every box back where arrange left it, then shifts and inks the whole
+// tree again.
+@(private)
+rescroll_whole :: proc(ui: ^UI) {
 	unscroll :: proc(ui: ^UI, i: u32) {
 		ui.nodes[i].rect.x += ui.nodes[i].scrolled.x
 		ui.nodes[i].rect.y += ui.nodes[i].scrolled.y
@@ -259,8 +315,80 @@ rescroll :: proc(ui: ^UI) {
 	unscroll(ui, ui.root)
 	scroll_pass(ui, ui.root, {})
 	ink_pass(ui, ui.root)
-	// A popup or tooltip placed from its anchor reads the scroll offsets.
-	if overlays_stale(ui) do relayout(ui)
+}
+
+// Scroll container `c`'s offset moved: its content's boxes move. Its own box
+// stays, and with it its ink (it clips its content) and its ancestors'.
+@(private)
+rescroll_subtree :: proc(ui: ^UI, c: u32) {
+	// As the whole pass, within the limits it found (layout did not move).
+	for axis in 0 ..< 2 do ui.nodes[c].scroll[axis] = clamp(ui.nodes[c].scroll[axis], 0, ui.nodes[c].scroll_max[axis])
+	// Ink is computed as `ink_pass` does: not below a `display: none` box.
+	shown := true
+	for a := c; a != 0; a = ui.nodes[a].parent do shown &&= ui.nodes[a].style.display != .None
+	flow := content_shift(ui, c)
+	for k := ui.nodes[c].first_child; k != 0; k = ui.nodes[k].next_sibling do shift_box(ui, k, child_shift(ui, c, k, flow), shown)
+}
+
+// Moves box `i` to `shift` and its subtree with it. A box whose shift stays
+// (a positioned box whose clip chain passes outside the container that
+// scrolled) keeps its subtree's too: nothing in it moves with that
+// container. Another container that scrolled inside is shifted on its own as
+// well.
+@(private = "file")
+shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
+	old := ui.nodes[i].scrolled
+	if old == shift do return
+	// The arithmetic of rescroll_whole: back where arrange left it, then shifted.
+	r := ui.nodes[i].rect
+	r.x += old.x
+	r.y += old.y
+	r.x -= shift.x
+	r.y -= shift.y
+	ui.nodes[i].rect = r
+	ui.nodes[i].scrolled = shift
+	if c := ui.nodes[i].first_child; c != 0 {
+		flow := content_shift(ui, i)
+		inner := shown && .Undisplayed not_in ui.nodes[i].flags
+		for ; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), inner)
+	}
+	if shown do ink_node(ui, i)
+}
+
+// Under CHECKED, after an incremental rescroll: the whole pass from the same
+// offsets puts every box where it is (within float rounding: shifting back
+// and forth rounds differently from shifting once), then what the
+// incremental pass left is put back, so checked builds go on as others do.
+@(private = "file")
+rescroll_check :: proc(ui: ^UI) {
+	Kept :: struct {
+		rect, ink:                    Rect,
+		scroll, scroll_max, scrolled: [2]f32,
+	}
+	n := len(ui.nodes)
+	kept := make([]Kept, n, context.temp_allocator)
+	for k in 1 ..< n {
+		kept[k] = {ui.nodes[k].rect, ui.nodes[k].ink, ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled}
+	}
+	rescroll_whole(ui)
+	near :: proc(a, b: f32) -> bool {
+		if transmute(u32)a == transmute(u32)b do return true
+		return abs(a - b) <= 1e-3 + 1e-5 * max(abs(a), abs(b)) // false for NaN, Inf against a number
+	}
+	for k in 1 ..< n {
+		if .Alive not_in ui.nodes[k].flags do continue
+		w := kept[k]
+		got := [?]f32{w.rect.x, w.rect.y, w.rect.w, w.rect.h, w.ink.x, w.ink.y, w.ink.w, w.ink.h, w.scroll.x, w.scroll.y, w.scroll_max.x, w.scroll_max.y, w.scrolled.x, w.scrolled.y}
+		r, ink := ui.nodes[k].rect, ui.nodes[k].ink
+		s, m, d := ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled
+		want := [?]f32{r.x, r.y, r.w, r.h, ink.x, ink.y, ink.w, ink.h, s.x, s.y, m.x, m.y, d.x, d.y}
+		for v, j in got do assert(near(v, want[j]), "skald: an incremental rescroll left a box other than the whole pass")
+	}
+	for k in 1 ..< n {
+		w := kept[k]
+		ui.nodes[k].rect, ui.nodes[k].ink = w.rect, w.ink
+		ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled = w.scroll, w.scroll_max, w.scrolled
+	}
 }
 
 // Layout, again once when a popup or tooltip was placed from scroll offsets
@@ -269,6 +397,8 @@ rescroll :: proc(ui: ^UI) {
 relayout :: proc(ui: ^UI) {
 	layout_tree(ui)
 	if overlays_stale(ui) do layout_tree(ui)
+	clear(&ui.rescrolled) // the scroll pass shifted everything
+	stacking_changed(ui) // the tree may have changed
 }
 
 // How far scrolling moves node `i`, as `scroll_pass` computes it from the
@@ -342,7 +472,7 @@ scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 			moved = true
 		}
 	}
-	if moved do ui.dirty += {.Scroll, .Paint}
+	if moved do scroll_moved(ui, i)
 	return moved
 }
 
@@ -435,7 +565,7 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 		} else if target != ui.nodes[a].scroll {
 			cancel_smooth(ui, a)
 			ui.nodes[a].scroll = target
-			ui.dirty += {.Scroll, .Paint}
+			scroll_moved(ui, a)
 			changed = true
 		}
 	}
@@ -509,7 +639,7 @@ scroll_programmatic :: proc(ui: ^UI, i: u32, to: [2]f32) -> bool {
 	if k >= 0 do unordered_remove(&ui.smooth, k)
 	if target == n.scroll do return false
 	n.scroll = target
-	ui.dirty += {.Scroll, .Paint}
+	scroll_moved(ui, i)
 	return true
 }
 
@@ -552,7 +682,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 		e := t * t * (3 - 2 * t)
 		if next := m.from + (m.to - m.from) * e; next != n.scroll {
 			n.scroll = next
-			ui.dirty += {.Scroll, .Paint}
+			scroll_moved(ui, m.node.index)
 		}
 		if t >= 1 do unordered_remove(&ui.smooth, k)
 	}

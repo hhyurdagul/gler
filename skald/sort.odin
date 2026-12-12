@@ -6,9 +6,11 @@ import "base:runtime"
 // The core's one sort: stable (equal elements keep their order), O(n log n)
 // comparisons and moves at worst. Runs of SORT_RUN elements are insertion
 // sorted, then merged in pairs through a buffer on the temp allocator (inputs
-// up to SORT_RUN need none). `sort_by` is the typed face; the work is done
-// once, on bytes, by `sort_bytes`, so an element type costs a small wrapper
-// rather than a sort of its own. `less` must be a strict weak order.
+// up to SORT_RUN need none). `sort_by` and `sort_by_ctx` (a `less` that reads
+// a value it is given, never `context.user_ptr`, which belongs to the app)
+// are the typed faces; the work is done once, on bytes, by `sort_bytes`, so
+// an element type costs a small wrapper rather than a sort of its own.
+// `less` must be a strict weak order.
 @(private)
 SORT_RUN :: 16
 
@@ -20,6 +22,20 @@ sort_by :: proc(data: []$E, less: proc(a, b: E) -> bool) {
 	if len(data) < 2 || size_of(E) == 0 do return
 	sort_bytes(raw_data(data), len(data), size_of(E), align_of(E), rawptr(less), proc(less: rawptr, a, b: rawptr) -> bool {
 		return (proc(a, b: E) -> bool)(less)((^E)(a)^, (^E)(b)^)
+	})
+}
+
+@(private)
+sort_by_ctx :: proc(data: []$E, ctx: $C, less: proc(ctx: C, a, b: E) -> bool) {
+	if len(data) < 2 || size_of(E) == 0 do return
+	Closure :: struct {
+		less: proc(ctx: C, a, b: E) -> bool,
+		ctx:  C,
+	}
+	cl := Closure{less, ctx}
+	sort_bytes(raw_data(data), len(data), size_of(E), align_of(E), &cl, proc(cl: rawptr, a, b: rawptr) -> bool {
+		c := (^Closure)(cl)
+		return c.less(c.ctx, (^E)(a)^, (^E)(b)^)
 	})
 }
 

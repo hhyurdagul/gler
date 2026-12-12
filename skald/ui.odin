@@ -153,6 +153,10 @@ UI :: struct {
 	last_timer:     Timer, // the id the last timer got
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
 	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin), rebuilt by layout
+	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
+	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
+	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
+	state_chains:   [2][dynamic]u32,  // the nodes holding :hover, :active (set_state_chain)
 
 	control:         Control,
 	pending:         [dynamic]Pending,
@@ -290,6 +294,7 @@ destroy :: proc(ui: ^UI) {
 	clip_destroy(ui)
 	cursor_destroy(ui)
 	grid_destroy(ui)
+	walk_caches_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
 	delete(ui.ids)
@@ -386,6 +391,7 @@ update_stages :: proc(ui: ^UI) {
 		perf_add(&ui.perf, stage, t)
 	} else if len(ui.ink_nodes) > 0 {
 		ink_update(ui)
+		ui.rows.gen += 1 // inks moved
 	}
 	ui.style_moved_layout = false
 	clear(&ui.ink_nodes)

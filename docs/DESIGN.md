@@ -103,9 +103,20 @@ Each stage runs only when it is dirty (`UI.dirty`):
   no recent frame asked for, least recently used first, never the last
   layout's working set.
 - **Scroll** alone (`.Scroll`: wheel, scrollbars, scroll-into-view, smooth
-  scrolls) skips measure and arrange, which never read offsets: `rescroll`
-  puts boxes back where arrange left them and reruns the scroll shifts and
-  ink. Virtual lists that scroll new rows into view still lay those out.
+  scrolls) skips measure and arrange, which never read offsets. Every
+  offset change goes through `scroll_moved`, which notes the container;
+  `rescroll` then walks only the content of the containers noted: each box
+  whose shift changed moves by the difference (computed as putting it back
+  where arrange left it and shifting it again) and gets its ink again, and a
+  box whose shift stays (a positioned box whose clip chain leaves the
+  container) is skipped with its subtree. The container's own box, its ink
+  (it clips its content) and everything outside stay. Nested containers,
+  positioned and fixed boxes and list rows get their shifts from the same
+  `child_shift` as the whole pass; past 8 containers in one update the
+  whole tree goes again (`rescroll_whole`). Tests and `-debug` builds run
+  the whole pass after each incremental one and compare every box's rect,
+  ink and offsets (within float rounding). Virtual lists that scroll new
+  rows into view still lay those out.
   The exception is an open dropdown popup or a shown tooltip: arrange places
   it from its anchor's scrolled position (`scroll_shift`), so a scroll that
   moves the anchor lays out again (`overlays_stale`). After any scroll,
@@ -115,7 +126,15 @@ Each stage runs only when it is dirty (`UI.dirty`):
   each node's ink (its box, outline, overflowing text and children; a scroll
   container's is its own box), and paint skips subtrees whose ink misses the
   current clip; hit testing skips the ones whose ink misses the point (the
-  ink holds every box in the subtree's flow). The window paints when the
+  ink holds every box in the subtree's flow). A box with many children
+  (32 and more) has the ones in its flow indexed (`row_index`, rebuilt when
+  an ink, the tree or a node's stacking flags change): when their inks
+  start and end in order along an axis (a column of rows, a wrapping grid),
+  paint and hit testing find the run that reaches the view or the point by
+  bisection instead of testing each child; the order is checked on the
+  very values the culling tests compute (at the paint's scale, without a
+  transform), so the draw list is the same, which tests and `-debug` builds
+  assert for every child skipped. The window paints when the
   frame changed (or the compositor
   asks), compares the new draw list with the one in its frame texture, and
   draws again only where they differ (Rendering: partial redraws), nothing
@@ -359,7 +378,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
-  with a real mouse. A `click` command calls the same `click`. A press, a
+  with a real mouse. Moving `:hover` or `:active` touches only the chain
+  that holds it and the new one (`set_state_chain` keeps each chain), not
+  every node. A `click` command calls the same `click`. A press, a
   scrollbar drag or a resize drag in progress ends with the node it is on
   (`remove_subtree` clears them, as it does selection, focus, the open
   dropdown and the tooltip): the release acts on nothing, not on a node
@@ -449,7 +470,13 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   node is a context, a layer, or not displayed is asked of every node by
   every paint and hit test, so it is kept as flags beside the style
   (`stacking_sync`, called where a node's style is stored); tests and
-  `-debug` builds check the flags against the styles as they walk.
+  `-debug` builds check the flags against the styles as they walk. Each
+  context's sorted layers are kept between paints and hit tests
+  (`Layer_Cache`): found again after a layout or a change of some node's
+  stacking flags, and re-sorted when a kept layer's z-index changed (each
+  use compares them); tests and `-debug` builds compare them with a fresh
+  walk on every use. Sorting takes the UI as an argument (`sort_by_ctx`),
+  never through the app's `context.user_ptr`.
 - **Transforms** (`transform.odin`): a node's matrix (`node_matrix`: origin,
   translate, rotate, scale, the list) maps its layout box into its parent's
   space; layout never sees it. Paint carries the product down the tree as a
@@ -1259,9 +1286,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
 Known simplifications: layout recomputes the whole tree when it runs, and a
-scroll shifts every box again (`rescroll`): about 0.5 µs a node for a
-layout and 0.12 µs for a scroll (on a scratch tree of 10,000 nodes, an
-optimized build: a text change 4 to 5 ms, a wheel step 1.2 ms; a hover
+scroll shifts every box of the container that scrolled and computes its ink
+again (`rescroll`): about 0.5 µs a node for a layout and 0.08 µs for a
+scroll, most of it the ink (on a scratch tree of 10,000 nodes, an
+optimized build: a text change 4 to 5 ms, a wheel step 0.8 ms; a hover
 0.35 ms and a frame of one running animation 0.17 ms, which walk only what
 is not culled). Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
