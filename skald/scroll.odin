@@ -391,11 +391,11 @@ rescroll_check :: proc(ui: ^UI) {
 	}
 }
 
-// Layout, again once when a popup or tooltip was placed from scroll offsets
-// that the scroll pass then clamped.
+// Layout (of what changed, layout_update), again whole once when a popup or
+// tooltip was placed from scroll offsets that the scroll pass then clamped.
 @(private)
 relayout :: proc(ui: ^UI) {
-	layout_tree(ui)
+	layout_update(ui)
 	if overlays_stale(ui) do layout_tree(ui)
 	clear(&ui.rescrolled) // the scroll pass shifted everything
 	stacking_changed(ui) // the tree may have changed

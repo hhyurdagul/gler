@@ -96,12 +96,13 @@ Each stage runs only when it is dirty (`UI.dirty`):
   mounted or added subtree is styled whole.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin); a hover that only
-  recolors does not relayout. Layout itself is still whole-tree, but text
-  segmentation (grapheme and line-break opportunities, `text_breaks`) is
-  cached per text beside the shapes, so a relayout re-measures from caches.
-  Over their limits (4096 shapes, 1 MB of text) the caches drop the entries
-  no recent frame asked for, least recently used first, never the last
-  layout's working set.
+  recolors does not relayout. It lays out what changed (Layout:
+  Invalidation): a keystroke in a field lays out the field, not the
+  document around it. Text segmentation (grapheme and line-break
+  opportunities, `text_breaks`) is cached per text beside the shapes, so
+  what is measured again is measured from caches. Over their limits (4096
+  shapes, 1 MB of text) the caches drop the entries no recent frame asked
+  for, least recently used first, never the last layout's working set.
 - **Scroll** alone (`.Scroll`: wheel, scrollbars, scroll-into-view, smooth
   scrolls) skips measure and arrange, which never read offsets. Every
   offset change goes through `scroll_moved`, which notes the container;
@@ -647,11 +648,56 @@ content box, then content distribution places the tracks and
 `place_aligned` each item in its area.
 
 Text layout (`wrap.odin`) breaks each text, button and textarea into lines
-(`ui.lines`, rebuilt by every layout) at kb_text_shape's Unicode line break
-opportunities (`line_breaks`, tailored as Chromium: no break after a slash
-before a letter); min-content measures between the same opportunities.
-Paint, hit testing, selections, carets and the IME read those same lines,
-so they never disagree.
+(`ui.lines`; a text wrapped again appends its new lines, and the store is
+compacted once it holds twice what the nodes use) at kb_text_shape's
+Unicode line break opportunities (`line_breaks`, tailored as Chromium: no
+break after a slash before a letter); min-content measures between the
+same opportunities. Paint, hit testing, selections, carets and the IME read
+those same lines, so they never disagree. A text keeps its lines while its
+text, style and width stand; a long one (2 KB and more) keeps a copy of
+what it was wrapped from, so an edit rewraps only the paragraphs it touched
+and moves the lines after them.
+
+### Invalidation
+
+Layout runs for what changed. A change marks the nodes it touches for the
+next layout (`mark_layout`, layout.odin): a node's text, content or
+children (`set_text`, typing, `add`, `remove`, a list's rows), its style
+where layout reads it (`finish_style`), and up to the root, its ancestors
+(marks carry the number of the layout they are for, so they never need
+clearing). The passes then run from the root as a whole layout does, with
+these shortcuts:
+
+- Measure (both axes) reaches only marked nodes and the children of
+  restyled ones (a child reads its parent's direction and height); any
+  other node keeps the sizes the last layout gave it.
+- Arrange places every child of a node it arranges, and goes down into a
+  child only when the child is marked, its box moved or resized, its
+  percentage paddings or margins follow its parent, or a box above it
+  moved while boxes placed out of the flow (against a containing block,
+  an anchor or the window) are below it (`out_below`, set by measure).
+- A box the width pass resized is measured again for its height; a text
+  whose text, style and width stand keeps its lines.
+
+So a change that leaves a box's size alone stops at that box, and a
+window resize re-measures no widths. Each node keeps the box arrange gave
+it before scrolling moved it (`box`; `rect` is `box` less `scrolled`), so
+what is not laid out again starts from exactly where the last layout left
+it; the scroll pass and ink then run over the whole tree. Layouts are
+whole when asked (`.Layout`: stylesheets, fonts, images, dialogs and
+dropdowns opening), for generated content, and while the tree holds a
+vertical box laying out its subtree alone (it sizes against its
+ancestors' heights). A node displayed again is laid out whole: what
+changed in it while it was not displayed was never laid out. Under
+`CHECKED` every incremental layout is followed by a whole one and every
+node's sizes, boxes, scroll, lines and ink are compared bit for bit
+(`layout_check`); `tests/incremental_layout_test.odin` drives random
+sequences of changes through it, then compares the tree with a fresh UI
+built from what it has become.
+
+On the long document (`tools/doc`, 1,500 blocks, 1280x900) a keystroke in
+the title went from 23 ms of layout to 0.2 ms, one at the end of the long
+draft from 23 ms to 0.2 ms.
 
 ## Text
 

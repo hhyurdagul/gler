@@ -1,6 +1,7 @@
 package skald
 
 import "base:runtime"
+import "core:fmt"
 import raster "raster"
 
 // Flexbox and grid, one axis at a time: widths first (bottom-up preferred
@@ -13,21 +14,263 @@ import raster "raster"
 // is its minimum content size: the longest word of wrapping text, all of
 // text that does not wrap.
 
+// Layout runs for what changed. Changes mark the nodes they touch for the
+// next layout (`mark_layout`): a node's text, content or children (`.Self`),
+// its style where layout reads it (`.Style`), and up to the root, its
+// ancestors (`.Below`). The passes then run from the root as a whole layout
+// does, but measure only marked nodes and the children of restyled ones (a
+// child reads its parent's direction and height): any other node keeps the
+// sizes the last layout gave it. Arrange places every child of a node it
+// arranges, and goes down into a child only when it is marked, the child's
+// box moved or resized, its percentage edges follow its parent, or a box
+// above moved while boxes placed against a containing block are below it.
+// A box the width pass resized (`.Width`) is measured again for its height;
+// a text whose width, text and style stand keeps its lines. So a change
+// that leaves a box's size alone stops at that box: a keystroke in a field
+// lays out the field, a new label in a fixed-width card the card. Under
+// CHECKED every such layout is compared with a whole one (layout_check).
+// Layouts are whole when asked (`.Layout`: stylesheets, fonts, an image),
+// for generated content, and while the tree holds vertical boxes laying out
+// their subtrees alone (they size against their ancestors' heights).
+
+@(private)
+Lay_Flag :: enum u8 {
+	Self,  // its text, content or children changed
+	Style, // its style changed what layout reads: its children are measured again too
+	Below, // a descendant is marked
+	Width, // the width pass gave it another width: its height is measured again
+}
+
+@(private)
+Lay_Flags :: bit_set[Lay_Flag; u8]
+
+// Node `i`'s marks for the layout to come, or running.
+@(private)
+lay_flags :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Flags {
+	return ui.nodes[i].lay if ui.nodes[i].lay_epoch == ui.lay_epoch else {}
+}
+
+// Adds `flags` to node `i`'s marks, and `.Below` to its ancestors'.
+@(private)
+lay_add :: proc(ui: ^UI, i: u32, flags: Lay_Flags) {
+	set :: #force_inline proc(ui: ^UI, i: u32, flags: Lay_Flags) {
+		if ui.nodes[i].lay_epoch != ui.lay_epoch {
+			ui.nodes[i].lay_epoch = ui.lay_epoch
+			ui.nodes[i].lay = flags
+		} else {
+			ui.nodes[i].lay += flags
+		}
+	}
+	set(ui, i, flags)
+	for a := ui.nodes[i].parent; a != 0 && (.Below not_in lay_flags(ui, a)); a = ui.nodes[a].parent do set(ui, a, {.Below})
+}
+
+// Node `i` lays out differently (`.Self`: its text, content or children;
+// `.Style`: its style): the next update lays out what that can change.
+@(private)
+mark_layout :: proc(ui: ^UI, i: u32, flags := Lay_Flags{.Self}) {
+	lay_add(ui, i, flags)
+	ui.dirty += {.Layout_Nodes}
+}
+
+// Marks node `i`'s whole subtree: it is displayed again, and what changed
+// in it while it was not displayed was never laid out.
+@(private)
+mark_layout_subtree :: proc(ui: ^UI, i: u32) {
+	mark_layout(ui, i)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do mark_layout_subtree(ui, c)
+}
+
+// Whether node `i` is measured again along `axis` in an incremental layout.
+@(private)
+lay_measures :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
+	f := lay_flags(ui, i)
+	if f & {.Self, .Style, .Below} != {} || (axis == 1 && .Width in f) do return true
+	p := ui.nodes[i].parent
+	return p != 0 && .Style in lay_flags(ui, p)
+}
+
+// Percentage paddings and margins left out, as measure wants them (its
+// parent's arrange resolves them).
+@(private)
+lay_reset_edges :: #force_inline proc(s: ^Style) {
+	if has_pct_edges(s) do s.padding, s.margin = s.edge_fixed[0], s.edge_fixed[1]
+}
+
+// The update's layout: whole when asked (`.Layout`), for generated content,
+// while vertical boxes are laid out, or when nothing is marked (a popup or
+// tooltip placed from scroll offsets, relayout); else what the marks reach.
+@(private)
+layout_update :: proc(ui: ^UI) {
+	whole := .Layout in ui.dirty || ui.style_moved_layout || ui.lay_ortho || lay_flags(ui, ui.root) == {}
+	ui.dirty -= {.Layout, .Layout_Nodes}
+	ui.style_moved_layout = false
+	if whole {
+		layout_tree(ui)
+		return
+	}
+	layout_passes(ui)
+	if ui.lay_ortho {
+		// It met a vertical box (one just displayed): those lay out whole.
+		layout_tree(ui)
+		return
+	}
+	// (A popup or tooltip placed from scroll offsets the scroll pass then
+	// clamped is placed again by a whole layout: relayout.)
+	when CHECKED do if !overlays_stale(ui) do layout_check(ui)
+}
+
+// Lays out every node.
 @(private)
 layout_tree :: proc(ui: ^UI) {
-	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	clear(&ui.lines)
-	root := &ui.nodes[ui.root]
-	measure(ui, ui.root, 0)
-	root.rect.x, root.rect.w = 0, ui.size.x
-	resolve_pct_edges(&root.style, ui.size.x)
-	arrange(ui, ui.root, 0)
-	measure(ui, ui.root, 1) // text wraps at the widths just arranged
-	root = &ui.nodes[ui.root]
-	root.rect.y, root.rect.h = 0, ui.size.y
-	arrange(ui, ui.root, 1)
-	scroll_pass(ui, ui.root, {})
-	ink_pass(ui, ui.root)
+	ui.lay_all = true
+	ui.lay_ortho = false
+	layout_passes(ui)
+	ui.lay_all = false
+	ui.lines_kept = len(ui.lines)
+}
+
+@(private)
+layout_passes :: proc(ui: ^UI) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	r := ui.root
+	if !ui.lay_all {
+		// Boxes as arrange left them: what is not laid out again keeps its own.
+		for k in 1 ..< len(ui.nodes) do ui.nodes[k].rect = ui.nodes[k].box
+		if len(ui.lines) > 2 * ui.lines_kept + 4096 do lines_compact(ui)
+	}
+	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
+	measure(ui, r, 0)
+	ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
+	resolve_pct_edges(&ui.nodes[r].style, ui.size.x)
+	arrange(ui, r, 0, force)
+	measure(ui, r, 1) // text wraps at the widths just arranged
+	ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
+	arrange(ui, r, 1, force)
+	for k in 1 ..< len(ui.nodes) do ui.nodes[k].box = ui.nodes[k].rect
+	scroll_pass(ui, r, {})
+	ink_pass(ui, r)
+	ui.lay_epoch += 1
+}
+
+// Drops the lines no node holds any more (texts wrapped again since, nodes
+// removed): incremental layouts append the lines they wrap.
+@(private)
+lines_compact :: proc(ui: ^UI) {
+	live := 0
+	for k in 1 ..< len(ui.nodes) do if .Alive in ui.nodes[k].flags do live += int(ui.nodes[k].line_count)
+	kept := make([dynamic]Line, 0, live, ui.allocator)
+	for k in 1 ..< len(ui.nodes) {
+		n := int(ui.nodes[k].line_count)
+		if n == 0 || .Alive not_in ui.nodes[k].flags do continue
+		first := int(ui.nodes[k].line_first)
+		ui.nodes[k].line_first = u32(len(kept))
+		// A node no layout reached since a whole one cleared the lines (not
+		// displayed) holds none.
+		if first + n > len(ui.lines) {
+			ui.nodes[k].line_count = 0
+			continue
+		}
+		append(&kept, ..ui.lines[first:first + n])
+	}
+	delete(ui.lines)
+	ui.lines = kept
+	ui.lines_kept = len(kept)
+}
+
+// An incremental layout must leave what a whole one gives: lays out the
+// whole tree again and compares every node's layout with what the
+// incremental one left, bit for bit (an overflow to NaN is still the same).
+@(private)
+layout_check :: proc(ui: ^UI) {
+	Kept :: struct {
+		rect, box, ink:                                     Rect,
+		fit, content_fit, text_size, scroll, scroll_max, scrolled: [2]f32,
+		padding, margin:                                    [4]f32,
+		grid_area:                                          [2][2]i32,
+		grid_tracks:                                        [2]i32,
+		grid_before:                                        [2]int,
+		text_faces:                                         [MAX_FONT_LIST - 1]u16,
+		wrap_width:                                         f32,
+		line_count:                                         u32,
+		flex_line:                                          u16,
+		clamped, out_below:                                 bool,
+	}
+	snap :: proc(ui: ^UI, k: int) -> Kept {
+		n := &ui.nodes[k]
+		return {
+			n.rect, n.box, n.ink, n.fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
+			n.style.padding, n.style.margin, n.grid_area, n.grid_tracks, n.grid_before, n.text_faces,
+			n.wrap_width, n.line_count, n.flex_line, n.clamped, n.out_below,
+		}
+	}
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	count := len(ui.nodes)
+	kept := make([]Kept, count, context.temp_allocator)
+	first := make([]int, count, context.temp_allocator)
+	lines := make([dynamic]Line, context.temp_allocator)
+	// A node no layout reached since a whole one cleared the lines (not
+	// displayed) holds a stale range: its lines are not compared.
+	held :: proc(ui: ^UI, k: int) -> bool {
+		return int(ui.nodes[k].line_first) + int(ui.nodes[k].line_count) <= len(ui.lines)
+	}
+	for k in 1 ..< count {
+		if .Alive not_in ui.nodes[k].flags do continue
+		kept[k] = snap(ui, k)
+		first[k] = len(lines)
+		if held(ui, k) do append(&lines, ..node_lines(ui, u32(k)))
+		else do first[k] = -1
+	}
+	layout_tree(ui)
+	// Sizes first, then boxes, then texts, then ink: the first difference
+	// found tends to be the cause rather than what follows from it.
+	for round in 0 ..< 4 do for k in 1 ..< count {
+		if .Alive not_in ui.nodes[k].flags do continue
+		a, b := kept[k], snap(ui, k)
+		field, was, now: string
+		check :: proc(field, was, now: ^string, name: string, x, y: $T) {
+			x, y := x, y
+			if field^ == "" && runtime.memory_compare(&x, &y, size_of(T)) != 0 {
+				field^, was^, now^ = name, fmt.tprint(x), fmt.tprint(y)
+			}
+		}
+		switch round {
+		case 0:
+			check(&field, &was, &now, "fit", a.fit, b.fit)
+			check(&field, &was, &now, "content_fit", a.content_fit, b.content_fit)
+			check(&field, &was, &now, "padding", a.padding, b.padding)
+			check(&field, &was, &now, "margin", a.margin, b.margin)
+			check(&field, &was, &now, "grid_area", a.grid_area, b.grid_area)
+			check(&field, &was, &now, "grid_tracks", a.grid_tracks, b.grid_tracks)
+			check(&field, &was, &now, "grid_before", a.grid_before, b.grid_before)
+			check(&field, &was, &now, "flex_line", a.flex_line, b.flex_line)
+			check(&field, &was, &now, "out_below", a.out_below, b.out_below)
+		case 1:
+			check(&field, &was, &now, "box", a.box, b.box)
+			check(&field, &was, &now, "rect", a.rect, b.rect)
+			check(&field, &was, &now, "scroll", a.scroll, b.scroll)
+			check(&field, &was, &now, "scroll_max", a.scroll_max, b.scroll_max)
+			check(&field, &was, &now, "scrolled", a.scrolled, b.scrolled)
+		case 2:
+			check(&field, &was, &now, "wrap_width", a.wrap_width, b.wrap_width)
+			check(&field, &was, &now, "line_count", a.line_count, b.line_count)
+			check(&field, &was, &now, "text_size", a.text_size, b.text_size)
+			check(&field, &was, &now, "text_faces", a.text_faces, b.text_faces)
+			check(&field, &was, &now, "clamped", a.clamped, b.clamped)
+			if field == "" && first[k] >= 0 && held(ui, k) {
+				for l, j in node_lines(ui, u32(k)) {
+					if l != lines[first[k] + j] {
+						field, was, now = fmt.tprintf("line %d", j), fmt.tprint(lines[first[k] + j]), fmt.tprint(l)
+						break
+					}
+				}
+			}
+		case 3:
+			check(&field, &was, &now, "ink", a.ink, b.ink)
+		}
+		if field != "" do fmt.panicf("skald: an incremental layout left %s's %s other than a whole layout gives: %s, whole: %s", node_key(ui, u32(k)), field, was, now)
+	}
 }
 
 // Slack around every node's ink: glyphs and anti-aliasing reach a little
@@ -291,14 +534,19 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 // Bottom-up along `axis`: the preferred border-box size (`fit`) and the
 // size below which the content would overflow (`content_fit`). They differ
 // for wrapping text (its longest word) and around scroll containers (whose
-// content scrolls, so they add only their edges to the minimum).
+// content scrolls, so they add only their edges to the minimum). In an
+// incremental layout a node nothing reached keeps the last layout's sizes.
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
-	if i != ui.vertical_inner && is_ortho_root(ui, i) do return measure_vertical(ui, i, axis)
-	if axis == 0 {
-		ns := &ui.nodes[i].style
-		if ns.padding_pct != {} || ns.margin_pct != {} do ns.padding, ns.margin = ns.edge_fixed[0], ns.edge_fixed[1]
+	if !ui.lay_all && !lay_measures(ui, i, axis) {
+		if axis == 0 do lay_reset_edges(&ui.nodes[i].style)
+		return ui.nodes[i].fit[axis]
 	}
+	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+		ui.lay_ortho = true
+		return measure_vertical(ui, i, axis)
+	}
+	if axis == 0 do lay_reset_edges(&ui.nodes[i].style)
 	s := &ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {
@@ -380,6 +628,16 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	}
 	if v, ok := box_size(s, min_prop(s, axis), axis, -1); ok do size = max(size, v)
 	ui.nodes[i].fit[axis] = size
+	if axis == 0 {
+		// Whether boxes below are placed against something outside it (an
+		// incremental arrange goes down to them when a box above moves).
+		out := false
+		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || ui.nodes[c].out_below)
+		}
+		ui.nodes[i].out_below = out
+	}
 	return size
 }
 
@@ -444,9 +702,12 @@ ratio_size :: proc(s: ^Style, axis: int, other: f32) -> f32 {
 
 // Content size of a text, button, field, checkbox or toggle along `axis`
 // (preferred, minimum). Heights come after widths: the text wraps at the
-// node's content width (a checkbox's label, beside its indicator).
+// node's content width (a checkbox's label, beside its indicator). Its
+// scratch memory (segmentation, edges, hyphenation points) goes when it
+// returns: a long document's first layout does not hold every paragraph's.
 @(private)
 measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	s := &ui.nodes[i].style
 	kind := ui.nodes[i].kind
 	offset := label_offset(ui, i)
@@ -477,7 +738,13 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		d := thumb_size(ui, i)
 		return d, d
 	}
-	h := wrap_node(ui, i, ui.nodes[i].rect.w - edge_sum(s).x - offset)
+	width := ui.nodes[i].rect.w - edge_sum(s).x - offset
+	h: f32
+	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width {
+		h = ui.nodes[i].text_size.y // its lines stand: the same text and style at the same width
+	} else {
+		h = wrap_node(ui, i, width)
+	}
 	if is_field(kind) {
 		// One line tall at least; a textarea's text scrolls inside it.
 		line_h := node_line_height(ui, i)
@@ -503,10 +770,13 @@ Flex_Item :: struct {
 }
 
 // Top-down along `axis`: places the children of `i` inside its (already set)
-// span, then theirs.
+// span, then theirs. In an incremental layout it goes down only into the
+// children that need it; `force` says a box above moved or changed, so boxes
+// placed against a containing block are placed again.
 @(private)
-arrange :: proc(ui: ^UI, i: u32, axis: int) {
+arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+		ui.lay_ortho = true
 		// Its box is set; it lays out its subtree once its height is.
 		if axis == 1 do layout_vertical(ui, i, true)
 		return
@@ -515,6 +785,15 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 	pos, size := span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)
 	avail := max(0, size - edge_sum(s)[axis])
+	// The children's spans as the last layout left them, to tell which
+	// this one moves.
+	base := len(ui.lay_spans)
+	if !ui.lay_all {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			p, z := span(ui.nodes[c].rect, axis)
+			append(&ui.lay_spans, [2]f32{p, z})
+		}
+	}
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			// An absolute or fixed box's percentages are of its containing
@@ -560,13 +839,43 @@ arrange :: proc(ui: ^UI, i: u32, axis: int) {
 		case .Relative:         offset_relative(ui, c, axis, avail)
 		}
 	}
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if ui.nodes[c].style.display == .None do continue
-		// The tooltip is the window's last child: its owner's box is set by
-		// now, and a tooltip goes where the owner is.
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
-		arrange(ui, c, axis)
+	if ui.lay_all {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display == .None do continue
+			// The tooltip is the window's last child: its owner's box is set
+			// by now, and a tooltip goes where the owner is.
+			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+			arrange(ui, c, axis)
+		}
+		return
 	}
+	restyled := .Style in lay_flags(ui, i)
+	k := base
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		was := ui.lay_spans[k]
+		k += 1
+		if ui.nodes[c].style.display == .None do continue
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+		p, z := span(ui.nodes[c].rect, axis)
+		moved := p != was[0] || z != was[1]
+		// A new width rewraps its text: its height is measured again (also
+		// when percentage paddings, resolved again, may change its content
+		// box).
+		if axis == 0 && (z != was[1] || has_pct_edges(&ui.nodes[c].style)) do lay_add(ui, c, {.Width})
+		f := lay_flags(ui, c)
+		cforce := force || moved || f & {.Self, .Style} != {}
+		if moved || f != {} || restyled || (cforce && ui.nodes[c].out_below) || has_pct_edges(&ui.nodes[c].style) {
+			arrange(ui, c, axis, cforce)
+		}
+	}
+	resize(&ui.lay_spans, base)
+}
+
+// Whether a style has percentage paddings or margins (resolved when its
+// parent arranges it: its content box follows its parent's width).
+@(private)
+has_pct_edges :: #force_inline proc(s: ^Style) -> bool {
+	return s.padding_pct != {} || s.margin_pct != {}
 }
 
 // Mirrors node `i`'s in-flow children horizontally within its content box

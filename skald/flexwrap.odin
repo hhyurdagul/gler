@@ -57,6 +57,8 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	for c in ordered_children(ui, i) {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
+		// (A width other than the last layout's: its height is measured again.)
+		if !ui.lay_all && ui.nodes[c].rect.w != ui.nodes[c].fit[0] do lay_add(ui, c, {.Width})
 		ui.nodes[c].rect.w = ui.nodes[c].fit[0]
 		// Its descendants' widths follow from that width (text wraps at
 		// them), as the width pass will lay them out.

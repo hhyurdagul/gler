@@ -54,7 +54,7 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 		next := clone(text, ui.allocator)
 		delete(ui.preedit, ui.allocator)
 		ui.preedit = next
-		ui.dirty += {.Layout} // the field's lines hold the composition (display_text)
+		mark_layout(ui, focused_input(ui)) // the field's lines hold the composition (display_text)
 	}
 	// The IME cursor sits on a rune boundary of the composition.
 	ui.preedit_cursor = i32(len(text)) if cursor < 0 || cursor > len(text) else i32(rune_start(text, cursor))
@@ -121,7 +121,9 @@ end_preedit :: proc(ui: ^UI) {
 	delete(ui.preedit, ui.allocator)
 	ui.preedit = ""
 	ui.preedit_cursor = 0
-	ui.dirty += {.Layout, .Paint}
+	if ui.focused != 0 do mark_layout(ui, ui.focused) // its lines held the composition
+	else do ui.dirty += {.Layout}
+	ui.dirty += {.Paint}
 }
 
 @(private)
@@ -364,7 +366,8 @@ undo_redo :: proc(ui: ^UI, i: u32, from, to: ^[dynamic]Undo_Step) {
 
 @(private)
 value_changed :: proc(ui: ^UI, i: u32, old: string) {
-	ui.dirty += {.Layout, .Paint}
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
 	if (old == "") != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }

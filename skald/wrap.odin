@@ -113,9 +113,16 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 	return
 }
 
+// Texts at least this long keep a copy of what their lines were wrapped
+// from (`wrap_memo`), so an edit rewraps only the paragraphs it touched.
+@(private)
+WRAP_MEMO_MIN :: 2048
+
 // Lays out node `i`'s text at content width `width` into ui.lines and sets
-// its line range and text_size (at most line-clamp lines). Returns the
-// text's height.
+// its line range, text_size (at most line-clamp lines) and wrap_width.
+// Returns the text's height. A long text whose style and width stand keeps
+// the lines of the paragraphs before and after what changed in it (an
+// incremental layout: a keystroke in a long textarea wraps one paragraph).
 @(private)
 wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	s := &ui.nodes[i].style
@@ -126,20 +133,65 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	opts := shape_opts(ui, face, s)
 	indent := text_indent_px(s, width)
 	runs := node_runs(ui, i)
-	wrap_text(ui, face, scale, text, width, indent, wraps, s.overflow_wrap != .Normal || s.word_break == .Break_Word, s.word_break, s.hyphens, opts, &ui.lines, runs)
+	break_words := s.overflow_wrap != .Normal || s.word_break == .Break_Word
 	n := &ui.nodes[i]
+	old_first, old_count := int(n.line_first), int(n.line_count)
+	memo := n.wrap_memo
+	from, to := 0, -1 // the paragraphs wrapped again: from `from` up to the one at `to` (-1: the end)
+	if !ui.lay_all && memo != "" && runs == nil && s.line_clamp == 0 && n.text_faces == {} && .Style not_in lay_flags(ui, i) &&
+	   transmute(u32)width == transmute(u32)n.wrap_width && old_count > 0 && old_first + old_count <= len(ui.lines) &&
+	   ui.lines[old_first].start == 0 && int(ui.lines[old_first + old_count - 1].end) == len(memo) {
+		shared := min(len(text), len(memo))
+		p := 0
+		for p < shared && text[p] == memo[p] do p += 1
+		q := 0
+		for q < shared - p && text[len(text) - 1 - q] == memo[len(memo) - 1 - q] do q += 1
+		if nl := strings.last_index_byte(text[:p], '\n'); nl >= 0 do from = nl + 1
+		if nl := strings.index_byte(text[len(text) - q:], '\n'); nl >= 0 do to = len(text) - q + nl + 1
+		for k in old_first ..< old_first + old_count {
+			if int(ui.lines[k].start) >= from do break
+			append(&ui.lines, ui.lines[k])
+		}
+	}
+	mid := len(ui.lines)
+	wrap_text(ui, face, scale, text, width, indent, wraps, break_words, s.word_break, s.hyphens, opts, &ui.lines, runs, from, to)
+	new_end := len(ui.lines)
+	if to >= 0 {
+		// The paragraphs after the change, moved by what it added.
+		delta := i32(len(text) - len(memo))
+		at := i32(to) - delta
+		for k in old_first ..< old_first + old_count {
+			l := ui.lines[k]
+			if l.start < at do continue
+			l.start += delta
+			l.end += delta
+			append(&ui.lines, l)
+		}
+	}
+	n = &ui.nodes[i]
+	if len(text) >= WRAP_MEMO_MIN && runs == nil {
+		if text != memo {
+			delete(n.wrap_memo, ui.allocator)
+			n.wrap_memo = clone(text, ui.allocator)
+		}
+	} else if memo != "" {
+		delete(n.wrap_memo, ui.allocator)
+		n.wrap_memo = ""
+	}
 	n.clamped = s.line_clamp > 0 && len(ui.lines) - first > int(s.line_clamp)
 	if n.clamped do resize(&ui.lines, first + int(s.line_clamp))
 	count := len(ui.lines) - first
 	n.line_first = u32(first)
 	n.line_count = u32(count)
-	// The fallback faces its lines use (taller ones grow line-height: normal).
+	n.wrap_width = width
+	// The fallback faces its lines use (taller ones grow line-height:
+	// normal); kept lines used none.
 	n.text_faces = {}
 	if runs != nil {
 		add_run_faces(ui, text, runs, &n.text_faces)
 	} else {
 		used := 0
-		for l in ui.lines[first:] {
+		for l in ui.lines[mid:min(new_end, len(ui.lines))] {
 			for g in shape(ui, face, text[l.start:l.end], opts).glyphs {
 				if int(g.face) == face.index || used == len(n.text_faces) do continue
 				seen := false
@@ -211,11 +263,13 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 
 // Breaks `text` into lines no wider than `width` (when `wraps`; the first
 // line `indent` px narrower), one at least per paragraph. Each line holds
-// one grapheme at least. With `runs`, each run shapes in its style.
+// one grapheme at least. With `runs`, each run shapes in its style. Only the
+// paragraphs from byte `from` on (a paragraph start) are wrapped, up to the
+// one starting at byte `to` (-1: to the end).
 @(private)
-wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil) {
-	start := 0
-	for {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, from := 0, to := -1) {
+	start := from
+	for start != to {
 		nl := strings.index_byte(text[start:], '\n')
 		end := len(text) if nl < 0 else start + nl
 		if wraps {

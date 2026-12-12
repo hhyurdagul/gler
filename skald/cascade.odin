@@ -786,7 +786,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		old := &n.pseudo.style[e]
 		if (e == .Before || e == .After) && e in had && generates_runs(n.kind) && old.content != 0 && st.content != 0 {
 			if !same_layout(old, &st) {
-				ui.style_moved_layout = true
+				mark_layout(ui, i, {.Style})
 			} else if !same_ink(old, &st) {
 				ink_moved(ui, i)
 			}
@@ -1078,7 +1078,10 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	n := &ui.nodes[i]
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if !same_layout(&n.style, &style) {
-		ui.style_moved_layout = true
+		// Displayed again: what changed below while it was not displayed was
+		// never laid out.
+		if n.styled && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
+		mark_layout(ui, i, {.Style})
 	} else {
 		keep_used_edges(&style, n.style.padding, n.style.margin)
 		if !same_ink(&n.style, &style) do ink_moved(ui, i)

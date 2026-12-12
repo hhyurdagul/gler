@@ -36,17 +36,21 @@ list_count :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
 // Changes how many rows the list stands for: rows past the new end go,
 // new rows in view get Fill events. Existing rows keep their content.
 set_list_count :: proc(ui: ^UI, node: Node, count: int, loc := #caller_location) {
-	st := list_state(ui, index_of(ui, node, loc), loc)
+	i := index_of(ui, node, loc)
+	st := list_state(ui, i, loc)
 	if st.count == max(count, 0) do return
 	st.count = max(count, 0)
-	ui.dirty += {.Layout, .Paint}
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
 }
 
 // Rebuilds every row in view (Fill events for each): the app's data behind
 // them changed.
 refresh_list :: proc(ui: ^UI, node: Node, loc := #caller_location) {
-	list_state(ui, index_of(ui, node, loc), loc).stale = true
-	ui.dirty += {.Layout, .Paint}
+	i := index_of(ui, node, loc)
+	list_state(ui, i, loc).stale = true
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
 }
 
 // The index of the list row `node` is, or is inside.
@@ -175,6 +179,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			append_child(ui, li, row)
 		}
 		st.first, st.last, st.stale = first, last, false
+		mark_layout(ui, li) // its rows moved: they sit from the first one built
 		restyle_children(ui, li) // :first-child and :last-child moved
 	}
 	return changed

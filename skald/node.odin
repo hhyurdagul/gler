@@ -55,11 +55,17 @@ Node_Data :: struct {
 	action:       Action,
 	style:        Style,
 	rect:         Rect,   // border box in window coordinates
+	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
 	text_size:    [2]f32, // laid-out text: widest line, lines × line height
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,
+	wrap_width:   f32,       // the content width its lines were wrapped at (wrap_node)
+	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)
+	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
+	lay:          Lay_Flags, // what changed for that layout (mark_layout)
+	out_below:    bool,      // its subtree holds boxes placed out of the flow (set by measure)
 	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
 	clamped:      bool, // line-clamp cut its lines: the last one ends in "…"
 	// Generated content (generated.odin): ::before and ::after as inline
@@ -164,15 +170,17 @@ remove_node :: proc(ui: ^UI, i: u32) {
 	drop_subtree(ui, i)
 	// Its going may change what its siblings match (:first-child, `+` ...).
 	restyle_children(ui, parent)
-	ui.dirty += {.Layout, .Paint}
+	ui.dirty += {.Paint}
 }
 
-// Detaches node `i` and frees its subtree. Keyboard focus inside it goes
-// first, while the tree is whole: blurring restyles the focused node's
-// ancestors, and the ones that stay must lose :focus-within.
+// Detaches node `i` and frees its subtree; its parent is laid out again.
+// Keyboard focus inside it goes first, while the tree is whole: blurring
+// restyles the focused node's ancestors, and the ones that stay must lose
+// :focus-within.
 @(private)
 drop_subtree :: proc(ui: ^UI, i: u32) {
 	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
+	if p := ui.nodes[i].parent; p != 0 do mark_layout(ui, p)
 	detach(ui, i)
 	remove_subtree(ui, i)
 }
@@ -309,7 +317,8 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = next
-	ui.dirty += {.Layout, .Paint}
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
 	if was_empty != (next == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
 	if is_field(ui.nodes[i].kind) {
@@ -533,7 +542,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	// It may change what its siblings match (:last-child, `+` ...), and its
 	// parent is no longer :empty.
 	restyle_children(ui, parent)
-	ui.dirty += {.Layout}
+	mark_layout(ui, i)
 	return i
 }
 
@@ -668,6 +677,8 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].placeholder = ""
 	ui.nodes[i].tooltip = ""
 	ui.nodes[i].label = ""
+	delete(ui.nodes[i].wrap_memo, ui.allocator)
+	ui.nodes[i].wrap_memo = ""
 	ui.nodes[i].classes = nil
 	free(ui.nodes[i].pseudo, ui.allocator)
 	ui.nodes[i].pseudo = nil

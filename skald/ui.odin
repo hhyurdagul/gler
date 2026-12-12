@@ -58,7 +58,8 @@ Tool_Mode :: enum u8 {
 Dirty :: enum u8 {
 	Style,  // every node's style
 	Nodes,  // the styles of marked subtrees (restyle)
-	Layout,
+	Layout, // the whole layout
+	Layout_Nodes, // the layout of marked nodes (mark_layout)
 	Scroll, // only scroll offsets moved: the layout stands, its shifts change
 	Paint,
 }
@@ -164,7 +165,12 @@ UI :: struct {
 	timers:         [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
 	last_timer:     Timer, // the id the last timer got
 	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
-	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin), rebuilt by layout
+	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin): a node wrapped again appends its new ones
+	lines_kept:     int,           // how many of them the last whole layout or compaction kept (lines_compact)
+	lay_epoch:      u32,   // the next layout: marks for it carry this (layout.odin, mark_layout)
+	lay_all:        bool,  // the layout running lays out every node (layout_tree)
+	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
+	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
@@ -221,6 +227,8 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.events = make([dynamic]Event)
 	ui.batch = make([dynamic]Event)
 	ui.lines = make([dynamic]Line)
+	ui.lay_spans = make([dynamic][2]f32)
+	ui.lay_epoch = 1
 	ui.ink_nodes = make([dynamic]u32)
 	ui.lists = make(map[u32]List_State)
 	ui.modals = make([dynamic]Modal)
@@ -335,6 +343,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.events)
 	delete(ui.batch)
 	delete(ui.lines)
+	delete(ui.lay_spans)
 	delete(ui.ink_nodes)
 	delete(ui.modals)
 	delete(ui.lists)
@@ -355,8 +364,9 @@ destroy :: proc(ui: ^UI) {
 // Recomputes every dirty stage. Returns true when anything changed, in which
 // case the frame counter advanced. Styles are recomputed for the whole tree
 // (`.Style`) or only for marked subtrees (`.Nodes`, see `restyle`); layout
-// runs when asked (`.Layout`) or when a new style changed something layout
-// reads.
+// runs for the whole tree (`.Layout`) or for what changed (`.Layout_Nodes`:
+// content, children, sizes, a new style that changed something layout reads;
+// see `mark_layout`).
 update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
 	transition_tick(ui)
@@ -396,14 +406,14 @@ update_stages :: proc(ui: ^UI) {
 	} else {
 		restyled = false
 	}
-	if ui.dirty & {.Style, .Nodes, .Layout} != {} do generate_content(ui)
+	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()
 	}
-	if .Layout in ui.dirty || ui.style_moved_layout || .Scroll in ui.dirty {
+	if ui.dirty & {.Layout, .Layout_Nodes, .Scroll} != {} || ui.style_moved_layout {
 		stage := Perf_Stage.Layout
-		if .Layout in ui.dirty || ui.style_moved_layout {
+		if ui.dirty & {.Layout, .Layout_Nodes} != {} || ui.style_moved_layout {
 			relayout(ui)
 		} else {
 			rescroll(ui)
@@ -440,7 +450,8 @@ set_window_size :: proc(ui: ^UI, size: [2]f32) {
 	if !(size.x > 0 && size.y > 0) || math.is_inf(size.x) || math.is_inf(size.y) do return
 	if size == ui.size do return
 	ui.size = size
-	ui.dirty += {.Layout, .Paint}
+	mark_layout(ui, ui.root) // the root's box: what its size reaches is laid out again
+	ui.dirty += {.Paint}
 	if ui.units.used_viewport do ui.dirty += {.Style} // vw/vh values change
 	media_sync(ui)
 }
