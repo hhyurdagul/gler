@@ -219,7 +219,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `broken` (0×0). Both renderers sample bilinearly between pixel centers;
   there are no mipmaps, so shrinking by more than 2× aliases. The GPU packs
   images of up to 256 px a side (`ATLAS_IMAGE_SIDE`) into one RGBA atlas
-  (created at the first image), so a frame of icons stays one instanced
+  (made at the first image, as tall as its shelves reach, like the glyph
+  atlas below), so a frame of icons stays one instanced
   draw; a larger image, or one the atlas has no room for, gets a texture of
   its own at its natural size, drawn as a run of its own with that texture
   bound as the images. Those textures are uploaded once and kept while frames
@@ -831,7 +832,7 @@ be copied, unlike a surface). A group's `filters` run before it
 composites, over its drawn bounds grown by their reach
 (`raster.filter_reach`): on the CPU in a float buffer
 (`raster.filter_region`), on the GPU as passes between four scratch
-textures (kind 9: a color matrix, a Gaussian along x or y, a shadow's
+textures that cover the box the filters work in (kind 9: a color matrix, a Gaussian along x or y, a shadow's
 alpha, image over shadow, luminance to alpha, content times a mask's
 alpha). `backdrop-filter` makes the box a group whose first command
 (`Draw_Backdrop`) filters a copy of what is under the group (edges
@@ -861,7 +862,16 @@ px), and composites and filter passes carry the corner of the texture they
 read in `radii` (reads outside a texture are transparent). The texture is
 the biggest box at its depth, in steps of 128 px, made again when too small
 or four times too large; deep nesting costs the size of what is drawn, not
-a window per level.
+a window per level. The backdrop copy and the scratch textures cover a box
+too (a region of their own: what is copied, the box a filter chain works
+in; a blend composite carries the copy's corner in `radii.zw`, a
+backdrop-filter's quad its result's in `inner_radii`), sized like a layer
+to the biggest such box of the frame; one no frame needs, or needs four
+times smaller, is kept for 30 frames (`GPU_IDLE_FRAMES`: a frame drawn only
+where something else changed runs no filters), then goes or is made again.
+The bind groups that pair the textures a pass reads are made once and kept
+until a texture goes, a large image's with its texture, and the passes'
+globals reach the GPU in one write per frame.
 Hit testing
 honors the clip shape (`clip_allows`), not masks. Rects snap
 to whole pixels (in their local space), border and outline widths to
@@ -882,7 +892,7 @@ size. Outlines are border-only rects painted after the node's children.
   bits, so no packed value passes a float fetch. The vertex stage transforms
   the quad (one pixel larger for the edge ramp) and hands the inverses to
   the fragment stage, which computes the same coverage as the
-  CPU, glyphs read an R8 atlas (2048², shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
+  CPU, glyphs read an R8 atlas (2048 texels wide and only as tall as its shelves reach: the texture starts at 64 rows and doubles, up to 2048, when a frame's new slots pass its bottom; the larger texture gets the old one's rows copied in before the frame's uploads, and the packer lays its shelves out the same at any height, so no slot moves and nothing uploads again; shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
   browsers and the CPU path. A window surface that does not offer
@@ -1027,10 +1037,17 @@ size. Outlines are border-only rects painted after the node's children.
   uses (WGSL shaders in; Vulkan, and OpenGL ES for the fallback above; no
   SPIR-V or GLSL input, no other backends), link-time optimized at
   opt-level "z", aborting on a panic, and with wgpu's `MemoryUsage` memory
-  hint patched in (the C API cannot pass one): the Vulkan allocator takes
-  GPU memory in blocks from 8 MiB instead of 128 MiB (on an Intel GPU 53
-  MiB less for an offscreen `render_gpu` session, 4 MiB less for a window,
-  where the driver's own pools and the swapchain are most of the 170 MiB).
+  hint patched in (the C API cannot pass one; it reaches a device requested
+  with a descriptor, as Skald's are, not one requested with none): the
+  Vulkan allocator takes GPU memory in blocks from 8 MiB instead of 128 MiB
+  (4 instead of 64 for memory the CPU can map, which is all of it on an
+  integrated GPU; on an Intel GPU 53 MiB less for an offscreen `render_gpu`
+  session, 4 MiB less for a window, where the driver's own pools and the
+  swapchain are most of the 170 MiB). As the driver reports it (Intel, Mesa;
+  what `memory.gpu_kib` reads): a bare Vulkan device takes 24 MiB (the
+  driver's state pools), a wgpu device 30 MiB, with Skald's pipelines 36
+  MiB, and the music player drawing 1676×1804 px frames 60 MiB (the frame
+  texture 12 MiB of it; the swapchain not counted).
   The prebuilt release (the route without Nix, and macOS) has every backend
   and shader language and keeps the 128 MiB blocks. The GL backend costs
   about 0.4 MB of the binary.

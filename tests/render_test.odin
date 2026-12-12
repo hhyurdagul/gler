@@ -225,6 +225,42 @@ render_gpu_uploads_again_after_an_atlas_reset :: proc(t: ^testing.T) {
 	testing.expect(t, ui.fonts.atlas_epoch != epoch, "the glyph cache was trimmed, the atlases reset")
 }
 
+// The glyph atlas's texture starts a few rows tall and grows as its shelves
+// fill, keeping the masks it has: each frame adds a line of larger text (the
+// shelves pass 64 rows, then 128) and recolors every line, so the lines
+// before are drawn again from their old slots after the texture grew, and
+// the frame equals the same frame drawn on a fresh GPU. Only the new masks
+// upload.
+@(test)
+render_gpu_atlas_grows_keeping_its_masks :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #root { align-items: start } .l { line-height: 1 }`, {700, 500})
+	defer sk.destroy(ui)
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	epoch := ui.fonts.atlas_epoch
+	sk.mount(ui, sk.col(id = "root"))
+	for k in 0 ..< 6 {
+		size := 16 + 16 * k
+		sk.add_stylesheet(ui, fmt.tprintf("l%d.css", k), fmt.tprintf(".l%d {{ font-size: %dpx }}", k, size))
+		sk.add_stylesheet(ui, "color.css", fmt.tprintf("#root {{ color: #%02x0000 }}", 40 * k))
+		sk.add(ui, sk.find(ui, "root"), sk.text(fmt.tprintf("Line %d of growing text", k), class = fmt.tprintf("l l%d", k)))
+		stats: sk.Gpu_Stats
+		kept, ok := sk.render_gpu(ui, stats = &stats, session = &s)
+		if !ok {
+			no_gpu(t, "render_gpu_atlas_grows_keeping_its_masks")
+			return
+		}
+		defer raster.destroy_canvas(&kept)
+		fresh, _ := sk.render_gpu(ui)
+		defer raster.destroy_canvas(&fresh)
+		worst, at := worst_diff(&fresh, &kept)
+		testing.expectf(t, worst == 0, "line %d: pixel (%d,%d) differs by %d: fresh %v, kept %v", k, at % fresh.w, at / fresh.w, worst, fresh.pixels[at], kept.pixels[at])
+		// One shelf of new masks (two where it wraps), never the old ones again.
+		testing.expectf(t, stats.uploads >= 1 && stats.uploads <= 2, "line %d: %d uploads", k, stats.uploads)
+	}
+	testing.expect_value(t, ui.fonts.atlas_epoch, epoch)
+}
+
 // Glyph masks that do not fit the 2048² atlas are left out of the GPU frame
 // (the CPU draws them), the rest of the frame is still drawn and submitted.
 // 26 distinct glyphs at 800px (all of them painted: one line, though cut by

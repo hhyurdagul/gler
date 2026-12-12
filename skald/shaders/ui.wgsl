@@ -532,13 +532,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	if (f.kind == 8u) {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
-		// and writes the result.
+		// (its corner at radii.zw) and writes the result.
 		let t = vec2i(floor(p));
 		let s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
 		if (f.has_border == 0u) {
 			return s;
 		}
-		return blend_pixel(f.has_border, s, load_backdrop(t, vec2i(0)));
+		return blend_pixel(f.has_border, s, load_backdrop(t, vec2i(f.radii.zw)));
 	}
 	if (f.kind == 9u) {
 		// A filter pass (gpu.odin Filter_Pass in has_border's low byte; bit 8:
@@ -663,10 +663,11 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		return f.fill * cov * mask;
 	}
 	if (f.kind == 10u) {
-		// backdrop-filter: the filtered backdrop inside the rounded box
-		// `inner`, drawn first into the box's (clear) group.
+		// backdrop-filter: the filtered backdrop (its corner at
+		// inner_radii.xy) inside the rounded box `inner`, drawn first into the
+		// box's (clear) group.
 		let t = vec2i(floor(p));
-		return load_layer(t, vec2i(0)) * coverage(f.inner, f.radii, lp, k) * mask;
+		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, k) * mask;
 	}
 	if (f.kind == 1u) {
 		var a: f32;
