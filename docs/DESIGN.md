@@ -656,7 +656,10 @@ same opportunities. Paint, hit testing, selections, carets and the IME read
 those same lines, so they never disagree. A text keeps its lines while its
 text, style and width stand; a long one (2 KB and more) keeps a copy of
 what it was wrapped from, so an edit rewraps only the paragraphs it touched
-and moves the lines after them.
+and moves the lines after them. The fallback faces a text uses (they grow
+`line-height: normal`) come from its paragraphs' shapes, which wrapping
+made anyway: a face is chosen per grapheme, so the lines are shaped one by
+one only under `line-clamp` or when the faces fill the list.
 
 ### Invalidation
 
@@ -683,7 +686,8 @@ So a change that leaves a box's size alone stops at that box, and a
 window resize re-measures no widths. Each node keeps the box arrange gave
 it before scrolling moved it (`box`; `rect` is `box` less `scrolled`), so
 what is not laid out again starts from exactly where the last layout left
-it; the scroll pass and ink then run over the whole tree. Layouts are
+it; the scroll pass then runs over the whole tree, and ink is computed
+again for the boxes that moved or changed and their ancestors. Layouts are
 whole when asked (`.Layout`: stylesheets, fonts, images, dialogs and
 dropdowns opening), for generated content, and while the tree holds a
 vertical box laying out its subtree alone (it sizes against its
@@ -696,8 +700,10 @@ sequences of changes through it, then compares the tree with a fresh UI
 built from what it has become.
 
 On the long document (`tools/doc`, 1,500 blocks, 1280x900) a keystroke in
-the title went from 23 ms of layout to 0.2 ms, one at the end of the long
-draft from 23 ms to 0.2 ms.
+the title went from 23 ms of layout to 0.1 ms, one at the end of the long
+draft from 23 ms to 0.1 ms, and a resize step from 92 ms to 4.6 ms; on the
+large tree (`tools/scale`, 10,006 nodes) a click that changes one label
+from 7.4 ms to 0.9 ms.
 
 ## Text
 
