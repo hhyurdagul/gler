@@ -1,0 +1,218 @@
+# Benchmark scenarios of a long document (tools/doc: 1,500 blocks of text
+# in a scrolling column, a 200-page sidebar, a long textarea): `make bench`
+# runs this file too. Every changed frame is drawn as a window would draw
+# it at 1.8 px per CSS px (`perf frames on`).
+perf frames on 1.8
+
+# scenario startup: the first frames, at 1280x900
+size 1280 900
+perf
+perf reset
+
+# scenario type-title: type 30 letters into the title
+focus #title
+key end
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+type x
+perf
+perf reset
+
+# scenario type-draft: type 30 letters into the long draft
+focus #draft
+key primary+end
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+type y
+perf
+perf reset
+
+# scenario select: 20 clicks on sidebar pages, each marking one block
+click #pg0
+click #pg1
+click #pg2
+click #pg3
+click #pg4
+click #pg5
+click #pg6
+click #pg7
+click #pg8
+click #pg9
+click #pg10
+click #pg11
+click #pg12
+click #pg13
+click #pg14
+click #pg15
+click #pg16
+click #pg17
+click #pg18
+click #pg19
+perf
+perf reset
+
+# scenario scroll: 60 wheel steps down the page
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+wheel 700 400 0 60
+perf
+perf reset
+
+# scenario hover: the pointer over 30 blocks in view
+move 700 120
+move 700 140
+move 700 160
+move 700 180
+move 700 200
+move 700 220
+move 700 240
+move 700 260
+move 700 280
+move 700 300
+move 700 320
+move 700 340
+move 700 360
+move 700 380
+move 700 400
+move 700 420
+move 700 440
+move 700 460
+move 700 480
+move 700 500
+move 700 520
+move 700 540
+move 700 560
+move 700 580
+move 700 600
+move 700 620
+move 700 640
+move 700 660
+move 700 680
+move 700 700
+perf
+perf reset
+
+# scenario resize: the window narrows in 10 steps
+size 1272 900
+size 1264 900
+size 1256 900
+size 1248 900
+size 1240 900
+size 1232 900
+size 1224 900
+size 1216 900
+size 1208 900
+size 1200 900
+perf
+perf reset

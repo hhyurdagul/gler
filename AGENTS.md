@@ -82,13 +82,13 @@ stylesheet hot reload (`build/release/`).
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`), the core also for `windows_amd64`, the core and `examples/music` also for `js_wasm32` |
+| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the core also for `windows_amd64`, the core and `examples/music` also for `js_wasm32` |
 | `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, 16 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; a crash leaves its input in `$TMPDIR/skald-fuzz/`, replay it with `make fuzz-repro FUZZ_REPRO=FILE` |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |
 | `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections dropped and symbols and debug info stripped, in `build/release/` |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
-| `make bench` | A report, not a gate: builds the music example and a large tree (`tools/scale`, about 10,000 nodes) like `release` into `build/bench/`, runs `examples/music/bench.txt` and `tools/scale/bench.txt` without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (`--runs N`, `--compare OTHER_APP` and `--json OUT` for `tools/bench.py` directly). Times vary from run to run, counters do not; fails when a command fails |
+| `make bench` | A report, not a gate: builds the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`, 1,500 blocks) like `release` into `build/bench/`, runs their bench files without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (`--runs N`, `--compare OTHER_APP` and `--json OUT` for `tools/bench.py` directly). Times vary from run to run, counters do not; fails when a command fails |
 | `make budget` | The gate: builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact), and each bench's peak memory. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |
 | `make budget-update` | Writes what was measured, with headroom, into `tools/budgets.json` and prints what grew or shrank (for the commit message); review the diff before committing it |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; needs WebGPU) |
@@ -130,8 +130,8 @@ the music example's scenarios.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
 - `tools/bench.py` turns the `perf` replies of a benchmark commands file
   into the `make bench` table; `tools/budget.py` checks sizes and bench
-  results against `tools/budgets.json` (`make budget`); `tools/scale` is the
-  large-tree bench app; `tools/web_smoke.py` drives the web build in
+  results against `tools/budgets.json` (`make budget`); `tools/scale` (a large
+  tree) and `tools/doc` (a long document) are bench apps; `tools/web_smoke.py` drives the web build in
   headless Chromium (`make web-smoke`).
 - `assets/fonts/` bundled fonts, `assets/hyphen/` the US English
   hyphenation patterns (both embedded with `#load`).

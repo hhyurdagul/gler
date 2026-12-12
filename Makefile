@@ -31,6 +31,7 @@ check:
 	$(ODIN) check tests -no-entry-point $(VET)
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 	$(ODIN) check tools/scale $(VET)
+	$(ODIN) check tools/doc $(VET)
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
@@ -86,8 +87,8 @@ smoke: counter todo widgets music
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
 
-# A report, not a gate: the music example and a large tree (tools/scale,
-# about 10,000 nodes), optimized as in `release`, run their bench files
+# A report, not a gate: the music example, a large tree (tools/scale,
+# about 10,000 nodes) and a long document (tools/doc), optimized as in `release`, run their bench files
 # without a window, drawing each frame's CPU side as a window would (`perf
 # frames on`); tools/bench.py prints the average µs per stage, the counters
 # of each scenario and the run's peak memory. Times vary from run to run.
@@ -96,16 +97,17 @@ smoke: counter todo widgets music
 bench: bench-app
 	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
 	python3 tools/bench.py $(BUILD)/bench/scale tools/scale/bench.txt
+	python3 tools/bench.py $(BUILD)/bench/doc tools/doc/bench.txt
 
-bench-app: $(BUILD)/bench/music $(BUILD)/bench/scale
+bench-app: $(BUILD)/bench/music $(BUILD)/bench/scale $(BUILD)/bench/doc
 
 $(BUILD)/bench/music: FORCE
 	@mkdir -p $(BUILD)/bench
 	$(ODIN) build examples/music -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
 
-$(BUILD)/bench/scale: FORCE
+$(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: FORCE
 	@mkdir -p $(BUILD)/bench
-	$(ODIN) build tools/scale -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+	$(ODIN) build tools/$* -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
 
 # The gate: release and web sizes (raw, gzip, brotli), the bench counters and
 # gauges, and the bench's peak memory, against tools/budgets.json
