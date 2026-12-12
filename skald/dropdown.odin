@@ -62,7 +62,7 @@ choose_option :: proc(ui: ^UI, i: u32, index: int) {
 
 @(private)
 open_dropdown :: proc(ui: ^UI, i: u32) {
-	if ui.open_dropdown == i || .Disabled in ui.nodes[i].flags do return
+	if ui.open_dropdown == i || .Disabled in ui.nodes[i].flags || len(ui.nodes[i].options) == 0 do return
 	close_dropdown(ui)
 	options := ui.nodes[i].options
 	items := make([]Desc, len(options), context.temp_allocator)
@@ -101,6 +101,7 @@ highlight_option :: proc(ui: ^UI, to: int) {
 	popup := ui.nodes[i].first_child
 	idx := 0
 	for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // `.options::before` is no option
 		set_class(ui, handle(ui, c), "highlight", idx == k)
 		if idx == k do scroll_into_view(ui, c)
 		idx += 1
@@ -121,6 +122,10 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	if .Disabled in ui.nodes[i].flags do return false
 	n := len(ui.nodes[i].options)
 	if ui.open_dropdown == i {
+		// Tab (with or without Shift) closes it and moves focus as usual; the
+		// other keys act without modifiers only.
+		if key == .Tab && mods - {.Shift} == {} do close_dropdown(ui)
+		if mods != {} do return false
 		#partial switch key {
 		case .Up, .Down:
 			highlight_option(ui, ui.dropdown_highlight + (-1 if key == .Up else 1))
@@ -134,8 +139,6 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		case .Escape:
 			close_dropdown(ui)
 			return true
-		case .Tab:
-			close_dropdown(ui) // and Tab moves focus as usual
 		}
 		return false
 	}

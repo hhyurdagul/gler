@@ -132,7 +132,10 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	ui.pressed = 0
 	set_state_chain(ui, .Active, 0)
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
+		pressed_node := handle(ui, press)
 		emit_action(ui, target)
+		// Choosing a dropdown's option removes its popup, and the node with it.
+		if !valid(ui, pressed_node) do return
 	}
 	// A checkbox or toggle flips when pressed and released on it.
 	if press != 0 && press == hit && is_checkable(ui.nodes[press].kind) do toggle_checked(ui, press)
@@ -211,16 +214,35 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	r := ui.nodes[i].rect
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return .Hidden
 	scroll_into_view(ui, i)
-	v := visible_rect(ui, i)
+	// A transform can move the node into the window from where layout put
+	// it, so the window cuts the box only when nothing transforms it, and the
+	// point it is clicked at is then checked on the screen.
+	window := Rect{0, 0, ui.size.x, ui.size.y}
+	v := clipped_rect(ui, i)
+	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
 	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
 	center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
+	if !inside(window, center) do return .Hidden
 	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
 	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return .Covered
+	// Pressing can remove the node (an option of a dropdown's popup): ask
+	// before.
+	target := actionable(ui, i)
+	disabled := .Disabled in ui.nodes[i].flags || (target != 0 && .Disabled in ui.nodes[target].flags)
 	pointer_down(ui, center)
 	pointer_up(ui, center)
-	target := actionable(ui, i)
-	if .Disabled in ui.nodes[i].flags || (target != 0 && .Disabled in ui.nodes[target].flags) do return .Disabled
-	return .Clicked
+	return .Disabled if disabled else .Clicked
+}
+
+// Node `i`'s box in its layout space cut by its clipping ancestors (see
+// clip_parent), not by the window: transforms may still bring it in.
+@(private)
+clipped_rect :: proc(ui: ^UI, i: u32) -> Rect {
+	r := ui.nodes[i].rect
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
+		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
+	}
+	return r
 }
 
 // The node drawn at window point `pos` (what a click there would press).

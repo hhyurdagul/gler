@@ -53,9 +53,10 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 		track := ink
 		track[3] = u8(f32(ink[3]) * 0.3)
 		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, fill = accent if on else track, opacity = opacity})
-		d := size.y - 4
-		knob := Rect{box.x + (box.w - d - 2 if on else 2), box.y + 2, d, d}
-		append(out, Draw_Rect{rect = snap(scaled(knob, scale)), radii = d * scale / 2, fill = {255, 255, 255, 255}, opacity = opacity})
+		if d := size.y - 4; d > 0 { // none on a toggle too small to hold one
+			knob := Rect{box.x + (box.w - d - 2 if on else 2), box.y + 2, d, d}
+			append(out, Draw_Rect{rect = snap(scaled(knob, scale)), radii = d * scale / 2, fill = {255, 255, 255, 255}, opacity = opacity})
+		}
 		return
 	}
 	if ui.nodes[i].kind == .Radio {

@@ -146,3 +146,20 @@ set_disabled_on_a_group_reaches_its_items :: proc(t: ^testing.T) {
 	testing.expect(t, sk.computed_style(ui, radio).color != red && sk.computed_style(ui, tab).color != red)
 	testing.expect(t, !sk.is_disabled(ui, radio) && !sk.is_disabled(ui, tab))
 }
+
+// A group with no options chooses nothing: a radio group says -1 (as when
+// the app clears it), and keys and clicks on it change nothing.
+@(test)
+empty_choice_groups_choose_nothing :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.radio_group({}, id = "radios"), sk.tabs({}, id = "tabs"), sk.button("B", Msg.Inc, id = "b")}))
+	radios := sk.find(ui, "radios")
+	testing.expect_value(t, sk.selected_index(ui, radios), -1)
+	sk.set_selected(ui, radios, 0)
+	testing.expect_value(t, sk.selected_index(ui, radios), -1)
+	sk.set_disabled(ui, radios, true)
+	sk.set_disabled(ui, radios, false)
+	testing.expect_value(t, sk.get_text(ui, radios), "")
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+}

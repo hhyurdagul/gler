@@ -12,8 +12,9 @@ package skald
 
 @(private)
 Modal :: struct {
-	dialog:       u32,
-	return_focus: Node, // focused before it opened; may be stale by the time it closes
+	dialog:         u32,
+	return_focus:   Node, // focused before it opened; may be stale by the time it closes
+	return_visible: bool, // ...and was matching :focus-visible
 }
 
 // Opens dialog `node` modally and focuses its first control that can take
@@ -24,8 +25,16 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	if .Open in ui.nodes[i].flags do return
 	close_dropdown(ui)
 	back: Node
-	if ui.focused != 0 do back = handle(ui, ui.focused)
-	append(&ui.modals, Modal{dialog = i, return_focus = back})
+	visible: bool
+	if ui.focused != 0 {
+		back = handle(ui, ui.focused)
+		visible = .Focus_Visible in ui.nodes[ui.focused].flags
+	}
+	// A drag or selection begun behind the dialog ends: the pointer now acts
+	// on the dialog.
+	ui.selecting, ui.sliding = 0, 0
+	ui.scroll_drag, ui.resizing = {}, {}
+	append(&ui.modals, Modal{dialog = i, return_focus = back, return_visible = visible})
 	set_flag(ui, i, .Open, true)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
@@ -48,10 +57,16 @@ dialog_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 close_modal :: proc(ui: ^UI, i: u32) {
 	if .Open not_in ui.nodes[i].flags do return
 	back: Node
+	visible, top := false, false
 	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
 		if ui.modals[k].dialog != i do continue
-		back = ui.modals[k].return_focus
+		back, visible, top = ui.modals[k].return_focus, ui.modals[k].return_visible, k == len(ui.modals) - 1
 		ordered_remove(&ui.modals, k)
+		// The dialog above this one (opened from inside it) now gives focus
+		// back to where this one would have.
+		if !top && valid(ui, ui.modals[k].return_focus) && is_ancestor_or_self(ui, i, ui.modals[k].return_focus.index) {
+			ui.modals[k].return_focus, ui.modals[k].return_visible = back, visible
+		}
 		break
 	}
 	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do close_dropdown(ui)
@@ -59,7 +74,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
 	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
-	if valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, .Focus_Visible in ui.nodes[back.index].flags)
+	if top && valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
 	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
 }
 

@@ -306,16 +306,21 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	if ui.nodes[i].text == text do return
 	if i == ui.selected do clear_text_selection(ui)
 	was_empty := ui.nodes[i].text == ""
+	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
-	ui.nodes[i].text = clone(text, ui.allocator)
+	ui.nodes[i].text = next
 	ui.dirty += {.Layout, .Paint}
-	if was_empty != (text == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
-	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, text) // the text is its source
+	if was_empty != (next == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
+	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
 	if is_field(ui.nodes[i].kind) {
-		// The app replaced the value: the caret goes to the end, undo starts over.
-		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
+		// The app replaced the value: the caret goes to the end, undo starts
+		// over, and a composition in it ends.
+		ui.nodes[i].caret = i32(len(next))
 		ui.nodes[i].anchor = ui.nodes[i].caret
-		if i == ui.focused do clear_undo(ui)
+		if i == ui.focused {
+			clear_undo(ui)
+			end_preedit(ui)
+		}
 		restyle_state(ui, i, {.Placeholder_Shown})
 	}
 }
@@ -365,6 +370,10 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
 		if i == ui.focused do blur(ui)
+		// What it was doing with the pointer or its popup ends with it.
+		if i == ui.selecting do ui.selecting = 0
+		if i == ui.sliding do ui.sliding = 0
+		if i == ui.open_dropdown do close_dropdown(ui)
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
@@ -391,7 +400,9 @@ set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_l
 		next[len(old)] = clone(class, ui.allocator)
 		ui.nodes[i].classes = next
 	} else {
-		next := make([]string, len(old) - 1, ui.allocator)
+		kept := 0
+		for c in old do if c != class do kept += 1
+		next := make([]string, kept, ui.allocator)
 		j := 0
 		for c in old {
 			if c == class {
@@ -501,6 +512,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		ui.nodes[i].selected = i32(sel)
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
+	} else if desc.kind == .Radio_Group {
+		ui.nodes[i].selected = -1 // no options: none chosen
 	}
 	if desc.kind == .Slider {
 		ui.nodes[i].range = {desc.min, max(desc.min, desc.max)}
@@ -612,7 +625,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.caret_key.node do ui.caret_key = {}
 	if i == ui.caret_followed.node do ui.caret_followed = {}
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
-	if .List_Row in ui.nodes[i].flags do drop_fill_events(ui, i)
+	drop_node_events(ui, i)
 	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
 	if i == ui.tooltip do ui.tooltip = 0
 	if i == ui.tip_owner {
@@ -624,6 +637,17 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1
 	append(&ui.free_list, i)
+}
+
+// Events the app has not been handed yet that report on node `i` (its action,
+// change, submit, close or a list row's fill) go with it: they would carry a
+// stale handle. Key events stay: they are keys pressed, not reports on a node.
+@(private)
+drop_node_events :: proc(ui: ^UI, i: u32) {
+	for k := len(ui.events) - 1; k >= 0; k -= 1 {
+		ev := ui.events[k]
+		if ev.kind != .Key && ev.node.index == i do ordered_remove(&ui.events, k)
+	}
 }
 
 @(private)

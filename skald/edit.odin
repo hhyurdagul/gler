@@ -22,6 +22,13 @@ Undo_Step :: struct {
 	caret, anchor: i32,
 }
 
+// The undo history keeps the latest steps within these bounds (the newest
+// step stays whatever its size, so one undo always works).
+@(private)
+UNDO_MAX_STEPS :: 256
+@(private)
+UNDO_MAX_BYTES :: 8 << 20
+
 // Types `text` into the focused field, replacing the selection, as typing on
 // the keyboard does (committed IME text arrives here too). Control
 // characters are dropped, and line breaks too except in a textarea. Returns
@@ -43,11 +50,14 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 	if focused_input(ui) == 0 do return
 	if text != ui.preedit {
+		// Cloned before the old one goes: `text` may be a slice of it.
+		next := clone(text, ui.allocator)
 		delete(ui.preedit, ui.allocator)
-		ui.preedit = clone(text, ui.allocator)
+		ui.preedit = next
 		ui.dirty += {.Layout} // the field's lines hold the composition (display_text)
 	}
-	ui.preedit_cursor = i32(len(text)) if cursor < 0 || cursor > len(text) else i32(cursor)
+	// The IME cursor sits on a rune boundary of the composition.
+	ui.preedit_cursor = i32(len(text)) if cursor < 0 || cursor > len(text) else i32(rune_start(text, cursor))
 	ui.dirty += {.Paint}
 }
 
@@ -281,11 +291,14 @@ move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
 }
 
 // Where End puts the caret on line `k`: its end, or before the space it
-// wrapped at (the offset after that space is the next line's start).
+// wrapped at (the offset after that space is the next line's start). A line
+// that wrapped inside a word ends where it is.
 @(private)
 line_end_offset :: proc(text: string, lines: []Text_Line, k: int) -> int {
 	l := lines[k]
-	if k + 1 < len(lines) && lines[k + 1].start == l.end && l.end > l.start do return prev_rune(text, l.end)
+	if k + 1 < len(lines) && lines[k + 1].start == l.end && l.end > l.start {
+		if r, size := utf8.decode_last_rune_in_string(text[:l.end]); unicode.is_space(r) do return l.end - size
+	}
 	return l.end
 }
 
@@ -300,13 +313,19 @@ replace_selection :: proc(ui: ^UI, i: u32, insert: string, kind: Edit_Kind) {
 @(private)
 replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_Kind) {
 	old := ui.nodes[i].text
-	if kind != ui.last_edit || kind == .Other {
-		append(&ui.undo, Undo_Step{clone(old, ui.allocator), ui.nodes[i].caret, ui.nodes[i].anchor})
+	// The history belongs to the focused field: an edit of another one (the
+	// accessibility API's) must not push its text onto it.
+	if i == ui.focused {
+		end_preedit(ui)
+		if kind != ui.last_edit || kind == .Other {
+			append(&ui.undo, Undo_Step{clone(old, ui.allocator), ui.nodes[i].caret, ui.nodes[i].anchor})
+			trim_undo(ui)
+		}
+		for s in ui.redo do delete(s.text, ui.allocator)
+		clear(&ui.redo)
+		ui.last_edit = kind
+		ui.caret_goal = -1
 	}
-	for s in ui.redo do delete(s.text, ui.allocator)
-	clear(&ui.redo)
-	ui.last_edit = kind
-	ui.caret_goal = -1
 
 	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
 	ui.nodes[i].caret = i32(from + len(insert))
@@ -315,9 +334,24 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	delete(old, ui.allocator)
 }
 
+// Drops the oldest undo steps beyond UNDO_MAX_STEPS or UNDO_MAX_BYTES.
+@(private)
+trim_undo :: proc(ui: ^UI) {
+	bytes := 0
+	for s in ui.undo do bytes += len(s.text)
+	drop := 0
+	for len(ui.undo) - drop > 1 && (len(ui.undo) - drop > UNDO_MAX_STEPS || bytes > UNDO_MAX_BYTES) {
+		bytes -= len(ui.undo[drop].text)
+		delete(ui.undo[drop].text, ui.allocator)
+		drop += 1
+	}
+	if drop > 0 do remove_range(&ui.undo, 0, drop)
+}
+
 @(private)
 undo_redo :: proc(ui: ^UI, i: u32, from, to: ^[dynamic]Undo_Step) {
 	if len(from) == 0 do return
+	end_preedit(ui)
 	step := pop(from)
 	append(to, Undo_Step{ui.nodes[i].text, ui.nodes[i].caret, ui.nodes[i].anchor})
 	old := ui.nodes[i].text
@@ -528,7 +562,8 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 			ln.start = clamp(ln.start, 0, len(text))
 			ln.end = clamp(ln.end, ln.start, len(text))
 		}
-		k := clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
+		k := 0
+		if line_h > 0 do k = clamp(int(math.floor((pos.y - lines[0].y) / line_h)), 0, len(lines) - 1)
 		l := lines[k]
 		if runs := node_runs(ui, i); runs != nil {
 			// The nearest caret in the node's own text as the line shows
@@ -536,11 +571,29 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 			pieces, _ := run_pieces(ui, i, text, l, runs)
 			at = l.start
 			if p := own_piece(ui, i, pieces, runs); p != nil do at = p.lo + min(nearest_offset(ui, i, p.str, pos.x - p.x, l.justify, tab_from = p.tab), p.hi - p.lo)
-			return clamp(min(at, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0, len(ui.nodes[i].text))
+			return value_offset(ui, i, max(min(at, line_end_offset(text, lines, k)) - gen_shift(ui, i), 0))
 		}
 		at = min(l.start + nearest_offset(ui, i, text[l.start:l.end], pos.x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k))
 	}
-	return min(at, len(ui.nodes[i].text)) // an IME composition is not part of the value
+	return value_offset(ui, i, at)
+}
+
+// The offset in node `i`'s value of byte `at` of what it shows (`field_text`):
+// an IME composition is not part of the value, so a point on it is the caret
+// and one after it is shifted back by its length. On a rune boundary.
+@(private)
+value_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
+	at := at
+	value := ui.nodes[i].text
+	if i == ui.focused && ui.preedit != "" {
+		caret := int(ui.nodes[i].caret)
+		if at >= caret + len(ui.preedit) {
+			at -= len(ui.preedit)
+		} else if at > caret {
+			at = caret
+		}
+	}
+	return rune_start(value, min(at, len(value)))
 }
 
 // What the input shows: its value with the IME composition at the caret.
@@ -688,6 +741,7 @@ clipboard_set :: proc(ui: ^UI, text: string) {
 		window_clipboard_set(text)
 		return
 	}
+	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.clipboard, ui.allocator)
-	ui.clipboard = clone(text, ui.allocator)
+	ui.clipboard = next
 }

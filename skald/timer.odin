@@ -40,8 +40,11 @@ after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, loc := #caller_location) -> T
 // Stops a timer: it fires no more, and a firing already made but not yet
 // handled (the app is working through a batch whose later event is this
 // timer's) is cancelled too, as a browser's clearTimeout cancels a callback
-// that is due but has not run. Does nothing for 0 or a timer that has
-// finished (a fired `after`) or was stopped.
+// that is due but has not run. (An app that drives the UI without `wait` and
+// is iterating `poll` while it stops one finds the cancelled firing in place
+// as an empty Action event, which nothing decodes: the slice it iterates
+// does not move.) Does nothing for 0 or a timer that has finished (a fired
+// `after`) or was stopped.
 stop_timer :: proc(ui: ^UI, t: Timer) {
 	if t == 0 do return
 	// The batch the app is handling must not move or shrink under its loop:

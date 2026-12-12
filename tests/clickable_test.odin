@@ -269,3 +269,25 @@ actions_carry_an_integer_payload :: proc(t: ^testing.T) {
 		testing.expect_value(t, evs[0].action.data, w.data)
 	}
 }
+
+// A control a transform moves into the window can be clicked, though layout
+// put it outside; one moved out of it cannot, though layout put it inside.
+@(test)
+click_follows_transforms :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#in { margin-left: 700px; width: 80px; transform: translateX(-600px) }
+#out { width: 80px; transform: translateX(900px) }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("In", Act.Like, id = "in"),
+		sk.button("Out", Act.Play, id = "out"),
+	}))
+	sk.update(ui)
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "in")), sk.Click_Result.Clicked)
+	evs := actions(ui)
+	testing.expect_value(t, len(evs), 1)
+	if len(evs) == 1 do testing.expect_value(t, evs[0].node, sk.find(ui, "in"))
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "out")), sk.Click_Result.Hidden)
+	testing.expect_value(t, len(actions(ui)), 0)
+}

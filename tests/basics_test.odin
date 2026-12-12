@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -162,4 +163,121 @@ smooth_scroll_behavior_animates_programmatic_scrolls :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, "auto.css", "#log { scroll-behavior: auto }")
 	testing.expect(t, sk.scroll_to_row(ui, log, 0))
 	testing.expect_value(t, scroll_y(ui), "0")
+}
+
+// An allocator that overwrites what is freed (when the free says its size),
+// so a read of freed memory shows as garbage instead of working by luck.
+@(private = "file")
+poisoning_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	inner := (^mem.Allocator)(data)^
+	if mode == .Free && old_memory != nil && old_size > 0 do mem.set(old_memory, 0xAA, old_size)
+	return inner.procedure(inner.data, mode, size, alignment, old_memory, old_size, loc)
+}
+
+// A UI whose own allocations come from a poisoning allocator over the test's.
+@(private = "file")
+poisoned_ui :: proc(inner: ^mem.Allocator) -> ^sk.UI {
+	inner^ = context.allocator
+	return sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true}, mem.Allocator{poisoning_proc, inner})
+}
+
+// The app trims a field's text with a slice of that text: the new value is
+// read before the old one is freed.
+@(test)
+set_text_and_tooltip_accept_a_slice_of_their_old_value :: proc(t: ^testing.T) {
+	inner: mem.Allocator
+	ui := poisoned_ui(&inner)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input("  padded  ", id = "field", tooltip = "  tip  "),
+		sk.text("  plain  ", id = "plain"),
+	}))
+	field, plain := sk.find(ui, "field"), sk.find(ui, "plain")
+	sk.set_text(ui, field, strings.trim_space(sk.get_text(ui, field)))
+	testing.expect_value(t, sk.get_text(ui, field), "padded")
+	sk.set_text(ui, plain, strings.trim_space(sk.get_text(ui, plain)))
+	testing.expect_value(t, sk.get_text(ui, plain), "plain")
+	sk.set_tooltip(ui, field, strings.trim_space(sk.tooltip(ui, field)))
+	testing.expect_value(t, sk.tooltip(ui, field), "tip")
+	sk.focus(ui, field)
+	sk.set_preedit(ui, "composing")
+	sk.set_preedit(ui, ui.preedit[3:6])
+	testing.expect_value(t, ui.preedit, "pos")
+}
+
+// Removing a class the node's class list holds twice leaves no empty entry.
+@(test)
+set_class_off_with_duplicate_classes :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.col(class = "a b a"))
+	sk.set_class(ui, n, "a", false)
+	testing.expect(t, !sk.has_class(ui, n, "a"))
+	testing.expect(t, sk.has_class(ui, n, "b"))
+	testing.expect(t, !sk.has_class(ui, n, ""), "a phantom empty class")
+}
+
+// An event for a node reports it to the app: a node removed before the app
+// handled it takes its action, change, submit and close events along (a key
+// press is not about a node and stays).
+@(test)
+removing_a_node_drops_its_unhandled_events :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("Go", Msg.Inc, id = "go"),
+		sk.button("Stay", Msg.Dec, id = "stay"),
+		sk.input(id = "field"),
+	}))
+	sk.update(ui)
+	for id in ([]string{"go", "stay"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		sk.pointer_down(ui, {r.x + 2, r.y + 2})
+		sk.pointer_up(ui, {r.x + 2, r.y + 2})
+	}
+	sk.focus(ui, sk.find(ui, "field"))
+	sk.text_input(ui, "x")
+	sk.key_down(ui, .F5)
+	testing.expect_value(t, len(sk.poll(ui)), 4) // two actions, a change, a key
+	sk.remove(ui, sk.find(ui, "go"))
+	sk.remove(ui, sk.find(ui, "field"))
+	kinds: [dynamic]sk.Event_Kind
+	defer delete(kinds)
+	for ev in sk.poll(ui) do append(&kinds, ev.kind)
+	testing.expect_value(t, len(kinds), 2)
+	testing.expect_value(t, kinds[0], sk.Event_Kind.Action)
+	testing.expect_value(t, kinds[1], sk.Event_Kind.Key)
+	for ev in sk.poll(ui) do if ev.kind == .Action do testing.expect(t, sk.valid(ui, ev.node))
+}
+
+// Disabling a node ends the drag or selection in progress on it: enabling it
+// again must not resume them.
+@(test)
+disabling_a_node_ends_its_drag_and_selection :: proc(t: ^testing.T) {
+	ui := new_ui("#root { padding: 10px; gap: 10px }", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.slider(10, 0, 100, 1, id = "vol"),
+		sk.input("hello world", id = "field"),
+	}))
+	sk.update(ui)
+	vol, field := sk.find(ui, "vol"), sk.find(ui, "field")
+	r := sk.rect(ui, vol)
+	sk.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
+	before := sk.slider_value(ui, vol)
+	sk.set_disabled(ui, vol, true)
+	sk.set_disabled(ui, vol, false)
+	sk.pointer_move(ui, {r.x + r.w - 10, r.y + r.h / 2})
+	testing.expect_value(t, sk.slider_value(ui, vol), before)
+	sk.pointer_up(ui, {r.x + r.w - 10, r.y + r.h / 2})
+
+	f := sk.rect(ui, field)
+	sk.pointer_down(ui, {f.x + 2, f.y + f.h / 2})
+	caret, anchor := sk.selection(ui, field)
+	sk.set_disabled(ui, field, true)
+	sk.set_disabled(ui, field, false)
+	sk.pointer_move(ui, {f.x + f.w - 4, f.y + f.h / 2})
+	caret_after, anchor_after := sk.selection(ui, field)
+	testing.expect_value(t, caret_after, caret)
+	testing.expect_value(t, anchor_after, anchor)
 }

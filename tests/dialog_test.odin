@@ -104,3 +104,79 @@ expect #open:focus
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "name")), sk.Click_Result.Covered)
 	testing.expect(t, sk.dialog_open(ui, sk.find(ui, "confirm")))
 }
+
+@(private = "file")
+has_state :: proc(ui: ^sk.UI, selector: string) -> bool {
+	nodes, _ := sk.select(ui, selector)
+	return len(nodes) > 0
+}
+
+// Closing a dialog gives focus back as it was: a keyboard-focused node shows
+// its focus ring again, a mouse-focused one does not.
+@(test)
+dialog_close_restores_focus_visibility :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	mount_dialog(ui)
+	confirm, open := sk.find(ui, "confirm"), sk.find(ui, "open")
+	sk.focus(ui, open) // from the keyboard
+	testing.expect(t, has_state(ui, "#open:focus-visible"))
+	sk.open_dialog(ui, confirm)
+	sk.close_dialog(ui, confirm)
+	testing.expect(t, has_state(ui, "#open:focus"))
+	testing.expect(t, has_state(ui, "#open:focus-visible"))
+
+	sk.blur(ui)
+	r := sk.rect(ui, open)
+	sk.pointer_down(ui, {r.x + 2, r.y + 2}) // a click focuses without the ring
+	sk.pointer_up(ui, {r.x + 2, r.y + 2})
+	testing.expect(t, has_state(ui, "#open:focus"))
+	testing.expect(t, !has_state(ui, "#open:focus-visible"))
+	sk.open_dialog(ui, confirm)
+	sk.close_dialog(ui, confirm)
+	testing.expect(t, has_state(ui, "#open:focus"))
+	testing.expect(t, !has_state(ui, "#open:focus-visible"))
+}
+
+// Closing a dialog under another one leaves the top one in charge of focus,
+// and closing that returns focus to where the first one was opened from.
+@(test)
+closing_a_dialog_below_the_top_one :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	mount_dialog(ui)
+	sk.mount(ui, sk.dialog(id = "second", children = {sk.button("Inner", Msg.Inc, id = "inner")}))
+	confirm, second, open := sk.find(ui, "confirm"), sk.find(ui, "second"), sk.find(ui, "open")
+	sk.focus(ui, open)
+	sk.open_dialog(ui, confirm)
+	sk.open_dialog(ui, second)
+	f, _ := sk.focused(ui)
+	testing.expect_value(t, f, sk.find(ui, "inner"))
+
+	sk.close_dialog(ui, confirm) // not the top one
+	f, _ = sk.focused(ui)
+	testing.expect_value(t, f, sk.find(ui, "inner"))
+	testing.expect(t, sk.dialog_open(ui, second))
+	sk.close_dialog(ui, second)
+	ok: bool
+	f, ok = sk.focused(ui)
+	testing.expect(t, ok)
+	testing.expect_value(t, f, open)
+}
+
+// A drag begun behind a dialog ends when it opens: the pointer then acts on
+// the dialog, and the slider does not follow it.
+@(test)
+opening_a_dialog_ends_a_drag_behind_it :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.dialog(id = "confirm", children = {sk.button("Ok", Msg.Inc, id = "ok")}))
+	sk.mount(ui, sk.col(id = "root", children = {sk.slider(10, 0, 100, 1, id = "vol")}))
+	vol := sk.find(ui, "vol")
+	r := sk.rect(ui, vol)
+	sk.pointer_down(ui, {r.x + 5, r.y + r.h / 2})
+	before := sk.slider_value(ui, vol)
+	sk.open_dialog(ui, sk.find(ui, "confirm"))
+	sk.pointer_move(ui, {r.x + r.w - 5, r.y + r.h / 2})
+	testing.expect_value(t, sk.slider_value(ui, vol), before)
+}

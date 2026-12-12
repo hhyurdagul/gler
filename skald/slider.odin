@@ -78,10 +78,13 @@ snap_value :: proc(ui: ^UI, i: u32, v: f64) -> f64 {
 	x := clamp(v, lo, hi)
 	step := ui.nodes[i].step
 	if step <= 0 do return x
-	x = lo + math.round((x - lo) / step) * step
-	if x > hi do x -= step
 	p := math.pow(10, f64(value_decimals(ui, i)))
-	return clamp(math.round(x * p) / p, lo, hi)
+	k := math.round((x - lo) / step)
+	// Rounded at the decimals the values have before it is compared with the
+	// maximum, or 3 * 0.1 (0.30000000000000004) would put 0.3 past it.
+	x = math.round((lo + k * step) * p) / p
+	if x > hi do x = math.round((lo + (k - 1) * step) * p) / p // the last whole step
+	return clamp(x, lo, hi)
 }
 
 // Decimals the values of slider `i` (`min + k * step`) are shown and rounded
@@ -96,7 +99,7 @@ value_decimals :: proc(ui: ^UI, i: u32) -> int {
 step_decimals :: proc(step: f64) -> int {
 	for d in 0 ..< 9 {
 		scaled := step * math.pow(10, f64(d))
-		if abs(scaled - math.round(scaled)) < 1e-9 * max(1, scaled) do return d
+		if abs(scaled - math.round(scaled)) < 1e-9 * max(1, abs(scaled)) do return d
 	}
 	return 9
 }

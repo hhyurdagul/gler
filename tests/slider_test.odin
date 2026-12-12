@@ -171,3 +171,46 @@ slider_grid_starts_at_the_minimum :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.slider_value(ui, b), 3)
 	testing.expect_value(t, sk.get_text(ui, b), "3")
 }
+
+// Every value of the grid is reachable, the maximum too, whatever the float
+// error of `k * step` (3 * 0.1 is past 0.3 by a hair).
+@(test)
+slider_reaches_every_step_up_to_its_maximum :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.slider(0, min = 0, max = 0.3, step = 0.1, id = "a"),
+		sk.slider(0, min = 0, max = 1.2, step = 0.1, id = "b"),
+		sk.slider(0, min = -1, max = 0.7, step = 0.1, id = "c"),
+	}))
+	a, b, c := sk.find(ui, "a"), sk.find(ui, "b"), sk.find(ui, "c")
+	sk.set_slider_value(ui, a, 0.3)
+	testing.expect_value(t, sk.slider_value(ui, a), 0.3)
+	testing.expect_value(t, sk.get_text(ui, a), "0.3")
+	sk.focus(ui, a)
+	sk.key_down(ui, .End)
+	testing.expect_value(t, sk.slider_value(ui, a), 0.3)
+	for k in 0 ..= 12 {
+		want := f64(k) / 10
+		sk.set_slider_value(ui, b, want)
+		testing.expect_value(t, sk.slider_value(ui, b), want)
+	}
+	for k in -10 ..= 7 {
+		want := f64(k) / 10
+		sk.set_slider_value(ui, c, want)
+		testing.expect_value(t, sk.slider_value(ui, c), want)
+	}
+	// A maximum that is no step of the grid still ends on the last one.
+	sk.set_slider_range(ui, b, 0, 1.15)
+	sk.set_slider_value(ui, b, 5)
+	testing.expect_value(t, sk.slider_value(ui, b), 1.1)
+}
+
+// A far negative minimum with decimals does not make every value print nine.
+@(test)
+slider_decimals_of_a_negative_minimum :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	n := sk.mount(ui, sk.slider(-33213.484, min = -33213.484, max = 0, step = 1, id = "far"))
+	testing.expect_value(t, sk.get_text(ui, n), "-33213.484")
+}

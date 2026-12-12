@@ -363,3 +363,123 @@ pointer_batch_merges_motion :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "a")), [2]f32{0, 0})
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "b")), [2]f32{0, 12})
 }
+
+// An edit made through the accessibility API in a field that is not focused
+// is not an undo step of the focused one: Ctrl+Z there undoes its own typing.
+@(test)
+undo_history_belongs_to_the_focused_field :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.input("one", id = "a"), sk.input("two", id = "b")}))
+	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	testing.expect(t, sk.focus(ui, a))
+	sk.text_input(ui, "!")
+	testing.expect_value(t, sk.get_text(ui, a), "one!")
+	testing.expect(t, sk.a11y_set_text(ui, b, "two plus"))
+	testing.expect_value(t, sk.get_text(ui, b), "two plus")
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, a), "one")
+	testing.expect_value(t, sk.get_text(ui, b), "two plus")
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // nothing left to undo
+	testing.expect_value(t, sk.get_text(ui, a), "one")
+	// Its own edit while focused is a step as before.
+	testing.expect(t, sk.a11y_set_text(ui, a, "uno"))
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, a), "one")
+}
+
+// The undo history keeps the latest steps within a bound, not every
+// version of the text.
+@(test)
+undo_history_is_capped :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	field := sk.mount(ui, sk.input(id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	for k in 0 ..< 300 do testing.expect(t, sk.a11y_set_text(ui, field, strings.repeat("x", k + 1, context.temp_allocator)))
+	steps := len(ui.undo)
+	testing.expectf(t, steps > 1 && steps <= 256, "%d undo steps", steps)
+	for _ in 0 ..< steps do sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	n := len(sk.get_text(ui, field))
+	testing.expect_value(t, n, 300 - steps)
+
+	// Big texts: bounded by their size too.
+	big := strings.repeat("y", 1 << 20, context.temp_allocator)
+	area := sk.mount(ui, sk.textarea(id = "area"))
+	testing.expect(t, sk.focus(ui, area))
+	for k in 0 ..< 10 do testing.expect(t, sk.a11y_set_text(ui, area, strings.concatenate({big, strings.repeat("z", k, context.temp_allocator)}, context.temp_allocator)))
+	testing.expectf(t, len(ui.undo) >= 1 && len(ui.undo) <= 8, "%d undo steps of 1 MiB", len(ui.undo))
+}
+
+// A composition ends when the value changes under it; its cursor sits on a
+// character boundary; a click while composing maps to the value, not to the
+// text with the composition in it.
+@(test)
+preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	field := sk.mount(ui, sk.input("éé", id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	sk.set_selection(ui, field, 0, 0)
+	sk.set_preedit(ui, "añ", 2) // inside the ñ
+	testing.expect_value(t, ui.preedit_cursor, 1)
+	sk.set_preedit(ui, "añ", 99)
+	testing.expect_value(t, ui.preedit_cursor, 3)
+
+	// Wherever the click lands, the caret is on a boundary of the value.
+	sk.set_preedit(ui, "a")
+	sk.update(ui)
+	r := sk.rect(ui, field)
+	for x := r.x; x < r.x + r.w; x += 1 {
+		sk.pointer_down(ui, {x, r.y + r.h / 2})
+		sk.pointer_up(ui, {x, r.y + r.h / 2})
+		caret, _ := sk.selection(ui, field)
+		testing.expectf(t, caret == 0 || caret == 2 || caret == 4, "caret %d at x=%v", caret, x)
+	}
+
+	// The app replacing the value, an undo or an edit ends it.
+	sk.set_preedit(ui, "ab")
+	sk.set_text(ui, field, "new")
+	testing.expect_value(t, ui.preedit, "")
+	sk.text_input(ui, "!")
+	sk.set_preedit(ui, "ab")
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, ui.preedit, "")
+	sk.set_preedit(ui, "ab")
+	sk.key_down(ui, .Backspace)
+	testing.expect_value(t, ui.preedit, "")
+	testing.expect_value(t, sk.get_text(ui, field), "ne")
+}
+
+// End on a textarea line that wrapped inside a word (no space to stop
+// before) goes to the end of the line, after its last character.
+@(test)
+end_key_on_a_line_wrapped_inside_a_word :: proc(t: ^testing.T) {
+	ui := new_ui(`#area { width: 80px; overflow-wrap: anywhere }`)
+	defer sk.destroy(ui)
+	area := sk.mount(ui, sk.textarea("abcdefghijklmnopqrstuvwxyz abc", id = "area"))
+	testing.expect(t, sk.focus(ui, area))
+	sk.update(ui)
+	i := area.index
+	lines := ui.lines[ui.nodes[i].line_first:][:ui.nodes[i].line_count]
+	testing.expect(t, len(lines) > 2)
+	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
+	sk.key_down(ui, .End)
+	caret, _ := sk.selection(ui, area)
+	testing.expect_value(t, caret, int(lines[0].end))
+}
+
+// ...and one wrapped at a space ends before that space.
+@(test)
+end_key_on_a_line_wrapped_at_a_space :: proc(t: ^testing.T) {
+	ui := new_ui(`#area { width: 80px }`)
+	defer sk.destroy(ui)
+	area := sk.mount(ui, sk.textarea("aaaa bbbb cccc dddd", id = "area"))
+	testing.expect(t, sk.focus(ui, area))
+	sk.update(ui)
+	testing.expect(t, ui.nodes[area.index].line_count > 1)
+	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
+	sk.key_down(ui, .End)
+	caret, _ := sk.selection(ui, area)
+	testing.expect_value(t, sk.get_text(ui, area)[caret:caret + 1], " ")
+}

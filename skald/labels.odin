@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import raster "raster"
 
 // Labeled screenshots: every visible button and input gets an outline and a
 // tag with its key (`#id` or a path), the selector an agent types to reach it.
@@ -22,10 +23,28 @@ paint_labels :: proc(ui: ^UI, out: ^[dynamic]Draw_Cmd) {
 @(private)
 label_node :: proc(ui: ^UI, i: u32, out: ^[dynamic]Draw_Cmd) {
 	if ui.nodes[i].style.display == .None do return
-	if is_operable(ui, i) {
-		if v := snap(visible_rect(ui, i)); v.w > 0 && v.h > 0 do draw_label(ui, i, v, out)
+	// Only controls that can be seen and reached: not `visibility: hidden`
+	// ones nor those behind an open dialog.
+	if is_operable(ui, i) && !hidden(ui, i) && reachable(ui, i) {
+		if v := snap(label_rect(ui, i)); v.w > 0 && v.h > 0 do draw_label(ui, i, v, out)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do label_node(ui, c, out)
+}
+
+// Where node `i` shows in the window: its clipped box, through its
+// transforms (their bounds), cut by the window.
+@(private)
+label_rect :: proc(ui: ^UI, i: u32) -> Rect {
+	v := clipped_rect(ui, i)
+	window := Rect{0, 0, ui.size.x, ui.size.y}
+	if full_xf(ui, i, 1) == raster.IDENTITY do return intersect(v, window)
+	if v.w <= 0 || v.h <= 0 do return {}
+	lo, hi := [2]f32{max(f32), max(f32)}, [2]f32{min(f32), min(f32)}
+	for corner in ([4][2]f32{{v.x, v.y}, {v.x + v.w, v.y}, {v.x, v.y + v.h}, {v.x + v.w, v.y + v.h}}) {
+		p := to_screen(ui, i, corner)
+		lo, hi = {min(lo.x, p.x), min(lo.y, p.y)}, {max(hi.x, p.x), max(hi.y, p.y)}
+	}
+	return intersect(Rect{lo.x, lo.y, hi.x - lo.x, hi.y - lo.y}, window)
 }
 
 @(private)

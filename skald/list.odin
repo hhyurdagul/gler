@@ -194,14 +194,6 @@ list_row_shift :: proc(ui: ^UI, i: u32) -> f32 {
 	return scroll_sign(ui, i)[axis] * f32(f64(ui.nodes[i].scroll[axis]) - f64(st.first) * f64(st.row_height))
 }
 
-// A removed row's Fill event (not handled yet) must not reach the app.
-@(private)
-drop_fill_events :: proc(ui: ^UI, row: u32) {
-	for k := len(ui.events) - 1; k >= 0; k -= 1 {
-		if ui.events[k].kind == .Fill && ui.events[k].node.index == row do ordered_remove(&ui.events, k)
-	}
-}
-
 // Snapshot detail: a list's count and the rows it holds, a row's index.
 @(private)
 list_info :: proc(ui: ^UI, i: u32, allocator := context.allocator) -> string {

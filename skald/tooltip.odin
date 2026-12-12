@@ -19,15 +19,16 @@ TOOLTIP_GAP :: 6 // px between the node and its tooltip, and kept from the windo
 set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ui.nodes[i].tooltip == text do return
+	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].tooltip, ui.allocator)
-	ui.nodes[i].tooltip = clone(text, ui.allocator)
+	ui.nodes[i].tooltip = next
 	if ui.has_generated do ui.dirty += {.Layout} // content: attr(title) reads it
 	if i != ui.tip_owner do return
 	if text == "" {
 		hide_tooltip(ui)
 		ui.tip_owner = 0
 	} else if ui.tooltip != 0 {
-		set_text(ui, handle(ui, ui.tooltip), text)
+		set_text(ui, handle(ui, ui.tooltip), next)
 	}
 }
 

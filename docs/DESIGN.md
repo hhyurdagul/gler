@@ -216,7 +216,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   them, `tree` shows them and clicks reach them; layout places the popup
   with its own rule (below, or above when only there it fits) instead of
   insets.
-  Popup nodes take no focus: the dropdown keeps it, and moving focus or
+  A dropdown without options has no popup to open. While open it acts on
+  plain keys only (Tab, with or without Shift, closes it). Popup nodes take
+  no focus: the dropdown keeps it, and moving focus or
   pressing outside closes the popup. Leaf nodes measure and place their
   out-of-flow children for this.
 - **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
@@ -253,8 +255,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   the top dialog (except the title bar) to the dialog itself, so clicks,
   hovers and wheels behind it go nowhere and `click` reports `covered`;
   `focusable` refuses nodes outside it, so Tab cycles inside. Opening
-  focuses its first control and remembers the focused node; closing gives
-  focus back. Escape closes the top dialog and reports a `Close` event
+  focuses its first control and remembers the focused node (and whether it
+  showed its focus ring) and ends a drag or text selection begun behind it;
+  closing gives focus back as it was, and closing a dialog under the top one
+  leaves focus alone and hands its return point to the dialog above. Escape closes the top dialog and reports a `Close` event
   (the app's own `close_dialog` reports none). Open dialogs form a stack.
   Dropdown popups use `z-index: 3000`, above dialogs (2000), so a
   dropdown in a dialog opens over it.
@@ -365,7 +369,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `Change` (the user changed an input's value), `Submit` (Enter in an
   input), `Close` (the user closed a dialog with Escape) and `Fill` (a
   virtual list row came into view: add its content). Events carry the node
-  (none for timers); the app reads values with `get_text`.
+  (none for timers); the app reads values with `get_text`. Removing a node
+  drops the events about it the app was not handed yet (not `Key` events).
 - **Focus**: enabled, visible buttons, clickable boxes and inputs.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses
   (or the clickable box around it) and blurs otherwise;
@@ -383,10 +388,14 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Inputs**: the value is the node's text; caret and anchor are byte
   offsets at rune boundaries (`selection`, `set_selection`). Editing: word
   moves, select all, double/triple click, drag selection, undo/redo
-  (consecutive typing or deleting is one step; history is per focus), copy,
+  (consecutive typing or deleting is one step; history is per focus and
+  holds the latest 256 steps within 8 MiB of text; an edit of a field that
+  is not focused, the accessibility API's, is not a step), copy,
   cut, paste (system clipboard with a window, an in-memory one without).
   IME composition (`set_preedit`) is drawn underlined at the caret and is
-  not part of the value until committed; SDL gets the caret rect for the
+  not part of the value until committed (it ends when the value changes
+  under it: an edit, an undo, `set_text`; a click while composing maps to
+  the value); SDL gets the caret rect for the
   candidate window. The caret blinks on the UI clock (`clock.odin`).
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
@@ -458,8 +467,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   contrast on the composited background. They read the same layout, styles
   and hit testing the app uses, so a problem found is one a person would hit.
 - **Labeled screenshots** (`render(ui, labels = true)`, `screenshot NAME
-  --labels`): an overlay drawn after the tree outlines every visible button
-  and input and tags it with its key, so an image maps straight to selectors.
+  --labels`): an overlay drawn after the tree outlines every visible,
+  reachable (not behind an open dialog) button and input, where it shows
+  (through transforms), and tags it with its key, so an image maps straight to selectors.
 - **Recording** (`start_recording`, the `record` command): hooks at the top
   of the public input procs write commands as input arrives (merging runs of
   typing, keys and wheel steps), so window input and API-driven input record
