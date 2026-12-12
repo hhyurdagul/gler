@@ -156,6 +156,12 @@ lags behind the UI. Differences from the socket:
   only reads (`tree`, `perf`) runs none. `index.html?gpu=off` draws on the
   CPU, as a browser without WebGPU does; the canvas then shows exactly what
   `screenshot` renders.
+- `skald.gpu()` says how the page draws (`{backend: "gpu" | "cpu" |
+  "pending", shown, losses}`: `shown` while the canvas has the current
+  frame, `losses` the WebGPU devices lost so far); `skald.gpu(true)` first
+  takes the WebGPU device away, as a crashed GPU process does, to test the
+  recovery (a new device; the CPU when none comes or after three losses;
+  `make web-smoke` does).
 
 The page also keeps a mirror of the app for screen readers over the canvas
 (`#skald-a11y`, `docs/DESIGN.md` "Web"), so a client can read the UI as

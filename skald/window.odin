@@ -11,9 +11,20 @@ import SDL "vendor:sdl3"
 import "vendor:wgpu"
 import "vendor:wgpu/sdl3glue"
 
-// The on-screen window: SDL3 for the window and input, wgpu for drawing.
-// Frames are drawn only when something changed; when idle the app sleeps in
-// SDL_WaitEvent (control socket activity wakes it through a user event).
+// The desktop platform's window (platform.odin has the contract): SDL3 for
+// the window and input, wgpu for drawing. Frames are drawn only when
+// something changed; when idle the app sleeps in SDL_WaitEvent (control
+// socket and accessibility bus activity wake it through a user event).
+
+// `sk.wait` drives the app: the platform does not own the loop (web.odin
+// does).
+@(private)
+WINDOW_LOOP_HOSTED :: false
+
+// Frames are drawn on the GPU only: there is no way to show CPU frames
+// (window_blit) in a window wgpu draws in.
+@(private)
+WINDOW_CPU :: false
 
 // A cursor made from a `cursor: url()` image, and what it was made from: it is
 // made again when the image is replaced or the display scale changes.
@@ -25,23 +36,18 @@ Image_Cursor :: struct {
 	scale:   f32,
 }
 
-Window :: struct {
-	handle:          ^SDL.Window,
-	gpu:             Gpu,
-	scale:           f32,    // physical px per logical px
-	pixel_size:      [2]u32,
-	presented_frame: u64,
-	needs_redraw:    bool,
-	shown:           bool,
-	wake_event:      u32,
-	text_input_on:   bool,
-	ime_area:        [5]i32, // last input area and cursor sent to the IME
-	cursor:          Cursor, // shown now (Auto = not set yet)
-	cursor_ref:      Cursor_Ref, // ...and its images (0: none loaded)
-	cursors:         [Cursor]^SDL.Cursor, // system cursors, created on first use
-	image_cursors:   map[Cursor_Ref]Image_Cursor, // cursor url() images, created on first use
-	pressed:         bool, // the left button is down (SDL reports its motion and release outside the window too)
-	left:            bool, // the pointer left the window while it was down: it leaves the UI when released
+// What the desktop keeps of its window (`Window.os`).
+Platform_Window :: struct {
+	handle:        ^SDL.Window,
+	shown:         bool,
+	wake_event:    u32,
+	text_input_on: bool,
+	cursor:        Cursor, // shown now (Auto = not set yet)
+	cursor_ref:    Cursor_Ref, // ...and its images (0: none loaded)
+	cursors:       [Cursor]^SDL.Cursor, // system cursors, created on first use
+	image_cursors: map[Cursor_Ref]Image_Cursor, // cursor url() images, created on first use
+	pressed:       bool, // the left button is down (SDL reports its motion and release outside the window too)
+	left:          bool, // the pointer left the window while it was down: it leaves the UI when released
 }
 
 @(private)
@@ -73,11 +79,12 @@ window_open :: proc(ui: ^UI) -> string {
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
 	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}
 	if ui.config.titlebar != .System do flags += {.BORDERLESS}
-	w.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
-	if w.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
+	if w.os.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	w.open = true
 	// Borderless: our bar moves the window, our edges resize it.
-	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.handle, window_hit_test, ui)
-	w.wake_event = SDL.RegisterEvents(1)
+	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
+	w.os.wake_event = SDL.RegisterEvents(1)
 	// On Wayland a window has nothing on screen before its first frame, and
 	// the compositor says which size and scale it gets only once the window
 	// asks to be shown (a tiling one rarely gives the size asked for). So the
@@ -87,19 +94,14 @@ window_open :: proc(ui: ^UI) -> string {
 	// for, none of which was ever shown: SDL detaches the surface's buffer
 	// before it gives the surface its role.) Elsewhere showing a window maps
 	// it at once, empty, so there the first frame is drawn before it shows
-	// (window_present).
+	// (window_shown).
 	if SDL.GetCurrentVideoDriver() == "wayland" {
-		SDL.ShowWindow(w.handle)
-		w.shown = true
+		SDL.ShowWindow(w.os.handle)
+		w.os.shown = true
 	}
 
-	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
-		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
-	}
 	gpu_mark := time.tick_now()
-	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.handle, ui.allocator); err != "" {
-		return fmt.tprintf("wgpu: %s", err)
-	}
+	if err := window_gpu_start(ui); err != "" do return err
 	ui.perf.startup.gpu = time.tick_since(gpu_mark)
 	window_sync_size(ui)
 	window_sync_theme(ui)
@@ -107,24 +109,35 @@ window_open :: proc(ui: ^UI) -> string {
 	return ""
 }
 
+// Starts the GPU on the window, synchronously: the instance, adapter and
+// device (gpu_native.odin), a surface on the window and the pipelines, the
+// surface configured for the window's pixels. Also how a lost GPU starts
+// again (window_gpu_recover).
+@(private)
+window_gpu_start :: proc(ui: ^UI) -> string {
+	w := &ui.window
+	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
+		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
+	}
+	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator); err != "" {
+		return fmt.tprintf("wgpu: %s", err)
+	}
+	w.backend = .Gpu
+	gpu_configure(&w.gpu, w.pixel_size)
+	return ""
+}
+
 @(private)
 window_close :: proc(ui: ^UI) {
 	w := &ui.window
-	if w.handle == nil do return
-	when ODIN_OS == .Linux do a11y_watch_stop(ui) // its thread wakes us through SDL
-	gpu_destroy(&w.gpu)
-	for c in w.cursors do if c != nil do SDL.DestroyCursor(c)
-	for _, c in w.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
-	delete(w.image_cursors)
-	SDL.DestroyWindow(w.handle)
+	if !w.open do return
+	window_backend_destroy(ui)
+	for c in w.os.cursors do if c != nil do SDL.DestroyCursor(c)
+	for _, c in w.os.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
+	delete(w.os.image_cursors)
+	SDL.DestroyWindow(w.os.handle)
 	SDL.Quit()
 	w^ = {}
-}
-
-// True while the app shows a window: false for headless apps, command runs
-// (`run FILE`) and tests, which have no screen (and a paused clock).
-window_is_open :: proc(ui: ^UI) -> bool {
-	return ui.window.handle != nil
 }
 
 // Reads the window's logical size, pixel size and density after a change.
@@ -132,12 +145,12 @@ window_is_open :: proc(ui: ^UI) -> bool {
 window_sync_size :: proc(ui: ^UI) {
 	w := &ui.window
 	lw, lh, pw, ph: i32
-	SDL.GetWindowSize(w.handle, &lw, &lh)
-	SDL.GetWindowSizeInPixels(w.handle, &pw, &ph)
-	scale := SDL.GetWindowPixelDensity(w.handle)
+	SDL.GetWindowSize(w.os.handle, &lw, &lh)
+	SDL.GetWindowSizeInPixels(w.os.handle, &pw, &ph)
+	scale := SDL.GetWindowPixelDensity(w.os.handle)
 	if scale <= 0 do scale = 1
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
-	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.handle)); mode != nil && mode.refresh_rate > 0 {
+	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.os.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
 	}
 	// One change can come as several events (resized, pixel size, display
@@ -163,31 +176,28 @@ window_sync_theme :: proc(ui: ^UI) {
 // Resizes the window (the `size` command); the layout follows the window.
 @(private)
 window_resize :: proc(ui: ^UI, size: [2]f32) {
-	SDL.SetWindowSize(ui.window.handle, i32(math.round(size.x)), i32(math.round(size.y)))
-	SDL.SyncWindow(ui.window.handle)
+	SDL.SetWindowSize(ui.window.os.handle, i32(math.round(size.x)), i32(math.round(size.y)))
+	SDL.SyncWindow(ui.window.os.handle)
 	window_sync_size(ui)
 }
 
-// Shows the cursor of whatever is under the pointer (CSS `cursor`).
+// Shows cursor `c`, or the image cursor made from `img` (ref != 0), unless
+// it shows already (CSS `cursor`, cursor_sync).
 @(private)
-window_sync_cursor :: proc(ui: ^UI) {
+window_set_cursor :: proc(ui: ^UI, c: Cursor, ref: Cursor_Ref, img: ^raster.Image, hot: [2]i32) {
 	w := &ui.window
-	if ui.pointer.x < 0 do return // outside the window
-	c, ref := cursor_spec_at(ui, ui.pointer)
-	img, _, hot, has_img := cursor_image(ui, ref)
-	if !has_img do ref = 0
 	cached: Image_Cursor
 	made: bool
-	if has_img do cached, made = w.image_cursors[ref]
+	if img != nil do cached, made = w.os.image_cursors[ref]
 	stale := made && (cached.image != img || cached.version != img.version || cached.scale != w.scale)
-	if c == w.cursor && ref == w.cursor_ref && !stale do return
-	w.cursor, w.cursor_ref = c, ref
-	if has_img {
+	if c == w.os.cursor && ref == w.os.cursor_ref && !stale do return
+	w.os.cursor, w.os.cursor_ref = c, ref
+	if img != nil {
 		if !made || stale {
-			if w.image_cursors == nil do w.image_cursors = make(map[Cursor_Ref]Image_Cursor, ui.allocator)
-			w.image_cursors[ref] = Image_Cursor{image_cursor(img, hot, w.scale), img, img.version, w.scale}
+			if w.os.image_cursors == nil do w.os.image_cursors = make(map[Cursor_Ref]Image_Cursor, ui.allocator)
+			w.os.image_cursors[ref] = Image_Cursor{image_cursor(img, hot, w.scale), img, img.version, w.scale}
 		}
-		if cur := w.image_cursors[ref].cursor; cur != nil {
+		if cur := w.os.image_cursors[ref].cursor; cur != nil {
 			_ = SDL.SetCursor(cur)
 			_ = SDL.ShowCursor()
 			// (SDL switches to the default cursor if the one it shows is destroyed.)
@@ -200,8 +210,8 @@ window_sync_cursor :: proc(ui: ^UI) {
 		_ = SDL.HideCursor()
 		return
 	}
-	if w.cursors[c] == nil do w.cursors[c] = SDL.CreateSystemCursor(SYSTEM_CURSORS[c])
-	_ = SDL.SetCursor(w.cursors[c])
+	if w.os.cursors[c] == nil do w.os.cursors[c] = SDL.CreateSystemCursor(SYSTEM_CURSORS[c])
+	_ = SDL.SetCursor(w.os.cursors[c])
 	_ = SDL.ShowCursor()
 }
 
@@ -273,38 +283,35 @@ image_cursor :: proc(img: ^raster.Image, hot: [2]i32, scale: f32) -> ^SDL.Cursor
 	return SDL.CreateColorCursor(base, hot.x, hot.y)
 }
 
-// Draws the current frame if it changed since the last one on screen.
+// After each frame: a window that is not shown yet shows now, with its first
+// frame (see window_open).
 @(private)
-window_present :: proc(ui: ^UI) {
+window_shown :: proc(ui: ^UI) {
 	w := &ui.window
-	window_sync_text_input(ui)
-	window_sync_cursor(ui)
-	present_frame(ui)
-	if !w.shown {
-		SDL.ShowWindow(w.handle)
-		w.shown = true
-	}
+	if w.os.shown do return
+	SDL.ShowWindow(w.os.handle)
+	w.os.shown = true
 }
 
 // Text input (and the IME) is on while an input has focus; the IME places its
-// candidate window at the caret.
+// candidate window at the caret (text_input_sync calls this on a change).
 @(private)
-window_sync_text_input :: proc(ui: ^UI) {
+window_set_text_input :: proc(ui: ^UI, active: bool, area: [5]i32) {
 	w := &ui.window
-	area, active := ime_area(ui)
-	if active != w.text_input_on {
-		w.text_input_on = active
-		if active {
-			_ = SDL.StartTextInput(w.handle)
-		} else {
-			_ = SDL.StopTextInput(w.handle)
-			w.ime_area = {}
-		}
+	if !active {
+		_ = SDL.StopTextInput(w.os.handle)
+		w.os.text_input_on = false
+		return
 	}
-	if !active || area == w.ime_area do return
-	w.ime_area = area
+	// Turned on with no area yet: none is sent until the field has one.
+	was_on := w.os.text_input_on
+	if !was_on {
+		_ = SDL.StartTextInput(w.os.handle)
+		w.os.text_input_on = true
+		if area == {} do return
+	}
 	rect := SDL.Rect{area[0], area[1], area[2], area[3]}
-	_ = SDL.SetTextInputArea(w.handle, &rect, area[4])
+	_ = SDL.SetTextInputArea(w.os.handle, &rect, area[4])
 }
 
 // The pointer motion or wheel input `window_wait` holds back to merge with
@@ -349,10 +356,10 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 	b^ = {}
 }
 
-// Sleeps until window input, a control socket wake-up, the next caret blink
-// or the next stylesheet reload check, then handles every pending event; with
-// `block` false it only handles what is pending now. Returns true when the
-// app has events to handle.
+// Waits up to `timeout_ms` (-1: until something happens; 0: only what is
+// pending now; the core's `window_wait_ms` otherwise) for window input or a
+// wake-up (`window_wake`), then handles every pending event. Returns true
+// when the app has events to handle.
 //
 // Pointer motion and wheel events that arrive together are coalesced, as
 // browsers do per frame (`Pointer_Batch`): a run of motion events moves the
@@ -362,24 +369,15 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // act in the order they came and before any other event, so a press or key
 // sees the pointer where it is.
 @(private)
-window_wait :: proc(ui: ^UI, block: bool) -> bool {
+window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	e: SDL.Event
-	if !block {
+	switch {
+	case timeout_ms == 0:
 		if !SDL.PollEvent(&e) do return len(ui.events) > 0
-	} else {
-		next := caret_next_blink(ui)
-		if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
-		// A frame that did not reach the screen (a failed present) is tried
-		// again soon, not when the next event happens to come. A window
-		// without pixels (minimized) has no surface to try.
-		if ui.window.pixel_size.x > 0 && ui.window.pixel_size.y > 0 {
-			if r := present_retry_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
-		}
-		if next >= 0 {
-			if !SDL.WaitEventTimeout(&e, i32(min(next, i64(max(i32))))) do return false // time to blink, animate or check
-		} else if !SDL.WaitEvent(&e) {
-			return false
-		}
+	case timeout_ms > 0:
+		if !SDL.WaitEventTimeout(&e, i32(min(timeout_ms, i64(max(i32))))) do return len(ui.events) > 0 // time to blink, animate or check
+	case:
+		if !SDL.WaitEvent(&e) do return len(ui.events) > 0
 	}
 	batch: Pointer_Batch
 	for {
@@ -403,7 +401,7 @@ window_wait :: proc(ui: ^UI, block: bool) -> bool {
 @(private)
 window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
-	if u32(e.type) == w.wake_event {
+	if u32(e.type) == w.os.wake_event {
 		when SKALD_TOOLING && SKALD_CONTROL do control_wake(ui)
 		return
 	}
@@ -412,33 +410,33 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		ui.quit = true
 	case .MOUSE_BUTTON_DOWN:
 		if e.button.button == SDL.BUTTON_LEFT {
-			w.pressed = true
+			w.os.pressed = true
 			pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
 		}
 	case .MOUSE_BUTTON_UP:
 		if e.button.button == SDL.BUTTON_LEFT {
-			w.pressed = false
+			w.os.pressed = false
 			pointer_up(ui, {e.button.x, e.button.y})
-			if w.left {
-				w.left = false
+			if w.os.left {
+				w.os.left = false
 				pointer_move(ui, {-1, -1})
 			}
 		}
 	case .WINDOW_MOUSE_ENTER:
-		w.left = false
+		w.os.left = false
 	case .WINDOW_MOUSE_LEAVE:
 		// A drag (slider, scrollbar, selection, resize) goes on outside the
 		// window while the button is held: the pointer leaves when it is let go.
-		if w.pressed {
-			w.left = true
+		if w.os.pressed {
+			w.os.left = true
 		} else {
 			pointer_move(ui, {-1, -1})
 		}
 	case .WINDOW_FOCUS_LOST:
 		// The release will go to another window: end the press here, over
 		// nothing, so it acts on nothing (a resize keeps the size it has).
-		if w.pressed {
-			w.pressed, w.left = false, false
+		if w.os.pressed {
+			w.os.pressed, w.os.left = false, false
 			pointer_up(ui, ui.pointer if ui.resizing.node != 0 else [2]f32{-1, -1})
 		}
 	case .KEY_DOWN:
@@ -460,7 +458,13 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .SYSTEM_THEME_CHANGED:
 		window_sync_theme(ui)
 	case .WINDOW_EXPOSED:
-		w.needs_redraw = true
+		window_exposed(ui)
+	case .WILL_ENTER_BACKGROUND:
+		// A phone's or tablet's app going to the home screen; its surface may
+		// be gone when it comes back. (Desktops keep drawing as they did.)
+		when ODIN_PLATFORM_SUBTARGET != .Default do window_suspend(ui)
+	case .DID_ENTER_FOREGROUND:
+		when ODIN_PLATFORM_SUBTARGET != .Default do window_resume(ui)
 	}
 }
 
@@ -536,6 +540,7 @@ scancode_key :: proc(sc: SDL.Scancode) -> Key {
 	return .None
 }
 
+// The system clipboard's text, temp-allocated ("" when it has none).
 @(private)
 window_clipboard_get :: proc() -> string {
 	p := SDL.GetClipboardText()
@@ -549,29 +554,46 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
-// Wakes `window_wait` from another thread (the control socket watcher). The
-// event can fail to queue (SDL's queue is full): the watcher asks again until
-// the main thread answers (`control_wake`).
+// Wakes `window_wait` from another thread (the control socket's and the
+// accessibility bus's watchers; `data` is the UI). The event can fail to
+// queue (SDL's queue is full): the watchers ask again until the main thread
+// answers (`control_wake`, `a11y_backend_poll`).
 @(private)
 window_wake :: proc "contextless" (data: rawptr) {
 	ui := (^UI)(data)
 	e: SDL.Event
-	e.type = SDL.EventType(ui.window.wake_event)
+	e.type = SDL.EventType(ui.window.os.wake_event)
 	_ = SDL.PushEvent(&e)
+}
+
+// The window's top-left corner on the screen, logical px, where SDL knows it
+// (not on Wayland): `ok` false otherwise.
+@(private)
+window_position :: proc(ui: ^UI) -> (pos: [2]f32, ok: bool) {
+	if !window_is_open(ui) do return
+	x, y: i32
+	if !SDL.GetWindowPosition(ui.window.os.handle, &x, &y) do return
+	return {f32(x), f32(y)}, true
+}
+
+// Whether the window has the keyboard focus.
+@(private)
+window_focused :: proc(ui: ^UI) -> bool {
+	return window_is_open(ui) && .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.os.handle)
 }
 
 @(private)
 window_minimize :: proc(ui: ^UI) {
-	if window_is_open(ui) do SDL.MinimizeWindow(ui.window.handle)
+	if window_is_open(ui) do SDL.MinimizeWindow(ui.window.os.handle)
 }
 
 @(private)
 window_toggle_maximize :: proc(ui: ^UI) {
 	if !window_is_open(ui) do return
-	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.handle) {
-		SDL.RestoreWindow(ui.window.handle)
+	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.os.handle) {
+		SDL.RestoreWindow(ui.window.os.handle)
 	} else {
-		SDL.MaximizeWindow(ui.window.handle)
+		SDL.MaximizeWindow(ui.window.os.handle)
 	}
 }
 

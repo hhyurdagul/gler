@@ -7,7 +7,7 @@
 // `wasm` is the module's URL, or the Response promise of a fetch the page
 // already started (index.html starts it before these scripts load). The app
 // draws with WebGPU where the browser has an adapter, else (or with
-// `options.gpu` false) on the CPU (web.odin, Web_Backend). Frames run only
+// `options.gpu` false) on the CPU (web.odin, Window_Backend). Frames run only
 // when something changed (`wake`): an idle page does nothing.
 async function runSkald(wasm, options = {}) {
 	// The module downloads (and compiles, as it arrives) while the browser
@@ -553,9 +553,23 @@ async function runSkald(wasm, options = {}) {
 		ime.setSelectionRange(Math.min(a, c), Math.max(a, c), c < a ? "backward" : "forward");
 	}
 
-	// The CPU backend's canvas context (skald_blit), made on its first frame:
-	// a canvas WebGPU draws on has none.
+	// The CPU backend's canvas context (skald_blit), made on its first frame.
+	// A canvas WebGPU drew on has none (a lost device that could not be
+	// replaced: web.odin): a copy of the canvas (same id, attributes and
+	// size) takes its place, with the pointer listeners and size observer.
 	let context2d = null;
+	let resized = null; // the canvas's ResizeObserver
+	function freshCanvas() {
+		const old = canvas;
+		canvas = old.cloneNode(false);
+		const focused = document.activeElement === old;
+		old.replaceWith(canvas);
+		if (focused) canvas.focus({ preventScroll: true });
+		listen(canvas);
+		resized.disconnect();
+		resized.observe(canvas);
+		return canvas;
+	}
 	const imports = {
 		...odin.setupDefaultImports(mem, null, memory),
 		wgpu: wgpu.getInterface(),
@@ -585,16 +599,17 @@ async function runSkald(wasm, options = {}) {
 				canvas.after(mirror);
 				place();
 				listen(canvas);
-				new ResizeObserver(() => {
+				resized = new ResizeObserver(() => {
 					place();
 					exports?.skald_resized();
-				}).observe(canvas);
+				});
+				resized.observe(canvas);
 			},
 			skald_key_ours: () => keyOurs,
 			skald_is_mac: () => /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? ""),
 			skald_wake: wake,
 			skald_blit: (ptr, w, h, x, y, bw, bh) => {
-				context2d ??= canvas.getContext("2d", { alpha: false });
+				context2d ??= canvas.getContext("2d", { alpha: false }) ?? freshCanvas().getContext("2d", { alpha: false });
 				context2d.putImageData(new ImageData(new Uint8ClampedArray(memory.buffer, ptr, w * h * 4), w, h), 0, 0, x, y, bw, bh);
 			},
 		},
@@ -640,6 +655,15 @@ async function runSkald(wasm, options = {}) {
 		// Animation frames the page has run (an idle page runs none).
 		get frames() {
 			return frames;
+		},
+		// For tests: how the window draws ("pending", "gpu" or "cpu"), whether
+		// the canvas shows its current frame, and how many WebGPU devices it
+		// lost; `lose` takes its device away first, as a crashed GPU process
+		// does (it starts WebGPU again, or draws on the CPU: web.odin).
+		gpu(lose = false) {
+			if (!exports?.skald_gpu_probe) throw new Error("skald: no app is running, or no tooling in this build");
+			const v = exports.skald_gpu_probe(lose);
+			return { backend: ["pending", "gpu", "cpu"][v & 3], shown: (v & 4) !== 0, losses: v >> 3 };
 		},
 	};
 

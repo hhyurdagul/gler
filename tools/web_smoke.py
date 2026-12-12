@@ -2,14 +2,21 @@
 """Loads each web example in headless Chromium and drives it with
 `window.skald.run`: the module loads, WebGPU starts (SwiftShader) and a
 command answers. Then every app runs again drawing on the CPU (`?gpu=off`,
-the fallback for browsers without WebGPU). Exits non-zero when an app fails.
+the fallback for browsers without WebGPU), and once more on WebGPU with its
+device taken away until the window gives up on WebGPU
+(`window.skald.gpu(true)`, as a crashed GPU process does): after each loss
+it must draw again, on a new device or on the CPU, and end on the CPU.
+(Headless Chromium's SwiftShader devices also get lost by themselves soon
+after they draw, and its adapters can stop coming after a loss: those
+count too.) Exits non-zero when an app fails.
 
 usage: web_smoke.py [WEB_DIR]   (default build/web, as `make web` leaves it)
 
 Each app gets `tree` (and the counter `click #inc` twice, expecting "2"),
 must draw a frame, and must then run no frames for 2 idle seconds (the page
 draws on demand), but for its caret's blinks where a field has the focus.
-On the CPU the canvas must show exactly what a `screenshot` renders.
+On the CPU (and after the losses) the canvas must show exactly what a
+`screenshot` renders.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -41,15 +48,21 @@ BLINKING = {'todo'}
 PRESS = {'counter': '#inc'}
 
 # Variants: the query each load adds.
-VARIANTS = {'gpu': '', 'cpu': '&gpu=off'}
+VARIANTS = {'gpu': '', 'cpu': '&gpu=off', 'lost': ''}
+
+# How many lost devices make the window draw on the CPU (web.odin,
+# WEB_GPU_LOSSES_MAX).
+GPU_LOSSES_MAX = 3
 
 # Waits for window.skald (the module loads asynchronously), runs the commands
 # and writes the replies, or the page's error, into <pre id="probe">; its
-# last line is STATS: frames drawn, frames run in 2 idle seconds and, on the
-# CPU, how the canvas compares with a screenshot.
+# last line is STATS: frames drawn, frames run in 2 idle seconds, on the
+# CPU how the canvas compares with a screenshot and, with `lose`, what came
+# after each lost device.
 PROBE = '''<script>
 const commands = %s;
 const cpu = %s;
+const lose = %s;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // The canvas's pixels against the screenshot's PNG ("equal" or the worst
 // difference): what the CPU backend put on the canvas, partial frames
@@ -70,15 +83,39 @@ async function compare() {
 	for (let i = 0; i < shown.length; i++) worst = Math.max(worst, Math.abs(shown[i] - rendered[i]));
 	return worst === 0 ? "equal" : `differs by up to ${worst}`;
 }
+// Takes the WebGPU device away up to `lose` times, each once the window
+// draws with one, until it draws on the CPU; after each the canvas must
+// show the current frame again, drawn on what came next (a new device, or
+// the CPU: a lost device's replacement draws the frame again). Returns what
+// it drew on each time ("nothing" when it did not within 10 s).
+async function losses() {
+	const after = [];
+	const settled = (g, k) => g.losses >= k && g.backend !== "pending" && g.shown;
+	for (let k = 1; k <= lose; k++) {
+		for (let i = 0; i < 200 && window.skald.gpu().backend === "pending"; i++) await sleep(50);
+		const g0 = window.skald.gpu(true);
+		if (g0.backend !== "gpu") break;
+		const k1 = g0.losses + 1;
+		let g = window.skald.gpu();
+		for (let i = 0; i < 200 && !settled(g, k1); i++) {
+			await sleep(50);
+			g = window.skald.gpu();
+		}
+		after.push(settled(g, k1) ? g.backend : "nothing");
+	}
+	return after;
+}
 async function probe() {
 	const out = commands.map((c) => JSON.stringify(window.skald.run(c)));
 	const presented = () => window.skald.run("perf").perf.counters.presented;
 	for (let i = 0; i < 200 && presented() === 0; i++) await sleep(50);
+	const lost = lose ? await losses() : null;
 	await sleep(500);
 	const before = window.skald.frames;
 	await sleep(2000);
 	const stats = { presented: presented(), idle_frames: window.skald.frames - before };
-	if (cpu) stats.canvas = await compare();
+	if (lost) Object.assign(stats, { lost, gpu: window.skald.gpu() });
+	if (cpu || lose) stats.canvas = await compare();
 	out.push("STATS " + JSON.stringify(stats));
 	return out;
 }
@@ -107,7 +144,8 @@ def main():
             for app, commands in APPS.items():
                 probe = f'probe-{app}.html'
                 with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
-                    f.write(index.replace('</body>', PROBE % (json.dumps(commands), json.dumps(variant == 'cpu'))))
+                    lose = GPU_LOSSES_MAX if variant == 'lost' else 0
+                    f.write(index.replace('</body>', PROBE % (json.dumps(commands), json.dumps(variant == 'cpu'), lose)))
                 try:
                     replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app))
                 finally:
@@ -233,7 +271,11 @@ def check(app, variant, replies):
         return 'no frame was drawn', stats
     if stats['idle_frames'] > (5 if app in BLINKING else 0):
         return f'{stats["idle_frames"]} frames in 2 idle s', stats
-    if variant == 'cpu' and stats['canvas'] != 'equal':
+    if variant == 'lost':
+        lost, gpu = stats.get('lost'), stats.get('gpu') or {}
+        if 'nothing' in lost or gpu.get('backend') != 'cpu' or not 1 <= gpu.get('losses', 0) <= GPU_LOSSES_MAX:
+            return f'after each lost device the window drew on {lost} and ended {gpu}, not on the CPU after 1 to {GPU_LOSSES_MAX} losses', stats
+    if variant in ('cpu', 'lost') and stats['canvas'] != 'equal':
         return f'the canvas is not the screenshot: {stats["canvas"]}', stats
     if app in PRESS and not (pointer and '#count "4"' in (pointer[0] or {}).get('tree', '')):
         return 'a mouse click and a tap on #inc did not make #count "4"', stats

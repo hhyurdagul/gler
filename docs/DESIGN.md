@@ -47,6 +47,117 @@ the table are real. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
 `render_gpu_matches_cpu` allows.
 
+## Platform contract
+
+The core reaches the system only through one interface, which each
+platform implements as a set of files picked by build tags, every one
+defining the same procedures with the same signatures (no function
+tables): `skald/platform.odin` states it, `window.odin` (SDL3, every
+non-web target) and `web.odin` (the browser) implement it. Adding a
+platform (Android, iOS, a native macOS or Windows window) means a new file
+set with these procedures and the tags that select it; nothing in the core
+changes. The pieces:
+
+| Piece | Files today | What it provides |
+|---|---|---|
+| Window | `window.odin`, `web.odin` (+ `window_linux.odin`/`window_other.odin` for SDL's start on Wayland) | `Platform_Window` and the `window_*` procedures below |
+| GPU device request | `gpu_native.odin` (synchronous), `web.odin` (asynchronous) | `gpu_start`/`gpu_init`: instance, adapter, device with its device-lost callback, then the shared `gpu_setup` |
+| GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
+| Accessibility | `a11y_atspi.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
+| Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
+| Control socket | `control_posix.odin`, `control_other.odin` | `control_*`, `CONTROL_SUPPORTED` (tooling) |
+
+The core keeps what it needs of a window in `Window` (`ui.window`): `open`,
+`backend` (`Window_Backend`: `Pending`, `Gpu`, `Cpu`), the `Gpu`, the CPU
+backend's frame, `scale`, `pixel_size`, which frame is on screen, the IME's
+state and the GPU's recovery counters; the platform's own state is
+`Window.os` (`Platform_Window`), which the core never reads.
+
+**The platform implements** (all on the main thread unless said):
+
+| Procedure | Called by | Does |
+|---|---|---|
+| `WINDOW_LOOP_HOSTED` | `loop`, `wait` | false: `sk.wait` drives the app and blocks in `window_wait`; true: the host owns the loop (`loop` calls `window_host_loop(ui)` and returns, the host calls back: the web's `skald_frame` and input exports; `wait` panics) |
+| `WINDOW_CPU` | `present.odin` | the platform can show CPU frames (`window_blit`); the CPU backend is compiled in only then |
+| `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`set_window_size`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
+| `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: an error is retried later) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
+| `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); every thread that wakes it is stopped first (the core destroys the control watcher and the accessibility backend before) |
+| `window_wait(ui, timeout_ms) -> bool` | `wait` | waits for input or a wake-up, at most `timeout_ms` (-1: no limit; 0: only what is pending; else what `window_wait_ms` computed: caret blink, timers, animation, a frame to retry), hands every pending event to the core, true when `ui.events` has some |
+| `window_wake(data) "contextless"` | other threads (control socket and AT-SPI watchers), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (callers ask again); the only procedure callable off the main thread |
+| `window_host_loop(ui)` | `loop` (hosted platforms) | takes the UI: from now on the host calls back |
+| `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
+| `window_set_text_input(ui, active, area)` | `text_input_sync` | turns text input / the IME on or off and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
+| `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
+| `window_blit(ui, canvas, rect)` | CPU backend (`WINDOW_CPU`) | puts `rect` of the CPU frame on screen |
+| `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
+| `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
+| `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
+| `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI backend (desktop window files) | screen position where known (not on Wayland), keyboard focus |
+| `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
+
+**The core provides** what the platform calls with what happened, from its
+event handling (main thread, or the host's callbacks with a temp allocator
+guard): pointer input `pointer_down/move/up/wheel` (mouse, pen and touch
+alike; a touch drag is a wheel, `Pointer_Batch` coalesces moves and wheel
+turns), `key_down`, `text_input`, `set_preedit` (IME composition), sizes
+(`set_window_size`, after setting `scale` and `pixel_size` and configuring
+the GPU when the pixels changed; `media_sync` for the theme, density and
+media preferences in `ui.media_system`), `ui.quit`, `control_wake` after a
+wake-up, and the lifecycle procedures in `platform.odin`:
+
+- **Focus lost** with a button down: the platform ends the press
+  (`pointer_up`: over nothing on the desktop, where the pointer was in a
+  browser), so nothing stays dragged.
+- **Exposed** (`window_exposed`): the compositor lost the window's contents;
+  the next frame shows the frame again.
+- **Occluded** (minimized, hidden): seen as a surface that gives no texture;
+  the frame is retried every `OCCLUDED_RETRY_MS` until it shows.
+- **Suspend / resume** (`window_suspend`, `window_resume`: SDL's background
+  events, which only phones and tablets send): no frames or retries while
+  suspended; the GPU is let go and started again at the first frame after
+  (Android takes the surface away).
+- **Surface lost or outdated**: `gpu_present` configures an outdated or
+  timed-out surface again; a lost one sets `Gpu.lost`.
+- **Device lost**: the platform's device-lost callback sets `Gpu.lost`
+  (wgpu-native calls it from the call that found the loss, on that thread;
+  the browser from `GPUDevice.lost`, between tasks).
+
+**The core guarantees**: it calls the platform only from the main thread
+(only `window_wake` comes from others); it opens one window per UI, at most
+once, and closes it once, after stopping every thread that could wake it;
+`window_present` (core) syncs the IME, then the cursor, then draws only when
+the frame changed (`present_frame`) and then calls `window_shown`; nothing
+runs while nothing changes (`window_wait` gets -1 when no timer, animation,
+blink or retry is due); a frame that did not reach the screen is retried
+after `PRESENT_RETRY_MS`, doubling with each failure in a row up to
+`PRESENT_RETRY_MAX_MS`, so a broken surface or GPU never spins.
+
+**GPU loss and recovery** (`present.odin`, `window_gpu_recover`): a frame
+that finds `Gpu.lost` set, or no GPU running (a start that failed, a
+resume), destroys what the GPU held and asks the platform to start it again
+(`window_gpu_start`): a new instance, adapter, device and surface, the
+pipelines and atlas textures made again. The glyph masks and image pixels
+live on the CPU side (the glyph cache, the image store), so the new atlases
+fill again as the first frame draws, and with no history that frame is
+drawn whole. A start that fails is retried at the next frame, spaced out as
+failed presents are. The browser asks for a new adapter and device
+asynchronously, skipping frames until they come; one that is refused, or a
+window that lost `WEB_GPU_LOSSES_MAX` (3) devices, draws on the CPU instead
+(the canvas WebGPU drew on gets a fresh copy in its place for its 2D
+context). wgpu-native reports a lost device only from calls that create
+something and aborts the process when submitting, polling or acquiring a
+surface texture finds one; so each frame makes its command encoder before
+anything else, which finds a lost device, and nothing is submitted once
+`Gpu.lost` is set (a loss the driver reports first at a submit still ends
+the desktop process: that needs wgpu-native to report it). Tests destroy
+a session's device (`lose_gpu_device`) and check the next frame against the
+CPU (`tests/platform_test.odin`); `make web-smoke` takes the browser's
+device away until the window draws on the CPU (`window.skald.gpu(true)`),
+checking that each loss is followed by a frame. (Headless Chromium's
+SwiftShader devices get lost by themselves soon after they draw, and its
+adapters can stop coming after a loss: there the GPU variant ends on the
+CPU too.)
+
 ## Pipeline
 
 ```mermaid
@@ -164,7 +275,7 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 
 | Path | Package | Role |
 |---|---|---|
-| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin`) |
+| `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; `box_geometry` shared with the GPU |
@@ -961,12 +1072,14 @@ size. Outlines are border-only rects painted after the node's children.
   the previous submission first, so a burst of input (a touchpad, a
   free-spinning wheel) cannot queue frames faster than the GPU draws them;
   the input that arrives meanwhile goes into the next frame. A present that
-  fails (the surface outdated, lost or timed out: it is configured again)
-  leaves the frame unpresented, and `window_wait` then sleeps at most
-  `PRESENT_RETRY_MS` instead of until the next event; so does a window that
-  is not visible (the surface gives no texture: minimized, hidden), which
-  looks again every `OCCLUDED_RETRY_MS` until it is shown, so the screen
-  then has the current frame.
+  fails (the surface outdated or timed out: it is configured again; lost:
+  the GPU starts again, "Platform contract") leaves the frame unpresented,
+  and `window_wait` then sleeps at most `PRESENT_RETRY_MS` instead of until
+  the next event, twice that after each further failure in a row, up to
+  `PRESENT_RETRY_MAX_MS`; so does a window that is not visible (the surface
+  gives no texture: minimized, hidden), which looks again every
+  `OCCLUDED_RETRY_MS` until it is shown, so the screen then has the current
+  frame.
 - Partial redraws (`damage.odin`): the frame is drawn into a texture the
   GPU keeps (`Gpu.main`), which a last pass draws onto the surface whole, so
   each frame only has to draw what changed over the one before, on the
@@ -1134,10 +1247,10 @@ it fails the load); the canvas
 backing store follows its CSS size times `devicePixelRatio`: `skald.js`
 re-syncs it (`skald_resized`) on a `ResizeObserver` on the canvas and a
 `matchMedia` resolution listener, besides the window's `resize`. Platform code
-is `web.odin` (input, cursor, clipboard, frames, the CPU backend) and
-`sys_web.odin`; everything above them is shared, including the WebGPU
-renderer (`gpu_wgpu.odin`, set up asynchronously: frames start once the
-device arrives).
+is `web.odin` (input, cursor, clipboard, frames, the WebGPU requests) and
+`sys_web.odin` ("Platform contract"); everything above them is shared,
+including the WebGPU renderer (`gpu_wgpu.odin`, set up asynchronously:
+frames start once the device arrives) and the CPU backend (`present.odin`).
 
 - Loading: `index.html` starts fetching the module before its scripts load;
   `skald.js` compiles it as it downloads (`instantiateStreaming`, when the
@@ -1146,7 +1259,7 @@ device arrives).
   without waiting for one: the adapter's answer (`skald_webgpu`) chooses
   the backend when it comes. Frames before then are skipped, the UI still
   updating and answering commands.
-- Backends (`Web_Backend`): with WebGPU the window draws on the GPU as on
+- Backends (`Window_Backend`): with WebGPU the window draws on the GPU as on
   the desktop. Without it (no `navigator.gpu`, no adapter, a device or
   pipelines refused before the canvas took a WebGPU context, or the page's
   `?gpu=off`, `runSkald(wasm, {gpu: false})`) it draws on the CPU: the same
@@ -1222,7 +1335,12 @@ device arrives).
   that is refused (or never comes back usable: `requestAdapter` resolves
   null on a blocklisted GPU, which the wgpu.js shim passes on as a success,
   so `skald.js` asks first) makes the window draw on the CPU; the console
-  says why.
+  says why. A device the browser takes away (`GPUDevice.lost`) is replaced
+  by a new adapter and device, the frame drawn again whole; after
+  `WEB_GPU_LOSSES_MAX` (3) lost devices, or a replacement refused, the
+  window draws on the CPU, on a fresh copy of the canvas (one that had a
+  WebGPU context has no 2D one). `window.skald.gpu(lose)` reports the
+  backend and the losses and can take the device away, for tests.
 - Clipboard: copying writes through `navigator.clipboard`; pasting takes the
   page's `paste` event (browsers give pages the clipboard only there).
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM

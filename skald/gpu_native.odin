@@ -78,6 +78,15 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 				fmt.eprintfln("skald: wgpu %v error: %s", type, message)
 			},
 		},
+		// wgpu-native calls it from the call that found the device lost, on
+		// the thread that made that call, while `g` is in use (see Gpu.lost).
+		deviceLostCallbackInfo = {
+			callback = proc "c" (device: ^wgpu.Device, reason: wgpu.DeviceLostReason, message: string, userdata1, userdata2: rawptr) {
+				g := (^Gpu)(userdata1)
+				if device != nil && device^ == g.device do g.lost = true
+			},
+			userdata1 = g,
+		},
 	}
 	wgpu.AdapterRequestDevice(g.adapter, &device_desc, {
 		mode = .AllowSpontaneos,
@@ -99,6 +108,10 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 // rasterizer, and partial frames against whole ones.
 @(private)
 gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, damage: Damage, allocator: runtime.Allocator) -> (raster.Canvas, bool) {
+	// The frame's encoder first: making it finds a lost device (Gpu.lost).
+	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
+	defer wgpu.CommandEncoderRelease(encoder)
+	if g.lost do return {}, false
 	target := wgpu.DeviceCreateTexture(g.device, &{
 		usage = {.RenderAttachment, .CopySrc},
 		dimension = ._2D,
@@ -115,18 +128,19 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	readback := wgpu.DeviceCreateBuffer(g.device, &{usage = {.MapRead, .CopyDst}, size = u64(row * size.y)})
 	defer wgpu.BufferRelease(readback)
 
-	draw_cmd := gpu_encode(g, draw, arena, size, view, GPU_FORMAT, damage)
+	draw_cmd := gpu_encode(g, encoder, draw, arena, size, view, GPU_FORMAT, damage)
 	defer wgpu.CommandBufferRelease(draw_cmd)
-	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
-	defer wgpu.CommandEncoderRelease(encoder)
+	copier := wgpu.DeviceCreateCommandEncoder(g.device, nil)
+	defer wgpu.CommandEncoderRelease(copier)
 	wgpu.CommandEncoderCopyTextureToBuffer(
-		encoder,
+		copier,
 		&{texture = target, aspect = .All},
 		&{layout = {bytesPerRow = row, rowsPerImage = size.y}, buffer = readback},
 		&{size.x, size.y, 1},
 	)
-	copy_cmd := wgpu.CommandEncoderFinish(encoder, nil)
+	copy_cmd := wgpu.CommandEncoderFinish(copier, nil)
 	defer wgpu.CommandBufferRelease(copy_cmd)
+	if g.lost do return {}, false
 	wgpu.QueueSubmit(g.queue, {draw_cmd, copy_cmd})
 
 	mapped := false
@@ -157,13 +171,23 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 // `render_gpu` calls, which draws each frame over the one before, again
 // only where they differ, as a window does (`full`: the whole frame, the
 // reference a partial frame must equal). Free it with `end_gpu_session`.
+// `losses` counts the devices it found lost and started again.
 Gpu_Session :: struct {
-	gpu:  Gpu,
-	full: bool,
+	gpu:    Gpu,
+	full:   bool,
+	losses: int,
 }
 
 end_gpu_session :: proc(s: ^Gpu_Session) {
 	gpu_destroy(&s.gpu)
+}
+
+// For tests of device-lost recovery: destroys the session's device, as a GPU
+// reset or a driver update takes one away. The next `render_gpu` finds it
+// lost and starts the GPU again, as a window does (window_gpu_recover).
+// Does nothing before the session's first frame.
+lose_gpu_device :: proc(s: ^Gpu_Session) {
+	if s.gpu.device != nil do wgpu.DeviceDestroy(s.gpu.device)
 }
 
 // Renders the current frame on the GPU without a window, for checks and
@@ -172,28 +196,40 @@ end_gpu_session :: proc(s: ^Gpu_Session) {
 // With `frames` > 1 it draws the frame that often on the same device (as a
 // window repeating a frame would) and returns the last; `stats` gets what
 // that last one uploaded and drew. Each call starts a GPU of its own, unless
-// it draws in `session` (started by the first call that does).
+// it draws in `session` (started by the first call that does). A device
+// found lost is started again, once per call, and the frame drawn on the new
+// one (whole, its atlases filled again), as a window does
+// (window_gpu_recover).
 render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: ^Gpu_Stats = nil, session: ^Gpu_Session = nil) -> (raster.Canvas, bool) {
 	update(ui)
 	caret_tick(ui)
 	own: Gpu
 	g := &own
 	if session != nil do g = &session.gpu
-	if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
 	defer if session == nil do gpu_destroy(g)
-	gpu_sync_atlas(g, &ui.fonts)
 	size := [2]u32{u32(ui.size.x), u32(ui.size.y)}
 	canvas: raster.Canvas
-	ok: bool
-	for _ in 0 ..< max(frames, 1) {
+	restarted := false
+	for frame := 0; frame < max(frames, 1); frame += 1 {
 		raster.destroy_canvas(&canvas, allocator)
+		if g.lost {
+			if restarted do return {}, false
+			restarted = true
+			gpu_destroy(g)
+			if session != nil do session.losses += 1
+		}
+		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
+		gpu_sync_atlas(g, &ui.fonts)
 		// Painted again each time, as a window repeating a frame does: the
 		// last one drawn went to the history.
 		paint_tree(ui, 1, &ui.draw)
 		damage := draw_damage(&g.history, ui.draw[:], size, 1)
 		if session != nil && session.full do damage.full = true
+		ok: bool
 		canvas, ok = gpu_read_pixels(g, &ui.draw, &ui.paint_arena, size, damage, allocator)
-		if !ok do return {}, false
+		if ok do continue
+		if !g.lost do return {}, false
+		frame -= 1 // drawn again, on a new device
 	}
 	if stats != nil do stats^ = g.stats
 	return canvas, true

@@ -303,6 +303,7 @@ destroy :: proc(ui: ^UI) {
 	}
 	perf_frames_off(ui)
 	watch_destroy(ui)
+	a11y_backend_destroy(ui) // its threads wake the window (window_wake): gone before it is
 	window_close(ui)
 	when SKALD_TOOLING {
 		when SKALD_CONTROL do control_close(ui)
@@ -325,7 +326,6 @@ destroy :: proc(ui: ^UI) {
 	fonts_destroy(ui)
 	hyphenator_destroy(ui)
 	generated_destroy(ui)
-	a11y_backend_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)

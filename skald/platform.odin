@@ -1,0 +1,134 @@
+package skald
+
+import "core:time"
+import raster "raster"
+
+// The platform contract: the one interface between the core and a platform
+// (docs/DESIGN.md, "Platform contract", lists every procedure, who calls it
+// and its threading rules). A platform is a set of files selected by build
+// tags, each defining the same procedures with the same signatures, as
+// sys_desktop.odin and sys_web.odin do for files and the process:
+//
+//   - the window (window.odin: SDL3 on the desktop; web.odin: a canvas):
+//     `Platform_Window` and the `window_*` procedures below, the surface the
+//     GPU draws on, input, the IME, the cursor, the clipboard, waiting and
+//     being woken, lifecycle;
+//   - the GPU device request (gpu_native.odin, synchronous; web.odin,
+//     asynchronous) and the driver helpers (gpu_linux.odin, gpu_other.odin);
+//   - the accessibility backend (a11y_atspi.odin, a11y_web.odin,
+//     a11y_other.odin): `A11y_Backend`, `a11y_backend_sync`, `_poll`,
+//     `_destroy`;
+//   - files, process and arguments (sys_desktop.odin, sys_web.odin).
+//
+// What the core keeps of a window is `Window`; the platform's own state is
+// its `os` field. The core calls the platform only on the main thread, and
+// only `window_wake` may be called from other threads. The platform hands
+// input to the core through the procedures in input.odin, edit.odin and
+// focus.odin (pointer_down, key_down, text_input, set_preedit, ...), sizes
+// through set_window_size and media_sync, and lifecycle through the
+// procedures at the end of this file.
+
+// How a window draws its frames. `Pending` until the platform knows (a
+// browser looking for a WebGPU adapter): frames are skipped meanwhile, the UI
+// still updating and answering commands. `Gpu` draws with wgpu (frames are
+// skipped too while `gpu.ready` is false: a device still coming, or being
+// started again after it was lost); `Cpu` rasterizes them with `skald/raster`
+// and hands them to the platform's `window_blit` (only where WINDOW_CPU).
+Window_Backend :: enum u8 {
+	Pending,
+	Gpu,
+	Cpu,
+}
+
+// The window as the core sees it. The platform sets `open`, `scale`,
+// `pixel_size` and `backend` and keeps `os`; present.odin does the rest.
+Window :: struct {
+	os:               Platform_Window,
+	open:             bool,
+	backend:          Window_Backend,
+	gpu:              Gpu,           // with the CPU backend only `history` and `atlas_epoch` (present_frame's)
+	cpu_frame:        raster.Canvas, // the CPU backend's frame, kept for partial redraws
+	scale:            f32,           // physical px per logical px
+	pixel_size:       [2]u32,
+	presented_frame:  u64,
+	needs_redraw:     bool,
+	suspended:        bool,   // the app is in the background (window_suspend): no frames
+	text_input_on:    bool,   // the platform's text input (IME) is on (window_set_text_input)
+	ime_area:         [5]i32, // ...and the area last sent to it
+	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
+	gpu_losses:       u32,    // GPU devices (or surfaces) lost since the window opened
+	gpu_error:        bool,      // starting the GPU again failed and was reported
+	gpu_failed:       time.Tick, // ...last when (it is tried again after present_retry_ms)
+}
+
+// True while the app shows a window: false for headless apps, command runs
+// (`run FILE`) and tests, which have no screen (and a paused clock).
+window_is_open :: proc(ui: ^UI) -> bool {
+	return ui.window.open
+}
+
+// Brings the platform's text input up to date: on while a field has focus,
+// its IME placed at the caret (`ime_area`). Calls `window_set_text_input`
+// only when that changed. The desktop syncs it before each frame; the web
+// also after each input event, after the accessibility mirror (which moves
+// the IME's textarea).
+@(private)
+text_input_sync :: proc(ui: ^UI) {
+	w := &ui.window
+	area, active := ime_area(ui)
+	if active == w.text_input_on && (!active || area == w.ime_area) do return
+	w.text_input_on = active
+	w.ime_area = area if active else {}
+	window_set_text_input(ui, active, area)
+}
+
+// Shows the cursor of whatever is under the pointer (CSS `cursor`), with its
+// image if one loaded; the platform keeps what it made and changes nothing
+// when it is the same.
+@(private)
+cursor_sync :: proc(ui: ^UI) {
+	if ui.pointer.x < 0 do return // outside the window
+	c, ref := cursor_spec_at(ui, ui.pointer)
+	img, _, hot, has_img := cursor_image(ui, ref)
+	if !has_img do ref, img = 0, nil
+	window_set_cursor(ui, c, ref, img, hot)
+}
+
+// Draws the current frame if it changed since the last one on screen, with
+// the IME and the cursor brought up to date first.
+@(private)
+window_present :: proc(ui: ^UI) {
+	text_input_sync(ui)
+	cursor_sync(ui)
+	present_frame(ui)
+	window_shown(ui)
+}
+
+// --- Lifecycle: the platform reports these ---
+
+// The window's contents were lost (exposed again, the compositor dropped
+// its buffer): the frame is shown again.
+@(private)
+window_exposed :: proc(ui: ^UI) {
+	ui.window.needs_redraw = true
+}
+
+// The app goes to the background (a phone's home screen): no frames are
+// drawn or retried until `window_resume`. The surface may not outlive the
+// background (Android takes it away), so the GPU is let go and started
+// again on the next frame after the resume.
+@(private)
+window_suspend :: proc(ui: ^UI) {
+	w := &ui.window
+	if w.suspended do return
+	w.suspended = true
+	if w.backend == .Gpu do gpu_destroy(&w.gpu)
+}
+
+@(private)
+window_resume :: proc(ui: ^UI) {
+	w := &ui.window
+	if !w.suspended do return
+	w.suspended = false
+	w.needs_redraw = true
+}

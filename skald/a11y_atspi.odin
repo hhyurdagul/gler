@@ -11,7 +11,6 @@ import "core:sync"
 import "core:sys/posix"
 import "core:thread"
 import "core:unicode/utf8"
-import SDL "vendor:sdl3"
 
 // The AT-SPI2 backend (a11y.odin): screen readers and other assistive
 // technology on Linux talk to apps over the accessibility bus, a D-Bus bus
@@ -1501,7 +1500,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 // The window has input focus (always, without a window).
 @(private)
 a11y_active :: proc(ui: ^UI) -> bool {
-	return !window_is_open(ui) || .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.handle)
+	return !window_is_open(ui) || window_focused(ui)
 }
 
 // The node's id, "" for none.
@@ -1527,14 +1526,12 @@ a11y_shift :: proc(ui: ^UI, k: i32, coord: u32) -> [2]f32 {
 	return {}
 }
 
-// The window's position on screen where SDL knows it (not on Wayland),
-// else 0, 0: screen coordinates are then window coordinates.
+// The window's position on screen where the platform knows it (not on
+// Wayland), else 0, 0: screen coordinates are then window coordinates.
 @(private)
 a11y_window_pos :: proc(ui: ^UI) -> [2]f32 {
-	if !window_is_open(ui) do return {}
-	x, y: i32
-	if !SDL.GetWindowPosition(ui.window.handle, &x, &y) do return {}
-	return {f32(x), f32(y)}
+	pos, _ := window_position(ui)
+	return pos
 }
 
 @(private)
@@ -1723,8 +1720,8 @@ INTROSPECT := [A11y_Iface]string {
 `,
 }
 
-// While a window is open the main thread sleeps in SDL_WaitEvent, so a
-// helper thread waits on the bus connection and wakes it with an SDL event
+// While a window is open the main thread sleeps in `window_wait`, so a
+// helper thread waits on the bus connection and wakes it (`window_wake`)
 // when it is ready (as for the control socket, control_posix.odin), then
 // waits until `a11y_backend_poll` read it. A windowless app polls the
 // connection itself (control_io).
@@ -1737,15 +1734,15 @@ A11y_Watcher :: struct {
 	stop:    bool,
 	resume:  sync.Sema,
 	pipe:    [2]posix.FD, // written to make the thread re-read `fd` and `out`
-	event:   u32,         // the SDL event type that wakes the main thread
+	ui:      ^UI,         // whose window `window_wake` wakes
 }
 
 @(private)
 a11y_watch_start :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
 	w := new(A11y_Watcher, ui.allocator)
-	w.event = SDL.RegisterEvents(1)
-	if w.event == 0 || posix.pipe(&w.pipe) != .OK {
+	w.ui = ui
+	if posix.pipe(&w.pipe) != .OK {
 		free(w, ui.allocator)
 		return
 	}
@@ -1758,8 +1755,8 @@ a11y_watch_start :: proc(ui: ^UI) {
 	w.thread = thread.create_and_start_with_poly_data(w, a11y_watch_run)
 }
 
-// Also called before the window closes: the thread must not push SDL events
-// after SDL quit.
+// Also called before the window closes (a11y_backend_destroy): the thread
+// must not wake a window that is gone.
 @(private)
 a11y_watch_stop :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
@@ -1809,9 +1806,7 @@ a11y_watch_run :: proc(w: ^A11y_Watcher) {
 		}
 		if fds[0].revents != {} {
 			sync.atomic_store(&w.waiting, true)
-			e: SDL.Event
-			e.type = SDL.EventType(w.event)
-			_ = SDL.PushEvent(&e) // fails only when the queue is full, which wakes the loop anyway
+			window_wake(w.ui) // fails only when the queue is full, which wakes the loop anyway
 			sync.sema_wait(&w.resume)
 		}
 	}

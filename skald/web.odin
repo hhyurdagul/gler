@@ -12,16 +12,17 @@ import "core:unicode/utf8"
 import raster "raster"
 import "vendor:wgpu"
 
-// The browser: the UI draws on a <canvas> (id "skald", or Config.canvas)
-// with WebGPU, or with the CPU rasterizer where the browser has no WebGPU
-// (`Web_Backend`), takes input from DOM events, and draws on demand: `main`
-// returns after `sk.loop`, then skald.js asks for an animation frame
-// whenever something changed (input, a command, a resize, a media query)
-// and calls `skald_frame`, which updates the UI, hands the app its events,
-// draws, and says when the UI needs the next frame (a transition, a timer,
-// the caret's blink), if ever: an idle page runs no frames at all.
-// web/skald.js loads the module and adds `window.skald.run(command)`, which
-// runs a command like the control socket does and returns its reply.
+// The browser platform (platform.odin has the contract): the UI draws on a
+// <canvas> (id "skald", or Config.canvas) with WebGPU, or with the CPU
+// rasterizer where the browser has no WebGPU (`Window_Backend`), takes input
+// from DOM events, and draws on demand: `main` returns after `sk.loop`, then
+// skald.js asks for an animation frame whenever something changed (input, a
+// command, a resize, a media query) and calls `skald_frame`, which updates
+// the UI, hands the app its events, draws, and says when the UI needs the
+// next frame (a transition, a timer, the caret's blink), if ever: an idle
+// page runs no frames at all. web/skald.js loads the module and adds
+// `window.skald.run(command)`, which runs a command like the control socket
+// does and returns its reply.
 //
 // Typing and the IME (compositions, dead keys, emoji pickers) arrive through
 // a transparent textarea skald.js keeps at the focused field's caret. Screen
@@ -59,46 +60,37 @@ foreign skald_js {
 	// skald_frame's answer says when the next one is due).
 	skald_wake :: proc() ---
 	// Puts the part (x, y, w, h) of the RGBA pixels (`size` px, opaque) on
-	// the canvas with putImageData: the CPU backend's frames.
+	// the canvas with putImageData: the CPU backend's frames. A canvas
+	// WebGPU drew on has no 2D context: skald.js puts a new canvas in its
+	// place first.
 	skald_blit :: proc(pixels: rawptr, size_x, size_y, x, y, w, h: i32) ---
 }
 
-Window :: struct {
-	open:            bool,
-	canvas:          string, // element id
-	backend:         Web_Backend,
-	gpu:             Gpu, // with the CPU backend only `history` and `atlas_epoch` (present_frame's)
-	cpu_frame:       raster.Canvas, // the CPU backend's frame, kept for partial redraws
-	backend_start:   time.Tick, // when the backend was chosen (perf startup gpu_us)
-	scale:           f32,    // physical px per logical px (devicePixelRatio)
-	pixel_size:      [2]u32,
-	presented_frame: u64,
-	needs_redraw:    bool,
-	cursor:          Cursor,
-	cursor_ref:      Cursor_Ref, // its images (0: none loaded)
-	cursor_urls:     map[Cursor_Ref]string, // cursor images as PNG data: URLs
-	pressed:         bool, // the left button (a pen's tip, a tapping finger) is down: moves and releases follow it off the canvas
-	last_press:      f64,  // ms, for counting clicks
-	last_press_at:   [2]f32,
-	clicks:          int,
-	ime_on:          bool,
-	ime_area:        [5]i32, // last area sent to skald_ime
-	mac:             bool,   // the page runs on a Mac
-}
+// `loop` returns at once and the page calls back (`window_host_loop`).
+@(private)
+WINDOW_LOOP_HOSTED :: true
 
-// How a window draws. skald.js asks the browser for a WebGPU adapter while
-// the module loads and the app starts, and says what it got
-// (`skald_webgpu`); until then (`Pending`) frames are skipped, the UI still
-// updating and answering commands. With WebGPU a window draws on the GPU,
-// once the module's own adapter and device have come (asynchronously too);
-// without it (no `navigator.gpu`, no adapter, a device or pipeline refused,
-// or the page's `?gpu=off`) it rasterizes its frames on the CPU
-// (`skald/raster`, as screenshots do) and puts them on the canvas through
-// its 2D context, only the damaged rects of a partial frame.
-Web_Backend :: enum u8 {
-	Pending,
-	Gpu,
-	Cpu,
+// Without WebGPU the window draws on the CPU (`window_blit`).
+@(private)
+WINDOW_CPU :: true
+
+// After this many lost WebGPU devices the window draws on the CPU instead of
+// asking for another.
+@(private)
+WEB_GPU_LOSSES_MAX :: 3
+
+// What the browser keeps of its window (`Window.os`).
+Platform_Window :: struct {
+	canvas:        string,    // element id
+	backend_start: time.Tick, // when the backend was chosen (perf startup gpu_us)
+	cursor:        Cursor,
+	cursor_ref:    Cursor_Ref, // its images (0: none loaded)
+	cursor_urls:   map[Cursor_Ref]string, // cursor images as PNG data: URLs
+	pressed:       bool, // the left button (a pen's tip, a tapping finger) is down: moves and releases follow it off the canvas
+	last_press:    f64,  // ms, for counting clicks
+	last_press_at: [2]f32,
+	clicks:        int,
+	mac:           bool, // the page runs on a Mac
 }
 
 // The UI `loop` runs (one per page).
@@ -116,11 +108,12 @@ apply_tool_args :: proc(cfg: ^Config) -> Tool_Mode {
 	return .None
 }
 
-// Which window the asynchronous WebGPU setup (adapter, then device) belongs
-// to: bumped when a window opens and again when it closes. The callbacks get
-// it back with their results; one that finds it changed is for a window that
-// is gone (its UI freed, maybe another UI at the same address), and only
-// releases what it was given.
+// Which window the asynchronous WebGPU setup (adapter, then device) and the
+// device's lost callback belong to: bumped when a window opens, when it
+// starts its GPU (again) and when it closes. The callbacks get it back with
+// their results; one that finds it changed is for a window that is gone
+// (its UI freed, maybe another UI at the same address) or a device given up
+// since, and only releases what it was given.
 @(private)
 web_window_gen: uintptr
 
@@ -128,19 +121,28 @@ web_window_gen: uintptr
 @(private)
 web_window: ^UI
 
-// What skald.js found (`skald_webgpu`): Pending until it has said.
+// What skald.js found (`skald_webgpu`): Pending until it has said. How a
+// window draws: skald.js asks the browser for a WebGPU adapter while the
+// module loads and the app starts, and says what it got; until then frames
+// are skipped. With WebGPU a window draws on the GPU, once the module's own
+// adapter and device have come (asynchronously too); without it (no
+// `navigator.gpu`, no adapter, a device or pipeline refused, a device lost
+// WEB_GPU_LOSSES_MAX times, or the page's `?gpu=off`) it rasterizes its
+// frames on the CPU (`skald/raster`, as screenshots do) and puts them on
+// the canvas through its 2D context, only the damaged rects of a partial
+// frame.
 @(private)
-web_webgpu: Web_Backend
+web_webgpu: Window_Backend
 
 @(private)
 window_open :: proc(ui: ^UI) -> string {
 	w := &ui.window
-	w.canvas = ui.config.canvas if ui.config.canvas != "" else "skald"
+	w.os.canvas = ui.config.canvas if ui.config.canvas != "" else "skald"
 	w.open = true
 	w.scale = 1
-	w.mac = skald_is_mac()
+	w.os.mac = skald_is_mac()
 	ui.config.titlebar = .None // the browser frames the page
-	skald_canvas(w.canvas)
+	skald_canvas(w.os.canvas)
 
 	// Every listener is removed again by window_close (same procedures,
 	// same `ui`), so none outlives the UI it holds. Pointer input (mouse,
@@ -153,7 +155,10 @@ window_open :: proc(ui: ^UI) -> string {
 
 	web_window_gen += 1
 	web_window = ui
-	if web_webgpu != .Pending do web_backend_start(ui)
+	if web_webgpu != .Pending {
+		w.os.backend_start = time.tick_now()
+		_ = window_gpu_start(ui)
+	}
 	return ""
 }
 
@@ -164,29 +169,41 @@ skald_webgpu :: proc "c" (available: bool) {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	web_webgpu = .Gpu if available else .Cpu
-	if ui := web_window; ui != nil && ui.window.backend == .Pending do web_backend_start(ui)
+	if ui := web_window; ui != nil && ui.window.backend == .Pending {
+		ui.window.os.backend_start = time.tick_now()
+		_ = window_gpu_start(ui)
+	}
 }
 
-// WebGPU answers asynchronously: until the device is ready, frames are
-// skipped (the UI still updates and answers commands).
+// Starts WebGPU on the window: an adapter, then a device, both answered
+// asynchronously (web_on_adapter, web_on_device); until the device is ready
+// frames are skipped, the UI still updating and answering commands. Also
+// how a lost device is replaced (window_gpu_recover); a browser without
+// WebGPU, or one that lost WEB_GPU_LOSSES_MAX devices, draws on the CPU
+// instead. Never fails here: a refusal comes later and means the CPU.
 @(private)
-web_backend_start :: proc(ui: ^UI) {
+window_gpu_start :: proc(ui: ^UI) -> string {
 	w := &ui.window
-	w.backend_start = time.tick_now()
 	if web_webgpu == .Cpu {
 		web_use_cpu(ui, "no WebGPU")
-		return
+		return ""
 	}
+	if w.gpu_losses >= WEB_GPU_LOSSES_MAX {
+		web_use_cpu(ui, fmt.tprintf("the WebGPU device was lost %d times", w.gpu_losses))
+		return ""
+	}
+	web_window_gen += 1 // what an earlier start still has coming is for nobody
 	w.backend = .Gpu
 	g := &w.gpu
 	g.allocator = ui.allocator
 	g.instance = wgpu.CreateInstance(nil)
-	selector := fmt.tprintf("#%s", w.canvas)
+	selector := fmt.tprintf("#%s", w.os.canvas)
 	g.surface = wgpu.InstanceCreateSurface(g.instance, &{
 		nextInChain = &wgpu.SurfaceSourceCanvasHTMLSelector{chain = {sType = .SurfaceSourceCanvasHTMLSelector}, selector = selector},
 	})
 	power: wgpu.PowerPreference = .LowPower if ui.config.gpu == .Low_Power else .HighPerformance
 	wgpu.InstanceRequestAdapter(g.instance, &{compatibleSurface = g.surface, powerPreference = power}, {callback = web_on_adapter, userdata1 = ui, userdata2 = rawptr(web_window_gen)})
+	return ""
 }
 
 // Whether a WebGPU callback is for the window that asked: still open (see
@@ -195,7 +212,7 @@ web_backend_start :: proc(ui: ^UI) {
 // failed request twice: an error, then a success).
 @(private)
 web_gpu_live :: proc(ui: ^UI, gen: rawptr) -> bool {
-	return uintptr(gen) == web_window_gen && ui.window.backend == .Gpu && !ui.window.gpu.ready
+	return uintptr(gen) == web_window_gen && ui.window.backend == .Gpu && ui.window.gpu.instance != nil && !ui.window.gpu.ready
 }
 
 @(private)
@@ -219,6 +236,7 @@ web_on_adapter :: proc "c" (status: wgpu.RequestAdapterStatus, adapter: wgpu.Ada
 				fmt.eprintfln("skald: WebGPU %v error: %s", type, message)
 			},
 		},
+		deviceLostCallbackInfo = {callback = web_on_device_lost, userdata1 = ui, userdata2 = userdata2},
 	}, {callback = web_on_device, userdata1 = ui, userdata2 = userdata2})
 }
 
@@ -242,118 +260,43 @@ web_on_device :: proc "c" (status: wgpu.RequestDeviceStatus, device: wgpu.Device
 		return
 	}
 	gpu_configure(&w.gpu, w.pixel_size)
-	ui.perf.startup.gpu = time.tick_since(w.backend_start)
+	if w.gpu_losses == 0 do ui.perf.startup.gpu = time.tick_since(w.os.backend_start)
 	w.needs_redraw = true
+	skald_wake()
+}
+
+// The browser took the window's device away (a GPU process that crashed or
+// restarted, a driver update; the promise `GPUDevice.lost`). Skald never
+// destroys a device it still draws with, so whatever the reason it is a
+// loss: the next frame starts WebGPU again (window_gpu_recover). Callbacks
+// for a device the window no longer has (released, replaced) do nothing.
+@(private)
+web_on_device_lost :: proc "c" (device: ^wgpu.Device, reason: wgpu.DeviceLostReason, message: string, userdata1, userdata2: rawptr) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	if uintptr(userdata2) != web_window_gen do return
+	ui := (^UI)(userdata1)
+	w := &ui.window
+	if w.backend != .Gpu || device == nil || device^ != w.gpu.device do return
+	fmt.printfln("skald: the WebGPU device was lost (%v): %s", reason, message)
+	w.gpu.lost = true
 	skald_wake()
 }
 
 // The window draws on the CPU from now on (`why` it cannot with WebGPU goes
-// to the console). What WebGPU setup there was is released; the canvas has
-// no WebGPU context yet (that comes with the device), so it takes a 2D one.
+// to the console).
 @(private)
 web_use_cpu :: proc(ui: ^UI, why: string) {
-	w := &ui.window
 	fmt.printfln("skald: %s; drawing on the CPU", why)
-	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
-	w.backend = .Cpu
-	draw_history_init(&w.gpu.history, ui.allocator)
-	w.gpu.atlas_epoch = ui.fonts.atlas_epoch
-	ui.perf.startup.gpu = time.tick_since(w.backend_start)
-	w.needs_redraw = true
+	window_use_cpu(ui)
+	if ui.window.gpu_losses == 0 do ui.perf.startup.gpu = time.tick_since(ui.window.os.backend_start)
 	skald_wake()
 }
 
-// Draws the painted frame (`ui.draw`, with `damage` against the frame on the
-// canvas) with the CPU rasterizer into `cpu_frame`, which keeps the frame
-// the canvas shows, and puts what changed on the canvas. A partial frame is
-// rasterized only in its damaged rects (each a clip every clip of the list
-// is cut to) and only they are copied out, unless the list has a filter or
-// backdrop-filter, whose blur reads px from outside: then it is rasterized
-// whole (as screenshots are) and still only the damage copied. `encode`
-// times the rasterizing, `submit` the copies (perf).
+// The CPU backend's frame `c`, its part `r` (x, y, w, h) on the canvas.
 @(private)
-web_cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
-	w := &ui.window
-	size := [2]int{int(w.pixel_size.x), int(w.pixel_size.y)}
-	if size.x == 0 || size.y == 0 do return true // nothing to show
-	c := &w.cpu_frame
-	t := time.tick_now()
-	if c.w != size.x || c.h != size.y {
-		raster.destroy_canvas(c, ui.allocator)
-		c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
-	}
-	// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
-	// (none: the canvas must show the frame again).
-	parts: [MAX_DAMAGE_RECTS + 1][4]int
-	n := 0
-	if !damage.full {
-		damage := damage
-		for r in damage.rects[:damage.count] {
-			x0, y0 := clamp(int(r.x), 0, size.x), clamp(int(r.y), 0, size.y)
-			x1, y1 := clamp(int(r.x + r.w), x0, size.x), clamp(int(r.y + r.h), y0, size.y)
-			if x1 > x0 && y1 > y0 {
-				parts[n] = {x0, y0, x1, y1}
-				n += 1
-			}
-		}
-	}
-	if n == 0 {
-		parts[0] = {0, 0, size.x, size.y}
-		n = 1
-	}
-	whole := n == 1 && parts[0] == {0, 0, size.x, size.y}
-	local := !whole && web_raster_local(ui.draw[:])
-	cut: []Draw_Cmd // the list with its clips cut to the part drawn
-	if local {
-		cut = make([]Draw_Cmd, len(ui.draw), context.temp_allocator)
-		copy(cut, ui.draw[:])
-	}
-	for p, k in parts[:n] {
-		if !local && k > 0 do break
-		x0, y0, x1, y1 := p[0], p[1], p[2], p[3]
-		if !local do x0, y0, x1, y1 = 0, 0, size.x, size.y
-		for y in y0 ..< y1 do for &px in c.pixels[y * size.x + x0:y * size.x + x1] do px = {255, 255, 255, 255}
-		raster.clear_clip_shape(c)
-		raster.set_transform(c, raster.IDENTITY)
-		if !local {
-			raster.clear_clip(c)
-			raster_draw(c, ui.draw[:])
-			continue
-		}
-		part := Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)}
-		for cmd, i in ui.draw do if clip, is_clip := cmd.(Draw_Clip); is_clip {
-			if clip.on {
-				clip.rect = intersect(clip.rect, part)
-			} else {
-				clip = Draw_Clip{rect = part, on = true}
-			}
-			cut[i] = clip
-		}
-		raster.set_clip(c, raster.Rect(part))
-		raster_draw(c, cut)
-	}
-	draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
-	perf_add(&ui.perf, .Encode, t)
-	t = time.tick_now()
-	for p in parts[:n] do skald_blit(raw_data(c.pixels), i32(size.x), i32(size.y), i32(p[0]), i32(p[1]), i32(p[2] - p[0]), i32(p[3] - p[1]))
-	perf_add(&ui.perf, .Submit, t)
-	w.gpu.frame.damage = damage
-	perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
-	return true
-}
-
-// Whether every px of the frame `draw` depends only on what is drawn at that
-// px, so that a part of it can be rasterized alone: no filter (a blur, a
-// drop shadow) and no backdrop-filter, which read px around them.
-@(private)
-web_raster_local :: proc(draw: []Draw_Cmd) -> bool {
-	for cmd in draw {
-		#partial switch d in cmd {
-		case Draw_Group: if d.filters != nil do return false
-		case Draw_Backdrop: return false
-		}
-	}
-	return true
+window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) {
+	skald_blit(raw_data(c.pixels), i32(c.w), i32(c.h), i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3]))
 }
 
 @(private)
@@ -366,21 +309,11 @@ window_close :: proc(ui: ^UI) {
 	js.remove_window_event_listener(.Resize, ui, web_resize)
 	js.remove_window_event_listener(.Blur, ui, web_blur)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
-	if w.ime_on do skald_ime(false, 0, 0, 0, 0, 0)
-	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
-	if w.backend == .Cpu {
-		draw_history_destroy(&w.gpu.history)
-		raster.destroy_canvas(&w.cpu_frame, ui.allocator)
-	}
-	for _, url in w.cursor_urls do delete(url, ui.allocator)
-	delete(w.cursor_urls)
+	if w.text_input_on do skald_ime(false, 0, 0, 0, 0, 0)
+	window_backend_destroy(ui)
+	for _, url in w.os.cursor_urls do delete(url, ui.allocator)
+	delete(w.os.cursor_urls)
 	w^ = {}
-}
-
-// True while the app shows a window: false for headless apps, command runs
-// (`run FILE`) and tests, which have no screen (and a paused clock).
-window_is_open :: proc(ui: ^UI) -> bool {
-	return ui.window.open
 }
 
 // The canvas's CSS size is the UI's size; its drawing buffer gets the
@@ -388,7 +321,7 @@ window_is_open :: proc(ui: ^UI) -> bool {
 @(private)
 window_sync_size :: proc(ui: ^UI) {
 	w := &ui.window
-	r := js.get_bounding_client_rect(w.canvas)
+	r := js.get_bounding_client_rect(w.os.canvas)
 	w.scale = f32(js.device_pixel_ratio())
 	if w.scale <= 0 do w.scale = 1
 	size := [2]f32{f32(r.width), f32(r.height)}
@@ -396,8 +329,8 @@ window_sync_size :: proc(ui: ^UI) {
 	pixels := [2]u32{u32(math.round(size.x * w.scale)), u32(math.round(size.y * w.scale))}
 	if pixels != w.pixel_size {
 		w.pixel_size = pixels
-		js.set_element_key_f64(w.canvas, "width", f64(pixels.x))
-		js.set_element_key_f64(w.canvas, "height", f64(pixels.y))
+		js.set_element_key_f64(w.os.canvas, "width", f64(pixels.x))
+		js.set_element_key_f64(w.os.canvas, "height", f64(pixels.y))
 		if w.gpu.ready do gpu_configure(&w.gpu, pixels)
 	}
 	set_window_size(ui, size)
@@ -409,48 +342,58 @@ window_sync_size :: proc(ui: ^UI) {
 @(private)
 window_resize :: proc(ui: ^UI, size: [2]f32) {
 	w := &ui.window
-	js.set_element_style(w.canvas, "width", fmt.tprintf("%vpx", math.round(size.x)))
-	js.set_element_style(w.canvas, "height", fmt.tprintf("%vpx", math.round(size.y)))
+	js.set_element_style(w.os.canvas, "width", fmt.tprintf("%vpx", math.round(size.x)))
+	js.set_element_style(w.os.canvas, "height", fmt.tprintf("%vpx", math.round(size.y)))
 	window_sync_size(ui)
 }
 
+// The canvas's CSS cursor: the keyword, after the image as a PNG data: URL
+// when it has one (made once per image).
 @(private)
-window_present :: proc(ui: ^UI) {
+window_set_cursor :: proc(ui: ^UI, c: Cursor, ref: Cursor_Ref, img: ^raster.Image, hot: [2]i32) {
 	w := &ui.window
-	if ui.pointer.x >= 0 {
-		c, ref := cursor_spec_at(ui, ui.pointer)
-		img, _, hot, has_img := cursor_image(ui, ref)
-		if !has_img do ref = 0
-		if c != w.cursor || ref != w.cursor_ref {
-			w.cursor, w.cursor_ref = c, ref
-			value := CURSOR_NAMES[c] if c != .Auto else "default"
-			if has_img {
-				url, made := w.cursor_urls[ref]
-				if !made {
-					canvas := raster.Canvas{w = img.w, h = img.h, pixels = img.pixels}
-					if png, ok := raster.encode_png(&canvas, context.temp_allocator); ok {
-						url = strings.concatenate({"data:image/png;base64,", base64.encode(png, allocator = context.temp_allocator)}, ui.allocator)
-					}
-					if w.cursor_urls == nil do w.cursor_urls = make(map[Cursor_Ref]string, ui.allocator)
-					w.cursor_urls[ref] = url
-				}
-				if url != "" do value = fmt.tprintf("url(%s) %d %d, %s", url, hot.x, hot.y, value)
+	if c == w.os.cursor && ref == w.os.cursor_ref do return
+	w.os.cursor, w.os.cursor_ref = c, ref
+	value := CURSOR_NAMES[c] if c != .Auto else "default"
+	if img != nil {
+		url, made := w.os.cursor_urls[ref]
+		if !made {
+			canvas := raster.Canvas{w = img.w, h = img.h, pixels = img.pixels}
+			if png, ok := raster.encode_png(&canvas, context.temp_allocator); ok {
+				url = strings.concatenate({"data:image/png;base64,", base64.encode(png, allocator = context.temp_allocator)}, ui.allocator)
 			}
-			js.set_element_style(w.canvas, "cursor", value)
+			if w.os.cursor_urls == nil do w.os.cursor_urls = make(map[Cursor_Ref]string, ui.allocator)
+			w.os.cursor_urls[ref] = url
 		}
+		if url != "" do value = fmt.tprintf("url(%s) %d %d, %s", url, hot.x, hot.y, value)
 	}
-	if w.backend == .Cpu || w.gpu.ready do present_frame(ui)
+	js.set_element_style(w.os.canvas, "cursor", value)
 }
 
-// `sk.wait` refuses to run in a browser, so this is never reached.
+// Keeps the IME textarea at the focused field's caret (blurred with none);
+// text_input_sync calls it on a change.
 @(private)
-window_wait :: proc(ui: ^UI, block: bool) -> bool {
+window_set_text_input :: proc(ui: ^UI, active: bool, area: [5]i32) {
+	skald_ime(active, f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
+}
+
+// The page shows the canvas from the start.
+@(private)
+window_shown :: proc(ui: ^UI) {}
+
+// `sk.wait` refuses to run in a browser (WINDOW_LOOP_HOSTED), so this is
+// never reached.
+@(private)
+window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	return false
 }
 
+// Nothing waits in a browser: the page calls back.
 @(private)
 window_wake :: proc "contextless" (data: rawptr) {}
 
+// The browser frames the page: the title bar's buttons (which the web does
+// not build) have nothing to do.
 @(private)
 window_minimize :: proc(ui: ^UI) {}
 
@@ -481,7 +424,7 @@ window_clipboard_set :: proc(text: string) {
 // since the UI last sized itself, which nothing announces.
 @(private)
 web_point :: proc(ui: ^UI, client: [2]f64) -> [2]f32 {
-	r := js.get_bounding_client_rect(ui.window.canvas)
+	r := js.get_bounding_client_rect(ui.window.os.canvas)
 	scale := [2]f64{1, 1}
 	if r.width > 0 && r.height > 0 do scale = {f64(ui.size.x) / r.width, f64(ui.size.y) / r.height}
 	return {f32((client.x - r.x) * scale.x), f32((client.y - r.y) * scale.y)}
@@ -509,7 +452,7 @@ skald_pointer_down :: proc "c" (x, y, timestamp: f64) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
 	if ui == nil do return
-	w := &ui.window
+	w := &ui.window.os
 	p := web_point(ui, {x, y})
 	d := p - w.last_press_at
 	if timestamp - w.last_press < DOUBLE_CLICK_MS && d.x * d.x + d.y * d.y < 16 {
@@ -531,7 +474,7 @@ skald_pointer_move :: proc "c" (x, y: f64) {
 	if ui == nil do return
 	p := web_point(ui, {x, y})
 	inside := p.x >= 0 && p.y >= 0 && p.x < ui.size.x && p.y < ui.size.y
-	if inside || ui.window.pressed do pointer_move(ui, p)
+	if inside || ui.window.os.pressed do pointer_move(ui, p)
 	skald_wake()
 }
 
@@ -540,8 +483,8 @@ skald_pointer_up :: proc "c" (x, y: f64) {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
-	if ui == nil || !ui.window.pressed do return
-	ui.window.pressed = false
+	if ui == nil || !ui.window.os.pressed do return
+	ui.window.os.pressed = false
 	pointer_up(ui, web_point(ui, {x, y}))
 	web_handle_events(ui)
 }
@@ -552,7 +495,7 @@ skald_pointer_leave :: proc "c" () {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
-	if ui == nil || ui.window.pressed do return
+	if ui == nil || ui.window.os.pressed do return
 	pointer_move(ui, {-1, -1})
 	skald_wake()
 }
@@ -579,8 +522,8 @@ web_blur :: proc(e: js.Event) {
 // never ending).
 @(private)
 web_cancel_press :: proc(ui: ^UI) {
-	if !ui.window.pressed do return
-	ui.window.pressed = false
+	if !ui.window.os.pressed do return
+	ui.window.os.pressed = false
 	pointer_up(ui, ui.pointer)
 	web_handle_events(ui)
 }
@@ -620,7 +563,7 @@ web_key_down :: proc(e: js.Event) {
 	// A composition's keys are the IME's (KeyboardEvent.key "Process"); a
 	// dead key waits for the character it makes.
 	if k.key == "Process" || k.key == "Dead" do return
-	mac := ui.window.mac
+	mac := ui.window.os.mac
 	// AltGr (which reports Ctrl+Alt on Windows) and, on a Mac, Option make
 	// characters: that is typed text, which the IME textarea types
 	// (skald_text), not a shortcut for the app.
@@ -649,7 +592,7 @@ web_key_down :: proc(e: js.Event) {
 		// character typed into a field stays the IME textarea's, which types
 		// it (skald_text): composed and picked text comes the same way.
 		shortcut := .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
-		typed := ui.window.ime_on && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
+		typed := ui.window.text_input_on && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
 		if !shortcut && !typed do js.event_prevent_default()
 		key_down(ui, key, mods)
 	}
@@ -679,7 +622,7 @@ web_handle_events :: proc(ui: ^UI) {
 	if len(ui.events) > 0 do web_dispatch(ui)
 	update(ui)
 	a11y_backend_sync(ui)
-	web_sync_ime(ui)
+	text_input_sync(ui)
 	skald_wake()
 }
 
@@ -739,8 +682,10 @@ web_key :: proc(code, key: string) -> Key {
 
 // --- The frame loop ---
 
+// `loop` hands the UI to the page, which calls back (skald_frame, the input
+// exports): `main` returns.
 @(private)
-web_start :: proc(ui: ^UI) {
+window_host_loop :: proc(ui: ^UI) {
 	web_ui = ui
 }
 
@@ -761,9 +706,10 @@ skald_frame :: proc "c" () -> f64 {
 		web_ui = nil
 		return -2
 	}
-	window_present(ui)
+	// The mirror goes before the IME textarea (window_present syncs it):
+	// see web_handle_events.
 	a11y_backend_sync(ui)
-	web_sync_ime(ui) // after the mirror: see web_handle_events
+	window_present(ui)
 	return f64(web_next_ms(ui))
 }
 
@@ -890,6 +836,24 @@ when SKALD_TOOLING {
 		if web_ui == nil do return nil
 		return raw_data(web_ui.bridge_reply.buf)
 	}
+
+	// For tests of device-lost recovery (`window.skald.gpu`,
+	// tools/web_smoke.py): how the window draws, as the devices lost so far
+	// times 8, plus 4 when the canvas shows the current frame (a lost
+	// device's replacement has drawn), plus 0 (not drawing yet: no backend,
+	// or a device still coming), 1 (WebGPU, ready) or 2 (the CPU); with
+	// `lose`, a ready device is then destroyed, as a crashed GPU process
+	// takes it away (web_on_device_lost).
+	@(export)
+	skald_gpu_probe :: proc "c" (lose: bool) -> i32 {
+		ui := web_ui
+		if ui == nil || !ui.window.open do return 0
+		w := &ui.window
+		state: i32 = 2 if w.backend == .Cpu else 1 if w.backend == .Gpu && w.gpu.ready && !w.gpu.lost else 0
+		if w.presented_frame == ui.frame && !w.needs_redraw do state += 4
+		if lose && state & 3 == 1 do wgpu.DeviceDestroy(w.gpu.device)
+		return i32(w.gpu_losses) * 8 + state
+	}
 }
 
 // The canvas's CSS box or the device pixel ratio changed (skald.js watches
@@ -916,16 +880,6 @@ skald_paste :: proc "c" (n: i32) {
 	web_clipboard = strings.clone(text)
 	key_down(ui, .V, {PRIMARY_MOD})
 	web_handle_events(ui)
-}
-
-// Keeps the IME textarea at the focused field's caret (blurred with none).
-@(private)
-web_sync_ime :: proc(ui: ^UI) {
-	w := &ui.window
-	area, active := ime_area(ui)
-	if active == w.ime_on && (!active || area == w.ime_area) do return
-	w.ime_on, w.ime_area = active, area
-	skald_ime(active, f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
 }
 
 // Text the IME textarea received (typed, composed, picked), typed into the

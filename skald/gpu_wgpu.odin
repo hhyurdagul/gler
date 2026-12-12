@@ -111,6 +111,15 @@ Gpu :: struct {
 	has_in_flight: bool,
 	present_error: bool, // the last present failed with an error that was reported
 	occluded:      bool, // the surface gave no texture because the window is not visible
+	// The device was lost (the platform's device-lost callback says so) or
+	// the surface was (its texture's status): nothing is submitted to it
+	// any more, and the owner starts the GPU again (window_gpu_recover,
+	// render_gpu). wgpu-native reports a lost device synchronously, from the
+	// call that found it (creating something, as each frame's command
+	// encoder does first), and aborts on one that submitting, polling or
+	// acquiring a surface texture finds; so each frame makes its encoder
+	// before anything else and nothing is submitted once this is set.
+	lost:          bool,
 }
 
 // An atlas's texture: ATLAS_SIZE wide and `rows` tall (atlas_rows), 1x1
@@ -428,12 +437,12 @@ gpu_atlas_fit :: proc(g: ^Gpu, t: ^Gpu_Atlas_Texture, format: wgpu.TextureFormat
 	t.view = wgpu.TextureCreateView(t.texture, nil)
 	t.rows = rows
 	if old.texture == nil do return true
-	if old.rows > 0 {
+	if old.rows > 0 && !g.lost {
 		// Submitted now, so it runs before the queue's writes of this frame.
 		encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 		wgpu.CommandEncoderCopyTextureToTexture(encoder, &{texture = old.texture, aspect = .All}, &{texture = t.texture, aspect = .All}, &{ATLAS_SIZE, old.rows, 1})
 		cmd := wgpu.CommandEncoderFinish(encoder, nil)
-		wgpu.QueueSubmit(g.queue, {cmd})
+		if !g.lost do wgpu.QueueSubmit(g.queue, {cmd})
 		wgpu.CommandBufferRelease(cmd)
 		wgpu.CommandEncoderRelease(encoder)
 	}
@@ -591,14 +600,15 @@ Gpu_Target :: struct {
 	origin:  [2]u32,
 }
 
-// Uploads what the frame needs and records its draws: the part of the frame
+// Uploads what the frame needs and records its draws into `encoder` (made
+// by the caller before anything else: see `Gpu.lost`): the part of the frame
 // texture `damage` covers (all of it when the texture is new), then the
 // whole frame texture into `view`, a texture of `format`. The frame painted into `draw` (with
 // `arena`) becomes the history the next one's damage is found by
 // (draw_damage, run on it before), which hands back another list and arena
 // to paint into.
 @(private)
-gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, view: wgpu.TextureView, format: wgpu.TextureFormat, damage: Damage) -> wgpu.CommandBuffer {
+gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, size: [2]u32, view: wgpu.TextureView, format: wgpu.TextureFormat, damage: Damage) -> wgpu.CommandBuffer {
 	f := &g.frame
 	dmg := damage
 	if g.main.texture == nil || g.layer_size != size do dmg.full = true // a new frame texture holds nothing yet
@@ -697,8 +707,6 @@ gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena,
 	if rebind do gpu_rebind(g)
 	gpu_layers(g, size, need[:], backdrop, scratch, scratches)
 
-	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
-	defer wgpu.CommandEncoderRelease(encoder)
 	// Each pass's globals (in the first 16 bytes of its slot), written to the
 	// buffer at once when all are known.
 	globals := make([][GLOBALS_STRIDE / 16][4]f32, passes, context.temp_allocator)
@@ -827,11 +835,13 @@ gpu_encode :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena,
 // history: gpu_encode) to the window surface, drawing again the part of the
 // frame texture `damage` covers, and times it into `perf`. Returns false
 // when the frame is not on the screen: the surface had to be configured
-// again, or the window is not visible (`occluded`); the caller tries again
+// again, the window is not visible (`occluded`), or the device or surface
+// was lost (`lost`: the owner starts the GPU again); the caller tries again
 // (the frame texture and its history still hold the last frame drawn, so
 // the next one is drawn over it as usual).
 @(private)
 gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, damage: Damage, perf: ^Perf) -> bool {
+	if g.lost || g.config.width == 0 do return false // (not configured: no pixels yet)
 	// One frame in flight: Mailbox presents never block, so without this a
 	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
 	// than the GPU draws them and the screen falls behind. Waiting here lets
@@ -845,13 +855,24 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 			g.has_in_flight = false
 		}
 	}
+	// The frame's encoder comes first: making it is what finds a lost device
+	// (Gpu.lost) before the surface is asked for a texture.
+	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
+	defer wgpu.CommandEncoderRelease(encoder)
+	if g.lost do return false
 	st := wgpu.SurfaceGetCurrentTexture(g.surface)
 	switch st.status {
 	case .SuccessOptimal, .SuccessSuboptimal:
-	case .Timeout, .Outdated, .Lost:
+	case .Timeout, .Outdated:
 		// The surface is configured again; the window retries soon (window_wait).
 		if st.texture != nil do wgpu.TextureRelease(st.texture)
 		gpu_configure(g, {g.config.width, g.config.height})
+		return false
+	case .Lost:
+		// The surface must be made again: the GPU starts again with a new
+		// one (window_gpu_recover).
+		if st.texture != nil do wgpu.TextureRelease(st.texture)
+		g.lost = true
 		return false
 	case .Occluded:
 		g.occluded = true
@@ -867,9 +888,10 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	view := wgpu.TextureCreateView(st.texture, nil)
 	defer wgpu.TextureViewRelease(view)
 	t := time.tick_now()
-	cmd := gpu_encode(g, draw, arena, {g.config.width, g.config.height}, view, g.config.format, damage)
+	cmd := gpu_encode(g, encoder, draw, arena, {g.config.width, g.config.height}, view, g.config.format, damage)
 	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
+	if g.lost do return false // found while encoding: nothing goes to the device
 	t = time.tick_now()
 	when ODIN_OS != .JS {
 		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})

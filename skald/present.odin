@@ -1,15 +1,23 @@
 package skald
 
+import "core:fmt"
 import "core:time"
+import raster "raster"
 
 // Draws the current frame on the window's GPU surface when it changed since
-// the one on screen, drawing again only where it changed (damage.odin); a
-// browser without WebGPU rasterizes it on the CPU instead (web.odin).
-// Shared by the platforms (window.odin, web.odin), whose Window structs have
-// these fields.
+// the one on screen, drawing again only where it changed (damage.odin); with
+// the CPU backend it rasterizes it instead and hands it to the platform
+// (`window_blit`). Shared by the platforms (platform.odin). A GPU that was
+// lost is started again here first (window_gpu_recover); frames are skipped
+// while the backend is not ready or the app is in the background.
 @(private)
 present_frame :: proc(ui: ^UI) {
 	w := &ui.window
+	if w.suspended do return
+	if w.backend == .Gpu && (w.gpu.lost || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
+		window_gpu_recover(ui)
+	}
+	if w.backend == .Pending || (w.backend == .Gpu && !w.gpu.ready) do return
 	if caret_tick(ui) do w.needs_redraw = true
 	if gpu_sync_atlas(&w.gpu, &ui.fonts) do w.needs_redraw = true
 	if w.presented_frame == ui.frame && !w.needs_redraw do return
@@ -17,8 +25,7 @@ present_frame :: proc(ui: ^UI) {
 	paint_tree(ui, w.scale, &ui.draw)
 	perf_add(&ui.perf, .Paint, t)
 	ui.perf.draw_cmds = len(ui.draw)
-	size := [2]u32{w.gpu.config.width, w.gpu.config.height}
-	when ODIN_OS == .JS do if w.backend == .Cpu do size = w.pixel_size
+	size := w.pixel_size if w.backend == .Cpu else [2]u32{w.gpu.config.width, w.gpu.config.height}
 	t = time.tick_now()
 	damage := draw_damage(&w.gpu.history, ui.draw[:], size, w.scale)
 	perf_add(&ui.perf, .Damage, t)
@@ -31,19 +38,168 @@ present_frame :: proc(ui: ^UI) {
 	} else if window_draw(ui, damage) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
+		w.present_failures = 0
+	} else if !w.gpu.occluded {
+		w.present_failures += 1 // (a hidden window is not failing: OCCLUDED_RETRY_MS)
 	}
 }
 
-// Draws the frame painted into `ui.draw` with `damage`: on the GPU, or in a
-// browser without WebGPU with the CPU rasterizer. Returns false when the
-// frame is not on the screen (see gpu_present).
+// Draws the frame painted into `ui.draw` with `damage`: on the GPU, or with
+// the CPU backend with the CPU rasterizer. Returns false when the frame is
+// not on the screen (see gpu_present).
 @(private)
 window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
 	w := &ui.window
-	when ODIN_OS == .JS {
-		if w.backend == .Cpu do return web_cpu_present(ui, damage)
+	when WINDOW_CPU {
+		if w.backend == .Cpu do return cpu_present(ui, damage)
 	}
 	return gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf)
+}
+
+// The window's GPU device or surface was lost (`Gpu.lost`), or the GPU is
+// not running (a start that failed, a resume): what there was goes and the
+// platform starts it again (`window_gpu_start`, which may answer later:
+// frames are skipped until the device is ready). The next frame is drawn
+// whole, with the atlases filled again from the glyph cache and the images,
+// which keep their pixels on the CPU side. A start that fails is tried again
+// at the next frame, which `present_retry_ms` spaces out.
+@(private)
+window_gpu_recover :: proc(ui: ^UI) {
+	w := &ui.window
+	if w.gpu.lost {
+		w.gpu_losses += 1
+		fmt.eprintln("skald: the GPU device or the window's surface was lost; starting the GPU again")
+		gpu_destroy(&w.gpu)
+	}
+	w.needs_redraw = true
+	if err := window_gpu_start(ui); err != "" {
+		if !w.gpu_error do fmt.eprintfln("skald: cannot start the GPU again: %s (trying again)", err)
+		w.gpu_error = true
+		w.gpu_failed = time.tick_now()
+		w.present_failures += 1
+		return
+	}
+	w.gpu_error = false
+}
+
+// The window draws on the CPU from now on (where the platform can show such
+// frames, WINDOW_CPU): what GPU there was goes, and the next frame is drawn
+// whole.
+@(private)
+window_use_cpu :: proc(ui: ^UI) {
+	w := &ui.window
+	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
+	w.backend = .Cpu
+	draw_history_init(&w.gpu.history, ui.allocator)
+	w.gpu.atlas_epoch = ui.fonts.atlas_epoch
+	w.needs_redraw = true
+}
+
+// Frees what the window's backend holds (window_close).
+@(private)
+window_backend_destroy :: proc(ui: ^UI) {
+	w := &ui.window
+	if w.gpu.instance != nil do gpu_destroy(&w.gpu)
+	if w.backend == .Cpu {
+		draw_history_destroy(&w.gpu.history)
+		raster.destroy_canvas(&w.cpu_frame, ui.allocator)
+	}
+}
+
+// The CPU backend, on platforms that can show its frames (WINDOW_CPU).
+when WINDOW_CPU {
+	// Draws the painted frame (`ui.draw`, with `damage` against the frame on
+	// screen) with the CPU rasterizer into `cpu_frame`, which keeps the frame the
+	// screen shows, and hands what changed to the platform (`window_blit`). A
+	// partial frame is rasterized only in its damaged rects (each a clip every
+	// clip of the list is cut to) and only they are copied out, unless the list
+	// has a filter or backdrop-filter, whose blur reads px from outside: then it
+	// is rasterized whole (as screenshots are) and still only the damage copied.
+	// `encode` times the rasterizing, `submit` the copies (perf).
+	@(private)
+	cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
+		w := &ui.window
+		size := [2]int{int(w.pixel_size.x), int(w.pixel_size.y)}
+		if size.x == 0 || size.y == 0 do return true // nothing to show
+		c := &w.cpu_frame
+		t := time.tick_now()
+		if c.w != size.x || c.h != size.y {
+			raster.destroy_canvas(c, ui.allocator)
+			c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
+		}
+		// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
+		// (none: the screen must show the frame again).
+		parts: [MAX_DAMAGE_RECTS + 1][4]int
+		n := 0
+		if !damage.full {
+			damage := damage
+			for r in damage.rects[:damage.count] {
+				x0, y0 := clamp(int(r.x), 0, size.x), clamp(int(r.y), 0, size.y)
+				x1, y1 := clamp(int(r.x + r.w), x0, size.x), clamp(int(r.y + r.h), y0, size.y)
+				if x1 > x0 && y1 > y0 {
+					parts[n] = {x0, y0, x1, y1}
+					n += 1
+				}
+			}
+		}
+		if n == 0 {
+			parts[0] = {0, 0, size.x, size.y}
+			n = 1
+		}
+		whole := n == 1 && parts[0] == {0, 0, size.x, size.y}
+		local := !whole && raster_local(ui.draw[:])
+		cut: []Draw_Cmd // the list with its clips cut to the part drawn
+		if local {
+			cut = make([]Draw_Cmd, len(ui.draw), context.temp_allocator)
+			copy(cut, ui.draw[:])
+		}
+		for p, k in parts[:n] {
+			if !local && k > 0 do break
+			x0, y0, x1, y1 := p[0], p[1], p[2], p[3]
+			if !local do x0, y0, x1, y1 = 0, 0, size.x, size.y
+			for y in y0 ..< y1 do for &px in c.pixels[y * size.x + x0:y * size.x + x1] do px = {255, 255, 255, 255}
+			raster.clear_clip_shape(c)
+			raster.set_transform(c, raster.IDENTITY)
+			if !local {
+				raster.clear_clip(c)
+				raster_draw(c, ui.draw[:])
+				continue
+			}
+			part := Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)}
+			for cmd, i in ui.draw do if clip, is_clip := cmd.(Draw_Clip); is_clip {
+				if clip.on {
+					clip.rect = intersect(clip.rect, part)
+				} else {
+					clip = Draw_Clip{rect = part, on = true}
+				}
+				cut[i] = clip
+			}
+			raster.set_clip(c, raster.Rect(part))
+			raster_draw(c, cut)
+		}
+		draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
+		perf_add(&ui.perf, .Encode, t)
+		t = time.tick_now()
+		for p in parts[:n] do window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]})
+		perf_add(&ui.perf, .Submit, t)
+		w.gpu.frame.damage = damage
+		perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
+		return true
+	}
+
+	// Whether every px of the frame `draw` depends only on what is drawn at that
+	// px, so that a part of it can be rasterized alone: no filter (a blur, a
+	// drop shadow) and no backdrop-filter, which read px around them.
+	@(private)
+	raster_local :: proc(draw: []Draw_Cmd) -> bool {
+		for cmd in draw {
+			#partial switch d in cmd {
+			case Draw_Group: if d.filters != nil do return false
+			case Draw_Backdrop: return false
+			}
+		}
+		return true
+	}
 }
 
 // Starts the GPU's atlases over when the glyph cache freed masks or bitmaps
@@ -63,7 +219,10 @@ gpu_sync_atlas :: proc(g: ^Gpu, fonts: ^Fonts) -> bool {
 // How soon (real ms) a window tries again to show a frame that could not be
 // presented (the surface was outdated, lost or timed out; it is configured
 // again, but nothing else would make the window draw until an event came).
+// Each failure in a row doubles the wait, up to PRESENT_RETRY_MAX_MS, so a
+// GPU that will not come back is not asked again every few ms.
 PRESENT_RETRY_MS :: 20
+PRESENT_RETRY_MAX_MS :: 1000
 
 // The same for a window that is not visible (minimized, hidden: the surface
 // gives no texture): it looks again now and then, so the screen shows the
@@ -71,11 +230,27 @@ PRESENT_RETRY_MS :: 20
 OCCLUDED_RETRY_MS :: 250
 
 // Real ms until the window should try again to show the current frame,
-// PRESENT_RETRY_MS (OCCLUDED_RETRY_MS while the window is not visible) when
-// the screen does not show it yet (a failed present), -1 when it does;
-// `sk.wait` sleeps no longer than this.
+// PRESENT_RETRY_MS and more after failures in a row (OCCLUDED_RETRY_MS while
+// the window is not visible) when the screen does not show it yet (a failed
+// present), -1 when it does or while the app is in the background; `sk.wait`
+// sleeps no longer than this.
 present_retry_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
-	if w.presented_frame == ui.frame && !w.needs_redraw do return -1
-	return OCCLUDED_RETRY_MS if w.gpu.occluded else PRESENT_RETRY_MS
+	if w.suspended || (w.presented_frame == ui.frame && !w.needs_redraw) do return -1
+	if w.gpu.occluded do return OCCLUDED_RETRY_MS
+	return min(i64(PRESENT_RETRY_MS) << min(max(w.present_failures, 1) - 1, 6), PRESENT_RETRY_MAX_MS)
+}
+
+// Real ms the desktop's `window_wait` may sleep while nothing happens: until
+// the caret's next blink, the next timed check (next_tick_ms) or the retry of
+// a frame that did not reach the screen; -1 for as long as it takes. A window
+// without pixels (minimized) has no surface to try.
+@(private)
+window_wait_ms :: proc(ui: ^UI) -> i64 {
+	next := caret_next_blink(ui)
+	if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+	if ui.window.pixel_size.x > 0 && ui.window.pixel_size.y > 0 {
+		if r := present_retry_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+	}
+	return next
 }

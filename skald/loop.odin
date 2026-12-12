@@ -19,8 +19,8 @@ loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event)) 
 	ui.app = new_clone(app, ui.allocator)
 	ui.app_size = size_of(T)
 	ui.app_handle = transmute(App_Handler)handle
-	when ODIN_OS == .JS {
-		web_start(ui)
+	when WINDOW_LOOP_HOSTED {
+		window_host_loop(ui)
 	} else {
 		for wait(ui) {
 			ui.app_handle(ui, ui.app, poll(ui))
@@ -50,7 +50,7 @@ loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event)) 
 //		for ev in sk.poll(ui) { ... }
 //	}
 wait :: proc(ui: ^UI) -> (more: bool) {
-	when ODIN_OS == .JS do panic("skald: sk.wait blocks, which a browser cannot do; use sk.loop")
+	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
 	clear(&ui.batch) // the app handled it; what is raised since waits in ui.events
 	defer if more do take_batch(ui)
 	for {
@@ -98,7 +98,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 					// the sockets get their turn, then the rest runs.
 					if window_is_open(ui) {
 						window_present(ui)
-						if window_wait(ui, false) do return true
+						if window_wait(ui, 0) do return true
 					} else {
 						control_io(ui, 0)
 					}
@@ -111,7 +111,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			// (commands above, the window and the socket here).
 			if window_is_open(ui) {
 				window_present(ui)
-				_ = window_wait(ui, false)
+				_ = window_wait(ui, 0)
 			} else {
 				when SKALD_TOOLING && SKALD_CONTROL {
 					if ui.control.active do control_io(ui, 0)
@@ -121,7 +121,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		}
 		if window_is_open(ui) {
 			window_present(ui)
-			if window_wait(ui, true) do return true
+			if window_wait(ui, window_wait_ms(ui)) do return true
 			continue
 		}
 		when SKALD_TOOLING && SKALD_CONTROL {

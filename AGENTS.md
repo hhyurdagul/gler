@@ -92,7 +92,7 @@ stylesheet hot reload (`build/release/`).
 | `make budget` | The gate: builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact), and each bench's peak memory. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |
 | `make budget-update` | Writes what was measured, with headroom, into `tools/budgets.json` and prints what grew or shrank (for the commit message); review the diff before committing it |
 | `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; draws with WebGPU, else, or with `&gpu=off`, on the CPU) |
-| `make web-smoke` | Builds `web`, loads each example in headless Chromium (driven over the DevTools protocol, in real time) with SwiftShader's WebGPU and again on the CPU (`?gpu=off`), drives it with `window.skald.run`, a real mouse click and a finger's tap, and checks that it drew, that it runs no frames while idle and, on the CPU, that the canvas is the `screenshot` (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
+| `make web-smoke` | Builds `web`, loads each example in headless Chromium (driven over the DevTools protocol, in real time) with SwiftShader's WebGPU, again on the CPU (`?gpu=off`) and once more on WebGPU with its device taken away until it gives WebGPU up (`window.skald.gpu(true)`: after each loss it must draw again, on a new device or the CPU, and end on the CPU; SwiftShader's devices in headless Chromium also get lost by themselves), drives it with `window.skald.run`, a real mouse click and a finger's tap, and checks that it drew, that it runs no frames while idle and, on the CPU, that the canvas is the `screenshot` (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -119,12 +119,13 @@ the music example's scenarios.
 
 ## Layout
 
-- `skald/` public API and core stages, `window.odin` + `gpu_native.odin`
-  (desktop, SDL3), `web.odin` (browser), `gpu.odin` + `gpu_wgpu.odin` +
-  `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser; `skald/raster/` CPU
-  rasterizer. Files, process and args go through `sys_*` procs
-  (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core builds
-  for `js_wasm32`.
+- `skald/` public API and core stages; `platform.odin` the platform contract
+  (`docs/DESIGN.md`, "Platform contract"), implemented by `window.odin` +
+  `gpu_native.odin` (desktop, SDL3) and `web.odin` (browser); `gpu.odin` +
+  `gpu_wgpu.odin` + `shaders/ui.wgsl` (GPU renderer); `skald/css/` parser;
+  `skald/raster/` CPU rasterizer. Files, process and args go through `sys_*`
+  procs (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core
+  builds for `js_wasm32`.
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
