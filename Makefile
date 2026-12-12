@@ -13,7 +13,7 @@ RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # symbols and debug info (an assertion still prints its message and place).
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
 
-.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench web clean
+.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web clean
 
 all: check test
 
@@ -85,11 +85,26 @@ smoke: counter todo widgets music
 # A report, not a gate: the music example optimized (as in `release`) runs
 # examples/music/bench.txt without a window, drawing each frame's CPU side as
 # a window would (`perf frames on`); tools/bench.py prints the average µs per
-# stage and the counters of each scenario. Times vary from run to run.
-bench:
+# stage, the counters of each scenario and the run's peak memory. Times vary
+# from run to run. `tools/bench.py APP FILE --runs N --compare OTHER_APP`
+# compares two builds (alternating runs, the minimum of each time).
+bench: bench-app
+	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
+
+bench-app:
 	@mkdir -p $(BUILD)/bench
 	$(ODIN) build examples/music -out:$(BUILD)/bench/music $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
-	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
+
+# The gate: release and web sizes (raw, gzip, brotli), the bench counters and
+# gauges, and the bench's peak memory, against tools/budgets.json
+# (tools/budget.py; `--times` adds stage times, on a known machine only).
+# `make budget-update` writes what was measured, with headroom, as the new
+# budgets: review the diff.
+budget: release web bench-app
+	python3 tools/budget.py
+
+budget-update: release web bench-app
+	python3 tools/budget.py --update
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
 # (?app=todo: todo.wasm, ?app=widgets: widgets.wasm, ?app=music: music.wasm).

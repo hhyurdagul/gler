@@ -1,6 +1,7 @@
 #+build js
 package skald
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:strings"
 import "core:time"
@@ -86,4 +87,10 @@ sys_append :: proc(f: Sys_File, s: string) -> string {
 @(private)
 sys_close :: proc(f: Sys_File) -> string {
 	return ""
+}
+
+// The module's memory in KiB: it only grows, so its size is its peak.
+@(private)
+sys_peak_memory_kib :: proc() -> int {
+	return intrinsics.wasm_memory_size(0) * 64
 }

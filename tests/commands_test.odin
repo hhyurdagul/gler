@@ -205,6 +205,9 @@ perf_command_replies :: proc(t: ^testing.T) {
 	testing.expect(t, stat(before, "counters", "partial") >= 1)
 	testing.expect(t, stat(before, "counters", "cascades") >= 1)
 	testing.expect_value(t, stat(before, "gauges", "nodes"), 5) // the root and the app's four
+	// The process's own peak: at least the memory the test runner holds now.
+	when ODIN_OS == .Linux do testing.expect(t, stat(before, "memory", "peak_kib") > 1024)
+	else do testing.expect(t, stat(before, "memory", "peak_kib") >= 0)
 
 	testing.expect(t, strings.has_prefix(r[3], `{"ok":true,"frame":`))
 	after := perf_of(t, r[4])

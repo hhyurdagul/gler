@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Checks built apps against tools/budgets.json: sizes, bench counters,
+peak memory and (with --times) stage times. Exits non-zero past any budget.
+
+usage: budget.py [--update] [--times] [--budgets FILE]
+
+Sections of the budgets file:
+  "web"            wasm files: raw, gzip -9 and brotli -q 11 bytes
+  "<os>-<arch>"    this machine's release binaries, and bench files: per
+                   scenario the counters and gauges (exact: they do not vary
+                   from run to run), the peak resident memory of the run and
+                   the average µs per stage call (only with --times: times
+                   depend on the machine)
+
+A budget is a ceiling. Something past it fails; something far under it is
+reported, so the budget can be tightened (--update writes what was measured,
+with the slack below, into the budgets file; review the diff before
+committing it).
+"""
+import argparse
+import gzip
+import json
+import os
+import platform
+import shutil
+import subprocess
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench  # noqa: E402
+
+BUDGETS = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'budgets.json')
+# Headroom --update leaves above a measurement.
+SIZE_SLACK = 1.002   # about 15 KB on a 7 MB app: small enough to see real growth
+MEMORY_SLACK = 1.10  # allocator and kernel variance
+TIME_SLACK = 3.0     # times are only checked on demand, on a known machine
+RUNS = 3             # bench runs per check; times are the minimum
+# Reported as room to tighten when a measurement is this far under budget.
+TIGHTEN = 0.99
+
+
+def machine():
+    return f'{sys.platform.removesuffix("2")}-{platform.machine().lower().replace("x86_64", "x64").replace("amd64", "x64")}'
+
+
+def sizes(path, web):
+    data = open(path, 'rb').read()
+    out = {'bytes': len(data)}
+    if web:
+        out['gzip'] = len(gzip.compress(data, 9, mtime=0))
+        brotli = shutil.which('brotli')
+        if not brotli:
+            sys.exit('budget: no `brotli` command (it is in the Nix dev shell)')
+        out['brotli'] = len(subprocess.run([brotli, '-q', '11', '-c'], input=data, stdout=subprocess.PIPE, check=True).stdout)
+    return out
+
+
+class Report:
+    def __init__(self):
+        self.failed, self.lines = 0, []
+
+    def check(self, what, got, limit, unit='', slack=1.0):
+        if got > limit:
+            self.failed += 1
+            self.lines.append(f'OVER   {what}: {got:,}{unit} > {limit:,}{unit} (+{(got / limit - 1) * 100:.1f}%)' if limit else f'OVER   {what}: {got:,}{unit} > 0')
+        # Room to tighten: an update (which adds `slack`) would lower it.
+        elif limit and got * slack < limit * TIGHTEN:
+            self.lines.append(f'under  {what}: {got:,}{unit} < {limit:,}{unit} ({(got / limit - 1) * 100:.1f}%; --update tightens it)')
+
+
+def ceil(x, slack):
+    return int(x * slack + 0.999)
+
+
+def main():
+    ap = argparse.ArgumentParser(usage=__doc__.strip().splitlines()[3].removeprefix('usage: '))
+    ap.add_argument('--update', action='store_true')
+    ap.add_argument('--times', action='store_true')
+    ap.add_argument('--budgets', default=BUDGETS)
+    args = ap.parse_args()
+    budgets = {}
+    if os.path.exists(args.budgets):
+        with open(args.budgets, encoding='utf-8') as f:
+            budgets = json.load(f)
+    here = machine()
+    if here not in budgets and not args.update:
+        sys.exit(f'budget: {args.budgets} has no "{here}" section (run with --update on this machine to start one)')
+    r = Report()
+
+    for section, web in (('web', True), (here, False)):
+        files = budgets.get(section, {}).get('files', {})
+        for path, limits in sorted(files.items()):
+            if not os.path.exists(path):
+                sys.exit(f'budget: {path} is not built (make budget builds everything)')
+            got = sizes(path, web)
+            if args.update:
+                files[path] = {k: ceil(v, SIZE_SLACK) for k, v in got.items()}
+                continue
+            for k, v in got.items():
+                r.check(f'{path} {k}', v, limits.get(k, 0), ' B', SIZE_SLACK)
+
+    for path, b in sorted(budgets.get(here, {}).get('bench', {}).items()):
+        (scenarios, peak, scale), = bench.bench([b['app']], path, RUNS)
+        if args.update:
+            b['peak_kib'] = ceil(peak, MEMORY_SLACK)
+            b['scale'] = scale
+            b['scenarios'] = {name: {
+                'counters': s['counters'],
+                'gauges': s['gauges'],
+                'us': {stage: round(us * TIME_SLACK, 1) for stage, us in s['us'].items()},
+            } for name, s in scenarios.items()}
+            continue
+        r.check(f'{path} peak memory', peak, b['peak_kib'], ' KiB', MEMORY_SLACK)
+        for name, s in scenarios.items():
+            want = b['scenarios'].get(name)
+            if want is None:
+                r.failed += 1
+                r.lines.append(f'NEW    {path} scenario {name}: no budget (--update adds it)')
+                continue
+            for group in ('counters', 'gauges'):
+                for k, v in s[group].items():
+                    # Partial and skipped frames are savings, not costs.
+                    if k in ('partial', 'skipped'):
+                        continue
+                    r.check(f'{path} {name} {k}', v, want[group].get(k, 0))
+            if args.times:
+                for stage, us in s['us'].items():
+                    r.check(f'{path} {name} {stage} µs', us, want['us'].get(stage, 0), slack=TIME_SLACK)
+
+    if args.update:
+        with open(args.budgets, 'w', encoding='utf-8') as f:
+            json.dump(budgets, f, indent=1, sort_keys=True)
+            f.write('\n')
+        print(f'budget: wrote {args.budgets}; review the diff before committing it')
+        return
+    for line in r.lines:
+        print(line)
+    if r.failed:
+        sys.exit(f'budget: {r.failed} over budget')
+    print(f'budget: all within budget ({here}{", times included" if args.times else ""})')
+
+
+if __name__ == '__main__':
+    main()

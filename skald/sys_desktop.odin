@@ -2,6 +2,8 @@
 package skald
 
 import "core:fmt"
+@(require) import "core:strconv" // sys_peak_memory_kib, on Linux only
+@(require) import "core:strings"
 import "core:os"
 import "core:time"
 
@@ -97,4 +99,22 @@ sys_append :: proc(f: Sys_File, s: string) -> string {
 sys_close :: proc(f: Sys_File) -> string {
 	if err := os.close(f); err != nil do return fmt.tprintf("%v", err)
 	return ""
+}
+
+// The most memory the process has had resident, in KiB; 0 where unknown.
+// Linux's VmHWM counts only this program (getrusage's maximum also counts
+// the memory of the process that started it, as it was before exec).
+@(private)
+sys_peak_memory_kib :: proc() -> int {
+	when ODIN_OS == .Linux {
+		data, err := os.read_entire_file("/proc/self/status", context.temp_allocator)
+		if err != nil do return 0
+		s := string(data)
+		for line in strings.split_lines_iterator(&s) {
+			if !strings.has_prefix(line, "VmHWM:") do continue
+			kib, _ := strconv.parse_int(strings.trim_space(strings.trim_suffix(line[len("VmHWM:"):], "kB")))
+			return kib
+		}
+	}
+	return 0
 }

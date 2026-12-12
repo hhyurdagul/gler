@@ -97,6 +97,7 @@
               llvmPackages.clang-unwrapped
               lld
               binaryen
+              brotli # `make budget` measures the web build as browsers download it
             ] ++ pkgs.lib.optional pkgs.stdenv.hostPlatform.isLinux pkgs.vulkan-loader;
             # SKALD_RPATH is baked into binaries by the Makefile, so apps built
             # here also run from a plain terminal.

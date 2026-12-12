@@ -192,6 +192,8 @@ write_perf :: proc(b: ^strings.Builder, ui: ^UI) {
 		fmt.sbprintf(b, `"%s":{{"calls":%d,"avg_us":%.2f,"max_us":%.2f,"last_us":%.2f}}`, PERF_STAGE_NAMES[s], t.calls, avg, us(t.max), us(t.last))
 	}
 	fmt.sbprintf(b, `}},"counters":{{"frames":%d,"presented":%d,"skipped":%d,"partial":%d,"drawn_px":%d,"cascades":%d}}`, p.frames, p.presented, p.skipped, p.partial, p.drawn_px, ui.cascades - p.cascades)
+	// Since the process started, not since `perf reset`: memory is not given back.
+	fmt.sbprintf(b, `,"memory":{{"peak_kib":%d}}`, sys_peak_memory_kib())
 	f := &ui.fonts
 	fmt.sbprintf(b, `,"gauges":{{"nodes":%d,"draw_cmds":%d,"gpu_instances":%d,"lines":%d,"shapes":%d,"text_breaks":%d,"text_break_bytes":%d,"glyphs":%d,"glyph_bytes":%d,"color_glyphs":%d,"color_glyph_bytes":%d,"images":%d}}}}`, len(ui.nodes) - 1 - len(ui.free_list), p.draw_cmds, p.instances, len(ui.lines), len(f.shaped), len(f.breaks), f.break_bytes, len(f.glyphs), f.glyph_bytes, len(f.color_glyphs), f.color_bytes, len(ui.images))
 }

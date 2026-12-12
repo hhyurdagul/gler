@@ -487,6 +487,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
  "stages":{"update":{"calls":5,"avg_us":3597.99,"max_us":7052.84,"last_us":2493.28},
   "style":{"calls":5,"avg_us":2602.36,"max_us":3909.58,"last_us":1752.46},...},
  "counters":{"frames":5,"presented":3,"skipped":1,"partial":0,"drawn_px":7698240,"cascades":3327},
+ "memory":{"peak_kib":41208},
  "gauges":{"nodes":467,"draw_cmds":916,"gpu_instances":759,...}}}
 ```
 
@@ -506,6 +507,10 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   drawn), `skipped` (frames that drew the same as the one on screen: nothing
   to draw), `partial` (frames drawn again only where they changed),
   `drawn_px` (the px those frames drew), `cascades` (style cascades run).
+- `memory`: `peak_kib`, the most memory the app has had resident since it
+  started (Linux: the process's `VmHWM`; in a browser, the size of the wasm
+  memory, which only grows; 0 where Skald cannot tell). `perf reset` does not
+  reset it.
 - `gauges`, as things stand now: live `nodes`, the last frame's `draw_cmds`
   and `gpu_instances`, laid-out text `lines`, and the text caches (`shapes`,
   `text_breaks`, `text_break_bytes`, `glyphs`, `glyph_bytes`, `color_glyphs`,

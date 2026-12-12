@@ -4,3 +4,4 @@
 .direnv/
 result
 /screenshots/
+__pycache__/
