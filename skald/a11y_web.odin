@@ -151,6 +151,7 @@ a11y_web_node :: proc(index, gen: u32) -> (^UI, Node, bool) {
 @(export)
 skald_a11y_do :: proc "c" (index, gen: u32, action: i32) -> bool {
 	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui, node, ok := a11y_web_node(index, gen)
 	if !ok || action < 0 || action > i32(max(A11y_Action)) do return false
 	done := a11y_do(ui, node, A11y_Action(action))
@@ -162,6 +163,7 @@ skald_a11y_do :: proc "c" (index, gen: u32, action: i32) -> bool {
 @(export)
 skald_a11y_set_value :: proc "c" (index, gen: u32, value: f64) -> bool {
 	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui, node, ok := a11y_web_node(index, gen)
 	if !ok do return false
 	done := a11y_set_value(ui, node, value)
@@ -176,9 +178,11 @@ skald_a11y_set_value :: proc "c" (index, gen: u32, value: f64) -> bool {
 @(export)
 skald_a11y_set_text :: proc "c" (index, gen: u32, n, caret: i32) -> bool {
 	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui, node, ok := a11y_web_node(index, gen)
-	if !ok do return false
-	done := a11y_set_text(ui, node, string(bridge_input[:n]), int(caret))
+	text, has_text := bridge_text(n)
+	if !ok || !has_text do return false
+	done := a11y_set_text(ui, node, text, int(caret))
 	web_handle_events(ui)
 	return done
 }

@@ -115,6 +115,27 @@ async function runSkald(wasmPath) {
 	// that runs after this capturing one.
 	let keyOurs = true;
 	window.addEventListener("keydown", (e) => { keyOurs = ours(e.target); }, true);
+	// Where the last wheel event happened (client px), for skald_wheel_at:
+	// odin.js hands the module a wheel event's deltas but not its position.
+	// This capturing listener runs before Skald's own, on the canvas.
+	let wheelAt = [0, 0];
+	window.addEventListener("wheel", (e) => { wheelAt = [e.clientX, e.clientY]; }, { capture: true, passive: true });
+	// An error the page should show (the window cannot draw): the app's
+	// canvas stays blank otherwise. It goes in the element #error, the one a
+	// page keeps for load errors (index.html), made here when there is none.
+	function showError(text) {
+		let pre = document.getElementById("error");
+		if (!pre) {
+			pre = document.createElement("pre");
+			pre.id = "error";
+			Object.assign(pre.style, {
+				position: "fixed", inset: "0", margin: "0", padding: "24px", color: "#f88",
+				font: "14px monospace", whiteSpace: "pre-wrap", pointerEvents: "none",
+			});
+			document.body.appendChild(pre);
+		}
+		pre.textContent = text;
+	}
 
 	function attr(el, name, value) {
 		if (value === null) {
@@ -174,8 +195,9 @@ async function runSkald(wasmPath) {
 				e.description = decoder.decode(utf8());
 				const value = utf8();
 				e.value = decoder.decode(value);
-				e.caret = decoder.decode(value.subarray(0, caret)).length;
-				e.anchor = decoder.decode(value.subarray(0, anchor)).length;
+				// The byte offsets are the app's: kept within the value.
+				e.caret = decoder.decode(value.subarray(0, Math.max(0, Math.min(caret, value.length)))).length;
+				e.anchor = decoder.decode(value.subarray(0, Math.max(0, Math.min(anchor, value.length)))).length;
 				if (role !== e.role) make(e, role);
 				show(e);
 				if (e.states & FOCUSED) focus = e;
@@ -320,11 +342,12 @@ async function runSkald(wasmPath) {
 		attr(ime, "aria-description", e.description || null);
 		attr(ime, "aria-multiline", String(e.role === TEXT_AREA));
 		if (composing) return; // moving or rewriting the textarea would end it
-		if (e.el.nextSibling !== ime) {
-			const had = document.activeElement === ime;
-			e.el.after(ime);
-			if (had) ime.focus({ preventScroll: true });
-		}
+		if (e.el.nextSibling !== ime) e.el.after(ime); // which blurs it
+		// The textarea has the focus whenever Skald wants it to (skald_ime said
+		// so) and the user is with Skald: moving it blurred it, and so did a
+		// subtree going inert under it (a dialog opened over the field's page);
+		// it may also come before skald_ime has said so.
+		if (imeActive && engaged && document.activeElement !== ime) ime.focus({ preventScroll: true });
 		restore();
 	}
 
@@ -367,8 +390,26 @@ async function runSkald(wasmPath) {
 				new ResizeObserver(() => exports?.skald_resized()).observe(canvas);
 			},
 			skald_key_ours: () => keyOurs,
+			skald_wheel_at: (ptr) => {
+				const v = new DataView(memory.buffer, ptr, 16);
+				v.setFloat64(0, wheelAt[0], true);
+				v.setFloat64(8, wheelAt[1], true);
+			},
+			skald_is_mac: () => /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? ""),
+			skald_failed: (ptr, len) => showError(mem.loadString(ptr, len)),
 		},
 	};
+	// requestAdapter resolves null when the browser has WebGPU but no usable
+	// adapter (a blocklisted GPU, no driver), which wgpu.js hands to the module
+	// as a success: nothing would ever draw or say why. Asked here first, the
+	// page says so. (A device that is refused later reaches the module as an
+	// error: skald_failed.)
+	const adapter = await navigator.gpu?.requestAdapter().catch(() => null);
+	if (!adapter) {
+		const reason = "No WebGPU adapter: this browser or machine cannot run the app.";
+		showError(reason);
+		throw new Error(reason);
+	}
 	await odin.runWasm(wasmPath, null, imports, mem, 4);
 	exports = mem.exports;
 
@@ -436,7 +477,11 @@ async function runSkald(wasmPath) {
 		composing = false;
 		exports.skald_preedit(put(""), -1);
 		if (e.data) exports.skald_text(put(e.data));
-		restore();
+		// What moved while the composition lasted (focus to another field, a
+		// dialog opening) left the textarea where it was: it goes where it
+		// belongs now.
+		if (field) speak(field);
+		else if (ime.parentNode !== mirror) mirror.appendChild(ime);
 	});
 	ime.addEventListener("input", (e) => {
 		if (composing || e.isComposing || !field) return;

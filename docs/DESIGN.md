@@ -1053,8 +1053,10 @@ device arrives).
 - Input: mouse on the canvas, keys and pastes of the page that target the
   canvas, the mirror DOM or the IME textarea, or `<body>` while Skald is
   what the user last engaged (`skald_key_ours`; a page's own inputs keep
-  their keys: Backspace, Tab, paste, ...; `KeyboardEvent.code` for keys;
-  Cmd works as Ctrl). Text comes through a transparent textarea
+  their keys: Backspace, Tab, paste, ...; Cmd works as Ctrl). A letter key
+  is the letter the user's layout types (`KeyboardEvent.key`, as SDL's
+  keycodes are on the desktop: Ctrl+Z is wherever the layout has Z), any
+  other key goes by position (`KeyboardEvent.code`). Text comes through a transparent textarea
   `skald.js` keeps at the focused field's caret (`skald_ime`, synced from
   `ime_area` after each frame and each input event, as the desktop places
   SDL's IME area): its `input` events type text (`skald_text`), its
@@ -1063,8 +1065,23 @@ device arrives).
   composition's keys (`key` "Process") and, while a field has focus, keys
   that type a character are left to it. The app handles the events of each
   DOM event before the next one arrives, so typing stays ordered however
-  rarely frames come (browsers throttle hidden pages). Browser shortcuts
-  other than editing ones stay the browser's.
+  rarely frames come (browsers throttle hidden pages; each handler frees
+  its temp memory when it returns). Browser shortcuts other than editing
+  ones stay the browser's. A key that types a character other than a letter
+  or digit while Alt is held (AltGr, which reports Ctrl+Alt on Windows; a
+  Mac's Option) is text for the textarea, not a key for the app. On a Mac
+  Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
+  line's ends. The wheel turns where its event happened (`skald.js` notes the
+  position: odin.js does not pass it), mouse points go through the canvas's
+  box on screen (a CSS transform on the canvas scales them), and a window
+  that loses focus with the button down releases it where the pointer was.
+- Closing the window (`destroy`) removes every DOM listener it added and
+  frees its cursor images; a WebGPU adapter or device that arrives after
+  that is released, not used (`web_window_gen`). A browser with WebGPU but no
+  usable adapter (`requestAdapter` resolves null, which the wgpu.js shim
+  passes on as a success) fails the load, and an adapter or device that
+  errors is reported with `skald_failed`: the page shows why (the element
+  `#error`, made if the page has none) instead of a blank canvas.
 - Clipboard: copying writes through `navigator.clipboard`; pasting takes the
   page's `paste` event (browsers give pages the clipboard only there).
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
@@ -1090,7 +1107,9 @@ device arrives).
   dialog covers. A focused text field is the IME textarea's instead: it
   moves next to the field's element (hidden meanwhile) and takes its role,
   name, text and selection, and goes back to the container when the field
-  loses focus. Back the other way, a click on an element (a screen reader's
+  loses focus; each update brings the mirror up to date before the textarea
+  (the focus it takes follows the mirror: into a dialog that just opened,
+  out of what went inert). Back the other way, a click on an element (a screen reader's
   activation) runs `a11y_do` Activate (else Focus), focus moving into one
   runs Focus, a slider's `input` event runs `a11y_set_value`, and an edit of
   the textarea other than typing (a replacement, a soft keyboard's deletion,
@@ -1122,16 +1141,21 @@ chrome). `set_labelled_by(ui, control, label)` is the relation HTML's
 separate node; the label's own `label` or its text and its shown
 descendants' text names it. `display: none` and `visibility: hidden` boxes
 are left out (their visible descendants hang from the nearest box that
-shows); generated boxes are labels. Actions (`a11y_do`, `a11y_set_value`,
+shows); generated boxes are labels. A descendant's own `label` stands for it
+in such a name (a labelled control that is typed or slid in gives its value
+instead). Actions (`a11y_do`, `a11y_set_value`,
 `a11y_set_text`) go through the paths user input takes (a click, keys, the
-slider and editing procedures), so the app gets its usual events; Activate
+slider and editing procedures), so the app gets its usual events; a node
+that is hidden or behind an open dialog takes none (`a11y_actions` is empty
+for it, and the three refuse); Activate
 on a clickable box reports that box's own action (not a click at its
 centre, which a control inside it could take).
 `a11y_set_text` cleans the text as typing does (`field_value`) and
 replaces only the part that differs from the field's text, so the caret
 stays where the edit was (or goes where the caller's editor has it, its
 `caret`). The package-internal `a11y_diff` compares two trees by node and names what changed
-(added, children, name, description, value, states, bounds): the platform
+(added, children, role, name, description, value (with range, step, caret and
+selection), states, bounds, relations): the platform
 backends keep the last tree they published and turn the diff into their
 events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
 `a11y_backend_poll` in the wait loop): `a11y_atspi.odin` (Linux),
@@ -1149,7 +1173,10 @@ thread never blocks; any failure leaves the backend off for good. Objects:
 the application root, the window (a frame) as its only child, and one
 object per Accessible at `/org/a11y/atspi/accessible/INDEX_GEN` (its node
 handle), with Component, Action, Value, Text and EditableText as its role
-takes them, and its LABELLED_BY / LABEL_FOR relations. Requests are
+takes them (a combo box's Text is its choice; an open one's selected option
+is the highlighted one, which Up and Down move), and its LABELLED_BY /
+LABEL_FOR relations. Nodes behind an open dialog are neither enabled nor
+sensitive. Requests are
 answered from the published tree, rebuilt when the UI frame or the focus
 moved; actions run `a11y_do` and friends, then update the UI, so the reply
 and later requests see their effect. Events (states, children,
@@ -1167,7 +1194,17 @@ without assistive technology no tree is built until something asks.
 Clients get an empty `Cache.GetItems` and ask for each object. While a
 window sleeps in SDL_WaitEvent a helper thread waits on the bus socket and
 wakes it with an SDL event, as the control socket's does; a headless app
-polls the bus in `control_io`.
+polls the bus in `control_io`. That thread only ever polls a descriptor that
+is open: when the session bus's part is done, it is stopped before the
+session connection closes and started again on the accessibility bus's.
+The client keeps to limits: the handshake's lines are at most 4 KiB, a turn
+reads at most 1 MiB, a message (header and body together) at most 64 MiB,
+and a connection whose unsent output passes 8 MiB is dropped; type 0
+messages and lengths that do not fit are malformed (the connection goes).
+Method calls with a body that does not hold their arguments are answered with
+InvalidArgs, `Properties` takes an empty interface name for all of them, and
+`EditableText.InsertText` counts characters (a length that is a byte count
+inserts all the text, which is never more characters than bytes).
 
 ## Driving
 

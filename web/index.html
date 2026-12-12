@@ -6,7 +6,7 @@
 <title>Skald</title>
 <style>
 	html, body { margin: 0; height: 100%; overflow: hidden; background: #101216; }
-	#skald { display: block; width: 100vw; height: 100vh; outline: none; }
+	#skald { display: block; width: 100vw; height: 100vh; height: 100dvh; outline: none; }
 	#error { position: fixed; inset: 0; margin: 0; padding: 24px; color: #f88; font: 14px monospace; white-space: pre-wrap; }
 </style>
 </head>
@@ -21,9 +21,16 @@
 	// in this page's origin.
 	const APPS = ["counter", "todo", "widgets", "music"];
 	const app = new URLSearchParams(location.search).get("app") || "counter";
+	// skald.js shows an error of the running app (no WebGPU adapter) in the
+	// same element.
 	const fail = (text) => {
-		document.body.insertAdjacentHTML("beforeend", "<pre id=error></pre>");
-		document.getElementById("error").textContent = text;
+		let pre = document.getElementById("error");
+		if (!pre) {
+			pre = document.createElement("pre");
+			pre.id = "error";
+			document.body.appendChild(pre);
+		}
+		pre.textContent = text;
 	};
 	if (!APPS.includes(app)) {
 		fail(`Unknown app. Known: ${APPS.join(", ")}.`);
