@@ -146,7 +146,7 @@ fit_image :: proc(ui: ^UI, s: ^Style, box: Rect, natural: [2]f32) -> Rect {
 	}
 	free := [2]f32{box.w - size.x, box.h - size.y}
 	at: [2]f32
-	for o, a in s.object_position do at[a] = o.pct / 100 * free[a] + bg_px(ui, o.len, s.font_size, free[a])
+	for o, a in ui.pools.positions.items[s.object_position] do at[a] = o.pct / 100 * free[a] + bg_px(ui, o.len, s.font_size, free[a])
 	return {box.x + at.x, box.y + at.y, size.x, size.y}
 }
 
@@ -185,7 +185,7 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	inset := s.border_width + s.padding // top, right, bottom, left
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
-	radii := raster.inset_radii(box_radii(s, r.w, r.h), inset)
+	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)
 	dest := fit_image(ui, s, box, {f32(p.w), f32(p.h)})
 	append(out, Draw_Image{image = p, dest = scaled(dest, scale), mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
 }

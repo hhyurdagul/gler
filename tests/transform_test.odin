@@ -65,7 +65,7 @@ transform_transitions_interpolate :: proc(t: ^testing.T) {
 	b := sk.add(ui, root, sk.col(id = "b"))
 	sk.update(ui)
 	op :: proc(ui: ^sk.UI, b: sk.Node) -> sk.Transform_Op {
-		return sk.computed_style(ui, b).transform.ops[0]
+		return sk.computed_records(ui, b).transform.list.ops[0]
 	}
 	// none → rotate(90deg): none counts as rotate(0), function by function.
 	sk.set_class(ui, b, "spin", true)
@@ -190,7 +190,7 @@ transition_matrix_at :: proc(from, to: string, at: i64) -> (m: [6]f32) {
 	sk.update(ui)
 	sk.step_clock(ui, at)
 	sk.update(ui)
-	op := sk.computed_style(ui, b).transform.ops[0]
+	op := sk.computed_records(ui, b).transform.list.ops[0]
 	return op.v if op.kind == .Matrix else {}
 }
 
@@ -247,9 +247,10 @@ transform_scale_percent_is_finite :: proc(t: ^testing.T) {
 	x := sk.add(ui, root, sk.col(id = "x"))
 	sk.update(ui)
 	s := sk.computed_style(ui, x)
-	op := s.transform.ops[0]
+	xf := sk.style_records(ui, s).transform
+	op := xf.list.ops[0]
 	testing.expectf(t, finite(op.v[0]) && finite(op.v[1]), "transform scale: %v", op.v)
-	testing.expectf(t, finite(s.scale.x) && finite(s.scale.y), "scale: %v", s.scale)
+	testing.expectf(t, finite(xf.scale.x) && finite(xf.scale.y), "scale: %v", xf.scale)
 }
 
 @(private = "file")

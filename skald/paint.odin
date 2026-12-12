@@ -174,18 +174,18 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	s := &ui.nodes[c].style
 	if s.opacity <= 0 do return
 	layers := scope_layers(ui, c)
-	backdrop := s.backdrop_filter.count > 0 && s.visibility == .Visible
+	backdrop := s.backdrop_filter != 0 && s.visibility == .Visible
 	masked := s.clip_path != 0 || has_mask(ui, s)
-	group := s.opacity < 1 || s.blend != .Normal || s.filter.count > 0 || backdrop || masked
+	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked
 	if c != ui.root do for l in layers do group ||= ui.nodes[l].style.blend != .Normal
 	at := len(out)
-	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, &s.filter, scale)})
+	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale)})
 	prev := ps.xf
 	if backdrop {
 		// The backdrop, filtered, under the box (under its transform).
-		if is_transformed(s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
 		lr := ui.nodes[c].rect
-		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(s, lr.w, lr.h) * scale, filters = paint_filters(ui, &s.backdrop_filter, scale)})
+		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale)})
 		set_xf(out, ps, prev)
 	}
 	neg := negative_layers(ui, layers)
@@ -194,7 +194,7 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	if masked {
 		// The mask the group's content is multiplied by (under the box's transform).
 		append(out, Draw_Mask{})
-		if is_transformed(s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
 		paint_mask(ui, c, s, scale, out)
 		set_xf(out, ps, prev)
 	}
@@ -362,13 +362,13 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	s := &ui.nodes[i].style
 	// A transform applies to the box and everything in it.
 	parent_xf := ps.xf
-	if is_transformed(s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
+	if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(parent_xf, node_matrix(ui, i, scale)))
 	defer set_xf(out, ps, parent_xf)
 	// Opacity is the stacking context's (a group, or folded into what it draws).
 	opacity := parent_opacity
 	r := snap(scaled(ui.nodes[i].rect, scale))
 	border := device_borders(s.border_width, scale)
-	radii := box_radii(s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
+	radii := box_radii(ui, s, ui.nodes[i].rect.w, ui.nodes[i].rect.h) * scale
 	// visibility: hidden paints nothing of its own; its children may.
 	seen := s.visibility == .Visible
 	has_border := false
@@ -378,7 +378,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	// A border image draws instead of the border's styles.
 	border_image := seen && border_image_ready(ui, s)
 	if border_image do has_border = false
-	if seen && s.shadow_count > 0 do paint_shadows(s, r, radii, border, opacity, scale, out, false)
+	if seen && s.shadows != 0 do paint_shadows(ui, s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
 	// with the fill when there are no images, the color fills the border box
 	// and the border covers its whole ring, so they meet without a seam).
@@ -395,7 +395,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		}
 		if images do paint_bg_images(ui, ui.nodes[i].rect, s, r, radii, border, opacity, scale, out)
 	}
-	if seen && s.shadow_count > 0 do paint_shadows(s, r, radii, border, opacity, scale, out, true)
+	if seen && s.shadows != 0 do paint_shadows(ui, s, r, radii, border, opacity, scale, out, true)
 	if seen && split && has_border {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
@@ -688,9 +688,10 @@ hides_fill :: proc(border: [4]f32, colors: [4]Color, styles: [4]raster.Line_Styl
 // The border radii of a box w × h (logical px) styled `s`: % of the width
 // for x, of the height for y.
 @(private)
-box_radii :: proc(s: ^Style, w, h: f32) -> raster.Radii {
+box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
+	if s.radius == 0 do return {}
 	out: raster.Radii
-	for c, k in s.radius {
+	for c, k in style_radius(ui, s) {
 		out[k].x, _ = resolve(c[0], w)
 		out[k].y, _ = resolve(c[1], h)
 	}
@@ -703,11 +704,12 @@ box_radii :: proc(s: ^Style, w, h: f32) -> raster.Radii {
 // go last to first. Spread grows (outer) or shrinks (inset) the shape and
 // its radii.
 @(private)
-paint_shadows :: proc(s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, inset: bool) {
+paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, inset: bool) {
 	pad := Rect{r.x + border[3], r.y + border[0], r.w - border[1] - border[3], r.h - border[0] - border[2]}
 	pad_radii := raster.box_geometry(raster.Box{rect = raster.Rect{r.x, r.y, r.w, r.h}, radii = radii, border = border}).inner_radii
-	for k := int(s.shadow_count) - 1; k >= 0; k -= 1 {
-		sh := s.shadows[k]
+	shadows := style_shadows(ui, s.shadows)
+	for k := len(shadows) - 1; k >= 0; k -= 1 {
+		sh := shadows[k]
 		if sh.inset != inset || sh.color[3] == 0 do continue
 		off := sh.offset * scale
 		spread := sh.spread * scale
@@ -768,7 +770,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 
 	if text == "" {
 		if ui.nodes[i].placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
-	} else if s.color[3] > 0 || s.text_shadow_count > 0 {
+	} else if s.color[3] > 0 || s.text_shadows != 0 {
 		run := style_run(ui, face_index, s)
 		decos := text_decorations(ui, i, s)
 		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
@@ -959,7 +961,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	ts, op := s, opacity
 	if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, op = ph, opacity * ph.opacity
-	if ts.color[3] == 0 && ts.text_shadow_count == 0 do return
+	if ts.color[3] == 0 && ts.text_shadows == 0 do return
 	face_index := style_face(ui, ts)
 	face := &ui.fonts.faces[face_index]
 	size := ts.font_size * scale
@@ -989,7 +991,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 // box ends in "…" instead, as does the last line line-clamp keeps.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	if s.color[3] == 0 && s.text_shadow_count == 0 && !has_runs(ui, i) do return
+	if s.color[3] == 0 && s.text_shadows == 0 && !has_runs(ui, i) do return
 	face_index, face, font_scale, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
@@ -1008,9 +1010,9 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	view, shown := paint_visible(ui)
 	cull := shown && ui.nodes[i].kind == .Textarea && !vertical_text(ui, i)
 	reach := 2 * line_h + s.font_size
-	for sh in s.text_shadows[:s.text_shadow_count] do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
+	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
 	// All lines' shadows first: they paint under all of the text.
-	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
+	for pass in (0 if s.text_shadows != 0 else 1) ..< 2 {
 		for l, k in lines {
 			if cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h) do continue
 			// More text follows line-clamp's last line: it ends in "…"
@@ -1059,8 +1061,9 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, decos: []Decoration, line: string, x0, x1, baseline, scale, opacity: f32, out: ^[dynamic]Draw_Cmd) {
 	face := &ui.fonts.faces[face_index]
 	tinted := make([]Decoration, len(decos), context.temp_allocator)
-	for k := int(s.text_shadow_count) - 1; k >= 0; k -= 1 {
-		sh := s.text_shadows[k]
+	shadows := style_shadows(ui, s.text_shadows)
+	for k := len(shadows) - 1; k >= 0; k -= 1 {
+		sh := shadows[k]
 		if sh.color[3] == 0 do continue
 		d := sh.offset * scale
 		// The offset is the window's: vertical text paints at its place in

@@ -188,7 +188,9 @@ without_refs :: proc(s: sk.Style) -> sk.Style {
 @(private = "file")
 compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^sk.UI, a, b: sk.Node) -> bool {
 	what := sk.node_id(ui, a)
-	if !testing.expectf(t, without_refs(sk.computed_style(ui, a)) == without_refs(sk.computed_style(twin, b)), "%s: #%s (%v) differs from a UI built fresh", at, what, sk.node_kind(ui, a)) do return false
+	sa, sb := sk.computed_style(ui, a), sk.computed_style(twin, b)
+	same := sk.style_records(ui, sa) == sk.style_records(twin, sb) && without_records(without_refs(sa)) == without_records(without_refs(sb))
+	if !testing.expectf(t, same, "%s: #%s (%v) differs from a UI built fresh", at, what, sk.node_kind(ui, a)) do return false
 	ka, kb := sk.children(ui, a), sk.children(twin, b)
 	if !testing.expectf(t, len(ka) == len(kb), "%s: #%s has %d children, %d in the fresh UI", at, what, len(ka), len(kb)) do return false
 	for c, k in ka do if !compare_styles(t, at, ui, twin, c, kb[k]) do return false

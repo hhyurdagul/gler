@@ -104,7 +104,8 @@ Node_Data :: struct {
 	animations:   u8,   // CSS animations it has (animation.odin)
 	animating:    u8,   // ...of them still moving (not paused or over)
 	animated:     Prop_Set, // properties its animations set in the last style pass
-	pseudo:       ^Pseudo_Styles, // its pseudo-elements' styles (cascade.odin), nil when none
+	pseudo:       [^]Pseudo_Style,       // its pseudo-elements' styles, one per element in `pseudo_els` (cascade.odin, pseudo_entries)
+	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
 	// A value from its parent's style through `inherit` (of a property that
 	// does not inherit by default): in its own rules or keyframes, or in
 	// its pseudo-elements' rules (from its own style). An animation tick
@@ -680,18 +681,11 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	delete(ui.nodes[i].wrap_memo, ui.allocator)
 	ui.nodes[i].wrap_memo = ""
 	ui.nodes[i].classes = nil
-	free(ui.nodes[i].pseudo, ui.allocator)
-	ui.nodes[i].pseudo = nil
+	delete(pseudo_entries(ui, i), ui.allocator)
+	ui.nodes[i].pseudo, ui.nodes[i].pseudo_els = nil, {}
 	for &t in ui.nodes[i].gen_text {
 		delete(t, ui.allocator)
 		t = ""
 	}
 	ui.nodes[i].gen_inline, ui.nodes[i].gen_node = {}, {}
-}
-
-// The styles of a node's pseudo-elements, and the properties rules declared
-// for each ({}: no rule styles it).
-Pseudo_Styles :: struct {
-	style: [css.Pseudo_Element]Style,
-	set:   [css.Pseudo_Element]Prop_Set,
 }

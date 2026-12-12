@@ -28,8 +28,10 @@ xf_bounds :: #force_inline proc(m: Affine, r: Rect) -> Rect {
 }
 
 @(private)
-is_transformed :: #force_inline proc(s: ^Style) -> bool {
-	return s.transform.count > 0 || s.translate[0].value != 0 || s.translate[1].value != 0 || s.rotate != 0 || s.scale != {1, 1}
+is_transformed :: #force_inline proc(ui: ^UI, s: ^Style) -> bool {
+	if s.transform == 0 do return false
+	t := style_transform(ui, s)
+	return t.list.count > 0 || t.translate[0].value != 0 || t.translate[1].value != 0 || t.rotate != 0 || t.scale != {1, 1}
 }
 
 // --- Parsing ---
@@ -38,7 +40,7 @@ is_transformed :: #force_inline proc(s: ^Style) -> bool {
 parse_transform :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 	list: Transform_List
 	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
-		append(out, Prop_Value{.Transform, list})
+		append(out, Prop_Value{.Transform, value_ptr(out, list)})
 		return ""
 	}
 	for c in comps {
@@ -49,7 +51,7 @@ parse_transform :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string
 		list.ops[list.count] = op
 		list.count += 1
 	}
-	append(out, Prop_Value{.Transform, list})
+	append(out, Prop_Value{.Transform, value_ptr(out, list)})
 	return ""
 }
 
@@ -250,17 +252,18 @@ op_matrix :: proc(op: Transform_Op, r: Rect, scale: f32) -> Affine {
 @(private)
 node_matrix :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 	s := &ui.nodes[i].style
-	if !is_transformed(s) do return raster.IDENTITY
+	if !is_transformed(ui, s) do return raster.IDENTITY
+	t := style_transform(ui, s)
 	r := ui.nodes[i].rect
-	ox := (r.x + length_in(s.transform_origin[0], r.w)) * scale
-	oy := (r.y + length_in(s.transform_origin[1], r.h)) * scale
+	ox := (r.x + length_in(t.origin[0], r.w)) * scale
+	oy := (r.y + length_in(t.origin[1], r.h)) * scale
 	m := raster.affine_translate(ox, oy)
-	if s.translate[0].value != 0 || s.translate[1].value != 0 {
-		m = raster.affine_mul(m, raster.affine_translate(length_in(s.translate[0], r.w) * scale, length_in(s.translate[1], r.h) * scale))
+	if t.translate[0].value != 0 || t.translate[1].value != 0 {
+		m = raster.affine_mul(m, raster.affine_translate(length_in(t.translate[0], r.w) * scale, length_in(t.translate[1], r.h) * scale))
 	}
-	if s.rotate != 0 do m = raster.affine_mul(m, rotation(s.rotate))
-	if s.scale != {1, 1} do m = raster.affine_mul(m, Affine{s.scale.x, 0, 0, s.scale.y, 0, 0})
-	for op in s.transform.ops[:s.transform.count] do m = raster.affine_mul(m, op_matrix(op, r, scale))
+	if t.rotate != 0 do m = raster.affine_mul(m, rotation(t.rotate))
+	if t.scale != {1, 1} do m = raster.affine_mul(m, Affine{t.scale.x, 0, 0, t.scale.y, 0, 0})
+	for op in t.list.ops[:t.list.count] do m = raster.affine_mul(m, op_matrix(op, r, scale))
 	return raster.affine_mul(m, raster.affine_translate(-ox, -oy))
 }
 
@@ -269,7 +272,7 @@ node_matrix :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 ancestor_xf :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
 	m := raster.IDENTITY
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
-		if is_transformed(&ui.nodes[a].style) do m = raster.affine_mul(node_matrix(ui, a, scale), m)
+		if is_transformed(ui, &ui.nodes[a].style) do m = raster.affine_mul(node_matrix(ui, a, scale), m)
 	}
 	return m
 }

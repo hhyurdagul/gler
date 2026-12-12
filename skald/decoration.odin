@@ -16,7 +16,8 @@ text_decorations :: proc(ui: ^UI, i: u32, s: ^Style) -> []Decoration {
 		if s.decoration.lines == {} do return nil
 		return slice_one(&s.decoration)
 	}
-	return s.decorations[:s.decoration_count]
+	l := &ui.pools.decorations.items[s.decorations]
+	return l.items[:l.count]
 }
 
 @(private)

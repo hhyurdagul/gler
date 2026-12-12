@@ -764,9 +764,9 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	if generates_boxes(n.kind) || generates_runs(n.kind) do can += {.Before, .After}
 	can &= ui.pseudo_elements
 	had: css.Pseudo_Elements
-	if n.pseudo != nil {
-		for s, e in n.pseudo.set do if s != {} do had += {e}
-		n.pseudo.set = {}
+	for &p, k in pseudo_entries(ui, i) {
+		if p.set != {} do had += {pseudo_element_at(n.pseudo_els, k)}
+		p.set = {}
 	}
 	inherits := false
 	defer n.pseudo_inherits = inherits
@@ -778,21 +778,21 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 		set: Prop_Set
 		st := cascade_matches(ui, i, matches[:], &n.style, env, &pe_env, nil, e, &set, &inherits)
 		if set == {} do continue
-		if n.pseudo == nil do n.pseudo = new(Pseudo_Styles, ui.allocator)
+		p := pseudo_entry(ui, i, e, add = true)
 		// An inline ::before or ::after that stays is laid out and painted
 		// with its element (runs.odin): its style changes move them. (A
 		// box of its own compares its style in gen_place; one that comes
 		// or goes changes its element's runs there.)
-		old := &n.pseudo.style[e]
+		old := &p.style
 		if (e == .Before || e == .After) && e in had && generates_runs(n.kind) && old.content != 0 && st.content != 0 {
-			if !same_layout(old, &st) {
+			if !same_layout(ui, old, &st) {
 				mark_layout(ui, i, {.Style})
-			} else if !same_ink(old, &st) {
+			} else if !same_ink(ui, old, &st) {
 				ink_moved(ui, i)
 			}
 		}
-		n.pseudo.style[e] = st
-		n.pseudo.set[e] = set
+		p.style = st
+		p.set = set
 	}
 }
 
@@ -800,9 +800,54 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 // for it; nil when no rule styles it.
 @(private)
 pseudo_style :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element) -> (^Style, Prop_Set) {
-	p := ui.nodes[i].pseudo
-	if p == nil || p.set[e] == {} do return nil, {}
-	return &p.style[e], p.set[e]
+	p := pseudo_entry(ui, i, e)
+	if p == nil || p.set == {} do return nil, {}
+	return &p.style, p.set
+}
+
+// A pseudo-element's style and the properties rules declared for it ({}:
+// none does now; the style stays from when one did).
+@(private)
+Pseudo_Style :: struct {
+	set:   Prop_Set,
+	style: Style,
+}
+
+// The pseudo-element styles node `i` holds, one per element in
+// `Node_Data.pseudo_els`, in element order: only the pseudo-elements some
+// rule styled on it.
+@(private)
+pseudo_entries :: #force_inline proc(ui: ^UI, i: u32) -> []Pseudo_Style {
+	return ui.nodes[i].pseudo[:card(ui.nodes[i].pseudo_els)]
+}
+
+// The element of entry `k` of `els`.
+@(private)
+pseudo_element_at :: proc(els: css.Pseudo_Elements, k: int) -> css.Pseudo_Element {
+	k := k
+	for e in els {
+		if k == 0 do return e
+		k -= 1
+	}
+	unreachable()
+}
+
+// Node `i`'s entry for pseudo-element `e`: nil when it has none, unless
+// `add` (then a new one, its style zero, is made).
+@(private)
+pseudo_entry :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, add := false) -> ^Pseudo_Style {
+	n := &ui.nodes[i]
+	at := 0
+	for x in n.pseudo_els do if x < e do at += 1
+	if e in n.pseudo_els do return &n.pseudo[at]
+	if !add do return nil
+	old := pseudo_entries(ui, i)
+	entries := make([]Pseudo_Style, len(old) + 1, ui.allocator)
+	copy(entries[:at], old[:at])
+	copy(entries[at + 1:], old[at:])
+	delete(old, ui.allocator)
+	n.pseudo, n.pseudo_els = raw_data(entries), n.pseudo_els + {e}
+	return &n.pseudo[at]
 }
 
 // Runs the cascade for node `i` (or its pseudo-element `element`) and
@@ -934,9 +979,9 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && !slice.contains(INHERITED[:], pv.prop) do inherits^ = true
 		}
 	}
-	if element != .None do return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
+	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, parent_style)
 	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size // for its own font-size (compute_style then takes its computed one)
-	return compute_style(ui.nodes[i].kind, &specified, parent_style, &ui.units)
+	return compute_style(ui, ui.nodes[i].kind, &specified, parent_style)
 }
 
 @(private)
@@ -1077,14 +1122,14 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	}
 	n := &ui.nodes[i]
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
-	if !same_layout(&n.style, &style) {
+	if !same_layout(ui, &n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was
 		// never laid out.
 		if n.styled && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
 		mark_layout(ui, i, {.Style})
 	} else {
 		keep_used_edges(&style, n.style.padding, n.style.margin)
-		if !same_ink(&n.style, &style) do ink_moved(ui, i)
+		if !same_ink(ui, &n.style, &style) do ink_moved(ui, i)
 	}
 	n.style = style
 	stacking_sync(ui, i)
@@ -1166,7 +1211,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	pseudo_styles(ui, i, &env)
 	// Other variables, or another root font size (rem), reach anywhere below.
 	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font
-	change := Style_Change{inherited = !same_inherited(&old, &style)}
+	change := Style_Change{inherited = !same_inherited(ui, &old, &style)}
 	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
 	if !whole && !below && !change.any && hidden.now == hidden.was do return
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -1182,24 +1227,25 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 // Whether two styles give children the same style: what they inherit
 // (`INHERITED`, as `compute_style` copies it) and the text decorations they
 // continue. (A child that takes another property with `inherit` notes it,
-// `Node_Data.inherits`.) Bytes are compared, so a difference only in
-// padding counts too, which costs a needless cascade and nothing else.
+// `Node_Data.inherits`.) Bytes are compared (pooled values by their record
+// index), so a difference only in padding counts too, which costs a
+// needless cascade and nothing else.
 @(private)
-same_inherited :: proc(a, b: ^Style) -> bool {
+same_inherited :: proc(ui: ^UI, a, b: ^Style) -> bool {
 	x, y: Style
 	for p in INHERITED {
-		copy_prop(&x, a, p)
-		copy_prop(&y, b, p)
+		copy_prop(ui, &x, a, p)
+		copy_prop(ui, &y, b, p)
 	}
-	x.decorations, x.decoration_count = a.decorations, a.decoration_count
-	y.decorations, y.decoration_count = b.decorations, b.decoration_count
+	x.decorations = a.decorations
+	y.decorations = b.decorations
 	return mem.compare_ptrs(&x, &y, size_of(Style)) == 0
 }
 
 // Whether two styles lay out the same: only paint differs (colors, opacity,
 // radii, outlines, cursor, stacking, object-fit, transitions...).
 @(private)
-same_layout :: proc(a, b: ^Style) -> bool {
+same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 	return a.display == b.display && a.direction == b.direction &&
 		a.width == b.width && a.height == b.height &&
 		a.min_width == b.min_width && a.min_height == b.min_height &&
@@ -1222,7 +1268,7 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.box_sizing == b.box_sizing && a.order == b.order && a.margin_auto == b.margin_auto &&
 		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct &&
 		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto &&
-		same_containing_block_role(a, b)
+		same_containing_block_role(ui, a, b)
 }
 
 // Whether two styles either both make their node the containing block of its
@@ -1230,23 +1276,22 @@ same_layout :: proc(a, b: ^Style) -> bool {
 // will-change that does, `containing_block`) or both do not: toggling one moves
 // those descendants, so layout runs again.
 @(private)
-same_containing_block_role :: proc(a, b: ^Style) -> bool {
-	role :: proc(s: ^Style) -> bool {
-		return is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.will_change & WILL_CHANGE_BLOCK != 0
+same_containing_block_role :: proc(ui: ^UI, a, b: ^Style) -> bool {
+	role :: proc(ui: ^UI, s: ^Style) -> bool {
+		return is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.will_change & WILL_CHANGE_BLOCK != 0
 	}
-	return role(a) == role(b)
+	return role(ui, a) == role(ui, b)
 }
 
 // Whether two styles that lay out the same also reach as far when painted
-// (culling reads the ink: shadows, outlines, transforms).
+// (culling reads the ink: shadows, outlines, transforms). Pooled values
+// compare by record index (equal indices, equal values).
 @(private)
-same_ink :: proc(a, b: ^Style) -> bool {
+same_ink :: proc(ui: ^UI, a, b: ^Style) -> bool {
 	return a.outline_width == b.outline_width && a.outline_offset == b.outline_offset &&
-		a.shadow_count == b.shadow_count && a.shadows == b.shadows &&
-		a.text_shadow_count == b.text_shadow_count && a.text_shadows == b.text_shadows &&
-		a.transform == b.transform && a.translate == b.translate && a.rotate == b.rotate &&
-		a.scale == b.scale && a.transform_origin == b.transform_origin &&
-		a.border_image == b.border_image && a.border_image_outset == b.border_image_outset &&
+		a.shadows == b.shadows && a.text_shadows == b.text_shadows && a.transform == b.transform &&
+		a.border_image == b.border_image &&
+		(a.border_image_sizes == b.border_image_sizes || style_border_image(ui, a).outset == style_border_image(ui, b).outset) &&
 		// Whether a box is a stacking context decides whose ink it joins.
 		(a.opacity < 1) == (b.opacity < 1) && a.isolate == b.isolate && a.blend == b.blend &&
 		a.will_change == b.will_change && a.has_z == b.has_z && a.position == b.position &&

@@ -55,12 +55,13 @@ shadow_transitions_and_errors :: proc(t: ^testing.T) {
 	sk.step_clock(ui, 50)
 	sk.update(ui)
 	s := sk.computed_style(ui, card)
-	testing.expect_value(t, s.shadow_count, 1)
-	testing.expect_value(t, s.shadows[0].offset.y, 7) // half-way from 2 to 12
-	testing.expect_value(t, s.shadows[0].blur, 14)
+	shadows := sk.style_records(ui, s).shadows
+	testing.expect_value(t, shadows.count, 1)
+	testing.expect_value(t, shadows.items[0].offset.y, 7) // half-way from 2 to 12
+	testing.expect_value(t, shadows.items[0].blur, 14)
 	sk.step_clock(ui, 50)
 	sk.update(ui)
-	testing.expect_value(t, sk.computed_style(ui, card).shadows[0].offset.y, 12)
+	testing.expect_value(t, sk.computed_records(ui, card).shadows.items[0].offset.y, 12)
 
 	bad := []string{"box-shadow: 1px", "box-shadow: 1px 2px -3px", "box-shadow: inset inset 1px 1px", "box-shadow: 1px 1px red blue"}
 	for b in bad {

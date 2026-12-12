@@ -90,7 +90,7 @@ text_shadow_inherits_currentcolor :: proc(t: ^testing.T) {
 		if p.b == 255 && p.r < 64 do blue += 1
 	}
 	testing.expect(t, blue > 20)
-	testing.expect_value(t, sk.computed_style(ui, child).text_shadows[0].color, sk.Color{0, 0, 255, 255})
+	testing.expect_value(t, sk.computed_records(ui, child).text_shadows.items[0].color, sk.Color{0, 0, 255, 255})
 }
 
 @(test)

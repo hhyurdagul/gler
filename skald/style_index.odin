@@ -258,7 +258,8 @@ var_parse_get :: proc(ui: ^UI, decl: ^Compiled_Decl, toks: []css.Token) -> (valu
 	return nil, hash, false
 }
 
-// Keeps what `decl` parsed to from `toks`; returns the kept values.
+// Keeps what `decl` parsed to from `toks` (with the large values they
+// point to); returns the kept values.
 @(private)
 var_parse_put :: proc(ui: ^UI, hash: u64, decl: ^Compiled_Decl, toks: []css.Token, values: []Prop_Value) -> []Prop_Value {
 	x := &ui.style_index
@@ -266,7 +267,7 @@ var_parse_put :: proc(ui: ^UI, hash: u64, decl: ^Compiled_Decl, toks: []css.Toke
 	if x.var_retired == nil do x.var_retired = make([dynamic]Var_Parse, ui.allocator)
 	if len(x.var_parses) >= VAR_PARSE_MAX do var_parse_retire_all(ui)
 	if old, found := x.var_parses[hash]; found do append(&x.var_retired, old)
-	e := Var_Parse{decl = decl, toks = slice.clone(toks, ui.allocator), values = slice.clone(values, ui.allocator)}
+	e := Var_Parse{decl = decl, toks = slice.clone(toks, ui.allocator), values = clone_values(values, ui.allocator)}
 	x.var_parses[hash] = e
 	return e.values
 }
@@ -277,7 +278,7 @@ var_parse_free_retired :: proc(ui: ^UI) {
 	x := &ui.style_index
 	for e in x.var_retired {
 		delete(e.toks, ui.allocator)
-		delete(e.values, ui.allocator)
+		free_values(e.values, ui.allocator)
 	}
 	clear(&x.var_retired)
 }

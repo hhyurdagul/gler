@@ -22,6 +22,25 @@ new_ui :: proc(css: string = "", size := [2]int{400, 300}) -> ^sk.UI {
 	return ui
 }
 
+// Whether node `a` of `ui` and node `b` of `twin` have the same computed
+// style. The records of large values (shadows, transforms...) compare by what
+// they hold: each UI numbers them in the order it met them.
+@(private)
+same_style_across :: proc(ui, twin: ^sk.UI, a, b: sk.Node) -> bool {
+	sa, sb := sk.computed_style(ui, a), sk.computed_style(twin, b)
+	if sk.style_records(ui, sa) != sk.style_records(twin, sb) do return false
+	return without_records(sa) == without_records(sb)
+}
+
+// `s` without its indices into the UI's style records.
+@(private)
+without_records :: proc(s: sk.Style) -> sk.Style {
+	s := s
+	s.filter, s.backdrop_filter, s.shadows, s.text_shadows = 0, 0, 0, 0
+	s.transform, s.border_image_sizes, s.decorations, s.radius, s.object_position = 0, 0, 0, 0, 0
+	return s
+}
+
 @(test)
 style_cascade_order :: proc(t: ^testing.T) {
 	ui := new_ui(`

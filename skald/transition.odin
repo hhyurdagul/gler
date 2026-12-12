@@ -489,7 +489,7 @@ transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
 // A property's animatable value. ok = false when it cannot interpolate
 // (auto lengths).
 @(private)
-anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
+anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
 	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind) {
 		v[0], v[1] = l[0].value, l[1].value
 		kind.unit, kind.shape = .Px, u16(l[0].unit) | u16(l[1].unit) << 8
@@ -499,7 +499,7 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 	case .Filter, .Backdrop_Filter:
 		// Per function: its amount, offset, then its color premultiplied.
 		// Lists interpolate when their functions match.
-		f := &s.filter if p == .Filter else &s.backdrop_filter
+		f := style_filter(ui, s.filter if p == .Filter else s.backdrop_filter)
 		kind.shape = u16(f.count)
 		for op, k in f.ops[:f.count] {
 			kind.ops |= u64(op.kind) << (4 * u64(k))
@@ -512,10 +512,9 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 	case .Box_Shadow, .Text_Shadow:
 		// Per shadow: x, y, blur, spread, then the color premultiplied.
 		// Lists interpolate when their counts and inset flags match.
-		list, count := shadow_list(s, p)
-		kind.shape = u16(count^)
-		for k in 0 ..< int(count^) {
-			sh := list[k]
+		list := style_shadows(ui, shadow_ref(s, p)^)
+		kind.shape = u16(len(list))
+		for sh, k in list {
 			a := f32(sh.color[3]) / 255
 			b := 8 * k
 			v[b], v[b + 1], v[b + 2], v[b + 3] = sh.offset.x, sh.offset.y, sh.blur, sh.spread
@@ -524,36 +523,36 @@ anim_get :: proc(s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool)
 		}
 		return v, kind, true
 	case .Transform:
-		v, kind.ops = transform_anim(&s.transform)
+		v, kind.ops = transform_anim(&style_transform(ui, s).list)
 		return v, kind, true
 	case .Translate:
-		v, kind = pair(s.translate)
+		v, kind = pair(style_transform(ui, s).translate)
 		return v, kind, true
 	case .Transform_Origin:
-		v, kind = pair(s.transform_origin)
+		v, kind = pair(style_transform(ui, s).origin)
 		return v, kind, true
 	case .Scale:
-		v[0], v[1] = s.scale.x, s.scale.y
+		sc := style_transform(ui, s).scale
+		v[0], v[1] = sc.x, sc.y
 		return v, {unit = .Px}, true
 	case .Rotate:
-		v[0] = s.rotate
+		v[0] = style_transform(ui, s).rotate
 		return v, {unit = .Px}, true
 	}
 	v4: [4]f32
-	v4, kind.unit, ok = anim_get4(s, p)
+	v4, kind.unit, ok = anim_get4(ui, s, p)
 	v[0], v[1], v[2], v[3] = v4[0], v4[1], v4[2], v4[3]
 	return
 }
 
 @(private)
-anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
+anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 	unit :: proc(kind: Anim_Kind, axis: uint) -> Length_Unit {
 		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
 	}
 	#partial switch p {
 	case .Filter, .Backdrop_Filter:
-		f := &s.filter if p == .Filter else &s.backdrop_filter
-		f.count = u8(kind.shape)
+		f := raster.Filters{count = u8(kind.shape)}
 		for k in 0 ..< int(f.count) {
 			b := 8 * k
 			op := raster.Filter_Op{kind = raster.Filter_Kind((kind.ops >> (4 * u64(k))) & 15), offset = {v[b + 1], v[b + 2]}}
@@ -564,10 +563,14 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 			}
 			f.ops[k] = op
 		}
+		ref := intern_filters(ui, f)
+		if p == .Filter do s.filter = ref
+		else do s.backdrop_filter = ref
 		return
 	case .Box_Shadow, .Text_Shadow:
-		list, count := shadow_list(s, p)
-		for k in 0 ..< int(count^) {
+		ref := shadow_ref(s, p)
+		list := ui.pools.shadows.items[ref^]
+		for k in 0 ..< int(list.count) {
 			b := 8 * k
 			a := clamp(v[b + 7], 0, 1)
 			c: Color
@@ -575,32 +578,29 @@ anim_set :: proc(s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 				for ch in 0 ..< 3 do c[ch] = u8(clamp(v[b + ch + 4] / a, 0, 1) * 255 + 0.5)
 				c[3] = u8(a * 255 + 0.5)
 			}
-			list[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = list[k].inset}
+			list.items[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = list.items[k].inset}
 		}
+		ref^ = intern_shadows(ui, list)
 		return
-	case .Transform:
-		s.transform = transform_from_anim(v, kind.ops)
-		return
-	case .Translate:
-		s.translate = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
-		return
-	case .Transform_Origin:
-		s.transform_origin = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
-		return
-	case .Scale:
-		s.scale = {v[0], v[1]}
-		return
-	case .Rotate:
-		s.rotate = v[0]
+	case .Transform, .Translate, .Transform_Origin, .Scale, .Rotate:
+		t := style_transform(ui, s)^
+		#partial switch p {
+		case .Transform:        t.list = transform_from_anim(v, kind.ops)
+		case .Translate:        t.translate = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
+		case .Transform_Origin: t.origin = {{v[0], unit(kind, 0)}, {v[1], unit(kind, 1)}}
+		case .Scale:            t.scale = {v[0], v[1]}
+		case:                   t.rotate = v[0]
+		}
+		s.transform = intern_transform(ui, t)
 		return
 	}
-	anim_set4(s, p, {v[0], v[1], v[2], v[3]}, kind.unit)
+	anim_set4(ui, s, p, {v[0], v[1], v[2], v[3]}, kind.unit)
 }
 
 // The value of the properties that fit four floats: colors premultiplied
 // 0..1, numbers and lengths in [0].
 @(private)
-anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool) {
+anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool) {
 	color :: proc(c: Color) -> [4]f32 {
 		a := f32(c[3]) / 255
 		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
@@ -659,10 +659,10 @@ anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool
 	case .Border_Right_Width: return num(s.border_width[1])
 	case .Border_Bottom_Width: return num(s.border_width[2])
 	case .Border_Left_Width: return num(s.border_width[3])
-	case .Border_Top_Left_Radius:     return corner(s.radius[0])
-	case .Border_Top_Right_Radius:    return corner(s.radius[1])
-	case .Border_Bottom_Right_Radius: return corner(s.radius[2])
-	case .Border_Bottom_Left_Radius:  return corner(s.radius[3])
+	case .Border_Top_Left_Radius:     return corner(style_radius(ui, s)[0])
+	case .Border_Top_Right_Radius:    return corner(style_radius(ui, s)[1])
+	case .Border_Bottom_Right_Radius: return corner(style_radius(ui, s)[2])
+	case .Border_Bottom_Left_Radius:  return corner(style_radius(ui, s)[3])
 	case .Outline_Width:     return num(s.outline_width)
 	case .Outline_Offset:    return num(s.outline_offset)
 	case .Top:               return length(s.inset[0])
@@ -674,7 +674,7 @@ anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool
 }
 
 @(private)
-anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
+anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	color :: proc(v: [4]f32) -> Color {
 		a := clamp(v[3], 0, 1)
 		if a <= 0 do return {}
@@ -724,10 +724,10 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Border_Right_Width: s.border_width[1] = nn
 	case .Border_Bottom_Width: s.border_width[2] = nn
 	case .Border_Left_Width: s.border_width[3] = nn
-	case .Border_Top_Left_Radius:     s.radius[0] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
-	case .Border_Top_Right_Radius:    s.radius[1] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
-	case .Border_Bottom_Right_Radius: s.radius[2] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
-	case .Border_Bottom_Left_Radius:  s.radius[3] = {{max(x, 0), unit}, {max(v[1], 0), unit}}
+	case .Border_Top_Left_Radius:     set_corner(ui, s, 0, {{max(x, 0), unit}, {max(v[1], 0), unit}})
+	case .Border_Top_Right_Radius:    set_corner(ui, s, 1, {{max(x, 0), unit}, {max(v[1], 0), unit}})
+	case .Border_Bottom_Right_Radius: set_corner(ui, s, 2, {{max(x, 0), unit}, {max(v[1], 0), unit}})
+	case .Border_Bottom_Left_Radius:  set_corner(ui, s, 3, {{max(x, 0), unit}, {max(v[1], 0), unit}})
 	case .Outline_Width:     s.outline_width = nn
 	case .Outline_Offset:    s.outline_offset = x
 	case .Top:               s.inset[0] = {x, unit}
@@ -791,7 +791,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
-		target, kind, ok := anim_get(s, p)
+		target, kind, ok := anim_get(ui, s, p)
 		k := find_transition(ui, i, p)
 		prev: Anim_Vec
 		prev_kind: Anim_Kind
@@ -799,7 +799,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		if k >= 0 {
 			prev, prev_kind, prev_ok = ui.transitions[k].to, ui.transitions[k].kind, true
 		} else {
-			prev, prev_kind, prev_ok = anim_get(&old, p)
+			prev, prev_kind, prev_ok = anim_get(ui, &old, p)
 		}
 		if ok && prev_ok && anim_same(p, prev, prev_kind, target, kind) {
 			if k < 0 do continue
@@ -807,7 +807,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			if now >= r.start + r.duration {
 				drop_transition(ui, k) // done: the target shows
 			} else {
-				anim_set(s, p, transition_value(r, now), r.kind)
+				anim_set(ui, s, p, transition_value(r, now), r.kind)
 			}
 			continue
 		}
@@ -834,7 +834,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			append(&ui.transitions, r)
 			n.transitions += 1
 		}
-		anim_set(s, p, transition_value(&r, now), kind)
+		anim_set(ui, s, p, transition_value(&r, now), kind)
 	}
 }
 

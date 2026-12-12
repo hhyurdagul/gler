@@ -2,6 +2,7 @@ package skald
 
 import "core:fmt"
 import "core:math"
+import "core:mem"
 import "core:strings"
 import css "css"
 import raster "raster"
@@ -480,6 +481,9 @@ line_style :: proc(b: Border_Style) -> raster.Line_Style {
 	return .Solid
 }
 
+// A compiled declaration value. The large ones are held by pointer, into
+// the allocator of the values list they were parsed into (a sheet's arena,
+// the var() parse store), so a value stays a few words.
 Value :: union {
 	Length,
 	f32,
@@ -487,16 +491,16 @@ Value :: union {
 	Keyword,
 	Global,
 	Anim_Ref, // transition-* lists
-	Shadow_Specs,
-	Transform_List, // transform
+	^Shadow_Specs,
+	^Transform_List, // transform
 	Length_Pair,    // translate, scale (numbers as Px), transform-origin
 	Bg_Ref,         // background-* lists
 	Cursor_Value,   // cursor with url() images
 	Grid_Ref,       // grid-template-*, grid-auto-* lists, grid-template-areas
 	Grid_Line,      // grid-row/column-start/end
-	Object_Position, // object-position
-	Border_Image_Sides, // border-image-slice, -width, -outset
-	Filter_Specs,       // filter, backdrop-filter
+	^Object_Position, // object-position
+	^Border_Image_Sides, // border-image-slice, -width, -outset
+	^Filter_Specs,       // filter, backdrop-filter
 	Clip_Ref,           // clip-path
 	Feature_Ref,        // font-feature-settings
 	Content_Ref,        // content
@@ -505,6 +509,47 @@ Value :: union {
 }
 
 Object_Position :: distinct [2]Bg_Offset
+
+// `v` in a new value of `out`'s allocator, for a large Value variant.
+@(private)
+value_ptr :: proc(out: ^[dynamic]Prop_Value, v: $T) -> ^T {
+	p := new(T, out.allocator)
+	p^ = v
+	return p
+}
+
+// `values` with their large variants copied too, in `allocator`
+// (`free_values` frees them).
+@(private)
+clone_values :: proc(values: []Prop_Value, allocator: mem.Allocator) -> []Prop_Value {
+	out := make([]Prop_Value, len(values), allocator)
+	for pv, k in values {
+		out[k] = pv
+		v := &out[k].value
+		#partial switch x in pv.value {
+		case ^Shadow_Specs:       v^ = new_clone(x^, allocator)
+		case ^Transform_List:     v^ = new_clone(x^, allocator)
+		case ^Object_Position:    v^ = new_clone(x^, allocator)
+		case ^Border_Image_Sides: v^ = new_clone(x^, allocator)
+		case ^Filter_Specs:       v^ = new_clone(x^, allocator)
+		}
+	}
+	return out
+}
+
+@(private)
+free_values :: proc(values: []Prop_Value, allocator: mem.Allocator) {
+	for pv in values {
+		#partial switch x in pv.value {
+		case ^Shadow_Specs:       free(x, allocator)
+		case ^Transform_List:     free(x, allocator)
+		case ^Object_Position:    free(x, allocator)
+		case ^Border_Image_Sides: free(x, allocator)
+		case ^Filter_Specs:       free(x, allocator)
+		}
+	}
+	delete(values, allocator)
+}
 
 // A box-shadow list as written: lengths still in their units.
 Shadow_Specs :: struct {
@@ -1149,7 +1194,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	case "object-position":
 		pos, err := parse_bg_position(comps, name)
 		if err != "" do return err
-		append(out, Prop_Value{.Object_Position, Object_Position(pos)})
+		append(out, Prop_Value{.Object_Position, value_ptr(out, Object_Position(pos))})
 		return ""
 	case "flex":
 		return parse_flex(comps, out)
@@ -1210,8 +1255,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		co := BORDER_COLOR_PROPS
 		if err := parse_border(comps, name, b[:], st[:], co[:], BORDER_STYLE_OPTIONS, out); err != "" do return err
 		// The border shorthand resets border-image too (CSS).
-		append(out, Prop_Value{.Border_Image_Source, Bg_Ref(0)}, Prop_Value{.Border_Image_Slice, BI_SLICE_INITIAL}, Prop_Value{.Border_Image_Width, BI_WIDTH_INITIAL},
-			Prop_Value{.Border_Image_Outset, BI_OUTSET_INITIAL}, Prop_Value{.Border_Image_Repeat, Keyword(0)})
+		append(out, Prop_Value{.Border_Image_Source, Bg_Ref(0)}, Prop_Value{.Border_Image_Slice, value_ptr(out, BI_SLICE_INITIAL)}, Prop_Value{.Border_Image_Width, value_ptr(out, BI_WIDTH_INITIAL)},
+			Prop_Value{.Border_Image_Outset, value_ptr(out, BI_OUTSET_INITIAL)}, Prop_Value{.Border_Image_Repeat, Keyword(0)})
 		return ""
 	case "overflow":
 		if len(comps) > 2 do return "'overflow' takes one or two values (x then y)"
@@ -1600,7 +1645,7 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 	max_lengths := 3 if prop == .Text_Shadow else 4
 	specs: Shadow_Specs
 	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
-		append(out, Prop_Value{prop, specs})
+		append(out, Prop_Value{prop, value_ptr(out, specs)})
 		return ""
 	}
 	start := 0
@@ -1647,15 +1692,14 @@ parse_shadows :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 		specs.items[specs.count] = sp
 		specs.count += 1
 	}
-	append(out, Prop_Value{prop, specs})
+	append(out, Prop_Value{prop, value_ptr(out, specs)})
 	return ""
 }
 
-// A style's box-shadow or text-shadow list and its count.
+// A style's box-shadow or text-shadow list.
 @(private)
-shadow_list :: proc(s: ^Style, p: Prop) -> (^[MAX_SHADOWS]Shadow, ^u8) {
-	if p == .Text_Shadow do return &s.text_shadows, &s.text_shadow_count
-	return &s.shadows, &s.shadow_count
+shadow_ref :: proc(s: ^Style, p: Prop) -> ^Shadow_Ref {
+	return &s.text_shadows if p == .Text_Shadow else &s.shadows
 }
 
 // `will-change` bits: a property named there can make a stacking context, or
@@ -1965,12 +2009,8 @@ initial_style :: proc(kind: Kind) -> Style {
 		font_stretch = 100,
 		accent_color = {47, 111, 237, 89}, // 35% blue: readable selection on light and dark
 		outline_width = 3,                 // medium
-		scale        = {1, 1},
-		transform_origin = {{50, .Percent}, {50, .Percent}},
-		object_position = {{50, {}}, {50, {}}},
-		border_image_slice = BI_SLICE_INITIAL,
-		border_image_width = BI_WIDTH_INITIAL,
-		border_image_outset = BI_OUTSET_INITIAL,
+		// The pooled values (transform, border-image sizes, object-position)
+		// are their initial records at index 0.
 	}
 }
 
@@ -2020,29 +2060,37 @@ INHERITED := [?]Prop {
 // Computes a node's style from its specified values (nil = not set). The
 // values stay as they are: rem and viewport units resolve on a copy.
 @(private)
-compute_style :: proc(kind: Kind, specified: ^[Prop]^Value, parent: ^Style, units: ^Unit_Base) -> Style {
+compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^Style) -> Style {
 	s := initial_style(kind)
-	if parent != nil do for p in INHERITED do copy_prop(&s, parent, p)
+	if parent != nil do for p in INHERITED do copy_prop(ui, &s, parent, p)
 	initial := initial_style(kind)
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).
-	if v := specified[.Font_Size]; v != nil do apply_specified(&s, .Font_Size, v, parent, &initial, units)
+	if v := specified[.Font_Size]; v != nil do apply_specified(ui, &s, .Font_Size, v, parent, &initial)
 	// The root's own font-size takes rem as the initial size; its other
 	// properties (and every other node) take it as the root's font size.
-	if kind == .Root && parent == nil do units.root_font = s.font_size
-	if v := specified[.Color]; v != nil do apply_specified(&s, .Color, v, parent, &initial, units)
+	if kind == .Root && parent == nil do ui.units.root_font = s.font_size
+	if v := specified[.Color]; v != nil do apply_specified(ui, &s, .Color, v, parent, &initial)
 	for v, prop in specified^ {
 		if v == nil || prop == .Font_Size || prop == .Color do continue
-		apply_specified(&s, prop, v, parent, &initial, units)
+		apply_specified(ui, &s, prop, v, parent, &initial)
 	}
 	for p, k in BORDER_COLOR_PROPS do if specified[p] == nil do s.border_colors[k] = s.color
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
-	decorations_in_effect(&s, parent)
+	decorations_in_effect(ui, &s, parent)
 	// An inherited currentcolor shadow takes this element's color (CSS keeps
 	// currentcolor in the computed value).
-	for &sh in s.text_shadows[:s.text_shadow_count] do if sh.current do sh.color = s.color
+	if s.text_shadows != 0 {
+		l := ui.pools.shadows.items[s.text_shadows]
+		recolored := false
+		for &sh in l.items[:l.count] do if sh.current && sh.color != s.color {
+			sh.color = s.color
+			recolored = true
+		}
+		if recolored do s.text_shadows = intern_shadows(ui, l)
+	}
 	for st, k in s.border_styles do if st == .None || st == .Hidden do s.border_width[k] = 0
 	if s.outline_style == .None do s.outline_width = 0
 	// CSS: visible next to a non-visible axis computes to auto.
@@ -2056,71 +2104,49 @@ compute_style :: proc(kind: Kind, specified: ^[Prop]^Value, parent: ^Style, unit
 }
 
 // Applies specified value `v` with its rem and viewport units resolved
-// (they do not depend on the node).
+// (they do not depend on the node), on a copy: the value stays as it is.
+// (`apply_value` resolves those of the large values, which it copies.)
 @(private)
-apply_specified :: proc(s: ^Style, prop: Prop, v: ^Value, parent, initial: ^Style, units: ^Unit_Base) {
-	#partial switch &x in v^ {
+apply_specified :: proc(ui: ^UI, s: ^Style, prop: Prop, v: ^Value, parent, initial: ^Style) {
+	units := &ui.units
+	#partial switch x in v^ {
 	case Length:
 		if x.unit < .Rem do break
-		apply_value(s, prop, resolve_units(x, units), parent, initial)
+		apply_value(ui, s, prop, resolve_units(x, units), parent, initial)
 		return
-	case Shadow_Specs, Length_Pair, Border_Image_Sides, Filter_Specs, Transform_List:
-		r := v^
-		resolve_value_units(&r, units)
-		apply_value(s, prop, r, parent, initial)
-		return
-	}
-	apply_value(s, prop, v^, parent, initial)
-}
-
-// `v`'s rem and viewport lengths in px.
-@(private)
-resolve_value_units :: proc(v: ^Value, units: ^Unit_Base) {
-	#partial switch &x in v^ {
-	case Length:
-		x = resolve_units(x, units)
-	case Shadow_Specs:
-		for k in 0 ..< int(x.count) do for &l in x.items[k].lengths do l = resolve_units(l, units)
 	case Length_Pair:
-		for &l in x do l = resolve_units(l, units)
-	case Border_Image_Sides:
-		for &l in x.lengths do l = resolve_units(l, units)
-	case Filter_Specs:
-		for &op in x.ops[:x.count] do for &l in op.lengths do l = resolve_units(l, units)
-	case Transform_List:
-		for &op in x.ops[:x.count] do if op.kind == .Translate {
-			for a in 0 ..< 2 {
-				l := resolve_units({op.v[a], op.units[a]}, units)
-				op.v[a], op.units[a] = l.value, l.unit
-			}
-		}
+		r := x
+		for &l in r do l = resolve_units(l, units)
+		apply_value(ui, s, prop, r, parent, initial)
+		return
 	}
+	apply_value(ui, s, prop, v^, parent, initial)
 }
 
 // The decorations a box's text shows: its in-flow parent's (CSS propagates
 // them, each in its own color), then its own.
 @(private)
-decorations_in_effect :: proc(s: ^Style, parent: ^Style) {
-	s.decoration_count = 0
-	if parent != nil && s.position != .Absolute && s.position != .Fixed {
-		s.decorations, s.decoration_count = parent.decorations, parent.decoration_count
-	}
+decorations_in_effect :: proc(ui: ^UI, s: ^Style, parent: ^Style) {
+	s.decorations = 0
+	if parent != nil && s.position != .Absolute && s.position != .Fixed do s.decorations = parent.decorations
 	if s.decoration.lines != {} {
-		if s.decoration_count == MAX_DECORATIONS {
-			copy(s.decorations[:], s.decorations[1:])
-			s.decoration_count -= 1
+		l := ui.pools.decorations.items[s.decorations]
+		if l.count == MAX_DECORATIONS {
+			copy(l.items[:], l.items[1:])
+			l.count -= 1
 		}
-		s.decorations[s.decoration_count] = s.decoration
-		s.decoration_count += 1
+		l.items[l.count] = s.decoration
+		l.count += 1
+		s.decorations = intern_decorations(ui, l)
 	}
 }
 
 @(private)
-apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
+apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	if g, is_global := v.(Global); is_global {
 		src := initial
 		if g == .Inherit && parent != nil do src = parent
-		copy_prop(s, src, prop)
+		copy_prop(ui, s, src, prop)
 		// The initial value of these colors is currentcolor, not transparent.
 		if src == initial {
 			#partial switch prop {
@@ -2197,13 +2223,17 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Aspect_Ratio:
 		r := v.(f32)
 		s.aspect_ratio, s.aspect_auto = abs(r), r < 0
-	case .Object_Position:            s.object_position = ([2]Bg_Offset)(v.(Object_Position))
+	case .Object_Position:            s.object_position = intern_position(ui, ([2]Bg_Offset)(v.(^Object_Position)^))
 	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
 	case .Isolation:                  s.isolate = v.(Keyword) == 1
 	case .Mix_Blend_Mode:             s.blend = raster.Blend_Mode(v.(Keyword))
 	case .Will_Change:                s.will_change = u8(v.(Keyword))
-	case .Filter:                     s.filter = filters_px(v.(Filter_Specs), fs, s.color)
-	case .Backdrop_Filter:            s.backdrop_filter = filters_px(v.(Filter_Specs), fs, s.color)
+	case .Filter, .Backdrop_Filter:
+		specs := v.(^Filter_Specs)^
+		for &op in specs.ops[:specs.count] do for &l in op.lengths do l = resolve_units(l, &ui.units)
+		ref := intern_filters(ui, filters_px(specs, fs, s.color))
+		if prop == .Filter do s.filter = ref
+		else do s.backdrop_filter = ref
 	case .Clip_Path:                  s.clip_path = v.(Clip_Ref)
 	case .Mask_Image:                 s.mask_image = v.(Bg_Ref)
 	case .Mask_Mode:                  s.mask_mode = v.(Bg_Ref)
@@ -2216,9 +2246,16 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
 	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
-	case .Border_Image_Slice:         s.border_image_slice = v.(Border_Image_Sides)
-	case .Border_Image_Width:         s.border_image_width = bi_px(v.(Border_Image_Sides), fs)
-	case .Border_Image_Outset:        s.border_image_outset = bi_px(v.(Border_Image_Sides), fs)
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
+		b := style_border_image(ui, s)^
+		sides := v.(^Border_Image_Sides)^
+		for &l in sides.lengths do l = resolve_units(l, &ui.units)
+		#partial switch prop {
+		case .Border_Image_Slice: b.slice = sides
+		case .Border_Image_Width: b.width = bi_px(sides, fs)
+		case:                     b.outset = bi_px(sides, fs)
+		}
+		s.border_image_sizes = intern_border_image(ui, b)
 	case .Border_Image_Repeat:
 		k := u8(v.(Keyword))
 		s.border_image_repeat = {Image_Repeat(k & 15), Image_Repeat(k >> 4)}
@@ -2248,10 +2285,10 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Border_Right_Width:         s.border_width[1] = px(v, fs)
 	case .Border_Bottom_Width:        s.border_width[2] = px(v, fs)
 	case .Border_Left_Width:          s.border_width[3] = px(v, fs)
-	case .Border_Top_Left_Radius:     s.radius[0] = pair_value(v, fs)
-	case .Border_Top_Right_Radius:    s.radius[1] = pair_value(v, fs)
-	case .Border_Bottom_Right_Radius: s.radius[2] = pair_value(v, fs)
-	case .Border_Bottom_Left_Radius:  s.radius[3] = pair_value(v, fs)
+	case .Border_Top_Left_Radius:     set_corner(ui, s, 0, pair_value(v, fs))
+	case .Border_Top_Right_Radius:    set_corner(ui, s, 1, pair_value(v, fs))
+	case .Border_Bottom_Right_Radius: set_corner(ui, s, 2, pair_value(v, fs))
+	case .Border_Bottom_Left_Radius:  set_corner(ui, s, 3, pair_value(v, fs))
 	case .Opacity:                    s.opacity = v.(f32)
 	case .Font_Family:                s.font = Font_Id(v.(Keyword))
 	case .Font_Weight:                s.font_weight = u16(v.(f32))
@@ -2271,7 +2308,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -2302,7 +2339,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 		switch x in v {
 		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Font_Stretch:               s.font_stretch = v.(f32)
@@ -2333,30 +2370,41 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Text_Decoration_Style:      s.decoration.style = Decoration_Style(v.(Keyword))
 	case .Text_Decoration_Color:      s.decoration.color = color_value(v, s.color)
 	case .Text_Decoration_Thickness:  s.decoration.thickness = len_value(v, fs)
-	case .Transform:
-		s.transform = v.(Transform_List)
-		for &op in s.transform.ops[:s.transform.count] do for a in 0 ..< 2 {
-			if op.kind == .Translate && op.units[a] == .Em do op.v[a], op.units[a] = em_px(op.v[a], fs), .Px
+	case .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
+		t := style_transform(ui, s)^
+		#partial switch prop {
+		case .Transform:
+			t.list = v.(^Transform_List)^
+			for &op in t.list.ops[:t.list.count] do if op.kind == .Translate {
+				for a in 0 ..< 2 {
+					l := resolve_units({op.v[a], op.units[a]}, &ui.units)
+					op.v[a], op.units[a] = l.value, l.unit
+				}
+			}
+			for &op in t.list.ops[:t.list.count] do for a in 0 ..< 2 {
+				if op.kind == .Translate && op.units[a] == .Em do op.v[a], op.units[a] = em_px(op.v[a], fs), .Px
+			}
+		case .Translate:
+			p := v.(Length_Pair)
+			t.translate = {len_value(p[0], fs), len_value(p[1], fs)}
+		case .Rotate: t.rotate = v.(f32)
+		case .Scale:  t.scale = {v.(Length_Pair)[0].value, v.(Length_Pair)[1].value}
+		case:
+			p := v.(Length_Pair)
+			t.origin = {len_value(p[0], fs), len_value(p[1], fs)}
 		}
-	case .Translate:
-		p := v.(Length_Pair)
-		s.translate = {len_value(p[0], fs), len_value(p[1], fs)}
-	case .Rotate:                     s.rotate = v.(f32)
-	case .Scale:                      s.scale = {v.(Length_Pair)[0].value, v.(Length_Pair)[1].value}
-	case .Transform_Origin:
-		p := v.(Length_Pair)
-		s.transform_origin = {len_value(p[0], fs), len_value(p[1], fs)}
+		s.transform = intern_transform(ui, t)
 	case .Box_Shadow, .Text_Shadow:
-		specs := v.(Shadow_Specs)
+		specs := v.(^Shadow_Specs)^
+		for k in 0 ..< int(specs.count) do for &l in specs.items[k].lengths do l = resolve_units(l, &ui.units)
 		em :: proc(l: Length, fs: f32) -> f32 {
 			return em_px(l.value, fs) if l.unit == .Em else l.value
 		}
-		list, count := shadow_list(s, prop)
-		count^ = specs.count
+		list := Shadow_List{count = specs.count}
 		for k in 0 ..< int(specs.count) {
 			sp := &specs.items[k]
 			l := sp.lengths
-			list[k] = Shadow {
+			list.items[k] = Shadow {
 				offset  = {em(l[0], fs), em(l[1], fs)},
 				blur    = em(l[2], fs),
 				spread  = em(l[3], fs),
@@ -2365,6 +2413,7 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 				current = sp.current,
 			}
 		}
+		shadow_ref(s, prop)^ = intern_shadows(ui, list)
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
 	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
 	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
@@ -2404,13 +2453,25 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, Shadow_Specs, Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, Object_Position, Border_Image_Sides, Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	}
 }
 
+// Sets corner `k`'s radii of `s`.
 @(private)
-copy_prop :: proc(dst, src: ^Style, prop: Prop) {
+set_corner :: proc(ui: ^UI, s: ^Style, k: int, p: Length_Pair) {
+	r := style_radius(ui, s)^
+	p := p
+	if mem.compare_ptrs(&r[k], &p, size_of(p)) == 0 do return
+	r[k] = p
+	s.radius = intern_radius(ui, r)
+}
+
+// Copies property `prop` of `src` into `dst`. Properties sharing a record
+// with others (border-image sizes, transforms, corner radii) intern a new one.
+@(private)
+copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	switch prop {
 	case .Display:                    dst.display = src.display
 	case .Flex_Direction:             dst.direction = src.direction
@@ -2458,9 +2519,15 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Resize:                     dst.resize = src.resize
 	case .Scroll_Behavior:            dst.scroll_behavior = src.scroll_behavior
 	case .Border_Image_Source:        dst.border_image = src.border_image
-	case .Border_Image_Slice:         dst.border_image_slice = src.border_image_slice
-	case .Border_Image_Width:         dst.border_image_width = src.border_image_width
-	case .Border_Image_Outset:        dst.border_image_outset = src.border_image_outset
+	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
+		if dst.border_image_sizes == src.border_image_sizes do break
+		b, from := style_border_image(ui, dst)^, style_border_image(ui, src)
+		#partial switch prop {
+		case .Border_Image_Slice: b.slice = from.slice
+		case .Border_Image_Width: b.width = from.width
+		case:                     b.outset = from.outset
+		}
+		dst.border_image_sizes = intern_border_image(ui, b)
 	case .Border_Image_Repeat:        dst.border_image_repeat = src.border_image_repeat
 	case .Grid_Template_Columns:      dst.grid_template[0] = src.grid_template[0]
 	case .Grid_Template_Rows:         dst.grid_template[1] = src.grid_template[1]
@@ -2488,10 +2555,10 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Border_Right_Width:         dst.border_width[1] = src.border_width[1]
 	case .Border_Bottom_Width:        dst.border_width[2] = src.border_width[2]
 	case .Border_Left_Width:          dst.border_width[3] = src.border_width[3]
-	case .Border_Top_Left_Radius:     dst.radius[0] = src.radius[0]
-	case .Border_Top_Right_Radius:    dst.radius[1] = src.radius[1]
-	case .Border_Bottom_Right_Radius: dst.radius[2] = src.radius[2]
-	case .Border_Bottom_Left_Radius:  dst.radius[3] = src.radius[3]
+	case .Border_Top_Left_Radius:     set_corner(ui, dst, 0, style_radius(ui, src)[0])
+	case .Border_Top_Right_Radius:    set_corner(ui, dst, 1, style_radius(ui, src)[1])
+	case .Border_Bottom_Right_Radius: set_corner(ui, dst, 2, style_radius(ui, src)[2])
+	case .Border_Bottom_Left_Radius:  set_corner(ui, dst, 3, style_radius(ui, src)[3])
 	case .Opacity:                    dst.opacity = src.opacity
 	case .Font_Family:                dst.font = src.font
 	case .Font_Size:                  dst.font_size = src.font_size
@@ -2526,8 +2593,8 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Transition_Timing_Function: dst.transition_timing = src.transition_timing
 	case .Transition_Delay:           dst.transition_delay = src.transition_delay
 	case .Visibility:                 dst.visibility = src.visibility
-	case .Box_Shadow:                 dst.shadows, dst.shadow_count = src.shadows, src.shadow_count
-	case .Text_Shadow:                dst.text_shadows, dst.text_shadow_count = src.text_shadows, src.text_shadow_count
+	case .Box_Shadow:                 dst.shadows = src.shadows
+	case .Text_Shadow:                dst.text_shadows = src.text_shadows
 	case .Text_Overflow:              dst.text_overflow = src.text_overflow
 	case .Flex_Wrap:                  dst.wrap = src.wrap
 	case .Align_Content:              dst.align_content = src.align_content
@@ -2559,11 +2626,17 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Text_Decoration_Style:      dst.decoration.style = src.decoration.style
 	case .Text_Decoration_Color:      dst.decoration.color = src.decoration.color
 	case .Text_Decoration_Thickness:  dst.decoration.thickness = src.decoration.thickness
-	case .Transform:                  dst.transform = src.transform
-	case .Transform_Origin:           dst.transform_origin = src.transform_origin
-	case .Translate:                  dst.translate = src.translate
-	case .Rotate:                     dst.rotate = src.rotate
-	case .Scale:                      dst.scale = src.scale
+	case .Transform, .Transform_Origin, .Translate, .Rotate, .Scale:
+		if dst.transform == src.transform do break
+		t, from := style_transform(ui, dst)^, style_transform(ui, src)
+		#partial switch prop {
+		case .Transform:        t.list = from.list
+		case .Transform_Origin: t.origin = from.origin
+		case .Translate:        t.translate = from.translate
+		case .Rotate:           t.rotate = from.rotate
+		case:                   t.scale = from.scale
+		}
+		dst.transform = intern_transform(ui, t)
 	case .Animation_Name:             dst.animation_name = src.animation_name
 	case .Animation_Duration:         dst.animation_duration = src.animation_duration
 	case .Animation_Timing_Function:  dst.animation_timing = src.animation_timing

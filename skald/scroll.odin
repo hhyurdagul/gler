@@ -39,10 +39,10 @@ padding_box :: proc(ui: ^UI, i: u32) -> Rect {
 @(private)
 padding_radii :: proc(ui: ^UI, i: u32, scale: f32 = 1) -> raster.Radii {
 	s := &ui.nodes[i].style
-	if s.radius == {} do return {}
+	if s.radius == 0 do return {}
 	lr := ui.nodes[i].rect
 	r := scaled(lr, scale)
-	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = box_radii(s, lr.w, lr.h) * scale, border = s.border_width * scale}).inner_radii
+	return raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = box_radii(ui, s, lr.w, lr.h) * scale, border = s.border_width * scale}).inner_radii
 }
 
 // Whether `p` is inside the rounded rect `r` (corner radii clamped as CSS).

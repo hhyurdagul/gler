@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import css "css"
 import raster "raster"
 
 // Flexbox and grid, one axis at a time: widths first (bottom-up preferred
@@ -383,26 +384,28 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 	r := n.rect
 	grow := max(s.outline_width + s.outline_offset, 0) + INK_SLACK
 	if s.border_image != 0 {
-		o := bi_outsets(s)
+		o := bi_outsets(ui, s)
 		grow = max(grow, max(o[0], o[1], o[2], o[3]) + INK_SLACK)
 	}
-	for k in 0 ..< int(s.shadow_count) {
+	for sh in style_shadows(ui, s.shadows) {
 		// An outer shadow reaches its offset, spread and 3 sigma past the box.
-		sh := s.shadows[k]
 		if !sh.inset do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + max(sh.spread, 0) + 1.5 * sh.blur + INK_SLACK)
 	}
-	if shows_text(n.kind) do for sh in s.text_shadows[:s.text_shadow_count] {
+	if shows_text(n.kind) do for sh in style_shadows(ui, s.text_shadows) {
 		// Text shadows reach past the text box (overflowing text widens
 		// x0..x1 below).
 		grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
 	}
-	if shows_text(n.kind) && has_runs(ui, i) && n.pseudo != nil {
+	if shows_text(n.kind) && has_runs(ui, i) && n.pseudo_els != {} {
 		// Inline ::before/::after boxes (runs.odin): their text shadows, and
 		// their padding and borders, which paint past the line box on its
 		// block sides.
-		for ps, k in ([2]^Style{&n.pseudo.style[.Before], &n.pseudo.style[.After]}) {
+		for e, k in ([2]css.Pseudo_Element{.Before, .After}) {
 			if !n.gen_inline[k] do continue
-			for sh in ps.text_shadows[:ps.text_shadow_count] do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
+			p := pseudo_entry(ui, i, e)
+			if p == nil do continue
+			ps := &p.style
+			for sh in style_shadows(ui, ps.text_shadows) do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
 			for j in 0 ..< 4 do grow = max(grow, ps.padding[j] + ps.border_width[j] + INK_SLACK)
 		}
 	}
@@ -424,11 +427,11 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 	}
 	n.ink = {x0, y0, x1 - x0, y1 - y0}
 	// A transform moves all of it (in the parent's space).
-	if is_transformed(s) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
-	if s.filter.count > 0 {
+	if is_transformed(ui, s) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
+	if s.filter != 0 {
 		// A blur or drop shadow reaches past everything the box draws,
 		// transformed (the filter runs on the window's pixels).
-		rf := raster.filter_reach(&s.filter)
+		rf := raster.filter_reach(style_filter(ui, s.filter))
 		n.ink = {n.ink.x - rf[0] - INK_SLACK, n.ink.y - rf[1] - INK_SLACK, n.ink.w + rf[0] + rf[2] + 2 * INK_SLACK, n.ink.h + rf[1] + rf[3] + 2 * INK_SLACK}
 	}
 	return n.ink

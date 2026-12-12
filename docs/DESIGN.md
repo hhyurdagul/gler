@@ -674,8 +674,32 @@ property: `docs/CSS.md`.
   pseudo-elements, so a pass for one skips the others' rules. After a
   node's style, `pseudo_styles` cascades the pseudo-elements it can show
   and some rule matches on that node (inheriting from the node) into
-  `Node_Data.pseudo`,
-  allocated on first use; paint reads them with `pseudo_style`.
+  `Node_Data.pseudo`: one entry per pseudo-element some rule styled there
+  (`pseudo_els`), so an input styled through `::placeholder` holds one style,
+  not six; paint reads them with `pseudo_style`.
+- Style storage: a `Style` (616 bytes) keeps its fields ordered by
+  alignment, without padding. The values that take many bytes and that most
+  nodes leave at their initial value (filters, transforms with
+  translate/rotate/scale/origin, box and text shadows, border-image
+  slice/width/outset, the text decorations in effect, corner radii,
+  object-position) are records in `UI.pools` (style_pool.odin), and the
+  style holds a record's index, 0 being the initial value, so the zero
+  `Style` still means initial. Records are interned by their bytes: equal
+  values share one index, so `same_layout`, `same_ink`, `same_inherited`
+  and the byte comparisons of whole styles compare indices; readers take
+  the record through the UI (`style_transform`, `style_shadows`...), and
+  `style_records` (`computed_records` for a node) gives an app or test what
+  a style holds, valid until the next `update`. A change to one
+  property of a record (one corner's radius, `rotate`) interns the changed
+  copy. Transitions and animations intern a record per frame they move: after
+  `update`, a pool that has grown to twice what was in use at its last sweep
+  (at least 256 records) is swept (`pools_collect`): the records no node's
+  style, stored cascaded style (`anim_base`) or pseudo-element style holds
+  go on a free list for reuse, so a running animation and reloaded sheets
+  keep the pools bounded. Compiled declaration values (`Value`, 24 bytes)
+  hold their large variants (shadow, transform and filter lists,
+  border-image sides, object-position) by pointer into the sheet's arena,
+  or into the var() parse store, which copies and frees them with the parse.
 - Generated content (`generated.odin`): after styling, `generate_content`
   walks the tree in document order (element, ::before, children, ::after)
   keeping the counters in scope (an instance per reset, scoped to the

@@ -385,9 +385,11 @@ Position :: enum u8 {
 Font_Id :: distinct u8
 
 // Computed style of a node. All lengths except sizes are resolved to px.
+// Fields are ordered by alignment (4, 2, then 1 byte), which leaves no
+// padding. Large values most nodes leave at their initial value are records
+// in `UI.pools` (style_pool.odin), held by index: 0 = the initial value.
 Style :: struct {
-	display:          Display,
-	direction:        Direction,
+	// 4-byte aligned
 	width, height:    Length,
 	min_width:        Length,
 	min_height:       Length,
@@ -400,115 +402,43 @@ Style :: struct {
 	margin:           [4]f32, // top, right, bottom, left (after layout: with % resolved; auto: 0)
 	padding_pct:      [4]f32, // % of the containing block's width, on top of the px part
 	margin_pct:       [4]f32,
-	margin_auto:      [4]bool,
 	edge_fixed:       [2][4]f32, // padding, margin without their % parts (layout starts from these)
-	box_sizing:       Box_Sizing,
 	order:            i32,
 	aspect_ratio:     f32, // width / height; 0 = auto
-	aspect_auto:      bool, // `auto` too: an image keeps its natural ratio
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)
-	border_styles:    [4]Border_Style,
-	radius:           [4]Length_Pair, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
+	radius:           Radius_Ref, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
 	gap:              [2]f32, // row, column
-	align_items:      Align,
-	align_self:       Align,
-	justify:          Justify,
-	justify_items:    Align, // grid items' default justify-self (Stretch: normal)
-	justify_self:     Align, // Auto: the container's justify-items
 	grid_template:    [2]Grid_Ref,  // columns, rows (grid.odin)
 	grid_auto:        [2]Grid_Ref,  // grid-auto-columns, grid-auto-rows
 	grid_areas:       Grid_Ref,
-	grid_flow:        Grid_Flows,
-	grid_lines:       [2][2]Grid_Line, // [columns, rows][start, end]
-	background:       Color,
-	color:            Color,
-	border_colors:    [4]Color,
 	opacity:          f32,
-	font:             Font_Id,
-	font_weight:      u16,
 	font_size:        f32,
 	line_height:      Length, // Auto = normal (font metrics), Px = absolute, Em = factor of font_size
-	text_align:       Text_Align,
-	text_dir:         Text_Direction, // direction
-	caret_color:      Color,
-	accent_color:     Color,  // inputs: selection highlight
 	outline_width:    f32,    // 0 when outline_style is none
-	outline_style:    Border_Style,
-	outline_color:    Color,
 	outline_offset:   f32,
-	user_select:      User_Select,
-	overflow:         [2]Overflow, // x, y; if one is not visible, visible on the other computes to auto
-	white_space:      White_Space,
-	overflow_wrap:    Overflow_Wrap,
-	cursor:           Cursor,
-	cursor_image:     Cursor_Ref, // cursor url() images (cursor.odin)
-	scrollbar_width:  Scrollbar_Width,
-	scrollbar_thumb:  Color, // scrollbar-color; both zero = auto
-	scrollbar_track:  Color,
-	position:         Position,
 	inset:            [4]Length, // top, right, bottom, left (Auto = auto)
 	z_index:          i32,
-	has_z:            bool,      // z-index is not auto
-	object_fit:       Object_Fit,
-	object_position:  [2]Bg_Offset,
-	pointer_events:   Pointer_Events,
-	isolate:          bool,              // isolation: isolate
-	blend:            raster.Blend_Mode, // mix-blend-mode
-	will_change:      u8,                // WILL_CHANGE_* bits
-	filter:           raster.Filters,    // filter, in px
-	backdrop_filter:  raster.Filters,
+	object_position:  Position_Ref,
+	filter:           Filter_Ref, // filter, in px
+	backdrop_filter:  Filter_Ref,
 	clip_path:        Clip_Ref,
-	resize:           Resize,
-	scroll_behavior:  Scroll_Behavior,
 	border_image:     Bg_Ref, // border-image-source (a one-image list), 0 = none
-	border_image_slice:  Border_Image_Sides,
-	border_image_width:  Border_Image_Sides, // em resolved to px
-	border_image_outset: Border_Image_Sides,
-	border_image_repeat: [2]Image_Repeat,
-	visibility:       Visibility,
-	text_overflow:    Text_Overflow,
-	wrap:             Flex_Wrap,
-	align_content:    Align_Content,
-	shadows:          [MAX_SHADOWS]Shadow, // box-shadow, first = topmost
-	shadow_count:     u8,
-	text_shadows:     [MAX_SHADOWS]Shadow, // text-shadow (inherited), first = topmost
-	text_shadow_count: u8,
-	font_style:       Font_Style,
+	border_image_sizes: Border_Image_Ref, // border-image-slice, -width (em resolved to px), -outset
+	shadows:          Shadow_Ref, // box-shadow, first = topmost
+	text_shadows:     Shadow_Ref, // text-shadow (inherited), first = topmost
 	oblique_angle:    f32, // font-style: oblique <angle>, degrees (14 for italic and bare oblique)
-	font_numeric:     Numeric_Variants,
 	font_stretch:     f32, // percent; 100 = normal
-	font_ligatures:   Ligatures,
-	font_caps:        Font_Caps,
-	font_east_asian:  u8, // packed (text_style.odin)
-	font_position:    Font_Position,
-	font_features:    Feature_Ref, // font-feature-settings (ui.fonts.feature_lists); 0 = normal
 	letter_spacing:   f32, // px; 0 = normal
 	word_spacing:     f32, // px, added to each space; 0 = normal
 	tab_size:         Length, // Auto: a number of spaces; Px: a width
-	text_transform:   Text_Transform,
 	text_indent:      Length, // px or %
-	word_break:       Word_Break,
-	hyphens:          Hyphens,
-	writing_mode:     Writing_Mode,
-	text_orientation: Text_Orientation,
-	content:          Content_Ref, // ::before/::after (generated.odin); 0 = none
-	quotes:           Quotes_Ref,  // 0 = auto
-	counter_reset:    Counter_Ref, // 0 = none
-	counter_increment: Counter_Ref,
-	counter_set:      Counter_Ref,
 	line_clamp:       i32, // lines shown at most (the last ends in "…"); 0 = none
-	text_align_last:  Text_Align_Last,
 	decoration:       Decoration, // this box's own text-decoration-* (color resolved)
 	// Decorations in effect on this box's text: an in-flow box's parent's,
 	// then its own (CSS propagates them; each draws in its own color).
-	decorations:      [MAX_DECORATIONS]Decoration,
-	decoration_count: u8,
+	decorations:      Decoration_Ref,
 	// transform.odin: individual transforms, then the list, about the origin.
-	transform:        Transform_List,
-	translate:        [2]Length, // Px or Percent of the border box; 0 0 = none
-	rotate:           f32,       // degrees
-	scale:            [2]f32,    // 1 1 = none
-	transform_origin: [2]Length, // Px or Percent from the border box's top-left
+	transform:        Transform_Ref,
 	// transition-* lists (transition.odin); 0 = the initial value
 	transition_property: Anim_Ref,
 	transition_duration: Anim_Ref,
@@ -539,6 +469,73 @@ Style :: struct {
 	mask_origin:         Bg_Ref,
 	mask_clip:           Bg_Ref,
 	mask_composite:      Bg_Ref,
+	// 2-byte aligned
+	font_weight:      u16,
+	grid_lines:       [2][2]Grid_Line, // [columns, rows][start, end]
+	cursor_image:     Cursor_Ref, // cursor url() images (cursor.odin)
+	font_features:    Feature_Ref, // font-feature-settings (ui.fonts.feature_lists); 0 = normal
+	content:          Content_Ref, // ::before/::after (generated.odin); 0 = none
+	quotes:           Quotes_Ref,  // 0 = auto
+	counter_reset:    Counter_Ref, // 0 = none
+	counter_increment: Counter_Ref,
+	counter_set:      Counter_Ref,
+	// 1-byte aligned
+	display:          Display,
+	direction:        Direction,
+	margin_auto:      [4]bool,
+	box_sizing:       Box_Sizing,
+	aspect_auto:      bool, // `auto` too: an image keeps its natural ratio
+	border_styles:    [4]Border_Style,
+	align_items:      Align,
+	align_self:       Align,
+	justify:          Justify,
+	justify_items:    Align, // grid items' default justify-self (Stretch: normal)
+	justify_self:     Align, // Auto: the container's justify-items
+	grid_flow:        Grid_Flows,
+	background:       Color,
+	color:            Color,
+	border_colors:    [4]Color,
+	font:             Font_Id,
+	text_align:       Text_Align,
+	text_dir:         Text_Direction, // direction
+	caret_color:      Color,
+	accent_color:     Color,  // inputs: selection highlight
+	outline_style:    Border_Style,
+	outline_color:    Color,
+	user_select:      User_Select,
+	overflow:         [2]Overflow, // x, y; if one is not visible, visible on the other computes to auto
+	white_space:      White_Space,
+	overflow_wrap:    Overflow_Wrap,
+	cursor:           Cursor,
+	scrollbar_width:  Scrollbar_Width,
+	scrollbar_thumb:  Color, // scrollbar-color; both zero = auto
+	scrollbar_track:  Color,
+	position:         Position,
+	has_z:            bool,      // z-index is not auto
+	object_fit:       Object_Fit,
+	pointer_events:   Pointer_Events,
+	isolate:          bool,              // isolation: isolate
+	blend:            raster.Blend_Mode, // mix-blend-mode
+	will_change:      u8,                // WILL_CHANGE_* bits
+	resize:           Resize,
+	scroll_behavior:  Scroll_Behavior,
+	border_image_repeat: [2]Image_Repeat,
+	visibility:       Visibility,
+	text_overflow:    Text_Overflow,
+	wrap:             Flex_Wrap,
+	align_content:    Align_Content,
+	font_style:       Font_Style,
+	font_numeric:     Numeric_Variants,
+	font_ligatures:   Ligatures,
+	font_caps:        Font_Caps,
+	font_east_asian:  u8, // packed (text_style.odin)
+	font_position:    Font_Position,
+	text_transform:   Text_Transform,
+	word_break:       Word_Break,
+	hyphens:          Hyphens,
+	writing_mode:     Writing_Mode,
+	text_orientation: Text_Orientation,
+	text_align_last:  Text_Align_Last,
 }
 
 MAX_SHADOWS :: 4

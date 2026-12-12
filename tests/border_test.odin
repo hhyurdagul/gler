@@ -130,7 +130,7 @@ percentage_and_elliptical_radii :: proc(t: ^testing.T) {
 	s := sk.computed_style(ui, sk.find(ui, "b"))
 	px :: proc(v: f32) -> sk.Length {return {v, .Px}}
 	pct :: proc(v: f32) -> sk.Length {return {v, .Percent}}
-	testing.expect_value(t, s.radius, [4]sk.Length_Pair{{px(10), px(5)}, {px(20), pct(10)}, {px(10), px(5)}, {px(20), pct(10)}})
+	testing.expect_value(t, sk.style_records(ui, s).radius, [4]sk.Length_Pair{{px(10), px(5)}, {px(20), pct(10)}, {px(10), px(5)}, {px(20), pct(10)}})
 
 	errs := sk.add_stylesheet(ui, "bad.css", `#b { border-radius: 1px / }
 #b { border-style: wavy }

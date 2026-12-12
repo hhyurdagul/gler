@@ -153,7 +153,7 @@ filter_transitions :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.step_clock(ui, 50)
 	sk.update(ui)
-	f := sk.computed_style(ui, card).filter
+	f := sk.computed_records(ui, card).filter
 	testing.expect_value(t, f.count, 2)
 	testing.expect_value(t, f.ops[0].amount, 4) // half-way from 0 to 8
 	testing.expect_value(t, f.ops[1].amount, 0.5)
@@ -161,7 +161,7 @@ filter_transitions :: proc(t: ^testing.T) {
 	sk.set_class(ui, card, "soft", false)
 	sk.set_class(ui, card, "other", true)
 	sk.update(ui)
-	f = sk.computed_style(ui, card).filter
+	f = sk.computed_records(ui, card).filter
 	testing.expect_value(t, f.count, 1)
 	testing.expect_value(t, f.ops[0].kind, raster.Filter_Kind.Sepia)
 }

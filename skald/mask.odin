@@ -144,7 +144,7 @@ has_mask :: proc(ui: ^UI, s: ^Style) -> bool {
 paint_mask :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	lr := ui.nodes[i].rect
 	r := snap(scaled(lr, scale))
-	radii := box_radii(s, lr.w, lr.h) * scale
+	radii := box_radii(ui, s, lr.w, lr.h) * scale
 	border := device_borders(s.border_width, scale)
 	layered := has_mask(ui, s)
 	if layered {

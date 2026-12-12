@@ -36,7 +36,7 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 		s := &ui.nodes[a].style
 		// A vertical box lays out its subtree alone: it contains it.
 		if is_ortho_root(ui, a) do return a
-		if is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
+		if is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
 	}
 	return 0
 }
@@ -93,7 +93,7 @@ is_layer :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 @(private = "file")
 stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 	s := &ui.nodes[i].style
-	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(s) || s.filter.count > 0 || s.backdrop_filter.count > 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
+	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
 	if ctx do flags += {.Context}
 	if s.display == .None {
 		flags += {.Undisplayed}

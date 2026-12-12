@@ -29,7 +29,7 @@ parse_filters :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 	prop := Prop.Backdrop_Filter if name == "backdrop-filter" else Prop.Filter
 	list: Filter_Specs
 	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "none" {
-		append(out, Prop_Value{prop, list})
+		append(out, Prop_Value{prop, value_ptr(out, list)})
 		return ""
 	}
 	for c in comps {
@@ -43,7 +43,7 @@ parse_filters :: proc(name: string, comps: []Component, out: ^[dynamic]Prop_Valu
 		list.ops[list.count] = op
 		list.count += 1
 	}
-	append(out, Prop_Value{prop, list})
+	append(out, Prop_Value{prop, value_ptr(out, list)})
 	return ""
 }
 

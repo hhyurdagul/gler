@@ -138,7 +138,7 @@ parse_border_image :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dyn
 		prop := Prop.Border_Image_Slice if name == "border-image-slice" else .Border_Image_Width if name == "border-image-width" else .Border_Image_Outset
 		s, err := parse_bi_sides(comps, prop)
 		if err != "" do return err
-		append(out, Prop_Value{prop, s})
+		append(out, Prop_Value{prop, value_ptr(out, s)})
 		return ""
 	case "border-image-repeat":
 		v, err := parse_bi_repeat(comps)
@@ -198,18 +198,19 @@ parse_border_image :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dyn
 		if err != "" do return err
 		source, have_source, k = v, true, k + 1
 	}
-	append(out, Prop_Value{.Border_Image_Source, source}, Prop_Value{.Border_Image_Slice, slice}, Prop_Value{.Border_Image_Width, width},
-		Prop_Value{.Border_Image_Outset, outset}, Prop_Value{.Border_Image_Repeat, repeat})
+	append(out, Prop_Value{.Border_Image_Source, source}, Prop_Value{.Border_Image_Slice, value_ptr(out, slice)}, Prop_Value{.Border_Image_Width, value_ptr(out, width)},
+		Prop_Value{.Border_Image_Outset, value_ptr(out, outset)}, Prop_Value{.Border_Image_Repeat, repeat})
 	return ""
 }
 
 // The border image area's growth past the border box per side, logical px.
 @(private)
-bi_outsets :: proc(s: ^Style) -> [4]f32 {
+bi_outsets :: proc(ui: ^UI, s: ^Style) -> [4]f32 {
 	o: [4]f32
+	outset := &style_border_image(ui, s).outset
 	for k in 0 ..< 4 {
-		l := s.border_image_outset.lengths[k]
-		o[k] = l.value * s.border_width[k] if s.border_image_outset.number[k] else l.value
+		l := outset.lengths[k]
+		o[k] = l.value * s.border_width[k] if outset.number[k] else l.value
 	}
 	return o
 }
@@ -221,7 +222,8 @@ bi_outsets :: proc(s: ^Style) -> [4]f32 {
 paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) -> bool {
 	if s.border_image == 0 do return false
 	im := bg_images(ui, s.border_image)[0]
-	o := bi_outsets(s) * scale
+	o := bi_outsets(ui, s) * scale
+	sizes := style_border_image(ui, s)
 	area := Rect{r.x - o[3], r.y - o[0], r.w + o[1] + o[3], r.h + o[0] + o[2]}
 	if area.w <= 0 || area.h <= 0 do return true
 	// The image's own space: a url image's pixels, a gradient over the area.
@@ -235,19 +237,19 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	}
 	slice: [4]f32
 	for k in 0 ..< 4 {
-		l := s.border_image_slice.lengths[k]
+		l := sizes.slice.lengths[k]
 		full := size.y if k % 2 == 0 else size.x
-		slice[k] = min(l.value * px if s.border_image_slice.number[k] else l.value / 100 * full, full)
+		slice[k] = min(l.value * px if sizes.slice.number[k] else l.value / 100 * full, full)
 	}
 	// Widths: numbers times the border width, % of the area, auto the slice.
 	w: [4]f32
 	for k in 0 ..< 4 {
-		l := s.border_image_width.lengths[k]
+		l := sizes.width.lengths[k]
 		switch {
-		case s.border_image_width.number[k]: w[k] = l.value * border[k]
-		case l.unit == .Auto:                w[k] = slice[k] / px * scale
-		case l.unit == .Percent:             w[k] = l.value / 100 * (area.h if k % 2 == 0 else area.w)
-		case:                                w[k] = l.value * scale
+		case sizes.width.number[k]: w[k] = l.value * border[k]
+		case l.unit == .Auto:       w[k] = slice[k] / px * scale
+		case l.unit == .Percent:    w[k] = l.value / 100 * (area.h if k % 2 == 0 else area.w)
+		case:                       w[k] = l.value * scale
 		}
 	}
 	f: f32 = 1
@@ -266,7 +268,7 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	ky_mid := ratio(w[3], slice[3]) if ratio(w[3], slice[3]) > 0 else ratio(w[1], slice[1])
 	rep := s.border_image_repeat
 	for cy in 0 ..< 3 do for cx in 0 ..< 3 {
-		if cx == 1 && cy == 1 && !s.border_image_slice.fill do continue
+		if cx == 1 && cy == 1 && !sizes.slice.fill do continue
 		src := Rect{sx[cx], sy[cy], sx[cx + 1] - sx[cx], sy[cy + 1] - sy[cy]}
 		dst := Rect{dx[cx], dy[cy], dx[cx + 1] - dx[cx], dy[cy + 1] - dy[cy]}
 		if src.w <= 0 || src.h <= 0 || dst.w <= 0 || dst.h <= 0 do continue

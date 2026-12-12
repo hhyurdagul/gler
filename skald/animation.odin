@@ -459,7 +459,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 	}
 	ui.nodes[i].animated = animated
 	for p in ([]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}) do if prop_has(animated, p) {
-		decorations_in_effect(s, parent)
+		decorations_in_effect(ui, s, parent)
 		break
 	}
 }
@@ -501,12 +501,12 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
 		eased := ease(a.timing, local)
 		sa, sb := base, base
-		if a.value != nil do apply_specified(&sa, p, &a.value, parent, &initial, &ui.units)
-		if b.value != nil do apply_specified(&sb, p, &b.value, parent, &initial, &ui.units)
+		if a.value != nil do apply_specified(ui, &sa, p, &a.value, parent, &initial)
+		if b.value != nil do apply_specified(ui, &sb, p, &b.value, parent, &initial)
 		prop_incl(animated, p)
 		if prop_has(interpolates, p) {
-			va, ka, oka := anim_get(&sa, p)
-			vb, kb, okb := anim_get(&sb, p)
+			va, ka, oka := anim_get(ui, &sa, p)
+			vb, kb, okb := anim_get(ui, &sb, p)
 			if oka && okb && ka != kb && p == .Transform {
 				if x, y, ops, good := transform_unify(va, ka.ops, vb, kb.ops); good {
 					va, vb = x, y
@@ -514,12 +514,12 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 				}
 			}
 			if oka && okb && ka == kb {
-				copy_prop(s, &sa, p) // shapes (shadow counts, insets) come along
-				anim_set(s, p, va + (vb - va) * eased, ka)
+				copy_prop(ui, s, &sa, p) // shapes (shadow counts, insets) come along
+				anim_set(ui, s, p, va + (vb - va) * eased, ka)
 				continue
 			}
 		}
-		copy_prop(s, &sa if eased < 0.5 else &sb, p)
+		copy_prop(ui, s, &sa if eased < 0.5 else &sb, p)
 	}
 }
 

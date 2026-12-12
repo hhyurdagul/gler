@@ -43,8 +43,8 @@ gen_shift :: proc(ui: ^UI, i: u32) -> int {
 run_text :: proc(ui: ^UI, i: u32, own: string) -> string {
 	n := &ui.nodes[i]
 	b, a := "", ""
-	if n.gen_inline[0] do b = transform_text(n.gen_text[0], n.pseudo.style[.Before].text_transform)
-	if n.gen_inline[1] do a = transform_text(n.gen_text[1], n.pseudo.style[.After].text_transform)
+	if n.gen_inline[0] do b = transform_text(n.gen_text[0], pseudo_entry(ui, i, .Before).style.text_transform)
+	if n.gen_inline[1] do a = transform_text(n.gen_text[1], pseudo_entry(ui, i, .After).style.text_transform)
 	return strings.concatenate({b, own, a}, context.temp_allocator)
 }
 
@@ -64,9 +64,9 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	out := make([dynamic]Text_Run, 0, 3, context.temp_allocator)
 	b := len(n.gen_text[0]) if n.gen_inline[0] else 0
 	o := b + len(n.text)
-	if n.gen_inline[0] do append(&out, box(ui, 0, b, &n.pseudo.style[.Before], start, end))
+	if n.gen_inline[0] do append(&out, box(ui, 0, b, &pseudo_entry(ui, i, .Before).style, start, end))
 	append(&out, Text_Run{b, o, &ui.nodes[i].style, style_face(ui, &ui.nodes[i].style), 0, 0})
-	if n.gen_inline[1] do append(&out, box(ui, o, o + len(n.gen_text[1]), &n.pseudo.style[.After], start, end))
+	if n.gen_inline[1] do append(&out, box(ui, o, o + len(n.gen_text[1]), &pseudo_entry(ui, i, .After).style, start, end))
 	return out[:]
 }
 
@@ -286,7 +286,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 				border := bw * scale
 				if s.background[3] > 0 || border != {} {
 					rect := Rect{left * scale, top, (right - left) * scale, bottom - top}
-					append(out, Draw_Rect{rect = rect, radii = box_radii(s, rect.w / scale, rect.h / scale) * scale, border = border, fill = s.background, border_colors = colors, border_styles = styles, opacity = opacity * s.opacity})
+					append(out, Draw_Rect{rect = rect, radii = box_radii(ui, s, rect.w / scale, rect.h / scale) * scale, border = border, fill = s.background, border_colors = colors, border_styles = styles, opacity = opacity * s.opacity})
 				}
 				continue
 			}

@@ -380,10 +380,11 @@ limits_huge_numbers_are_bounded :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.tab_size, sk.Length{sk.MAX_LENGTH, .Auto})
 	testing.expect_value(t, s.aspect_ratio, 1)
 	testing.expectf(t, s.z_index >= 2147483520, "z-index %v", s.z_index)
-	testing.expect_value(t, s.filter.ops[0].amount, sk.MAX_LENGTH)
-	angle := s.filter.ops[1].amount
+	rec := sk.style_records(ui, s)
+	testing.expect_value(t, rec.filter.ops[0].amount, sk.MAX_LENGTH)
+	angle := rec.filter.ops[1].amount
 	testing.expectf(t, !math.is_nan(angle) && !math.is_inf(angle), "hue-rotate angle %v", angle)
-	testing.expect_value(t, s.border_image_outset.lengths[0].value, sk.MAX_LENGTH)
+	testing.expect_value(t, rec.border_image.outset.lengths[0].value, sk.MAX_LENGTH)
 	r := sk.rect(ui, sk.find(ui, "a"))
 	testing.expectf(t, finite_rect(r), "rect %v is not finite", r)
 	c := sk.render(ui)

@@ -110,14 +110,14 @@ animation_restarts_on_rename_and_stops_on_removal :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.step_clock(ui, 25)
 	sk.update(ui)
-	op := sk.computed_style(ui, a).transform.ops[0]
+	op := sk.computed_records(ui, a).transform.list.ops[0]
 	testing.expectf(t, op.kind == .Rotate && near(op.v[0], 90), "spin at 25%%: %v", op) // from none = rotate(0)
 	testing.expect_value(t, sk.rect(ui, a).w, 50) // the width animation ended with its name
 	sk.set_class(ui, a, "spin", false)
 	sk.set_class(ui, a, "off", true)
 	sk.update(ui)
 	testing.expect_value(t, sk.animations_running(ui, a), 0)
-	testing.expect_value(t, sk.computed_style(ui, a).transform.count, 0)
+	testing.expect_value(t, sk.computed_records(ui, a).transform.list.count, 0)
 }
 
 @(test)
@@ -283,9 +283,9 @@ keyframes_resolve_rem_and_viewport_units :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.width, sk.Length{200, .Px})
 	testing.expect_value(t, a.font_size, 40)
 	testing.expect_value(t, a.margin[3], 100)
-	b := sk.computed_style(ui, sk.find(ui, "b"))
-	testing.expect_value(t, b.transform.ops[0].v[0], 200)
-	testing.expect_value(t, b.transform.ops[0].units[0], sk.Length_Unit.Px)
+	bx := sk.computed_records(ui, sk.find(ui, "b")).transform.list
+	testing.expect_value(t, bx.ops[0].v[0], 200)
+	testing.expect_value(t, bx.ops[0].units[0], sk.Length_Unit.Px)
 	sk.step_clock(ui, 50)
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).width, sk.Length{200, .Px})

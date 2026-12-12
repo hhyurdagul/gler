@@ -38,9 +38,8 @@ Tick_Scene :: struct {
 
 @(private = "file")
 compare_nodes :: proc(t: ^testing.T, scene, at: string, fast, full: ^sk.UI, a, b: sk.Node) {
-	sa, sb := sk.computed_style(fast, a), sk.computed_style(full, b)
 	what := sk.node_id(fast, a)
-	testing.expectf(t, sa == sb, "%s, %s: #%s (%v) style differs from a full cascade", scene, at, what, sk.node_kind(fast, a))
+	testing.expectf(t, same_style_across(fast, full, a, b), "%s, %s: #%s (%v) style differs from a full cascade", scene, at, what, sk.node_kind(fast, a))
 	testing.expectf(t, sk.transitions_running(fast, a) == sk.transitions_running(full, b), "%s, %s: #%s transitions differ", scene, at, what)
 	testing.expectf(t, sk.animations_running(fast, a) == sk.animations_running(full, b), "%s, %s: #%s animations differ", scene, at, what)
 	ka, kb := sk.children(fast, a), sk.children(full, b)
@@ -423,7 +422,7 @@ anim_tick_cost :: proc(t: ^testing.T) {
 	testing.expect(t, sk.update(ui)) // a frame
 	testing.expectf(t, ui.nodes_styled == styled, "%d node styles for one animation frame", ui.nodes_styled - styled)
 	testing.expectf(t, ui.cascades == cascades, "%d cascades for one animation frame", ui.cascades - cascades)
-	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "spin")).scale[0] - 1.25) < 1e-3, "scale %v", sk.computed_style(ui, sk.find(ui, "spin")).scale)
+	testing.expectf(t, abs(sk.computed_records(ui, sk.find(ui, "spin")).transform.scale[0] - 1.25) < 1e-3, "scale %v", sk.computed_records(ui, sk.find(ui, "spin")).transform.scale)
 	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "fade")).opacity - 0.75) < 1e-3, "opacity %v", sk.computed_style(ui, sk.find(ui, "fade")).opacity)
 
 	// A color animation restyles its node and its text children, no more.

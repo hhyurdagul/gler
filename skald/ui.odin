@@ -123,6 +123,7 @@ UI :: struct {
 	animations:     [dynamic]Running_Animation, // animation.odin
 	anim_base:      map[u32]Style, // cascaded styles of nodes with transitions or animations, by node (finish_style)
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
+	pools:          Style_Pools, // large style values, interned (Style holds their indices: style_pool.odin)
 	clip_shapes:    [dynamic]Clip_Shape, // parsed clip-path shapes (Clip_Ref - 1)
 	paint_arena:    mem.Dynamic_Arena, // per-paint data the draw list points into (gradient stops)
 	paint_ps:       ^Paint_State, // the clips and transform painting is in (set while paint_tree runs: huge glyphs paint only what shows)
@@ -236,6 +237,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.var_reported = make(map[rawptr]struct{})
 	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
 	ui.bridge_reply = strings.builder_make()
+	pools_init(ui)
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
 	ui.root = alloc_node(ui, .Root)
@@ -332,6 +334,7 @@ destroy :: proc(ui: ^UI) {
 	clip_destroy(ui)
 	cursor_destroy(ui)
 	grid_destroy(ui)
+	pools_destroy(ui)
 	walk_caches_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
@@ -388,6 +391,7 @@ update :: proc(ui: ^UI) -> bool {
 	// its ancestors (:focus, :focus-within), so the stages run once more.
 	if focus_fixup(ui) do update_stages(ui)
 	ui.frame += 1
+	pools_collect(ui)
 	perf_updated(ui, start)
 	return true
 }

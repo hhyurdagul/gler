@@ -848,9 +848,9 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 // A border box `lr`'s border, padding or content box, in logical px, and
 // its radii.
 @(private)
-bg_box :: proc(lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
+bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
 	r = lr
-	radii = box_radii(s, lr.w, lr.h)
+	radii = box_radii(ui, s, lr.w, lr.h)
 	if box == .Border_Box || box == .No_Clip do return
 	if box == .Margin_Box {
 		m := s.margin
@@ -916,7 +916,7 @@ paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, radii: raster.Rad
 paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, k: int, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, default_origin: Bg_Box, out: ^[dynamic]Draw_Cmd) {
 	im := bg_images(ui, s.bg_image)[k]
 	if im.kind == .None do return
-	area, _ := bg_box(lr, s, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
+	area, _ := bg_box(ui, lr, s, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
 	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
 	clip, clip_radii := paint_box(r, radii, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 	if clip.w <= 0 || clip.h <= 0 do return

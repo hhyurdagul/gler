@@ -1,0 +1,399 @@
+package skald
+
+import "base:intrinsics"
+import "core:mem"
+import raster "raster"
+
+// Style values that most nodes leave at their initial value and that take
+// many bytes (filters, transforms, shadows, border-image sizes, text
+// decorations, corner radii, object-position) live outside `Style`, in pools
+// of records (`UI.pools`); a style holds a record's index, and 0 is the
+// initial value, so the zero `Style` still means "initial". Records are
+// interned: equal bytes give the same index, so comparing two styles'
+// indices compares their values (`same_layout`, `same_ink` and the byte
+// comparisons of whole styles stay as cheap as before).
+//
+// Animations and transitions intern a new record for each frame they move.
+// After `update`, a pool that has grown to twice what was in use when it
+// was last swept (and past SWEEP_MIN) is swept (`pools_collect`): what no
+// node's style, stored cascaded style (`anim_base`) or pseudo-element style
+// refers to goes on the pool's free list and is reused. A `Style` copy kept
+// past the next `update` (from `computed_style`) may therefore refer to a
+// record that was reused: read its records (`style_records`) before that.
+
+Filter_Ref :: distinct u32 // filter, backdrop-filter (UI.pools.filters)
+Transform_Ref :: distinct u32 // transform, translate, rotate, scale, transform-origin (UI.pools.transforms)
+Shadow_Ref :: distinct u32 // box-shadow, text-shadow (UI.pools.shadows)
+Border_Image_Ref :: distinct u32 // border-image-slice, -width, -outset (UI.pools.border_images)
+Decoration_Ref :: distinct u32 // the text decorations in effect (UI.pools.decorations)
+Radius_Ref :: distinct u32 // border-*-radius (UI.pools.radii)
+Position_Ref :: distinct u32 // object-position (UI.pools.positions)
+
+// A box's transforms: the individual ones, then the list, about the origin
+// (transform.odin).
+Transform :: struct {
+	list:      Transform_List,
+	translate: [2]Length, // Px or Percent of the border box; 0 0 = none
+	rotate:    f32,       // degrees
+	scale:     [2]f32,    // 1 1 = none
+	origin:    [2]Length, // transform-origin: Px or Percent from the border box's top-left
+}
+
+// A box-shadow or text-shadow list, resolved to px; first = topmost.
+Shadow_List :: struct {
+	items: [MAX_SHADOWS]Shadow,
+	count: u8,
+}
+
+// border-image-slice, -width (em resolved to px) and -outset.
+Border_Image_Sizes :: struct {
+	slice, width, outset: Border_Image_Sides,
+}
+
+// The text decorations in effect on a box's text: an in-flow box's
+// parent's, then its own (CSS propagates them; each draws in its own color).
+Decoration_List :: struct {
+	items: [MAX_DECORATIONS]Decoration,
+	count: u8,
+}
+
+// The values a computed style keeps in the UI's records, read with
+// `style_records`.
+Style_Records :: struct {
+	filter, backdrop_filter: raster.Filters,
+	transform:               Transform,
+	shadows, text_shadows:   Shadow_List,
+	border_image:            Border_Image_Sizes,
+	decorations:             Decoration_List,
+	radius:                  [4]Length_Pair, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left
+	object_position:         [2]Bg_Offset,
+}
+
+// The records style `s` (of `ui`, as of the last `update`) refers to.
+style_records :: proc(ui: ^UI, s: Style) -> Style_Records {
+	p := &ui.pools
+	return {
+		filter          = p.filters.items[s.filter],
+		backdrop_filter = p.filters.items[s.backdrop_filter],
+		transform       = p.transforms.items[s.transform],
+		shadows         = p.shadows.items[s.shadows],
+		text_shadows    = p.shadows.items[s.text_shadows],
+		border_image    = p.border_images.items[s.border_image_sizes],
+		decorations     = p.decorations.items[s.decorations],
+		radius          = p.radii.items[s.radius],
+		object_position = p.positions.items[s.object_position],
+	}
+}
+
+// The records of `node`'s computed style, as of the last `update`.
+computed_records :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style_Records {
+	return style_records(ui, ui.nodes[index_of(ui, node, loc)].style)
+}
+
+// Pools swept at fewer records than this are left alone: a sweep walks
+// every node, so it waits until the garbage pays for it.
+@(private)
+SWEEP_MIN :: 256
+
+// Interned records of one type: `items[0]` is the initial value; equal
+// values share one index.
+@(private)
+Pool :: struct($T: typeid) {
+	items:    [dynamic]T,
+	table:    []u32,         // open addressing by `record_hash`: item index + 1, 0 = empty
+	free:     [dynamic]u32,  // swept slots, reused before `items` grows
+	sweep_at: int,           // records in use (len(items) - len(free)) that start a sweep
+}
+
+@(private)
+Style_Pools :: struct {
+	filters:       Pool(raster.Filters),
+	transforms:    Pool(Transform),
+	shadows:       Pool(Shadow_List),
+	border_images: Pool(Border_Image_Sizes),
+	decorations:   Pool(Decoration_List),
+	radii:         Pool([4]Length_Pair),
+	positions:     Pool([2]Bg_Offset),
+}
+
+@(private)
+TRANSFORM_INITIAL :: Transform {
+	scale  = {1, 1},
+	origin = {{50, .Percent}, {50, .Percent}},
+}
+
+@(private)
+pools_init :: proc(ui: ^UI) {
+	p := &ui.pools
+	pool_init(&p.filters, raster.Filters{}, ui.allocator)
+	pool_init(&p.transforms, TRANSFORM_INITIAL, ui.allocator)
+	pool_init(&p.shadows, Shadow_List{}, ui.allocator)
+	pool_init(&p.border_images, Border_Image_Sizes{BI_SLICE_INITIAL, BI_WIDTH_INITIAL, BI_OUTSET_INITIAL}, ui.allocator)
+	pool_init(&p.decorations, Decoration_List{}, ui.allocator)
+	pool_init(&p.radii, [4]Length_Pair{}, ui.allocator)
+	pool_init(&p.positions, [2]Bg_Offset{{50, {}}, {50, {}}}, ui.allocator)
+}
+
+@(private)
+pools_destroy :: proc(ui: ^UI) {
+	p := &ui.pools
+	pool_destroy(&p.filters, ui.allocator)
+	pool_destroy(&p.transforms, ui.allocator)
+	pool_destroy(&p.shadows, ui.allocator)
+	pool_destroy(&p.border_images, ui.allocator)
+	pool_destroy(&p.decorations, ui.allocator)
+	pool_destroy(&p.radii, ui.allocator)
+	pool_destroy(&p.positions, ui.allocator)
+}
+
+@(private)
+pool_init :: proc(p: ^Pool($T), initial: T, allocator: mem.Allocator) {
+	p.items = make([dynamic]T, allocator)
+	p.free = make([dynamic]u32, allocator)
+	p.table = make([]u32, 16, allocator)
+	p.sweep_at = SWEEP_MIN
+	v := initial
+	_ = pool_intern(p, &v, allocator)
+}
+
+@(private)
+pool_destroy :: proc(p: ^Pool($T), allocator: mem.Allocator) {
+	delete(p.items)
+	delete(p.free)
+	delete(p.table, allocator)
+	p^ = {}
+}
+
+// Records in use (and garbage not swept yet).
+@(private)
+pool_live :: #force_inline proc(p: ^Pool($T)) -> int {
+	return len(p.items) - len(p.free)
+}
+
+// A hash of `n` bytes at `data` (`n` a multiple of 4: every record is).
+@(private)
+record_hash :: proc(data: rawptr, n: int) -> u64 {
+	b := ([^]byte)(data)
+	h: u64 = 0x9e3779b97f4a7c15 ~ u64(n)
+	k := 0
+	for ; k + 8 <= n; k += 8 {
+		h = (h ~ intrinsics.unaligned_load((^u64)(&b[k]))) * 0xff51afd7ed558ccd
+		h ~= h >> 29
+	}
+	if k < n do h = (h ~ u64(intrinsics.unaligned_load((^u32)(&b[k])))) * 0xc4ceb9fe1a85ec53
+	return h ~ (h >> 32)
+}
+
+// The index of the record equal to `v^` (byte for byte), added when new.
+@(private)
+pool_intern :: proc(p: ^Pool($T), v: ^T, allocator: mem.Allocator) -> u32 {
+	mask := u64(len(p.table) - 1)
+	slot := record_hash(v, size_of(T)) & mask
+	for {
+		e := p.table[slot]
+		if e == 0 do break
+		if mem.compare_ptrs(&p.items[e - 1], v, size_of(T)) == 0 do return e - 1
+		slot = (slot + 1) & mask
+	}
+	idx: u32
+	if n := len(p.free); n > 0 {
+		idx = p.free[n - 1]
+		pop(&p.free)
+		p.items[idx] = v^
+	} else {
+		idx = u32(len(p.items))
+		append(&p.items, v^)
+	}
+	p.table[slot] = idx + 1
+	if 2 * pool_live(p) > len(p.table) do pool_rehash(p, 2 * len(p.table), allocator)
+	return idx
+}
+
+// Rebuilds the table at `size` slots from the records it holds.
+@(private)
+pool_rehash :: proc(p: ^Pool($T), size: int, allocator: mem.Allocator) {
+	old := p.table
+	p.table = make([]u32, size, allocator)
+	for e in old do if e != 0 do pool_place(p, e - 1)
+	delete(old, allocator)
+}
+
+@(private)
+pool_place :: proc(p: ^Pool($T), idx: u32) {
+	mask := u64(len(p.table) - 1)
+	slot := record_hash(&p.items[idx], size_of(T)) & mask
+	for p.table[slot] != 0 do slot = (slot + 1) & mask
+	p.table[slot] = idx + 1
+}
+
+// Frees the records `marks` leaves unmarked (the initial one stays).
+@(private)
+pool_sweep :: proc(p: ^Pool($T), marks: []bool, allocator: mem.Allocator) {
+	marks[0] = true
+	// Unused records at the end are dropped; the others are reused.
+	n := len(p.items)
+	for n > 1 && !marks[n - 1] do n -= 1
+	resize(&p.items, n)
+	clear(&p.free)
+	for k in 1 ..< n do if !marks[k] do append(&p.free, u32(k))
+	live := pool_live(p)
+	size := 16
+	for size < 2 * live do size *= 2
+	if size != len(p.table) {
+		delete(p.table, allocator)
+		p.table = make([]u32, size, allocator)
+	} else {
+		mem.zero_slice(p.table)
+	}
+	for k in 0 ..< n do if marks[k] do pool_place(p, u32(k))
+	p.sweep_at = max(SWEEP_MIN, 2 * live)
+}
+
+// Sweeps the pools when one has grown enough since its last sweep (see
+// above). Called by `update` once the stages ran: every style that refers
+// to records is stored by then.
+@(private)
+pools_collect :: proc(ui: ^UI) {
+	p := &ui.pools
+	if pool_live(&p.filters) < p.filters.sweep_at && pool_live(&p.transforms) < p.transforms.sweep_at &&
+	   pool_live(&p.shadows) < p.shadows.sweep_at && pool_live(&p.border_images) < p.border_images.sweep_at &&
+	   pool_live(&p.decorations) < p.decorations.sweep_at && pool_live(&p.radii) < p.radii.sweep_at &&
+	   pool_live(&p.positions) < p.positions.sweep_at {
+		return
+	}
+	pools_sweep(ui)
+}
+
+// Marks every record a stored style refers to and frees the others.
+@(private)
+pools_sweep :: proc(ui: ^UI) {
+	p := &ui.pools
+	Marks :: struct {
+		filters, transforms, shadows, border_images, decorations, radii, positions: []bool,
+	}
+	m := Marks {
+		filters       = make([]bool, len(p.filters.items), context.temp_allocator),
+		transforms    = make([]bool, len(p.transforms.items), context.temp_allocator),
+		shadows       = make([]bool, len(p.shadows.items), context.temp_allocator),
+		border_images = make([]bool, len(p.border_images.items), context.temp_allocator),
+		decorations   = make([]bool, len(p.decorations.items), context.temp_allocator),
+		radii         = make([]bool, len(p.radii.items), context.temp_allocator),
+		positions     = make([]bool, len(p.positions.items), context.temp_allocator),
+	}
+	mark :: #force_inline proc(m: ^Marks, s: ^Style) {
+		m.filters[s.filter] = true
+		m.filters[s.backdrop_filter] = true
+		m.transforms[s.transform] = true
+		m.shadows[s.shadows] = true
+		m.shadows[s.text_shadows] = true
+		m.border_images[s.border_image_sizes] = true
+		m.decorations[s.decorations] = true
+		m.radii[s.radius] = true
+		m.positions[s.object_position] = true
+	}
+	for i in 1 ..< len(ui.nodes) {
+		if .Alive not_in ui.nodes[i].flags do continue
+		mark(&m, &ui.nodes[i].style)
+		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style)
+	}
+	for _, &s in ui.anim_base do mark(&m, &s)
+	pool_sweep(&p.filters, m.filters, ui.allocator)
+	pool_sweep(&p.transforms, m.transforms, ui.allocator)
+	pool_sweep(&p.shadows, m.shadows, ui.allocator)
+	pool_sweep(&p.border_images, m.border_images, ui.allocator)
+	pool_sweep(&p.decorations, m.decorations, ui.allocator)
+	pool_sweep(&p.radii, m.radii, ui.allocator)
+	pool_sweep(&p.positions, m.positions, ui.allocator)
+}
+
+// Records in use in the UI's pools (garbage not swept yet included), for
+// tests of their bounds.
+pool_records :: proc(ui: ^UI) -> int {
+	p := &ui.pools
+	return pool_live(&p.filters) + pool_live(&p.transforms) + pool_live(&p.shadows) + pool_live(&p.border_images) +
+		pool_live(&p.decorations) + pool_live(&p.radii) + pool_live(&p.positions)
+}
+
+// --- Reading and writing a style's records ---
+// The pointers stay valid until the next record is interned.
+
+@(private)
+style_filter :: #force_inline proc(ui: ^UI, ref: Filter_Ref) -> ^raster.Filters {
+	return &ui.pools.filters.items[ref]
+}
+
+@(private)
+style_transform :: #force_inline proc(ui: ^UI, s: ^Style) -> ^Transform {
+	return &ui.pools.transforms.items[s.transform]
+}
+
+@(private)
+style_shadows :: #force_inline proc(ui: ^UI, ref: Shadow_Ref) -> []Shadow {
+	l := &ui.pools.shadows.items[ref]
+	return l.items[:l.count]
+}
+
+@(private)
+style_border_image :: #force_inline proc(ui: ^UI, s: ^Style) -> ^Border_Image_Sizes {
+	return &ui.pools.border_images.items[s.border_image_sizes]
+}
+
+@(private)
+style_radius :: #force_inline proc(ui: ^UI, s: ^Style) -> ^[4]Length_Pair {
+	return &ui.pools.radii.items[s.radius]
+}
+
+@(private)
+intern_filters :: proc(ui: ^UI, f: raster.Filters) -> Filter_Ref {
+	f := f
+	v: raster.Filters
+	v.count = f.count
+	copy(v.ops[:f.count], f.ops[:f.count]) // what lies past the count does not count
+	return Filter_Ref(pool_intern(&ui.pools.filters, &v, ui.allocator))
+}
+
+@(private)
+intern_transform :: proc(ui: ^UI, t: Transform) -> Transform_Ref {
+	t := t
+	v := t
+	v.list = {}
+	v.list.count = t.list.count
+	copy(v.list.ops[:t.list.count], t.list.ops[:t.list.count])
+	return Transform_Ref(pool_intern(&ui.pools.transforms, &v, ui.allocator))
+}
+
+@(private)
+intern_shadows :: proc(ui: ^UI, l: Shadow_List) -> Shadow_Ref {
+	l := l
+	v: Shadow_List
+	v.count = l.count
+	copy(v.items[:l.count], l.items[:l.count])
+	return Shadow_Ref(pool_intern(&ui.pools.shadows, &v, ui.allocator))
+}
+
+@(private)
+intern_border_image :: proc(ui: ^UI, b: Border_Image_Sizes) -> Border_Image_Ref {
+	v := b
+	return Border_Image_Ref(pool_intern(&ui.pools.border_images, &v, ui.allocator))
+}
+
+@(private)
+intern_decorations :: proc(ui: ^UI, l: Decoration_List) -> Decoration_Ref {
+	l := l
+	v: Decoration_List
+	v.count = l.count
+	copy(v.items[:l.count], l.items[:l.count])
+	return Decoration_Ref(pool_intern(&ui.pools.decorations, &v, ui.allocator))
+}
+
+@(private)
+intern_radius :: proc(ui: ^UI, r: [4]Length_Pair) -> Radius_Ref {
+	v := r
+	return Radius_Ref(pool_intern(&ui.pools.radii, &v, ui.allocator))
+}
+
+@(private)
+intern_position :: proc(ui: ^UI, o: [2]Bg_Offset) -> Position_Ref {
+	v := o
+	return Position_Ref(pool_intern(&ui.pools.positions, &v, ui.allocator))
+}

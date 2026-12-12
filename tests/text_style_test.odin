@@ -78,9 +78,9 @@ text_decorations_propagate_in_flow :: proc(t: ^testing.T) {
 	sk.add(ui, outer, sk.text("Away", id = "away"))
 	sk.update(ui)
 	testing.expect_value(t, len(sk.style_errors(ui)), 0)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "in")).decoration_count, 1)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "strike")).decoration_count, 2)
-	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "away")).decoration_count, 0) // out of flow
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "in")).decorations.count, 1)
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "strike")).decorations.count, 2)
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "away")).decorations.count, 0) // out of flow
 	canvas := sk.render(ui)
 	defer raster.destroy_canvas(&canvas)
 	// Rows of a node's box holding a long run of one color.

@@ -574,9 +574,9 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 			st.changed = true
 		}
 	}
-	same := same_layout(&gn.style, ps)
+	same := same_layout(ui, &gn.style, ps)
 	if !same do st.changed = true
-	if !same_ink(&gn.style, ps) do ink_moved(ui, g)
+	if !same_ink(ui, &gn.style, ps) do ink_moved(ui, g)
 	used_padding, used_margin := gn.style.padding, gn.style.margin
 	gn.style = ps^
 	if same do keep_used_edges(&gn.style, used_padding, used_margin)
