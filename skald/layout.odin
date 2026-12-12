@@ -147,7 +147,6 @@ layout_passes :: proc(ui: ^UI) {
 			was[k] = ui.nodes[k].rect
 			ui.nodes[k].rect = ui.nodes[k].box
 		}
-		if len(ui.lines) > 2 * ui.lines_kept + 4096 do lines_compact(ui)
 	}
 	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 	measure(ui, r, 0)
@@ -169,6 +168,10 @@ layout_passes :: proc(ui: ^UI) {
 			if p := ui.nodes[i].parent; p != 0 do lay_set(ui, p, {.Ink})
 		}
 		ink_refresh(ui, r, was)
+		// The store stays within an eighth (and 1024 lines) of what the
+		// nodes hold: compacting copies the held lines, at most once per
+		// eighth appended.
+		if len(ui.lines) > ui.lines_kept + ui.lines_kept / 8 + 1024 do lines_compact(ui)
 	}
 	ui.lay_epoch += 1
 }

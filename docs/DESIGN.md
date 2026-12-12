@@ -649,11 +649,13 @@ content box, then content distribution places the tracks and
 
 Text layout (`wrap.odin`) breaks each text, button and textarea into lines
 (`ui.lines`; a text wrapped again appends its new lines, and the store is
-compacted once it holds twice what the nodes use) at kb_text_shape's
-Unicode line break opportunities (`line_breaks`, tailored as Chromium: no
-break after a slash before a letter); min-content measures between the
-same opportunities. Paint, hit testing, selections, carets and the IME read
-those same lines, so they never disagree. A text keeps its lines while its
+compacted once it holds an eighth, and 1024 lines, more than the nodes use)
+at kb_text_shape's Unicode line break opportunities (`line_breaks`,
+tailored as Chromium: no break after a slash before a letter); min-content
+measures between the same opportunities. Paint, hit testing, selections,
+carets and the IME read those same lines, so they never disagree; paint
+leaves out the lines wholly above or below what shows (a long textarea's).
+A text keeps its lines while its
 text, style and width stand; a long one (2 KB and more) keeps a copy of
 what it was wrapped from, so an edit rewraps only the paragraphs it touched
 and moves the lines after them. The fallback faces a text uses (they grow

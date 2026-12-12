@@ -1001,9 +1001,18 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	off := label_offset(ui, i)
 	left, room := c.x + off, c.w - off
 	runs := node_runs(ui, i)
+	// A textarea's lines wholly above or below what shows paint nothing that
+	// shows (its text scrolls inside its box): they are left out, with room
+	// for glyphs taller than the line box and for text shadows. Vertical
+	// text lays its lines out in a frame of its own.
+	view, shown := paint_visible(ui)
+	cull := shown && ui.nodes[i].kind == .Textarea && !vertical_text(ui, i)
+	reach := 2 * line_h + s.font_size
+	for sh in s.text_shadows[:s.text_shadow_count] do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
 	// All lines' shadows first: they paint under all of the text.
 	for pass in (0 if s.text_shadow_count > 0 else 1) ..< 2 {
 		for l, k in lines {
+			if cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h) do continue
 			// More text follows line-clamp's last line: it ends in "…"
 			// (after its hanging spaces, as Chromium; within its room,
 			// placed as the line was). With text-overflow, a line wider
