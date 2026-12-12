@@ -19,7 +19,7 @@ kb_new :: proc(font: []byte) -> ^kbts.shape_context {
 
 @(private)
 kb_free :: proc(ctx: ^kbts.shape_context) {
-	kbts.DestroyShapeContext(ctx)
+	if ctx != nil do kbts.DestroyShapeContext(ctx)
 }
 
 // Shapes `text` (one direction: right to left when `rtl`; glyphs come in

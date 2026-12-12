@@ -197,6 +197,16 @@ shaper_init :: proc(face: ^Font_Face) -> bool {
 	return face.shaper != nil
 }
 
+// The shaper of a face loaded lazily (bundled fonts): made at first shaping.
+@(private)
+shaper_of :: proc(face: ^Font_Face) -> ^kbts.shape_context {
+	if face.shaper == nil {
+		ok := shaper_init(face)
+		assert(ok, "skald: the text shaper cannot read a bundled font")
+	}
+	return face.shaper
+}
+
 @(private)
 shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
 	delete(key.text, ui.allocator)
@@ -494,7 +504,7 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 	runs := make([dynamic][2]int, context.temp_allocator)
 	if !rtl && len(sub) > ui.fonts.segment_bytes {
 		for at := 0; at < len(sub); {
-			end := shape_segment_end(run_face.shaper, sub, at, ui.fonts.segment_bytes, features)
+			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features)
 			if end < len(sub) do ui.fonts.shape_cuts += 1
 			shape_segment(face, run_face, sub[at:end], base + at, features, false, glyphs, &runs)
 			at = end
@@ -529,7 +539,7 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
 	for _, off in sub do append(&starts, i32(base + off))
 	k := run_face.em_scale / face.em_scale
-	ctx := run_face.shaper
+	ctx := shaper_of(run_face)
 	kb_shape(ctx, sub, features, rtl)
 	run: kbts.run
 	for kb_run(ctx, &run) {

@@ -265,9 +265,9 @@ fonts_init :: proc(ui: ^UI) {
 	append(&f.lists, Font_List{count = 1}) // the initial font-family: Inter
 	f.feature_lists = make([dynamic]Feature_List, ui.allocator)
 	append(&f.feature_lists, Feature_List{})
-	ok := add_face(ui, "Inter", inter_regular, 400, false, false) == ""
-	ok &&= add_face(ui, "Inter", inter_semibold, 600, false, false) == ""
-	ok &&= add_face(ui, "Inter", inter_bold, 700, false, false) == ""
+	ok := add_face(ui, "Inter", inter_regular, 400, false, false, lazy_shaper = true) == ""
+	ok &&= add_face(ui, "Inter", inter_semibold, 600, false, false, lazy_shaper = true) == ""
+	ok &&= add_face(ui, "Inter", inter_bold, 700, false, false, lazy_shaper = true) == ""
 	assert(ok, "skald: bundled fonts failed to load")
 }
 
@@ -308,8 +308,8 @@ fonts_destroy :: proc(ui: ^UI) {
 }
 
 @(private)
-add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100) -> (err: string) {
-	face, load_err := load_face(data, weight, italic, owned, stretch, ui.allocator)
+add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, lazy_shaper := false) -> (err: string) {
+	face, load_err := load_face(data, weight, italic, owned, stretch, ui.allocator, lazy_shaper)
 	if load_err != "" do return load_err
 	face_index := register_face(ui, face)
 	if face_index < 0 {
@@ -335,7 +335,7 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, own
 // bitmaps. A font that does not load gives `err` (temp-allocated), the face
 // owning nothing.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator) -> (face: Font_Face, err: string) {
+load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false) -> (face: Font_Face, err: string) {
 	s, parse_err := sfnt_parse(data)
 	if parse_err != "" do return face, parse_err
 	face = Font_Face {
@@ -384,7 +384,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 	line_metrics(&face, s.start)
 	face.space = face_advance(&face, face_glyph(&face, ' '))
 	if face.hvar != nil do face.space += int(math.round(hvar_advance_delta(face.hvar, face_glyph(&face, ' '), face.coords)))
-	if !shaper_init(&face) {
+	if !lazy_shaper && !shaper_init(&face) {
 		delete(face.coords, allocator)
 		return face, "the text shaper cannot read the font"
 	}

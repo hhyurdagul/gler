@@ -193,15 +193,10 @@ bold_variant :: proc(ui: ^UI, regular: int) -> int {
 	base := ui.fonts.faces[regular]
 	if (base.kind != .Cff && base.kind != .Variable) || base.coords == nil do return regular
 	v := base
-	v.owned, v.weight = false, 700
+	v.owned, v.weight, v.shaper = false, 700, nil // shaper: made at first use
 	v.coords = variation_coords(base.data, base.start, 700, base.stretch, ui.allocator)
-	if !shaper_init(&v) {
-		delete(v.coords, ui.allocator)
-		return regular
-	}
 	if index := register_face(ui, v); index >= 0 do return index
 	delete(v.coords, ui.allocator)
-	kb_free(v.shaper)
 	return regular
 }
 

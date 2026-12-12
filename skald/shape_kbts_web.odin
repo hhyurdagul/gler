@@ -41,7 +41,7 @@ kb_new :: proc(font: []byte) -> ^kbts.shape_context {
 
 @(private)
 kb_free :: proc(ctx: ^kbts.shape_context) {
-	DestroyShapeContext(ctx)
+	if ctx != nil do DestroyShapeContext(ctx)
 }
 
 @(private)
