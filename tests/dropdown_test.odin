@@ -122,6 +122,36 @@ dropdown_popup_follows_a_scrolled_anchor :: proc(t: ^testing.T) {
 	testing.expect_value(t, got[0], got[1])
 }
 
+// Under a vertical root the layout runs in logical axes: the open popup and
+// a tooltip still fit the window (a tall, narrow one, so swapped axes show).
+@(test)
+overlays_fit_the_window_under_a_vertical_root :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { writing-mode: vertical-rl }
+.options { max-height: 1000px }
+`, {200, 500})
+	defer sk.destroy(ui)
+	many := []string{"One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve"}
+	sk.mount(ui, sk.col(children = {sk.dropdown(many, id = "lang"), sk.button("Tip", Msg.Inc, id = "tip", tooltip = "A tooltip with a fairly long text in it")}))
+	sk.update(ui)
+	lang := sk.find(ui, "lang")
+	testing.expect_value(t, sk.click(ui, lang), sk.Click_Result.Clicked)
+	sk.update(ui)
+	inside :: proc(t: ^testing.T, r: sk.Rect, what: string) {
+		testing.expectf(t, r.x >= 0 && r.y >= 0 && r.x + r.w <= 200.5 && r.y + r.h <= 500.5, "%s outside the 200x500 window: %v", what, r)
+	}
+	inside(t, sk.rect(ui, sk.children(ui, lang)[0]), "popup")
+	sk.key_down(ui, .Escape)
+	tip := sk.find(ui, "tip")
+	r := sk.rect(ui, tip)
+	sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	tip_node, shown := tooltip_node(ui)
+	testing.expect(t, shown)
+	if shown do inside(t, sk.rect(ui, tip_node), "tooltip")
+}
+
 @(private = "file")
 highlighted :: proc(ui: ^sk.UI) -> string {
 	nodes, _ := sk.select(ui, "option.highlight")

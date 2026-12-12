@@ -183,14 +183,15 @@ place_popup :: proc(ui: ^UI, p: u32, axis: int) {
 popup_span :: proc(ui: ^UI, p: u32, axis: int, dr: Rect) -> (pos, size: f32) {
 	fit := ui.nodes[p].fit
 	s := &ui.nodes[p].style
+	win := layout_window(ui)
 	if axis == 0 {
-		w := min(max(fit.x, dr.w), ui.size.x)
-		return clamp(dr.x, 0, max(0, ui.size.x - w)), w
+		w := min(max(fit.x, dr.w), win.x)
+		return clamp(dr.x, 0, max(0, win.x - w)), w
 	}
 	h := fit.y
-	if v, ok := resolve(s.max_height, ui.size.y); ok do h = min(h, v)
+	if v, ok := resolve(s.max_height, win.y); ok do h = min(h, v)
 	below := dr.y + dr.h + POPUP_GAP
-	room_below := ui.size.y - below
+	room_below := win.y - below
 	room_above := dr.y - POPUP_GAP
 	if h <= room_below || room_below >= room_above do return below, max(min(h, room_below), 0)
 	h = min(h, room_above)

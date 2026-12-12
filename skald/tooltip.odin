@@ -108,13 +108,14 @@ place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 @(private)
 tooltip_span :: proc(ui: ^UI, t: u32, axis: int, anchor: Rect) -> (pos, size: f32) {
 	s := &ui.nodes[t].style
+	win := layout_window(ui)
 	size = ui.nodes[t].fit[axis]
-	if v, ok := box_size(s, max_prop(s, axis), axis, ui.size[axis]); ok do size = min(size, v)
-	size = min(size, ui.size[axis])
+	if v, ok := box_size(s, max_prop(s, axis), axis, win[axis]); ok do size = min(size, v)
+	size = min(size, win[axis])
 	if axis == 0 {
-		return clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, ui.size.x - size - TOOLTIP_GAP)), size
+		return clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, win.x - size - TOOLTIP_GAP)), size
 	}
 	below := anchor.y + anchor.h + TOOLTIP_GAP
-	if below + size > ui.size.y && anchor.y - TOOLTIP_GAP - size >= 0 do return anchor.y - TOOLTIP_GAP - size, size
+	if below + size > win.y && anchor.y - TOOLTIP_GAP - size >= 0 do return anchor.y - TOOLTIP_GAP - size, size
 	return below, size
 }
