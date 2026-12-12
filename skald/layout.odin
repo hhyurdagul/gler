@@ -208,6 +208,14 @@ resolve_pct_edges :: proc(s: ^Style, cb: f32) {
 	}
 }
 
+// A restyle that lays out the same keeps layout's used paddings and margins
+// (percentages resolved): the fresh style holds only their px part.
+@(private)
+keep_used_edges :: proc(s: ^Style, padding, margin: [4]f32) {
+	if s.padding_pct == {} && s.margin_pct == {} do return
+	s.padding, s.margin = padding, margin
+}
+
 // A container's in-flow order: by `order`, then tree order.
 @(private)
 ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {

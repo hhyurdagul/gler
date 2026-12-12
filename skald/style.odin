@@ -2176,14 +2176,17 @@ apply_value :: proc(s: ^Style, prop: Prop, v: Value, parent, initial: ^Style) {
 	case .Flex_Grow:                  s.flex_grow = v.(f32)
 	case .Flex_Shrink:                s.flex_shrink = v.(f32)
 	case .Flex_Basis:                 s.flex_basis = len_value(v, fs)
-	case .Padding_Top:                s.padding[0], s.padding_pct[0], _ = edge(v, fs)
-	case .Padding_Right:              s.padding[1], s.padding_pct[1], _ = edge(v, fs)
-	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _ = edge(v, fs)
-	case .Padding_Left:               s.padding[3], s.padding_pct[3], _ = edge(v, fs)
-	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0] = edge(v, fs)
-	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1] = edge(v, fs)
-	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2] = edge(v, fs)
-	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3] = edge(v, fs)
+	// The px part goes to `edge_fixed` too: layout overwrites `padding` and
+	// `margin` with the used values (percentages resolved), `edge_fixed`
+	// keeps the computed one that comparisons and animations read.
+	case .Padding_Top:                s.padding[0], s.padding_pct[0], _ = edge(v, fs); s.edge_fixed[0][0] = s.padding[0]
+	case .Padding_Right:              s.padding[1], s.padding_pct[1], _ = edge(v, fs); s.edge_fixed[0][1] = s.padding[1]
+	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _ = edge(v, fs); s.edge_fixed[0][2] = s.padding[2]
+	case .Padding_Left:               s.padding[3], s.padding_pct[3], _ = edge(v, fs); s.edge_fixed[0][3] = s.padding[3]
+	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0] = edge(v, fs); s.edge_fixed[1][0] = s.margin[0]
+	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1] = edge(v, fs); s.edge_fixed[1][1] = s.margin[1]
+	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2] = edge(v, fs); s.edge_fixed[1][2] = s.margin[2]
+	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3] = edge(v, fs); s.edge_fixed[1][3] = s.margin[3]
 	case .Row_Gap:                    s.gap[0] = px(v, fs)
 	case .Column_Gap:                 s.gap[1] = px(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
@@ -2420,14 +2423,14 @@ copy_prop :: proc(dst, src: ^Style, prop: Prop) {
 	case .Flex_Grow:                  dst.flex_grow = src.flex_grow
 	case .Flex_Shrink:                dst.flex_shrink = src.flex_shrink
 	case .Flex_Basis:                 dst.flex_basis = src.flex_basis
-	case .Padding_Top:                dst.padding[0], dst.padding_pct[0] = src.edge_fixed[0][0], src.padding_pct[0]
-	case .Padding_Right:              dst.padding[1], dst.padding_pct[1] = src.edge_fixed[0][1], src.padding_pct[1]
-	case .Padding_Bottom:             dst.padding[2], dst.padding_pct[2] = src.edge_fixed[0][2], src.padding_pct[2]
-	case .Padding_Left:               dst.padding[3], dst.padding_pct[3] = src.edge_fixed[0][3], src.padding_pct[3]
-	case .Margin_Top:                 dst.margin[0], dst.margin_pct[0], dst.margin_auto[0] = src.edge_fixed[1][0], src.margin_pct[0], src.margin_auto[0]
-	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1] = src.edge_fixed[1][1], src.margin_pct[1], src.margin_auto[1]
-	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2] = src.edge_fixed[1][2], src.margin_pct[2], src.margin_auto[2]
-	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3] = src.edge_fixed[1][3], src.margin_pct[3], src.margin_auto[3]
+	case .Padding_Top:                dst.padding[0], dst.padding_pct[0], dst.edge_fixed[0][0] = src.edge_fixed[0][0], src.padding_pct[0], src.edge_fixed[0][0]
+	case .Padding_Right:              dst.padding[1], dst.padding_pct[1], dst.edge_fixed[0][1] = src.edge_fixed[0][1], src.padding_pct[1], src.edge_fixed[0][1]
+	case .Padding_Bottom:             dst.padding[2], dst.padding_pct[2], dst.edge_fixed[0][2] = src.edge_fixed[0][2], src.padding_pct[2], src.edge_fixed[0][2]
+	case .Padding_Left:               dst.padding[3], dst.padding_pct[3], dst.edge_fixed[0][3] = src.edge_fixed[0][3], src.padding_pct[3], src.edge_fixed[0][3]
+	case .Margin_Top:                 dst.margin[0], dst.margin_pct[0], dst.margin_auto[0], dst.edge_fixed[1][0] = src.edge_fixed[1][0], src.margin_pct[0], src.margin_auto[0], src.edge_fixed[1][0]
+	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1], dst.edge_fixed[1][1] = src.edge_fixed[1][1], src.margin_pct[1], src.margin_auto[1], src.edge_fixed[1][1]
+	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2], dst.edge_fixed[1][2] = src.edge_fixed[1][2], src.margin_pct[2], src.margin_auto[2], src.edge_fixed[1][2]
+	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3], dst.edge_fixed[1][3] = src.edge_fixed[1][3], src.margin_pct[3], src.margin_auto[3], src.edge_fixed[1][3]
 	case .Row_Gap:                    dst.gap[0] = src.gap[0]
 	case .Column_Gap:                 dst.gap[1] = src.gap[1]
 	case .Align_Items:                dst.align_items = src.align_items

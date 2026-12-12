@@ -580,7 +580,9 @@ cycle to its length, as in CSS) and its duration plus delay is above 0.
 Changing the target mid-way starts over from what shows, with the full
 duration (CSS's reversal shortening is not done). Colors interpolate
 premultiplied; numbers and lengths interpolate when the units match
-(`auto` never does); `box-shadow` lists interpolate shadow by shadow when
+(`auto` never does), except paddings and margins, whose px and % parts
+interpolate apart (`20px` to `10%` passes through a mix of both, as `calc()`
+would); `box-shadow` lists interpolate shadow by shadow when
 they have the same count and the same `inset` ones (CSS pads the shorter
 list; Skald changes at once); other properties change at once. Children inherit the
 animated values. A node's first style, and `display: none` on the node or

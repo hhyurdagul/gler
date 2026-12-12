@@ -1079,8 +1079,9 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if !same_layout(&n.style, &style) {
 		ui.style_moved_layout = true
-	} else if !same_ink(&n.style, &style) {
-		ink_moved(ui, i)
+	} else {
+		keep_used_edges(&style, n.style.padding, n.style.margin)
+		if !same_ink(&n.style, &style) do ink_moved(ui, i)
 	}
 	n.style = style
 	stacking_sync(ui, i)
@@ -1201,7 +1202,7 @@ same_layout :: proc(a, b: ^Style) -> bool {
 		a.min_width == b.min_width && a.min_height == b.min_height &&
 		a.max_width == b.max_width && a.max_height == b.max_height &&
 		a.flex_basis == b.flex_basis && a.flex_grow == b.flex_grow && a.flex_shrink == b.flex_shrink &&
-		a.padding == b.padding && a.margin == b.margin && a.border_width == b.border_width && a.gap == b.gap &&
+		a.edge_fixed == b.edge_fixed && a.border_width == b.border_width && a.gap == b.gap &&
 		a.align_items == b.align_items && a.align_self == b.align_self && a.justify == b.justify &&
 		a.wrap == b.wrap && a.align_content == b.align_content &&
 		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&

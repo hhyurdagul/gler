@@ -642,14 +642,17 @@ anim_get4 :: proc(s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit, ok: bool
 	case .Max_Height:        return length(s.max_height)
 	case .Flex_Basis:        return length(s.flex_basis)
 	case .Line_Height:       return length(s.line_height)
-	case .Padding_Top:       return num(s.padding[0])
-	case .Padding_Right:     return num(s.padding[1])
-	case .Padding_Bottom:    return num(s.padding[2])
-	case .Padding_Left:      return num(s.padding[3])
-	case .Margin_Top:        return num(s.margin[0])
-	case .Margin_Right:      return num(s.margin[1])
-	case .Margin_Bottom:     return num(s.margin[2])
-	case .Margin_Left:       return num(s.margin[3])
+	// Computed paddings and margins: the px part and the percentage, which
+	// interpolate apart (a mix of both, as calc() would). `padding` and
+	// `margin` hold layout's used values.
+	case .Padding_Top:       return {s.edge_fixed[0][0], s.padding_pct[0], 0, 0}, .Px, true
+	case .Padding_Right:     return {s.edge_fixed[0][1], s.padding_pct[1], 0, 0}, .Px, true
+	case .Padding_Bottom:    return {s.edge_fixed[0][2], s.padding_pct[2], 0, 0}, .Px, true
+	case .Padding_Left:      return {s.edge_fixed[0][3], s.padding_pct[3], 0, 0}, .Px, true
+	case .Margin_Top:        return {s.edge_fixed[1][0], s.margin_pct[0], 0, 0}, .Px, true
+	case .Margin_Right:      return {s.edge_fixed[1][1], s.margin_pct[1], 0, 0}, .Px, true
+	case .Margin_Bottom:     return {s.edge_fixed[1][2], s.margin_pct[2], 0, 0}, .Px, true
+	case .Margin_Left:       return {s.edge_fixed[1][3], s.margin_pct[3], 0, 0}, .Px, true
 	case .Row_Gap:           return num(s.gap[0])
 	case .Column_Gap:        return num(s.gap[1])
 	case .Border_Top_Width:  return num(s.border_width[0])
@@ -707,14 +710,14 @@ anim_set4 :: proc(s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Max_Height:        s.max_height = {nn, unit}
 	case .Flex_Basis:        s.flex_basis = {nn, unit}
 	case .Line_Height:       s.line_height = {nn, unit}
-	case .Padding_Top:       s.padding[0] = nn
-	case .Padding_Right:     s.padding[1] = nn
-	case .Padding_Bottom:    s.padding[2] = nn
-	case .Padding_Left:      s.padding[3] = nn
-	case .Margin_Top:        s.margin[0] = x
-	case .Margin_Right:      s.margin[1] = x
-	case .Margin_Bottom:     s.margin[2] = x
-	case .Margin_Left:       s.margin[3] = x
+	case .Padding_Top:       s.padding[0], s.edge_fixed[0][0], s.padding_pct[0] = nn, nn, max(v[1], 0)
+	case .Padding_Right:     s.padding[1], s.edge_fixed[0][1], s.padding_pct[1] = nn, nn, max(v[1], 0)
+	case .Padding_Bottom:    s.padding[2], s.edge_fixed[0][2], s.padding_pct[2] = nn, nn, max(v[1], 0)
+	case .Padding_Left:      s.padding[3], s.edge_fixed[0][3], s.padding_pct[3] = nn, nn, max(v[1], 0)
+	case .Margin_Top:        s.margin[0], s.edge_fixed[1][0], s.margin_pct[0] = x, x, v[1]
+	case .Margin_Right:      s.margin[1], s.edge_fixed[1][1], s.margin_pct[1] = x, x, v[1]
+	case .Margin_Bottom:     s.margin[2], s.edge_fixed[1][2], s.margin_pct[2] = x, x, v[1]
+	case .Margin_Left:       s.margin[3], s.edge_fixed[1][3], s.margin_pct[3] = x, x, v[1]
 	case .Row_Gap:           s.gap[0] = nn
 	case .Column_Gap:        s.gap[1] = nn
 	case .Border_Top_Width:  s.border_width[0] = nn

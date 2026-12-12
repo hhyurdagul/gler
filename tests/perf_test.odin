@@ -80,3 +80,25 @@ perf_frames_keep_the_drawn_frame_across_a_skipped_one :: proc(t: ^testing.T) {
 	// #c's 40x40 px, and the pixel around it.
 	testing.expectf(t, p.drawn_px >= 40 * 40 && p.drawn_px <= 44 * 44, "drawn_px %d", p.drawn_px)
 }
+
+// A hover that only recolors a box with percentage paddings and margins
+// lays nothing out again and starts no transition: layout's resolved
+// values are not compared with the computed ones (IMP-26).
+@(test)
+perf_percent_edges_restyle_without_layout :: proc(t: ^testing.T) {
+	ui := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf reset\nmove 40 40\nexpect #a:hover\n"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "perf.css", `
+#a { width: 40px; height: 40px; padding: 10% 5px; margin: 5% 4px; background: red; transition: all 1s }
+#a:hover { background: blue }
+`)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect_value(t, ui.perf.stages[.Layout].calls, 0)
+	a := sk.find(ui, "a")
+	// background-color only: no padding or margin transition from the used
+	// 20px to the computed 0px.
+	testing.expect_value(t, sk.transitions_running(ui, a), 1)
+	testing.expect_value(t, sk.computed_style(ui, a).padding, [4]f32{20, 5, 20, 5})
+}

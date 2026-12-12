@@ -309,3 +309,34 @@ zero_duration_infinite_animation_ends_at_100_percent :: proc(t: ^testing.T) {
 	testing.expect_value(t, margin(ui, "b"), 3) // no fill: nothing
 	testing.expect_value(t, sk.animations_running(ui, sk.find(ui, "a")), 0)
 }
+
+// Percentage paddings and margins animate (a mix of px and %, as calc()
+// would), and layout keeps the animated value; `padding: inherit` follows
+// its parent's animation.
+@(test)
+keyframes_animate_percent_paddings :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { width: 200px; height: 200px; align-items: flex-start }
+@keyframes grow { from { padding-left: 0% } to { padding-left: 50% } }
+@keyframes mix { from { margin-left: 20px } to { margin-left: 10% } }
+#p { width: 200px; animation: grow 1s linear }
+#c { padding-left: inherit; height: 10px }
+#m { width: 10px; height: 10px; animation: mix 1s linear }
+`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "p", children = {sk.col(id = "c")}), sk.col(id = "m")}))
+	sk.update(ui)
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	p, c, m := sk.find(ui, "p"), sk.find(ui, "c"), sk.find(ui, "m")
+	// 25% of the 200px containing block.
+	testing.expect_value(t, sk.computed_style(ui, p).padding[3], 50)
+	// #c inherits 25%, of its own containing block (#p's content box: 150px).
+	testing.expect_value(t, sk.computed_style(ui, c).padding[3], 37.5)
+	// Halfway from 20px to 10% (20px): 10px + 5%.
+	testing.expect_value(t, sk.computed_style(ui, m).margin[3], 20)
+	sk.step_clock(ui, 250)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, p).padding[3], 75)
+	testing.expect_value(t, sk.computed_style(ui, m).margin[3], 20)
+}
