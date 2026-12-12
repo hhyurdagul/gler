@@ -18,6 +18,7 @@ Control :: struct {
 	backlog:     bool,             // the last turn ran out of its command budget with lines left
 	sock_dev:    u64,              // identity of the socket file this app bound (control_posix.odin),
 	sock_ino:    u64,              // so shutdown unlinks only that file
+	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
 }
 
 // What one peer can make the app hold or do (docs/DRIVING.md, "Limits").
@@ -78,13 +79,14 @@ line_fits :: proc(cl: ^Client, chunk: []u8) -> bool {
 @(private)
 control_process :: proc(ui: ^UI) -> bool {
 	ui.control.backlog = false
+	control_reap(ui) // a stalled client is dropped on time, not when the next socket event comes
 	ran := 0
 	for ci := 0; ci < len(ui.control.clients); ci += 1 {
 		was_full := len(ui.control.clients[ci].inbuf) >= MAX_INBUF
 		defer if ci < len(ui.control.clients) && was_full && len(ui.control.clients[ci].inbuf) < MAX_INBUF {
 			control_poke(ui) // reading this client resumes
 		}
-		for len(ui.pending) == 0 {
+		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
 			if c.closed || len(c.outbuf) > OUT_HIGH do break
 			if ran >= MAX_TURN {

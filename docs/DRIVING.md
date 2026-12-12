@@ -59,7 +59,10 @@ open no socket.
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
 with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
 listens at a fixed path instead; it refuses a path a live app already uses
-and a path that exists and is not a socket (the file is not touched).
+and a path that exists and is not a socket (the file is not touched). Only
+processes of the app's own user may connect (the server checks each
+connection's credentials), and `--control PATH` together with `--no-control`
+is a usage error.
 
 Limits, so one peer cannot make the app hold memory or stall: at most 32
 connections are open (more are closed at once); a command line is at most
@@ -67,8 +70,10 @@ connections are open (more are closed at once); a command line is at most
 at most 2 MiB of a client's unread commands are buffered (the rest waits in
 the kernel, holding the peer back); a client whose unsent replies pass 256 KiB
 gets no further command run until it reads them, is dropped when a reply
-would take them past 16 MiB, and when it takes no reply bytes for 30 s; and
-each turn of the app's loop runs at most 16 commands before the window gets
+would take them past 16 MiB, and when it takes no reply bytes for 30 s (also
+when the app is otherwise idle); and
+after `quit` no further command runs (not the rest of a file, not what a
+client sent behind it); each turn of the app's loop runs at most 16 commands before the window gets
 its turn (so a pipeline of thousands of commands cannot freeze it).
 
 A command is a line ending in a newline. A client that closes or stops
@@ -178,7 +183,9 @@ caused, so `diff` includes what the app changed in response.
 - `SEL` is a CSS selector (see `docs/CSS.md`): `#inc`, `button.ghost`,
   `"row > button:last-child"`. Commands use its first match in document
   order. Quote selectors with spaces, except for `tree`, `dump` and
-  `explain`, which take the rest of the line as the selector.
+  `explain`, which take the rest of the line as the selector. A command
+  name may be quoted too (`"tree" .row`). Numbers must be finite: `NaN` and
+  `Inf` are refused, as they could not be written back as JSON.
 - `SEL` can also be a node key as `tree`, diffs and labeled screenshots show
   it: `#item-2/button[0]` (the first button child of `#item-2`) or `window`.
   A key names exactly one node.
@@ -195,7 +202,7 @@ caused, so `diff` includes what the app changed in response.
 | `pick X Y` | `frame`, `key`, `node`, `cursor`; `cursor_image`, `cursor_hotspot` when an image cursor shows | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...; with `cursor: url(...)`, the image's source and hotspot, `cursor` being the fallback keyword) |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
 | `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center (where a CSS transform puts it); `click SEL` first scrolls SEL into view, as a person would |
-| `hover SEL` | `frame`, `result`, `diff` | Move the pointer to SEL's center (through any CSS transform) |
+| `hover SEL` | `frame`, `result`, `diff` | Move the pointer to the center of SEL's visible part (through any CSS transform), scrolling it into view first as `click` does; result `moved`, or `hidden` (nothing moved) when it has no visible box |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
 | `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button, clickable box or input), as from the keyboard (`:focus-visible`) |
@@ -211,7 +218,7 @@ caused, so `diff` includes what the app changed in response.
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
 | `css` | `sheets` | Stylesheet names and error counts |
-| `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file; replies with its errors |
+| `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window |
@@ -243,6 +250,14 @@ caused, so `diff` includes what the app changed in response.
 
 Disabled controls are exempt from `covered`, `small-target` and
 `low-contrast`, as in WCAG. Content scrolled out of view is not a problem.
+
+Boxes are checked where they are drawn: through CSS transforms (a
+`translate` out of the window is `off-window`, a `scale` that shrinks a
+button is `small-target`), and a `position: fixed` or `absolute` box is not
+excused by a scroll container it is only written in. A node with
+`visibility: hidden` is skipped (its visible children are not). `covered`
+also reports a node whose center lies under a scrollbar. The contrast of an
+empty input's placeholder uses its `::placeholder` color.
 While a dialog is open everything outside the topmost one (except the window
 title bar) is inert, so `check` audits the dialog only: the nodes behind it
 are neither reported as `covered` nor checked at all (close the dialog to

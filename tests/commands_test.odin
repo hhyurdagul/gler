@@ -3,6 +3,8 @@ package skald_tests
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+import "core:log"
+import "core:math"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
@@ -336,6 +338,17 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 		{"click \"#inc\n", 0, `check.txt:1: click "#inc: unclosed quote`},
 		{"check\ncheck --target 100 #inc\n", 0, "check.txt:2: check --target 100 #inc: 1 usability problem:\n  small-target: #inc is 39x31, smaller than 100x100"},
 		{"check --contrast 0\n", 0, `check.txt:1: check --contrast 0: usage: check [--target PX] [--contrast RATIO] [SEL]`},
+		// "NaN" and "Inf" parse as numbers, but no argument can be one (a reply with one is not JSON).
+		{"size NaN 100\n", 0, `check.txt:1: size NaN 100: usage: size W H (positive numbers)`},
+		{"size 100 -inf\n", 0, `check.txt:1: size 100 -inf: usage: size W H (positive numbers)`},
+		{"size 1e999 100\n", 0, `check.txt:1: size 1e999 100: usage: size W H (positive numbers)`},
+		{"click nan nan\n", 0, `check.txt:1: click nan nan: usage: click X Y | click SEL`},
+		{"check --target NaN\n", 0, `check.txt:1: check --target NaN: usage: check [--target PX] [--contrast RATIO] [SEL]`},
+		{"wheel 10 10 inf 4\n", 0, `check.txt:1: wheel 10 10 inf 4: usage: wheel X Y DX DY (DY > 0 scrolls down)`},
+		// A device is not a stylesheet (`/dev/zero` never ends).
+		{"css zero /dev/zero\n", 0, `check.txt:1: css zero /dev/zero: cannot read /dev/zero: not a regular file`},
+		// A quoted command name is the command; what follows it is its selector.
+		{"\"tree\" #zzz\n", 0, `check.txt:1: "tree" #zzz: no node matches '#zzz'`},
 	}
 	for c in cases {
 		ui := counter_ui({commands_name = "check.txt", commands = c.commands})
@@ -676,4 +689,267 @@ json_replies_replace_malformed_utf8 :: proc(t: ^testing.T) {
 	testing.expect_value(t, perr, json.Error.None)
 	// Each malformed byte is one U+FFFD; valid sequences pass through.
 	testing.expect(t, strings.contains(string(data), "bad \ufffd\ufffd( ok \u00e9 \U0001F600 \ufffd\ufffd\ufffd"), string(data))
+}
+
+// Temp memory the calling thread holds (0 where the temp allocator is not the default one).
+@(private = "file")
+temp_used :: proc() -> uint {
+	if context.temp_allocator.procedure != runtime.default_temp_allocator_proc do return 0
+	return (^runtime.Default_Temp_Allocator)(context.temp_allocator.data).arena.total_used
+}
+
+// An app that serves commands and never has an event for its handler never
+// reaches the caller's `free_all`: `wait` (and a commands file, one command
+// at a time) must give the temp memory back by themselves.
+@(test)
+serving_commands_does_not_pile_up_temp_memory :: proc(t: ^testing.T) {
+	if context.temp_allocator.procedure != runtime.default_temp_allocator_proc {
+		log.warn("the temp allocator is not the default one; this test did NOT run")
+		return
+	}
+	LIMIT :: 256 * 1024
+	free_all(context.temp_allocator)
+
+	// A commands file: 300 `dump`s, replies printed (quiet: discarded) one by one.
+	file := counter_ui({commands = strings.repeat("dump\n", 300, context.temp_allocator)})
+	free_all(context.temp_allocator)
+	before := temp_used()
+	for sk.wait(file) do _ = sk.poll(file)
+	grew := temp_used() - before
+	testing.expectf(t, grew < LIMIT, "a commands file left %d bytes of temp memory", grew)
+	sk.destroy(file)
+
+	// A control client asking for 300 `dump`s, one after the other.
+	path := fmt.tprintf("/tmp/skald-temp-%d.sock", posix.getpid())
+	ui := counter_ui({control = path})
+	defer sk.destroy(ui)
+	requests := make([]string, 301, context.temp_allocator)
+	for i in 0 ..< 300 do requests[i] = "dump"
+	requests[300] = "quit"
+	client := Socket_Client{path = path, requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	before = temp_used() // (the client's requests and path live in temp memory: no free_all now)
+	for sk.wait(ui) do _ = sk.poll(ui)
+	grew = temp_used() - before
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, len(client.replies), 301)
+	testing.expectf(t, grew < LIMIT, "serving a control client left %d bytes of temp memory", grew)
+}
+
+// After `quit` nothing more runs: not the file's later lines, not the
+// commands a client had already sent behind it.
+@(test)
+commands_after_quit_do_not_run :: proc(t: ^testing.T) {
+	ui := counter_ui({commands_name = "quit.txt", commands = "click #inc\nquit\nexpect #missing\nclick #inc\n"})
+	defer sk.destroy(ui)
+	testing.expect_value(t, counter_loop(ui), 1)
+	testing.expect_value(t, sk.run_failure(ui), "")
+
+	path := fmt.tprintf("/tmp/skald-quit-%d.sock", posix.getpid())
+	served := counter_ui({control = path})
+	defer sk.destroy(served)
+	p := Pipeline{path = path, lines = "quit\nclick #inc\n"}
+	th := thread.create_and_start_with_poly_data(&p, run_pipeline)
+	testing.expect_value(t, counter_loop(served), 0)
+	thread.join(th)
+	thread.destroy(th)
+}
+
+@(private = "file")
+Pipeline :: struct {
+	path:  string,
+	lines: string, // sent at once; the reply is not waited for
+}
+
+@(private = "file")
+run_pipeline :: proc(p: ^Pipeline) {
+	fd := connect_socket(p.path)
+	if fd < 0 do return
+	defer posix.close(fd)
+	timeout := posix.timeval{tv_sec = 5}
+	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	posix.send(fd, raw_data(p.lines), c.size_t(len(p.lines)), {.NOSIGNAL})
+	buf: [4096]u8
+	for posix.recv(fd, raw_data(buf[:]), len(buf), {}) > 0 {}
+}
+
+// The events `update` raised are not handed out once the app asked to quit.
+@(test)
+wait_hands_out_no_events_after_request_quit :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.button("Go", Msg.Inc, id = "go")}))
+	testing.expect_value(t, sk.click(ui, sk.find(ui, "go")), sk.Click_Result.Clicked)
+	sk.request_quit(ui)
+	testing.expect(t, !sk.wait(ui))
+	testing.expect_value(t, len(ui.batch), 0) // nothing was handed out
+}
+
+// `choose` for an option whose item is gone says so (it used to name node 0,
+// which has no key: endless recursion).
+@(test)
+choose_names_an_item_that_is_gone :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "gone.txt", commands = "choose #size Large\n"})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.radio_group({"Small", "Large"}, id = "size")}))
+	sk.remove(ui, sk.children(ui, sk.find(ui, "size"))[1])
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), `gone.txt:1: choose #size Large: #size has no item for "Large"`)
+}
+
+// `hover` goes where `click` goes: a hidden node is not hovered, and `tree`
+// prints a node once however many of its ancestors match too.
+@(test)
+hover_skips_hidden_nodes_and_tree_prints_nested_matches_once :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-nested-%d.sock", posix.getpid())
+	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, control = path})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "x.css", `.gone { display: none }`)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "outer", class = "n", children = {sk.col(id = "inner", class = "n", children = {sk.text("deep", id = "leaf")})}),
+		sk.button("x", Msg.Inc, id = "hid", class = "gone"),
+	}))
+	client := Socket_Client {
+		path = path,
+		requests = {`"tree" .n`, `tree .n`, `hover #hid`, `hover #leaf`, `quit`},
+		replies = make([dynamic]string, runtime.heap_allocator()),
+	}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	for sk.wait(ui) do _ = sk.poll(ui)
+	thread.join(th)
+	thread.destroy(th)
+	r := client.replies[:]
+	testing.expect_value(t, len(r), 5)
+	if len(r) != 5 do return
+	for tree in r[:2] {
+		testing.expectf(t, strings.count(tree, "col #outer") == 1 && strings.count(tree, "col #inner") == 1 && strings.count(tree, "text #leaf") == 1, "got %s", tree)
+	}
+	testing.expectf(t, strings.contains(r[2], `"result":"hidden"`), "got %s", r[2])
+	testing.expectf(t, strings.contains(r[3], `"result":"moved"`), "got %s", r[3])
+}
+
+// `up X Y` moves the pointer there before it releases, as documented: a
+// drag's last position comes from that move (a recorded drag is `down` and
+// `up` only).
+@(private = "file")
+slider_ui :: proc(commands: string, name: string) -> ^sk.UI {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = name, commands = commands})
+	sk.add_stylesheet(ui, "slider.css", `#root { align-items: flex-start; padding: 20px } #vol { width: 200px; height: 30px }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.slider(0, id = "vol")}))
+	return ui
+}
+
+@(test)
+up_command_moves_the_pointer_first :: proc(t: ^testing.T) {
+	ui := slider_ui("down 30 30\nup 170 30\n", "drag.txt")
+	defer sk.destroy(ui)
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	v := sk.slider_value(ui, sk.find(ui, "vol"))
+	testing.expectf(t, v > 60 && v < 90, "the slider is at %v, not where the drag ended", v)
+}
+
+@(test)
+screenshot_names_with_a_colon_stay_in_the_out_dir :: proc(t: ^testing.T) {
+	dir := fmt.tprintf("/tmp/skald-colon-%d", posix.getpid())
+	defer os.remove_all(dir)
+	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot ab:c\n"})
+	defer sk.destroy(ui)
+	counter_loop(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect(t, os.exists(fmt.tprintf("%s/ab:c.png", dir)))
+}
+
+// Every string of a snapshot belongs to the allocator it was taken with:
+// freeing them all is a valid thing to do (a static "window" or action name
+// was a bad free).
+@(test)
+snapshot_strings_are_the_callers_to_free :: proc(t: ^testing.T) {
+	ui := counter_ui({})
+	defer sk.destroy(ui)
+	snap := sk.take_snapshot(ui)
+	for n in snap {
+		delete(n.key)
+		for c in n.classes do delete(c)
+		delete(n.classes)
+		delete(n.text)
+		delete(n.placeholder)
+		delete(n.tooltip)
+		delete(n.action)
+		delete(n.info)
+		delete(n.caret)
+	}
+	delete(snap)
+}
+
+// `explain` looks at the cascade; it does not run one.
+@(test)
+explain_leaves_the_cascade_counters_alone :: proc(t: ^testing.T) {
+	ui := new_ui(`#b { color: red }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.text("x", id = "b")}))
+	sk.update(ui)
+	cascades := ui.cascades
+	text := sk.explain(ui, sk.find(ui, "b"), context.temp_allocator)
+	testing.expect(t, strings.contains(text, "color"))
+	testing.expect_value(t, ui.cascades, cascades)
+}
+
+// A window size that is not positive and finite is no size (a minimized window
+// reports 0x0): the layout keeps the last one.
+@(test)
+window_size_ignores_sizes_a_window_cannot_have :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	for bad in ([][2]f32{{0, 0}, {-5, 100}, {100, 0}, {math.nan_f32(), 100}, {100, math.inf_f32(1)}}) {
+		sk.set_window_size(ui, bad)
+		testing.expect_value(t, sk.window_size(ui), [2]f32{400, 300})
+	}
+	sk.set_window_size(ui, {320, 240})
+	testing.expect_value(t, sk.window_size(ui), [2]f32{320, 240})
+}
+
+@(private = "file")
+Staller :: struct {
+	path:   string,
+	closed: bool, // the app dropped the client that took no replies
+}
+
+// Asks for far more replies than the socket holds, then reads nothing.
+@(private = "file")
+run_staller :: proc(s: ^Staller) {
+	defer send_quit(s.path)
+	fd := connect_socket(s.path)
+	if fd < 0 do return
+	defer posix.close(fd)
+	req := strings.repeat("tree\n", 3000, context.temp_allocator)
+	posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
+	time.sleep(700 * time.Millisecond) // many times the app's stall limit below
+	s.closed = peer_closed(fd)
+}
+
+// A client that takes no replies is dropped on time even when the app is
+// otherwise idle (it used to hold its slot until some other socket event).
+@(test)
+idle_app_drops_a_client_that_reads_nothing :: proc(t: ^testing.T) {
+	dir := socket_test_dir("stall")
+	defer os.remove_all(dir)
+	ui := counter_ui({control = fmt.tprintf("%s/app.sock", dir)})
+	defer sk.destroy(ui)
+	ui.control.stall_ms = 100
+	s := Staller{path = ui.control.path}
+	th := thread.create_and_start_with_poly_data(&s, run_staller)
+	counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect(t, s.closed, "the app kept a client that never read its replies")
 }

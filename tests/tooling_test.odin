@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
+import "core:unicode/utf8"
 import "core:testing"
 import sk "../skald"
 
@@ -141,6 +142,8 @@ tool_args_unknown_and_conflicting :: proc(t: ^testing.T) {
 		{"--headless", "--no-control"},
 		{"run", "--no-control"},
 		{"run", "--control", "/tmp/z.sock"},
+		{"--control", "/tmp/z.sock", "--no-control"}, // opened anyway before: the two options contradict
+		{"--no-control", "--control", "/tmp/z.sock"},
 	}
 	for args in cases {
 		cfg: sk.Config
@@ -309,4 +312,54 @@ unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
 	defer sk.disconnect(&conn)
 	_, rerr := sk.round_trip(&conn, "tree", 150)
 	testing.expect(t, strings.contains(rerr, "no reply within"), rerr)
+}
+
+// One command is one line, whatever the arguments hold: a line break in an
+// argument must not start a second command on the socket.
+@(test)
+ctl_command_line_is_one_line :: proc(t: ^testing.T) {
+	testing.expect_value(t, sk.command_line({"click", "#inc"}), "click #inc")
+	testing.expect_value(t, sk.command_line({"click", "#a b"}), `click "#a b"`)
+	testing.expect_value(t, sk.command_line({"type", "line one\nquit"}), `type "line one\nquit"`)
+	testing.expect_value(t, sk.command_line({"type", `say "hi"`}), `type "say \"hi\""`)
+	testing.expect_value(t, sk.command_line({"type", ""}), `type ""`)
+	testing.expect_value(t, sk.command_line({"tr\nee"}), `"tr\nee"`)
+	// The commands that take the rest of the line as one text: no quotes.
+	testing.expect_value(t, sk.command_line({"tree", "col > button"}), "tree col > button")
+	testing.expect_value(t, sk.command_line({"tree", "col\nbutton"}), "tree col button")
+	testing.expect_value(t, sk.command_line({"matches", "(min-width: 100px)"}), "matches (min-width: 100px)")
+	// A path that grew spaces by becoming absolute is quoted as one.
+	line := sk.command_line({"css", "main", "with space.css"})
+	testing.expectf(t, strings.has_prefix(line, `css main "`) && strings.has_suffix(line, `with space.css"`), "got %s", line)
+}
+
+@(test)
+ctl_file_replies_are_cut_between_characters :: proc(t: ^testing.T) {
+	short := "ok é"
+	testing.expect_value(t, sk.shorten_reply(short, 400), short)
+	long := strings.repeat("é", 300, context.temp_allocator) // 600 bytes of two-byte characters
+	for limit in ([]int{399, 400, 401}) {
+		cut := sk.shorten_reply(long, limit)
+		testing.expect(t, utf8.valid_string(cut), "cut inside a character")
+		testing.expect(t, strings.has_suffix(cut, "…"))
+		testing.expect(t, len(cut) <= limit + len("…"))
+	}
+}
+
+// `APP run` with nothing to run (an empty file or stdin) has no window to
+// open: it ends at once.
+@(test)
+run_with_nothing_to_run_opens_no_window :: proc(t: ^testing.T) {
+	dir := socket_test_dir("emptyrun")
+	defer os.remove_all(dir)
+	file := fmt.tprintf("%s/empty.txt", dir)
+	testing.expect_value(t, os.write_entire_file(file, ""), nil)
+	saved := os.args
+	os.args = []string{saved[0], "run", file, "--out", dir}
+	ui := sk.create({quiet = true})
+	os.args = saved
+	defer sk.destroy(ui)
+	testing.expect(t, !sk.window_is_open(ui))
+	for sk.wait(ui) {}
+	testing.expect_value(t, sk.run_failure(ui), "")
 }

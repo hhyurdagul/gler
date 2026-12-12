@@ -88,7 +88,7 @@ perf_drawn :: proc(p: ^Perf, f: ^Gpu_Frame, size: [2]u32) {
 		return
 	}
 	p.partial += 1
-	for r in f.damage.rects[:f.damage.count] do p.drawn_px += u64(int(r.w) * int(r.h))
+	for r in f.damage.rects[:f.damage.count] do p.drawn_px += u64(max(r.w, 0)) * u64(max(r.h, 0)) // (an int product wraps on 32 bits)
 }
 
 @(private)

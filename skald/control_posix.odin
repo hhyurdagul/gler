@@ -176,6 +176,9 @@ lock_path :: proc(path: string, wait_ms: int) -> (lock: Path_Lock, ok: bool) {
 				return {fd, lp}, true
 			}
 			posix.close(fd)
+			// The holder released it between our open and lock: try again,
+			// within the deadline (a wait of 0 tries once more, not forever).
+			if monotonic_ms() >= deadline do return {}, false
 			continue
 		}
 		posix.close(fd)
@@ -230,6 +233,7 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		fmt.eprintfln("skald: socket(): %s", posix.strerror())
 		return false
 	}
+	set_nonblocking(fd) // also close-on-exec, before anything else can run
 	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK {
 		fmt.eprintfln("skald: cannot listen on %s: %s", path, posix.strerror())
 		posix.close(fd)
@@ -255,11 +259,13 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 	// strip permissions from files other threads create meanwhile. The
 	// default directory is closed to others, so nobody gets in before it.
 	if posix.chmod(cstr(path), {.IRUSR, .IWUSR}) != .OK do return fail(fd, path, dev, ino, fmt.tprintf("chmod: %s", posix.strerror()))
-	if posix.lstat(cstr(path), &st) != .OK || st.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} {
+	if posix.lstat(cstr(path), &st) != .OK || u64(st.st_dev) != dev || u64(st.st_ino) != ino {
+		return fail(fd, path, dev, ino, "the socket was replaced while it was being set up")
+	}
+	if st.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} {
 		return fail(fd, path, dev, ino, "the socket is not private to this user")
 	}
 	if posix.listen(fd, 8) != .OK do return fail(fd, path, dev, ino, string(posix.strerror()))
-	set_nonblocking(fd)
 
 	s := &ui.control
 	s.active = true
@@ -346,11 +352,15 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 		for _ in 0 ..< MAX_ACCEPT {
 			fd := posix.accept(posix.FD(s.fd), nil, nil)
 			if fd < 0 do break
-			if len(s.clients) >= MAX_CLIENTS {
+			set_nonblocking(fd)
+			// Between bind and chmod the socket path was open to others, and
+			// `--control PATH` may sit in a directory they can reach: only
+			// this user's own processes get to drive the app (the commands
+			// read and write files).
+			if len(s.clients) >= MAX_CLIENTS || !peer_is_me(fd) {
 				posix.close(fd)
 				continue
 			}
-			set_nonblocking(fd)
 			id := FIRST_CLIENT + Origin(s.next_client)
 			s.next_client += 1
 			append(&s.clients, Client{id = id, fd = i32(fd), inbuf = make([dynamic]u8, ui.allocator), outbuf = make([dynamic]u8, ui.allocator)})
@@ -420,9 +430,10 @@ client_pollfd :: proc(cl: Client) -> posix.pollfd {
 control_reap :: proc(ui: ^UI) {
 	s := &ui.control
 	now := monotonic_ms()
+	stall := s.stall_ms if s.stall_ms != 0 else STALL_MS
 	for k := len(s.clients) - 1; k >= 0; k -= 1 {
 		cl := &s.clients[k]
-		if cl.stalled != 0 && now - cl.stalled > STALL_MS do cl.closed = true // it never reads its replies
+		if cl.stalled != 0 && now - cl.stalled > stall do cl.closed = true // it never reads its replies
 		if !cl.closed {
 			if !cl.eof || len(cl.inbuf) > 0 || len(cl.outbuf) > 0 do continue
 			awaited := false
@@ -434,10 +445,29 @@ control_reap :: proc(ui: ^UI) {
 	}
 }
 
+// Real-time ms until the first stalled client is due to be dropped (at least
+// 1), -1 when none is stalled: an idle app wakes for it, or the client would
+// hold its slot until some other socket event came.
+@(private)
+control_next_ms :: proc(ui: ^UI) -> i64 {
+	s := &ui.control
+	stall := s.stall_ms if s.stall_ms != 0 else STALL_MS
+	now := monotonic_ms()
+	next: i64 = -1
+	for cl in s.clients {
+		if cl.stalled == 0 || cl.closed do continue
+		left := max(cl.stalled + stall - now + 1, 1)
+		if next < 0 || left < next do next = left
+	}
+	return next
+}
+
 // While a window is open the main thread sleeps in SDL_WaitEvent, so a helper
 // thread waits on the sockets and wakes it with `wake` when one is ready. The
 // thread then waits until the main thread has handled the sockets
-// (`control_wake`) and picks up the new set of descriptors.
+// (`control_wake`) and picks up the new set of descriptors. `wake` may not
+// get through (SDL's event queue is full): the thread asks again, every
+// WAKE_RETRY, until the main thread answers.
 @(private)
 Control_Watcher :: struct {
 	thread: ^thread.Thread,
@@ -446,9 +476,13 @@ Control_Watcher :: struct {
 	fds:    [dynamic]posix.pollfd, // guarded by mutex
 	pipe:   [2]posix.FD,           // written to make the thread re-read `fds`
 	stop:   bool,
+	parked: bool, // the thread waits for the main thread's answer: `control_wake` posts `resume` once for it
 	wake:   proc "contextless" (data: rawptr),
 	data:   rawptr,
 }
+
+@(private)
+WAKE_RETRY :: 50 * time.Millisecond
 
 @(private)
 control_watch_start :: proc(ui: ^UI, wake: proc "contextless" (data: rawptr), data: rawptr) {
@@ -486,14 +520,15 @@ control_watch_stop :: proc(ui: ^UI) {
 }
 
 // Main thread, after the watcher's wake-up: handle the sockets, then let the
-// watcher wait again on the updated descriptors.
+// watcher wait again on the updated descriptors. (A wake-up asked for twice
+// is handled twice, and answered once.)
 @(private)
 control_wake :: proc(ui: ^UI) {
 	w := ui.control.watcher
 	if w == nil do return
 	control_io(ui, 0)
 	watcher_set_fds(ui)
-	sync.sema_post(&w.resume)
+	if sync.atomic_exchange(&w.parked, false) do sync.sema_post(&w.resume)
 }
 
 // Makes the watcher re-read the descriptors (e.g. to wait for a client to
@@ -543,8 +578,12 @@ watcher_run :: proc(w: ^Control_Watcher) {
 			}
 		}
 		if ready {
+			sync.atomic_store(&w.parked, true)
 			w.wake(w.data)
-			sync.sema_wait(&w.resume)
+			for !sync.sema_wait_with_timeout(&w.resume, WAKE_RETRY) {
+				if sync.atomic_load(&w.stop) do break
+				w.wake(w.data)
+			}
 		}
 	}
 }
@@ -620,8 +659,11 @@ wait_fd :: proc(fd: posix.FD, events: posix.Poll_Event, deadline: i64) -> bool {
 		left := deadline - monotonic_ms()
 		if left <= 0 do return false
 		p := posix.pollfd{fd = fd, events = events}
-		if posix.poll(&p, 1, c.int(left)) > 0 do return true
-		if posix.errno() != .EINTR && posix.errno() != .NONE do return false
+		n := posix.poll(&p, 1, c.int(min(left, i64(max(c.int)))))
+		if n > 0 do return true
+		// 0: it timed out (the deadline check above ends it); errno means
+		// something only after a failed call.
+		if n < 0 && posix.errno() != .EINTR do return false
 	}
 }
 

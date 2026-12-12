@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import "core:time"
@@ -204,6 +205,8 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.modals = make([dynamic]Modal)
 	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
+	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
+	ui.bridge_reply = strings.builder_make()
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
 	ui.root = alloc_node(ui, .Root)
@@ -216,7 +219,9 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 		fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
 		sys_exit(2)
 	}
-	if !ui.config.no_window && !ui.config.headless && ui.config.commands == "" {
+	// `APP run` never opens a window, even when its commands are empty (an
+	// empty file or stdin: it ends at once).
+	if !ui.config.no_window && !ui.config.headless && mode != .Run && ui.config.commands == "" {
 		if err := window_open(ui); err != "" {
 			fmt.eprintfln("skald: cannot open a window: %s", err)
 			sys_exit(1)
@@ -228,7 +233,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	// (no_window) open none.
 	default_socket := ui.config.control == "" && (window_is_open(ui) || ui.config.headless) && !ui.config.no_control && SKALD_CONTROL && CONTROL_SUPPORTED
 	if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
-	if ui.config.control != "" {
+	if ui.config.control != "" && !ui.config.no_control { // (`--no-control` wins over a Config.control)
 		if !SKALD_CONTROL {
 			fmt.eprintln("skald: this app was built without the control socket (-define:SKALD_CONTROL=false)")
 		} else if control_open(ui, ui.config.control) {
@@ -241,7 +246,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
 	ui.caret_on = true
 	ui.caret_goal = -1
-	if ui.config.commands != "" do run_begin(ui)
+	if ui.config.commands != "" || mode == .Run do run_begin(ui)
 	return ui
 }
 
@@ -386,7 +391,10 @@ window_size :: proc(ui: ^UI) -> [2]f32 {
 	return ui.size
 }
 
+// Sets the logical size of the window. A size that is not positive and finite
+// (a minimized window reports 0x0) is ignored: the layout keeps the last one.
 set_window_size :: proc(ui: ^UI, size: [2]f32) {
+	if !(size.x > 0 && size.y > 0) || math.is_inf(size.x) || math.is_inf(size.y) do return
 	if size == ui.size do return
 	ui.size = size
 	ui.dirty += {.Layout, .Paint}

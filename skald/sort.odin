@@ -1,6 +1,7 @@
 package skald
 
 import "base:intrinsics"
+import "base:runtime"
 
 // The core's one sort: stable (equal elements keep their order), O(n log n)
 // comparisons and moves at worst. Runs of SORT_RUN elements are insertion
@@ -16,23 +17,42 @@ Sort_Less :: #type proc(less: rawptr, a, b: rawptr) -> bool
 
 @(private)
 sort_by :: proc(data: []$E, less: proc(a, b: E) -> bool) {
-	if len(data) < 2 do return
-	sort_bytes(raw_data(data), len(data), size_of(E), rawptr(less), proc(less: rawptr, a, b: rawptr) -> bool {
+	if len(data) < 2 || size_of(E) == 0 do return
+	sort_bytes(raw_data(data), len(data), size_of(E), align_of(E), rawptr(less), proc(less: rawptr, a, b: rawptr) -> bool {
 		return (proc(a, b: E) -> bool)(less)((^E)(a)^, (^E)(b)^)
 	})
+}
+
+// The scratch element of an insertion sort, aligned for any element type up
+// to SORT_SCRATCH_ALIGN (`call` reads elements through typed pointers).
+@(private)
+SORT_SCRATCH_ALIGN :: 16
+
+@(private)
+Sort_Scratch :: struct #align(SORT_SCRATCH_ALIGN) {
+	bytes: [64]byte,
+}
+
+// `size` and `align` are the element type's: every buffer the sort makes
+// holds elements, so it is aligned for them.
+@(private)
+sort_scratch :: proc(size, align: int) -> rawptr {
+	p, _ := runtime.mem_alloc(size, align, context.temp_allocator)
+	return raw_data(p)
 }
 
 // Never inlined, and sized rather than specialized per caller: one copy
 // serves every caller.
 @(private, optimization_mode = "favor_size")
-sort_bytes :: #force_no_inline proc(data: rawptr, n, size: int, less: rawptr, call: Sort_Less) {
+sort_bytes :: #force_no_inline proc(data: rawptr, n, size, align: int, less: rawptr, call: Sort_Less) {
+	if size == 0 do return // equal elements, nothing to move
 	base := ([^]byte)(data)
 	at :: #force_inline proc "contextless" (p: [^]byte, i, size: int) -> rawptr {return &p[i * size]}
 
 	// Insertion sort of each run: the element moves left past the greater
 	// ones before it, held in `tmp` meanwhile.
-	small: [64]byte
-	tmp := raw_data(small[:]) if size <= len(small) else raw_data(make([]byte, size, context.temp_allocator))
+	small: Sort_Scratch
+	tmp := rawptr(&small) if size <= len(small.bytes) && align <= SORT_SCRATCH_ALIGN else sort_scratch(size, align)
 	for lo := 0; lo < n; lo += SORT_RUN {
 		hi := min(lo + SORT_RUN, n)
 		for i in lo + 1 ..< hi {
@@ -48,7 +68,7 @@ sort_bytes :: #force_no_inline proc(data: rawptr, n, size: int, less: rawptr, ca
 
 	// Merge runs of `width` in pairs from `src` into `dst`, doubling `width`
 	// each pass. On a tie the left run's element goes first.
-	src, dst := base, ([^]byte)(raw_data(make([]byte, n * size, context.temp_allocator)))
+	src, dst := base, ([^]byte)(sort_scratch(n * size, align))
 	for width := SORT_RUN; width < n; width *= 2 {
 		for lo := 0; lo < n; lo += 2 * width {
 			mid, hi := min(lo + width, n), min(lo + 2 * width, n)

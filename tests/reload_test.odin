@@ -54,3 +54,31 @@ stylesheet_reloads_when_its_file_changes :: proc(t: ^testing.T) {
 	testing.expect_value(t, os.write_entire_file(path, "#box { width: 10px }"), nil)
 	testing.expect(t, !sk.reload_stylesheets(ui))
 }
+
+// A sheet whose name is an absolute path is watched at that path (the name
+// was joined to the source file's directory: a file that is not there).
+@(test)
+stylesheet_with_an_absolute_name_reloads_from_that_path :: proc(t: ^testing.T) {
+	when !sk.SKALD_HOT_RELOAD {
+		log.warn("hot reload is compiled out; this test did NOT run (make test passes -define:SKALD_HOT_RELOAD=true)")
+		return
+	}
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.tprintf("%s/skald-reload-abs-%d", tmp, posix.getpid())
+	testing.expect_value(t, os.make_directory_all(dir), nil)
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/abs.css", dir)
+	testing.expect_value(t, os.write_entire_file(path, "#box { width: 40px }"), nil)
+
+	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, headless = true, control = fmt.tprintf("%s/ctl.sock", dir)})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, path, "#box { width: 40px }", {file_path = fmt.tprintf("%s/elsewhere/app.odin", dir)})
+	sk.mount(ui, sk.col(children = {sk.col(id = "box")}))
+	box := sk.find(ui, "box")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, box).w, 40)
+	testing.expect_value(t, os.write_entire_file(path, "#box { width: 120px }\n"), nil)
+	testing.expect(t, sk.reload_stylesheets(ui))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, box).w, 120)
+}

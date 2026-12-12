@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "core:time"
 
 // The UI's clock: what caret blinking (and later animation) reads. With a
@@ -28,7 +29,7 @@ clock_init :: proc(ui: ^UI, running: bool) {
 clock_ms :: proc(ui: ^UI) -> i64 {
 	c := &ui.clock
 	if c.paused do return c.ms
-	return c.ms + i64(time.duration_milliseconds(time.tick_since(c.started)))
+	return intrinsics.saturating_add(c.ms, i64(time.duration_milliseconds(time.tick_since(c.started))))
 }
 
 // Stops the clock: time moves only with `step_clock`.
@@ -45,12 +46,13 @@ run_clock :: proc(ui: ^UI) {
 	ui.clock.paused = false
 }
 
-// Pauses the clock and moves it forward by `ms`. A caret change since the
+// Pauses the clock and moves it forward by `ms` (the clock stops at the
+// largest time it can hold instead of wrapping). A caret change since the
 // last frame counts as happening before the step.
 step_clock :: proc(ui: ^UI, ms: i64) {
 	caret_tick(ui)
 	pause_clock(ui)
-	ui.clock.ms += max(ms, 0)
+	ui.clock.ms = intrinsics.saturating_add(ui.clock.ms, max(ms, 0))
 }
 
 // Pauses the clock and moves it to the end of every running transition and

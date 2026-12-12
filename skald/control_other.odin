@@ -41,6 +41,14 @@ control_close :: proc(ui: ^UI) {}
 control_io :: proc(ui: ^UI, timeout_ms: int) {}
 
 @(private)
+control_reap :: proc(ui: ^UI) {}
+
+@(private)
+control_next_ms :: proc(ui: ^UI) -> i64 {
+	return -1
+}
+
+@(private)
 Control_Watcher :: struct {}
 
 @(private)

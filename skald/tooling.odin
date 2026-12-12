@@ -6,6 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
+import "core:unicode/utf8"
 
 // Every Skald app can be driven from the command line, with nothing else
 // installed. `create` reads these options from os.args unless
@@ -121,6 +122,7 @@ parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, er
 		// A normal run (with the window); only --control PATH, --no-control,
 		// --gpu and --titlebar are ours.
 		value: string
+		saw_control, saw_no_control := false, false
 		for i := 0; i < len(args); i += 1 {
 			switch args[i] {
 			case "--help", "-h":
@@ -130,9 +132,11 @@ parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, er
 				if err != "" do return {}, err
 				cfg.control = value
 				parsed.mode = .Control
+				saw_control = true
 				i += 1
 			case "--no-control":
 				cfg.no_control = true
+				saw_no_control = true
 			case "--gpu":
 				next := args[i + 1] if i + 1 < len(args) else ""
 				switch next {
@@ -152,6 +156,7 @@ parse_tool_args :: proc(args: []string, cfg: ^Config) -> (parsed: Tool_Parse, er
 				i += 1
 			}
 		}
+		if saw_control && saw_no_control do return {}, "--control PATH opens a control socket and --no-control turns it off: use one"
 		return parsed, ""
 	}
 
@@ -331,8 +336,12 @@ run_ctl :: proc(args: []string) -> int {
 				fmt.eprintfln("skald: %s", terr)
 				return 1
 			}
-			fmt.printfln("> %s", trimmed)
-			fmt.println(reply if len(reply) <= 400 else strings.concatenate({reply[:400], "…"}, context.temp_allocator))
+			if raw {
+				fmt.println(reply) // --json: the replies alone, one per line
+			} else {
+				fmt.printfln("> %s", trimmed)
+				fmt.println(shorten_reply(reply, 400))
+			}
 			if !strings.has_prefix(reply, `{"ok":true`) do return 1
 		}
 		return 0
@@ -369,30 +378,54 @@ pick_instance :: proc(pid: int) -> (path: string, msg: string) {
 	return "", strings.to_string(b)
 }
 
+// `reply` cut to at most `max_bytes` bytes, never inside a character, with an
+// ellipsis when something was cut.
+shorten_reply :: proc(reply: string, max_bytes: int) -> string {
+	if len(reply) <= max_bytes do return reply
+	n := max_bytes
+	for n > 0 && !utf8.rune_start(reply[n]) do n -= 1
+	return strings.concatenate({reply[:n], "…"}, context.temp_allocator)
+}
+
 // Joins shell arguments into one command line, quoting arguments with spaces.
-// tree, dump and explain take the rest of the line as a selector, unquoted.
-@(private)
+// tree, dump, explain and matches take the rest of the line as one text (a
+// selector, a media query), unquoted. A command is one line: a line break in
+// an argument is written as the escape `\n` (in quotes), or, in the text
+// commands, as a space.
 command_line :: proc(words: []string) -> string {
+	write_word :: proc(b: ^strings.Builder, arg: string) {
+		if arg != "" && strings.index_any(arg, " \t\"\n\r") < 0 {
+			strings.write_string(b, arg)
+			return
+		}
+		strings.write_byte(b, '"')
+		for ch in transmute([]u8)arg {
+			switch ch {
+			case '"', '\\':
+				strings.write_byte(b, '\\')
+			case '\n':
+				strings.write_string(b, `\n`)
+				continue
+			case '\r':
+				continue
+			}
+			strings.write_byte(b, ch)
+		}
+		strings.write_byte(b, '"')
+	}
 	b := strings.builder_make(context.temp_allocator)
-	strings.write_string(&b, words[0])
-	raw_rest := words[0] == "tree" || words[0] == "dump" || words[0] == "explain"
+	write_word(&b, words[0])
+	raw_rest := words[0] == "tree" || words[0] == "dump" || words[0] == "explain" || words[0] == "matches"
 	for w, k in words[1:] {
 		strings.write_byte(&b, ' ')
 		arg := w
 		// ctl may run in another directory than the app: send file paths absolute.
 		if (words[0] == "css" && k == 1) || (words[0] == "record" && k == 0 && w != "stop") do arg = absolute(w)
-		if raw_rest || (w != "" && strings.index_any(w, " \t\"") < 0) {
-			strings.write_string(&b, arg)
-			continue
+		if raw_rest {
+			for ch in transmute([]u8)arg do strings.write_byte(&b, ' ' if ch == '\n' || ch == '\r' else ch)
+		} else {
+			write_word(&b, arg)
 		}
-		strings.write_byte(&b, '"')
-		for ch in transmute([]u8)arg {
-			switch ch {
-			case '"', '\\': strings.write_byte(&b, '\\')
-			}
-			strings.write_byte(&b, ch)
-		}
-		strings.write_byte(&b, '"')
 	}
 	return strings.to_string(b)
 }

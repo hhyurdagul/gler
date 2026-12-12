@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -80,4 +81,89 @@ check_skips_what_an_open_dialog_made_inert :: proc(t: ^testing.T) {
 	open := ids(ui, sk.check_usability(ui, allocator = context.temp_allocator))
 	testing.expect_value(t, len(open), 2)
 	for c in open do testing.expectf(t, strings.has_prefix(c, "inside:"), "got %v", open[:]) // none behind, none covered
+}
+
+@(private = "file")
+issue_names :: proc(ui: ^sk.UI, issues: []sk.Issue) -> [dynamic]string {
+	out := make([dynamic]string, context.temp_allocator)
+	for it in issues do append(&out, fmt.tprintf("%s:%v", sk.node_id(ui, it.node), it.kind))
+	return out
+}
+
+// `visibility: hidden` is not seen or hit: none of the checks is about the
+// node itself; a visible child of it is still checked.
+@(test)
+check_skips_nodes_that_are_not_visible :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #111111 }
+.ghost { visibility: hidden }
+.shown { visibility: visible }
+.tiny { width: 16px; height: 16px; padding: 0; border: none; font-size: 10px; line-height: 12px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("x", Msg.Inc, id = "hidden-tiny", class = "tiny ghost"),
+		sk.col(class = "ghost", children = {sk.button("x", Msg.Inc, id = "shown-tiny", class = "tiny shown")}),
+	}))
+	got := issue_names(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	for g in got do testing.expectf(t, strings.has_prefix(g, "shown-tiny:"), "unexpected %s in %v", g, got[:])
+	testing.expect_value(t, len(got), 1) // small target (the text fits)
+}
+
+// Boxes are where they are drawn: a transform can take a node out of the
+// window (and what is at its untransformed place is not covering it), or
+// shrink its target.
+@(test)
+check_follows_transforms :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #111111 }
+#moved { width: 80px; height: 32px; transform: translateX(1000px) }
+#shrunk { width: 80px; height: 32px; transform: scale(0.25); transform-origin: 0 0 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("a", Msg.Inc, id = "moved"),
+		sk.button("b", Msg.Inc, id = "shrunk"),
+	}))
+	got := issue_names(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	testing.expect_value(t, len(got), 2)
+	testing.expect(t, slice.contains(got[:], "moved:Off_Window"), fmt.tprintf("%v", got[:]))
+	testing.expect(t, slice.contains(got[:], "shrunk:Small_Target"), fmt.tprintf("%v", got[:]))
+}
+
+// The text a field shows is checked in its own style: the value in the
+// field's, the placeholder (only while the value is empty) in ::placeholder's.
+@(test)
+check_reads_the_placeholder_in_its_own_color :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #111111 }
+input { width: 160px; height: 30px }
+input::placeholder { color: #cccccc }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input(id = "empty", placeholder = "Name"),
+		sk.input(id = "filled", placeholder = "Name"),
+	}))
+	sk.set_text(ui, sk.find(ui, "filled"), "Ada")
+	got := issue_names(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	testing.expect_value(t, len(got), 1)
+	testing.expect(t, slice.contains(got[:], "empty:Low_Contrast"), fmt.tprintf("%v", got[:]))
+}
+
+// A fixed box is drawn in the window, not in the scroll container it is
+// written in: it cannot hide behind that container's clip.
+@(test)
+check_fixed_box_is_not_inside_its_parents_scroller :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff; color: #111111 }
+#sc { overflow: auto; width: 100px; height: 50px }
+#out { position: fixed; left: -40px; top: 100px; width: 80px; height: 32px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "sc", children = {sk.button("a", Msg.Inc, id = "out")}),
+	}))
+	got := issue_names(ui, sk.check_usability(ui, allocator = context.temp_allocator))
+	testing.expect(t, slice.contains(got[:], "out:Off_Window"), fmt.tprintf("%v", got[:]))
 }

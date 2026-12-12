@@ -54,13 +54,14 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Open      = "open",
 }
 
-// Captures the tree after bringing it up to date. The nodes (and their
-// strings) are allocated with `allocator`, `context.allocator` by default:
-// a snapshot is kept to compare with a later one, and the caller frees it.
+// Captures the tree after bringing it up to date. The nodes (and every
+// string in them) are allocated with `allocator`, `context.allocator` by
+// default: a snapshot is kept to compare with a later one, and the caller
+// frees it, strings included.
 take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	update(ui)
 	out := make([dynamic]Snap_Node, allocator)
-	snap_node(ui, ui.root, "window", 0, false, &out, allocator)
+	snap_node(ui, ui.root, strings.clone("window", allocator), 0, false, &out, allocator)
 	return out[:]
 }
 
@@ -114,7 +115,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
 		tooltip = strings.clone(ui.nodes[i].tooltip, allocator),
 		states = states,
-		action = ui.nodes[i].action.name,
+		action = strings.clone(ui.nodes[i].action.name, allocator),
 		info = info,
 		caret = caret,
 		rect = round_rect(r),
@@ -165,8 +166,11 @@ snapshot_text :: proc(ui: ^UI, allocator := context.allocator) -> string {
 }
 
 // Snapshot key of node `i`: "#id", or a path from the nearest ancestor with an id.
+// "none" for the sentinel node 0 (a hit test that found nothing, a lookup that
+// failed), and for the top of a subtree that is not in the window.
 @(private)
 node_key :: proc(ui: ^UI, i: u32) -> string {
+	if i == 0 do return "none"
 	if i == ui.root do return "window"
 	if ui.nodes[i].id != "" do return strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator)
 	kind := ui.nodes[i].kind
@@ -319,6 +323,14 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	i := index_of(ui, node, loc)
 	update(ui)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
+	// Cascading the chain again is a look, not a restyle: the counters (and
+	// the units the cascade reads, such as the root's font size) stay as the
+	// real cascade left them.
+	cascades, units := ui.cascades, ui.units
+	defer {
+		ui.cascades = cascades
+		ui.units = units
+	}
 
 	// Rebuild the custom-property environment along the ancestor chain.
 	chain := make([dynamic]u32, context.temp_allocator)

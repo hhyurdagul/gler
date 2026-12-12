@@ -2,6 +2,7 @@ package skald_tests
 
 import "core:slice"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 import raster "../skald/raster"
 
@@ -69,4 +70,17 @@ clock step soon
 	testing.expect(t, sk.clock_ms(ui) >= 300) // 250 + 50, and whatever ran in between
 	before := sk.clock_ms(ui)
 	testing.expect_value(t, sk.clock_ms(ui), before) // paused
+}
+
+// A step past the largest time stops there; it does not wrap to a past time.
+@(test)
+clock_stops_at_the_largest_time_it_holds :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.step_clock(ui, max(i64) - 5)
+	sk.step_clock(ui, 100)
+	testing.expect_value(t, sk.clock_ms(ui), max(i64))
+	sk.run_clock(ui)
+	time.sleep(2 * time.Millisecond)
+	testing.expect_value(t, sk.clock_ms(ui), max(i64))
 }

@@ -168,3 +168,39 @@ recording_to_an_unwritable_file_fails_at_start :: proc(t: ^testing.T) {
 	testing.expect(t, sk.start_recording(ui, "/dev/full") != "")
 	testing.expect(t, ui.recording == nil)
 }
+
+@(private = "file")
+drag_ui :: proc(commands := "", name := "") -> ^sk.UI {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = name})
+	sk.add_stylesheet(ui, "drag.css", `#root { align-items: flex-start; padding: 20px } #vol { width: 200px; height: 30px }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.slider(0, id = "vol")}))
+	sk.update(ui)
+	return ui
+}
+
+// A slider dragged with the mouse is recorded as `down` and `up`; replaying
+// the file puts the slider where the drag ended (the release used to find no
+// drag left to finish).
+@(test)
+recorded_slider_drag_replays_to_where_it_ended :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-drag-%d.txt", posix.getpid())
+	defer os.remove(path)
+	ui := drag_ui()
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	sk.pointer_down(ui, {30, 30})
+	sk.pointer_move(ui, {100, 30})
+	sk.pointer_move(ui, {170, 30})
+	sk.pointer_up(ui, {170, 30})
+	dragged := sk.slider_value(ui, sk.find(ui, "vol"))
+	sk.stop_recording(ui)
+	sk.destroy(ui)
+	testing.expect(t, dragged > 60, "the drag moved the slider")
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	replay := drag_ui(string(data), "replay.txt")
+	defer sk.destroy(replay)
+	for sk.wait(replay) do _ = sk.poll(replay)
+	testing.expect_value(t, sk.run_failure(replay), "")
+	testing.expect_value(t, sk.slider_value(replay, sk.find(replay, "vol")), dragged)
+}

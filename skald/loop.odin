@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 
@@ -55,6 +56,12 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	clear(&ui.batch) // the app handled it; what is raised since waits in ui.events
 	defer if more do take_batch(ui)
 	for {
+		// Commands, replies, snapshots and hit tests allocate on the temp
+		// allocator, and a turn that ends without events for the app (a
+		// served `tree`, a hover, the blinking caret) would never let the
+		// caller free them. What a turn keeps lives on `ui.allocator`, in the
+		// pending replies' arenas or in the clients' buffers.
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		reload_poll(ui)
 		update(ui)
 		a11y_backend_sync(ui)
@@ -65,7 +72,8 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		// the loop run commands, take input, draw or quit. So timer events
 		// that come straight after a batch made this way wait for the turn
 		// below (a browser runs timers as tasks between input and rendering).
-		if len(ui.events) > 0 && !(ui.early_batch && timer_events_only(ui.events[:])) {
+		// (Events are not handed out once the app asked to quit.)
+		if !ui.quit && len(ui.events) > 0 && !(ui.early_batch && timer_events_only(ui.events[:])) {
 			ui.early_batch = true
 			return true
 		}
@@ -120,14 +128,17 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 }
 
 // Real-time ms until the next timed check (a stylesheet reload, an animation
-// frame, a tooltip, a timer), -1 for none.
+// frame, a tooltip, a timer, a stalled client's deadline), -1 for none. At
+// most what a 32-bit timeout can wait (about 24 days), so the callers'
+// narrowing never wraps it to a negative one (wait forever).
 @(private)
 next_tick_ms :: proc(ui: ^UI) -> i64 {
 	next := reload_next_ms(ui)
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
 	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
-	return next
+	if t := control_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	return min(next, i64(max(i32)))
 }
 
 // The events the app has to handle: the batch the last `wait` returned true

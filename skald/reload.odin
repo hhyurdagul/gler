@@ -52,11 +52,14 @@ watch_destroy :: proc(ui: ^UI) {
 	delete(ui.watched)
 }
 
-// Whether a sheet added from `loc` gets watched, and the file it would be.
+// Whether a sheet added from `loc` gets watched, and the file it would be: the
+// sheet's name next to the source file, or the name itself when it is an
+// absolute path.
 @(private)
 watch_path :: proc(ui: ^UI, name: string, loc: runtime.Source_Code_Location) -> (string, bool) {
 	when !SKALD_HOT_RELOAD do return "", false
 	if !(window_is_open(ui) || ui.config.headless) || loc.file_path == "" do return "", false
+	if is_absolute(name) do return name, true
 	dir := sys_dir(loc.file_path)
 	if dir == "" do return "", false
 	return fmt.tprintf("%s/%s", dir, name), true
@@ -72,7 +75,9 @@ reload_poll :: proc(ui: ^UI) {
 
 // Reloads every watched stylesheet whose file changed since it was read
 // (`wait` checks every RELOAD_POLL_MS on its own). Returns true when one was
-// reloaded.
+// reloaded. A file that changes while it is read (an editor saving in place
+// truncates it first, then writes) is left for the next check, not loaded
+// half written.
 reload_stylesheets :: proc(ui: ^UI) -> bool {
 	ui.reload_checked = time.tick_now()
 	reloaded := false
@@ -82,6 +87,7 @@ reload_stylesheets :: proc(ui: ^UI) -> bool {
 		if modified == w.modified && size == w.size do continue
 		data, rerr := sys_read_file(w.path, context.temp_allocator)
 		if rerr != "" do continue
+		if after, after_size, still := sys_stat(w.path); !still || after != modified || after_size != size || i64(len(data)) != size do continue
 		w.modified, w.size = modified, size
 		errs := add_stylesheet_source(ui, w.name, string(data))
 		if !ui.config.quiet do fmt.eprintfln("skald: reloaded %s (%d error%s)", w.path, len(errs), "" if len(errs) == 1 else "s")

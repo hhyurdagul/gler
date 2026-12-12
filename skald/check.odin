@@ -3,6 +3,7 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import raster "raster"
 
 // Usability checks: problems a person would hit that a screenshot hides from
 // an agent. Disabled controls are exempt, as in WCAG.
@@ -57,64 +58,90 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 	// the way to the dialog.
 	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do return
 	kind := ui.nodes[i].kind
-	r := ui.nodes[i].rect
 	disabled := .Disabled in ui.nodes[i].flags
 	issue :: proc(out: ^[dynamic]Issue, ui: ^UI, i: u32, kind: Issue_Kind, allocator: runtime.Allocator, format: string, args: ..any) {
 		append(out, Issue{handle(ui, i), kind, fmt.aprintf(format, ..args, allocator = allocator)})
 	}
 
-	v := visible_rect(ui, i)
-	visible := v.w > 0 && v.h > 0
-	interactive := is_operable(ui, i) && !disabled
+	// `visibility: hidden` is not seen, hit or read: none of the checks is
+	// about it (its children may be visible, and are checked below).
+	if s.visibility != .Hidden {
+		// Where it is in the window: its box through its own and its
+		// ancestors' transforms (a translate can take it out of the window,
+		// a scale shrinks the target).
+		r := ui.nodes[i].rect
+		if m := full_xf(ui, i, 1); m != raster.IDENTITY do r = xf_bounds(m, r)
+		v := visible_rect(ui, i)
+		visible := v.w > 0 && v.h > 0
+		interactive := is_operable(ui, i) && !disabled
 
-	if interactive && visible {
-		center := [2]f32{v.x + v.w / 2, v.y + v.h / 2}
-		if top := hit_test(ui, center); !is_ancestor_or_self(ui, i, top) {
-			issue(out, ui, i, .Covered, allocator, "%s is covered by %s at its center", node_key(ui, i), node_key(ui, top))
+		if interactive && visible {
+			center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
+			// Nothing at all (0) is under a point outside the window: that is
+			// an Off_Window, not a cover.
+			if top := hit_test(ui, center); top != 0 {
+				if !is_ancestor_or_self(ui, i, top) {
+					issue(out, ui, i, .Covered, allocator, "%s is covered by %s at its center", node_key(ui, i), node_key(ui, top))
+				} else if bar, _, _, on_bar := scrollbar_at(ui, center); on_bar {
+					// A press there takes the scrollbar, not the node.
+					issue(out, ui, i, .Covered, allocator, "%s is covered by the scrollbar of %s at its center", node_key(ui, i), node_key(ui, bar))
+				}
+			}
 		}
-	}
-	if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
-		issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
-	}
-	ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
-	if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" && !ellipsized {
-		c := input_content(ui, i)
-		need := frame_text_size(ui, i)
-		if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
-			issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
+		if interactive && (r.w < opts.min_target || r.h < opts.min_target) {
+			issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 		}
-	}
-	if i != ui.root && r.w > 0 && r.h > 0 && !inside_scroller(ui, i) {
-		if r.x < -0.5 || r.y < -0.5 || r.x + r.w > ui.size.x + 0.5 || r.y + r.h > ui.size.y + 0.5 {
-			issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
+		ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
+		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && ui.nodes[i].text != "" && !ellipsized {
+			c := input_content(ui, i)
+			need := frame_text_size(ui, i)
+			if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
+				issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
+			}
 		}
-	}
-	has_text := paints_text(kind) && ui.nodes[i].text != "" || is_field(kind) && ui.nodes[i].placeholder != ""
-	if has_text && !disabled && visible {
-		fg, bg := effective_colors(ui, i)
-		ratio := contrast_ratio(fg, bg)
-		large := s.font_size >= 24 || (s.font_size >= 18.66 && s.font_weight >= 700)
-		need := opts.min_contrast * (3.0 / 4.5) if large else opts.min_contrast
-		if ratio < need - 0.005 {
-			issue(out, ui, i, .Low_Contrast, allocator, "%s text contrast is %.2f:1 (%s on %s), needs %.1f:1", node_key(ui, i), ratio, color_hex(fg), color_hex(bg), need)
+		if i != ui.root && r.w > 0 && r.h > 0 && !inside_scroller(ui, i) {
+			if r.x < -0.5 || r.y < -0.5 || r.x + r.w > ui.size.x + 0.5 || r.y + r.h > ui.size.y + 0.5 {
+				issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
+			}
+		}
+		// The text shown: a field's value, else its placeholder (in its
+		// ::placeholder style), else a node's own text.
+		ts := s
+		extra_opacity: f32 = 1
+		has_text := paints_text(kind) && ui.nodes[i].text != ""
+		if !has_text && is_field(kind) && ui.nodes[i].placeholder != "" {
+			has_text = true
+			if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, extra_opacity = ph, ph.opacity
+		}
+		if has_text && !disabled && visible {
+			fg, bg := effective_colors(ui, i, ts.color, extra_opacity)
+			ratio := contrast_ratio(fg, bg)
+			large := ts.font_size >= 24 || (ts.font_size >= 18.66 && ts.font_weight >= 700)
+			need := opts.min_contrast * (3.0 / 4.5) if large else opts.min_contrast
+			if ratio < need - 0.005 {
+				issue(out, ui, i, .Low_Contrast, allocator, "%s text contrast is %.2f:1 (%s on %s), needs %.1f:1", node_key(ui, i), ratio, color_hex(fg), color_hex(bg), need)
+			}
 		}
 	}
 
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do check_node(ui, c, opts, out, allocator)
 }
 
-// Inside a scroll container: being out of its view is normal there.
+// Inside a scroll container (or any box that clips it): being out of its view
+// is normal there. The boxes that clip a node are the ones it is drawn in
+// (`clip_parent`): a fixed or absolute box escapes its parent's clip.
 @(private)
 inside_scroller :: proc(ui: ^UI, i: u32) -> bool {
-	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do if clips(ui, a) do return true
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) do if clips(ui, a) do return true
 	return false
 }
 
-// The text color and the background it is drawn on, both opaque: backgrounds
-// from the window down to the node composited (with opacity), the text color
-// composited on top.
+// The color of a node's text (`color`, shown at `text_opacity` besides the
+// node's own opacity) and the background it is drawn on, both opaque:
+// backgrounds from the window down to the node composited (with opacity), the
+// text color composited on top.
 @(private)
-effective_colors :: proc(ui: ^UI, i: u32) -> (fg, bg: Color) {
+effective_colors :: proc(ui: ^UI, i: u32, color: Color, text_opacity: f32) -> (fg, bg: Color) {
 	chain := make([dynamic]u32, context.temp_allocator)
 	for n := i; n != 0; n = ui.nodes[n].parent do append(&chain, n)
 	back := [3]f32{1, 1, 1} // the canvas is white
@@ -124,7 +151,7 @@ effective_colors :: proc(ui: ^UI, i: u32) -> (fg, bg: Color) {
 		opacity *= ui.nodes[n].style.opacity
 		back = over(ui.nodes[n].style.background, opacity, back)
 	}
-	front := over(ui.nodes[i].style.color, opacity, back)
+	front := over(color, opacity * text_opacity, back)
 	to_color :: proc(c: [3]f32) -> Color {
 		return Color{u8(c[0] * 255 + 0.5), u8(c[1] * 255 + 0.5), u8(c[2] * 255 + 0.5), 255}
 	}

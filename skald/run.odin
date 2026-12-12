@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 
@@ -37,18 +38,16 @@ run_begin :: proc(ui: ^UI) {
 }
 
 // Runs file commands until one must wait for the app. Returns true when the
-// app has events to handle. The app stops when the file ends or a command fails.
+// app has events to handle. The app stops when the file ends, a command
+// fails or `quit` runs: the lines after a `quit` never run.
 @(private)
 run_step :: proc(ui: ^UI) -> bool {
 	r := &ui.run
-	for r.active && !r.waiting && len(ui.pending) == 0 {
+	for r.active && !r.waiting && len(ui.pending) == 0 && !ui.quit {
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // a long file's replies are printed one by one, not kept
 		line, ok := run_next_line(r)
 		if !ok {
-			r.active = false
-			ui.quit = true
-			if !ui.config.quiet {
-				fmt.eprintfln("skald: %s: %d commands, %d screenshots in %s", r.name, r.commands, r.screenshots, absolute(out_dir(ui)))
-			}
+			run_finish(ui)
 			return false
 		}
 		r.commands += 1
@@ -58,9 +57,21 @@ run_step :: proc(ui: ^UI) -> bool {
 		} else {
 			run_reply(ui, reply)
 		}
+		if r.active && ui.quit && !r.waiting do run_finish(ui) // `quit`
 		if len(ui.events) > 0 do return true
 	}
 	return false
+}
+
+// The commands are over (the file ended or `quit` ran): the app stops.
+@(private)
+run_finish :: proc(ui: ^UI) {
+	r := &ui.run
+	r.active = false
+	ui.quit = true
+	if !ui.config.quiet {
+		fmt.eprintfln("skald: %s: %d commands, %d screenshots in %s", r.name, r.commands, r.screenshots, absolute(out_dir(ui)))
+	}
 }
 
 @(private)

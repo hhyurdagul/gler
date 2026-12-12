@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:encoding/base64"
 import "core:strconv"
@@ -71,6 +72,10 @@ FIRST_CLIENT :: Origin(1)
 @(private)
 FROM_BRIDGE :: max(Origin) // the web page's `skald.run` (web.odin)
 
+// The most bytes `css NAME PATH` reads from a file.
+@(private)
+MAX_CSS_FILE :: 16 * 1024 * 1024
+
 @(private)
 Reply :: struct {
 	ok:    bool,
@@ -112,7 +117,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	if werr != "" do return failed("%s", werr), false
 	if len(words) == 0 do return failed("empty command"), false
 	cmd, args := words[0], words[1:]
-	rest := strings.trim_space(trimmed[len(cmd):]) // raw remainder, for selector commands
+	rest := strings.trim_space(trimmed[first_word_end(trimmed):]) // raw remainder, for selector commands
 	b := strings.builder_make(context.temp_allocator)
 
 	switch cmd {
@@ -173,9 +178,19 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if len(args) != 1 do return failed("usage: hover SEL"), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
-		r := ui.nodes[node.index].rect
-		begin_pending(ui, origin, "moved")
-		pointer_move(ui, to_screen(ui, node.index, {r.x + r.w / 2, r.y + r.h / 2}))
+		// As `click` finds its point: a node scrolled out of view is scrolled
+		// in, and one with no visible box (hidden, outside the window or its
+		// scroll container) is not hovered at all.
+		i := node.index
+		p := begin_pending(ui, origin, "")
+		p.result = "hidden"
+		if r := ui.nodes[i].rect; r.w > 0 && r.h > 0 && !hidden(ui, i) {
+			scroll_into_view(ui, i)
+			if v := visible_rect(ui, i); v.w > 0 && v.h > 0 {
+				p.result = "moved"
+				pointer_move(ui, to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2}))
+			}
+		}
 		return {}, true
 
 	case "move", "down", "up":
@@ -196,6 +211,10 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			pointer_down(ui, pos)
 		case "up":
 			begin_pending(ui, origin, "released")
+			// The pointer goes there first, as a window's would: a drag (of a
+			// slider, a scrollbar, a text selection) takes its last position
+			// from that move, then the release ends it.
+			pointer_move(ui, pos)
 			pointer_up(ui, pos)
 		}
 		return {}, true
@@ -263,6 +282,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if oerr != "" do return failed("%s", oerr), false
 		// A dropdown is used itself; a group through the item for TEXT.
 		target := i if kind == .Dropdown else choice_item(ui, i, k)
+		if target == 0 do return failed("%s has no item for %q", node_key(ui, i), args[1]), false
 		if !focusable(ui, target) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, target)), false
 		begin_pending(ui, origin, "chosen")
 		focus(ui, handle(ui, target))
@@ -280,7 +300,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		i := node.index
 		if ui.nodes[i].kind != .Slider do return failed("%s is a %s, not a slider", node_key(ui, i), KIND_NAMES[ui.nodes[i].kind]), false
 		if !focusable(ui, i) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, i)), false
-		v, ok := strconv.parse_f64(args[1])
+		v, ok := parse_finite(args[1])
 		if !ok do return failed("slide: %q is not a number", args[1]), false
 		lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
 		if v < lo || v > hi do return failed("%s goes from %v to %v; %v is outside", node_key(ui, i), lo, hi, v), false
@@ -294,9 +314,9 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		ok := len(args) == 4
 		for k in 0 ..< 4 {
 			if !ok do break
-			v: f64
-			v, ok = strconv.parse_f64(args[k])
-			vals[k] = f32(v)
+			v: f32
+			v, ok = parse_finite_f32(args[k])
+			vals[k] = v
 		}
 		if !ok do return failed("usage: wheel X Y DX DY (DY > 0 scrolls down)"), false
 		p := begin_pending(ui, origin, "")
@@ -324,10 +344,10 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		opts: Check_Options
 		rest_args := args
 		for len(rest_args) >= 2 && (rest_args[0] == "--target" || rest_args[0] == "--contrast") {
-			v, ok := strconv.parse_f64(rest_args[1])
+			v, ok := parse_finite_f32(rest_args[1])
 			if !ok || v <= 0 do return failed("usage: check [--target PX] [--contrast RATIO] [SEL]"), false
-			if rest_args[0] == "--target" do opts.min_target = f32(v)
-			else do opts.min_contrast = f32(v)
+			if rest_args[0] == "--target" do opts.min_target = v
+			else do opts.min_contrast = v
 			rest_args = rest_args[2:]
 		}
 		roots, err := matches_or_all(ui, strings.join(rest_args, " ", context.temp_allocator))
@@ -418,6 +438,13 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		case 2:
 			if args[0] == UA_SHEET_NAME do return failed("the built-in stylesheet cannot be replaced"), false
+			if HAS_FILES {
+				// A stylesheet is a regular file of a sane size: a device or a
+				// pipe (`/dev/zero`) would never end, a huge file fill memory.
+				_, size, regular := sys_stat(args[1])
+				if !regular do return failed("cannot read %s: not a regular file", args[1]), false
+				if size > MAX_CSS_FILE do return failed("cannot read %s: %d bytes, more than the %d a stylesheet may have", args[1], size, MAX_CSS_FILE), false
+			}
 			data, err := sys_read_file(args[1], context.temp_allocator)
 			if err != "" do return failed("%s", err), false
 			errs := add_stylesheet_source(ui, args[0], string(data))
@@ -478,15 +505,15 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		fmt.sbprintf(&b, `,"clock":%d,"paused":%v,"transitions":%d,"animations":%d`, clock_ms(ui), ui.clock.paused, len(ui.transitions), moving)
 
 	case "size":
-		w, h: f64
+		w, h: f32
 		ok := len(args) == 2
-		if ok do w, ok = strconv.parse_f64(args[0])
-		if ok do h, ok = strconv.parse_f64(args[1])
+		if ok do w, ok = parse_finite_f32(args[0])
+		if ok do h, ok = parse_finite_f32(args[1])
 		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
 		if window_is_open(ui) {
-			window_resize(ui, {f32(w), f32(h)}) // the window manager may pick another size
+			window_resize(ui, {w, h}) // the window manager may pick another size
 		} else {
-			set_window_size(ui, {f32(w), f32(h)})
+			set_window_size(ui, {w, h})
 		}
 		update(ui)
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v]`, ui.frame, ui.size.x, ui.size.y)
@@ -597,12 +624,46 @@ split_words :: proc(line: string) -> ([]string, string) {
 	return out[:], ""
 }
 
+// `s` as a number: strconv.parse_f64 also takes "NaN" and "Inf", which no
+// argument can be (and a reply with one is not valid JSON).
+@(private)
+parse_finite :: proc(s: string) -> (v: f64, ok: bool) {
+	v, ok = strconv.parse_f64(s)
+	return v, ok && !math.is_nan(v) && !math.is_inf(v)
+}
+
+// `parse_finite`, and within what an f32 holds.
+@(private)
+parse_finite_f32 :: proc(s: string) -> (v: f32, ok: bool) {
+	d, parsed := parse_finite(s)
+	v = f32(d)
+	return v, parsed && !math.is_inf(v)
+}
+
 @(private)
 parse_point :: proc(args: []string) -> ([2]f32, bool) {
 	if len(args) < 2 do return {}, false
-	x, ok1 := strconv.parse_f64(args[0])
-	y, ok2 := strconv.parse_f64(args[1])
-	return {f32(x), f32(y)}, ok1 && ok2
+	x, ok1 := parse_finite_f32(args[0])
+	y, ok2 := parse_finite_f32(args[1])
+	return {x, y}, ok1 && ok2
+}
+
+// Where the first word of `line` (no leading space) ends: a word in double
+// quotes (`"tree" #a`) ends after its closing quote, as `split_words` reads it.
+@(private)
+first_word_end :: proc(line: string) -> int {
+	i := 0
+	if len(line) > 0 && line[0] == '"' {
+		for i = 1; i < len(line); i += 1 {
+			switch line[i] {
+			case '\\': i += 1
+			case '"':  return i + 1
+			}
+		}
+		return len(line)
+	}
+	for i < len(line) && line[i] != ' ' && line[i] != '\t' do i += 1
+	return i
 }
 
 // The first node SEL matches. SEL is a CSS selector or a node key as `tree`,
@@ -643,9 +704,20 @@ out_dir :: proc(ui: ^UI) -> string {
 	return ui.config.out_dir if ui.config.out_dir != "" else "screenshots"
 }
 
+// Whether `path` names a place without reference to the working directory.
+// (A drive and colon mean a drive only on Windows: "a:b" is a file name on
+// the others, and `C:foo` there is relative to the drive's own directory.)
 @(private)
 is_absolute :: proc(path: string) -> bool {
-	return strings.has_prefix(path, "/") || (len(path) > 2 && path[1] == ':')
+	if strings.has_prefix(path, "/") do return true
+	when ODIN_OS == .Windows {
+		if strings.has_prefix(path, `\`) do return true // \rooted, \\server\share
+		if len(path) >= 3 && path[1] == ':' && (path[2] == '\\' || path[2] == '/') {
+			c := path[0] | 0x20
+			return c >= 'a' && c <= 'z'
+		}
+	}
+	return false
 }
 
 @(private)
@@ -732,11 +804,13 @@ tree_text :: proc(ui: ^UI, roots: []Node) -> string {
 	for k := 0; k < len(nodes); k += 1 {
 		if nodes[k].key not_in wanted do continue
 		base := nodes[k].depth
-		for j := k; j < len(nodes) && (j == k || nodes[j].depth > base); j += 1 {
+		j := k
+		for ; j < len(nodes) && (j == k || nodes[j].depth > base); j += 1 {
 			for _ in 0 ..< nodes[j].depth - base do strings.write_string(&b, "  ")
 			write_snap_line(&b, nodes[j])
 			strings.write_byte(&b, '\n')
 		}
+		k = j - 1 // matches inside this subtree are in it already: not printed twice
 	}
 	return strings.to_string(b)
 }

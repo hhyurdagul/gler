@@ -14,6 +14,16 @@ import "vendor:wgpu/sdl3glue"
 // Frames are drawn only when something changed; when idle the app sleeps in
 // SDL_WaitEvent (control socket activity wakes it through a user event).
 
+// A cursor made from a `cursor: url()` image, and what it was made from: it is
+// made again when the image is replaced or the display scale changes.
+@(private)
+Image_Cursor :: struct {
+	cursor:  ^SDL.Cursor,
+	image:   ^raster.Image,
+	version: u32,
+	scale:   f32,
+}
+
 Window :: struct {
 	handle:          ^SDL.Window,
 	gpu:             Gpu,
@@ -28,7 +38,9 @@ Window :: struct {
 	cursor:          Cursor, // shown now (Auto = not set yet)
 	cursor_ref:      Cursor_Ref, // ...and its images (0: none loaded)
 	cursors:         [Cursor]^SDL.Cursor, // system cursors, created on first use
-	image_cursors:   map[Cursor_Ref]^SDL.Cursor, // cursor url() images, created on first use
+	image_cursors:   map[Cursor_Ref]Image_Cursor, // cursor url() images, created on first use
+	pressed:         bool, // the left button is down (SDL reports its motion and release outside the window too)
+	left:            bool, // the pointer left the window while it was down: it leaves the UI when released
 }
 
 @(private)
@@ -99,7 +111,7 @@ window_close :: proc(ui: ^UI) {
 	when ODIN_OS == .Linux do a11y_watch_stop(ui) // its thread wakes us through SDL
 	gpu_destroy(&w.gpu)
 	for c in w.cursors do if c != nil do SDL.DestroyCursor(c)
-	for _, c in w.image_cursors do if c != nil do SDL.DestroyCursor(c)
+	for _, c in w.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
 	delete(w.image_cursors)
 	SDL.DestroyWindow(w.handle)
 	SDL.Quit()
@@ -161,20 +173,25 @@ window_sync_cursor :: proc(ui: ^UI) {
 	c, ref := cursor_spec_at(ui, ui.pointer)
 	img, _, hot, has_img := cursor_image(ui, ref)
 	if !has_img do ref = 0
-	if c == w.cursor && ref == w.cursor_ref do return
+	cached: Image_Cursor
+	made: bool
+	if has_img do cached, made = w.image_cursors[ref]
+	stale := made && (cached.image != img || cached.version != img.version || cached.scale != w.scale)
+	if c == w.cursor && ref == w.cursor_ref && !stale do return
 	w.cursor, w.cursor_ref = c, ref
 	if has_img {
-		cur, made := w.image_cursors[ref]
-		if !made {
-			cur = image_cursor(img, hot, w.scale)
-			if w.image_cursors == nil do w.image_cursors = make(map[Cursor_Ref]^SDL.Cursor, ui.allocator)
-			w.image_cursors[ref] = cur
+		if !made || stale {
+			if w.image_cursors == nil do w.image_cursors = make(map[Cursor_Ref]Image_Cursor, ui.allocator)
+			w.image_cursors[ref] = Image_Cursor{image_cursor(img, hot, w.scale), img, img.version, w.scale}
 		}
-		if cur != nil {
+		if cur := w.image_cursors[ref].cursor; cur != nil {
 			_ = SDL.SetCursor(cur)
 			_ = SDL.ShowCursor()
+			// (SDL switches to the default cursor if the one it shows is destroyed.)
+			if stale && cached.cursor != nil do SDL.DestroyCursor(cached.cursor)
 			return
 		}
+		if stale && cached.cursor != nil do SDL.DestroyCursor(cached.cursor)
 	}
 	if c == .None {
 		_ = SDL.HideCursor()
@@ -356,7 +373,7 @@ window_wait :: proc(ui: ^UI, block: bool) -> bool {
 			if r := present_retry_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
 		}
 		if next >= 0 {
-			if !SDL.WaitEventTimeout(&e, i32(next)) do return false // time to blink, animate or check
+			if !SDL.WaitEventTimeout(&e, i32(min(next, i64(max(i32))))) do return false // time to blink, animate or check
 		} else if !SDL.WaitEvent(&e) {
 			return false
 		}
@@ -391,13 +408,44 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.quit = true
 	case .MOUSE_BUTTON_DOWN:
-		if e.button.button == SDL.BUTTON_LEFT do pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
+		if e.button.button == SDL.BUTTON_LEFT {
+			w.pressed = true
+			pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
+		}
 	case .MOUSE_BUTTON_UP:
-		if e.button.button == SDL.BUTTON_LEFT do pointer_up(ui, {e.button.x, e.button.y})
+		if e.button.button == SDL.BUTTON_LEFT {
+			w.pressed = false
+			pointer_up(ui, {e.button.x, e.button.y})
+			if w.left {
+				w.left = false
+				pointer_move(ui, {-1, -1})
+			}
+		}
+	case .WINDOW_MOUSE_ENTER:
+		w.left = false
 	case .WINDOW_MOUSE_LEAVE:
-		pointer_move(ui, {-1, -1})
+		// A drag (slider, scrollbar, selection, resize) goes on outside the
+		// window while the button is held: the pointer leaves when it is let go.
+		if w.pressed {
+			w.left = true
+		} else {
+			pointer_move(ui, {-1, -1})
+		}
+	case .WINDOW_FOCUS_LOST:
+		// The release will go to another window: end the press here, over
+		// nothing, so it acts on nothing (a resize keeps the size it has).
+		if w.pressed {
+			w.pressed, w.left = false, false
+			pointer_up(ui, ui.pointer if ui.resizing.node != 0 else [2]f32{-1, -1})
+		}
 	case .KEY_DOWN:
-		if key := sdl_key(e.key.key); key != .None do key_down(ui, key, sdl_mods(e.key.mod))
+		mods := sdl_mods(e.key.mod)
+		key := sdl_key(e.key.key)
+		// A shortcut on a layout without Latin letters (Cyrillic, Greek, ...)
+		// has that alphabet's letter as its keycode; the key's place on the
+		// keyboard still names the shortcut (Ctrl+C is where C is on a US one).
+		if key == .None && mods & {.Ctrl, .Super} != {} do key = scancode_key(e.key.scancode)
+		if key != .None do key_down(ui, key, mods)
 	case .TEXT_INPUT:
 		text_input(ui, string(e.text.text))
 	case .TEXT_EDITING:
@@ -471,6 +519,20 @@ sdl_key :: proc(k: SDL.Keycode) -> Key {
 	return .None
 }
 
+// The letter or digit key at a physical place, named for a US keyboard.
+@(private)
+scancode_key :: proc(sc: SDL.Scancode) -> Key {
+	switch n := int(sc); {
+	case n >= int(SDL.Scancode.A) && n <= int(SDL.Scancode.Z):
+		return Key(int(Key.A) + n - int(SDL.Scancode.A))
+	case n >= int(SDL.Scancode._1) && n <= int(SDL.Scancode._9):
+		return Key(int(Key.Num_0) + 1 + n - int(SDL.Scancode._1))
+	case sc == ._0:
+		return .Num_0
+	}
+	return .None
+}
+
 @(private)
 window_clipboard_get :: proc() -> string {
 	p := SDL.GetClipboardText()
@@ -484,13 +546,15 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
-// Wakes `window_wait` from another thread (the control socket watcher).
+// Wakes `window_wait` from another thread (the control socket watcher). The
+// event can fail to queue (SDL's queue is full): the watcher asks again until
+// the main thread answers (`control_wake`).
 @(private)
 window_wake :: proc "contextless" (data: rawptr) {
 	ui := (^UI)(data)
 	e: SDL.Event
 	e.type = SDL.EventType(ui.window.wake_event)
-	_ = SDL.PushEvent(&e) // fails only when the queue is full, which already wakes the loop
+	_ = SDL.PushEvent(&e)
 }
 
 @(private)
@@ -514,6 +578,7 @@ window_toggle_maximize :: proc(ui: ^UI) {
 @(private)
 window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -> SDL.HitTestResult {
 	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // hit tests allocate; nobody frees this turn's temp memory but us
 	ui := (^UI)(data)
 	p := [2]f32{f32(area.x), f32(area.y)}
 	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} {
