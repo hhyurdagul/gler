@@ -168,16 +168,16 @@ SCENES := []Scene {
 .item { height: 18px; flex-shrink: 0; padding: 0 4px }
 .item:nth-child(odd) { background: #eef }
 `,
-		size = {200, 160},
+		size = {200, 260},
 		build = proc(ui: ^sk.UI) {
 			items := make([]sk.Desc, 20, context.temp_allocator)
 			for &it, k in items do it = sk.col(class = "item", children = {sk.text(fmt.tprintf("item %d", k))})
 			sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "list", children = items), sk.text("below the list")}))
 		},
 		steps = {
-			{proc(ui: ^sk.UI) {wheel(ui, "list", 30)}, .Any},
-			{proc(ui: ^sk.UI) {wheel(ui, "list", 7.5)}, .Any},
-			{proc(ui: ^sk.UI) {wheel(ui, "list", -21)}, .Any},
+			{proc(ui: ^sk.UI) {wheel(ui, "list", 30)}, .Partial},
+			{proc(ui: ^sk.UI) {wheel(ui, "list", 7.5)}, .Partial},
+			{proc(ui: ^sk.UI) {wheel(ui, "list", -21)}, .Partial},
 		},
 	},
 	{
@@ -379,23 +379,31 @@ partial_frames_match_whole_ones :: proc(t: ^testing.T) {
 		ui := new_ui(scene.css, scene.size)
 		defer sk.destroy(ui)
 		scene.build(ui)
-		s: sk.Gpu_Session
-		defer sk.end_gpu_session(&s)
-		first, ok := sk.render_gpu(ui, session = &s)
+		// Two GPUs: `part` draws every frame over the one before it, as a
+		// window does, so its partial frames build on each other; `whole`
+		// draws every frame whole and shares nothing with it. (One session
+		// for both would heal `part` after every step.)
+		part_s, whole_s: sk.Gpu_Session
+		defer sk.end_gpu_session(&part_s)
+		defer sk.end_gpu_session(&whole_s)
+		whole_s.full = true
+		first, ok := sk.render_gpu(ui, session = &part_s)
 		if !ok {
 			no_gpu(t, "partial_frames_match_whole_ones")
 			return
 		}
 		raster.destroy_canvas(&first)
+		first_whole, ref_ok := sk.render_gpu(ui, session = &whole_s)
+		raster.destroy_canvas(&first_whole)
+		if !testing.expectf(t, ref_ok, "%s: the reference GPU did not start", scene.name) do continue
 		for step, k in scene.steps {
 			step.change(ui)
 			stats: sk.Gpu_Stats
-			part, _ := sk.render_gpu(ui, stats = &stats, session = &s)
+			part, part_ok := sk.render_gpu(ui, stats = &stats, session = &part_s)
 			defer raster.destroy_canvas(&part)
-			s.full = true
-			whole, _ := sk.render_gpu(ui, session = &s)
+			whole, whole_ok := sk.render_gpu(ui, session = &whole_s)
 			defer raster.destroy_canvas(&whole)
-			s.full = false
+			if !testing.expectf(t, part_ok && whole_ok, "%s, step %d: a frame could not be drawn", scene.name, k) do continue
 			all := whole.w * whole.h
 			switch step.expect {
 			case .Any:

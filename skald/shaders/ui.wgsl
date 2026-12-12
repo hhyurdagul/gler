@@ -697,7 +697,10 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
 		let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
-		let local = clamp(q / dest.zw * sub.zw, vec2f(0.5), sub.zw - vec2f(0.5)) + sub.xy;
+		// A sample stays half a texel inside that part (at its middle when
+		// it is thinner than a texel) and inside the image (raster.draw_image).
+		let half = min(vec2f(0.5), sub.zw * 0.5);
+		let local = clamp(clamp(q / dest.zw * sub.zw, half, sub.zw - half) + sub.xy, vec2f(0.5), f.stroke.zw - vec2f(0.5));
 		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
 	}

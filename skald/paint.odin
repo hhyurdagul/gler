@@ -202,9 +202,12 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 }
 
 // Closes the group opened at out[at]. A single thing drawn in it takes the
-// group's opacity itself (nothing in it can overlap); an empty one goes. A
-// plain box cut by a polygon (clip-path icons) becomes that polygon in the
-// box's color: a group costs the GPU a layer, a mask pass and a composite.
+// group's opacity itself (nothing in it can overlap); an empty one goes,
+// unless it composites as a mask operator, which changes what is under it
+// even when it draws nothing (a mask layer that is `none`, intersected or
+// subtracted, leaves nothing of the mask). A plain box cut by a polygon
+// (clip-path icons) becomes that polygon in the box's color: a group costs
+// the GPU a layer, a mask pass and a composite.
 @(private)
 end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
 	g := out[at].(Draw_Group)
@@ -235,14 +238,16 @@ end_group :: proc(out: ^[dynamic]Draw_Cmd, at: int) {
 			only = at + 1 + k
 		}
 	}
-	if g.filters == nil && !nested && (drawn == 0 || (drawn == 1 && g.blend == .Normal)) {
-		if drawn == 1 do fade(&out[only], g.opacity)
-		ordered_remove(out, at)
-		return
-	}
-	if drawn == 0 && !nested {
-		ordered_remove(out, at) // nothing to filter
-		return
+	if !nested && !raster.is_mask_op(g.blend) {
+		if g.filters == nil && (drawn == 0 || (drawn == 1 && g.blend == .Normal)) {
+			if drawn == 1 do fade(&out[only], g.opacity)
+			ordered_remove(out, at)
+			return
+		}
+		if drawn == 0 {
+			ordered_remove(out, at) // nothing to filter
+			return
+		}
 	}
 	append(out, Draw_Group_End{})
 }
@@ -377,11 +382,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if border_image do has_border = false
 	if seen && s.shadow_count > 0 do paint_shadows(s, r, radii, border, opacity, scale, out, false)
 	// Background color, image layers, then the border over them (combined
-	// with the fill when there are no images and the color fills the
-	// border box, so they meet without a seam).
+	// with the fill when there are no images, the color fills the border box
+	// and the border covers its whole ring, so they meet without a seam).
 	images := seen && has_bg_images(ui, s)
 	color_box := bg_color_box(ui, s)
-	split := images || color_box != .Border_Box
+	split := images || color_box != .Border_Box || (s.background[3] > 0 && has_border && !hides_fill(border, s.border_colors, styles))
 	if seen && !split && (s.background[3] > 0 || has_border) {
 		append(out, Draw_Rect{rect = r, radii = radii, border = border, fill = s.background, border_colors = s.border_colors, border_styles = styles, opacity = opacity})
 	}
@@ -461,6 +466,22 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		ls := line_style(s.outline_style)
 		append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 	}
+}
+
+// Whether a border covers its whole ring with opaque paint, so the box's
+// fill (which extends under the border, background-clip: border-box) can
+// stop at the ring's inner edge. Gaps (dashes, dots, the space between
+// double lines) and translucent or transparent sides let it show.
+@(private)
+hides_fill :: proc(border: [4]f32, colors: [4]Color, styles: [4]raster.Line_Style) -> bool {
+	for w, k in border {
+		if w <= 0 do continue
+		if colors[k][3] != 255 do return false
+		#partial switch styles[k] {
+		case .Dotted, .Dashed, .Double: return false
+		}
+	}
+	return true
 }
 
 // The border radii of a box w × h (logical px) styled `s`: % of the width

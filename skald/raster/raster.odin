@@ -294,6 +294,9 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	sub := src if src.w > 0 && src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
 	sx, sy := sub.w / dest.w, sub.h / dest.h
+	// A sample stays half a texel inside the part drawn (at its middle when
+	// it is thinner than a texel), and inside the image whatever `src` is.
+	half := [2]f32{min(0.5, sub.w * 0.5), min(0.5, sub.h * 0.5)}
 	o := clamp(opacity, 0, 1) / 255
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
@@ -305,8 +308,8 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 			q := p - [2]f32{dest.x, dest.y}
 			if repeat.x do q.x -= math.floor(q.x / dest.w) * dest.w
 			if repeat.y do q.y -= math.floor(q.y / dest.h) * dest.h
-			u := clamp(q.x * sx, 0.5, sub.w - 0.5) + sub.x - 0.5
-			v := clamp(q.y * sy, 0.5, sub.h - 0.5) + sub.y - 0.5
+			u := clamp(clamp(q.x * sx, half.x, sub.w - half.x) + sub.x, 0.5, f32(img.w) - 0.5) - 0.5
+			v := clamp(clamp(q.y * sy, half.y, sub.h - half.y) + sub.y, 0.5, f32(img.h) - 0.5) - 0.5
 			col := sample(img, u, v) * o
 			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
 		}
