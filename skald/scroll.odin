@@ -279,12 +279,11 @@ scroll_moved :: proc(ui: ^UI, i: u32) {
 }
 
 // Only scroll offsets moved (`.Scroll`): measure and arrange never read
-// them, so the boxes inside each container that scrolled move from where
-// they are by how far their shift changed, and their ink is computed again
-// (`rescroll_subtree`). Rects come out as putting every box back where
-// arrange left it and shifting it again would make them (`rescroll_whole`,
-// which does that for the whole tree when too many containers moved; under
-// CHECKED, after each incremental pass, to compare).
+// them, so only the boxes inside each container that scrolled move, to
+// where arrange left them (`box`) less their new shift, and their ink is
+// computed again (`rescroll_subtree`). That is what the whole pass makes of
+// them (`rescroll_whole`, which runs when too many containers moved; under
+// CHECKED, after each incremental pass, to compare bit for bit).
 @(private)
 rescroll :: proc(ui: ^UI) {
 	whole := len(ui.rescrolled) == 0 || len(ui.rescrolled) > RESCROLL_MAX
@@ -304,15 +303,12 @@ rescroll :: proc(ui: ^UI) {
 }
 
 // Puts every box back where arrange left it, then shifts and inks the whole
-// tree again.
+// tree again. Each rect is computed from its `box` afresh, never by adding
+// its shift back: a box at 0.5 shifted by 1e30 would come back at 0, and
+// boxes would drift a little with every scroll.
 @(private)
 rescroll_whole :: proc(ui: ^UI) {
-	unscroll :: proc(ui: ^UI, i: u32) {
-		ui.nodes[i].rect.x += ui.nodes[i].scrolled.x
-		ui.nodes[i].rect.y += ui.nodes[i].scrolled.y
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do unscroll(ui, c)
-	}
-	unscroll(ui, ui.root)
+	for k in 1 ..< len(ui.nodes) do ui.nodes[k].rect = ui.nodes[k].box
 	scroll_pass(ui, ui.root, {})
 	ink_pass(ui, ui.root)
 }
@@ -339,10 +335,8 @@ rescroll_subtree :: proc(ui: ^UI, c: u32) {
 shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
 	old := ui.nodes[i].scrolled
 	if old == shift do return
-	// The arithmetic of rescroll_whole: back where arrange left it, then shifted.
-	r := ui.nodes[i].rect
-	r.x += old.x
-	r.y += old.y
+	// As scroll_walk makes it: where arrange left it, shifted.
+	r := ui.nodes[i].box
 	r.x -= shift.x
 	r.y -= shift.y
 	ui.nodes[i].rect = r
@@ -356,9 +350,9 @@ shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
 }
 
 // Under CHECKED, after an incremental rescroll: the whole pass from the same
-// offsets puts every box where it is (within float rounding: shifting back
-// and forth rounds differently from shifting once), then what the
-// incremental pass left is put back, so checked builds go on as others do.
+// offsets puts every box where it is, bit for bit (an overflowed NaN or
+// infinity included), then what the incremental pass left is put back, so
+// checked builds go on as others do.
 @(private = "file")
 rescroll_check :: proc(ui: ^UI) {
 	Kept :: struct {
@@ -371,10 +365,6 @@ rescroll_check :: proc(ui: ^UI) {
 		kept[k] = {ui.nodes[k].rect, ui.nodes[k].ink, ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled}
 	}
 	rescroll_whole(ui)
-	near :: proc(a, b: f32) -> bool {
-		if transmute(u32)a == transmute(u32)b do return true
-		return abs(a - b) <= 1e-3 + 1e-5 * max(abs(a), abs(b)) // false for NaN, Inf against a number
-	}
 	for k in 1 ..< n {
 		if .Alive not_in ui.nodes[k].flags do continue
 		w := kept[k]
@@ -382,7 +372,7 @@ rescroll_check :: proc(ui: ^UI) {
 		r, ink := ui.nodes[k].rect, ui.nodes[k].ink
 		s, m, d := ui.nodes[k].scroll, ui.nodes[k].scroll_max, ui.nodes[k].scrolled
 		want := [?]f32{r.x, r.y, r.w, r.h, ink.x, ink.y, ink.w, ink.h, s.x, s.y, m.x, m.y, d.x, d.y}
-		for v, j in got do assert(near(v, want[j]), "skald: an incremental rescroll left a box other than the whole pass")
+		assert(transmute([14]u32)got == transmute([14]u32)want, "skald: an incremental rescroll left a box other than the whole pass")
 	}
 	for k in 1 ..< n {
 		w := kept[k]

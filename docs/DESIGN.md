@@ -218,8 +218,8 @@ Each stage runs only when it is dirty (`UI.dirty`):
   scrolls) skips measure and arrange, which never read offsets. Every
   offset change goes through `scroll_moved`, which notes the container;
   `rescroll` then walks only the content of the containers noted: each box
-  whose shift changed moves by the difference (computed as putting it back
-  where arrange left it and shifting it again) and gets its ink again, and a
+  whose shift changed goes to where arrange left it (`box`) less its new
+  shift and gets its ink again, and a
   box whose shift stays (a positioned box whose clip chain leaves the
   container) is skipped with its subtree. The container's own box, its ink
   (it clips its content) and everything outside stay. Nested containers,
@@ -227,7 +227,7 @@ Each stage runs only when it is dirty (`UI.dirty`):
   `child_shift` as the whole pass; past 8 containers in one update the
   whole tree goes again (`rescroll_whole`). Tests and `-debug` builds run
   the whole pass after each incremental one and compare every box's rect,
-  ink and offsets (within float rounding). Virtual lists that scroll new
+  ink and offsets, bit for bit. Virtual lists that scroll new
   rows into view still lay those out.
   The exception is an open dropdown popup or a shown tooltip: arrange places
   it from its anchor's scrolled position (`scroll_shift`), so a scroll that

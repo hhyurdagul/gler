@@ -428,3 +428,39 @@ incremental_scroll_matches_full_layout :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// Content as long as lengths go (1e30px, from a fuzzed stylesheet, clamps to
+// 2^25) scrolls exactly: a rect comes from where layout put the box less its
+// shift, never from adding a shift of 3e7 back, which loses the box's own
+// 0.5px.
+@(test)
+scrolling_a_huge_extent_keeps_boxes_exact :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#outer { height: 200px; width: 300px; overflow: auto; flex-shrink: 0; padding-top: 0.5px }
+#first { height: 20.25px; flex-shrink: 0 }
+#huge { height: 1e30px; width: 1e30px; margin-left: -1e30px; flex-shrink: 0 }
+#last { height: 20px; flex-shrink: 0 }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "outer", children = {sk.col(id = "first"), sk.col(id = "huge"), sk.col(id = "last")})}))
+	sk.update(ui)
+	ids := [?]string{"first", "huge", "last"}
+	at_rest: [len(ids)]sk.Rect
+	for id, k in ids do at_rest[k] = sk.rect(ui, sk.find(ui, id))
+	outer := sk.find(ui, "outer")
+	testing.expect(t, sk.scroll_to(ui, outer, {0, 1e30}))
+	sk.update(ui)
+	testing.expect(t, sk.pointer_wheel(ui, {50, 50}, {0, -40}))
+	testing.expect(t, sk.scroll_to(ui, outer, {0, 0}))
+	sk.update(ui)
+	for id, k in ids do testing.expectf(t, sk.rect(ui, sk.find(ui, id)) == at_rest[k], "%s: %v after scrolling far and back, %v at first", id, sk.rect(ui, sk.find(ui, id)), at_rest[k])
+	testing.expect(t, sk.scroll_to(ui, outer, {0, 5e29}))
+	sk.update(ui)
+	scrolled: [len(ids)]sk.Rect
+	for id, k in ids do scrolled[k] = sk.rect(ui, sk.find(ui, id))
+	sk.set_window_size(ui, {401, 300}) // two full layouts, back at the same size
+	sk.update(ui)
+	sk.set_window_size(ui, {400, 300})
+	sk.update(ui)
+	for id, k in ids do testing.expectf(t, sk.rect(ui, sk.find(ui, id)) == scrolled[k], "%s: %v after scrolling, %v after layout", id, scrolled[k], sk.rect(ui, sk.find(ui, id)))
+}
