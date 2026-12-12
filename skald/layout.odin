@@ -185,7 +185,12 @@ layout_passes :: proc(ui: ^UI) {
 ink_refresh :: proc(ui: ^UI, i: u32, was: []Rect) -> bool {
 	again := lay_flags(ui, i) & {.Self, .Style, .Width, .Ink} != {} || transmute([4]u32)ui.nodes[i].rect != transmute([4]u32)was[i]
 	if ui.nodes[i].style.display != .None {
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do again = ink_refresh(ui, c, was) || again
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			changed := ink_refresh(ui, c, was)
+			// A child whose style changed may have become a layer, or stopped
+			// being one, with the same ink: it leaves or joins this one.
+			again = changed || .Style in lay_flags(ui, c) || again
+		}
 	}
 	if !again do return false
 	old := ui.nodes[i].ink

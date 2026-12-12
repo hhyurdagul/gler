@@ -274,3 +274,35 @@ incremental_layout_matches_whole :: proc(t: ^testing.T) {
 		free_all(context.temp_allocator)
 	}
 }
+
+// A box that becomes a layer, or stops being one, leaves or joins its
+// parent's ink even when its own ink stays: an incremental layout computes
+// the parent's again (make fuzz found the root's ink left too large or too
+// small when a hovered row became positioned or blended).
+@(test)
+incremental_layout_layer_leaves_parent_ink :: proc(t: ^testing.T) {
+	css := `#page { height: 100px } #tall { height: 900px; flex-shrink: 0 } .rel { position: relative } .blend { mix-blend-mode: multiply }`
+	ui := new_ui(css, {300, 200})
+	defer sk.destroy(ui)
+	tree :: proc(class: string) -> sk.Desc {
+		return sk.col(id = "page", children = {sk.col(id = "tall", class = class, children = {sk.text("x")})})
+	}
+	sk.mount(ui, tree(""))
+	sk.update(ui)
+	tall := sk.find(ui, "tall")
+	for class in ([]string{"rel", "blend"}) {
+		for on in ([]bool{true, false}) {
+			sk.set_class(ui, tall, class, on)
+			sk.update(ui) // CHECKED: compared with a whole layout here
+			fresh := new_ui(css, {300, 200})
+			sk.mount(fresh, tree(class if on else ""))
+			sk.update(fresh)
+			for id in ([]string{"page", "tall"}) {
+				got, want := ui.nodes[sk.find(ui, id).index].ink, fresh.nodes[sk.find(fresh, id).index].ink
+				testing.expectf(t, got == want, "#%s with .%s %v: ink %v, a fresh UI's %v", id, class, on, got, want)
+			}
+			testing.expectf(t, ui.nodes[sk.root(ui).index].ink == fresh.nodes[sk.root(fresh).index].ink, "window with .%s %v: ink %v, a fresh UI's %v", class, on, ui.nodes[sk.root(ui).index].ink, fresh.nodes[sk.root(fresh).index].ink)
+			sk.destroy(fresh)
+		}
+	}
+}
