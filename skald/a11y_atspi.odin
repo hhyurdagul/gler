@@ -111,9 +111,23 @@ a11y_backend_poll :: proc(ui: ^UI) -> bool {
 	case .Session: a11y_poll_session(ui)
 	case:          a11y_poll_bus(ui)
 	}
-	if b.watcher != nil {
-		if resume do sync.sema_post(&b.watcher.resume)
+	switch {
+	case b.link == .Disabled: // stopped, with the watcher
+	case b.session.state != .Closed && b.link != .Session:
+		// The accessibility bus is open: the session bus's part is done. The
+		// watcher may be polling its descriptor (whether we woke on its
+		// word or not), so it stops before that closes and starts again on
+		// the new connection: no thread polls a descriptor that is closed
+		// (or taken by something else after).
+		restart := b.watcher != nil
+		a11y_watch_stop(ui)
+		dbus_close(&b.session)
+		if restart do a11y_watch_start(ui)
+	case b.watcher != nil:
+		// What it waits on first, then let it go on: it polls what is
+		// current when it wakes.
 		a11y_watch_update(b)
+		if resume do sync.sema_post(&b.watcher.resume)
 	}
 	return len(ui.events) > had
 }
@@ -214,7 +228,8 @@ a11y_poll_session :: proc(ui: ^UI) {
 			a11y_stop(ui)
 			return
 		}
-		dbus_close(c)
+		// The session connection closes in `a11y_backend_poll`, once the
+		// watcher is off it.
 		b.call = 0
 		b.link = .Bus
 		return
@@ -246,6 +261,12 @@ a11y_poll_bus :: proc(ui: ^UI) {
 		case .Method_Return, .Error:       a11y_reply(ui, &m)
 		case .Signal:                      a11y_signal(ui, &m)
 		case .Invalid:
+		}
+		// Answers a peer asked for and does not read pile up: past the
+		// ceiling the connection goes (dbus_flush says so).
+		if len(c.outbuf) > DBUS_MAX_OUT && !dbus_flush(c) {
+			a11y_stop(ui)
+			return
 		}
 	}
 	if b.link == .Disabled do return
@@ -430,18 +451,21 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 		}
 		p := &prev[b.at[a.node]]
 		if .Children in ch.kinds do a11y_children_events(b, prev, cur, p, a, path)
+		if .Role in ch.kinds {
+			w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-role", 0, 0, "u")
+			dbus_w_u32(&w, ATSPI_ROLES[a.role])
+			a11y_event_end(&w)
+		}
 		if .Name in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-name", a.name)
 		if .Description in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-description", a.description)
 		if .Value in ch.kinds {
 			switch {
-			case .Editable in a.states:
+			case .Editable in a.states || a.role == .Combo_Box: // a combo box's text is its choice
 				a11y_text_events(b, p, a, path)
 			case a.role == .Slider:
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
 				dbus_w_f64(&w, a.range[0])
 				a11y_event_end(&w)
-			case a.value != p.value:
-				a11y_event_str(b, path, "PropertyChange", "accessible-value", a.value)
 			}
 		}
 		if ch.kinds & {.States, .Bounds, .Description} != {} {
@@ -478,7 +502,9 @@ a11y_children_events :: proc(b: ^A11y_Backend, prev, cur: []Accessible, p, a: ^A
 	after := make(map[Node]struct{}, len(a.children), context.temp_allocator)
 	for k in p.children do before[prev[k].node] = {}
 	for k in a.children do after[cur[k].node] = {}
-	for k, j in p.children {
+	// Last first: each index is where the child was before the ones removed
+	// ahead of it (clients drop it from their lists as they go).
+	#reverse for k, j in p.children {
 		if prev[k].node in after do continue
 		w := a11y_event(b, path, ATSPI_EVENT, "ChildrenChanged", "remove", i32(j), 0, "(so)")
 		a11y_w_ref(&w, b.bus.name, a11y_path(prev[k].node))
@@ -782,7 +808,7 @@ a11y_ifaces :: proc(ui: ^UI, k: i32) -> bit_set[A11y_Iface] {
 	out: bit_set[A11y_Iface] = {.Accessible, .Component}
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
 	if a.role == .Slider do out += {.Value}
-	if a.role == .Label || .Editable in a.states do out += {.Text}
+	if a.role == .Label || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
 	if .Editable in a.states do out += {.Editable_Text}
 	return out
 }
@@ -836,6 +862,7 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetChildAtIndex":
 		if m.signature != "i" do return .Invalid_Args
 		n := dbus_r_i32(&m.body)
+		if !m.body.ok do return .Invalid_Args
 		w := a11y_ret(b, m, "(so)")
 		if n >= 0 && int(n) < len(kids) {
 			a11y_w_obj(b, &w, kids[n])
@@ -941,6 +968,7 @@ a11y_component :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		if m.signature != "iiu" do return .Invalid_Args
 		x, y := f32(dbus_r_i32(r)), f32(dbus_r_i32(r))
 		shift := a11y_shift(ui, k, dbus_r_u32(r))
+		if !r.ok do return .Invalid_Args
 		p := [2]f32{x - shift.x, y - shift.y} // window coordinates
 		if m.member == "Contains" {
 			a11y_ret_bool(b, m, a11y_inside(a.bounds, p))
@@ -964,12 +992,14 @@ a11y_component :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetExtents":
 		if m.signature != "u" do return .Invalid_Args
 		shift := a11y_shift(ui, k, dbus_r_u32(r))
+		if !r.ok do return .Invalid_Args
 		w := a11y_ret(b, m, "(iiii)")
 		a11y_w_rect(&w, a.bounds, shift)
 		a11y_ret_end(&w, m)
 	case "GetPosition":
 		if m.signature != "u" do return .Invalid_Args
 		shift := a11y_shift(ui, k, dbus_r_u32(r))
+		if !r.ok do return .Invalid_Args
 		w := a11y_ret(b, m, "ii")
 		dbus_w_i32(&w, i32(math.round(a.bounds.x + shift.x)))
 		dbus_w_i32(&w, i32(math.round(a.bounds.y + shift.y)))
@@ -1048,6 +1078,7 @@ a11y_action :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetName", "GetLocalizedName", "GetDescription", "GetKeyBinding", "DoAction":
 		if m.signature != "i" do return .Invalid_Args
 		n := int(dbus_r_i32(&m.body))
+		if !m.body.ok do return .Invalid_Args
 		if n < 0 || n >= len(list) {
 			if m.member == "DoAction" {
 				a11y_ret_bool(b, m, false)
@@ -1094,10 +1125,10 @@ a11y_after :: proc(ui: ^UI) {
 	a11y_refresh(ui)
 }
 
-// A text's characters: a field's value, a label's name.
+// A text's characters: a field's value, a combo box's choice, a label's name.
 @(private)
 a11y_text_of :: proc(a: ^Accessible) -> string {
-	return a.value if .Editable in a.states else a.name
+	return a.value if .Editable in a.states || a.role == .Combo_Box else a.name
 }
 
 @(private)
@@ -1111,6 +1142,7 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetText":
 		if m.signature != "ii" do return .Invalid_Args
 		start, end := dbus_r_i32(r), dbus_r_i32(r)
+		if !r.ok do return .Invalid_Args
 		if end < 0 || end > count do end = count
 		start = clamp(start, 0, end)
 		a11y_ret_str(b, m, text[rune_offset(text, int(start)):rune_offset(text, int(end))])
@@ -1119,6 +1151,7 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetCharacterAtOffset":
 		if m.signature != "i" do return .Invalid_Args
 		n := dbus_r_i32(r)
+		if !r.ok do return .Invalid_Args
 		ch: rune
 		if n >= 0 && n < count do ch, _ = utf8.decode_rune_in_string(text[rune_offset(text, int(n)):])
 		a11y_ret_i32(b, m, i32(ch))
@@ -1127,7 +1160,9 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetSelection":
 		if m.signature != "i" do return .Invalid_Args
 		start, end: i32
-		if dbus_r_i32(r) == 0 && a.caret != a.anchor {
+		index := dbus_r_i32(r)
+		if !r.ok do return .Invalid_Args
+		if index == 0 && a.caret != a.anchor {
 			start, end = a11y_chars(text, int(min(a.caret, a.anchor))), a11y_chars(text, int(max(a.caret, a.anchor)))
 		}
 		w := a11y_ret(b, m, "ii")
@@ -1137,6 +1172,7 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetStringAtOffset", "GetTextAtOffset", "GetTextBeforeOffset", "GetTextAfterOffset":
 		if m.signature != "iu" do return .Invalid_Args
 		offset, kind := dbus_r_i32(r), dbus_r_u32(r)
+		if !r.ok do return .Invalid_Args
 		// GetStringAtOffset: granularity char, word, sentence, line,
 		// paragraph; the older calls: boundary char, word start/end,
 		// sentence start/end, line start/end. Sentences and paragraphs go by
@@ -1193,6 +1229,7 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		case "iiu": dbus_r_i32(r); dbus_r_i32(r); coord = dbus_r_u32(r)
 		case:       return .Invalid_Args
 		}
+		if !r.ok do return .Invalid_Args
 		shift := a11y_shift(ui, k, coord)
 		w := a11y_ret(b, m, "iiii")
 		dbus_w_i32(&w, i32(math.round(a.bounds.x + shift.x)))
@@ -1228,6 +1265,9 @@ a11y_segment :: proc(runes: []rune, offset: i32, unit: A11y_Text_Unit) -> (start
 	case .Word:
 		space :: proc(r: rune) -> bool {return r == ' ' || r == '\t' || r == '\n'}
 		start, end = at, at
+		// A word is its characters and the spaces after it: from inside a run
+		// of spaces, back over it first, to the word it follows.
+		if at < n && space(runes[at]) do for start > 0 && space(runes[start - 1]) do start -= 1
 		for start > 0 && !space(runes[start - 1]) do start -= 1
 		for end < n && !space(runes[end]) do end += 1
 		for end < n && space(runes[end]) do end += 1 // with the spaces after it
@@ -1257,11 +1297,10 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		if m.signature != "isi" do return .Invalid_Args
 		at := clamp(dbus_r_i32(r), 0, count)
 		added := dbus_r_str(r)
-		length := int(dbus_r_i32(r)) // in bytes, as ATK has it
-		if length >= 0 && length < len(added) {
-			for length > 0 && !utf8.rune_start(added[length]) do length -= 1
-			added = added[:length]
-		}
+		// Characters, as libatspi has it (a length from a byte count, which is
+		// never less, inserts all of the text).
+		length := int(dbus_r_i32(r))
+		if length >= 0 && length < utf8.rune_count_in_string(added) do added = added[:rune_offset(added, length)]
 		cut := rune_offset(text, int(at))
 		next = strings.concatenate({text[:cut], added, text[cut:]}, context.temp_allocator)
 		caret = cut + len(added)
@@ -1300,22 +1339,32 @@ a11y_properties :: proc(ui: ^UI, k: i32, m: ^Dbus_Message, ifaces: bit_set[A11y_
 	case "Get":
 		if m.signature != "ss" do return .Invalid_Args
 		name := dbus_r_str(r)
-		if !found do return .Invalid_Args
+		if !r.ok || (iface != "" && !found) do return .Invalid_Args
 		w := a11y_ret(b, m, "v")
-		if !a11y_property(ui, k, f, name, &w) {
+		// An empty interface name asks every interface of the object.
+		ok := false
+		for g in ifaces {
+			if iface != "" && g != f do continue
+			if a11y_property(ui, k, g, name, &w) {
+				ok = true
+				break
+			}
+		}
+		if !ok {
 			dbus_cancel(&w)
 			return .Invalid_Args
 		}
 		a11y_ret_end(&w, m)
 	case "GetAll":
-		if m.signature != "s" do return .Invalid_Args
+		if m.signature != "s" || !r.ok do return .Invalid_Args
 		w := a11y_ret(b, m, "a{sv}")
 		mark := dbus_w_array_begin(&w, 8)
-		if found {
-			for name in ATSPI_PROPS[f] {
+		for g in ifaces {
+			if iface != "" && (!found || g != f) do continue
+			for name in ATSPI_PROPS[g] {
 				dbus_w_struct(&w)
 				dbus_w_str(&w, name)
-				a11y_property(ui, k, f, name, &w)
+				a11y_property(ui, k, g, name, &w)
 			}
 		}
 		dbus_w_array_end(&w, mark)
@@ -1329,7 +1378,8 @@ a11y_properties :: proc(ui: ^UI, k: i32, m: ^Dbus_Message, ifaces: bit_set[A11y_
 		case f == .Application && name == "Id":
 			b.app_id = i32(value)
 		case f == .Value && name == "CurrentValue":
-			if a11y_set_value(ui, b.tree[k].node, value) do a11y_after(ui)
+			if !a11y_set_value(ui, b.tree[k].node, value) do return .Invalid_Args
+			a11y_after(ui)
 		case:
 			return .Invalid_Args
 		}
@@ -1427,7 +1477,9 @@ a11y_states :: proc(ui: ^UI, k: i32) -> u64 {
 @(private)
 a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	out: bit_set[Atspi_State; u64] = {.Visible}
-	if .Disabled not_in a.states do out += {.Enabled, .Sensitive}
+	// Inert nodes (behind an open dialog) cannot be acted on: AT-SPI has no
+	// such state, insensitive is the nearest.
+	if .Disabled not_in a.states && .Inert not_in a.states do out += {.Enabled, .Sensitive}
 	if a.bounds.w > 0 && a.bounds.h > 0 do out += {.Showing}
 	if .Focusable in a.states do out += {.Focusable}
 	if .Focused in a.states do out += {.Focused}
@@ -1699,7 +1751,9 @@ a11y_watch_start :: proc(ui: ^UI) {
 	}
 	set_nonblocking(w.pipe[0])
 	set_nonblocking(w.pipe[1])
-	w.fd = a11y_conn(b).fd
+	c := a11y_conn(b)
+	w.fd = c.fd
+	w.out = len(c.outbuf) > 0 // the first bytes may not have left yet
 	b.watcher = w
 	w.thread = thread.create_and_start_with_poly_data(w, a11y_watch_run)
 }

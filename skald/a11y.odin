@@ -97,12 +97,15 @@ Accessible :: struct {
 }
 
 // Sets `node`'s accessible name, which replaces the one its text gives ("":
-// back to that). Inputs, sliders, dropdowns and images need one.
+// back to that). Inputs, sliders, dropdowns and images need one. `label` may
+// be a part of the node's own label (get_label's result): it is copied before
+// the old one is freed.
 set_label :: proc(ui: ^UI, node: Node, label: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if ui.nodes[i].label == label do return
-	delete(ui.nodes[i].label, ui.allocator)
+	old := ui.nodes[i].label
 	ui.nodes[i].label = clone(label, ui.allocator)
+	delete(old, ui.allocator)
 	ui.dirty += {.Paint} // the backends sync after the next update
 }
 
@@ -218,7 +221,11 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	case .Option:
 		if n.action.type == Dropdown_Choice {
 			dd := ui.nodes[n.parent].parent
-			if int(n.action.value) == int(ui.nodes[dd].selected) do a.states += {.Selected}
+			// What an open popup's user is on is its keyboard highlight (Up and
+			// Down move it; the combo box has the choice until Enter makes it).
+			at := int(ui.nodes[dd].selected)
+			if ui.open_dropdown == dd do at = ui.dropdown_highlight
+			if int(n.action.value) == at do a.states += {.Selected}
 		}
 	case .Dialog:
 		for m in ui.modals do if m.dialog == i do a.states += {.Modal}
@@ -253,20 +260,31 @@ a11y_disabled :: proc(ui: ^UI, i: u32) -> bool {
 }
 
 // What node `i` shows, for naming another node (set_labelled_by): its own
-// label, else its text and its shown descendants' text, space-separated. As
-// with aria-labelledby, `i` itself counts even when it does not show.
+// label, else its text and its shown descendants' text, space-separated. A
+// descendant with a label of its own gives that instead of its content, as
+// aria-label does, except a control the user types or slides in, which
+// gives its value (as the accessible name computation has it for embedded
+// controls). As with aria-labelledby, `i` itself counts even when it does not
+// show.
 @(private)
 a11y_shown_text :: proc(ui: ^UI, i: u32) -> string {
 	if ui.nodes[i].label != "" do return ui.nodes[i].label
+	add :: proc(b: ^strings.Builder, text: string) {
+		if t := strings.trim_space(text); t != "" {
+			if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
+			strings.write_string(b, t)
+		}
+	}
 	collect :: proc(ui: ^UI, i: u32, top: bool, b: ^strings.Builder) {
 		n := &ui.nodes[i]
 		if !top && n.style.display == .None do return
-		if (top || n.style.visibility == .Visible) && !is_container(n.kind) && n.kind != .Image {
-			if t := strings.trim_space(field_text(ui, i)); t != "" {
-				if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
-				strings.write_string(b, t)
-			}
+		shows := top || n.style.visibility == .Visible
+		embedded := is_field(n.kind) || n.kind == .Slider || n.kind == .Dropdown
+		if shows && n.label != "" && !embedded {
+			add(b, n.label)
+			return
 		}
+		if shows && !is_container(n.kind) && n.kind != .Image do add(b, field_text(ui, i))
 		for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, false, b)
 	}
 	b := strings.builder_make(context.temp_allocator)
@@ -284,11 +302,19 @@ A11y_Action :: enum u8 {
 	Collapse,  //             close
 }
 
-// The actions node `i` takes.
+// Node `i` can be acted on: it shows, and no open dialog puts it out of
+// reach (as for a click or a key).
+@(private)
+a11y_operable :: proc(ui: ^UI, i: u32) -> bool {
+	return !hidden(ui, i) && reachable(ui, i)
+}
+
+// The actions node `i` takes: none while it is out of reach or hidden.
 @(private)
 a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	out: bit_set[A11y_Action]
 	n := &ui.nodes[i]
+	if !a11y_operable(ui, i) do return out
 	if focusable(ui, i) do out += {.Focus}
 	if a11y_disabled(ui, i) do return out // focus still reaches a disabled group's items
 	#partial switch n.kind {
@@ -353,7 +379,7 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 // Sets a slider's value as its user would (the app gets its change event).
 a11y_set_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
-	if ui.nodes[i].kind != .Slider || .Disabled in ui.nodes[i].flags || math.is_nan(value) do return false
+	if ui.nodes[i].kind != .Slider || .Disabled in ui.nodes[i].flags || math.is_nan(value) || !a11y_operable(ui, i) do return false
 	slide_to(ui, i, value)
 	return true
 }
@@ -367,7 +393,7 @@ a11y_set_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location)
 // be ambiguous ("hello" to "helo" removes either l).
 a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
-	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags do return false
+	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags || !a11y_operable(ui, i) do return false
 	next := field_value(ui, i, text)
 	old := ui.nodes[i].text
 	pre, suf := common_ends(old, next)
@@ -404,11 +430,13 @@ common_ends :: proc(a, b: string) -> (pre, suf: int) {
 A11y_Change_Kind :: enum u8 {
 	Added,     // new in the tree
 	Children,  // children added, removed or moved
+	Role,
 	Name,
 	Description,
-	Value,     // value, range, caret or selection
+	Value,     // value, range, step, caret or selection
 	States,
 	Bounds,
+	Relations, // the node that names it
 }
 
 @(private)
@@ -439,11 +467,13 @@ a11y_diff :: proc(prev, cur: []Accessible, allocator := context.temp_allocator) 
 					break
 				}
 			}
+			if a.role != b.role do kinds += {.Role}
 			if a.name != b.name do kinds += {.Name}
 			if a.description != b.description do kinds += {.Description}
-			if a.value != b.value || a.range != b.range || a.caret != b.caret || a.anchor != b.anchor do kinds += {.Value}
+			if a.value != b.value || a.range != b.range || a.step != b.step || a.caret != b.caret || a.anchor != b.anchor do kinds += {.Value}
 			if a.states != b.states do kinds += {.States}
 			if a.bounds != b.bounds do kinds += {.Bounds}
+			if a.labelled_by != b.labelled_by do kinds += {.Relations}
 		}
 		if kinds != {} do append(&out, A11y_Change{a.node, i32(k), kinds})
 	}

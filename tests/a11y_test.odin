@@ -292,3 +292,115 @@ a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.click(ui, sk.children(ui, sk.children(ui, tabs)[0])[1]), sk.Click_Result.Disabled)
 	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
 }
+
+// A label can be set from a part of the node's own label (get_label's result
+// borrows from the node): it is copied before the old one is freed.
+@(test)
+a11y_set_label_takes_part_of_its_own_label :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.slider(id = "volume")}))
+	volume := sk.find(ui, "volume")
+	sk.set_label(ui, volume, "Volume of the music player")
+	sk.set_label(ui, volume, sk.get_label(ui, volume)[:6])
+	testing.expect_value(t, sk.get_label(ui, volume), "Volume")
+	sk.set_label(ui, volume, sk.get_label(ui, volume)[1:4])
+	testing.expect_value(t, sk.get_label(ui, volume), "olu")
+}
+
+// While an open dropdown's keys move its highlight, the highlighted option
+// is the selected one (what assistive technology follows); the combo box
+// keeps its choice until Enter makes the highlight one.
+@(test)
+a11y_dropdown_highlight_is_the_selected_option :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.dropdown({"Red", "Green", "Blue"}, 0, id = "color", label = "Color")}))
+	color := sk.find(ui, "color")
+	testing.expect(t, sk.focus(ui, color))
+	testing.expect(t, sk.a11y_do(ui, color, .Expand))
+	selected :: proc(ui: ^sk.UI) -> (names: [dynamic]string) {
+		names = make([dynamic]string, context.temp_allocator)
+		for a in sk.accessibility_tree(ui) do if a.role == .Option && .Selected in a.states do append(&names, a.name)
+		return
+	}
+	sk.update(ui)
+	chosen := selected(ui)
+	testing.expect_value(t, len(chosen), 1)
+	testing.expect_value(t, chosen[0], "Red")
+
+	sk.key_down(ui, .Down)
+	sk.key_down(ui, .Down)
+	sk.update(ui)
+	chosen = selected(ui)
+	if testing.expect_value(t, len(chosen), 1) do testing.expect_value(t, chosen[0], "Blue")
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), color).value, "Red")
+
+	sk.key_down(ui, .Enter)
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), color).value, "Blue")
+}
+
+// Behind an open modal dialog, and hidden, a node takes no action from
+// assistive technology: it does not list them, and `a11y_do`,
+// `a11y_set_value` and `a11y_set_text` refuse.
+@(test)
+a11y_actions_refuse_inert_and_hidden_nodes :: proc(t: ^testing.T) {
+	ui := new_ui(".off { visibility: hidden }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page", children = {
+		sk.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
+		sk.input("text", id = "query", label = "Query"),
+		sk.dropdown({"Red", "Blue"}, 0, id = "color", label = "Color"),
+		sk.button("Save", Act.Save, id = "save"),
+		sk.input("shy", id = "shy", label = "Shy", class = "off"),
+	}))
+	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.input("inside", id = "inside", label = "Inside")}))
+	sk.update(ui)
+	volume, query, color, save, shy, inside := sk.find(ui, "volume"), sk.find(ui, "query"), sk.find(ui, "color"), sk.find(ui, "save"), sk.find(ui, "shy"), sk.find(ui, "inside")
+
+	// Hidden: out of the tree, and out of reach for a handle that still has it.
+	testing.expect(t, !sk.a11y_set_text(ui, shy, "changed"), "a hidden field takes no text")
+	testing.expect_value(t, sk.get_text(ui, shy), "shy")
+	testing.expect_value(t, sk.a11y_actions_of(ui, shy), bit_set[sk.A11y_Action]{})
+
+	sk.open_dialog(ui, sk.find(ui, "dialog"))
+	sk.update(ui)
+	for n in ([]sk.Node{volume, query, color, save}) {
+		testing.expect_value(t, sk.a11y_actions_of(ui, n), bit_set[sk.A11y_Action]{})
+		testing.expect(t, !sk.a11y_do(ui, n, .Focus), "no focus behind the dialog")
+	}
+	testing.expect(t, !sk.a11y_do(ui, volume, .Increment), "a slider behind the dialog does not step")
+	testing.expect(t, !sk.a11y_set_value(ui, volume, 9), "nor take a value")
+	testing.expect_value(t, sk.slider_value(ui, volume), 5)
+	testing.expect(t, !sk.a11y_set_text(ui, query, "changed"), "a field behind it takes no text")
+	testing.expect_value(t, sk.get_text(ui, query), "text")
+	testing.expect(t, !sk.a11y_do(ui, color, .Expand), "a combo box behind it does not open")
+	testing.expect(t, !sk.a11y_do(ui, save, .Activate), "a button behind it is not pressed")
+	testing.expect_value(t, len(sk.poll(ui)), 0)
+
+	// The dialog's own take them.
+	testing.expect(t, sk.a11y_set_text(ui, inside, "changed"), "the dialog's field takes text")
+	testing.expect_value(t, sk.get_text(ui, inside), "changed")
+}
+
+// A descendant with a label of its own names the node that is labelled by
+// its container with that label, not with its content; a control typed or
+// slid in gives its value.
+@(test)
+a11y_labelled_by_uses_descendant_labels :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.row(id = "caption", children = {
+			sk.text("Volume"),
+			sk.button("x", Act.Other, id = "mute"),
+			sk.input("level", id = "typed", label = "Typed"),
+		}),
+		sk.slider(id = "slider"),
+	}))
+	sk.set_label(ui, sk.find(ui, "mute"), "Mute")
+	sk.set_labelled_by(ui, sk.find(ui, "slider"), sk.find(ui, "caption"))
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), sk.find(ui, "slider")).name, "Volume Mute level")
+}

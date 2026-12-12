@@ -94,9 +94,30 @@ Dbus_Writer :: struct {
 	body: int, // where its body starts
 }
 
-// Bigger messages are refused (the specification's limit is 128 MiB).
+// Bigger messages are refused (the specification's limit is 128 MiB): header
+// and body together.
 @(private)
 DBUS_MAX_MESSAGE :: 64 * 1024 * 1024
+
+// The handshake's lines are short: a server that sends more than this
+// without ending one is not one.
+@(private)
+DBUS_AUTH_MAX :: 4096
+
+// What one `dbus_read` takes in at most. A peer that never stops sending
+// gets one turn of the UI thread at a time; the socket stays readable, so
+// the next turn goes on.
+@(private)
+DBUS_TURN_READ :: 1024 * 1024
+
+// The output buffer's ceiling: a peer that asks for more than this (calls
+// with big answers, never reading them) is cut off.
+@(private)
+DBUS_MAX_OUT :: 8 * 1024 * 1024
+
+// Buffers bigger than this are freed once empty, not kept at their peak.
+@(private)
+DBUS_KEEP :: 1024 * 1024
 
 // The socket address of the first Unix transport in a D-Bus address, e.g.
 // "unix:path=/run/user/1000/bus" or "unix:abstract=/tmp/dbus-x,guid=...".
@@ -113,8 +134,9 @@ dbus_address :: proc(address: string) -> (addr: posix.sockaddr_un, size: posix.s
 			abstract := key == "abstract"
 			if key != "path" && !abstract do continue
 			value, valid := dbus_unescape(kv[eq + 1:])
-			// A path ends with a NUL; an abstract name starts with one.
-			if !valid || value == "" || len(value) + 1 > len(addr.sun_path) do continue
+			// A path ends with a NUL; an abstract name starts with one. None
+			// has one inside (it would name something else than it says).
+			if !valid || value == "" || strings.index_byte(value, 0) >= 0 || len(value) + 1 > len(addr.sun_path) do continue
 			addr = {}
 			addr.sun_family = .UNIX
 			at := 1 if abstract else 0
@@ -156,18 +178,19 @@ dbus_unescape :: proc(s: string) -> (string, bool) {
 
 // Connects to the bus at `address` and starts authenticating as this user;
 // the connection has its unique name once `state` is Ready (dbus_next gets
-// it there). The connect itself is local and immediate; the rest never blocks.
+// it there). Nothing blocks: the socket is non-blocking from the start, so a
+// bus whose queue is full refuses the connection like one that is not there.
 @(private)
 dbus_open :: proc(conn: ^Dbus_Conn, address: string, allocator: mem.Allocator) -> bool {
 	addr, size, ok := dbus_address(address)
 	if !ok do return false
 	fd := posix.socket(.UNIX, .STREAM)
 	if fd < 0 do return false
+	set_nonblocking(fd)
 	if posix.connect(fd, (^posix.sockaddr)(&addr), size) != .OK {
 		posix.close(fd)
 		return false
 	}
-	set_nonblocking(fd)
 	conn^ = {
 		fd        = fd,
 		state     = .Auth,
@@ -176,11 +199,12 @@ dbus_open :: proc(conn: ^Dbus_Conn, address: string, allocator: mem.Allocator) -
 		outbuf    = make([dynamic]u8, allocator),
 	}
 	// A NUL byte opens the conversation; EXTERNAL sends the uid as hex of
-	// its decimal digits (1000 -> 31303030).
+	// its decimal digits (1000 -> 31303030): the effective one, which is
+	// what the bus reads off the socket.
 	append(&conn.outbuf, 0)
 	append(&conn.outbuf, "AUTH EXTERNAL ")
 	hex := "0123456789abcdef"
-	for ch in transmute([]u8)fmt.tprint(posix.getuid()) {
+	for ch in transmute([]u8)fmt.tprint(posix.geteuid()) {
 		append(&conn.outbuf, hex[ch >> 4], hex[ch & 15])
 	}
 	append(&conn.outbuf, "\r\n")
@@ -201,7 +225,8 @@ dbus_close :: proc(conn: ^Dbus_Conn) {
 	conn^ = {}
 }
 
-// Writes what the socket takes now; false when the connection broke.
+// Writes what the socket takes now; false when the connection broke or the
+// peer lets more than DBUS_MAX_OUT pile up unread.
 @(private)
 dbus_flush :: proc(conn: ^Dbus_Conn) -> bool {
 	sent := 0
@@ -219,13 +244,15 @@ dbus_flush :: proc(conn: ^Dbus_Conn) -> bool {
 	// What was not taken moves to the front once, not after every send.
 	if sent == len(conn.outbuf) {
 		clear(&conn.outbuf)
+		if cap(conn.outbuf) > DBUS_KEEP do shrink(&conn.outbuf)
 	} else if sent > 0 {
 		remove_range(&conn.outbuf, 0, sent)
 	}
-	return ok
+	return ok && len(conn.outbuf) <= DBUS_MAX_OUT
 }
 
-// Reads what arrived; false when the connection broke or the bus closed it.
+// Reads what arrived, up to DBUS_TURN_READ (what the handshake allows, while
+// it lasts): false when the connection broke or the bus closed it.
 @(private)
 dbus_read :: proc(conn: ^Dbus_Conn) -> bool {
 	CHUNK :: 64 * 1024
@@ -234,14 +261,21 @@ dbus_read :: proc(conn: ^Dbus_Conn) -> bool {
 		remove_range(&conn.inbuf, 0, conn.consumed)
 		conn.consumed = 0
 	}
-	for {
+	budget := DBUS_TURN_READ
+	if conn.state == .Auth do budget = min(budget, DBUS_AUTH_MAX + 1 - len(conn.inbuf)) // dbus_next ends it past the limit
+	for budget > 0 {
+		take := min(CHUNK, budget)
 		had := len(conn.inbuf)
-		resize(&conn.inbuf, had + CHUNK)
-		n := posix.recv(conn.fd, &conn.inbuf[had], CHUNK, {})
+		resize(&conn.inbuf, had + take)
+		n := posix.recv(conn.fd, &conn.inbuf[had], uint(take), {})
 		resize(&conn.inbuf, had + max(int(n), 0))
-		if n > 0 do continue
+		if n > 0 {
+			budget -= int(n)
+			continue
+		}
 		return n < 0 && would_block()
 	}
+	return true // more may wait: the socket stays readable
 }
 
 // The next complete message that arrived. Authentication and the Hello
@@ -252,6 +286,7 @@ dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 	for {
 		if conn.consumed == len(conn.inbuf) {
 			clear(&conn.inbuf)
+			if cap(conn.inbuf) > DBUS_KEEP do shrink(&conn.inbuf)
 			conn.consumed = 0
 		}
 		pending := conn.inbuf[conn.consumed:]
@@ -261,7 +296,7 @@ dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 		case .Auth:
 			end := strings.index(string(pending), "\r\n")
 			if end < 0 {
-				if len(pending) > 4096 do dbus_close(conn)
+				if len(pending) > DBUS_AUTH_MAX do dbus_close(conn)
 				return false
 			}
 			if !strings.has_prefix(string(pending[:end]), "OK ") {
@@ -308,16 +343,21 @@ dbus_parse :: proc(data: []u8, m: ^Dbus_Message) -> int {
 	case 'B': r.big = true
 	case:     return -1
 	}
-	body_len := int(dbus_r_u32(&r))
+	// Lengths are compared as they are on the wire (u64: nothing wraps on
+	// 32-bit targets).
+	body_len := u64(dbus_r_u32(&r))
 	serial := dbus_r_u32(&r)
-	fields_len := int(dbus_r_u32(&r))
-	if data[3] != 1 || serial == 0 || body_len > DBUS_MAX_MESSAGE || fields_len > DBUS_MAX_MESSAGE do return -1
-	header_end := dbus_align(16 + fields_len, 8)
+	fields_len := u64(dbus_r_u32(&r))
+	// Type 0 is INVALID: no message is of it (bigger numbers are future
+	// types, ignored).
+	if data[1] == 0 || data[3] != 1 || serial == 0 do return -1
+	header_end := (16 + fields_len + 7) &~ 7
 	total := header_end + body_len
-	if len(data) < total do return 0
+	if total > DBUS_MAX_MESSAGE do return -1
+	if u64(len(data)) < total do return 0
 
 	m^ = {type = Dbus_Type(data[1]) if data[1] <= 4 else .Invalid, flags = data[2], serial = serial}
-	r.data = data[:16 + fields_len]
+	r.data = data[:16 + int(fields_len)] // within the message: total fits, and is at most DBUS_MAX_MESSAGE
 	for r.ok && r.pos < len(r.data) {
 		dbus_r_align(&r, 8)
 		code := dbus_r_u8(&r)
@@ -342,8 +382,8 @@ dbus_parse :: proc(data: []u8, m: ^Dbus_Message) -> int {
 		}
 	}
 	if !r.ok do return -1
-	m.body = Dbus_Reader{data = data[header_end:total], big = r.big, ok = true}
-	return total
+	m.body = Dbus_Reader{data = data[int(header_end):int(total)], big = r.big, ok = true}
+	return int(total)
 }
 
 // Starts a message in the output buffer; write its body (matching
@@ -601,12 +641,17 @@ dbus_r_f64 :: proc(r: ^Dbus_Reader) -> f64 {
 	return transmute(f64)dbus_r_u64(r)
 }
 
-// Strings and object paths.
+// Strings and object paths. Lengths are checked as the u32s they are on the
+// wire: as an `int` on a 32-bit target, 0xFFFFFFFF would be -1.
 @(private)
 dbus_r_str :: proc(r: ^Dbus_Reader) -> string {
-	n := int(dbus_r_u32(r))
-	b := dbus_r_bytes(r, n + 1)
-	if len(b) != n + 1 || b[n] != 0 {
+	n := dbus_r_u32(r)
+	if !r.ok || u64(n) + 1 > u64(len(r.data) - r.pos) {
+		r.ok = false
+		return ""
+	}
+	b := dbus_r_bytes(r, int(n) + 1)
+	if b[n] != 0 {
 		r.ok = false
 		return ""
 	}
@@ -627,13 +672,13 @@ dbus_r_sig :: proc(r: ^Dbus_Reader) -> string {
 // Starts an array of elements aligned to `align`: returns where it ends.
 @(private)
 dbus_r_array :: proc(r: ^Dbus_Reader, align: int) -> int {
-	n := int(dbus_r_u32(r))
+	n := dbus_r_u32(r)
 	dbus_r_align(r, align)
-	if !r.ok || r.pos + n > len(r.data) {
+	if !r.ok || u64(n) > u64(len(r.data) - r.pos) {
 		r.ok = false
 		return r.pos
 	}
-	return r.pos + n
+	return r.pos + int(n)
 }
 
 // A number of any integer or floating type (variants carry what the

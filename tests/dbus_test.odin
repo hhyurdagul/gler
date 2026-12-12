@@ -276,6 +276,7 @@ Fake :: struct {
 	hold_ms:  int,      // how long a connection `bad` must not break
 	burst:    int,      // calls to pipeline
 	calls:    [4]string, // object paths for the tree calls
+	script:   []Fb_Msg,  // calls for fb_scenario_script
 
 	// What the thread learned; read after it ended.
 	stage:    int,  // atomic: how far the scenario is (FB_STAGE_DONE when over)
@@ -286,6 +287,7 @@ Fake :: struct {
 	events:   int, // event signals from the app after `go`
 	closed:   bool, // the app dropped the connection
 	answered: int,
+	removed:  [dynamic]i32, // the index of each ChildrenChanged "remove" event after `go`, in order
 
 	inbuf:    [dynamic]u8,
 	taken:    int,
@@ -338,6 +340,10 @@ fb_recv :: proc(f: ^Fake, timeout_ms: int) -> (g: Fb_Got, st: Fb_Recv) {
 			if size > 0 {
 				f.taken = size
 				if got.type == 4 && strings.has_prefix(got.interface, "org.a11y.atspi.Event.") && sync.atomic_load(&f.go) do f.events += 1
+				if got.type == 4 && got.member == "ChildrenChanged" && sync.atomic_load(&f.go) {
+					rd := Fb_Rd{b = got.body}
+					if fb_r_str(&rd) == "remove" do append(&f.removed, i32(fb_r_u32(&rd)))
+				}
 				return got, .Message
 			}
 		}
@@ -498,6 +504,7 @@ fb_finish :: proc(f: ^Fake) {
 	for r in f.rules do delete(r, runtime.heap_allocator())
 	delete(f.replies)
 	delete(f.rules)
+	delete(f.removed)
 	delete(f.path)
 }
 
@@ -689,14 +696,14 @@ fb_scenario_burst :: proc(f: ^Fake) {
 @(test)
 dbus_answers_a_burst_of_calls_in_order :: proc(t: ^testing.T) {
 	f: Fake
-	f.burst = 4000
+	f.burst = 12000 // more than one turn of the app reads
 	addr := fb_start(&f, "burst", fb_scenario_burst)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
 	defer sk.destroy(ui)
 	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
 	testing.expect_value(t, f.failure, "")
-	testing.expect_value(t, f.answered, 4000)
+	testing.expect_value(t, f.answered, 12000)
 }
 
 // Hostile bytes after the handshake.
@@ -751,10 +758,13 @@ dbus_malformed_messages_do_not_crash :: proc(t: ^testing.T) {
 	deep := fb_raw(0, 1, u32(len(nested)), nested[:])
 	unknown := fb_raw(0, 1, 0, nil)
 	unknown[1] = 9
+	invalid := fb_raw(0, 1, 0, nil) // type 0 is INVALID
+	invalid[1] = 0
+	both := fb_raw(40 * 1024 * 1024, 1, 40 * 1024 * 1024, nil) // each within the limit, together not
 	short_head := fb_raw(0, 1, 0, nil)
 	short_body := fb_raw(100, 1, 0, nil)
 	defer {
-		for b in ([]^[dynamic]u8{&paren, &brace, &endian, &huge_body, &huge_fields, &zero_serial, &version, &long_string, &long_array, &no_type, &deep, &unknown, &short_head, &short_body, &nested}) {
+		for b in ([]^[dynamic]u8{&paren, &brace, &endian, &huge_body, &huge_fields, &zero_serial, &version, &long_string, &long_array, &no_type, &deep, &unknown, &invalid, &both, &short_head, &short_body, &nested}) {
 			delete(b^)
 		}
 	}
@@ -771,6 +781,8 @@ dbus_malformed_messages_do_not_crash :: proc(t: ^testing.T) {
 		{"empty signature", no_type[:], true, 0},
 		{"variants nested too deep", deep[:], true, 0},
 		{"unknown message type", unknown[:], false, 0},
+		{"message type 0", invalid[:], true, 0},
+		{"header and body over the limit together", both[:], true, 0},
 		{"truncated header", short_head[:10], false, 50},
 		{"truncated body", short_body[:], false, 50},
 	}
@@ -889,4 +901,231 @@ dbus_forgets_listeners_that_leave_the_bus :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, fb_events_after(t, "left", {join, leave}), 0)
 	testing.expect(t, fb_events_after(t, "stayed", {join, forged_leave}) > 0, "a stranger cannot remove listeners")
+}
+
+// A UI over `root` that talks to the fake bus at `address`.
+@(private = "file")
+fb_ui_of :: proc(address: string, root: sk.Desc) -> ^sk.UI {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = address})
+	sk.mount(ui, root)
+	sk.update(ui)
+	return ui
+}
+
+// Makes the calls of `f.script`, in order, and keeps the replies.
+@(private = "file")
+fb_scenario_script :: proc(f: ^Fake) {
+	for m in f.script {
+		r, ok := fb_call(f, m)
+		if !ok {
+			f.failure = "no reply"
+			return
+		}
+		append(&f.replies, r)
+	}
+}
+
+@(private = "file")
+fb_body :: proc() -> [dynamic]u8 {
+	return make([dynamic]u8, context.temp_allocator)
+}
+
+@(private = "file")
+fb_reply_str :: proc(r: Fb_Reply) -> string {
+	rd := Fb_Rd{b = r.body}
+	return fb_r_str(&rd)
+}
+
+// What the object interfaces answer: a combo box's choice is its text, an
+// empty interface name asks every interface, a text insertion counts
+// characters, a word is its characters and the spaces after it from any
+// offset in them, an argument list too short is an error for the caller, and
+// so is setting a value that was refused.
+@(test)
+dbus_answers_text_and_property_requests :: proc(t: ^testing.T) {
+	f: Fake
+	addr := fb_start(&f, "text", fb_scenario_script)
+	defer fb_finish(&f)
+	ui := fb_ui_of(addr, sk.col(children = {
+		sk.dropdown({"Red", "Blue"}, 1, id = "color", label = "Color"),
+		sk.input("ab", id = "query", label = "Query"),
+		sk.text("a   b", id = "spaced"),
+		sk.slider(5, 0, 10, 1, id = "volume", disabled = true, label = "Volume"),
+	}))
+	defer sk.destroy(ui)
+	color, query, spaced, volume := fb_obj_path(sk.find(ui, "color")), fb_obj_path(sk.find(ui, "query")), fb_obj_path(sk.find(ui, "spaced")), fb_obj_path(sk.find(ui, "volume"))
+	TEXT :: "org.a11y.atspi.Text"
+	PROPS :: "org.freedesktop.DBus.Properties"
+
+	whole := fb_body()
+	fb_u32(&whole, 0)
+	fb_u32(&whole, max(u32)) // -1: to the end
+	all_props := fb_body()
+	fb_str(&all_props, "")
+	one_prop := fb_body()
+	fb_str(&one_prop, "")
+	fb_str(&one_prop, "CharacterCount")
+	insert := fb_body()
+	fb_u32(&insert, 1)
+	fb_str(&insert, "é€x")
+	fb_u32(&insert, 2) // two characters: é and €
+	word := fb_body()
+	fb_u32(&word, 2) // inside the spaces
+	fb_u32(&word, 1) // word granularity
+	set := fb_body()
+	fb_str(&set, "org.a11y.atspi.Value")
+	fb_str(&set, "CurrentValue")
+	fb_sig(&set, "d")
+	fb_pad(&set, 8)
+	nine := transmute([8]u8)f64le(9)
+	append(&set, ..nine[:])
+	short_args := fb_body()
+	fb_u32(&short_args, 0) // GetText takes two numbers
+	f.script = {
+		{path = color, interface = TEXT, member = "GetText", signature = "ii", body = whole[:]},
+		{path = color, interface = PROPS, member = "GetAll", signature = "s", body = all_props[:]},
+		{path = color, interface = PROPS, member = "Get", signature = "ss", body = one_prop[:]},
+		{path = query, interface = "org.a11y.atspi.EditableText", member = "InsertText", signature = "isi", body = insert[:]},
+		{path = spaced, interface = TEXT, member = "GetStringAtOffset", signature = "iu", body = word[:]},
+		{path = volume, interface = PROPS, member = "Set", signature = "ssv", body = set[:]},
+		{path = query, interface = "org.a11y.atspi.Accessible", member = "GetChildAtIndex", signature = "i"},
+		{path = query, interface = TEXT, member = "GetText", signature = "ii", body = short_args[:]},
+	}
+	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
+	testing.expect_value(t, f.failure, "")
+	if !testing.expect_value(t, len(f.replies), len(f.script)) do return
+	rs := f.replies[:]
+
+	testing.expect_value(t, rs[0].type, u8(2))
+	testing.expect_value(t, fb_reply_str(rs[0]), "Blue")
+	testing.expect_value(t, rs[1].signature, "a{sv}")
+	rd := Fb_Rd{b = rs[1].body}
+	testing.expect(t, rs[1].type == 2 && fb_r_u32(&rd) > 0, "an empty interface name lists the properties of all")
+	testing.expect_value(t, rs[2].type, u8(2))
+	testing.expect_value(t, rs[2].signature, "v")
+	rd = Fb_Rd{b = rs[2].body[4:]} // the variant's signature "i", then the number
+	testing.expect_value(t, fb_r_u32(&rd), 4)
+
+	testing.expect_value(t, rs[3].type, u8(2))
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "query")), "aé€b")
+
+	testing.expect_value(t, rs[4].type, u8(2))
+	testing.expect_value(t, rs[4].signature, "sii")
+	rd = Fb_Rd{b = rs[4].body}
+	testing.expect_value(t, fb_r_str(&rd), "a   ")
+	testing.expect_value(t, fb_r_u32(&rd), 0)
+	testing.expect_value(t, fb_r_u32(&rd), 4)
+
+	for i in 5 ..= 7 {
+		testing.expectf(t, rs[i].type == 3 && rs[i].error_name == "org.freedesktop.DBus.Error.InvalidArgs", "call %d is an error for the caller: %v %s", i, rs[i].type, rs[i].error_name)
+	}
+	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "volume")), 5)
+}
+
+// Behind an open dialog a node is not enabled or sensitive: nothing can be
+// done to it.
+@(test)
+dbus_states_of_inert_nodes_are_insensitive :: proc(t: ^testing.T) {
+	f: Fake
+	addr := fb_start(&f, "inert", fb_scenario_script)
+	defer fb_finish(&f)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.button("Save", Msg.Inc, id = "save")}))
+	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Msg.Inc, id = "ok")}))
+	sk.open_dialog(ui, sk.find(ui, "dialog"))
+	sk.update(ui)
+	f.script = {
+		{path = fb_obj_path(sk.find(ui, "save")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
+		{path = fb_obj_path(sk.find(ui, "ok")), interface = "org.a11y.atspi.Accessible", member = "GetState"},
+	}
+	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
+	testing.expect_value(t, f.failure, "")
+	if !testing.expect_value(t, len(f.replies), 2) do return
+	ENABLED, SENSITIVE :: u32(1 << 8), u32(1 << 24)
+	for r, i in f.replies {
+		testing.expect_value(t, r.signature, "au")
+		rd := Fb_Rd{b = r.body}
+		fb_r_u32(&rd) // the array's length
+		bits := fb_r_u32(&rd)
+		want := u32(0) if i == 0 else ENABLED | SENSITIVE
+		testing.expect_value(t, bits & (ENABLED | SENSITIVE), want)
+	}
+}
+
+// Children that left are announced last first, so each index still names the
+// child it did in the client's list when its turn comes.
+@(test)
+dbus_announces_removed_children_last_first :: proc(t: ^testing.T) {
+	join := fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:"})
+	defer delete(join.body)
+	f: Fake
+	f.signals = {join}
+	addr := fb_start(&f, "removal", fb_scenario_events)
+	defer fb_finish(&f)
+	ui := fb_ui_of(addr, sk.col(id = "list", children = {
+		sk.text("a", id = "t0"), sk.text("b", id = "t1"), sk.text("c", id = "t2"), sk.text("d", id = "t3"), sk.text("e", id = "t4"),
+	}))
+	defer sk.destroy(ui)
+	if !testing.expect(t, fb_pump(ui, &f, 1), "the app is up") do return
+	for id in ([]string{"t1", "t2", "t3"}) do sk.remove(ui, sk.find(ui, id))
+	sync.atomic_store(&f.go, true)
+	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended")
+	testing.expect_value(t, f.failure, "")
+	if testing.expect_value(t, len(f.removed), 3) do testing.expect_value(t, [3]i32{f.removed[0], f.removed[1], f.removed[2]}, [3]i32{3, 2, 1})
+}
+
+// Calls with big answers that the caller never reads: past the output
+// buffer's ceiling the app drops the connection, rather than keep them all.
+@(private = "file")
+fb_scenario_flood :: proc(f: ^Fake) {
+	all: [dynamic]u8
+	defer delete(all)
+	for _ in 0 ..< f.burst {
+		f.serial += 1
+		b := fb_build({type = 1, serial = f.serial, path = f.calls[0], interface = "org.a11y.atspi.Accessible", member = "GetChildren", sender = ":1.9", destination = FB_APP_NAME})
+		append(&all, ..b[:])
+		delete(b)
+	}
+	fb_send(f, all[:])
+	// The answers pile up unread: nothing is read here, the hang-up of the
+	// connection is all that is watched for.
+	start := time.now()
+	for time.since(start) < 4 * time.Second && !f.closed {
+		pfd := posix.pollfd{fd = f.conn, events = {.IN}}
+		posix.poll(&pfd, 1, 0)
+		f.closed = .HUP in pfd.revents
+		time.sleep(2 * time.Millisecond)
+	}
+}
+
+@(test)
+dbus_drops_a_peer_that_does_not_read_its_answers :: proc(t: ^testing.T) {
+	f: Fake
+	f.burst = 800
+	addr := fb_start(&f, "flood", fb_scenario_flood)
+	defer fb_finish(&f)
+	kids := make([]sk.Desc, 300, context.temp_allocator)
+	for &k in kids do k = sk.text("x")
+	ui := fb_ui_of(addr, sk.col(id = "wide", children = kids))
+	defer sk.destroy(ui)
+	f.calls[0] = fb_obj_path(sk.find(ui, "wide"))
+	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
+	testing.expect_value(t, f.failure, "")
+	testing.expect(t, f.closed, "the app dropped the connection")
+	for _ in 0 ..< 3 do _ = sk.wait(ui)
+	testing.expect(t, sk.find(ui, "wide") != {}, "the UI is intact")
+}
+
+// A NUL inside an address's path would end the path early: such an address
+// is not connected to (the one before the NUL is not what it names).
+@(test)
+dbus_refuses_a_nul_in_a_socket_path :: proc(t: ^testing.T) {
+	f: Fake
+	addr := fb_start(&f, "nul", fb_scenario_rules)
+	defer fb_finish(&f)
+	ui := fb_ui(strings.concatenate({addr, "%00x"}, context.temp_allocator))
+	defer sk.destroy(ui)
+	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the fake bus gave up waiting")
+	testing.expect_value(t, f.failure, "the app did not get through the handshake")
 }
