@@ -65,6 +65,16 @@ def run_once(app, path, commands):
     return rows, rows[-1][1].get('memory', {}).get('peak_kib', 0)
 
 
+def startup_line(start):
+    """Startup times for a table's heading."""
+    return 'startup µs: ' + ', '.join(f'{k} {v:.0f}' for k, v in start.items() if v)
+
+
+def startup_of(rows):
+    """The startup times (µs) the run's last `perf` reports."""
+    return {k.removesuffix('_us'): v for k, v in rows[-1][1].get('startup', {}).items()}
+
+
 def summarize(rows):
     """Per scenario: the counters, gauges and average µs per stage of one run."""
     out = {}
@@ -95,19 +105,22 @@ def merge(runs, app):
 
 def bench(apps, path, runs=1):
     """Runs every app in `apps` `runs` times, alternating; returns per app,
-    in order, (scenarios, peak KiB, scale). An app may be listed twice (to
-    see the noise of a comparison)."""
+    in order, (scenarios, peak KiB, scale, startup µs). An app may be listed
+    twice (to see the noise of a comparison)."""
     commands = commands_of(path)
     results = [[] for _ in apps]
     peaks = [0] * len(apps)
+    starts = [{} for _ in apps]
     scale = 0
     for _ in range(runs):
         for k, app in enumerate(apps):
             rows, peak = run_once(app, path, commands)
             results[k].append(summarize(rows))
             peaks[k] = max(peaks[k], peak)
+            run_start = startup_of(rows)
+            starts[k] = run_start if not starts[k] else {s: min(starts[k][s], us) for s, us in run_start.items()}
             scale = rows[0][1]['scale']
-    return [(merge(results[k], app), peaks[k], scale) for k, app in enumerate(apps)]
+    return [(merge(results[k], app), peaks[k], scale, starts[k]) for k, app in enumerate(apps)]
 
 
 def table(scenarios, base=None):
@@ -147,24 +160,24 @@ def main():
     args = ap.parse_args()
     apps = [args.compare, args.app] if args.compare else [args.app]
     results = bench(apps, args.file, max(1, args.runs))
-    scenarios, peak, scale = results[-1]
+    scenarios, peak, scale, start = results[-1]
     note = f'average µs per call, minimum of {args.runs} runs' if args.runs > 1 else 'average µs per call'
     if args.compare:
-        base, base_peak, _ = results[0]
-        print(f'{args.compare} (base), peak {base_peak // 1024} MiB')
+        base, base_peak, _, base_start = results[0]
+        print(f'{args.compare} (base), peak {base_peak // 1024} MiB, {startup_line(base_start)}')
         print(table(base))
-        print(f'\n{args.app}, peak {peak // 1024} MiB, change from the base')
+        print(f'\n{args.app}, peak {peak // 1024} MiB, {startup_line(start)}, change from the base')
         print(table(scenarios, base))
         for name, s in scenarios.items():
             if s['counters'] != base[name]['counters']:
                 print(f'counters of {name} changed: {base[name]["counters"]} -> {s["counters"]}')
     else:
         print(table(scenarios))
-        print(f'peak resident memory {peak // 1024} MiB')
+        print(f'peak resident memory {peak // 1024} MiB; {startup_line(start)}')
     print(f'{note}; frames are frames drawn at scale {scale}; times vary from run to run, counters do not')
     if args.json:
         with open(args.json, 'w', encoding='utf-8') as f:
-            json.dump({'scale': scale, 'peak_kib': peak, 'scenarios': scenarios}, f, indent=1)
+            json.dump({'scale': scale, 'peak_kib': peak, 'startup_us': start, 'scenarios': scenarios}, f, indent=1)
 
 
 if __name__ == '__main__':

@@ -72,6 +72,21 @@ def ceil(x, slack):
     return int(x * slack + 0.999)
 
 
+def changes(what, old, new, unit=''):
+    """Prints how the budgets `new` differ from `old` (one line each), so the
+    cost or saving of a change can go into its commit message."""
+    for k in sorted(set(old) | set(new)):
+        a, b = old.get(k), new.get(k)
+        if a == b:
+            continue
+        if not a:
+            print(f'new      {what} {k}: {b:,}{unit}')
+        elif b is None:
+            print(f'gone     {what} {k}')
+        else:
+            print(f'{"grew" if b > a else "shrank":<8} {what} {k}: {a:,} -> {b:,}{unit} ({(b / a - 1) * 100:+.1f}%)')
+
+
 def main():
     ap = argparse.ArgumentParser(usage=__doc__.strip().splitlines()[3].removeprefix('usage: '))
     ap.add_argument('--update', action='store_true')
@@ -94,16 +109,24 @@ def main():
                 sys.exit(f'budget: {path} is not built (make budget builds everything)')
             got = sizes(path, web)
             if args.update:
-                files[path] = {k: ceil(v, SIZE_SLACK) for k, v in got.items()}
+                new = {k: ceil(v, SIZE_SLACK) for k, v in got.items()}
+                changes(f'{path}', limits, new, ' B')
+                files[path] = new
                 continue
             for k, v in got.items():
                 r.check(f'{path} {k}', v, limits.get(k, 0), ' B', SIZE_SLACK)
 
     for path, b in sorted(budgets.get(here, {}).get('bench', {}).items()):
-        (scenarios, peak, scale), = bench.bench([b['app']], path, RUNS)
+        (scenarios, peak, scale, start), = bench.bench([b['app']], path, RUNS)
         if args.update:
+            changes(f'{path} peak memory', {'kib': b.get('peak_kib', 0)}, {'kib': ceil(peak, MEMORY_SLACK)}, ' KiB')
             b['peak_kib'] = ceil(peak, MEMORY_SLACK)
             b['scale'] = scale
+            b['startup_us'] = {k: round(v * TIME_SLACK, 1) for k, v in start.items() if v}
+            for name, s in scenarios.items():
+                old = b.get('scenarios', {}).get(name, {})
+                for group in ('counters', 'gauges'):
+                    changes(f'{path} {name}', old.get(group, {}), s[group])
             b['scenarios'] = {name: {
                 'counters': s['counters'],
                 'gauges': s['gauges'],
@@ -111,6 +134,10 @@ def main():
             } for name, s in scenarios.items()}
             continue
         r.check(f'{path} peak memory', peak, b['peak_kib'], ' KiB', MEMORY_SLACK)
+        if args.times:
+            for k, v in start.items():
+                if v:
+                    r.check(f'{path} startup {k} µs', v, b.get('startup_us', {}).get(k, 0), slack=TIME_SLACK)
         for name, s in scenarios.items():
             want = b['scenarios'].get(name)
             if want is None:

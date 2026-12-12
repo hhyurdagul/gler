@@ -13,7 +13,9 @@ RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # symbols and debug info (an assertion still prints its message and place).
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
 
-.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web clean
+.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
+
+APPS := counter todo widgets music
 
 all: check test
 
@@ -28,6 +30,7 @@ check:
 	$(ODIN) check examples/music $(VET) -target:js_wasm32
 	$(ODIN) check tests -no-entry-point $(VET)
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
+	$(ODIN) check tools/scale $(VET)
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
@@ -67,12 +70,13 @@ music:
 
 # Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
-# (RELEASE_LINK): build/release/.
-release:
+# (RELEASE_LINK): build/release/. One rule per app, so `make -j release`
+# builds them side by side.
+release: $(APPS:%=$(BUILD)/release/%)
+
+$(BUILD)/release/%: FORCE
 	@mkdir -p $(BUILD)/release
-	for app in counter todo widgets music; do \
-		$(ODIN) build examples/$$app -out:$(BUILD)/release/$$app $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK) || exit 1; \
-	done
+	$(ODIN) build examples/$* -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK)
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
@@ -82,28 +86,38 @@ smoke: counter todo widgets music
 	$(BUILD)/widgets run examples/widgets/smoke.txt --out screenshots/widgets >/dev/null
 	$(BUILD)/music run examples/music/smoke.txt --out screenshots/music >/dev/null
 
-# A report, not a gate: the music example optimized (as in `release`) runs
-# examples/music/bench.txt without a window, drawing each frame's CPU side as
-# a window would (`perf frames on`); tools/bench.py prints the average µs per
-# stage, the counters of each scenario and the run's peak memory. Times vary
-# from run to run. `tools/bench.py APP FILE --runs N --compare OTHER_APP`
-# compares two builds (alternating runs, the minimum of each time).
+# A report, not a gate: the music example and a large tree (tools/scale,
+# about 10,000 nodes), optimized as in `release`, run their bench files
+# without a window, drawing each frame's CPU side as a window would (`perf
+# frames on`); tools/bench.py prints the average µs per stage, the counters
+# of each scenario and the run's peak memory. Times vary from run to run.
+# `tools/bench.py APP FILE --runs N --compare OTHER_APP` compares two builds
+# (alternating runs, the minimum of each time).
 bench: bench-app
 	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
+	python3 tools/bench.py $(BUILD)/bench/scale tools/scale/bench.txt
 
-bench-app:
+bench-app: $(BUILD)/bench/music $(BUILD)/bench/scale
+
+$(BUILD)/bench/music: FORCE
 	@mkdir -p $(BUILD)/bench
-	$(ODIN) build examples/music -out:$(BUILD)/bench/music $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+	$(ODIN) build examples/music -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
+
+$(BUILD)/bench/scale: FORCE
+	@mkdir -p $(BUILD)/bench
+	$(ODIN) build tools/scale -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RPATH)
 
 # The gate: release and web sizes (raw, gzip, brotli), the bench counters and
 # gauges, and the bench's peak memory, against tools/budgets.json
 # (tools/budget.py; `--times` adds stage times, on a known machine only).
 # `make budget-update` writes what was measured, with headroom, as the new
-# budgets: review the diff.
-budget: release web bench-app
+# budgets: review the diff. The builds run side by side (-j).
+budget:
+	$(MAKE) -j release web bench-app
 	python3 tools/budget.py
 
-budget-update: release web bench-app
+budget-update:
+	$(MAKE) -j release web bench-app
 	python3 tools/budget.py --update
 
 # The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
@@ -117,16 +131,28 @@ WASM_FLAGS := -target:js_wasm32 -o:size -extra-linker-flags:"--export-table --im
 # import paths are literal), so it lives in build/web whatever BUILD is.
 KBTS_WASM := build/web/kb_text_shape.wasm.o
 
-web: $(KBTS_WASM)
+web: web-files $(APPS:%=$(WEB)/%.wasm)
+
+# Loads each web example in headless Chromium (SwiftShader's WebGPU) and
+# drives it with window.skald.run (tools/web_smoke.py; Chromium is in the
+# `ci` dev shell).
+web-smoke: web
+	python3 tools/web_smoke.py $(WEB)
+
+web-files:
 	@mkdir -p $(WEB)
 	cp web/index.html web/skald.js $(WEB)/
 	cp $(ODIN_ROOT)core/sys/wasm/js/odin.js $(ODIN_ROOT)vendor/wgpu/wgpu.js $(WEB)/
 	chmod u+w $(WEB)/*.js
-	$(ODIN) build examples/counter -out:$(WEB)/counter.wasm $(VET) $(WASM_FLAGS)
-	$(ODIN) build examples/todo -out:$(WEB)/todo.wasm $(VET) $(WASM_FLAGS)
-	$(ODIN) build examples/widgets -out:$(WEB)/widgets.wasm $(VET) $(WASM_FLAGS)
-	$(ODIN) build examples/music -out:$(WEB)/music.wasm $(VET) $(WASM_FLAGS)
-	for w in counter todo widgets music; do wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $(WEB)/$$w.wasm -o $(WEB)/$$w.wasm.tmp || exit 1; mv $(WEB)/$$w.wasm.tmp $(WEB)/$$w.wasm; done
+
+# Each app linked, then shrunk by wasm-opt (through a temporary file, so a
+# failed run leaves no half-written module).
+$(WEB)/%.wasm: $(KBTS_WASM) FORCE
+	@mkdir -p $(WEB)
+	$(ODIN) build examples/$* -out:$@.big $(VET) $(WASM_FLAGS)
+	wasm-opt -Oz --converge --strip-debug --strip-producers --strip-target-features $@.big -o $@.tmp
+	mv $@.tmp $@
+	rm -f $@.big
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h
 	@mkdir -p $(dir $@)
@@ -134,3 +160,5 @@ $(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_t
 
 clean:
 	rm -rf $(BUILD) screenshots
+
+FORCE:

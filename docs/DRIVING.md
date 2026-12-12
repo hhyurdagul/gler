@@ -488,6 +488,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   "style":{"calls":5,"avg_us":2602.36,"max_us":3909.58,"last_us":1752.46},...},
  "counters":{"frames":5,"presented":3,"skipped":1,"partial":0,"drawn_px":7698240,"cascades":3327},
  "memory":{"peak_kib":41208},
+ "startup":{"fonts_us":3712.4,"stylesheet_us":1520.9,"window_us":0.0,"gpu_us":0.0,"first_frame_us":31620.5},
  "gauges":{"nodes":467,"draw_cmds":916,"gpu_instances":759,...}}}
 ```
 
@@ -511,6 +512,13 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   started (Linux: the process's `VmHWM`; in a browser, the size of the wasm
   memory, which only grows; 0 where Skald cannot tell). `perf reset` does not
   reset it.
+- `startup`: how the app started, in µs from `create`, never reset:
+  `fonts_us` (the bundled faces and their shapers), `stylesheet_us` (the
+  user-agent stylesheet), `window_us` (opening the window, the GPU included;
+  0 without one), `gpu_us` (the GPU's adapter, device, surface and
+  pipelines; 0 without a window and in a browser, where it starts
+  asynchronously) and `first_frame_us` (from `create` to the first frame
+  drawn, the app's own setup and `mount` included; 0 before one).
 - `gauges`, as things stand now: live `nodes`, the last frame's `draw_cmds`
   and `gpu_instances`, laid-out text `lines`, and the text caches (`shapes`,
   `text_breaks`, `text_break_bytes`, `glyphs`, `glyph_bytes`, `color_glyphs`,

@@ -188,6 +188,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.size = {f32(w), f32(h)}
 	ui.media_system = DEFAULT_MEDIA_PREFS
 	ui.perf.since = time.tick_now()
+	ui.perf.startup.start = ui.perf.since
 
 	ui.nodes = make_soa(#soa[dynamic]Node_Data, 0, 64)
 	ui.free_list = make([dynamic]u32)
@@ -211,8 +212,12 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
 	ui.root = alloc_node(ui, .Root)
 
+	mark := time.tick_now()
 	fonts_init(ui)
+	ui.perf.startup.fonts = time.tick_since(mark)
+	mark = time.tick_now()
 	add_stylesheet_source(ui, UA_SHEET_NAME, UA_STYLESHEET)
+	ui.perf.startup.stylesheet = time.tick_since(mark)
 
 	ui.dirty = DIRTY_ALL
 	if ui.config.headless && ui.config.no_control {
@@ -222,10 +227,12 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	// `APP run` never opens a window, even when its commands are empty (an
 	// empty file or stdin: it ends at once).
 	if !ui.config.no_window && !ui.config.headless && mode != .Run && ui.config.commands == "" {
+		mark = time.tick_now()
 		if err := window_open(ui); err != "" {
 			fmt.eprintfln("skald: cannot open a window: %s", err)
 			sys_exit(1)
 		}
+		ui.perf.startup.window = time.tick_since(mark)
 		if ui.config.titlebar == .Skald do titlebar_build(ui)
 	}
 	// Window and headless apps listen on their own socket by default, so agents

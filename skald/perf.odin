@@ -56,6 +56,18 @@ Perf :: struct {
 	// whose history, atlases and frame the window path's procs fill.
 	scale:     f32,
 	offscreen: ^Gpu,
+	startup:   Perf_Startup, // never reset
+}
+
+// How long the app took to start, from `create`: the parts of `create` and
+// the first frame drawn (on the window, or windowless).
+Perf_Startup :: struct {
+	start:       time.Tick,
+	fonts:       time.Duration, // fonts_init: the bundled faces and shapers
+	stylesheet:  time.Duration, // the user-agent stylesheet
+	window:      time.Duration, // window_open, GPU included (0 without a window)
+	gpu:         time.Duration, // the GPU's adapter, device, surface and pipelines
+	first_frame: time.Duration, // from `create` to the first frame drawn; 0 before
 }
 
 // Adds a run of `stage` that started at `start`.
@@ -81,6 +93,7 @@ perf_updated :: proc(ui: ^UI, start: time.Tick) {
 // A frame `f` of `size` px was drawn.
 @(private)
 perf_drawn :: proc(p: ^Perf, f: ^Gpu_Frame, size: [2]u32) {
+	if p.startup.first_frame == 0 do p.startup.first_frame = time.tick_since(p.startup.start)
 	p.presented += 1
 	p.instances = len(f.instances)
 	if f.damage.full {
@@ -194,6 +207,8 @@ write_perf :: proc(b: ^strings.Builder, ui: ^UI) {
 	fmt.sbprintf(b, `}},"counters":{{"frames":%d,"presented":%d,"skipped":%d,"partial":%d,"drawn_px":%d,"cascades":%d}}`, p.frames, p.presented, p.skipped, p.partial, p.drawn_px, ui.cascades - p.cascades)
 	// Since the process started, not since `perf reset`: memory is not given back.
 	fmt.sbprintf(b, `,"memory":{{"peak_kib":%d}}`, sys_peak_memory_kib())
+	st := &p.startup
+	fmt.sbprintf(b, `,"startup":{{"fonts_us":%.1f,"stylesheet_us":%.1f,"window_us":%.1f,"gpu_us":%.1f,"first_frame_us":%.1f}}`, us(st.fonts), us(st.stylesheet), us(st.window), us(st.gpu), us(st.first_frame))
 	f := &ui.fonts
 	fmt.sbprintf(b, `,"gauges":{{"nodes":%d,"draw_cmds":%d,"gpu_instances":%d,"lines":%d,"shapes":%d,"text_breaks":%d,"text_break_bytes":%d,"glyphs":%d,"glyph_bytes":%d,"color_glyphs":%d,"color_glyph_bytes":%d,"images":%d}}}}`, len(ui.nodes) - 1 - len(ui.free_list), p.draw_cmds, p.instances, len(ui.lines), len(f.shaped), len(f.breaks), f.break_bytes, len(f.glyphs), f.glyph_bytes, len(f.color_glyphs), f.color_bytes, len(ui.images))
 }

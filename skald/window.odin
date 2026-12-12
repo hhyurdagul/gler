@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:math"
 import "core:strings"
+import "core:time"
 import raster "raster"
 import SDL "vendor:sdl3"
 import "vendor:wgpu"
@@ -95,9 +96,11 @@ window_open :: proc(ui: ^UI) -> string {
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 	}
+	gpu_mark := time.tick_now()
 	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.handle, ui.allocator); err != "" {
 		return fmt.tprintf("wgpu: %s", err)
 	}
+	ui.perf.startup.gpu = time.tick_since(gpu_mark)
 	window_sync_size(ui)
 	window_sync_theme(ui)
 	w.needs_redraw = true

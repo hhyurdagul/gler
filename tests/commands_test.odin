@@ -206,8 +206,18 @@ perf_command_replies :: proc(t: ^testing.T) {
 	testing.expect(t, stat(before, "counters", "cascades") >= 1)
 	testing.expect_value(t, stat(before, "gauges", "nodes"), 5) // the root and the app's four
 	// The process's own peak: at least the memory the test runner holds now.
-	when ODIN_OS == .Linux do testing.expect(t, stat(before, "memory", "peak_kib") > 1024)
-	else do testing.expect(t, stat(before, "memory", "peak_kib") >= 0)
+	when ODIN_OS == .Linux {
+		testing.expect(t, stat(before, "memory", "peak_kib") > 1024)
+	} else {
+		testing.expect(t, stat(before, "memory", "peak_kib") >= 0)
+	}
+	// Fonts and the UA sheet took some time; no window, no GPU; the
+	// windowless frame came after them.
+	testing.expect(t, stat(before, "startup", "fonts_us") > 0)
+	testing.expect(t, stat(before, "startup", "stylesheet_us") > 0)
+	testing.expect_value(t, stat(before, "startup", "window_us"), 0)
+	testing.expect_value(t, stat(before, "startup", "gpu_us"), 0)
+	testing.expect(t, stat(before, "startup", "first_frame_us") > stat(before, "startup", "fonts_us"))
 
 	testing.expect(t, strings.has_prefix(r[3], `{"ok":true,"frame":`))
 	after := perf_of(t, r[4])

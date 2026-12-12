@@ -83,8 +83,6 @@
             ln -s ${wgpuNative} $out/vendor/wgpu/lib/${releaseName}
           '';
           runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optional stdenv.hostPlatform.isLinux vulkan-loader;
-        in
-        {
           default = pkgs.mkShell {
             packages = with pkgs; [
               odin
@@ -105,6 +103,21 @@
               export ODIN_ROOT=${odinRoot}/
               export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
               export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+            '';
+          };
+        in
+        {
+          inherit default;
+        } // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
+          # CI on a machine without a GPU (`nix develop .#ci`): Mesa's software
+          # Vulkan driver (Lavapipe), so the GPU tests run and must pass
+          # (SKALD_REQUIRE_GPU=1), and Chromium for `make web-smoke`.
+          ci = pkgs.mkShell {
+            inputsFrom = [ default ];
+            packages = [ pkgs.chromium ];
+            shellHook = default.shellHook + ''
+              export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
+              export SKALD_REQUIRE_GPU=1
             '';
           };
         });
