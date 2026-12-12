@@ -185,21 +185,37 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	n.line_count = u32(count)
 	n.wrap_width = width
 	// The fallback faces its lines use (taller ones grow line-height:
-	// normal); kept lines used none.
+	// normal); kept lines used none. Wrapping shaped each paragraph whole:
+	// its glyphs' faces are its lines' (a face is chosen per grapheme), so
+	// the lines are shaped one by one only when line-clamp cut some, or
+	// when the faces fill the list (which keeps those its lines meet first).
 	n.text_faces = {}
 	if runs != nil {
 		add_run_faces(ui, text, runs, &n.text_faces)
 	} else {
-		used := 0
-		for l in ui.lines[mid:min(new_end, len(ui.lines))] {
-			for g in shape(ui, face, text[l.start:l.end], opts).glyphs {
-				if int(g.face) == face.index || used == len(n.text_faces) do continue
+		add :: proc(faces: ^[MAX_FONT_LIST - 1]u16, used: ^int, primary: int, glyphs: []Shaped_Glyph) {
+			for g in glyphs {
+				if int(g.face) == primary || used^ == len(faces) do continue
 				seen := false
-				for k in 0 ..< used do seen ||= int(n.text_faces[k]) == int(g.face) + 1
+				for k in 0 ..< used^ do seen ||= int(faces[k]) == int(g.face) + 1
 				if seen do continue
-				n.text_faces[used] = g.face + 1
-				used += 1
+				faces[used^] = g.face + 1
+				used^ += 1
 			}
+		}
+		used := 0
+		if !n.clamped {
+			for p0 := from; p0 != to; {
+				nl := strings.index_byte(text[p0:], '\n')
+				p1 := len(text) if nl < 0 else p0 + nl
+				add(&n.text_faces, &used, face.index, shape(ui, face, text[p0:p1], opts).glyphs)
+				if nl < 0 do break
+				p0 = p1 + 1
+			}
+		}
+		if n.clamped || used == len(n.text_faces) {
+			n.text_faces, used = {}, 0
+			for l in ui.lines[mid:min(new_end, len(ui.lines))] do add(&n.text_faces, &used, face.index, shape(ui, face, text[l.start:l.end], opts).glyphs)
 		}
 	}
 	line_h := node_line_height(ui, i)

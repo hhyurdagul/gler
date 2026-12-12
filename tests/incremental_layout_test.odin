@@ -39,10 +39,14 @@ CSS :: `
 .minw { min-width: 0 }
 .basis { flex-basis: 80px }
 .edge { border: 3px solid; margin: 5px }
+.shadow { box-shadow: 0 4px 14px 3px black }
+.ring { outline: 3px solid red; outline-offset: 2px }
+.op { opacity: 0.5 }
+.tshadow { text-shadow: 3px 3px 6px black }
 `
 
 @(private = "file")
-CLASSES := []string{"scroll", "w1", "h1", "grow", "pad", "mpct", "wrap", "rowd", "colwrap", "grid", "hide", "abs", "rel", "center", "big", "clamp", "nowrap", "vert", "ratio", "half", "rtl", "tf", "minw", "basis", "edge"}
+CLASSES := []string{"scroll", "w1", "h1", "grow", "pad", "mpct", "wrap", "rowd", "colwrap", "grid", "hide", "abs", "rel", "center", "big", "clamp", "nowrap", "vert", "ratio", "half", "rtl", "tf", "minw", "basis", "edge", "shadow", "ring", "op", "tshadow"}
 
 @(private = "file")
 WORDS := []string{"layout", "a", "incremental", "box", "wraps", "here", "and", "text", "moves", "only", "what", "changed", "W", "longerwordthanmost", "x"}

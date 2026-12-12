@@ -39,6 +39,7 @@ Lay_Flag :: enum u8 {
 	Style, // its style changed what layout reads: its children are measured again too
 	Below, // a descendant is marked
 	Width, // the width pass gave it another width: its height is measured again
+	Ink,   // a style moved how far it (or a child) paints (ink_moved)
 }
 
 @(private)
@@ -53,16 +54,19 @@ lay_flags :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Flags {
 // Adds `flags` to node `i`'s marks, and `.Below` to its ancestors'.
 @(private)
 lay_add :: proc(ui: ^UI, i: u32, flags: Lay_Flags) {
-	set :: #force_inline proc(ui: ^UI, i: u32, flags: Lay_Flags) {
-		if ui.nodes[i].lay_epoch != ui.lay_epoch {
-			ui.nodes[i].lay_epoch = ui.lay_epoch
-			ui.nodes[i].lay = flags
-		} else {
-			ui.nodes[i].lay += flags
-		}
+	lay_set(ui, i, flags)
+	for a := ui.nodes[i].parent; a != 0 && (.Below not_in lay_flags(ui, a)); a = ui.nodes[a].parent do lay_set(ui, a, {.Below})
+}
+
+// Adds `flags` to node `i`'s marks alone.
+@(private)
+lay_set :: #force_inline proc(ui: ^UI, i: u32, flags: Lay_Flags) {
+	if ui.nodes[i].lay_epoch != ui.lay_epoch {
+		ui.nodes[i].lay_epoch = ui.lay_epoch
+		ui.nodes[i].lay = flags
+	} else {
+		ui.nodes[i].lay += flags
 	}
-	set(ui, i, flags)
-	for a := ui.nodes[i].parent; a != 0 && (.Below not_in lay_flags(ui, a)); a = ui.nodes[a].parent do set(ui, a, {.Below})
 }
 
 // Node `i` lays out differently (`.Self`: its text, content or children;
@@ -135,9 +139,14 @@ layout_tree :: proc(ui: ^UI) {
 layout_passes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
+	was: []Rect // incremental: every box before, shifted by scrolling
 	if !ui.lay_all {
 		// Boxes as arrange left them: what is not laid out again keeps its own.
-		for k in 1 ..< len(ui.nodes) do ui.nodes[k].rect = ui.nodes[k].box
+		was = make([]Rect, len(ui.nodes), context.temp_allocator)
+		for k in 1 ..< len(ui.nodes) {
+			was[k] = ui.nodes[k].rect
+			ui.nodes[k].rect = ui.nodes[k].box
+		}
 		if len(ui.lines) > 2 * ui.lines_kept + 4096 do lines_compact(ui)
 	}
 	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
@@ -150,8 +159,33 @@ layout_passes :: proc(ui: ^UI) {
 	arrange(ui, r, 1, force)
 	for k in 1 ..< len(ui.nodes) do ui.nodes[k].box = ui.nodes[k].rect
 	scroll_pass(ui, r, {})
-	ink_pass(ui, r)
+	if ui.lay_all || len(ui.ink_nodes) > INK_NODES_MAX {
+		ink_pass(ui, r)
+	} else {
+		// A node becoming a layer, or no longer one, leaves or joins its
+		// parent's ink.
+		for i in ui.ink_nodes {
+			lay_set(ui, i, {.Ink})
+			if p := ui.nodes[i].parent; p != 0 do lay_set(ui, p, {.Ink})
+		}
+		ink_refresh(ui, r, was)
+	}
 	ui.lay_epoch += 1
+}
+
+// Ink again where an incremental layout changed it (as ink_pass computes
+// it): for a node whose box moved (`was`: every box before), whose text or
+// style changed, whose ink a style moved, or one of whose children's ink
+// changed. Returns whether node `i`'s ink changed.
+@(private)
+ink_refresh :: proc(ui: ^UI, i: u32, was: []Rect) -> bool {
+	again := lay_flags(ui, i) & {.Self, .Style, .Width, .Ink} != {} || transmute([4]u32)ui.nodes[i].rect != transmute([4]u32)was[i]
+	if ui.nodes[i].style.display != .None {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do again = ink_refresh(ui, c, was) || again
+	}
+	if !again do return false
+	old := ui.nodes[i].ink
+	return transmute([4]u32)ink_node(ui, i) != transmute([4]u32)old
 }
 
 // Drops the lines no node holds any more (texts wrapped again since, nodes
