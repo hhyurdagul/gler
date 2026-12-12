@@ -1305,7 +1305,9 @@ default (like Tern), so an agent can drive an app it did not start:
 The same binary is the client (`APP ctl COMMAND`) and finds the running
 instance itself. Off with `--no-control`, `Config.no_control` or
 `-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
-could drive it). And `run`: a batch from a file or a pipe (`APP run [FILE]`,
+could drive it). `-define:SKALD_TOOLING=false` removes all of it (socket, `ctl`,
+`run`, commands, recording, the web bridge) from the binary, for apps that must
+not be drivable (`docs/DRIVING.md`, "Building without tooling"). And `run`: a batch from a file or a pipe (`APP run [FILE]`,
 `Config.commands`), replies on stdout, exit status for CI. No MCP server, no
 separate CLI. Reference: `docs/DRIVING.md`.
 

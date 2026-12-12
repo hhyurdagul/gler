@@ -404,7 +404,7 @@ window_wait :: proc(ui: ^UI, block: bool) -> bool {
 window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.wake_event {
-		control_wake(ui)
+		when SKALD_TOOLING && SKALD_CONTROL do control_wake(ui)
 		return
 	}
 	#partial switch e.type {

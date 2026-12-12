@@ -46,22 +46,26 @@ DRAG_THRESHOLD :: 3 // px the pointer moves while held before a click becomes a 
 // UI through the window or the input procs, and input commands as sent.
 // Returns an error message, "" on success.
 start_recording :: proc(ui: ^UI, path: string) -> string {
-	if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
-	f, err := sys_create(path)
-	if err != "" do return err
-	if herr := sys_append(f, "# Recorded by skald; replay with: APP run FILE\n"); herr != "" {
-		sys_close(f)
-		return fmt.tprintf("cannot write %s: %s", path, herr)
+	when !SKALD_TOOLING {
+		return "recording is not compiled in (-define:SKALD_TOOLING=false)"
+	} else {
+		if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
+		f, err := sys_create(path)
+		if err != "" do return err
+		if herr := sys_append(f, "# Recorded by skald; replay with: APP run FILE\n"); herr != "" {
+			sys_close(f)
+			return fmt.tprintf("cannot write %s: %s", path, herr)
+		}
+		r := new(Recording, ui.allocator)
+		r.allocator = ui.allocator
+		r.path = strings.clone(absolute(path), ui.allocator)
+		r.file = f
+		r.typed = strings.builder_make(ui.allocator)
+		r.keys = strings.builder_make(ui.allocator)
+		ui.recording = r
+		record_size(ui)
+		return ""
 	}
-	r := new(Recording, ui.allocator)
-	r.allocator = ui.allocator
-	r.path = strings.clone(absolute(path), ui.allocator)
-	r.file = f
-	r.typed = strings.builder_make(ui.allocator)
-	r.keys = strings.builder_make(ui.allocator)
-	ui.recording = r
-	record_size(ui)
-	return ""
 }
 
 // Stops recording; returns the file's path (temp allocated), the number of
@@ -153,62 +157,72 @@ live_recording :: proc(ui: ^UI) -> ^Recording {
 
 @(private)
 record_size :: proc(ui: ^UI) {
-	r := ui.recording
-	if r == nil || r.size == ui.size do return
-	r.size = ui.size
-	record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y)))
+	when SKALD_TOOLING {
+		r := ui.recording
+		if r == nil || r.size == ui.size do return
+		r.size = ui.size
+		record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y)))
+	}
 }
 
 @(private)
 record_press :: proc(ui: ^UI, pos: [2]f32) {
-	r := live_recording(ui)
-	if r == nil do return
-	update(ui)
-	r.pressing, r.press_at, r.dragged = true, pos, false
-	delete(r.press_key, ui.allocator)
-	r.press_key = ""
-	_, _, _, on_bar := scrollbar_at(ui, pos)
-	if hit := hit_test(ui, pos); hit != 0 && !on_bar {
-		// A control, or the clickable box the press is in.
-		target := hit if is_control(ui.nodes[hit].kind) else clickable_box_of(ui, hit)
-		if target != 0 do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil do return
+		update(ui)
+		r.pressing, r.press_at, r.dragged = true, pos, false
+		delete(r.press_key, ui.allocator)
+		r.press_key = ""
+		_, _, _, on_bar := scrollbar_at(ui, pos)
+		if hit := hit_test(ui, pos); hit != 0 && !on_bar {
+			// A control, or the clickable box the press is in.
+			target := hit if is_control(ui.nodes[hit].kind) else clickable_box_of(ui, hit)
+			if target != 0 do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
+		}
 	}
 }
 
 @(private)
 record_motion :: proc(ui: ^UI, pos: [2]f32) {
-	r := live_recording(ui)
-	if r == nil || !r.pressing do return
-	d := pos - r.press_at
-	if d.x * d.x + d.y * d.y > DRAG_THRESHOLD * DRAG_THRESHOLD do r.dragged = true
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || !r.pressing do return
+		d := pos - r.press_at
+		if d.x * d.x + d.y * d.y > DRAG_THRESHOLD * DRAG_THRESHOLD do r.dragged = true
+	}
 }
 
 @(private)
 record_release :: proc(ui: ^UI, pos: [2]f32) {
-	r := live_recording(ui)
-	if r == nil || !r.pressing do return
-	record_motion(ui, pos) // a release away from the press is a drag, even without motion events
-	r.pressing = false
-	p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y)}
-	switch {
-	case r.dragged:
-		record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
-		record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y)))
-	case r.press_key != "":
-		record_line(ui, fmt.tprintf("click %s", quote_arg(r.press_key)))
-	case:
-		record_line(ui, fmt.tprintf("click %v %v", p.x, p.y))
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || !r.pressing do return
+		record_motion(ui, pos) // a release away from the press is a drag, even without motion events
+		r.pressing = false
+		p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y)}
+		switch {
+		case r.dragged:
+			record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
+			record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y)))
+		case r.press_key != "":
+			record_line(ui, fmt.tprintf("click %s", quote_arg(r.press_key)))
+		case:
+			record_line(ui, fmt.tprintf("click %v %v", p.x, p.y))
+		}
 	}
 }
 
 @(private)
 record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
-	r := live_recording(ui)
-	if r == nil do return
-	if r.merging == .Wheel && r.wheel_at != pos do record_flush(ui)
-	record_merge(ui, .Wheel)
-	r.wheel_at = pos
-	r.wheel += delta
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil do return
+		if r.merging == .Wheel && r.wheel_at != pos do record_flush(ui)
+		record_merge(ui, .Wheel)
+		r.wheel_at = pos
+		r.wheel += delta
+	}
 }
 
 // A real keyboard sends a printable key both as a key and as the text it
@@ -216,20 +230,24 @@ record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 // replay does not type it twice.
 @(private)
 record_key :: proc(ui: ^UI, key: Key, mods: Mods) {
-	r := live_recording(ui)
-	if r == nil do return
-	if is_printable_key(key) && mods & TYPING_BLOCKERS == {} && focused_input(ui) != 0 do return
-	record_merge(ui, .Keys)
-	strings.write_byte(&r.keys, ' ')
-	strings.write_string(&r.keys, key_string(key, mods))
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil do return
+		if is_printable_key(key) && mods & TYPING_BLOCKERS == {} && focused_input(ui) != 0 do return
+		record_merge(ui, .Keys)
+		strings.write_byte(&r.keys, ' ')
+		strings.write_string(&r.keys, key_string(key, mods))
+	}
 }
 
 @(private)
 record_text :: proc(ui: ^UI, text: string) {
-	r := live_recording(ui)
-	if r == nil || text == "" do return
-	record_merge(ui, .Typed)
-	strings.write_string(&r.typed, text)
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || text == "" do return
+		record_merge(ui, .Typed)
+		strings.write_string(&r.typed, text)
+	}
 }
 
 // One command argument, always quoted (keys and typed text may hold spaces,

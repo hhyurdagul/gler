@@ -630,6 +630,7 @@ async function runSkald(wasm, options = {}) {
 	window.skald = {
 		run(command) {
 			if (!exports) throw new Error("skald: no app is running");
+			if (!exports.skald_run) throw new Error("skald: this build has no command bridge (SKALD_TOOLING=false)");
 			flush();
 			const n = exports.skald_run(put(command));
 			if (n === 0) throw new Error("skald: no app is running");

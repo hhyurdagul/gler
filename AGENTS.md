@@ -82,7 +82,7 @@ stylesheet hot reload (`build/release/`).
 
 | Command | What it does |
 |---|---|
-| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the core also for `windows_amd64`, the core and `examples/music` also for `js_wasm32` |
+| `make check` | Type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the core also for `windows_amd64`, the core and `examples/music` also for `js_wasm32`, and `examples/counter` (the core also for `js_wasm32`) with `-define:SKALD_TOOLING=false` (no way to drive the app: `docs/DRIVING.md`, "Building without tooling") |
 | `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, 16 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; a crash leaves its input in `$TMPDIR/skald-fuzz/`, replay it with `make fuzz-repro FUZZ_REPRO=FILE` |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio) |

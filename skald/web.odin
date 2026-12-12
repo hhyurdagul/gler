@@ -817,7 +817,7 @@ skald_media_changed :: proc "c" () {
 @(private)
 web_dispatch :: proc(ui: ^UI) {
 	update(ui)
-	run_step(ui)
+	when SKALD_TOOLING do run_step(ui)
 	// What the app's own calls raise while it handles a batch (a list's Fill
 	// events come from update) is the next batch: keep going until the app
 	// has none left, a few rounds at most.
@@ -827,7 +827,7 @@ web_dispatch :: proc(ui: ^UI) {
 		clear(&ui.batch)
 		update(ui)
 	}
-	finish_pending(ui)
+	when SKALD_TOOLING do finish_pending(ui)
 }
 
 // --- The JS bridge (web/skald.js) ---
@@ -852,40 +852,44 @@ bridge_text :: proc(n: i32) -> (string, bool) {
 	return string(bridge_input[:n]), true
 }
 
-// Runs the command in the input buffer and returns its reply's length; the
-// reply is at `skald_reply()`. Input the page delivered since the last frame
-// is handled first, so the command sees the UI as the user does (frames can
-// be far apart: browsers throttle hidden pages). Commands that wait for the
-// app (click, type, ...) are answered after it handled their events, as over
-// the socket.
-@(export)
-skald_run :: proc "c" (n: i32) -> i32 {
-	context = runtime.default_context()
-	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	ui := web_ui
-	line, ok := bridge_text(n)
-	if ui == nil || !ok do return 0
-	web_dispatch(ui)
-	frame := ui.frame
-	reply, deferred := execute(ui, line, FROM_BRIDGE)
-	if !deferred do deliver(ui, FROM_BRIDGE, reply)
-	// The app handles what the command caused (input; the timers `clock
-	// step` fired) before the reply returns; a deferred reply goes out then.
-	web_dispatch(ui)
-	update(ui)
-	a11y_backend_sync(ui)
-	// A command that changed the UI or the caret (`clock step` past a
-	// blink), or left something to happen (`clock run`), needs frames; one
-	// that only looked (tree, perf) does not.
-	if caret_tick(ui) do ui.window.needs_redraw = true
-	if ui.frame != frame || ui.window.needs_redraw || web_next_ms(ui) >= 0 do skald_wake()
-	return i32(strings.builder_len(ui.bridge_reply))
-}
+// The commands bridge (`window.skald.run`) is tooling: -define:SKALD_TOOLING=false
+// leaves it out, and skald.js then refuses `run`.
+when SKALD_TOOLING {
+	// Runs the command in the input buffer and returns its reply's length; the
+	// reply is at `skald_reply()`. Input the page delivered since the last frame
+	// is handled first, so the command sees the UI as the user does (frames can
+	// be far apart: browsers throttle hidden pages). Commands that wait for the
+	// app (click, type, ...) are answered after it handled their events, as over
+	// the socket.
+	@(export)
+	skald_run :: proc "c" (n: i32) -> i32 {
+		context = runtime.default_context()
+		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+		ui := web_ui
+		line, ok := bridge_text(n)
+		if ui == nil || !ok do return 0
+		web_dispatch(ui)
+		frame := ui.frame
+		reply, deferred := execute(ui, line, FROM_BRIDGE)
+		if !deferred do deliver(ui, FROM_BRIDGE, reply)
+		// The app handles what the command caused (input; the timers `clock
+		// step` fired) before the reply returns; a deferred reply goes out then.
+		web_dispatch(ui)
+		update(ui)
+		a11y_backend_sync(ui)
+		// A command that changed the UI or the caret (`clock step` past a
+		// blink), or left something to happen (`clock run`), needs frames; one
+		// that only looked (tree, perf) does not.
+		if caret_tick(ui) do ui.window.needs_redraw = true
+		if ui.frame != frame || ui.window.needs_redraw || web_next_ms(ui) >= 0 do skald_wake()
+		return i32(strings.builder_len(ui.bridge_reply))
+	}
 
-@(export)
-skald_reply :: proc "c" () -> [^]byte {
-	if web_ui == nil do return nil
-	return raw_data(web_ui.bridge_reply.buf)
+	@(export)
+	skald_reply :: proc "c" () -> [^]byte {
+		if web_ui == nil do return nil
+		return raw_data(web_ui.bridge_reply.buf)
+	}
 }
 
 // The canvas's CSS box or the device pixel ratio changed (skald.js watches

@@ -57,7 +57,8 @@ it (`PATH.lock`, gone again afterwards). `run` and tests (`Config.no_window`)
 open no socket.
 
 Turn it off with `--no-control`, `Config.no_control`, or for a whole build
-with `-define:SKALD_CONTROL=false`. `--control PATH` (or `Config.control`)
+with `-define:SKALD_CONTROL=false` (commands files and `run` stay; for an app
+that nothing can drive, see "Building without tooling"). `--control PATH` (or `Config.control`)
 listens at a fixed path instead; it refuses a path a live app already uses
 and a path that exists and is not a socket (the file is not touched). Only
 processes of the app's own user may connect (the server checks each
@@ -180,6 +181,41 @@ skald: stdin:2: click #nope: no node matches '#nope'
 
 An input command's reply comes after the app has handled the events it
 caused, so `diff` includes what the app changed in response.
+
+## Building without tooling
+
+`-define:SKALD_TOOLING=false` builds an app that nothing outside it can
+drive. For kiosks, security-sensitive apps and anything else whose command
+surface should not exist; a build that uses it cannot be driven by agents
+or tests through Skald's means either (no `ctl`, no `run`, no `skald.run`), so
+use it for the shipped binary and keep the default for the one you test.
+What it removes (the code is not in the binary, not just switched off):
+
+- the control socket and the thread that watches it (so `SKALD_CONTROL` is
+  implied), `APP ctl`, and every socket default;
+- every command-line option of Skald: `run`, `ctl`, `help`, `--headless`,
+  `--control`, `--no-control`, `--gpu`, `--titlebar`, `--size`, `--out`,
+  `-h`. `sk.create` reads no arguments, they are the app's own (`--gpu`
+  and `--titlebar` become `Config.gpu` and `Config.titlebar`);
+- commands files: `Config.commands` is ignored, like `Config.headless` and
+  `Config.control` (an app that sets them gets its window as if it had not);
+- the command interpreter itself (`execute`: `tree`, `click`, `screenshot`,
+  `perf`, ... ) and everything only it reaches;
+- recording: no input is recorded, and `start_recording` returns an error
+  instead of starting;
+- the browser bridge: a web build exports no `skald_run`, and
+  `window.skald.run` throws.
+
+What stays is the API an app calls itself: `snapshot_text`, `take_snapshot`,
+`diff_snapshots`, `explain`, `check_usability` and `Config`'s other fields.
+`wait` without a window returns false at once (nothing can ever happen). Measured with a release `counter` (`-o:speed`, no hot reload,
+`--gc-sections --strip-all`): 7,436,752 B with tooling, 7,035,320 B without
+(401,432 B, 5.4%); the web `counter` goes from 3,056,636 to 2,935,656 B (raw,
+`make web`). Start-up and frame times are the same either way: tooling
+does no work while nothing drives the app.
+
+`make check` type-checks the core and `examples/counter` with the flag off,
+so it keeps compiling; the test suite needs the commands and runs with it on.
 
 ## Command syntax
 

@@ -8,7 +8,19 @@ import "core:time"
 import css "css"
 import raster "raster"
 
-// Compile the control socket in (default) or out: -define:SKALD_CONTROL=false.
+// Compile everything that drives an app from outside in (default) or out:
+// -define:SKALD_TOOLING=false leaves no control socket (and no thread
+// watching it), no `APP run` / `ctl` / `--headless` / `--control` command-line
+// handling (Skald reads no arguments at all), no commands files (Config.commands
+// is ignored, like Config.headless and Config.control), no recording and no
+// browser bridge (`window.skald.run`): nothing can send the app a command.
+// The procedures that only those use are not in the binary. `snapshot_text`,
+// `take_snapshot`, `check_usability` and the other procedures an app calls
+// itself stay. docs/DRIVING.md, "Building without tooling".
+SKALD_TOOLING :: #config(SKALD_TOOLING, true)
+
+// Compile the control socket in (default) or out: -define:SKALD_CONTROL=false
+// (commands files and the web bridge stay). Implied by SKALD_TOOLING=false.
 SKALD_CONTROL :: #config(SKALD_CONTROL, true)
 
 // Tests and -debug builds check what is kept up to date piecewise (a node's
@@ -172,7 +184,11 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	context.allocator = allocator
 	cfg := config
 	mode := Tool_Mode.None
-	if !cfg.ignore_args do mode = apply_tool_args(&cfg)
+	when SKALD_TOOLING {
+		if !cfg.ignore_args do mode = apply_tool_args(&cfg)
+	} else {
+		cfg.headless, cfg.control, cfg.commands = false, "", "" // nothing drives the app: these have no meaning
+	}
 	exit_on_failure := mode == .Run
 
 	ui := new(UI)
@@ -224,9 +240,11 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.perf.startup.stylesheet = time.tick_since(mark)
 
 	ui.dirty = DIRTY_ALL
-	if ui.config.headless && ui.config.no_control {
-		fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
-		sys_exit(2)
+	when SKALD_TOOLING {
+		if ui.config.headless && ui.config.no_control {
+			fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
+			sys_exit(2)
+		}
 	}
 	// `APP run` never opens a window, even when its commands are empty (an
 	// empty file or stdin: it ends at once).
@@ -239,37 +257,49 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 		ui.perf.startup.window = time.tick_since(mark)
 		if ui.config.titlebar == .Skald do titlebar_build(ui)
 	}
-	// Window and headless apps listen on their own socket by default, so agents
-	// can drive an app they did not start (like Tern). Command runs and tests
-	// (no_window) open none.
-	default_socket := ui.config.control == "" && (window_is_open(ui) || ui.config.headless) && !ui.config.no_control && SKALD_CONTROL && CONTROL_SUPPORTED
-	if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
-	if ui.config.control != "" && !ui.config.no_control { // (`--no-control` wins over a Config.control)
-		if !SKALD_CONTROL {
-			fmt.eprintln("skald: this app was built without the control socket (-define:SKALD_CONTROL=false)")
-		} else if control_open(ui, ui.config.control) {
-			if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
-		} else if mode != .None {
-			sys_exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
+	when SKALD_TOOLING {
+		// Window and headless apps listen on their own socket by default, so agents
+		// can drive an app they did not start (like Tern). Command runs and tests
+		// (no_window) open none.
+		when SKALD_CONTROL {
+			default_socket := ui.config.control == "" && (window_is_open(ui) || ui.config.headless) && !ui.config.no_control && CONTROL_SUPPORTED
+			if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
+			if ui.config.control != "" && !ui.config.no_control { // (`--no-control` wins over a Config.control)
+				if control_open(ui, ui.config.control) {
+					if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
+				} else if mode != .None {
+					sys_exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
+				}
+			}
+			if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
+		} else {
+			if ui.config.control != "" && !ui.config.no_control {
+				fmt.eprintln("skald: this app was built without the control socket (-define:SKALD_CONTROL=false)")
+			}
 		}
 	}
-	if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
 	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
 	ui.caret_on = true
 	ui.caret_goal = -1
-	if ui.config.commands != "" || mode == .Run do run_begin(ui)
+	when SKALD_TOOLING {
+		if ui.config.commands != "" || mode == .Run do run_begin(ui)
+	}
 	return ui
 }
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
-	control_watch_stop(ui)
+	when SKALD_TOOLING {
+		when SKALD_CONTROL do control_watch_stop(ui)
+		stop_recording(ui)
+	}
 	perf_frames_off(ui)
-	stop_recording(ui)
 	watch_destroy(ui)
 	window_close(ui)
-	control_close(ui)
-	for &p in ui.pending do free_pending(ui, &p)
+	when SKALD_TOOLING {
+		when SKALD_CONTROL do control_close(ui)
+		for &p in ui.pending do free_pending(ui, &p)
+	}
 	delete(ui.pending)
 	exit_failed := ui.exit_on_failure && ui.run.failed
 	delete(ui.run.message)

@@ -1,8 +1,6 @@
 package skald
 
 import "base:runtime"
-import "core:fmt"
-import "core:strings"
 
 // The app's event handler, as `loop` stores it.
 @(private)
@@ -78,25 +76,35 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			return true
 		}
 		ui.early_batch = false
-		finish_pending(ui)
-		if ui.quit do return false
-		if run_step(ui) do return true
-		if ui.quit do return false
-		if control_process(ui) do return true
-		if ui.quit do return false
+		when SKALD_TOOLING {
+			finish_pending(ui)
+			if ui.quit do return false
+			if run_step(ui) do return true
+			if ui.quit do return false
+			when SKALD_CONTROL {
+				if control_process(ui) do return true
+				if ui.quit do return false
+			}
+		} else {
+			if ui.quit do return false
+		}
 		if a11y_backend_poll(ui) do return true
 		if ui.quit do return false
-		if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
-		if ui.control.backlog {
-			// A client sent more commands than one turn runs: the window and
-			// the sockets get their turn, then the rest runs.
-			if window_is_open(ui) {
-				window_present(ui)
-				if window_wait(ui, false) do return true
-			} else {
-				control_io(ui, 0)
+		when SKALD_TOOLING {
+			if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
+			when SKALD_CONTROL {
+				if ui.control.backlog {
+					// A client sent more commands than one turn runs: the window and
+					// the sockets get their turn, then the rest runs.
+					if window_is_open(ui) {
+						window_present(ui)
+						if window_wait(ui, false) do return true
+					} else {
+						control_io(ui, 0)
+					}
+					continue
+				}
 			}
-			continue
 		}
 		if len(ui.events) > 0 {
 			// Held-back timer events: input and the frame had their turn
@@ -104,8 +112,10 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			if window_is_open(ui) {
 				window_present(ui)
 				_ = window_wait(ui, false)
-			} else if ui.control.active {
-				control_io(ui, 0)
+			} else {
+				when SKALD_TOOLING && SKALD_CONTROL {
+					if ui.control.active do control_io(ui, 0)
+				}
 			}
 			return !ui.quit
 		}
@@ -114,15 +124,13 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			if window_wait(ui, true) do return true
 			continue
 		}
-		if ui.control.active {
-			control_io(ui, int(next_tick_ms(ui)))
-			continue
+		when SKALD_TOOLING && SKALD_CONTROL {
+			if ui.control.active {
+				control_io(ui, int(next_tick_ms(ui)))
+				continue
+			}
 		}
-		if !ui.config.quiet {
-			program := "app"
-			if args := sys_args(); len(args) > 0 do program = args[0][strings.last_index_byte(args[0], '/') + 1:]
-			fmt.eprintfln("skald: nothing to do: no window, no control socket and no commands (try `%s --headless` or `%s run FILE`)", program, program)
-		}
+		if !ui.config.quiet do nothing_to_do_notice()
 		return false
 	}
 }
@@ -137,7 +145,9 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
 	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
-	if t := control_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	when SKALD_TOOLING && SKALD_CONTROL {
+		if t := control_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	}
 	return min(next, i64(max(i32)))
 }
 
