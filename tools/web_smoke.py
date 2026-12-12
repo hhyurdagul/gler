@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """Loads each web example in headless Chromium and drives it with
 `window.skald.run`: the module loads, WebGPU starts (SwiftShader) and a
-command answers. Exits non-zero when an app fails.
+command answers. Then every app runs again drawing on the CPU (`?gpu=off`,
+the fallback for browsers without WebGPU). Exits non-zero when an app fails.
 
 usage: web_smoke.py [WEB_DIR]   (default build/web, as `make web` leaves it)
 
-Each app gets `tree` (and the counter `click #inc` twice, expecting "2").
+Each app gets `tree` (and the counter `click #inc` twice, expecting "2"),
+must draw a frame, and must then run no frames for 2 idle seconds (the page
+draws on demand), but for its caret's blinks where a field has the focus.
+On the CPU the canvas must show exactly what a `screenshot` renders.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
-import html
 import http.server
 import json
 import os
 import re
+import select
 import shutil
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 APPS = {
     'counter': ['click #inc', 'click #inc', 'tree'],
@@ -27,24 +32,63 @@ APPS = {
     'music': ['tree'],
 }
 
+# Apps whose field has the focus once they start: its caret blinks (a frame
+# each CARET_BLINK_MS, 500, for the first 10 s), up to 5 frames in 2 s.
+BLINKING = {'todo'}
+
+# After the probe, the mouse clicks and a finger taps this node of the app
+# (real DOM pointer events, through the canvas).
+PRESS = {'counter': '#inc'}
+
+# Variants: the query each load adds.
+VARIANTS = {'gpu': '', 'cpu': '&gpu=off'}
+
 # Waits for window.skald (the module loads asynchronously), runs the commands
-# and writes the replies, or the page's error, into <pre id="probe">.
+# and writes the replies, or the page's error, into <pre id="probe">; its
+# last line is STATS: frames drawn, frames run in 2 idle seconds and, on the
+# CPU, how the canvas compares with a screenshot.
 PROBE = '''<script>
 const commands = %s;
-let tries = 0;
-const tick = () => {
-	tries++;
+const cpu = %s;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The canvas's pixels against the screenshot's PNG ("equal" or the worst
+// difference): what the CPU backend put on the canvas, partial frames
+// included, is what `render` draws. The clock stops first (animations), and
+// the frame that shows where it stopped is drawn.
+async function compare() {
+	window.skald.run("clock step 0");
+	await sleep(200);
+	const canvas = document.getElementById("skald");
+	const shown = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+	const shot = window.skald.run("screenshot probe");
+	const bitmap = await createImageBitmap(await (await fetch(shot.png)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+	if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) return `canvas ${canvas.width}x${canvas.height}, screenshot ${bitmap.width}x${bitmap.height}`;
+	const scratch = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+	scratch.drawImage(bitmap, 0, 0);
+	const rendered = scratch.getImageData(0, 0, bitmap.width, bitmap.height).data;
+	let worst = 0;
+	for (let i = 0; i < shown.length; i++) worst = Math.max(worst, Math.abs(shown[i] - rendered[i]));
+	return worst === 0 ? "equal" : `differs by up to ${worst}`;
+}
+async function probe() {
+	const out = commands.map((c) => JSON.stringify(window.skald.run(c)));
+	const presented = () => window.skald.run("perf").perf.counters.presented;
+	for (let i = 0; i < 200 && presented() === 0; i++) await sleep(50);
+	await sleep(500);
+	const before = window.skald.frames;
+	await sleep(2000);
+	const stats = { presented: presented(), idle_frames: window.skald.frames - before };
+	if (cpu) stats.canvas = await compare();
+	out.push("STATS " + JSON.stringify(stats));
+	return out;
+}
+// The probe's lines, once the module has loaded (or the page shows an error).
+window.__probe = (async () => {
+	for (let i = 0; i < 600 && !(window.skald && window.skald.run) && !document.getElementById("error"); i++) await sleep(50);
 	const err = document.getElementById("error");
-	if (!(window.skald && window.skald.run) && !err && tries < 600) { setTimeout(tick, 50); return; }
-	let out;
-	try { out = err ? ["PAGE ERROR " + err.textContent] : commands.map((c) => JSON.stringify(window.skald.run(c))); }
-	catch (e) { out = ["EXCEPTION " + e]; }
-	const p = document.createElement("pre");
-	p.id = "probe";
-	p.textContent = out.join("\\n");
-	document.body.appendChild(p);
-};
-setTimeout(tick, 50);
+	try { return err ? ["PAGE ERROR " + err.textContent] : await probe(); }
+	catch (e) { return ["EXCEPTION " + e]; }
+})();
 </script></body>'''
 
 
@@ -59,44 +103,141 @@ def main():
     port = server.server_address[1]
     failed = 0
     with tempfile.TemporaryDirectory() as profile:
-        for app, commands in APPS.items():
-            probe = f'probe-{app}.html'
-            with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
-                f.write(index.replace('</body>', PROBE % json.dumps(commands)))
-            try:
-                replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}')
-            finally:
-                os.remove(os.path.join(web, probe))
-            problem = check(app, replies)
-            print(f'{app:<8} {"ok" if not problem else "FAILED: " + problem}')
-            failed += bool(problem)
+        for variant, query in VARIANTS.items():
+            for app, commands in APPS.items():
+                probe = f'probe-{app}.html'
+                with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
+                    f.write(index.replace('</body>', PROBE % (json.dumps(commands), json.dumps(variant == 'cpu'))))
+                try:
+                    replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app))
+                finally:
+                    os.remove(os.path.join(web, probe))
+                problem, stats = check(app, variant, replies)
+                print(f'{app:<8} {variant}  {"ok" if not problem else "FAILED: " + problem}  {stats}')
+                failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS)} apps failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS)} runs failed')
 
 
-def run(chromium, profile, url):
+def run(chromium, profile, url, press):
+    """Opens `url` in headless Chromium, driven over the DevTools protocol on
+    a pipe (real time: idle frames are counted over real seconds), and
+    returns the probe's lines. With `press` (a node's id) the mouse then
+    clicks it and a finger taps it, real DOM pointer events, and a last line
+    `POINTER` has the `tree` reply after."""
     # LD_LIBRARY_PATH (the dev shell's SDL3 and Vulkan) breaks Chromium's own
     # libraries; SwiftShader gives WebGPU without a GPU.
     env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
     args = [chromium, '--headless=new', '--no-sandbox', '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader',
-            '--use-angle=swiftshader', f'--user-data-dir={profile}', '--virtual-time-budget=30000', '--dump-dom', url]
-    out = subprocess.run(args, env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=120).stdout
-    m = re.search(r'<pre id="probe">(.*?)</pre>', out, re.S)
-    return html.unescape(m.group(1)).splitlines() if m else ['NO PROBE (the page never ran it)']
+            '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
+    browser = Devtools(args, env)
+    try:
+        target = browser.send('Target.createTarget', {'url': url})['targetId']
+        session = browser.send('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+        evaluate = lambda expression: browser.send('Runtime.evaluate', {'expression': expression, 'awaitPromise': True, 'returnByValue': True},
+                                                   session).get('result', {}).get('value')
+        deadline = time.monotonic() + 120
+        lines = None
+        while lines is None and time.monotonic() < deadline:
+            # Undefined until the page has loaded (the first context is
+            # about:blank's; one that goes away mid-call answers an error).
+            lines = evaluate('window.__probe')
+            if not isinstance(lines, list):
+                lines = None
+                time.sleep(0.1)
+        if lines is None:
+            return ['NO PROBE (the page never ran it)']
+        tree = evaluate('window.skald ? window.skald.run("tree").tree : ""') or ''
+        at = re.search(re.escape(press) + r'\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree) if press else None
+        if at:
+            x, y, w, h = map(int, at.groups())
+            x, y = x + w / 2, y + h / 2
+            for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+                browser.send('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1}, session)
+            browser.send('Input.dispatchTouchEvent', {'type': 'touchStart', 'touchPoints': [{'x': x, 'y': y}]}, session)
+            browser.send('Input.dispatchTouchEvent', {'type': 'touchEnd', 'touchPoints': []}, session)
+            time.sleep(0.3)
+            lines.append('POINTER ' + json.dumps(evaluate('window.skald.run("tree")')))
+        return lines
+    except TimeoutError:
+        return ['TIMEOUT (the browser stopped answering)']
+    finally:
+        browser.close()
 
 
-def check(app, replies):
+class Devtools:
+    """Chromium's DevTools protocol over --remote-debugging-pipe: JSON
+    messages ended by NUL, commands on the browser's fd 3, replies and
+    events on its fd 4."""
+
+    def __init__(self, args, env):
+        commands_in, self.commands = os.pipe()
+        self.replies, replies_out = os.pipe()
+        self.proc = subprocess.Popen(['sh', '-c', f'exec "$@" 3<&{commands_in} 4>&{replies_out}', 'sh', *args, '--remote-debugging-pipe'],
+                                     env=env, pass_fds=(commands_in, replies_out), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        os.close(commands_in)
+        os.close(replies_out)
+        self.pending = b''
+        self.last_id = 0
+
+    def send(self, method, params=None, session=None, deadline=None):
+        """Runs a command and returns its reply (its error as {'error': ...})."""
+        self.last_id += 1
+        message = {'id': self.last_id, 'method': method, 'params': params or {}}
+        if session:
+            message['sessionId'] = session
+        os.write(self.commands, json.dumps(message).encode() + b'\0')
+        deadline = deadline or time.monotonic() + 60
+        while True:
+            reply = self.receive(deadline)
+            if reply.get('id') == self.last_id:
+                return reply.get('result', reply)
+
+    def receive(self, deadline):
+        while b'\0' not in self.pending:
+            ready, _, _ = select.select([self.replies], [], [], max(0, deadline - time.monotonic()))
+            if not ready:
+                raise TimeoutError
+            chunk = os.read(self.replies, 1 << 16)
+            if not chunk:
+                raise TimeoutError
+            self.pending += chunk
+        message, self.pending = self.pending.split(b'\0', 1)
+        return json.loads(message)
+
+    def close(self):
+        try:
+            os.write(self.commands, json.dumps({'id': self.last_id + 1, 'method': 'Browser.close'}).encode() + b'\0')
+            self.proc.wait(timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            self.proc.kill()
+            self.proc.wait()
+        os.close(self.commands)
+        os.close(self.replies)
+
+
+def check(app, variant, replies):
     first = replies[0] if replies else ''
     if not first.startswith('{'):
-        return first
-    parsed = [json.loads(r) for r in replies]
+        return first, ''
+    pointer = [json.loads(r.removeprefix('POINTER ')) for r in replies if r.startswith('POINTER ')]
+    stats = next(json.loads(r.removeprefix('STATS ')) for r in replies if r.startswith('STATS '))
+    parsed = [json.loads(r) for r in replies if r.startswith('{')]
     bad = [r for r in parsed if not r.get('ok')]
     if bad:
-        return json.dumps(bad[0])
+        return json.dumps(bad[0]), stats
     if app == 'counter' and '#count "2"' not in parsed[-1].get('tree', ''):
-        return 'two clicks on #inc did not make #count "2"'
-    return ''
+        return 'two clicks on #inc did not make #count "2"', stats
+    if stats['presented'] == 0:
+        return 'no frame was drawn', stats
+    if stats['idle_frames'] > (5 if app in BLINKING else 0):
+        return f'{stats["idle_frames"]} frames in 2 idle s', stats
+    if variant == 'cpu' and stats['canvas'] != 'equal':
+        return f'the canvas is not the screenshot: {stats["canvas"]}', stats
+    if app in PRESS and not (pointer and '#count "4"' in (pointer[0] or {}).get('tree', '')):
+        return 'a mouse click and a tap on #inc did not make #count "4"', stats
+    return '', stats
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):

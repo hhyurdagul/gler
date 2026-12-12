@@ -122,8 +122,9 @@ budget-update:
 	$(MAKE) -j release web bench-app
 	python3 tools/budget.py --update
 
-# The examples for the browser (WebGPU): build/web/index.html loads counter.wasm
-# (?app=todo: todo.wasm, ?app=widgets: widgets.wasm, ?app=music: music.wasm).
+# The examples for the browser (WebGPU, else the CPU): build/web/index.html loads counter.wasm
+# (?app=todo: todo.wasm, ?app=widgets: widgets.wasm, ?app=music: music.wasm;
+# &gpu=off draws on the CPU).
 # Serve the folder over HTTP, e.g.
 # `python3 -m http.server -d build/web`. kb_text_shape is compiled to wasm32
 # with clang; odin.js and wgpu.js come from Odin's root.
@@ -135,9 +136,9 @@ KBTS_WASM := build/web/kb_text_shape.wasm.o
 
 web: web-files $(APPS:%=$(WEB)/%.wasm)
 
-# Loads each web example in headless Chromium (SwiftShader's WebGPU) and
-# drives it with window.skald.run (tools/web_smoke.py; Chromium is in the
-# `ci` dev shell).
+# Loads each web example in headless Chromium (SwiftShader's WebGPU, then
+# the CPU) and drives it with window.skald.run and real pointer input
+# (tools/web_smoke.py; Chromium is in the `ci` dev shell).
 web-smoke: web
 	python3 tools/web_smoke.py $(WEB)
 

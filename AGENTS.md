@@ -91,8 +91,8 @@ stylesheet hot reload (`build/release/`).
 | `make bench` | A report, not a gate: builds the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`, 1,500 blocks) like `release` into `build/bench/`, runs their bench files without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (`--runs N`, `--compare OTHER_APP` and `--json OUT` for `tools/bench.py` directly). Times vary from run to run, counters do not; fails when a command fails |
 | `make budget` | The gate: builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact), and each bench's peak memory. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |
 | `make budget-update` | Writes what was measured, with headroom, into `tools/budgets.json` and prints what grew or shrank (for the commit message); review the diff before committing it |
-| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; needs WebGPU) |
-| `make web-smoke` | Builds `web`, loads each example in headless Chromium (SwiftShader's WebGPU) and drives it with `window.skald.run` (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
+| `make web` | Build the examples for the browser into `build/web/` (serve with `python3 -m http.server -d build/web`, open `index.html`, `index.html?app=todo`, `?app=widgets` or `?app=music`; other `app` values are refused; draws with WebGPU, else, or with `&gpu=off`, on the CPU) |
+| `make web-smoke` | Builds `web`, loads each example in headless Chromium (driven over the DevTools protocol, in real time) with SwiftShader's WebGPU and again on the CPU (`?gpu=off`), drives it with `window.skald.run`, a real mouse click and a finger's tap, and checks that it drew, that it runs no frames while idle and, on the CPU, that the canvas is the `screenshot` (`tools/web_smoke.py`; Chromium is in the `ci` shell) |
 
 Every Skald app can be driven from the command line, no extra tool:
 
@@ -174,10 +174,11 @@ the music example's scenarios.
   `niri msg action screenshot-window --id ID --path ABS.png` (ids from
   `niri msg --json windows`; it also replaces the clipboard).
 - In a browser, drive a web build with `window.skald.run("click #inc")`
-  (same JSON replies as `ctl`). Headless Chromium on NixOS needs
+  (same JSON replies as `ctl`); `window.skald.frames` counts the frames the
+  page ran (it draws on demand: none while idle). Headless Chromium on NixOS needs
   `env -u LD_LIBRARY_PATH chromium --headless=new --enable-unsafe-webgpu
   --enable-unsafe-swiftshader --use-angle=swiftshader`, or WebGPU canvases
-  stay blank in screenshots.
+  stay blank in screenshots (`?gpu=off` draws on the CPU instead).
 
 ## Odin notes (dev-2026-12, verify against `$(odin root)` when unsure)
 
