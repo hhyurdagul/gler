@@ -7,9 +7,10 @@ import raster "../skald/raster"
 
 // A window draws again only the part of its frame that changed, over the
 // frame before. Each scene goes through changes; after each one the frame is
-// drawn so on a GPU session, then whole on the same GPU, and the two must be
-// the same to the bit: a damage found too small leaves pixels of the frame
-// before. Skipped without a GPU adapter.
+// drawn so on a GPU session that keeps its frames (each over the one before,
+// so that what a partial frame leaves wrong stays wrong), and whole on
+// another GPU, and the two must be the same to the bit: a damage found too
+// small leaves pixels of the frame before. Skipped without a GPU adapter.
 
 @(private = "file")
 Expect :: enum {
@@ -418,6 +419,89 @@ SCENES := []Scene {
 		steps = {
 			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
 			{proc(ui: ^sk.UI) {toggle(ui, "box", "s")}, .None},
+		},
+	},
+	{
+		// A layer that comes and goes over the page, with its ::backdrop.
+		name = "dialog opening and closing",
+		css = `
+:root { background: #fff }
+#root { padding: 10px; gap: 6px }
+.row { height: 24px; background: #eef; border-radius: 4px }
+#dlg { width: 120px; height: 60px; background: #fff; border: 2px solid #333; border-radius: 8px; box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4) }
+`,
+		size = {240, 200},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "row"), sk.col(class = "row"), sk.dialog(id = "dlg", children = {sk.button("OK", Msg.Inc, id = "ok")})}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {sk.open_dialog(ui, sk.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^sk.UI) {move_to(ui, "ok")}, .Any},
+			{proc(ui: ^sk.UI) {sk.close_dialog(ui, sk.find(ui, "dlg"))}, .Any},
+			{proc(ui: ^sk.UI) {sk.open_dialog(ui, sk.find(ui, "dlg"))}, .Any},
+		},
+	},
+	{
+		// A popup of options over the page, hovered and chosen from.
+		name = "dropdown opening and choosing",
+		css = `
+:root { background: #fff }
+#root { padding: 10px; gap: 6px; align-items: flex-start }
+#dd { width: 120px }
+.row { height: 24px; width: 180px; background: #eef }
+`,
+		size = {240, 200},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {sk.dropdown({"Red", "Green", "Blue"}, 0, id = "dd"), sk.col(class = "row"), sk.col(class = "row")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "dd"))
+				sk.pointer_down(ui, {r.x + 10, r.y + r.h / 2})
+				sk.pointer_up(ui, {r.x + 10, r.y + r.h / 2})
+			}, .Any},
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "dd"))
+				sk.pointer_move(ui, {r.x + 10, r.y + r.h + 30})
+			}, .Any},
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "dd"))
+				sk.pointer_down(ui, {r.x + 10, r.y + r.h + 30})
+				sk.pointer_up(ui, {r.x + 10, r.y + r.h + 30})
+			}, .Any},
+			{proc(ui: ^sk.UI) {sk.pointer_move(ui, {200, 190})}, .Any},
+		},
+	},
+	{
+		// A selection grown by dragging over text and shrunk again.
+		name = "drag selection",
+		css = `
+:root { background: #fff }
+#root { padding: 10px; gap: 8px; align-items: flex-start }
+#t { width: 200px; user-select: text }
+`,
+		size = {260, 240},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "root", children = {sk.text("A paragraph of text that wraps over a few lines when it is narrow enough.", id = "t"), sk.col(id = "pad")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "t"))
+				sk.pointer_down(ui, {r.x + 10, r.y + 6})
+			}, .Any},
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "t"))
+				sk.pointer_move(ui, {r.x + 120, r.y + 6})
+			}, .Any},
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "t"))
+				sk.pointer_move(ui, {r.x + 60, r.y + 40})
+			}, .Any},
+			{proc(ui: ^sk.UI) {
+				r := sk.rect(ui, sk.find(ui, "t"))
+				sk.pointer_move(ui, {r.x + 30, r.y + 6})
+				sk.pointer_up(ui, {r.x + 30, r.y + 6})
+			}, .Any},
 		},
 	},
 	{
