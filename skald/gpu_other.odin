@@ -11,3 +11,9 @@ gpu_limit_drivers :: proc() -> bool {
 
 @(private)
 gpu_unlimit_drivers :: proc() {}
+
+// GPU memory is read from the Linux kernel only (gpu_linux.odin).
+@(private)
+gpu_memory_kib :: proc() -> int {
+	return 0
+}

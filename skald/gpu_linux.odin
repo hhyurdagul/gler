@@ -3,6 +3,7 @@ package skald
 
 import "core:fmt"
 import "core:os"
+import "core:strconv"
 import "core:strings"
 
 // Creating a Vulkan instance loads every installed driver, and loading a
@@ -42,4 +43,47 @@ gpu_limit_drivers :: proc() -> bool {
 @(private)
 gpu_unlimit_drivers :: proc() {
 	os.unset_env(DRIVER_SELECT)
+}
+
+// The GPU memory the process holds, in KiB, as the kernel's DRM drivers
+// report it per client in /proc/self/fdinfo (i915, xe, amdgpu, msm and
+// others): the sum of each client's `drm-total-<region>` lines (system
+// memory, VRAM, stolen memory), a client counted once however many fds of it
+// are open. 0 when no open GPU reports it (NVIDIA's driver, kernels before
+// 6.5). Read only when `perf` asks.
+@(private)
+gpu_memory_kib :: proc() -> int {
+	dir, err := os.open("/proc/self/fd")
+	if err != nil do return 0
+	defer os.close(dir)
+	fds, _ := os.read_dir(dir, -1, context.temp_allocator)
+	seen := make([dynamic]string, context.temp_allocator)
+	total := 0
+	files: for fd in fds {
+		target, _ := os.read_link(fmt.tprintf("/proc/self/fd/%s", fd.name), context.temp_allocator)
+		if !strings.has_prefix(target, "/dev/dri/") do continue
+		data, _ := os.read_entire_file(fmt.tprintf("/proc/self/fdinfo/%s", fd.name), context.temp_allocator)
+		s := string(data)
+		client, kib := "", 0
+		for line in strings.split_lines_iterator(&s) {
+			key, _, value := strings.partition(line, ":")
+			value = strings.trim_space(value)
+			if key == "drm-client-id" {
+				for c in seen do if c == value do continue files
+				client = value
+			} else if strings.has_prefix(key, "drm-total-") {
+				number, _, unit := strings.partition(value, " ")
+				n, _ := strconv.parse_int(number)
+				switch unit {
+				case "":    n /= 1024 // bytes
+				case "MiB": n *= 1024
+				case "GiB": n *= 1024 * 1024
+				}
+				kib += n
+			}
+		}
+		if client != "" do append(&seen, client)
+		total += kib
+	}
+	return total
 }

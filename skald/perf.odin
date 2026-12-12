@@ -205,8 +205,9 @@ write_perf :: proc(b: ^strings.Builder, ui: ^UI) {
 		fmt.sbprintf(b, `"%s":{{"calls":%d,"avg_us":%.2f,"max_us":%.2f,"last_us":%.2f}}`, PERF_STAGE_NAMES[s], t.calls, avg, us(t.max), us(t.last))
 	}
 	fmt.sbprintf(b, `}},"counters":{{"frames":%d,"presented":%d,"skipped":%d,"partial":%d,"drawn_px":%d,"cascades":%d}}`, p.frames, p.presented, p.skipped, p.partial, p.drawn_px, ui.cascades - p.cascades)
-	// Since the process started, not since `perf reset`: memory is not given back.
-	fmt.sbprintf(b, `,"memory":{{"peak_kib":%d}}`, sys_peak_memory_kib())
+	// Since the process started, not since `perf reset`: memory is not given
+	// back. The GPU's is what the process holds now.
+	fmt.sbprintf(b, `,"memory":{{"peak_kib":%d,"gpu_kib":%d}}`, sys_peak_memory_kib(), gpu_memory_kib())
 	st := &p.startup
 	fmt.sbprintf(b, `,"startup":{{"fonts_us":%.1f,"stylesheet_us":%.1f,"window_us":%.1f,"gpu_us":%.1f,"first_frame_us":%.1f}}`, us(st.fonts), us(st.stylesheet), us(st.window), us(st.gpu), us(st.first_frame))
 	f := &ui.fonts

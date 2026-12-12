@@ -487,7 +487,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
  "stages":{"update":{"calls":5,"avg_us":3597.99,"max_us":7052.84,"last_us":2493.28},
   "style":{"calls":5,"avg_us":2602.36,"max_us":3909.58,"last_us":1752.46},...},
  "counters":{"frames":5,"presented":3,"skipped":1,"partial":0,"drawn_px":7698240,"cascades":3327},
- "memory":{"peak_kib":41208},
+ "memory":{"peak_kib":41208,"gpu_kib":0},
  "startup":{"fonts_us":3712.4,"stylesheet_us":1520.9,"window_us":0.0,"gpu_us":0.0,"first_frame_us":31620.5},
  "gauges":{"nodes":467,"draw_cmds":916,"gpu_instances":759,...}}}
 ```
@@ -510,8 +510,13 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
   `drawn_px` (the px those frames drew), `cascades` (style cascades run).
 - `memory`: `peak_kib`, the most memory the app has had resident since it
   started (Linux: the process's `VmHWM`; in a browser, the size of the wasm
-  memory, which only grows; 0 where Skald cannot tell). `perf reset` does not
-  reset it.
+  memory, which only grows; 0 where Skald cannot tell), and `gpu_kib`, the
+  GPU memory the process holds now: on Linux the `drm-total-*` lines the
+  kernel's GPU driver reports for each client the process has open in
+  `/proc/self/fdinfo` (i915, xe, amdgpu and others; textures, buffers and the
+  driver's own pools, the window's swapchain included), 0 without a GPU
+  open (no window), where the driver does not report it (NVIDIA's) and on
+  other platforms. `perf reset` resets neither.
 - `startup`: how the app started, in µs from `create`, never reset:
   `fonts_us` (the bundled faces and their shapers), `stylesheet_us` (the
   user-agent stylesheet), `window_us` (opening the window, the GPU included;
