@@ -22,19 +22,21 @@ jobs:
           purge-prefixes: nix-${{ runner.os }}-
           purge-created: 0
           purge-primary-key: never
+      # tools/ci_step.sh puts the end of a failing step's output into an
+      # annotation, readable without signing in (job logs are not).
       # The `ci` shell has Mesa's software Vulkan (Lavapipe) and sets
       # SKALD_REQUIRE_GPU=1: the CPU/GPU parity tests run and must pass. The
       # tests set no_system_fonts and SKALD_A11Y=0, so they do not depend on
       # the runner.
       - name: check, test, smoke
-        run: nix develop .#ci -c make check test smoke
+        run: nix develop .#ci -c tools/ci_step.sh check-test-smoke make check test smoke
       # Sizes, bench counters and peak memory against tools/budgets.json.
       - name: budget
-        run: nix develop .#ci -c make budget
+        run: nix develop .#ci -c tools/ci_step.sh budget make budget
       # Each web example in headless Chromium, driven with skald.run.
       - name: web smoke
-        run: nix develop .#ci -c make web-smoke
+        run: nix develop .#ci -c tools/ci_step.sh web-smoke make web-smoke
       # Random stylesheets and commands files against every widget, briefly
       # (the incremental layout and scroll checks run under it, CHECKED).
       - name: fuzz
-        run: nix develop .#ci -c make fuzz FUZZ_SECONDS=20
+        run: nix develop .#ci -c tools/ci_step.sh fuzz make fuzz FUZZ_SECONDS=20
