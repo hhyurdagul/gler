@@ -103,9 +103,11 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 		if ch == 2 || ch == 4 do a = channel(bytes, wide, im.depth, base + ch - 1)
 		full[p] = {u8((r * a + 127) / 255), u8((g * a + 127) / 255), u8((b * a + 127) / 255), u8(a)}
 	}
-	// Box-filter down by a whole factor until the longest side fits.
+	// Box-filter down by a whole factor until the longest side fits. The last
+	// row and column of cells take what is left when the factor does not
+	// divide a side (fewer pixels each), so every pixel counts.
 	f := max((max(w, h) + MAX_IMAGE_SIDE - 1) / MAX_IMAGE_SIDE, 1)
-	ow, oh := max(w / f, 1), max(h / f, 1)
+	ow, oh := (w + f - 1) / f, (h + f - 1) / f
 	out := make([][4]u8, ow * oh, allocator)
 	if f == 1 {
 		copy(out, full)

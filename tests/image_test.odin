@@ -186,3 +186,27 @@ image_revisions_have_their_own_versions :: proc(t: ^testing.T) {
 	at := int(b.y + b.h / 2) * cpu.w + int(b.x + b.w / 2)
 	testing.expectf(t, gpu.pixels[at] == cpu.pixels[at], "the GPU shows %v where the CPU shows %v", gpu.pixels[at], cpu.pixels[at])
 }
+
+// Scaling down by a whole factor covers the whole image: a last column and
+// a last row the factor does not divide still show (as partial cells).
+@(test)
+image_scaled_down_keeps_its_last_row_and_column :: proc(t: ^testing.T) {
+	ui := new_ui("", {100, 100})
+	defer sk.destroy(ui)
+	w, h := sk.MAX_IMAGE_SIDE + 1, 3
+	c := raster.make_canvas(w, h, {255, 255, 255, 255}, context.temp_allocator)
+	for y in 0 ..< h do c.pixels[y * w + w - 1] = {255, 0, 0, 255}
+	for x in 0 ..< w do c.pixels[(h - 1) * w + x] = {255, 0, 0, 255}
+	data, ok := raster.encode_png(&c, context.temp_allocator)
+	assert(ok)
+	testing.expect_value(t, sk.add_image(ui, "edges", data), "")
+	slot := ui.images["edges"]
+	testing.expect_value(t, slot.w, (w + 1) / 2)
+	testing.expect_value(t, slot.h, (h + 1) / 2)
+	last_col := slot.pixels[slot.w - 1] // the first row's last cell: the red column alone
+	testing.expectf(t, last_col == {255, 0, 0, 255}, "the last column's cell is %v", last_col)
+	last_row := slot.pixels[(slot.h - 1) * slot.w] // the last row's first cell: the red row alone
+	testing.expectf(t, last_row == {255, 0, 0, 255}, "the last row's cell is %v", last_row)
+	first := slot.pixels[0]
+	testing.expectf(t, first == {255, 255, 255, 255}, "the first cell is %v", first)
+}

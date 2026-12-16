@@ -331,7 +331,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG or JPEG bytes, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
-  RGBA8; images over 2048 px a side are box-filtered down by a whole factor,
+  RGBA8; images over 2048 px a side are box-filtered down by a whole factor
+  (the last row and column of cells take what is left of a side the factor
+  does not divide),
   so one fits a GPU texture). `add_image` on a used name replaces the pixels
   in place, so its nodes update; a source that cannot load leaves the node
   `broken` (0×0). Both renderers sample bilinearly between pixel centers;
