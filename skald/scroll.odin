@@ -450,42 +450,60 @@ refresh_hover :: proc(ui: ^UI) {
 // Returns true when it moved.
 @(private)
 scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	return scroll_taking(ui, i, delta) != {}
+}
+
+// Scrolls container `i` by as much of `delta` as it can take; returns that
+// part (px of `delta`, per axis).
+@(private)
+scroll_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
 	cancel_smooth(ui, i) // the user takes over
-	moved := false
 	sign := scroll_sign(ui, i)
 	for axis in 0 ..< 2 {
 		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
-		next := clamp(ui.nodes[i].scroll[axis] + delta[axis] * sign[axis], 0, ui.nodes[i].scroll_max[axis])
-		if next != ui.nodes[i].scroll[axis] {
+		old := ui.nodes[i].scroll[axis]
+		next := clamp(old + delta[axis] * sign[axis], 0, ui.nodes[i].scroll_max[axis])
+		if next != old {
 			ui.nodes[i].scroll[axis] = next
-			moved = true
+			taken[axis] = (next - old) * sign[axis]
 		}
 	}
-	if moved do scroll_moved(ui, i)
-	return moved
+	if taken != {} do scroll_moved(ui, i)
+	return
 }
 
 // Mouse wheel (or touchpad) at window point `pos`, `delta` in logical px:
 // positive y scrolls down, positive x right. The innermost scroll container
-// under the pointer that can move takes it. Returns true when something
-// scrolled.
+// under the pointer that can move takes it; what it cannot take (it reached
+// its end) goes on to the next one around it, as CSS scroll chaining does.
+// So turns in one direction add up: two turns scroll as their sum does,
+// which lets a window, a browser and a recording merge them. Returns true
+// when something scrolled.
 pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
 	dismiss_tooltip(ui)
-	for n := hit_test(ui, pos); n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
-		moved: bool
+	rest := delta
+	moved := false
+	for n := hit_test(ui, pos); n != 0 && reachable(ui, n) && rest != {}; n = scroll_parent(ui, n) { // not past an open dialog
+		taken: [2]f32
 		if ui.nodes[n].kind == .Textarea {
-			moved = scroll_textarea(ui, n, delta)
+			taken = scroll_textarea_taking(ui, n, rest)
 		} else if clips(ui, n) {
-			moved = scroll_by(ui, n, delta)
+			taken = scroll_taking(ui, n, rest)
 		}
-		if moved {
-			update(ui) // moves the hover along with the content
-			return true
-		}
+		for axis in 0 ..< 2 do rest[axis] = 0 if abs(rest[axis] - taken[axis]) < 0.001 else rest[axis] - taken[axis]
+		if taken != {} do moved = true
 	}
-	return false
+	if moved do update(ui) // moves the hover along with the content
+	return moved
+}
+
+// Whether wheel turns `a` then `b` scroll as their sum does: neither axis
+// turns back (a turn back at an end would not undo what the clamp kept).
+@(private)
+wheel_turns_add :: proc(a, b: [2]f32) -> bool {
+	return a.x * b.x >= 0 && a.y * b.y >= 0
 }
 
 // Scrolls a textarea's text by the wheel's `delta` (window px) along its
@@ -493,15 +511,23 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 // end.
 @(private)
 scroll_textarea :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
+	return scroll_textarea_taking(ui, i, delta) != {}
+}
+
+// ...returning the part of `delta` it took (px of `delta`, per axis).
+@(private)
+scroll_textarea_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
 	axis := textarea_axis(ui, i)
-	d := delta[axis] * scroll_sign(ui, i)[axis]
+	sign := scroll_sign(ui, i)[axis]
+	d := delta[axis] * sign
 	line_h := node_line_height(ui, i)
 	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
 	old := ui.nodes[i].text_scroll.y
 	ui.nodes[i].text_scroll.y = clamp(old + d, 0, limit)
-	if ui.nodes[i].text_scroll.y == old do return false
+	if ui.nodes[i].text_scroll.y == old do return
 	ui.dirty += {.Paint}
-	return true
+	taken[axis] = (ui.nodes[i].text_scroll.y - old) * sign
+	return
 }
 
 // The physical axis a textarea's text scrolls along: its block axis.

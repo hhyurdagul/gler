@@ -216,8 +216,11 @@ async function runSkald(wasm, options = {}) {
 		held = { x, y };
 		wake();
 	}
+	// Turns in one direction add up (a turn the inner scroller cannot take
+	// whole goes on to the next: pointer_wheel); one that turns back is not
+	// summed, or the clamp at an end would be lost.
 	function holdWheel(x, y, dx, dy, mode) {
-		if (held?.wheel && held.x === x && held.y === y && held.mode === mode) {
+		if (held?.wheel && held.x === x && held.y === y && held.mode === mode && held.dx * dx >= 0 && held.dy * dy >= 0) {
 			held.dx += dx;
 			held.dy += dy;
 			return;

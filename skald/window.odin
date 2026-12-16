@@ -335,10 +335,11 @@ pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 }
 
 // Takes a wheel turn of `delta` at `pos`. Turns in a row at the same position
-// merge into their sum (they hit the same scroller); one anywhere else, or
-// after motion, goes out after what came before it.
+// merge into their sum (they hit the same scroller, and turns in one
+// direction add up: pointer_wheel); one that turns back, one anywhere else,
+// or one after motion goes out after what came before it.
 pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32) {
-	if b.pending == .Wheel && b.pos == pos {
+	if b.pending == .Wheel && b.pos == pos && wheel_turns_add(b.delta, delta) {
 		b.delta += delta
 		return
 	}

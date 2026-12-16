@@ -259,7 +259,9 @@ record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 		r := live_recording(ui)
 		if r == nil do return
 		at := pos - {0, record_top(ui)}
-		if r.merging == .Wheel && r.wheel_at != at do record_flush(ui)
+		// Turns at one place in one direction add up (pointer_wheel); one
+		// that turns back is a line of its own.
+		if r.merging == .Wheel && (r.wheel_at != at || !wheel_turns_add(r.wheel, delta)) do record_flush(ui)
 		record_merge(ui, .Wheel)
 		r.wheel_at = at
 		r.wheel += delta

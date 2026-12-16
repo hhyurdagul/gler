@@ -572,8 +572,11 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   too (layers as well), and boxes
   with `pointer-events: none` (their descendants can still be hit). The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
-  can move, at once (the window sums a run of wheel events at one position
-  into one delta). Animation frames come at the display's refresh interval
+  can move, at once; what it cannot take (it reached its end) goes on to
+  the next container around it (scroll chaining), so turns in one direction
+  add up and the window, the browser and recordings sum a run of turns at
+  one position into one delta (not across a turn back, which an end's
+  clamp would make differ). Animation frames come at the display's refresh interval
   (`frame_interval`, read from SDL; 16 ms otherwise) while something moves;
   a transition or animation in its delay wakes the loop at its start
   (`anim_next_ms`), and one inside a `display: none` subtree does not run.

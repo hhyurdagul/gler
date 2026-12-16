@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -495,5 +496,67 @@ text_overflow_scrolls_where_its_lines_are :: proc(t: ^testing.T) {
 		want := c.want / 200 * (w - 100) // the cases' numbers are for a 300px line
 		testing.expectf(t, abs(got - want) < 1, "%q: scrolls %v, not %v (line %v px)", c.css, got, want, w)
 		sk.destroy(ui)
+	}
+}
+
+// Wheel turns give the same offsets one by one, merged into a batch (as a
+// window or a browser merges turns at one place) or replayed from a
+// recording: a turn the inner scroller cannot take whole passes the rest on
+// to the one around it, and turns that reverse are not summed.
+@(test)
+wheel_turns_add_up_however_they_are_batched :: proc(t: ^testing.T) {
+	CSS :: `#outer { height: 200px; overflow: auto; flex-shrink: 0 } #inner { height: 100px; overflow: auto; flex-shrink: 0 } .tall { height: 300px; flex-shrink: 0 } #after { height: 400px; flex-shrink: 0 }`
+	build :: proc(commands := "") -> ^sk.UI {
+		ui := sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "wheel.txt"})
+		sk.add_stylesheet(ui, "t.css", CSS)
+		sk.mount(ui, sk.col(id = "outer", children = {sk.col(id = "inner", children = {sk.col(class = "tall")}), sk.col(id = "after")}))
+		sk.update(ui)
+		return ui
+	}
+	Case :: struct {
+		name:  string,
+		start: f32, // the inner scroller's offset first
+		turns: []f32,
+	}
+	cases := []Case {
+		{"reversal at the top", 0, {-40, 40}},
+		{"past the inner end", 190, {10, 10}},
+		{"uneven past the end", 185, {15, 15}},
+		{"down then up", 100, {30, -50, 20}},
+	}
+	for c in cases {
+		offsets :: proc(ui: ^sk.UI) -> [2]f32 {
+			return {sk.scroll_offset(ui, sk.find(ui, "inner")).y, sk.scroll_offset(ui, sk.find(ui, "outer")).y}
+		}
+		// One by one.
+		one := build()
+		sk.scroll_to(one, sk.find(one, "inner"), {0, c.start})
+		at := [2]f32{50, 50}
+		for d in c.turns do sk.pointer_wheel(one, at, {0, d})
+		want := offsets(one)
+		sk.destroy(one)
+		// In one batch.
+		batched := build()
+		sk.scroll_to(batched, sk.find(batched, "inner"), {0, c.start})
+		b: sk.Pointer_Batch
+		for d in c.turns do sk.pointer_batch_wheel(batched, &b, at, {0, d})
+		sk.pointer_batch_flush(batched, &b)
+		testing.expectf(t, offsets(batched) == want, "%s: batched %v, one by one %v", c.name, offsets(batched), want)
+		sk.destroy(batched)
+		// Recorded one by one, replayed.
+		path := fmt.tprintf("/tmp/skald-wheel-%s-%d.txt", c.name[:4], len(c.turns))
+		rec := build()
+		sk.scroll_to(rec, sk.find(rec, "inner"), {0, c.start})
+		sk.start_recording(rec, path)
+		for d in c.turns do sk.pointer_wheel(rec, at, {0, d})
+		sk.stop_recording(rec)
+		sk.destroy(rec)
+		data, _ := os.read_entire_file(path, context.temp_allocator)
+		os.remove(path)
+		replay := build(string(data))
+		sk.scroll_to(replay, sk.find(replay, "inner"), {0, c.start})
+		for sk.wait(replay) do clear(&replay.batch)
+		testing.expectf(t, sk.run_failure(replay) == "" && offsets(replay) == want, "%s: replayed %v (%s), one by one %v:\n%s", c.name, offsets(replay), sk.run_failure(replay), want, string(data))
+		sk.destroy(replay)
 	}
 }

@@ -508,7 +508,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |
 | Typed text | `type "TEXT"` (one line per run of typing) |
 | Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
-| Wheel | `wheel X Y DX DY` (steps at one point summed) |
+| Wheel | `wheel X Y DX DY` (steps at one point in one direction summed: they scroll as their sum does; a step back starts a new line) |
 | Window resize | `size W H` |
 
 A recording is made in the app's space, as `APP run` (which has no title
