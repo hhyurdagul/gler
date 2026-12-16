@@ -12,7 +12,7 @@ import "vendor:wgpu"
 
 // The most a channel of a pixel of `a` differs from `b` (same size), and
 // where.
-@(private = "file")
+@(private)
 max_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
 	for p, k in a.pixels {
 		q := b.pixels[k]

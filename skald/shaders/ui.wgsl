@@ -538,8 +538,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
 		// (its corner at radii.zw) and writes the result.
+		// A filtered group's result is also cut by the shaped clip it was
+		// drawn in (clip_shape.z >= 0; raster.clip_region).
 		let t = vec2i(floor(p));
-		let s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
+		var s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
+		if (f.clip_shape.z >= 0.0) {
+			let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
+			let cdet = abs(determinant(cm));
+			s *= coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, select(0.0, inverseSqrt(cdet), cdet > 0.0));
+		}
 		if (f.has_border == 0u) {
 			return s;
 		}

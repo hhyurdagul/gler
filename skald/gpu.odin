@@ -508,6 +508,8 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 		mask:        Gpu_Ref,
 		masked:      bool,
 		mask_bounds: Rect, // what was drawn in its mask
+		clip:        [4]f32, // the clip it began in (a filtered group's result is cut by it)...
+		shaped:      Draw_Clip, // ...and its shape
 	}
 	groups := make([dynamic]Open_Group, context.temp_allocator)
 	// What is drawn grows the open group's bounds (its mask's, once open).
@@ -574,7 +576,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 		switch d in cmd {
 		case Draw_Group:
 			flush(ops, out, &run)
-			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops, &fr.regions)})
+			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops, &fr.regions), clip = clip, shaped = shaped})
 		case Draw_Mask:
 			flush(ops, out, &run)
 			top := &groups[len(groups) - 1]
@@ -592,6 +594,9 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			if g.group.filters != nil && b.w > 0 {
 				r := raster.filter_reach(g.group.filters)
 				b = Rect{b.x - r[0], b.y - r[1], b.w + r[0] + r[2], b.h + r[1] + r[3]}
+				// What the filters spread past the clip the group was drawn
+				// in is cut by it (raster.clip_region).
+				b = intersect(b, Rect{g.clip.x, g.clip.y, g.clip.z - g.clip.x, g.clip.w - g.clip.y})
 			}
 			if raster.is_mask_op(g.group.blend) && len(groups) > 0 {
 				// It changes what is under it everywhere it was drawn.
@@ -619,7 +624,17 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			}
 			if g.group.blend != .Normal do append(ops, Gpu_Op{kind = .Copy, src = under, dst = {kind = .Backdrop, region = region}, bounds = box})
 			append(ops, Gpu_Op{kind = .Open, dst = under}, Gpu_Op{kind = .Composite, first = len(out), src = cur, blend = g.group.blend})
-			append(out, layer_instance({x0, y0, x1 - x0, y1 - y0}, origin_of(fr.regions[:], cur), g.group.opacity, g.group.blend, {box[0], box[1]}))
+			layer := layer_instance({x0, y0, x1 - x0, y1 - y0}, origin_of(fr.regions[:], cur), g.group.opacity, g.group.blend, {box[0], box[1]})
+			if g.group.filters != nil && g.shaped.shaped {
+				// ...and by the clip's shape (the content is cut by it
+				// already: only a filtered result, which spreads, is cut again).
+				c := g.shaped
+				layer.clip_shape = {c.shape.x, c.shape.y, c.shape.w, c.shape.h}
+				layer.clip_radii = pack_radii(raster.clamp_radii(c.radii, c.shape.w, c.shape.h))
+				layer.clip_xf = {c.xf.a, c.xf.b, c.xf.c, c.xf.d}
+				layer.xlate.zw = {c.xf.e, c.xf.f}
+			}
+			append(out, layer)
 			run = len(out)
 			grow(groups[:], Rect{x0, y0, x1 - x0, y1 - y0})
 		case Draw_Backdrop:

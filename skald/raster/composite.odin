@@ -150,6 +150,28 @@ composite_group :: proc(dst, src: [][4]u8, w: int, x0, y0, x1, y1: int, opacity:
 	}
 }
 
+// Multiplies the pixels of `px` (premultiplied, `w` wide) within x0..x1,
+// y0..y1 by how much the clip of `c` lets through at each: none outside its
+// clip rect, its shaped clip's coverage inside. A filtered group's result is
+// cut so by the clip it was drawn in (its blur or shadow reaches past what
+// was drawn, which that clip cut already).
+clip_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, c: ^Canvas) {
+	cx0, cy0, cx1, cy1 := drawable(c)
+	for y in y0 ..< y1 do for x in x0 ..< x1 {
+		k := y * w + x
+		if px[k].a == 0 do continue
+		if x < cx0 || y < cy0 || x >= cx1 || y >= cy1 {
+			px[k] = {}
+			continue
+		}
+		if !c.shaped do continue
+		m := clip_mask(c, f32(x) + 0.5, f32(y) + 0.5)
+		if m >= 1 do continue
+		p := px[k]
+		px[k] = {u8(f32(p.r) * m + 0.5), u8(f32(p.g) * m + 0.5), u8(f32(p.b) * m + 0.5), u8(f32(p.a) * m + 0.5)}
+	}
+}
+
 // Multiplies `content` by the alpha of `mask` (both premultiplied, `w`
 // wide) within x0..x1, y0..y1, and clears `mask` there.
 apply_mask :: proc(content, mask: [][4]u8, w: int, x0, y0, x1, y1: int) {

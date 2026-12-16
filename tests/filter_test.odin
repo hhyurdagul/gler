@@ -201,3 +201,61 @@ filter_parse_errors :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, len(sk.add_stylesheet(ui, "ok.css", "col { filter: none; backdrop-filter: blur(2px) saturate(180%) } row { filter: drop-shadow(red 1px 2px) hue-rotate(0.5turn) opacity(50%) }")), 0)
 }
+
+// A blurred child filling an `overflow: hidden` card: the blur's halo stays
+// inside the card (square and rounded), on the CPU and the GPU alike, in
+// whole and partial frames.
+@(test)
+filtered_content_stays_in_its_ancestors_clip :: proc(t: ^testing.T) {
+	for rounded in ([]bool{false, true}) {
+		ui := new_ui(`
+			:root { background: #ffffff }
+			#root { padding: 40px }
+			#card { width: 100px; height: 80px; overflow: hidden; flex-shrink: 0 }
+			#card.round { border-radius: 20px }
+			#kid { width: 100px; height: 80px; flex-shrink: 0; background: #ff0000; filter: blur(6px) }
+			#kid.more { filter: blur(8px) }
+		`, {200, 180})
+		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "card", class = "round" if rounded else "", children = {sk.col(id = "kid")})}))
+		check :: proc(t: ^testing.T, c: ^raster.Canvas, what: string, rounded: bool) {
+			// Outside the card (40..140 x 40..120): white, all around.
+			for p in ([][2]int{{38, 80}, {35, 80}, {142, 80}, {90, 37}, {90, 123}, {30, 30}}) {
+				px := c.pixels[p.y * c.w + p.x]
+				testing.expectf(t, px == {255, 255, 255, 255}, "rounded %v, %s: (%d,%d) outside the card is %v", rounded, what, p.x, p.y, px)
+			}
+			if rounded {
+				// Past the rounded corner, inside the card's box.
+				px := c.pixels[41 * c.w + 41]
+				testing.expectf(t, px == {255, 255, 255, 255}, "rounded, %s: past the corner (41,41) is %v", what, px)
+			}
+			mid := c.pixels[80 * c.w + 90]
+			testing.expectf(t, mid.r > 200 && mid.g < 60, "rounded %v, %s: the card's middle is %v", rounded, what, mid)
+		}
+		cpu := sk.render(ui)
+		check(t, &cpu, "cpu", rounded)
+		s: sk.Gpu_Session
+		gpu, ok := sk.render_gpu(ui, session = &s)
+		if ok {
+			check(t, &gpu, "gpu", rounded)
+			worst, at := max_diff(&cpu, &gpu)
+			testing.expectf(t, worst <= 2, "rounded %v: gpu differs from cpu by %d at (%d,%d)", rounded, worst, at % cpu.w, at / cpu.w)
+			// A partial frame over the last (the blur grows).
+			sk.set_class(ui, sk.find(ui, "kid"), "more", true)
+			part, part_ok := sk.render_gpu(ui, session = &s)
+			cpu2 := sk.render(ui)
+			if part_ok {
+				check(t, &part, "gpu partial", rounded)
+				worst, at = max_diff(&cpu2, &part)
+				testing.expectf(t, worst <= 2, "rounded %v: the partial gpu frame differs from cpu by %d at (%d,%d)", rounded, worst, at % cpu2.w, at / cpu2.w)
+			}
+			raster.destroy_canvas(&part)
+			raster.destroy_canvas(&cpu2)
+		} else {
+			no_gpu(t, "filtered_content_stays_in_its_ancestors_clip")
+		}
+		raster.destroy_canvas(&gpu)
+		sk.end_gpu_session(&s)
+		raster.destroy_canvas(&cpu)
+		sk.destroy(ui)
+	}
+}

@@ -1906,6 +1906,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 		blend:   raster.Blend_Mode,
 		filters: ^raster.Filters,
 		mask:    bool,
+		clip:    raster.Canvas, // the clip (rect and shape) the group began in
 	}
 	frames := make([dynamic]Frame, context.temp_allocator)
 	buffers := make([dynamic][][4]u8, context.temp_allocator)
@@ -1972,7 +1973,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 			depth := len(frames)
 			if depth == len(buffers) do append(&buffers, make([][4]u8, w * h, context.temp_allocator))
 			if g, is_group := d.(Draw_Group); is_group {
-				append(&frames, Frame{under = canvas.pixels, opacity = g.opacity, blend = g.blend, filters = g.filters})
+				append(&frames, Frame{under = canvas.pixels, opacity = g.opacity, blend = g.blend, filters = g.filters, clip = canvas^})
 			} else {
 				append(&frames, Frame{under = canvas.pixels, mask = true})
 			}
@@ -2001,7 +2002,12 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 			}
 			x0, y0, x1, y1 := pixels(b, w, h)
 			if x1 > x0 && y1 > y0 {
-				if f.filters != nil do raster.filter_region(group, w, x0, y0, x1, y1, f.filters)
+				if f.filters != nil {
+					raster.filter_region(group, w, x0, y0, x1, y1, f.filters)
+					// What the filters spread past the clip the group was
+					// drawn in is cut by it, as that clip cut the content.
+					raster.clip_region(group, w, x0, y0, x1, y1, &f.clip)
+				}
 				if mask != nil do raster.apply_mask(group, mask, w, x0, y0, x1, y1)
 				raster.composite_group(canvas.pixels, group, w, x0, y0, x1, y1, f.opacity, f.blend)
 				grow(frames[:], Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)})
