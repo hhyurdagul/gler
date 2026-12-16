@@ -96,6 +96,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 				if ui.control.backlog {
 					// A client sent more commands than one turn runs: the window and
 					// the sockets get their turn, then the rest runs.
+					control_served(ui)
 					if window_is_open(ui) {
 						window_present(ui)
 						if window_wait(ui, 0) do return true
@@ -109,6 +110,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		if len(ui.events) > 0 {
 			// Held-back timer events: input and the frame had their turn
 			// (commands above, the window and the socket here).
+			when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
 			if window_is_open(ui) {
 				window_present(ui)
 				_ = window_wait(ui, 0)
@@ -119,6 +121,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			}
 			return !ui.quit
 		}
+		when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
 		if window_is_open(ui) {
 			window_present(ui)
 			if window_wait(ui, window_wait_ms(ui)) do return true

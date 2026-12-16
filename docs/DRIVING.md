@@ -74,8 +74,9 @@ gets no further command run until it reads them, is dropped when a reply
 would take them past 16 MiB, and when it takes no reply bytes for 30 s (also
 when the app is otherwise idle); and
 after `quit` no further command runs (not the rest of a file, not what a
-client sent behind it); each turn of the app's loop runs at most 16 commands before the window gets
-its turn (so a pipeline of thousands of commands cannot freeze it).
+client sent behind it); at most 16 commands run before the window and the
+sockets get their turn, counting those whose replies wait for the app (so a
+pipeline of thousands of commands, clicks included, cannot freeze it).
 
 A command is a line ending in a newline. A client that closes or stops
 sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still

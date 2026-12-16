@@ -16,6 +16,7 @@ Control :: struct {
 	next_client: u64,
 	watcher:     ^Control_Watcher, // set while a window is open
 	backlog:     bool,             // the last turn ran out of its command budget with lines left
+	ran:         int,              // commands run since the window and the sockets last had a turn (control_served)
 	sock_dev:    u64,              // identity of the socket file this app bound (control_posix.odin),
 	sock_ino:    u64,              // so shutdown unlinks only that file
 	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
@@ -71,16 +72,17 @@ line_fits :: proc(cl: ^Client, chunk: []u8) -> bool {
 	}
 }
 
-// Runs complete command lines from the clients, at most MAX_TURN per call
-// (then `backlog` is set and the loop gives the window its turn before
-// calling again). A client with a lot of unsent replies waits until it takes
-// them. Stops early and returns true when a command produced events the app
-// must handle first.
+// Runs complete command lines from the clients, at most MAX_TURN between two
+// turns of the window and the sockets (`control_served`), however many calls
+// that takes: a command whose events the app handles first ends a call, and
+// the next call goes on counting. Then `backlog` is set and the loop gives
+// the window its turn before calling again. A client with a lot of unsent
+// replies waits until it takes them. Stops early and returns true when a
+// command produced events the app must handle first.
 @(private)
 control_process :: proc(ui: ^UI) -> bool {
 	ui.control.backlog = false
 	control_reap(ui) // a stalled client is dropped on time, not when the next socket event comes
-	ran := 0
 	for ci := 0; ci < len(ui.control.clients); ci += 1 {
 		was_full := len(ui.control.clients[ci].inbuf) >= MAX_INBUF
 		defer if ci < len(ui.control.clients) && was_full && len(ui.control.clients[ci].inbuf) < MAX_INBUF {
@@ -89,7 +91,7 @@ control_process :: proc(ui: ^UI) -> bool {
 		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
 			if c.closed || len(c.outbuf) > OUT_HIGH do break
-			if ran >= MAX_TURN {
+			if ui.control.ran >= MAX_TURN {
 				ui.control.backlog = true
 				return false
 			}
@@ -103,7 +105,7 @@ control_process :: proc(ui: ^UI) -> bool {
 			if nl < 0 do break
 			line := strings.clone(string(c.inbuf[:nl]), context.temp_allocator)
 			remove_range(&c.inbuf, 0, nl + 1)
-			ran += 1
+			ui.control.ran += 1
 			if strings.trim_space(line) == "" do continue
 			id := c.id
 			reply, deferred := execute(ui, line, id)
@@ -112,6 +114,13 @@ control_process :: proc(ui: ^UI) -> bool {
 		}
 	}
 	return false
+}
+
+// The window (its input, a frame) and the sockets get their turn: the
+// command budget of control_process starts over.
+@(private)
+control_served :: proc(ui: ^UI) {
+	ui.control.ran = 0
 }
 
 @(private)

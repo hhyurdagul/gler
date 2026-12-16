@@ -1025,3 +1025,58 @@ key_command_lets_the_app_handle_each_keys_events :: proc(t: ^testing.T) {
 		testing.expectf(t, sk.run_failure(ui) == "", "split %v: %s", split, sk.run_failure(ui))
 	}
 }
+
+// Pipelined commands whose replies wait for the app (clicks) still run at
+// most 16 between two turns of the window and the sockets: each such reply
+// ends a call of the command loop, which must not start the count over.
+@(private = "file")
+run_click_flood :: proc(f: ^Flood) {
+	COMMANDS :: 40
+	defer send_quit(f.path)
+	fd := connect_socket(f.path)
+	if fd < 0 do return
+	defer posix.close(fd)
+	timeout := posix.timeval{tv_sec = 10}
+	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	req := strings.repeat("click #inc\nmove 1 1\n", COMMANDS / 2, context.temp_allocator)
+	if posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL}) != c.ssize_t(len(req)) do return
+	posix.shutdown(fd, .WR)
+	got := make([dynamic]u8, context.temp_allocator)
+	for {
+		buf: [64 * 1024]u8
+		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
+		if n <= 0 do break
+		append(&got, ..buf[:n])
+	}
+	for line in strings.split_lines(string(got[:]), context.temp_allocator) {
+		if line == "" do continue
+		f.replies += 1
+		if strings.has_prefix(line, `{"ok":true`) do f.valid += 1
+	}
+}
+
+@(test)
+control_deferred_commands_keep_the_turn_budget :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl5d")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/app.sock", dir)
+	ui := counter_ui({control = path})
+	defer sk.destroy(ui)
+	f := Flood{path = path}
+	th := thread.create_and_start_with_poly_data(&f, run_click_flood)
+	count := sk.find(ui, "count")
+	n, most := 0, 0
+	for sk.wait(ui) {
+		most = max(most, ui.control.ran)
+		for ev in sk.poll(ui) {
+			msg := sk.action(ev, Msg) or_continue
+			if msg == .Inc do n += 1
+			sk.set_text(ui, count, fmt.tprint(n))
+		}
+	}
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, f.valid, 40)
+	testing.expect_value(t, n, 20)
+	testing.expectf(t, most <= 16, "%d commands ran in one turn", most)
+}
