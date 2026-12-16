@@ -277,6 +277,16 @@ On 2500 nodes (100 cards of 6 rows of text, 1200x900): a text change that
 relayouts went from 6.8 ms to 1.3 ms per update with the segmentation cache,
 and a wheel scroll from 1.3 ms to 0.24 ms.
 
+An animation in a real window (2026-12-16; the music example's release
+build playing on its library page, 931x1002 at scale 1, niri, Intel
+graphics): about 156 frames a second (the display's rate) take 9.6% of a
+core, utime and stime from `/proc/PID/stat` over 30 s. Skald's own stages
+are 5.8% of it: per frame paint 87 µs (the whole tree, 1200 commands, for
+the bars that move), damage 27 µs, encode 77 µs (8 instances), update
+24 µs; wgpu's submit and present 116 µs and the wait for the frame before
+35 µs. The rest is the kernel and the driver. Retained paint and fewer
+frames for small animations are what would cut it further.
+
 ## Packages
 
 | Path | Package | Role |
