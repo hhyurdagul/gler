@@ -631,3 +631,57 @@ composition_commits_only_into_its_field :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A textarea's scroll follows its caret to another line also when the bytes
+// before it stay as many (the app replacing the text with one as long) and
+// when its lines wrap anew (narrower); the wheel can still scroll it away.
+@(test)
+textarea_follows_the_caret_after_a_same_length_edit_or_reflow :: proc(t: ^testing.T) {
+	ui := new_ui(`#area { width: 200px; height: 20px; line-height: 20px; padding: 0; border: none } #area.narrow { width: 60px }`)
+	defer sk.destroy(ui)
+	area := sk.mount(ui, sk.textarea("abcdefg", id = "area"))
+	testing.expect(t, sk.focus(ui, area))
+	sk.update(ui)
+	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0)
+	sk.set_text(ui, area, "a\nb\nc\nd") // as long: the caret stays at byte 7
+	sk.update(ui)
+	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 60) // the fourth line shows
+
+	sk.set_text(ui, area, "one two three four five six")
+	sk.update(ui)
+	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0) // one line
+	sk.set_class(ui, area, "narrow", true)
+	sk.update(ui)
+	testing.expectf(t, ui.nodes[area.index].text_scroll.y > 0, "after narrowing the caret's line does not show (scroll %v)", ui.nodes[area.index].text_scroll.y)
+
+	// The wheel moves it away and it stays.
+	r := sk.rect(ui, area)
+	sk.pointer_wheel(ui, {r.x + 5, r.y + 5}, {0, -100})
+	sk.update(ui)
+	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0)
+}
+
+// The IME moving its cursor in the composition (same text) shows the caret
+// at once, in the blink's off phase too, and blinks on from there.
+@(test)
+preedit_cursor_move_shows_the_caret :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	field := sk.mount(ui, sk.input(id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	sk.set_preedit(ui, "abc", 3)
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+	sk.step_clock(ui, 600) // the off half of the blink
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	testing.expect(t, !ui.caret_on, "the caret blinks off")
+	sk.set_preedit(ui, "abc", 1)
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	testing.expect(t, ui.caret_on, "the IME's cursor moved: the caret shows")
+	sk.step_clock(ui, 600)
+	c = sk.render(ui)
+	raster.destroy_canvas(&c)
+	testing.expect(t, !ui.caret_on, "and blinks on from there")
+}

@@ -531,7 +531,8 @@ always in its visible phase and screenshots repeat exactly. An app that
 should do real-time work only on screen (play audio, poll a device) asks
 `sk.window_is_open(ui)`. In a window,
 `clock pause` freezes the blink where it is and each `clock step 500` flips
-it. Typing or moving the caret restarts the blink with the caret on.
+it. Typing or moving the caret (or the IME's cursor in a composition)
+restarts the blink with the caret on.
 
 On a paused clock a transition waits at its start: `hover #b` then
 `screenshot` shows the old color. `clock step 75` shows it 75 ms in;

@@ -671,12 +671,14 @@ scroll_inputs :: proc(ui: ^UI) {
 		total := f32(max(ui.nodes[i].line_count, 1)) * line_h
 		s := ui.nodes[i].text_scroll.y
 		if i == ui.focused {
-			key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit)}
+			lines := node_lines(ui, i)
+			k := 0
+			for l, n in lines do if int(l.start) <= caret do k = n
+			// The line counts: replacing the text with as many bytes, or the
+			// lines wrapping anew, can move the caret to another line.
+			key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
 			if key != ui.caret_followed {
 				ui.caret_followed = key
-				lines := node_lines(ui, i)
-				k := 0
-				for l, n in lines do if int(l.start) <= caret do k = n
 				top := f32(k) * line_h
 				if top < s do s = top
 				if top + line_h > s + content.h do s = top + line_h - content.h

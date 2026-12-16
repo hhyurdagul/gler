@@ -68,7 +68,7 @@ caret_tick :: proc(ui: ^UI) -> bool {
 	now := clock_ms(ui)
 	f := focused_input(ui)
 	key := Caret_Key{}
-	if f != 0 do key = {f, ui.nodes[f].caret, ui.nodes[f].anchor, len(ui.nodes[f].text), len(ui.preedit)}
+	if f != 0 do key = {f, ui.nodes[f].caret, ui.nodes[f].anchor, len(ui.nodes[f].text), len(ui.preedit), ui.preedit_cursor, 0}
 	if key != ui.caret_key {
 		ui.caret_key = key
 		ui.caret_since = now
@@ -82,10 +82,12 @@ caret_tick :: proc(ui: ^UI) -> bool {
 
 @(private)
 Caret_Key :: struct {
-	node:          u32,
-	caret, anchor: i32,
-	text_len:      int,
-	preedit_len:   int,
+	node:           u32,
+	caret, anchor:  i32,
+	text_len:       int,
+	preedit_len:    int,
+	preedit_cursor: i32, // the IME's cursor moving in its composition shows the caret too
+	line:           i32, // the line the caret is on (a textarea's scroll follows it: a same-length edit or a reflow can move it)
 }
 
 // Milliseconds of real time until the caret blinks next, -1 for never (no
