@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -364,5 +365,32 @@ hiding_a_span_drops_the_selection :: proc(t: ^testing.T) {
 		sk.update(ui)
 		sk.key_down(ui, .C, {sk.PRIMARY_MOD}) // nothing selected: the clipboard keeps "a"
 		testing.expectf(t, ui.clipboard == "a", "hidden %v: copied %q", hide, ui.clipboard)
+	}
+}
+
+// A selection across many spans repaints its text in ::selection's color
+// in every span, once per stretch of the line (not once per span).
+@(test)
+selection_recolors_every_span :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #ffffff } #p { white-space: nowrap; color: #000000; font-size: 20px } .s:nth-child(odd) { font-weight: 700 } #p::selection { color: #ff0000; background-color: transparent }`, {600, 100})
+	defer sk.destroy(ui)
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for k in 0 ..< 12 do append(&kids, sk.span(fmt.tprintf("w%d ", k), class = "s", id = fmt.tprintf("s%d", k)))
+	p := sk.mount(ui, sk.para(id = "p", children = kids[:]))
+	sk.update(ui)
+	r := sk.rect(ui, p)
+	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3)
+	sk.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	for k in 0 ..< 12 {
+		b := sk.rect(ui, sk.find(ui, fmt.tprintf("s%d", k)))
+		red, black := 0, 0
+		for y in int(b.y) ..< int(b.y + b.h) do for x in int(b.x) ..< int(b.x + b.w) {
+			px := canvas.pixels[y * canvas.w + x]
+			if px.r > 200 && px.g < 80 do red += 1
+			if px.r < 60 && px.g < 60 && px.b < 60 do black += 1
+		}
+		testing.expectf(t, red > 5 && black == 0, "span %d: %d red, %d black px", k, red, black)
 	}
 }

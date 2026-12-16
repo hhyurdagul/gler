@@ -959,9 +959,28 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		if runs != nil {
+			// The selected parts of every piece, merged where they meet (a
+			// selection across many spans is one stretch, or a few where
+			// bidi reorders it), each repainting the line once under its
+			// clip: not once per piece, which grows with the square of the
+			// pieces on a line.
 			pieces, _ := run_pieces(ui, i, text, l, runs)
+			spans := make([dynamic][2]f32, context.temp_allocator)
 			for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
-				push_clip(out, ps, vclip(ui, snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
+				append(&spans, [2]f32{p.x + sp[0], p.x + sp[1]})
+			}
+			sort_by(spans[:], proc(a, b: [2]f32) -> bool {return a[0] < b[0]})
+			merged := 0
+			for sp in spans {
+				if merged > 0 && sp[0] <= spans[merged - 1][1] + 0.01 {
+					spans[merged - 1][1] = max(spans[merged - 1][1], sp[1])
+				} else {
+					spans[merged] = sp
+					merged += 1
+				}
+			}
+			for sp in spans[:merged] {
+				push_clip(out, ps, vclip(ui, snap(scaled(Rect{sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, fg)
 				pop_clip(out, ps)
 			}
