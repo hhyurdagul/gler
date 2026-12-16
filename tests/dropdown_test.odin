@@ -229,3 +229,24 @@ choice_items_ignore_generated_content :: proc(t: ^testing.T) {
 	sk.key_down(ui, .Home)
 	testing.expect_value(t, sk.selected_index(ui, tabs), 0)
 }
+
+// set_selected on a closed dropdown between an empty option and another:
+// :empty follows, as in a dropdown built with that choice.
+@(test)
+closed_dropdown_empty_follows_set_selected :: proc(t: ^testing.T) {
+	CSS :: `dropdown:empty { color: #ff0000 } dropdown { color: #0000ff }`
+	OPTIONS :: []string{"", "B"}
+	ui := new_ui(CSS)
+	defer sk.destroy(ui)
+	d := sk.mount(ui, sk.dropdown(OPTIONS, id = "d"))
+	sk.update(ui)
+	for index in ([]int{1, 0}) {
+		sk.set_selected(ui, d, index)
+		sk.update(ui)
+		twin := new_ui(CSS)
+		td := sk.mount(twin, sk.dropdown(OPTIONS, selected = index, id = "d"))
+		sk.update(twin)
+		testing.expectf(t, sk.computed_style(ui, d).color == sk.computed_style(twin, td).color, "selected %d: %v, %v in a fresh dropdown", index, sk.computed_style(ui, d).color, sk.computed_style(twin, td).color)
+		sk.destroy(twin)
+	}
+}

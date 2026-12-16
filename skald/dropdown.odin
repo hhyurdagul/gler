@@ -45,9 +45,13 @@ set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
 @(private)
 set_option :: proc(ui: ^UI, i: u32, index: int) {
 	ui.nodes[i].selected = i32(index)
+	was_empty := ui.nodes[i].text == ""
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = clone(ui.nodes[i].options[index], ui.allocator)
-	ui.dirty += {.Layout, .Paint}
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
+	// Its text is what it shows: :empty follows it, as with set_text.
+	if was_empty != (ui.nodes[i].text == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 }
 
 // The user chose option `index` of dropdown `i`: closes it, and reports a
