@@ -220,7 +220,15 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	sk.update(twin)
 	for d in sc.opened do sk.open_dialog(twin, sk.find(twin, d))
 	if f, ok := sk.focused(sc.ui); ok {
-		if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found do sk.focus(twin, node)
+		if sk.node_kind(sc.ui, f) == .Radio {
+			// No id: the radio at its place in its group.
+			g, _ := sk.parent(sc.ui, f)
+			k := 0
+			for c, j in sk.children(sc.ui, g) do if c == f do k = j
+			if group, found := sk.try_find(twin, sk.node_id(sc.ui, g)); found do sk.focus(twin, sk.children(twin, group)[k])
+		} else if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found {
+			sk.focus(twin, node)
+		}
 	} else {
 		sk.blur(twin) // opening a dialog focused its first control; the live UI's focus has gone since
 	}
@@ -469,10 +477,18 @@ restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 // The cascade reviewer's richer generator (REVIEW.md Appendix B): more
 // pseudo-classes and combinators, nested rules, inherit, currentcolor,
 // !important, writing modes, rem, pseudo-elements, radio groups, dialogs
-// opened and closed, controls disabled.
+// opened and closed, controls disabled. Scanning seeds 2000-3600 found a
+// pointer that never entered the window hovering on a dialog's close and a
+// `display: none` root still hit at its content's old boxes.
 @(test)
 rich_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(2000) ..= 2040 do if !run_random(t, seed, 30, false, rich = true) do return
+}
+
+// ...and with :has() in its sheets.
+@(test)
+rich_restyles_with_has_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(5000) ..= 5015 do if !run_random(t, seed, 20, true, rich = true) do return
 }
 
 // Seed 2332 of the radio and dialog generator once shifted a layout 6 px

@@ -744,3 +744,21 @@ tab_back_to_the_only_field_starts_a_new_edit :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A root made `display: none` hides everything: a pointer over where its
+// content was hovers and hits nothing in it.
+@(test)
+an_undisplayed_root_hits_nothing_inside :: proc(t: ^testing.T) {
+	ui := new_ui(`:root.off { display: none } #b { width: 100px; height: 40px }`)
+	defer sk.destroy(ui)
+	b := sk.mount(ui, sk.button("Go", Msg.Inc, id = "b"))
+	sk.update(ui)
+	r := sk.rect(ui, b)
+	sk.set_class(ui, sk.root(ui), "off", true)
+	sk.update(ui)
+	sk.pointer_move(ui, {r.x + 5, r.y + 5})
+	sk.update(ui)
+	hit, _ := sk.node_at(ui, {r.x + 5, r.y + 5})
+	testing.expect_value(t, hit, sk.root(ui))
+	testing.expect_value(t, sk.click(ui, b), sk.Click_Result.Hidden)
+}

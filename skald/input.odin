@@ -323,6 +323,9 @@ hit_test :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 @(private)
 hit_tree :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 	if !inside(Rect{0, 0, ui.size.x, ui.size.y}, pos) do return 0
+	// A root that is `display: none` shows nothing to hit (its subtree keeps
+	// the boxes of its last layout: stale).
+	if .Undisplayed in ui.nodes[ui.root].flags do return ui.root
 	if h := hit_stack(ui, ui.root, pos, pos); h != 0 do return h
 	return ui.root
 }
