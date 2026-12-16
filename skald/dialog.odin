@@ -30,10 +30,13 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 		back = handle(ui, ui.focused)
 		visible = .Focus_Visible in ui.nodes[ui.focused].flags
 	}
-	// A drag or selection begun behind the dialog ends: the pointer now acts
-	// on the dialog.
+	// A drag, press or selection begun behind the dialog ends (without a
+	// release: nothing acts): the pointer and the keys now act on the dialog.
 	ui.selecting, ui.sliding = 0, 0
 	ui.scroll_drag, ui.resizing = {}, {}
+	ui.pressed = 0
+	set_state_chain(ui, .Active, 0)
+	clear_text_selection(ui)
 	append(&ui.modals, Modal{dialog = i, return_focus = back, return_visible = visible})
 	stacking_changed(ui) // open dialogs stack in the order they opened (modal_rank)
 	set_flag(ui, i, .Open, true)

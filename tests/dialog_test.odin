@@ -266,3 +266,37 @@ scrolling_stops_at_an_open_dialog :: proc(t: ^testing.T) {
 	sk.pointer_wheel(ui, {5, 5}, {0, 100})
 	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 100})
 }
+
+// Opening a dialog ends what began behind it without acting on it: a text
+// selection there copies nothing, a press held through the dialog and
+// released over its button presses nothing. A fresh click works.
+@(test)
+opening_a_dialog_ends_a_selection_and_a_press_behind_it :: proc(t: ^testing.T) {
+	ui := new_ui("#root { align-items: flex-start }", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.dialog(id = "d", children = {sk.button("Ok", Msg.Dec, id = "ok")}))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Some text to select", id = "note"), sk.button("Go", Msg.Inc, id = "go")}))
+	d, note, go := sk.find(ui, "d"), sk.find(ui, "note"), sk.find(ui, "go")
+	sk.update(ui)
+	n := sk.rect(ui, note)
+	sk.pointer_down(ui, {n.x + 1, n.y + n.h / 2}, 3)
+	sk.pointer_up(ui, {n.x + 1, n.y + n.h / 2})
+	sk.open_dialog(ui, d)
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	testing.expectf(t, ui.clipboard == "", "copied %q from behind the dialog", ui.clipboard)
+	sk.close_dialog(ui, d)
+
+	clear(&ui.events)
+	g := sk.rect(ui, go)
+	at := [2]f32{g.x + g.w / 2, g.y + g.h / 2}
+	sk.pointer_down(ui, at)
+	sk.open_dialog(ui, d)
+	sk.close_dialog(ui, d)
+	sk.pointer_up(ui, at)
+	for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Action, "the held press acted: %v", ev)
+	clear(&ui.events)
+	testing.expect_value(t, sk.click(ui, go), sk.Click_Result.Clicked)
+	acted := 0
+	for ev in sk.poll(ui) do if ev.kind == .Action do acted += 1
+	testing.expect_value(t, acted, 1)
+}

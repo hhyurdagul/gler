@@ -398,7 +398,8 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   the dialog to what is behind it;
   `focusable` refuses nodes outside it, so Tab cycles inside. Opening
   focuses its first control and remembers the focused node (and whether it
-  showed its focus ring) and ends a drag or text selection begun behind it;
+  showed its focus ring) and ends a drag, press or text selection begun
+  behind it, without acting on it;
   closing gives focus back as it was, and closing a dialog under the top one
   leaves focus alone and hands its return point to the dialog above. Escape closes the top dialog and reports a `Close` event
   (the app's own `close_dialog` reports none). Open dialogs form a stack,
