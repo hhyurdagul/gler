@@ -2,6 +2,7 @@ package skald_tests
 
 import "core:strings"
 import "core:testing"
+import "core:unicode/utf8"
 import sk "../skald"
 import raster "../skald/raster"
 
@@ -514,4 +515,52 @@ hover_leaves_a_removed_subtree_and_its_ancestors :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "b")).background, red)
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "outer")).color, red)
+}
+
+// Up, Down, Home and End in a textarea while an IME composition shows: the
+// lines describe the text with the composition in it, the caret lands on a
+// boundary of the value and the value stays as it was.
+@(test)
+textarea_navigation_while_composing :: proc(t: ^testing.T) {
+	Case :: struct {
+		value:   string,
+		caret:   int,
+		preedit: string,
+		key:     sk.Key,
+		mods:    sk.Mods,
+		lo, hi:  int, // where the caret may land
+	}
+	cases := []Case {
+		{"hello", 5, "abc", .Up, {}, 0, 0},
+		{"hello", 5, "abc", .Down, {}, 5, 5},
+		{"hello", 5, "abc", .Home, {}, 0, 0},
+		{"hello", 5, "abc", .End, {}, 5, 5},
+		{"hello", 5, "éé", .End, {}, 5, 5},
+		{"hello", 2, "ñññ", .End, {}, 5, 5},
+		{"ab\ncd", 1, "xyz", .Down, {}, 3, 5},
+		{"ab\ncd", 4, "éxé", .Up, {}, 0, 2},
+		{"ab\ncd", 4, "éxé", .End, {}, 5, 5},
+		{"ab\ncd", 4, "éxé", .Home, {.Shift}, 3, 3},
+		{"aaaa bbbb cccc dddd", 7, "éééé", .Down, {}, 8, 19},
+		{"aaaa bbbb cccc dddd", 17, "éééé", .Up, {}, 0, 15},
+		{"aaaa bbbb cccc dddd", 2, "éééé", .End, {}, 2, 9},
+	}
+	for c in cases {
+		ui := new_ui(`#area { width: 80px }`)
+		area := sk.mount(ui, sk.textarea(c.value, id = "area"))
+		testing.expect(t, sk.focus(ui, area))
+		sk.set_selection(ui, area, c.caret, c.caret)
+		sk.set_preedit(ui, c.preedit)
+		sk.update(ui)
+		sk.key_down(ui, c.key, c.mods)
+		canvas := sk.render(ui) // lays out and paints at the new caret
+		raster.destroy_canvas(&canvas)
+		caret, anchor := sk.selection(ui, area)
+		value := sk.get_text(ui, area)
+		testing.expectf(t, value == c.value, "%v: value %q", c, value)
+		testing.expectf(t, caret >= 0 && caret <= len(value) && (caret == len(value) || utf8.rune_start(value[caret])), "%v: caret %d", c, caret)
+		testing.expectf(t, anchor >= 0 && anchor <= len(value), "%v: anchor %d", c, anchor)
+		testing.expectf(t, caret >= c.lo && caret <= c.hi, "%v: caret %d", c, caret)
+		sk.destroy(ui)
+	}
 }

@@ -172,10 +172,13 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 
 	case .Home, .End:
 		if ui.nodes[i].kind == .Textarea && mods - {.Shift} == {} {
-			// The visual line's ends.
+			// The visual line's ends. The lines are of what shows (an IME
+			// composition in it), so the line is found and its end taken in
+			// that, then mapped back into the value.
+			shown, shown_caret := display_text(ui, i)
 			lines, _ := text_lines(ui, i)
-			k := line_of(lines, caret)
-			move_caret(ui, i, lines[k].start if key == .Home else line_end_offset(text, lines, k), shift)
+			k := line_of(lines, shown_caret)
+			move_caret(ui, i, value_offset(ui, i, lines[k].start if key == .Home else line_end_offset(shown, lines, k)), shift)
 			return true
 		}
 		if ui.nodes[i].kind == .Textarea && mods - {.Shift} == {PRIMARY_MOD} {
@@ -264,6 +267,9 @@ TYPING_BLOCKERS :: Mods{.Ctrl, .Super} when ODIN_OS == .Darwin else Mods{.Ctrl, 
 
 @(private)
 move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
+	// An IME composition shows at the caret: moving it moves the composition,
+	// so the field's lines change.
+	if i == ui.focused && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
 	ui.nodes[i].caret = i32(to)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
@@ -272,12 +278,13 @@ move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
 }
 
 // Up or down one laid-out line in a textarea, at the x the caret had when
-// vertical moves began (so passing a short line does not lose it).
+// vertical moves began (so passing a short line does not lose it). The
+// lines are of what shows (an IME composition in it, display_text): the
+// target is found there and mapped back into the value.
 @(private)
 move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
-	text := ui.nodes[i].text
+	text, caret := display_text(ui, i)
 	lines, _ := text_lines(ui, i)
-	caret := int(ui.nodes[i].caret)
 	k := line_of(lines, caret)
 	x := ui.caret_goal if ui.caret_goal >= 0 else line_x(ui, i, text, lines[k], caret)
 	target: int
@@ -288,7 +295,7 @@ move_caret_vertical :: proc(ui: ^UI, i: u32, dir: int, extend: bool) {
 		l := lines[k + dir]
 		target = min(l.start + nearest_offset(ui, i, text[l.start:l.end], x - l.x, l.justify, l.hyphen), line_end_offset(text, lines, k + dir))
 	}
-	move_caret(ui, i, target, extend)
+	move_caret(ui, i, value_offset(ui, i, target), extend)
 	ui.caret_goal = x
 }
 
