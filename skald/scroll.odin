@@ -522,9 +522,11 @@ textarea_axis :: proc(ui: ^UI, i: u32) -> int {
 scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 	changed := false
 	pending: [2]f32 // how far smooth scrolls of inner containers will still move `i`
+	target_node := handle(ui, i) // an update can remove `i` (a refreshed list's row)
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue
 		update(ui)
+		if !valid(ui, target_node) do return changed
 		r := ui.nodes[i].rect
 		pb := padding_box(ui, a)
 		node := [2][2]f32{{r.x - pending.x, r.x + r.w - pending.x}, {r.y - pending.y, r.y + r.h - pending.y}}
@@ -597,6 +599,7 @@ Smooth_Scroll :: struct {
 scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui) // the content's extent
+	if !valid(ui, node) do return false // the update removed it
 	return scroll_programmatic(ui, i, offset)
 }
 

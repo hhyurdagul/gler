@@ -354,13 +354,14 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 			// The box itself, not whatever a click at its centre would
 			// hit (a control inside it keeps its own action).
 			update(ui)
-			if hidden(ui, i) || !reachable(ui, i) do return false
+			if !valid(ui, node) || hidden(ui, i) || !reachable(ui, i) do return false
 			emit_action(ui, i)
 			return true
 		}
 		if click(ui, node) == .Clicked do return true
-		// Covered or scrolled away: the keyboard does it.
-		if !focus(ui, node) do return false
+		// Covered or scrolled away: the keyboard does it (not when the
+		// update removed the node: its slot may hold another).
+		if !valid(ui, node) || !focus(ui, node) do return false
 		key_down(ui, .Enter if ui.nodes[i].kind == .Link else .Space)
 		return true
 	case .Expand, .Collapse:

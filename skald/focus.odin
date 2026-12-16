@@ -7,11 +7,12 @@ package skald
 // :focus-visible, as in browsers.
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
-// button, clickable box or input, disabled, or hidden).
+// button, clickable box or input, disabled, or hidden), or when the update
+// before removed it (a refreshed list's row).
 focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui)
-	if !focusable(ui, i) do return false
+	if !valid(ui, node) || !focusable(ui, i) do return false
 	set_focus(ui, i, true)
 	scroll_into_view(ui, i)
 	return true

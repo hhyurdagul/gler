@@ -65,8 +65,10 @@ list_row :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (index: int, o
 // when its scroll-behavior is smooth.
 scroll_to_row :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
-	st := list_state(ui, i, loc)
+	list_state(ui, i, loc)
 	update(ui)
+	if !valid(ui, node) do return false // the update removed it (a row of a refreshed list)
+	st := list_state(ui, i, loc)
 	if st.count == 0 do return false
 	k := clamp(index, 0, st.count - 1)
 	// Offsets past 1.6e7 px are not whole pixels in f32: round the target

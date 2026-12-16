@@ -211,3 +211,69 @@ list_builds_rows_under_its_padding :: proc(t: ^testing.T) {
 	// The padding box starts 200px above the first row's start: row 10 is its first one.
 	testing.expectf(t, ok && first <= 10, "first row built: %d", first)
 }
+
+// A handle saved before `refresh_list` names a row the next update removes;
+// its slot can go to another row. Clicking, focusing, activating, scrolling
+// to or explaining the old handle must not reach that row.
+@(test)
+stale_row_handle_after_refresh_reaches_no_other_row :: proc(t: ^testing.T) {
+	setup :: proc() -> (^sk.UI, sk.Node, sk.Node) {
+		ui := new_ui("#log { flex: 1 } .list-row { height: 30px }", {300, 300})
+		log := sk.mount(ui, sk.clickable(sk.list(2, 30, id = "log"), Pick.Row))
+		sk.update(ui)
+		clear(&ui.events) // the rows stay empty
+		sk.update(ui)
+		rows := sk.children(ui, log)
+		first := rows[0]
+		sk.refresh_list(ui, log)
+		return ui, log, first
+	}
+	no_action :: proc(t: ^testing.T, ui: ^sk.UI, what: string) {
+		for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Action, "%s: an Action reached %v (data %d)", what, ev.node, ev.action.data)
+	}
+
+	{
+		ui, _, first := setup()
+		testing.expect_value(t, sk.click(ui, first), sk.Click_Result.Hidden)
+		no_action(t, ui, "click")
+		sk.destroy(ui)
+	}
+	{
+		ui, _, first := setup()
+		testing.expect(t, !sk.focus(ui, first))
+		_, has := sk.focused(ui)
+		testing.expect(t, !has, "focus went to another row")
+		sk.destroy(ui)
+	}
+	{
+		ui, _, first := setup()
+		testing.expect(t, !sk.a11y_do(ui, first, .Activate))
+		no_action(t, ui, "a11y activate")
+		sk.destroy(ui)
+	}
+	{
+		ui, _, first := setup()
+		testing.expect(t, !sk.a11y_do(ui, first, .Focus))
+		_, has := sk.focused(ui)
+		testing.expect(t, !has, "a11y focus went to another row")
+		sk.destroy(ui)
+	}
+	{
+		ui, _, first := setup()
+		s := sk.explain(ui, first, context.temp_allocator)
+		testing.expectf(t, !strings.contains(s, "list-row"), "explained another row:\n%s", s)
+		sk.destroy(ui)
+	}
+	{
+		// A fresh handle still works, with its row's payload.
+		ui, log, _ := setup()
+		sk.update(ui)
+		clear(&ui.events)
+		rows := sk.children(ui, log)
+		testing.expect_value(t, sk.click(ui, rows[1]), sk.Click_Result.Clicked)
+		evs := sk.poll(ui)
+		testing.expect_value(t, len(evs), 1)
+		if len(evs) == 1 do testing.expect_value(t, evs[0].action.data, 1)
+		sk.destroy(ui)
+	}
+}

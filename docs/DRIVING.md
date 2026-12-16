@@ -314,7 +314,8 @@ Apps can run the same checks: `sk.check_usability(ui, node, options)`.
 ### Click results
 
 `clicked`, `disabled` (the target is disabled: no event), `hidden` (no visible
-box) or `covered` (another node, or a shown scrollbar, is on top of its
+box, or the update before the click removed it, as a refreshed list's rows
+are: nothing is pressed, its slot may already hold another node) or `covered` (another node, or a shown scrollbar, is on top of its
 center; nothing is pressed). A press on a scrollbar drags its thumb or pages
 (nothing else is pressed, focus stays).
 Clicking a button or input focuses it (clicking inside a clickable box

@@ -322,6 +322,9 @@ same_strings :: proc(a, b: []string) -> bool {
 explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #caller_location) -> string {
 	i := index_of(ui, node, loc)
 	update(ui)
+	// The update can remove the node (a refreshed list's row) and give its
+	// slot to another: explain none.
+	if !valid(ui, node) do return strings.clone("removed: the node left the tree in the update before it could be explained\n", allocator)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	// Cascading the chain again is a look, not a restyle: the counters (and
 	// the units the cascade reads, such as the root's font size) stay as the

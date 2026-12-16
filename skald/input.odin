@@ -212,13 +212,17 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if
 // a scroll container hides it, then move, press, release at the center of its
-// visible part (a span's: of its first box that shows).
+// visible part (a span's: of its first box that shows). A node the update
+// before the click removes (a refreshed list's row) is `.Hidden`: its slot
+// may hold another node by then, which the click must not reach.
 click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	i := index_of(ui, node, loc)
 	update(ui)
+	if !valid(ui, node) do return .Hidden
 	r := ui.nodes[i].rect
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return .Hidden
 	scroll_into_view(ui, i)
+	if !valid(ui, node) do return .Hidden
 	// A transform can move the node into the window from where layout put
 	// it, so the window cuts the box only when nothing transforms it, and the
 	// point it is clicked at is then checked on the screen.
