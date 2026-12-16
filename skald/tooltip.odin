@@ -22,6 +22,9 @@ set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) 
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].tooltip, ui.allocator)
 	ui.nodes[i].tooltip = next
+	// The tooltip is the node's accessible description: the backends publish
+	// it after the next update that makes a frame (as set_label does).
+	ui.dirty += {.Paint}
 	if ui.has_generated do ui.dirty += {.Layout} // content: attr(title) reads it
 	if i != ui.tip_owner do return
 	if text == "" {

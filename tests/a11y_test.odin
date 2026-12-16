@@ -404,3 +404,23 @@ a11y_labelled_by_uses_descendant_labels :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, acc(sk.accessibility_tree(ui), sk.find(ui, "slider")).name, "Volume Mute level")
 }
+
+// A tooltip set or cleared on a node nobody hovers is its accessible
+// description: the change makes a frame, which is when the platform
+// backends publish the tree again (they skip frames already published).
+@(test)
+a_tooltip_change_alone_is_published :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	b := sk.mount(ui, sk.button("Save", Msg.Inc, id = "save"))
+	sk.update(ui)
+	for text in ([]string{"Save the file", ""}) {
+		frame := ui.frame
+		sk.set_tooltip(ui, b, text)
+		sk.update(ui)
+		testing.expectf(t, ui.frame > frame, "setting the tooltip to %q made no frame to publish", text)
+		desc := ""
+		for a in sk.accessibility_tree(ui) do if a.node == b do desc = a.description
+		testing.expect_value(t, desc, text)
+	}
+}
