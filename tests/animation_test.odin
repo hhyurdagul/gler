@@ -379,3 +379,25 @@ animation_ends_when_its_keyframes_go :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.animations_running(ui, a), 1)
 }
+
+// An endless animation keeps its phase after weeks of clock time: at
+// 2,097,152,300 ms a 1 s linear fade is 30% through (alternating: 70% on an
+// odd iteration).
+@(test)
+long_running_animation_keeps_its_phase :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes fade { from { opacity: 0 } to { opacity: 1 } }
+#n { animation: fade 1s linear infinite }
+#a { animation: fade 1s linear infinite alternate }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "n"), sk.col(id = "a")}))
+	sk.update(ui)
+	sk.step_clock(ui, 2_097_152_300)
+	sk.update(ui)
+	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "n")).opacity - 0.3) < 0.002, "normal: %v", sk.computed_style(ui, sk.find(ui, "n")).opacity)
+	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "a")).opacity - 0.3) < 0.002, "alternate, even iteration: %v", sk.computed_style(ui, sk.find(ui, "a")).opacity)
+	sk.step_clock(ui, 1000)
+	sk.update(ui)
+	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "a")).opacity - 0.7) < 0.002, "alternate, odd iteration: %v", sk.computed_style(ui, sk.find(ui, "a")).opacity)
+}

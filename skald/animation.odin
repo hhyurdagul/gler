@@ -366,11 +366,13 @@ drop_animation :: proc(ui: ^UI, k: int) {
 
 // Progress (0..1, direction applied) at `t` ms after the delay; active =
 // false when the animation has no effect (no fill outside its run); ended
-// once past its active duration.
+// once past its active duration. In f64: an endless animation that runs for
+// weeks (2e9 ms) keeps its phase to the millisecond (f32 holds that many ms
+// to the next 256).
 @(private)
-animation_progress :: proc(t: f32, duration: f32, count: f32, dir: Anim_Direction, fill: Fill_Mode) -> (progress: f32, active, ended: bool) {
-	directed :: proc(local: f32, iter: f32, dir: Anim_Direction) -> f32 {
-		odd := int(iter) % 2 == 1
+animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Direction, fill: Fill_Mode) -> (progress: f32, active, ended: bool) {
+	directed :: proc(local: f32, iter: f64, dir: Anim_Direction) -> f32 {
+		odd := math.mod(iter, 2) == 1
 		switch dir {
 		case .Normal:            return local
 		case .Reverse:           return 1 - local
@@ -383,7 +385,7 @@ animation_progress :: proc(t: f32, duration: f32, count: f32, dir: Anim_Directio
 		if fill == .Backwards || fill == .Both do return directed(0, 0, dir), true, false
 		return 0, false, false
 	}
-	total := INFINITE if count == INFINITE else duration * count
+	total := f64(INFINITE) if count == INFINITE else f64(duration) * f64(count)
 	if t >= total {
 		if fill != .Forwards && fill != .Both do return 0, false, true
 		// Where the last iteration stopped.
@@ -393,10 +395,11 @@ animation_progress :: proc(t: f32, duration: f32, count: f32, dir: Anim_Directio
 			iter -= 1
 			local = 1
 		}
-		return directed(local, iter, dir), true, true
+		return directed(local, f64(iter), dir), true, true
 	}
-	iter := math.floor(t / duration)
-	local := (t - iter * duration) / duration
+	d := f64(duration)
+	iter := math.floor(t / d)
+	local := f32((t - iter * d) / d)
 	return directed(local, iter, dir), true, false
 }
 
@@ -454,7 +457,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		delay := f32(list_at(anim_times(ui, s.animation_delay), slot))
 		count := list_at(anim_counts(ui, s.animation_count), slot)
 		if duration <= 0 && count == INFINITE do count = 1 // an endless zero-length animation is over at once, at its end state
-		progress, active, ended := animation_progress(f32(elapsed) - delay, max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
+		progress, active, ended := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
 		settled := paused || ended
 		if settled != a.settled {
 			a.settled = settled
