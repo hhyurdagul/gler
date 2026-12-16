@@ -85,7 +85,7 @@ Platform_Window :: struct {
 	backend_start: time.Tick, // when the backend was chosen (perf startup gpu_us)
 	cursor:        Cursor,
 	cursor_ref:    Cursor_Ref, // its images (0: none loaded)
-	cursor_urls:   map[Cursor_Ref]string, // cursor images as PNG data: URLs
+	cursor_urls:   map[Cursor_Ref]Web_Cursor_Url, // cursor images as PNG data: URLs
 	pressed:       bool, // the left button (a pen's tip, a tapping finger) is down: moves and releases follow it off the canvas
 	last_press:    f64,  // ms, for counting clicks
 	last_press_at: [2]f32,
@@ -311,7 +311,7 @@ window_close :: proc(ui: ^UI) {
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
 	if w.text_input_on do skald_ime(false, 0, 0, 0, 0, 0)
 	window_backend_destroy(ui)
-	for _, url in w.os.cursor_urls do delete(url, ui.allocator)
+	for _, c in w.os.cursor_urls do delete(c.url, ui.allocator)
 	delete(w.os.cursor_urls)
 	w^ = {}
 }
@@ -347,25 +347,41 @@ window_resize :: proc(ui: ^UI, size: [2]f32) {
 	window_sync_size(ui)
 }
 
+// A cursor image as the canvas shows it, and what it was made from: the
+// image (which `add_image` can replace in place: a new version) and the
+// hotspot, which change with the image a cursor list resolves to.
+@(private)
+Web_Cursor_Url :: struct {
+	url:     string,
+	image:   ^raster.Image,
+	version: u32,
+	hot:     [2]i32,
+}
+
 // The canvas's CSS cursor: the keyword, after the image as a PNG data: URL
-// when it has one (made once per image).
+// when it has one (made once per image version, as the desktop's cursors).
 @(private)
 window_set_cursor :: proc(ui: ^UI, c: Cursor, ref: Cursor_Ref, img: ^raster.Image, hot: [2]i32) {
 	w := &ui.window
-	if c == w.os.cursor && ref == w.os.cursor_ref do return
+	cached: Web_Cursor_Url
+	made: bool
+	if img != nil do cached, made = w.os.cursor_urls[ref]
+	stale := made && (cached.image != img || cached.version != img.version || cached.hot != hot)
+	if c == w.os.cursor && ref == w.os.cursor_ref && !stale do return
 	w.os.cursor, w.os.cursor_ref = c, ref
 	value := CURSOR_NAMES[c] if c != .Auto else "default"
 	if img != nil {
-		url, made := w.os.cursor_urls[ref]
-		if !made {
+		if !made || stale {
+			delete(cached.url, ui.allocator) // superseded
+			url: string
 			canvas := raster.Canvas{w = img.w, h = img.h, pixels = img.pixels}
 			if png, ok := raster.encode_png(&canvas, context.temp_allocator); ok {
 				url = strings.concatenate({"data:image/png;base64,", base64.encode(png, allocator = context.temp_allocator)}, ui.allocator)
 			}
-			if w.os.cursor_urls == nil do w.os.cursor_urls = make(map[Cursor_Ref]string, ui.allocator)
-			w.os.cursor_urls[ref] = url
+			if w.os.cursor_urls == nil do w.os.cursor_urls = make(map[Cursor_Ref]Web_Cursor_Url, ui.allocator)
+			w.os.cursor_urls[ref] = Web_Cursor_Url{url, img, img.version, hot}
 		}
-		if url != "" do value = fmt.tprintf("url(%s) %d %d, %s", url, hot.x, hot.y, value)
+		if url := w.os.cursor_urls[ref].url; url != "" do value = fmt.tprintf("url(%s) %d %d, %s", url, hot.x, hot.y, value)
 	}
 	js.set_element_style(w.os.canvas, "cursor", value)
 }
