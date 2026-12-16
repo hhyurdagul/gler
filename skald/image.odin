@@ -83,26 +83,35 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 		return {}, fmt.tprintf("damaged image (%d bytes of pixels for %dx%d, %d channels, %d bits)", len(bytes), w, h, ch, im.depth)
 	}
 	wide := mem.slice_data_cast([]u16, bytes) // 16-bit samples are native-endian
-	channel := proc(bytes: []u8, wide: []u16, depth, k: int) -> u32 {
-		return u32(bytes[k]) if depth == 8 else u32(wide[k] >> 8)
+	// Source pixel `p`, premultiplied. Read straight into the result (no
+	// full-size copy first: a large photo's peak memory is its decoded
+	// samples and the result).
+	Source :: struct {
+		bytes: []u8,
+		wide:  []u16,
+		depth: int,
+		ch:    int,
 	}
-	full := make([][4]u8, w * h, context.temp_allocator)
-	for p in 0 ..< w * h {
-		base := p * ch
+	pixel :: proc(src: ^Source, p: int) -> [4]u8 {
+		channel :: proc(src: ^Source, k: int) -> u32 {
+			return u32(src.bytes[k]) if src.depth == 8 else u32(src.wide[k] >> 8)
+		}
+		base := p * src.ch
 		r, g, b, a: u32
-		switch ch {
+		switch src.ch {
 		case 1, 2:
-			r = channel(bytes, wide, im.depth, base)
+			r = channel(src, base)
 			g, b = r, r
 		case:
-			r = channel(bytes, wide, im.depth, base)
-			g = channel(bytes, wide, im.depth, base + 1)
-			b = channel(bytes, wide, im.depth, base + 2)
+			r = channel(src, base)
+			g = channel(src, base + 1)
+			b = channel(src, base + 2)
 		}
 		a = 255
-		if ch == 2 || ch == 4 do a = channel(bytes, wide, im.depth, base + ch - 1)
-		full[p] = {u8((r * a + 127) / 255), u8((g * a + 127) / 255), u8((b * a + 127) / 255), u8(a)}
+		if src.ch == 2 || src.ch == 4 do a = channel(src, base + src.ch - 1)
+		return {u8((r * a + 127) / 255), u8((g * a + 127) / 255), u8((b * a + 127) / 255), u8(a)}
 	}
+	src := Source{bytes, wide, im.depth, ch}
 	// Box-filter down by a whole factor until the longest side fits. The last
 	// row and column of cells take what is left when the factor does not
 	// divide a side (fewer pixels each), so every pixel counts.
@@ -110,7 +119,7 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 	ow, oh := (w + f - 1) / f, (h + f - 1) / f
 	out := make([][4]u8, ow * oh, allocator)
 	if f == 1 {
-		copy(out, full)
+		for p in 0 ..< w * h do out[p] = pixel(&src, p)
 	} else {
 		for y in 0 ..< oh {
 			for x in 0 ..< ow {
@@ -118,7 +127,7 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 				n: u32 // the pixels summed: fewer than f * f where the image's edge cuts the block
 				for sy in y * f ..< min((y + 1) * f, h) {
 					for sx in x * f ..< min((x + 1) * f, w) {
-						q := full[sy * w + sx]
+						q := pixel(&src, sy * w + sx)
 						sum += {u32(q[0]), u32(q[1]), u32(q[2]), u32(q[3])}
 						n += 1
 					}
