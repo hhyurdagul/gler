@@ -644,7 +644,9 @@ the `animation-*` properties, not inherited, comma-separated like
 
 Keyframes without a 0% or 100% use the property's underlying value there;
 the last keyframe at the same offset wins per property, and the last
-`@keyframes` with a name wins. `rem` and viewport units in keyframes resolve as in rules. Properties that transition interpolate the
+`@keyframes` with a name wins; when the last one with a name goes (its
+sheet is removed or reloaded without it), the animations naming it end, and
+start over if it comes back. `rem` and viewport units in keyframes resolve as in rules. Properties that transition interpolate the
 same way (transform lists included); the others flip half way between two
 keyframes. Later animations in the list override earlier ones; animated
 values are inherited and lay out like any other (an animated width

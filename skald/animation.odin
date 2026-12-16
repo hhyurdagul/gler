@@ -426,7 +426,13 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 	for name, slot in names {
 		if name == "" do continue
 		kf := find_keyframes(ui, name)
-		if kf == nil do continue
+		if kf == nil {
+			// Its keyframes went (their sheet was removed or reloaded
+			// without them): the animation ends, as an unknown name never
+			// starts one, and starts over if they come back.
+			if k := find_animation(ui, i, slot); k >= 0 do drop_animation(ui, k)
+			continue
+		}
 		if kf.inherits do ui.nodes[i].marks += {.Inherits}
 		k := find_animation(ui, i, slot)
 		if k < 0 {

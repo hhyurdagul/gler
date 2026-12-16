@@ -340,3 +340,42 @@ keyframes_animate_percent_paddings :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, p).padding[3], 75)
 	testing.expect_value(t, sk.computed_style(ui, m).margin[3], 20)
 }
+
+// The keyframes an animation names go (their sheet is removed) while the
+// name stays: the animation ends and wakes nothing; when they come back it
+// starts over. A definition in another sheet still in place keeps it going.
+@(test)
+animation_ends_when_its_keyframes_go :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 50px; height: 10px; animation: grow 100ms linear infinite }`)
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
+	a := sk.find(ui, "a")
+	sk.update(ui)
+	sk.step_clock(ui, 30)
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, a), 1)
+	testing.expect(t, near(sk.rect(ui, a).w, 40))
+
+	sk.remove_stylesheet(ui, "frames.css")
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, a), 0)
+	testing.expect_value(t, sk.rect(ui, a).w, 50)
+	sk.run_clock(ui)
+	testing.expect_value(t, sk.anim_next_ms(ui), -1)
+	sk.pause_clock(ui)
+
+	sk.add_stylesheet(ui, "frames.css", `@keyframes grow { from { width: 10px } to { width: 110px } }`)
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, a), 1)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect(t, near(sk.rect(ui, a).w, 60)) // started over when it came back
+
+	// A second definition keeps it going when the first goes.
+	sk.add_stylesheet(ui, "more.css", `@keyframes grow { from { width: 20px } to { width: 120px } }`)
+	sk.update(ui)
+	sk.remove_stylesheet(ui, "more.css")
+	sk.update(ui)
+	testing.expect_value(t, sk.animations_running(ui, a), 1)
+}
