@@ -1266,6 +1266,8 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.word_spacing == b.word_spacing && a.tab_size == b.tab_size && a.text_transform == b.text_transform &&
 		a.text_indent == b.text_indent && a.word_break == b.word_break && a.hyphens == b.hyphens && a.writing_mode == b.writing_mode && a.text_orientation == b.text_orientation && a.line_clamp == b.line_clamp && a.text_dir == b.text_dir &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&
+		// Alignment places a paragraph's spans, whose boxes layout stores.
+		a.text_align == b.text_align && a.text_align_last == b.text_align_last &&
 		a.position == b.position && a.inset == b.inset &&
 		a.justify_items == b.justify_items && a.justify_self == b.justify_self &&
 		a.grid_template == b.grid_template && a.grid_auto == b.grid_auto && a.grid_areas == b.grid_areas &&

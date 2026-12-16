@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -309,4 +310,37 @@ spans_paint_boxes :: proc(t: ^testing.T) {
 		if px.g > 200 && px.r < 60 && px.b < 60 do greens += 1
 	}
 	testing.expectf(t, reds > 50 && greens > 20, "the span's background and border painted: %d, %d", reds, greens)
+}
+
+// Changing only a paragraph's text-align (or text-align-last) moves its
+// spans and links: their boxes follow, as in a UI built with that alignment.
+@(test)
+alignment_alone_moves_span_boxes :: proc(t: ^testing.T) {
+	for prop in ([]string{"text-align: right", "text-align-last: center"}) {
+		css := strings.concatenate({CSS, "#p { width: 300px } #p.moved { ", prop, " }"}, context.temp_allocator)
+		ui := para_ui(css)
+		sk.set_class(ui, sk.find(ui, "p"), "moved", true)
+		sk.update(ui)
+		// A fresh UI with the class from the start.
+		twin := new_ui(css, {400, 300})
+		sk.mount(twin, sk.col(id = "root", children = {
+			sk.para(id = "p", class = "moved", children = {
+				sk.span("Some ", id = "s1"),
+				sk.span("bold text", id = "s2", class = "b"),
+				sk.span(" and ", id = "s3"),
+				sk.link("a link here", Msg.Open, data = 7, id = "l"),
+				sk.span(" end.", id = "s4"),
+			}),
+		}))
+		sk.update(twin)
+		for id in ([]string{"s1", "s2", "l", "s4"}) {
+			got, want := r_of(ui, id), r_of(twin, id)
+			testing.expectf(t, got == want, "%s: #%s is at %v, %v in a fresh UI", prop, id, got, want)
+		}
+		l := r_of(twin, "l")
+		hit, ok := sk.node_at(ui, center(l))
+		testing.expectf(t, ok && hit == sk.find(ui, "l"), "%s: the link is not hit where it shows", prop)
+		sk.destroy(ui)
+		sk.destroy(twin)
+	}
 }
