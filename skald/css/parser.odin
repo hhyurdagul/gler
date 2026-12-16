@@ -248,6 +248,13 @@ parse_items :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 			if d, ok := parse_one_declaration(p); ok do append(&decls, d)
 			continue
 		}
+		if parent == nil && depth > 0 && starts_declaration(p) {
+			// In a top-level @media or @supports block: no rule to hold it.
+			// It ends at its ';' or the block's '}', so what follows parses.
+			error_at(p, t, "a declaration needs a rule around it (selector {{ ... }})")
+			skip_statement(p)
+			continue
+		}
 		flush(p, parent, &decls, line)
 		parse_style_rule(p, parent, depth)
 	}
@@ -275,11 +282,11 @@ starts_declaration :: proc(p: ^Parser) -> bool {
 parse_style_rule :: proc(p: ^Parser, parent: []Selector, depth: int) {
 	start := p.i
 	// At the top level `;` and `}` belong to the prelude (the rule is invalid
-	// as a whole); in a block they end the statement.
+	// as a whole); in a block (a rule's, an @media's) they end the statement.
 	stray := false
 	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF {
 		if cur(p).kind == .Semicolon || cur(p).kind == .Close_Brace {
-			if parent != nil do break
+			if parent != nil || depth > 0 do break
 			stray = true
 		}
 		p.i += 1
