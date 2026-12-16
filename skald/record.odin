@@ -213,6 +213,20 @@ record_release :: proc(ui: ^UI, pos: [2]f32) {
 	}
 }
 
+// A press that ended without a release (pointer_cancel): a drag is recorded
+// as one (it moved things), a press that did not move as nothing.
+@(private)
+record_cancel :: proc(ui: ^UI) {
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || !r.pressing do return
+		r.pressing = false
+		if !r.dragged do return
+		record_line(ui, fmt.tprintf("down %v %v", math.round(r.press_at.x), math.round(r.press_at.y)))
+		record_line(ui, fmt.tprintf("up %v %v", math.round(ui.pointer.x), math.round(ui.pointer.y)))
+	}
+}
+
 @(private)
 record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 	when SKALD_TOOLING {

@@ -97,7 +97,7 @@ state and the GPU's recovery counters; the platform's own state is
 
 **The core provides** what the platform calls with what happened, from its
 event handling (main thread, or the host's callbacks with a temp allocator
-guard): pointer input `pointer_down/move/up/wheel` (mouse, pen and touch
+guard): pointer input `pointer_down/move/up/cancel/wheel` (mouse, pen and touch
 alike; a touch drag is a wheel, `Pointer_Batch` coalesces moves and wheel
 turns), `key_down`, `text_input`, `set_preedit` (IME composition;
 `begin_composition`/`commit_composition` where the IME reports its start
@@ -110,9 +110,10 @@ on input events until one makes events for the app, and leaves the rest for
 after the app handled them (SDL's queue, the browser's next DOM event), so a
 Submit reads the value before a key typed after Enter changes it:
 
-- **Focus lost** with a button down: the platform ends the press
-  (`pointer_up`: over nothing on the desktop, where the pointer was in a
-  browser), so nothing stays dragged.
+- **Focus lost** with a button down, or a browser's `pointercancel` or lost
+  capture: the platform ends the press with `pointer_cancel`, which acts on
+  nothing (no Action, no checkbox flip: a press taken away is not a click)
+  and keeps what a drag did, so nothing stays dragged.
 - **Exposed** (`window_exposed`): the compositor lost the window's contents;
   the next frame shows the frame again.
 - **Occluded** (minimized, hidden): seen as a surface that gives no texture;

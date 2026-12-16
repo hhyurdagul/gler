@@ -440,11 +440,11 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 			pointer_move(ui, {-1, -1})
 		}
 	case .WINDOW_FOCUS_LOST:
-		// The release will go to another window: end the press here, over
-		// nothing, so it acts on nothing (a resize keeps the size it has).
+		// The release will go to another window: end the press here without
+		// acting (a drag keeps what it did).
 		if w.os.pressed {
 			w.os.pressed, w.os.left = false, false
-			pointer_up(ui, ui.pointer if ui.resizing.node != 0 else [2]f32{-1, -1})
+			pointer_cancel(ui)
 		}
 	case .KEY_DOWN:
 		mods := sdl_mods(e.key.mod)

@@ -352,3 +352,46 @@ resize_drag_of_a_content_box_with_percent_padding_does_not_jump :: proc(t: ^test
 	testing.expect_value(t, sk.rect(ui, a).w, 140)
 	sk.pointer_up(ui, {grip.x + 10, grip.y})
 }
+
+// A press the platform takes away (pointer_cancel) is no click: nothing
+// acts, even with the pointer still over what was pressed; a drag keeps
+// what it did; the next click works.
+@(test)
+a_cancelled_press_acts_on_nothing :: proc(t: ^testing.T) {
+	ui := new_ui("#s { width: 200px }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.button("Go", Msg.Inc, id = "go"),
+		sk.checkbox("Box", id = "box"),
+		sk.slider(0, 0, 100, 1, id = "s"),
+	}))
+	go, box, s := sk.find(ui, "go"), sk.find(ui, "box"), sk.find(ui, "s")
+	sk.update(ui)
+	clear(&ui.events)
+	center :: proc(ui: ^sk.UI, n: sk.Node) -> [2]f32 {
+		r := sk.rect(ui, n)
+		return {r.x + r.w / 2, r.y + r.h / 2}
+	}
+	sk.pointer_down(ui, center(ui, go))
+	sk.pointer_cancel(ui)
+	sk.pointer_down(ui, center(ui, box))
+	sk.pointer_cancel(ui)
+	testing.expect(t, !sk.checked(ui, box), "a cancelled press flipped the checkbox")
+	for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Action, "a cancelled press acted: %v", ev)
+	clear(&ui.events)
+
+	r := sk.rect(ui, s)
+	sk.pointer_down(ui, {r.x + 2, r.y + r.h / 2})
+	sk.pointer_move(ui, {r.x + r.w * 0.75, r.y + r.h / 2})
+	moved := sk.slider_value(ui, s)
+	testing.expect(t, moved > 50)
+	sk.pointer_cancel(ui)
+	sk.pointer_move(ui, {r.x + r.w - 1, r.y + r.h / 2})
+	testing.expect_value(t, sk.slider_value(ui, s), moved) // the drag ended where it was
+
+	clear(&ui.events)
+	testing.expect_value(t, sk.click(ui, go), sk.Click_Result.Clicked)
+	acted := 0
+	for ev in sk.poll(ui) do if ev.kind == .Action do acted += 1
+	testing.expect_value(t, acted, 1)
+}

@@ -517,14 +517,14 @@ web_blur :: proc(e: js.Event) {
 }
 
 // The press that is down will see no release (it goes to another place, or
-// nowhere): it is made here, where the pointer last was, or the press would
+// nowhere): it ends here without acting (pointer_cancel), or the press would
 // stay for good (moves would go on dragging, the pointer's captured state
 // never ending).
 @(private)
 web_cancel_press :: proc(ui: ^UI) {
 	if !ui.window.os.pressed do return
 	ui.window.os.pressed = false
-	pointer_up(ui, ui.pointer)
+	pointer_cancel(ui)
 	web_handle_events(ui)
 }
 

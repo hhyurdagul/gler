@@ -154,6 +154,24 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	}
 }
 
+// Ends the press that is down without a release: the platform took the
+// pointer away (a browser's pointercancel or lost capture, the window losing
+// focus) and that is no confirmation of the press, so nothing acts (no
+// Action, no checkbox flips, no dropdown opens). What a drag already did
+// stays (a slider's value, a resize, a scroll, a selection); the drag ends.
+pointer_cancel :: proc(ui: ^UI) {
+	record_cancel(ui)
+	ui.resizing = {}
+	if ui.scroll_drag.node != 0 {
+		ui.scroll_drag = {}
+		ui.dirty += {.Paint}
+	}
+	ui.selecting = 0
+	ui.sliding = 0
+	ui.pressed = 0
+	set_state_chain(ui, .Active, 0)
+}
+
 // A key press from the keyboard or the `key` command. The focused input uses
 // editing keys, Tab and Shift+Tab move focus, Enter and Space press the
 // focused button or clickable box; any other key becomes a Key event for the
