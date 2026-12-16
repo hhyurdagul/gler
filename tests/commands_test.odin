@@ -1002,3 +1002,26 @@ idle_app_drops_a_client_that_reads_nothing :: proc(t: ^testing.T) {
 	thread.destroy(th)
 	testing.expect(t, s.closed, "the app kept a client that never read its replies")
 }
+
+// `key a enter b`: the app handles the Submit of "a" before "b" is typed,
+// as it does with the three keys sent one by one; the command replies once,
+// after the last key's events were handled.
+@(test)
+key_command_lets_the_app_handle_each_keys_events :: proc(t: ^testing.T) {
+	for split in ([]bool{false, true}) {
+		commands := "focus #entry\nkey a\nkey enter\nkey b\nexpect #entry b\nexpect #items a\n" if split else "focus #entry\nkey a enter b\nexpect #entry b\nexpect #items a\nkey c enter d enter\nexpect #items abcd\nexpect #entry \"\"\n"
+		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "submit.txt", commands = commands})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(children = {sk.input(id = "entry"), sk.text("", id = "items")}))
+		entry, items := sk.find(ui, "entry"), sk.find(ui, "items")
+		for sk.wait(ui) {
+			for ev in sk.poll(ui) {
+				if ev.kind != .Submit do continue
+				// As the todo example does: read the live value, then clear it.
+				sk.set_text(ui, items, strings.concatenate({sk.get_text(ui, items), sk.get_text(ui, entry)}, context.temp_allocator))
+				sk.set_text(ui, entry, "")
+			}
+		}
+		testing.expectf(t, sk.run_failure(ui) == "", "split %v: %s", split, sk.run_failure(ui))
+	}
+}

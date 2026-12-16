@@ -90,6 +90,14 @@ Pending :: struct {
 	result: string, // static string
 	before: []Snap_Node,
 	arena:  ^mem.Dynamic_Arena,
+	keys:   []Key_Press, // a `key` command's keys (in `arena`)...
+	next:   int,         // ...and the first not pressed yet (press_pending_keys)
+}
+
+@(private)
+Key_Press :: struct {
+	key:  Key,
+	mods: Mods,
 }
 
 @(private)
@@ -244,14 +252,16 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 
 	case "key":
 		if len(args) == 0 do return failed("usage: key KEY... (e.g. key enter, key ctrl+a backspace)"), false
-		keys := make([]struct{ key: Key, mods: Mods }, len(args), context.temp_allocator)
+		keys := make([]Key_Press, len(args), context.temp_allocator)
 		for a, k in args {
 			key, mods, ok := parse_key(a)
 			if !ok do return failed("unknown key '%s' (names: a-z, 0-9, enter, tab, escape, backspace, delete, space, left, right, up, down, home, end, pageup, pagedown, f1-f12, minus, ...; modifiers: ctrl, shift, alt, super, primary)", a), false
 			keys[k] = {key, mods}
 		}
-		begin_pending(ui, origin, "pressed")
-		for k in keys do press_key(ui, k.key, k.mods)
+		p := begin_pending(ui, origin, "pressed")
+		p.keys = make([]Key_Press, len(keys), mem.dynamic_arena_allocator(p.arena))
+		copy(p.keys, keys)
+		press_pending_keys(ui, p)
 		return {}, true
 
 	case "fill":
@@ -745,13 +755,41 @@ free_pending :: proc(ui: ^UI, p: ^Pending) {
 	free(p.arena, ui.allocator)
 }
 
-// Replies to input commands once the app has handled their events.
+// Presses a `key` command's keys from the first not pressed yet, until one
+// makes events for the app while more follow: the app handles those first,
+// as it would between keys typed one by one (a Submit reads the value
+// before the next key changes it), and `finish_pending` presses the rest.
+// Returns true when keys are left.
 @(private)
-finish_pending :: proc(ui: ^UI) {
-	if len(ui.pending) == 0 do return
+press_pending_keys :: proc(ui: ^UI, p: ^Pending) -> bool {
+	for p.next < len(p.keys) {
+		k := p.keys[p.next]
+		p.next += 1
+		press_key(ui, k.key, k.mods)
+		if len(ui.events) > 0 && p.next < len(p.keys) do return true
+	}
+	return false
+}
+
+// Replies to input commands once the app has handled their events. A `key`
+// command with keys left presses them first; when that makes events, the
+// reply (and every one after it) waits for the app again: returns true then.
+@(private)
+finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
+	if len(ui.pending) == 0 do return false
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	after := take_snapshot(ui, context.temp_allocator)
+	after: []Snap_Node
+	done := 0
+	defer {
+		remove_range(&ui.pending, 0, done)
+	}
 	for &p in ui.pending {
+		if p.next < len(p.keys) {
+			press_pending_keys(ui, &p)
+			after = nil
+			if len(ui.events) > 0 do return true
+		}
+		if after == nil do after = take_snapshot(ui, context.temp_allocator)
 		diff := diff_snapshots(p.before, after, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
 		fmt.sbprintf(&b, `,"frame":%d,"result":`, ui.frame)
@@ -764,8 +802,9 @@ finish_pending :: proc(ui: ^UI) {
 		strings.write_byte(&b, ']')
 		deliver(ui, p.origin, Reply{ok = true, body = strings.to_string(b)})
 		free_pending(ui, &p)
+		done += 1
 	}
-	clear(&ui.pending)
+	return false
 }
 
 @(private)

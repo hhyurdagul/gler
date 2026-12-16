@@ -767,13 +767,21 @@ web_dispatch :: proc(ui: ^UI) {
 	// What the app's own calls raise while it handles a batch (a list's Fill
 	// events come from update) is the next batch: keep going until the app
 	// has none left, a few rounds at most.
-	for _ in 0 ..< 8 {
-		if len(ui.events) == 0 do break
-		ui.app_handle(ui, ui.app, take_batch(ui))
-		clear(&ui.batch)
-		update(ui)
+	// A `key` command's keys after one that made events are pressed once
+	// the app handled those (finish_pending): a few keys per frame, the
+	// rest in the next ones (web_next_ms asks for them while a reply waits).
+	for _ in 0 ..< 16 {
+		for _ in 0 ..< 8 {
+			if len(ui.events) == 0 do break
+			ui.app_handle(ui, ui.app, take_batch(ui))
+			clear(&ui.batch)
+			update(ui)
+		}
+		when SKALD_TOOLING {
+			if finish_pending(ui) do continue
+		}
+		break
 	}
-	when SKALD_TOOLING do finish_pending(ui)
 }
 
 // --- The JS bridge (web/skald.js) ---

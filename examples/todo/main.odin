@@ -59,6 +59,9 @@ main :: proc() {
 
 handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 	for ev in events {
+		// An earlier event of this batch may have removed the event's node
+		// (two presses of one × in a row: the first removes its item).
+		if !sk.valid(ui, ev.node) do continue
 		switch ev.kind {
 		case .Change:
 			if ev.node == app.entry {

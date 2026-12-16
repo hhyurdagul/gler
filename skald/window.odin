@@ -368,6 +368,12 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // per frame, and each one costs an update (hover restyles, scrolling). They
 // act in the order they came and before any other event, so a press or key
 // sees the pointer where it is.
+//
+// An event that makes events for the app (a key that submits, a click that
+// acts) ends the batch: the app handles them before the next event acts,
+// as a browser runs each input event's handlers before the next (typing
+// "a", Enter, "b" faster than frames come submits "a", not "ab"). The rest
+// stays queued for the next call.
 @(private)
 window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	e: SDL.Event
@@ -380,7 +386,7 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 		if !SDL.WaitEvent(&e) do return len(ui.events) > 0
 	}
 	batch: Pointer_Batch
-	for {
+	drain: for {
 		#partial switch e.type {
 		case .MOUSE_MOTION:
 			pointer_batch_move(ui, &batch, {e.motion.x, e.motion.y})
@@ -391,6 +397,7 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
+			if len(ui.events) > 0 do break drain // the app handles them before the next event acts
 		}
 		if !SDL.PollEvent(&e) do break
 	}

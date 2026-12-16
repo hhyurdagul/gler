@@ -255,7 +255,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button, clickable box or input), as from the keyboard (`:focus-visible`) |
 | `blur` | `frame`, `result`, `diff` | Removes keyboard focus |
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
-| `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys) |
+| `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys); after a key that makes events for the app (a Submit, an Action, a Change) the app handles them before the next key, as with keys sent one by one, and the reply comes once, after the last |
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
 | `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; fails listing the options when none matches |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |

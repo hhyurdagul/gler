@@ -103,7 +103,10 @@ turns), `key_down`, `text_input`, `set_preedit` (IME composition), sizes
 (`set_window_size`, after setting `scale` and `pixel_size` and configuring
 the GPU when the pixels changed; `media_sync` for the theme, density and
 media preferences in `ui.media_system`), `ui.quit`, `control_wake` after a
-wake-up, and the lifecycle procedures in `platform.odin`:
+wake-up, and the lifecycle procedures in `platform.odin`. A platform hands
+on input events until one makes events for the app, and leaves the rest for
+after the app handled them (SDL's queue, the browser's next DOM event), so a
+Submit reads the value before a key typed after Enter changes it:
 
 - **Focus lost** with a button down: the platform ends the press
   (`pointer_up`: over nothing on the desktop, where the pointer was in a

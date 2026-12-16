@@ -65,3 +65,22 @@ hover #items
 screenshot scrolled
 wheel 200 150 0 -500
 screenshot top
+
+# Two presses of one remove button in a single command remove its item
+# once; then the list still works.
+fill #entry "Once"
+key enter
+expect "#item-7 .label" "Once"
+focus "#item-7 .remove"
+key enter enter
+expect #count "5 items"
+fill #entry "Again"
+key enter
+expect #count "6 items"
+
+# Typing after Enter, faster than the app answers: Enter submits what was
+# typed before it, and what follows stays in the field.
+focus #entry
+key x enter y
+expect "#item-9 .label" "x"
+expect #entry "y"

@@ -77,7 +77,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		}
 		ui.early_batch = false
 		when SKALD_TOOLING {
-			finish_pending(ui)
+			if finish_pending(ui) do continue // a `key` command's next keys made events
 			if ui.quit do return false
 			if run_step(ui) do return true
 			if ui.quit do return false
