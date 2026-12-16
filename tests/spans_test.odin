@@ -344,3 +344,25 @@ alignment_alone_moves_span_boxes :: proc(t: ^testing.T) {
 		sk.destroy(twin)
 	}
 }
+
+// Hiding (or showing) a span takes its text out of its paragraph's: a
+// selection over that text goes, so nothing half-a-character is copied.
+@(test)
+hiding_a_span_drops_the_selection :: proc(t: ^testing.T) {
+	ui := new_ui(`.gone { display: none }`, {300, 100})
+	defer sk.destroy(ui)
+	p := sk.mount(ui, sk.para(id = "p", children = {sk.span("a", id = "a"), sk.span("é", id = "e")}))
+	sk.update(ui)
+	r := sk.rect(ui, p)
+	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2}, 3) // select all
+	sk.pointer_up(ui, {r.x + 1, r.y + r.h / 2})
+	ui.nodes[p.index].anchor, ui.nodes[p.index].caret = 0, 1 // just "a"
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+	testing.expect_value(t, ui.clipboard, "a")
+	for hide in ([]bool{true, false}) {
+		sk.set_class(ui, sk.find(ui, "a"), "gone", hide)
+		sk.update(ui)
+		sk.key_down(ui, .C, {sk.PRIMARY_MOD}) // nothing selected: the clipboard keeps "a"
+		testing.expectf(t, ui.clipboard == "a", "hidden %v: copied %q", hide, ui.clipboard)
+	}
+}

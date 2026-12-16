@@ -1128,7 +1128,16 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		}
 	}
 	n := &ui.nodes[i]
-	if is_span(n.kind) do span_style(&style) // what does not apply to an inline box
+	if is_span(n.kind) {
+		span_style(&style) // what does not apply to an inline box
+		// A span shown or hidden adds its text to its paragraph's or takes
+		// it away: a selection's offsets in that text no longer point
+		// where they did (as when the text changes, set_text).
+		if (n.style.display == .None) != (style.display == .None) && .Styled in n.marks && n.parent == ui.selected && n.parent != 0 {
+			if ui.selecting == n.parent do ui.selecting = 0
+			clear_text_selection(ui)
+		}
+	}
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if !same_layout(ui, &n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was

@@ -476,7 +476,9 @@ selected_text :: proc(ui: ^UI) -> string {
 	i := ui.selected
 	if i == 0 do return ""
 	text := content_text(ui, i)
-	a, b := min(int(ui.nodes[i].anchor), len(text)), min(int(ui.nodes[i].caret), len(text))
+	// On character boundaries whatever happened to the text (never half
+	// a character on the clipboard).
+	a, b := rune_start(text, min(int(ui.nodes[i].anchor), len(text))), rune_start(text, min(int(ui.nodes[i].caret), len(text)))
 	return text[min(a, b):max(a, b)]
 }
 
