@@ -110,6 +110,8 @@ then sheet order, then rule order. Inherited properties: `color`,
 `cursor`, `scrollbar-color`, `pointer-events`, `visibility`.
 Every property accepts `inherit` and `initial`. `initial` on `border-color`,
 `outline-color`, `caret-color` and `text-decoration-color` is `currentcolor`.
+Those colors (and current-colored text shadows), when `currentcolor`, follow
+`color` while it transitions or animates: they show what the text shows.
 
 Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a

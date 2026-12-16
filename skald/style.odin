@@ -2079,6 +2079,19 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 	if specified[.Caret_Color] == nil do s.caret_color = s.color
 	if specified[.Outline_Color] == nil do s.outline_color = s.color
 	if specified[.Text_Decoration_Color] == nil do s.decoration.color = s.color
+	// Which of them are currentcolor (unset, `currentcolor`, `initial`):
+	// they follow an animated `color` (current_colors_follow).
+	s.current_colors = {}
+	is_current :: proc(v: ^Value) -> bool {
+		if v == nil do return true
+		if k, ok := v^.(Keyword); ok do return k == CURRENT_COLOR
+		if g, ok := v^.(Global); ok do return g == .Initial
+		return false
+	}
+	for p, k in BORDER_COLOR_PROPS do if is_current(specified[p]) do s.current_colors += {Current_Color(k)}
+	if is_current(specified[.Caret_Color]) do s.current_colors += {.Caret}
+	if is_current(specified[.Outline_Color]) do s.current_colors += {.Outline}
+	if is_current(specified[.Text_Decoration_Color]) do s.current_colors += {.Decoration}
 	decorations_in_effect(ui, &s, parent)
 	// An inherited currentcolor shadow takes this element's color (CSS keeps
 	// currentcolor in the computed value).

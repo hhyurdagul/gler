@@ -546,7 +546,21 @@ Style :: struct {
 	writing_mode:     Writing_Mode,
 	text_orientation: Text_Orientation,
 	text_align_last:  Text_Align_Last,
+	current_colors:   Current_Colors, // colors that are `currentcolor` (follow `color` as it animates)
 }
+
+// The colors that can be `currentcolor` (their initial value): they take the
+// color the text shows, also while it transitions or animates.
+Current_Color :: enum u8 {
+	Border_Top,
+	Border_Right,
+	Border_Bottom,
+	Border_Left,
+	Caret,
+	Outline,
+	Decoration,
+}
+Current_Colors :: bit_set[Current_Color; u8]
 
 MAX_SHADOWS :: 4
 MAX_DECORATIONS :: 4

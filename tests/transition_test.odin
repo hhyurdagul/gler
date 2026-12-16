@@ -353,3 +353,35 @@ transition_of_removed_node_wants_no_frame :: proc(t: ^testing.T) {
 	sk.remove(ui, b)
 	testing.expect_value(t, sk.anim_next_ms(ui), -1)
 }
+
+// A border and an underline that are currentcolor follow the text color
+// as it transitions or animates, not its target; an explicit border color
+// stays. Halfway from black to red they are what the text is.
+@(test)
+currentcolor_follows_an_animated_color :: proc(t: ^testing.T) {
+	for anim in ([]bool{false, true}) {
+		css := `
+#t { color: #000000; border-bottom: 2px solid; text-decoration: underline; transition: color 1s linear }
+#t.red { color: #ff0000 }
+#u { color: #000000; border: 2px solid #0000ff; transition: color 1s linear }
+#u.red { color: #ff0000 }
+@keyframes redden { from { color: #000000 } to { color: #ff0000 } }
+#t.anim { animation: redden 1s linear }
+`
+		ui := new_ui(css)
+		sk.mount(ui, sk.col(children = {sk.text("text", id = "t"), sk.text("other", id = "u")}))
+		tn, un := sk.find(ui, "t"), sk.find(ui, "u")
+		sk.update(ui)
+		sk.set_class(ui, tn, "anim" if anim else "red", true)
+		sk.set_class(ui, un, "red", true)
+		sk.update(ui)
+		sk.step_clock(ui, 500)
+		sk.update(ui)
+		s := sk.computed_style(ui, tn)
+		testing.expectf(t, s.color.r > 100 && s.color.r < 160, "anim %v: the text is %v halfway", anim, s.color)
+		testing.expectf(t, s.border_colors[2] == s.color, "anim %v: the border is %v, the text %v", anim, s.border_colors[2], s.color)
+		testing.expectf(t, s.decoration.color == s.color, "anim %v: the underline is %v, the text %v", anim, s.decoration.color, s.color)
+		testing.expect_value(t, sk.computed_style(ui, un).border_colors[0], sk.Color{0, 0, 255, 255})
+		sk.destroy(ui)
+	}
+}

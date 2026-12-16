@@ -1099,6 +1099,35 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	}
 }
 
+// While `color` transitions or animates, the colors that are currentcolor
+// (borders, caret, outline, text decoration, current-colored text shadows)
+// take the color it shows, not its target, unless they move themselves.
+@(private)
+current_colors_follow :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
+	n := &ui.nodes[i]
+	if n.transitions == 0 && n.animations == 0 do return
+	moving :: proc(ui: ^UI, i: u32, p: Prop) -> bool {
+		return prop_has(ui.nodes[i].animated, p) || find_transition(ui, i, p) >= 0
+	}
+	if !moving(ui, i, .Color) do return
+	for p, k in BORDER_COLOR_PROPS do if Current_Color(k) in s.current_colors && !moving(ui, i, p) do s.border_colors[k] = s.color
+	if .Caret in s.current_colors && !moving(ui, i, .Caret_Color) do s.caret_color = s.color
+	if .Outline in s.current_colors && !moving(ui, i, .Outline_Color) do s.outline_color = s.color
+	if .Decoration in s.current_colors && !moving(ui, i, .Text_Decoration_Color) && s.decoration.color != s.color {
+		s.decoration.color = s.color
+		decorations_in_effect(ui, s, parent)
+	}
+	if s.text_shadows != 0 && !moving(ui, i, .Text_Shadow) {
+		l := ui.pools.shadows.items[s.text_shadows]
+		recolored := false
+		for &sh in l.items[:l.count] do if sh.current && sh.color != s.color {
+			sh.color = s.color
+			recolored = true
+		}
+		if recolored do s.text_shadows = intern_shadows(ui, l)
+	}
+}
+
 // Turns node `i`'s cascaded style `base` into the style it shows (running
 // transitions and animations at the clock, the size the user resized it
 // to), notes whether that moved layout or only ink, and stores it. While
@@ -1109,6 +1138,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	style := base^
 	transition_apply(ui, i, &style, hidden)
 	animation_apply(ui, i, &style, parent_style, hidden.now)
+	current_colors_follow(ui, i, &style, parent_style)
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animations > 0 {
 		if ui.anim_base == nil do ui.anim_base = make(map[u32]Style, ui.allocator)
 		ui.anim_base[i] = base^
