@@ -503,6 +503,21 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 	return i
 }
 
+// Whether `id` can be a node's id: CSS name characters only (ASCII letters,
+// digits, '-', '_', and any non-ASCII character), so `#id` selects it and a
+// node key (`#id/kind[n]`) never reads as another node's (an id holding a
+// '/' would).
+@(private)
+valid_id :: proc(id: string) -> bool {
+	for c in transmute([]u8)id {
+		switch c {
+		case 'a' ..= 'z', 'A' ..= 'Z', '0' ..= '9', '-', '_', 0x80 ..= 0xff:
+		case: return false
+		}
+	}
+	return true
+}
+
 @(private)
 build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	if is_span(desc.kind) {
@@ -512,6 +527,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	i := alloc_node(ui, desc.kind)
 	if desc.id != "" {
 		if _, exists := ui.ids[desc.id]; exists do fmt.panicf("skald: duplicate node id %q", desc.id)
+		if !valid_id(desc.id) do fmt.panicf("skald: node id %q: use letters, digits, '-' and '_' (an id is matched as #id by CSS selectors and starts node keys such as #id/button[0])", desc.id)
 		ui.nodes[i].id = clone(desc.id, ui.allocator)
 		ui.ids[ui.nodes[i].id] = i
 	}

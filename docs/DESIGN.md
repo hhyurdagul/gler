@@ -309,7 +309,10 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `options`, the labels and panels of `tabs`) to the temp allocator, so a
   helper can return `row(children = {...})` as it is; like a temp string
   given as a text, the copy lasts for the rest of the event handler, where
-  the Desc is mounted. Constructors of one kind take the same
+  the Desc is mounted. An `id` is unique in the UI and made of CSS name
+  characters (letters, digits, `-`, `_`, non-ASCII), so `#id` selects it
+  and node keys (`#id/button[0]`) stay unambiguous; another id panics, as a
+  duplicate does. Constructors of one kind take the same
   trailing parameters in the same order (`id`, `class`, `disabled`,
   `tooltip`, `label`, where they apply); the ones that report an action
   take the content first and the enum value second (`button(text, msg)`,

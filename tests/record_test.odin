@@ -328,3 +328,37 @@ recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
 	testing.expect_value(t, decs, 0)
 	testing.expect_value(t, sk.scroll_offset(replay, sk.find(replay, "list")), scrolled)
 }
+
+// Ids of every allowed kind (letters, digits, '-', '_', non-ASCII) key their
+// nodes and the nodes without ids below them: every button's key, as the
+// tree shows it, clicks that button.
+@(test)
+every_node_key_resolves_to_its_node :: proc(t: ^testing.T) {
+	build :: proc(commands: string) -> ^sk.UI {
+		ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "keys.txt"})
+		sk.mount(ui, sk.row(children = {
+			sk.col(id = "panel", children = {sk.button("a", Msg.Inc, data = 1), sk.button("b", Msg.Inc, data = 2)}),
+			sk.col(id = "Panel_2-x", children = {sk.button("c", Msg.Inc, data = 3)}),
+			sk.col(id = "ünïcode", children = {sk.row(children = {sk.button("d", Msg.Inc, data = 4)})}),
+			sk.button("e", Msg.Inc, data = 5, id = "9lives"),
+		}))
+		sk.update(ui)
+		return ui
+	}
+	ui := build("")
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	sk.destroy(ui)
+	b := strings.builder_make(context.temp_allocator)
+	for line in strings.split_lines(tree, context.temp_allocator) {
+		l := strings.trim_space(line)
+		if !strings.has_prefix(l, "button ") do continue
+		key := strings.fields(l, context.temp_allocator)[1]
+		fmt.sbprintf(&b, "click \"%s\"\n", key)
+	}
+	replay := build(strings.to_string(b))
+	defer sk.destroy(replay)
+	got := make([dynamic]int, context.temp_allocator)
+	for sk.wait(replay) do for ev in sk.poll(replay) do if _, ok := sk.action(ev, Msg); ok do append(&got, ev.action.data)
+	testing.expectf(t, sk.run_failure(replay) == "", "%s\n%s", sk.run_failure(replay), strings.to_string(b))
+	testing.expectf(t, slice_equal(got[:], {1, 2, 3, 4, 5}), "clicked %v:\n%s", got, strings.to_string(b))
+}
