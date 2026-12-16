@@ -134,3 +134,55 @@ image_skinny_scaled_down_keeps_color :: proc(t: ^testing.T) {
 		break
 	}
 }
+
+// A w x h PNG of one color.
+@(private = "file")
+image_png :: proc(w, h: int, color: [4]u8) -> []byte {
+	c := raster.make_canvas(w, h, color, context.temp_allocator)
+	data, ok := raster.encode_png(&c, context.temp_allocator)
+	assert(ok)
+	return data
+}
+
+// A new image whose pixels land where a replaced image's were, with the
+// same per-name version the old one had, is not the old one to the GPU's
+// image atlas: every image revision has a version of its own.
+@(test)
+image_revisions_have_their_own_versions :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #root { padding: 10px; flex-direction: row; gap: 4px; align-items: flex-start } image { width: 20px; height: 10px }`, {120, 40})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_image(ui, "a", image_png(20, 10, {255, 0, 0, 255})), "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.image("a")}))
+	first := ui.images["a"].version
+	testing.expect_value(t, sk.add_image(ui, "a", image_png(20, 10, {0, 255, 0, 255})), "")
+	second := ui.images["a"].version
+	testing.expect_value(t, sk.add_image(ui, "b", image_png(20, 10, {0, 0, 255, 255})), "")
+	third := ui.images["b"].version
+	testing.expect(t, first != second && first != third && second != third, "versions repeat")
+
+	// On a GPU that keeps its atlas from frame to frame: the frame after
+	// the new image shows is the CPU's.
+	ui2 := new_ui(`:root { background: #fff } #root { padding: 10px; flex-direction: row; gap: 4px; align-items: flex-start } image { width: 20px; height: 10px }`, {120, 40})
+	defer sk.destroy(ui2)
+	testing.expect_value(t, sk.add_image(ui2, "a", image_png(20, 10, {255, 0, 0, 255})), "")
+	root2 := sk.mount(ui2, sk.col(id = "root", children = {sk.image("a")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	frame, ok := sk.render_gpu(ui2, session = &s)
+	raster.destroy_canvas(&frame)
+	if !ok {
+		no_gpu(t, "image_revisions_have_their_own_versions")
+		return
+	}
+	testing.expect_value(t, sk.add_image(ui2, "a", image_png(20, 10, {0, 255, 0, 255})), "")
+	testing.expect_value(t, sk.add_image(ui2, "b", image_png(20, 10, {0, 0, 255, 255})), "")
+	sk.add(ui2, root2, sk.image("b"))
+	gpu, gpu_ok := sk.render_gpu(ui2, session = &s)
+	defer raster.destroy_canvas(&gpu)
+	cpu := sk.render(ui2)
+	defer raster.destroy_canvas(&cpu)
+	testing.expect(t, gpu_ok)
+	b := sk.rect(ui2, sk.children(ui2, root2)[1])
+	at := int(b.y + b.h / 2) * cpu.w + int(b.x + b.w / 2)
+	testing.expectf(t, gpu.pixels[at] == cpu.pixels[at], "the GPU shows %v where the CPU shows %v", gpu.pixels[at], cpu.pixels[at])
+}

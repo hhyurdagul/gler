@@ -1356,12 +1356,10 @@ color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph
 		w, h := max(raster.px_round(f32(full.image.w) * k), 1), max(raster.px_round(f32(full.image.h) * k), 1)
 		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
 	}
-	// The GPU keeps big images' textures by their pixels' address and
-	// version: an evicted glyph's address comes back for another one, which
-	// must not take the old one's texture. The cache's eviction count
-	// (Fonts.atlas_epoch) differs between the two (the first was created
-	// before the eviction that freed it, the second after).
-	if cg.image != nil do cg.image.version = u32(ui.fonts.atlas_epoch)
+	// The GPU keeps images by their pixels' address and version: an evicted
+	// glyph's address comes back for another one, which must not take the
+	// old one's texture or atlas slot, so each gets a version of its own.
+	if cg.image != nil do cg.image.version = next_image_version()
 	cg = color_glyph_cache_put(ui, key, cg)
 	return cg, cg.image != nil
 }

@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "core:fmt"
 import img "core:image"
 import _ "core:image/jpeg"
@@ -26,9 +27,7 @@ add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 	if err != "" do return err
 	slot := image_slot(ui, name)
 	delete(slot.pixels, ui.allocator)
-	version := slot.version + 1
-	slot^ = decoded
-	slot.version = version
+	slot^ = decoded // a version of its own (decode_image)
 	ui.dirty += {.Layout, .Paint}
 	return ""
 }
@@ -126,7 +125,18 @@ decode_image :: proc(data: []byte, allocator := context.allocator) -> (raster.Im
 			}
 		}
 	}
-	return raster.Image{w = ow, h = oh, pixels = out}, ""
+	return raster.Image{w = ow, h = oh, pixels = out, version = next_image_version()}, ""
+}
+
+// A version no image had before (in this process): the GPU keeps images by
+// their pixels' address and version, and freed pixels' address comes back
+// for new ones, so every set of pixels made gets a version of its own,
+// whatever image (registered, from a file, a color glyph) it belongs to.
+// Wraps after 2^32 images.
+@(private)
+next_image_version :: proc "contextless" () -> u32 {
+	@(static) versions: u32
+	return intrinsics.atomic_add(&versions, 1) + 1
 }
 
 // Where an image of natural size `natural` goes in `box`: sized by

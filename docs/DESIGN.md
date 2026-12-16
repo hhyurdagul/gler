@@ -1208,8 +1208,10 @@ size. Outlines are border-only rects painted after the node's children.
   over its painting area. Gradient stops live in a per-paint arena
   (`UI.paint_arena`, reset by `paint_tree`; the window's frame comparison
   compares them, as it does polygon edges and filters, which live there too,
-  and an image's `version`, bumped when `add_image` replaces its pixels in
-  place). The CPU evaluates t and the stops per pixel
+  and an image's `version`: every set of pixels decoded or scaled gets one
+  no image had before, so `add_image` replacing an image's pixels in place
+  changes it, and the GPU's atlas, which keeps images by address and
+  version, never takes new pixels at a freed address for old ones). The CPU evaluates t and the stops per pixel
   (`raster.fill_gradient`); the GPU draws one instance per band between
   two stops (kinds 4–6), each keeping the pixels whose t falls in its band,
   which is the same piecewise-linear function. `Draw_Image.src` draws part

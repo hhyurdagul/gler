@@ -279,7 +279,7 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 Image :: struct {
 	w, h:    int,
 	pixels:  [][4]u8,
-	version: u32, // bumped when the pixels are replaced in place (a renderer's cache of them is stale then)
+	version: u32, // new whenever the pixels are (a renderer's cache of them is stale then); Skald gives each set of pixels its own
 }
 
 // Draws `img` stretched over `dest`, inside the rounded box `mask` (radii
