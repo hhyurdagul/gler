@@ -385,3 +385,24 @@ currentcolor_follows_an_animated_color :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A change undone before its transition's delay ends: what shows is the
+// value it goes back to, so nothing runs and nothing wakes the loop.
+@(test)
+a_change_undone_in_its_delay_runs_nothing :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { opacity: 1; transition: opacity 1s linear 2s } #a.faded { opacity: 0.2 }`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	sk.set_class(ui, a, "faded", true)
+	sk.update(ui)
+	sk.step_clock(ui, 500) // in the delay: it still shows 1
+	sk.update(ui)
+	sk.set_class(ui, a, "faded", false)
+	sk.update(ui)
+	testing.expect_value(t, len(ui.transitions), 0)
+	sk.run_clock(ui)
+	testing.expect_value(t, sk.anim_next_ms(ui), -1)
+	sk.pause_clock(ui)
+	testing.expect_value(t, sk.computed_style(ui, a).opacity, 1)
+}

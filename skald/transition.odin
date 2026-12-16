@@ -814,6 +814,12 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		// The target changed: from what shows now to the new target.
 		from, from_kind := prev, prev_kind
 		if k >= 0 do from = transition_value(&ui.transitions[k], now)
+		// Back to what shows already (a change undone within its delay):
+		// nothing to animate, nor a frame to wait for.
+		if ok && prev_ok && anim_same(p, from, from_kind, target, kind) {
+			if k >= 0 do drop_transition(ui, k)
+			continue
+		}
 		duration, delay, timing, has := transition_for(ui, s, p)
 		if has && ok && prev_ok && from_kind != kind && p == .Transform {
 			// Unlike transform lists interpolate in a common form.
