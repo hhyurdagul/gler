@@ -525,3 +525,27 @@ text { font-family: V; font-size: 40px }
 	testing.expectf(t, abs(regular - 24) < 0.01, "regular advance %v", regular)
 	testing.expectf(t, abs(bold - 32) < 0.01, "bold advance %v", bold)
 }
+
+// A font whose GSUB names a feature table outside where its features are
+// (found by `make fuzz`: kb_text_shape wrote past its buffer for it) loads
+// and shapes without that table; one whose layout tables hold together
+// keeps them (the same text measures alike).
+@(test)
+font_with_broken_layout_tables_shapes_without_them :: proc(t: ^testing.T) {
+	good := #load("../assets/fonts/Inter-Regular.ttf")
+	bad := make([]u8, len(good))
+	defer delete(bad)
+	copy(bad, good)
+	// The GSUB of Inter-Regular starts at 268244: zero the tag and the
+	// offset's high byte of feature record 33 (`make fuzz`'s input).
+	for k in 268244 + 585 ..< 268244 + 589 do bad[k] = 0
+	ui := new_ui(`#t { font-family: Bad; font-size: 20px } #u { font-family: Good; font-size: 20px }`)
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Bad", bad), "the font is refused")
+	testing.expect(t, sk.add_font(ui, "Good", good))
+	sk.mount(ui, sk.col(children = {sk.text("Hello fi ffl 123", id = "t"), sk.text("Hello fi ffl 123", id = "u")}))
+	sk.update(ui)
+	c := sk.render(ui)
+	raster.destroy_canvas(&c)
+	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 50)
+}

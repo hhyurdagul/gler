@@ -266,7 +266,7 @@ load_system_face :: proc(ui: ^UI, path: string) -> int {
 	if load_err == "" {
 		if index := register_face(ui, face); index >= 0 do return index
 		delete(face.coords, ui.allocator)
-		kb_free(face.shaper)
+		shaper_free(&face)
 	}
 	delete(data, ui.allocator)
 	return -2

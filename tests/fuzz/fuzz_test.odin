@@ -292,6 +292,116 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 @(test) fuzz_css_10 :: proc(t: ^testing.T) {run_css(t, 10, 2)}
 @(test) fuzz_css_11 :: proc(t: ^testing.T) {run_css(t, 11, 2)}
 
+// --- Font and image files ------------------------------------------------------
+
+FONT_SEED := #load("../../assets/fonts/Inter-Regular.ttf")
+
+// Binary mutations: bytes flipped, zeroed or set to extremes (most in the
+// first 4 KiB: the table directory and the small tables), spans cut or
+// duplicated, the end cut.
+mutate_binary :: proc(r: ^Rng, b: ^[dynamic]u8) {
+	n := len(b)
+	if n == 0 do return
+	EXTREMES := [?]u8{0, 0xff, 0x7f, 0x80, 1}
+	switch pick(r, 8) {
+	case 0, 1, 2:
+		for _ in 0 ..< 1 + pick(r, 8) {
+			at := pick(r, min(n, 4096)) if pick(r, 3) > 0 else pick(r, n)
+			b[at] = u8(rnd(r)) if pick(r, 2) == 0 else EXTREMES[pick(r, len(EXTREMES))]
+		}
+	case 3:
+		at := pick(r, min(n, 4096))
+		for k in at ..< min(at + 4, n) do b[k] = 0xff
+	case 4:
+		resize(b, pick(r, n))
+	case 5:
+		a := pick(r, n)
+		remove_range(b, a, a + min(1 + pick(r, 64), n - a))
+	case 6:
+		a := pick(r, n)
+		span := make([]u8, min(1 + pick(r, 64), n - a), context.temp_allocator)
+		copy(span, b[a:])
+		inject_at(b, pick(r, n + 1), ..span)
+	case 7:
+		at := pick(r, max(n - 4, 1))
+		for k in at ..< min(at + 4, n) do b[k] = 0
+	}
+}
+
+// A font that may be broken: registered (or refused), then text in it
+// laid out, rendered, selected and measured.
+exercise_font :: proc(data: []u8) {
+	ui := sk.create({size = {240, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	_ = sk.add_font(ui, "Fz", data)
+	_ = sk.add_font(ui, "Fz", data, weight = 700, italic = true)
+	sk.add_stylesheet(ui, "f.css", `#root { font-family: Fz; font-size: 17px } #b { font-weight: 700; font-style: italic; letter-spacing: 1px } #v { writing-mode: vertical-rl; height: 100px }`)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("Hello fi ffl Wörld 123 مرحبا é 日本", id = "t"),
+		sk.text("Bold italic AV To", id = "b"),
+		sk.text("日本語 ab", id = "v"),
+		sk.input("typed text", id = "i"),
+	}))
+	sk.update(ui)
+	sk.focus(ui, sk.find(ui, "i"))
+	sk.text_input(ui, "x́y")
+	render(ui)
+}
+
+// An image that may be broken: registered (or refused) and drawn, scaled
+// and as a cursor.
+exercise_image :: proc(data: []u8) {
+	ui := sk.create({size = {200, 120}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	_ = sk.add_image(ui, "img", data)
+	sk.add_stylesheet(ui, "i.css", `#a { width: 37px; height: 21px; object-fit: cover; border-radius: 5px } #c { width: 50px; height: 30px; background-image: url(img); background-size: 13px 7px; cursor: url(img) 2 3, pointer }`)
+	sk.mount(ui, sk.row(children = {sk.image("img", id = "a"), sk.image("img"), sk.col(id = "c")}))
+	sk.update(ui)
+	_ = sk.cursor_at(ui, {150, 10})
+	render(ui)
+}
+
+// A PNG of a few pixels made here (the seed for the image worker).
+png_seed :: proc(r: ^Rng) -> []u8 {
+	w, h := 1 + pick(r, 40), 1 + pick(r, 40)
+	c := raster.make_canvas(w, h, {u8(rnd(r)), u8(rnd(r)), u8(rnd(r)), u8(rnd(r))}, context.temp_allocator)
+	for &p in c.pixels do if pick(r, 4) == 0 do p = {u8(rnd(r)), u8(rnd(r)), u8(rnd(r)), u8(rnd(r))}
+	data, _ := raster.encode_png(&c, context.temp_allocator)
+	return data
+}
+
+// Mutated fonts (k even) or images (k odd); the input is left in the work
+// directory while it runs (`.ttf` or `.png` for fuzz-repro).
+run_files :: proc(t: ^testing.T, k: int) {
+	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	if !enter_work_dir(t) do return
+	r := seeded(k, 99)
+	fonts := k % 2 == 0
+	path := work_path(fmt.tprintf("file%d.%s", k, "ttf" if fonts else "png"))
+	defer delete(path)
+	start := time.tick_now()
+	n := 0
+	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
+		buf := make([dynamic]u8)
+		append(&buf, ..(FONT_SEED if fonts else png_seed(&r)))
+		if !fonts && pick(&r, 5) == 0 do inject_at(&buf, 0, ..[]u8{0xff, 0xd8, 0xff, 0xe0}) // a JPEG's start, garbage after
+		for _ in 0 ..< 1 + pick(&r, 6) do mutate_binary(&r, &buf)
+		_ = os.write_entire_file(path, buf[:])
+		if fonts do exercise_font(buf[:])
+		else do exercise_image(buf[:])
+		delete(buf)
+		free_all(context.temp_allocator)
+		n += 1
+	}
+	_ = os.remove(path)
+	log.infof("%d %s files", n, "font" if fonts else "image")
+}
+
+@(test) fuzz_files_0 :: proc(t: ^testing.T) {run_files(t, 0)}
+@(test) fuzz_files_1 :: proc(t: ^testing.T) {run_files(t, 1)}
+@(test) fuzz_files_2 :: proc(t: ^testing.T) {run_files(t, 2)}
+@(test) fuzz_files_3 :: proc(t: ^testing.T) {run_files(t, 3)}
+
 CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "quit", "bogus", ""}
 
 ARGS := [?]string{"#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
@@ -357,7 +467,7 @@ run_cmd :: proc(t: ^testing.T, k: int) {
 @(test) fuzz_cmd_3 :: proc(t: ^testing.T) {run_cmd(t, 3)}
 
 // Replays one input a worker left behind: FUZZ_REPRO=FILE (a .css file is a
-// stylesheet, anything else a commands file); FUZZ_RICH=1 for the mixed-script
+// stylesheet, a .ttf a font, a .png an image, anything else a commands file); FUZZ_RICH=1 for the mixed-script
 // tree. Does nothing without FUZZ_REPRO.
 @(test)
 fuzz_repro :: proc(t: ^testing.T) {
@@ -369,6 +479,10 @@ fuzz_repro :: proc(t: ^testing.T) {
 	if !enter_work_dir(t) do return // after reading FILE, which may be relative
 	if strings.has_suffix(path, ".css") {
 		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "")
+	} else if strings.has_suffix(path, ".ttf") {
+		exercise_font(data)
+	} else if strings.has_suffix(path, ".png") {
+		exercise_image(data)
 	} else {
 		out_dir := work_path("repro-out")
 		defer delete(out_dir)

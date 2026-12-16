@@ -9,7 +9,9 @@ import "core:fmt"
 // `cff2_slice`); stb_truetype only rasterizes outlines Skald hands it.
 // `sfnt_parse` checks the file before any face is built from it: its
 // signature, table directory, the tables it needs and their sizes, the
-// 'cmap' subtable it looks codepoints up in, and 'loca' against 'glyf'. What
+// 'cmap' subtable it looks codepoints up in, and 'loca' against 'glyf'.
+// kb_text_shape reads 'GSUB', 'GPOS' and 'GDEF' itself, trusting them: one
+// that does not hold together is hidden from it (shaper_font_data). What
 // it cannot check cheaply (the data inside one glyph, one charstring, one
 // bitmap) is read with bounds checks when the glyph is drawn, and a glyph
 // that does not parse draws nothing.
@@ -323,4 +325,117 @@ face_advance :: proc(face: ^Font_Face, g: int) -> int {
 	if g < 0 || face.h_metrics < 1 do return 0
 	v, _ := sfnt_u16(face.hmtx, 4 * min(g, face.h_metrics - 1))
 	return v
+}
+
+// --- What the shaper reads ------------------------------------------------------
+
+// The font data kb_text_shape is given: `data`, or a copy in which a 'GSUB',
+// 'GPOS' or 'GDEF' table that does not hold together is hidden (its tag in
+// the table directory renamed), so the font shapes without that table's
+// features. kb_text_shape trusts the offsets, counts and indices in these
+// tables; one that points outside its table or names a lookup or feature
+// that is not there makes it write past its buffers (found by `make fuzz`).
+// A copy is allocated with `allocator`; `copied` says so.
+@(private)
+shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocator) -> (font: []byte, copied: bool) {
+	count, ok := sfnt_u16(data, start + 4)
+	if !ok do return data, false
+	for k in 0 ..< count {
+		rec, in_file := cff2_slice(data, start + 12 + 16 * k, 16)
+		if !in_file do break
+		tag := string(rec[:4])
+		if tag != "GSUB" && tag != "GPOS" && tag != "GDEF" do continue
+		at, at_ok := cff2_read(rec, 8, 4)
+		size, size_ok := cff2_read(rec, 12, 4)
+		table, table_ok := cff2_slice(data, at, size)
+		good := at_ok && size_ok && table_ok && (sfnt_gdef_ok(table) if tag == "GDEF" else sfnt_layout_ok(table))
+		if good do continue
+		if !copied {
+			font = make([]byte, len(data), allocator)
+			copy(font, data)
+			copied = true
+		}
+		copy(font[start + 12 + 16 * k:][:4], "xxxx") // no table the shaper knows
+	}
+	if !copied do font = data
+	return
+}
+
+// Whether a 'GSUB' or 'GPOS' table holds together as far as the shaper
+// trusts it: its script, feature and lookup lists inside it, every offset in
+// them inside it, every feature a script names and every lookup a feature
+// names there.
+@(private)
+sfnt_layout_ok :: proc(t: []byte) -> bool {
+	major, _ := sfnt_u16(t, 0)
+	if major != 1 do return false
+	scripts, s_ok := sfnt_u16(t, 4)
+	features, f_ok := sfnt_u16(t, 6)
+	lookups, l_ok := sfnt_u16(t, 8)
+	if !s_ok || !f_ok || !l_ok do return false
+	// Lookups: each one's subtables inside the table.
+	lookup_count, lc_ok := sfnt_u16(t, lookups)
+	if !lc_ok || lookups + 2 + 2 * lookup_count > len(t) do return false
+	for k in 0 ..< lookup_count {
+		off, _ := sfnt_u16(t, lookups + 2 + 2 * k)
+		at := lookups + off
+		subs, subs_ok := sfnt_u16(t, at + 4)
+		if !subs_ok || at + 6 + 2 * subs > len(t) do return false
+		for j in 0 ..< subs {
+			sub, _ := sfnt_u16(t, at + 6 + 2 * j)
+			if at + sub + 2 > len(t) do return false
+		}
+	}
+	// Features: their lookup indices among the lookups.
+	feature_count, fc_ok := sfnt_u16(t, features)
+	if !fc_ok || features + 2 + 6 * feature_count > len(t) do return false
+	for k in 0 ..< feature_count {
+		off, _ := sfnt_u16(t, features + 2 + 6 * k + 4)
+		at := features + off
+		n, n_ok := sfnt_u16(t, at + 2)
+		if !n_ok || at + 4 + 2 * n > len(t) do return false
+		for j in 0 ..< n {
+			index, _ := sfnt_u16(t, at + 4 + 2 * j)
+			if index >= lookup_count do return false
+		}
+	}
+	// Scripts: their language systems' feature indices among the features.
+	script_count, sc_ok := sfnt_u16(t, scripts)
+	if !sc_ok || scripts + 2 + 6 * script_count > len(t) do return false
+	langsys_ok :: proc(t: []byte, at, feature_count: int) -> bool {
+		required, r_ok := sfnt_u16(t, at + 2)
+		n, n_ok := sfnt_u16(t, at + 4)
+		if !r_ok || !n_ok || at + 6 + 2 * n > len(t) do return false
+		if required != 0xffff && required >= feature_count do return false
+		for j in 0 ..< n {
+			index, _ := sfnt_u16(t, at + 6 + 2 * j)
+			if index >= feature_count do return false
+		}
+		return true
+	}
+	for k in 0 ..< script_count {
+		off, _ := sfnt_u16(t, scripts + 2 + 6 * k + 4)
+		at := scripts + off
+		default_off, d_ok := sfnt_u16(t, at)
+		systems, ls_ok := sfnt_u16(t, at + 2)
+		if !d_ok || !ls_ok || at + 4 + 6 * systems > len(t) do return false
+		if default_off != 0 && !langsys_ok(t, at + default_off, feature_count) do return false
+		for j in 0 ..< systems {
+			ls, _ := sfnt_u16(t, at + 4 + 6 * j + 4)
+			if !langsys_ok(t, at + ls, feature_count) do return false
+		}
+	}
+	return true
+}
+
+// Whether a 'GDEF' table's subtables lie inside it.
+@(private)
+sfnt_gdef_ok :: proc(t: []byte) -> bool {
+	major, m_ok := sfnt_u16(t, 0)
+	if !m_ok || major != 1 || len(t) < 12 do return false
+	for pos := 4; pos < 12; pos += 2 {
+		off, _ := sfnt_u16(t, pos)
+		if off != 0 && off + 4 > len(t) do return false
+	}
+	return true
 }

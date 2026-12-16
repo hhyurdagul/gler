@@ -13,7 +13,7 @@ RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # symbols and debug info (an assertion still prints its message and place).
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
 
-.PHONY: all check test fuzz fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
+.PHONY: all check test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
 
 APPS := counter todo widgets music
 
@@ -51,6 +51,11 @@ FUZZ_SECONDS ?= 30
 FUZZ_SEED    ?= 1
 fuzz:
 	$(ODIN) test tests/fuzz $(TEST_FLAGS) -o:speed -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
+
+# The same under AddressSanitizer: a write past a buffer (C code included)
+# stops at the write, not at a heap check much later.
+fuzz-asan:
+	$(ODIN) test tests/fuzz $(VET) -define:ODIN_TEST_FANCY=false -define:SKALD_HOT_RELOAD=true -sanitize:address -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
 
 fuzz-repro:
 	FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro

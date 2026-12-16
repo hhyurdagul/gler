@@ -40,6 +40,7 @@ Font_Face :: struct {
 	hvar:      []byte, // 'HVAR' of a variable CFF2 face: its advances at `coords` (font_cff2.odin)
 	cbdt:      Cbdt,
 	data:      []byte, // owned when `owned` is set
+	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table (shaper_font_data); heap-allocated
 	owned:     bool,
 	weight:    u16,
 	stretch:   f32, // percent (font-stretch); 100 = normal
@@ -274,10 +275,10 @@ fonts_init :: proc(ui: ^UI) {
 @(private)
 fonts_destroy :: proc(ui: ^UI) {
 	f := &ui.fonts
-	for face in f.faces {
+	for &face in f.faces {
 		if face.owned do delete(face.data, ui.allocator)
 		delete(face.coords, ui.allocator)
-		kb_free(face.shaper)
+		shaper_free(&face)
 	}
 	shape_cache_clear(ui)
 	delete(f.shaped)
@@ -314,7 +315,7 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, own
 	face_index := register_face(ui, face)
 	if face_index < 0 {
 		delete(face.coords, ui.allocator)
-		kb_free(face.shaper)
+		shaper_free(&face)
 		return "too many fonts are loaded"
 	}
 	for &fam in ui.fonts.families {
