@@ -406,7 +406,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   `tooltip` node under the window once TOOLTIP_DELAY_MS (500) passed on
   the UI clock, and layout places it under its node (above when it only
   fits there). Hit testing skips it. A press, key or wheel dismisses it
-  until the pointer reaches another node. The wait loop wakes for a
+  until the pointer reaches another node, and so does its owner becoming
+  hidden or covered by a dialog (checked after each update's styles, like
+  focus): a pending tooltip then stops waiting, so it wakes nothing. The wait loop wakes for a
   pending tooltip (`next_tick_ms`); on a paused clock only `clock step`
   shows it, so runs stay deterministic.
 - **Virtual lists** (`list.odin`): `list(count, row_height)` stands for

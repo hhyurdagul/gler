@@ -126,3 +126,43 @@ tooltip_follows_a_scrolled_owner :: proc(t: ^testing.T) {
 	testing.expect_value(t, owner_r.y, 10)
 	testing.expect_value(t, sk.rect(ui, tip).y, owner_r.y + owner_r.h + 6)
 }
+
+// An owner hidden by its style before its tooltip's delay ends shows none
+// and leaves nothing to wake for; hidden while the tooltip shows, the
+// tooltip goes.
+@(test)
+tooltip_of_a_hidden_owner_stops_waiting_and_goes :: proc(t: ^testing.T) {
+	for shown_first in ([]bool{false, true}) {
+		ui := new_ui("#root { padding: 40px; align-items: flex-start } .gone { display: none }", {400, 300})
+		sk.mount(ui, sk.col(id = "root", children = {sk.button("Save", Msg.Inc, id = "save", tooltip = "Save the file")}))
+		save := sk.find(ui, "save")
+		sk.update(ui)
+		r := sk.rect(ui, save)
+		sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+		if shown_first {
+			sk.step_clock(ui, 500)
+			sk.update(ui)
+			_, ok := tooltip_node(ui)
+			testing.expect(t, ok, "the tooltip shows before the owner is hidden")
+		} else {
+			sk.step_clock(ui, 200)
+		}
+		sk.set_class(ui, save, "gone", true)
+		sk.step_clock(ui, 1000)
+		sk.update(ui)
+		_, ok := tooltip_node(ui)
+		testing.expectf(t, !ok, "shown first %v: a tooltip shows for a hidden owner", shown_first)
+		// Nothing left to wake for (tooltip_next_ms is -1 on a running clock).
+		testing.expectf(t, ui.tip_owner == 0 || ui.tip_dismissed, "shown first %v: the tooltip still waits", shown_first)
+		// Shown again and hovered anew, it works.
+		sk.set_class(ui, save, "gone", false)
+		sk.update(ui)
+		sk.pointer_move(ui, {1, 1})
+		sk.pointer_move(ui, {r.x + r.w / 2, r.y + r.h / 2})
+		sk.step_clock(ui, 500)
+		sk.update(ui)
+		_, ok = tooltip_node(ui)
+		testing.expectf(t, ok, "shown first %v: no tooltip after hovering again", shown_first)
+		sk.destroy(ui)
+	}
+}

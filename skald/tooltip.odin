@@ -83,6 +83,20 @@ tooltip_tick :: proc(ui: ^UI) {
 	ui.tooltip = build(ui, ui.root, Desc{kind = .Tooltip, text = ui.nodes[o].tooltip})
 }
 
+// After the stages: an owner that is hidden now (its style, an ancestor's)
+// or behind an open dialog shows no tooltip. A pending one stops waiting
+// (no wake-ups for it) and a shown one goes, until the pointer moves to
+// another node with a tooltip, as after a press. Returns true when it
+// removed the tooltip node (the stages run again).
+@(private)
+tooltip_fixup :: proc(ui: ^UI) -> bool {
+	o := ui.tip_owner
+	if o == 0 || ui.tip_dismissed || (!hidden(ui, o) && reachable(ui, o)) do return false
+	shown := ui.tooltip != 0
+	dismiss_tooltip(ui)
+	return shown
+}
+
 // Real-time ms until a pending tooltip shows, -1 for none (or when the
 // clock is paused: then only `clock step` shows it).
 @(private)

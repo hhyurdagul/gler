@@ -393,6 +393,9 @@ update :: proc(ui: ^UI) -> bool {
 	// dialog now covers) cannot keep keyboard focus. Blurring restyles it and
 	// its ancestors (:focus, :focus-within), so the stages run once more.
 	if focus_fixup(ui) do update_stages(ui)
+	// Likewise a tooltip whose owner the new styles hide (or a dialog now
+	// covers) stops waiting, or goes when it shows.
+	if tooltip_fixup(ui) do update_stages(ui)
 	ui.frame += 1
 	pools_collect(ui)
 	perf_updated(ui, start)
