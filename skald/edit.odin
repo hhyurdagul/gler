@@ -649,47 +649,59 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 }
 
 // Keeps the caret of the focused field in view (when it moves) and every
-// field's scroll in range. Runs after layout.
+// field's scroll in range (`all`: after a layout, which can change their
+// text and boxes; else only the focused field, whose caret can move by
+// itself). Runs after layout.
 @(private)
-scroll_inputs :: proc(ui: ^UI) {
+scroll_inputs :: proc(ui: ^UI, all := true) {
+	if !all {
+		if f := ui.focused; f != 0 && .Alive in ui.nodes[f].flags && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
+		return
+	}
 	for i in 1 ..< u32(len(ui.nodes)) {
 		if .Alive not_in ui.nodes[i].flags || !is_field(ui.nodes[i].kind) do continue
-		text, caret := display_text(ui, i)
-		content := input_content(ui, i)
-		if ui.nodes[i].kind == .Input {
-			fs := &ui.nodes[i].style
-			face := &ui.fonts.faces[style_face(ui, fs)]
-			total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
-			s := ui.nodes[i].text_scroll.x
-			if i == ui.focused {
-				cx := input_text_x(ui, i, text, caret)
-				if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
-				if cx - s < 0 do s = cx
-			}
-			ui.nodes[i].text_scroll.x = clamp(s, 0, max(0, total - content.w + 1))
-			continue
-		}
-		// Textarea: vertical. Follow the caret only when it moved or the text
-		// changed, so the wheel can scroll it away.
-		line_h := node_line_height(ui, i)
-		total := f32(max(ui.nodes[i].line_count, 1)) * line_h
-		s := ui.nodes[i].text_scroll.y
-		if i == ui.focused {
-			lines := node_lines(ui, i)
-			k := 0
-			for l, n in lines do if int(l.start) <= caret do k = n
-			// The line counts: replacing the text with as many bytes, or the
-			// lines wrapping anew, can move the caret to another line.
-			key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
-			if key != ui.caret_followed {
-				ui.caret_followed = key
-				top := f32(k) * line_h
-				if top < s do s = top
-				if top + line_h > s + content.h do s = top + line_h - content.h
-			}
-		}
-		ui.nodes[i].text_scroll.y = clamp(s, 0, max(0, total - content.h))
+		scroll_input(ui, i)
 	}
+}
+
+// scroll_inputs for field `i`.
+@(private)
+scroll_input :: proc(ui: ^UI, i: u32) {
+	text, caret := display_text(ui, i)
+	content := input_content(ui, i)
+	if ui.nodes[i].kind == .Input {
+		fs := &ui.nodes[i].style
+		face := &ui.fonts.faces[style_face(ui, fs)]
+		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
+		s := ui.nodes[i].text_scroll.x
+		if i == ui.focused {
+			cx := input_text_x(ui, i, text, caret)
+			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
+			if cx - s < 0 do s = cx
+		}
+		ui.nodes[i].text_scroll.x = clamp(s, 0, max(0, total - content.w + 1))
+		return
+	}
+	// Textarea: vertical. Follow the caret only when it moved or the text
+	// changed, so the wheel can scroll it away.
+	line_h := node_line_height(ui, i)
+	total := f32(max(ui.nodes[i].line_count, 1)) * line_h
+	s := ui.nodes[i].text_scroll.y
+	if i == ui.focused {
+		lines := node_lines(ui, i)
+		k := 0
+		for l, n in lines do if int(l.start) <= caret do k = n
+		// The line counts: replacing the text with as many bytes, or the
+		// lines wrapping anew, can move the caret to another line.
+		key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
+		if key != ui.caret_followed {
+			ui.caret_followed = key
+			top := f32(k) * line_h
+			if top < s do s = top
+			if top + line_h > s + content.h do s = top + line_h - content.h
+		}
+	}
+	ui.nodes[i].text_scroll.y = clamp(s, 0, max(0, total - content.h))
 }
 
 // --- text helpers ---------------------------------------------------------------

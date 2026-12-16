@@ -423,7 +423,8 @@ update_stages :: proc(ui: ^UI) {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()
 	}
-	if ui.dirty & {.Layout, .Layout_Nodes, .Scroll} != {} || ui.style_moved_layout {
+	laid_out := ui.dirty & {.Layout, .Layout_Nodes, .Scroll} != {} || ui.style_moved_layout
+	if laid_out {
 		stage := Perf_Stage.Layout
 		if ui.dirty & {.Layout, .Layout_Nodes} != {} || ui.style_moved_layout {
 			relayout(ui)
@@ -447,7 +448,9 @@ update_stages :: proc(ui: ^UI) {
 	}
 	ui.style_moved_layout = false
 	clear(&ui.ink_nodes)
-	scroll_inputs(ui)
+	// Without a layout no field's text or box changed: only the focused
+	// field's caret can have moved.
+	scroll_inputs(ui, all = laid_out)
 	ui.dirty = {}
 }
 
