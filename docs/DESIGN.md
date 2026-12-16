@@ -1438,7 +1438,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   which are CSS px, to the canvas's CSS box), with its ARIA role (the window
   an `application`, labels `role=none` text, sliders an `<input
   type=range>`, whose value assistive technology can set), `aria-label`,
-  `aria-description` and state attributes. It is transparent and lets the
+  `aria-description` and state attributes. An open dropdown's popup is a
+  `listbox` of `option`s: its combo box has `aria-controls` on it and
+  `aria-activedescendant` on the option the keyboard is on, while focus
+  stays on the combo box. It is transparent and lets the
   mouse through to the canvas, but nothing in it is `display: none` or
   `visibility: hidden`, which would take it out of the page's
   accessibility tree. Focusable nodes get `tabindex=-1` (a slider's
@@ -1468,7 +1471,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
 
 `a11y.odin` builds the tree assistive technology sees on demand
 (`accessibility_tree`): the window first, then every node that shows in
-document order, each with a role (from its kind), a name (`label`, else
+document order, each with a role (from its kind; an open dropdown's popup
+is a list box), a name (`label`, else
 the shown text of the node `set_labelled_by` names, else its own shown
 text with generated runs; a field's placeholder as a fallback), a
 description (its tooltip), a value (a field's text, a combo box's choice, a

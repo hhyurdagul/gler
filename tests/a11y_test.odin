@@ -450,3 +450,26 @@ a11y_tab_panel_is_not_checked :: proc(t: ^testing.T) {
 		testing.expectf(t, acc(tree, panel).states & {.Checked, .Selected} == {}, "chosen %d: its panel is %v", chosen, acc(tree, panel).states)
 	}
 }
+
+// An open dropdown's popup is a list box of options; the option the
+// keyboard is on is Selected, and moves with Down before Enter chooses.
+@(test)
+a11y_open_dropdown_is_a_list_box :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	d := sk.mount(ui, sk.dropdown({"One", "Two", "Three"}, id = "d"))
+	testing.expect(t, sk.focus(ui, d))
+	sk.key_down(ui, .Space)
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	popup := sk.children(ui, d)[0]
+	testing.expect_value(t, acc(tree, popup).role, sk.Role.List_Box)
+	selected :: proc(ui: ^sk.UI, tree: []sk.Accessible, popup: sk.Node) -> int {
+		for o, k in sk.children(ui, popup) do if .Selected in acc(tree, o).states do return k
+		return -1
+	}
+	testing.expect_value(t, selected(ui, tree, popup), 0)
+	sk.key_down(ui, .Down)
+	sk.update(ui)
+	testing.expect_value(t, selected(ui, sk.accessibility_tree(ui), popup), 1)
+}

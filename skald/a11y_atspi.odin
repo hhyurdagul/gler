@@ -651,6 +651,7 @@ ATSPI_ROLES := [Role]u32 {
 	.Slider       = 51,
 	.Tooltip      = 64,
 	.Link         = 88,
+	.List_Box     = 98,
 }
 
 @(private)
@@ -677,6 +678,7 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Slider       = "slider",
 	.Tooltip      = "tool tip",
 	.Link         = "link",
+	.List_Box     = "list box",
 }
 
 @(private)

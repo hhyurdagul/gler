@@ -251,6 +251,27 @@ def run_host(chromium, profile, url):
                 return f'{k}{" with Alt" if alt == "true" else ""} was taken from the browser'
         if key('ArrowLeft', 'ArrowLeft') is not False:
             return 'ArrowLeft in the field was left to the browser'
+        # The open dropdown's combo box controls a list box; the option the
+        # keyboard is on is its active descendant; Escape takes both away.
+        popup = '(() => { const c = document.querySelector("#skald-a11y [role=combobox]"); if (!c) return {error: "no combobox"}; ' \
+                'const box = c.getAttribute("aria-controls") && document.getElementById(c.getAttribute("aria-controls")); ' \
+                'const act = c.getAttribute("aria-activedescendant"); const opt = act && document.getElementById(act); ' \
+                'return {box: box ? box.getAttribute("role") : null, act, opt: opt ? opt.getAttribute("role") : null, selected: opt ? opt.getAttribute("aria-selected") : null}; })()'
+        evaluate('window.skald.run("click #filter")')
+        time.sleep(0.2)
+        first = evaluate(popup) or {}
+        if first.get('box') != 'listbox' or first.get('opt') != 'option' or first.get('selected') != 'true':
+            return f'the open dropdown in the mirror: {first}'
+        evaluate('window.skald.run("key down")')
+        time.sleep(0.2)
+        second = evaluate(popup) or {}
+        if second.get('act') == first.get('act') or second.get('selected') != 'true':
+            return f'Down did not move the active option: {first} then {second}'
+        evaluate('window.skald.run("key escape")')
+        time.sleep(0.2)
+        closed = evaluate(popup) or {}
+        if closed.get('box') is not None or closed.get('act') is not None:
+            return f'after Escape the combo box still points at its popup: {closed}'
         # `quit` on an idle page ends the app without anything else waking
         # it; no command runs after; the page's paste and the canvas's
         # resizing reach no module.

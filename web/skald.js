@@ -78,9 +78,10 @@ async function runSkald(wasm, options = {}) {
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
+		"listbox",
 	];
 	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
-		OPTION = 11, TAB = 13, SLIDER = 19;
+		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22;
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
 		INERT = 1024;
@@ -364,6 +365,7 @@ async function runSkald(wasm, options = {}) {
 		const utf8 = () => { const n = u32(); o += n; return bytes.subarray(o - n, o); };
 		const active = document.activeElement;
 		const lists = [];
+		const popups = new Set(); // combo boxes, and options and list boxes, whose combo box to wire up
 		let focus = focused;
 		applying = true;
 		try {
@@ -399,6 +401,7 @@ async function runSkald(wasm, options = {}) {
 				e.anchor = decoder.decode(value.subarray(0, Math.max(0, Math.min(anchor, value.length)))).length;
 				if (role !== e.role) make(e, role);
 				show(e);
+				if (role === COMBO_BOX || role === OPTION || role === LIST_BOX) popups.add(e);
 				if (e.states & FOCUSED) focus = e;
 				else if (focus === e) focus = null;
 				const n = i32();
@@ -408,6 +411,16 @@ async function runSkald(wasm, options = {}) {
 				lists.push([e, kids]);
 			}
 			for (const [e, kids] of lists) order(e, kids);
+			const combos = new Set();
+			for (const e of popups) {
+				for (let el = e.el; el && el !== mirror; el = el.parentElement) {
+					if (el.skald?.role === COMBO_BOX) {
+						combos.add(el.skald);
+						break;
+					}
+				}
+			}
+			for (const c of combos) wirePopup(c);
 			// Moving an element blurs it: focus goes back where it was.
 			if (active !== document.activeElement && active?.isConnected && mirror.contains(active)) active.focus({ preventScroll: true });
 			if (focus !== focused) moveFocus(focus);
@@ -416,6 +429,25 @@ async function runSkald(wasm, options = {}) {
 			applying = false;
 		}
 		if (size[0] !== placed[0] || size[1] !== placed[1]) place();
+	}
+
+	// An open dropdown's combo box controls its list box, and the option the
+	// keyboard is on (Selected: Up and Down move it before Enter chooses)
+	// is its active descendant, while focus stays on the combo box.
+	function wirePopup(e) {
+		let box = null;
+		if (e.states & EXPANDED) for (const c of e.el.children) if (c.skald?.role === LIST_BOX) box = c;
+		let current = null;
+		if (box) {
+			box.id = `skald-a11y-${box.skald.i}`;
+			for (const c of box.children) {
+				if (c.skald?.role !== OPTION) continue;
+				c.id = `skald-a11y-${c.skald.i}`;
+				if (c.skald.states & SELECTED) current = c;
+			}
+		}
+		attr(e.el, "aria-controls", box ? box.id : null);
+		attr(e.el, "aria-activedescendant", current ? current.id : null);
 	}
 
 	// Gives `e` the element its role takes (a slider's is an

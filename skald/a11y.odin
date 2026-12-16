@@ -38,6 +38,7 @@ Role :: enum u8 {
 	Slider,
 	Tooltip,
 	Link,      // a link span in a paragraph (whose name holds its text too)
+	List_Box,  // an open dropdown's popup, holding its options
 }
 
 ROLE_NAMES := [Role]string {
@@ -63,6 +64,7 @@ ROLE_NAMES := [Role]string {
 	.Slider       = "slider",
 	.Tooltip      = "tooltip",
 	.Link         = "link",
+	.List_Box     = "list box",
 }
 
 A11y_State :: enum u8 {
@@ -171,7 +173,9 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	if .List_Row in n.flags do return .List_Item
 	switch n.kind {
 	case .Root:        return .Window
-	case .Col, .Row:   return .Button if n.action.type != nil else .Group // clickable boxes act as buttons
+	case .Col, .Row:
+		if .Popup in n.flags && n.parent != 0 && ui.nodes[n.parent].kind == .Dropdown do return .List_Box
+		return .Button if n.action.type != nil else .Group // clickable boxes act as buttons
 	case .Text:        return .Label
 	case .Button:      return .Button
 	case .Input:       return .Text_Field
