@@ -5,6 +5,7 @@ import "core:slice"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
+import raster "../skald/raster"
 
 @(test)
 usability_checks_find_each_problem :: proc(t: ^testing.T) {
@@ -166,4 +167,34 @@ check_fixed_box_is_not_inside_its_parents_scroller :: proc(t: ^testing.T) {
 	}))
 	got := issue_names(ui, sk.check_usability(ui, allocator = context.temp_allocator))
 	testing.expect(t, slice.contains(got[:], "out:Off_Window"), fmt.tprintf("%v", got[:]))
+}
+
+// A group's opacity applies once to what it holds, text and background
+// together, as the renderers composite it: white text on opaque black at
+// opacity 0.6 over white shows as white on #666 (5.74:1, enough), not as
+// the text faded a second time over the faded background.
+@(test)
+contrast_applies_a_groups_opacity_once :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#card { background: #000000; opacity: 0.6 }
+#card .t { color: #ffffff; font-size: 14px }
+#outer { opacity: 0.8 }
+#inner { background: #000000; opacity: 0.75 }
+#inner .t { color: #ffffff; font-size: 14px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "card", children = {sk.text("on a faded card", id = "t1", class = "t")}),
+		sk.col(id = "outer", children = {sk.col(id = "inner", children = {sk.text("nested", id = "t2", class = "t")})}),
+	}))
+	sk.update(ui)
+	issues := sk.check_usability(ui, sk.root(ui), {}, context.temp_allocator)
+	for is in issues do testing.expectf(t, is.kind != .Low_Contrast, "%s", is.message)
+	// What the renderer shows at the text: compare with a render.
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	card := sk.rect(ui, sk.find(ui, "card"))
+	bg := canvas.pixels[int(card.y + 1) * canvas.w + int(card.x + card.w - 2)]
+	testing.expectf(t, abs(int(bg.r) - 0x66) <= 1, "the card shows as %v, not #666", bg)
 }

@@ -138,31 +138,34 @@ inside_scroller :: proc(ui: ^UI, i: u32) -> bool {
 }
 
 // The color of a node's text (`color`, shown at `text_opacity` besides the
-// node's own opacity) and the background it is drawn on, both opaque:
-// backgrounds from the window down to the node composited (with opacity), the
-// text color composited on top.
+// node's own opacity) and the background it is drawn on, both opaque. Each
+// box is a group of its background and what is on it, composited at its
+// opacity onto its parent's background, as the renderers draw it: two
+// samples (with the text, and without) go up the chain together, so a
+// group's opacity applies once to the text and the background it holds.
 @(private)
 effective_colors :: proc(ui: ^UI, i: u32, color: Color, text_opacity: f32) -> (fg, bg: Color) {
-	chain := make([dynamic]u32, context.temp_allocator)
-	for n := i; n != 0; n = ui.nodes[n].parent do append(&chain, n)
-	back := [3]f32{1, 1, 1} // the canvas is white
-	opacity: f32 = 1
-	for k := len(chain) - 1; k >= 0; k -= 1 {
-		n := chain[k]
-		opacity *= ui.nodes[n].style.opacity
-		back = over(ui.nodes[n].style.background, opacity, back)
+	// Premultiplied RGBA.
+	pm :: proc(c: Color, opacity: f32) -> [4]f32 {
+		a := f32(c[3]) / 255 * opacity
+		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
 	}
-	front := over(color, opacity * text_opacity, back)
-	to_color :: proc(c: [3]f32) -> Color {
-		return Color{u8(c[0] * 255 + 0.5), u8(c[1] * 255 + 0.5), u8(c[2] * 255 + 0.5), 255}
+	over :: proc(s, d: [4]f32) -> [4]f32 {
+		return s + d * (1 - s[3])
+	}
+	own := pm(ui.nodes[i].style.background, 1)
+	front := over(pm(color, text_opacity), own)
+	back := own
+	for n := i; n != 0; n = ui.nodes[n].parent {
+		o := clamp(ui.nodes[n].style.opacity, 0, 1)
+		under := [4]f32{1, 1, 1, 1} // the canvas is white
+		if p := ui.nodes[n].parent; p != 0 do under = pm(ui.nodes[p].style.background, 1)
+		front, back = over(front * o, under), over(back * o, under)
+	}
+	to_color :: proc(c: [4]f32) -> Color {
+		return Color{u8(clamp(c[0], 0, 1) * 255 + 0.5), u8(clamp(c[1], 0, 1) * 255 + 0.5), u8(clamp(c[2], 0, 1) * 255 + 0.5), 255}
 	}
 	return to_color(front), to_color(back)
-}
-
-@(private)
-over :: proc(c: Color, opacity: f32, below: [3]f32) -> [3]f32 {
-	a := f32(c[3]) / 255 * opacity
-	return {f32(c[0]) / 255 * a + below[0] * (1 - a), f32(c[1]) / 255 * a + below[1] * (1 - a), f32(c[2]) / 255 * a + below[2] * (1 - a)}
 }
 
 // WCAG 2 contrast ratio of two opaque sRGB colors (1 to 21).
