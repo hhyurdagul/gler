@@ -393,7 +393,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			if r := ui.nodes[n.index].rect; r.w < 1 || r.h < 1 || hidden(ui, n.index) do return failed("%s has no visible box to capture", words[1]), false
 		}
 		data, ok := screenshot_png(ui, node, context.temp_allocator, labels)
-		if !ok do return failed("failed to encode PNG"), false
+		if !ok do return failed("failed to render or encode the PNG (%vx%v px)", ui.size.x, ui.size.y), false
 		w := int(data[16]) << 24 | int(data[17]) << 16 | int(data[18]) << 8 | int(data[19])
 		h := int(data[20]) << 24 | int(data[21]) << 16 | int(data[22]) << 8 | int(data[23])
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%d,%d],"png":`, ui.frame, w, h)
@@ -521,6 +521,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if ok do w, ok = parse_finite_f32(args[0])
 		if ok do h, ok = parse_finite_f32(args[1])
 		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
+		if w > MAX_WINDOW_SIDE || h > MAX_WINDOW_SIDE do return failed("at most %d px a side", MAX_WINDOW_SIDE), false
 		if window_is_open(ui) {
 			window_resize(ui, {w, h}) // the window manager may pick another size
 		} else {

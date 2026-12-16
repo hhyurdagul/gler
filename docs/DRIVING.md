@@ -269,7 +269,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
-| `size W H` | `frame`, `size` | Resizes the window |
+| `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `sk.MAX_WINDOW_SIDE`) |
 | `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
 | `media FEATURE VALUE` | as `media` | Emulates a preference, like devtools: `prefers-color-scheme` light/dark, `prefers-reduced-motion` and `prefers-reduced-transparency` no-preference/reduce, `prefers-contrast` no-preference/more/less/custom, `forced-colors` none/active, `hover` none/hover, `pointer` none/coarse/fine; VALUE `auto` returns to the system's. Matching rules restyle at once |
 | `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |

@@ -1080,3 +1080,18 @@ control_deferred_commands_keep_the_turn_budget :: proc(t: ^testing.T) {
 	testing.expect_value(t, n, 20)
 	testing.expectf(t, most <= 16, "%d commands ran in one turn", most)
 }
+
+// `size` past MAX_WINDOW_SIDE is an error the reply says; set_window_size
+// takes that much at most, and a screenshot of the largest still works.
+@(test)
+size_is_bounded :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "size.txt", commands = "size 100000 100000\n"})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	for sk.wait(ui) do clear(&ui.batch)
+	testing.expect_value(t, sk.run_failure(ui), "size.txt:1: size 100000 100000: at most 16384 px a side")
+	sk.set_window_size(ui, {1e9, 3})
+	testing.expect_value(t, sk.window_size(ui), [2]f32{sk.MAX_WINDOW_SIDE, 3})
+	data, ok := sk.screenshot_png(ui, {}, context.temp_allocator)
+	testing.expect(t, ok && len(data) > 0)
+}

@@ -1906,7 +1906,7 @@ render :: proc(ui: ^UI, allocator := context.allocator, labels := false) -> rast
 	paint_tree(ui, 1, &draw)
 	if labels do paint_labels(ui, &draw)
 	canvas := raster.make_canvas(int(math.ceil(ui.size.x)), int(math.ceil(ui.size.y)), {255, 255, 255, 255}, allocator)
-	raster_draw(&canvas, draw[:])
+	if canvas.w > 0 do raster_draw(&canvas, draw[:])
 	return canvas
 }
 
@@ -2092,6 +2092,7 @@ cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 // (`context.allocator` by default: the caller frees them).
 screenshot_png :: proc(ui: ^UI, node := Node{}, allocator := context.allocator, labels := false) -> (data: []byte, ok: bool) {
 	canvas := render(ui, context.temp_allocator, labels)
+	if canvas.w == 0 && ui.size.x >= 1 && ui.size.y >= 1 do return nil, false // no memory for its pixels
 	if valid(ui, node) {
 		r := snap(ui.nodes[node.index].rect)
 		canvas = raster.crop(&canvas, raster.Rect{r.x, r.y, r.w, r.h}, context.temp_allocator)

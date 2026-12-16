@@ -454,15 +454,21 @@ update_stages :: proc(ui: ^UI) {
 	ui.dirty = {}
 }
 
+// The largest logical window size a side: past any display, and as large a
+// texture as a GPU takes (the `size` command refuses more).
+MAX_WINDOW_SIDE :: 16384
+
 // Logical size of the window.
 window_size :: proc(ui: ^UI) -> [2]f32 {
 	return ui.size
 }
 
 // Sets the logical size of the window. A size that is not positive and finite
-// (a minimized window reports 0x0) is ignored: the layout keeps the last one.
-set_window_size :: proc(ui: ^UI, size: [2]f32) {
-	if !(size.x > 0 && size.y > 0) || math.is_inf(size.x) || math.is_inf(size.y) do return
+// (a minimized window reports 0x0) is ignored: the layout keeps the last one;
+// one past MAX_WINDOW_SIDE takes that much.
+set_window_size :: proc(ui: ^UI, logical: [2]f32) {
+	if !(logical.x > 0 && logical.y > 0) || math.is_inf(logical.x) || math.is_inf(logical.y) do return
+	size := [2]f32{min(logical.x, MAX_WINDOW_SIDE), min(logical.y, MAX_WINDOW_SIDE)}
 	if size == ui.size do return
 	ui.size = size
 	mark_layout(ui, ui.root) // the root's box: what its size reaches is laid out again

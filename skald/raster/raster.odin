@@ -151,7 +151,11 @@ Box :: struct {
 }
 
 make_canvas :: proc(w, h: int, clear: [4]u8 = {0, 0, 0, 0}, allocator := context.allocator) -> Canvas {
-	c := Canvas{w = w, h = h, pixels = make([][4]u8, w * h, allocator), xf = IDENTITY, inv = IDENTITY, k = 1}
+	// Memory that cannot be had (a size past what the machine holds) makes an
+	// empty canvas, not one whose pixels are not there.
+	pixels, err := make([][4]u8, max(w, 0) * max(h, 0), allocator)
+	if err != nil do return Canvas{xf = IDENTITY, inv = IDENTITY, k = 1}
+	c := Canvas{w = w, h = h, pixels = pixels, xf = IDENTITY, inv = IDENTITY, k = 1}
 	p := premultiply(clear, 1)
 	px := [4]u8{u8(p[0] * 255 + 0.5), u8(p[1] * 255 + 0.5), u8(p[2] * 255 + 0.5), u8(p[3] * 255 + 0.5)}
 	for &dst in c.pixels do dst = px
