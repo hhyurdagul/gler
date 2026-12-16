@@ -698,13 +698,13 @@ async function runSkald(wasm, options = {}) {
 			return frames;
 		},
 		// For tests: how the window draws ("pending", "gpu" or "cpu"), whether
-		// the canvas shows its current frame, and how many WebGPU devices it
-		// lost; `lose` takes its device away first, as a crashed GPU process
+		// the canvas shows its current frame, how many WebGPU devices it lost
+		// and how many frames it drew with WebGPU; `lose` takes its device away first, as a crashed GPU process
 		// does (it starts WebGPU again, or draws on the CPU: web.odin).
 		gpu(lose = false) {
 			if (!exports?.skald_gpu_probe) throw new Error("skald: no app is running, or no tooling in this build");
 			const v = exports.skald_gpu_probe(lose);
-			return { backend: ["pending", "gpu", "cpu"][v & 3], shown: (v & 4) !== 0, losses: v >> 3 };
+			return { backend: ["pending", "gpu", "cpu"][v & 3], shown: (v & 4) !== 0, losses: v >> 3, frames: exports.skald_gpu_frames() };
 		},
 	};
 

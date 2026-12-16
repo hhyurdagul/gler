@@ -895,6 +895,15 @@ when SKALD_TOOLING {
 		if lose && state & 3 == 1 do wgpu.DeviceDestroy(w.gpu.device)
 		return i32(w.gpu_losses) * 8 + state
 	}
+
+	// Frames that reached the canvas through WebGPU (`window.skald.gpu`):
+	// a GPU run proves it drew on the GPU, a CPU one that it did not.
+	@(export)
+	skald_gpu_frames :: proc "c" () -> i32 {
+		ui := web_ui
+		if ui == nil do return 0
+		return i32(min(ui.window.gpu_frames, u32(max(i32))))
+	}
 }
 
 // The canvas's CSS box or the device pixel ratio changed (skald.js watches

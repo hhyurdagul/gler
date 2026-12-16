@@ -39,6 +39,7 @@ present_frame :: proc(ui: ^UI) {
 		w.presented_frame = ui.frame
 		w.needs_redraw = false
 		w.present_failures = 0
+		if w.backend == .Gpu do w.gpu_frames += 1
 	} else if !w.gpu.occluded {
 		w.present_failures += 1 // (a hidden window is not failing: OCCLUDED_RETRY_MS)
 	}

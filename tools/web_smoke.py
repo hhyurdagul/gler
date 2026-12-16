@@ -120,7 +120,9 @@ async function probe() {
 	await sleep(500);
 	const before = window.skald.frames;
 	await sleep(2000);
-	const stats = { presented: presented(), idle_frames: window.skald.frames - before };
+	// Frames drawn with WebGPU: a GPU run proves it drew on the GPU (not
+	// only on the CPU after a loss), a CPU run that it did not.
+	const stats = { presented: presented(), idle_frames: window.skald.frames - before, gpu_frames: window.skald.gpu().frames };
 	if (lost) Object.assign(stats, { lost, gpu: window.skald.gpu() });
 	if (cpu || lose) stats.canvas = await compare();
 	out.push("STATS " + JSON.stringify(stats));
@@ -391,9 +393,13 @@ class Devtools:
 
 
 def check(app, variant, replies):
-    first = replies[0] if replies else ''
+    if not replies:
+        return 'the probe returned nothing', ''
+    first = replies[0]
     if not first.startswith('{'):
         return first, ''
+    if not any(r.startswith('STATS ') for r in replies):
+        return 'the probe returned no STATS line', ''
     pointer = [json.loads(r.removeprefix('POINTER ')) for r in replies if r.startswith('POINTER ')]
     stats = next(json.loads(r.removeprefix('STATS ')) for r in replies if r.startswith('STATS '))
     parsed = [json.loads(r) for r in replies if r.startswith('{')]
@@ -404,6 +410,10 @@ def check(app, variant, replies):
         return 'two clicks on #inc did not make #count "2"', stats
     if stats['presented'] == 0:
         return 'no frame was drawn', stats
+    # WebGPU drew in the GPU variants (SwiftShader's devices get lost by
+    # themselves later on: then the CPU goes on), never with ?gpu=off.
+    if (variant == 'cpu') != (stats.get('gpu_frames', 0) == 0):
+        return f'{stats.get("gpu_frames")} frames drawn with WebGPU in the {variant} variant', stats
     if stats['idle_frames'] > (5 if app in BLINKING else 0):
         return f'{stats["idle_frames"]} frames in 2 idle s', stats
     if variant == 'lost':
