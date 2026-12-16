@@ -724,3 +724,19 @@ font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 0)
 }
+
+// A sheet's @supports (font-family: F) sees the fonts its own @font-face
+// rules load: the first add and an identical replacement style alike.
+@(test)
+supports_sees_the_sheets_own_font_faces :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sheet := `@font-face { font-family: F; src: url(assets/fonts/Inter-Regular.ttf) } #t { font-family: F } @supports (font-family: F) { #t { color: #ff0000 } }`
+	sk.mount(ui, sk.col(children = {sk.text("x", id = "t")}))
+	for pass in 0 ..< 2 {
+		errs := sk.add_stylesheet(ui, "ff.css", sheet)
+		testing.expectf(t, len(errs) == 0, "pass %d: %v", pass, errs)
+		sk.update(ui)
+		testing.expectf(t, sk.computed_style(ui, sk.find(ui, "t")).color == {255, 0, 0, 255}, "pass %d: the @supports rule did not apply", pass)
+	}
+}
