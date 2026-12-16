@@ -254,6 +254,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			ui.nodes[i].anchor = 0
 			ui.nodes[i].caret = i32(len(text))
 			ui.last_edit = .None
+			ui.caret_goal = -1 // the caret moved: Up and Down start from where it is
 			ui.dirty += {.Paint}
 			return true
 		case .C, .X:
@@ -393,6 +394,7 @@ undo_redo :: proc(ui: ^UI, i: u32, from, to: ^[dynamic]Undo_Step) {
 	ui.nodes[i].caret = step.caret
 	ui.nodes[i].anchor = step.anchor
 	ui.last_edit = .None
+	ui.caret_goal = -1
 	value_changed(ui, i, old)
 }
 

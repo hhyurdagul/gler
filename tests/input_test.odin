@@ -685,3 +685,39 @@ preedit_cursor_move_shows_the_caret :: proc(t: ^testing.T) {
 	raster.destroy_canvas(&c)
 	testing.expect(t, !ui.caret_on, "and blinks on from there")
 }
+
+// Up and Down keep the column they started at only while the caret moves
+// by them: after select-all, undo or redo they start from the caret.
+@(test)
+vertical_moves_start_over_after_select_all_or_undo :: proc(t: ^testing.T) {
+	for how in ([]string{"select all", "undo", "redo"}) {
+		ui := new_ui(`#area { width: 300px; height: 100px }`)
+		area := sk.mount(ui, sk.textarea("a long first line of text\na long second line here\nab", id = "area"))
+		testing.expect(t, sk.focus(ui, area))
+		sk.update(ui)
+		end := len(sk.get_text(ui, area))
+		if how != "select all" {
+			sk.set_selection(ui, area, end, end)
+			sk.text_input(ui, "c")
+			if how == "redo" do sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		}
+		// From the first line's end, Down: the column is far right.
+		sk.set_selection(ui, area, 20, 20)
+		sk.key_down(ui, .Down)
+		switch how {
+		case "select all": sk.key_down(ui, .A, {sk.PRIMARY_MOD}) // the caret at the end of "ab"
+		case "undo":       sk.key_down(ui, .Z, {sk.PRIMARY_MOD}) // back to the end of "ab"
+		case "redo":       sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift}) // after "abc"
+		}
+		value := sk.get_text(ui, area)
+		caret, _ := sk.selection(ui, area)
+		testing.expectf(t, caret >= len(value) - 3, "%s: the caret is at %d of %d", how, caret, len(value))
+		sk.key_down(ui, .Up)
+		caret, _ = sk.selection(ui, area)
+		// Up from the short line's end: near the second line's start, not at
+		// the column Down began with.
+		second := strings.index(value, "\n") + 1
+		testing.expectf(t, caret <= second + 4, "%s: Up went to %d (the second line starts at %d)", how, caret, second)
+		sk.destroy(ui)
+	}
+}
