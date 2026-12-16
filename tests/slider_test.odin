@@ -214,3 +214,17 @@ slider_decimals_of_a_negative_minimum :: proc(t: ^testing.T) {
 	n := sk.mount(ui, sk.slider(-33213.484, min = -33213.484, max = 0, step = 1, id = "far"))
 	testing.expect_value(t, sk.get_text(ui, n), "-33213.484")
 }
+
+// A large minimum with a fractional part keeps it: the grid of values
+// starts there, and one Right press goes a step from it.
+@(test)
+slider_keeps_a_large_fractional_minimum :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	s := sk.mount(ui, sk.slider(1000000000.25, 1000000000.25, 1000000010.25, 1, id = "s"))
+	testing.expect(t, sk.focus(ui, s))
+	testing.expect_value(t, sk.get_text(ui, s), "1000000000.25")
+	sk.key_down(ui, .Right)
+	testing.expect_value(t, sk.slider_value(ui, s), 1000000001.25)
+	testing.expect_value(t, sk.get_text(ui, s), "1000000001.25")
+}

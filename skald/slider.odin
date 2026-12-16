@@ -95,11 +95,15 @@ value_decimals :: proc(ui: ^UI, i: u32) -> int {
 }
 
 // Decimals a step needs: 0 for 1 or 5, 1 for 0.5, 2 for 0.25 (at most 9).
+// A value is whole at `d` decimals when what is left is float error: within
+// 1e-9, or a few units in the last place of a large value (1000000000.25
+// has two decimals; a tolerance growing with the value, 1e-9 of it, would
+// call it whole).
 @(private)
 step_decimals :: proc(step: f64) -> int {
 	for d in 0 ..< 9 {
 		scaled := step * math.pow(10, f64(d))
-		if abs(scaled - math.round(scaled)) < 1e-9 * max(1, abs(scaled)) do return d
+		if abs(scaled - math.round(scaled)) <= max(1e-9, abs(scaled) * 8 * math.F64_EPSILON) do return d
 	}
 	return 9
 }
