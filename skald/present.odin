@@ -244,9 +244,13 @@ present_retry_ms :: proc(ui: ^UI) -> i64 {
 // Real ms the desktop's `window_wait` may sleep while nothing happens: until
 // the caret's next blink, the next timed check (next_tick_ms) or the retry of
 // a frame that did not reach the screen; -1 for as long as it takes. A window
-// without pixels (minimized) has no surface to try.
+// without pixels (minimized) has no surface to try. Events already waiting
+// for the app (presenting the frame can make some: its cursor lookup brings
+// the UI up to date, which fires a timer that came due) wait for nothing:
+// 0, a look at the window's queue and back to the app.
 @(private)
 window_wait_ms :: proc(ui: ^UI) -> i64 {
+	if len(ui.events) > 0 do return 0
 	next := caret_next_blink(ui)
 	if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
 	if ui.window.pixel_size.x > 0 && ui.window.pixel_size.y > 0 {
