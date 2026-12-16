@@ -243,6 +243,14 @@ def run_host(chromium, profile, url):
         if not re.search(r'#entry "z"', tree):
             line = next((l for l in tree.splitlines() if '#entry' in l), '')
             return f'typing after a press back on the field did not reach it: {line.strip()}'
+        # The browser's keys stay the browser's (not default-prevented),
+        # editing keys in the field are Skald's.
+        key = lambda k, code, alt='false': evaluate(f'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {{ key: "{k}", code: "{code}", altKey: {alt}, bubbles: true, cancelable: true }}))')
+        for k, code, alt in (('F5', 'F5', 'false'), ('ArrowLeft', 'ArrowLeft', 'true'), ('ArrowRight', 'ArrowRight', 'true')):
+            if key(k, code, alt) is not True:
+                return f'{k}{" with Alt" if alt == "true" else ""} was taken from the browser'
+        if key('ArrowLeft', 'ArrowLeft') is not False:
+            return 'ArrowLeft in the field was left to the browser'
         # `quit` on an idle page ends the app without anything else waking
         # it; no command runs after; the page's paste and the canvas's
         # resizing reach no module.

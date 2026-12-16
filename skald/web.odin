@@ -607,7 +607,11 @@ web_key_down :: proc(e: js.Event) {
 		// Browser shortcuts (reload, new tab, ...) stay the browser's, and a
 		// character typed into a field stays the IME textarea's, which types
 		// it (skald_text): composed and picked text comes the same way.
-		shortcut := .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
+		// Without Ctrl, the browser's own keys: reload, full screen and its
+		// tools (F5, F11, F12), and Alt+Left/Right for back and forward
+		// (outside a Mac, where Option+arrows move by word: WORD_MOD).
+		browser_key := (mods == {} && key in bit_set[Key]{.F5, .F11, .F12}) || (!mac && k.alt && !k.ctrl && !k.meta && !k.shift && (key == .Left || key == .Right))
+		shortcut := browser_key || .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
 		typed := ui.window.text_input_on && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
 		if !shortcut && !typed do js.event_prevent_default()
 		key_down(ui, key, mods)

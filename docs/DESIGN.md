@@ -1386,7 +1386,9 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   DOM event before the next one arrives, so typing stays ordered however
   rarely frames come (browsers throttle hidden pages; each handler frees
   its temp memory when it returns). Browser shortcuts other than editing
-  ones stay the browser's. A key that types a character other than a letter
+  ones stay the browser's (the app still gets them as keys): Ctrl (Cmd)
+  with any key but the editing ones, F5, F11, F12 and, outside a Mac,
+  Alt+Left/Right. A key that types a character other than a letter
   or digit while Alt is held (AltGr, which reports Ctrl+Alt on Windows; a
   Mac's Option) is text for the textarea, not a key for the app. On a Mac
   Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
