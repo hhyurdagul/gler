@@ -163,3 +163,35 @@ empty_choice_groups_choose_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.get_text(ui, radios), "")
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 }
+
+// The app choosing another radio of the group the focused one is in: Tab
+// and Shift+Tab still leave the group to the controls before and after it,
+// also from an item focused directly that is not the chosen one.
+@(test)
+tab_leaves_a_group_after_a_programmatic_choice :: proc(t: ^testing.T) {
+	for backwards in ([]bool{false, true}) {
+		ui := new_ui()
+		sk.mount(ui, sk.col(children = {
+			sk.button("Before", Msg.Inc, id = "before"),
+			sk.radio_group(SIZES, id = "size"),
+			sk.button("After", Msg.Inc, id = "after"),
+		}))
+		size := sk.find(ui, "size")
+		sk.update(ui)
+		radios := sk.children(ui, size)
+		testing.expect(t, sk.focus(ui, radios[0]))
+		sk.set_selected(ui, size, 2)
+		sk.key_down(ui, .Tab, {.Shift} if backwards else {})
+		f, _ := sk.focused(ui)
+		want := "before" if backwards else "after"
+		testing.expectf(t, sk.node_id(ui, f) == want, "backwards %v: focus on %q, not #%s", backwards, sk.node_id(ui, f), want)
+
+		// An item focused directly that is not the chosen one.
+		radios = sk.children(ui, size)
+		testing.expect(t, sk.focus(ui, radios[1]))
+		sk.key_down(ui, .Tab, {.Shift} if backwards else {})
+		f, _ = sk.focused(ui)
+		testing.expectf(t, sk.node_id(ui, f) == want, "backwards %v, direct focus: focus on %q, not #%s", backwards, sk.node_id(ui, f), want)
+		sk.destroy(ui)
+	}
+}

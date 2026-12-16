@@ -98,18 +98,32 @@ restyle_moved :: proc(ui: ^UI, old, new: u32) {
 }
 
 // Moves focus to the next (or previous) focusable node in tree order.
-// Tabbing into an input selects its whole value, as browsers do.
+// Tabbing into an input selects its whole value, as browsers do. The
+// focused node counts where it is even when it is not a tab stop (a radio
+// the app chose another item of the group over), and Tab from it leaves
+// its group, as from the group's tab stop.
 @(private)
 focus_step :: proc(ui: ^UI, backwards: bool) {
 	update(ui)
 	order := make([dynamic]u32, context.temp_allocator)
 	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
 		if ui.nodes[i].style.display == .None do return
-		if focusable(ui, i) && is_tab_stop(ui, i) do append(out, i)
+		if focusable(ui, i) && (is_tab_stop(ui, i) || i == ui.focused) do append(out, i)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, out)
 	}
 	collect(ui, ui.root, &order)
 	if len(order) == 0 do return
+	if f := ui.focused; f != 0 && !is_tab_stop(ui, f) {
+		// The group's own tab stop is not a step away from inside it.
+		if g := choice_group(ui, f); g != 0 {
+			kept := 0
+			for n in order do if n == f || choice_group(ui, n) != g {
+				order[kept] = n
+				kept += 1
+			}
+			resize(&order, kept)
+		}
+	}
 
 	at := -1
 	for n, k in order {
