@@ -142,8 +142,14 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 	n := order[next]
 	set_focus(ui, n, true)
 	if ui.nodes[n].kind == .Input {
+		// As set_selection: also when Tab comes back to the field that has
+		// focus (the only one), typing next is an edit of its own (undo
+		// gets back what was there) and the selection shows.
 		ui.nodes[n].anchor = 0
 		ui.nodes[n].caret = i32(len(ui.nodes[n].text))
+		ui.last_edit = .None
+		ui.caret_goal = -1
+		ui.dirty += {.Paint}
 	}
 	scroll_into_view(ui, n)
 }

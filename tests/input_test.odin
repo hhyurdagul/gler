@@ -721,3 +721,26 @@ vertical_moves_start_over_after_select_all_or_undo :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// Tab (and Shift+Tab) coming back to the only field selects its text as a
+// selection of its own: typing replaces it as a new edit, and undo gets the
+// earlier text back, not the empty field.
+@(test)
+tab_back_to_the_only_field_starts_a_new_edit :: proc(t: ^testing.T) {
+	for back in ([]bool{false, true}) {
+		ui := new_ui()
+		field := sk.mount(ui, sk.input(id = "f"))
+		sk.key_down(ui, .Tab)
+		f, _ := sk.focused(ui)
+		testing.expect_value(t, f, field)
+		sk.text_input(ui, "a")
+		sk.key_down(ui, .Tab, {.Shift} if back else {})
+		caret, anchor := sk.selection(ui, field)
+		testing.expectf(t, caret != anchor, "back %v: the text is not selected (%d, %d)", back, caret, anchor)
+		sk.text_input(ui, "b")
+		testing.expect_value(t, sk.get_text(ui, field), "b")
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		testing.expectf(t, sk.get_text(ui, field) == "a", "back %v: undo gave %q", back, sk.get_text(ui, field))
+		sk.destroy(ui)
+	}
+}
