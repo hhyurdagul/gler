@@ -1178,32 +1178,35 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		if !r.ok do return .Invalid_Args
 		// GetStringAtOffset: granularity char, word, sentence, line,
 		// paragraph; the older calls: boundary char, word start/end,
-		// sentence start/end, line start/end. Sentences and paragraphs go by
-		// lines.
+		// sentence start/end, line start/end. A line is a laid-out line (a
+		// textarea wraps); sentences and paragraphs go by line breaks.
 		unit := A11y_Text_Unit.Char
 		if m.member == "GetStringAtOffset" {
 			switch kind {
 			case 1:    unit = .Word
-			case 2..=4: unit = .Line
+			case 2, 4: unit = .Paragraph
+			case 3:    unit = .Line
 			}
 		} else {
 			switch kind {
 			case 1, 2: unit = .Word
-			case 3..=6: unit = .Line
+			case 3, 4: unit = .Paragraph
+			case 5, 6: unit = .Line
 			}
 		}
 		runes := utf8.string_to_runes(text, context.temp_allocator)
-		start, end := a11y_segment(runes, offset, unit)
+		lines := a11y_visual_lines(ui, a, text) if unit == .Line else nil
+		start, end := a11y_segment(runes, offset, unit, lines)
 		switch m.member {
 		case "GetTextBeforeOffset":
 			if start > 0 {
-				start, end = a11y_segment(runes, start - 1, unit)
+				start, end = a11y_segment(runes, start - 1, unit, lines)
 			} else {
 				start, end = 0, 0
 			}
 		case "GetTextAfterOffset":
 			if end < count {
-				start, end = a11y_segment(runes, end, unit)
+				start, end = a11y_segment(runes, end, unit, lines)
 			} else {
 				start, end = count, count
 			}
@@ -1254,12 +1257,35 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 A11y_Text_Unit :: enum u8 {
 	Char,
 	Word,
-	Line,
+	Line,      // a laid-out line where the node's lines are known (a11y_visual_lines), else as Paragraph
+	Paragraph, // up to and with a line break
 }
 
-// The character range of the unit around `offset`.
+// Where each laid-out line of a textarea starts in `text` (its value as
+// published), in characters, the first at 0; nil for other nodes, or when
+// the value changed since it was published. The lines are of what shows (an
+// IME composition in it): their starts map back into the value.
 @(private)
-a11y_segment :: proc(runes: []rune, offset: i32, unit: A11y_Text_Unit) -> (start, end: i32) {
+a11y_visual_lines :: proc(ui: ^UI, a: ^Accessible, text: string) -> []i32 {
+	if !valid(ui, a.node) do return nil
+	i := a.node.index
+	if ui.nodes[i].kind != .Textarea || ui.nodes[i].text != text do return nil
+	lines := node_lines(ui, i)
+	if len(lines) == 0 do return nil
+	out := make([dynamic]i32, 0, len(lines), context.temp_allocator)
+	for l in lines {
+		at := a11y_chars(text, value_offset(ui, i, int(l.start)))
+		if len(out) == 0 do at = 0
+		if len(out) > 0 && at <= out[len(out) - 1] do continue // inside the composition: one line
+		append(&out, at)
+	}
+	return out[:]
+}
+
+// The character range of the unit around `offset`; `lines` are where the
+// laid-out lines start (Line), nil to go by line breaks.
+@(private)
+a11y_segment :: proc(runes: []rune, offset: i32, unit: A11y_Text_Unit, lines: []i32 = nil) -> (start, end: i32) {
 	n := i32(len(runes))
 	at := clamp(offset, 0, n)
 	switch unit {
@@ -1274,7 +1300,14 @@ a11y_segment :: proc(runes: []rune, offset: i32, unit: A11y_Text_Unit) -> (start
 		for start > 0 && !space(runes[start - 1]) do start -= 1
 		for end < n && !space(runes[end]) do end += 1
 		for end < n && space(runes[end]) do end += 1 // with the spaces after it
-	case .Line:
+	case .Line, .Paragraph:
+		if unit == .Line && len(lines) > 0 {
+			// The laid-out line holding `at` (the last at the text's end), to
+			// the next one's start: with the spaces or the break it ends in.
+			k := 0
+			for s, j in lines do if s <= at do k = j
+			return lines[k], (lines[k + 1] if k + 1 < len(lines) else n)
+		}
 		start, end = at, at
 		for start > 0 && runes[start - 1] != '\n' do start -= 1
 		for end < n && runes[end] != '\n' do end += 1

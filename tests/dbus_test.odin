@@ -10,6 +10,7 @@ import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import "core:unicode/utf8"
 import sk "../skald"
 
 // The AT-SPI backend (a11y_atspi.odin, dbus.odin) against a fake bus: a
@@ -1128,4 +1129,52 @@ dbus_refuses_a_nul_in_a_socket_path :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the fake bus gave up waiting")
 	testing.expect_value(t, f.failure, "the app did not get through the handshake")
+}
+
+// Line queries on a textarea that wraps one paragraph over three lines go
+// by the laid-out lines, in characters of the value (an IME composition
+// showing in it leaves them alone); paragraph queries take the whole of it.
+@(test)
+dbus_line_queries_follow_wrapping :: proc(t: ^testing.T) {
+	f: Fake
+	addr := fb_start(&f, "lines", fb_scenario_script)
+	defer fb_finish(&f)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, a11y_bus = addr})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", "#area { width: 90px; height: 120px; padding: 0; border: none }")
+	text := "aé bé cé dé eé fé gé hé iì jé"
+	area := sk.mount(ui, sk.textarea(text, id = "area", label = "Area"))
+	testing.expect(t, sk.focus(ui, area))
+	sk.set_preedit(ui, "ñññ") // at the caret, the end of the value
+	sk.update(ui)
+	lines := ui.lines[ui.nodes[area.index].line_first:][:ui.nodes[area.index].line_count]
+	if !testing.expectf(t, len(lines) >= 3, "%d lines", len(lines)) do return
+	chars :: proc(s: string, at: i32) -> u32 {return u32(utf8.rune_count_in_string(s[:at]))}
+	l1, l2, l3 := chars(text, lines[1].start), chars(text, lines[2].start), u32(0)
+	l3 = chars(text, lines[3].start) if len(lines) > 3 else u32(utf8.rune_count_in_string(text))
+	at := l1 + 1 // inside the second line
+	TEXT :: "org.a11y.atspi.Text"
+	query :: proc(offset, kind: u32) -> [dynamic]u8 {
+		b := fb_body()
+		fb_u32(&b, offset)
+		fb_u32(&b, kind)
+		return b
+	}
+	line, before, after, para := query(at, 3), query(at, 5), query(at, 5), query(at, 4)
+	path := fb_obj_path(area)
+	f.script = {
+		{path = path, interface = TEXT, member = "GetStringAtOffset", signature = "iu", body = line[:]},
+		{path = path, interface = TEXT, member = "GetTextBeforeOffset", signature = "iu", body = before[:]},
+		{path = path, interface = TEXT, member = "GetTextAfterOffset", signature = "iu", body = after[:]},
+		{path = path, interface = TEXT, member = "GetStringAtOffset", signature = "iu", body = para[:]},
+	}
+	if !testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended") do return
+	if !testing.expect_value(t, len(f.replies), len(f.script)) do return
+	want := [][2]u32{{l1, l2}, {0, l1}, {l2, l3}, {0, u32(utf8.rune_count_in_string(text))}}
+	for r, k in f.replies {
+		rd := Fb_Rd{b = r.body}
+		s := fb_r_str(&rd)
+		start, end := fb_r_u32(&rd), fb_r_u32(&rd)
+		testing.expectf(t, start == want[k][0] && end == want[k][1], "call %d: %q [%d, %d), want [%d, %d)", k, s, start, end, want[k][0], want[k][1])
+	}
 }
