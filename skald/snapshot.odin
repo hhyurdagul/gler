@@ -84,7 +84,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	if .Open in flags || ui.open_dropdown == i do states += {.Open}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
-		if v := visible_rect(ui, i); v.w <= 0 || v.h <= 0 do states += {.Clipped}
+		if _, shown := aim_point(ui, i); !shown do states += {.Clipped} // as click finds it (transforms too)
 	}
 	lr := r
 	lr.x += ancestor_scroll(ui, i).x

@@ -474,7 +474,9 @@ loaded (it is then 0×0); a changed source diffs as `text`.
 ### Scrolling in `tree`
 
 A scroll container shows `scroll=X,Y/MAX_X,MAX_Y` (offset and how far it can
-go); a node scrolled out of view, or outside the window, is `clipped`. Rects
+go); a node scrolled out of view, or outside the window, is `clipped`
+(where it shows, through its transforms, as `click` finds it: one a
+transform moves into the window is not, one moved out is). Rects
 are always in window coordinates. Apps scroll a container themselves with
 `sk.scroll_to(ui, node, offset)` (px from its content's start, clamped;
 `sk.scroll_offset` reads it).

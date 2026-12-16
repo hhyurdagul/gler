@@ -195,9 +195,9 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if r := ui.nodes[i].rect; r.w > 0 && r.h > 0 && !hidden(ui, i) {
 			scroll_into_view(ui, i)
 			if !valid(ui, node) do return {}, true // its update removed it: still "hidden"
-			if v := visible_rect(ui, i); v.w > 0 && v.h > 0 {
+			if at, shown := aim_point(ui, i); shown {
 				p.result = "moved"
-				pointer_move(ui, to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2}))
+				pointer_move(ui, at)
 			}
 		}
 		return {}, true

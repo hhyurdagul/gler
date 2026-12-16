@@ -241,15 +241,8 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return .Hidden
 	scroll_into_view(ui, i)
 	if !valid(ui, node) do return .Hidden
-	// A transform can move the node into the window from where layout put
-	// it, so the window cuts the box only when nothing transforms it, and the
-	// point it is clicked at is then checked on the screen.
-	window := Rect{0, 0, ui.size.x, ui.size.y}
-	v := aim_rect(ui, i)
-	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
-	if v.w <= 0 || v.h <= 0 do return .Hidden // outside the window
-	center := to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
-	if !inside(window, center) do return .Hidden
+	center, shown := aim_point(ui, i)
+	if !shown do return .Hidden // outside the window
 	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
 	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return .Covered
 	// Pressing can remove the node (an option of a dropdown's popup): ask
@@ -259,6 +252,22 @@ click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
 	pointer_down(ui, center)
 	pointer_up(ui, center)
 	return .Disabled if disabled else .Clicked
+}
+
+// Where on the screen (window px) a click on node `i` lands: the center of
+// its visible part, through its transforms. A transform can move the node
+// into the window from where layout put it, so the window cuts the box only
+// when nothing transforms it, and the point is then checked on the screen.
+// False when no part of it is in the window. `click`, `hover` and what the
+// tree and `check` say is clipped all go by it.
+@(private)
+aim_point :: proc(ui: ^UI, i: u32) -> (center: [2]f32, ok: bool) {
+	window := Rect{0, 0, ui.size.x, ui.size.y}
+	v := aim_rect(ui, i)
+	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
+	if v.w <= 0 || v.h <= 0 do return
+	center = to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
+	return center, inside(window, center)
 }
 
 // Node `i`'s box in its layout space cut by its clipping ancestors (see

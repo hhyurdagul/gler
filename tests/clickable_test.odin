@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 
@@ -290,4 +291,38 @@ click_follows_transforms :: proc(t: ^testing.T) {
 	if len(evs) == 1 do testing.expect_value(t, evs[0].node, sk.find(ui, "in"))
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "out")), sk.Click_Result.Hidden)
 	testing.expect_value(t, len(actions(ui)), 0)
+}
+
+// Hover, the tree's `clipped` and the usability checks agree with click
+// about controls a transform moves into or out of the window.
+@(test)
+hover_and_checks_follow_transforms :: proc(t: ^testing.T) {
+	CSS :: `
+#in { margin-left: 700px; width: 80px; transform: translateX(-600px) }
+#out { width: 80px; transform: translateX(900px) }
+`
+	commands := "hover #in\nexpect \"#in:hover\"\nhover #out\nexpect \"#in:hover\"\n"
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, commands_name = "hover.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", CSS)
+	sk.mount(ui, sk.col(children = {
+		sk.button("In", Act.Like, id = "in"),
+		sk.button("Out", Act.Play, id = "out"),
+	}))
+	for sk.wait(ui) do clear(&ui.batch)
+	testing.expectf(t, sk.run_failure(ui) == "", "%s", sk.run_failure(ui))
+
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	for line in strings.split_lines(tree, context.temp_allocator) {
+		if strings.contains(line, "#in ") {
+			testing.expectf(t, !strings.contains(line, "clipped"), "moved into the window, yet clipped: %s", line)
+		}
+		if strings.contains(line, "#out ") {
+			testing.expectf(t, strings.contains(line, "clipped"), "moved out of the window, yet not clipped: %s", line)
+		}
+	}
+	issues := sk.check_usability(ui, sk.root(ui), {}, context.temp_allocator)
+	for is in issues {
+		testing.expectf(t, !(is.node == sk.find(ui, "in") && is.kind == .Off_Window), "#in: %s", is.message)
+	}
 }

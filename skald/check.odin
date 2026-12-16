@@ -71,14 +71,12 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 		// a scale shrinks the target).
 		r := ui.nodes[i].rect
 		if m := full_xf(ui, i, 1); m != raster.IDENTITY do r = xf_bounds(m, r)
-		v := visible_rect(ui, i)
-		visible := v.w > 0 && v.h > 0
+		// Seen where a click finds it (a wrapped link: its first box), through
+		// the transforms.
+		center, visible := aim_point(ui, i)
 		interactive := is_operable(ui, i) && !disabled
 
 		if interactive && visible {
-			// A wrapped link's bounds hold other text: its first box is aimed at.
-			aim := v if !is_span(kind) else intersect(aim_rect(ui, i), Rect{0, 0, ui.size.x, ui.size.y})
-			center := to_screen(ui, i, {aim.x + aim.w / 2, aim.y + aim.h / 2})
 			// Nothing at all (0) is under a point outside the window: that is
 			// an Off_Window, not a cover.
 			if top := hit_test(ui, center); top != 0 {

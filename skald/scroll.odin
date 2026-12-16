@@ -77,18 +77,6 @@ union_rect :: proc(a, b: Rect) -> Rect {
 	return Rect{x0, y0, x1 - x0, y1 - y0}
 }
 
-// The part of node `i` that can be seen: its rect cut by every clipping
-// ancestor in its clip chain (see clip_parent) and the window. Zero size when
-// scrolled out of view.
-@(private)
-visible_rect :: proc(ui: ^UI, i: u32) -> Rect {
-	r := intersect(ui.nodes[i].rect, Rect{0, 0, ui.size.x, ui.size.y})
-	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
-		if clips(ui, a) do r = intersect(r, padding_box(ui, a))
-	}
-	return r
-}
-
 // How far scrolling moved node `i`: rect + this = where it would be without
 // scrolling.
 @(private)
