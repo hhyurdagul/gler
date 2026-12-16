@@ -204,3 +204,67 @@ recorded_slider_drag_replays_to_where_it_ended :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.run_failure(replay), "")
 	testing.expect_value(t, sk.slider_value(replay, sk.find(replay, "vol")), dragged)
 }
+
+// Presses where the point matters are recorded by the point, not as a
+// click at the center: a slider pressed near its end, a caret placed in a
+// field's text, a clickable box pressed beside the button its center holds.
+// The replay gets the same value, caret and action.
+@(test)
+recording_keeps_the_point_where_it_matters :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-point-%d.txt", posix.getpid())
+	defer os.remove(path)
+	CSS :: `
+#root { flex: 1; align-items: flex-start; gap: 8px; padding: 8px }
+#vol { width: 200px }
+#name { width: 200px }
+#box { width: 200px; height: 40px; flex-direction: row; justify-content: center; align-items: center }
+#inner { width: 40px; height: 24px }
+`
+	build :: proc(commands, commands_name: string) -> ^sk.UI {
+		ui := sk.create({size = {300, 240}, quiet = true, ignore_args = true, no_window = true, commands = commands, commands_name = commands_name})
+		sk.add_stylesheet(ui, "app.css", CSS)
+		sk.mount(ui, sk.col(id = "root", children = {
+			sk.slider(0, 0, 100, 1, id = "vol"),
+			sk.input("hello world", id = "name"),
+			sk.clickable(sk.row(id = "box", children = {sk.button("in", Msg.Dec, id = "inner")}), Msg.Inc),
+		}))
+		sk.update(ui)
+		return ui
+	}
+	ui := build("", "")
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	v := sk.rect(ui, sk.find(ui, "vol"))
+	sk.pointer_down(ui, {v.x + v.w * 0.9, v.y + v.h / 2})
+	sk.pointer_up(ui, {v.x + v.w * 0.9, v.y + v.h / 2})
+	n := sk.rect(ui, sk.find(ui, "name"))
+	sk.pointer_down(ui, {n.x + 8, n.y + n.h / 2})
+	sk.pointer_up(ui, {n.x + 8, n.y + n.h / 2})
+	sk.text_input(ui, "X")
+	b := sk.rect(ui, sk.find(ui, "box"))
+	sk.pointer_down(ui, {b.x + 10, b.y + b.h / 2})
+	sk.pointer_up(ui, {b.x + 10, b.y + b.h / 2})
+	actions := make([dynamic]int, context.temp_allocator)
+	for ev in sk.poll(ui) do if msg, ok := sk.action(ev, Msg); ok do append(&actions, int(msg))
+	value, text := sk.slider_value(ui, sk.find(ui, "vol")), strings.clone(sk.get_text(ui, sk.find(ui, "name")), context.temp_allocator)
+	sk.stop_recording(ui)
+	sk.destroy(ui)
+	testing.expect(t, value > 80)
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	replay := build(string(data), "replay.txt")
+	defer sk.destroy(replay)
+	replayed := make([dynamic]int, context.temp_allocator)
+	for sk.wait(replay) do for ev in sk.poll(replay) do if msg, ok := sk.action(ev, Msg); ok do append(&replayed, int(msg))
+	testing.expectf(t, sk.run_failure(replay) == "", "%s\n%s", sk.run_failure(replay), string(data))
+	testing.expectf(t, sk.slider_value(replay, sk.find(replay, "vol")) == value, "slider %v, recorded %v:\n%s", sk.slider_value(replay, sk.find(replay, "vol")), value, string(data))
+	testing.expectf(t, sk.get_text(replay, sk.find(replay, "name")) == text, "text %q, recorded %q:\n%s", sk.get_text(replay, sk.find(replay, "name")), text, string(data))
+	testing.expectf(t, slice_equal(replayed[:], actions[:]), "actions %v, recorded %v:\n%s", replayed, actions, string(data))
+}
+
+@(private = "file")
+slice_equal :: proc(a, b: []int) -> bool {
+	if len(a) != len(b) do return false
+	for x, k in a do if x != b[k] do return false
+	return true
+}

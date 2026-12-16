@@ -503,7 +503,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 
 | Input | Recorded as |
 |---|---|
-| Click on a button, clickable box or input | `click "KEY"`, by node key, so replays survive layout changes |
+| Click on a button, clickable box or input | `click "KEY"`, by node key, so replays survive layout changes, when a click at its center does the same: the press was at the center, or where it was does not matter (not a slider's value or a field's caret) and the center has the same thing to act on (not a button inside a clickable box) |
 | Other click | `click X Y` |
 | Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |
 | Typed text | `type "TEXT"` (one line per run of typing) |

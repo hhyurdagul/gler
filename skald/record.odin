@@ -176,9 +176,20 @@ record_press :: proc(ui: ^UI, pos: [2]f32) {
 		r.press_key = ""
 		_, _, _, on_bar := scrollbar_at(ui, pos)
 		if hit := hit_test(ui, pos); hit != 0 && !on_bar {
-			// A control, or the clickable box the press is in.
+			// A control, or the clickable box the press is in, is recorded by
+			// its key (`click KEY` replays at its center) when that does the
+			// same: the press was at the center, or where it was does not
+			// matter (not a slider's value or a field's caret) and the
+			// center has the same thing to act on (not a button inside a
+			// clickable box). Else by the point.
 			target := hit if is_control(ui.nodes[hit].kind) else clickable_box_of(ui, hit)
-			if target != 0 do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
+			if target != 0 {
+				center, shown := aim_point(ui, target)
+				at_center := shown && abs(center.x - pos.x) <= 0.5 && abs(center.y - pos.y) <= 0.5
+				k := ui.nodes[target].kind
+				anywhere := k != .Slider && !is_field(k) && shown && actionable(ui, hit_test(ui, center)) == actionable(ui, hit) && is_ancestor_or_self(ui, target, hit_test(ui, center))
+				if at_center || anywhere do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
+			}
 		}
 	}
 }
