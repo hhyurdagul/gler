@@ -1082,7 +1082,10 @@ style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_En
 	env: Var_Env
 	inherits: bool
 	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
-	n.marks = n.marks + {.Inherits} if inherits else n.marks - {.Inherits}
+	// A box the user resized reads its parent's display and direction too
+	// (finish_style: along the main axis the size is its flex basis), so any
+	// change of the parent's style reaches it, as an `inherit` does.
+	n.marks = n.marks + {.Inherits} if inherits || n.resized != {} else n.marks - {.Inherits}
 	n.vars_hash = custom_properties_hash(&env)
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || n.style.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
@@ -1209,7 +1212,10 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	env: Var_Env
 	inherits: bool
 	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
-	n.marks = n.marks + {.Inherits} if inherits else n.marks - {.Inherits}
+	// A box the user resized reads its parent's display and direction too
+	// (finish_style: along the main axis the size is its flex basis), so any
+	// change of the parent's style reaches it, as an `inherit` does.
+	n.marks = n.marks + {.Inherits} if inherits || n.resized != {} else n.marks - {.Inherits}
 	n.vars_hash = custom_properties_hash(&env)
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)

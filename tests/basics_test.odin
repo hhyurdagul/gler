@@ -281,3 +281,35 @@ disabling_a_node_ends_its_drag_and_selection :: proc(t: ^testing.T) {
 	testing.expect_value(t, caret_after, caret)
 	testing.expect_value(t, anchor_after, anchor)
 }
+
+// A box resized along a row's main axis takes the size as its flex basis;
+// when the parent becomes a column (or a grid), that basis must not stay on
+// the old axis: the box is styled as in a full restyle.
+@(test)
+resized_box_follows_its_parents_axis :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#row { flex-direction: row; align-items: flex-start; height: 250px }
+#row.col { flex-direction: column }
+#row.grid { display: grid }
+#box { width: 100px; height: 60px; overflow: hidden; resize: horizontal; flex-shrink: 0 }
+`, {400, 300})
+	defer sk.destroy(ui)
+	row := sk.mount(ui, sk.col(id = "row", children = {sk.col(id = "box")}))
+	box := sk.find(ui, "box")
+	sk.update(ui)
+	r := sk.rect(ui, box)
+	sk.pointer_down(ui, {r.x + r.w - 5, r.y + r.h - 5})
+	sk.pointer_up(ui, {r.x + r.w + 195, r.y + r.h - 5})
+	testing.expect_value(t, sk.rect(ui, box).w, 300)
+
+	for step in ([]struct{ class: string, on: bool }{{"col", true}, {"col", false}, {"grid", true}, {"grid", false}}) {
+		sk.set_class(ui, row, step.class, step.on)
+		sk.update(ui)
+		got, got_rect := sk.computed_style(ui, box), sk.rect(ui, box)
+		ui.dirty += {.Style} // a full restyle, the resize kept
+		sk.update(ui)
+		want, want_rect := sk.computed_style(ui, box), sk.rect(ui, box)
+		testing.expectf(t, got.flex_basis == want.flex_basis && got.flex_grow == want.flex_grow, "%s %v: basis %v grow %v, %v %v after a full restyle", step.class, step.on, got.flex_basis, got.flex_grow, want.flex_basis, want.flex_grow)
+		testing.expectf(t, got_rect == want_rect, "%s %v: %v, %v after a full restyle", step.class, step.on, got_rect, want_rect)
+	}
+}
