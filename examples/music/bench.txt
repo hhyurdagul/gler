@@ -620,8 +620,10 @@ clock step 8
 perf
 perf reset
 
-# scenario hover-rows: play, then the pointer moves down the rows and back
-click #play
+# scenario hover-rows: while the playlist opened above plays, the pointer
+# moves down the rows and back (the expect keeps a changed setup from
+# changing what this measures)
+expect "#play.playing"
 move 600 200
 move 600 213
 move 600 226

@@ -81,8 +81,8 @@ comes on top. `perf` in a running app shows all of them live
 | `make counter`, `todo`, `widgets`, `music` | Debug builds of the examples in `build/` |
 | `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (7.3–8.1 MB each), in `build/release/` |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
-| `make bench` | A report, not a gate: the music example optimized runs `examples/music/bench.txt` without a window and prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
-| `make budget` | The gate: release and web sizes, the bench counters and its peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |
+| `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
+| `make budget` | The gate: release and web sizes, the three benches' counters and peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |
 | `make web` | The examples for the browser in `build/web/` (needs clang, lld and binaryen; serve with `python3 -m http.server -d build/web`) |
 | `make clean` | Remove `build/` and `screenshots/` |
 
