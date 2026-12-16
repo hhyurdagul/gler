@@ -155,13 +155,25 @@ live_recording :: proc(ui: ^UI) -> ^Recording {
 	return nil if ui.in_command else ui.recording
 }
 
+// How far below the window's top the app's content starts: the height of
+// Skald's title bar, which `APP run` does not have. A recording is made in
+// the app's space, as a run replays it: points move up by this, the size
+// leaves it out, and presses on the bar are not recorded.
+@(private)
+record_top :: proc(ui: ^UI) -> f32 {
+	t := ui.titlebar
+	if t == 0 || .Alive not_in ui.nodes[t].flags || hidden(ui, t) do return 0
+	r := ui.nodes[t].rect
+	return max(0, r.y + r.h + ui.nodes[t].style.margin[2])
+}
+
 @(private)
 record_size :: proc(ui: ^UI) {
 	when SKALD_TOOLING {
 		r := ui.recording
 		if r == nil || r.size == ui.size do return
 		r.size = ui.size
-		record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y)))
+		record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y - record_top(ui))))
 	}
 }
 
@@ -171,6 +183,7 @@ record_press :: proc(ui: ^UI, pos: [2]f32) {
 		r := live_recording(ui)
 		if r == nil do return
 		update(ui)
+		if in_titlebar(ui, hit_test(ui, pos)) do return // window chrome: nothing to replay
 		r.pressing, r.press_at, r.dragged = true, pos, false
 		delete(r.press_key, ui.allocator)
 		r.press_key = ""
@@ -211,11 +224,12 @@ record_release :: proc(ui: ^UI, pos: [2]f32) {
 		if r == nil || !r.pressing do return
 		record_motion(ui, pos) // a release away from the press is a drag, even without motion events
 		r.pressing = false
-		p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y)}
+		top := record_top(ui)
+		p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y - top)}
 		switch {
 		case r.dragged:
 			record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
-			record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y)))
+			record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y - top)))
 		case r.press_key != "":
 			record_line(ui, fmt.tprintf("click %s", quote_arg(r.press_key)))
 		case:
@@ -233,8 +247,9 @@ record_cancel :: proc(ui: ^UI) {
 		if r == nil || !r.pressing do return
 		r.pressing = false
 		if !r.dragged do return
-		record_line(ui, fmt.tprintf("down %v %v", math.round(r.press_at.x), math.round(r.press_at.y)))
-		record_line(ui, fmt.tprintf("up %v %v", math.round(ui.pointer.x), math.round(ui.pointer.y)))
+		top := record_top(ui)
+		record_line(ui, fmt.tprintf("down %v %v", math.round(r.press_at.x), math.round(r.press_at.y - top)))
+		record_line(ui, fmt.tprintf("up %v %v", math.round(ui.pointer.x), math.round(ui.pointer.y - top)))
 	}
 }
 
@@ -243,9 +258,10 @@ record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 	when SKALD_TOOLING {
 		r := live_recording(ui)
 		if r == nil do return
-		if r.merging == .Wheel && r.wheel_at != pos do record_flush(ui)
+		at := pos - {0, record_top(ui)}
+		if r.merging == .Wheel && r.wheel_at != at do record_flush(ui)
 		record_merge(ui, .Wheel)
-		r.wheel_at = pos
+		r.wheel_at = at
 		r.wheel += delta
 	}
 }

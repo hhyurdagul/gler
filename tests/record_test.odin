@@ -268,3 +268,63 @@ slice_equal :: proc(a, b: []int) -> bool {
 	for x, k in a do if x != b[k] do return false
 	return true
 }
+
+// A recording made in a window with Skald's title bar replays in `APP run`,
+// which has none: keys of nodes without ids leave the bar out, points and
+// the size are the app's (the bar's height off), presses on the bar are not
+// recorded. (The bar is made by hand here: tests open no window.)
+@(test)
+recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-bar-%d.txt", posix.getpid())
+	defer os.remove(path)
+	CSS :: `
+#titlebar { height: 30px; flex-shrink: 0 }
+#app { flex: 1; padding: 8px; gap: 8px; align-items: flex-start }
+#list { height: 60px; width: 150px; overflow: auto; flex-shrink: 0 }
+.item { height: 30px; flex-shrink: 0 }
+`
+	app :: proc(ui: ^sk.UI) {
+		sk.mount(ui, sk.col(id = "app", children = {
+			sk.row(children = {sk.button("Go", Msg.Inc)}),
+			sk.col(id = "list", children = {sk.col(class = "item"), sk.col(class = "item"), sk.col(class = "item"), sk.col(class = "item")}),
+		}))
+	}
+	ui := sk.create({size = {300, 230}, quiet = true, ignore_args = true, no_window = true})
+	sk.add_stylesheet(ui, "app.css", CSS)
+	bar := sk.mount(ui, sk.row(id = "titlebar", children = {sk.button("x", Msg.Dec, id = "window-close")}))
+	ui.titlebar = bar.index
+	app(ui)
+	sk.update(ui)
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	go := sk.children(ui, sk.children(ui, sk.find(ui, "app"))[0])[0]
+	sk.click(ui, go)
+	sk.click(ui, sk.find(ui, "window-close")) // chrome: not recorded
+	l := sk.rect(ui, sk.find(ui, "list"))
+	sk.pointer_wheel(ui, {l.x + 10, l.y + 10}, {0, 40})
+	scrolled := sk.scroll_offset(ui, sk.find(ui, "list"))
+	sk.stop_recording(ui)
+	sk.destroy(ui)
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	text := string(data)
+	testing.expectf(t, strings.contains(text, "size 300 200\n"), "%s", text)
+	testing.expectf(t, strings.contains(text, `click "#app/row[0]/button[0]"`), "%s", text)
+	testing.expectf(t, !strings.contains(text, "window-close"), "%s", text)
+
+	replay := sk.create({size = {300, 230}, quiet = true, ignore_args = true, no_window = true, commands = text, commands_name = "replay.txt"})
+	defer sk.destroy(replay)
+	sk.add_stylesheet(replay, "app.css", CSS)
+	app(replay)
+	incs, decs := 0, 0
+	for sk.wait(replay) do for ev in sk.poll(replay) {
+		if msg, ok := sk.action(ev, Msg); ok {
+			if msg == .Inc do incs += 1
+			if msg == .Dec do decs += 1
+		}
+	}
+	testing.expectf(t, sk.run_failure(replay) == "", "%s\n%s", sk.run_failure(replay), text)
+	testing.expect_value(t, incs, 1)
+	testing.expect_value(t, decs, 0)
+	testing.expect_value(t, sk.scroll_offset(replay, sk.find(replay, "list")), scrolled)
+}

@@ -175,8 +175,17 @@ node_key :: proc(ui: ^UI, i: u32) -> string {
 	if ui.nodes[i].id != "" do return strings.concatenate({"#", ui.nodes[i].id}, context.temp_allocator)
 	kind := ui.nodes[i].kind
 	index := 0
-	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if ui.nodes[s].kind == kind && !is_generated(ui, s) do index += 1
+	for s := ui.nodes[i].prev_sibling; s != 0; s = ui.nodes[s].prev_sibling do if counts_in_key(ui, s, kind) do index += 1
 	return fmt.tprintf("%s/%s[%d]", node_key(ui, ui.nodes[i].parent), KIND_NAMES[kind], index)
+}
+
+// Whether sibling `s` counts among the `kind` nodes of a key path: not
+// generated content, and not the window's title bar (keyed `#titlebar`),
+// so an app's rows have the same keys in a window as in `APP run`, which
+// has no bar.
+@(private)
+counts_in_key :: proc(ui: ^UI, s: u32, kind: Kind) -> bool {
+	return ui.nodes[s].kind == kind && !is_generated(ui, s) && s != ui.titlebar
 }
 
 // A node key, not a CSS selector: CSS selectors never contain '/'.
@@ -212,7 +221,7 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 		if !known || !num_ok || n < 0 do return 0, fmt.tprintf("bad key '%s': '%s' is not kind[n]", key, part)
 		next: u32
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].kind != kind || is_generated(ui, c) do continue
+			if !counts_in_key(ui, c, kind) do continue
 			if n == 0 {
 				next = c
 				break

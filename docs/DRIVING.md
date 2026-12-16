@@ -511,6 +511,13 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Wheel | `wheel X Y DX DY` (steps at one point summed) |
 | Window resize | `size W H` |
 
+A recording is made in the app's space, as `APP run` (which has no title
+bar) replays it: in a window with Skald's title bar, points move up by the
+bar's height, the size leaves the bar out, presses on the bar are not
+recorded, and key paths do not count the bar among their siblings (so
+`window/row[0]` is the app's first row in a window too). Input commands are
+recorded as sent.
+
 Not recorded: hover-only pointer moves, IME compositions in progress (the
 committed text is), click counts (a double click replays as two clicks).
 Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
