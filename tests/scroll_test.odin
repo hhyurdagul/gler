@@ -464,3 +464,36 @@ scrolling_a_huge_extent_keeps_boxes_exact :: proc(t: ^testing.T) {
 	sk.update(ui)
 	for id, k in ids do testing.expectf(t, sk.rect(ui, sk.find(ui, id)) == scrolled[k], "%s: %v after scrolling, %v after layout", id, scrolled[k], sk.rect(ui, sk.find(ui, id)))
 }
+
+// Text wider than its box overflows where its lines are placed: a
+// right-to-left line to the left (a right-to-left scroller reaches it), a
+// centered one by half on each side (no blank room past its far edge).
+@(test)
+text_overflow_scrolls_where_its_lines_are :: proc(t: ^testing.T) {
+	Case :: struct {
+		css:  string,
+		want: f32,
+	}
+	cases := []Case {
+		{`#s { direction: rtl } #t { direction: rtl }`, 200},
+		{`#t { text-align: center }`, 100},
+		{``, 200},
+	}
+	for c in cases {
+		ui := new_ui(strings.concatenate({`#s { width: 100px; height: 40px; overflow: auto; flex-shrink: 0 } #t { width: 100px; white-space: nowrap; font-size: 20px; letter-spacing: 0 } `, c.css}, context.temp_allocator), {300, 200})
+		s := sk.mount(ui, sk.col(id = "s", children = {sk.text("", id = "t")}))
+		tn := sk.find(ui, "t")
+		// A line exactly 300px wide: spaces of a known width are not
+		// guaranteed; grow the text until it passes 300 and measure it.
+		text := "MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM"
+		sk.set_text(ui, tn, text)
+		sk.update(ui)
+		w := ui.nodes[tn.index].text_size.x
+		testing.expect(t, w > 150)
+		sk.scroll_to(ui, s, {1e9, 0})
+		got := sk.scroll_offset(ui, s).x
+		want := c.want / 200 * (w - 100) // the cases' numbers are for a 300px line
+		testing.expectf(t, abs(got - want) < 1, "%q: scrolls %v, not %v (line %v px)", c.css, got, want, w)
+		sk.destroy(ui)
+	}
+}

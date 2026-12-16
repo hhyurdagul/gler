@@ -557,7 +557,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   if unscrolled, then a pass clamps each `scroll` offset to the content's
   extent (the border boxes of everything whose nearest clipping box it is:
   what clipping children hold stays inside them, absolute boxes whose
-  containing block is the scroller or a box inside it count) and shifts
+  containing block is the scroller or a box inside it count, and text wider
+  than its box where its lines are placed: right-to-left text to the left,
+  centered text both ways) and shifts
   descendants, so rects stay in window coordinates. Paint
   keeps a clip stack (nested clips intersect; renderers see the window
   bounds of the current clip plus the innermost rounded or rotated clip

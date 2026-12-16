@@ -168,9 +168,17 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 			r := n.rect
 			s_ := &n.style
 			o := &out[s]
-			o.far = {
-				max(o.far.x, r.x + s_.border_width[3] + s_.padding[3] + n.text_size.x + label_offset(ui, i)),
-				max(o.far.y, r.y + s_.border_width[0] + s_.padding[0] + n.text_size.y),
+			start := r.x + s_.border_width[3] + s_.padding[3] + label_offset(ui, i)
+			o.far.y = max(o.far.y, r.y + s_.border_width[0] + s_.padding[0] + n.text_size.y)
+			content_w := r.w - s_.border_width[1] - s_.border_width[3] - s_.padding[1] - s_.padding[3] - label_offset(ui, i)
+			if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
+				// Wider than its box: its lines go where they are placed
+				// (right-to-left ones to the left, centered ones both ways),
+				// as they paint.
+				lines, _ := text_lines(ui, i)
+				for l in lines do o.near.x, o.far.x = min(o.near.x, l.x), max(o.far.x, l.x + l.width)
+			} else {
+				o.far.x = max(o.far.x, start + n.text_size.x)
 			}
 		}
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
