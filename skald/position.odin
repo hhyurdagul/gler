@@ -230,9 +230,23 @@ collect_layers :: proc(ui: ^UI, c: u32, allocator := context.allocator) -> []u32
 	}
 	collect(ui, c, &out)
 	sort_by_ctx(out[:], ui, proc(ui: ^UI, a, b: u32) -> bool {
-		return ui.nodes[a].style.z_index < ui.nodes[b].style.z_index
+		za, zb := ui.nodes[a].style.z_index, ui.nodes[b].style.z_index
+		if za != zb do return za < zb
+		return modal_rank(ui, a) < modal_rank(ui, b)
 	})
 	return out[:]
+}
+
+// Where layer `l` stands among the open dialogs: 0 when it is none, else
+// its place in the modal stack from 1 (the first opened). Open dialogs of
+// one z-index stack in the order they opened, above the other layers of
+// that z-index, so the dialog on top is the one that has focus and takes
+// the pointer, whatever their order in the tree.
+@(private = "file")
+modal_rank :: proc(ui: ^UI, l: u32) -> int {
+	if .Open not_in ui.nodes[l].flags || ui.nodes[l].kind != .Dialog do return 0
+	for m, k in ui.modals do if m.dialog == l do return k + 1
+	return 0
 }
 
 // How many of `layers` (sorted) have a negative z-index: they paint under

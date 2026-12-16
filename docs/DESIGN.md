@@ -391,7 +391,12 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   showed its focus ring) and ends a drag or text selection begun behind it;
   closing gives focus back as it was, and closing a dialog under the top one
   leaves focus alone and hands its return point to the dialog above. Escape closes the top dialog and reports a `Close` event
-  (the app's own `close_dialog` reports none). Open dialogs form a stack.
+  (the app's own `close_dialog` reports none). Open dialogs form a stack,
+  and paint in its order: among layers of one z-index an open dialog paints
+  above the rest, and open dialogs in the order they opened, whatever their
+  order in the tree, so the dialog on top on screen is the one that has
+  focus and takes the pointer (dialogs in different stacking contexts stack
+  as their contexts do).
   Dropdown popups use `z-index: 3000`, above dialogs (2000), so a
   dropdown in a dialog opens over it.
 - **Tooltips** (`tooltip.odin`): `set_tooltip`/`tooltip`, or the `tooltip`

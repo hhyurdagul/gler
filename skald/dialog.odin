@@ -35,6 +35,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	ui.selecting, ui.sliding = 0, 0
 	ui.scroll_drag, ui.resizing = {}, {}
 	append(&ui.modals, Modal{dialog = i, return_focus = back, return_visible = visible})
+	stacking_changed(ui) // open dialogs stack in the order they opened (modal_rank)
 	set_flag(ui, i, .Open, true)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
@@ -62,6 +63,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 		if ui.modals[k].dialog != i do continue
 		back, visible, top = ui.modals[k].return_focus, ui.modals[k].return_visible, k == len(ui.modals) - 1
 		ordered_remove(&ui.modals, k)
+		stacking_changed(ui)
 		// The dialog above this one (opened from inside it) now gives focus
 		// back to where this one would have.
 		if !top && valid(ui, ui.modals[k].return_focus) && is_ancestor_or_self(ui, i, ui.modals[k].return_focus.index) {
@@ -83,7 +85,10 @@ close_modal :: proc(ui: ^UI, i: u32) {
 @(private)
 forget_modal :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
-		if ui.modals[k].dialog == i do ordered_remove(&ui.modals, k)
+		if ui.modals[k].dialog == i {
+			ordered_remove(&ui.modals, k)
+			stacking_changed(ui)
+		}
 	}
 }
 

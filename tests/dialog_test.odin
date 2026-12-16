@@ -180,3 +180,53 @@ opening_a_dialog_ends_a_drag_behind_it :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {r.x + r.w - 5, r.y + r.h / 2})
 	testing.expect_value(t, sk.slider_value(ui, vol), before)
 }
+
+// Two open dialogs that overlap: the one opened last paints on top, takes
+// the pointer and holds focus, whatever their order in the tree; closing,
+// reopening and removing the lower one keep the three in agreement.
+@(test)
+the_last_opened_dialog_paints_and_hits_on_top :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		dialog { width: 200px; height: 100px; padding: 0; border: none }
+		dialog button { width: 200px; height: 100px; border: none; border-radius: 0; padding: 0 }
+		#a button { background: #ff0000 }
+		#b button { background: #0000ff }
+	`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.dialog(id = "a", children = {sk.button("", Msg.Inc, id = "in-a")}))
+	sk.mount(ui, sk.dialog(id = "b", children = {sk.button("", Msg.Dec, id = "in-b")}))
+	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	center := [2]f32{200, 150}
+
+	agree :: proc(t: ^testing.T, ui: ^sk.UI, center: [2]f32, want: string, color: [4]u8, loc := #caller_location) {
+		on := sk.find(ui, want)
+		hit, ok := sk.node_at(ui, center)
+		testing.expectf(t, ok && hit == on, "the hit is not #%s", want, loc = loc)
+		f, has := sk.focused(ui)
+		testing.expectf(t, has && f == on, "focus is not in #%s", want, loc = loc)
+		canvas := sk.render(ui)
+		defer raster.destroy_canvas(&canvas)
+		px := canvas.pixels[int(center.y) * canvas.w + int(center.x)]
+		testing.expectf(t, px == color, "#%s does not show on top: %v", want, px, loc = loc)
+		clear(&ui.events)
+		testing.expect_value(t, sk.click(ui, on), sk.Click_Result.Clicked, loc = loc)
+		evs := sk.poll(ui)
+		testing.expectf(t, len(evs) == 1 && evs[0].node == on, "the click reached %v, not #%s", evs, want, loc = loc)
+		clear(&ui.events)
+	}
+
+	sk.open_dialog(ui, b)
+	sk.open_dialog(ui, a) // opened last, though before #b in the tree
+	agree(t, ui, center, "in-a", {255, 0, 0, 255})
+	sk.close_dialog(ui, a)
+	agree(t, ui, center, "in-b", {0, 0, 255, 255})
+	sk.open_dialog(ui, a)
+	agree(t, ui, center, "in-a", {255, 0, 0, 255})
+	sk.close_dialog(ui, b) // the lower one
+	agree(t, ui, center, "in-a", {255, 0, 0, 255})
+	sk.open_dialog(ui, b)
+	agree(t, ui, center, "in-b", {0, 0, 255, 255})
+	sk.remove(ui, b) // the top one goes
+	sk.focus(ui, sk.find(ui, "in-a"))
+	agree(t, ui, center, "in-a", {255, 0, 0, 255})
+}
