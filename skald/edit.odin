@@ -61,6 +61,31 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 	ui.dirty += {.Paint}
 }
 
+// A host whose IME reports a composition's start and end (the browser's
+// composition events) calls this when one starts in the focused field, and
+// `commit_composition` with its text when it ends: the text goes into that
+// field only if it kept focus all along. A commit that comes after focus
+// moved (an app's timer focusing another field without the IME knowing,
+// focus going away and back, the field removed) types nothing.
+begin_composition :: proc(ui: ^UI) {
+	ui.composing = true
+	f := focused_input(ui)
+	ui.compose_field = handle(ui, f) if f != 0 else {}
+}
+
+// Ends the composition shown as the preedit and types `text` (the IME's
+// commit) into its field, as `text_input` does, when that field kept focus
+// since `begin_composition`; without a composition begun, into the focused
+// field. Returns true when it typed it.
+commit_composition :: proc(ui: ^UI, text: string) -> bool {
+	set_preedit(ui, "")
+	composing, field := ui.composing, ui.compose_field
+	ui.composing, ui.compose_field = false, {}
+	if text == "" do return false
+	if composing && (!valid(ui, field) || field.index != focused_input(ui)) do return false
+	return text_input(ui, text)
+}
+
 // Caret and anchor of an input as byte offsets into its value; the selection
 // runs between them.
 selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (caret, anchor: int) {

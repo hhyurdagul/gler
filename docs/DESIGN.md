@@ -99,7 +99,9 @@ state and the GPU's recovery counters; the platform's own state is
 event handling (main thread, or the host's callbacks with a temp allocator
 guard): pointer input `pointer_down/move/up/wheel` (mouse, pen and touch
 alike; a touch drag is a wheel, `Pointer_Batch` coalesces moves and wheel
-turns), `key_down`, `text_input`, `set_preedit` (IME composition), sizes
+turns), `key_down`, `text_input`, `set_preedit` (IME composition;
+`begin_composition`/`commit_composition` where the IME reports its start
+and end), sizes
 (`set_window_size`, after setting `scale` and `pixel_size` and configuring
 the GPU when the pixels changed; `media_sync` for the theme, density and
 media preferences in `ui.media_system`), `ui.quit`, `control_wake` after a
@@ -1368,7 +1370,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   `ime_area` after each frame and each input event, as the desktop places
   SDL's IME area): its `input` events type text (`skald_text`), its
   composition events show the composition as the preedit and commit it
-  (`skald_preedit`), so input methods, dead keys and emoji pickers work; a
+  (`skald_preedit`; `skald_compose_start` and `skald_commit`, through
+  `begin_composition` and `commit_composition`, type a commit only into the
+  field the composition began in, if it kept focus all along), so input
+  methods, dead keys and emoji pickers work; a
   composition's keys (`key` "Process") and, while a field has focus, keys
   that type a character are left to it. The app handles the events of each
   DOM event before the next one arrives, so typing stays ordered however

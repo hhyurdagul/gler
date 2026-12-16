@@ -71,6 +71,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	old := ui.focused
 	if old != 0 do ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 	end_preedit(ui)
+	ui.compose_field = {} // a composition still going on commits nowhere
 	clear_undo(ui)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	ui.focused = i

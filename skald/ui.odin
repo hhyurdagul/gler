@@ -105,6 +105,8 @@ UI :: struct {
 	focused:        u32,    // node with keyboard focus, 0 = none
 	preedit:        string, // IME composition shown in the focused input, not yet in its value
 	preedit_cursor: i32,    // byte offset of the IME cursor in `preedit`
+	composing:      bool,   // a composition began (begin_composition) and has not been committed
+	compose_field:  Node,   // ...in this field; none once focus moved (its commit types nothing)
 	clipboard:      string, // used when no window is open (deterministic runs)
 	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
 	redo:           [dynamic]Undo_Step,

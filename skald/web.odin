@@ -903,6 +903,29 @@ skald_text :: proc "c" (n: i32) {
 	web_handle_events(ui)
 }
 
+// The textarea's compositionstart: a composition begins in the focused
+// field, which alone its commit may type into (begin_composition).
+@(export)
+skald_compose_start :: proc "c" () {
+	context = runtime.default_context()
+	ui := web_ui
+	if ui == nil do return
+	begin_composition(ui)
+}
+
+// The textarea's compositionend with its text: the composition ends and the
+// text goes into its field if that kept focus (commit_composition).
+@(export)
+skald_commit :: proc "c" (n: i32) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	text, ok := bridge_text(n)
+	if ui == nil || !ok do return
+	commit_composition(ui, text)
+	web_handle_events(ui)
+}
+
 // The IME's composition so far ("" when it ends); `cursor` is a byte offset
 // into it (-1: its end).
 @(export)

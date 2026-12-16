@@ -564,3 +564,70 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A composition commits into the field it began in, only while that field
+// kept focus all along: a commit that comes after focus moved to another
+// field (or away and back, or the field went) types nothing.
+@(test)
+composition_commits_only_into_its_field :: proc(t: ^testing.T) {
+	setup :: proc() -> (^sk.UI, sk.Node, sk.Node) {
+		ui := new_ui()
+		sk.mount(ui, sk.col(children = {sk.input(id = "a"), sk.input(id = "b")}))
+		a, b := sk.find(ui, "a"), sk.find(ui, "b")
+		testing.expect(nil, sk.focus(ui, a))
+		sk.begin_composition(ui)
+		sk.set_preedit(ui, "ka")
+		clear(&ui.events)
+		return ui, a, b
+	}
+	changes :: proc(ui: ^sk.UI) -> int {
+		n := 0
+		for ev in sk.poll(ui) do if ev.kind == .Change do n += 1
+		clear(&ui.events)
+		return n
+	}
+	{
+		ui, a, _ := setup()
+		sk.commit_composition(ui, "か")
+		testing.expect_value(t, sk.get_text(ui, a), "か")
+		testing.expect_value(t, changes(ui), 1)
+		testing.expect_value(t, ui.preedit, "")
+		sk.destroy(ui)
+	}
+	{
+		ui, a, b := setup()
+		sk.focus(ui, b) // a timer, say, moves focus without the IME knowing
+		sk.commit_composition(ui, "か")
+		testing.expect_value(t, sk.get_text(ui, a), "")
+		testing.expect_value(t, sk.get_text(ui, b), "")
+		testing.expect_value(t, changes(ui), 0)
+		sk.destroy(ui)
+	}
+	{
+		ui, a, b := setup()
+		sk.focus(ui, b)
+		sk.focus(ui, a) // back: a new focus, not the composition's
+		sk.commit_composition(ui, "か")
+		testing.expect_value(t, sk.get_text(ui, a), "")
+		testing.expect_value(t, changes(ui), 0)
+		sk.destroy(ui)
+	}
+	{
+		ui, a, b := setup()
+		sk.remove(ui, a)
+		sk.focus(ui, b)
+		sk.commit_composition(ui, "か")
+		testing.expect_value(t, sk.get_text(ui, b), "")
+		sk.destroy(ui)
+	}
+	{
+		// A commit without a composition begun (typing the IME passes on)
+		// goes to the focused field.
+		ui := new_ui()
+		a := sk.mount(ui, sk.input(id = "a"))
+		sk.focus(ui, a)
+		sk.commit_composition(ui, "x")
+		testing.expect_value(t, sk.get_text(ui, a), "x")
+		sk.destroy(ui)
+	}
+}

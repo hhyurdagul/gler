@@ -40,7 +40,8 @@ async function runSkald(wasm, options = {}) {
 	}
 	// The IME textarea: transparent, at the focused field's caret, focused
 	// while a field is (skald_ime). Typing, compositions, dead keys and emoji
-	// pickers reach it; its text goes to the field (skald_text, skald_preedit).
+	// pickers reach it; its text goes to the field (skald_text, skald_preedit,
+	// skald_compose_start and skald_commit).
 	// While a field is focused it also speaks for it to screen readers: the
 	// field's role, name, text and selection (see speak).
 	const ime = document.createElement("textarea");
@@ -704,6 +705,7 @@ async function runSkald(wasm, options = {}) {
 	ime.addEventListener("compositionstart", () => {
 		composing = true;
 		compositionStart = ime.selectionStart;
+		exports.skald_compose_start(); // its commit goes to this field only
 	});
 	ime.addEventListener("compositionupdate", (e) => {
 		const text = e.data ?? "";
@@ -714,8 +716,8 @@ async function runSkald(wasm, options = {}) {
 	ime.addEventListener("compositionend", (e) => {
 		composing = false;
 		flush();
-		exports.skald_preedit(put(""), -1);
-		if (e.data) exports.skald_text(put(e.data));
+		// Into the field the composition began in, if it kept focus.
+		exports.skald_commit(put(e.data ?? ""));
 		// What moved while the composition lasted (focus to another field, a
 		// dialog opening) left the textarea where it was: it goes where it
 		// belongs now.
