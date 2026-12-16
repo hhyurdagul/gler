@@ -208,7 +208,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	switch {
 	case n.label != "":            a.name = n.label
 	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
-	case i == ui.root:             a.name = ui.config.title
+	case i == ui.root:             a.name = ui.config.title if ui.config.title != "" || !window_is_open(ui) else "Skald" // as the window shows it
 	case is_field(n.kind):         a.name = n.placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  a.name = a11y_shown_text(ui, i) // as a button's: its content's text
 	// The tab list is what assistive technology moves through: the tabs'
