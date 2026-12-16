@@ -198,3 +198,16 @@ contrast_applies_a_groups_opacity_once :: proc(t: ^testing.T) {
 	bg := canvas.pixels[int(card.y + 1) * canvas.w + int(card.x + card.w - 2)]
 	testing.expectf(t, abs(int(bg.r) - 0x66) <= 1, "the card shows as %v, not #666", bg)
 }
+
+// A scoped check inside a `display: none` container finds what the whole
+// check finds there: nothing.
+@(test)
+scoped_check_under_a_hidden_ancestor_finds_nothing :: proc(t: ^testing.T) {
+	ui := new_ui(`#box { display: none } #tiny { width: 10px; height: 10px; padding: 0; border: none }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "box", children = {sk.button("x", Msg.Inc, id = "tiny")})}))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.check_usability(ui, {}, {}, context.temp_allocator)), 0)
+	scoped := sk.check_usability(ui, sk.find(ui, "tiny"), {}, context.temp_allocator)
+	testing.expectf(t, len(scoped) == 0, "%v", scoped)
+}
