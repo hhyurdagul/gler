@@ -30,6 +30,7 @@ dialog_is_modal :: proc(t: ^testing.T) {
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "dialog #confirm hidden"), "closed:\n%s", tree)
 
+	sk.pointer_move(ui, {5, 5}) // over the window: the backdrop takes the hover
 	sk.open_dialog(ui, confirm)
 	testing.expect(t, sk.dialog_open(ui, confirm))
 	// Focus moves to its first control; the tree shows it open and centered.
@@ -299,4 +300,19 @@ opening_a_dialog_ends_a_selection_and_a_press_behind_it :: proc(t: ^testing.T) {
 	acted := 0
 	for ev in sk.poll(ui) do if ev.kind == .Action do acted += 1
 	testing.expect_value(t, acted, 1)
+}
+
+// Opening or closing a dialog with the pointer never over the window
+// hovers nothing (the pointer's resting place is not a point in it).
+@(test)
+dialogs_hover_nothing_without_the_pointer :: proc(t: ^testing.T) {
+	ui := new_ui("", {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "top", children = {sk.text("x")}))
+	d := sk.mount(ui, sk.dialog(id = "d", children = {sk.button("Ok", Msg.Inc)}))
+	sk.update(ui)
+	sk.open_dialog(ui, d)
+	sk.close_dialog(ui, d)
+	sk.update(ui)
+	testing.expect(t, !has_state(ui, "#top:hover"), "the top row is hovered")
 }

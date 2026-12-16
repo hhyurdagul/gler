@@ -34,8 +34,19 @@ pick :: proc(r: ^Rng, items: []string) -> string {
 @(private = "file")
 CLASSES := []string{"a", "b", "c", "d"}
 
+// The extra pseudo-classes of the rich generator (the cascade reviewer's,
+// REVIEW.md Appendix B): negations and :is()/:where() of complex selectors,
+// :nth-*(of S), states inside them.
 @(private = "file")
-random_selector :: proc(r: ^Rng, b: ^strings.Builder) {
+RICH_PSEUDO := []string {
+	":not(.a .b)", ":not(.a > .c)", ":is(.b + .a)", ":not(.c ~ .d)", ":is(:hover > *)", ":not(:empty)",
+	":first-of-type", ":nth-child(2 of .b)", ":nth-last-child(odd of :hover)", ":where(:focus-within .c)",
+	":not(:checked + *)", ":is(.a:hover ~ .b)", ":not(:root .d .a)", ":not(.a, .b + *)", ":is(.d *, .c)",
+	":not(:is(.a .b) .c)", ":is(:not(.a) > .b)", ":not(:nth-child(2 of .c))", ":is(.b ~ :focus)", ":not(:first-child)",
+}
+
+@(private = "file")
+random_selector :: proc(r: ^Rng, b: ^strings.Builder, rich := false) {
 	SIMPLE := []string{".a", ".b", ".c", ".d", "row", "col", "text", "button", "checkbox", "input", "*", "#n3", "#n7", ":root"}
 	PSEUDO := []string {
 		"", "", "", "", ":hover", ":focus", ":focus-within", ":checked", ":disabled", ":enabled", ":first-child",
@@ -44,16 +55,30 @@ random_selector :: proc(r: ^Rng, b: ^strings.Builder) {
 		":not(:hover)", ".a", ".b",
 	}
 	COMBINATORS := []string{" ", " ", " > ", " + ", " ~ "}
+	// Rich: `>` half as likely as each of the others.
+	RICH_COMBINATORS := []string{" ", " ", " + ", " + ", " ~ ", " ~ ", " > "}
+	RICH_SIMPLE := []string{".a.b", ".c.d"}
 	n := 1 + next(r, 3)
 	for k in 0 ..< n {
-		if k > 0 do strings.write_string(b, pick(r, COMBINATORS))
-		strings.write_string(b, pick(r, SIMPLE))
-		strings.write_string(b, pick(r, PSEUDO))
+		if k > 0 do strings.write_string(b, pick(r, RICH_COMBINATORS if rich else COMBINATORS))
+		if rich && next(r, 8) == 0 {
+			strings.write_string(b, pick(r, RICH_SIMPLE))
+		} else {
+			strings.write_string(b, pick(r, SIMPLE))
+		}
+		for rep in 0 ..< (2 if rich && next(r, 4) == 0 else 1) {
+			_ = rep
+			if rich && next(r, 2) == 0 {
+				strings.write_string(b, pick(r, RICH_PSEUDO))
+			} else {
+				strings.write_string(b, pick(r, PSEUDO))
+			}
+		}
 	}
 }
 
 @(private = "file")
-random_sheet :: proc(r: ^Rng, has: bool) -> string {
+random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
 	COLORS := []string{"#ff0000", "#00ff00", "#0000ff", "#123456", "#abcdef"}
 	DECLS := []string {
 		"color: %s", "background-color: %s", "--v: %s", "color: var(--v)", "background-color: var(--v, %s)",
@@ -63,40 +88,81 @@ random_sheet :: proc(r: ^Rng, has: bool) -> string {
 		"background-color: inherit", "opacity: 0.5", "visibility: hidden", "text-transform: uppercase",
 		"line-height: 2", "position: absolute", "font-size: 20px", "--v: var(--w)",
 	}
+	RICH_DECLS := []string {
+		"border-color: inherit", "padding: inherit", "margin: inherit", "width: inherit", "color: inherit",
+		"font-size: 1.2em", "padding: 1em", "margin: 0.5rem", "border: 2px solid currentcolor", "outline: 1px solid currentcolor",
+		"writing-mode: vertical-rl", "text-decoration: line-through", "--w: 2em", "font-size: var(--fs, 15px)", "--fs: 22px",
+		"display: var(--d, flex)", "--d: none", "background-color: currentcolor", "text-shadow: 1px 1px currentcolor",
+		"opacity: inherit", "border-width: inherit", "border-style: solid", "gap: 1em", "height: 2rem", "--v: inherit",
+		"min-width: var(--w)", "--fs: 1.5em", "flex-direction: column", "font-family: var(--ff, Inter)", "--ff: Inter",
+		"color: var(--missing)", "padding-left: var(--w) !important", "color: %s !important", "--w: 7px !important",
+	}
+	decls :: proc(r: ^Rng, b: ^strings.Builder, rich: bool, DECLS, RICH_DECLS, COLORS: []string) {
+		for _ in 0 ..< 1 + next(r, 3) {
+			d := pick(r, RICH_DECLS if rich && next(r, 2) == 0 else DECLS)
+			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
+			strings.write_string(b, d)
+			strings.write_string(b, "; ")
+		}
+	}
 	b := strings.builder_make(context.temp_allocator)
+	if rich && next(r, 4) == 0 do strings.write_string(&b, ":root { font-size: 18px }\n")
 	for _ in 0 ..< 3 + next(r, 6) {
 		media := next(r, 6) == 0
 		if media do strings.write_string(&b, "@media (prefers-color-scheme: dark) { ")
-		random_selector(r, &b)
+		random_selector(r, &b, rich)
 		if next(r, 3) == 0 {
 			strings.write_string(&b, ", ")
-			random_selector(r, &b)
+			random_selector(r, &b, rich)
 		}
 		if has && next(r, 4) == 0 do strings.write_string(&b, ":has(.a)")
 		strings.write_string(&b, " { ")
-		for _ in 0 ..< 1 + next(r, 3) {
-			d := pick(r, DECLS)
-			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
-			strings.write_string(&b, d)
-			strings.write_string(&b, "; ")
+		decls(r, &b, rich, DECLS, RICH_DECLS, COLORS)
+		if rich {
+			// Up to two nested rules: `& X`, `&X`, `& + X`, `& ~ X`, one in
+			// three going on with ` Y &`.
+			NEST := []string{"& ", "&", "& + ", "& ~ "}
+			for _ in 0 ..< next(r, 3) {
+				strings.write_string(&b, pick(r, NEST))
+				sb := strings.builder_make(context.temp_allocator)
+				random_selector(r, &sb, true)
+				compound := strings.to_string(sb)
+				// `&X` needs a compound that can follow `&` directly.
+				if strings.has_prefix(compound, "*") || (len(compound) > 0 && compound[0] >= 'a' && compound[0] <= 'z') do strings.write_string(&b, " ")
+				strings.write_string(&b, compound)
+				if next(r, 3) == 0 {
+					strings.write_string(&b, " ")
+					random_selector(r, &b, true)
+					strings.write_string(&b, " &")
+				}
+				strings.write_string(&b, " { ")
+				decls(r, &b, rich, DECLS, RICH_DECLS, COLORS)
+				strings.write_string(&b, "} ")
+			}
 		}
 		strings.write_string(&b, "}\n")
 		if media do strings.write_string(&b, "}\n")
 	}
 	if next(r, 3) == 0 do strings.write_string(&b, "input::placeholder { color: var(--v, #00ff00) }\nrow::before { content: \"*\"; color: var(--v) }\n")
+	if rich && next(r, 4) == 0 do strings.write_string(&b, ".b::after { content: \"x\"; padding: inherit; color: currentcolor }\ncol::before { content: \"y\"; font-size: 1.5em }\n")
 	return strings.to_string(b)
 }
 
 @(private = "file")
-random_desc :: proc(r: ^Rng, id: ^int, depth: int) -> sk.Desc {
+RADIO_OPTIONS := []string{"S", "M", "L"}
+
+@(private = "file")
+random_desc :: proc(r: ^Rng, id: ^int, depth: int, rich := false) -> sk.Desc {
 	id^ += 1
 	name := fmt.tprintf("n%d", id^)
 	class := strings.join([]string{pick(r, CLASSES), pick(r, CLASSES)}, " ", context.temp_allocator) if next(r, 2) == 0 else pick(r, CLASSES)
 	if depth < 3 && next(r, 3) > 0 {
 		children := make([]sk.Desc, 1 + next(r, 4), context.temp_allocator)
-		for &c in children do c = random_desc(r, id, depth + 1)
+		for &c in children do c = random_desc(r, id, depth + 1, rich)
+		if rich && next(r, 8) == 0 do return sk.dialog(id = name, class = class, children = children)
 		return sk.col(id = name, class = class, children = children) if next(r, 2) == 0 else sk.row(id = name, class = class, children = children)
 	}
+	if rich && next(r, 5) == 0 do return sk.radio_group(RADIO_OPTIONS, next(r, 4) - 1, id = name, class = class, disabled = next(r, 6) == 0)
 	switch next(r, 4) {
 	case 0: return sk.button("go", Msg.Inc, id = name, class = class)
 	case 1: return sk.checkbox("box", next(r, 2) == 0, id = name, class = class)
@@ -118,10 +184,12 @@ desc_of :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
 	case .Checkbox: return sk.checkbox("box", sk.checked(ui, n), id = id, class = class, disabled = disabled)
 	case .Input:    return sk.input(sk.get_text(ui, n), placeholder = "p", id = id, class = class, disabled = disabled)
 	case .Text:     return sk.text(sk.get_text(ui, n), id = id, class = class)
+	case .Radio_Group: return sk.radio_group(RADIO_OPTIONS, sk.selected_index(ui, n), id = id, class = class, disabled = disabled)
 	}
 	kids := sk.children(ui, n)
 	children := make([]sk.Desc, len(kids), context.temp_allocator)
 	for c, k in kids do children[k] = desc_of(ui, c)
+	if sk.node_kind(ui, n) == .Dialog do return sk.dialog(id = id, class = class, children = children)
 	if sk.node_kind(ui, n) == .Row do return sk.row(id = id, class = class, children = children)
 	return sk.col(id = id, class = class, children = children)
 }
@@ -138,6 +206,7 @@ Scene :: struct {
 	dark:    bool,
 	pointer: [2]f32,
 	hover:   bool,
+	opened:  [dynamic]string, // ids of the open dialogs, in the order they opened
 }
 
 // A UI built fresh from `sc`'s tree, sheets and states.
@@ -149,18 +218,22 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
 	for c in sk.children(sc.ui, sk.root(sc.ui)) do sk.mount(twin, desc_of(sc.ui, c))
 	sk.update(twin)
+	for d in sc.opened do sk.open_dialog(twin, sk.find(twin, d))
 	if f, ok := sk.focused(sc.ui); ok {
 		if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found do sk.focus(twin, node)
+	} else {
+		sk.blur(twin) // opening a dialog focused its first control; the live UI's focus has gone since
 	}
-	// Scrolled as far (focus scrolls what it focuses into view).
+	// Scrolled as far, 0 included: focusing scrolls what it focuses into view
+	// in the fresh UI, where the live one may have focused it before its box
+	// moved (seed 2056, and the 6 px shift REVIEW.md recorded for seed 2332).
 	nodes := make([dynamic]sk.Node, context.temp_allocator)
 	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
 	for n in nodes {
-		offset := sk.scroll_offset(sc.ui, n)
-		if offset == {} do continue
+		if sk.node_kind(sc.ui, n) == .Radio do continue // no id (and no scroll)
 		m := sk.root(twin)
 		if n != sk.root(sc.ui) do m = sk.find(twin, sk.node_id(sc.ui, n))
-		sk.scroll_to(twin, m, offset)
+		if offset := sk.scroll_offset(sc.ui, n); offset != sk.scroll_offset(twin, m) do sk.scroll_to(twin, m, offset)
 	}
 	sk.update(twin)
 	if sc.hover do sk.pointer_move(twin, sc.pointer)
@@ -197,6 +270,22 @@ compare_styles :: proc(t: ^testing.T, at: string, ui, twin: ^sk.UI, a, b: sk.Nod
 	return true
 }
 
+// Where the boxes of two UIs built alike first differ (in tree order), for
+// a render that differs while the styles do not.
+@(private = "file")
+first_rect_difference :: proc(ui, twin: ^sk.UI) -> string {
+	na := make([dynamic]sk.Node, context.temp_allocator)
+	nb := make([dynamic]sk.Node, context.temp_allocator)
+	all_nodes(ui, sk.root(ui), &na)
+	all_nodes(twin, sk.root(twin), &nb)
+	if len(na) != len(nb) do return fmt.tprintf(" (%d nodes, %d in the fresh UI)", len(na), len(nb))
+	for n, k in na {
+		ra, rb := sk.rect(ui, n), sk.rect(twin, nb[k])
+		if ra != rb do return fmt.tprintf(" (first box that differs: #%s %v at %v, %v fresh)", sk.node_id(ui, n), sk.node_kind(ui, n), ra, rb)
+	}
+	return " (every box is the same)"
+}
+
 @(private = "file")
 all_nodes :: proc(ui: ^sk.UI, n: sk.Node, out: ^[dynamic]sk.Node) {
 	append(out, n)
@@ -208,11 +297,41 @@ SHEET_NAMES := []string{"one.css", "two.css", "three.css"}
 
 // One random change through the API.
 @(private = "file")
-random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
+random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false) -> string {
 	ui := sc.ui
 	nodes := make([dynamic]sk.Node, context.temp_allocator)
 	all_nodes(ui, sk.root(ui), &nodes)
 	n := nodes[next(r, len(nodes))]
+	// A radio is its group's (it has no id of its own to rebuild it by).
+	if sk.node_kind(ui, n) == .Radio do n, _ = sk.parent(ui, n)
+	if rich do switch next(r, 16) {
+	case 0:
+		if sk.node_kind(ui, n) == .Radio_Group {
+			sk.set_selected(ui, n, next(r, 4) - 1)
+			return fmt.tprintf("select %d in #%s", sk.selected_index(ui, n), sk.node_id(ui, n))
+		}
+	case 1:
+		if sk.node_kind(ui, n) == .Dialog {
+			name := sk.node_id(ui, n)
+			if sk.dialog_open(ui, n) {
+				sk.close_dialog(ui, n)
+				for d, k in sc.opened do if d == name {
+					ordered_remove(&sc.opened, k)
+					break
+				}
+				return fmt.tprintf("close #%s", name)
+			}
+			sk.open_dialog(ui, n)
+			append(&sc.opened, name)
+			return fmt.tprintf("open #%s", name)
+		}
+	case 2:
+		#partial switch sk.node_kind(ui, n) {
+		case .Radio_Group, .Button, .Input, .Checkbox:
+			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
+			return fmt.tprintf("disabled %v on #%s", sk.is_disabled(ui, n), sk.node_id(ui, n))
+		}
+	}
 	switch next(r, 12) {
 	case 0, 1, 2:
 		c := pick(r, CLASSES)
@@ -247,7 +366,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
 		#partial switch sk.node_kind(ui, n) {
 		case .Root, .Col, .Row:
 			if len(nodes) < 60 {
-				sk.add(ui, n, random_desc(r, id, 2))
+				sk.add(ui, n, random_desc(r, id, 2, rich))
 				return fmt.tprintf("add under #%s", sk.node_id(ui, n))
 			}
 		}
@@ -255,6 +374,10 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
 		if n != sk.root(ui) {
 			what := fmt.tprintf("remove #%s", sk.node_id(ui, n))
 			sk.remove(ui, n)
+			// Open dialogs that went with it leave the stack.
+			for k := len(sc.opened) - 1; k >= 0; k -= 1 {
+				if _, there := sk.try_find(ui, sc.opened[k]); !there do ordered_remove(&sc.opened, k)
+			}
 			return what
 		}
 	case 8:
@@ -264,7 +387,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
 		}
 	case 9:
 		name := pick(r, SHEET_NAMES)
-		source := random_sheet(r, has)
+		source := random_sheet(r, has, rich)
 		sk.add_stylesheet(ui, name, source)
 		replaced := false
 		for &s in sc.sheets do if s.name == name {
@@ -289,21 +412,21 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool) -> string {
 }
 
 @(private = "file")
-run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool) -> bool {
+run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := false) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
-	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator)}
+	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator)}
 	defer sk.destroy(sc.ui)
 	for k in 0 ..< 2 {
-		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has)}
+		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has, rich)}
 		append(&sc.sheets, s)
 		sk.add_stylesheet(sc.ui, s.name, s.source)
 	}
 	id := 0
-	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0))
+	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0, rich))
 	sk.update(sc.ui)
 	for step in 0 ..< steps {
 		what := ""
-		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has))
+		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has, rich))
 		sk.update(sc.ui)
 		if sc.hover {
 			// The pointer rests: hover follows what is under it now.
@@ -320,7 +443,7 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool) -> bool {
 		if ok && (step % 5 == 4 || step == steps - 1) {
 			a := sk.render(sc.ui)
 			b := sk.render(twin)
-			ok = testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s: the render differs from a UI built fresh", at)
+			ok = testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s: the render differs from a UI built fresh%s", at, first_rect_difference(sc.ui, twin))
 			raster.destroy_canvas(&a)
 			raster.destroy_canvas(&b)
 		}
@@ -341,6 +464,24 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool) -> bool {
 @(test)
 restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(1) ..= 40 do if !run_random(t, seed, 25, false) do return
+}
+
+// The cascade reviewer's richer generator (REVIEW.md Appendix B): more
+// pseudo-classes and combinators, nested rules, inherit, currentcolor,
+// !important, writing modes, rem, pseudo-elements, radio groups, dialogs
+// opened and closed, controls disabled.
+@(test)
+rich_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(2000) ..= 2040 do if !run_random(t, seed, 30, false, rich = true) do return
+}
+
+// Seed 2332 of the radio and dialog generator once shifted a layout 6 px
+// after a node was added; seed 2056 here did too: the fresh UI's focus
+// scrolled a dialog the live one had not (the harness copies every offset).
+@(test)
+rich_seed_2332_matches_a_fresh_ui :: proc(t: ^testing.T) {
+	run_random(t, 2332, 30, false, rich = true)
+	run_random(t, 2056, 30, false, rich = true)
 }
 
 // The same with :has() in sheets (which restyles the whole tree).

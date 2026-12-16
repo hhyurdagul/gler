@@ -43,7 +43,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
 	focus_first_in(ui, i)
-	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer)) // the backdrop is under the pointer now
+	refresh_hover(ui) // the backdrop is under the pointer now (when it is over the window)
 }
 
 // Closes dialog `node` (no Close event: the app did it) and gives focus
@@ -80,7 +80,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	update(ui)
 	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
 	if top && valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
-	set_state_chain(ui, .Hover, hit_test(ui, ui.pointer))
+	refresh_hover(ui)
 }
 
 // A removed dialog leaves the modal stack (focus is not restored: the app
