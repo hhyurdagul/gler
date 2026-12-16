@@ -428,3 +428,25 @@ a_tooltip_change_alone_is_published :: proc(t: ^testing.T) {
 		testing.expect_value(t, desc, text)
 	}
 }
+
+// Switching tabs: the chosen tab is Selected; its panel, which shows, is
+// neither Checked nor Selected.
+@(test)
+a11y_tab_panel_is_not_checked :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	tabs := sk.mount(ui, sk.tabs({"A", "B"}, {sk.text("a"), sk.text("b")}, id = "tabs"))
+	sk.update(ui)
+	for chosen in ([]int{0, 1}) {
+		sk.set_selected(ui, tabs, chosen)
+		sk.update(ui)
+		tree := sk.accessibility_tree(ui)
+		kids := sk.children(ui, tabs)
+		tab_nodes := sk.children(ui, kids[0])
+		for tab, k in tab_nodes {
+			testing.expectf(t, (.Selected in acc(tree, tab).states) == (k == chosen), "chosen %d: tab %d states %v", chosen, k, acc(tree, tab).states)
+		}
+		panel := kids[1 + chosen]
+		testing.expectf(t, acc(tree, panel).states & {.Checked, .Selected} == {}, "chosen %d: its panel is %v", chosen, acc(tree, panel).states)
+	}
+}

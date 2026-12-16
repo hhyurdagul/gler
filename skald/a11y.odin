@@ -239,8 +239,13 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	case .Dialog:
 		for m in ui.modals do if m.dialog == i do a.states += {.Modal}
 	}
+	// The flag that shows a tab's panel is no state of the panel: only
+	// checkable controls are checked, and a chosen tab is selected.
 	if .Checked in n.flags {
-		a.states += {.Selected} if n.kind == .Tab else {.Checked}
+		#partial switch n.kind {
+		case .Tab:                         a.states += {.Selected}
+		case .Checkbox, .Toggle, .Radio:   a.states += {.Checked}
+		}
 	}
 	if a11y_disabled(ui, i) do a.states += {.Disabled}
 	if focusable(ui, i) do a.states += {.Focusable}
