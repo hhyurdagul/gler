@@ -230,3 +230,39 @@ the_last_opened_dialog_paints_and_hits_on_top :: proc(t: ^testing.T) {
 	sk.focus(ui, sk.find(ui, "in-a"))
 	agree(t, ui, center, "in-a", {255, 0, 0, 255})
 }
+
+// While a dialog is open, the wheel over its backdrop, PageDown from a
+// button in it and its scrollable content's ends do not scroll what is
+// behind it; once it closes they do again.
+@(test)
+scrolling_stops_at_an_open_dialog :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		:root { overflow: auto }
+		#page { height: 2000px; flex-shrink: 0 }
+		#inner { height: 60px; overflow: auto }
+		#tall { height: 200px; flex-shrink: 0 }
+	`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page"))
+	sk.mount(ui, sk.dialog(id = "d", children = {
+		sk.button("Ok", Msg.Inc, id = "ok"),
+		sk.col(id = "inner", children = {sk.col(id = "tall")}),
+	}))
+	root, d, inner := sk.root(ui), sk.find(ui, "d"), sk.find(ui, "inner")
+	sk.update(ui)
+	sk.open_dialog(ui, d)
+	sk.update(ui)
+
+	sk.pointer_wheel(ui, {5, 5}, {0, 100}) // over the backdrop
+	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
+	sk.key_down(ui, .Page_Down) // focus is on #ok
+	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
+	r := sk.rect(ui, inner)
+	for _ in 0 ..< 10 do sk.pointer_wheel(ui, {r.x + r.w / 2, r.y + r.h / 2}, {0, 100}) // past its end
+	testing.expect(t, sk.scroll_offset(ui, inner).y > 0, "the dialog's own content scrolls")
+	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 0})
+
+	sk.close_dialog(ui, d)
+	sk.pointer_wheel(ui, {5, 5}, {0, 100})
+	testing.expect_value(t, sk.scroll_offset(ui, root), [2]f32{0, 100})
+}

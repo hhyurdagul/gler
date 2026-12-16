@@ -108,7 +108,7 @@ scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, o
 	inside :: proc(r: Rect, p: [2]f32) -> bool {
 		return p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h
 	}
-	for n := hit_test(ui, pos); n != 0; n = scroll_parent(ui, n) {
+	for n := hit_test(ui, pos); n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
 		p := to_local(ui, n, pos)
 		for ax in 0 ..< 2 {
 			track, thumb, shown := scrollbar_rects(ui, n, ax)

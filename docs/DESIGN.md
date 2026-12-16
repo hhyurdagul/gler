@@ -390,7 +390,9 @@ and a wheel scroll from 1.3 ms to 0.24 ms.
   paint draws its `::backdrop` (UA sheet: black at 40%) under it.
   Modality is enforced in two places: hit testing sends any point outside
   the top dialog (except the title bar) to the dialog itself, so clicks,
-  hovers and wheels behind it go nowhere and `click` reports `covered`;
+  hovers and wheels behind it go nowhere and `click` reports `covered`, and
+  scrolling (the wheel, PageUp/PageDown, scrollbars) is not handed on past
+  the dialog to what is behind it;
   `focusable` refuses nodes outside it, so Tab cycles inside. Opening
   focuses its first control and remembers the focused node (and whether it
   showed its focus ring) and ends a drag or text selection begun behind it;

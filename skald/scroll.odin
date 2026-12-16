@@ -477,7 +477,7 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
 	dismiss_tooltip(ui)
-	for n := hit_test(ui, pos); n != 0; n = scroll_parent(ui, n) {
+	for n := hit_test(ui, pos); n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
 		moved: bool
 		if ui.nodes[n].kind == .Textarea {
 			moved = scroll_textarea(ui, n, delta)
@@ -573,7 +573,7 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 @(private)
 scroll_page :: proc(ui: ^UI, down: bool) -> bool {
 	start := ui.focused if ui.focused != 0 else hit_test(ui, ui.pointer)
-	for n := start; n != 0; n = scroll_parent(ui, n) {
+	for n := start; n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
 		if !clips(ui, n) || !user_scrollable(ui, n, 1) do continue
 		page := math.max(padding_box(ui, n).h * 0.9, WHEEL_STEP)
 		if scroll_by(ui, n, {0, page if down else -page}) {
