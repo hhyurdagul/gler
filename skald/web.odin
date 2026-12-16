@@ -786,24 +786,32 @@ skald_media_changed :: proc "c" () {
 @(private)
 web_dispatch :: proc(ui: ^UI) {
 	update(ui)
+	// What update made (a list's Fill events) is the app's before a command
+	// runs, as `wait` does on the desktop: a command reads filled rows.
+	web_app_events(ui)
 	when SKALD_TOOLING do run_step(ui)
-	// What the app's own calls raise while it handles a batch (a list's Fill
-	// events come from update) is the next batch: keep going until the app
-	// has none left, a few rounds at most.
 	// A `key` command's keys after one that made events are pressed once
 	// the app handled those (finish_pending): a few keys per frame, the
 	// rest in the next ones (web_next_ms asks for them while a reply waits).
 	for _ in 0 ..< 16 {
-		for _ in 0 ..< 8 {
-			if len(ui.events) == 0 do break
-			ui.app_handle(ui, ui.app, take_batch(ui))
-			clear(&ui.batch)
-			update(ui)
-		}
+		web_app_events(ui)
 		when SKALD_TOOLING {
 			if finish_pending(ui) do continue
 		}
 		break
+	}
+}
+
+// Hands the app its events. What the app's own calls raise while it handles
+// a batch (a list's Fill events come from update) is the next batch: keep
+// going until the app has none left, a few rounds at most.
+@(private)
+web_app_events :: proc(ui: ^UI) {
+	for _ in 0 ..< 8 {
+		if len(ui.events) == 0 do break
+		ui.app_handle(ui, ui.app, take_batch(ui))
+		clear(&ui.batch)
+		update(ui)
 	}
 }
 
