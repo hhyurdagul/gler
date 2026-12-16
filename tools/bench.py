@@ -76,9 +76,12 @@ def startup_of(rows):
 
 
 def summarize(rows):
-    """Per scenario: the counters, gauges and average µs per stage of one run."""
+    """Per scenario: the counters, gauges and average µs per stage of one run.
+    A scenario name used twice is an error (the second would hide the first)."""
     out = {}
     for scenario, p in rows:
+        if scenario in out:
+            sys.exit(f'bench: scenario {scenario} comes twice: each needs a name of its own')
         c = dict(p['counters'])
         c['updates'] = p['stages']['update']['calls']
         c['px_per_frame'] = c['drawn_px'] // c['presented'] if c['presented'] else 0

@@ -117,6 +117,7 @@ $(BUILD)/bench/scale $(BUILD)/bench/doc: $(BUILD)/bench/%: FORCE
 # `make budget-update` writes what was measured, with headroom, as the new
 # budgets: review the diff. The builds run side by side (-j).
 budget:
+	python3 tools/budget_test.py
 	$(MAKE) -j release web bench-app
 	python3 tools/budget.py
 

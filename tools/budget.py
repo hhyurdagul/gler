@@ -37,6 +37,10 @@ TIME_SLACK = 3.0     # times are only checked on demand, on a known machine
 RUNS = 3             # bench runs per check; times are the minimum
 # Reported as room to tighten when a measurement is this far under budget.
 TIGHTEN = 0.99
+# Measured but not gated: savings (partial and skipped frames), and a ratio
+# (px per frame: dropping a cheap frame raises it while the total falls; the
+# total, drawn_px, is gated).
+NOT_GATED = ('partial', 'skipped', 'px_per_frame')
 
 
 def machine():
@@ -72,6 +76,56 @@ def ceil(x, slack):
     return int(x * slack + 0.999)
 
 
+def check_bench(r, path, b, scenarios, scale, times=False):
+    """Checks one bench file's results against its budget `b`, both ways: a
+    measured scenario or metric with no budget, a budgeted one no longer
+    measured and another scale each fail, as anything past a budget does."""
+    if b.get('scale') != scale:
+        r.failed += 1
+        r.lines.append(f'SCALE  {path}: measured at scale {scale}, budgeted at {b.get("scale")} (--update takes it)')
+    want_all = b.get('scenarios', {})
+    for name in want_all:
+        if name not in scenarios:
+            r.failed += 1
+            r.lines.append(f'GONE   {path} scenario {name}: budgeted, not measured (--update drops it)')
+    for name, s in scenarios.items():
+        want = want_all.get(name)
+        if want is None:
+            r.failed += 1
+            r.lines.append(f'NEW    {path} scenario {name}: no budget (--update adds it)')
+            continue
+        for group in ('counters', 'gauges'):
+            for k in want.get(group, {}):
+                if k not in s[group] and k not in NOT_GATED:
+                    r.failed += 1
+                    r.lines.append(f'GONE   {path} {name} {k}: budgeted, not measured')
+            for k, v in s[group].items():
+                if k in NOT_GATED:
+                    continue
+                if k not in want.get(group, {}):
+                    r.failed += 1
+                    r.lines.append(f'NEW    {path} {name} {k}: {v:,} has no budget (--update adds it)')
+                    continue
+                r.check(f'{path} {name} {k}', v, want[group][k])
+        if times:
+            for stage, us in s['us'].items():
+                r.check(f'{path} {name} {stage} µs', us, want.get('us', {}).get(stage, 0), slack=TIME_SLACK)
+
+
+def new_machine(budgets, here):
+    """A section for machine `here`, which has none: the files and bench apps
+    of another machine's section (the same builds), with no limits yet, for
+    --update to measure. None when no other machine has one."""
+    for name, section in sorted(budgets.items()):
+        if name in ('web', here):
+            continue
+        return {
+            'files': {path: {} for path in section.get('files', {})},
+            'bench': {path: {'app': b['app']} for path, b in section.get('bench', {}).items()},
+        }
+    return None
+
+
 def changes(what, old, new, unit=''):
     """Prints how the budgets `new` differ from `old` (one line each), so the
     cost or saving of a change can go into its commit message."""
@@ -98,8 +152,13 @@ def main():
         with open(args.budgets, encoding='utf-8') as f:
             budgets = json.load(f)
     here = machine()
-    if here not in budgets and not args.update:
-        sys.exit(f'budget: {args.budgets} has no "{here}" section (run with --update on this machine to start one)')
+    if here not in budgets:
+        if not args.update:
+            sys.exit(f'budget: {args.budgets} has no "{here}" section (run with --update on this machine to start one)')
+        section = new_machine(budgets, here)
+        if section is None:
+            sys.exit(f'budget: {args.budgets} has no machine section to take the files and bench apps from; write one for "{here}" by hand')
+        budgets[here] = section
     r = Report()
 
     for section, web in (('web', True), (here, False)):
@@ -123,6 +182,9 @@ def main():
             b['peak_kib'] = ceil(peak, MEMORY_SLACK)
             b['scale'] = scale
             b['startup_us'] = {k: round(v * TIME_SLACK, 1) for k, v in start.items() if v}
+            for name in b.get('scenarios', {}):
+                if name not in scenarios:
+                    print(f'gone     {path} scenario {name}')
             for name, s in scenarios.items():
                 old = b.get('scenarios', {}).get(name, {})
                 for group in ('counters', 'gauges'):
@@ -138,21 +200,7 @@ def main():
             for k, v in start.items():
                 if v:
                     r.check(f'{path} startup {k} µs', v, b.get('startup_us', {}).get(k, 0), slack=TIME_SLACK)
-        for name, s in scenarios.items():
-            want = b['scenarios'].get(name)
-            if want is None:
-                r.failed += 1
-                r.lines.append(f'NEW    {path} scenario {name}: no budget (--update adds it)')
-                continue
-            for group in ('counters', 'gauges'):
-                for k, v in s[group].items():
-                    # Partial and skipped frames are savings, not costs.
-                    if k in ('partial', 'skipped'):
-                        continue
-                    r.check(f'{path} {name} {k}', v, want[group].get(k, 0))
-            if args.times:
-                for stage, us in s['us'].items():
-                    r.check(f'{path} {name} {stage} µs', us, want['us'].get(stage, 0), slack=TIME_SLACK)
+        check_bench(r, path, b, scenarios, scale, args.times)
 
     if args.update:
         with open(args.budgets, 'w', encoding='utf-8') as f:
