@@ -207,6 +207,9 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 	case i == ui.root:             a.name = ui.config.title
 	case is_field(n.kind):         a.name = n.placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  a.name = a11y_shown_text(ui, i) // as a button's: its content's text
+	// The tab list is what assistive technology moves through: the tabs'
+	// label (`tabs(label = ...)`, set_label on the tabs) names it.
+	case n.kind == .Tab_List && n.parent != 0 && ui.nodes[n.parent].kind == .Tabs: a.name = ui.nodes[n.parent].label
 	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
 	case:                          a.name = strings.trim_space(field_text(ui, i))
 	}

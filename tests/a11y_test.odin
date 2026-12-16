@@ -287,6 +287,10 @@ a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
 	testing.expect_value(t, acc(tree, size).description, "Pick one")
 	testing.expect_value(t, sk.tooltip(ui, tabs), "Switch")
 	testing.expect_value(t, acc(tree, tabs).name, "Sections")
+	// ...and the tab list, the role assistive technology moves through.
+	list := sk.children(ui, tabs)[0]
+	testing.expect_value(t, acc(tree, list).role, sk.Role.Tab_List)
+	testing.expect_value(t, acc(tree, list).name, "Sections")
 	testing.expect(t, sk.is_disabled(ui, tabs))
 	sk.set_selected(ui, tabs, 0)
 	testing.expect_value(t, sk.click(ui, sk.children(ui, sk.children(ui, tabs)[0])[1]), sk.Click_Result.Disabled)
