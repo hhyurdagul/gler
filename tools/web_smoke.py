@@ -21,7 +21,9 @@ Last, the todo app runs in a page that hosts a native <input> beside a
 smaller canvas (`host`): with the input focused, Skald relaying out (the
 canvas resized) must not take the focus, and typing goes to the input; a
 press on blank page and then back on Skald's focused field (its caret
-unchanged) must give the typing back to the field.
+unchanged) must give the typing back to the field; `quit` must end the
+app with nothing else waking the page, refuse commands after, and leave the
+page's paste and resizing without errors.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -138,6 +140,8 @@ window.__probe = (async () => {
 HOST_PAGE = '''<style>#skald { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
 <input id="host" aria-label="host input">
 <script>
+window.__errors = [];
+window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
 window.__ready = (async () => {
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 	for (let i = 0; i < 600 && !(window.skald && window.skald.run) && !document.getElementById("error"); i++) await sleep(50);
@@ -239,6 +243,20 @@ def run_host(chromium, profile, url):
         if not re.search(r'#entry "z"', tree):
             line = next((l for l in tree.splitlines() if '#entry' in l), '')
             return f'typing after a press back on the field did not reach it: {line.strip()}'
+        # `quit` on an idle page ends the app without anything else waking
+        # it; no command runs after; the page's paste and the canvas's
+        # resizing reach no module.
+        evaluate('window.skald.run("quit")')
+        time.sleep(0.5)
+        after = evaluate('(() => { try { window.skald.run("tree"); return "ran"; } catch (e) { return String(e.message); } })()')
+        if after != 'skald: no app is running':
+            return f'after quit, a command got: {after}'
+        evaluate('document.getElementById("host").blur(); document.body.dispatchEvent(new ClipboardEvent("paste", { clipboardData: new DataTransfer(), bubbles: true }))')
+        evaluate('document.getElementById("skald").style.setProperty("width", "500px", "important")')
+        time.sleep(0.3)
+        errors = evaluate('window.__errors')
+        if errors:
+            return f'errors after quit: {errors}'
         return ''
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'

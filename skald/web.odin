@@ -719,7 +719,10 @@ skald_frame :: proc "c" () -> f64 {
 @(private)
 web_next_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
-	if len(ui.events) > 0 || len(ui.pending) > 0 || run_ready(ui) do return 0
+	// A quit (the `quit` command, request_quit) is carried out by the next
+	// frame (skald_frame): it comes at once, not with whatever wakes the
+	// page next.
+	if ui.quit || len(ui.events) > 0 || len(ui.pending) > 0 || run_ready(ui) do return 0
 	drawing := w.open && (w.backend == .Cpu || w.gpu.ready)
 	if drawing && (w.presented_frame != ui.frame || w.needs_redraw) do return 0 // (a present that failed)
 	next := caret_next_blink(ui)
@@ -821,7 +824,9 @@ when SKALD_TOOLING {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		ui := web_ui
 		line, ok := bridge_text(n)
-		if ui == nil || !ok do return 0
+		// After `quit` no command runs, though the frame that ends the app
+		// has not come yet ("no app is running").
+		if ui == nil || !ok || ui.quit do return 0
 		web_dispatch(ui)
 		frame := ui.frame
 		reply, deferred := execute(ui, line, FROM_BRIDGE)

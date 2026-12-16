@@ -675,7 +675,7 @@ async function runSkald(wasm, options = {}) {
 
 	// The system clipboard reaches the page only through paste events.
 	document.addEventListener("paste", (e) => {
-		if (!ours(e.target)) return; // the page's own input
+		if (!exports || !ours(e.target)) return; // the app quit; the page's own input
 		e.preventDefault();
 		flush();
 		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
@@ -696,7 +696,7 @@ async function runSkald(wasm, options = {}) {
 	}
 	function onRatio() {
 		watchRatio();
-		exports.skald_resized();
+		exports?.skald_resized(); // (not once the app quit)
 	}
 	watchRatio();
 
@@ -707,12 +707,14 @@ async function runSkald(wasm, options = {}) {
 	// setting the value) give the field the textarea's text and caret
 	// (Skald replaces only the part that differs). After each, the textarea
 	// goes back to what Skald has (the exports bring the mirror up to date).
+	// (None of them reach the module once the app quit: `exports` is null.)
 	ime.addEventListener("compositionstart", () => {
 		composing = true;
 		compositionStart = ime.selectionStart;
-		exports.skald_compose_start(); // its commit goes to this field only
+		exports?.skald_compose_start(); // its commit goes to this field only
 	});
 	ime.addEventListener("compositionupdate", (e) => {
+		if (!exports) return;
 		const text = e.data ?? "";
 		// The IME's cursor in the composition, as a UTF-8 byte offset.
 		const at = Math.max(0, Math.min(ime.selectionEnd - compositionStart, text.length));
@@ -720,6 +722,7 @@ async function runSkald(wasm, options = {}) {
 	});
 	ime.addEventListener("compositionend", (e) => {
 		composing = false;
+		if (!exports) return;
 		flush();
 		// Into the field the composition began in, if it kept focus.
 		exports.skald_commit(put(e.data ?? ""));
@@ -730,7 +733,7 @@ async function runSkald(wasm, options = {}) {
 		else if (ime.parentNode !== mirror) mirror.appendChild(ime);
 	});
 	ime.addEventListener("input", (e) => {
-		if (composing || e.isComposing || !field) return;
+		if (composing || e.isComposing || !field || !exports) return;
 		flush();
 		if (e.inputType === "insertText") {
 			if (e.data) exports.skald_text(put(e.data));
@@ -745,7 +748,7 @@ async function runSkald(wasm, options = {}) {
 	// element activates its node, or focuses it if it does not take that:
 	// the nearest node up the tree that takes either.
 	mirror.addEventListener("click", (e) => {
-		if (e.target === ime) return;
+		if (e.target === ime || !exports) return;
 		flush();
 		for (let el = e.target; el && el !== mirror; el = el.parentElement) {
 			const n = el.skald;
@@ -755,14 +758,14 @@ async function runSkald(wasm, options = {}) {
 	// Focus moving into an element (not by Skald, see moveFocus) focuses its
 	// node.
 	mirror.addEventListener("focusin", (e) => {
-		if (applying || e.target === ime) return;
+		if (applying || e.target === ime || !exports) return;
 		const n = e.target.skald;
 		if (n && n !== focused) exports.skald_a11y_do(n.i, n.g, FOCUS);
 	});
 	// A slider's value set on its <input type=range>; it shows Skald's after.
 	mirror.addEventListener("input", (e) => {
 		const n = e.target.skald;
-		if (n?.role !== SLIDER) return;
+		if (n?.role !== SLIDER || !exports) return;
 		flush();
 		exports.skald_a11y_set_value(n.i, n.g, e.target.valueAsNumber);
 		e.target.value = n.now;
