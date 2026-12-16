@@ -17,6 +17,11 @@ must draw a frame, and must then run no frames for 2 idle seconds (the page
 draws on demand), but for its caret's blinks where a field has the focus.
 On the CPU (and after the losses) the canvas must show exactly what a
 `screenshot` renders.
+Last, the todo app runs in a page that hosts a native <input> beside a
+smaller canvas (`host`): with the input focused, Skald relaying out (the
+canvas resized) must not take the focus, and typing goes to the input; a
+press on blank page and then back on Skald's focused field (its caret
+unchanged) must give the typing back to the field.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -129,6 +134,20 @@ window.__probe = (async () => {
 </script></body>'''
 
 
+# The host page: the canvas smaller than the window, a native input beside it.
+HOST_PAGE = '''<style>#skald { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
+<input id="host" aria-label="host input">
+<script>
+window.__ready = (async () => {
+	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+	for (let i = 0; i < 600 && !(window.skald && window.skald.run) && !document.getElementById("error"); i++) await sleep(50);
+	if (document.getElementById("error")) return "PAGE ERROR " + document.getElementById("error").textContent;
+	for (let i = 0; i < 200 && window.skald.run("perf").perf.counters.presented === 0; i++) await sleep(50);
+	return "ready";
+})();
+</script></body>'''
+
+
 def main():
     web = sys.argv[1] if len(sys.argv) > 1 else 'build/web'
     chromium = os.environ.get('CHROMIUM') or shutil.which('chromium') or shutil.which('chromium-browser')
@@ -153,9 +172,78 @@ def main():
                 problem, stats = check(app, variant, replies)
                 print(f'{app:<8} {variant}  {"ok" if not problem else "FAILED: " + problem}  {stats}')
                 failed += bool(problem)
+        probe = 'probe-host.html'
+        with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
+            f.write(index.replace('</body>', HOST_PAGE))
+        try:
+            problem = run_host(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app=todo&gpu=off')
+        finally:
+            os.remove(os.path.join(web, probe))
+        print(f'{"todo":<8} host  {"ok" if not problem else "FAILED: " + problem}')
+        failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS)} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 1} runs failed')
+
+
+def run_host(chromium, profile, url):
+    """The todo app in a page with its own input (HOST_PAGE): returns what
+    went wrong, "" when nothing did."""
+    env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
+    args = [chromium, '--headless=new', '--no-sandbox', '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
+    browser = Devtools(args, env)
+    try:
+        target = browser.send('Target.createTarget', {'url': url})['targetId']
+        session = browser.send('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+        evaluate = lambda expression: browser.send('Runtime.evaluate', {'expression': expression, 'awaitPromise': True, 'returnByValue': True},
+                                                   session).get('result', {}).get('value')
+        click = lambda x, y: [browser.send('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1}, session)
+                              for kind in ('mouseMoved', 'mousePressed', 'mouseReleased')]
+        deadline = time.monotonic() + 120
+        ready = None
+        while ready is None and time.monotonic() < deadline:
+            ready = evaluate('window.__ready')
+            if not isinstance(ready, str):
+                ready = None
+                time.sleep(0.1)
+        if ready != 'ready':
+            return ready or 'the page never got ready'
+        if evaluate('document.activeElement && document.activeElement.tagName') != 'TEXTAREA':
+            return 'at load, the focused #entry does not have the IME textarea focused'
+        # The host's input takes focus; Skald lays out again (its canvas
+        # resized), which moves the textarea: it must not take the focus.
+        evaluate('document.getElementById("host").focus()')
+        evaluate('document.getElementById("skald").style.setProperty("width", "560px", "important")')
+        time.sleep(0.5)
+        if evaluate('document.activeElement && document.activeElement.id') != 'host':
+            return f'a relayout took the focus from the host input (to {evaluate("document.activeElement && document.activeElement.tagName")})'
+        browser.send('Input.insertText', {'text': 'h'}, session)
+        time.sleep(0.2)
+        if evaluate('document.getElementById("host").value') != 'h':
+            return 'typing did not reach the focused host input'
+        # Blank page, then back on the field at its unchanged caret.
+        click(800, 100)
+        time.sleep(0.2)
+        if not evaluate('document.activeElement === document.body'):
+            return 'a press on blank page left the focus on ' + str(evaluate('document.activeElement && document.activeElement.tagName'))
+        tree = evaluate('window.skald.run("tree").tree') or ''
+        at = re.search(r'#entry\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree)
+        if not at:
+            return 'no #entry in the tree'
+        x, y, w, h = map(int, at.groups())
+        click(x + w - 4, y + h / 2)
+        time.sleep(0.2)
+        browser.send('Input.insertText', {'text': 'z'}, session)
+        time.sleep(0.3)
+        tree = evaluate('window.skald.run("tree").tree') or ''
+        if not re.search(r'#entry "z"', tree):
+            line = next((l for l in tree.splitlines() if '#entry' in l), '')
+            return f'typing after a press back on the field did not reach it: {line.strip()}'
+        return ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        browser.close()
 
 
 def run(chromium, profile, url, press):

@@ -127,15 +127,17 @@ async function runSkald(wasm, options = {}) {
 	// A press on the canvas is Skald's, so DOM focus must follow: the canvas's
 	// mousedown is default-prevented (no focus change, no text selection),
 	// which would leave it on the page's input, still taking the keys.
-	// Focus goes to the IME textarea while a field is focused, else nowhere.
+	// Focus goes to the IME textarea while a field is focused, else nowhere:
+	// also when it was nowhere (on <body>, after a press on blank page), as a
+	// press back on an unchanged caret changes nothing that would move it
+	// (skald_ime runs on changes), and keys that type go to the textarea.
 	let imeActive = false; // a field is focused (skald_ime)
 	document.addEventListener("pointerdown", (e) => {
 		engaged = inside(e.target);
+		if (e.target !== canvas) return;
 		const a = document.activeElement;
-		if (e.target === canvas && a && a !== document.body && !mirror.contains(a)) {
-			a.blur();
-			if (imeActive) ime.focus({ preventScroll: true });
-		}
+		if (a && a !== document.body && a !== ime && !mirror.contains(a)) a.blur();
+		if (imeActive && document.activeElement !== ime) ime.focus({ preventScroll: true });
 	}, true);
 	document.addEventListener("focusin", (e) => { engaged = inside(e.target); }, true);
 	// The last keydown's verdict, read by Skald's own handler (skald_key_ours)
@@ -587,7 +589,10 @@ async function runSkald(wasm, options = {}) {
 					return;
 				}
 				Object.assign(ime.style, { left: `${x + caret}px`, top: `${y}px`, height: `${h}px`, fontSize: `${Math.max(h * 0.8, 1)}px` });
-				if (document.activeElement !== ime) ime.focus({ preventScroll: true });
+				// Placing it is not a claim on focus: while the page's own
+				// elements have the user (a host input took focus), the
+				// textarea waits for the next press on the canvas.
+				if (engaged && document.activeElement !== ime) ime.focus({ preventScroll: true });
 			},
 			skald_a11y: apply,
 			// The app opens its window on the canvas with this id: the mirror
