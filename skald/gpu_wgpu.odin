@@ -423,9 +423,18 @@ gpu_rebind :: proc(g: ^Gpu) {
 // atlas holding nothing. Returns whether the texture was replaced (the bind
 // groups 0 then need `gpu_rebind`).
 @(private)
-gpu_atlas_fit :: proc(g: ^Gpu, t: ^Gpu_Atlas_Texture, format: wgpu.TextureFormat, rows: u32) -> bool {
-	if t.texture != nil && rows <= t.rows do return false
+gpu_atlas_fit :: proc(g: ^Gpu, t: ^Gpu_Atlas_Texture, format: wgpu.TextureFormat, needed: u32, was_reset := false) -> bool {
+	rows := needed
+	// After a reset everything in the atlas is uploaded again: a texture
+	// more than twice as tall as that needs is made again, smaller (no
+	// copy), so a frame of big glyphs or images does not keep its memory.
+	shrink := was_reset && t.texture != nil && max(rows, ATLAS_MIN_ROWS) * 2 < t.rows
+	if t.texture != nil && rows <= t.rows && !shrink do return false
 	old := t^
+	if shrink {
+		old.rows = 0 // nothing to copy
+		rows = max(rows, ATLAS_MIN_ROWS)
+	}
 	size := wgpu.Extent3D{ATLAS_SIZE, rows, 1} if rows > 0 else {1, 1, 1}
 	t.texture = wgpu.DeviceCreateTexture(g.device, &{
 		usage = {.TextureBinding, .CopyDst, .CopySrc},
@@ -623,8 +632,9 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 		for r in f.damage.rects[:f.damage.count] do g.stats.drawn_px += int(r.w) * int(r.h)
 	}
 	// The atlases' textures grow to hold the new slots (keeping the others).
-	rebind := gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, atlas_rows(&g.atlas))
-	rebind |= gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, atlas_rows(&g.images))
+	rebind := gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, atlas_rows(&g.atlas), g.atlas.was_reset)
+	rebind |= gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, atlas_rows(&g.images), g.images.was_reset)
+	g.atlas.was_reset, g.images.was_reset = false, false
 	for r in atlas_regions(f.uploads[:], u8) {
 		wgpu.QueueWriteTexture(
 			g.queue,

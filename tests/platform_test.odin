@@ -102,3 +102,31 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 		log.warn("platform_gpu_device_lost_draws_again: this wgpu-native aborts on a loss at submit (not the flake's); that case did NOT run")
 	}
 }
+
+// After the atlases start over (the glyph cache freed masks), a texture
+// much taller than what is drawn now is made again smaller: a frame of big
+// glyphs once does not keep its GPU memory.
+@(test)
+gpu_atlas_shrinks_after_a_reset :: proc(t: ^testing.T) {
+	ui := new_ui(`#t { font-size: 160px } #t.small { font-size: 12px }`, {1200, 900})
+	defer sk.destroy(ui)
+	text := sk.mount(ui, sk.text("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", id = "t"))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	c, ok := sk.render_gpu(ui, session = &s)
+	raster.destroy_canvas(&c)
+	if !ok {
+		no_gpu(t, "gpu_atlas_shrinks_after_a_reset")
+		return
+	}
+	big := s.gpu.atlas_texture.rows
+	testing.expectf(t, big >= 512, "big glyphs take %d rows", big)
+	sk.set_class(ui, text, "small", true)
+	ui.fonts.atlas_epoch += 1 // as when the glyph cache frees masks
+	c, ok = sk.render_gpu(ui, session = &s)
+	raster.destroy_canvas(&c)
+	testing.expect(t, ok)
+	testing.expectf(t, s.gpu.atlas_texture.rows < big / 2, "after the reset the atlas keeps %d rows (it had %d)", s.gpu.atlas_texture.rows, big)
+	// And still draws what the CPU draws.
+	testing.expect(t, expect_cpu_pixels(t, ui, &s, "after the shrink"))
+}

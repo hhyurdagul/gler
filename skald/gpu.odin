@@ -197,12 +197,14 @@ Image_Upload :: struct {
 Glyph_Atlas :: struct {
 	x, y, row_h: i32,
 	slots:       map[u64][2]i32,
+	was_reset:   bool, // emptied since its texture was last fitted: what it held is uploaded again, so the texture may shrink
 }
 
 @(private)
 atlas_reset :: proc(a: ^Glyph_Atlas) {
 	a.x, a.y, a.row_h = 0, 0, 0
 	clear(&a.slots)
+	a.was_reset = true
 }
 
 @(private)
