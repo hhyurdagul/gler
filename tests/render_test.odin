@@ -313,14 +313,15 @@ render_gpu_atlas_grows_keeping_its_masks :: proc(t: ^testing.T) {
 
 // Glyph masks that do not fit the 2048² atlas are left out of the GPU frame
 // (the CPU draws them), the rest of the frame is still drawn and submitted.
-// 26 distinct glyphs at 800px (all of them painted: one line, though cut by
-// the window) need more than one atlas: the frame must end
+// 62 distinct glyphs at 600px (all of them painted: lines of a few
+// letters, the last cut by the window, in view across: paint leaves out
+// glyphs beside the view) need more than one atlas: the frame must end
 // well-formed, with the glyphs that fit drawn. Skipped without an adapter.
 @(test)
 render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
-	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 800px; line-height: 1; white-space: nowrap }`, {500, 400})
+	ui := new_ui(`:root { background: #fff; color: #000 } #t { font-size: 600px; line-height: 1 }`, {3000, 2600})
 	defer sk.destroy(ui)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("ABCDEFGHIJKLMNOPQRSTUVWXYZ", id = "t")}))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("ABCDE FGHIJ KLMNO PQRST UVWXY Zabcd efghi jklmn opqrs tuvwx yz012 34567 89", id = "t")}))
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
 	testing.expect(t, ui.fonts.glyph_bytes > sk.ATLAS_SIZE * sk.ATLAS_SIZE, "the masks need more than one atlas")

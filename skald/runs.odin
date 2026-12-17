@@ -372,9 +372,9 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 			op := opacity * (1 if own else s.opacity)
 			decos := text_decorations(ui, i, s)
 			if !own_only do paint_text_shadows(ui, s, r.face, grun, decos, p.str, x0 * scale, x1 * scale, baseline, scale, op, out)
-			if len(decos) > 0 && !own_only do paint_decorations(face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
+			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
 			paint_line(ui, r.face, size, p.str, x0 * scale, baseline, color.? or_else s.color, op, out, grun)
-			if len(decos) > 0 && !own_only do paint_decorations(face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, true, out)
+			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, true, out)
 		}
 	}
 }

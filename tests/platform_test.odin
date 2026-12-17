@@ -110,7 +110,7 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 gpu_atlas_shrinks_after_a_reset :: proc(t: ^testing.T) {
 	ui := new_ui(`#t { font-size: 160px } #t.small { font-size: 12px }`, {1200, 900})
 	defer sk.destroy(ui)
-	text := sk.mount(ui, sk.text("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789", id = "t"))
+	text := sk.mount(ui, sk.text("ABCDEFG HIJKLMN OPQRSTU VWXYZab cdefghi jklmnop qrstuvw xyz0123 456789", id = "t"))
 	s: sk.Gpu_Session
 	defer sk.end_gpu_session(&s)
 	c, ok := sk.render_gpu(ui, session = &s)

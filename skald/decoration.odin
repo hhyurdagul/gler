@@ -33,8 +33,12 @@ slice_one :: proc(d: ^Decoration) -> []Decoration {
 // centered on the font's strikeout position and an overline's bottom
 // touches the text's top (the ascent, in whole pixels).
 @(private)
-paint_decorations :: proc(face: ^Font_Face, s: ^Style, decos: []Decoration, x0, x1, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd) {
+paint_decorations :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, decos: []Decoration, x0, x1, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd) {
 	if x1 <= x0 do return
+	// Dots, dashes and a wave's columns are drawn where they show only.
+	view, shown := paint_visible(ui)
+	if !shown do return
+	vis := [2]f32{view.x - 1, view.x + view.w + 1}
 	units := face.em_scale * s.font_size * scale // physical px per font unit
 	snapped := math.round(baseline) // a fractional text-shadow offset
 	for d in decos {
@@ -55,14 +59,16 @@ paint_decorations :: proc(face: ^Font_Face, s: ^Style, decos: []Decoration, x0, 
 			case .Line_Through: top = math.ceil(snapped - metric[0] * units - t / 2)
 			case .Overline:     top = snapped - math.round(face.ascent * units) - drawn
 			}
-			paint_stroke(d.style, x0, x1, top, drawn, d.color, opacity, out)
+			paint_stroke(d.style, x0, x1, top, drawn, d.color, opacity, out, vis)
 		}
 	}
 }
 
-// One decoration line of thickness `t` whose top is at `y`.
+// One decoration line of thickness `t` whose top is at `y`; the parts of a
+// dotted, dashed or wavy one outside `vis` (an x range: what shows) are
+// left out, the pattern still counted from x0.
 @(private)
-paint_stroke :: proc(style: Decoration_Style, x0, x1, y, t: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
+paint_stroke :: proc(style: Decoration_Style, x0, x1, y, t: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, vis := [2]f32{-max(f32), max(f32)}) {
 	bar :: proc(out: ^[dynamic]Draw_Cmd, r: Rect, radius: f32, color: Color, opacity: f32) {
 		append(out, Draw_Rect{rect = r, radii = radius, fill = color, opacity = opacity})
 	}
@@ -74,15 +80,17 @@ paint_stroke :: proc(style: Decoration_Style, x0, x1, y, t: f32, color: Color, o
 		bar(out, {x0, y + 2 * t, x1 - x0, t}, 0, color, opacity)
 	case .Dotted:
 		// Round dots one thickness wide, one apart.
-		for x := x0; x + t <= x1 + 0.5; x += 2 * t do bar(out, {x, y, t, t}, t / 2, color, opacity)
+		first := x0 + max(0, math.floor((vis[0] - x0) / (2 * t)) - 1) * 2 * t
+		for x := first; x + t <= x1 + 0.5 && x < vis[1]; x += 2 * t do bar(out, {x, y, t, t}, t / 2, color, opacity)
 	case .Dashed:
 		dash, gap := 3 * t, 2 * t
-		for x := x0; x < x1; x += dash + gap do bar(out, {x, y, min(dash, x1 - x), t}, 0, color, opacity)
+		first := x0 + max(0, math.floor((vis[0] - x0) / (dash + gap)) - 1) * (dash + gap)
+		for x := first; x < x1 && x < vis[1]; x += dash + gap do bar(out, {x, y, min(dash, x1 - x), t}, 0, color, opacity)
 	case .Wavy:
 		// A sine wave, one pixel column at a time.
 		amp := max(1, t)
 		period := 6 * max(1, t) + 2
-		for x := math.floor(x0); x < x1; x += 1 {
+		for x := max(math.floor(x0), math.floor(vis[0])); x < x1 && x < vis[1]; x += 1 {
 			dy := amp * math.sin(2 * f32(math.PI) * (x - x0) / period)
 			bar(out, {x, y + amp + dy, 1, t}, 0, color, opacity)
 		}

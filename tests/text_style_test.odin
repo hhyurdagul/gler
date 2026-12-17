@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -141,4 +142,18 @@ text_style_values_are_validated :: proc(t: ^testing.T) {
 @(private = "file")
 sk_rule :: proc(decl: string) -> string {
 	return fmt.tprintf("#x {{ %s }}", decl)
+}
+
+// A wavy underline under a line far wider than the window draws only the
+// columns that show (each is a rect): not one per pixel of the whole line.
+@(test)
+wavy_underline_draws_what_shows :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = "perf frames on 1\n", commands_name = "w"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", `#t { white-space: pre; text-decoration: underline wavy #ff0000; font-size: 20px } #d { white-space: pre; text-decoration: underline dotted; font-size: 20px }`)
+	long := strings.repeat("a long line of text ", 200, context.temp_allocator) // about 30,000 px
+	sk.mount(ui, sk.col(children = {sk.text(long, id = "t"), sk.text(long, id = "d")}))
+	for sk.wait(ui) do clear(&ui.batch)
+	sk.update(ui)
+	testing.expectf(t, ui.perf.draw_cmds < 2000, "%d draw commands for two lines in a 300 px window", ui.perf.draw_cmds)
 }

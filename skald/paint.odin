@@ -792,9 +792,9 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		decos := text_decorations(ui, i, s)
 		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
 		paint_text_shadows(ui, s, face_index, run, decos, text, x0, x1, baseline, scale, opacity, out)
-		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, false, out)
+		if len(decos) > 0 do paint_decorations(ui, face, s, decos, x0, x1, baseline, scale, opacity, false, out)
 		paint_line(ui, face_index, size, text, x0, baseline, s.color, opacity, out, run)
-		if len(decos) > 0 do paint_decorations(face, s, decos, x0, x1, baseline, scale, opacity, true, out)
+		if len(decos) > 0 do paint_decorations(ui, face, s, decos, x0, x1, baseline, scale, opacity, true, out)
 		if selecting && recolor {
 			for sp in spans {
 				push_clip(out, ps, vclip(ui, snap(Rect{x0 + sp[0] * scale, top, (sp[1] - sp[0]) * scale, lh})))
@@ -1014,9 +1014,9 @@ paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale
 	decos := text_decorations(ui, i, ts)
 	x1 := x + line_width(ui, face, font_scale, text, run.opts)
 	paint_text_shadows(ui, ts, face_index, run, decos, text, x, x1, baseline, scale, op, out)
-	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, false, out)
+	if len(decos) > 0 do paint_decorations(ui, face, ts, decos, x, x1, baseline, scale, op, false, out)
 	paint_line(ui, face_index, size, text, x, baseline, ts.color, op, out, run)
-	if len(decos) > 0 do paint_decorations(face, ts, decos, x, x1, baseline, scale, op, true, out)
+	if len(decos) > 0 do paint_decorations(ui, face, ts, decos, x, x1, baseline, scale, op, true, out)
 }
 
 // An open dialog's ::backdrop: its background over the whole window.
@@ -1102,9 +1102,9 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
 			}
-			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
+			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
 			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, lrun)
-			if len(decos) > 0 do paint_decorations(face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
+			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
 		}
 	}
 }
@@ -1132,14 +1132,14 @@ paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, 
 			if t.color[3] > 0 do t.color = sh.color
 		}
 		mark := len(out)
-		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, false, out)
+		if len(tinted) > 0 do paint_decorations(ui, face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, false, out)
 		if f != nil {
 			vshift_cmds(f, out[mark:], d)
 			f.shift = d
 		}
 		paint_line(ui, face_index, s.font_size * scale, line, x0 + at.x, baseline + at.y, sh.color, opacity, out, run, sh.blur * scale / 2, shadow = true)
 		mark = len(out)
-		if len(tinted) > 0 do paint_decorations(face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, true, out)
+		if len(tinted) > 0 do paint_decorations(ui, face, s, tinted, x0 + at.x, x1 + at.x, baseline + at.y, scale, opacity, true, out)
 		if f != nil {
 			vshift_cmds(f, out[mark:], d)
 			f.shift = {}
@@ -1271,6 +1271,17 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		}
 		memo.drawn = ui.frame
 	}
+	// Glyphs wholly left or right of what shows are left out (a long line in
+	// a narrow view), with room for a glyph's ink past its pen and a blur.
+	// One left out keeps the long way in the memo (kind Other), so a wider
+	// view later draws it.
+	vis := [2]f32{-max(f32), max(f32)}
+	if f == nil {
+		if view, shown := paint_visible(ui); shown {
+			margin := 2 * size + 3 * blur + 4
+			vis = {view.x - margin, view.x + view.w + margin}
+		}
+	}
 	for g, gi in sh.glyphs {
 		if reuse {
 			m := &memo.glyphs[gi]
@@ -1278,6 +1289,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			case .Skip, .Empty:
 				continue
 			case .Mask:
+				if f32(m.x + m.w) < vis[0] || f32(m.x) > vis[1] do continue
 				append(out, Draw_Glyph{x = m.x, y = i32(raster.px_round(baseline - g.offset.y * font_scale)) + m.y0, w = m.w, h = m.h, alpha = m.alpha, color = color, opacity = opacity})
 				continue
 			case .Other: // drawn the long way below
@@ -1289,6 +1301,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
 		kept.kind = .Other
 		pen_x := x + (g.x + g.offset.x) * font_scale
+		if f == nil && (pen_x < vis[0] || pen_x > vis[1]) do continue
 		pen_y := baseline - g.offset.y * font_scale
 		gf := &ui.fonts.faces[g.face]
 		color_bitmap := !shadow && gf.kind == .Color_Bitmap
