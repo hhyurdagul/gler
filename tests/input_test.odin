@@ -790,3 +790,21 @@ word_moves_keep_combining_marks :: proc(t: ^testing.T) {
 	caret, _ = sk.selection(ui, field)
 	testing.expect_value(t, caret, len("cafe\u0301"))
 }
+
+// The IME's area follows the field's transform: where it shows, not where
+// layout put it.
+@(test)
+ime_area_follows_transforms :: proc(t: ^testing.T) {
+	ui := new_ui(`#f { width: 120px } #f.moved { transform: translate(100px, 60px) }`)
+	defer sk.destroy(ui)
+	field := sk.mount(ui, sk.input("abc", id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	sk.update(ui)
+	plain, active := sk.ime_area(ui)
+	testing.expect(t, active)
+	sk.set_class(ui, field, "moved", true)
+	sk.update(ui)
+	moved, _ := sk.ime_area(ui)
+	testing.expectf(t, moved[0] == plain[0] + 100 && moved[1] == plain[1] + 60, "%v moved by the transform is %v", plain, moved)
+	testing.expect_value(t, moved[4], plain[4]) // the caret at the same place in it
+}

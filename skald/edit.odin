@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import raster "raster"
 import "core:strings"
 import "core:unicode"
 import "core:unicode/utf8"
@@ -116,8 +117,10 @@ focused_input :: proc(ui: ^UI) -> u32 {
 // w, h) and the caret's x in it, window px; `active` false with no field
 // focused. A textarea gives the caret's line instead of its box; vertical
 // text gives the caret itself, its x 0 (the IME shows its candidates
-// after the caret, below the area).
-@(private)
+// after the caret, below the area). Through the field's CSS transforms: the
+// box of the area as it shows, the caret's x where it shows in it. Hosts
+// with a loop of their own read it after an update; Skald's platforms send
+// it to the IME on changes.
 ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	i := focused_input(ui)
 	if i == 0 do return
@@ -132,10 +135,17 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	} else {
 		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
 	}
+	m := full_xf(ui, i, 1)
 	if f, vertical := frame_of(ui, i, 1); vertical {
 		top := line.y if ui.nodes[i].kind == .Textarea else f.band0
 		r := vmap_rect(&f, {x, top, 1, f.lh})
+		if m != raster.IDENTITY do r = xf_bounds(m, r)
 		return {i32(r.x), i32(r.y), i32(r.w), i32(r.h), 0}, true
+	}
+	if m != raster.IDENTITY {
+		box := xf_bounds(m, line)
+		caret := to_screen(ui, i, {x, line.y + line.h / 2})
+		return {i32(box.x), i32(box.y), i32(box.w), i32(box.h), i32(clamp(caret.x - box.x, 0, box.w))}, true
 	}
 	return {i32(line.x), i32(line.y), i32(line.w), i32(line.h), i32(x - line.x)}, true
 }
