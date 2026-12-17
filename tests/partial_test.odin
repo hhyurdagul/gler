@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -68,6 +69,22 @@ wheel :: proc(ui: ^sk.UI, id: string, dy: f32) {
 
 @(private = "file")
 SCENES := []Scene {
+	{
+		// Over CULL_LINES lines: only those that show paint.
+		name = "long paragraph scrolled",
+		css = `:root { background: #fff } #s { height: 120px; overflow: auto; padding: 4px } #p { text-shadow: 1px 1px 2px #888 } #p.red { color: #c00 }`,
+		size = {200, 140},
+		build = proc(ui: ^sk.UI) {
+			sk.mount(ui, sk.col(id = "s", children = {sk.text(strings.repeat("Lines of a very long paragraph that wraps a lot. ", 120, context.temp_allocator), id = "p")}))
+		},
+		steps = {
+			{proc(ui: ^sk.UI) {wheel(ui, "s", 40)}, .Any},
+			{proc(ui: ^sk.UI) {wheel(ui, "s", 333)}, .Any},
+			{proc(ui: ^sk.UI) {wheel(ui, "s", -97)}, .Any},
+			{proc(ui: ^sk.UI) {toggle(ui, "p", "red")}, .Any},
+			{proc(ui: ^sk.UI) {wheel(ui, "s", 2000)}, .Any},
+		},
+	},
 	{
 		name = "opacity and scale animation",
 		css = `

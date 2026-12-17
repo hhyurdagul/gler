@@ -1028,6 +1028,10 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, r, {}, {}, bd.opacity, scale, out)
 }
 
+// Text nodes with more lines than this paint only the lines that show.
+@(private = "file")
+CULL_LINES :: 64
+
 // The node's laid-out lines (wrap.odin), in its text color. With
 // `text-overflow: ellipsis` on a clipping box, a line wider than the content
 // box ends in "…" instead, as does the last line line-clamp keeps.
@@ -1045,12 +1049,14 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	off := label_offset(ui, i)
 	left, room := c.x + off, c.w - off
 	runs := node_runs(ui, i)
-	// A textarea's lines wholly above or below what shows paint nothing that
-	// shows (its text scrolls inside its box): they are left out, with room
-	// for glyphs taller than the line box and for text shadows. Vertical
-	// text lays its lines out in a frame of its own.
+	// Lines wholly above or below what shows paint nothing that shows (a
+	// textarea's text scrolls inside its box; a long paragraph runs past the
+	// window): they are left out, with room for glyphs taller than the line
+	// box and for text shadows. Short paragraphs paint whole (whatever they
+	// leave out a frame later paints when they scroll). Vertical text lays
+	// its lines out in a frame of its own.
 	view, shown := paint_visible(ui)
-	cull := shown && ui.nodes[i].kind == .Textarea && !vertical_text(ui, i)
+	cull := shown && (ui.nodes[i].kind == .Textarea || len(lines) > CULL_LINES) && !vertical_text(ui, i)
 	reach := 2 * line_h + s.font_size
 	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
 	// All lines' shadows first: they paint under all of the text.
