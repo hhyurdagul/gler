@@ -488,10 +488,12 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 	runs := node_runs(ui, i)
 	if len(runs) == 0 do return 0
 	lines, line_h := text_lines(ui, i)
-	if line_h <= 0 || pos.y < lines[0].y do return 0
-	k := int(math.floor((pos.y - lines[0].y) / line_h))
-	if k >= len(lines) do return 0
-	l := lines[k]
+	if line_h <= 0 do return 0
+	// Stated so that a point that is not a number (a transform that
+	// flattens the box) hits no line.
+	dy := (pos.y - lines[0].y) / line_h
+	if !(dy >= 0 && dy < f32(len(lines))) do return 0
+	l := lines[int(dy)]
 	pieces, _ := run_pieces(ui, i, field_text(ui, i), l, runs)
 	_, above := run_line_box(ui, i)
 	for q in pieces {

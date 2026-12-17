@@ -473,11 +473,20 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 	}
 }
 
+// The properties that interpolate (ANIMATABLE) as a set, made once before
+// any UI runs (UIs on several threads read it).
+@(private)
+INTERPOLATES: Prop_Set
+
+@(private, init)
+interpolates_init :: proc "contextless" () {
+	for p in ANIMATABLE do INTERPOLATES.bits[u8(p) >> 6] |= 1 << (u64(p) & 63)
+}
+
 // Each property `kf` names, at `progress` through it, into `s`.
 @(private)
 apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compiled_Keyframes, progress: f32, timing: Timing, animated: ^Prop_Set) {
-	@(static) interpolates: Prop_Set
-	if interpolates == {} do for p in ANIMATABLE do prop_incl(&interpolates, p)
+	interpolates := INTERPOLATES
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
 	props: Prop_Set

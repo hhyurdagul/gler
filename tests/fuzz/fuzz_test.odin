@@ -507,7 +507,7 @@ fuzz_repro :: proc(t: ^testing.T) {
 	defer delete(data)
 	if !enter_work_dir(t) do return // after reading FILE, which may be relative
 	if strings.has_suffix(path, ".css") {
-		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "")
+		exercise(string(data), os.get_env("FUZZ_RICH", context.temp_allocator) != "", gpu = true)
 	} else if strings.has_suffix(path, ".ttf") {
 		exercise_font(data)
 	} else if strings.has_suffix(path, ".png") {
