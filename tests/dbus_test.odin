@@ -1178,3 +1178,75 @@ dbus_line_queries_follow_wrapping :: proc(t: ^testing.T) {
 		testing.expectf(t, start == want[k][0] && end == want[k][1], "call %d: %q [%d, %d), want [%d, %d)", k, s, start, end, want[k][0], want[k][1])
 	}
 }
+
+// Plays random bytes: whatever the app does with them (answers, ignores,
+// drops the connection), it must not crash.
+@(private = "file")
+fb_scenario_random :: proc(f: ^Fake) {
+	fb_send(f, f.bad)
+	f.closed = fb_wait_eof(f, 150)
+}
+
+// Calls to the app's objects, built valid and then mutated (bytes changed,
+// a body cut or grown, the byte order flipped): the app answers, ignores or
+// drops the connection, and never crashes; the UI goes on.
+@(test)
+dbus_random_messages_do_not_crash :: proc(t: ^testing.T) {
+	Rng :: struct {
+		s: u64,
+	}
+	next :: proc(r: ^Rng, n: int) -> int {
+		r.s ~= r.s << 13
+		r.s ~= r.s >> 7
+		r.s ~= r.s << 17
+		return int(r.s % u64(max(n, 1)))
+	}
+	PATHS := []string{FB_ROOT, "/org/a11y/atspi/accessible/2_0", "/org/a11y/atspi/accessible/3_0", "/org/a11y/atspi/accessible/9999_7", "/", "/org/a11y/atspi/accessible/x"}
+	INTERFACES := []string{"org.a11y.atspi.Accessible", "org.a11y.atspi.Text", "org.a11y.atspi.Action", "org.a11y.atspi.Component", "org.a11y.atspi.Value", "org.a11y.atspi.EditableText", "org.a11y.atspi.Selection", "org.freedesktop.DBus.Properties", "org.freedesktop.DBus.Introspectable", "", "x.y"}
+	MEMBERS := []string{"GetChildren", "GetChildAtIndex", "GetState", "GetRole", "GetText", "GetStringAtOffset", "GetTextAtOffset", "DoAction", "GetActions", "Get", "GetAll", "Set", "GetExtents", "SetTextContents", "InsertText", "GetCaretOffset", "SelectChild", "Introspect", "GetAttributes", "Nope"}
+	SIGS := []string{"", "s", "i", "ii", "iu", "ss", "ssv", "isi", "u", "a{sv}", "(i)", "v", "ay", "aai", "b", "d", "iiu", "g", "o"}
+	r := Rng{0x9e3779b97f4a7c15}
+	for round in 0 ..< 40 {
+		bad: [dynamic]u8
+		for _ in 0 ..< 1 + next(&r, 3) {
+			body := make([dynamic]u8, context.temp_allocator)
+			for _ in 0 ..< next(&r, 48) do append(&body, u8(next(&r, 256)) if next(&r, 3) == 0 else u8(next(&r, 4)))
+			msg := fb_build({
+				type = u8(1 + next(&r, 4)) if next(&r, 8) > 0 else u8(next(&r, 256)),
+				flags = u8(next(&r, 4)),
+				serial = u32(1 + next(&r, 1000)),
+				reply_serial = u32(next(&r, 3)),
+				path = PATHS[next(&r, len(PATHS))],
+				interface = INTERFACES[next(&r, len(INTERFACES))],
+				member = MEMBERS[next(&r, len(MEMBERS))],
+				destination = FB_APP_NAME,
+				sender = FB_REGISTRY,
+				signature = SIGS[next(&r, len(SIGS))],
+				body = body[:],
+			})
+			// Mutations: bytes changed (most in the header), the byte order
+			// flipped, the end cut.
+			for _ in 0 ..< next(&r, 4) {
+				at := next(&r, min(len(msg), 64)) if next(&r, 3) > 0 else next(&r, len(msg))
+				msg[at] = u8(next(&r, 256))
+			}
+			if next(&r, 6) == 0 do msg[0] = 'B'
+			if next(&r, 8) == 0 do resize(&msg, next(&r, len(msg)))
+			append(&bad, ..msg[:])
+			delete(msg)
+		}
+		f: Fake
+		f.bad = bad[:]
+		addr := fb_start(&f, fmt.tprintf("rnd%d", round), fb_scenario_random)
+		ui := fb_ui(addr)
+		finished := fb_pump(ui, &f, FB_STAGE_DONE)
+		for _ in 0 ..< 3 do _ = sk.wait(ui)
+		sk.update(ui)
+		alive := sk.find(ui, "hello") != {}
+		sk.destroy(ui)
+		fb_finish(&f)
+		delete(bad)
+		testing.expectf(t, finished && f.failure == "", "round %d: the scenario did not end (%s)", round, f.failure)
+		testing.expectf(t, alive, "round %d: the UI is not intact", round)
+	}
+}

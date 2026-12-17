@@ -203,7 +203,23 @@ render :: proc(ui: ^sk.UI) {
 	raster.destroy_canvas(&c)
 }
 
-exercise :: proc(css: string, rich: bool) {
+// Every so often a stylesheet's frames also go through the GPU renderer
+// (instances, passes, filters, the atlases), partial frames over whole ones
+// on one session, where a machine has an adapter (CI: Lavapipe).
+gpu_frames :: proc(ui: ^sk.UI) {
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	for _ in 0 ..< 2 {
+		c, ok := sk.render_gpu(ui, session = &s)
+		raster.destroy_canvas(&c)
+		if !ok do return
+		sk.pointer_move(ui, {120, 80})
+		sk.step_clock(ui, 50)
+		fill_now(ui)
+	}
+}
+
+exercise :: proc(css: string, rich: bool, gpu := false) {
 	ui := sk.create({size = {320, 240}, quiet = true, ignore_args = true, no_window = true})
 	defer sk.destroy(ui)
 	sk.add_stylesheet(ui, "fuzz.css", css)
@@ -231,6 +247,7 @@ exercise :: proc(css: string, rich: bool) {
 	sk.step_clock(ui, 700)
 	fill_now(ui)
 	render(ui)
+	if gpu do gpu_frames(ui)
 }
 
 // $TMPDIR/skald-fuzz: the workers' current directory, so commands that write
@@ -270,7 +287,7 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := gen_css(&r, &c, mode)
 		_ = os.write_entire_file(path, buf[:])
-		exercise(string(buf[:]), k % 4 == 3)
+		exercise(string(buf[:]), k % 4 == 3, gpu = n % 16 == 0)
 		delete(buf)
 		free_all(context.temp_allocator)
 		n += 1
