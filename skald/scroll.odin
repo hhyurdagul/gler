@@ -459,16 +459,33 @@ scroll_by :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
 scroll_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
 	cancel_smooth(ui, i) // the user takes over
 	sign := scroll_sign(ui, i)
+	// What an offset far out (a long list's, past 16.7M px) cannot hold of a
+	// small turn is kept for the next one (`scroll_rest`), so a touchpad's
+	// fractions still add up there.
+	rest := ui.scroll_rest[i] if ui.scroll_rest != nil else [2]f32{}
+	moved := false
 	for axis in 0 ..< 2 {
 		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
 		old := ui.nodes[i].scroll[axis]
-		next := clamp(old + delta[axis] * sign[axis], 0, ui.nodes[i].scroll_max[axis])
-		if next != old {
-			ui.nodes[i].scroll[axis] = next
-			taken[axis] = (next - old) * sign[axis]
+		limit := f64(ui.nodes[i].scroll_max[axis])
+		want := f64(old) + f64(rest[axis]) + f64(delta[axis] * sign[axis])
+		next := clamp(want, 0, limit)
+		stored := f32(next)
+		consumed := next - f64(old) - f64(rest[axis])
+		rest[axis] = f32(next - f64(stored)) if next > 0 && next < limit else 0
+		taken[axis] = f32(consumed) * sign[axis]
+		if stored != old {
+			ui.nodes[i].scroll[axis] = stored
+			moved = true
 		}
 	}
-	if taken != {} do scroll_moved(ui, i)
+	if rest != {} {
+		if ui.scroll_rest == nil do ui.scroll_rest = make(map[u32][2]f32, ui.allocator)
+		ui.scroll_rest[i] = rest
+	} else if ui.scroll_rest != nil {
+		delete_key(&ui.scroll_rest, i)
+	}
+	if moved do scroll_moved(ui, i)
 	return
 }
 

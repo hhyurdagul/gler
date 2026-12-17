@@ -183,6 +183,7 @@ UI :: struct {
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
+	scroll_rest:    map[u32][2]f32,   // what a scroll offset could not hold of the wheel turns (scroll_taking)
 	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)

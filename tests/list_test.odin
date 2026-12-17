@@ -277,3 +277,22 @@ stale_row_handle_after_refresh_reaches_no_other_row :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// Far down a long list (past what an f32 offset holds to the pixel) small
+// wheel turns still add up: what the offset cannot hold waits for the next.
+@(test)
+small_wheel_turns_add_up_far_down_a_long_list :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(1_000_000, 50, id = "log")) // 50M px
+	sk.update(ui)
+	fill_rows(ui)
+	sk.scroll_to(ui, log, {0, 40_000_000})
+	sk.update(ui)
+	fill_rows(ui)
+	start := sk.scroll_offset(ui, log).y
+	for _ in 0 ..< 16 do sk.pointer_wheel(ui, {150, 150}, {0, 0.5})
+	fill_rows(ui)
+	moved := sk.scroll_offset(ui, log).y - start
+	testing.expectf(t, moved >= 4 && moved <= 12, "16 turns of 0.5 px moved %v px", moved) // 8 px, in steps of what f32 holds there
+}

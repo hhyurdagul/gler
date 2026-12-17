@@ -652,6 +652,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	// An open dropdown's popup is one of its children: close it first, while
 	// the tree is whole, rather than when the focus leaves below.
 	if i == ui.open_dropdown do close_dropdown(ui)
+	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	c := ui.nodes[i].first_child
 	for c != 0 {
 		next := ui.nodes[c].next_sibling
