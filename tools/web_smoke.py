@@ -5,10 +5,9 @@ command answers. Then every app runs again drawing on the CPU (`?gpu=off`,
 the fallback for browsers without WebGPU), and once more on WebGPU with its
 device taken away until the window gives up on WebGPU
 (`window.skald.gpu(true)`, as a crashed GPU process does): after each loss
-it must draw again, on a new device or on the CPU, and end on the CPU.
-(Headless Chromium's SwiftShader devices also get lost by themselves soon
-after they draw, and its adapters can stop coming after a loss: those
-count too.) Exits non-zero when an app fails.
+but the last it must draw again on a new device, and after the last on the
+CPU. (Dawn runs on SwiftShader's Vulkan: through ANGLE its devices get lost
+by themselves soon after they draw.) Exits non-zero when an app fails.
 
 usage: web_smoke.py [WEB_DIR]   (default build/web, as `make web` leaves it)
 
@@ -122,7 +121,8 @@ async function probe() {
 	await sleep(2000);
 	// Frames drawn with WebGPU: a GPU run proves it drew on the GPU (not
 	// only on the CPU after a loss), a CPU run that it did not.
-	const stats = { presented: presented(), idle_frames: window.skald.frames - before, gpu_frames: window.skald.gpu().frames };
+	const g = window.skald.gpu();
+	const stats = { presented: presented(), idle_frames: window.skald.frames - before, gpu_frames: g.frames, gpu_losses: g.losses };
 	if (lost) Object.assign(stats, { lost, gpu: window.skald.gpu() });
 	if (cpu || lose) stats.canvas = await compare();
 	out.push("STATS " + JSON.stringify(stats));
@@ -304,7 +304,10 @@ def run(chromium, profile, url, press):
     # LD_LIBRARY_PATH (the dev shell's SDL3 and Vulkan) breaks Chromium's own
     # libraries; SwiftShader gives WebGPU without a GPU.
     env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
+    # Dawn on SwiftShader's Vulkan: through ANGLE (the default) its devices
+    # get lost by themselves soon after they draw, and new ones may not come.
     args = [chromium, '--headless=new', '--no-sandbox', '--enable-unsafe-webgpu', '--enable-unsafe-swiftshader',
+            '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader',
             '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
     browser = Devtools(args, env)
     try:
@@ -410,16 +413,20 @@ def check(app, variant, replies):
         return 'two clicks on #inc did not make #count "2"', stats
     if stats['presented'] == 0:
         return 'no frame was drawn', stats
-    # WebGPU drew in the GPU variants (SwiftShader's devices get lost by
-    # themselves later on: then the CPU goes on), never with ?gpu=off.
+    # WebGPU drew in the GPU variants, never with ?gpu=off.
     if (variant == 'cpu') != (stats.get('gpu_frames', 0) == 0):
         return f'{stats.get("gpu_frames")} frames drawn with WebGPU in the {variant} variant', stats
     if stats['idle_frames'] > (5 if app in BLINKING else 0):
         return f'{stats["idle_frames"]} frames in 2 idle s', stats
+    if variant == 'gpu' and stats.get('gpu_losses'):
+        return f'{stats["gpu_losses"]} devices lost by themselves', stats
     if variant == 'lost':
+        # Each loss but the last brings a new device that draws; the last
+        # makes the window draw on the CPU.
         lost, gpu = stats.get('lost'), stats.get('gpu') or {}
-        if 'nothing' in lost or gpu.get('backend') != 'cpu' or not 1 <= gpu.get('losses', 0) <= GPU_LOSSES_MAX:
-            return f'after each lost device the window drew on {lost} and ended {gpu}, not on the CPU after 1 to {GPU_LOSSES_MAX} losses', stats
+        want = ['gpu'] * (GPU_LOSSES_MAX - 1) + ['cpu']
+        if lost != want or gpu.get('backend') != 'cpu' or gpu.get('losses') != GPU_LOSSES_MAX:
+            return f'after each lost device the window drew on {lost} and ended {gpu}, not on {want}', stats
     if variant in ('cpu', 'lost') and stats['canvas'] != 'equal':
         return f'the canvas is not the screenshot: {stats["canvas"]}', stats
     if app in PRESS and not (pointer and '#count "4"' in (pointer[0] or {}).get('tree', '')):

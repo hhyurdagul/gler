@@ -159,10 +159,10 @@ the desktop process: that needs wgpu-native to report it). Tests destroy
 a session's device (`lose_gpu_device`) and check the next frame against the
 CPU (`tests/platform_test.odin`); `make web-smoke` takes the browser's
 device away until the window draws on the CPU (`window.skald.gpu(true)`),
-checking that each loss is followed by a frame. (Headless Chromium's
-SwiftShader devices get lost by themselves soon after they draw, and its
-adapters can stop coming after a loss: there the GPU variant ends on the
-CPU too.)
+checking that each loss but the last is followed by a frame on a new
+device, and the last by one on the CPU. (Headless Chromium runs Dawn on
+SwiftShader's Vulkan for it: through ANGLE its devices get lost by
+themselves soon after they draw, and new ones may not come.)
 
 ## Pipeline
 
