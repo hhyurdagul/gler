@@ -706,9 +706,12 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 
 // --- text helpers ---------------------------------------------------------------
 
+// A letter, digit or '_', or what continues the grapheme before it (a
+// combining mark, a joiner, a variation selector), so a word move or a
+// double click never ends inside a character ("e" + U+0301).
 @(private)
 is_word_rune :: proc(r: rune) -> bool {
-	return unicode.is_letter(r) || unicode.is_digit(r) || r == '_'
+	return unicode.is_letter(r) || unicode.is_digit(r) || r == '_' || unicode.is_combining(r) || r == 0x200D || r == 0x200C || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
 }
 
 @(private)

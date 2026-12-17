@@ -762,3 +762,31 @@ an_undisplayed_root_hits_nothing_inside :: proc(t: ^testing.T) {
 	testing.expect_value(t, hit, sk.root(ui))
 	testing.expect_value(t, sk.click(ui, b), sk.Click_Result.Hidden)
 }
+
+// Word moves and double-click word selection keep combining marks with
+// their letters: never a caret between "e" and U+0301.
+@(test)
+word_moves_keep_combining_marks :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	text := "cafe\u0301 au lait"
+	field := sk.mount(ui, sk.input(text, id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	sk.set_selection(ui, field, 0, 0)
+	sk.key_down(ui, .Right, WORD)
+	caret, _ := sk.selection(ui, field)
+	testing.expect_value(t, caret, len("cafe\u0301"))
+	sk.set_selection(ui, field, len(text), len(text))
+	sk.key_down(ui, .Backspace, WORD)
+	sk.key_down(ui, .Backspace, WORD)
+	sk.key_down(ui, .Backspace, WORD)
+	testing.expect_value(t, sk.get_text(ui, field), "")
+	sk.set_text(ui, field, text)
+	sk.set_selection(ui, field, len(text), len(text))
+	sk.key_down(ui, .Left, WORD)
+	sk.key_down(ui, .Left, WORD)
+	sk.key_down(ui, .Left, WORD)
+	sk.key_down(ui, .Right, WORD)
+	caret, _ = sk.selection(ui, field)
+	testing.expect_value(t, caret, len("cafe\u0301"))
+}
