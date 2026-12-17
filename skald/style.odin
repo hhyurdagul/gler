@@ -1112,7 +1112,7 @@ unknown_property_message :: proc(name: string) -> string {
 
 // Parses one declaration into longhands appended to `out`. Returns an error
 // message (temp-allocated) or "" on success. `ui` resolves font families.
-@(private)
+@(private, optimization_mode = "favor_size")
 parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
 	longhands := longhands_of(name)
 	if longhands == nil do return unknown_property_message(name)

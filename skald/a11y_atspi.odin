@@ -843,7 +843,7 @@ a11y_dispatch :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	return .Unknown_Method
 }
 
-@(private)
+@(private, optimization_mode = "favor_size")
 a11y_method :: proc(ui: ^UI, k: i32, f: A11y_Iface, m: ^Dbus_Message) -> A11y_Result {
 	switch f {
 	case .Accessible:    return a11y_accessible(ui, k, m)

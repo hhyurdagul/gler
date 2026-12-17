@@ -107,7 +107,7 @@ failed :: proc(format: string, args: ..any) -> Reply {
 
 // Runs one command line. `deferred` means the reply comes later from
 // `finish_pending`, after the app has handled the events the command caused.
-@(private)
+@(private, optimization_mode = "favor_size")
 execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
 	update(ui)
 	// Input commands that ran go into a recording as sent; the input they
