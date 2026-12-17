@@ -290,6 +290,12 @@ the bars that move), damage 27 µs, encode 77 µs (8 instances), update
 35 µs. The rest is the kernel and the driver. Retained paint and fewer
 frames for small animations are what would cut it further.
 
+Startup of the counter's release build, same machine: on Wayland the
+window is up in 36 ms and the first frame at 44 ms; on X11 (through
+Xwayland, `SDL_VIDEO_DRIVER=x11`), which draws before it shows the
+window, 52 and 57 ms, the frame the same. GNOME (libdecor's path) has not
+been run.
+
 ## Packages
 
 | Path | Package | Role |
