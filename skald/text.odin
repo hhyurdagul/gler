@@ -31,6 +31,7 @@ Font_Face :: struct {
 	cff:       Cff2,
 	start:     int, // the font's table directory in `data` (a collection's first font)
 	cmap:      []byte, // codepoint subtable to the end of 'cmap' (sfnt.odin)
+	latin:     [256]u16, // the glyphs of the first 256 codepoints, looked up once (face_glyph)
 	hmtx:      []byte,
 	h_metrics: int, // hhea.numberOfHMetrics
 	space:     int, // the space's advance, font units (tab stops, shape_opts)
@@ -354,6 +355,10 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		descent   = f32(s.descent),
 		line_gap  = f32(s.line_gap),
 		em_scale  = 1 / f32(s.upem),
+	}
+	for cp in 0 ..< len(face.latin) {
+		g := cmap_glyph(face.cmap, rune(cp))
+		face.latin[cp] = u16(g) if g >= 0 && g < face.glyphs else 0
 	}
 	switch {
 	case .Glyf in s.has:

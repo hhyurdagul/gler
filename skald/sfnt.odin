@@ -314,6 +314,7 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 // 'cmap' names a glyph the font does not have.
 @(private)
 face_glyph :: proc(face: ^Font_Face, cp: rune) -> int {
+	if cp >= 0 && int(cp) < len(face.latin) do return int(face.latin[cp]) // most UI text, without the cmap's search
 	g := cmap_glyph(face.cmap, cp)
 	return g if g >= 0 && g < face.glyphs else 0
 }
