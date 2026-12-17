@@ -39,7 +39,7 @@ Shaped :: struct {
 	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
 	used:   u64, // the frame that last asked for it (cache eviction)
-	masks:  Line_Masks, // what paint_line last drew it with (paint.odin)
+	masks:  [2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint.odin)
 }
 
 @(private)
@@ -223,7 +223,7 @@ shaper_of :: proc(face: ^Font_Face) -> ^kbts.shape_context {
 shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
 	delete(key.text, ui.allocator)
 	delete(s.glyphs, ui.allocator)
-	delete(s.masks.glyphs, ui.allocator)
+	for m in s.masks do delete(m.glyphs, ui.allocator)
 	if raw_data(s.carets) != raw_data(s.edges) do delete(s.carets, ui.allocator)
 	delete(s.edges, ui.allocator)
 	delete(s.rtl, ui.allocator)

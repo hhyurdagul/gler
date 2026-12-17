@@ -1175,7 +1175,10 @@ style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 }
 
 // What paint_line last drew a shaped line's glyphs with, kept with the line
-// (Shaped.masks): drawn again at the same pen x, size, slant and blur, its
+// in two slots (Shaped.masks: a line drawn twice a frame, as its text shadow
+// and itself or as one label in two places, keeps both; a third way takes
+// the slot drawn least recently): drawn again at the same pen x, size, slant
+// and blur, its
 // glyphs fall on the same subpixel offsets, so they take the same masks,
 // without a glyph cache lookup each. Horizontal text only. Valid while the
 // glyph cache freed nothing since (`epoch`, Fonts.atlas_epoch); before it
@@ -1219,8 +1222,7 @@ Line_Mask :: struct {
 @(private)
 line_masks_mark :: proc(ui: ^UI) {
 	f := &ui.fonts
-	for _, &s in f.shaped {
-		m := &s.masks
+	for _, &s in f.shaped do for &m in s.masks {
 		if m.glyphs == nil || m.key.epoch != f.atlas_epoch do continue
 		size := glyph_size_key(m.key.size)
 		for lm, k in m.glyphs {
@@ -1247,10 +1249,14 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	memo: ^Line_Masks
 	reuse := false
 	if f == nil && len(sh.glyphs) > 0 {
-		memo = &sh.masks
 		key := Line_Masks_Key{x = x, size = size, blur = glyph_blur_step(blur), slant = run.slant, shadow = shadow, epoch = ui.fonts.atlas_epoch}
-		reuse = memo.glyphs != nil && memo.key == key
+		for &m in sh.masks do if m.glyphs != nil && m.key == key {
+			memo, reuse = &m, true
+			break
+		}
 		if !reuse {
+			// The slot drawn least recently (an empty one first).
+			memo = &sh.masks[0] if sh.masks[0].glyphs == nil || (sh.masks[1].glyphs != nil && sh.masks[0].drawn <= sh.masks[1].drawn) else &sh.masks[1]
 			if len(memo.glyphs) != len(sh.glyphs) {
 				delete(memo.glyphs, ui.allocator)
 				memo.glyphs = make([]Line_Mask, len(sh.glyphs), ui.allocator)
