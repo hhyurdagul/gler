@@ -584,6 +584,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 // box (which stays last).
 @(private)
 append_child :: proc(ui: ^UI, parent, child: u32) {
+	ui.tree_gen += 1
 	if after := ui.nodes[parent].gen_node[1]; after != 0 && after != child {
 		prev := ui.nodes[after].prev_sibling
 		ui.nodes[child].parent = parent
@@ -612,6 +613,7 @@ append_child :: proc(ui: ^UI, parent, child: u32) {
 // Links `child` as the first child of `parent`.
 @(private)
 prepend_child :: proc(ui: ^UI, parent, child: u32) {
+	ui.tree_gen += 1
 	first := ui.nodes[parent].first_child
 	ui.nodes[child].parent = parent
 	ui.nodes[child].prev_sibling = 0
@@ -626,6 +628,7 @@ prepend_child :: proc(ui: ^UI, parent, child: u32) {
 
 @(private)
 detach :: proc(ui: ^UI, i: u32) {
+	ui.tree_gen += 1
 	p := ui.nodes[i].parent
 	prev := ui.nodes[i].prev_sibling
 	next := ui.nodes[i].next_sibling

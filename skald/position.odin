@@ -154,6 +154,7 @@ stacking_changed :: proc(ui: ^UI) {
 // between updates.
 @(private)
 walk_caches_destroy :: proc(ui: ^UI) {
+	delete(ui.positions.at)
 	for _, &e in ui.layer_cache.entries {
 		delete(e.layers)
 		delete(e.z)

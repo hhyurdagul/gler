@@ -182,6 +182,8 @@ UI :: struct {
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
+	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
+	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
 	state_chains:   [2][dynamic]u32,  // the nodes holding :hover, :active (set_state_chain)

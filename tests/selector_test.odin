@@ -237,3 +237,34 @@ values_ignore_case_in_units_and_function_names :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, box).h, 3)
 	testing.expect_value(t, sk.computed_style(ui, box).background, sk.Color{255, 0, 0, 255})
 }
+
+// :nth-child and :nth-last-child follow children added and removed
+// anywhere in a long list (positions are counted a parent's children at a
+// time and kept until the tree changes).
+@(test)
+nth_child_follows_insertions_in_a_long_list :: proc(t: ^testing.T) {
+	ui := new_ui(`.i:nth-child(odd) { color: #ff0000 } .i:nth-last-child(3) { background-color: #00ff00 }`)
+	defer sk.destroy(ui)
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for _ in 0 ..< 200 do append(&kids, sk.col(class = "i"))
+	list := sk.mount(ui, sk.col(children = kids[:]))
+	check :: proc(t: ^testing.T, ui: ^sk.UI, list: sk.Node, what: string) {
+		sk.update(ui)
+		c := sk.children(ui, list)
+		for n, k in c {
+			odd := sk.computed_style(ui, n).color == {255, 0, 0, 255}
+			third := sk.computed_style(ui, n).background == {0, 255, 0, 255}
+			if odd != (k % 2 == 0) || third != (k == len(c) - 3) {
+				testing.expectf(t, false, "%s: child %d of %d: odd %v, third from the end %v", what, k, len(c), odd, third)
+				return
+			}
+		}
+	}
+	check(t, ui, list, "built")
+	sk.add(ui, list, sk.col(class = "i"))
+	check(t, ui, list, "one added at the end")
+	sk.remove(ui, sk.children(ui, list)[0])
+	check(t, ui, list, "the first removed")
+	sk.remove(ui, sk.children(ui, list)[57])
+	check(t, ui, list, "one removed in the middle")
+}
