@@ -921,7 +921,11 @@ evenly over the graphemes it covers); carets, arrow keys, Backspace and
 Delete move by grapheme cluster (kb_text_shape's segmentation).
 `stb_truetype`'s rasterizer draws the glyphs (outlines Skald reads itself,
 below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
-allocates through Odin's heap. kb_text_shape takes time quadratic in the
+allocates through Odin's heap. It computes the key of its shape-config cache
+by placing the whole config on every shaping call (a quarter of a
+10,000-node tree's startup instructions); the flake builds it again with
+`nix/kbts-uid-memo.patch`, which keeps the last key (without Nix the
+prebuilt library works the same, slower). kb_text_shape takes time quadratic in the
 length of a run (an insertion sort in its lookups), so a run over 1 KB, in
 either direction, is shaped in pieces cut after a space (`shape_split.odin`),
 or where none gives one (text without spaces: CJK, an identifier) before any

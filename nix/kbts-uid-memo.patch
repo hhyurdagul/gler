@@ -1,0 +1,41 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -14055,6 +14055,15 @@
+ 
+   kbts_u32 FindOrCreateShapeConfigTimestamp;
+   kbts_u32 FindOrCreateGlyphConfigTimestamp;
++
++  // Skald: the uid kbts__FindOrCreateShapeConfig computed last (it runs the
++  // whole config placement to get one), with what it was computed for.
++  kbts__interned_context_font_info *UidMemoFontInfo;
++  kbts_u32 UidMemoHash;
++  kbts_script UidMemoScript;
++  kbts_language UidMemoLanguage;
++  kbts_b32 UidMemoValid;
++  kbts_uid UidMemo;
+   kbts__existing_shape_config_block_header ExistingShapeConfigBlockSentinel;
+   kbts__existing_glyph_config_block_header ExistingGlyphConfigBlockSentinel;
+ 
+@@ -28168,7 +28177,21 @@
+     kbts_u32 CurrentTimestamp = Context->FindOrCreateShapeConfigTimestamp;
+ 
+     kbts_uid Uid;
+-    kbts_PlaceShapeConfig2(FontInfo->Font, Script, Language, FontInfo->VariationVector, 0, &Uid);
++    if(Context->UidMemoValid && (Context->UidMemoFontInfo == FontInfo) && (Context->UidMemoHash == FontInfo->Hash) &&
++       (Context->UidMemoScript == Script) && (Context->UidMemoLanguage == Language))
++    {
++      Uid = Context->UidMemo;
++    }
++    else
++    {
++      kbts_PlaceShapeConfig2(FontInfo->Font, Script, Language, FontInfo->VariationVector, 0, &Uid);
++      Context->UidMemoFontInfo = FontInfo;
++      Context->UidMemoHash = FontInfo->Hash;
++      Context->UidMemoScript = Script;
++      Context->UidMemoLanguage = Language;
++      Context->UidMemo = Uid;
++      Context->UidMemoValid = 1;
++    }
+ 
+     kbts_u32 EmptyIndex = 0;
+     kbts__existing_shape_config_block *EmptyBlock = 0;

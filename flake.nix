@@ -86,12 +86,24 @@
               stripRoot = false;
             };
           # Odin's root (base/core/vendor) with the wgpu-native library added.
-          odinRoot = pkgs.runCommand "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } ''
+          # On Linux kb_text_shape is built again from its header with
+          # nix/kbts-uid-memo.patch: each shaping call ran the whole shape
+          # config placement only to get the cached config's key (a quarter
+          # of a 10,000-node tree's startup instructions); the patch keeps
+          # the last key. The web build compiles the same patched header.
+          odinRoot = pkgs.runCommandCC "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } (''
             mkdir -p $out
             lndir -silent ${pkgs.odin}/share $out
             mkdir -p $out/vendor/wgpu/lib
             ln -s ${wgpuNative} $out/vendor/wgpu/lib/${releaseName}
-          '';
+          '' + pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
+            kb=$out/vendor/kb_text_shape
+            rm -rf $kb/src $kb/lib/kb_text_shape.a
+            mkdir $kb/src
+            cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
+            chmod -R u+w $kb/src
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+          '');
           runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optional stdenv.hostPlatform.isLinux vulkan-loader;
           default = pkgs.mkShell {
             packages = with pkgs; [
