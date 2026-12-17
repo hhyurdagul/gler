@@ -405,10 +405,13 @@ long_runs_without_spaces_or_right_to_left_shape_in_pieces :: proc(t: ^testing.T)
 			testing.expectf(t, cut.cuts > 0, "text %d, pieces of %d bytes: no cut was taken", name, segment)
 		}
 	}
-	long := strings.repeat("abcdefghijklmnopqrstuvwxyz0123456789", 460, context.temp_allocator) // 16.5 KB, no space
+	// 48 KB without a space: shaped whole it takes over half a second
+	// (quadratic), in pieces about a tenth of that; the bound leaves room
+	// for a slow machine.
+	long := strings.repeat("abcdefghijklmnopqrstuvwxyz0123456789", 1350, context.temp_allocator)
 	start := time.tick_now()
 	got := shape_paragraph(long, 1024)
 	elapsed := time.duration_milliseconds(time.tick_since(start))
-	testing.expectf(t, got.cuts > 5, "%d cuts", got.cuts)
-	testing.expectf(t, elapsed < 40, "16 KB without a space took %.1f ms to lay out", elapsed)
+	testing.expectf(t, got.cuts > 20, "%d cuts", got.cuts)
+	testing.expectf(t, elapsed < 300, "48 KB without a space took %.1f ms to lay out", elapsed)
 }

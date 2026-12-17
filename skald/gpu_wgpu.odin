@@ -58,6 +58,7 @@ GLOBALS_STRIDE :: 256
 
 Gpu :: struct {
 	ready:         bool,
+	lose_at_submit: bool, // tests: the device goes just before the next submit (lose_gpu_device)
 	instance:      wgpu.Instance,
 	adapter:       wgpu.Adapter,
 	device:        wgpu.Device,
@@ -895,7 +896,13 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	t = time.tick_now()
 	when ODIN_OS != .JS {
 		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})
-		g.has_in_flight = true
+		g.has_in_flight = g.in_flight != 0
+		// Nothing submitted: the device was lost (a library that reports it,
+		// SKALD_WGPU_REPORTS_LOSS; one that does not aborts in the call).
+		if g.in_flight == 0 {
+			g.lost = true
+			return false
+		}
 	} else {
 		wgpu.QueueSubmit(g.queue, {cmd})
 	}

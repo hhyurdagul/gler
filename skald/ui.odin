@@ -23,6 +23,12 @@ SKALD_TOOLING :: #config(SKALD_TOOLING, true)
 // (commands files and the web bridge stay). Implied by SKALD_TOOLING=false.
 SKALD_CONTROL :: #config(SKALD_CONTROL, true)
 
+// The wgpu-native library reports a device lost at submit, poll or
+// surface-texture time instead of aborting (the flake patches it; the
+// Makefile sets this from SKALD_WGPU_REPORTS_LOSS). Only tests read it: the
+// code handles both kinds of library.
+SKALD_WGPU_REPORTS_LOSS :: #config(SKALD_WGPU_REPORTS_LOSS, false)
+
 // Tests and -debug builds check what is kept up to date piecewise (a node's
 // stacking flags, ink after a style moved it) against what computing it
 // whole gives, as they go.

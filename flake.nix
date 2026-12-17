@@ -44,11 +44,21 @@
           # on an Intel GPU: 53 MiB less for an offscreen session, 4 MiB less
           # for a window). The C API has no field for the hint, so the line
           # is patched (and the build fails if a new release changes it).
+          # A device lost when the queue is submitted, polled or a surface
+          # texture asked for panics (aborting the app) in wgpu-native: those
+          # report instead (nothing submitted: index 0; a poll: false; the
+          # texture: Lost), and Skald starts the GPU again as it does for
+          # every other loss (SKALD_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
           postPatch = (old.postPatch or "") + ''
             substituteInPlace Cargo.toml \
               --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
             substituteInPlace src/conv.rs \
               --replace-fail 'memory_hints: Default::default(),' 'memory_hints: wgt::MemoryHints::MemoryUsage,'
+            substituteInPlace src/lib.rs \
+              --replace-fail 'handle_error_fatal(cause.1, "wgpuQueueSubmit");' 'let _ = cause;' \
+              --replace-fail 'Err(cause) => handle_error_fatal(cause.1, "wgpuQueueSubmitForIndex"),' 'Err(_) => 0,' \
+              --replace-fail 'handle_error_fatal(cause, "wgpuDevicePoll");' 'let _ = cause; return false;' \
+              --replace-fail 'Err(cause) => handle_error_fatal(cause, "wgpuSurfaceGetCurrentTexture"),' 'Err(_) => { surface_texture.status = native::WGPUSurfaceGetCurrentTextureStatus_Lost; surface_texture.texture = std::ptr::null_mut(); }'
           '';
           cargoBuildNoDefaultFeatures = true;
           cargoBuildFeatures = [ "wgsl" "vulkan" "gles" ];
@@ -101,6 +111,7 @@
             # here also run from a plain terminal.
             shellHook = ''
               export ODIN_ROOT=${odinRoot}/
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1"}
               export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
               export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';

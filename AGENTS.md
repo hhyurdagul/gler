@@ -28,7 +28,10 @@ so (on 6 cores). It keeps only what Skald uses: WGSL shaders in, the Vulkan
 backend and the OpenGL ES fallback; it is link-time optimized for size,
 aborts on a panic, and creates devices with wgpu's `MemoryUsage` memory hint
 (GPU memory taken in blocks from 8 MiB rather than 128 MiB; the C API has no
-field for it, so the flake patches the one line). A release app
+field for it, so the flake patches the one line); a device lost at a submit,
+a poll or a surface texture is reported instead of aborting (patched too;
+the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
+case run). A release app
 (`make release`) is about 7.3 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;

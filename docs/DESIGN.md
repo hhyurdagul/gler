@@ -154,8 +154,11 @@ context). wgpu-native reports a lost device only from calls that create
 something and aborts the process when submitting, polling or acquiring a
 surface texture finds one; so each frame makes its command encoder before
 anything else, which finds a lost device, and nothing is submitted once
-`Gpu.lost` is set (a loss the driver reports first at a submit still ends
-the desktop process: that needs wgpu-native to report it). Tests destroy
+`Gpu.lost` is set. A loss the driver reports first at a submit, a poll or
+a surface texture aborts the process in wgpu-native as released; the
+flake's build reports it instead (nothing submitted: index 0; the texture
+`Lost`), which Skald takes as a lost device (`SKALD_WGPU_REPORTS_LOSS`,
+and `lose_gpu_device(at_submit = true)` in tests). Tests destroy
 a session's device (`lose_gpu_device`) and check the next frame against the
 CPU (`tests/platform_test.odin`); `make web-smoke` takes the browser's
 device away until the window draws on the CPU (`window.skald.gpu(true)`),

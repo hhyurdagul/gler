@@ -141,6 +141,10 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	copy_cmd := wgpu.CommandEncoderFinish(copier, nil)
 	defer wgpu.CommandBufferRelease(copy_cmd)
 	if g.lost do return {}, false
+	if g.lose_at_submit {
+		g.lose_at_submit = false
+		wgpu.DeviceDestroy(g.device)
+	}
 	wgpu.QueueSubmit(g.queue, {draw_cmd, copy_cmd})
 
 	mapped := false
@@ -152,7 +156,12 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 		userdata1 = &mapped,
 	})
 	wgpu.DevicePoll(g.device, true)
-	if !mapped do return {}, false
+	if !mapped {
+		// A device lost at the submit (a library that reports it rather than
+		// aborting, SKALD_WGPU_REPORTS_LOSS) maps nothing: start it again.
+		g.lost = true
+		return {}, false
+	}
 	defer wgpu.BufferUnmap(readback)
 
 	data := wgpu.BufferGetConstMappedRange(readback, 0, uint(row * size.y))
@@ -185,8 +194,15 @@ end_gpu_session :: proc(s: ^Gpu_Session) {
 // For tests of device-lost recovery: destroys the session's device, as a GPU
 // reset or a driver update takes one away. The next `render_gpu` finds it
 // lost and starts the GPU again, as a window does (window_gpu_recover).
+// `at_submit`: only once the next frame is encoded, just before it is
+// submitted (a loss the driver reports there; with a wgpu-native that does
+// not report it, SKALD_WGPU_REPORTS_LOSS false, the process aborts).
 // Does nothing before the session's first frame.
-lose_gpu_device :: proc(s: ^Gpu_Session) {
+lose_gpu_device :: proc(s: ^Gpu_Session, at_submit := false) {
+	if at_submit {
+		s.gpu.lose_at_submit = true
+		return
+	}
 	if s.gpu.device != nil do wgpu.DeviceDestroy(s.gpu.device)
 }
 

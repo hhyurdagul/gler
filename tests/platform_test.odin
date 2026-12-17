@@ -1,5 +1,6 @@
 package skald_tests
 
+@(require) import "core:log"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -89,4 +90,15 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 	sk.lose_gpu_device(&s)
 	testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after the second loss"), "no frame after the second loss")
 	testing.expect_value(t, s.losses, 2)
+
+	// Lost when the encoded frame is submitted: found there (the library
+	// reports it instead of aborting) and started again too.
+	when sk.SKALD_WGPU_REPORTS_LOSS {
+		sk.set_class(ui, box, "on", false)
+		sk.lose_gpu_device(&s, at_submit = true)
+		testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after a loss at the submit"), "no frame after a loss at the submit")
+		testing.expect_value(t, s.losses, 3)
+	} else {
+		log.warn("platform_gpu_device_lost_draws_again: this wgpu-native aborts on a loss at submit (not the flake's); that case did NOT run")
+	}
 }
