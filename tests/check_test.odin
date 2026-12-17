@@ -211,3 +211,35 @@ scoped_check_under_a_hidden_ancestor_finds_nothing :: proc(t: ^testing.T) {
 	scoped := sk.check_usability(ui, sk.find(ui, "tiny"), {}, context.temp_allocator)
 	testing.expectf(t, len(scoped) == 0, "%v", scoped)
 }
+
+// A checkbox, toggle, radio or dropdown whose label does not fit is cut off
+// too (its indicator's room left out); text that scrolls is not.
+@(test)
+cut_off_covers_labelled_controls_and_spares_scrolling_text :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#cb, #tg { width: 60px }
+#dd { width: 70px }
+#rg { width: 60px }
+#scroll { width: 60px; height: 20px; overflow: auto; white-space: nowrap }
+#fits { width: 300px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.checkbox("a label much too long for its box", id = "cb"),
+		sk.toggle("another label far too long", id = "tg"),
+		sk.dropdown({"an option much too long to fit"}, id = "dd"),
+		sk.radio_group({"a radio label that is too long"}, id = "rg"),
+		sk.text("text that scrolls sideways and is long", id = "scroll"),
+		sk.checkbox("fits", id = "fits"),
+	}))
+	sk.update(ui)
+	cut := make(map[string]bool, context.temp_allocator)
+	for is in sk.check_usability(ui, {}, {}, context.temp_allocator) do if is.kind == .Cut_Off {
+		id := sk.node_id(ui, is.node)
+		if id == "" do if p, ok := sk.parent(ui, is.node); ok do id = sk.node_id(ui, p) // a radio: its group's
+		cut[id] = true
+	}
+	for id in ([]string{"cb", "tg", "dd", "rg"}) do testing.expectf(t, cut[id], "#%s is not reported cut off", id)
+	testing.expect(t, !cut["scroll"], "scrolling text reported cut off")
+	testing.expect(t, !cut["fits"], "a label that fits reported cut off")
+}

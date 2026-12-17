@@ -292,7 +292,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 |---|---|
 | `covered` | Another node is on top of an enabled button's or input's visible center (a click there presses the other node) |
 | `small-target` | An enabled button or input is smaller than 24×24 px (WCAG 2.5.8; `--target PX`) |
-| `cut-off` | A text's or button's text is larger than its content box |
+| `cut-off` | The text of a text, button, option, tab, checkbox, toggle, radio or dropdown is larger than the room its content box leaves it (after an indicator); text in a box that scrolls on that axis (`overflow: auto` or `scroll`) is not |
 | `off-window` | A node sticks out of the window and no scroll container can bring it into view |
 | `low-contrast` | Text contrast below 4.5:1, or 3:1 for large text (24 px, or 18.66 px bold) (WCAG AA; `--contrast RATIO` sets the normal-text ratio, large text scales with it). Colors are composited: backgrounds from the window (white) down, `opacity`, then the text color |
 

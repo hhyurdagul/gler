@@ -96,10 +96,17 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 			issue(out, ui, i, .Small_Target, allocator, "%s is %vx%v, smaller than %vx%v", node_key(ui, i), math.round(r.w), math.round(r.h), opts.min_target, opts.min_target)
 		}
 		ellipsized := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible // cut on purpose
-		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab) && (ui.nodes[i].text != "" || has_spans(ui, i)) && !ellipsized {
+		labelled := kind == .Checkbox || kind == .Toggle || kind == .Radio || kind == .Dropdown
+		if (kind == .Text || kind == .Button || kind == .Option || kind == .Tab || labelled) && (ui.nodes[i].text != "" || has_spans(ui, i)) && !ellipsized {
 			c := input_content(ui, i)
+			c.w -= label_offset(ui, i) // a checkbox's, toggle's or radio's label sits after its indicator
 			need := frame_text_size(ui, i)
-			if need.x > c.w + 0.5 || need.y > c.h + 0.5 {
+			// Text that scrolls (`overflow: auto` or `scroll` on that axis)
+			// is not cut off: it can be scrolled to.
+			scrolls :: proc(o: Overflow) -> bool {return o == .Auto || o == .Scroll}
+			x_cut := need.x > c.w + 0.5 && !scrolls(s.overflow[0])
+			y_cut := need.y > c.h + 0.5 && !scrolls(s.overflow[1])
+			if x_cut || y_cut {
 				issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
 			}
 		}
