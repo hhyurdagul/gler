@@ -85,8 +85,13 @@ control_process :: proc(ui: ^UI) -> bool {
 	control_reap(ui) // a stalled client is dropped on time, not when the next socket event comes
 	for ci := 0; ci < len(ui.control.clients); ci += 1 {
 		was_full := len(ui.control.clients[ci].inbuf) >= MAX_INBUF
-		defer if ci < len(ui.control.clients) && was_full && len(ui.control.clients[ci].inbuf) < MAX_INBUF {
-			control_poke(ui) // reading this client resumes
+		// The lines run are dropped from the buffer once, when this client's
+		// turn ends (one shift, not one per line of a long pipeline).
+		consumed := 0
+		defer if ci < len(ui.control.clients) {
+			c := &ui.control.clients[ci]
+			remove_range(&c.inbuf, 0, min(consumed, len(c.inbuf)))
+			if was_full && len(c.inbuf) < MAX_INBUF do control_poke(ui) // reading this client resumes
 		}
 		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
@@ -96,15 +101,15 @@ control_process :: proc(ui: ^UI) -> bool {
 				return false
 			}
 			nl := -1
-			for b, k in c.inbuf {
+			for b, k in c.inbuf[consumed:] {
 				if b == '\n' {
-					nl = k
+					nl = consumed + k
 					break
 				}
 			}
 			if nl < 0 do break
-			line := strings.clone(string(c.inbuf[:nl]), context.temp_allocator)
-			remove_range(&c.inbuf, 0, nl + 1)
+			line := strings.clone(string(c.inbuf[consumed:nl]), context.temp_allocator)
+			consumed = nl + 1
 			ui.control.ran += 1
 			if strings.trim_space(line) == "" do continue
 			id := c.id
