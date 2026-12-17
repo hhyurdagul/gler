@@ -67,3 +67,34 @@ checkbox_draws_its_indicator :: proc(t: ^testing.T) {
 	// The label starts after the indicator.
 	testing.expect(t, r_on.w > 16 + 8 + 20)
 }
+
+// In right-to-left text a checkbox's and a toggle's indicator come first
+// in reading order: at the right edge, the label at the left; a toggle
+// that is on has its knob at the left.
+@(test)
+indicators_mirror_in_right_to_left_text :: proc(t: ^testing.T) {
+	for rtl in ([]bool{false, true}) {
+		ui := new_ui(`:root { background: #ffffff } checkbox, toggle { width: 200px; accent-color: #ff0000; color: #000000 } .rtl { direction: rtl }`)
+		cls := "rtl" if rtl else ""
+		cb := sk.mount(ui, sk.col(children = {sk.checkbox("Label", true, id = "cb", class = cls), sk.toggle("Switch", true, id = "tg", class = cls)}))
+		_ = cb
+		canvas := sk.render(ui)
+		for id in ([]string{"cb", "tg"}) {
+			r := sk.rect(ui, sk.find(ui, id))
+			min_red, max_red: f64 = 1e9, -1e9
+			for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+				p := canvas.pixels[y * canvas.w + x]
+				if p.r > 200 && p.g < 60 && p.b < 60 {
+					min_red, max_red = min(min_red, f64(x)), max(max_red, f64(x))
+				}
+			}
+			if rtl {
+				testing.expectf(t, min_red > f64(r.x + r.w - 60), "rtl #%s: the indicator spans %v-%v in %v", id, min_red, max_red, r)
+			} else {
+				testing.expectf(t, max_red < f64(r.x + 60), "ltr #%s: the indicator spans %v-%v in %v", id, min_red, max_red, r)
+			}
+		}
+		raster.destroy_canvas(&canvas)
+		sk.destroy(ui)
+	}
+}

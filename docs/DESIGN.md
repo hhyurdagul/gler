@@ -369,7 +369,8 @@ been run.
   draw them, so no image is left out and a steady frame uploads nothing.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
-  the tree. The indicator is drawn before the label, filled with an opaque
+  the tree. The indicator is drawn before the label (in its reading order: at the
+  right in right-to-left text, where an on toggle's knob is at the left), filled with an opaque
   `accent-color` when checked.
 - **Dropdowns** (`dropdown.odin`): `dropdown(options, selected)`;
   `selected_index`/`set_selected`, `get_text` for the option. Opening one

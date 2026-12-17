@@ -27,6 +27,14 @@ label_offset :: proc(ui: ^UI, i: u32) -> f32 {
 	return indicator_size(ui, i).x + (CHECK_GAP if ui.nodes[i].text != "" else 0)
 }
 
+// How far the label starts after the content box's left edge: the room of
+// the indicator, which comes first in the text's direction (on the right in
+// right-to-left text, the label then at the left edge).
+@(private)
+label_shift :: proc(ui: ^UI, i: u32) -> f32 {
+	return 0 if ui.nodes[i].style.text_dir == .Rtl else label_offset(ui, i)
+}
+
 // Flips a checkbox or toggle the user operated.
 @(private)
 toggle_checked :: proc(ui: ^UI, i: u32) {
@@ -44,7 +52,8 @@ toggle_checked :: proc(ui: ^UI, i: u32) {
 paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	c := input_content(ui, i)
 	size := indicator_size(ui, i)
-	box := Rect{c.x, c.y + (c.h - size.y) / 2, size.x, size.y}
+	rtl := s.text_dir == .Rtl // mirrored: the indicator at the right, a toggle's knob on at the left
+	box := Rect{c.x + c.w - size.x if rtl else c.x, c.y + (c.h - size.y) / 2, size.x, size.y}
 	on := .Checked in ui.nodes[i].flags
 	accent := s.accent_color
 	accent[3] = 255
@@ -54,7 +63,7 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 		track[3] = u8(f32(ink[3]) * 0.3)
 		append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = size.y * scale / 2, fill = accent if on else track, opacity = opacity})
 		if d := size.y - 4; d > 0 { // none on a toggle too small to hold one
-			knob := Rect{box.x + (box.w - d - 2 if on else 2), box.y + 2, d, d}
+			knob := Rect{box.x + (box.w - d - 2 if on != rtl else 2), box.y + 2, d, d}
 			append(out, Draw_Rect{rect = snap(scaled(knob, scale)), radii = d * scale / 2, fill = {255, 255, 255, 255}, opacity = opacity})
 		}
 		return

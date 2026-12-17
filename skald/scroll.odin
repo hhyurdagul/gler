@@ -156,7 +156,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 			r := n.rect
 			s_ := &n.style
 			o := &out[s]
-			start := r.x + s_.border_width[3] + s_.padding[3] + label_offset(ui, i)
+			start := r.x + s_.border_width[3] + s_.padding[3] + label_shift(ui, i)
 			o.far.y = max(o.far.y, r.y + s_.border_width[0] + s_.padding[0] + n.text_size.y)
 			content_w := r.w - s_.border_width[1] - s_.border_width[3] - s_.padding[1] - s_.padding[3] - label_offset(ui, i)
 			if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {

@@ -1047,7 +1047,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	clamped := ui.nodes[i].clamped
 	c := input_content(ui, i)
 	off := label_offset(ui, i)
-	left, room := c.x + off, c.w - off
+	left, room := c.x + label_shift(ui, i), c.w - off
 	runs := node_runs(ui, i)
 	// Lines wholly above or below what shows paint nothing that shows (a
 	// textarea's text scrolls inside its box; a long paragraph runs past the

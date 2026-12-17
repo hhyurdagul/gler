@@ -403,7 +403,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	line_h = node_line_height(ui, i)
 	content := input_content(ui, i)
 	if offset := label_offset(ui, i); offset > 0 {
-		content.x += offset
+		content.x += label_shift(ui, i)
 		content.w -= offset
 	}
 	top := content.y
