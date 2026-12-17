@@ -388,3 +388,27 @@ wrap_tabs_in_bidi_text_paint_where_they_measure :: proc(t: ^testing.T) {
 		testing.expectf(t, right >= int(r.x + r.w) - 6 && right <= int(r.x + r.w), "%s: ink ends at %d, box ends at %v", id, right, r.x + r.w)
 	}
 }
+
+// Runs without spaces (an identifier, CJK) and right-to-left runs cut too,
+// still to the glyphs of the whole; 16 KB without a space shapes quickly.
+@(test)
+long_runs_without_spaces_or_right_to_left_shape_in_pieces :: proc(t: ^testing.T) {
+	nospace := strings.repeat("AVAWAToTyfiffl12345WAVEkerningAVoid_x", 60, context.temp_allocator)
+	hebrew := strings.repeat("\u05e9\u05dc\u05d5\u05dd \u05e2\u05d5\u05dc\u05dd \u05d6\u05d4 \u05de\u05d1\u05d7\u05df, ", 90, context.temp_allocator)
+	cjk := strings.repeat("\u65e5\u672c\u8a9e\u306e\u6587\u7ae0\u3067\u3059\u3002", 120, context.temp_allocator)
+	for text, name in ([]string{nospace, hebrew, cjk}) {
+		whole := shape_paragraph(text, max(int))
+		for segment in ([]int{1024, 64}) {
+			cut := shape_paragraph(text, segment)
+			testing.expectf(t, slice.equal(cut.glyphs, whole.glyphs), "text %d, pieces of %d bytes: glyphs differ", name, segment)
+			testing.expectf(t, slice.equal(cut.edges, whole.edges), "text %d, pieces of %d bytes: edges differ", name, segment)
+			testing.expectf(t, cut.cuts > 0, "text %d, pieces of %d bytes: no cut was taken", name, segment)
+		}
+	}
+	long := strings.repeat("abcdefghijklmnopqrstuvwxyz0123456789", 460, context.temp_allocator) // 16.5 KB, no space
+	start := time.tick_now()
+	got := shape_paragraph(long, 1024)
+	elapsed := time.duration_milliseconds(time.tick_since(start))
+	testing.expectf(t, got.cuts > 5, "%d cuts", got.cuts)
+	testing.expectf(t, elapsed < 40, "16 KB without a space took %.1f ms to lay out", elapsed)
+}

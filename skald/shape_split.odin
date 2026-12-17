@@ -14,9 +14,13 @@ import kbts "vendor:kb_text_shape"
 // space is taken only where the glyphs around it come out the same shaped
 // together and shaped apart (`cut_is_free`: kerning, ligatures and the
 // contextual alternates of Inter's "A - B" all show up as a difference), so
-// the glyphs of a run cut there are the glyphs of the whole run. Text
-// shorter than SHAPE_SEGMENT_BYTES (every normal paragraph) is shaped
-// whole, as before.
+// the glyphs of a run cut there are the glyphs of the whole run. Where no
+// space gives a free cut (text without spaces: CJK, a long identifier, a
+// URL), any letter or digit that starts a grapheme is tried the same way
+// (between two letters kerning or a joining script shows as a difference).
+// Right-to-left runs cut the same way, their pieces' glyphs placed right to
+// left. Text shorter than SHAPE_SEGMENT_BYTES (every normal paragraph) is
+// shaped whole, as before.
 
 // A run is cut at the first free cut this many bytes after the last one
 // (`Fonts.segment_bytes` starts at this).
@@ -42,8 +46,8 @@ Probe_Glyph :: struct {
 
 // `text` shaped, as the glyphs it comes to (not where they came from).
 @(private = "file")
-probe_glyphs :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, out: ^[dynamic]Probe_Glyph) {
-	kb_shape(ctx, text, features, false)
+probe_glyphs :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, out: ^[dynamic]Probe_Glyph, rtl := false) {
+	kb_shape(ctx, text, features, rtl)
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		for g in kb_glyph(&run) {
@@ -76,13 +80,14 @@ step_runes :: proc(text: string, at, n: int) -> int {
 // font and `features`, its two sides shaped apart: the glyphs of the text
 // around the cut are the same shaped whole as shaped in two.
 @(private = "file")
-cut_is_free :: proc(ctx: ^kbts.shape_context, text: string, p: int, features: []Feature) -> bool {
+cut_is_free :: proc(ctx: ^kbts.shape_context, text: string, p: int, features: []Feature, rtl := false) -> bool {
 	lo, hi := step_runes(text, p, -CUT_CONTEXT), step_runes(text, p, CUT_CONTEXT)
 	whole := make([dynamic]Probe_Glyph, 0, hi - lo, context.temp_allocator)
-	probe_glyphs(ctx, text[lo:hi], features, &whole)
+	probe_glyphs(ctx, text[lo:hi], features, &whole, rtl)
+	// Right to left, the part after the cut shows first (left of it).
 	apart := make([dynamic]Probe_Glyph, 0, hi - lo, context.temp_allocator)
-	probe_glyphs(ctx, text[lo:p], features, &apart)
-	probe_glyphs(ctx, text[p:hi], features, &apart)
+	probe_glyphs(ctx, text[p:hi] if rtl else text[lo:p], features, &apart, rtl)
+	probe_glyphs(ctx, text[lo:p] if rtl else text[p:hi], features, &apart, rtl)
 	if len(whole) != len(apart) do return false
 	for g, k in whole do if g != apart[k] do return false
 	return true
@@ -94,17 +99,37 @@ cut_is_free :: proc(ctx: ^kbts.shape_context, text: string, p: int, features: []
 // a letter, digit or punctuation mark that is not a combining or joining
 // character (it would attach to the space).
 @(private)
-shape_segment_end :: proc(ctx: ^kbts.shape_context, text: string, from, segment: int, features: []Feature) -> int {
+shape_segment_end :: proc(ctx: ^kbts.shape_context, text: string, from, segment: int, features: []Feature, rtl := false) -> int {
+	// After a space: a printable ASCII character, or a letter or digit that
+	// is not a combining mark (it would attach to the space).
+	after_space :: proc(text: string, p: int) -> bool {
+		if text[p - 1] != ' ' || text[p] == ' ' do return false
+		if text[p] < utf8.RUNE_SELF do return text[p] > ' '
+		r, _ := utf8.decode_rune_in_string(text[p:])
+		return (unicode.is_letter(r) || unicode.is_digit(r)) && !unicode.is_combining(r)
+	}
+	// Anywhere: a letter or digit that starts a grapheme (not a combining
+	// mark, nor after a joiner or a variation selector, which bind it to
+	// what comes before).
+	word_start :: proc(text: string, p: int) -> bool {
+		if !utf8.rune_start(text[p]) do return false
+		r, _ := utf8.decode_rune_in_string(text[p:])
+		if !(unicode.is_letter(r) || unicode.is_digit(r)) || unicode.is_combining(r) do return false
+		prev, _ := utf8.decode_last_rune_in_string(text[:p])
+		return prev != 0x200D && prev != 0x200C && !(prev >= 0xFE00 && prev <= 0xFE0F) && !(prev >= 0xE0100 && prev <= 0xE01EF)
+	}
 	tries := 0
 	for p := from + segment; p < len(text) && tries < CUT_TRIES; p += 1 {
-		if text[p - 1] != ' ' || text[p] == ' ' do continue
-		if text[p] < utf8.RUNE_SELF {
-			if text[p] <= ' ' do continue
-		} else {
-			r, _ := utf8.decode_rune_in_string(text[p:])
-			if !(unicode.is_letter(r) || unicode.is_digit(r)) || unicode.is_combining(r) do continue
-		}
-		if cut_is_free(ctx, text, p, features) do return p
+		if !after_space(text, p) do continue
+		if cut_is_free(ctx, text, p, features, rtl) do return p
+		tries += 1
+	}
+	// No space to cut at: any letter or digit, a codepoint at a time, within
+	// the next segment (text without spaces, or none free).
+	tries = 0
+	for p := from + segment; p < min(len(text), from + 2 * segment) && tries < CUT_TRIES; p += 1 {
+		if !word_start(text, p) do continue
+		if cut_is_free(ctx, text, p, features, rtl) do return p
 		tries += 1
 	}
 	return len(text)

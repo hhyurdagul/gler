@@ -514,11 +514,13 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 	// its glyphs are reversed too.
 	first := len(glyphs)
 	runs := make([dynamic][2]int, context.temp_allocator)
-	if !rtl && len(sub) > ui.fonts.segment_bytes {
+	if len(sub) > ui.fonts.segment_bytes {
+		// In pieces (shape_split.odin), in reading order: right to left,
+		// their runs are placed in reverse below with the rest.
 		for at := 0; at < len(sub); {
-			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features)
+			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features, rtl)
 			if end < len(sub) do ui.fonts.shape_cuts += 1
-			shape_segment(face, run_face, sub[at:end], base + at, features, false, glyphs, &runs)
+			shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
 			at = end
 		}
 	} else {
