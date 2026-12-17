@@ -846,7 +846,8 @@ at kb_text_shape's Unicode line break opportunities (`line_breaks`,
 tailored as Chromium: no break after a slash before a letter); min-content
 measures between the same opportunities. Paint, hit testing, selections,
 carets and the IME read those same lines, so they never disagree; paint
-leaves out the lines wholly above or below what shows (a long textarea's).
+leaves out the lines wholly above or below what shows (a textarea's, and a
+text node's of more than 64 lines).
 A text keeps its lines while its
 text, style and width stand; a long one (2 KB and more) keeps a copy of
 what it was wrapped from, so an edit rewraps only the paragraphs it touched
