@@ -182,7 +182,11 @@ build_tree :: proc(ui: ^sk.UI, rich: bool) {
 		sk.col(id = "box", class = "box", children = {sk.col(id = "inner", class = "inner b"), sk.text(second, id = "t2")}),
 		sk.clickable(sk.row(id = "ck", children = {sk.text("click")}), Msg.B),
 		sk.image("nope.png", id = "img"),
+		sk.para(id = "para", children = {sk.span("a ", id = "sp1"), sk.link("link", Msg.A, id = "lk"), sk.span(" end")}),
+		sk.dialog(id = "dlg", children = {sk.button("OK", Msg.A, id = "ok", tooltip = "Close it"), sk.input(id = "di")}),
 	}))
+	sk.set_tooltip(ui, sk.find(ui, "b1"), "Go there")
+	sk.set_labelled_by(ui, sk.find(ui, "i1"), sk.find(ui, "t1"))
 }
 
 // Fills the list rows the batch asks for.
@@ -235,11 +239,19 @@ exercise :: proc(css: string, rich: bool, gpu := false) {
 	sk.key_down(ui, .Tab)
 	sk.key_down(ui, .Tab)
 	sk.text_input(ui, "ab")
-	sk.step_clock(ui, 100)
+	sk.step_clock(ui, 600) // the tooltip shows
 	sk.update(ui)
 	render(ui)
 	_ = sk.snapshot_text(ui, context.temp_allocator)
 	_ = sk.explain(ui, sk.find(ui, "b1"), context.temp_allocator)
+	_ = sk.accessibility_tree(ui)
+	_ = sk.check_usability(ui, {}, {}, context.temp_allocator)
+	sk.open_dialog(ui, sk.find(ui, "dlg"))
+	sk.key_down(ui, .Tab)
+	sk.update(ui)
+	render(ui)
+	_ = sk.accessibility_tree(ui)
+	sk.key_down(ui, .Escape)
 	sk.pointer_move(ui, {200, 120})
 	sk.pointer_down(ui, {200, 120})
 	sk.pointer_move(ui, {210, 160})
@@ -423,7 +435,7 @@ CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "
 
 ARGS := [?]string{"#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
 
-VALID := [?]string{"click #b1", "focus #i1", "type hello", "key tab", "hover #b1", "down 60 20", "up 70 30", "wheel 100 150 0 40", "clock step 100", "size 200 150", "choose #d1 two", "slide #s1 50", "fill #i1 xyz", "scroll #list 30", "media prefers-color-scheme dark", "focus #ta", "key primary+a", "click #c1", "click #ck", "key enter", "move 10 10", "clock settle", "focus #d1", "key down", "key space", "focus #s1", "key right", "key end", "key home", "focus #rg", "size 0 0", "size 1 1", "key escape", "key shift+tab", "type \xc3", "key backspace", "key delete", "key left", "key up", "size 16384 2", "size 2 16384", "size 0.01 0.01", "size 100000 100000", "size 1e30 5", "size 3000 2000", "screenshot big"}
+VALID := [?]string{"click #b1", "focus #i1", "type hello", "key tab", "hover #b1", "down 60 20", "up 70 30", "wheel 100 150 0 40", "clock step 100", "size 200 150", "choose #d1 two", "slide #s1 50", "fill #i1 xyz", "scroll #list 30", "media prefers-color-scheme dark", "focus #ta", "key primary+a", "click #c1", "click #ck", "key enter", "move 10 10", "clock settle", "focus #d1", "key down", "key space", "focus #s1", "key right", "key end", "key home", "focus #rg", "size 0 0", "size 1 1", "key escape", "key shift+tab", "type \xc3", "key backspace", "key delete", "key left", "key up", "size 16384 2", "size 2 16384", "size 0.01 0.01", "size 100000 100000", "size 1e30 5", "size 3000 2000", "screenshot big", "perf", "perf reset", "perf frames on 1.5", "check", "click #lk", "hover #b1", "clock step 600"}
 
 BASE_CSS :: `
 #root { gap: 4px; padding: 4px }

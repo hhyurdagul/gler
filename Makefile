@@ -30,6 +30,9 @@ check:
 	$(ODIN) check examples/widgets $(VET)
 	$(ODIN) check examples/music $(VET)
 	$(ODIN) check examples/music $(VET) -target:js_wasm32
+	$(ODIN) check examples/counter $(VET) -target:js_wasm32
+	$(ODIN) check examples/todo $(VET) -target:js_wasm32
+	$(ODIN) check examples/widgets $(VET) -target:js_wasm32
 	$(ODIN) check tests -no-entry-point $(VET)
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 	$(ODIN) check tools/scale $(VET)
@@ -39,7 +42,7 @@ check:
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
 # log) when the machine has no GPU adapter; SKALD_REQUIRE_GPU=1 makes that a
 # failure: `SKALD_REQUIRE_GPU=1 make test`.
-TEST_FLAGS := $(VET) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true)
+TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true)
 
 test:
 	$(ODIN) test tests $(TEST_FLAGS)
