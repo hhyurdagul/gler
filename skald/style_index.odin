@@ -40,6 +40,7 @@ Invalidation :: struct {
 	deep_kinds:   bit_set[Kind; u32],       // ...in selectors whose rightmost compound needs one of these kinds,
 	deep_ids:     [dynamic]string,          // ids
 	deep_classes: [dynamic]string,          // or classes: those of its descendants
+	has:          bool, // a :has() argument tests it: what any :has() matches can change (restyle_by restyles the whole tree)
 }
 
 // The states a selector reads from the node's flags and focus: what
@@ -196,7 +197,7 @@ index_sheets :: proc(ui: ^UI) {
 			case .Any:
 				append(&ri.any, e)
 			}
-			index_features(x, sel.compounds, key, {.Self})
+			index_features(x, sel.compounds, key, {.Self}, false)
 		}
 	}
 }
@@ -209,9 +210,10 @@ Feature_Place :: enum u8 {
 }
 
 // Notes where each class and state the compounds test sits; `key` is the
-// rightmost compound of the whole selector (the nodes a Deep change reaches).
+// rightmost compound of the whole selector (the nodes a Deep change reaches);
+// `in_has`: the compounds are (inside) a :has() argument.
 @(private)
-index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector_Key, rightmost: bit_set[Feature_Place]) {
+index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector_Key, rightmost: bit_set[Feature_Place], in_has: bool) {
 	last := len(compounds) - 1
 	for &c, k in compounds {
 		place := rightmost
@@ -224,14 +226,18 @@ index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector
 		for class in c.classes {
 			_, inv, _, _ := map_entry(&x.classes, class)
 			invalidation_add(inv, place, key)
+			inv.has ||= in_has
 		}
-		for p in c.pseudos & STATE_PSEUDOS do invalidation_add(&x.states[p], place, key)
+		for p in c.pseudos & STATE_PSEUDOS {
+			invalidation_add(&x.states[p], place, key)
+			x.states[p].has ||= in_has
+		}
 		for &fn in c.fns {
 			args_place := place
 			#partial switch fn.kind {
 			case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type: args_place += {.Siblings}
 			}
-			for &a in fn.args do index_features(x, a.compounds, key, args_place)
+			for &a in fn.args do index_features(x, a.compounds, key, args_place, in_has || fn.kind == .Has)
 		}
 	}
 }

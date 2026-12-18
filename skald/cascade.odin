@@ -572,7 +572,23 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 		return false
 	}
 	for &sel in sels {
-		#partial switch sel.compounds[0].combinator {
+		comb := sel.compounds[0].combinator
+		if len(sel.compounds) == 1 && comb != .Descendant {
+			// One compound: the node relates to the anchor itself (`> X`: a
+			// child, `+ X`: the next sibling, `~ X`: a later sibling).
+			if comb == .Child {
+				for c := ui.nodes[anchor].first_child; c != 0; c = ui.nodes[c].next_sibling {
+					if !is_generated(ui, c) && match_compound(ui, c, &sel.compounds[0]) do return true
+				}
+			} else {
+				for s := sibling(ui, anchor, true); s != 0; s = sibling(ui, s, true) {
+					if match_compound(ui, s, &sel.compounds[0]) do return true
+					if comb == .Next_Sibling do break
+				}
+			}
+			continue
+		}
+		#partial switch comb {
 		case .Child, .Descendant:
 			if in_subtree(ui, ui.nodes[anchor].first_child, &sel, anchor) do return true
 		case:

@@ -205,6 +205,7 @@ drop_subtree :: proc(ui: ^UI, i: u32) {
 // recomputes those styles only, and layout only if they changed what
 // layout reads. With :has() in a sheet, the whole tree is restyled; when a
 // selector read `i`'s state from a sibling (`+`, `~`), its parent's subtree.
+// (A class or state change restyles less, `restyle_by`.)
 @(private)
 restyle :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
@@ -250,17 +251,17 @@ restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
 // A change on node `i` that selectors test as `inv` says: the node itself
 // when a rightmost compound tests it, the descendants a selector reaches
 // from it (all, or those of the rightmost compounds' kinds, ids and
-// classes), its later siblings' subtrees when a sibling selector read it.
-// Nothing when no selector tests it (nil): what marks a node makes the
-// update (`mark_above`).
+// classes), its later siblings' subtrees when a sibling selector read it;
+// the whole tree when a :has() argument tests it (any ancestor's or earlier
+// sibling's :has() can match differently). Nothing when no selector tests
+// it (nil): what marks a node makes the update (`mark_above`).
 @(private)
 restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
-	if i == 0 do return
-	if .Has in ui.selector_reach {
+	if i == 0 || inv == nil do return
+	if inv.has {
 		mark_restyle(ui, ui.root)
 		return
 	}
-	if inv == nil do return
 	if p := ui.nodes[i].parent; inv.siblings && p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		mark_restyle(ui, p)
 		return

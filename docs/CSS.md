@@ -71,8 +71,10 @@ read it; a class no selector tests restyles nothing. Adding or removing a
 node restyles its siblings only when a selector read their positions
 (`:nth-*`, `:*-of-type`, `:first-child`...) or used `+` or `~` on them.
 Children are restyled when what they inherit from a restyled node changed.
-When a sheet uses `:has()`, any change restyles the whole tree (costly on
-large trees: prefer classes set by the app).
+When a sheet uses `:has()`, adding or removing a node, and a change of a
+class or state that a `:has()` argument tests, restyle the whole tree
+(costly on large trees: prefer classes set by the app); other class and
+state changes restyle as without it.
 
 Not supported (errors): attribute selectors (nodes have no attributes),
 other pseudo-elements (`::first-line`, `::first-letter`, `::marker`...),

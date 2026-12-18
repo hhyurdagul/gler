@@ -719,8 +719,10 @@ property: `docs/CSS.md`.
   `collect_matches` tests the node's buckets and keeps cascade order (a rule
   counts once, with its most specific matching selector). Each selector
   records what it reads beyond the node and its ancestors
-  (`Selector_Reach`); a sheet with `:has()` makes every change restyle the
-  whole tree. One `:nth-child` in a sheet used to make every hover restyle
+  (`Selector_Reach`); with `:has()` in a sheet, a tree change and a change
+  of a class or state that a `:has()` argument tests (`Invalidation.has`)
+  restyle the whole tree. A one-compound `:has(> X)`, `:has(+ X)` or
+  `:has(~ X)` tests only the children, the next or the later siblings. One `:nth-child` in a sheet used to make every hover restyle
   all the hovered node's siblings, and every row a virtual list built
   restyle the whole list.
 - Window input: pointer motion and wheel events that arrive together are

@@ -115,7 +115,8 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
 			strings.write_string(&b, ", ")
 			random_selector(r, &b, rich)
 		}
-		if has && next(r, 4) == 0 do strings.write_string(&b, ":has(.a)")
+		HAS := []string{":has(.a)", ":has(> .a)", ":has(+ .b)", ":has(~ .a:hover)", ":has(> .c .a)"}
+		if has && next(r, 4) == 0 do strings.write_string(&b, pick(r, HAS))
 		strings.write_string(&b, " { ")
 		decls(r, &b, rich, DECLS, RICH_DECLS, COLORS)
 		if rich {
@@ -500,7 +501,8 @@ rich_seed_2332_matches_a_fresh_ui :: proc(t: ^testing.T) {
 	run_random(t, 2056, 30, false, rich = true)
 }
 
-// The same with :has() in sheets (which restyles the whole tree).
+// The same with :has() in sheets (a change a :has() argument tests restyles
+// the whole tree).
 @(test)
 restyles_with_has_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(100) ..= 110 do if !run_random(t, seed, 15, true) do return
@@ -586,6 +588,38 @@ hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
 	testing.expectf(t, cascades <= 7, "%d cascades for a hover moving to the next card", cascades)
 	play := sk.children(ui, cards[3])[1]
 	testing.expect_value(t, sk.computed_style(ui, play).opacity, 1)
+}
+
+// With :has() in the sheets, a change no :has() argument tests restyles as
+// without it; one that a :has() argument tests restyles the whole tree.
+@(test)
+has_restyles_the_whole_tree_only_for_what_it_tests :: proc(t: ^testing.T) {
+	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(> .track.current) { padding: 3px }\n.card:has(+ .card:active) { padding: 1px }\n"}, context.temp_allocator), {400, 3000})
+	defer sk.destroy(ui)
+	mount_pages(ui)
+	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
+	sk.set_class(ui, sk.find(ui, "library"), "hidden", false)
+	sk.update(ui)
+	hover :: proc(ui: ^sk.UI, id: string) {
+		r := sk.rect(ui, sk.find(ui, id))
+		sk.pointer_move(ui, {r.x + 2, r.y + r.h / 2})
+		sk.update(ui)
+	}
+	hover(ui, "track-3")
+	before := ui.cascades
+	hover(ui, "track-4")
+	testing.expectf(t, ui.cascades - before <= 6, "%d cascades for a hover moving to the next row", ui.cascades - before)
+
+	library := sk.find(ui, "library")
+	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{})
+	before = ui.cascades
+	sk.set_class(ui, sk.find(ui, "track-7"), "current", true)
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before > 100, "%d cascades for a class a :has() argument tests", ui.cascades - before)
+	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{3, 3, 3, 3})
+	sk.set_class(ui, sk.find(ui, "track-7"), "current", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{})
 }
 
 // Adding or removing a row restyles the rows a selector read the positions
