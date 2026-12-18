@@ -362,6 +362,53 @@ conic_gradient_center_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
 	same_on_gpu(t, ui, "conic gradient center")
 }
 
+// The inside of a box the CPU fills without its coverage math (a box's
+// solid interior) has the same pixels as when the coverage is taken at every
+// pixel (a shaped clip around the whole canvas, which lets everything
+// through, makes fill_box do that): fractional edges, radii, borders, clips,
+// translucent fills over a background that varies.
+@(test)
+box_interiors_fill_as_their_coverage_does :: proc(t: ^testing.T) {
+	Case :: struct {
+		rect:    raster.Rect,
+		radius:  f32,
+		border:  f32,
+		alpha:   u8,
+		clipped: bool,
+	}
+	cases := []Case {
+		{{3.3, 4.7, 40.2, 20.9}, 0, 0, 255, false},
+		{{10.5, 2.5, 33, 41}, 6.4, 0, 255, false},
+		{{-5.25, 30.75, 60, 25.5}, 12, 2.5, 200, false},
+		{{20.9, 10.1, 7.2, 6.3}, 1, 1, 255, false},
+		{{8, 8, 50, 50}, 25, 3, 128, true},
+		{{0.49, 0.51, 79.02, 63.97}, 3.3, 1.2, 255, true},
+		{{30.1, 20.2, 2.6, 2.6}, 0, 0, 77, false},
+	}
+	draw :: proc(per_pixel: bool, cases: []Case) -> raster.Canvas {
+		c := raster.make_canvas(80, 64, {}, context.temp_allocator)
+		for &p, k in c.pixels do p = {u8(k * 7), u8(k * 13), u8(k * 3), 255}
+		if per_pixel do raster.set_clip_shape(&c, {-1e5, -1e5, 2e5, 2e5}, {}, raster.IDENTITY)
+		for cs in cases {
+			if cs.clipped do raster.set_clip(&c, {5.5, 6.2, 60, 40})
+			r := cs.radius
+			raster.fill_box(&c, raster.Box {
+				rect = cs.rect,
+				radii = {{r, r}, {r, r * 0.5}, {r, r}, {0, 0}},
+				border = {cs.border, cs.border, cs.border, cs.border},
+				border_colors = {{200, 30, 30, 255}, {200, 30, 30, 255}, {200, 30, 30, 255}, {200, 30, 30, 255}},
+				fill = {40, 120, 220, cs.alpha},
+				opacity = 1,
+			})
+			raster.clear_clip(&c)
+		}
+		return c
+	}
+	fast, slow := draw(false, cases), draw(true, cases)
+	worst, at := max_diff(&fast, &slow)
+	testing.expectf(t, worst == 0, "pixel (%d,%d) differs by %d: %v, per pixel %v", at % fast.w, at / fast.w, worst, fast.pixels[at], slow.pixels[at])
+}
+
 // Gradients of more stops than one texel of the GPU's data holds positions
 // for (four), with hard stops, transparency, a repeating one and two on one
 // box, draw the same on both renderers.

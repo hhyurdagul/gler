@@ -217,9 +217,28 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 	border := premultiply(b.border_colors[0], b.opacity)
 
 	x0, y0, x1, y1 := span(c, r)
+	// The pixels well inside the fill (past its corners and its edges' ramp,
+	// and those of the border's inner edge) take the fill as is: the same as
+	// the coverage math gives there, without it.
+	fx0, fy0, fx1, fy1 := solid_span(c, r, outer_r, x0, y0, x1, y1)
+	if has_border do fx0, fy0, fx1, fy1 = solid_span(c, inner, inner_r, fx0, fy0, fx1, fy1)
+	if complex || fill[3] <= 0 do fx0, fx1 = 0, 0
+	// An opaque fill is written: what blend makes of it over anything.
+	solid := [4]u8{u8(clamp(fill[0] * 255 + 0.5, 0, 255)), u8(clamp(fill[1] * 255 + 0.5, 0, 255)), u8(clamp(fill[2] * 255 + 0.5, 0, 255)), 255}
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
-		for x in x0 ..< x1 {
+		inside := y >= fy0 && y < fy1 && fx0 < fx1
+		for x := x0; x < x1; x += 1 {
+			if inside && x == fx0 {
+				row := c.pixels[y * c.w + fx0:][:fx1 - fx0]
+				if fill[3] >= 1 {
+					for &p in row do p = solid
+				} else {
+					for &p in row do blend(&p, fill, 1)
+				}
+				x = fx1 - 1
+				continue
+			}
 			px := f32(x) + 0.5
 			p := local(c, px, py)
 			cov_out := coverage_k(r, outer_r, p.x, p.y, c.k)
@@ -240,6 +259,24 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 			if src[3] > 0 do blend(&c.pixels[y * c.w + x], src, clip_mask(c, px, py))
 		}
 	}
+}
+
+// The pixels within x0..x1, y0..y1 whose coverage by the rounded box `r`
+// (radii `radii`) is whole, as coverage_k computes it: centers past the
+// largest radius and the half-pixel ramp from every edge, with a margin for
+// rounding at large coordinates. Empty (x0 == x1) under a transform or a
+// shaped clip, where coverage is taken per pixel.
+@(private)
+solid_span :: proc(c: ^Canvas, r: Rect, radii: Radii, x0, y0, x1, y1: int) -> (sx0, sy0, sx1, sy1: int) {
+	if c.moved || c.shaped do return x0, y0, x0, y0
+	inset: f32 = 0.5
+	for corner in radii do inset = max(inset, corner.x, corner.y)
+	inset += 1 + 1e-6 * (abs(r.x) + abs(r.y) + abs(r.w) + abs(r.h))
+	if !(inset < 1e30) do return x0, y0, x0, y0 // (NaN or huge)
+	sx0, sy0 = max(px_ceil(r.x + inset - 0.5), x0), max(px_ceil(r.y + inset - 0.5), y0)
+	sx1, sy1 = min(px_floor(r.x + r.w - inset - 0.5) + 1, x1), min(px_floor(r.y + r.h - inset - 0.5) + 1, y1)
+	if sx1 <= sx0 || sy1 <= sy0 do return x0, y0, x0, y0
+	return
 }
 
 // Composites an 8-bit alpha mask tinted with `color` at integer local
