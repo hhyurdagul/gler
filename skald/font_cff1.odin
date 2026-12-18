@@ -2,7 +2,8 @@ package skald
 
 // Outlines from an OpenType 'CFF ' table (CFF version 1: OTF fonts such as
 // Noto Sans CJK). Its Type 2 charstrings are the ones `cff2_run` interprets
-// (a glyph's width operand, `endchar` and `return` included); the table
+// (a glyph's width operand, `endchar`, `return` and the arithmetic, storage
+// and conditional operators included: `cff2_arith`); the table
 // around them differs: INDEXes count with 16 bits, the Top DICT sits in an
 // INDEX after the Name INDEX, and a font without FDArray keeps its Private
 // DICT (local subroutines) in the Top DICT. Every read is bounds-checked, so

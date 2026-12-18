@@ -14,6 +14,8 @@ CFF2_MAX_DEPTH :: 10 // subroutine nesting
 CFF2_MAX_OPS :: 65536 // per glyph, against looping or exploding subroutines
 @(private)
 CFF2_MAX_VERTS :: 65536 // per glyph: one hlineto draws up to 513, so ops alone do not bound the outline
+@(private)
+CFF2_TRANSIENT :: 32 // Type 2's transient array (put, get)
 
 @(private)
 Cff2_Index :: struct {
@@ -60,6 +62,8 @@ Cff2_Run :: struct {
 	coords:      []f32, // normalized; empty: the default instance
 	scalars:     [CFF2_MAX_STACK]f32, // region scalars for vsindex `scalars_for - 1`
 	scalars_for: int, // 0: none computed yet
+	transient:   [CFF2_TRANSIENT]f32, // put and get
+	seed:        u32, // random's generator: the same numbers every run, so a glyph always draws alike
 	verts:       [dynamic]stbtt.vertex,
 }
 
@@ -621,8 +625,8 @@ cff2_curve :: proc(r: ^Cff2_Run, dx1, dy1, dx2, dy2, dx3, dy3: f32) {
 	cff2_emit(r, .vcubic, r.x, r.y, x1, y1, x2, y2)
 }
 
-// Interprets a charstring (Type 2 semantics minus width, endchar and the
-// arithmetic operators, plus blend and vsindex).
+// Interprets a charstring: Type 2 (its width operand left on the stack,
+// unread) plus CFF2's blend and vsindex.
 @(private)
 cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 	if depth > CFF2_MAX_DEPTH {
@@ -852,6 +856,13 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 				return e
 			}
 			continue
+		case 1203, 1204, 1205, 1209, 1210, 1211, 1212, 1214, 1215, 1218, 1220, 1221, 1222, 1223, 1224, 1226, 1227, 1228, 1229, 1230:
+			if !cff2_arith(r, op) {
+				return .Fail
+			}
+			continue
+		case 1200:
+			// dotsection (deprecated hint): nothing to draw
 		case 11:
 			// return (CFF2 drops it, but older tools still emit it)
 			return .End
@@ -898,6 +909,108 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 		r.sp = 0
 	}
 	return .End
+}
+
+// Type 2's arithmetic, storage and conditional operators (CFF2 dropped them),
+// on the operand stack, which they leave for the next operator: abs, add,
+// sub, div, neg, random, mul, sqrt, drop, exch, index, roll, dup, put, get,
+// and, or, not, eq, ifelse. False when operands are missing, a transient
+// array index or a roll count is out of range, or a result is not a finite
+// number (a division by zero, the root of a negative number, an overflow).
+@(private)
+cff2_arith :: proc(r: ^Cff2_Run, op: int) -> bool {
+	s := &r.stack
+	n := r.sp
+	switch op {
+	case 1209, 1214, 1205, 1226:
+		// abs, neg, not, sqrt
+		if n < 1 do return false
+		a := s[n - 1]
+		switch op {
+		case 1209: a = abs(a)
+		case 1214: a = -a
+		case 1205: a = 1 if a == 0 else 0
+		case:
+			if a < 0 do return false
+			a = math.sqrt(a)
+		}
+		s[n - 1] = a
+	case 1203, 1204, 1210, 1211, 1212, 1215, 1224:
+		// and, or, add, sub, div, eq, mul
+		if n < 2 do return false
+		a, b := s[n - 2], s[n - 1]
+		v: f32
+		switch op {
+		case 1203: v = 1 if a != 0 && b != 0 else 0
+		case 1204: v = 1 if a != 0 || b != 0 else 0
+		case 1210: v = a + b
+		case 1211: v = a - b
+		case 1212:
+			if b == 0 do return false
+			v = a / b
+		case 1215: v = 1 if a == b else 0
+		case:      v = a * b
+		}
+		if math.is_inf(v) || math.is_nan(v) do return false
+		s[n - 2] = v
+		r.sp = n - 1
+	case 1218:
+		// drop
+		if n < 1 do return false
+		r.sp = n - 1
+	case 1227:
+		// dup
+		if n < 1 || n >= CFF2_MAX_STACK do return false
+		s[n] = s[n - 1]
+		r.sp = n + 1
+	case 1228:
+		// exch
+		if n < 2 do return false
+		s[n - 2], s[n - 1] = s[n - 1], s[n - 2]
+	case 1229:
+		// index: a copy of the element `i` below it (the top one for i < 0)
+		if n < 1 do return false
+		i := max(cff2_int(s[n - 1]), 0)
+		if i > n - 2 do return false
+		s[n - 1] = s[n - 2 - i]
+	case 1230:
+		// roll: the top `count` elements turn by `shift` toward the top
+		if n < 2 do return false
+		count, shift := cff2_int(s[n - 2]), cff2_int(s[n - 1])
+		r.sp = n - 2
+		if count < 0 || count > r.sp do return false
+		if count == 0 do return true
+		k := (shift % count + count) % count
+		elems := s[r.sp - count:r.sp]
+		tmp: [CFF2_MAX_STACK]f32
+		for v, j in elems do tmp[(j + k) % count] = v
+		copy(elems, tmp[:count])
+	case 1220:
+		// put: value, index
+		if n < 2 do return false
+		i := cff2_int(s[n - 1])
+		if i < 0 || i >= CFF2_TRANSIENT do return false
+		r.transient[i] = s[n - 2]
+		r.sp = n - 2
+	case 1221:
+		// get: index
+		if n < 1 do return false
+		i := cff2_int(s[n - 1])
+		if i < 0 || i >= CFF2_TRANSIENT do return false
+		s[n - 1] = r.transient[i]
+	case 1222:
+		// ifelse: s1 s2 v1 v2 leaves s1 when v1 <= v2, else s2
+		if n < 4 do return false
+		if s[n - 2] > s[n - 1] do s[n - 4] = s[n - 3]
+		r.sp = n - 3
+	case 1223:
+		// random: in (0, 1]
+		if n >= CFF2_MAX_STACK do return false
+		r.seed = r.seed * 1664525 + 1013904223
+		s[n] = f32((r.seed >> 8) + 1) / (1 << 24)
+		r.sp = n + 1
+	}
+	return true
 }
 
 // Glyph `glyph`'s advance-width delta at `coords` from an 'HVAR' table (its

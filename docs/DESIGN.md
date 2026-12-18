@@ -1041,7 +1041,8 @@ kb_text_shape's default-instance advances), varied at the face's weight
 when the font has gvar and fvar, else static; CFF and CFF2 outlines
 (`font_cff2.odin`, `font_cff1.odin`: CFF2 variable fonts at the face's
 weight through fvar/avar and blend deltas, their advances through 'HVAR')
-share one Type 2 charstring interpreter, which refuses a glyph of more than
+share one Type 2 charstring interpreter (CFF's arithmetic, storage and
+conditional operators included), which refuses a glyph of more than
 65536 vertices (as it does one of more than 65536 operators). A bold style gets a variable fallback font's weight-700
 instance;
 CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,

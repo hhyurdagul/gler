@@ -3,6 +3,7 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:slice"
+import "core:strconv"
 import "core:strings"
 import "core:sys/posix"
 import "core:testing"
@@ -319,15 +320,20 @@ font_load_damaged_cff2_charstrings :: proc(t: ^testing.T) {
 	}
 }
 
+// A charstring number (operand 28: a 16-bit integer).
+@(private = "file")
+cs_num :: proc(b: ^[dynamic]byte, v: int) {
+	append(b, 28)
+	synthetic_put16(b, v)
+}
+
 // A 'CFF ' (CFF 1) table with one glyph, the square of the other builders:
 // the width operand in front of rmoveto, the outline in a local subroutine
-// found through the Top DICT's Private DICT.
+// found through the Top DICT's Private DICT. `glyph`, when given, is glyph
+// 1's charstring instead.
 @(private = "file")
-cff1_table :: proc() -> (table: []byte, charstrings_end: int) {
-	num :: proc(b: ^[dynamic]byte, v: int) {
-		append(b, 28)
-		synthetic_put16(b, v)
-	}
+cff1_table :: proc(glyph: []byte = nil) -> (table: []byte, charstrings_end: int) {
+	num :: cs_num
 	dict_int :: proc(b: ^[dynamic]byte, v: int) {
 		append(b, 29)
 		synthetic_put32(b, v)
@@ -340,6 +346,10 @@ cff1_table :: proc() -> (table: []byte, charstrings_end: int) {
 	num(&cs, -107) // subroutine 0
 	append(&cs, 10) // callsubr
 	append(&cs, 14) // endchar
+	if glyph != nil {
+		clear(&cs)
+		append(&cs, ..glyph)
+	}
 	sub := synthetic_buf(32)
 	for v in ([6]int{500, 0, 0, 700, -500, 0}) do num(&sub, v)
 	append(&sub, 5) // rlineto
@@ -377,6 +387,98 @@ cff1_table :: proc() -> (table: []byte, charstrings_end: int) {
 font_cff1_face :: proc(t: ^testing.T) {
 	table, _ := cff1_table()
 	check_fallback_square(t, "Cff1", synthetic_font_with(0x4F54544F, 0xE001, "CFF ", table), "A\uE001")
+}
+
+// Charstring code: numbers and operators by name (the escaped ones of Type
+// 2's arithmetic, storage and conditional operators as `12 x`).
+@(private = "file")
+charstring :: proc(code: string) -> []byte {
+	Op :: struct {
+		name:  string,
+		bytes: []byte,
+	}
+	OPS :: [?]Op {
+		{"rmoveto", {21}}, {"rlineto", {5}}, {"endchar", {14}},
+		{"and", {12, 3}}, {"or", {12, 4}}, {"not", {12, 5}}, {"abs", {12, 9}}, {"add", {12, 10}}, {"sub", {12, 11}},
+		{"div", {12, 12}}, {"neg", {12, 14}}, {"eq", {12, 15}}, {"drop", {12, 18}}, {"put", {12, 20}}, {"get", {12, 21}},
+		{"ifelse", {12, 22}}, {"random", {12, 23}}, {"mul", {12, 24}}, {"sqrt", {12, 26}}, {"dup", {12, 27}},
+		{"exch", {12, 28}}, {"index", {12, 29}}, {"roll", {12, 30}},
+	}
+	out := synthetic_buf(256)
+	words: for word in strings.fields(code, context.temp_allocator) {
+		for op in OPS do if op.name == word {
+			append(&out, ..op.bytes)
+			continue words
+		}
+		v, _ := strconv.parse_int(word)
+		cs_num(&out, v)
+	}
+	return out[:]
+}
+
+// The dark pixels' box of "\uE001" set in `font` at 100px (black on white),
+// from its text box's left and top. The square glyph: 5 px into its advance,
+// 50 × 70 px, its bottom on the baseline 80 px down.
+@(private = "file")
+cff1_square_ink :: proc(font: []byte) -> (x0, y0, x1, y1, dark: int) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	if !sk.add_font(ui, "Ops", font) do return
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Ops; font-size: 100px; line-height: 100px; color: #000000 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	x0, y0, x1, y1 = 1 << 30, 1 << 30, -1, -1
+	for y in 0 ..< c.h do for x in 0 ..< c.w {
+		if raster.pixel(&c, x, y).r >= 128 do continue
+		x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + 1), max(y1, y + 1)
+		dark += 1
+	}
+	return x0 - int(r.x), y0 - int(r.y), x1 - int(r.x), y1 - int(r.y), dark
+}
+
+// A CFF glyph whose coordinates are computed with Type 2's arithmetic,
+// storage and conditional operators draws the square: each operator's result
+// is scaled so that a wrong one moves a corner by 40 px or more, and the
+// last coordinate is rolled into place from the bottom of the stack.
+@(test)
+font_cff1_arithmetic_operators :: proc(t: ^testing.T) {
+	glyph := charstring(`
+600 150 3 div 0 rmoveto
+0 1 or 400 mul 800 exch sub 400 sub
+1000 0 put 0 get 500 sub
+500 9 random 1 ifelse 500 sub add
+0 not 500 mul 500 sub add
+7 9 eq 500 mul
+5 0 and 500 mul
+-7 abs 49 sqrt add 50 mul
+3 index neg
+6 -1 roll
+dup drop
+rlineto endchar`)
+	table, _ := cff1_table(glyph)
+	x0, y0, x1, y1, dark := cff1_square_ink(synthetic_font_with(0x4F54544F, 0xE001, "CFF ", table))
+	testing.expect_value(t, [4]int{x0, y0, x1, y1}, [4]int{5, 10, 55, 80})
+	testing.expect_value(t, dark, 50 * 70)
+}
+
+// A charstring whose arithmetic is malformed (missing operands, a transient
+// array index or roll count out of range, a division by zero, the root of a
+// negative number, an overflow) draws nothing, and the font still loads.
+@(test)
+font_cff1_bad_arithmetic_draws_nothing :: proc(t: ^testing.T) {
+	SQUARE :: " 50 0 rmoveto 500 0 0 700 -500 0 rlineto endchar"
+	for code in ([?]string {
+		"add", "1 sub", "div", "1 0 div", "-4 sqrt", "neg", "abs", "not", "1 and", "1 or", "1 eq", "mul",
+		"drop", "dup", "exch", "1 exch", "index", "0 index", "1 2 2 index", "roll", "1 2 roll", "1 2 3 4 1 roll",
+		"1 -1 put", "1 32 put", "put", "-1 get", "32 get", "get", "1 2 3 ifelse",
+		"30000 30000 mul 30000 mul 30000 mul 30000 mul 30000 mul 30000 mul 30000 mul 30000 mul",
+	}) {
+		table, _ := cff1_table(charstring(strings.concatenate({code, SQUARE}, context.temp_allocator)))
+		_, _, _, _, dark := cff1_square_ink(synthetic_font_with(0x4F54544F, 0xE001, "CFF ", table))
+		testing.expectf(t, dark == 0, "%q drew %d pixels", code, dark)
+	}
 }
 
 @(test)
