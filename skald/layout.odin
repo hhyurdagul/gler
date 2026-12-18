@@ -242,20 +242,20 @@ layout_check :: proc(ui: ^UI) {
 		fit, content_fit, text_size, scroll, scroll_max, scrolled: [2]f32,
 		padding, margin:                                    [4]f32,
 		grid_area:                                          [2][2]i32,
-		grid_tracks:                                        [2]i32,
+		grid_tracks, grid_repeats:                          [2]i32,
 		grid_before:                                        [2]int,
 		text_faces:                                         [MAX_FONT_LIST - 1]u16,
 		wrap_width:                                         f32,
 		line_count:                                         u32,
 		flex_line:                                          u16,
-		clamped, out_below:                                 bool,
+		clamped, out_below, height_definite:                bool,
 	}
 	snap :: proc(ui: ^UI, k: int) -> Kept {
 		n := &ui.nodes[k]
 		return {
 			n.rect, n.box, n.ink, n.fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
-			n.style.padding, n.style.margin, n.grid_area, n.grid_tracks, n.grid_before, n.text_faces,
-			n.wrap_width, n.line_count, n.flex_line, n.clamped, n.out_below,
+			n.style.padding, n.style.margin, n.grid_area, n.grid_tracks, n.grid_repeats, n.grid_before, n.text_faces,
+			n.wrap_width, n.line_count, n.flex_line, n.clamped, n.out_below, n.height_definite,
 		}
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -297,6 +297,8 @@ layout_check :: proc(ui: ^UI) {
 			check(&field, &was, &now, "grid_area", a.grid_area, b.grid_area)
 			check(&field, &was, &now, "grid_tracks", a.grid_tracks, b.grid_tracks)
 			check(&field, &was, &now, "grid_before", a.grid_before, b.grid_before)
+			check(&field, &was, &now, "grid_repeats", a.grid_repeats, b.grid_repeats)
+			check(&field, &was, &now, "height_definite", a.height_definite, b.height_definite)
 			check(&field, &was, &now, "flex_line", a.flex_line, b.flex_line)
 			check(&field, &was, &now, "out_below", a.out_below, b.out_below)
 		case 1:
@@ -725,6 +727,33 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	return max(0, ph - edge_sum(ps)[1] - b - a), true
 }
 
+// Whether node `i`'s height, as its parent laid it out, is definite as CSS
+// has it (from its parent's, set before): the window's; a height in px, or
+// in % of a definite one; stretched across a flex row or a grid area; a
+// flex item's in a column whose height is definite (its flexed height); out
+// of the flow, a % height or one between top and bottom insets (a
+// containing block's is definite). The rows of a grid fill it (grid.odin).
+@(private)
+laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
+	p := ui.nodes[i].parent
+	if p == 0 || i == ui.vertical_inner do return true
+	s := &ui.nodes[i].style
+	if out_of_flow(s) do return s.height.unit != .Auto || (s.inset[0].unit != .Auto && s.inset[2].unit != .Auto)
+	switch s.height.unit {
+	case .Auto:
+	case .Percent:
+		return ui.nodes[p].height_definite
+	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax:
+		return true
+	}
+	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false
+	ps := &ui.nodes[p].style
+	if !is_grid(ui, p) && main_axis(ps) == 1 do return ui.nodes[p].height_definite
+	align := s.align_self if s.align_self != .Auto else ps.align_items
+	top, bottom := margin_autos(s, 1)
+	return align == .Stretch && !top && !bottom
+}
+
 // What child `c` adds to its container's minimum along `axis` (without
 // margins): its own size when that is definite (a width or height, or the
 // size its aspect ratio gives), as in CSS; else its content's minimum.
@@ -856,6 +885,14 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	pos, size := axis_span(ui.nodes[i].rect, axis)
 	origin := pos + edge_before(s, axis)
 	avail := max(0, size - edge_sum(s)[axis])
+	// Whether its height turned definite or not: what reads its children's
+	// (a grid's repeated rows) is laid out again below.
+	turned := false
+	if axis == 1 {
+		d := laid_out_definite(ui, i)
+		turned = d != ui.nodes[i].height_definite
+		ui.nodes[i].height_definite = d
+	}
 	// The children's spans as the last layout left them, to tell which
 	// this one moves.
 	base := len(ui.lay_spans)
@@ -935,7 +972,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		if axis == 0 && (z != was[1] || has_pct_edges(&ui.nodes[c].style)) do lay_add(ui, c, {.Width})
 		f := lay_flags(ui, c)
 		cforce := force || moved || f & {.Self, .Style} != {}
-		if moved || f != {} || restyled || (cforce && ui.nodes[c].out_below) || has_pct_edges(&ui.nodes[c].style) {
+		if moved || f != {} || restyled || turned || (cforce && ui.nodes[c].out_below) || has_pct_edges(&ui.nodes[c].style) {
 			arrange(ui, c, axis, cforce)
 		}
 	}

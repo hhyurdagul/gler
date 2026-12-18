@@ -437,18 +437,24 @@ item shrink below its content, in a flex row and in an `auto` grid track).
 Level 1). Tracks: lengths, `%` (of the content box; as `auto` while that is
 indefinite), `fr`, `auto`, `min-content`, `max-content`, `minmax(min,
 max)`, `fit-content(limit)`, `repeat(n, ...)` and one `repeat(auto-fill |
-auto-fit, ...)` of fixed sizes (as many as fit the definite or maximum
-size, else 1; `auto-fit` collapses the empty ones and their gaps), with
+auto-fit, ...)` of fixed sizes (as many as fit the definite size, else the
+maximum size, else as few as fill the minimum size, else 1; `auto-fit`
+collapses the empty ones and their gaps), with
 `[line names]`. `grid-template-areas` names rectangles whose edges are the
 lines `name-start`, `name-end`. Items are placed by line numbers, names,
 spans and areas; the rest auto-placed in order (`grid-auto-flow`, sparse or
 `dense`) into implicit tracks sized by `grid-auto-*`, also before line 1
-for negative lines. Track sizing follows the CSS algorithm: fixed sizes,
-then intrinsic tracks from the items' minimum (min-content, or explicit
-sizes and min sizes; an automatic minimum within the tracks' fixed
-maximums), min-content and maximum (preferred) contributions, items by the
-number of tracks they span, fewest first: what an item needs beyond the
-tracks it spans goes equally to those it may grow, up to their limits
+for negative lines. A height is definite (for rows that repeat to fill it)
+as in CSS: a height in px, or in % of a definite one; one a flex row or a
+grid area stretches the grid to; a flex item's flexed height in a column of
+definite height (`flex: 1` in the window); between top and bottom insets.
+In a column-flow grid those rows decide which column each item goes to.
+Track sizing follows the CSS algorithm: fixed sizes, then
+intrinsic tracks from the items' minimum (min-content, or explicit sizes
+and min sizes; an automatic minimum within the tracks' fixed maximums),
+min-content and maximum (preferred) contributions, items by the number of
+tracks they span, fewest first: what an item needs beyond the tracks it
+spans goes equally to those it may grow, up to their limits
 (`fit-content()` arguments included) and then past them, first into base
 sizes, then into growth limits; items that span `fr` tracks grow only those,
 by their flex factors (minmax(auto, 1fr): a single-track item's minimum

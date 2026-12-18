@@ -851,9 +851,15 @@ line.
 Grid (`grid.odin`) fits the same passes. Placement (lines, names, areas,
 auto-flow into an occupancy map) runs while measuring x and again when x is
 arranged (auto-fill needs the width); each item keeps its tracks
-(`grid_area`) and the container its track counts. Tracks are sized per axis
-by `size_tracks` from the items' measured contributions (CSS Grid 11.5 for
-items spanning intrinsic tracks): columns in the x
+(`grid_area`) and the container its track counts. Rows that repeat to fill a
+height known only once laid out (a flex item's, a stretched one's; arrange
+keeps whether each box's height is definite, from its parent's, and goes
+down again where that changes) are placed again when y is arranged; where
+that moves items to other columns, the grid's x is arranged again in its
+box and its items' heights measured again (measuring y places them back as
+the x passes did, so an incremental layout repeats a whole one). Tracks are
+sized per axis by `size_tracks` from the items' measured contributions
+(CSS Grid 11.5 for items spanning intrinsic tracks): columns in the x
 passes, rows in the y passes from items already wrapped at their columns'
 widths. Intrinsic sizes run it with an indefinite size; arranging, with the
 content box, then content distribution places the tracks and

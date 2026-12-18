@@ -66,6 +66,7 @@ Node_Data :: struct {
 	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
 	lay:          Lay_Flags, // what changed for that layout (mark_layout)
 	out_below:    bool,      // its subtree holds boxes placed out of the flow (set by measure)
+	height_definite: bool,   // its height as laid out is definite, as CSS has it (set by arrange: laid_out_definite)
 	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
 	clamped:      bool, // line-clamp cut its lines: the last one ends in "…"
 	// Generated content (generated.odin): ::before and ::after as inline
@@ -95,6 +96,7 @@ Node_Data :: struct {
 	grid_area:    [2][2]i32, // its grid tracks [columns, rows][start, end) (grid.odin)
 	grid_tracks:  [2]i32,    // a grid container's track counts
 	grid_before:  [2]int,    // ...and implicit tracks before line 1
+	grid_repeats: [2]i32,    // ...and repeat(auto-fill/auto-fit) repetitions
 	value:        f64,      // sliders (`text` holds it formatted)
 	range:        [2]f64,   // sliders: min, max
 	step:         f64,      // sliders: 0 = any value

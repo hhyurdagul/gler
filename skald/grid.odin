@@ -906,14 +906,15 @@ item_span :: proc(ui: ^UI, a: ^Grid_Axis, s, e: Grid_Line, area_axis: int, areas
 	return {span = max(span_of(s) if s.kind == .Span else span_of(e), 1)}
 }
 
-// Places the children of grid container `i`: Node_Data.grid_area gets each
-// in-flow child's tracks (0-based, end exclusive) and grid_tracks the
-// counts. `size` is the content box (-1 indefinite) for auto-repeat.
+// Places the children of grid container `i` with `repeats` repetitions of
+// each axis' repeat(auto-fill/auto-fit): Node_Data.grid_area gets each
+// in-flow child's tracks (0-based, end exclusive), and the container the
+// counts it placed them for (grid_tracks, grid_before, grid_repeats).
 @(private)
-grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
+grid_place :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 	s := &ui.nodes[i].style
 	areas := grid_list(ui, s.grid_areas)
-	for axis in 0 ..< 2 do axes[axis] = init_axis(ui, s, areas, axis, size[axis])
+	for axis in 0 ..< 2 do axes[axis] = init_axis(ui, s, areas, axis, repeats[axis])
 
 	Item :: struct {
 		node:  u32,
@@ -1056,19 +1057,22 @@ grid_place :: proc(ui: ^UI, i: u32, size: [2]f32) -> (axes: [2]Grid_Axis) {
 	for it, k in items {
 		ui.nodes[it.node].grid_area = {{i32(area[k][0][0]), i32(area[k][0][1])}, {i32(area[k][1][0]), i32(area[k][1][1])}}
 	}
+	ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
+	ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
+	ui.nodes[i].grid_repeats = {i32(axes[0].repeats), i32(axes[1].repeats)}
 	return axes
 }
 
-// A grid axis's tracks for a container with the content size `size` (-1:
-// indefinite) along it: the template with auto-repeat expanded, grown by
-// the areas map.
+// A grid axis's tracks with `repeats` repetitions of its
+// repeat(auto-fill/auto-fit): the template with auto-repeat expanded,
+// grown by the areas map.
 @(private)
-init_axis :: proc(ui: ^UI, s: ^Style, areas: ^Grid_List, axis: int, size: f32) -> (a: Grid_Axis) {
+init_axis :: proc(ui: ^UI, s: ^Style, areas: ^Grid_List, axis: int, repeats: int) -> (a: Grid_Axis) {
 	a.list = grid_list(ui, s.grid_template[axis])
 	a.auto_list = grid_list(ui, s.grid_auto[axis])
 	if a.list != nil {
 		a.template = len(a.list.tracks)
-		if a.list.auto_at >= 0 do a.repeats = auto_repeats(ui, s, a.list, axis, size)
+		if a.list.auto_at >= 0 do a.repeats = repeats
 		a.template += len(a.list.auto_tracks) * a.repeats
 	}
 	a.explicit = a.template
@@ -1077,17 +1081,32 @@ init_axis :: proc(ui: ^UI, s: ^Style, areas: ^Grid_List, axis: int, size: f32) -
 	return
 }
 
-// How many times repeat(auto-fill/auto-fit) repeats: as many as fit the
-// container's definite size (or max size), at least 1.
+// Whether grid container `s` repeats tracks with auto-fill/auto-fit along
+// `axis`.
 @(private)
-auto_repeats :: proc(ui: ^UI, s: ^Style, l: ^Grid_List, axis: int, avail: f32) -> int {
+has_auto_repeat :: proc(ui: ^UI, s: ^Style, axis: int) -> bool {
+	l := grid_list(ui, s.grid_template[axis])
+	return l != nil && l.auto_at >= 0
+}
+
+// How many times repeat(auto-fill/auto-fit) repeats along `axis` in a
+// container whose content size there is `avail` (-1: indefinite; 0 when it
+// has none): as many as fit that size, else its definite size or max size;
+// else as few as fill its min size; at least 1.
+@(private)
+auto_repeats :: proc(ui: ^UI, s: ^Style, axis: int, avail: f32) -> int {
+	l := grid_list(ui, s.grid_template[axis])
+	if l == nil || l.auto_at < 0 do return 0
 	room := avail
+	fill := false
 	if room < 0 {
 		size, has_size := box_size(s, size_prop(s, axis), axis, -1)
 		limit, has_limit := box_size(s, max_prop(s, axis), axis, -1)
+		least, has_least := box_size(s, min_prop(s, axis), axis, -1)
 		switch {
 		case has_size:  room = max(0, size - edge_sum(s)[axis])
 		case has_limit: room = max(0, limit - edge_sum(s)[axis])
+		case has_least: room, fill = max(0, least - edge_sum(s)[axis]), true
 		case:           return 1
 		}
 	}
@@ -1115,10 +1134,11 @@ auto_repeats :: proc(ui: ^UI, s: ^Style, l: ^Grid_List, axis: int, avail: f32) -
 	rep_gaps := gap * f32(len(l.auto_tracks))
 	if rep + rep_gaps <= 0 do return 1
 	free := room - others - gap * f32(max(n_others, 0))
-	// As many as fit, at most what the track limit leaves (also guards a
-	// huge or non-finite quotient).
+	// As many as fit (or as few as fill a min size), at most what the track
+	// limit leaves (also guards a huge or non-finite quotient).
 	most := max((GRID_MAX_TRACKS - len(l.tracks)) / len(l.auto_tracks), 1)
-	n := math.floor((free + gap) / (rep + rep_gaps))
+	n := (free + gap) / (rep + rep_gaps)
+	n = math.ceil(n) if fill else math.floor(n)
 	if !(n < f32(most)) do return most
 	return max(int(n), 1)
 }
@@ -1528,38 +1548,68 @@ stretches_tracks :: proc(s: ^Style, axis: int) -> bool {
 
 // --- measure and arrange ----------------------------------------------------
 
-// A grid container's intrinsic content size along `axis` (preferred, min).
+// A grid container's intrinsic content size along `axis` (preferred, min):
+// with as many repeated tracks as its own size gives (its rows do not
+// follow a height its parent gives it here: arrange_grid).
 @(private)
 measure_grid :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
+	s := &ui.nodes[i].style
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display != .None do measure(ui, c, 0)
 		}
-		axes := grid_place(ui, i, {-1, -1})
-		ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
-		ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
+		axes := grid_place(ui, i, {auto_repeats(ui, s, 0, -1), auto_repeats(ui, s, 1, -1)})
 		return track_total(ui, i, 0, &axes[0], -1, false), track_total(ui, i, 0, &axes[0], -1, true)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if ui.nodes[c].style.display != .None do measure(ui, c, 1)
 	}
+	// The last layout may have left the items where a definite height put
+	// them: here they go where the width pass puts them.
+	if rows := auto_repeats(ui, s, 1, -1); i32(rows) != ui.nodes[i].grid_repeats[1] {
+		grid_replace(ui, i, {int(ui.nodes[i].grid_repeats[0]), rows})
+	}
 	axes := grid_axes(ui, i)
 	return track_total(ui, i, 1, &axes[1], -1, false), track_total(ui, i, 1, &axes[1], -1, true)
 }
 
-// The axes of an already placed grid (counts from grid_place).
+// Places grid `i`'s items again, for `repeats` (its rows' count changed
+// once its height was known). Where that moves items to other columns
+// (column flow, lines counted from the end), its columns are laid out again
+// in its box, then its items' heights.
+@(private)
+grid_replace :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
+	cols := make([dynamic][2]i32, context.temp_allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do append(&cols, ui.nodes[c].grid_area[0])
+	was := [2]int{int(ui.nodes[i].grid_tracks[0]), ui.nodes[i].grid_before[0]}
+	axes = grid_place(ui, i, repeats)
+	moved := was != {axes[0].count, axes[0].before}
+	k := 0
+	for c := ui.nodes[i].first_child; c != 0 && !moved; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		moved = cs.display != .None && !out_of_flow(cs) && cols[k] != ui.nodes[c].grid_area[0]
+		k += 1
+	}
+	if moved {
+		arrange(ui, i, 0, true)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display != .None do measure(ui, c, 1)
+		}
+	}
+	return
+}
+
+// The axes of an already placed grid (the counts grid_place left).
 @(private)
 grid_axes :: proc(ui: ^UI, i: u32) -> (axes: [2]Grid_Axis) {
 	s := &ui.nodes[i].style
-	r := ui.nodes[i].rect
-	content := [2]f32{max(0, r.w - edge_sum(s).x), max(0, r.h - edge_sum(s).y)}
 	areas := grid_list(ui, s.grid_areas)
 	for axis in 0 ..< 2 {
-		axes[axis] = init_axis(ui, s, areas, axis, content[axis] if axis == 0 else -1)
+		axes[axis] = init_axis(ui, s, areas, axis, int(ui.nodes[i].grid_repeats[axis]))
 		axes[axis].count = int(ui.nodes[i].grid_tracks[axis])
+		// Implicit tracks before: whatever placement found (count - explicit - after).
+		axes[axis].before = ui.nodes[i].grid_before[axis]
 	}
-	// Implicit tracks before: whatever placement found (count - explicit - after).
-	for axis in 0 ..< 2 do axes[axis].before = ui.nodes[i].grid_before[axis]
 	return
 }
 
@@ -1588,13 +1638,18 @@ sum_tracks :: proc(s: ^Style, axis: int, sizes: []f32, collapsed: []bool) -> f32
 arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
 	axes: [2]Grid_Axis
-	if l := grid_list(ui, s.grid_template[0]); axis == 0 && l != nil && l.auto_at >= 0 {
+	repeats := [2]int{int(ui.nodes[i].grid_repeats[0]), int(ui.nodes[i].grid_repeats[1])}
+	rows := repeats[1]
+	// Rows repeat to fill a height that is definite once laid out too (a
+	// flex item's, a stretched one's, a percentage's).
+	if axis == 1 && has_auto_repeat(ui, s, 1) do rows = auto_repeats(ui, s, 1, avail if ui.nodes[i].height_definite else -1)
+	if axis == 0 && has_auto_repeat(ui, s, 0) {
 		// Columns repeat to fill the width: placed again at it.
-		axes = grid_place(ui, i, {avail, -1})
-		ui.nodes[i].grid_tracks = {i32(axes[0].count), i32(axes[1].count)}
-		ui.nodes[i].grid_before = {axes[0].before, axes[1].before}
+		axes = grid_place(ui, i, {auto_repeats(ui, s, 0, avail), repeats[1]})
+	} else if rows != repeats[1] {
+		axes = grid_replace(ui, i, {repeats[0], rows})
 	} else {
-		// Placement does not read the width: measuring placed the items.
+		// Placement does not read this size: the last placement stands.
 		axes = grid_axes(ui, i)
 	}
 	a := &axes[axis]

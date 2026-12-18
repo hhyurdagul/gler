@@ -326,3 +326,146 @@ grid_auto_fit_collapsed_tracks_do_not_split_free_space :: proc(t: ^testing.T) {
 	expect_rect(t, ui, "c1", {0, 0, 50, 10})
 	expect_rect(t, ui, "c2", {350, 0, 50, 10})
 }
+
+// repeat(auto-fill) rows fill a height the grid only gets from layout: a
+// flex item's flexed height, a % of a definite height, a grid area it
+// stretches across; a min-height as few rows as fill it. Expected rects are
+// Chromium's for the same CSS.
+@(test)
+grid_auto_fill_rows_fill_laid_out_height :: proc(t: ^testing.T) {
+	ROWS :: "#root { height: 600px } #g { display: grid; grid-template-columns: 100px; grid-template-rows: repeat(auto-fill, 50px); grid-auto-rows: 60px } #c2 { grid-row: -2 }"
+	// The items go in a grid `g` below an optional box `h`, in a wrapper
+	// `w` when `wrap`.
+	build :: proc(css: string, wrap := false, n := 3) -> ^sk.UI {
+		ui := new_ui(css, {780, 600})
+		root := sk.mount(ui, sk.col(id = "root"))
+		sk.add(ui, root, sk.col(id = "h"))
+		parent := sk.add(ui, root, sk.col(id = "w")) if wrap else root
+		g := sk.add(ui, parent, sk.col(id = "g"))
+		for k in 1 ..= n do sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", k)))
+		sk.update(ui)
+		return ui
+	}
+
+	// flex: 1 below a 100px box in the 600px window: 500px, 10 rows; c2 on
+	// the last one.
+	flexed := build(fmt.tprintf("%s #h {{ height: 100px; flex: none }} #h.tall {{ height: 200px }} #g {{ flex: 1 }}", ROWS))
+	defer sk.destroy(flexed)
+	testing.expectf(t, len(sk.style_errors(flexed)) == 0, "%v", sk.style_errors(flexed))
+	expect_rect(t, flexed, "g", {0, 100, 780, 500})
+	expect_rect(t, flexed, "c1", {0, 100, 100, 50})
+	expect_rect(t, flexed, "c2", {0, 550, 100, 50})
+	expect_rect(t, flexed, "c3", {0, 150, 100, 50})
+	// A taller box above leaves 400px: 8 rows, in an incremental layout.
+	sk.set_class(flexed, sk.find(flexed, "h"), "tall", true)
+	sk.update(flexed)
+	expect_rect(t, flexed, "c1", {0, 200, 100, 50})
+	expect_rect(t, flexed, "c2", {0, 550, 100, 50})
+	sk.set_class(flexed, sk.find(flexed, "h"), "tall", false)
+	sk.update(flexed)
+	expect_rect(t, flexed, "c2", {0, 550, 100, 50})
+	expect_rect(t, flexed, "c3", {0, 150, 100, 50})
+
+	// height: 100% of a 300px box: 6 rows; 50% of a flex: 1 box (600px): 6.
+	pct := build(fmt.tprintf("%s #h {{ height: 0 }} #w {{ height: 300px; flex: none }} #g {{ height: 100%% }}", ROWS), wrap = true)
+	defer sk.destroy(pct)
+	expect_rect(t, pct, "g", {0, 0, 780, 300})
+	expect_rect(t, pct, "c2", {0, 250, 100, 50})
+	expect_rect(t, pct, "c3", {0, 50, 100, 50})
+	half := build(fmt.tprintf("%s #h {{ height: 0 }} #w {{ flex: 1 }} #g {{ height: 50%% }}", ROWS), wrap = true)
+	defer sk.destroy(half)
+	expect_rect(t, half, "c2", {0, 250, 100, 50})
+
+	// Stretched across a 240px grid row: 4 rows.
+	area := build(fmt.tprintf("%s #h {{ height: 0 }} #w {{ display: grid; grid-template-rows: 240px; flex: none }}", ROWS), wrap = true)
+	defer sk.destroy(area)
+	expect_rect(t, area, "g", {0, 0, 780, 240})
+	expect_rect(t, area, "c2", {0, 150, 100, 50})
+
+	// min-height: 170px: as few rows as fill it, 4 (200px).
+	least := build(fmt.tprintf("%s #root {{ align-items: flex-start }} #h {{ height: 0 }} #g {{ min-height: 170px; flex: none }}", ROWS))
+	defer sk.destroy(least)
+	expect_rect(t, least, "g", {0, 0, 100, 200})
+	expect_rect(t, least, "c2", {0, 150, 100, 50})
+
+	// Centered in a row its height is its content's: indefinite, 1 row (c2
+	// on it, the others on implicit rows).
+	centered := build(fmt.tprintf("%s #root {{ flex-direction: row; align-items: center }} #h {{ width: 0 }}", ROWS))
+	defer sk.destroy(centered)
+	expect_rect(t, centered, "g", {0, 215, 100, 170})
+	expect_rect(t, centered, "c1", {0, 265, 100, 60})
+	expect_rect(t, centered, "c2", {0, 215, 100, 50})
+}
+
+// A column-flow grid whose rows fill its flexed height puts its items in
+// columns by them: the columns follow the rows' count, in whole and
+// incremental layouts. Expected rects are Chromium's.
+@(test)
+grid_auto_fill_rows_move_items_to_columns :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { height: 600px }
+#h { height: 100px; flex: none }
+#h.tall { height: 200px }
+#g { display: grid; grid-auto-flow: column; grid-template-rows: repeat(auto-fill, 50px); grid-auto-columns: minmax(min-content, max-content); flex: 1 }
+#c1 { width: 30px }
+#c5 { width: 40px }
+#c11 { width: 70px }
+`, {780, 600})
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	sk.add(ui, root, sk.col(id = "h"))
+	g := sk.add(ui, root, sk.col(id = "g"))
+	for k in 1 ..= 11 do sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", k)))
+	sk.update(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	// 500px: 10 rows, c11 starts the second column.
+	expect_rect(t, ui, "c1", {0, 100, 30, 50})
+	expect_rect(t, ui, "c2", {0, 150, 40, 50})
+	expect_rect(t, ui, "c10", {0, 550, 40, 50})
+	expect_rect(t, ui, "c11", {40, 100, 70, 50})
+	// 400px: 8 rows; c9 to c11 make the second column, as wide as c11.
+	sk.set_class(ui, sk.find(ui, "h"), "tall", true)
+	sk.update(ui)
+	expect_rect(t, ui, "c8", {0, 550, 40, 50})
+	expect_rect(t, ui, "c9", {40, 200, 70, 50})
+	expect_rect(t, ui, "c11", {40, 300, 70, 50})
+	sk.set_class(ui, sk.find(ui, "h"), "tall", false)
+	sk.update(ui)
+	expect_rect(t, ui, "c10", {0, 550, 40, 50})
+	expect_rect(t, ui, "c11", {40, 100, 70, 50})
+}
+
+// Whether a height is definite comes down from the boxes above: a column
+// that stops stretching (its min-height keeps it as tall) leaves its flex
+// items' heights indefinite, and the grid's rows go back to one repetition,
+// in an incremental layout that moves no box. Expected rects are Chromium's.
+@(test)
+grid_auto_fill_rows_follow_definiteness_from_above :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { height: 600px; flex-direction: row }
+#x { width: 200px }
+#x.loose { align-self: flex-start; min-height: 600px }
+#w, #g { flex: 1 }
+#g { display: grid; grid-template-columns: 100px; grid-template-rows: repeat(auto-fill, 50px); grid-auto-rows: 60px }
+#c2 { grid-row: -2 }
+`, {780, 600})
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	x := sk.add(ui, root, sk.col(id = "x"))
+	w := sk.add(ui, x, sk.col(id = "w"))
+	g := sk.add(ui, w, sk.col(id = "g"))
+	for k in 1 ..= 3 do sk.add(ui, g, sk.col(id = fmt.tprintf("c%d", k)))
+	sk.update(ui)
+	expect_rect(t, ui, "g", {0, 0, 200, 600})
+	expect_rect(t, ui, "c2", {0, 550, 100, 50}) // 12 rows
+	expect_rect(t, ui, "c3", {0, 50, 100, 50})
+	sk.set_class(ui, x, "loose", true)
+	sk.update(ui)
+	expect_rect(t, ui, "g", {0, 0, 200, 600})
+	expect_rect(t, ui, "c2", {0, 0, 100, 50}) // 1 row, then implicit ones
+	expect_rect(t, ui, "c1", {0, 50, 100, 60})
+	expect_rect(t, ui, "c3", {0, 110, 100, 60})
+	sk.set_class(ui, x, "loose", false)
+	sk.update(ui)
+	expect_rect(t, ui, "c2", {0, 550, 100, 50})
+}
