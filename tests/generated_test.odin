@@ -223,6 +223,29 @@ generated_attr_title_follows_tooltip :: proc(t: ^testing.T) {
 	testing.expect_value(t, w(ui, "tip"), w(ui, "ref"))
 }
 
+// attr(class) follows set_class, also for a class no selector tests; a
+// class change elsewhere makes no update without it.
+@(test)
+generated_attr_class_follows_set_class :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+#tip::before { content: "[" attr(class) "]" }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("x", id = "tip", class = "one"), sk.text("[one two]x", id = "ref")}))
+	sk.update(ui)
+	sk.set_class(ui, sk.find(ui, "tip"), "two", true)
+	sk.update(ui)
+	testing.expect_value(t, w(ui, "tip"), w(ui, "ref"))
+
+	plain := new_ui("#root { align-items: start }")
+	defer sk.destroy(plain)
+	sk.mount(plain, sk.col(id = "root", children = {sk.text("x", id = "tip")}))
+	sk.update(plain)
+	sk.set_class(plain, sk.find(plain, "tip"), "untested", true)
+	testing.expect(t, !sk.update(plain), "a class no selector or content reads changes nothing")
+}
+
 // A generated box shows its own cursor.
 @(test)
 generated_box_cursor :: proc(t: ^testing.T) {

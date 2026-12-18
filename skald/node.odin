@@ -251,11 +251,11 @@ restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
 // when a rightmost compound tests it, the descendants a selector reaches
 // from it (all, or those of the rightmost compounds' kinds, ids and
 // classes), its later siblings' subtrees when a sibling selector read it.
-// Nothing when no selector tests it (nil).
+// Nothing when no selector tests it (nil): what marks a node makes the
+// update (`mark_above`).
 @(private)
 restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 	if i == 0 do return
-	ui.dirty += {.Nodes, .Paint}
 	if .Has in ui.selector_reach {
 		mark_restyle(ui, ui.root)
 		return
@@ -289,7 +289,6 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 @(private)
 restyle_children :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
-	ui.dirty += {.Nodes, .Paint}
 	if .Has in ui.selector_reach {
 		mark_restyle(ui, ui.root)
 		return
@@ -441,6 +440,7 @@ set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_l
 	}
 	delete(old, ui.allocator)
 	restyle_class(ui, i, class)
+	if ui.generated.attrs && ui.has_generated do ui.dirty += {.Nodes, .Paint} // content: attr(class) reads it
 }
 
 // Border box of `node` in window coordinates, as of the last `update`.

@@ -94,6 +94,7 @@ Generated_Lists :: struct {
 	quotes:   [dynamic][]string, // open and close strings, alternating
 	ordered:  bool,              // some content reads counters or quotes: it depends on what comes before in the document (generate_content)
 	scanned:  bool,              // generate_content last ran without walking the tree
+	attrs:    bool,              // some content reads attr()
 }
 
 @(private)
@@ -201,6 +202,7 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 		for it, k in items {
 			owned[k] = {it.kind, strings.clone(it.text, ui.allocator), strings.clone(it.sep, ui.allocator), it.style}
 			g.ordered ||= it.kind != .String && it.kind != .Url && it.kind != .Attr
+			g.attrs ||= it.kind == .Attr
 		}
 		append(&g.contents, owned)
 		ref = len(g.contents) - 1
