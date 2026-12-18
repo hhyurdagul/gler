@@ -169,7 +169,8 @@ budget-update:
 # &gpu=off draws on the CPU).
 # Serve the folder over HTTP, e.g.
 # `python3 -m http.server -d build/web`. kb_text_shape is compiled to wasm32
-# with clang; odin.js and wgpu.js come from Odin's root.
+# with clang, for size as the rest (-Oz: each module 34 KB smaller than with
+# -O2, 6-8 KB with brotli); odin.js and wgpu.js come from Odin's root.
 WEB := $(BUILD)/web
 WASM_FLAGS := -target:js_wasm32 -o:size -extra-linker-flags:"--export-table --import-memory --initial-memory=16777216 --max-memory=1073741824"
 # skald/shape_kbts_web.odin links this object by a fixed path (Odin's foreign
@@ -201,7 +202,7 @@ $(WEB)/%.wasm: $(KBTS_WASM) FORCE
 
 $(KBTS_WASM): web/kb_text_shape_wasm.c $(ODIN_ROOT)vendor/kb_text_shape/src/kb_text_shape.h
 	@mkdir -p $(dir $@)
-	clang --target=wasm32 -O2 -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
+	clang --target=wasm32 -Oz -nostdlib -ffreestanding -I$(ODIN_ROOT)vendor/kb_text_shape/src -c $< -o $@
 
 clean:
 	rm -rf $(BUILD) screenshots
