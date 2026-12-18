@@ -689,8 +689,9 @@ var_values_follow_their_custom_properties :: proc(t: ^testing.T) {
 INTER_FOR_TEST := #load("../assets/fonts/Inter-Regular.ttf")
 
 // A nested rule whose rightmost compound is `&` (or `&:hover`) is filed under
-// what the parent selector requires, not in the list every node is tested
-// against; rules with nothing left to apply are not indexed at all.
+// what the parent selector requires (each parent selector's, when it has
+// several, as an :is() of several selectors), not in the list every node is
+// tested against; rules with nothing left to apply are not indexed at all.
 @(test)
 nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
 	ui := new_ui(`
@@ -702,10 +703,11 @@ nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
 `)
 	defer sk.destroy(ui)
 	ri := &ui.style_index.rules[.None]
-	// Only `.a, .b { &:hover }` (two parents) and `:is(row, col):hover` stay.
-	testing.expectf(t, len(ri.any) == 3, "%d selectors in the match-anything bucket", len(ri.any))
+	testing.expectf(t, len(ri.any) == 0, "%d selectors in the match-anything bucket", len(ri.any))
 	testing.expect(t, "card" in ri.classes)
 	testing.expect(t, "hero" in ri.ids)
+	testing.expect(t, "a" in ri.classes && "b" in ri.classes)
+	testing.expect(t, len(ri.kinds[.Row]) > 0 && len(ri.kinds[.Col]) > 0)
 	testing.expect(t, "empty" not_in ri.classes)
 
 	// And the cascade agrees with an unindexed match.
@@ -718,4 +720,17 @@ nested_rules_are_indexed_by_their_parent :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, card).color, sk.Color{0x22, 0x22, 0x22, 255})
 	testing.expect_value(t, sk.computed_style(ui, card).opacity, 0.5)
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "kid")).color, sk.Color{0x33, 0x33, 0x33, 255})
+
+	// Found in both its buckets, the rule of two parents applies (over the
+	// less specific :is(row, col):hover).
+	both := sk.mount(ui, sk.row(id = "both", class = "a b", children = {sk.text("both")}))
+	sk.update(ui)
+	r = sk.rect(ui, both)
+	sk.pointer_move(ui, {r.x + 1, r.y + 1})
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, both).color, sk.Color{0x55, 0x55, 0x55, 255})
+	sk.set_class(ui, both, "a", false)
+	sk.set_class(ui, both, "b", false)
+	sk.update(ui)
+	testing.expect_value(t, sk.computed_style(ui, both).color, sk.Color{0x66, 0x66, 0x66, 255})
 }

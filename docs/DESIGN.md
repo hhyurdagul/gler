@@ -710,8 +710,11 @@ property: `docs/CSS.md`.
   anchor its relative selectors start from. A node is matched only against
   the selectors its rightmost compound allows: `Style_Index`
   (style_index.odin) files each selector under its rightmost compound's id,
-  else first class, else element kind, else with those any node can match,
-  per pseudo-element, rebuilt when a sheet is added, replaced or removed;
+  else first class, else element kind (`:root`: the root's), else under the
+  keys of each selector of an `:is()` / `:where()` in it (`&` with a parent
+  of several selectors is one) when each has one, else with those any node
+  can match, per pseudo-element, rebuilt when a sheet is added, replaced or
+  removed;
   `@media` rules stay filed and matching reads their `active` flag.
   `collect_matches` tests the node's buckets and keeps cascade order (a rule
   counts once, with its most specific matching selector). Each selector

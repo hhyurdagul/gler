@@ -86,7 +86,7 @@ Node_Vars :: struct {
 	vars: []Var_Entry,
 }
 
-// The rightmost compound's requirement a selector is indexed by.
+// A requirement of the rightmost compound a selector is indexed by.
 @(private)
 Selector_Key :: struct {
 	by:   enum u8 {Any, Id, Class, Kind},
@@ -94,19 +94,52 @@ Selector_Key :: struct {
 	kind: Kind,
 }
 
+// The keys a selector whose rightmost compound is `c` is indexed by (into
+// `out`; none: any node can match it): what `c` requires, an id, else a
+// class, else an element kind (`:root` is the root's); failing those, the
+// keys of each selector of an :is() or :where() in it (`&`, the parent's
+// selectors, is one), when each has some: a node it matches matches one of
+// them, and so has one of their keys.
 @(private)
-selector_key :: proc(c: ^css.Compound) -> Selector_Key {
-	if c.id != "" do return {by = .Id, name = c.id}
-	if len(c.classes) > 0 do return {by = .Class, name = c.classes[0]}
+selector_keys :: proc(c: ^css.Compound, out: ^[dynamic]Selector_Key) {
+	if c.id != "" {
+		append(out, Selector_Key{by = .Id, name = c.id})
+		return
+	}
+	if len(c.classes) > 0 {
+		append(out, Selector_Key{by = .Class, name = c.classes[0]})
+		return
+	}
 	if c.type_name != "" {
-		for name, k in KIND_NAMES do if name == c.type_name do return {by = .Kind, kind = k}
+		for name, k in KIND_NAMES do if name == c.type_name {
+			append(out, Selector_Key{by = .Kind, kind = k})
+			return
+		}
 	}
-	// `&` (the parent's selectors as :is()) or an :is() / :where() of one
-	// selector: the node matches that selector's rightmost compound too.
-	for &fn in c.fns do if (fn.kind == .Is || fn.kind == .Where) && len(fn.args) == 1 {
-		if key := selector_key(&fn.args[0].compounds[len(fn.args[0].compounds) - 1]); key.by != .Any do return key
+	if .Root in c.pseudos {
+		append(out, Selector_Key{by = .Kind, kind = .Root})
+		return
 	}
-	return {}
+	start := len(out)
+	fn_loop: for &fn in c.fns do if fn.kind == .Is || fn.kind == .Where {
+		for &a in fn.args {
+			at := len(out)
+			selector_keys(&a.compounds[len(a.compounds) - 1], out)
+			if len(out) == at {
+				resize(out, start) // this argument can match any node
+				continue fn_loop
+			}
+			// The same key twice would test the node twice.
+			for k := at; k < len(out); {
+				if slice.contains(out[start:at], out[k]) {
+					unordered_remove(out, k)
+				} else {
+					k += 1
+				}
+			}
+		}
+		return
+	}
 }
 
 // Rebuilds the index, the pseudo-elements the sheets style and what their
@@ -140,24 +173,31 @@ index_sheets :: proc(ui: ^UI) {
 		ri.classes = make(map[string][dynamic]Indexed_Selector)
 	}
 	seq: u32
+	keys := make([dynamic]Selector_Key, context.temp_allocator)
 	for &s, si in ui.sheets do for &r in s.rules do if len(r.decls) > 0 do for &sel in r.selectors {
 		ri := &x.rules[sel.pseudo_element]
-		key := selector_key(&sel.compounds[len(sel.compounds) - 1])
+		clear(&keys)
+		selector_keys(&sel.compounds[len(sel.compounds) - 1], &keys)
+		if len(keys) == 0 do append(&keys, Selector_Key{})
 		e := Indexed_Selector{rule = &r, sel = &sel, sheet = u32(si), seq = seq}
 		seq += 1
-		switch key.by {
-		case .Id:
-			_, bucket, _, _ := map_entry(&ri.ids, key.name)
-			append(bucket, e)
-		case .Class:
-			_, bucket, _, _ := map_entry(&ri.classes, key.name)
-			append(bucket, e)
-		case .Kind:
-			append(&ri.kinds[key.kind], e)
-		case .Any:
-			append(&ri.any, e)
+		// In several buckets, a node with more than one of the keys tests
+		// it more than once: collect_matches counts a rule once.
+		for key in keys {
+			switch key.by {
+			case .Id:
+				_, bucket, _, _ := map_entry(&ri.ids, key.name)
+				append(bucket, e)
+			case .Class:
+				_, bucket, _, _ := map_entry(&ri.classes, key.name)
+				append(bucket, e)
+			case .Kind:
+				append(&ri.kinds[key.kind], e)
+			case .Any:
+				append(&ri.any, e)
+			}
+			index_features(x, sel.compounds, key, {.Self})
 		}
-		index_features(x, sel.compounds, key, {.Self})
 	}
 }
 
