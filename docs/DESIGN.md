@@ -1105,7 +1105,10 @@ and shifts a node's first line; `line-clamp` drops the lines past it
 maps a text node's string rune for rune (`field_text`), keeping byte
 offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
 and with `hyphens: auto` Liang's algorithm over the bundled US English TeX
-patterns (a trie-less map of patterns, built per UI on first use);
+patterns (one trie for the process, about 73 KB of static memory, built
+once on the first `hyphens: auto` under a `sync.Once`, since UIs may run on
+several threads, and only read after; a node's children are consecutive
+and found by a bit mask; the 14 exceptions are matched in their text);
 `wrap_paragraph` takes one only when no plain break fits and the line
 with its hyphen does, marking the line (`Line.hyphen`) so paint appends
 the hyphen. Italic

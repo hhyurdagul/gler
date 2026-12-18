@@ -1,6 +1,9 @@
 package skald
 
+import "base:intrinsics"
+import "base:runtime"
 import "core:strings"
+import "core:sync"
 import "core:unicode"
 import "core:unicode/utf8"
 
@@ -24,111 +27,184 @@ HYPH_RIGHT :: 3
 @(private)
 SOFT_HYPHEN :: "\u00AD"
 
-// Built on first use (`hyphens: auto`). Keys and values slice `letters` and
-// `values`.
+// The patterns as a trie that every UI shares: built from HYPH_PATTERNS on
+// the first `hyphens: auto` of the process, once (UIs run on several
+// threads), into static memory, and only read after. A node's children
+// are consecutive from `first`, one per bit of its mask, in symbol order
+// (a-z, then '.' for a word's ends); a node that ends a pattern holds the
+// pattern's nonzero values in `points`.
 @(private)
-Hyphenator :: struct {
-	ready:      bool,
-	patterns:   map[string][]u8, // ".ach" -> [0 0 0 0 4]: the value before each letter and after the last
-	exceptions: map[string][]u8, // "associate" -> 1 where a hyphen goes before that letter
-	longest:    int,
-	letters:    []u8,
-	values:     []u8,
+HYPH_NODES :: 8399 // the patterns' distinct prefixes and the root
+@(private)
+HYPH_POINTS :: 5691 // the patterns' digits
+@(private)
+HYPH_SYMBOLS :: 27
+@(private)
+HYPH_SYMBOL_MASK :: 1 << HYPH_SYMBOLS - 1
+
+@(private)
+Hyph_Node :: struct {
+	mask:  u32, // bit k: a child for symbol k; from bit HYPH_SYMBOLS on, how many points the node has
+	first: u16, // the first child
+	at:    u16, // the first point
 }
 
 @(private)
-hyphenator :: proc(ui: ^UI) -> ^Hyphenator {
-	h := &ui.hyphenator
-	if h.ready do return h
-	h.ready = true
-	h.patterns = make(map[string][]u8, 5000, ui.allocator)
-	h.exceptions = make(map[string][]u8, 16, ui.allocator)
-	h.letters = make([]u8, len(HYPH_PATTERNS) + len(HYPH_EXCEPTIONS), ui.allocator)
-	h.values = make([]u8, 2 * (len(HYPH_PATTERNS) + len(HYPH_EXCEPTIONS)), ui.allocator)
-	nl, nv := 0, 0
+Hyph_Trie :: struct {
+	nodes:  [HYPH_NODES]Hyph_Node,
+	points: [HYPH_POINTS]u8, // position << 4 | value: the value before the pattern's letter at `position` (its length: after the last)
+}
+
+@(private = "file")
+hyph_trie: Hyph_Trie
+@(private = "file")
+hyph_once: sync.Once
+
+// The shared trie, built on first use.
+@(private)
+hyph_patterns :: proc() -> ^Hyph_Trie {
+	sync.once_do(&hyph_once, hyph_build)
+	return &hyph_trie
+}
+
+// A letter's symbol in the trie; HYPH_SYMBOLS for anything else.
+@(private)
+hyph_symbol :: #force_inline proc(ch: u8) -> u32 {
+	switch ch {
+	case 'a' ..= 'z': return u32(ch - 'a')
+	case '.':         return HYPH_SYMBOLS - 1
+	}
+	return HYPH_SYMBOLS
+}
+
+// Builds the trie: first with each node's children as a list sorted by
+// symbol (in temp memory), then laid out breadth first so that a node's
+// children are consecutive.
+@(private = "file")
+hyph_build :: proc() {
+	Temp_Node :: struct {
+		child, next: i32, // the first child; the next sibling (-1: none)
+		symbol:      u32,
+		at:          u16, // its points
+		count:       u32,
+	}
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	nodes := make([dynamic]Temp_Node, 0, HYPH_NODES, context.temp_allocator)
+	append(&nodes, Temp_Node{child = -1, next = -1})
+	points := 0
 	rest := HYPH_PATTERNS
 	for tok in strings.fields_iterator(&rest) {
-		l0, v0 := nl, nv
-		h.values[nv] = 0
-		nv += 1
+		k := i32(0)
+		at := points
+		pos := u8(0)
 		for ch in transmute([]u8)tok {
 			if ch >= '0' && ch <= '9' {
-				h.values[nv - 1] = ch - '0'
-			} else {
-				h.letters[nl] = ch
-				nl += 1
-				h.values[nv] = 0
-				nv += 1
-			}
-		}
-		key := string(h.letters[l0:nl])
-		h.patterns[key] = h.values[v0:nv]
-		h.longest = max(h.longest, len(key))
-	}
-	rest = HYPH_EXCEPTIONS
-	for tok in strings.fields_iterator(&rest) {
-		l0, v0 := nl, nv
-		for ch in transmute([]u8)tok {
-			if ch == '-' {
-				h.values[nv - 1] = 1 // before the next letter (stored at its slot below)
+				if ch != '0' {
+					hyph_trie.points[points] = pos << 4 | (ch - '0')
+					points += 1
+				}
 				continue
 			}
-			h.letters[nl] = ch
-			nl += 1
-			h.values[nv] = 0
-			nv += 1
+			pos += 1
+			s := hyph_symbol(ch)
+			assert(s < HYPH_SYMBOLS, "hyphenation patterns hold only a-z and '.'")
+			// The child for `s`, in its place among the sorted children.
+			link := &nodes[k].child
+			for link^ >= 0 && nodes[link^].symbol < s do link = &nodes[link^].next
+			if link^ < 0 || nodes[link^].symbol != s {
+				append(&nodes, Temp_Node{child = -1, next = link^, symbol = s})
+				link = &nodes[k].child // `nodes` may have moved
+				for link^ >= 0 && nodes[link^].symbol < s do link = &nodes[link^].next
+				link^ = i32(len(nodes) - 1)
+			}
+			k = link^
 		}
-		// Shift: a '-' marked the previous letter's slot; it belongs to the next.
-		vals := h.values[v0:nv]
-		for k := len(vals) - 1; k > 0; k -= 1 do vals[k] = vals[k - 1]
-		if len(vals) > 0 do vals[0] = 0
-		h.exceptions[string(h.letters[l0:nl])] = vals
+		nodes[k].at, nodes[k].count = u16(at), u32(points - at)
 	}
-	return h
-}
-
-@(private)
-hyphenator_destroy :: proc(ui: ^UI) {
-	h := &ui.hyphenator
-	if !h.ready do return
-	delete(h.patterns)
-	delete(h.exceptions)
-	delete(h.letters, ui.allocator)
-	delete(h.values, ui.allocator)
+	assert(len(nodes) == HYPH_NODES && points == HYPH_POINTS, "HYPH_NODES and HYPH_POINTS match the patterns")
+	// Breadth first: node `order[f]` lands at f, its children at `next`
+	// on.
+	order := make([]i32, len(nodes), context.temp_allocator)
+	next := 1
+	for f in 0 ..< len(nodes) {
+		t := nodes[order[f]]
+		out := &hyph_trie.nodes[f]
+		out.first, out.at = u16(next), t.at
+		out.mask = t.count << HYPH_SYMBOLS
+		for c := t.child; c >= 0; c = nodes[c].next {
+			out.mask |= 1 << nodes[c].symbol
+			order[next] = c
+			next += 1
+		}
+	}
 }
 
 // Marks in `out` (indexed by byte offset into `word`, a run of ASCII
 // letters) where a hyphen may break it.
 @(private)
-hyphenate_word :: proc(h: ^Hyphenator, word: string, out: []bool) {
+hyphenate_word :: proc(word: string, out: []bool) {
 	n := len(word)
 	if n < HYPH_LEFT + HYPH_RIGHT do return
-	w := make([]u8, n + 2, context.temp_allocator)
+	if hyph_exception(word, out) do return
+	// The word between dots, lowercase; points[k + 1] is the value before
+	// word[k]. On the stack unless the word is long.
+	w_buf, p_buf: [64]u8
+	w := w_buf[:n + 2] if n + 3 <= len(w_buf) else make([]u8, n + 2, context.temp_allocator)
+	points := p_buf[:n + 3] if n + 3 <= len(p_buf) else make([]u8, n + 3, context.temp_allocator)
 	w[0], w[n + 1] = '.', '.'
 	for k in 0 ..< n {
 		ch := word[k]
 		w[k + 1] = ch + 32 if ch >= 'A' && ch <= 'Z' else ch
 	}
-	if ex, ok := h.exceptions[string(w[1:n + 1])]; ok {
-		for k in HYPH_LEFT ..= n - HYPH_RIGHT do if ex[k] != 0 do out[k] = true
-		return
-	}
-	points := make([]u8, n + 3, context.temp_allocator)
+	t := hyph_patterns()
 	for i in 0 ..< len(w) {
-		for j in i + 1 ..= min(len(w), i + h.longest) {
-			pat, ok := h.patterns[string(w[i:j])]
-			if !ok do continue
-			for v, k in pat do points[i + k] = max(points[i + k], v)
+		k := 0
+		for j in i ..< len(w) {
+			bit := u32(1) << hyph_symbol(w[j])
+			m := t.nodes[k].mask
+			if m & HYPH_SYMBOL_MASK & bit == 0 do break
+			k = int(t.nodes[k].first) + int(intrinsics.count_ones(m & (bit - 1)))
+			node := t.nodes[k]
+			for p in t.points[node.at:][:node.mask >> HYPH_SYMBOLS] {
+				at := i + int(p >> 4)
+				points[at] = max(points[at], p & 15)
+			}
 		}
 	}
-	// points[k + 1] is the value before word[k].
 	for k in HYPH_LEFT ..= n - HYPH_RIGHT do if points[k + 1] % 2 == 1 do out[k] = true
+}
+
+// When `word` is one of the exceptions (letter case aside), marks its
+// hyphens in `out`.
+@(private = "file")
+hyph_exception :: proc(word: string, out: []bool) -> bool {
+	lower :: proc(ch: u8) -> u8 {return ch + 32 if ch >= 'A' && ch <= 'Z' else ch}
+	rest := HYPH_EXCEPTIONS
+	words: for tok in strings.fields_iterator(&rest) {
+		k := 0
+		for ch in transmute([]u8)tok {
+			if ch == '-' do continue
+			if k == len(word) || lower(word[k]) != ch do continue words
+			k += 1
+		}
+		if k != len(word) do continue
+		k = 0
+		for ch in transmute([]u8)tok {
+			if ch != '-' {
+				k += 1
+			} else if k >= HYPH_LEFT && k <= len(word) - HYPH_RIGHT {
+				out[k] = true
+			}
+		}
+		return true
+	}
+	return false
 }
 
 // Byte offsets of `text` where a hyphenating break may go (`len(text) + 1`
 // values): after each soft hyphen, and with `auto` inside words.
 @(private)
-hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
+hyphen_points :: proc(text: string, mode: Hyphens) -> []bool {
 	out := make([]bool, len(text) + 1, context.temp_allocator)
 	if mode == .None do return out
 	for p := strings.index(text, SOFT_HYPHEN); p >= 0; {
@@ -137,7 +213,6 @@ hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
 		p = -1 if next < 0 else p + len(SOFT_HYPHEN) + next
 	}
 	if mode != .Auto do return out
-	h := hyphenator(ui)
 	is_letter :: proc(ch: u8) -> bool {return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')}
 	k := 0
 	for k < len(text) {
@@ -162,7 +237,7 @@ hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
 			r, _ := utf8.decode_rune_in_string(text[k:])
 			if part_of_word(r) do continue
 		}
-		hyphenate_word(h, text[start:k], out[start:k + 1])
+		hyphenate_word(text[start:k], out[start:k + 1])
 	}
 	return out
 }

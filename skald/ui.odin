@@ -89,7 +89,6 @@ UI :: struct {
 	var_reported: map[rawptr]struct{},
 
 	fonts:        Fonts,
-	hyphenator:   Hyphenator, // hyphen.odin, built on first use
 	vertical_inner: u32,      // the orthogonal root laying out its subtree (vertical.odin)
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
@@ -340,7 +339,6 @@ destroy :: proc(ui: ^UI) {
 	style_index_destroy(ui)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
-	hyphenator_destroy(ui)
 	generated_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
