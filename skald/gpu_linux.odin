@@ -11,17 +11,25 @@ import "core:strings"
 // from runtime suspend: about 2 s. The software driver (lavapipe) brings
 // LLVM with it: 25 MB resident. For Gpu_Preference.Low_Power the loader is
 // limited to the driver of the GPU that drives the display (`boot_vga`).
+// The loader reads that from the environment only, and changing the
+// environment is unsafe while another thread may read it (getenv takes no
+// lock: a setenv that grows the environment frees the array a getenv is
+// reading), so it is changed only while the process has one thread, and set
+// back before it has more: a window's start (window_open). A GPU started
+// later (after a lost device, `render_gpu`) loads every driver.
 
 @(private = "file")
 DRIVER_SELECT :: "VK_LOADER_DRIVERS_SELECT"
 
 // Limits the Vulkan loader's drivers until `gpu_unlimit_drivers`. Changes
-// nothing and returns false when the user chose the drivers through the
-// loader's variables, or the display GPU is not Intel or AMD. Drivers the
-// user only disabled (VK_LOADER_DRIVERS_DISABLE, e.g. `*nvidia*` to keep a
-// discrete GPU asleep) stay disabled: the loader applies both filters.
+// nothing and returns false when the process has more than one thread, the
+// user chose the drivers through the loader's variables, or the display GPU
+// is not Intel or AMD. Drivers the user only disabled
+// (VK_LOADER_DRIVERS_DISABLE, e.g. `*nvidia*` to keep a discrete GPU asleep)
+// stay disabled: the loader applies both filters.
 @(private)
 gpu_limit_drivers :: proc() -> bool {
+	if !only_thread() do return false
 	for name in ([]string{DRIVER_SELECT, "VK_DRIVER_FILES", "VK_ICD_FILENAMES", "VK_ADD_DRIVER_FILES"}) {
 		if _, set := os.lookup_env(name, context.temp_allocator); set do return false
 	}
@@ -43,6 +51,18 @@ gpu_limit_drivers :: proc() -> bool {
 @(private)
 gpu_unlimit_drivers :: proc() {
 	os.unset_env(DRIVER_SELECT)
+}
+
+// Whether this is the process's only thread (Linux: /proc/self/status).
+@(private)
+only_thread :: proc() -> bool {
+	status, err := os.read_entire_file("/proc/self/status", context.temp_allocator)
+	if err != nil do return false
+	s := string(status)
+	for line in strings.split_lines_iterator(&s) {
+		if strings.has_prefix(line, "Threads:") do return strings.trim_space(line[len("Threads:"):]) == "1"
+	}
+	return false
 }
 
 // The GPU memory the process holds, in KiB, as the kernel's DRM drivers

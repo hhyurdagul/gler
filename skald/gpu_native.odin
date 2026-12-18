@@ -17,25 +17,53 @@ gpu_instance :: proc(backends: wgpu.InstanceBackendFlags) -> wgpu.Instance {
 	return wgpu.CreateInstance(&{nextInChain = &extras})
 }
 
+// The instance `gpu_start` tries first, and whether only the display GPU's
+// Vulkan driver is in it (gpu_limit_drivers).
+@(private)
+Gpu_First :: struct {
+	instance: wgpu.Instance,
+	limited:  bool,
+}
+
+// Makes the instance `gpu_start` tries first: Vulkan/Metal/D3D12; with
+// Low_Power on Linux only the display GPU's Vulkan driver, where it can be
+// chosen (gpu_limit_drivers changes the environment, so only while the
+// process has one thread: a window makes it before SDL starts, window_open).
+@(private)
+gpu_first_instance :: proc(prefer: Gpu_Preference) -> Gpu_First {
+	limited := prefer == .Low_Power && gpu_limit_drivers()
+	instance := gpu_instance(wgpu.InstanceBackendFlags_Primary)
+	if limited do gpu_unlimit_drivers() // the loader read it already
+	return {instance, limited}
+}
+
+// Lets go of an instance `gpu_start` was never given.
+@(private)
+gpu_release_instance :: proc(first: Gpu_First) {
+	if first.instance != nil do wgpu.InstanceRelease(first.instance)
+}
+
 // Starts the GPU, trying in order:
-//  1. Vulkan/Metal/D3D12; with Low_Power on Linux, only the display GPU's
-//     Vulkan driver is loaded, so a sleeping discrete GPU stays asleep;
+//  1. `first` (gpu_first_instance; made here when it has no instance);
 //  2. the same with every driver (only if 1 was limited and failed);
 //  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s).
 // `make_surface` is nil for offscreen use.
 @(private)
-gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator) -> string {
+gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator, first := Gpu_First{}) -> string {
 	err := "no GPU backend could start"
-	limited := false
+	first := first
 	for attempt in 0 ..< 3 {
-		backends := wgpu.InstanceBackendFlags_Primary
+		instance: wgpu.Instance
 		switch attempt {
-		case 0: limited = prefer == .Low_Power && gpu_limit_drivers()
-		case 1: if !limited do continue
-		case 2: backends = {.GL}
+		case 0:
+			if first.instance == nil do first = gpu_first_instance(prefer)
+			instance = first.instance
+		case 1:
+			if !first.limited do continue
+			instance = gpu_instance(wgpu.InstanceBackendFlags_Primary)
+		case 2:
+			instance = gpu_instance({.GL})
 		}
-		instance := gpu_instance(backends)
-		if attempt == 0 && limited do gpu_unlimit_drivers() // the loader read it already
 		if instance == nil do continue
 		surface := make_surface(instance, data) if make_surface != nil else nil
 		err = gpu_init(g, instance, surface, prefer, allocator)

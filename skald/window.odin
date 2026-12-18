@@ -72,15 +72,27 @@ window_open :: proc(ui: ^UI) -> string {
 	// builds that load libdecor at run time; one linked against it, as on
 	// NixOS, ignores the hint.)
 	SDL.SetHint("SDL_ENABLE_GTK", "0")
+	// The GPU's instance and libdecor's setup come first, while the process
+	// has one thread: both may change the environment for a moment
+	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
+	gpu_mark := time.tick_now()
+	first := gpu_first_instance(ui.config.gpu)
+	instance_time := time.tick_since(gpu_mark)
 	decor := window_decor_begin(ui.config.titlebar != .System)
 	started := SDL.Init({.VIDEO})
 	window_decor_end(decor)
-	if !started do return fmt.tprintf("SDL_Init: %s", SDL.GetError())
+	if !started {
+		gpu_release_instance(first)
+		return fmt.tprintf("SDL_Init: %s", SDL.GetError())
+	}
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
 	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}
 	if ui.config.titlebar != .System do flags += {.BORDERLESS}
 	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
-	if w.os.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	if w.os.handle == nil {
+		gpu_release_instance(first)
+		return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	}
 	w.open = true
 	// Borderless: our bar moves the window, our edges resize it.
 	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
@@ -100,9 +112,9 @@ window_open :: proc(ui: ^UI) -> string {
 		w.os.shown = true
 	}
 
-	gpu_mark := time.tick_now()
-	if err := window_gpu_start(ui); err != "" do return err
-	ui.perf.startup.gpu = time.tick_since(gpu_mark)
+	gpu_mark = time.tick_now()
+	if err := window_gpu_start(ui, first); err != "" do return err
+	ui.perf.startup.gpu = instance_time + time.tick_since(gpu_mark)
 	window_sync_size(ui)
 	window_sync_theme(ui)
 	w.needs_redraw = true
@@ -112,14 +124,15 @@ window_open :: proc(ui: ^UI) -> string {
 // Starts the GPU on the window, synchronously: the instance, adapter and
 // device (gpu_native.odin), a surface on the window and the pipelines, the
 // surface configured for the window's pixels. Also how a lost GPU starts
-// again (window_gpu_recover).
+// again (window_gpu_recover). `first`: the instance to try first, made
+// already (window_open); none: made here.
 @(private)
-window_gpu_start :: proc(ui: ^UI) -> string {
+window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 	w := &ui.window
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
 	}
-	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator); err != "" {
+	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator, first); err != "" {
 		return fmt.tprintf("wgpu: %s", err)
 	}
 	w.backend = .Gpu

@@ -1297,7 +1297,12 @@ size. Outlines are border-only rects painted after the node's children.
   or AMD) while the instance is created, unless the user chose the drivers
   through the loader's variables (`VK_LOADER_DRIVERS_SELECT`,
   `VK_DRIVER_FILES`, `VK_ICD_FILENAMES`, `VK_ADD_DRIVER_FILES`); drivers the
-  user only disabled (`VK_LOADER_DRIVERS_DISABLE`) stay disabled. On Wayland
+  user only disabled (`VK_LOADER_DRIVERS_DISABLE`) stay disabled. The
+  environment is changed only while the process has one thread (getenv in
+  another thread could read the array setenv frees) and set back right
+  after: the window makes the instance first, before SDL starts its threads.
+  A GPU started later (after a lost device, `render_gpu` in tests) loads
+  every driver. On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the
@@ -1307,8 +1312,10 @@ size. Outlines are border-only rects painted after the node's children.
   it run its built-in plugin, which draws and loads nothing; `titlebar =
   .System` gets its Cairo frame. Its GTK plugin is never used (100 ms more,
   and its wait for the first configure hung one launch in five on niri),
-  and what libdecor prints about plugins while SDL starts is kept off stderr
-  (`window_linux.odin`). From `main` to the first frame on screen the music
+  and the two lines libdecor prints about finding no plugins while SDL
+  starts are kept off stderr; everything else written there meanwhile (SDL's
+  and libwayland's errors) gets through (`window_linux.odin`). From `main`
+  to the first frame on screen the music
   example takes about 70 ms (a Meteor Lake laptop, niri, Mesa; the median of
   6 launches of an optimized build): fonts 4, SDL 7, the GPU 25 (instance 6,
   adapter 4, device 5, shader and pipelines 9), the app's tree and
