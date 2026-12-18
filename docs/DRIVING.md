@@ -76,7 +76,9 @@ when the app is otherwise idle); and
 after `quit` no further command runs (not the rest of a file, not what a
 client sent behind it); at most 16 commands run before the window and the
 sockets get their turn, counting those whose replies wait for the app (so a
-pipeline of thousands of commands, clicks included, cannot freeze it).
+pipeline of thousands of commands, clicks included, cannot freeze it), and
+the client after the one that used them up goes first in the next turn (so
+it cannot keep the other clients waiting either).
 
 A command is a line ending in a newline. A client that closes or stops
 sending (`shutdown` of its write side, `printf 'tree\n' | nc -U PATH`) still

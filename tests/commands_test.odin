@@ -655,6 +655,75 @@ control_pipelined_commands_are_all_answered_in_turns :: proc(t: ^testing.T) {
 }
 
 @(private = "file")
+Turns :: struct {
+	path:    string,
+	busy:    int,  // replies the pipelining client got in all
+	at:      int,  // ...when the other client's reply came (-1: it never came)
+}
+
+// One client pipelines many commands and reads its replies as they come;
+// once its first reply is in, a second client sends one command.
+@(private = "file")
+run_turns :: proc(f: ^Turns) {
+	COMMANDS :: 4000
+	f.at = -1
+	defer send_quit(f.path)
+	busy := connect_socket(f.path)
+	if busy < 0 do return
+	defer posix.close(busy)
+	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
+	for sent := 0; sent < len(req); {
+		rest := req[sent:]
+		n := posix.send(busy, raw_data(rest), c.size_t(len(rest)), {.NOSIGNAL})
+		if n <= 0 do return
+		sent += int(n)
+	}
+	other := connect_socket(f.path)
+	if other < 0 do return
+	defer posix.close(other)
+	asked := false
+	for f.busy < COMMANDS || f.at < 0 {
+		fds := [2]posix.pollfd{{fd = busy, events = {.IN}}, {fd = other, events = {.IN}}}
+		if posix.poll(&fds[0], 2, 10_000) <= 0 do return
+		buf: [64 * 1024]u8
+		if .IN in fds[0].revents {
+			n := posix.recv(busy, raw_data(buf[:]), len(buf), {})
+			if n <= 0 do return
+			for b in buf[:n] do if b == '\n' do f.busy += 1
+		}
+		if .IN in fds[1].revents {
+			n := posix.recv(other, raw_data(buf[:]), len(buf), {})
+			if n <= 0 do return
+			if f.at < 0 do f.at = f.busy
+		}
+		if !asked && f.busy > 0 {
+			asked = true
+			one := "tree\n"
+			posix.send(other, raw_data(one), c.size_t(len(one)), {.NOSIGNAL})
+		}
+	}
+}
+
+// A client that pipelines thousands of commands (and reads the replies)
+// lets another client's command run within a turn or two, not after its
+// whole pipeline.
+@(test)
+control_clients_take_turns :: proc(t: ^testing.T) {
+	dir := socket_test_dir("ctl5t")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/app.sock", dir)
+	ui := counter_ui({control = path})
+	defer sk.destroy(ui)
+	f := Turns{path = path}
+	th := thread.create_and_start_with_poly_data(&f, run_turns)
+	counter_loop(ui)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, f.busy, 4000)
+	testing.expectf(t, f.at >= 0 && f.at < 1000, "the other client was answered after %d of the pipeline's 4000 replies", f.at)
+}
+
+@(private = "file")
 Abuser :: struct {
 	path:        string,
 	too_long:    bool, // an over-long line got the connection closed
