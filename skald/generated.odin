@@ -92,6 +92,8 @@ Generated_Lists :: struct {
 	contents: [dynamic][]Content_Item,
 	counters: [dynamic][]Counter_Entry,
 	quotes:   [dynamic][]string, // open and close strings, alternating
+	ordered:  bool,              // some content reads counters or quotes: it depends on what comes before in the document (generate_content)
+	scanned:  bool,              // generate_content last ran without walking the tree
 }
 
 @(private)
@@ -193,7 +195,10 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 	if !found {
 		if len(g.contents) >= 65536 do return "too many 'content' values"
 		owned := make([]Content_Item, len(items), ui.allocator)
-		for it, k in items do owned[k] = {it.kind, strings.clone(it.text, ui.allocator), strings.clone(it.sep, ui.allocator), it.style}
+		for it, k in items {
+			owned[k] = {it.kind, strings.clone(it.text, ui.allocator), strings.clone(it.sep, ui.allocator), it.style}
+			g.ordered ||= it.kind != .String && it.kind != .Url && it.kind != .Attr
+		}
 		append(&g.contents, owned)
 	}
 	append(out, Prop_Value{.Content, Content_Ref(ref + 1 if found else len(g.contents) - 1)})
@@ -350,15 +355,43 @@ Gen_State :: struct {
 	quote_depth: int,
 	changed:     bool,
 	any:         bool,
+	stale:       bool, // the last pass did not walk the tree: `.Gen_Cleared` flags may be out of date
 }
 
 // Resolves and places the generated content of every node (see above).
-// Runs after styling; a change asks for layout.
+// Runs after styling; a change asks for layout. Without counters and
+// quotes a node's content reads only its own style and fields: then only
+// the nodes that have generated content or pseudo-element styles for it
+// are visited, not the whole tree in document order.
 @(private)
 generate_content :: proc(ui: ^UI) {
 	if ui.pseudo_elements & {.Before, .After} == {} && !ui.has_generated do return
-	st := Gen_State{counters = make([dynamic]Counter_Instance, context.temp_allocator)}
-	gen_walk(ui, ui.root, &st)
+	st := Gen_State{counters = make([dynamic]Counter_Instance, context.temp_allocator), stale = ui.generated.scanned}
+	if ui.generated.ordered {
+		gen_walk(ui, ui.root, &st)
+		ui.generated.scanned = false
+	} else {
+		for i := u32(1); int(i) < len(ui.nodes); i += 1 { // nodes it generates come at the end, or into free slots: skipped as generated
+			if .Alive not_in ui.nodes[i].flags || .Generated in ui.nodes[i].flags do continue
+			if ui.nodes[i].pseudo_els & {.Before, .After} == {} && ui.nodes[i].gen_inline == {} && ui.nodes[i].gen_node == {} do continue
+			// Generated content needs the node and its ancestors displayed.
+			shown := true
+			top := i
+			for p := i; p != 0; p = ui.nodes[p].parent {
+				if ui.nodes[p].style.display == .None do shown = false
+				top = p
+			}
+			if top != ui.root do continue // not in the tree
+			if shown {
+				gen_pseudo(ui, i, .Before, &st)
+				gen_pseudo(ui, i, .After, &st)
+			} else {
+				gen_place(ui, i, .Before, false, "", "", nil, &st)
+				gen_place(ui, i, .After, false, "", "", nil, &st)
+			}
+		}
+		ui.generated.scanned = true
+	}
 	ui.has_generated = st.any
 	if st.changed do ui.style_moved_layout = true
 }
@@ -375,7 +408,7 @@ gen_walk :: proc(ui: ^UI, i: u32, st: ^Gen_State) {
 		// nothing is generated under it meanwhile.
 		gen_place(ui, i, .Before, false, "", "", nil, st)
 		gen_place(ui, i, .After, false, "", "", nil, st)
-		if .Gen_Cleared not_in ui.nodes[i].flags {
+		if .Gen_Cleared not_in ui.nodes[i].flags || st.stale {
 			gen_clear(ui, i, st)
 			ui.nodes[i].flags += {.Gen_Cleared}
 		}

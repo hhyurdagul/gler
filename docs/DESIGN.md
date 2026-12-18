@@ -764,7 +764,11 @@ property: `docs/CSS.md`.
   and the quote depth, and resolves `content`. A `display: none` box has no
   generated content and counts for no counter, and neither does anything
   under it: the walk does not enter it, and removes what was generated there
-  when it stops displaying (`gen_clear`). A container's pseudo-element
+  when it stops displaying (`gen_clear`). While no `content` value reads
+  counters or quotes (`Generated_Lists.ordered`), content depends on its
+  node alone: the walk is replaced by a pass over the nodes that have
+  generated content or ::before / ::after styles, each with its ancestors'
+  `display` checked. A container's pseudo-element
   becomes a node of its own flagged `.Generated` (first or last child;
   `append_child` keeps app children before `::after`), styled with the
   pseudo-element's computed style (the style walk skips it); selectors
