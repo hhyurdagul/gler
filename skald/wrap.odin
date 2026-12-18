@@ -91,8 +91,8 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 				}
 			} else {
 				// The widest unbreakable run: between line break
-				// opportunities (its trailing spaces hanging) or
-				// hyphenation points (a hyphen added).
+				// opportunities (its trailing spaces hanging, box edges
+				// after them not) or hyphenation points (a hyphen added).
 				breaks := line_breaks(ui, para, s.word_break)
 				hyph := hyphen_points(ui, para, s.hyphens)
 				hw := line_width(ui, face, scale, hyphen_text(face), opts) if s.hyphens != .None else 0
@@ -101,7 +101,10 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 					if !breaks[p] && !hyph[p] do continue
 					end := p
 					for end > start && para[end - 1] == ' ' do end -= 1
-					min_w = max(min_w, ex[end] - ex[start] + (hw if !breaks[p] else 0))
+					w := ex[end] - ex[start]
+					if !breaks[p] do w += hw
+					else if runs != nil do w += box_edges_from(text, runs, p0 + end, p0 + p)
+					min_w = max(min_w, w)
 					start = p
 				}
 			}
@@ -333,11 +336,16 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	breaks := line_breaks(ui, para, mode)
 	hyph := hyphen_points(ui, para, hyphens)
 	hw := line_width(ui, face, scale, hyphen_text(face), opts) if hyphens != .None else 0
+	// A line's width: its ink's, and the box edges after its hanging spaces.
+	with_edges :: proc(text: string, runs: []Text_Run, ink: f32, ink_end, end: int) -> f32 {
+		return ink + box_edges_from(text, runs, ink_end, end) if runs != nil else ink
+	}
 	line_start := 0
 	outer: for line_start < n {
 		width := full_width - (indent if line_start == 0 else 0)
 		base := ex[line_start]
 		ink: f32       // width up to the last non-space
+		ink_end := line_start // where that ends
 		brk := -1      // the last break opportunity on the line
 		brk_ink: f32   // the line's width if it ended there
 		brk_hyph: bool // that break hyphenates
@@ -346,7 +354,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 		for off < n {
 			if off > line_start {
 				if breaks[off] {
-					brk, brk_ink, brk_hyph = off, ink, false
+					// Box edges after the hanging spaces must fit too (else
+					// an earlier break, if the line has one).
+					w := with_edges(text, runs, ink, p0 + ink_end, p0 + off)
+					if w <= width + 0.01 || brk <= line_start do brk, brk_ink, brk_hyph = off, w, false
 				} else if hyph[off] && ink + hw <= width + 0.01 {
 					brk, brk_ink, brk_hyph = off, ink + hw, true
 				}
@@ -386,10 +397,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				}
 				// No break yet: the word overflows until the next opportunity.
 			}
-			ink = right
+			ink, ink_end = right, next
 			off = next
 		}
-		append(out, Line{i32(p0 + line_start), i32(p1), ink, false})
+		append(out, Line{i32(p0 + line_start), i32(p1), with_edges(text, runs, ink, p0 + ink_end, p1), false})
 		return
 	}
 }

@@ -564,14 +564,18 @@ shows `pointer` (a field inside keeps `text`).
 A paragraph (`sk.para`, or `sk.text` with children) shows its own text and
 then its `span` and `link` children's (`sk.span`, `sk.link`) as one inline
 text: lines break across span boundaries, every span sits on one baseline
-and a line is as tall as its tallest span's line box. Spans are nodes for
+and a line is as tall as its tallest span's line box. A paragraph paints
+all its spans' boxes, then all their text shadows, then all their text, so
+a line's box or shadow never covers an earlier line's text. Spans are nodes for
 selectors (`span.b`, `#p > span:first-child`, `link:hover`, `link:focus-visible`,
 `:disabled`) and inherit from their paragraph. What applies to a span: the
 font properties (`font-family`, `-size`, `-weight`, `-style`, `-stretch`,
 variants and features), `color`, `opacity` (its text and box only),
 `background-color`, `border-*` and `border-radius`, `padding` and `margin`
-(the inline sides take room where the span starts and ends; the block
-sides paint around its text without moving lines; percentages count 0),
+(the inline sides take room where the span starts and ends, also after
+spaces that hang at a wrap, and stay on the line a `\n` next to them ends,
+as browsers keep them; the block sides paint around its text without
+moving lines; percentages count 0),
 `text-decoration-*`, `text-shadow`, `letter-spacing`, `word-spacing`,
 `text-transform`, `visibility`, `pointer-events`, `cursor`, `outline` (around
 each of its boxes) and `display: none` (takes its text out). Everything

@@ -1059,33 +1059,46 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	cull := shown && (ui.nodes[i].kind == .Textarea || len(lines) > CULL_LINES) && !vertical_text(ui, i)
 	reach := 2 * line_h + s.font_size
 	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
-	// All lines' shadows first: they paint under all of the text.
-	for pass in (0 if s.text_shadows != 0 else 1) ..< 2 {
+	culled :: #force_inline proc(cull: bool, l: Text_Line, reach, scale: f32, view: Rect) -> bool {
+		return cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h)
+	}
+	// More text follows line-clamp's last line: it ends in "…" (after its
+	// hanging spaces, as Chromium; within its room, placed as the line was).
+	// With text-overflow, a line wider than its room does, from the room's
+	// left.
+	if runs != nil {
+		// Generated runs and spans paint run by run (runs.odin), as other
+		// text a layer at a time over all lines: the boxes' backgrounds and
+		// borders, a selection's highlight, the text's shadows, the text
+		// (no line's box or shadow covers an earlier line's text).
+		Laid :: struct {
+			line:   Text_Line,
+			pieces: []Run_Piece,
+		}
+		laid := make([dynamic]Laid, 0, len(lines), context.temp_allocator)
 		for l, k in lines {
-			if cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h) do continue
-			// More text follows line-clamp's last line: it ends in "…"
-			// (after its hanging spaces, as Chromium; within its room,
-			// placed as the line was). With text-overflow, a line wider
-			// than its room does, from the room's left.
+			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
 			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
 			overflows := !last && cut && l.width > room + 0.5
-			if runs != nil {
-				// Generated runs and spans paint run by run (runs.odin); a
-				// selection's highlight goes over their boxes, under the text.
-				if pass == 0 do continue
-				pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
-				dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
-				for &p in pieces do p.x += dx
-				if i == ui.selected {
-					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
-					paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
-					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Text})
-				} else {
-					paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
-				}
-				continue
-			}
+			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
+			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
+			for &p in pieces do p.x += dx
+			append(&laid, Laid{l, pieces})
+		}
+		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Boxes})
+		if i == ui.selected do for ld in laid do paint_runs_selection(ui, i, s, text, ld.line, runs, line_h, opacity, scale, out)
+		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Shadows})
+		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Text})
+		return
+	}
+	// All lines' shadows first: they paint under all of the text.
+	for pass in (0 if s.text_shadows != 0 else 1) ..< 2 {
+		for l, k in lines {
+			if culled(cull, l, reach, scale, view) do continue
+			last := clamped && k == len(lines) - 1
+			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+			overflows := !last && cut && l.width > room + 0.5
 			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width
 			lrun := run
 			lrun.opts = line_opts(ui, face, s, l.justify)

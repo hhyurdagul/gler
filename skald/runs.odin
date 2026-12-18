@@ -149,11 +149,51 @@ run_sides :: proc(ui: ^UI, i: u32) -> [4]int {
 	return logical_sides(.Sideways_Lr if ui.nodes[i].style.writing_mode == .Sideways_Lr else .Vertical_Rl)
 }
 
+// The part of run `r` on the line (or paragraph) holding text[a:b], b
+// being a wrap, the '\n' that ends it or the end of the text: the range
+// lo..hi of its text there, whether its box starts and ends there, and
+// whether it is there at all (`on`). Every offset is on one line: a wrap's
+// on the line after it; a '\n' on the line it ends, with a box opening at
+// it or closing right after it (browsers keep a box's edge with the forced
+// break next to it, so it is not lost to a line of its own); the end of
+// the text on the last line (an empty ::after there).
+@(private)
+run_on_line :: proc(text: string, r: Text_Run, a, b: int) -> (lo, hi: int, starts, ends, on: bool) {
+	nl := 1 if b < len(text) && text[b] == '\n' else 0
+	end := b + nl if b < len(text) else b + 1 // the line holds offsets a..<end
+	on = r.start < end && (r.end > a || (r.start == r.end && r.start >= a))
+	return max(r.start, a), min(r.end, b), r.start >= a, r.end <= b + nl, on
+}
+
+// The room the edges of the boxes of `runs` take on the line ending at
+// byte `b` (run_on_line) from byte `a` on: the leads of those opening
+// there, the trails of those closing there. For what follows a line's
+// last ink: spaces before a box's edge still hang, the edge takes room.
+@(private)
+box_edges_from :: proc(text: string, runs: []Text_Run, a, b: int) -> (w: f32) {
+	// Runs are in reading order: their ends ascend.
+	k, hi := 0, len(runs)
+	for k < hi {
+		mid := (k + hi) / 2
+		if runs[mid].end < a do k = mid + 1
+		else do hi = mid
+	}
+	for r in runs[k:] {
+		if r.start > b + 1 do break
+		_, _, starts, ends, on := run_on_line(text, r, a, b)
+		if !on do continue
+		if starts do w += r.lead
+		if ends do w += r.trail
+	}
+	return
+}
+
 // Logical px from text[a] of every offset of text[a:b] (b - a + 1 values),
 // each run shaped in its style (spaces `justify` px wider) and its box's
-// edges taking room where it starts and ends within the range: where a box
-// starts, the edge is the pen before its lead (a line starting there takes
-// it), and text[b]'s is the pen after all (the trails ending there too).
+// edges taking room where it starts and ends on the line (run_on_line):
+// where a box starts, the edge is the pen before its lead (a line starting
+// there takes it), and text[b]'s is the pen after all (the trails ending
+// there too, or right after the '\n' at b).
 // Tab stops count from text[a] (the line's start, as it paints: run_pieces),
 // the runs' boxes taking room; without `tabs` tabs are plain characters (the
 // caller shifts them, wrap_paragraph).
@@ -163,9 +203,9 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 	pen: f32
 	fixed := -1 // where a box starts: later runs meeting there keep its edge
 	for r in runs {
-		lo, hi := max(r.start, a), min(r.end, b)
-		if lo > hi || (lo == hi && (r.start < a || r.end > b)) do continue
-		if r.start >= a {
+		lo, hi, starts, ends, on := run_on_line(text, r, a, b)
+		if !on || (lo == hi && !starts && !ends) do continue
+		if starts {
 			if lo != fixed do out[lo - a] = pen
 			fixed = lo
 			pen += r.lead
@@ -177,7 +217,7 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 		sh := shape(ui, face, text[lo:hi], at_line_offset(opts, face, r.style, text[lo:hi], pen))
 		for p in lo + 1 ..< hi do out[p - a] = pen + sh.edges[p - lo] * scale
 		pen += sh.edges[hi - lo] * scale
-		if r.end <= b do pen += r.trail
+		if ends do pen += r.trail
 		if hi != fixed || hi == b do out[hi - a] = pen
 	}
 	return out
@@ -257,10 +297,10 @@ at_line_offset :: proc(o: Shape_Opts, face: ^Font_Face, s: ^Style, text: string,
 run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run, room: f32 = -1) -> (pieces: []Run_Piece, width: f32) {
 	out := make([dynamic]Run_Piece, 0, len(runs), context.temp_allocator)
 	for r, k in runs {
-		lo, hi := max(r.start, l.start), min(r.end, l.end)
-		if lo > hi || (lo == hi && (r.start < l.start || r.end > l.end)) do continue
+		lo, hi, starts, ends, on := run_on_line(text, r, l.start, l.end)
+		if !on || (lo == hi && !starts && !ends) do continue
 		face := &ui.fonts.faces[r.face]
-		append(&out, Run_Piece{run = k, lo = lo, hi = hi, str = text[lo:hi], starts = r.start >= l.start, ends = r.end <= l.end, opts = line_opts(ui, face, r.style, l.justify)})
+		append(&out, Run_Piece{run = k, lo = lo, hi = hi, str = text[lo:hi], starts = starts, ends = ends, opts = line_opts(ui, face, r.style, l.justify)})
 	}
 	if len(out) == 0 do return
 	if l.hyphen {
@@ -318,24 +358,26 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 // What paint_runs_line paints of a line.
 @(private)
 Runs_Part :: enum u8 {
-	Boxes, // the inline boxes' backgrounds and borders
-	Text,  // the text, its shadows and decorations
+	Boxes,   // the inline boxes' backgrounds and borders
+	Shadows, // the text's shadows
+	Text,    // the text and its decorations
 }
 
 // Line `l` of node `i` as `pieces` (run_pieces) of its `runs`: each box's
-// background and borders, then its text's shadows, decorations and glyphs
-// (in `color` instead of the runs' own when given; only its content's runs,
-// its own text and its spans', then), or the `parts` asked. A span with
-// `visibility: hidden` paints nothing and keeps its room.
+// background and borders, then its text's shadows, then its decorations
+// and glyphs (in `color` instead of the runs' own when given, without
+// shadows; only its content's runs, its own text and its spans', then), or
+// the `parts` asked. A span with `visibility: hidden` paints nothing and
+// keeps its room.
 @(private)
-paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Text}) {
+paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}) {
 	_, above := run_line_box(ui, i)
 	baseline := math.round(l.y * scale) + above * scale
 	own_only := color != nil
 	sides := run_sides(ui, i)
 	rtl := ui.nodes[i].style.text_dir == .Rtl
-	for pass in 0 ..< 2 {
-		if Runs_Part(pass) not_in parts do continue
+	for part in Runs_Part {
+		if part not_in parts || (part == .Shadows && own_only) do continue
 		for p in pieces {
 			r := runs[p.run]
 			s := r.style
@@ -347,7 +389,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 			grun := style_run(ui, r.face, s)
 			grun.opts = p.opts
 			x0, x1 := p.x, p.x + p.w
-			if pass == 0 {
+			if part == .Boxes {
 				// The inline box: content area, padding and border (each
 				// frame side's, run_sides); its inline-start and inline-end
 				// sides only where it starts and ends.
@@ -373,7 +415,10 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 			}
 			op := opacity * (1 if own else s.opacity)
 			decos := text_decorations(ui, i, s)
-			if !own_only do paint_text_shadows(ui, s, r.face, grun, decos, p.str, x0 * scale, x1 * scale, baseline, scale, op, out)
+			if part == .Shadows {
+				paint_text_shadows(ui, s, r.face, grun, decos, p.str, x0 * scale, x1 * scale, baseline, scale, op, out)
+				continue
+			}
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)
 			paint_line(ui, r.face, size, p.str, x0 * scale, baseline, color.? or_else s.color, op, out, grun)
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, true, out)

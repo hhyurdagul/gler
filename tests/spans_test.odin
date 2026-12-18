@@ -394,3 +394,86 @@ selection_recolors_every_span :: proc(t: ^testing.T) {
 		testing.expectf(t, red > 5 && black == 0, "span %d: %d red, %d black px", k, red, black)
 	}
 }
+
+// A span's box edges are not lost at a '\n' (browsers keep a box's edge with
+// the forced break next to it): one ending right after the '\n' ends on its
+// line, its padding after its text there; one starting at the '\n' starts
+// there, an empty box with its padding at the line's end. A box edge after
+// spaces at a wrap takes room though the spaces hang: the line breaks
+// before the word it would not fit with, and min-content counts it.
+@(test)
+spans_box_edges_at_breaks :: proc(t: ^testing.T) {
+	ui := new_ui(CSS + `
+.end { background: #ff0000; padding-right: 30px }
+.start { background: #ff0000; padding-left: 30px }
+#w { width: 70px }
+.min { display: grid; grid-template-columns: min-content }
+`, {400, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.para(id = "p", children = {sk.span("ab\n", id = "e", class = "end"), sk.span("cd", id = "after")}),
+		sk.para(id = "q", children = {sk.span("ab", id = "before"), sk.span("\ncd", id = "s", class = "start")}),
+		sk.para(id = "w", children = {sk.span("x aaaa ", id = "pad", class = "end"), sk.span("bbbb", id = "next")}),
+		sk.col(class = "min", children = {sk.para(id = "m", children = {sk.span("x aaaa ", class = "end"), sk.span("bbbb")})}),
+	}))
+	sk.update(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	red_to :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+		x1 := -1
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+			p := raster.pixel(c, x, y)
+			if p.r > 200 && p.g < 80 && p.b < 80 do x1 = max(x1, x)
+		}
+		return x1
+	}
+	// "ab" then its padding on the first line; "cd" starts the second.
+	e, after, p := r_of(ui, "e"), r_of(ui, "after"), r_of(ui, "p")
+	ab := r_of(ui, "before").w
+	testing.expectf(t, abs(e.w - (ab + 30)) < 0.5 && e.h <= 20, "the box ends on the first line: %v (ab %v)", e, ab)
+	testing.expectf(t, abs(red_to(&c, {p.x, p.y, 200, 20}) - int(p.x + ab + 29)) <= 1, "its padding painted after ab")
+	testing.expectf(t, abs(after.x - p.x) < 0.5 && after.y >= p.y + 19, "cd starts the second line: %v", after)
+	// An empty box with its padding after "ab"; "cd" from the line's start.
+	q, s := r_of(ui, "q"), r_of(ui, "s")
+	testing.expectf(t, abs(red_to(&c, {q.x, q.y, 200, 20}) - int(q.x + ab + 29)) <= 1, "the box's start after ab: red to %d", red_to(&c, {q.x, q.y, 200, 20}))
+	testing.expectf(t, s.y < q.y + 1 && s.h > 30, "the box on both lines: %v", s)
+	// "x aaaa" fits 70px, not with the 30px after "aaaa ": "x " | "aaaa " | "bbbb".
+	w, pad := r_of(ui, "w"), r_of(ui, "pad")
+	testing.expectf(t, abs(w.h - 60) < 0.5, "three lines: %v", w.h)
+	testing.expectf(t, pad.x + pad.w <= w.x + w.w + 0.5, "the padding within the paragraph: %v in %v", pad, w)
+	testing.expectf(t, r_of(ui, "m").w >= r_of(ui, "next").w + 25, "min-content counts the padding: %v", r_of(ui, "m").w)
+}
+
+// A paragraph's spans paint a layer at a time across its lines, as other
+// text: all boxes, then all text shadows, then all text, so a box or a
+// shadow of the second line does not cover the first line's text. With
+// line-height under the font's height (the second line's box reaches into
+// the first), the first line keeps the black pixels it has alone (its
+// glyphs' inside: their edges blend with what is under them).
+@(test)
+spans_lines_paint_in_layers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff; color: #000000; font-size: 20px; line-height: 14px; gap: 20px }
+.p { width: 60px }
+.bg { background: #ff0000; text-shadow: 0 -8px #00ff00 }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.para(id = "a", class = "p", children = {sk.span("gggg gggg", class = "bg")}),
+		sk.para(id = "b", class = "p", children = {sk.span("gggg", class = "bg")}),
+	}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	black :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
+		n := 0
+		for y in int(r.y) ..< int(r.y + 14) do for x in int(r.x) ..< int(r.x + r.w) {
+			p := raster.pixel(c, x, y)
+			if p.r < 10 && p.g < 10 && p.b < 10 do n += 1
+		}
+		return n
+	}
+	a, b := r_of(ui, "a"), r_of(ui, "b")
+	testing.expectf(t, abs(a.h - 28) < 0.5 && abs(b.h - 14) < 0.5, "two lines, one line: %v %v", a.h, b.h)
+	na, nb := black(&c, a), black(&c, b)
+	testing.expectf(t, nb > 0 && abs(na - nb) * 50 <= nb, "the first line's text uncovered: %d vs %d black pixels", na, nb)
+}
