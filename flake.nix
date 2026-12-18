@@ -90,7 +90,12 @@
           # nix/kbts-uid-memo.patch: each shaping call ran the whole shape
           # config placement only to get the cached config's key (a quarter
           # of a 10,000-node tree's startup instructions); the patch keeps
-          # the last key. The web build compiles the same patched header.
+          # the last key. nix/kbts-config-script.patch makes its config cache
+          # match a script and language, not only the lookups (a UID): a
+          # face whose tables are the same for two scripts (Inter for Hebrew
+          # and for digits) got the first one's shaper for both, and with it
+          # its direction (digits after Hebrew came out right to left). The
+          # web build compiles the same patched header.
           odinRoot = pkgs.runCommandCC "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } (''
             mkdir -p $out
             lndir -silent ${pkgs.odin}/share $out
@@ -102,7 +107,7 @@
             mkdir $kb/src
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
-            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
           '');
           runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optional stdenv.hostPlatform.isLinux vulkan-loader;
           default = pkgs.mkShell {

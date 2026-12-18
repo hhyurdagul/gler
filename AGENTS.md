@@ -34,7 +34,11 @@ the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
 case run). It also builds Odin's vendored kb_text_shape again with
 `nix/kbts-uid-memo.patch` (it ran its whole shape-config placement on every
 shaping call only to find the cached config: a large tree starts about 20%
-faster, a keystroke's relayout 10-15%). A release app
+faster, a keystroke's relayout 10-15%) and `nix/kbts-config-script.patch`
+(its config cache matched a config's lookups but not its script, so a face
+whose tables are the same for two scripts shaped both with the first one's
+shaper: digits after Hebrew came out right to left); `make web` compiles
+the same patched header. A release app
 (`make release`) is about 7.3 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;

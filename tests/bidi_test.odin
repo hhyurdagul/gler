@@ -226,10 +226,11 @@ bidi_numbers_and_neutrals_resolve_by_uax9 :: proc(t: ^testing.T) {
 	testing.expectf(t, x(ui, "brackets", 8) < x(ui, "brackets", 0), "ג left of a")
 }
 
-// The glyphs of a number between right-to-left letters show in its order
-// (kb_text_shape lays a run of digits out right to left once it shaped
-// right-to-left text of the face; the run is turned back): "12", the 2's
-// bar on the baseline right of the 1's stem.
+// The glyphs of a number between right-to-left letters show in its order,
+// though the face shaped Hebrew first (kb_text_shape's config cache gave
+// the digits the Hebrew shaper and its direction before
+// nix/kbts-config-script.patch): "12", the 2's bar on the baseline right of
+// the 1's stem.
 @(test)
 bidi_number_glyphs_follow_their_carets :: proc(t: ^testing.T) {
 	ui := new_ui(`
@@ -314,12 +315,13 @@ mark_font :: proc() -> []byte {
 	return synthetic_glyf_font_with(0x3D, {"cmap", "hhea", "hmtx", "maxp", "glyf", "loca", "GDEF", "GPOS"}, {cmap[:], hhea[:], hmtx[:], maxp[:], glyf[:], loca[:], gdef[:], gpos[:]})
 }
 
-// A mark on a neutral between right-to-left letters stays where the font
-// attaches it. kb_text_shape lays a run of neutrals out left to right once
-// it shaped such text left to right with the face (the "==" before), and
-// the run shows right to left grapheme by grapheme, each base and its
-// marks kept as shaped. "=" with its acute: the acute over the base (the
-// cell's ink 36 px tall: base and mark), none over the space left of it.
+// Neutrals between right-to-left letters show right to left, a mark on
+// one where the font attaches it. A piece of neutrals alone (here in a face
+// of its own) kb_text_shape lays out left to right: it shows right to left
+// grapheme by grapheme, each base and its marks kept as shaped. "=", then
+// "=" with its acute: the acute over the left cell (that cell's ink 36 px
+// tall, base and mark; the right one's 28, its base), none over the space
+// left of it.
 @(test)
 bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
@@ -328,23 +330,26 @@ bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 #m { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Mk, Inter }
-.p { font-family: Mk }
 `)
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("==", class = "p"), sk.input("\u05D0 =\u0301 \u05D1", id = "m")})) // א 0..2, space 2, "=" 3 and its acute 4..6, space 6, ב 7..9
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0 ==\u0301 \u05D1", id = "m")})) // א 0..2, space 2, "=" 3, "=" 4 and its acute 5..7, space 7, ב 8..10
 	sk.update(ui)
-	space_left, base_left, base_right := caret_x(ui, "m", 7), caret_x(ui, "m", 6), caret_x(ui, "m", 3)
+	space_left, marked_left, between, plain_right := caret_x(ui, "m", 8), caret_x(ui, "m", 7), caret_x(ui, "m", 4), caret_x(ui, "m", 3)
 	sk.blur(ui)
 	c := sk.render(ui)
 	defer raster.destroy_canvas(&c)
 	r := sk.rect(ui, sk.find(ui, "m"))
-	testing.expectf(t, space_left < base_left && base_right - base_left == 24, "ב, space, =́ from the left: %d %d %d", space_left, base_left, base_right)
-	testing.expectf(t, dark_in(&c, space_left + 1, base_left - 1, int(r.y), int(r.y + r.h)) == 0, "no ink over the space at %d..%d", space_left, base_left)
-	top, bottom := -1, -1
-	for y in int(r.y) ..< int(r.y + r.h) do if dark_in(&c, base_left, base_right, y, y + 1) > 0 {
-		if top < 0 do top = y
-		bottom = y
+	testing.expectf(t, space_left < marked_left && between - marked_left == 24 && plain_right - between == 24, "ב, space, =́, = from the left: %d %d %d %d", space_left, marked_left, between, plain_right)
+	testing.expectf(t, dark_in(&c, space_left + 1, marked_left - 1, int(r.y), int(r.y + r.h)) == 0, "no ink over the space at %d..%d", space_left, marked_left)
+	rows :: proc(c: ^raster.Canvas, x0, x1: int, r: sk.Rect) -> int {
+		top, bottom := -1, -1
+		for y in int(r.y) ..< int(r.y + r.h) do if dark_in(c, x0, x1, y, y + 1) > 0 {
+			if top < 0 do top = y
+			bottom = y
+		}
+		return bottom - top + 1 if top >= 0 else 0
 	}
-	testing.expectf(t, top >= 0 && bottom - top + 1 >= 35, "base and acute in the cell: rows %d..%d", top, bottom)
+	testing.expectf(t, rows(&c, marked_left, between, r) >= 35, "base and acute in the left cell: %d rows", rows(&c, marked_left, between, r))
+	testing.expectf(t, rows(&c, between, plain_right, r) <= 29, "the base alone in the right cell: %d rows", rows(&c, between, plain_right, r))
 }
 
 // A font whose Hebrew alef and bet (U+05D0, U+05D1) are both the square of

@@ -534,11 +534,11 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, b
 	} else {
 		shape_segment(face, run_face, sub, base, features, rtl, glyphs, &runs)
 	}
-	// A run kb_text_shape laid out the other way (a run of neutrals or
-	// digits it resolves left to right in a right-to-left piece; one of
-	// another script whose shaping it shares) shows in the piece's
-	// direction: its graphemes in reverse, each one's glyphs (a base and its
-	// marks) kept in the order and places they were shaped in.
+	// A run kb_text_shape laid out the other way (a piece of neutrals
+	// alone, which it lays out left to right in a right-to-left paragraph)
+	// shows in the piece's direction: its graphemes in reverse, each one's
+	// glyphs (a base and its marks) kept in the order and places they were
+	// shaped in.
 	for r in runs {
 		if r.rtl == rtl do continue
 		run := glyphs[r.first:r.last]

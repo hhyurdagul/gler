@@ -1,0 +1,28 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -26643,6 +26643,10 @@
+ {
+   kbts__murmur_state Murmur;
+   kbts__MurmurBegin(&Murmur, ShapeConfig->Uid.Data[0] ^ ShapeConfig->Uid.Data[1] ^ ShapeConfig->Uid.Data[2] ^ ShapeConfig->Uid.Data[3]);
++  // Skald: shape configs of one UID differ by script and language (their
++  // shapers' feature stages): so do their glyph configs.
++  kbts__MurmurAbsorb(&Murmur, (kbts_u32)ShapeConfig->Script);
++  kbts__MurmurAbsorb(&Murmur, (kbts_u32)ShapeConfig->Language);
+ 
+   // Note that different override orders will result in different hashes.
+   KBTS__FOR(OverrideIndex, 0, OverrideCount)
+@@ -28213,8 +28217,13 @@
+         kbts_un ExistingIndex = kbts__LsbPositionOrBitWidth32(OccupiedBits);
+         kbts__existing_shape_config *Existing = &ExistingBlock->Items[ExistingIndex];
+ 
++        // Skald: the UID tells lookups apart, not scripts: configs of two
++        // scripts whose lookups are the same (a font without tables of its
++        // own for one) differ in their shaper, which sets a run's
++        // direction and its reordering. Match the script and language too.
+         if((Existing->FontHash == FontInfo->Hash) &&
+-           kbts__UidEquals(Existing->Config->Uid, Uid))
++           kbts__UidEquals(Existing->Config->Uid, Uid) &&
++           (Existing->Config->Script == Script) && (Existing->Config->Language == Language))
+         {
+           kbts_un ExistingBinIndex = Existing->CacheBinIndex;
+           if(ExistingBinIndex < KBTS__SHAPE_CONFIG_CACHE_BIN_COUNT)
