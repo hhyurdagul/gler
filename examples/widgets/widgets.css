@@ -4,13 +4,15 @@
 .field { gap: 12px; align-items: center; }
 .label { width: 64px; color: #5b616e; }
 #size { flex-direction: row; gap: 16px; }
-#summary { color: #5b616e; }
+#summary, #saved { color: #5b616e; }
+#name { width: 200px; }
+.actions { gap: 8px; }
 #rows { flex: 1; border: 1px solid #c9ccd3; border-radius: 8px; }
 #rows .list-row { padding: 0 12px; justify-content: space-between; border-bottom-width: 1px; border-style: solid; border-color: #eceef2; }
 #rows .size { color: #5b616e; }
 
-#confirm { width: 320px; }
-#confirm .title { font-size: 16px; font-weight: 600; }
-#confirm .actions { justify-content: flex-end; gap: 8px; margin-top: 8px; }
+#confirm, #save { width: 320px; }
+dialog .title { font-size: 16px; font-weight: 600; }
+dialog .actions { justify-content: flex-end; margin-top: 8px; }
 .primary { background-color: #2f6fed; border-color: #2f6fed; color: #ffffff; }
 .primary:hover { background-color: #2560d6; }

@@ -764,8 +764,18 @@ async function runSkald(wasm, options = {}) {
 		// What moved while the composition lasted (focus to another field, a
 		// dialog opening) left the textarea where it was: it goes where it
 		// belongs now.
+		// A composition ends this way when the field's part of the mirror
+		// went inert under the textarea (a dialog opened over it): the
+		// browser takes the focus away right after this event, wherever the
+		// textarea went, so it takes the focus back after that.
+		const losing = document.activeElement === ime && ime.parentElement.closest("[inert]") !== null;
 		if (field) speak(field);
 		else if (ime.parentNode !== mirror) mirror.appendChild(ime);
+		if (losing) {
+			ime.addEventListener("blur", () => {
+				if (field && imeActive && engaged) ime.focus({ preventScroll: true });
+			}, { once: true });
+		}
 	});
 	ime.addEventListener("input", (e) => {
 		if (composing || e.isComposing || !field || !exports) return;

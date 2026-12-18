@@ -30,6 +30,20 @@ click #confirm-reset
 expect #volume 40
 expect #summary "Medium, volume 40"
 
+# The name field, then a dialog with a field of its own: focus moves from
+# one field into the other, Enter there saves, and focus comes back.
+fill #name Ada
+expect #summary "Ada: Medium, volume 40"
+click #save-as
+expect #save:open
+expect #preset:focus
+type Evening
+screenshot save
+key enter
+expect #save:not(:open)
+expect #saved "Saved as “Evening”"
+expect #save-as:focus
+
 # The virtual list: 10,000 rows, nodes only for those in view.
 choose #tabs List
 expect "#rows text" "Row 1"

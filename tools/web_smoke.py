@@ -22,7 +22,11 @@ canvas resized) must not take the focus, and typing goes to the input; a
 press on blank page and then back on Skald's focused field (its caret
 unchanged) must give the typing back to the field; `quit` must end the
 app with nothing else waking the page, refuse commands after, and leave the
-page's paste and resizing without errors.
+page's paste and resizing without errors. Then the widgets app's name field
+and its Save dialog's field (`dialog`): keys, inserted text and IME
+compositions must reach the focused field as the dialog opens over the
+focused name field (during a composition too), when its field is pressed
+or tabbed to, and after it closes.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -138,10 +142,9 @@ window.__probe = (async () => {
 </script></body>'''
 
 
-# The host page: the canvas smaller than the window, a native input beside it.
-HOST_PAGE = '''<style>#skald { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
-<input id="host" aria-label="host input">
-<script>
+# Waits for the app to draw its first frame: window.__ready is "ready" then,
+# or the page's error; window.__errors collects the page's uncaught errors.
+READY = '''<script>
 window.__errors = [];
 window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
 window.__ready = (async () => {
@@ -152,6 +155,11 @@ window.__ready = (async () => {
 	return "ready";
 })();
 </script></body>'''
+
+# The host page: the canvas smaller than the window, a native input beside it.
+HOST_PAGE = '''<style>#skald { width: 600px !important; height: 500px !important } #host { position: fixed; left: 700px; top: 300px; width: 200px }</style>
+<input id="host" aria-label="host input">
+''' + READY
 
 
 def main():
@@ -187,33 +195,29 @@ def main():
             os.remove(os.path.join(web, probe))
         print(f'{"todo":<8} host  {"ok" if not problem else "FAILED: " + problem}')
         failed += bool(problem)
+        probe = 'probe-dialog.html'
+        with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
+            f.write(index.replace('</body>', READY))
+        try:
+            problem = run_dialog(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app=widgets&gpu=off')
+        finally:
+            os.remove(os.path.join(web, probe))
+        print(f'{"widgets":<8} dialog  {"ok" if not problem else "FAILED: " + problem}')
+        failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 1} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 2} runs failed')
 
 
 def run_host(chromium, profile, url):
     """The todo app in a page with its own input (HOST_PAGE): returns what
     went wrong, "" when nothing did."""
-    env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
-    args = [chromium, '--headless=new', '--no-sandbox', '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
-    browser = Devtools(args, env)
+    page = Page(chromium, profile, url)
     try:
-        target = browser.send('Target.createTarget', {'url': url})['targetId']
-        session = browser.send('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
-        evaluate = lambda expression: browser.send('Runtime.evaluate', {'expression': expression, 'awaitPromise': True, 'returnByValue': True},
-                                                   session).get('result', {}).get('value')
-        click = lambda x, y: [browser.send('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1}, session)
-                              for kind in ('mouseMoved', 'mousePressed', 'mouseReleased')]
-        deadline = time.monotonic() + 120
-        ready = None
-        while ready is None and time.monotonic() < deadline:
-            ready = evaluate('window.__ready')
-            if not isinstance(ready, str):
-                ready = None
-                time.sleep(0.1)
+        evaluate, click = page.evaluate, page.click
+        ready = page.ready()
         if ready != 'ready':
-            return ready or 'the page never got ready'
+            return ready
         if evaluate('document.activeElement && document.activeElement.tagName') != 'TEXTAREA':
             return 'at load, the focused #entry does not have the IME textarea focused'
         # The host's input takes focus; Skald lays out again (its canvas
@@ -223,7 +227,7 @@ def run_host(chromium, profile, url):
         time.sleep(0.5)
         if evaluate('document.activeElement && document.activeElement.id') != 'host':
             return f'a relayout took the focus from the host input (to {evaluate("document.activeElement && document.activeElement.tagName")})'
-        browser.send('Input.insertText', {'text': 'h'}, session)
+        page.insert_text('h')
         time.sleep(0.2)
         if evaluate('document.getElementById("host").value') != 'h':
             return 'typing did not reach the focused host input'
@@ -232,19 +236,16 @@ def run_host(chromium, profile, url):
         time.sleep(0.2)
         if not evaluate('document.activeElement === document.body'):
             return 'a press on blank page left the focus on ' + str(evaluate('document.activeElement && document.activeElement.tagName'))
-        tree = evaluate('window.skald.run("tree").tree') or ''
-        at = re.search(r'#entry\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree)
+        at = page.rect('#entry')
         if not at:
             return 'no #entry in the tree'
-        x, y, w, h = map(int, at.groups())
+        x, y, w, h = at
         click(x + w - 4, y + h / 2)
         time.sleep(0.2)
-        browser.send('Input.insertText', {'text': 'z'}, session)
+        page.insert_text('z')
         time.sleep(0.3)
-        tree = evaluate('window.skald.run("tree").tree') or ''
-        if not re.search(r'#entry "z"', tree):
-            line = next((l for l in tree.splitlines() if '#entry' in l), '')
-            return f'typing after a press back on the field did not reach it: {line.strip()}'
+        if page.value('#entry') != 'z':
+            return f'typing after a press back on the field did not reach it: {page.line("#entry")}'
         # The browser's keys stay the browser's (not default-prevented),
         # editing keys in the field are Skald's.
         key = lambda k, code, alt='false': evaluate(f'document.activeElement.dispatchEvent(new KeyboardEvent("keydown", {{ key: "{k}", code: "{code}", altKey: {alt}, bubbles: true, cancelable: true }}))')
@@ -292,7 +293,140 @@ def run_host(chromium, profile, url):
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'
     finally:
-        browser.close()
+        page.close()
+
+
+def run_dialog(chromium, profile, url):
+    """The widgets app's name field and the field of its Save dialog, with
+    real keys, inserted text and IME compositions: what is typed must reach
+    the field that has the focus, as the dialog opens over a focused field
+    (whose part of the page goes inert under the IME textarea), when its
+    field is pressed or tabbed to, and after it closes. Returns what went
+    wrong, "" when nothing did."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        settle = lambda: time.sleep(0.3)
+
+        def press_on(key):
+            x, y, w, h = page.rect(key)
+            page.click(x + w / 2, y + h / 2)
+            settle()
+
+        def expect(key, want, how):
+            got = page.value(key)
+            return '' if got == want else f'{how}: {key} shows {got!r}, not {want!r} (DOM focus: {page.focused()})'
+
+        def expect_focus(want, how):
+            got = page.focused()
+            return '' if got == want else f'{how}: DOM focus on {got}, not {want}'
+
+        def opened(how):
+            return '' if ' open' in page.line('dialog #save') else f'{how}: the Save dialog did not open'
+
+        # The name field by a real press, then typed into key by key.
+        press_on('#name')
+        problem = expect_focus('TEXTAREA Name', 'a press on #name')
+        page.type_keys('Ada')
+        settle()
+        problem = problem or expect('#name', 'Ada', 'keys typed into #name')
+        if problem:
+            return problem
+        # The dialog opens while the name field has the focus (a command:
+        # the press, the release and the app's open_dialog in one turn, so
+        # the textarea is beside #name as its part of the page goes inert):
+        # keys, inserted text and a composition go to the dialog's field.
+        page.evaluate('window.skald.run("click #save-as")')
+        settle()
+        problem = opened('the dialog opened over the focused #name') or expect_focus('TEXTAREA Preset name', 'the dialog opened over the focused #name')
+        page.type_keys('Ev')
+        page.insert_text('e')
+        page.compose('に')
+        page.compose('にほ')
+        page.insert_text('日本')
+        settle()
+        problem = problem or expect('#preset', 'Eve日本', 'typed into the dialog opened over #name') or expect('#name', 'Ada', 'typed into the dialog opened over #name')
+        if problem:
+            return problem
+        # Escape closes it; focus goes back to the button that opened it,
+        # where letters type nothing.
+        page.press('Escape')
+        settle()
+        if ' open' in page.line('dialog #save'):
+            return 'Escape did not close the dialog'
+        problem = expect_focus('DIV', 'after Escape')
+        page.type_keys('q')
+        settle()
+        problem = problem or expect('#name', 'Ada', 'keys on the button after the dialog closed')
+        if problem:
+            return problem
+        # A real press on the button opens it again (the field empty); a
+        # press on its field, then Tab around the dialog back to it.
+        press_on('#save-as')
+        problem = opened('a press on #save-as') or expect_focus('TEXTAREA Preset name', 'a press on #save-as')
+        page.type_keys('Night')
+        settle()
+        problem = problem or expect('#preset', 'Night', 'keys after a press on #save-as')
+        if problem:
+            return problem
+        press_on('#save-cancel')
+        if ' open' in page.line('dialog #save'):
+            return 'a press on Cancel did not close the dialog'
+        press_on('#save-as')
+        press_on('#preset')
+        page.type_keys('Day')
+        settle()
+        problem = expect_focus('TEXTAREA Preset name', 'a press on #preset') or expect('#preset', 'Day', 'keys after a press on #preset')
+        if problem:
+            return problem
+        # Tabbing into a field selects its value: what is typed replaces it.
+        for _ in range(3):  # Cancel, Save, back to the field
+            page.press('Tab')
+        settle()
+        problem = expect_focus('TEXTAREA Preset name', 'Tab around the dialog')
+        page.insert_text('Dusk')
+        settle()
+        problem = problem or expect('#preset', 'Dusk', 'text after Tab around the dialog')
+        if problem:
+            return problem
+        page.press('Escape')
+        settle()
+        # A composition in the name field as the dialog opens: the inert
+        # page ends it, its text goes nowhere (#name lost the focus it began
+        # with), and the textarea, focus taken away with it, gets it back in
+        # the dialog's field, where keys then type.
+        press_on('#name')
+        page.compose('あ')
+        settle()
+        page.evaluate('window.skald.run("click #save-as")')
+        settle()
+        problem = opened('the dialog opened during a composition') or expect_focus('TEXTAREA Preset name', 'the dialog opened during a composition')
+        page.type_keys('ok')
+        settle()
+        problem = problem or expect('#preset', 'ok', 'a composition in #name as the dialog opened') or \
+            expect('#name', 'Ada', 'a composition in #name as the dialog opened')
+        if problem:
+            return problem
+        # Enter saves and closes it; a press on the name field types there.
+        page.press('Enter')
+        settle()
+        saved = page.value('#saved')
+        if saved != 'Saved as “ok”':
+            return f'Enter in #preset: #saved shows {saved!r}'
+        press_on('#name')
+        page.type_keys('z')
+        settle()
+        problem = expect_focus('TEXTAREA Name', 'a press on #name after the dialog') or expect('#name', 'Adaz', 'keys after the dialog closed')
+        if problem:
+            return problem
+        errors = page.evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
 
 
 def run(chromium, profile, url, press):
@@ -342,6 +476,89 @@ def run(chromium, profile, url, press):
         return ['TIMEOUT (the browser stopped answering)']
     finally:
         browser.close()
+
+
+class Page:
+    """A page loaded in headless Chromium (on the CPU: no WebGPU flags),
+    driven with real input over the DevTools protocol."""
+
+    KEYS = {'Tab': 9, 'Enter': 13, 'Escape': 27}
+
+    def __init__(self, chromium, profile, url):
+        env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
+        args = [chromium, '--headless=new', '--no-sandbox', '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
+        self.browser = Devtools(args, env)
+        target = self.browser.send('Target.createTarget', {'url': url})['targetId']
+        self.session = self.browser.send('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']
+
+    def send(self, method, params):
+        return self.browser.send(method, params, self.session)
+
+    def evaluate(self, expression):
+        return self.send('Runtime.evaluate', {'expression': expression, 'awaitPromise': True, 'returnByValue': True}).get('result', {}).get('value')
+
+    def ready(self):
+        """window.__ready (READY): "ready", or what went wrong."""
+        deadline = time.monotonic() + 120
+        while time.monotonic() < deadline:
+            ready = self.evaluate('window.__ready')
+            if isinstance(ready, str):
+                return ready
+            time.sleep(0.1)
+        return 'the page never got ready'
+
+    def click(self, x, y):
+        for kind in ('mouseMoved', 'mousePressed', 'mouseReleased'):
+            self.send('Input.dispatchMouseEvent', {'type': kind, 'x': x, 'y': y, 'button': 'left', 'clickCount': 1})
+
+    def press(self, key):
+        """A key that types nothing (KEYS), down and up."""
+        code = self.KEYS[key]
+        down = {'type': 'rawKeyDown', 'key': key, 'code': key, 'windowsVirtualKeyCode': code}
+        if key == 'Enter':
+            down = {**down, 'type': 'keyDown', 'text': '\r'}
+        self.send('Input.dispatchKeyEvent', down)
+        self.send('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': key, 'code': key, 'windowsVirtualKeyCode': code})
+
+    def type_keys(self, text):
+        """Letters typed one key at a time, as a keyboard does."""
+        for c in text:
+            code = 'Key' + c.upper()
+            self.send('Input.dispatchKeyEvent', {'type': 'keyDown', 'key': c, 'code': code, 'text': c, 'windowsVirtualKeyCode': ord(c.upper())})
+            self.send('Input.dispatchKeyEvent', {'type': 'keyUp', 'key': c, 'code': code, 'windowsVirtualKeyCode': ord(c.upper())})
+
+    def insert_text(self, text):
+        """Text as an emoji picker or a committed composition gives it."""
+        self.send('Input.insertText', {'text': text})
+
+    def compose(self, text):
+        """An IME composition showing `text`, its cursor at the end."""
+        self.send('Input.imeSetComposition', {'text': text, 'selectionStart': len(text), 'selectionEnd': len(text)})
+
+    def tree(self):
+        return self.evaluate('window.skald.run("tree").tree') or ''
+
+    def line(self, key):
+        """Node `key`'s line in `tree`."""
+        return next((l.strip() for l in self.tree().splitlines() if re.search(re.escape(key) + r'(?= )', l)), '')
+
+    def rect(self, key):
+        """Node `key`'s box: x, y, width, height."""
+        at = re.search(r'\[(\d+),(\d+) (\d+)x(\d+)\]', self.line(key))
+        return tuple(map(int, at.groups())) if at else None
+
+    def value(self, key):
+        """The text `tree` shows for node `key` ("" for none)."""
+        at = re.search(re.escape(key) + r' (?:"((?:[^"\\]|\\.)*)")?', self.line(key))
+        return json.loads(f'"{at.group(1)}"') if at and at.group(1) else ''
+
+    def focused(self):
+        """What has DOM focus: the tag, and for the IME textarea the label
+        it speaks for the focused field."""
+        return self.evaluate('(() => { const a = document.activeElement; return a ? a.tagName + (a.tagName === "TEXTAREA" ? " " + a.getAttribute("aria-label") : "") : null; })()')
+
+    def close(self):
+        self.browser.close()
 
 
 class Devtools:
