@@ -445,13 +445,23 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 		}
 		width, justify := l.width, f32(0)
 		if align == .Justify {
-			// Spaces (not the hanging ones) share the room left.
-			line := text[l.start:l.end]
-			end := len(line)
-			for end > 0 && line[end - 1] == ' ' do end -= 1
-			spaces := justify_spaces(ui, line[:end])
-			if spaces > 0 && l.width < avail {
-				justify = (avail - l.width) / f32(spaces)
+			// Spaces (not the hanging ones) share the room left. The line
+			// line-clamp ends in "…" is justified with it (css-overflow-4:
+			// alignment and justification measure the ellipsis with the
+			// line's content): its content cut to leave room for it, its
+			// spaces all before it.
+			spaces: int
+			line_w := l.width
+			if clamped && k == len(src) - 1 {
+				line_w, spaces = clamp_line(ui, i, text, l, avail)
+			} else {
+				line := text[l.start:l.end]
+				end := len(line)
+				for end > 0 && line[end - 1] == ' ' do end -= 1
+				spaces = justify_spaces(ui, line[:end])
+			}
+			if spaces > 0 && line_w < avail {
+				justify = (avail - line_w) / f32(spaces)
 				width = avail
 			}
 			align = .Start
@@ -477,6 +487,23 @@ justify_spaces :: proc(ui: ^UI, line: string) -> int {
 		g = p
 	}
 	return n
+}
+
+// line-clamp's last line `l` of node `i` (displayed `text`) as it shows
+// unjustified, ending in "…" within `room` px: its width and its spaces
+// (justify_spaces) before the "…".
+@(private = "file")
+clamp_line :: proc(ui: ^UI, i: u32, text: string, l: Line, room: f32) -> (width: f32, spaces: int) {
+	if runs := node_runs(ui, i); runs != nil {
+		pieces, w := run_pieces(ui, i, text, Text_Line{start = int(l.start), end = int(l.end)}, runs, room)
+		for p, k in pieces do spaces += justify_spaces(ui, p.str[:len(p.str) - (len(ELLIPSIS) if k == len(pieces) - 1 else 0)])
+		return w, spaces
+	}
+	s := &ui.nodes[i].style
+	_, face, scale, _ := text_face(ui, s)
+	opts := shape_opts(ui, face, s)
+	shown := ellipsize(ui, face, s.font_size, text[l.start:l.end], room, opts)
+	return line_width(ui, face, scale, shown, opts), justify_spaces(ui, shown[:len(shown) - len(ELLIPSIS)])
 }
 
 // Index of the line holding byte offset `at`: the last line starting at or

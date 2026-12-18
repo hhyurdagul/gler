@@ -443,3 +443,37 @@ wrap_space_with_a_mark_is_a_symbol :: proc(t: ^testing.T) {
 	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 36}), 4) // the second line starts with the space and its mark
 	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 60}), 8)
 }
+
+// line-clamp's last line, justified, is justified with its "…" (CSS
+// Overflow 4: alignment and justification measure the ellipsis with the
+// line's content): it keeps the words the unjustified line shows, and its
+// ink reaches the right edge.
+@(test)
+wrap_clamped_justified_line_keeps_its_words :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff; color: #000000; font-size: 20px; line-height: 24px }
+.c { width: 130px; line-clamp: 2 }
+#j { text-align: justify }
+`, {400, 300})
+	defer sk.destroy(ui)
+	TEXT :: "aaa bbb cc dd ee ff gg hh ii jj"
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "j", class = "c"), sk.text(TEXT, id = "s", class = "c")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// The second line's ink: how much, and where it ends.
+	line2 :: proc(c: ^raster.Canvas, r: sk.Rect) -> (n, x1: int) {
+		x1 = -1
+		for y in int(r.y) + 24 ..< int(r.y) + 48 do for x in int(r.x) ..< int(r.x + r.w) {
+			if !dark_px(raster.pixel(c, x, y)) do continue
+			n += 1
+			x1 = max(x1, x)
+		}
+		return
+	}
+	j, s := sk.rect(ui, sk.find(ui, "j")), sk.rect(ui, sk.find(ui, "s"))
+	testing.expectf(t, abs(j.h - 48) < 0.5 && abs(s.h - 48) < 0.5, "two lines each: %v %v", j.h, s.h)
+	jn, jx1 := line2(&c, j)
+	sn, sx1 := line2(&c, s)
+	testing.expectf(t, abs(jn - sn) * 20 <= sn, "the same words and …: %d vs %d dark pixels", jn, sn)
+	testing.expectf(t, jx1 >= int(j.x + j.w) - 4 && sx1 < jx1 - 2, "justified to the edge: ink to %d (unjustified %d) of %v", jx1, sx1, j.x + j.w)
+}

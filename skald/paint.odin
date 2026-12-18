@@ -1090,7 +1090,9 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			lrun := run
 			lrun.opts = line_opts(ui, face, s, l.justify)
 			if last {
-				line = ellipsize(ui, face, s.font_size, line, line_room, lrun.opts)
+				// Cut unjustified: a justified line is justified with its
+				// "…" (text_lines).
+				line = ellipsize(ui, face, s.font_size, line, line_room, run.opts)
 				w = line_width(ui, face, font_scale, line, lrun.opts)
 				x = l.x + (l.width - w) * l.align
 			} else if overflows {

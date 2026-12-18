@@ -268,17 +268,19 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		last.str = strings.concatenate({last.str, hyphen_text(&ui.fonts.faces[runs[last.run].face])}, context.temp_allocator)
 	}
 	if room >= 0 {
-		// The last grapheme boundary of any run that leaves room for "…".
+		// The last grapheme boundary of any run that leaves room for "…",
+		// measured unjustified (a justified line is justified with its "…":
+		// text_lines).
 		cut_k, cut_p := 0, 0
 		pen: f32
-		for &p, k in out {
+		for p, k in out {
 			r := runs[p.run]
 			face := &ui.fonts.faces[r.face]
 			scale := face.em_scale * r.style.font_size
 			if p.starts do pen += r.lead
-			tail := line_width(ui, face, scale, ELLIPSIS, p.opts)
-			p.opts = at_line_offset(p.opts, face, r.style, p.str, pen)
-			edges := shape(ui, face, p.str, p.opts).edges
+			opts := line_opts(ui, face, r.style)
+			tail := line_width(ui, face, scale, ELLIPSIS, opts)
+			edges := shape(ui, face, p.str, at_line_offset(opts, face, r.style, p.str, pen)).edges
 			bounds := grapheme_bounds(ui, p.str)
 			for q in 0 ..= len(p.str) do if bounds[q] && pen + edges[q] * scale + tail <= room do cut_k, cut_p = k, q
 			pen += edges[len(p.str)] * scale + (r.trail if p.ends else 0)
