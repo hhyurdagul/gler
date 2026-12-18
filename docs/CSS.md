@@ -367,7 +367,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
 | `text-decoration-color` | color | Defaults to `currentcolor` |
 | `text-decoration-thickness` | `auto` \| `from-font` \| length \| % (of 1em) | `auto`: a tenth of the font size; `from-font`: the font's underline (`post`) or strikeout (`OS/2`) thickness; drawn in whole device pixels, at least 1. Placed as Chromium does: an underline half its thickness (at least 1px) below the baseline, a line-through centered on the font's strikeout position (it can sit a pixel off Chromium's), an overline resting on the text's top. Underlines do not skip descenders (no `text-decoration-skip-ink`) |
-| `text-shadow` | `none` \| comma-separated `x y [blur] [color]` (color first or last; at most 4) | Inherited and animatable. Painted under all of the text and its decorations, the first shadow on top; the blur radius is 2 sigma, at most 128px (sigma 64; larger values blur by that: a blurred glyph's mask grows by 3 sigma on every side, so it is bounded, and past text size the blur is nearly flat anyway). Sigmas share cached glyph masks in steps (1/8 px up to 8px, then 6%), so a transition costs a bounded number of masks. Each glyph blurs on its own, so where two glyphs' blurs overlap the shadow is a little lighter than a browser's; decorations' shadows are sharp. The color defaults to `currentcolor`, an inheriting element's own |
+| `text-shadow` | `none` \| comma-separated `x y [blur] [color]` (color first or last; at most 4) | Inherited and animatable. Painted under all of the text and its decorations (a span's, `::before`'s or `::after`'s under its line's text: a paragraph of spans paints a line at a time), the first shadow on top; the blur radius is 2 sigma, at most 128px (sigma 64; larger values blur by that: a blurred glyph's mask grows by 3 sigma on every side, so it is bounded, and past text size the blur is nearly flat anyway). Sigmas share cached glyph masks in steps (1/8 px up to 8px, then 6%), so a transition costs a bounded number of masks. Each glyph blurs on its own, so where two glyphs' blurs overlap the shadow is a little lighter than a browser's; decorations' shadows are sharp. The color defaults to `currentcolor`, an inheriting element's own |
 | `outline` | width style color, any order | Drawn outside the border box (not part of layout), over the node's content, following its rounded corners |
 | `outline-width` | length \| `thin` `medium` `thick` | |
 | `outline-style` | `none` \| `auto` \| a `border-style` but `hidden` | Default `none`; `auto` draws solid |
@@ -564,9 +564,11 @@ shows `pointer` (a field inside keeps `text`).
 A paragraph (`sk.para`, or `sk.text` with children) shows its own text and
 then its `span` and `link` children's (`sk.span`, `sk.link`) as one inline
 text: lines break across span boundaries, every span sits on one baseline
-and a line is as tall as its tallest span's line box. A paragraph paints
-all its spans' boxes, then all their text shadows, then all their text, so
-a line's box or shadow never covers an earlier line's text. Spans are nodes for
+and a line is as tall as its tallest span's line box. A paragraph paints a
+line at a time, as browsers paint line boxes: the line's span boxes, then
+their text shadows, then their text. A span's shadow is under its line's
+text (not under other lines': a line's box or shadow can cover an earlier
+line's descenders where lines overlap). Spans are nodes for
 selectors (`span.b`, `#p > span:first-child`, `link:hover`, `link:focus-visible`,
 `:disabled`) and inherit from their paragraph. What applies to a span: the
 font properties (`font-family`, `-size`, `-weight`, `-style`, `-stretch`,

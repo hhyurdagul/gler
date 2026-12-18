@@ -796,11 +796,12 @@ property: `docs/CSS.md`.
   (vertical text's mapped to the window), so CHECKED compares span rects
   and ink like any node's. Hit testing goes to `span_at` inside a paragraph
   (the span whose box on the line under the point spans it); `click` aims at
-  a span's first box. Paint draws a paragraph's pieces a layer at a time
-  over all its lines (every span's box, the selection's highlight over the
-  boxes, every text shadow, then the text), so no line's box or shadow
-  covers an earlier line's text; a span's own paint is only its outline
-  around each box. A box's edge next to a `\n` is on the line the `\n`
+  a span's first box. Paint draws a paragraph a line at a time, as
+  browsers paint line boxes (CSS 2.1 appendix E): the line's span boxes,
+  the selection's highlight over them, the line's text shadows, then its
+  text (`Runs_Part`), so a shadow is under its line's text and a later
+  line's box or shadow can cover an earlier line's descenders; a span's own
+  paint is only its outline around each box. A box's edge next to a `\n` is on the line the `\n`
   ends (`run_on_line`); an edge after a line's hanging spaces takes room
   in its width (`box_edges_from`).
 - Cascade: `!important`, then specificity, then sheet order, then rule order.

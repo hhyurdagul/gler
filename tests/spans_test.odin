@@ -444,26 +444,31 @@ spans_box_edges_at_breaks :: proc(t: ^testing.T) {
 	testing.expectf(t, r_of(ui, "m").w >= r_of(ui, "next").w + 25, "min-content counts the padding: %v", r_of(ui, "m").w)
 }
 
-// A paragraph's spans paint a layer at a time across its lines, as other
-// text: all boxes, then all text shadows, then all text, so a box or a
-// shadow of the second line does not cover the first line's text. With
-// line-height under the font's height (the second line's box reaches into
-// the first), the first line keeps the black pixels it has alone (its
-// glyphs' inside: their edges blend with what is under them).
+// A paragraph's spans paint a line at a time, as browsers paint line
+// boxes: its boxes, then its text shadows, then its text. With line-height
+// under the font's height, the second line's box covers the first line's
+// descenders (the first line has fewer black pixels than alone); within a
+// line, the second span's shadow (drawn over the first span) stays under
+// the first span's text (its black pixels as without shadows).
 @(test)
-spans_lines_paint_in_layers :: proc(t: ^testing.T) {
+spans_paint_line_by_line :: proc(t: ^testing.T) {
 	ui := new_ui(`
 #root { align-items: start; background: #ffffff; color: #000000; font-size: 20px; line-height: 14px; gap: 20px }
 .p { width: 60px }
-.bg { background: #ff0000; text-shadow: 0 -8px #00ff00 }
+.bg { background: #ff0000 }
+.sh { text-shadow: -16px 0 #00ff00 }
 `, {400, 300})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {
-		sk.para(id = "a", class = "p", children = {sk.span("gggg gggg", class = "bg")}),
-		sk.para(id = "b", class = "p", children = {sk.span("gggg", class = "bg")}),
+		sk.para(id = "two", class = "p", children = {sk.span("gggg gggg", class = "bg")}),
+		sk.para(id = "one", class = "p", children = {sk.span("gggg", class = "bg")}),
+		sk.para(children = {sk.span("gg", id = "first"), sk.span("gg", class = "sh")}),
+		sk.para(children = {sk.span("gg", id = "plain"), sk.span("gg")}),
 	}))
 	c := sk.render(ui)
 	defer raster.destroy_canvas(&c)
+	// Black pixels (glyphs' insides: their edges blend with what is under
+	// them) in the first 14 px rows of `r`.
 	black :: proc(c: ^raster.Canvas, r: sk.Rect) -> int {
 		n := 0
 		for y in int(r.y) ..< int(r.y + 14) do for x in int(r.x) ..< int(r.x + r.w) {
@@ -472,8 +477,11 @@ spans_lines_paint_in_layers :: proc(t: ^testing.T) {
 		}
 		return n
 	}
-	a, b := r_of(ui, "a"), r_of(ui, "b")
-	testing.expectf(t, abs(a.h - 28) < 0.5 && abs(b.h - 14) < 0.5, "two lines, one line: %v %v", a.h, b.h)
-	na, nb := black(&c, a), black(&c, b)
-	testing.expectf(t, nb > 0 && abs(na - nb) * 50 <= nb, "the first line's text uncovered: %d vs %d black pixels", na, nb)
+	two, one := r_of(ui, "two"), r_of(ui, "one")
+	testing.expectf(t, abs(two.h - 28) < 0.5 && abs(one.h - 14) < 0.5, "two lines, one line: %v %v", two.h, one.h)
+	n2, n1 := black(&c, two), black(&c, one)
+	testing.expectf(t, n1 > 0 && n2 * 10 < n1 * 9, "the second line's box over the first line's descenders: %d vs %d black pixels", n2, n1)
+	first, plain := r_of(ui, "first"), r_of(ui, "plain")
+	nf, np := black(&c, first), black(&c, plain)
+	testing.expectf(t, np > 0 && abs(nf - np) * 50 <= np, "the first span's text over the second's shadow: %d vs %d black pixels", nf, np)
 }

@@ -1067,15 +1067,11 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	// With text-overflow, a line wider than its room does, from the room's
 	// left.
 	if runs != nil {
-		// Generated runs and spans paint run by run (runs.odin), as other
-		// text a layer at a time over all lines: the boxes' backgrounds and
-		// borders, a selection's highlight, the text's shadows, the text
-		// (no line's box or shadow covers an earlier line's text).
-		Laid :: struct {
-			line:   Text_Line,
-			pieces: []Run_Piece,
-		}
-		laid := make([dynamic]Laid, 0, len(lines), context.temp_allocator)
+		// Generated runs and spans paint run by run (runs.odin), a line at a
+		// time as browsers paint line boxes (CSS 2.1 appendix E): its boxes'
+		// backgrounds and borders, a selection's highlight, its text's
+		// shadows, its text (a line's box or shadow can cover an earlier
+		// line's text).
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
@@ -1084,12 +1080,14 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
-			append(&laid, Laid{l, pieces})
+			if i == ui.selected {
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
+				paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})
+			} else {
+				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
+			}
 		}
-		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Boxes})
-		if i == ui.selected do for ld in laid do paint_runs_selection(ui, i, s, text, ld.line, runs, line_h, opacity, scale, out)
-		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Shadows})
-		for ld in laid do paint_runs_line(ui, i, ld.line, ld.pieces, runs, opacity, scale, out, parts = {.Text})
 		return
 	}
 	// All lines' shadows first: they paint under all of the text.
