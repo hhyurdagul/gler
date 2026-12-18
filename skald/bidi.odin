@@ -227,7 +227,7 @@ bidi_brackets :: proc(t, orig: []Bidi_Class, seq: []int, cps: []rune, e: Bidi_Cl
 			break
 		}
 	}
-	slice.sort_by(pairs[:], proc(a, b: [2]int) -> bool {return a[0] < b[0]})
+	sort_by(pairs[:], proc(a, b: [2]int) -> bool {return a[0] < b[0]})
 	opposite: Bidi_Class = .L if e == .R else .R
 	for pr in pairs {
 		inside_e, inside_o := false, false
