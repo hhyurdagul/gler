@@ -48,18 +48,111 @@ check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, all
 	// Inside a `display: none` subtree nothing shows (the whole-window walk
 	// never goes there): a scoped check finds nothing either.
 	for a := ui.nodes[start].parent; a != 0; a = ui.nodes[a].parent do if ui.nodes[a].style.display == .None do return out[:]
-	check_node(ui, start, &opts, &out, allocator)
+	w := Check_Walk {
+		opts      = &opts,
+		out       = &out,
+		allocator = allocator,
+		modal     = top_modal(ui),
+		xf        = make([]Affine, len(ui.nodes), context.temp_allocator),
+		clip      = make([][4]f32, len(ui.nodes), context.temp_allocator),
+		scroller  = make([]bool, len(ui.nodes), context.temp_allocator),
+	}
+	// What the walk carries down, for the ancestors of a scoped check's top.
+	path := make([dynamic]u32, context.temp_allocator)
+	for a := ui.nodes[start].parent; a != 0; a = ui.nodes[a].parent do append(&path, a)
+	above := raster.IDENTITY
+	#reverse for a in path {
+		check_carry(ui, &w, a, above)
+		above = w.xf[a]
+	}
+	if w.modal != 0 {
+		w.leads_to_modal = make([]bool, len(ui.nodes), context.temp_allocator)
+		for a := w.modal; a != 0; a = ui.nodes[a].parent do w.leads_to_modal[a] = true
+	}
+	check_node(ui, &w, start, above, reachable(ui, start))
 	return out[:]
 }
 
-@(private)
-check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, allocator: runtime.Allocator) {
+// One walk over the tree: what each node's checks need of its ancestors
+// is kept by node index as the walk passes them (each visited node's
+// ancestors are visited first), so no check walks up the tree.
+@(private = "file")
+Check_Walk :: struct {
+	opts:           ^Check_Options,
+	out:            ^[dynamic]Issue,
+	allocator:      runtime.Allocator,
+	modal:          u32,      // the open dialog on top (top_modal), 0 for none
+	leads_to_modal: []bool,   // the modal and its ancestors (while one is open)
+	xf:             []Affine, // a node's box to window coordinates (full_xf)
+	clip:           [][4]f32, // what a node and its clipping ancestors cut its clip children to (left, top, right, bottom; layout space)
+	scroller:       []bool,   // the node or one of its clipping ancestors clips (inside_scroller of its clip children)
+}
+
+@(private = "file")
+NO_CLIP :: [4]f32{-max(f32), -max(f32), max(f32), max(f32)}
+
+// Keeps what node `i` (whose ancestors' transforms are `above`) passes down.
+@(private = "file")
+check_carry :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine) {
+	w.xf[i] = raster.affine_mul(above, node_matrix(ui, i, 1))
+	cut, scroller := NO_CLIP, false
+	if p := clip_parent(ui, i); p != 0 do cut, scroller = w.clip[p], w.scroller[p]
+	if clips(ui, i) {
+		b := padding_box(ui, i)
+		cut = {max(cut[0], b.x), max(cut[1], b.y), min(cut[2], b.x + b.w), min(cut[3], b.y + b.h)}
+		scroller = true
+	}
+	w.clip[i], w.scroller[i] = cut, scroller
+}
+
+// Rect `r` of node `i` cut by its clipping ancestors (clip_by_ancestors).
+@(private = "file")
+check_clip :: proc(ui: ^UI, w: ^Check_Walk, i: u32, r: Rect) -> Rect {
+	p := clip_parent(ui, i)
+	if p == 0 do return r
+	c := w.clip[p]
+	if c == NO_CLIP do return r
+	return intersect(r, Rect{c[0], c[1], c[2] - c[0], c[3] - c[1]})
+}
+
+// Where a click on node `i` lands and whether it is in the window, as
+// aim_point has it, with the walk's transform and clip.
+@(private = "file")
+check_aim :: proc(ui: ^UI, w: ^Check_Walk, i: u32) -> (center: [2]f32, ok: bool) {
+	window := Rect{0, 0, ui.size.x, ui.size.y}
+	v: Rect
+	if !is_span(ui.nodes[i].kind) {
+		v = check_clip(ui, w, i, ui.nodes[i].rect)
+	} else {
+		for b in span_boxes(ui, ui.nodes[i].parent) {
+			if b.node != i do continue
+			v = check_clip(ui, w, i, b.rect)
+			if v.w > 0 && v.h > 0 do break
+			v = {}
+		}
+	}
+	m := w.xf[i]
+	if m == raster.IDENTITY do v = intersect(v, window)
+	if v.w <= 0 || v.h <= 0 do return
+	center = {v.x + v.w / 2, v.y + v.h / 2}
+	if m != raster.IDENTITY do center = raster.affine_apply(m, center.x, center.y)
+	return center, center.x >= 0 && center.x < window.w && center.y >= 0 && center.y < window.h
+}
+
+// Checks node `i` (whose ancestors' transforms are `above`;
+// `parent_reach`: its parent can be reached while a dialog is open, as
+// `reachable` has it) and its subtree.
+@(private = "file")
+check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach: bool) {
 	s := &ui.nodes[i].style
 	if s.display == .None do return
 	// While a dialog is open everything outside it is inert: a person cannot
 	// reach it, so it is neither covered nor a target. Its ancestors stay on
 	// the way to the dialog.
-	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do return
+	reach := parent_reach || i == w.modal || i == ui.titlebar
+	if w.modal != 0 && !reach && !w.leads_to_modal[i] do return
+	check_carry(ui, w, i, above)
+	opts, out, allocator := w.opts, w.out, w.allocator
 	kind := ui.nodes[i].kind
 	disabled := .Disabled in ui.nodes[i].flags
 	issue :: proc(out: ^[dynamic]Issue, ui: ^UI, i: u32, kind: Issue_Kind, allocator: runtime.Allocator, format: string, args: ..any) {
@@ -73,10 +166,10 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 		// ancestors' transforms (a translate can take it out of the window,
 		// a scale shrinks the target).
 		r := ui.nodes[i].rect
-		if m := full_xf(ui, i, 1); m != raster.IDENTITY do r = xf_bounds(m, r)
+		if m := w.xf[i]; m != raster.IDENTITY do r = xf_bounds(m, r)
 		// Seen where a click finds it (a wrapped link: its first box), through
 		// the transforms.
-		center, visible := aim_point(ui, i)
+		center, visible := check_aim(ui, w, i)
 		interactive := is_operable(ui, i) && !disabled
 
 		if interactive && visible {
@@ -110,7 +203,12 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 				issue(out, ui, i, .Cut_Off, allocator, "%s text needs %vx%v but its box has %vx%v", node_key(ui, i), math.ceil(need.x), math.ceil(need.y), math.floor(max(c.w, 0)), math.floor(max(c.h, 0)))
 			}
 		}
-		if i != ui.root && r.w > 0 && r.h > 0 && !inside_scroller(ui, i) {
+		// Inside a scroll container (or any box that clips it) being out of
+		// its view is normal. The boxes that clip a node are the ones it is
+		// drawn in (`clip_parent`): a fixed or absolute box escapes its
+		// parent's clip.
+		p := clip_parent(ui, i)
+		if i != ui.root && r.w > 0 && r.h > 0 && !(p != 0 && w.scroller[p]) {
 			if r.x < -0.5 || r.y < -0.5 || r.x + r.w > ui.size.x + 0.5 || r.y + r.h > ui.size.y + 0.5 {
 				issue(out, ui, i, .Off_Window, allocator, "%s [%v,%v %vx%v] sticks out of the %vx%v window", node_key(ui, i), math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h), ui.size.x, ui.size.y)
 			}
@@ -135,16 +233,7 @@ check_node :: proc(ui: ^UI, i: u32, opts: ^Check_Options, out: ^[dynamic]Issue, 
 		}
 	}
 
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do check_node(ui, c, opts, out, allocator)
-}
-
-// Inside a scroll container (or any box that clips it): being out of its view
-// is normal there. The boxes that clip a node are the ones it is drawn in
-// (`clip_parent`): a fixed or absolute box escapes its parent's clip.
-@(private)
-inside_scroller :: proc(ui: ^UI, i: u32) -> bool {
-	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) do if clips(ui, a) do return true
-	return false
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do check_node(ui, w, c, w.xf[i], reach)
 }
 
 // The color of a node's text (`color`, shown at `text_opacity` besides the

@@ -65,10 +65,31 @@ take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	return out[:]
 }
 
+// Node `i` and its subtree, in document order.
 @(private)
 snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool, out: ^[dynamic]Snap_Node, allocator: runtime.Allocator) {
-	flags := ui.nodes[i].flags
 	is_hidden := parent_hidden || ui.nodes[i].style.display == .None
+	append(out, snap_one(ui, i, key, depth, is_hidden, allocator))
+	counts: [Kind]int
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // part of its element
+		kind := ui.nodes[c].kind
+		child_key: string
+		if ui.nodes[c].id != "" {
+			child_key = strings.concatenate({"#", ui.nodes[c].id}, allocator)
+		} else {
+			child_key = fmt.aprintf("%s/%s[%d]", key, KIND_NAMES[kind], counts[kind], allocator = allocator)
+		}
+		counts[kind] += 1
+		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
+	}
+}
+
+// Node `i` alone; `is_hidden`: it does not show (display: none on it or an
+// ancestor).
+@(private)
+snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator) -> Snap_Node {
+	flags := ui.nodes[i].flags
 	states: Snap_States
 	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
 	if .Disabled in flags do states += {.Disabled}
@@ -106,7 +127,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	info: string
 	if ui.nodes[i].kind == .Slider do info = slider_info(ui, i, allocator)
 	if ui.nodes[i].kind == .List || .List_Row in flags do info = list_info(ui, i, allocator)
-	append(out, Snap_Node {
+	return Snap_Node {
 		key = key,
 		depth = depth,
 		kind = ui.nodes[i].kind,
@@ -122,20 +143,6 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		layout_rect = round_rect(lr),
 		scroll = {i32(math.round(ui.nodes[i].scroll.x)), i32(math.round(ui.nodes[i].scroll.y))},
 		scroll_max = {i32(math.round(ui.nodes[i].scroll_max.x)), i32(math.round(ui.nodes[i].scroll_max.y))},
-	})
-
-	counts: [Kind]int
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_generated(ui, c) do continue // part of its element
-		kind := ui.nodes[c].kind
-		child_key: string
-		if ui.nodes[c].id != "" {
-			child_key = strings.concatenate({"#", ui.nodes[c].id}, allocator)
-		} else {
-			child_key = fmt.aprintf("%s/%s[%d]", key, KIND_NAMES[kind], counts[kind], allocator = allocator)
-		}
-		counts[kind] += 1
-		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
 	}
 }
 
@@ -237,10 +244,8 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 // One snapshot line for node `i`.
 @(private)
 node_line :: proc(ui: ^UI, i: u32) -> string {
-	snap := make([dynamic]Snap_Node, context.temp_allocator)
-	snap_node(ui, i, node_key(ui, i), 0, hidden(ui, i), &snap, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
-	write_snap_line(&b, snap[0])
+	write_snap_line(&b, snap_one(ui, i, node_key(ui, i), 0, hidden(ui, i), context.temp_allocator))
 	return strings.to_string(b)
 }
 
