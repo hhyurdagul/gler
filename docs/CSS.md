@@ -166,7 +166,9 @@ too.
   features with `:` (`(min-width: 600px)`), in boolean context (`(hover)`)
   or as ranges (`(400px <= width < 800px)`). Range features: `width`,
   `height` (the window, logical px; `device-*` the same), `aspect-ratio`,
-  `resolution` (the window's pixel density, `dppx`/`x`/`dpi`/`dpcm`),
+  `resolution` (the window's device px per CSS px: its pixel density on
+  Wayland and macOS, the display scale on X11 and Windows;
+  `dppx`/`x`/`dpi`/`dpcm`),
   `color` (8), `color-index`, `monochrome`, `grid` (0). Discrete:
   `orientation`, `prefers-color-scheme`, `prefers-reduced-motion`,
   `prefers-reduced-transparency`, `prefers-contrast`, `forced-colors`,

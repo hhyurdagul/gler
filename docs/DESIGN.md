@@ -515,7 +515,12 @@ been run.
   with `Config.no_window`, `Config.headless` or commands (`run`).
   SDL mouse events feed `pointer_move/down/up`; window size changes resize
   the layout (the `size` command resizes the window, and the window manager
-  has the last word). The control socket works with the window open: a
+  has the last word). The scale (device px per CSS px) is the pixel density
+  where SDL's window coordinates are logical (Wayland, macOS), and the
+  window's display scale where they are pixels (X11, Windows: Xft.dpi, the
+  scale setting); there the window's size, pointer positions, hit tests
+  and the IME's area go between pixels and CSS px by that scale
+  (`window_sync_size`). The control socket works with the window open: a
   helper thread waits on the sockets and wakes the event loop; commands run
   on the main thread.
 - **Title bar** (`titlebar.odin`): the window is borderless and Skald draws

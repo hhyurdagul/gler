@@ -48,6 +48,7 @@ Platform_Window :: struct {
 	image_cursors: map[Cursor_Ref]Image_Cursor, // cursor url() images, created on first use
 	pressed:       bool, // the left button is down (SDL reports its motion and release outside the window too)
 	left:          bool, // the pointer left the window while it was down: it leaves the UI when released
+	units:         f32,  // SDL's window coordinates per logical px (window_sync_size)
 }
 
 @(private)
@@ -153,15 +154,31 @@ window_close :: proc(ui: ^UI) {
 	w^ = {}
 }
 
-// Reads the window's logical size, pixel size and density after a change.
+// Reads the window's logical size, pixel size and scale after a change.
+//
+// SDL scales a window for its display one of two ways (its
+// README-highdpi): on Wayland and macOS the window's coordinates are logical
+// and it has more pixels than coordinates (the pixel density is the scale);
+// on X11 and Windows its coordinates are pixels, as many as it has, and the
+// display scale alone says how much larger to draw (Xft.dpi, the Windows
+// scale setting). The window's display scale is the scale either way, but
+// where the density carries it, it is the compositor's fractional scale
+// while the density is that of the whole pixels the window got, which is
+// what one logical px covers there.
 @(private)
 window_sync_size :: proc(ui: ^UI) {
 	w := &ui.window
 	lw, lh, pw, ph: i32
 	SDL.GetWindowSize(w.os.handle, &lw, &lh)
 	SDL.GetWindowSizeInPixels(w.os.handle, &pw, &ph)
-	scale := SDL.GetWindowPixelDensity(w.os.handle)
-	if scale <= 0 do scale = 1
+	scale := SDL.GetWindowDisplayScale(w.os.handle)
+	if scale <= 0 do scale = 1 // (SDL could not tell)
+	w.os.units = 1
+	if pw == lw && ph == lh {
+		w.os.units = scale // coordinates are pixels
+	} else {
+		scale = SDL.GetWindowPixelDensity(w.os.handle)
+	}
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
 	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.os.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
@@ -175,8 +192,14 @@ window_sync_size :: proc(ui: ^UI) {
 		w.pixel_size = pixels
 		gpu_configure(&w.gpu, w.pixel_size)
 	}
-	set_window_size(ui, {f32(lw), f32(lh)})
-	media_sync(ui) // the pixel density may have changed alone
+	set_window_size(ui, {f32(lw), f32(lh)} / w.os.units)
+	media_sync(ui) // the scale may have changed alone
+}
+
+// A point in SDL's window coordinates, in logical px.
+@(private)
+window_point :: proc(ui: ^UI, x, y: f32) -> [2]f32 {
+	return {x, y} / ui.window.os.units
 }
 
 // Reads the system's light or dark theme (prefers-color-scheme).
@@ -189,7 +212,8 @@ window_sync_theme :: proc(ui: ^UI) {
 // Resizes the window (the `size` command); the layout follows the window.
 @(private)
 window_resize :: proc(ui: ^UI, size: [2]f32) {
-	SDL.SetWindowSize(ui.window.os.handle, i32(math.round(size.x)), i32(math.round(size.y)))
+	units := ui.window.os.units
+	SDL.SetWindowSize(ui.window.os.handle, i32(math.round(size.x * units)), i32(math.round(size.y * units)))
 	SDL.SyncWindow(ui.window.os.handle)
 	window_sync_size(ui)
 }
@@ -323,8 +347,10 @@ window_set_text_input :: proc(ui: ^UI, active: bool, area: [5]i32) {
 		w.os.text_input_on = true
 		if area == {} do return
 	}
-	rect := SDL.Rect{area[0], area[1], area[2], area[3]}
-	_ = SDL.SetTextInputArea(w.os.handle, &rect, area[4])
+	// (SDL takes window coordinates.)
+	u := w.os.units
+	rect := SDL.Rect{i32(f32(area[0]) * u), i32(f32(area[1]) * u), i32(f32(area[2]) * u), i32(f32(area[3]) * u)}
+	_ = SDL.SetTextInputArea(w.os.handle, &rect, i32(f32(area[4]) * u))
 }
 
 // The pointer motion or wheel input `window_wait` holds back to merge with
@@ -404,11 +430,11 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	drain: for {
 		#partial switch e.type {
 		case .MOUSE_MOTION:
-			pointer_batch_move(ui, &batch, {e.motion.x, e.motion.y})
+			pointer_batch_move(ui, &batch, window_point(ui, e.motion.x, e.motion.y))
 		case .MOUSE_WHEEL:
 			// y > 0 is away from the user: scroll up. Natural scrolling is
 			// already applied by the system (`direction` only reports it).
-			pointer_batch_wheel(ui, &batch, {e.wheel.mouse_x, e.wheel.mouse_y}, {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
+			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
@@ -436,12 +462,12 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .MOUSE_BUTTON_DOWN:
 		if e.button.button == SDL.BUTTON_LEFT {
 			w.os.pressed = true
-			pointer_down(ui, {e.button.x, e.button.y}, int(e.button.clicks))
+			pointer_down(ui, window_point(ui, e.button.x, e.button.y), int(e.button.clicks))
 		}
 	case .MOUSE_BUTTON_UP:
 		if e.button.button == SDL.BUTTON_LEFT {
 			w.os.pressed = false
-			pointer_up(ui, {e.button.x, e.button.y})
+			pointer_up(ui, window_point(ui, e.button.x, e.button.y))
 			if w.os.left {
 				w.os.left = false
 				pointer_move(ui, {-1, -1})
@@ -598,7 +624,7 @@ window_position :: proc(ui: ^UI) -> (pos: [2]f32, ok: bool) {
 	if !window_is_open(ui) do return
 	x, y: i32
 	if !SDL.GetWindowPosition(ui.window.os.handle, &x, &y) do return
-	return {f32(x), f32(y)}, true
+	return window_point(ui, f32(x), f32(y)), true
 }
 
 // Whether the window has the keyboard focus.
@@ -630,7 +656,7 @@ window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // hit tests allocate; nobody frees this turn's temp memory but us
 	ui := (^UI)(data)
-	p := [2]f32{f32(area.x), f32(area.y)}
+	p := window_point(ui, f32(area.x), f32(area.y))
 	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} {
 		e := f32(RESIZE_EDGE)
 		left, right := p.x < e, p.x >= ui.size.x - e
