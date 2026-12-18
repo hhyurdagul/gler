@@ -401,14 +401,15 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	if opts.spacing != 0 || opts.word != 0 {
 		// letter-spacing after every grapheme, word-spacing after every
 		// space, in reading order, so edges (carets, wrapping) and glyphs
-		// move together; the last one's counts in the width.
+		// move together; the last one's counts in the width. A space a mark
+		// combines with is a symbol, not a space (space_grapheme).
 		passed := make([]f32, len(text) + 1, context.temp_allocator) // spacing before byte p
 		n: f32 = 0
 		grapheme := 0
 		for p in 0 ..= len(text) {
 			if p > 0 && bounds[p] {
 				n += opts.spacing
-				if text[grapheme] == ' ' || (text[grapheme] == 0xC2 && grapheme + 1 < len(text) && text[grapheme + 1] == 0xA0) do n += opts.word
+				if space_grapheme(text[grapheme:p]) do n += opts.word
 				grapheme = p
 			}
 			passed[p] = n
@@ -616,6 +617,16 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	}
 }
 
+// Whether grapheme `g` is a space word-spacing and justification widen
+// (U+0020, U+00A0). One a mark (or a joiner) combines with is not: it is a
+// symbol showing the mark (CSS Text: a grapheme cluster with a space
+// separator for base is a modifier symbol), which neither hangs at a wrap
+// nor grows.
+@(private)
+space_grapheme :: #force_inline proc(g: string) -> bool {
+	return g == " " || g == "\u00A0"
+}
+
 // kb_text_shape's breaks of `text` (UTF-8): one entry per byte offset
 // 0..len(text) that has any, in the order the offsets first came up, their
 // flags merged (the last direction and script win). Temp-allocated. What
@@ -679,9 +690,10 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 
 // The segmentation of one text, from one kb_text_shape pass: grapheme
 // cluster boundaries (grapheme[p] for byte offsets 0..len; 0 and len always)
-// and UAX #14 soft line breaks (soft[p], never at 0). Cached per UI by text
-// (layout re-segments every paragraph otherwise) and trimmed with the
-// shape cache; read-only, valid until the next update.
+// and UAX #14 soft line breaks (soft[p], never at 0; only between
+// graphemes). Cached per UI by text (layout re-segments every paragraph
+// otherwise) and trimmed with the shape cache; read-only, valid until the
+// next update.
 @(private)
 Text_Breaks :: struct {
 	grapheme, soft: []bool, // one allocation, `grapheme` first
@@ -700,10 +712,22 @@ text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
 	tb.grapheme[0] = true
 	tb.grapheme[len(text)] = true
 	if text != "" {
-		for b in kb_breaks(text) {
+		found := kb_breaks(text)
+		for b in found do if .GRAPHEME in b.Flags do tb.grapheme[int(b.Position)] = true
+		// A space a mark (or a joiner) combines with is one grapheme with
+		// it, a symbol (space_grapheme), which UAX #14 would break inside
+		// (LB10: a mark after a space reads as a letter, after a break
+		// opportunity). The grapheme breaks as that letter: the line breaks
+		// are those of the text with such spaces read as letters.
+		lb_text: []byte
+		for p in 0 ..< len(text) - 1 do if text[p] == ' ' && !tb.grapheme[p + 1] {
+			if lb_text == nil do lb_text = transmute([]byte)clone(text, context.temp_allocator)
+			lb_text[p] = 'A'
+		}
+		if lb_text != nil do found = kb_breaks(string(lb_text))
+		for b in found {
 			p := int(b.Position)
-			if .GRAPHEME in b.Flags do tb.grapheme[p] = true
-			if .LINE_SOFT in b.Flags && p > 0 do tb.soft[p] = true
+			if .LINE_SOFT in b.Flags && p > 0 && tb.grapheme[p] do tb.soft[p] = true
 		}
 	}
 	ui.fonts.breaks[clone(text, ui.allocator)] = tb

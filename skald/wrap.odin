@@ -353,7 +353,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 			}
 			next := off + 1
 			for next < n && !bounds[next] do next += 1
-			if para[off] == ' ' {
+			if next == off + 1 && para[off] == ' ' {
 				off = next // spaces never overflow: they hang
 				continue
 			}
@@ -449,7 +449,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 			line := text[l.start:l.end]
 			end := len(line)
 			for end > 0 && line[end - 1] == ' ' do end -= 1
-			spaces := strings.count(line[:end], " ") + strings.count(line[:end], "\u00A0") // shape widens both
+			spaces := justify_spaces(ui, line[:end])
 			if spaces > 0 && l.width < avail {
 				justify = (avail - l.width) / f32(spaces)
 				width = avail
@@ -463,6 +463,20 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, width, justify, place, l.hyphen && !(clamped && k == len(src) - 1)}
 	}
 	return out, line_h
+}
+
+// The spaces of `line` justification widens (space_grapheme: U+0020 and
+// U+00A0 alone, as shape widens them).
+@(private)
+justify_spaces :: proc(ui: ^UI, line: string) -> int {
+	bounds := grapheme_bounds(ui, line)
+	n, g := 0, 0
+	for p in 1 ..= len(line) {
+		if !bounds[p] do continue
+		if space_grapheme(line[g:p]) do n += 1
+		g = p
+	}
+	return n
 }
 
 // Index of the line holding byte offset `at`: the last line starting at or

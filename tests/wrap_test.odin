@@ -415,3 +415,31 @@ long_runs_without_spaces_or_right_to_left_shape_in_pieces :: proc(t: ^testing.T)
 	testing.expectf(t, got.cuts > 20, "%d cuts", got.cuts)
 	testing.expectf(t, elapsed < 300, "48 KB without a space took %.1f ms to lay out", elapsed)
 }
+
+// A space a mark combines with is one grapheme, a symbol showing the mark
+// (CSS Text): it does not hang at a wrap but takes room, and a line breaks
+// before it (after the plain space ahead of it), never between the space
+// and its mark (where UAX #14 alone would, LB10). "aaa", a space, " ̈", a
+// space, "bbb" in 40px: "aaa " | " ̈ " | "bbb".
+@(test)
+wrap_space_with_a_mark_is_a_symbol :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 20px; line-height: 24px }
+#t { width: 40px; user-select: text }
+`, {400, 300})
+	defer sk.destroy(ui)
+	TEXT :: "aaa  \u0308 bbb" // aaa 0..3, space 3, space 4 and its mark 5..7, space 7, bbb 8..11
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "t")}))
+	sk.update(ui)
+	n := sk.find(ui, "t")
+	r := sk.rect(ui, n)
+	testing.expectf(t, abs(r.h - 72) < 0.5, "three lines: %v", r.h)
+	click :: proc(ui: ^sk.UI, n: sk.Node, p: [2]f32) -> int {
+		sk.pointer_down(ui, p)
+		sk.pointer_up(ui, p)
+		caret, _ := sk.selection(ui, n)
+		return caret
+	}
+	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 36}), 4) // the second line starts with the space and its mark
+	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 60}), 8)
+}
