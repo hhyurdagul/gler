@@ -35,7 +35,12 @@ sys_font_files :: proc(allocator := context.allocator) -> []string {
 }
 
 @(private)
-sys_read_at :: proc(path: string, offset, n: int, allocator := context.allocator) -> []byte {
+sys_open_read :: proc(path: string) -> (f: Sys_File, size: int, ok: bool) {
+	return
+}
+
+@(private)
+sys_read_at :: proc(f: Sys_File, offset, n: int, allocator := context.allocator) -> []byte {
 	return nil
 }
 

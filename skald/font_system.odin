@@ -54,8 +54,23 @@ sys_font_files :: proc(allocator := context.allocator) -> []string {
 	}
 	out := make([dynamic]string, allocator)
 	seen := make(map[string]bool, context.temp_allocator)
-	for d in dirs do walk_font_dir(d, &out, &seen, allocator, 0)
+	for d in dirs {
+		when ODIN_OS == .Linux {
+			walk_font_dir_linux(d, &out, &seen, allocator, 0)
+		} else {
+			walk_font_dir(d, &out, &seen, allocator, 0)
+		}
+	}
 	return out[:]
+}
+
+// Whether a file's name is a font's (.ttf, .otf, .ttc or .otc, in any case).
+@(private)
+is_font_file_name :: proc(name: string) -> bool {
+	if len(name) < 4 do return false
+	ext := name[len(name) - 4:]
+	for font in ([?]string{".ttf", ".otf", ".ttc", ".otc"}) do if strings.equal_fold(ext, font) do return true
+	return false
 }
 
 // fontconfig's main file: FONTCONFIG_FILE (a relative name is looked up in
@@ -159,30 +174,33 @@ walk_font_dir :: proc(dir: string, out: ^[dynamic]string, seen: ^map[string]bool
 		case .Directory:
 			walk_font_dir(e.fullpath, out, seen, allocator, depth + 1)
 		case .Regular, .Symlink:
-			name := strings.to_lower(e.name, context.temp_allocator)
-			font := false
-			for ext in ([?]string{".ttf", ".otf", ".ttc", ".otc"}) do if strings.has_suffix(name, ext) {
+			if is_font_file_name(e.name) {
 				append(out, strings.clone(e.fullpath, allocator))
-				font = true
-				break
+			} else if e.type == .Symlink {
+				walk_font_dir(e.fullpath, out, seen, allocator, depth + 1)
 			}
-			if e.type == .Symlink && !font do walk_font_dir(e.fullpath, out, seen, allocator, depth + 1)
 		}
 	}
 }
 
-// `n` bytes of file `path` from `offset` (fewer at its end; nil when it
-// cannot be read, `offset` is negative or `n` is not positive). Never more
-// than the file holds, whatever `n` a damaged font's table directory asks.
+// File `path` open for reading (sys_close closes it) and its size.
 @(private)
-sys_read_at :: proc(path: string, offset, n: int, allocator := context.allocator) -> []byte {
-	if offset < 0 || n <= 0 do return nil
-	f, err := os.open(path)
-	if err != nil do return nil
-	defer os.close(f)
-	size, size_err := os.file_size(f)
-	if size_err != nil || i64(offset) >= size do return nil
-	buf := make([]byte, int(min(i64(n), size - i64(offset))), allocator)
+sys_open_read :: proc(path: string) -> (f: Sys_File, size: int, ok: bool) {
+	err: os.Error
+	if f, err = os.open(path); err != nil do return
+	n, size_err := os.file_size(f)
+	if size_err != nil {
+		os.close(f)
+		return nil, 0, false
+	}
+	return f, int(n), true
+}
+
+// `n` bytes of `f` from `offset` (fewer at its end, none when it cannot be
+// read); the caller keeps `n` within the file.
+@(private)
+sys_read_at :: proc(f: Sys_File, offset, n: int, allocator := context.allocator) -> []byte {
+	buf := make([]byte, n, allocator)
 	got, _ := os.read_at(f, buf, i64(offset))
 	return buf[:got]
 }

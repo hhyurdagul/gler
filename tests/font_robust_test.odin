@@ -441,6 +441,55 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	scenario(t, "collection", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/f/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0106, 0xF0107}, {})
 }
 
+// System fonts are read a rank tier at a time, the first fallback reading
+// only the files whose names rank first, yet the first font in rank order
+// draws: a collection named "Serif" whose font is a "Sans" ranks with the
+// regular faces (before the narrower plain font), its "Serif" font with the
+// serif tier (before the narrower serif font), and a bold font's characters
+// come from the last tier. Each font's advance tells which one drew.
+@(test)
+system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
+	sync.mutex_guard(&env_lock)
+	root := fmt.tprintf("/tmp/skald-sysrank-%d", posix.getpid())
+	defer os.remove_all(root)
+	// The square font mapping `groups` (cmap12's), its full name 'name' 4 and
+	// glyph 1's advance.
+	font :: proc(groups: [][3]int, full_name: string, advance: int) -> []byte {
+		name := synthetic_buf(64)
+		for v in ([?]int{0, 1, 18, 3, 1, 0x409, 4, 2 * len(full_name), 0}) do synthetic_put16(&name, v)
+		for c in full_name do synthetic_put16(&name, int(c))
+		hmtx := synthetic_buf(8)
+		for v in ([?]int{advance, 0, advance, 50}) do synthetic_put16(&hmtx, v)
+		return synthetic_glyf_font_with(0xF0120, {"cmap", "name", "hmtx"}, {cmap_of({{3, 10, cmap12(groups)}}), name[:], hmtx[:]})
+	}
+	dir := fmt.tprintf("%s/fonts", root)
+	put_file(fmt.tprintf("%s/plain.ttf", dir), font({{0xF0120, 0xF0120, 1}}, "Plain", 600))
+	put_file(fmt.tprintf("%s/familyserif.ttc", dir), synthetic_collection({
+		font({{0xF0120, 0xF0120, 1}, {0xF0140, 0xF0150, 1}}, "Family Sans", 900),
+		font({{0xF0130, 0xF0130, 1}, {0xF0170, 0xF017F, 1}}, "Family Serif", 700),
+	}))
+	put_file(fmt.tprintf("%s/other-serif.ttf", dir), font({{0xF0130, 0xF0130, 1}}, "Other Serif", 500))
+	put_file(fmt.tprintf("%s/heavy-bold.ttf", dir), font({{0xF0120, 0xF0120, 1}, {0xF0131, 0xF0131, 1}, {0xF0160, 0xF01FF, 1}}, "Heavy Bold", 300))
+	conf := fmt.tprintf("%s/fonts.conf", root)
+	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s</dir></fontconfig>", dir))
+	saved := env_set({{name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", root)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	defer env_restore(saved)
+
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", "text { position: absolute; font-family: Inter; font-size: 100px; line-height: 100px }")
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\U000F0120", id = "sans"),
+		sk.text("\U000F0130", id = "serif"),
+		sk.text("\U000F0131", id = "bold"),
+	}))
+	sk.update(ui)
+	for c in ([?]struct {id: string, w: f32}{{"sans", 90}, {"serif", 70}, {"bold", 30}}) {
+		w := sk.rect(ui, sk.find(ui, c.id)).w
+		testing.expectf(t, abs(w - c.w) < 0.5, "%s: %v px wide, want %v", c.id, w, c.w)
+	}
+}
+
 // An author's color font wins over the system's for an emoji, whichever the
 // system has; the keycap of a system color font is found through its ligature.
 // A fonts.conf of its own names the only font directory, so the machine's

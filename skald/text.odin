@@ -93,7 +93,10 @@ Fonts :: struct {
 	shape_cuts:    int, // the cuts taken so far (statistics)
 	lists:         [dynamic]Font_List, // resolved font-family lists (fallback.odin)
 	feature_lists: [dynamic]Feature_List, // font-feature-settings lists (0: normal)
-	system:        [dynamic]System_Font,
+	system:        [dynamic]System_Font, // read so far, best first: the first system_known in their final order (fallback.odin)
+	system_known:  int,
+	system_files:  [dynamic]System_File, // by bound: the first system_read read
+	system_read:   int,
 	system_listed: bool,
 	fallback:      map[Fallback_Key]i32, // system face per character (-1: none)
 	instances:     map[Instance_Key]i32, // variable faces' instances at other weights and stretches (face_instance)
@@ -351,10 +354,8 @@ fonts_destroy :: proc(ui: ^UI) {
 		delete(g.image.pixels, ui.allocator)
 		free(g.image, ui.allocator)
 	}
-	for sf in f.system {
-		delete(sf.path, ui.allocator)
-		delete(sf.ranges, ui.allocator)
-	}
+	for sf in f.system do delete(sf.ranges, ui.allocator)
+	for file in f.system_files do delete(file.path, ui.allocator)
 	delete(f.faces)
 	delete(f.families)
 	delete(f.solid, ui.allocator)
@@ -363,6 +364,7 @@ fonts_destroy :: proc(ui: ^UI) {
 	delete(f.lists)
 	delete(f.feature_lists)
 	delete(f.system)
+	delete(f.system_files)
 	delete(f.fallback)
 }
 

@@ -1025,12 +1025,15 @@ configuration (or one naming no directory) the usual ones
 `/usr/local/share/fonts`); symlinks to
 directories are followed (a directory is walked once); macOS
 `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`, Windows
-`%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each font's
-cmap (every font of a `.ttc`/`.otc` collection, ranked by the file's name
-and its own full name) is read
-once on the first missing character, ranked regular sans faces first and
-the broadest coverage first among equals (a pan-script font before one
-made for a few characters); a file that is not an sfnt font, or whose
+`%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`. The files
+are listed on the first missing character and ranked by name, regular sans
+faces first (every font of a `.ttc`/`.otc` collection by the file's name
+and its own full name), the broadest coverage first among equals (a
+pan-script font before one made for a few characters). Their cmaps are read
+a rank tier at a time, only as far as a character's search goes, each file
+opened once (a collection's font that ranks past its file's name waits for
+its own tier): the first fallback reads the best-ranked files only, not
+every font. A file that is not an sfnt font, or whose
 'cmap' length is over 16 MiB, is skipped (reads never go past the file); the face loads on first use. Faces never move
 (`MAX_FACES` reserved), since pointers to them are held while shaping
 loads one. Font files are not trusted (`add_font`, `@font-face` and
