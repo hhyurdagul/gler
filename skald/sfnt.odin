@@ -328,6 +328,17 @@ face_advance :: proc(face: ^Font_Face, g: int) -> int {
 	return v
 }
 
+// Glyph `g`'s horizontal advance in font units at the face's instance: a
+// variable face's 'hmtx' advance moved by its gvar advance phantom point
+// (TrueType) or its 'HVAR' delta (CFF2).
+@(private)
+face_h_advance :: proc(face: ^Font_Face, g: int) -> f32 {
+	if face.kind == .Variable do return gvar_advance(&face.gvar, g, face.coords)
+	advance := f32(face_advance(face, g))
+	if face.hvar != nil do advance += hvar_advance_delta(face.hvar, g, face.coords)
+	return advance
+}
+
 // --- What the shaper reads ------------------------------------------------------
 
 // The font data kb_text_shape is given: `data`, or a copy in which a 'GSUB',

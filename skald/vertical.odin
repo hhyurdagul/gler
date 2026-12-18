@@ -548,10 +548,11 @@ upright_baseline :: proc(face: ^Font_Face) -> f32 {
 	return face.ascent / max(face.ascent - face.descent, 1)
 }
 
-// A glyph's horizontal advance in px at font units scale `k`.
+// A glyph's horizontal advance in px at font units scale `k` (at a variable
+// face's instance).
 @(private)
 glyph_h_advance :: proc(face: ^Font_Face, g: u16, k: f32) -> f32 {
-	return f32(face_advance(face, int(g))) * k
+	return face_h_advance(face, int(g)) * k
 }
 
 // Glyph mask `g` turned a quarter turn (`turn` 1: clockwise, 3:

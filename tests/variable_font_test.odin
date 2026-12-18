@@ -28,8 +28,9 @@ put16s :: proc(b: ^[dynamic]byte, values: ..int) {
 	for v in values do synthetic_put16(b, v)
 }
 
+// `space`: the space maps to glyph 1 too (a 'cmap' of U+0020 and CP).
 @(private = "file")
-variable_font :: proc(origin := 0) -> []byte {
+variable_font :: proc(origin := 0, space := false) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0) // contours, bbox, last point, no instructions
 	append(&glyf, 1, 1, 1, 1) // on curve, 16-bit coordinates
@@ -81,7 +82,16 @@ variable_font :: proc(origin := 0) -> []byte {
 	put16s(&gvar, 0, 0, len(data) / 2) // glyph 0 has none
 	append(&gvar, ..data[:])
 
-	return synthetic_truetype_with(CP, {"glyf", "loca", "fvar", "avar", "gvar"}, {glyf[:], loca[:], fvar[:], avar[:], gvar[:]})
+	if !space do return synthetic_truetype_with(CP, {"glyf", "loca", "fvar", "avar", "gvar"}, {glyf[:], loca[:], fvar[:], avar[:], gvar[:]})
+	// Format 4: segments [U+0020], [CP] (each to glyph 1) and the closing 0xFFFF.
+	cmap := synthetic_buf(64)
+	put16s(&cmap, 0, 1, 3, 1, 0, 12) // version, one record: Windows Unicode BMP at 12
+	put16s(&cmap, 4, 40, 0, 6, 4, 1, 2) // format, length, language, segCountX2, searchRange, entrySelector, rangeShift
+	put16s(&cmap, 0x20, CP, 0xFFFF, 0) // endCode, reservedPad
+	put16s(&cmap, 0x20, CP, 0xFFFF) // startCode
+	put16s(&cmap, (1 - 0x20) & 0xFFFF, (1 - CP) & 0xFFFF, 1) // idDelta
+	put16s(&cmap, 0, 0, 0) // idRangeOffset
+	return synthetic_glyf_font_with(CP, {"cmap", "fvar", "avar", "gvar"}, {cmap[:], fvar[:], avar[:], gvar[:]})
 }
 
 @(private = "file")
@@ -167,6 +177,58 @@ variable_font_weight_follows_gvar_deltas :: proc(t: ^testing.T) {
 	k9, r9 := ink(ui, &c, "w900")
 	testing.expect_value(t, k9.y1, k4.y1)
 	testing.expect_value(t, r9.y, r4.y)
+}
+
+// A tab stop is a number of spaces as wide as the face's space shows: at
+// wght 900 the space (glyph 1 here) advances 70 px, not its default 60, so
+// "\t" then the square measures 140 px.
+@(test)
+variable_font_space_sets_tab_stops :: proc(t: ^testing.T) {
+	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	font := variable_font(space = true)
+	testing.expect(t, sk.add_font(ui, "V", font, 400))
+	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start }
+text { font-family: V; font-size: 100px; white-space: pre; tab-size: 1 }
+#bold { font-weight: 900 }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\t\uE070", id = "regular"), sk.text("\t\uE070", id = "bold")}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "regular")).w, 120)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "bold")).w, 140)
+}
+
+// An upright glyph of vertical text centers its advance at the face's
+// instance on the line: at wght 900 the advance is 70 px (not 60), so the
+// 50 px square, 5 px into it, sits 5 px further left than at 400.
+@(test)
+variable_font_upright_vertical_glyph_centers_its_varied_advance :: proc(t: ^testing.T) {
+	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	font := variable_font()
+	testing.expect(t, sk.add_font(ui, "V", font, 400))
+	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-height: 100px; color: #000000; writing-mode: vertical-rl; text-orientation: upright }
+#w400 { left: 20px }
+#w900 { left: 250px; font-weight: 900 }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "w400"), sk.text("\uE070", id = "w900")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	regular, rr := ink(ui, &c, "w400")
+	bold, rb := ink(ui, &c, "w900")
+	testing.expect_value(t, rr.w, 100)
+	testing.expect_value(t, rb.w, 100)
+	testing.expect_value(t, regular.x1 - regular.x0, 50)
+	testing.expect_value(t, bold.x1 - bold.x0, 50)
+	testing.expect_value(t, regular.x0 - int(rr.x), 25)
+	testing.expect_value(t, bold.x0 - int(rb.x), 20)
 }
 
 // The width axis moves P2 and the advance; P3, left out of the tuple, is

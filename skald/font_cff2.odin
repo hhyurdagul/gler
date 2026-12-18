@@ -903,7 +903,7 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 // Glyph `glyph`'s advance-width delta at `coords` from an 'HVAR' table (its
 // ItemVariationStore and advance-width DeltaSetIndexMap), in font units; 0 for
 // anything the table does not say or says outside itself. CFF2 outlines have
-// no phantom points to carry it, as 'glyf' has in 'gvar'.
+// no phantom points to carry it, as 'glyf' has in 'gvar' (face_h_advance).
 @(private)
 hvar_advance_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> f32 {
 	delta, ok := hvar_delta(hvar, glyph, coords)

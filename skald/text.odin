@@ -388,8 +388,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.kind = .Color_Bitmap
 	}
 	line_metrics(&face, s.start)
-	face.space = face_advance(&face, face_glyph(&face, ' '))
-	if face.hvar != nil do face.space += int(math.round(hvar_advance_delta(face.hvar, face_glyph(&face, ' '), face.coords)))
+	face.space = int(math.round(face_h_advance(&face, face_glyph(&face, ' '))))
 	if !lazy_shaper && !shaper_init(&face) {
 		delete(face.coords, allocator)
 		return face, "the text shaper cannot read the font"

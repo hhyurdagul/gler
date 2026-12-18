@@ -561,14 +561,10 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 		for g in kb_glyph(&run) {
 			cp := clamp(int(g.UserIdOrCodepointIndex), 0, len(starts) - 1)
 			adv := f32(g.AdvanceX)
-			if run_face.kind == .Variable {
+			if run_face.coords != nil {
 				// kb_text_shape measures the default instance: move to the
 				// face's (its GPOS adjustments kept).
-				base_adv := face_advance(run_face, int(g.Id))
-				adv += gvar_advance(&run_face.gvar, int(g.Id), run_face.coords) - f32(base_adv)
-			} else if run_face.hvar != nil {
-				// CFF2: the advance's variation is in 'HVAR'.
-				adv += hvar_advance_delta(run_face.hvar, int(g.Id), run_face.coords)
+				adv += face_h_advance(run_face, int(g.Id)) - f32(face_advance(run_face, int(g.Id)))
 			}
 			off := [2]f32{f32(g.OffsetX) * k, f32(g.OffsetY) * k}
 			if sub[int(starts[cp]) - base] < 0x20 {
