@@ -126,14 +126,15 @@ gaussian_kernel :: proc(sigma: f32, allocator := context.temp_allocator) -> []f3
 }
 
 // One blur pass along lines of `n` pixels (`step` apart, `lines` of them,
-// `line_step` apart) with kernel `k` (2r+1 taps, `prefix` its running sums).
+// `line_step` apart; premultiplied colors, or alphas alone) with kernel `k`
+// (2r+1 taps, `prefix` its running sums).
 // Outside the line it is transparent, or (`mirror_edges`) its reflection.
 // Only taps that land on the line are visited, so a kernel wider than the
 // line costs no more than the line; with mirrored edges the taps are first
 // folded into one weight per pixel of the line (the taps that all reflect to
 // the same pixel, the far ones, are summed in one go), shared by every line.
 @(private)
-blur_pass :: proc(src, dst: [][4]f32, n, lines, step, line_step: int, k, prefix: []f32, mirror_edges: bool) {
+blur_pass :: proc(src, dst: []$T, n, lines, step, line_step: int, k, prefix: []f32, mirror_edges: bool) {
 	r := len(k) / 2
 	folded: []f32
 	if mirror_edges do folded = make([]f32, n, context.temp_allocator)
@@ -170,24 +171,24 @@ blur_pass :: proc(src, dst: [][4]f32, n, lines, step, line_step: int, k, prefix:
 		}
 		for l in 0 ..< lines {
 			at := l * line_step + first * step
-			acc: [4]f32
+			acc: T
 			for v, j in w do acc += src[at + j * step] * v
 			dst[l * line_step + x * step] = acc
 		}
 	}
 }
 
-// Blurs `buf` (w x h, premultiplied) with a Gaussian of `sigma` (at most
-// MAX_BLUR_SIGMA); outside it is transparent, or (`mirror_edges`) its
-// reflection.
+// Blurs `buf` (w x h, premultiplied colors, or alphas alone) with a
+// Gaussian of `sigma` (at most MAX_BLUR_SIGMA); outside it is transparent,
+// or (`mirror_edges`) its reflection.
 @(private)
-blur_buffer :: proc(buf: [][4]f32, w, h: int, sigma_px: f32, mirror_edges: bool) {
+blur_buffer :: proc(buf: []$T, w, h: int, sigma_px: f32, mirror_edges: bool) {
 	sigma := blur_sigma(sigma_px)
 	if sigma < 0.01 do return
 	k := gaussian_kernel(sigma)
 	prefix := make([]f32, len(k) + 1, context.temp_allocator)
 	for v, j in k do prefix[j + 1] = prefix[j] + v
-	tmp := make([][4]f32, w * h, context.temp_allocator)
+	tmp := make([]T, w * h, context.temp_allocator)
 	blur_pass(buf, tmp, w, h, 1, w, k, prefix, mirror_edges)
 	blur_pass(tmp, buf, h, w, w, 1, k, prefix, mirror_edges)
 }
@@ -201,16 +202,16 @@ filter_buffer :: proc(buf: [][4]f32, w, h: int, f: ^Filters, mirror_edges := fal
 		case .Drop_Shadow:
 			// The image's alpha, moved, blurred and colored, under the image.
 			dx, dy := px_round(op.offset.x), px_round(op.offset.y)
-			shadow := make([][4]f32, w * h, context.temp_allocator)
+			shadow := make([]f32, w * h, context.temp_allocator)
 			for y in 0 ..< h do for x in 0 ..< w {
 				sx, sy := x - dx, y - dy
-				if sx >= 0 && sx < w && sy >= 0 && sy < h do shadow[y * w + x].a = buf[sy * w + sx].a
+				if sx >= 0 && sx < w && sy >= 0 && sy < h do shadow[y * w + x] = buf[sy * w + sx].a
 			}
 			blur_buffer(shadow, w, h, op.amount, false)
 			ca := f32(op.color.a) / 255
 			col := [3]f32{f32(op.color.r), f32(op.color.g), f32(op.color.b)} / 255
 			for &p, k in buf {
-				a := shadow[k].a * ca
+				a := shadow[k] * ca
 				s := [4]f32{col.r * a, col.g * a, col.b * a, a}
 				p = p + s * (1 - p.a)
 			}
