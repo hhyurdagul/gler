@@ -1,8 +1,8 @@
 // Skald UI shader: one instanced quad per box, glyph or image, in paint order.
 // Coverage math matches skald/raster (pixel-center samples, 1px ramp), and
 // colors are premultiplied, blended with (One, OneMinusSrcAlpha). Shapes are
-// in local coordinates: an instance's affine maps them to the window (CSS
-// transforms), and the fragment stage maps each pixel back.
+// in local coordinates: the affine of an instance's state maps them to the
+// window (CSS transforms), and the fragment stage maps each pixel back.
 
 struct Globals {
 	viewport: vec2f, // target texture's size in physical px
@@ -13,6 +13,7 @@ struct Globals {
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var images: texture_2d<f32>; // premultiplied RGBA
 @group(0) @binding(3) var image_sampler: sampler;
+@group(0) @binding(4) var data: texture_2d<u32>; // the frame's data: the instances' states (gpu.odin Gpu_Frame.data)
 @group(1) @binding(0) var layer: texture_2d<f32>; // a group's pixels (kind 8), premultiplied
 @group(1) @binding(1) var backdrop: texture_2d<f32>; // a copy of what is under it
 
@@ -24,15 +25,10 @@ struct In {
 	@location(3) inner_radii: vec4u, // or a rect's float bits
 	@location(4) fill: vec4f,
 	@location(5) stroke: vec4f,
-	@location(6) kind: u32,
-	@location(7) has_border: u32,
-	@location(8) clip: vec4f, // x0, y0, x1, y1
-	@location(9) params: vec4u, // kind 7: side colors; gradient: float bits; shadow: box radii
-	@location(10) xf: vec4f, // local → window: a, b, c, d
-	@location(11) clip_xf: vec4f, // shaped clip space → window: a, b, c, d
-	@location(12) xlate: vec4f, // e, f of xf, then of clip_xf
-	@location(13) clip_shape: vec4f, // w < 0: no shaped clip
-	@location(14) clip_radii: vec4u,
+	@location(6) params: vec4u, // kind 7: side colors; gradient: float bits; shadow: box radii
+	@location(7) kind: u32,
+	@location(8) has_border: u32,
+	@location(9) state: u32, // the first texel of its state in `data` (gpu.odin gpu_state)
 };
 
 struct Out {
@@ -43,25 +39,19 @@ struct Out {
 	@location(3) @interpolate(flat) inner_radii: vec4u,
 	@location(4) @interpolate(flat) fill: vec4f,
 	@location(5) @interpolate(flat) stroke: vec4f,
-	@location(6) @interpolate(flat) kind: u32,
-	@location(7) @interpolate(flat) has_border: u32,
-	@location(8) @interpolate(flat) clip: vec4f,
-	@location(9) @interpolate(flat) params: vec4u,
-	@location(10) @interpolate(flat) inv: vec4f, // window → local: 2x2
-	@location(11) @interpolate(flat) clip_inv: vec4f, // window → shaped clip space: 2x2
-	@location(12) @interpolate(flat) inv_t: vec4f, // their translations
-	@location(13) @interpolate(flat) clip_shape: vec4f,
-	@location(14) @interpolate(flat) clip_radii: vec4u,
+	@location(6) @interpolate(flat) info: vec4u, // kind (bit 8: transformed), has_border, px per local unit and per shaped clip unit (bits)
+	@location(7) @interpolate(flat) clip: vec4f, // x0, y0, x1, y1
+	@location(8) @interpolate(flat) params: vec4u,
+	@location(9) @interpolate(flat) inv: vec4f, // window → local: 2x2
+	@location(10) @interpolate(flat) clip_inv: vec4f, // window → shaped clip space: 2x2
+	@location(11) @interpolate(flat) inv_t: vec4f, // their translations
+	@location(12) @interpolate(flat) clip_shape: vec4f, // w < 0: no shaped clip
+	@location(13) @interpolate(flat) clip_radii: vec4u,
 };
 
-// The inverse of the affine (2x2 m, translation t), packed like the input.
-fn invert(m: mat2x2f, t: vec2f) -> array<vec2f, 3> {
-	let det = determinant(m);
-	if (abs(det) < 1e-12) {
-		return array<vec2f, 3>(vec2f(0.0), vec2f(0.0), vec2f(-1e9));
-	}
-	let inv = mat2x2f(vec2f(m[1][1], -m[0][1]), vec2f(-m[1][0], m[0][0])) * (1.0 / det);
-	return array<vec2f, 3>(inv[0], inv[1], -(inv * t));
+// Texel i of the frame's data (2048, gpu.odin's GPU_DATA_ROW, to a row).
+fn data_at(i: u32) -> vec4u {
+	return textureLoad(data, vec2u(i % 2048u, i / 2048u), 0);
 }
 
 @vertex
@@ -70,21 +60,26 @@ fn vs_main(v: In) -> Out {
 		vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
 		vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
 	);
-	let m = mat2x2f(v.xf.xy, v.xf.zw);
-	let moved = any(v.xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(v.xlate.xy != vec2f(0.0));
+	// Its state: the clip, the transform (a, b, c, d; e, f, px per unit
+	// and the shaped clip's), their inverses, the shaped clip.
+	let s = v.state;
+	let xf = bitcast<vec4f>(data_at(s + 1u));
+	let xt = bitcast<vec4f>(data_at(s + 2u));
+	let m = mat2x2f(xf.xy, xf.zw);
+	let moved = any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0));
 	// A transformed quad grows by a pixel for its edges' anti-aliasing ramp;
 	// so does a box's (a fill or border, kinds 0 and 7) whose edges fall
 	// between pixel centers: the half-covered pixel past a fractional edge
 	// (a decoration starting mid-pixel) is drawn, as on the CPU.
 	var margin = 0.0;
-	let k = sqrt(abs(determinant(m)));
+	let k = xt.z;
 	if (moved && k > 0.0) {
 		margin = 1.0 / k;
 	} else if (v.kind == 0u || v.kind == 7u) {
 		margin = 1.0;
 	}
 	let local = v.rect.xy - vec2f(margin) + corners[v.vi] * (v.rect.zw + vec2f(2.0 * margin));
-	let p = m * local + v.xlate.xy;
+	let p = m * local + xt.xy;
 	var o: Out;
 	o.pos = vec4f((p.x - globals.origin.x) / globals.viewport.x * 2.0 - 1.0, 1.0 - (p.y - globals.origin.y) / globals.viewport.y * 2.0, 0.0, 1.0);
 	o.rect = v.rect;
@@ -93,17 +88,14 @@ fn vs_main(v: In) -> Out {
 	o.inner_radii = v.inner_radii;
 	o.fill = v.fill;
 	o.stroke = v.stroke;
-	o.kind = v.kind;
-	o.has_border = v.has_border;
-	o.clip = v.clip;
+	o.info = vec4u(v.kind | select(0u, 256u, moved), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
+	o.clip = bitcast<vec4f>(data_at(s));
 	o.params = v.params;
-	let inv = invert(m, v.xlate.xy);
-	let cinv = invert(mat2x2f(v.clip_xf.xy, v.clip_xf.zw), v.xlate.zw);
-	o.inv = vec4f(inv[0], inv[1]);
-	o.clip_inv = vec4f(cinv[0], cinv[1]);
-	o.inv_t = vec4f(inv[2], cinv[2]);
-	o.clip_shape = v.clip_shape;
-	o.clip_radii = v.clip_radii;
+	o.inv = bitcast<vec4f>(data_at(s + 3u));
+	o.inv_t = bitcast<vec4f>(data_at(s + 4u));
+	o.clip_inv = bitcast<vec4f>(data_at(s + 5u));
+	o.clip_shape = bitcast<vec4f>(data_at(s + 6u));
+	o.clip_radii = data_at(s + 7u);
 	return o;
 }
 
@@ -534,7 +526,10 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
 	}
-	if (f.kind == 8u) {
+	let kind = f.info.x & 255u;
+	let hb = f.info.y;
+	let clip_k = bitcast<f32>(f.info.w);
+	if (kind == 8u) {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
 		// (its corner at radii.zw) and writes the result.
@@ -544,15 +539,14 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		var s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
 		if (f.clip_shape.z >= 0.0) {
 			let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-			let cdet = abs(determinant(cm));
-			s *= coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, select(0.0, inverseSqrt(cdet), cdet > 0.0));
+			s *= coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, clip_k);
 		}
-		if (f.has_border == 0u) {
+		if (hb == 0u) {
 			return s;
 		}
-		return blend_pixel(f.has_border, s, load_backdrop(t, vec2i(f.radii.zw)));
+		return blend_pixel(hb, s, load_backdrop(t, vec2i(f.radii.zw)));
 	}
-	if (f.kind == 9u) {
+	if (kind == 9u) {
 		// A filter pass (gpu.odin Filter_Pass in has_border's low byte; bit 8:
 		// mirror at the box in params): a color matrix (rows in fill, stroke,
 		// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
@@ -561,9 +555,9 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let t = vec2i(floor(p));
 		let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
 		let ao = vec2i(f.radii.zw);
-		let which = f.has_border & 255u;
+		let which = hb & 255u;
 		let box = bitcast<vec4f>(f.params);
-		let clamp_edges = (f.has_border & 256u) != 0u;
+		let clamp_edges = (hb & 256u) != 0u;
 		if (which == 0u) {
 			let c = filter_src(t, so, box, clamp_edges);
 			if (c.a <= 0.0) {
@@ -621,21 +615,19 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	var mask = 1.0;
 	if (f.clip_shape.z >= 0.0) {
 		let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-		let cdet = abs(determinant(cm));
-		mask = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, select(0.0, inverseSqrt(cdet), cdet > 0.0));
+		mask = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, clip_k);
 	}
 	let m = mat2x2f(f.inv.xy, f.inv.zw);
-	let moved = any(f.inv != vec4f(1.0, 0.0, 0.0, 1.0)) || any(f.inv_t.xy != vec2f(0.0));
+	let moved = (f.info.x & 256u) != 0u;
 	let lp = m * p + f.inv_t.xy;
-	let det = abs(determinant(m));
-	let k = select(0.0, inverseSqrt(det), det > 0.0);
-	if (f.kind == 11u) {
+	let k = bitcast<f32>(f.info.z);
+	if (kind == 11u) {
 		// A polygon: its edges are float bits in the image atlas, one float
 		// per texel from stroke.xy over rows of 512, relative to its origin stroke.zw (so a
 		// scrolled shape keeps its atlas entry); has_border = count << 1 |
 		// even-odd. As raster.polygon_coverage: winding, then a ramp by edge
 		// distance.
-		let n = i32(f.has_border >> 1u);
+		let n = i32(hb >> 1u);
 		let origin = vec2i(f.stroke.xy);
 		let q = lp - f.stroke.zw;
 		var winding = 0;
@@ -660,7 +652,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			}
 		}
 		var inside = winding != 0;
-		if ((f.has_border & 1u) != 0u) {
+		if ((hb & 1u) != 0u) {
 			inside = (winding & 1) != 0;
 		}
 		var kk = k;
@@ -674,14 +666,14 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return f.fill * cov * mask;
 	}
-	if (f.kind == 10u) {
+	if (kind == 10u) {
 		// backdrop-filter: the filtered backdrop (its corner at
 		// inner_radii.xy) inside the rounded box `inner`, drawn first into the
 		// box's (clear) group.
 		let t = vec2i(floor(p));
 		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, k) * mask;
 	}
-	if (f.kind == 1u) {
+	if (kind == 1u) {
 		var a: f32;
 		if (!moved) {
 			let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
@@ -699,7 +691,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return f.fill * a * mask;
 	}
-	if (f.kind == 2u) {
+	if (kind == 2u) {
 		// Image: inner = mask box (radii), inner_radii = destination rect (one
 		// tile on axes repeated by has_border bits 1, 2), stroke = atlas x, y
 		// and image size. Bilinear between pixel centers, clamped to the
@@ -708,12 +700,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let dest = db;
 		var q = lp - dest.xy;
 		let e = tile_reach(k);
-		if ((f.has_border & 1u) != 0u) {
+		if ((hb & 1u) != 0u) {
 			db.x = f.inner.x - e;
 			db.z = f.inner.z + 2.0 * e;
 			q.x = q.x - floor(q.x / dest.z) * dest.z;
 		}
-		if ((f.has_border & 2u) != 0u) {
+		if ((hb & 2u) != 0u) {
 			db.y = f.inner.y - e;
 			db.w = f.inner.w + 2.0 * e;
 			q.y = q.y - floor(q.y / dest.w) * dest.w;
@@ -727,7 +719,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
 	}
-	if (f.kind >= 4u && f.kind <= 6u) {
+	if (kind >= 4u && kind <= 6u) {
 		// Gradient band (see raster.fill_gradient): rect/radii = painting
 		// area, inner = geometry, inner_radii = tile, fill and stroke = the
 		// band's two stop colors, params = their positions, then the first
@@ -738,21 +730,21 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		var tb = tile;
 		var q = lp - tile.xy;
 		let e = tile_reach(k);
-		if ((f.has_border & 1u) != 0u) {
+		if ((hb & 1u) != 0u) {
 			tb.x = f.rect.x - e;
 			tb.z = f.rect.z + 2.0 * e;
 			q.x = q.x - floor(q.x / tile.z) * tile.z;
 		}
-		if ((f.has_border & 2u) != 0u) {
+		if ((hb & 2u) != 0u) {
 			tb.y = f.rect.y - e;
 			tb.w = f.rect.w + 2.0 * e;
 			q.y = q.y - floor(q.y / tile.w) * tile.w;
 		}
 		let d = q - f.inner.xy;
 		var t: f32;
-		if (f.kind == 4u) {
+		if (kind == 4u) {
 			t = d.x * f.inner.z + d.y * f.inner.w + 0.5;
-		} else if (f.kind == 5u) {
+		} else if (kind == 5u) {
 			t = length(d * f.inner.zw);
 		} else {
 			// At the center there is no angle: the start's (raster.gradient_t).
@@ -762,13 +754,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			}
 			t = turn - floor(turn);
 		}
-		if ((f.has_border & 4u) != 0u) {
+		if ((hb & 4u) != 0u) {
 			let first = params.z;
 			let period = params.w;
 			t = first + (t - first) - floor((t - first) / period) * period;
 		}
-		let below = (f.has_border & 8u) != 0u;
-		let above = (f.has_border & 16u) != 0u;
+		let below = (hb & 8u) != 0u;
+		let above = (hb & 16u) != 0u;
 		if ((!below && t < params.x) || (!above && t >= params.y)) {
 			discard;
 		}
@@ -781,13 +773,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4u(0u), lp, k);
 		return c * cov * mask;
 	}
-	if (f.kind == 3u) {
+	if (kind == 3u) {
 		// Shadow: inner = the shape (radii), inner_radii = the box's bits (its
 		// radii in params), stroke.x = sigma; outer shadows are cut out under
 		// the box, inset ones fill it.
 		var a = blurred_box(f.inner, f.radii, f.stroke.x, lp, k);
 		let in_box = coverage(bitcast<vec4f>(f.inner_radii), f.params, lp, k);
-		if (f.has_border == 1u) {
+		if (hb == 1u) {
 			a = (1.0 - a) * in_box;
 		} else {
 			a = a * (1.0 - in_box);
@@ -796,13 +788,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	}
 	let cov_out = coverage(f.rect, f.radii, lp, k);
 	var cov_in = cov_out;
-	if (f.has_border == 1u) {
+	if (hb == 1u) {
 		cov_in = 0.0;
 		if (f.inner.z > 0.0 && f.inner.w > 0.0) {
 			cov_in = min(coverage(f.inner, f.inner_radii, lp, k), cov_out);
 		}
 	}
-	if (f.kind == 7u) {
+	if (kind == 7u) {
 		return (f.fill * cov_in + border_at(f, lp, k, cov_out, cov_in)) * mask;
 	}
 	return (f.fill * cov_in + f.stroke * (cov_out - cov_in)) * mask;

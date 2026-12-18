@@ -103,6 +103,7 @@ Gpu_Big_Image :: struct {
 @(private)
 Gpu_Frame :: struct {
 	instances:     [dynamic]Gpu_Instance,
+	data:          [dynamic][4]u32, // the instances' states (GPU_DATA_ROW texels to a row of the data texture)
 	ops:           [dynamic]Gpu_Op,
 	regions:       [dynamic][4]u32,
 	uploads:       [dynamic]Atlas_Upload,
@@ -143,7 +144,9 @@ Gpu_Op :: struct {
 
 // One quad. Layout matches the vertex attributes in shaders/ui.wgsl. Radii
 // travel as f16 (x, y) pairs, one u32 per corner; u32 slots that hold floats
-// for some kinds carry their bits.
+// for some kinds carry their bits. The clip, transform and shaped clip it is
+// drawn under are its `state` in the frame's data (gpu_state), shared by
+// every instance drawn under the same ones.
 Gpu_Instance :: struct {
 	rect:        [4]f32, // x, y, w, h in local physical px (window px without a transform)
 	radii:       [4]u32, // outer corner radii (tl, tr, br, bl), clamped; kinds 8, 9 (layer, filter): the window px of the corner of the texture read (`src`: x, y) and of the second one (`aux`, kind 8's backdrop: z, w)
@@ -151,15 +154,118 @@ Gpu_Instance :: struct {
 	inner_radii: [4]u32, // box: inner radii; image, gradient, shadow: a rect's bits; kind 10 (mix): the window px of the corner of the texture read (x, y)
 	fill:        [4]f32, // premultiplied; glyph: text color
 	stroke:      [4]f32, // premultiplied border color; kind 7: side styles (base 16), opacity
-	clip:        [4]f32, // x0, y0, x1, y1 in window px: pixels outside are discarded
+	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: stop floats' bits; shadow: box radii
 	kind:        u32,
 	has_border:  u32,
-	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: stop floats' bits; shadow: box radii
-	xf:          [4]f32, // local → window: a, b, c, d (CSS transforms)
-	clip_xf:     [4]f32, // the shaped clip's space → window: a, b, c, d
-	xlate:       [4]f32, // e, f of xf, then of clip_xf
-	clip_shape:  [4]f32, // rounded clip rect in its space; w < 0 = none
-	clip_radii:  [4]u32, // clamped
+	state:       u32, // the texel of its Gpu_State in the frame's data
+}
+
+// The data texture (RGBA32Uint) is this many texels wide, as tall as the
+// frame's data needs (gpu_data_rows), at most ATLAS_SIZE rows: a frame with
+// more data than that leaves out what does not fit.
+@(private)
+GPU_DATA_ROW :: ATLAS_SIZE
+@(private)
+GPU_DATA_MAX :: GPU_DATA_ROW * ATLAS_SIZE
+
+// What an instance is drawn under, as the shader reads it from the frame's
+// data (GPU_STATE_TEXELS texels): the clip (x0, y0, x1, y1 window px), the
+// transform (local → window: a, b, c, d, then e, f), the px one local unit
+// spans and the same for the shaped clip, the transform's inverse (a, b, c,
+// d, then e, f and the shaped clip's e, f), the shaped clip's inverse (a, b,
+// c, d), its rounded rect in its space (w < 0: none) and radii (clamped,
+// packed). Inverted once here rather than for every vertex.
+@(private)
+GPU_STATE_TEXELS :: 8
+
+// The states every frame starts with: none (window px, nothing clipped:
+// what group composites and filter passes are drawn under) and everything
+// clipped (what an instance takes when the data is full: it draws nothing).
+@(private)
+GPU_STATE_NONE :: u32(0)
+@(private)
+GPU_STATE_HIDDEN :: u32(GPU_STATE_TEXELS)
+
+// A state, by the values it is made from.
+@(private)
+Gpu_State_Key :: struct {
+	clip:   [4]f32,
+	xf:     Affine,
+	shaped: b32,
+	shape:  Rect,
+	radii:  raster.Radii,
+	cxf:    Affine,
+}
+
+// Adds the state for `key` to `data`, returning its first texel.
+@(private)
+gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
+	// As the shader inverted them: a singular transform maps every pixel
+	// far away (nothing is covered) with no px per unit.
+	invert :: proc(m: Affine) -> (Affine, f32) {
+		inv, ok := raster.affine_invert(m)
+		if !ok do return {0, 0, 0, 0, -1e9, -1e9}, 0
+		return inv, raster.affine_scale(m)
+	}
+	at := u32(len(data))
+	xf := key.xf
+	inv, k := invert(xf)
+	cinv, ck := raster.IDENTITY, f32(1)
+	shape := [4]f32{0, 0, -1, -1}
+	radii: [4]u32
+	if key.shaped {
+		cinv, ck = invert(key.cxf)
+		shape = {key.shape.x, key.shape.y, key.shape.w, key.shape.h}
+		radii = pack_radii(raster.clamp_radii(key.radii, key.shape.w, key.shape.h))
+	}
+	append(
+		data,
+		float_bits(key.clip),
+		float_bits({xf.a, xf.b, xf.c, xf.d}),
+		float_bits({xf.e, xf.f, k, ck}),
+		float_bits({inv.a, inv.b, inv.c, inv.d}),
+		float_bits({inv.e, inv.f, cinv.e, cinv.f}),
+		float_bits({cinv.a, cinv.b, cinv.c, cinv.d}),
+		float_bits(shape),
+		radii,
+	)
+	return at
+}
+
+// The states made last in a frame: the clips and transforms in effect come
+// back as the boxes inside one another are painted (a transformed box, then
+// its parent's again), so most changes find theirs among these.
+@(private)
+GPU_RECENT_STATES :: 8
+
+@(private)
+Gpu_Recent_States :: struct {
+	keys:   [GPU_RECENT_STATES]Gpu_State_Key,
+	states: [GPU_RECENT_STATES]u32,
+	count:  int,
+	next:   int,
+}
+
+// The state for the clip `clip`, transform `xf` and shaped clip `c` (when
+// `c.shaped`): one made for them recently (`recent`), else a new one;
+// GPU_STATE_HIDDEN when the data has no room.
+@(private)
+gpu_state_of :: proc(data: ^[dynamic][4]u32, recent: ^Gpu_Recent_States, clip: [4]f32, xf: Affine, c: ^Draw_Clip) -> u32 {
+	key := Gpu_State_Key{clip = clip, xf = xf}
+	if c.shaped do key.shaped, key.shape, key.radii, key.cxf = true, c.shape, c.radii, c.xf
+	for k in 0 ..< recent.count do if recent.keys[k] == key do return recent.states[k]
+	if len(data) + GPU_STATE_TEXELS > GPU_DATA_MAX do return GPU_STATE_HIDDEN
+	s := gpu_state(data, key)
+	recent.keys[recent.next], recent.states[recent.next] = key, s
+	recent.next = (recent.next + 1) % GPU_RECENT_STATES
+	recent.count = min(recent.count + 1, GPU_RECENT_STATES)
+	return s
+}
+
+// The rows of the data texture `n` texels take.
+@(private)
+gpu_data_rows :: proc(n: int) -> u32 {
+	return u32((n + GPU_DATA_ROW - 1) / GPU_DATA_ROW)
 }
 
 // Radii as the shader reads them: f16 x in the low half, y in the high (a
@@ -322,6 +428,7 @@ build_instances :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: Damage, atl
 	f.damage = damage
 	for attempt in 0 ..< 2 {
 		clear(&f.instances)
+		clear(&f.data)
 		clear(&f.ops)
 		clear(&f.regions)
 		clear(&f.uploads)
@@ -369,12 +476,9 @@ layer_instance :: proc(r: Rect, origin: [2]u32, opacity: f32, blend: raster.Blen
 		rect = {r.x, r.y, r.w, r.h},
 		radii = {origin.x, origin.y, backdrop.x, backdrop.y},
 		fill = {opacity, 0, 0, 0},
-		clip = NO_CLIP,
 		kind = GPU_KIND_LAYER,
 		has_border = u32(blend),
-		xf = {1, 0, 0, 1},
-		clip_xf = {1, 0, 0, 1},
-		clip_shape = {0, 0, -1, -1},
+		state = GPU_STATE_NONE,
 	}
 }
 
@@ -457,19 +561,18 @@ pick_scratch :: proc(taken: ^bit_set[0 ..< 4], region: u32) -> Gpu_Ref {
 	return {kind = .Scratch, region = region}
 }
 
-// One filter pass over `box`: instance `inst` (its pass, box and identity
-// transform filled in) draws `src` and `aux` into `dst`.
+// One filter pass over `box`: instance `inst` (its pass and box filled in,
+// drawn in window px) draws `src` and `aux` into `dst`.
 @(private)
 filter_pass :: proc(fr: ^Gpu_Frame, box: [4]u32, mirror_edges: bool, p: Filter_Pass, src, aux, dst: Gpu_Ref, inst: Gpu_Instance) {
 	i := inst
 	i.rect = {f32(box[0]), f32(box[1]), f32(box[2] - box[0]), f32(box[3] - box[1])}
-	i.clip = NO_CLIP
 	i.kind = GPU_KIND_FILTER
+	i.state = GPU_STATE_NONE
 	so, ao := origin_of(fr.regions[:], src), origin_of(fr.regions[:], aux)
 	i.radii = {so.x, so.y, ao.x, ao.y}
 	i.has_border = u32(p) | (256 if mirror_edges else 0)
 	i.params = float_bits({f32(box[0]), f32(box[1]), f32(box[2]), f32(box[3])})
-	i.xf, i.clip_xf, i.clip_shape = {1, 0, 0, 1}, {1, 0, 0, 1}, {0, 0, -1, -1}
 	append(&fr.ops, Gpu_Op{kind = .Filter, first = len(fr.instances), src = src, aux = aux, dst = dst})
 	append(&fr.instances, i)
 }
@@ -481,22 +584,17 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 	clip := NO_CLIP
 	xf := raster.IDENTITY
 	shaped: Draw_Clip // the shaped clip in effect, when `shaped.shaped`
-	// Every instance carries the transform and the shaped clip in effect
-	// (a group's composite is in window space, unclipped).
-	stamp :: proc(out: ^[dynamic]Gpu_Instance, from: int, xf: Affine, c: ^Draw_Clip) {
-		for &inst in out[from:] {
-			if inst.kind == GPU_KIND_LAYER || inst.kind == GPU_KIND_FILTER do continue
-			inst.xf = {xf.a, xf.b, xf.c, xf.d}
-			inst.xlate = {xf.e, xf.f, 0, 0}
-			inst.clip_shape = {0, 0, -1, -1}
-			inst.clip_xf = {1, 0, 0, 1}
-			if c.shaped {
-				inst.clip_shape = {c.shape.x, c.shape.y, c.shape.w, c.shape.h}
-				inst.clip_radii = pack_radii(raster.clamp_radii(c.radii, c.shape.w, c.shape.h))
-				inst.clip_xf = {c.xf.a, c.xf.b, c.xf.c, c.xf.d}
-				inst.xlate.zw = {c.xf.e, c.xf.f}
-			}
-		}
+	// Every instance is drawn under the clip, transform and shaped clip in
+	// effect (`state`, looked up again once they change: `restate`); a
+	// group's composite and a filter pass in window px, unclipped.
+	none := Gpu_State_Key{clip = NO_CLIP, xf = raster.IDENTITY}
+	gpu_state(&fr.data, none)
+	gpu_state(&fr.data, {xf = raster.IDENTITY})
+	recent := Gpu_Recent_States{count = 1, next = 1}
+	recent.keys[0] = none
+	state, restate := GPU_STATE_NONE, false
+	stamp :: proc(out: []Gpu_Instance, state: u32) {
+		for &inst in out do if inst.kind != GPU_KIND_LAYER && inst.kind != GPU_KIND_FILTER do inst.state = state
 	}
 	// Instances since the last step become one draw.
 	flush :: proc(ops: ^[dynamic]Gpu_Op, out: ^[dynamic]Gpu_Instance, run: ^int, image: u32 = 0) {
@@ -538,11 +636,8 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			rect = {r.x, r.y, r.w, r.h},
 			inner = {r.x, r.y, r.w, r.h},
 			fill = {1, 1, 1, 1},
-			clip = NO_CLIP,
 			kind = GPU_KIND_BOX,
-			xf = {1, 0, 0, 1},
-			clip_xf = {1, 0, 0, 1},
-			clip_shape = {0, 0, -1, -1},
+			state = GPU_STATE_NONE,
 		})
 	}
 	push_surface :: proc(surfaces: ^[dynamic]Gpu_Ref, ops: ^[dynamic]Gpu_Op, regions: ^[dynamic][4]u32) -> Gpu_Ref {
@@ -567,13 +662,18 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				if at := info[i].clip; at >= 0 do clip, shaped = clip_of(draw[at].(Draw_Clip))
 				xf = raster.IDENTITY
 				if at := info[i].xf; at >= 0 do xf = draw[at].(Draw_Transform).m
+				restate = true
 				continue
 			case:
 				if !damage_hits(damage, info[i].bounds) do continue
 			}
 		}
 		from := len(out)
-		defer stamp(out, from, xf, &shaped)
+		defer if len(out) > from {
+			if restate do state = gpu_state_of(&fr.data, &recent, clip, xf, &shaped)
+			restate = false
+			stamp(out[from:], state)
+		}
 		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
 		switch d in cmd {
 		case Draw_Group:
@@ -630,11 +730,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			if g.group.filters != nil && g.shaped.shaped {
 				// ...and by the clip's shape (the content is cut by it
 				// already: only a filtered result, which spreads, is cut again).
-				c := g.shaped
-				layer.clip_shape = {c.shape.x, c.shape.y, c.shape.w, c.shape.h}
-				layer.clip_radii = pack_radii(raster.clamp_radii(c.radii, c.shape.w, c.shape.h))
-				layer.clip_xf = {c.xf.a, c.xf.b, c.xf.c, c.xf.d}
-				layer.xlate.zw = {c.xf.e, c.xf.f}
+				layer.state = gpu_state_of(&fr.data, &recent, NO_CLIP, raster.IDENTITY, &g.shaped)
 			}
 			append(out, layer)
 			run = len(out)
@@ -661,7 +757,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
 				inner_radii = {so.x, so.y, 0, 0},
 				fill = {1, 0, 0, 0},
-				clip = clip,
 				kind = GPU_KIND_MIX,
 			})
 			run = len(out)
@@ -700,14 +795,15 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				rect = {b.x - 1, b.y - 1, b.w + 2, b.h + 2},
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {f32(slot.x), f32(slot.y), b.x, b.y},
-				clip = clip,
 				kind = GPU_KIND_POLYGON,
 				has_border = u32(n) << 1 | (1 if d.evenodd else 0),
 			})
 		case Draw_Transform:
 			xf = d.m
+			restate = true
 		case Draw_Clip:
 			clip, shaped = clip_of(d)
+			restate = true
 		case Draw_Rect:
 			if d.rect.w <= 0 || d.rect.h <= 0 || d.opacity <= 0 do continue
 			box := raster.Box {
@@ -729,7 +825,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner_radii = pack_radii(geo.inner_radii),
 				fill = raster.premultiply(d.fill, d.opacity),
 				stroke = raster.premultiply(d.border_colors[0], d.opacity),
-				clip = clip,
 				kind = GPU_KIND_BOX,
 				has_border = 1 if has_border else 0,
 			}
@@ -761,7 +856,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				rect = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)},
 				inner = {f32(slot.x), f32(slot.y), 0, 0},
 				fill = raster.premultiply(d.color, d.opacity),
-				clip = clip,
 				kind = GPU_KIND_GLYPH,
 			})
 		case Draw_Image:
@@ -805,7 +899,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
 				fill = {o, o, o, o},
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
-				clip = clip,
 				kind = GPU_KIND_IMAGE,
 				has_border = (1 if d.repeat.x else 0) | (2 if d.repeat.y else 0),
 				params = float_bits({sub.x, sub.y, sub.w, sub.h}),
@@ -837,7 +930,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 					inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 					fill = a.color * d.opacity,
 					stroke = b.color * d.opacity,
-					clip = clip,
 					kind = GPU_KIND_GRADIENT + u32(d.kind),
 					has_border = band,
 					params = float_bits({a.pos, b.pos, first, period}),
@@ -862,7 +954,6 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner_radii = float_bits({d.box.x, d.box.y, d.box.w, d.box.h}),
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {d.sigma, 0, 0, 0},
-				clip = clip,
 				kind = GPU_KIND_SHADOW,
 				has_border = 1 if d.inset else 0,
 				params = pack_radii(raster.clamp_radii(d.box_radii, d.box.w, d.box.h)),

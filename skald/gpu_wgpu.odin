@@ -79,6 +79,7 @@ Gpu :: struct {
 	instances_cap: int,
 	atlas_texture: Gpu_Atlas_Texture, // R8 glyph masks
 	image_texture: Gpu_Atlas_Texture, // RGBA images and polygon edges
+	data_texture:  Gpu_Atlas_Texture, // RGBA32Uint: the frame's data (GPU_DATA_ROW wide)
 	sampler:       wgpu.Sampler,
 	bind_group:    wgpu.BindGroup,
 	atlas:         Glyph_Atlas,
@@ -170,11 +171,12 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 		nextInChain = &wgpu.ShaderSourceWGSL{chain = {sType = .ShaderSourceWGSL}, code = UI_SHADER},
 	})
 
-	entries := [4]wgpu.BindGroupLayoutEntry {
+	entries := [5]wgpu.BindGroupLayoutEntry {
 		{binding = 0, visibility = {.Vertex, .Fragment}, buffer = {type = .Uniform, hasDynamicOffset = true, minBindingSize = 16}},
 		{binding = 1, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._2D}},
 		{binding = 2, visibility = {.Fragment}, texture = {sampleType = .Float, viewDimension = ._2D}},
 		{binding = 3, visibility = {.Fragment}, sampler = {type = .Filtering}},
+		{binding = 4, visibility = {.Vertex, .Fragment}, texture = {sampleType = .Uint, viewDimension = ._2D}},
 	}
 	g.bind_layout = wgpu.DeviceCreateBindGroupLayout(g.device, &{entryCount = len(entries), entries = raw_data(entries[:])})
 	layer_entries := [2]wgpu.BindGroupLayoutEntry {
@@ -192,6 +194,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
 	gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, 0)
 	gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, 0)
+	gpu_data_fit(g, 1)
 	g.sampler = wgpu.DeviceCreateSampler(g.device, &{
 		addressModeU = .ClampToEdge,
 		addressModeV = .ClampToEdge,
@@ -209,6 +212,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.atlas.slots = make(map[u64][2]i32, g.allocator)
 	g.images.slots = make(map[u64][2]i32, g.allocator)
 	g.frame.instances = make([dynamic]Gpu_Instance, g.allocator)
+	g.frame.data = make([dynamic][4]u32, g.allocator)
 	g.frame.ops = make([dynamic]Gpu_Op, g.allocator)
 	g.frame.regions = make([dynamic][4]u32, g.allocator)
 	g.frame.uploads = make([dynamic]Atlas_Upload, g.allocator)
@@ -226,22 +230,17 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 // what is there, or (`blended` false) writing what they give as is.
 @(private)
 gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool) -> wgpu.RenderPipeline {
-	attributes := [15]wgpu.VertexAttribute {
+	attributes := [10]wgpu.VertexAttribute {
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
 		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, inner)), shaderLocation = 2},
 		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, inner_radii)), shaderLocation = 3},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, fill)), shaderLocation = 4},
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, stroke)), shaderLocation = 5},
-		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 6},
-		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 7},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip)), shaderLocation = 8},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, params)), shaderLocation = 9},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xf)), shaderLocation = 10},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_xf)), shaderLocation = 11},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, xlate)), shaderLocation = 12},
-		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, clip_shape)), shaderLocation = 13},
-		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, clip_radii)), shaderLocation = 14},
+		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, params)), shaderLocation = 6},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, kind)), shaderLocation = 7},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, has_border)), shaderLocation = 8},
+		{format = .Uint32, offset = u64(offset_of(Gpu_Instance, state)), shaderLocation = 9},
 	}
 	vertex_buffer := wgpu.VertexBufferLayout {
 		stepMode = .Instance,
@@ -393,14 +392,16 @@ gpu_layers :: proc(g: ^Gpu, size: [2]u32, need: [][2]u32, backdrop, scratch: [2]
 	for &l, i in g.scratch do spare(g, &l, scratch if i < scratches else {}, size, {.RenderAttachment, .TextureBinding})
 }
 
-// A bind group 0: the globals, the atlases and `images` as the image texture.
+// A bind group 0: the globals, the atlases, `images` as the image texture
+// and the data texture.
 @(private)
 gpu_bind_group :: proc(g: ^Gpu, images: wgpu.TextureView) -> wgpu.BindGroup {
-	bind_entries := [4]wgpu.BindGroupEntry {
+	bind_entries := [5]wgpu.BindGroupEntry {
 		{binding = 0, buffer = g.globals, size = 16},
 		{binding = 1, textureView = g.atlas_texture.view},
 		{binding = 2, textureView = images},
 		{binding = 3, sampler = g.sampler},
+		{binding = 4, textureView = g.data_texture.view},
 	}
 	return wgpu.DeviceCreateBindGroup(g.device, &{layout = g.bind_layout, entryCount = len(bind_entries), entries = raw_data(bind_entries[:])})
 }
@@ -458,6 +459,30 @@ gpu_atlas_fit :: proc(g: ^Gpu, t: ^Gpu_Atlas_Texture, format: wgpu.TextureFormat
 	}
 	wgpu.TextureViewRelease(old.view)
 	wgpu.TextureRelease(old.texture)
+	return true
+}
+
+// Makes the data texture `rows` tall (a power of two) when it is shorter;
+// what it held is not kept (each frame writes its data again). Returns
+// whether the texture was replaced (the bind groups 0 then need
+// `gpu_rebind`).
+@(private)
+gpu_data_fit :: proc(g: ^Gpu, needed: u32) -> bool {
+	t := &g.data_texture
+	if t.texture != nil && needed <= t.rows do return false
+	rows := max(t.rows, 1)
+	for rows < needed do rows *= 2
+	if t.texture != nil do gpu_release_atlas(t)
+	t.texture = wgpu.DeviceCreateTexture(g.device, &{
+		usage = {.TextureBinding, .CopyDst},
+		dimension = ._2D,
+		size = {GPU_DATA_ROW, rows, 1},
+		format = .RGBA32Uint,
+		mipLevelCount = 1,
+		sampleCount = 1,
+	})
+	t.view = wgpu.TextureCreateView(t.texture, nil)
+	t.rows = rows
 	return true
 }
 
@@ -529,6 +554,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		wgpu.BindGroupRelease(g.empty_group)
 		gpu_release_atlas(&g.atlas_texture)
 		gpu_release_atlas(&g.image_texture)
+		gpu_release_atlas(&g.data_texture)
 		wgpu.SamplerRelease(g.sampler)
 		for &l in g.layers do gpu_release_layer(g, &l)
 		gpu_release_layer(g, &g.main)
@@ -550,6 +576,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		delete(g.images.slots)
 		delete(g.big_textures)
 		delete(g.frame.instances)
+		delete(g.frame.data)
 		delete(g.frame.ops)
 		delete(g.frame.regions)
 		delete(g.frame.uploads)
@@ -635,6 +662,29 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	rebind := gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, atlas_rows(&g.atlas), g.atlas.was_reset)
 	rebind |= gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, atlas_rows(&g.images), g.images.was_reset)
 	g.atlas.was_reset, g.images.was_reset = false, false
+	// The frame's data: whole rows, then what is left of the last.
+	rebind |= gpu_data_fit(g, gpu_data_rows(len(f.data)))
+	if full := len(f.data) / GPU_DATA_ROW; full > 0 {
+		wgpu.QueueWriteTexture(
+			g.queue,
+			&{texture = g.data_texture.texture, aspect = .All},
+			raw_data(f.data),
+			uint(full * GPU_DATA_ROW * 16),
+			&{bytesPerRow = GPU_DATA_ROW * 16, rowsPerImage = u32(full)},
+			&{GPU_DATA_ROW, u32(full), 1},
+		)
+	}
+	if rest := len(f.data) % GPU_DATA_ROW; rest > 0 {
+		row := len(f.data) / GPU_DATA_ROW
+		wgpu.QueueWriteTexture(
+			g.queue,
+			&{texture = g.data_texture.texture, origin = {0, u32(row), 0}, aspect = .All},
+			raw_data(f.data[row * GPU_DATA_ROW:]),
+			uint(rest * 16),
+			&{bytesPerRow = u32(rest) * 16, rowsPerImage = 1},
+			&{u32(rest), 1, 1},
+		)
+	}
 	for r in atlas_regions(f.uploads[:], u8) {
 		wgpu.QueueWriteTexture(
 			g.queue,

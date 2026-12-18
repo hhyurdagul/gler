@@ -1219,12 +1219,19 @@ size. Outlines are border-only rects painted after the node's children.
   unchanged.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box, glyph, image or shadow is
-  a 216-byte instance (15 vertex attributes) with its clip rect, its affine
-  and the shaped clip's (rect, radii, affine). Radii travel as f16 (x, y)
-  pairs in `Uint32x4` slots; slots some kinds use for floats carry their
-  bits, so no packed value passes a float fetch. The vertex stage transforms
-  the quad (one pixel larger for the edge ramp) and hands the inverses to
-  the fragment stage, which computes the same coverage as the
+  a 124-byte instance (10 vertex attributes) whose `state` is a place in the
+  frame's data texture (`RGBA32Uint`, 2048 texels a row, as tall as the
+  frame needs, written again each frame): its clip rect, its affine and the
+  shaped clip's (rect, radii, affine), with their inverses and px per unit
+  computed once on the CPU, one state for each clip and transform in effect
+  that instances are drawn under (`gpu_state_of`: the last eight made are
+  looked up again, so the clip or transform of a box's parent coming back
+  takes no new one). A texture, not a storage buffer: every backend reads
+  one in the vertex stage, OpenGL ES (the fallback) included. Radii travel
+  as f16 (x, y) pairs in `Uint32x4` slots; slots some kinds use for floats
+  carry their bits, so no packed value passes a float fetch. The vertex
+  stage transforms the quad (one pixel larger for the edge ramp) and hands
+  the inverses to the fragment stage, which computes the same coverage as the
   CPU, glyphs read an R8 atlas (2048 texels wide and only as tall as its shelves reach: the texture starts at 64 rows and doubles, up to 2048, when a frame's new slots pass its bottom; the larger texture gets the old one's rows copied in before the frame's uploads, and the packer lays its shelves out the same at any height, so no slot moves and nothing uploads again; shelf-packed, reset when full, and reset when the glyph cache frees masks (`atlas_epoch` counts those trims: the atlas keys slots by mask address, which a new mask may reuse); after a reset a texture more than twice as tall as the refilled atlas needs is made again smaller, without a copy (its slots upload again anyway); a frame's new masks go to the texture as one write per shelf they are in (`atlas_regions`: the rectangle over a shelf's new slots holds no other slot in use, and what they leave of it is written clear), and so do new images and polygon edges in the image atlas; a glyph still left over is not drawn on the GPU, the frame is otherwise whole; one whose mask would pass the atlas's size, text of about 2000px and up, is drawn as tiles of its mask: `paint_glyph_tiles` rasterizes, with stb_truetype and only for the part of the window in view (the innermost clip within the window, mapped back through the transform), cells of 127 px of a grid counted from the glyph's pen, and emits each as an ordinary `Draw_Glyph`; the glyph cache keeps them (the cell is in `Glyph_Key`), cells without ink are not drawn and cells of nothing but ink share one mask, so a tile costs the atlas only where the glyph has an edge. A shadow's tiles are rasterized with the blur's reach around them, blurred (three boxes) and cut back, so they join without a seam. The cost follows the outline and the area in view, not the glyph's size). Colors
   are premultiplied and blended as `One, OneMinusSrcAlpha` into a non-sRGB
   `BGRA8Unorm` target, so blending happens on gamma-encoded values like
