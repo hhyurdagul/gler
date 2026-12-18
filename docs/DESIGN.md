@@ -1698,7 +1698,8 @@ separate CLI. Reference: `docs/DRIVING.md`.
   colors, opacity or transforms.
 - Animations (`animation.odin`) run in the same pass, after transitions:
   `@keyframes` blocks are compiled with their sheet (declarations through
-  the same `parse_declaration`), and each node's animations (`ui.animations`,
+  the same `parse_declaration`) into one track of points per property
+  (`Keyframe_Track`), and each node's animations (`ui.animations`,
   one per name slot) work out their progress from the clock and write
   keyframe values interpolated with the transition encoders. Finished or
   paused ones stop ticking; `settle` skips endless ones so it always ends.

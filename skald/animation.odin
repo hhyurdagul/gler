@@ -56,9 +56,25 @@ PLAY_OPTIONS := []Keyword_Option{{"running", u8(Play_State.Running)}, {"paused",
 @(private)
 Compiled_Keyframes :: struct {
 	name:     string,
-	frames:   []Compiled_Frame,
+	tracks:   []Keyframe_Track, // per property its frames set, in property order
 	props:    Prop_Set, // the properties its frames set
 	inherits: bool,     // some frame takes a non-inherited property from the parent (`inherit`)
+}
+
+// The keyframes of one property, by offset from 0 to 1 (a missing end is
+// the underlying value).
+@(private)
+Keyframe_Track :: struct {
+	prop:   Prop,
+	points: []Track_Point,
+}
+
+@(private)
+Track_Point :: struct {
+	offset:     f32,
+	value:      ^Value, // nil: the underlying value
+	timing:     Timing,
+	has_timing: bool,   // else the animation's timing function
 }
 
 @(private)
@@ -327,11 +343,31 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 			for off in f.offsets do append(&frames, Compiled_Frame{offset = off, values = kept, timing = timing, has_timing = has_timing})
 		}
 		sort_by(frames[:], proc(a, b: Compiled_Frame) -> bool { return a.offset < b.offset })
-		ck := Compiled_Keyframes{name = k.name, frames = slice.clone(frames[:], alloc)}
-		for f in ck.frames do for pv in f.values {
+		ck := Compiled_Keyframes{name = k.name}
+		for f in frames do for pv in f.values {
 			prop_incl(&ck.props, pv.prop)
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && !slice.contains(INHERITED[:], pv.prop) do ck.inherits = true
 		}
+		tracks := make([dynamic]Keyframe_Track, context.temp_allocator)
+		for p in Prop {
+			if !prop_has(ck.props, p) do continue
+			pts := make([dynamic]Track_Point, context.temp_allocator)
+			for &f in frames {
+				v: ^Value
+				for &pv in f.values do if pv.prop == p do v = &pv.value
+				if v == nil do continue
+				pt := Track_Point{f.offset, v, f.timing, f.has_timing}
+				if len(pts) > 0 && pts[len(pts) - 1].offset == f.offset {
+					pts[len(pts) - 1] = pt // the later frame wins
+				} else {
+					append(&pts, pt)
+				}
+			}
+			if pts[0].offset > 0 do inject_at(&pts, 0, Track_Point{offset = 0})
+			if pts[len(pts) - 1].offset < 1 do append(&pts, Track_Point{offset = 1})
+			append(&tracks, Keyframe_Track{p, slice.clone(pts[:], alloc)})
+		}
+		ck.tracks = slice.clone(tracks[:], alloc)
 		append(&out, ck)
 	}
 	return slice.clone(out[:], alloc)
@@ -490,38 +526,17 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 	interpolates := INTERPOLATES
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
-	props: Prop_Set
-	for f in kf.frames do for pv in f.values do prop_incl(&props, pv.prop)
-	Point :: struct {
-		offset: f32,
-		value:  Value, // nil: the underlying value
-		timing: Timing,
-	}
-	for p in Prop {
-		if !prop_has(props, p) do continue
-		pts := make([dynamic]Point, context.temp_allocator)
-		for f in kf.frames {
-			v: Value
-			for pv in f.values do if pv.prop == p do v = pv.value
-			if v == nil do continue
-			t := f.timing if f.has_timing else timing
-			if len(pts) > 0 && pts[len(pts) - 1].offset == f.offset {
-				pts[len(pts) - 1] = {f.offset, v, t}
-			} else {
-				append(&pts, Point{f.offset, v, t})
-			}
-		}
-		if pts[0].offset > 0 do inject_at(&pts, 0, Point{0, nil, timing})
-		if pts[len(pts) - 1].offset < 1 do append(&pts, Point{1, nil, timing})
+	for &tr in kf.tracks {
+		p, pts := tr.prop, tr.points
 		j := 0
 		for j < len(pts) - 2 && pts[j + 1].offset <= progress do j += 1
 		a, b := pts[j], pts[j + 1]
 		local: f32 = 1
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
-		eased := ease(a.timing, local)
+		eased := ease(a.timing if a.has_timing else timing, local)
 		sa, sb := base, base
-		if a.value != nil do apply_specified(ui, &sa, p, &a.value, parent, &initial)
-		if b.value != nil do apply_specified(ui, &sb, p, &b.value, parent, &initial)
+		if a.value != nil do apply_specified(ui, &sa, p, a.value, parent, &initial)
+		if b.value != nil do apply_specified(ui, &sb, p, b.value, parent, &initial)
 		prop_incl(animated, p)
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(ui, &sa, p)
