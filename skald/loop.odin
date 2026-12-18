@@ -167,6 +167,7 @@ poll :: proc(ui: ^UI) -> []Event {
 // next `wait`, so the slice the app iterates never moves or changes.
 @(private)
 take_batch :: proc(ui: ^UI) -> []Event {
+	ui.altgr = false // the app has its Key events now
 	clear(&ui.batch)
 	ui.batch, ui.events = ui.events, ui.batch
 	return ui.batch[:]

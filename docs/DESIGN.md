@@ -559,7 +559,11 @@ been run.
   takes editing keys and printable keys (their text arrives separately
   through `text_input`, as SDL and IMEs deliver it); Tab moves focus; Enter
   and Space press the focused button or clickable box; the rest become Key
-  events.
+  events. A printable key with Ctrl+Alt into a field whose text follows
+  (`text_input` before the next key or `wait`) is AltGr typing, which
+  Windows reports as Ctrl+Alt: the text takes its Key event back
+  (`take_back_altgr`) and a recording keeps the text alone; one that types
+  nothing stays a key.
 - **Inputs**: the value is the node's text; caret and anchor are byte
   offsets at rune boundaries (`selection`, `set_selection`). Editing: word
   moves, select all, double/triple click, drag selection, undo/redo

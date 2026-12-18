@@ -117,6 +117,7 @@ UI :: struct {
 	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
 	redo:           [dynamic]Undo_Step,
 	last_edit:      Edit_Kind,
+	altgr:          bool, // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
 	clock:          Clock,
 	caret_key:      Caret_Key, // what the caret blink last restarted for
 	caret_since:    i64,       // clock ms when it restarted

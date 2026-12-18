@@ -362,3 +362,41 @@ every_node_key_resolves_to_its_node :: proc(t: ^testing.T) {
 	testing.expectf(t, sk.run_failure(replay) == "", "%s\n%s", sk.run_failure(replay), strings.to_string(b))
 	testing.expectf(t, slice_equal(got[:], {1, 2, 3, 4, 5}), "clicked %v:\n%s", got, strings.to_string(b))
 }
+
+// AltGr reports Ctrl+Alt on Windows: a Ctrl+Alt key whose text follows
+// typed that text. It is no Key event for the app and is recorded once, as
+// the text; a Ctrl+Alt key that types nothing stays a shortcut, also when
+// typing follows later.
+@(test)
+altgr_typing_is_text_not_a_shortcut :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-altgr-%d.txt", posix.getpid())
+	defer os.remove(path)
+
+	ui := form_ui()
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	name := sk.find(ui, "name")
+	testing.expect(t, sk.focus(ui, name))
+	clear(&ui.events)
+	sk.key_down(ui, .Q, {.Ctrl, .Alt}) // AltGr+Q on a German layout
+	sk.text_input(ui, "@")
+	sk.key_down(ui, .S, {.Ctrl, .Alt}) // a shortcut
+	keyboard_type(ui, "x")
+	keys := 0
+	for ev in sk.poll(ui) do if ev.kind == .Key {
+		keys += 1
+		testing.expect(t, sk.is_key(ev, .S, {.Ctrl, .Alt}), "a Key event for AltGr's typing")
+	}
+	testing.expect_value(t, keys, 1)
+	testing.expect_value(t, sk.get_text(ui, name), "@x")
+	sk.stop_recording(ui)
+	sk.destroy(ui)
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	testing.expect_value(t, string(data), `# Recorded by skald; replay with: APP run FILE
+size 300 200
+type "@"
+key ctrl+alt+s
+type "x"
+`)
+}

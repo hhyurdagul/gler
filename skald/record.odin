@@ -22,6 +22,7 @@ Recording :: struct {
 	merging:  Record_Merge,
 	typed:    strings.Builder,
 	keys:     strings.Builder,
+	altgr:    int, // len(keys) + 1 before the key that may be AltGr's was added (take_back_altgr), 0 = none
 	wheel_at: [2]f32,
 	wheel:    [2]f32,
 	size:     [2]f32, // last recorded window size
@@ -125,6 +126,7 @@ record_flush :: proc(ui: ^UI) {
 	case .Keys:
 		write_record_line(r, fmt.tprintf("key%s", strings.to_string(r.keys)))
 		strings.builder_reset(&r.keys)
+		r.altgr = 0
 	case .Wheel:
 		write_record_line(r, fmt.tprintf("wheel %v %v %v %v", math.round(r.wheel_at.x), math.round(r.wheel_at.y), math.round(r.wheel.x), math.round(r.wheel.y)))
 		r.wheel = {}
@@ -270,16 +272,32 @@ record_wheel :: proc(ui: ^UI, pos, delta: [2]f32) {
 
 // A real keyboard sends a printable key both as a key and as the text it
 // types: while an input has focus, the text alone is recorded (`type`), so a
-// replay does not type it twice.
+// replay does not type it twice. A key that may be AltGr's is recorded
+// until the text it typed takes it back (record_take_back_key).
 @(private)
 record_key :: proc(ui: ^UI, key: Key, mods: Mods) {
 	when SKALD_TOOLING {
 		r := live_recording(ui)
 		if r == nil do return
+		r.altgr = 0
 		if is_printable_key(key) && mods & TYPING_BLOCKERS == {} && focused_input(ui) != 0 do return
 		record_merge(ui, .Keys)
+		if may_be_altgr(key, mods) && focused_input(ui) != 0 do r.altgr = strings.builder_len(r.keys) + 1
 		strings.write_byte(&r.keys, ' ')
 		strings.write_string(&r.keys, key_string(key, mods))
+	}
+}
+
+// Drops the key record_key added last: AltGr pressed it, and the text it
+// typed is recorded instead (take_back_altgr).
+@(private)
+record_take_back_key :: proc(ui: ^UI) {
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || r.altgr == 0 do return
+		resize(&r.keys.buf, r.altgr - 1)
+		r.altgr = 0
+		if len(r.keys.buf) == 0 do r.merging = .None
 	}
 }
 

@@ -110,13 +110,27 @@ is_printable_key :: proc(k: Key) -> bool {
 	return false
 }
 
+// Whether a printable key pressed with `mods` may be AltGr typing a
+// character: Windows (and browsers there) report AltGr as Ctrl+Alt. Only the
+// text that follows the key tells (take_back_altgr). Never on macOS, where
+// Option types characters itself (TYPING_BLOCKERS).
+@(private)
+may_be_altgr :: proc(key: Key, mods: Mods) -> bool {
+	when ODIN_OS == .Darwin {
+		return false
+	} else {
+		return is_printable_key(key) && mods - {.Shift} == {.Ctrl, .Alt}
+	}
+}
+
 // A key press as a keyboard makes it: the key, then, for a printable key
 // without shortcut modifiers, the character it types into the focused input
 // (US layout). Used by the `key` command; real keyboards send both through
-// the window.
+// the window. The press ends here: text typed after it is not its own.
 @(private)
 press_key :: proc(ui: ^UI, key: Key, mods: Mods) {
 	key_down(ui, key, mods)
+	ui.altgr = false
 	if mods & TYPING_BLOCKERS != {} || focused_input(ui) == 0 do return
 	if ch := key_char(key, .Shift in mods); ch != "" do text_input(ui, ch)
 }

@@ -178,6 +178,7 @@ pointer_cancel :: proc(ui: ^UI) {
 // app.
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
+	ui.altgr = false
 	record_key(ui, key, mods)
 	dismiss_tooltip(ui)
 	f := ui.focused
@@ -208,6 +209,23 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	}
 	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
+	ui.altgr = f != 0 && focused_input(ui) == f && may_be_altgr(key, mods)
+}
+
+// Text typed right after a printable key pressed with Ctrl+Alt into a field
+// (may_be_altgr) is that key's: AltGr typed it. Its Key event is no
+// shortcut for the app, and a recording keeps the text alone.
+@(private)
+take_back_altgr :: proc(ui: ^UI) {
+	if !ui.altgr do return
+	ui.altgr = false
+	// Only key_down adds Key events, and it starts over: the last is the key's.
+	for k := len(ui.events) - 1; k >= 0; k -= 1 {
+		if ui.events[k].kind != .Key do continue
+		ordered_remove(&ui.events, k)
+		break
+	}
+	record_take_back_key(ui)
 }
 
 // A button's (or clickable box's) action: an Action event for the app

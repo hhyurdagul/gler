@@ -38,6 +38,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	update(ui)
 	i := focused_input(ui)
 	if i == 0 do return false
+	take_back_altgr(ui)
 	record_text(ui, text)
 	end_preedit(ui)
 	clean := field_value(ui, i, text)

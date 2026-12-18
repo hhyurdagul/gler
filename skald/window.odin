@@ -374,7 +374,8 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // acts) ends the batch: the app handles them before the next event acts,
 // as a browser runs each input event's handlers before the next (typing
 // "a", Enter, "b" faster than frames come submits "a", not "ab"). The rest
-// stays queued for the next call.
+// stays queued for the next call. A key that may be AltGr's goes on to the
+// text it types, if that comes next (take_back_altgr).
 @(private)
 window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	e: SDL.Event
@@ -398,7 +399,10 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
-			if len(ui.events) > 0 do break drain // the app handles them before the next event acts
+			if len(ui.events) > 0 { // the app handles them before the next event acts
+				next: SDL.Event
+				if !ui.altgr || SDL.PeepEvents(&next, 1, .PEEKEVENT, .FIRST, .LAST) != 1 || next.type != .TEXT_INPUT do break drain
+			}
 		}
 		if !SDL.PollEvent(&e) do break
 	}
