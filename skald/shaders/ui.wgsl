@@ -689,16 +689,30 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let r = i32(ceil(3.0 * sigma));
 			var sum = 0.0;
 			// Taps that all land inside the box and the texture read it as
-			// they are (what filter_src gives there), without its checks.
+			// they are (what filter_src gives there), without its checks,
+			// two at a time: a bilinear sample between two texels, placed
+			// by their weights, is their weighted sum.
 			let a = t - shift - dir * r - so;
 			let b = t - shift + dir * r - so;
 			let lo = vec2i(box.xy) - so;
 			let hi = vec2i(box.zw) - so;
-			if (all(a >= max(lo, vec2i(0))) && all(b < min(hi, vec2i(textureDimensions(layer))))) {
-				for (var i = -r; i <= r; i++) {
+			let dims = textureDimensions(layer);
+			if (all(a >= max(lo, vec2i(0))) && all(b < min(hi, vec2i(dims)))) {
+				let first = vec2f(a) + vec2f(0.5);
+				let d = vec2f(dir);
+				var i = -r;
+				for (; i < r; i += 2) {
+					let w0 = exp(-f32(i * i) / (2.0 * sigma * sigma));
+					let w1 = exp(-f32((i + 1) * (i + 1)) / (2.0 * sigma * sigma));
+					let w = w0 + w1;
+					sum += w;
+					let at = first + d * (f32(i + r) + w1 / w);
+					acc += textureSampleLevel(layer, image_sampler, at / vec2f(dims), 0.0) * w;
+				}
+				if (i == r) {
 					let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
 					sum += w;
-					acc += textureLoad(layer, a + dir * (i + r), 0) * w;
+					acc += textureLoad(layer, b, 0) * w;
 				}
 			} else {
 				for (var i = -r; i <= r; i++) {

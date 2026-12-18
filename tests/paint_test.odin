@@ -409,6 +409,30 @@ box_interiors_fill_as_their_coverage_does :: proc(t: ^testing.T) {
 	testing.expectf(t, worst == 0, "pixel (%d,%d) differs by %d: %v, per pixel %v", at % fast.w, at / fast.w, worst, fast.pixels[at], slow.pixels[at])
 }
 
+// Blurs wide enough that most of a pass's taps land inside its box (the
+// GPU reads those two texels at a time) draw the same on both renderers:
+// a filtered group with sharp stripes and text, a backdrop over stripes
+// whose edges mirror, and a drop-shadow.
+@(test)
+wide_blurs_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff; color: #102030 }
+#root { padding: 6px; gap: 6px; align-items: flex-start }
+.stripes { background: repeating-linear-gradient(90deg, #202020 0 7px, #f0e0a0 7px 13px, #c03030 13px 17px) }
+#a { width: 160px; height: 70px; filter: blur(9px); font-size: 22px }
+#b { position: relative; width: 200px; height: 90px }
+#glass { position: absolute; left: 20px; top: 10px; width: 150px; height: 70px; backdrop-filter: blur(14px) }
+#c { width: 90px; height: 40px; margin: 20px; background: #3060d0; filter: drop-shadow(5px 7px 11px rgba(0, 0, 0, 0.7)) }
+`, {240, 320})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "a", class = "stripes", children = {sk.text("Blurred")}),
+		sk.col(id = "b", class = "stripes", children = {sk.col(id = "glass")}),
+		sk.col(id = "c"),
+	}))
+	same_on_gpu(t, ui, "wide blurs")
+}
+
 // Gradients of more stops than one texel of the GPU's data holds positions
 // for (four), with hard stops, transparency, a repeating one and two on one
 // box, draw the same on both renderers.
