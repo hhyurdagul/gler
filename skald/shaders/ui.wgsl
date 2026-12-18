@@ -615,10 +615,24 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		} else {
 			let r = i32(ceil(3.0 * sigma));
 			var sum = 0.0;
-			for (var i = -r; i <= r; i++) {
-				let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
-				sum += w;
-				acc += filter_src(t - shift + dir * i, so, box, clamp_edges) * w;
+			// Taps that all land inside the box and the texture read it as
+			// they are (what filter_src gives there), without its checks.
+			let a = t - shift - dir * r - so;
+			let b = t - shift + dir * r - so;
+			let lo = vec2i(box.xy) - so;
+			let hi = vec2i(box.zw) - so;
+			if (all(a >= max(lo, vec2i(0))) && all(b < min(hi, vec2i(textureDimensions(layer))))) {
+				for (var i = -r; i <= r; i++) {
+					let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+					sum += w;
+					acc += textureLoad(layer, a + dir * (i + r), 0) * w;
+				}
+			} else {
+				for (var i = -r; i <= r; i++) {
+					let w = exp(-f32(i * i) / (2.0 * sigma * sigma));
+					sum += w;
+					acc += filter_src(t - shift + dir * i, so, box, clamp_edges) * w;
+				}
 			}
 			acc /= sum;
 		}
