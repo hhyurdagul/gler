@@ -504,6 +504,96 @@ font_load_damaged_cff1 :: proc(t: ^testing.T) {
 	testing.expect(t, ink_of_b(ui, "Dmg") > 0)
 }
 
+// A 'name' table giving `family` as the font's family (name 1, Windows
+// Unicode, UTF-16).
+synthetic_name_table :: proc(family: string) -> []byte {
+	b := synthetic_buf(64)
+	units := 0
+	for r in family do units += 2 if r > 0xFFFF else 1
+	for v in ([?]int{0, 1, 18, 3, 1, 0x409, 1, 2 * units, 0}) do synthetic_put16(&b, v) // format, count, storage; one record
+	for r in family {
+		if r > 0xFFFF {
+			synthetic_put16(&b, 0xD800 + int(r - 0x10000) >> 10)
+			synthetic_put16(&b, 0xDC00 + int(r - 0x10000) & 0x3FF)
+		} else {
+			synthetic_put16(&b, int(r))
+		}
+	}
+	return b[:]
+}
+
+// A collection (.ttc) of `fonts`: the header, then each font, its table
+// offsets moved to where it lands.
+synthetic_collection :: proc(fonts: [][]byte) -> []byte {
+	out := synthetic_buf(4096)
+	append(&out, 't', 't', 'c', 'f')
+	synthetic_put32(&out, 0x00010000)
+	synthetic_put32(&out, len(fonts))
+	at := 12 + 4 * len(fonts)
+	for f in fonts {
+		synthetic_put32(&out, at)
+		at += (len(f) + 3) &~ 3
+	}
+	for f in fonts {
+		base := len(out)
+		append(&out, ..f)
+		for len(out) % 4 != 0 do append(&out, 0)
+		for k in 0 ..< rd16(f, 4) do wr32(out[:], base + 12 + 16 * k + 8, rd32(f, 12 + 16 * k + 8) + base)
+	}
+	return out[:]
+}
+
+// The square font mapping `cp` (fallback_test.odin), named `family`, its
+// 'OS/2' weight `weight`.
+@(private = "file")
+named_square_font :: proc(cp: rune, family: string, weight := 400) -> []byte {
+	f := synthetic_glyf_font_with(cp, {"name"}, {synthetic_name_table(family)})
+	os2, _ := table_at(f, "OS/2")
+	wr16(f, os2 + 4, weight)
+	return f
+}
+
+// A collection's fonts are each a face: `add_font` and `@font-face` read the
+// one whose 'name' gives their family (by weight when several do), and the
+// first when none does.
+@(test)
+font_collection_face_by_family :: proc(t: ^testing.T) {
+	ttc := synthetic_collection({
+		named_square_font(0xE001, "Alpha"),
+		named_square_font(0xE060, "Beta"),
+		named_square_font(0x263A, "Beta", 700),
+	})
+	check_fallback_square(t, "Alpha", ttc, "A\uE001")
+	check_fallback_square(t, "beta", ttc, "A\uE060") // names match ignoring case
+	check_fallback_square(t, "Other", ttc, "A\uE001")
+
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-collection-%d.ttc", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, ttc), nil)
+	defer os.remove(path)
+	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: Beta; src: url(%s) }}
+@font-face {{ font-family: Beta; src: url(%s); font-weight: 700 }}
+#root {{ background: #ffffff }}
+text {{ position: absolute; left: 20px; font-family: Beta; font-size: 100px; line-height: 100px; color: #000000 }}
+#regular {{ top: 0 }}
+#bold {{ top: 100px; font-weight: 700 }}
+`, path, path))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE060", id = "regular"), sk.text("\u263A", id = "bold")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// Each square (fallback_test.odin's glyph, 50 × 70 px at 100px) solid black.
+	for id in ([2]string{"regular", "bold"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		dark := 0
+		for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) do if raster.pixel(&c, x, y).r < 128 do dark += 1
+		testing.expectf(t, dark == 50 * 70, "%s: %d dark pixels, want the 50 × 70 square", id, dark)
+	}
+}
+
 // An `@font-face` whose file does not load is a style error naming why, and
 // the page keeps drawing with the fonts it has.
 @(test)

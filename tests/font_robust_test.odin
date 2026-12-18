@@ -435,6 +435,10 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	nested := cmap_of({{3, 1, cmap4({{0xE105, 0xE106, 0}, {0xE100, 0xE120, 1 - 0xE110}})}})
 	put_file(fmt.tprintf("%s/e/data/fonts/nested.ttf", root), synthetic_glyf_font_with(0xE110, {"cmap"}, {nested}))
 	scenario(t, "nested segments", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/e/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xE110}, {})
+
+	// Every font of a collection is a system font, not only its first.
+	put_file(fmt.tprintf("%s/f/data/fonts/pair.ttc", root), synthetic_collection({good(0xF0106), good(0xF0107)}))
+	scenario(t, "collection", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/f/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0106, 0xF0107}, {})
 }
 
 // An author's color font wins over the system's for an emoji, whichever the

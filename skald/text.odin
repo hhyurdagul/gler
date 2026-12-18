@@ -29,7 +29,8 @@ Face_Kind :: enum u8 {
 Font_Face :: struct {
 	kind:      Face_Kind,
 	cff:       Cff2,
-	start:     int, // the font's table directory in `data` (a collection's first font)
+	start:     int, // the font's table directory in `data`
+	index_in_file: int, // which font of a collection `data` is (0 for a single font)
 	cmap:      []byte, // codepoint subtable to the end of 'cmap' (sfnt.odin)
 	latin:     [256]u16, // the glyphs of the first 256 codepoints, looked up once (face_glyph)
 	hmtx:      []byte,
@@ -214,8 +215,11 @@ glyph_cache_trim :: proc(ui: ^UI) {
 }
 
 // Registers a TrueType/OpenType face under `family`. The data is copied.
-// Adding a face the family already has (same data, weight, italic and
-// stretch) changes nothing: a stylesheet's @font-face reloads with it.
+// Of a collection (.ttc, .otc) the font whose 'name' table gives `family`
+// as its family is read (the nearest in italic, then weight, when several
+// do), else its first. Adding a face the family already has (same font,
+// weight, italic and stretch) changes nothing: a stylesheet's @font-face
+// reloads with it.
 // Add fonts before the stylesheets that name them. An `italic` face serves
 // `font-style: italic` and `oblique`; without one, they are synthesized.
 // `stretch` (percent) is the face's width for font-stretch; a variable font
@@ -227,10 +231,11 @@ add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, itali
 // `add_font`, returning why the font did not load ("" when it did).
 @(private)
 add_font_checked :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic: bool, stretch: f32) -> string {
-	if family_has_face(ui, family, data, weight, italic, stretch) do return ""
+	index := collection_font(data, family, {weight, weight}, italic)
+	if family_has_face(ui, family, data, index, weight, italic, stretch) do return ""
 	owned := make([]byte, len(data), ui.allocator)
 	copy(owned, data)
-	if err := add_face(ui, family, owned, weight, italic, true, stretch); err != "" {
+	if err := add_face(ui, family, owned, weight, italic, true, stretch, index = index); err != "" {
 		delete(owned, ui.allocator)
 		return err
 	}
@@ -238,13 +243,14 @@ add_font_checked :: proc(ui: ^UI, family: string, data: []byte, weight: u16, ita
 	return ""
 }
 
-// Whether family `family` has a face of exactly this font file and style.
+// Whether family `family` has a face of exactly this font (file and
+// collection index) and style.
 @(private)
-family_has_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic: bool, stretch: f32) -> bool {
+family_has_face :: proc(ui: ^UI, family: string, data: []byte, index: int, weight: u16, italic: bool, stretch: f32) -> bool {
 	for fam in ui.fonts.families do if strings.equal_fold(fam.name, family) {
 		for fi in fam.faces {
 			f := &ui.fonts.faces[fi]
-			if f.weight == weight && f.italic == italic && f.stretch == stretch && slice.equal(f.data, data) do return true
+			if f.index_in_file == index && f.weight == weight && f.italic == italic && f.stretch == stretch && slice.equal(f.data, data) do return true
 		}
 	}
 	return false
@@ -310,8 +316,8 @@ fonts_destroy :: proc(ui: ^UI) {
 }
 
 @(private)
-add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, lazy_shaper := false) -> (err: string) {
-	face, load_err := load_face(data, weight, italic, owned, stretch, ui.allocator, lazy_shaper)
+add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, lazy_shaper := false, index := 0) -> (err: string) {
+	face, load_err := load_face(data, weight, italic, owned, stretch, ui.allocator, lazy_shaper, index)
 	if load_err != "" do return load_err
 	face_index := register_face(ui, face)
 	if face_index < 0 {
@@ -331,14 +337,14 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, weight: u16, italic, own
 	return ""
 }
 
-// A face from font data (the first font of a collection), after `sfnt_parse`
+// A face from font `index` of font data (a collection's, else 0), after `sfnt_parse`
 // has checked it: TrueType outlines (variable fonts at `weight`), CFF
 // outlines, CFF2 outlines (variable fonts at `weight`), or CBDT color
 // bitmaps. A font that does not load gives `err` (temp-allocated), the face
 // owning nothing.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false) -> (face: Font_Face, err: string) {
-	s, parse_err := sfnt_parse(data)
+load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false, index := 0) -> (face: Font_Face, err: string) {
+	s, parse_err := sfnt_parse(data, index)
 	if parse_err != "" do return face, parse_err
 	face = Font_Face {
 		data      = data,
@@ -347,6 +353,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		italic    = italic,
 		stretch   = stretch,
 		start     = s.start,
+		index_in_file = index,
 		cmap      = s.cmap,
 		hmtx      = s.tables[.Hmtx],
 		h_metrics = s.h_metrics,

@@ -1018,7 +1018,9 @@ configuration (or one naming no directory) the usual ones
 `/usr/local/share/fonts`); symlinks to
 directories are followed (a directory is walked once); macOS
 `/System/Library/Fonts`, `/Library/Fonts` and `~/Library/Fonts`, Windows
-`%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each one's cmap is read
+`%WINDIR%\Fonts` and `%LOCALAPPDATA%\Microsoft\Windows\Fonts`; each font's
+cmap (every font of a `.ttc`/`.otc` collection, ranked by the file's name
+and its own full name) is read
 once on the first missing character, ranked regular sans faces first and
 the broadest coverage first among equals (a pan-script font before one
 made for a few characters); a file that is not an sfnt font, or whose

@@ -7,10 +7,10 @@ import kbts "vendor:kb_text_shape"
 // the same C code compiled to wasm (shape_kbts_web.odin).
 
 @(private)
-kb_new :: proc(font: []byte) -> ^kbts.shape_context {
+kb_new :: proc(font: []byte, index: int) -> ^kbts.shape_context {
 	ctx := kbts.CreateShapeContext(kbts_heap, nil)
 	if ctx == nil do return nil
-	if kbts.ShapePushFontFromMemory(ctx, font, 0) == nil || kbts.ShapeError(ctx) != .NONE {
+	if kbts.ShapePushFontFromMemory(ctx, font, i32(index)) == nil || kbts.ShapeError(ctx) != .NONE {
 		kbts.DestroyShapeContext(ctx)
 		return nil
 	}

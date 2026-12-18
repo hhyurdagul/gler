@@ -195,7 +195,7 @@ kbts_heap :: proc "c" (data: rawptr, op: ^kbts.allocator_op) {
 shaper_init :: proc(face: ^Font_Face) -> bool {
 	font, copied := shaper_font_data(face.data, face.start, runtime.heap_allocator())
 	if copied do face.shaper_data = font
-	face.shaper = kb_new(font)
+	face.shaper = kb_new(font, face.index_in_file)
 	if face.shaper == nil do shaper_free(face)
 	return face.shaper != nil
 }

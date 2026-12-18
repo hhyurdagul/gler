@@ -29,10 +29,10 @@ foreign kbts_wasm {
 }
 
 @(private)
-kb_new :: proc(font: []byte) -> ^kbts.shape_context {
+kb_new :: proc(font: []byte, index: int) -> ^kbts.shape_context {
 	ctx := CreateShapeContext(kbts_heap, nil)
 	if ctx == nil do return nil
-	if ShapePushFontFromMemory(ctx, raw_data(font), c.int(len(font)), 0) == nil || ShapeError(ctx) != .NONE {
+	if ShapePushFontFromMemory(ctx, raw_data(font), c.int(len(font)), c.int(index)) == nil || ShapeError(ctx) != .NONE {
 		DestroyShapeContext(ctx)
 		return nil
 	}

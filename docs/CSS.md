@@ -202,8 +202,10 @@ too.
   16 to 16384, a bad `loca`, no usable `cmap`...) does not load: the next
   `src` is tried, and when none does the rule is a style error that says why
   for each. Supported: TrueType (`glyf`, variable with `gvar`), CFF and CFF2
-  outlines and CBDT color bitmaps in an sfnt file (a collection's first font);
-  WOFF files are not. `font-weight`
+  outlines and CBDT color bitmaps in an sfnt file; of a collection (`.ttc`,
+  `.otc`) the font whose `name` table gives the rule's `font-family` as its
+  family (ignoring case; the nearest in style, then weight, when several
+  do), else its first. WOFF files are not. `font-weight`
   takes one weight (a range's first), `font-style` `normal`, `italic` or
   `oblique`, `font-stretch` a keyword or percentage (a range's first);
   `font-display` has no effect. Adding a sheet again (a reload, `css NAME PATH`,

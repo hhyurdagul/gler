@@ -21,11 +21,12 @@ Font_List :: struct {
 	count: u8,
 }
 
-// A system font file: its cmap coverage is read when the list is made, its
-// face loaded on first use.
+// A system font (a file, or one font of a collection file): its cmap
+// coverage is read when the list is made, its face loaded on first use.
 @(private)
 System_Font :: struct {
 	path:    string,
+	index:   int, // the font of a collection (.ttc, .otc); 0 for a single font
 	rank:    int, // by name: lower first
 	covered: int, // codepoints it maps
 	usable:  bool, // has outlines or bitmaps Skald draws
@@ -170,7 +171,7 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool, sequence := "") ->
 	search: for color in passes {
 		for &sf in f.system {
 			if !sf.usable || sf.color != color || !ranges_have(sf.ranges, cp) do continue
-			if sf.face == -1 do sf.face = load_system_face(ui, sf.path)
+			if sf.face == -1 do sf.face = load_system_face(ui, sf.path, sf.index)
 			if sf.face < 0 do continue
 			if face_covers(&f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(&f.faces[sf.face], sequence)) {
 				found = sf.face
@@ -214,9 +215,10 @@ ranges_have :: proc(ranges: [][2]rune, cp: rune) -> bool {
 	return false
 }
 
-// The system's font files, best first: regular upright sans faces before
-// styled ones, last-resort fonts last, and among equals the broadest (a
-// pan-script font before one made for a few of its characters).
+// The system's fonts (every font of a collection file), best first: regular
+// upright sans faces before styled ones, last-resort fonts last, and among
+// equals the broadest (a pan-script font before one made for a few of its
+// characters), then a collection's in its order.
 @(private)
 list_system_fonts :: proc(ui: ^UI) {
 	f := &ui.fonts
@@ -224,15 +226,36 @@ list_system_fonts :: proc(ui: ^UI) {
 	f.system = make([dynamic]System_Font, ui.allocator)
 	if ui.config.no_system_fonts do return
 	for path in sys_font_files(context.temp_allocator) {
-		sf := System_Font{path = clone(path, ui.allocator), rank = font_file_rank(path), face = -1, bold = -1}
-		read_system_font(&sf, ui.allocator)
-		append(&f.system, sf)
+		starts := system_font_starts(path)
+		for start, index in starts {
+			sf := System_Font{path = clone(path, ui.allocator), index = index, face = -1, bold = -1}
+			full_name := read_system_font(&sf, start, len(starts) > 1, ui.allocator)
+			// A collection's fonts differ in their names, not the file's.
+			sf.rank = font_file_rank(strings.concatenate({path, " ", full_name}, context.temp_allocator) if full_name != "" else path)
+			append(&f.system, sf)
+		}
 	}
 	sort_by(f.system[:], proc(a, b: System_Font) -> bool {
 		if a.rank != b.rank do return a.rank < b.rank
 		if a.covered != b.covered do return a.covered > b.covered
-		return a.path < b.path
+		if a.path != b.path do return a.path < b.path
+		return a.index < b.index
 	})
+}
+
+// Where each font of file `path` starts (its table directory): one 0 for a
+// single font, a collection's offsets (as many as the file holds, at most
+// SFNT_MAX_COLLECTION); none for a file too short to be a font.
+@(private)
+system_font_starts :: proc(path: string) -> []int {
+	head := sys_read_at(path, 0, 12, context.temp_allocator)
+	if len(head) < 12 do return nil
+	if string(head[:4]) != "ttcf" do return make([]int, 1, context.temp_allocator)
+	count := min(int(be32(head, 8)), SFNT_MAX_COLLECTION)
+	offsets := sys_read_at(path, 12, 4 * count, context.temp_allocator)
+	starts := make([]int, len(offsets) / 4, context.temp_allocator)
+	for &s, k in starts do s = int(be32(offsets, 4 * k))
+	return starts
 }
 
 @(private)
@@ -259,10 +282,10 @@ font_file_rank :: proc(path: string) -> int {
 }
 
 @(private)
-load_system_face :: proc(ui: ^UI, path: string) -> int {
+load_system_face :: proc(ui: ^UI, path: string, font: int) -> int {
 	data, err := sys_read_file(path, ui.allocator)
 	if err != "" do return -2
-	face, load_err := load_face(data, 400, false, true, 100, ui.allocator)
+	face, load_err := load_face(data, 400, false, true, 100, ui.allocator, index = font)
 	if load_err == "" {
 		if index := register_face(ui, face); index >= 0 do return index
 		delete(face.coords, ui.allocator)
@@ -277,30 +300,25 @@ load_system_face :: proc(ui: ^UI, path: string) -> int {
 @(private)
 SYSTEM_CMAP_MAX :: 16 << 20
 
-// Reads a system font's table directory and cmap (not the whole file). A file
-// that is not an sfnt font, or whose tables lie outside it, is not usable.
+// Reads the table directory and cmap (not the whole file) of the system font
+// whose directory is at `start` of its file, and with `full_name` its full
+// name ('name' 4, temp-allocated; "" when it has none). A font that is not
+// sfnt, or whose tables lie outside its file, is not usable.
 @(private)
-read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
-	head := sys_read_at(sf.path, 0, 12, context.temp_allocator)
-	if len(head) < 12 do return
-	start := 0
-	if string(head[:4]) == "ttcf" {
-		at := sys_read_at(sf.path, 12, 4, context.temp_allocator)
-		if len(at) < 4 do return
-		start = int(be32(at, 0))
-		head = sys_read_at(sf.path, start, 12, context.temp_allocator)
-		if len(head) < 12 do return
-	}
-	if !sfnt_signature(string(head[:4])) do return
+read_system_font :: proc(sf: ^System_Font, start: int, full_name: bool, allocator := context.allocator) -> (name: string) {
+	head := sys_read_at(sf.path, start, 12, context.temp_allocator)
+	if len(head) < 12 || !sfnt_signature(string(head[:4])) do return
 	n := int(be16(head, 4))
 	dir := sys_read_at(sf.path, start + 12, 16 * n, context.temp_allocator)
 	if len(dir) < 16 * n do return
 	cmap_at, cmap_len := -1, 0
+	name_at, name_len := -1, 0
 	outlines := false
 	for k in 0 ..< n {
 		tag := string(dir[16 * k:][:4])
 		switch tag {
 		case "cmap":                 cmap_at, cmap_len = int(be32(dir, 16 * k + 8)), int(be32(dir, 16 * k + 12))
+		case "name":                 name_at, name_len = int(be32(dir, 16 * k + 8)), int(be32(dir, 16 * k + 12))
 		case "glyf", "CFF ", "CFF2": outlines = true
 		case "CBDT":                 sf.color = true
 		}
@@ -310,6 +328,13 @@ read_system_font :: proc(sf: ^System_Font, allocator := context.allocator) {
 	sf.ranges = cmap_ranges(cmap, allocator)
 	for r in sf.ranges do sf.covered += int(r[1] - r[0]) + 1
 	sf.usable = len(sf.ranges) > 0
+	if full_name && name_at >= 0 && name_len > 0 {
+		// Its strings lie within 192 KiB (16-bit offsets and lengths after a
+		// 16-bit storage offset): a corrupt length reads no more.
+		at := 0
+		name, _ = sfnt_name_next(sys_read_at(sf.path, name_at, min(name_len, 3 << 16), context.temp_allocator), 4, &at)
+	}
+	return
 }
 
 @(private)

@@ -1,6 +1,8 @@
 package skald
 
 import "core:fmt"
+import "core:strings"
+import "core:unicode/utf8"
 
 // Reading font files that cannot be trusted: a font comes from `add_font`, a
 // stylesheet's `@font-face` or a file in the system's font directories, and a
@@ -74,22 +76,47 @@ sfnt_i16 :: #force_inline proc(b: []byte, pos: int) -> int {
 	return int(i16(u16(v)))
 }
 
-// Checks `data` as an sfnt font (the first font of a collection). An empty
-// `err` means every table `s` names is inside `data` and big enough for the
-// reads Skald makes; otherwise `err` says what is wrong (temp-allocated).
+// The most fonts read from one collection (a .ttc or .otc file; real ones
+// hold a few dozen at most): a damaged count cannot make thousands of faces.
 @(private)
-sfnt_parse :: proc(data: []byte) -> (s: Sfnt, err: string) {
-	if len(data) < 12 do return s, "the file is too short to be a font"
-	start := 0
-	if string(data[:4]) == "ttcf" {
-		version, _ := cff2_read(data, 4, 4)
-		count, _ := cff2_read(data, 8, 4)
-		if version != 0x00010000 && version != 0x00020000 do return s, "unknown font collection version"
-		if count < 1 do return s, "the font collection has no fonts"
-		at, at_ok := cff2_read(data, 12, 4)
-		if !at_ok || at > len(data) - 12 do return s, "the font collection's first font is outside the file"
-		start = at
+SFNT_MAX_COLLECTION :: 256
+
+// How many fonts `data` holds: a collection's count (up to the offsets the
+// file holds and SFNT_MAX_COLLECTION), else 1.
+@(private)
+sfnt_font_count :: proc(data: []byte) -> int {
+	if len(data) < 12 || string(data[:4]) != "ttcf" do return 1
+	count, _ := cff2_read(data, 8, 4)
+	return clamp(count, 0, min((len(data) - 12) / 4, SFNT_MAX_COLLECTION))
+}
+
+// Where font `index` of `data` starts (its table directory): 0 for a single
+// font, a collection's offset for it; `err` when there is no such font.
+@(private)
+sfnt_font_start :: proc(data: []byte, index: int) -> (start: int, err: string) {
+	if len(data) < 12 do return 0, "the file is too short to be a font"
+	if string(data[:4]) != "ttcf" {
+		if index != 0 do return 0, "the file is a single font, not a collection"
+		return 0, ""
 	}
+	version, _ := cff2_read(data, 4, 4)
+	count, _ := cff2_read(data, 8, 4)
+	if version != 0x00010000 && version != 0x00020000 do return 0, "unknown font collection version"
+	if count < 1 do return 0, "the font collection has no fonts"
+	if index < 0 || index >= count do return 0, fmt.tprintf("the font collection has no font %d", index)
+	at, at_ok := cff2_read(data, 12 + 4 * index, 4)
+	if !at_ok || at > len(data) - 12 do return 0, fmt.tprintf("the font collection's font %d is outside the file", index)
+	return at, ""
+}
+
+// Checks font `index` of `data` (0: a single font, or a collection's first)
+// as an sfnt font. An empty `err` means every table `s` names is inside
+// `data` and big enough for the reads Skald makes; otherwise `err` says what
+// is wrong (temp-allocated).
+@(private)
+sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
+	start, start_err := sfnt_font_start(data, index)
+	if start_err != "" do return s, start_err
 	if !sfnt_signature(string(data[start:][:4])) do return s, "not a TrueType or OpenType font (unknown signature)"
 	s.start = start
 
@@ -153,6 +180,83 @@ sfnt_parse :: proc(data: []byte) -> (s: Sfnt, err: string) {
 		return s, "the font has no outlines Skald can draw (no 'glyf', 'CFF ', 'CFF2' or color bitmaps)"
 	}
 	return s, ""
+}
+
+// The next record of 'name' table `name` with name id `id`, from record `at`
+// on (advanced past it), as UTF-8 (temp-allocated): Unicode and Windows
+// records are UTF-16, Macintosh Roman ones are read for their ASCII letters;
+// other encodings are skipped. `ok` is false when there are no more.
+@(private)
+sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bool) {
+	count := sfnt_u16(name, 2) or_return
+	storage := sfnt_u16(name, 4) or_return
+	for ; at^ < count; at^ += 1 {
+		rec := cff2_slice(name, 6 + 12 * at^, 12) or_return
+		platform, _ := sfnt_u16(rec, 0)
+		encoding, _ := sfnt_u16(rec, 2)
+		name_id, _ := sfnt_u16(rec, 6)
+		size, _ := sfnt_u16(rec, 8)
+		offset, _ := sfnt_u16(rec, 10)
+		raw, in_table := cff2_slice(name, storage + offset, size)
+		if name_id != id || !in_table do continue
+		b := strings.builder_make(0, len(raw), context.temp_allocator)
+		switch {
+		case platform == 0, platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10):
+			for k := 0; k + 1 < len(raw); k += 2 {
+				r := rune(raw[k]) << 8 | rune(raw[k + 1])
+				if r >= 0xD800 && r < 0xDC00 && k + 3 < len(raw) {
+					lo := rune(raw[k + 2]) << 8 | rune(raw[k + 3])
+					if lo >= 0xDC00 && lo < 0xE000 {
+						r = 0x10000 + (r - 0xD800) << 10 + (lo - 0xDC00)
+						k += 2
+					}
+				}
+				strings.write_rune(&b, r if utf8.valid_rune(r) else utf8.RUNE_ERROR)
+			}
+		case platform == 1 && encoding == 0:
+			for c in raw do if c < 0x80 do strings.write_byte(&b, c)
+		case:
+			continue
+		}
+		at^ += 1
+		return strings.to_string(b), true
+	}
+	return
+}
+
+// Whether 'name' table `name` gives `family` (ignoring case) as a family name
+// of its font: the typographic family (name 16) or the legacy one (name 1,
+// which names a style beyond regular, italic, bold and bold italic too).
+@(private)
+sfnt_names_family :: proc(name: []byte, family: string) -> bool {
+	for id in ([2]int{16, 1}) {
+		at := 0
+		for text in sfnt_name_next(name, id, &at) do if strings.equal_fold(text, family) do return true
+	}
+	return false
+}
+
+// The font of `data` a face of `family` registered with `weights` and
+// `italic` reads: in a collection, the font whose 'name' gives that family,
+// the nearest in italic then weight ('OS/2' usWeightClass and fsSelection)
+// when several do; 0 when none does, and for a single font.
+@(private)
+collection_font :: proc(data: []byte, family: string, weights: [2]u16, italic: bool) -> int {
+	best, best_d := 0, max(int)
+	for k in 0 ..< sfnt_font_count(data) {
+		start, err := sfnt_font_start(data, k)
+		if err != "" do continue
+		name, has_name := cff2_table(data, start, "name")
+		if !has_name || !sfnt_names_family(name, family) do continue
+		weight, is_italic := 400, false
+		if os2, has_os2 := cff2_table(data, start, "OS/2"); has_os2 {
+			if w, ok := sfnt_u16(os2, 4); ok do weight = w
+			if sel, ok := sfnt_u16(os2, 62); ok do is_italic = sel & 1 != 0
+		}
+		d := (0 if is_italic == italic else 10_000) + max(int(weights[0]) - weight, weight - int(weights[1]), 0)
+		if d < best_d do best, best_d = k, d
+	}
+	return best
 }
 
 @(private)
