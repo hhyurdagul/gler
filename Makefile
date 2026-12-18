@@ -11,15 +11,21 @@ RPATH_LD := $(if $(SKALD_RPATH),-Wl$(comma)-rpath$(comma)$(SKALD_RPATH))
 RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # Release apps: the linker drops sections nothing references and strips
 # symbols and debug info (an assertion still prints its message and place).
+# Apple's linker says it as -dead_strip, -S (no debug info) and -x (no local
+# symbols); GNU ld and lld as --gc-sections and --strip-all.
+ifeq ($(shell uname -s),Darwin)
+RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)-dead_strip -Wl$(comma)-S -Wl$(comma)-x $(RPATH_LD)"
+else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
+endif
 
-.PHONY: all check test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
+.PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
 
 APPS := counter todo widgets music
 
 all: check test
 
-check:
+check: check-darwin
 	$(ODIN) check skald -no-entry-point $(VET)
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64
@@ -37,6 +43,30 @@ check:
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 	$(ODIN) check tools/scale $(VET)
 	$(ODIN) check tools/doc $(VET)
+
+# The core, the examples and the tests type-checked for macOS (darwin_arm64)
+# on any machine. vendor:wgpu stops the compiler when wgpu-native's library
+# for the target is missing from Odin's vendor/wgpu/lib, though a check links
+# nothing: the check runs with an Odin root made of links into the real one,
+# with an empty file standing in for the macOS library when it has none.
+DARWIN_ROOT := $(abspath $(BUILD))/odin-root-darwin/
+DARWIN_WGPU := $(DARWIN_ROOT)vendor/wgpu/lib/wgpu-macos-aarch64-release/lib/libwgpu_native.a
+DARWIN_CHECK := ODIN_ROOT=$(DARWIN_ROOT) $(ODIN) check
+check-darwin:
+	@rm -rf $(DARWIN_ROOT)
+	@mkdir -p $(DARWIN_ROOT)vendor/wgpu/lib
+	@for dir in . vendor vendor/wgpu vendor/wgpu/lib; do \
+		for f in $(abspath $(ODIN_ROOT))/$$dir/*; do \
+			case $$dir/$${f##*/} in ./vendor|vendor/wgpu|vendor/wgpu/lib) ;; *) ln -s "$$f" $(DARWIN_ROOT)$$dir/ ;; esac; \
+		done; \
+	done
+	@[ -e $(DARWIN_WGPU) ] || { mkdir -p $(dir $(DARWIN_WGPU)) && touch $(DARWIN_WGPU); }
+	$(DARWIN_CHECK) skald -no-entry-point $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) examples/counter $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) examples/todo $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) examples/widgets $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) examples/music $(VET) -target:darwin_arm64
+	$(DARWIN_CHECK) tests -no-entry-point $(VET) -target:darwin_arm64
 
 # Leaks and bad frees fail a test; hot reload is compiled in (as in -debug
 # apps) so its test runs. The GPU parity tests skip (with a warning in the
