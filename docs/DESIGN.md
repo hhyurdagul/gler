@@ -199,8 +199,10 @@ Each stage runs only when it is dirty (`UI.dirty`):
   properties or the root's font size (rem) for the whole subtree, and
   whether `display: none` hides them, which only nodes running transitions
   or animations act on (so showing or hiding a page cascades the page, not
-  its contents). Ancestors on the way are cascaded again only when they
-  declare custom properties, which they pass down. A transition or animation
+  its contents). Ancestors on the way that declare custom properties pass
+  them down as their cascade resolved them: the first walk past one matches
+  its rules for them and keeps them (`node_vars_store`), the next take them
+  while its `vars_hash` stays (sheet changes forget them). A transition or animation
   frame cascades nothing: the clock changes no selector match and no
   cascaded value, so each moving node keeps the style the cascade gave it
   (`ui.anim_base`) and a frame applies its transitions and animations to

@@ -69,6 +69,21 @@ Style_Index :: struct {
 	var_parses: map[u64]Var_Parse, // by var_parse_hash, on ui.allocator
 	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
 	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
+	node_vars:  map[u32]Node_Vars,  // by node index, on ui.allocator (`node_vars_store`)
+}
+
+// The custom properties node `i` declares, as its cascade resolved them
+// (one entry per name, their tokens copied), kept by the first restyle
+// that walks past it to a node below, so the next ones take them as they
+// are instead of matching its rules again (`restyle_walk`). They hold
+// while the node is the same (`gen`) and its cascade resolves them alike
+// (`hash`, its `vars_hash`), and the sheets stay (the tokens' texts point
+// into them): `index_sheets` forgets them.
+@(private)
+Node_Vars :: struct {
+	gen:  u32,
+	hash: u64,
+	vars: []Var_Entry,
 }
 
 // The rightmost compound's requirement a selector is indexed by.
@@ -109,6 +124,7 @@ index_sheets :: proc(ui: ^UI) {
 
 	x := &ui.style_index
 	var_parse_clear(ui)
+	node_vars_clear(ui)
 	if x.arena == nil {
 		x.arena = new(mem.Dynamic_Arena, ui.allocator)
 		mem.dynamic_arena_init(x.arena, ui.allocator, ui.allocator)
@@ -206,6 +222,8 @@ invalidation_reaches :: proc(ui: ^UI, i: u32, inv: ^Invalidation) -> bool {
 style_index_destroy :: proc(ui: ^UI) {
 	x := &ui.style_index
 	var_parse_clear(ui)
+	node_vars_clear(ui)
+	delete(x.node_vars)
 	delete(x.var_parses)
 	delete(x.var_retired)
 	if x.arena != nil {
@@ -295,4 +313,44 @@ var_parse_retire_all :: proc(ui: ^UI) {
 var_parse_clear :: proc(ui: ^UI) {
 	var_parse_retire_all(ui)
 	var_parse_free_retired(ui)
+}
+
+// --- Custom properties of declaring nodes ------------------------------------
+
+// Keeps `env`, node `i`'s custom properties as its cascade resolves them.
+@(private)
+node_vars_store :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
+	x := &ui.style_index
+	n := &ui.nodes[i]
+	if x.node_vars == nil do x.node_vars = make(map[u32]Node_Vars, ui.allocator)
+	if e, found := x.node_vars[i]; found do node_vars_free(ui, e)
+	vars := make([]Var_Entry, len(env.vars), ui.allocator)
+	for v, k in env.vars do vars[k] = Var_Entry{name = v.name, value = slice.clone(v.value, ui.allocator), state = v.state}
+	x.node_vars[i] = Node_Vars{gen = n.gen, hash = n.vars_hash, vars = vars}
+}
+
+// The custom properties node `i` passes down, chained to `parent`, as its
+// last cascade resolved them; false when they are not kept.
+@(private)
+node_vars_env :: proc(ui: ^UI, i: u32, parent: ^Var_Env, env: ^Var_Env) -> bool {
+	e, found := ui.style_index.node_vars[i]
+	if !found || e.gen != ui.nodes[i].gen || e.hash != ui.nodes[i].vars_hash do return false
+	env.parent = parent
+	env.vars = make([dynamic]Var_Entry, len(e.vars), context.temp_allocator)
+	copy(env.vars[:], e.vars)
+	env.stack = nil
+	return true
+}
+
+@(private)
+node_vars_free :: proc(ui: ^UI, e: Node_Vars) {
+	for v in e.vars do delete(v.value, ui.allocator)
+	delete(e.vars, ui.allocator)
+}
+
+@(private)
+node_vars_clear :: proc(ui: ^UI) {
+	x := &ui.style_index
+	for _, e in x.node_vars do node_vars_free(ui, e)
+	clear(&x.node_vars)
 }

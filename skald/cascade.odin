@@ -908,13 +908,15 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 }
 
 // Fills `env` with the custom properties `matches` declare, chained to
-// `parent_env`, their var() references substituted.
+// `parent_env`, their var() references substituted: one entry per name,
+// the last declared (it wins the cascade; the others never show).
 @(private)
 custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) {
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
 	env.stack = nil
 	pending := false
+	names: map[string]int // past VAR_SCAN_MAX entries: where each name's entry is
 	for &m in matches {
 		if !m.decl.custom do continue
 		entry := Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m}
@@ -931,18 +933,34 @@ custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) 
 				}
 			}
 		}
-		append(&env.vars, entry)
+		at := -1
+		if names != nil {
+			at = names[entry.name] or_else -1
+		} else {
+			for v, k in env.vars do if v.name == entry.name do at = k
+		}
+		if at >= 0 {
+			env.vars[at] = entry
+		} else {
+			append(&env.vars, entry)
+			if names != nil {
+				names[entry.name] = len(env.vars) - 1
+			} else if len(env.vars) > VAR_SCAN_MAX {
+				names = make(map[string]int, 2 * len(env.vars), context.temp_allocator)
+				for v, k in env.vars do names[v.name] = k
+			}
+		}
 		pending ||= m.decl.has_var
 	}
 	// Custom properties are computed where they are declared; children
 	// inherit the substituted tokens.
-	if pending do for k in 0 ..< len(env.vars) {
-		if env.vars[k].state != .Pending do continue
-		overridden := false // a later declaration of the name wins (it resolves, this one never shows)
-		for later in env.vars[k + 1:] do overridden ||= later.name == env.vars[k].name
-		if !overridden do resolve_var(ui, env, k)
-	}
+	if pending do for k in 0 ..< len(env.vars) do if env.vars[k].state == .Pending do resolve_var(ui, env, k)
 }
+
+// The most custom properties of one element found by scanning them; more
+// are found through a map.
+@(private)
+VAR_SCAN_MAX :: 16
 
 // `initial`, `inherit` or `unset` when `toks` is just that.
 @(private)
@@ -1262,11 +1280,15 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	env := parent_env
 	own: Var_Env
 	if n.vars_hash != 0 {
-		// Only for the custom properties it passes down.
-		matches := make([dynamic]Match, context.temp_allocator)
-		collect_matches(ui, i, &matches)
-		ui.cascades += 1
-		custom_properties(ui, matches[:], parent_env, &own)
+		// The custom properties it passes down: as its cascade resolved
+		// them, kept from the last walk past it while they stay.
+		if !node_vars_env(ui, i, parent_env, &own) {
+			matches := make([dynamic]Match, context.temp_allocator)
+			collect_matches(ui, i, &matches)
+			ui.cascades += 1
+			custom_properties(ui, matches[:], parent_env, &own)
+			node_vars_store(ui, i, &own)
+		}
 		env = &own
 	}
 	style := n.style // stays: hidden as before

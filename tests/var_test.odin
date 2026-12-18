@@ -71,6 +71,44 @@ var_alias_redefined_on_a_descendant :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "g")).color, sk.Color{0, 0, 255, 255})
 }
 
+// A restyle below elements that declare custom properties takes theirs as
+// they resolved them last; once they change (by the element's own rules or
+// by what it inherits), a restyle below sees the new values.
+@(test)
+var_restyle_below_sees_changed_custom_properties :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { --base: #ff0000 }
+:root.blue { --base: #0000ff }
+#p { --accent: var(--base) }
+#p.green { --accent: #00ff00 }
+.leaf.on { color: var(--accent) }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "mid", children = {sk.col(id = "leaf", class = "leaf")})}))
+	sk.update(ui)
+	p, leaf := sk.find(ui, "p"), sk.find(ui, "leaf")
+	color_after_toggle :: proc(ui: ^sk.UI, leaf: sk.Node) -> sk.Color {
+		sk.set_class(ui, leaf, "on", false)
+		sk.update(ui)
+		sk.set_class(ui, leaf, "on", true)
+		sk.update(ui)
+		return sk.computed_style(ui, leaf).color
+	}
+	testing.expect_value(t, color_after_toggle(ui, leaf), sk.Color{255, 0, 0, 255})
+	sk.set_class(ui, sk.root(ui), "blue", true)
+	sk.update(ui)
+	testing.expect_value(t, color_after_toggle(ui, leaf), sk.Color{0, 0, 255, 255})
+	sk.set_class(ui, p, "green", true)
+	sk.update(ui)
+	testing.expect_value(t, color_after_toggle(ui, leaf), sk.Color{0, 255, 0, 255})
+	sk.set_class(ui, p, "green", false)
+	sk.update(ui)
+	testing.expect_value(t, color_after_toggle(ui, leaf), sk.Color{0, 0, 255, 255})
+	sk.set_class(ui, sk.root(ui), "blue", false)
+	sk.update(ui)
+	testing.expect_value(t, color_after_toggle(ui, leaf), sk.Color{255, 0, 0, 255})
+}
+
 // A cycle makes its custom properties invalid (a var() with a fallback uses
 // it; one without is an error), as in browsers, not an endless expansion.
 @(test)
