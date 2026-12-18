@@ -195,7 +195,7 @@ too.
   instead of an error, so `not selector(:unknown)` holds); `not`, `and`,
   `or`. Decided when the sheet is added; rules in a false block are not
   checked or reported, syntax errors in it included.
-- `@font-face { font-family; src; font-weight; font-style; font-stretch; font-display }`:
+- `@font-face { font-family; src; font-weight; font-style; font-stretch; unicode-range; font-display }`:
   adds the first `src: url(path)` that reads as a font file (like
   `sk.add_font`; `local()` and `format()` hints are skipped). A file that is
   empty, cut off or damaged (a table outside the file, `unitsPerEm` outside
@@ -206,11 +206,23 @@ too.
   `.otc`) the font whose `name` table gives the rule's `font-family` as its
   family (ignoring case; the nearest in style, then weight, when several
   do), else its first. WOFF files are not. `font-weight`
-  takes one weight (a range's first), `font-style` `normal`, `italic` or
-  `oblique`, `font-stretch` a keyword or percentage (a range's first);
+  takes a weight or a range of two (`100 900`; `normal`, `bold` or 1 to
+  1000 each, in either order), `font-style` `normal`, `italic` or
+  `oblique`, `font-stretch` a keyword or percentage, or a range of two. A
+  face matches every weight and stretch in its ranges; a variable font is
+  instanced at the asked ones (clamped to the ranges; a weight rounded to a
+  multiple of 10, a stretch to a whole percent, so a transition instances
+  it some dozen times), a static one draws as it is. `unicode-range` takes
+  comma-separated `U+26`, `U+0-7F` or
+  `U+4??` (`?`: any hex digit), at most `U+10FFFF`: the face draws only
+  those characters; the others fall through to the next family of the
+  `font-family` list (or another face of its own family with the same
+  weight, style and stretch descriptors whose ranges have them: several
+  `@font-face` rules can share one family between files, the last rule
+  checked first). Without it a face takes every character it has.
   `font-display` has no effect. Adding a sheet again (a reload, `css NAME PATH`,
   a replacing `add_stylesheet`) reuses the face a family already has of the
-  same file contents, weight, style and stretch, so reloads do not pile up
+  same file contents and descriptors, so reloads do not pile up
   faces (at most 256 are kept). Top level only.
 - `@keyframes`: see Animations. Top level only.
 
@@ -321,8 +333,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `font` | `[style] [small-caps] [weight] [stretch keyword] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-variant-caps`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family` and resets the other `font-variant-*` longhands; `normal` resets one of the first three. The system keywords set the initial font (Inter). `bolder`/`lighter` are rejected |
 | `font-family` | list of names | Generic `sans-serif`/`system-ui` map to Inter. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
 | `font-size` | length \| % | At most 10000px (see Limits under Values) |
-| `font-weight` | `normal` \| `bold` \| 1–1000 | Nearest loaded face |
-| `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered nearest that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`), before matching style and weight; a variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
+| `font-weight` | `normal` \| `bold` \| 1–1000 | Picks the family's face as CSS Fonts 4 does: one registered for the weight (or a range holding it), else for 400 to 500 the heavier faces up to 500 (nearest first), then the lighter ones, then those over 500; below 400 the lighter ones first, over 500 the heavier ones first. A variable font registered for a range is instanced at the weight |
+| `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered for that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`, or a range holding it), else for 100% or less the narrower faces first (nearest first), over 100% the wider ones first; before matching style and weight. A variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
 | `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
 | `font-variant` | `normal` \| `none` \| values of the longhands below and `font-variant-numeric`, any order | Shorthand for `font-variant-ligatures`, `-caps`, `-numeric`, `-east-asian` and `-position`; `none` turns ligatures off. `font-variant-alternates` is not supported |
 | `font-variant-ligatures` | `normal` \| `none` \| `[no-]common-ligatures` `[no-]discretionary-ligatures` `[no-]historical-ligatures` `[no-]contextual` | Inherited. OpenType `liga`/`clig`, `dlig`, `hlig`, `calt`; letter-spacing turns common ligatures off anyway |

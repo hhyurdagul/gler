@@ -1063,8 +1063,14 @@ its line's start, across a node's runs too (`Shape_Opts.tab_origin`: how far
 the run's text starts from the line's start, through the boxes before it;
 `run_pieces` for paint, carets and hit testing, `run_edges` for measuring),
 and `wrap_paragraph` shapes a paragraph once and adds each line's stops over
-its own span. `font-stretch` is face matching (`family_face`: stretch,
-then style, then weight). A justified line (`Text_Line.justify`, from
+its own span. `font-stretch` is face matching (`family_face`: CSS Fonts 4's
+order, stretch, then style, then weight, a face matching every value of
+its descriptor ranges; a variable face is instanced at the asked values,
+`face_instance`, once per weight and stretch). Faces of one family with
+the same descriptors are a composite (`@font-face` unicode-range pieces):
+a character is drawn by its last registered face whose range and cmap have
+it (`face_for_cluster`, the pieces instanced at the style's weight, which
+`Shape_Opts` then carries), else by the next family. A justified line (`Text_Line.justify`, from
 `text_lines`) is
 shaped with its share added to word-spacing (`line_opts`), so its carets,
 hit testing and selections agree with its glyphs. `text-indent` narrows

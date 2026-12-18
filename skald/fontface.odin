@@ -4,16 +4,18 @@ import "core:fmt"
 import "core:strings"
 import css "css"
 
-// `@font-face { font-family; src; font-weight; font-style; font-stretch }`:
-// adds the first `src` that loads (a font file path, read like an image's)
-// as `add_font` would. A weight or stretch range (`100 900`) registers its
-// first value.
+// `@font-face { font-family; src; font-weight; font-style; font-stretch;
+// unicode-range }`: adds the first `src` that loads (a font file path, read
+// like an image's) as `add_font` would, as a face of the weights and
+// stretches it gives (one value, or a range of two that a variable font is
+// instanced in as styles ask) used for the characters of its unicode-range.
 @(private)
 load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	family: string
-	weight: u16 = 400
-	italic := false
-	stretch: f32 = 100
+	desc := Face_Desc {
+		weights   = {400, 400},
+		stretches = {100, 100},
+	}
 	srcs := make([dynamic]string, context.temp_allocator)
 	for d in ff.decls {
 		comps, err := split_components(d.value)
@@ -43,27 +45,43 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 				append(&srcs, src) // format()/tech() hints after it are ignored
 			}
 		case "font-weight":
-			c := comps[0]
-			switch {
-			case c.tok.kind == .Number && c.tok.num >= 1 && c.tok.num <= 1000: weight = u16(c.tok.num)
-			case c.tok.kind == .Ident && strings.equal_fold(c.tok.text, "normal"): weight = 400
-			case c.tok.kind == .Ident && strings.equal_fold(c.tok.text, "bold"): weight = 700
-			case: return fmt.tprintf("invalid @font-face font-weight %s", css.token_string(c.tok))
+			if len(comps) > 2 do return "@font-face font-weight takes a weight or a range of two"
+			for c, k in comps {
+				w: u16
+				switch {
+				case c.tok.kind == .Number && c.tok.num >= 1 && c.tok.num <= 1000: w = u16(c.tok.num)
+				case c.tok.kind == .Ident && strings.equal_fold(c.tok.text, "normal"): w = 400
+				case c.tok.kind == .Ident && strings.equal_fold(c.tok.text, "bold"): w = 700
+				case: return fmt.tprintf("invalid @font-face font-weight %s", css.token_string(c.tok))
+				}
+				desc.weights[k] = w
+				if len(comps) == 1 do desc.weights[1] = w
 			}
+			// A range given high to low is the same range.
+			if desc.weights[0] > desc.weights[1] do desc.weights[0], desc.weights[1] = desc.weights[1], desc.weights[0]
 		case "font-style":
 			if comps[0].tok.kind != .Ident do return "invalid @font-face font-style"
 			switch strings.to_lower(comps[0].tok.text, context.temp_allocator) {
-			case "normal":            italic = false
-			case "italic", "oblique": italic = true
+			case "normal":            desc.italic = false
+			case "italic", "oblique": desc.italic = true
 			case:                     return fmt.tprintf("invalid @font-face font-style '%s'", comps[0].tok.text)
 			}
 		case "font-stretch":
-			v, serr := parse_font_stretch(comps[0], "@font-face font-stretch")
-			if serr != "" do return serr
-			stretch = v
+			if len(comps) > 2 do return "@font-face font-stretch takes a width or a range of two"
+			for c, k in comps {
+				v, serr := parse_font_stretch(c, "@font-face font-stretch")
+				if serr != "" do return serr
+				desc.stretches[k] = v
+				if len(comps) == 1 do desc.stretches[1] = v
+			}
+			if desc.stretches[0] > desc.stretches[1] do desc.stretches[0], desc.stretches[1] = desc.stretches[1], desc.stretches[0]
+		case "unicode-range":
+			ranges, rerr := parse_unicode_range(d)
+			if rerr != "" do return rerr
+			desc.ranges = ranges
 		case "font-display": // no effect: fonts load synchronously
 		case:
-			return fmt.tprintf("@font-face descriptor '%s' is not supported (font-family, src, font-weight, font-style, font-stretch, font-display)", d.name)
+			return fmt.tprintf("@font-face descriptor '%s' is not supported (font-family, src, font-weight, font-style, font-stretch, unicode-range, font-display)", d.name)
 		}
 	}
 	if family == "" do return "@font-face needs font-family"
@@ -75,9 +93,83 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 			append(&why, fmt.tprintf("%s: %s", src, err))
 			continue
 		}
-		load_err := add_font_checked(ui, family, data, weight, italic, stretch)
+		load_err := add_font_checked(ui, family, data, desc)
 		if load_err == "" do return ""
 		append(&why, fmt.tprintf("%s: %s", src, load_err))
 	}
 	return fmt.tprintf("@font-face '%s': no src loads (%s)", family, strings.join(why[:], "; ", context.temp_allocator))
+}
+
+// `unicode-range`'s comma-separated <urange>s (`U+26`, `U+0-7F`, `U+4??`),
+// sorted, overlapping or touching ones merged (temp-allocated). A <urange>
+// is read from the declaration's text, as CSS tokens split it apart.
+@(private)
+parse_unicode_range :: proc(d: css.Declaration) -> (ranges: [][2]rune, err: string) {
+	out := make([dynamic][2]rune, context.temp_allocator)
+	start := 0
+	for k in 0 ..= len(d.value) {
+		if k < len(d.value) && d.value[k].kind != .Comma do continue
+		item := d.value[start:k]
+		start = k + 1
+		for len(item) > 0 && item[0].kind == .Whitespace do item = item[1:]
+		for len(item) > 0 && item[len(item) - 1].kind == .Whitespace do item = item[:len(item) - 1]
+		if len(item) == 0 do return nil, "empty item in @font-face unicode-range"
+		text := d.value_text[item[0].pos - d.value[0].pos:item[len(item) - 1].end - d.value[0].pos]
+		r, ok := parse_urange(text)
+		if !ok do return nil, fmt.tprintf("invalid @font-face unicode-range '%s' (U+ then a hexadecimal codepoint, a range of two, or one with ? wildcards, at most U+10FFFF)", text)
+		append(&out, r)
+	}
+	sort_by(out[:], proc(a, b: [2]rune) -> bool {return a[0] < b[0]})
+	merged := 0
+	for r in out {
+		if merged > 0 && r[0] <= out[merged - 1][1] + 1 {
+			out[merged - 1][1] = max(out[merged - 1][1], r[1])
+		} else {
+			out[merged] = r
+			merged += 1
+		}
+	}
+	return out[:merged], ""
+}
+
+// One <urange> (CSS Syntax 3): `U+` (either case), then 1 to 6 hex digits,
+// then `?`s making it at most 6 (each any digit), or `-` and 1 to 6 more.
+@(private)
+parse_urange :: proc(text: string) -> (r: [2]rune, ok: bool) {
+	if len(text) < 3 || (text[0] != 'u' && text[0] != 'U') || text[1] != '+' do return
+	hex :: proc(s: string) -> (v: rune, n: int) {
+		for n < len(s) && n < 6 {
+			c := s[n]
+			switch c {
+			case '0' ..= '9': v = v << 4 | rune(c - '0')
+			case 'a' ..= 'f': v = v << 4 | rune(c - 'a' + 10)
+			case 'A' ..= 'F': v = v << 4 | rune(c - 'A' + 10)
+			case:             return
+			}
+			n += 1
+		}
+		return
+	}
+	rest := text[2:]
+	lo, n := hex(rest)
+	rest = rest[n:]
+	wild := 0
+	for wild < len(rest) && rest[wild] == '?' do wild += 1
+	switch {
+	case wild > 0:
+		if n + wild > 6 || wild < len(rest) do return
+		shift := uint(4 * wild)
+		r = {lo << shift, lo << shift | (1 << shift - 1)}
+	case n == 0:
+		return
+	case rest == "":
+		r = {lo, lo}
+	case rest[0] == '-':
+		hi, m := hex(rest[1:])
+		if m == 0 || m + 1 < len(rest) do return
+		r = {lo, hi}
+	case:
+		return
+	}
+	return r, r[0] <= r[1] && r[1] <= 0x10FFFF
 }

@@ -68,6 +68,12 @@ Shape_Opts :: struct {
 	rtl:        bool, // a right-to-left paragraph (direction: rtl)
 	vertical:   u8, // vertical text: 1 mixed orientation, 2 upright ('vert'; upright glyphs advance vertically)
 	v_unit:     f32, // vertical text: px per font unit (synthesized vertical advances round to whole px)
+	// The style's font-weight and font-stretch when a face it uses is of a
+	// composite (unicode-range pieces), whose other pieces are instanced at
+	// them (face_for_cluster); else 0 (so shapes of other weights that use
+	// the same faces share their cache entry).
+	weight:     u16,
+	stretch:    f32,
 }
 
 @(private)
@@ -81,6 +87,9 @@ shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 		fallbacks  = list_fallbacks(ui, s),
 		rtl        = s.text_dir == .Rtl,
 	}
+	composite := face.composite
+	for fb in o.fallbacks do if fb != 0 && ui.fonts.faces[fb - 1].composite do composite = true
+	if composite do o.weight, o.stretch = s.font_weight, s.font_stretch
 	if s.writing_mode == .Vertical_Rl || s.writing_mode == .Vertical_Lr {
 		switch s.text_orientation {
 		case .Mixed:    o.vertical = 1
@@ -329,7 +338,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	for g0 < len(text) {
 		g1 := g0 + 1
 		for g1 < len(text) && !bounds[g1] do g1 += 1
-		f := cluster_face(ui, face.index, fallbacks[:], text[g0:g1])
+		f := cluster_face(ui, face.index, fallbacks[:], text[g0:g1], opts.weight, opts.stretch)
 		lv := levels[g0] if levels != nil else 0
 		if run_face < 0 do run_face, run_level = f, lv
 		if f != run_face || lv != run_level {

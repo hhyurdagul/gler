@@ -33,7 +33,6 @@ System_Font :: struct {
 	color:   bool, // CBDT color bitmaps (emoji)
 	ranges:  [][2]rune, // covered codepoints, sorted
 	face:    int, // index in ui.fonts.faces; -1 until loaded (-2: failed)
-	bold:    int, // its bold face (a variable font's instance; else `face`), -1 until made
 }
 
 @(private)
@@ -64,9 +63,11 @@ list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
 	return
 }
 
-// Whether `face` has a glyph it can draw for `cp`.
+// Whether `face` has a glyph it can draw for `cp`, and is used for it (its
+// unicode-range has it).
 @(private)
 face_covers :: proc(face: ^Font_Face, cp: rune) -> bool {
+	if face.ranges != nil && !ranges_have(face.ranges, cp) do return false
 	g := face_glyph(face, cp)
 	if g == 0 do return false
 	if face.kind == .Color_Bitmap do return cbdt_has(&face.cbdt, g)
@@ -90,29 +91,39 @@ face_covers_cluster :: proc(face: ^Font_Face, cluster: string) -> bool {
 }
 
 // The face for grapheme `cluster` of text set in `primary` with list
-// fallbacks `fallbacks`; system faces are bold when `primary` is.
+// fallbacks `fallbacks` (each one's composite of unicode-range faces
+// included, at `weight` and `stretch`: face_for_cluster); system faces are
+// bold when `primary` is.
 @(private)
-cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string) -> int {
+cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string, weight: u16, stretch: f32) -> int {
 	cp, size := utf8.decode_rune_in_string(cluster)
 	if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) do return primary
 	emoji := emoji_presentation(cluster)
 	bold := ui.fonts.faces[primary].weight >= 600
 	if emoji {
 		// A color font the author put first (or listed) beats the system's.
-		if f := &ui.fonts.faces[primary]; f.kind == .Color_Bitmap && face_covers_cluster(f, cluster) do return primary
+		if f := face_for_cluster(ui, primary, cluster, true, weight, stretch); f >= 0 do return f
 		for fb in fallbacks {
 			if fb == 0 do break
-			if f := &ui.fonts.faces[fb - 1]; f.kind == .Color_Bitmap && face_covers_cluster(f, cluster) do return int(fb - 1)
+			if f := face_for_cluster(ui, int(fb - 1), cluster, true, weight, stretch); f >= 0 do return f
 		}
 		if f := system_fallback(ui, cp, true, bold, cluster if size < len(cluster) else ""); f >= 0 && ui.fonts.faces[f].kind == .Color_Bitmap do return f
 	}
-	if face_covers(&ui.fonts.faces[primary], cp) do return primary
+	if f := face_for_cluster(ui, primary, cluster, false, weight, stretch); f >= 0 do return f
 	for fb in fallbacks {
 		if fb == 0 do break
-		if face_covers(&ui.fonts.faces[fb - 1], cp) do return int(fb - 1)
+		if f := face_for_cluster(ui, int(fb - 1), cluster, false, weight, stretch); f >= 0 do return f
 	}
 	if f := system_fallback(ui, cp, emoji, bold); f >= 0 do return f
-	return primary // drawn as the primary face's missing glyph
+	// Drawn as a missing glyph: the first face's whose unicode-range takes
+	// the character (one that leaves it out may have a glyph for it).
+	admits :: proc(f: ^Font_Face, cp: rune) -> bool {return f.ranges == nil || ranges_have(f.ranges, cp)}
+	if admits(&ui.fonts.faces[primary], cp) do return primary
+	for fb in fallbacks {
+		if fb == 0 do break
+		if admits(&ui.fonts.faces[fb - 1], cp) do return int(fb - 1)
+	}
+	return primary
 }
 
 // Whether a grapheme shows as emoji by default: an emoji variation selector
@@ -174,31 +185,13 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool, sequence := "") ->
 			if sf.face == -1 do sf.face = load_system_face(ui, sf.path, sf.index)
 			if sf.face < 0 do continue
 			if face_covers(&f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(&f.faces[sf.face], sequence)) {
-				found = sf.face
-				if bold {
-					if sf.bold == -1 do sf.bold = bold_variant(ui, sf.face)
-					found = sf.bold
-				}
+				found = face_instance(ui, sf.face, 700, f.faces[sf.face].stretch) if bold else sf.face
 				break search
 			}
 		}
 	}
 	f.fallback[key] = i32(found)
 	return found
-}
-
-// A variable face's weight-700 instance (sharing its data), or the face
-// itself for other fonts.
-@(private)
-bold_variant :: proc(ui: ^UI, regular: int) -> int {
-	base := ui.fonts.faces[regular]
-	if (base.kind != .Cff && base.kind != .Variable) || base.coords == nil do return regular
-	v := base
-	v.owned, v.weight, v.shaper = false, 700, nil // shaper: made at first use
-	v.coords = variation_coords(base.data, base.start, 700, base.stretch, ui.allocator)
-	if index := register_face(ui, v); index >= 0 do return index
-	delete(v.coords, ui.allocator)
-	return regular
 }
 
 @(private)
@@ -228,7 +221,7 @@ list_system_fonts :: proc(ui: ^UI) {
 	for path in sys_font_files(context.temp_allocator) {
 		starts := system_font_starts(path)
 		for start, index in starts {
-			sf := System_Font{path = clone(path, ui.allocator), index = index, face = -1, bold = -1}
+			sf := System_Font{path = clone(path, ui.allocator), index = index, face = -1}
 			full_name := read_system_font(&sf, start, len(starts) > 1, ui.allocator)
 			// A collection's fonts differ in their names, not the file's.
 			sf.rank = font_file_rank(strings.concatenate({path, " ", full_name}, context.temp_allocator) if full_name != "" else path)

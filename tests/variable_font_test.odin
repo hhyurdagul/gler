@@ -1,5 +1,8 @@
 package skald_tests
 
+import "core:fmt"
+import "core:os"
+import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -229,6 +232,85 @@ text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-hei
 	testing.expect_value(t, bold.x1 - bold.x0, 50)
 	testing.expect_value(t, regular.x0 - int(rr.x), 25)
 	testing.expect_value(t, bold.x0 - int(rb.x), 20)
+}
+
+// An @font-face with a weight range serves every weight in it, a variable
+// font instanced at the asked weight (clamped to the range): 650 advances
+// 62.5 px at 100px, 900 and 1000 70, 300 and 400 60. Unicode-range pieces
+// of one family share the asked weight: the variable piece found for its
+// character after the static square of another piece is instanced at 900
+// too (60 + 70 px).
+@(test)
+variable_font_face_weight_range :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-weight-range.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
+	defer os.remove(path)
+	square := fmt.tprintf("%s/skald-%d-weight-range-square.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(square, synthetic_glyf_font(0xE001)), nil)
+	defer os.remove(square)
+	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: V; src: url(%s); font-weight: 400 900 }}
+@font-face {{ font-family: P; src: url(%s); font-weight: 900 400; unicode-range: U+E070 }}
+@font-face {{ font-family: P; src: url(%s); font-weight: 400 900; unicode-range: U+E001 }}
+#root {{ align-items: start }}
+text {{ font-family: V; font-size: 100px }}
+#w300 {{ font-weight: 300 }}
+#w400 {{ font-weight: 400 }}
+#w650 {{ font-weight: 650 }}
+#w900 {{ font-weight: 900 }}
+#w1000 {{ font-weight: 1000 }}
+#pieces {{ font-family: P; font-weight: 900 }}
+`, path, path, square))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\uE070", id = "w300"),
+		sk.text("\uE070", id = "w400"),
+		sk.text("\uE070", id = "w650"),
+		sk.text("\uE070", id = "w900"),
+		sk.text("\uE070", id = "w1000"),
+		sk.text("\uE001\uE070", id = "pieces"),
+	}))
+	sk.update(ui)
+	for want in ([?]struct {
+		id: string,
+		w:  f32,
+	}{{"w300", 60}, {"w400", 60}, {"w650", 62.5}, {"w900", 70}, {"w1000", 70}, {"pieces", 130}}) {
+		got := sk.rect(ui, sk.find(ui, want.id)).w
+		testing.expectf(t, got == want.w, "%s: %v px wide, want %v", want.id, got, want.w)
+	}
+}
+
+// Every weight and width of a variable face's ranges asked for (as
+// transitions ask) leaves room for fonts loaded later: instances are made
+// per 10 of weight, past the instances' share of faces a style gets the
+// nearest instance made, and a font added after 2,500 styles still loads
+// and draws.
+@(test)
+variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
+	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-instances.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
+	defer os.remove(path)
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`@font-face {{ font-family: V; src: url(%s); font-weight: 400 900; font-stretch: 75%% 125%% }} #root {{ align-items: start }} #t {{ font-family: V; font-size: 100px }}`, path))
+	root := sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
+	t_node := sk.find(ui, "t")
+	for s in ([?]int{100, 80, 90, 110, 120}) do for w in 400 ..= 900 {
+		sk.add_stylesheet(ui, "w.css", fmt.tprintf("#t {{ font-weight: %d; font-stretch: %d%% }}", w, s))
+		sk.update(ui)
+		got := sk.rect(ui, t_node).w
+		testing.expectf(t, got >= 50 && got <= 90, "weight %d, stretch %d%%: %v px wide", w, s, got)
+	}
+	testing.expect(t, sk.add_font(ui, "Square", synthetic_glyf_font(0xE001)))
+	sk.add_stylesheet(ui, "w.css", `#t { font-weight: 900 } #s { font-family: Square; font-size: 100px }`)
+	sk.add(ui, root, sk.text("\uE001", id = "s"))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, t_node).w, 70)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "s")).w, 60)
 }
 
 // The width axis moves P2 and the advance; P3, left out of the tuple, is
