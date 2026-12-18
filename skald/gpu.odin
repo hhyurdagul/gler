@@ -103,7 +103,7 @@ Gpu_Big_Image :: struct {
 @(private)
 Gpu_Frame :: struct {
 	instances:     [dynamic]Gpu_Instance,
-	data:          [dynamic][4]u32, // the instances' states (GPU_DATA_ROW texels to a row of the data texture)
+	data:          [dynamic][4]u32, // the instances' states and the gradients' stops (GPU_DATA_ROW texels to a row of the data texture)
 	ops:           [dynamic]Gpu_Op,
 	regions:       [dynamic][4]u32,
 	uploads:       [dynamic]Atlas_Upload,
@@ -152,9 +152,9 @@ Gpu_Instance :: struct {
 	radii:       [4]u32, // outer corner radii (tl, tr, br, bl), clamped; kinds 8, 9 (layer, filter): the window px of the corner of the texture read (`src`: x, y) and of the second one (`aux`, kind 8's backdrop: z, w)
 	inner:       [4]f32, // box: inner (padding) edge; glyph: atlas x, y
 	inner_radii: [4]u32, // box: inner radii; image, gradient, shadow: a rect's bits; kind 10 (mix): the window px of the corner of the texture read (x, y)
-	fill:        [4]f32, // premultiplied; glyph: text color
+	fill:        [4]f32, // premultiplied; glyph: text color; gradient: opacity (x)
 	stroke:      [4]f32, // premultiplied border color; kind 7: side styles (base 16), opacity
-	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: stop floats' bits; shadow: box radii
+	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: its stops in the data, their count, the first one's position and their span (bits); shadow: box radii
 	kind:        u32,
 	has_border:  u32,
 	state:       u32, // the texel of its Gpu_State in the frame's data
@@ -905,36 +905,28 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			})
 			if big != 0 do flush(ops, out, &run, big)
 		case Draw_Gradient:
-			// One instance per band between two stops: it keeps the pixels
-			// whose t falls in its band (the end bands reach past the ends
-			// unless the gradient repeats).
+			// One instance; its stops go to the frame's data: their colors,
+			// then their positions, four to a texel.
 			n := len(d.stops)
 			if n < 2 || d.opacity <= 0 || d.tile.w <= 0 || d.tile.h <= 0 do continue
+			texels := n + (n + 3) / 4
+			if len(fr.data) + texels > GPU_DATA_MAX do continue
 			first, period := d.stops[0].pos, d.stops[n - 1].pos - d.stops[0].pos
 			repeating := d.repeating && period > 1e-6
-			flags := (u32(1) if d.repeat.x else 0) | (2 if d.repeat.y else 0) | (4 if repeating else 0)
-			radii := raster.clamp_radii(d.radii, d.area.w, d.area.h)
-			for k in 0 ..< n - 1 {
-				a, b := d.stops[k], d.stops[k + 1]
-				// The end bands reach past the stops; of a repeating gradient
-				// they keep what rounding leaves of the wrapped t outside
-				// the span (the CPU takes the first or last color there).
-				band := flags
-				if k == 0 do band |= 8
-				if k == n - 2 do band |= 16
-				if b.pos <= a.pos && band & 24 == 0 do continue // a hard stop: no band
-				append(out, Gpu_Instance {
-					rect = {d.area.x, d.area.y, d.area.w, d.area.h},
-					radii = pack_radii(radii),
-					inner = d.geom,
-					inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
-					fill = a.color * d.opacity,
-					stroke = b.color * d.opacity,
-					kind = GPU_KIND_GRADIENT + u32(d.kind),
-					has_border = band,
-					params = float_bits({a.pos, b.pos, first, period}),
-				})
-			}
+			at := len(fr.data)
+			for s in d.stops do append(&fr.data, float_bits(s.color))
+			resize(&fr.data, at + texels)
+			for s, k in d.stops do fr.data[at + n + k / 4][k % 4] = transmute(u32)s.pos
+			append(out, Gpu_Instance {
+				rect = {d.area.x, d.area.y, d.area.w, d.area.h},
+				radii = pack_radii(raster.clamp_radii(d.radii, d.area.w, d.area.h)),
+				inner = d.geom,
+				inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
+				fill = {d.opacity, 0, 0, 0},
+				kind = GPU_KIND_GRADIENT + u32(d.kind),
+				has_border = (u32(1) if d.repeat.x else 0) | (2 if d.repeat.y else 0) | (4 if repeating else 0),
+				params = {u32(at), u32(n), transmute(u32)first, transmute(u32)period},
+			})
 		case Draw_Shadow:
 			if d.opacity <= 0 || d.color[3] == 0 do continue
 			area := d.box

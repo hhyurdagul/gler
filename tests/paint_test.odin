@@ -362,6 +362,23 @@ conic_gradient_center_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
 	same_on_gpu(t, ui, "conic gradient center")
 }
 
+// Gradients of more stops than one texel of the GPU's data holds positions
+// for (four), with hard stops, transparency, a repeating one and two on one
+// box, draw the same on both renderers.
+@(test)
+gradients_of_many_stops_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #fff }
+#root { padding: 4px; gap: 4px; align-items: flex-start }
+#a { width: 150px; height: 30px; background: linear-gradient(90deg, red, orange 15%, yellow 30% 40%, green 40%, transparent 55%, blue 70%, indigo 85%, violet) }
+#b { width: 60px; height: 60px; border-radius: 12px; background: repeating-radial-gradient(circle, #e33 0 3px, #33e 3px 6px, #3a3 6px 9px, #fe3 9px 12px, #e33 12px 15px, #333 15px 18px) }
+#c { width: 90px; height: 40px; background: linear-gradient(45deg, rgba(255, 0, 0, 0.5), #00f 20%, #0f0 40%, #ff0 60%, #0ff 80%, #f0f), conic-gradient(red, lime, blue, red) }
+`, {170, 180})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
+	same_on_gpu(t, ui, "gradients of many stops")
+}
+
 // Corner radii past what a half float holds (65504) do not turn a box to
 // nothing: a box 140000px square with the largest radius, seen through its
 // left edge's middle, is its fill.

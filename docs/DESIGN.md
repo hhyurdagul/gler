@@ -1330,9 +1330,10 @@ size. Outlines are border-only rects painted after the node's children.
   no image had before, so `add_image` replacing an image's pixels in place
   changes it, and the GPU's atlas, which keeps images by address and
   version, never takes new pixels at a freed address for old ones). The CPU evaluates t and the stops per pixel
-  (`raster.fill_gradient`); the GPU draws one instance per band between
-  two stops (kinds 4–6), each keeping the pixels whose t falls in its band,
-  which is the same piecewise-linear function. `Draw_Image.src` draws part
+  (`raster.fill_gradient`); so does the GPU (kinds 4–6), one instance
+  per gradient whose stops are in the frame's data texture (their colors,
+  then their positions four to a texel), looked up as `raster.gradient_color`
+  does. `Draw_Image.src` draws part
   of an image, sampled within it (GPU: in `params`).
 - Border images (`border_image.odin`): each of the nine slices becomes, per
   tile, a `Draw_Image` of that `src` over the tile, or a `Draw_Gradient`

@@ -13,7 +13,7 @@ struct Globals {
 @group(0) @binding(1) var atlas: texture_2d<f32>;
 @group(0) @binding(2) var images: texture_2d<f32>; // premultiplied RGBA
 @group(0) @binding(3) var image_sampler: sampler;
-@group(0) @binding(4) var data: texture_2d<u32>; // the frame's data: the instances' states (gpu.odin Gpu_Frame.data)
+@group(0) @binding(4) var data: texture_2d<u32>; // the frame's data: states, gradient stops (gpu.odin Gpu_Frame.data)
 @group(1) @binding(0) var layer: texture_2d<f32>; // a group's pixels (kind 8), premultiplied
 @group(1) @binding(1) var backdrop: texture_2d<f32>; // a copy of what is under it
 
@@ -25,7 +25,7 @@ struct In {
 	@location(3) inner_radii: vec4u, // or a rect's float bits
 	@location(4) fill: vec4f,
 	@location(5) stroke: vec4f,
-	@location(6) params: vec4u, // kind 7: side colors; gradient: float bits; shadow: box radii
+	@location(6) params: vec4u, // kind 7: side colors; gradient: its stops; shadow: box radii
 	@location(7) kind: u32,
 	@location(8) has_border: u32,
 	@location(9) state: u32, // the first texel of its state in `data` (gpu.odin gpu_state)
@@ -511,6 +511,25 @@ fn edge_float(origin: vec2i, i: i32) -> f32 {
 	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
+// The color at t of the `n` gradient stops at texel `at` of the data (their
+// colors, then their positions four to a texel), as raster.gradient_color
+// (t already wrapped): clamped at the ends, interpolated between.
+fn gradient_color(at: u32, n: u32, t: f32) -> vec4f {
+	var prev = bitcast<f32>(data_at(at + n).x);
+	if (t < prev) {
+		return bitcast<vec4f>(data_at(at));
+	}
+	for (var i = 1u; i < n; i++) {
+		let pos = bitcast<f32>(data_at(at + n + i / 4u)[i % 4u]);
+		if (t < pos) {
+			let a = bitcast<vec4f>(data_at(at + i - 1u));
+			return a + (bitcast<vec4f>(data_at(at + i)) - a) * ((t - prev) / (pos - prev));
+		}
+		prev = pos;
+	}
+	return bitcast<vec4f>(data_at(at + n - 1u));
+}
+
 // How far past a repeating pattern's mask its tile box reaches, in local
 // units (one px where k px span a unit; raster.tile_reach).
 fn tile_reach(k: f32) -> f32 {
@@ -720,13 +739,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
 	}
 	if (kind >= 4u && kind <= 6u) {
-		// Gradient band (see raster.fill_gradient): rect/radii = painting
-		// area, inner = geometry, inner_radii = tile, fill and stroke = the
-		// band's two stop colors, params = their positions, then the first
-		// stop and the stops' span; has_border bits: repeat x, repeat y,
-		// repeating, reach below, reach above.
+		// Gradient (see raster.fill_gradient): rect/radii = painting area,
+		// inner = geometry, inner_radii = tile, fill.x = opacity, params =
+		// where its stops are in the data and how many, the first stop's
+		// position and the stops' span; has_border bits: repeat x, repeat y,
+		// repeating.
 		let tile = bitcast<vec4f>(f.inner_radii);
-		let params = bitcast<vec4f>(f.params);
 		var tb = tile;
 		var q = lp - tile.xy;
 		let e = tile_reach(k);
@@ -755,23 +773,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			t = turn - floor(turn);
 		}
 		if ((hb & 4u) != 0u) {
-			let first = params.z;
-			let period = params.w;
+			let first = bitcast<f32>(f.params.z);
+			let period = bitcast<f32>(f.params.w);
 			t = first + (t - first) - floor((t - first) / period) * period;
 		}
-		let below = (hb & 8u) != 0u;
-		let above = (hb & 16u) != 0u;
-		if ((!below && t < params.x) || (!above && t >= params.y)) {
-			discard;
-		}
-		var c: vec4f;
-		if (params.y > params.x) {
-			c = mix(f.fill, f.stroke, clamp((t - params.x) / (params.y - params.x), 0.0, 1.0));
-		} else {
-			c = select(f.stroke, f.fill, t < params.x);
-		}
 		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4u(0u), lp, k);
-		return c * cov * mask;
+		return gradient_color(f.params.x, f.params.y, t) * f.fill.x * cov * mask;
 	}
 	if (kind == 3u) {
 		// Shadow: inner = the shape (radii), inner_radii = the box's bits (its

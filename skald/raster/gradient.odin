@@ -3,7 +3,7 @@ package skald_raster
 import "core:math"
 
 // Gradients (CSS background images). The GPU shader computes the same t
-// and colors (it draws one band between two stops per instance).
+// and colors (one quad per gradient, its stops in the frame's data).
 
 Gradient_Kind :: enum u8 {
 	Linear,
