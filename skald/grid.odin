@@ -97,9 +97,9 @@ new_grid_list :: proc(ui: ^UI, l: Grid_List) -> Grid_Ref {
 	if ui.grid_lists == nil do ui.grid_lists = make([dynamic]Grid_List, ui.allocator)
 	// A value that uses var() is parsed again on every restyle: reuse an
 	// equal list instead of growing the UI's storage each time.
-	for old, k in ui.grid_lists {
-		if same_grid_list(old, l) do return Grid_Ref(k + 1)
-	}
+	l := l
+	h := content_hash(&l)
+	if k, found := list_find(&ui.pools.lists.grid, h, ui.grid_lists[:], l, same_grid_list); found do return Grid_Ref(k + 1)
 	clone_names :: proc(ui: ^UI, n: [][]string) -> [][]string {
 		out := make([][]string, len(n), ui.allocator)
 		for names, k in n {
@@ -116,6 +116,7 @@ new_grid_list :: proc(ui: ^UI, l: Grid_List) -> Grid_Ref {
 	c.areas = clone_slice(l.areas, ui.allocator)
 	for &a in c.areas do a.name = clone(a.name, ui.allocator)
 	append(&ui.grid_lists, c)
+	list_note(&ui.pools.lists.grid, h, len(ui.grid_lists) - 1, ui.allocator)
 	return Grid_Ref(len(ui.grid_lists))
 }
 

@@ -117,18 +117,37 @@ Bg_List :: struct {
 
 // --- Lists ---
 
+// The list of one longhand (one of `list`'s fields, `initial_box` the
+// initial value of a box list); 0 for its initial value (one layer), so
+// `background: #fff` leaves a style's lists as they start.
 @(private)
-new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
+new_bg_list :: proc(ui: ^UI, list: Bg_List, initial_box := Bg_Box.Border_Box) -> Bg_Ref {
+	if len(list.images) + len(list.sizes) + len(list.positions) + len(list.repeats) + len(list.boxes) + len(list.attachments) + len(list.modes) == 1 {
+		switch {
+		case len(list.images) == 1:
+			im := list.images[0]
+			if im.kind == .None && !im.repeating && im.url == "" && im.angle == 0 && im.corner == {} && !im.circle && im.extent == {} && im.radii == {} && im.at == {} && len(im.stops) == 0 do return 0
+		case len(list.sizes) == 1:       if list.sizes[0] == {} do return 0
+		case len(list.positions) == 1:   if list.positions[0] == {} do return 0
+		case len(list.repeats) == 1:     if list.repeats[0] == {} do return 0
+		case len(list.boxes) == 1:       if list.boxes[0] == initial_box do return 0
+		case len(list.attachments) == 1: if list.attachments[0] == .Scroll do return 0
+		case len(list.modes) == 1:       if list.modes[0] == 0 do return 0
+		}
+	}
 	if ui.bg_lists == nil do ui.bg_lists = make([dynamic]Bg_List, ui.allocator)
 	// A value that uses var() is parsed again on every restyle: reuse an
 	// equal list instead of growing the UI's storage each time.
-	for l, k in ui.bg_lists {
-		if same_slice(l.sizes, list.sizes) && same_slice(l.positions, list.positions) && same_slice(l.repeats, list.repeats) &&
-		   same_slice(l.boxes, list.boxes) && same_slice(l.attachments, list.attachments) && same_slice(l.modes, list.modes) &&
-		   same_images(l.images, list.images) {
-			return Bg_Ref(k + 1)
-		}
+	list := list
+	h := content_hash(&list)
+	same :: proc(l, list: Bg_List) -> bool {
+		return(
+			same_slice(l.sizes, list.sizes) && same_slice(l.positions, list.positions) && same_slice(l.repeats, list.repeats) &&
+			same_slice(l.boxes, list.boxes) && same_slice(l.attachments, list.attachments) && same_slice(l.modes, list.modes) &&
+			same_images(l.images, list.images) \
+		)
 	}
+	if k, found := list_find(&ui.pools.lists.bg, h, ui.bg_lists[:], list, same); found do return Bg_Ref(k + 1)
 	l := Bg_List {
 		images      = clone_slice(list.images, ui.allocator),
 		sizes       = clone_slice(list.sizes, ui.allocator),
@@ -143,6 +162,7 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List) -> Bg_Ref {
 		im.stops = clone_slice(im.stops, ui.allocator)
 	}
 	append(&ui.bg_lists, l)
+	list_note(&ui.pools.lists.bg, h, len(ui.bg_lists) - 1, ui.allocator)
 	return Bg_Ref(len(ui.bg_lists))
 }
 
@@ -301,7 +321,7 @@ parse_background :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 	case "background-size":       append(out, Prop_Value{.Background_Size, new_bg_list(ui, {sizes = list.sizes[:]})})
 	case "background-position":   append(out, Prop_Value{.Background_Position, new_bg_list(ui, {positions = list.positions[:]})})
 	case "background-repeat":     append(out, Prop_Value{.Background_Repeat, new_bg_list(ui, {repeats = list.repeats[:]})})
-	case "background-origin":     append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]})})
+	case "background-origin":     append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]}, .Padding_Box)})
 	case "background-clip":       append(out, Prop_Value{.Background_Clip, new_bg_list(ui, {boxes = list.clips[:]})})
 	case "background-attachment": append(out, Prop_Value{.Background_Attachment, new_bg_list(ui, {attachments = list.attachments[:]})})
 	case "background":
@@ -310,7 +330,7 @@ parse_background :: proc(ui: ^UI, name: string, comps: []Component, out: ^[dynam
 		append(out, Prop_Value{.Background_Size, new_bg_list(ui, {sizes = list.sizes[:]})})
 		append(out, Prop_Value{.Background_Position, new_bg_list(ui, {positions = list.positions[:]})})
 		append(out, Prop_Value{.Background_Repeat, new_bg_list(ui, {repeats = list.repeats[:]})})
-		append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]})})
+		append(out, Prop_Value{.Background_Origin, new_bg_list(ui, {boxes = list.origins[:]}, .Padding_Box)})
 		append(out, Prop_Value{.Background_Clip, new_bg_list(ui, {boxes = list.clips[:]})})
 		append(out, Prop_Value{.Background_Attachment, new_bg_list(ui, {attachments = list.attachments[:]})})
 	}

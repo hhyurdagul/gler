@@ -520,15 +520,15 @@ parse_font_feature_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]
 		list.values[list.count] = value
 		list.count += 1
 	}
-	ref := Feature_Ref(0)
-	for l, k in ui.fonts.feature_lists do if l == list {
-		ref = Feature_Ref(k)
-		break
-	}
-	if ref == 0 && len(ui.fonts.feature_lists) < 65536 {
+	h := content_hash(&list)
+	same :: proc(a, b: Feature_List) -> bool {return a == b}
+	k, found := list_find(&ui.pools.lists.features, h, ui.fonts.feature_lists[:], list, same)
+	if !found && len(ui.fonts.feature_lists) < 65536 {
 		append(&ui.fonts.feature_lists, list)
-		ref = Feature_Ref(len(ui.fonts.feature_lists) - 1)
+		k, found = len(ui.fonts.feature_lists) - 1, true
+		list_note(&ui.pools.lists.features, h, k, ui.allocator)
 	}
+	ref := Feature_Ref(k if found else 0)
 	append(out, Prop_Value{.Font_Feature_Settings, ref})
 	return ""
 }

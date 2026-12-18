@@ -67,13 +67,15 @@ parse_cursor :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 		}
 	}
 	if ui.cursor_lists == nil do ui.cursor_lists = make([dynamic][]Cursor_Image, ui.allocator)
-	k, found := find_list(ui.cursor_lists[:], images)
+	h := content_hash(&images)
+	k, found := list_find(&ui.pools.lists.cursor, h, ui.cursor_lists[:], images, same_slice)
 	if !found {
 		if len(ui.cursor_lists) >= 65535 do return "too many 'cursor' image lists"
 		list := make([]Cursor_Image, len(images), ui.allocator)
 		for im, j in images do list[j] = Cursor_Image{clone(im.src, ui.allocator), im.hotspot}
 		append(&ui.cursor_lists, list)
 		k = len(ui.cursor_lists) - 1
+		list_note(&ui.pools.lists.cursor, h, k, ui.allocator)
 	}
 	append(out, Prop_Value{.Cursor, Cursor_Value{Cursor(kw.(Keyword)), Cursor_Ref(k + 1)}})
 	return ""

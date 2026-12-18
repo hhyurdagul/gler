@@ -191,7 +191,10 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 	if len(items) == 0 do return "'content' needs a value"
 	g := &ui.generated
 	if len(g.contents) == 0 do append(&g.contents, nil)
-	ref, found := find_list(g.contents[1:], items[:])
+	list := items[:]
+	h := content_hash(&list)
+	ref, found := list_find(&ui.pools.lists.contents, h, g.contents[1:], list, same_slice) // [0]: the initial value
+	ref += 1
 	if !found {
 		if len(g.contents) >= 65536 do return "too many 'content' values"
 		owned := make([]Content_Item, len(items), ui.allocator)
@@ -200,21 +203,11 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 			g.ordered ||= it.kind != .String && it.kind != .Url && it.kind != .Attr
 		}
 		append(&g.contents, owned)
+		ref = len(g.contents) - 1
+		list_note(&ui.pools.lists.contents, h, ref - 1, ui.allocator)
 	}
-	append(out, Prop_Value{.Content, Content_Ref(ref + 1 if found else len(g.contents) - 1)})
+	append(out, Prop_Value{.Content, Content_Ref(ref)})
 	return ""
-}
-
-// The index in `lists` of one equal to `items` item by item. A value is
-// parsed again on every restyle when it uses var(): it reuses its list.
-@(private)
-find_list :: proc(lists: [][]$T, items: []T) -> (int, bool) {
-	outer: for l, k in lists {
-		if len(l) != len(items) do continue
-		for x, j in l do if x != items[j] do continue outer
-		return k, true
-	}
-	return 0, false
 }
 
 // counter-reset / counter-set (`default` 0) and counter-increment (1):
@@ -240,14 +233,19 @@ parse_counters :: proc(ui: ^UI, prop: Prop, name: string, comps: []Component, de
 	}
 	g := &ui.generated
 	if len(g.counters) == 0 do append(&g.counters, nil)
-	ref, found := find_list(g.counters[1:], entries[:])
+	list := entries[:]
+	h := content_hash(&list)
+	ref, found := list_find(&ui.pools.lists.counters, h, g.counters[1:], list, same_slice) // [0]: the initial value
+	ref += 1
 	if !found {
 		if len(g.counters) >= 65536 do return "too many counter values"
 		owned := make([]Counter_Entry, len(entries), ui.allocator)
 		for e, k in entries do owned[k] = {strings.clone(e.name, ui.allocator), e.value}
 		append(&g.counters, owned)
+		ref = len(g.counters) - 1
+		list_note(&ui.pools.lists.counters, h, ref - 1, ui.allocator)
 	}
-	append(out, Prop_Value{prop, Counter_Ref(ref + 1 if found else len(g.counters) - 1)})
+	append(out, Prop_Value{prop, Counter_Ref(ref)})
 	return ""
 }
 
@@ -267,14 +265,18 @@ parse_quotes :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 	for &s, k in items do s = comps[k].tok.text
 	g := &ui.generated
 	if len(g.quotes) == 0 do append(&g.quotes, nil)
-	ref, found := find_list(g.quotes[1:], items)
+	h := content_hash(&items)
+	ref, found := list_find(&ui.pools.lists.quotes, h, g.quotes[1:], items, same_slice) // [0]: the initial value
+	ref += 1
 	if !found {
 		if len(g.quotes) >= 65536 do return "too many 'quotes' values"
 		owned := make([]string, len(items), ui.allocator)
 		for &s, k in owned do s = strings.clone(items[k], ui.allocator)
 		append(&g.quotes, owned)
+		ref = len(g.quotes) - 1
+		list_note(&ui.pools.lists.quotes, h, ref - 1, ui.allocator)
 	}
-	append(out, Prop_Value{.Quotes, Quotes_Ref(ref + 1 if found else len(g.quotes) - 1)})
+	append(out, Prop_Value{.Quotes, Quotes_Ref(ref)})
 	return ""
 }
 

@@ -84,17 +84,17 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 	}
 	// A value that uses var() is parsed again on every restyle: reuse an
 	// equal shape instead of growing the UI's storage each time.
-	for old, k in ui.clip_shapes {
-		if same_clip_shape(old, sh) {
-			append(out, Prop_Value{.Clip_Path, Clip_Ref(k + 1)})
-			return ""
-		}
+	h := content_hash(&sh)
+	if k, found := list_find(&ui.pools.lists.clip, h, ui.clip_shapes[:], sh, same_clip_shape); found {
+		append(out, Prop_Value{.Clip_Path, Clip_Ref(k + 1)})
+		return ""
 	}
 	owned := sh
 	owned.points = clone_slice(sh.points, ui.allocator)
 	owned.edges = clone_slice(sh.edges, ui.allocator)
 	if ui.clip_shapes == nil do ui.clip_shapes = make([dynamic]Clip_Shape, ui.allocator)
 	append(&ui.clip_shapes, owned)
+	list_note(&ui.pools.lists.clip, h, len(ui.clip_shapes) - 1, ui.allocator)
 	append(out, Prop_Value{.Clip_Path, Clip_Ref(len(ui.clip_shapes))})
 	return ""
 }

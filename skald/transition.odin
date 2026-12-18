@@ -175,16 +175,34 @@ anim_timings :: proc(ui: ^UI, ref: Anim_Ref) -> []Timing {
 
 @(private)
 new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
+	// The initial value is 0 (each longhand fills one of the lists):
+	// `transition: none` leaves a style's durations and delays at 0, which
+	// transition_apply skips at once.
+	if len(list.props) + len(list.times) + len(list.timings) + len(list.names) + len(list.counts) + len(list.directions) + len(list.fills) + len(list.states) == 1 {
+		switch {
+		case len(list.props) == 1:      if list.props[0] == prop_all() do return 0
+		case len(list.times) == 1:      if list.times[0] == 0 do return 0
+		case len(list.timings) == 1:    if list.timings[0] == EASE do return 0
+		case len(list.names) == 1:      if list.names[0] == "" do return 0
+		case len(list.counts) == 1:     if list.counts[0] == 1 do return 0
+		case len(list.directions) == 1: if list.directions[0] == .Normal do return 0
+		case len(list.fills) == 1:      if list.fills[0] == .None do return 0
+		case len(list.states) == 1:     if list.states[0] == .Running do return 0
+		}
+	}
 	if ui.anim_lists == nil do ui.anim_lists = make([dynamic]Anim_List, ui.allocator)
 	// A value that uses var() is parsed again on every restyle: reuse an
 	// equal list instead of growing the UI's storage each time.
-	for l, k in ui.anim_lists {
-		if same_slice(l.props, list.props) && same_slice(l.times, list.times) && same_slice(l.timings, list.timings) &&
-		   same_slice(l.names, list.names) && same_slice(l.counts, list.counts) && same_slice(l.directions, list.directions) &&
-		   same_slice(l.fills, list.fills) && same_slice(l.states, list.states) {
-			return Anim_Ref(k + 1)
-		}
+	list := list
+	h := content_hash(&list)
+	same :: proc(l, list: Anim_List) -> bool {
+		return(
+			same_slice(l.props, list.props) && same_slice(l.times, list.times) && same_slice(l.timings, list.timings) &&
+			same_slice(l.names, list.names) && same_slice(l.counts, list.counts) && same_slice(l.directions, list.directions) &&
+			same_slice(l.fills, list.fills) && same_slice(l.states, list.states) \
+		)
 	}
+	if k, found := list_find(&ui.pools.lists.anim, h, ui.anim_lists[:], list, same); found do return Anim_Ref(k + 1)
 	l := Anim_List {
 		props      = clone_slice(list.props, ui.allocator),
 		times      = clone_slice(list.times, ui.allocator),
@@ -197,6 +215,7 @@ new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
 	}
 	for &n in l.names do n = clone(n, ui.allocator) // names outlive their sheet
 	append(&ui.anim_lists, l)
+	list_note(&ui.pools.lists.anim, h, len(ui.anim_lists) - 1, ui.allocator)
 	return Anim_Ref(len(ui.anim_lists))
 }
 

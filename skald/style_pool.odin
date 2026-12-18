@@ -1,6 +1,7 @@
 package skald
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:mem"
 import raster "raster"
 
@@ -114,7 +115,23 @@ Style_Pools :: struct {
 	decorations:   Pool(Decoration_List),
 	radii:         Pool([4]Length_Pair),
 	positions:     Pool([2]Bg_Offset),
+	lists:         List_Indexes,
 }
+
+// Where the value lists parsing interns are (backgrounds and masks,
+// transitions and animations, grid templates, clip-path shapes, cursor
+// images, generated content, font features): `List_Index`.
+@(private)
+List_Indexes :: struct {
+	bg, anim, grid, clip, cursor, contents, counters, quotes, features: List_Index,
+}
+
+// The interned lists of one kind by a hash of their contents
+// (`content_hash`), so a list is compared only with those that hash alike:
+// a hash maps to the first list that had it. Another one with a hash
+// already taken (a collision) is found by comparing every list.
+@(private)
+List_Index :: map[u64]u32
 
 @(private)
 TRANSFORM_INITIAL :: Transform {
@@ -144,6 +161,67 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.decorations, ui.allocator)
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
+	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features}) do delete(x^)
+	p.lists = {}
+}
+
+// The index in `lists` of one `same` as `v`, whose `content_hash` is `h`.
+@(private)
+list_find :: proc(x: ^List_Index, h: u64, lists: []$T, v: T, same: proc(a, b: T) -> bool) -> (int, bool) {
+	k, hit := x[h]
+	if !hit do return 0, false // equal lists hash alike
+	if same(lists[k], v) do return int(k), true
+	for l, j in lists do if same(l, v) do return j, true
+	return 0, false
+}
+
+// Notes that list `k`'s contents hash to `h`.
+@(private)
+list_note :: proc(x: ^List_Index, h: u64, k: int, allocator: mem.Allocator) {
+	if x^ == nil do x^ = make(List_Index, allocator)
+	if h not_in x do x[h] = u32(k)
+}
+
+// A hash of `v`'s contents: what its slices and strings hold, not where;
+// the fields of a struct, not the padding between them. Equal values (as
+// the lists compare them) hash alike, +0 and -0 too.
+@(private)
+content_hash :: proc(v: ^$T) -> u64 {
+	h: u64 = 0xcbf29ce484222325
+	hash_value(&h, v, type_info_of(T))
+	return h
+}
+
+@(private)
+hash_value :: proc(h: ^u64, p: rawptr, ti: ^runtime.Type_Info) {
+	mix :: #force_inline proc(h: ^u64, b: []byte) {
+		for c in b do h^ = (h^ ~ u64(c)) * 0x100000001b3
+	}
+	#partial switch v in ti.variant {
+	case ^runtime.Type_Info_Named:
+		hash_value(h, p, v.base)
+	case ^runtime.Type_Info_Float:
+		zero := ti.size == 4 && (^f32)(p)^ == 0 || ti.size == 8 && (^f64)(p)^ == 0
+		if !zero do mix(h, ([^]byte)(p)[:ti.size])
+		mix(h, {0xff})
+	case ^runtime.Type_Info_Integer, ^runtime.Type_Info_Boolean, ^runtime.Type_Info_Enum, ^runtime.Type_Info_Rune, ^runtime.Type_Info_Bit_Set:
+		mix(h, ([^]byte)(p)[:ti.size])
+	case ^runtime.Type_Info_String:
+		s := (^string)(p)^
+		mix(h, transmute([]byte)s)
+		mix(h, {0xff})
+	case ^runtime.Type_Info_Array:
+		for k in 0 ..< v.count do hash_value(h, rawptr(uintptr(p) + uintptr(k * v.elem_size)), v.elem)
+	case ^runtime.Type_Info_Slice:
+		s := (^runtime.Raw_Slice)(p)^
+		n := s.len
+		mix(h, ([^]byte)(&n)[:size_of(n)])
+		for k in 0 ..< s.len do hash_value(h, rawptr(uintptr(s.data) + uintptr(k * v.elem_size)), v.elem)
+	case ^runtime.Type_Info_Struct:
+		for k in 0 ..< v.field_count do hash_value(h, rawptr(uintptr(p) + v.offsets[k]), v.types[k])
+	case:
+		panic("content_hash: a type lists do not hold")
+	}
 }
 
 @(private)
