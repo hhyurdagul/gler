@@ -290,11 +290,11 @@ iteration_count :: proc(c: Component, name: string) -> (f32, string) {
 // Compiles a sheet's @keyframes blocks; errors go to `errors`.
 @(private)
 compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error, alloc := context.allocator) -> []Compiled_Keyframes {
-	out := make([dynamic]Compiled_Keyframes, alloc)
+	out := make([dynamic]Compiled_Keyframes, context.temp_allocator)
 	for &k in sheet.parsed.keyframes {
-		frames := make([dynamic]Compiled_Frame, alloc)
+		frames := make([dynamic]Compiled_Frame, context.temp_allocator)
 		for &f in k.frames {
-			values := make([dynamic]Prop_Value, alloc)
+			values := make([dynamic]Prop_Value, context.temp_allocator)
 			timing := EASE
 			has_timing := false
 			for &d in f.decls {
@@ -323,17 +323,18 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 					if err := parse_declaration(ui, d.name, d.value, &values); err != "" do fail(errors, sheet, &d, err, alloc)
 				}
 			}
-			for off in f.offsets do append(&frames, Compiled_Frame{offset = off, values = values[:], timing = timing, has_timing = has_timing})
+			kept := clone_values(values[:], alloc)
+			for off in f.offsets do append(&frames, Compiled_Frame{offset = off, values = kept, timing = timing, has_timing = has_timing})
 		}
 		sort_by(frames[:], proc(a, b: Compiled_Frame) -> bool { return a.offset < b.offset })
-		ck := Compiled_Keyframes{name = k.name, frames = frames[:]}
+		ck := Compiled_Keyframes{name = k.name, frames = slice.clone(frames[:], alloc)}
 		for f in ck.frames do for pv in f.values {
 			prop_incl(&ck.props, pv.prop)
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && !slice.contains(INHERITED[:], pv.prop) do ck.inherits = true
 		}
 		append(&out, ck)
 	}
-	return out[:]
+	return slice.clone(out[:], alloc)
 }
 
 // The @keyframes block named `name`: the last one defined wins.

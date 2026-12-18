@@ -44,8 +44,16 @@ Error :: struct {
 }
 
 // Splits `src` into tokens. Comments are dropped. The final token is always EOF.
-// Token strings are slices of `src`.
+// Token strings are slices of `src`, or copies on `allocator` (unescaped
+// strings, lowercased units and function names).
 tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allocator) -> [dynamic]Token {
+	return tokenize_into(src, errors, allocator, allocator)
+}
+
+// `tokenize` with the token array on `allocator` and the strings copied
+// on `texts`.
+@(private)
+tokenize_into :: proc(src: string, errors: ^[dynamic]Error, allocator, texts: mem.Allocator) -> [dynamic]Token {
 	toks := make([dynamic]Token, 0, len(src) / 3 + 1, allocator)
 	i := 0
 	line: i32 = 1
@@ -105,9 +113,9 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 			newline_scan(src, start, i, &line, &line_start) // an escaped newline stays inside the string
 			if i >= len(src) || src[i] != c {
 				append(errors, Error{tok.line, tok.col, "unclosed string"})
-				tok.text = unescape_string(src[start + 1:min(i, len(src))], allocator)
+				tok.text = unescape_string(src[start + 1:min(i, len(src))], texts)
 			} else {
-				tok.text = unescape_string(src[start + 1:i], allocator)
+				tok.text = unescape_string(src[start + 1:i], texts)
 				i += 1
 			}
 			tok.kind = .String
@@ -136,7 +144,7 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 				unit_start := i
 				for i < len(src) && is_name_char(src[i]) do i += 1
 				tok.kind = .Dimension
-				tok.unit = ascii_lower(src[unit_start:i], allocator) // units are case-insensitive
+				tok.unit = ascii_lower(src[unit_start:i], texts) // units are case-insensitive
 			} else {
 				tok.kind = .Number
 			}
@@ -159,7 +167,7 @@ tokenize :: proc(src: string, errors: ^[dynamic]Error, allocator := context.allo
 			if peek(src, i) == '(' {
 				i += 1
 				tok.kind = .Function
-				tok.text = ascii_lower(tok.text, allocator) // function names are case-insensitive
+				tok.text = ascii_lower(tok.text, texts) // function names are case-insensitive
 				// url( without a quote: the address up to ')' is one token (CSS).
 				if len(tok.text) == 3 && (tok.text[0] | 32) == 'u' && (tok.text[1] | 32) == 'r' && (tok.text[2] | 32) == 'l' {
 					j := i

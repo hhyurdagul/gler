@@ -285,10 +285,11 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	}
 	append(&errors, ..font_errors[:])
 
-	rules := make([dynamic]Compiled_Rule, alloc)
+	// Lists grow on the temp allocator; the sheet keeps them at their length.
+	rules := make([dynamic]Compiled_Rule, context.temp_allocator)
 	decl_order: u32
 	rule_loop: for &r in parsed.rules {
-		media := make([dynamic]^css.Condition, alloc)
+		media := make([dynamic]^css.Condition, context.temp_allocator)
 		for c in r.conditions {
 			if c.media {
 				if c not_in checked {
@@ -300,7 +301,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			}
 			if !checked[c] do continue rule_loop
 		}
-		sels := make([dynamic]css.Selector, alloc)
+		sels := make([dynamic]css.Selector, context.temp_allocator)
 		elements: css.Pseudo_Elements
 		for sel in r.selectors {
 			if c, bad := unknown_kind(sel); bad {
@@ -313,7 +314,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 		}
 		if len(sels) == 0 do continue
 
-		decls := make([dynamic]Compiled_Decl, alloc)
+		decls := make([dynamic]Compiled_Decl, context.temp_allocator)
 		for &d in r.decls {
 			cd := Compiled_Decl{decl = &d}
 			if strings.has_prefix(d.name, "--") {
@@ -326,21 +327,22 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 				}
 				cd.has_var = true
 			} else {
-				values := make([dynamic]Prop_Value, alloc)
+				values := make([dynamic]Prop_Value, context.temp_allocator)
 				if err := parse_declaration(ui, d.name, d.value, &values); err != "" {
 					append(&errors, Style_Error{sheet.name, d.line, d.col, strings.clone(err, alloc)})
 					continue
 				}
-				cd.values = values[:]
+				cd.values = clone_values(values[:], alloc)
 			}
 			append(&decls, cd)
 		}
-		append(&rules, Compiled_Rule{selectors = sels[:], decls = decls[:], elements = elements, media = media[:], active = len(media) == 0, order = decl_order})
+		append(&rules, Compiled_Rule{selectors = slice.clone(sels[:], alloc), decls = slice.clone(decls[:], alloc), elements = elements, media = slice.clone(media[:], alloc), active = len(media) == 0, order = decl_order})
 		decl_order += u32(len(decls))
 	}
-	sheet.rules = rules[:]
+	sheet.rules = slice.clone(rules[:], alloc)
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
 	sheet.errors = errors[:]
+	css.release_tokens(&sheet.parsed) // compiled: only custom properties and var() values keep theirs
 
 	if !ui.config.quiet {
 		for e in sheet.errors do fmt.eprintfln("skald: %s:%d:%d: %s", e.sheet, e.line, e.col, e.message)

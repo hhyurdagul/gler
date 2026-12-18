@@ -2,6 +2,7 @@ package skald_css
 
 import "core:fmt"
 import "core:mem"
+import "core:slice"
 import "core:strings"
 
 Stylesheet :: struct {
@@ -11,6 +12,7 @@ Stylesheet :: struct {
 	font_faces: []Font_Face,
 	conditions: []^Condition, // every @media / @supports block, outermost first
 	errors:     []Error,
+	tokens:     []Token, // the token stream declarations' values point into, until `release_tokens`
 	arena:      ^mem.Dynamic_Arena,
 }
 
@@ -189,22 +191,61 @@ MAX_NESTING_DEPTH :: 128
 // Parses `source` into rules. Everything, including a copy of the source, is
 // owned by the returned stylesheet; free it with `destroy`.
 // Invalid rules and declarations are dropped and reported in `errors`.
+// Declarations' values are slices of the token stream (`tokens`) until
+// `release_tokens`.
 parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	arena := new(mem.Dynamic_Arena, allocator)
-	mem.dynamic_arena_init(arena, allocator, allocator)
+	// Blocks of 16 KiB: an app's small sheet fits in one or two.
+	mem.dynamic_arena_init(arena, allocator, allocator, block_size = 16384, out_band_size = 4096)
 	context.allocator = mem.dynamic_arena_allocator(arena)
+	// The lists while they grow, freed on return: the sheet keeps each at
+	// its final length.
+	scratch: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&scratch, allocator, allocator)
+	defer mem.dynamic_arena_destroy(&scratch)
 
-	p := Parser{}
+	p := Parser{scratch = mem.dynamic_arena_allocator(&scratch)}
 	p.src = clone_string(source)
-	p.errors = make([dynamic]Error)
-	p.toks = tokenize(p.src, &p.errors)
-	p.rules = make([dynamic]Rule)
-	p.keyframes = make([dynamic]Keyframes)
-	p.font_faces = make([dynamic]Font_Face)
-	p.conds = make([dynamic]^Condition)
-	p.all_conds = make([dynamic]^Condition)
+	p.errors = make([dynamic]Error, p.scratch)
+	p.toks = tokenize_into(p.src, &p.errors, allocator, context.allocator)
+	p.rules = make([dynamic]Rule, p.scratch)
+	p.keyframes = make([dynamic]Keyframes, p.scratch)
+	p.font_faces = make([dynamic]Font_Face, p.scratch)
+	p.conds = make([dynamic]^Condition, p.scratch)
+	p.all_conds = make([dynamic]^Condition, p.scratch)
 	parse_items(&p, nil, 0, 0)
-	return Stylesheet{source = p.src, rules = p.rules[:], keyframes = p.keyframes[:], font_faces = p.font_faces[:], conditions = p.all_conds[:], errors = p.errors[:], arena = arena}
+	return Stylesheet {
+		source     = p.src,
+		rules      = slice.clone(p.rules[:]),
+		keyframes  = slice.clone(p.keyframes[:]),
+		font_faces = slice.clone(p.font_faces[:]),
+		conditions = slice.clone(p.all_conds[:]),
+		errors     = slice.clone(p.errors[:]),
+		tokens     = p.toks[:],
+		arena      = arena,
+	}
+}
+
+// Frees the token stream (`tokens`) once the declarations are compiled.
+// Only what is read again later keeps its tokens, copied: custom
+// properties and values with var() (substituted on each element). Other
+// declarations' `value` becomes nil (`value_text` stays).
+release_tokens :: proc(sheet: ^Stylesheet) {
+	if sheet.tokens == nil do return
+	context.allocator = mem.dynamic_arena_allocator(sheet.arena)
+	for &r in sheet.rules do for &d in r.decls {
+		d.value = slice.clone(d.value) if strings.has_prefix(d.name, "--") || has_var(d.value) else nil
+	}
+	for &k in sheet.keyframes do for &f in k.frames do for &d in f.decls do d.value = nil
+	for &ff in sheet.font_faces do for &d in ff.decls do d.value = nil
+	delete(sheet.tokens, sheet.arena.block_allocator)
+	sheet.tokens = nil
+}
+
+@(private)
+has_var :: proc(toks: []Token) -> bool {
+	for t in toks do if t.kind == .Function && t.text == "var" do return true
+	return false
 }
 
 // The items of the stylesheet (depth 0) or of a block: style rules and
@@ -213,7 +254,7 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 // own, so the flattened list keeps CSS order.
 @(private)
 parse_items :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
-	decls := make([dynamic]Declaration)
+	decls := make([dynamic]Declaration, p.scratch)
 	flush :: proc(p: ^Parser, parent: []Selector, decls: ^[dynamic]Declaration, line: i32) {
 		if len(decls) == 0 do return
 		d := make([]Declaration, len(decls))
@@ -414,7 +455,7 @@ parse_selectors :: proc(source: string, allocator := context.allocator) -> Style
 	mem.dynamic_arena_init(arena, allocator, allocator)
 	context.allocator = mem.dynamic_arena_allocator(arena)
 
-	p := Parser{}
+	p := Parser{scratch = context.allocator}
 	p.src = clone_string(source)
 	p.errors = make([dynamic]Error)
 	p.toks = tokenize(p.src, &p.errors)
@@ -437,6 +478,7 @@ parse_selectors :: proc(source: string, allocator := context.allocator) -> Style
 destroy :: proc(sheet: ^Stylesheet) {
 	if sheet.arena == nil do return
 	allocator := sheet.arena.block_allocator
+	delete(sheet.tokens, allocator)
 	mem.dynamic_arena_destroy(sheet.arena)
 	free(sheet.arena, allocator)
 	sheet^ = {}
@@ -446,6 +488,7 @@ destroy :: proc(sheet: ^Stylesheet) {
 Parser :: struct {
 	src:        string,
 	toks:       [dynamic]Token,
+	scratch:    mem.Allocator, // lists while they grow (`parse`)
 	i:          int,
 	errors:     [dynamic]Error,
 	rules:      [dynamic]Rule,
@@ -501,7 +544,7 @@ parse_keyframes :: proc(p: ^Parser) {
 		return
 	}
 	p.i += 1
-	frames := make([dynamic]Keyframe)
+	frames := make([dynamic]Keyframe, p.scratch)
 	for {
 		for cur(p).kind == .Whitespace || cur(p).kind == .Semicolon do p.i += 1
 		t := cur(p)
@@ -525,13 +568,13 @@ parse_keyframes :: proc(p: ^Parser) {
 		decls := parse_declarations(p)
 		if ok do append(&frames, Keyframe{offsets = offsets, decls = decls, line = t.line, col = t.col})
 	}
-	append(&p.keyframes, Keyframes{name = name.text, frames = frames[:], line = at.line, col = at.col})
+	append(&p.keyframes, Keyframes{name = name.text, frames = slice.clone(frames[:]), line = at.line, col = at.col})
 }
 
 // `from`, `to` and percentages, comma-separated, as offsets 0..1.
 @(private)
 parse_keyframe_selector :: proc(p: ^Parser, toks: []Token) -> ([]f32, bool) {
-	out := make([dynamic]f32)
+	out := make([dynamic]f32, p.scratch)
 	want_value := true
 	for t in toks {
 		if t.kind == .Whitespace do continue
@@ -560,7 +603,7 @@ parse_keyframe_selector :: proc(p: ^Parser, toks: []Token) -> ([]f32, bool) {
 		error_at(p, toks[0] if len(toks) > 0 else cur(p), "empty keyframe selector")
 		return nil, false
 	}
-	return out[:], true
+	return slice.clone(out[:]), true
 }
 
 @(private)
@@ -631,17 +674,17 @@ skip_block :: proc(p: ^Parser) {
 // Declarations up to the block's '}' (keyframes, @font-face).
 @(private)
 parse_declarations :: proc(p: ^Parser) -> []Declaration {
-	decls := make([dynamic]Declaration)
+	decls := make([dynamic]Declaration, p.scratch)
 	for {
 		for cur(p).kind == .Whitespace || cur(p).kind == .Semicolon do p.i += 1
 		t := cur(p)
 		#partial switch t.kind {
 		case .Close_Brace:
 			p.i += 1
-			return decls[:]
+			return slice.clone(decls[:])
 		case .EOF:
 			error_at(p, t, "unclosed '{{' block")
-			return decls[:]
+			return slice.clone(decls[:])
 		}
 		if d, ok := parse_one_declaration(p); ok do append(&decls, d)
 	}
@@ -751,7 +794,7 @@ trim_ws :: proc(toks: []Token) -> []Token {
 // `nested`: a nested style rule's selectors (Parser.nest is the parent's).
 @(private)
 parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false, nested := false) -> (sels: []Selector, ok: bool) {
-	list := make([dynamic]Selector)
+	list := make([dynamic]Selector, p.scratch)
 	ok = true
 	start, depth := 0, 0
 	for i := 0; i <= len(toks); i += 1 {
@@ -778,7 +821,7 @@ parse_selector_list :: proc(p: ^Parser, toks: []Token, relative := false, nested
 		}
 		append(&list, sel)
 	}
-	return list[:], ok
+	return slice.clone(list[:]), ok
 }
 
 // The index of the ')' closing the function or '(' at `open`.
@@ -801,7 +844,7 @@ matching_paren :: proc(toks: []Token, open: int) -> int {
 // (`> b` is `& > b`, `b` is `& b`).
 @(private)
 parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := false) -> (sel: Selector, ok: bool) {
-	compounds := make([dynamic]Compound)
+	compounds := make([dynamic]Compound, p.scratch)
 	classes := make([dynamic]string, context.temp_allocator)
 	fns := make([dynamic]Pseudo_Fn, context.temp_allocator)
 	pending := Combinator.Descendant if relative || nested else Combinator.None
@@ -1080,7 +1123,7 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 		add_max(p.nest, &ids, &cls, &types)
 		for a in p.nest do sel.reach += a.reach
 	}
-	sel.compounds = compounds[:]
+	sel.compounds = slice.clone(compounds[:])
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)
 	sel.text = p.src[toks[0].pos:toks[len(toks) - 1].end]
 	return sel, true

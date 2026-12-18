@@ -1,6 +1,7 @@
 package skald_css
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 
 // A media query list parsed on its own (`(min-width: 600px), print`);
@@ -15,7 +16,7 @@ parse_media_queries :: proc(source: string, allocator := context.allocator) -> M
 	arena := new(mem.Dynamic_Arena, allocator)
 	mem.dynamic_arena_init(arena, allocator, allocator)
 	context.allocator = mem.dynamic_arena_allocator(arena)
-	p := Parser{}
+	p := Parser{scratch = context.allocator}
 	p.src = clone_string(source)
 	p.errors = make([dynamic]Error)
 	p.toks = tokenize(p.src, &p.errors)
@@ -335,7 +336,7 @@ parse_supports_decl :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
 	}
 	c := new(Cond)
 	c^ = Cond{kind = .Supports_Decl, name = ascii_lower(toks[0].text, context.allocator), line = toks[0].line, col = toks[0].col}
-	c.values[0] = value
+	c.values[0] = slice.clone(value) // the token stream goes (release_tokens)
 	return c, true
 }
 
