@@ -7,10 +7,80 @@ import css "css"
 
 // CSS Color 4 functions: rgb(), hsl(), hwb(), lab(), lch(), oklab(),
 // oklch(), color() (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)
-// and color-mix(). Colors resolve when the stylesheet is parsed, to 8-bit
-// sRGB; out-of-gamut colors are clipped per channel. `none` components
-// count as 0. Relative colors (`from`) and currentcolor inside color-mix()
-// are not supported.
+// and color-mix(). A color function reads to its own space, unclipped and
+// unrounded (Exact_Color); color-mix() mixes those, so nested mixes and
+// colors past sRGB lose nothing between steps. Colors resolve when the
+// stylesheet is parsed, to 8-bit sRGB, clipped per channel once at the end.
+// `none` components count as 0 in a color and are carried forward in a mix.
+// Relative colors (`from`) and currentcolor inside color-mix() are not
+// supported.
+
+@(private)
+Color_Space :: enum u8 {
+	Srgb,
+	Srgb_Linear,
+	Display_P3,
+	Xyz_D65,
+	Xyz_D50,
+	Lab,
+	Lch,
+	Oklab,
+	Oklch,
+	Hsl, // hue in degrees, saturation and lightness 0..1
+	Hwb, // hue in degrees, whiteness and blackness 0..1
+}
+
+// A color in its space as authored or mixed: lab's lightness 0..100,
+// oklab's 0..1, rgb channels 0..1 (beyond them past sRGB's gamut), hues in
+// degrees 0..360. A missing component (`none`, or missing in both colors of
+// a mix) holds 0; index 3 is the alpha.
+@(private)
+Exact_Color :: struct {
+	v:       [3]f64,
+	alpha:   f64,
+	space:   Color_Space,
+	missing: bit_set[0 ..< 4; u8],
+}
+
+// The kinds of components a missing one is carried forward between when a
+// mix converts a color to its space (CSS Color 4 §12.4, analogous components).
+@(private)
+Analog :: enum u8 {
+	None,
+	Red,
+	Green,
+	Blue,
+	Lightness,
+	Colorfulness,
+	Hue,
+	Opponent_A,
+	Opponent_B,
+}
+
+@(private)
+ANALOGS :: [Color_Space][3]Analog {
+	.Srgb        = {.Red, .Green, .Blue},
+	.Srgb_Linear = {.Red, .Green, .Blue},
+	.Display_P3  = {.Red, .Green, .Blue},
+	.Xyz_D65     = {.Red, .Green, .Blue},
+	.Xyz_D50     = {.Red, .Green, .Blue},
+	.Lab         = {.Lightness, .Opponent_A, .Opponent_B},
+	.Lch         = {.Lightness, .Colorfulness, .Hue},
+	.Oklab       = {.Lightness, .Opponent_A, .Opponent_B},
+	.Oklch       = {.Lightness, .Colorfulness, .Hue},
+	.Hsl         = {.Hue, .Colorfulness, .Lightness},
+	.Hwb         = {.Hue, .None, .None},
+}
+
+// The index of a space's hue, -1 in a rectangular space.
+@(private)
+hue_index :: proc(space: Color_Space) -> int {
+	#partial switch space {
+	case .Hsl, .Hwb:   return 0
+	case .Lch, .Oklch: return 2
+	}
+	return -1
+}
 
 @(private)
 Channel_Kind :: enum u8 {
@@ -40,16 +110,16 @@ clamp_channel :: proc(v: f64) -> f64 {
 // The three channels and the alpha of a color function, in either the
 // legacy comma syntax (when `legacy_ok`) or the space syntax with `/ alpha`.
 @(private)
-read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [3]Channel, alpha: f64, err: string) {
+read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [3]Channel, alpha: f64, alpha_none: bool, err: string) {
 	alpha = 1
 	legacy := false
 	for c in comps do if c.tok.kind == .Comma do legacy = true
-	if legacy && !legacy_ok do return {}, 0, fmt.tprintf("'%s()' takes space-separated values", fn)
+	if legacy && !legacy_ok do return {}, 0, false, fmt.tprintf("'%s()' takes space-separated values", fn)
 	vals := make([dynamic]Channel, context.temp_allocator)
 	if legacy {
 		// Every value separated by a comma, no other separators.
-		for c, k in comps do if (c.tok.kind == .Comma) != (k % 2 == 1) do return {}, 0, fmt.tprintf("'%s()' mixes commas and spaces", fn)
-		if len(comps) % 2 == 0 do return {}, 0, fmt.tprintf("'%s()' ends with a comma", fn)
+		for c, k in comps do if (c.tok.kind == .Comma) != (k % 2 == 1) do return {}, 0, false, fmt.tprintf("'%s()' mixes commas and spaces", fn)
+		if len(comps) % 2 == 0 do return {}, 0, false, fmt.tprintf("'%s()' ends with a comma", fn)
 	}
 	slash_at := -1
 	for c in comps {
@@ -70,7 +140,7 @@ read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [
 			continue
 		case .Dimension:
 			a, aerr := parse_angle(c, fn)
-			if aerr != "" do return {}, 0, aerr
+			if aerr != "" do return {}, 0, false, aerr
 			append(&vals, Channel{f64(a), .Angle})
 			continue
 		case .Ident:
@@ -78,25 +148,25 @@ read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [
 				append(&vals, Channel{0, .None})
 				continue
 			}
-			if strings.equal_fold(t.text, "from") do return {}, 0, fmt.tprintf("relative colors ('%s(from ...)') are not supported", fn)
+			if strings.equal_fold(t.text, "from") do return {}, 0, false, fmt.tprintf("relative colors ('%s(from ...)') are not supported", fn)
 		}
-		return {}, 0, fmt.tprintf("unexpected %s in '%s()'", css.token_string(t), fn)
+		return {}, 0, false, fmt.tprintf("unexpected %s in '%s()'", css.token_string(t), fn)
 	}
 	n := len(vals)
 	has_alpha := (legacy && n == 4) || (slash_at == 3 && n == 4)
-	if n != 3 && !has_alpha do return {}, 0, fmt.tprintf("'%s()' takes three values and an optional alpha", fn)
-	if slash_at >= 0 && slash_at != 3 do return {}, 0, fmt.tprintf("the alpha in '%s()' comes after the three values", fn)
+	if n != 3 && !has_alpha do return {}, 0, false, fmt.tprintf("'%s()' takes three values and an optional alpha", fn)
+	if slash_at >= 0 && slash_at != 3 do return {}, 0, false, fmt.tprintf("the alpha in '%s()' comes after the three values", fn)
 	for k in 0 ..< 3 do ch[k] = vals[k]
 	if has_alpha {
 		a := vals[3]
 		#partial switch a.kind {
 		case .Number:  alpha = a.v
 		case .Percent: alpha = a.v / 100
-		case .None:    alpha = 0
-		case:          return {}, 0, fmt.tprintf("invalid alpha in '%s()'", fn)
+		case .None:    alpha, alpha_none = 0, true
+		case:          return {}, 0, false, fmt.tprintf("invalid alpha in '%s()'", fn)
 		}
 	}
-	return ch, clamp(alpha, 0, 1), ""
+	return ch, clamp(alpha, 0, 1), alpha_none, ""
 }
 
 // A channel as a number, percentages scaled so 100% is `full`.
@@ -122,67 +192,98 @@ hue :: proc(c: Channel, fn: string) -> (f64, string) {
 	return 0, fmt.tprintf("a hue in '%s()' is a number or an angle", fn)
 }
 
+// A color function as an 8-bit sRGB color.
 @(private)
 parse_color_function :: proc(c: Component) -> (Value, string) {
+	col, err := color_function(c)
+	if err != "" do return nil, err
+	return to_color(exact_to_srgb(col), col.alpha), ""
+}
+
+// A color function in its own space. rgb(), hsl() and hwb() clamp their
+// components to sRGB's range, lab() and friends their lightness, and a
+// negative chroma is 0, as CSS does when it parses them.
+@(private)
+color_function :: proc(c: Component) -> (col: Exact_Color, err: string) {
 	fn := strings.to_lower(c.tok.text, context.temp_allocator)
 	comps, serr := split_components(c.args)
-	if serr != "" do return nil, serr
+	if serr != "" do return {}, serr
 	if fn == "color-mix" do return color_mix(comps)
-	if fn == "color" do return color_space_function(comps)
-	ch, alpha, err := read_channels(comps, fn, fn == "rgb" || fn == "rgba" || fn == "hsl" || fn == "hsla")
-	if err != "" do return nil, err
-	rgb: [3]f64 // sRGB 0..1
-	switch fn {
-	case "rgb", "rgba":
+	ch: [3]Channel
+	alpha_none: bool
+	if fn == "color" {
+		if len(comps) == 0 || comps[0].tok.kind != .Ident do return {}, "'color()' starts with a color space"
+		switch strings.to_lower(comps[0].tok.text, context.temp_allocator) {
+		case "srgb":           col.space = .Srgb
+		case "srgb-linear":    col.space = .Srgb_Linear
+		case "display-p3":     col.space = .Display_P3
+		case "xyz", "xyz-d65": col.space = .Xyz_D65
+		case "xyz-d50":        col.space = .Xyz_D50
+		case:                  return {}, fmt.tprintf("unsupported color space '%s' in 'color()' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)", comps[0].tok.text)
+		}
+		ch, col.alpha, alpha_none, err = read_channels(comps[1:], fn, false)
+		if err != "" do return {}, err
 		for k in 0 ..< 3 {
-			v, e := num(ch[k], 255, fn)
-			if e != "" do return nil, e
-			rgb[k] = v / 255
+			col.v[k], err = num(ch[k], 1, fn)
+			if err != "" do return {}, err
 		}
-	case "hsl", "hsla":
-		h, e1 := hue(ch[0], fn)
-		s, e2 := num(ch[1], 100, fn)
-		l, e3 := num(ch[2], 100, fn)
-		if e := first_error(e1, e2, e3); e != "" do return nil, e
-		rgb = hsl_to_rgb(h, s / 100, l / 100)
-	case "hwb":
-		h, e1 := hue(ch[0], fn)
-		w, e2 := num(ch[1], 100, fn)
-		b, e3 := num(ch[2], 100, fn)
-		if e := first_error(e1, e2, e3); e != "" do return nil, e
-		rgb = hwb_to_rgb(h, w / 100, b / 100)
-	case "lab", "lch":
-		l, e1 := num(ch[0], 100, fn)
-		x, e2 := num(ch[1], 125 if fn == "lab" else 150, fn)
-		y: f64
-		e3: string
-		if fn == "lab" {
-			y, e3 = num(ch[2], 125, fn)
-		} else {
-			h: f64
-			h, e3 = hue(ch[2], fn)
-			x, y = polar_to_ab(max(x, 0), h) // a negative chroma is 0
+	} else {
+		ch, col.alpha, alpha_none, err = read_channels(comps, fn, fn == "rgb" || fn == "rgba" || fn == "hsl" || fn == "hsla")
+		if err != "" do return {}, err
+		switch fn {
+		case "rgb", "rgba":
+			col.space = .Srgb
+			for k in 0 ..< 3 {
+				v, e := num(ch[k], 255, fn)
+				if e != "" do return {}, e
+				col.v[k] = clamp(v / 255, 0, 1)
+			}
+		case "hsl", "hsla", "hwb":
+			col.space = .Hsl if fn != "hwb" else .Hwb
+			h, e1 := hue(ch[0], fn)
+			x, e2 := num(ch[1], 100, fn)
+			y, e3 := num(ch[2], 100, fn)
+			if e := first_error(e1, e2, e3); e != "" do return {}, e
+			col.v = {h, clamp(x / 100, 0, 1), clamp(y / 100, 0, 1)}
+		case "lab", "lch", "oklab", "oklch":
+			ok_space := fn == "oklab" || fn == "oklch"
+			col.space = .Lab if fn == "lab" else .Lch if fn == "lch" else .Oklab if fn == "oklab" else .Oklch
+			full: f64 = 1 if ok_space else 100
+			l, e1 := num(ch[0], full, fn)
+			x, e2 := num(ch[1], 0.4 if ok_space else 125 if fn == "lab" else 150, fn)
+			y: f64
+			e3: string
+			if fn == "lab" || fn == "oklab" {
+				y, e3 = num(ch[2], 0.4 if ok_space else 125, fn)
+			} else {
+				y, e3 = hue(ch[2], fn)
+				x = max(x, 0)
+			}
+			if e := first_error(e1, e2, e3); e != "" do return {}, e
+			col.v = {clamp(l, 0, full), x, y}
+		case:
+			return {}, fmt.tprintf("unsupported color function '%s()'", c.tok.text)
 		}
-		if e := first_error(e1, e2, e3); e != "" do return nil, e
-		rgb = gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50({l, x, y}))))
-	case "oklab", "oklch":
-		l, e1 := num(ch[0], 1, fn)
-		x, e2 := num(ch[1], 0.4, fn)
-		y: f64
-		e3: string
-		if fn == "oklab" {
-			y, e3 = num(ch[2], 0.4, fn)
-		} else {
-			h: f64
-			h, e3 = hue(ch[2], fn)
-			x, y = polar_to_ab(max(x, 0), h)
-		}
-		if e := first_error(e1, e2, e3); e != "" do return nil, e
-		rgb = gamma(oklab_to_linear({l, x, y}))
-	case:
-		return nil, fmt.tprintf("unsupported color function '%s()'", c.tok.text)
 	}
-	return to_color(rgb, alpha), ""
+	for k in 0 ..< 3 do if ch[k].kind == .None do col.missing += {k}
+	if alpha_none do col.missing += {3}
+	if h := hue_index(col.space); h >= 0 {
+		col.v[h] = math.mod(col.v[h], 360)
+		if col.v[h] < 0 do col.v[h] += 360
+	}
+	return col, ""
+}
+
+// A color for color-mix(): a color function as it is, a hex or named color
+// as sRGB.
+@(private)
+parse_exact_color :: proc(c: Component) -> (Exact_Color, string) {
+	if c.tok.kind == .Function do return color_function(c)
+	v, err := parse_color(c)
+	if err != "" do return {}, err
+	col, ok := v.(Color)
+	if !ok do return {}, "currentcolor inside 'color-mix()' is not supported"
+	return {v = {f64(col[0]) / 255, f64(col[1]) / 255, f64(col[2]) / 255}, alpha = f64(col[3]) / 255, space = .Srgb}, ""
 }
 
 @(private)
@@ -191,51 +292,44 @@ first_error :: proc(errs: ..string) -> string {
 	return ""
 }
 
-// `color(space c1 c2 c3 [/ alpha])`.
+// `color-mix(in <space> [<hue-method> hue], <color> [<p>], <color> [<p>])`,
+// as CSS Color 4 §12 and CSS Color 5 interpolate: in the space, a component
+// missing in one color taking the other's, premultiplied by alpha.
 @(private)
-color_space_function :: proc(comps: []Component) -> (Value, string) {
-	if len(comps) == 0 || comps[0].tok.kind != .Ident do return nil, "'color()' starts with a color space"
-	space := strings.to_lower(comps[0].tok.text, context.temp_allocator)
-	ch, alpha, err := read_channels(comps[1:], "color", false)
-	if err != "" do return nil, err
-	v: [3]f64
-	for k in 0 ..< 3 {
-		v[k], err = num(ch[k], 1, "color")
-		if err != "" do return nil, err
-	}
-	rgb: [3]f64
-	switch space {
-	case "srgb":            rgb = v
-	case "srgb-linear":     rgb = gamma(v)
-	case "display-p3":      rgb = gamma(xyz_to_linear(mat3(P3_TO_XYZ, linear(v))))
-	case "xyz", "xyz-d65":  rgb = gamma(xyz_to_linear(v))
-	case "xyz-d50":         rgb = gamma(xyz_to_linear(d50_to_d65(v)))
-	case:                   return nil, fmt.tprintf("unsupported color space '%s' in 'color()' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)", comps[0].tok.text)
-	}
-	return to_color(rgb, alpha), ""
-}
-
-// `color-mix(in <space> [<hue-method> hue], <color> [<p>], <color> [<p>])`.
-@(private)
-color_mix :: proc(comps: []Component) -> (Value, string) {
+color_mix :: proc(comps: []Component) -> (Exact_Color, string) {
 	items, err := comma_items(comps, "color-mix")
-	if err != "" do return nil, err
-	if len(items) != 3 do return nil, "'color-mix()' takes 'in <space>' and two colors"
+	if err != "" do return {}, err
+	if len(items) != 3 do return {}, "'color-mix()' takes 'in <space>' and two colors"
 	head := items[0]
-	if len(head) < 2 || head[0].tok.kind != .Ident || head[0].tok.text != "in" || head[1].tok.kind != .Ident do return nil, "'color-mix()' starts with 'in <color space>'"
-	space := strings.to_lower(head[1].tok.text, context.temp_allocator)
+	if len(head) < 2 || head[0].tok.kind != .Ident || head[0].tok.text != "in" || head[1].tok.kind != .Ident do return {}, "'color-mix()' starts with 'in <color space>'"
+	space: Color_Space
+	switch strings.to_lower(head[1].tok.text, context.temp_allocator) {
+	case "srgb":           space = .Srgb
+	case "srgb-linear":    space = .Srgb_Linear
+	case "display-p3":     space = .Display_P3
+	case "xyz", "xyz-d65": space = .Xyz_D65
+	case "xyz-d50":        space = .Xyz_D50
+	case "lab":            space = .Lab
+	case "lch":            space = .Lch
+	case "oklab":          space = .Oklab
+	case "oklch":          space = .Oklch
+	case "hsl":            space = .Hsl
+	case "hwb":            space = .Hwb
+	case:                  return {}, fmt.tprintf("unsupported color space '%s' in 'color-mix()'", head[1].tok.text)
+	}
+	h := hue_index(space)
 	method := "shorter"
-	have_method := len(head) == 4
 	if len(head) == 4 && head[3].tok.kind == .Ident && head[3].tok.text == "hue" && head[2].tok.kind == .Ident {
 		method = head[2].tok.text
 		switch method {
 		case "shorter", "longer", "increasing", "decreasing":
-		case: return nil, fmt.tprintf("invalid hue method '%s' in 'color-mix()'", method)
+		case: return {}, fmt.tprintf("invalid hue method '%s' in 'color-mix()'", method)
 		}
+		if h < 0 do return {}, fmt.tprintf("'%s hue' in 'color-mix()' needs a polar color space (hsl, hwb, lch, oklch), not '%s'", method, head[1].tok.text)
 	} else if len(head) != 2 {
-		return nil, "'color-mix()' starts with 'in <color space> [<method> hue]'"
+		return {}, "'color-mix()' starts with 'in <color space> [<method> hue]'"
 	}
-	cols: [2]Color
+	cols: [2]Exact_Color
 	pct: [2]f64
 	given: [2]bool
 	for k in 0 ..< 2 {
@@ -246,78 +340,33 @@ color_mix :: proc(comps: []Component) -> (Value, string) {
 				pct[k], given[k] = p.tok.num, true
 				continue
 			}
-			if have_color do return nil, "'color-mix()' takes a color and an optional percentage per side"
-			v, cerr := parse_color(p)
-			if cerr != "" do return nil, cerr
-			col, ok := v.(Color)
-			if !ok do return nil, "currentcolor inside 'color-mix()' is not supported"
+			if have_color do return {}, "'color-mix()' takes a color and an optional percentage per side"
+			col, cerr := parse_exact_color(p)
+			if cerr != "" do return {}, cerr
 			cols[k], have_color = col, true
 		}
-		if !have_color do return nil, "'color-mix()' needs two colors"
+		if !have_color do return {}, "'color-mix()' needs two colors"
 	}
 	switch {
 	case !given[0] && !given[1]: pct = {50, 50}
 	case !given[0]:              pct[0] = 100 - pct[1]
 	case !given[1]:              pct[1] = 100 - pct[0]
 	}
-	if pct[0] < 0 || pct[1] < 0 || pct[0] > 100 || pct[1] > 100 do return nil, "percentages in 'color-mix()' are between 0% and 100%"
+	if pct[0] < 0 || pct[1] < 0 || pct[0] > 100 || pct[1] > 100 do return {}, "percentages in 'color-mix()' are between 0% and 100%"
 	sum := pct[0] + pct[1]
-	if sum == 0 do return nil, "the percentages in 'color-mix()' add up to 0%"
+	if sum == 0 do return {}, "the percentages in 'color-mix()' add up to 0%"
 	t := pct[1] / sum
-	alpha_scale := min(sum, 100) / 100
-	// To the space (premultiplied), mix, and back. A hue is powerless when
-	// the color is achromatic there (gray, white, black, `transparent`): it
-	// takes the other color's hue instead of dragging the mix around the wheel.
-	to_space :: proc(c: Color, space: string) -> (v: [3]f64, alpha: f64, polar: int, powerless, ok: bool) {
-		rgb := [3]f64{f64(c[0]) / 255, f64(c[1]) / 255, f64(c[2]) / 255}
-		alpha = f64(c[3]) / 255
-		polar = -1
-		switch space {
-		case "srgb":                   v = rgb
-		case "srgb-linear":            v = linear(rgb)
-		case "display-p3":             v = gamma(xyz_to_p3(linear_to_xyz(linear(rgb))))
-		case "xyz", "xyz-d65":         v = linear_to_xyz(linear(rgb))
-		case "xyz-d50":                v = d65_to_d50(linear_to_xyz(linear(rgb)))
-		case "lab":                    v = xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))
-		case "lch":
-			v, polar = to_polar(xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))), 2
-			powerless = v[1] < ACHROMATIC_LCH
-		case "oklab":                  v = linear_to_oklab(linear(rgb))
-		case "oklch":
-			v, polar = to_polar(linear_to_oklab(linear(rgb))), 2
-			powerless = v[1] < ACHROMATIC_OKLCH
-		case "hsl":                    v, polar, powerless = rgb_to_hsl(rgb), 0, rgb[0] == rgb[1] && rgb[1] == rgb[2]
-		case "hwb":                    v, polar, powerless = rgb_to_hwb(rgb), 0, rgb[0] == rgb[1] && rgb[1] == rgb[2]
-		case:                          return {}, 0, -1, false, false
-		}
-		return v, alpha, polar, powerless, true
+	a, b := convert_for_mix(cols[0], space), convert_for_mix(cols[1], space)
+	out := Exact_Color{space = space, missing = a.missing & b.missing}
+	// A component missing in one color takes the other's.
+	for k in 0 ..< 3 {
+		if k in a.missing do a.v[k] = b.v[k]
+		if k in b.missing do b.v[k] = a.v[k]
 	}
-	from_space :: proc(v: [3]f64, space: string) -> [3]f64 {
-		switch space {
-		case "srgb":           return v
-		case "srgb-linear":    return gamma(v)
-		case "display-p3":     return gamma(xyz_to_linear(mat3(P3_TO_XYZ, linear(v))))
-		case "xyz", "xyz-d65": return gamma(xyz_to_linear(v))
-		case "xyz-d50":        return gamma(xyz_to_linear(d50_to_d65(v)))
-		case "lab":            return gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(v))))
-		case "lch":            return gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(from_polar(v)))))
-		case "oklab":          return gamma(oklab_to_linear(v))
-		case "oklch":          return gamma(oklab_to_linear(from_polar(v)))
-		case "hsl":            return hsl_to_rgb(v[0], v[1], v[2])
-		case "hwb":            return hwb_to_rgb(v[0], v[1], v[2])
-		}
-		return v
-	}
-	a, aa, pa, a_powerless, oka := to_space(cols[0], space)
-	b, ab, _, b_powerless, _ := to_space(cols[1], space)
-	if !oka do return nil, fmt.tprintf("unsupported color space '%s' in 'color-mix()'", head[1].tok.text)
-	polar := pa
-	if polar < 0 && have_method do return nil, fmt.tprintf("'%s hue' in 'color-mix()' needs a polar color space (hsl, hwb, lch, oklch), not '%s'", method, space)
-	if polar >= 0 {
-		h0, h1 := a[polar], b[polar]
-		// A powerless hue takes the other color's.
-		if a_powerless do h0 = h1
-		if b_powerless do h1 = h0
+	if 3 in a.missing do a.alpha = b.alpha
+	if 3 in b.missing do b.alpha = a.alpha
+	if h >= 0 && h not_in out.missing {
+		h0, h1 := a.v[h], b.v[h]
 		d := h1 - h0
 		switch method {
 		case "shorter":
@@ -331,19 +380,101 @@ color_mix :: proc(comps: []Component) -> (Value, string) {
 		case "decreasing":
 			if d > 0 do h0 += 360
 		}
-		a[polar], b[polar] = h0, h1
+		a.v[h], b.v[h] = h0, h1
 	}
-	alpha := aa * (1 - t) + ab * t
-	out: [3]f64
+	// Premultiplied, but for the hue; with no alpha on either side, as is.
+	alpha := a.alpha * (1 - t) + b.alpha * t
+	premultiply := 3 not_in out.missing
 	for k in 0 ..< 3 {
-		if k == polar {
-			out[k] = a[k] * (1 - t) + b[k] * t
+		if k in out.missing do continue
+		if k == h || !premultiply {
+			out.v[k] = a.v[k] * (1 - t) + b.v[k] * t
 		} else if alpha > 0 {
-			out[k] = (a[k] * aa * (1 - t) + b[k] * ab * t) / alpha
+			out.v[k] = (a.v[k] * a.alpha * (1 - t) + b.v[k] * b.alpha * t) / alpha
 		}
 	}
-	if polar >= 0 do out[polar] = math.mod(out[polar], 360)
-	return to_color(from_space(out, space), alpha * alpha_scale), ""
+	if h >= 0 do out.v[h] = math.mod(out.v[h], 360)
+	out.alpha = alpha * min(sum, 100) / 100
+	return out, ""
+}
+
+// `c` in `space` for a mix: its missing components carried forward to the
+// analogous ones there (CSS Color 4 §12.4), a powerless hue (a gray's,
+// white's, black's or `transparent`'s) made missing so the mix takes the
+// other color's instead of sweeping around the wheel.
+@(private)
+convert_for_mix :: proc(c: Exact_Color, space: Color_Space) -> Exact_Color {
+	out := Exact_Color{v = c.v, alpha = c.alpha, space = space, missing = c.missing}
+	if c.space != space {
+		out.v = srgb_to_space(exact_to_srgb(c), space)
+		out.missing = c.missing & {3}
+		analogs := ANALOGS
+		for k in 0 ..< 3 do if k in c.missing && analogs[c.space][k] != .None {
+			for j in 0 ..< 3 do if analogs[space][j] == analogs[c.space][k] do out.missing += {j}
+		}
+	}
+	if h := hue_index(space); h >= 0 && hue_powerless(out.v, space) {
+		out.missing += {h}
+		if h == 2 do out.v[1] = 0 // lch, oklch: no chroma either
+	}
+	for k in 0 ..< 3 do if k in out.missing do out.v[k] = 0
+	return out
+}
+
+// Whether a color in a polar space has no hue: its chroma or saturation is
+// zero to the precision of the conversions (CSS Color 4's ε for lch and
+// oklch).
+@(private)
+hue_powerless :: proc(v: [3]f64, space: Color_Space) -> bool {
+	#partial switch space {
+	case .Lch:   return v[1] <= ACHROMATIC_LCH
+	case .Oklch: return v[1] <= ACHROMATIC_OKLCH
+	case .Hsl:   return v[1] <= ACHROMATIC_RGB
+	case .Hwb:   return v[1] + v[2] >= 1 - ACHROMATIC_RGB
+	}
+	return false
+}
+
+// A color as gamma-encoded sRGB, unclipped (missing components as 0).
+@(private)
+exact_to_srgb :: proc(c: Exact_Color) -> (rgb: [3]f64) {
+	v := c.v
+	switch c.space {
+	case .Srgb:        rgb = v
+	case .Srgb_Linear: rgb = gamma(v)
+	case .Display_P3:  rgb = gamma(xyz_to_linear(mat3(P3_TO_XYZ, linear(v))))
+	case .Xyz_D65:     rgb = gamma(xyz_to_linear(v))
+	case .Xyz_D50:     rgb = gamma(xyz_to_linear(d50_to_d65(v)))
+	case .Lab:         rgb = gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(v))))
+	case .Lch:         rgb = gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(from_polar(v)))))
+	case .Oklab:       rgb = gamma(oklab_to_linear(v))
+	case .Oklch:       rgb = gamma(oklab_to_linear(from_polar(v)))
+	case .Hsl:         rgb = hsl_to_rgb(v[0], v[1], v[2])
+	case .Hwb:         rgb = hwb_to_rgb(v[0], v[1], v[2])
+	}
+	return
+}
+
+// Gamma-encoded sRGB in `space`; hsl and hwb hold only sRGB's gamut, so the
+// color is clipped to it first.
+@(private)
+srgb_to_space :: proc(rgb: [3]f64, space: Color_Space) -> (v: [3]f64) {
+	switch space {
+	case .Srgb:        v = rgb
+	case .Srgb_Linear: v = linear(rgb)
+	case .Display_P3:  v = gamma(xyz_to_p3(linear_to_xyz(linear(rgb))))
+	case .Xyz_D65:     v = linear_to_xyz(linear(rgb))
+	case .Xyz_D50:     v = d65_to_d50(linear_to_xyz(linear(rgb)))
+	case .Lab:         v = xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb))))
+	case .Lch:         v = to_polar(xyz_d50_to_lab(d65_to_d50(linear_to_xyz(linear(rgb)))))
+	case .Oklab:       v = linear_to_oklab(linear(rgb))
+	case .Oklch:       v = to_polar(linear_to_oklab(linear(rgb)))
+	case .Hsl, .Hwb:
+		c := rgb
+		for &x in c do x = clamp(x, 0, 1)
+		v = rgb_to_hsl(c) if space == .Hsl else rgb_to_hwb(c)
+	}
+	return
 }
 
 // --- Conversions (CSS Color 4 sample code) ---
@@ -404,13 +535,17 @@ gamma :: proc(c: [3]f64) -> (out: [3]f64) {
 
 @(private) xyz_to_p3 :: proc(v: [3]f64) -> [3]f64 {return mat3(XYZ_TO_P3, v)}
 
-// The chroma below which a hue is powerless: far above what converting a
-// gray from 8-bit sRGB leaves (1e-8 in oklch, 1e-13 in lch), far below the
-// chroma of the least colorful non-gray (0.0015 in oklch, 0.2 in lch).
+// The chroma at or below which a hue is powerless (CSS Color 4's ε): above
+// what converting a gray leaves (1e-8 in oklch, 1e-13 in lch), below the
+// chroma of the least colorful 8-bit non-gray (0.0015 in oklch, 0.2 in lch).
 @(private)
-ACHROMATIC_OKLCH :: 1e-4
+ACHROMATIC_OKLCH :: 0.000004
 @(private)
-ACHROMATIC_LCH :: 1e-2
+ACHROMATIC_LCH :: 0.0015
+// The same for hsl and hwb: the spread of an sRGB color's channels (an
+// 8-bit step is 0.004).
+@(private)
+ACHROMATIC_RGB :: 1e-5
 
 @(private)
 KAPPA :: 24389.0 / 27.0
@@ -503,7 +638,7 @@ rgb_to_hsl :: proc(rgb: [3]f64) -> [3]f64 {
 	l := (hi + lo) / 2
 	d := hi - lo
 	h, s: f64
-	if d != 0 {
+	if d > ACHROMATIC_RGB {
 		s = 0 if l == 0 || l == 1 else (hi - l) / min(l, 1 - l)
 		switch hi {
 		case rgb[0]: h = (rgb[1] - rgb[2]) / d + (6 if rgb[1] < rgb[2] else 0)

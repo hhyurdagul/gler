@@ -239,11 +239,18 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
   `oklab`, `oklch`, `hsl`, `hwb`, `display-p3`, `xyz*`; hue methods only in
   `hsl`, `hwb`, `lch`, `oklch`; a gray, white, black or `transparent` has no
   hue there, so the mix takes the other color's), with optional
-  `/ alpha` and `none`. Colors are sRGB with 8 bits per channel:
-  out-of-gamut colors are clipped per channel, also between the colors of a
-  `color-mix()` (it mixes the 8-bit colors), a negative chroma is 0, and a
-  component past ±1e12 counts as that. Not supported: relative
-  colors (`from`) and `currentcolor` inside `color-mix()`.
+  `/ alpha` and `none`. A `none` component counts as 0, but in a
+  `color-mix()` it takes the other color's value, also from the matching
+  component of another space (`hsl(none 100% 50%)` mixed in `oklch` keeps
+  the other color's hue), as CSS Color 4 interpolates. Colors are sRGB with
+  8 bits per channel: out-of-gamut colors are clipped per channel. A
+  `color-mix()` mixes its colors as written, unclipped and unrounded (also a
+  `color-mix()` inside it), and only its result is clipped and rounded. As
+  CSS parses them, `rgb()`, `hsl()` and `hwb()` components are clamped to
+  their range, the lightness of `lab()`, `lch()`, `oklab()` and `oklch()` to
+  0..100%, and a negative chroma is 0; a component past ±1e12 counts as that.
+  Not supported: relative colors (`from`) and `currentcolor` inside
+  `color-mix()`.
 
 ## Properties
 

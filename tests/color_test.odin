@@ -141,7 +141,7 @@ color_mix_spaces_and_hue_methods :: proc(t: ^testing.T) {
 }
 
 // Huge components clip instead of becoming NaN; a negative chroma is 0, not
-// a hue turned half way round.
+// a hue turned half way round; a lightness past 100% is 100%.
 @(test)
 color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
 	pairs := [][2]string {
@@ -150,6 +150,8 @@ color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
 		{"hsl(1e309 50% 50%)", "hsl(1e12 50% 50%)"},
 		{"oklab(1e309 1e309 -1e309)", "oklab(1e12 1e12 -1e12)"},
 		{"color(srgb 1e309 -1e309 0.5)", "color(srgb 1 0 0.5)"},
+		// Lightness is clamped as the color is parsed, not its sRGB result.
+		{"lab(150 40 0)", "lab(100 40 0)"},
 	}
 	for p in pairs {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }} #y {{ color: %s }}", p[0], p[1]))
@@ -158,6 +160,64 @@ color_extremes_are_finite_and_chroma_is_not_negative :: proc(t: ^testing.T) {
 		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", p[0], sk.style_errors(ui))
 		got, want := sk.computed_style(ui, root).color, sk.computed_style(ui, sk.find(ui, "y")).color
 		testing.expectf(t, got == want, "%s: got %v, want %v (%s)", p[0], got, want, p[1])
+		sk.destroy(ui)
+	}
+}
+
+// A component given as `none` takes the other color's in a mix, also from
+// an analogous component of another space (CSS Color 4 §12.4); a hue is
+// powerless in an authored gray too. Expected values: ColorAide's mix with
+// carryforward and powerless hues.
+@(test)
+color_mix_carries_missing_components_forward :: proc(t: ^testing.T) {
+	Case :: struct {
+		css:  string,
+		want: sk.Color,
+	}
+	for c in ([]Case{
+		{"color-mix(in srgb, rgb(none 0 0), red)", {255, 0, 0, 255}},
+		{"color-mix(in srgb, rgb(0 0 255 / none), rgb(255 0 0 / 0.5))", {128, 0, 128, 128}},
+		{"color-mix(in oklch, hsl(none 100% 50%), oklch(0.6 0.15 200))", {0, 164, 180, 255}},
+		{"color-mix(in lch, oklch(none 0.1 30), lch(60 40 120))", {146, 147, 109, 255}},
+		{"color-mix(in hsl, hsl(0 0% 50%), hsl(240 100% 50%))", {64, 64, 191, 255}},
+		{"color-mix(in oklch, oklch(0.6 0 0), oklch(0.6 0.2 200))", {13, 146, 152, 255}},
+	}) {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
+		root := sk.mount(ui, sk.col(id = "x"))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
+		got := sk.computed_style(ui, root).color
+		ok := true
+		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > 1 do ok = false
+		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
+		sk.destroy(ui)
+	}
+}
+
+// color-mix() mixes its colors as given, not rounded to 8-bit sRGB first:
+// colors past sRGB's gamut (lab, display-p3), fractional channels and a mix
+// inside a mix lose nothing until the result is clipped. Rounding first gave
+// rgb(170 119 119), rgb(0 99 0), rgb(102 0 0), rgb(135 123 118) and
+// rgb(108 127 158).
+@(test)
+color_mix_mixes_exact_colors :: proc(t: ^testing.T) {
+	Case :: struct {
+		css:  string,
+		want: sk.Color,
+	}
+	for c in ([]Case{
+		{"color-mix(in lab, lab(50 100 0), lab(50 -100 0))", {119, 119, 119, 255}},
+		{"color-mix(in oklab, color(display-p3 0 1 0), black)", {0, 101, 0, 255}},
+		{"color-mix(in srgb, rgb(100.6 0 0), rgb(101.6 0 0))", {101, 0, 0, 255}},
+		{"color-mix(in lab, color-mix(in lab, lab(50 100 0) 75%, lab(50 -100 0)), lab(50 -100 0))", {63, 131, 118, 255}},
+		{"color-mix(in oklab, color-mix(in oklab, #3b82f6 40%, white), black 30%)", {108, 128, 158, 255}},
+	}) {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
+		root := sk.mount(ui, sk.col(id = "x"))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
+		got := sk.computed_style(ui, root).color
+		testing.expectf(t, got == c.want, "%s: got %v, want %v", c.css, got, c.want)
 		sk.destroy(ui)
 	}
 }
