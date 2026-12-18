@@ -60,7 +60,9 @@ SNAP_STATE_NAMES := [Snap_State]string {
 // frees it, strings included.
 take_snapshot :: proc(ui: ^UI, allocator := context.allocator) -> []Snap_Node {
 	update(ui)
-	out := make([dynamic]Snap_Node, allocator)
+	// As many as there are nodes, at most: one array, not every doubling of
+	// it left behind in an arena allocator (a large tree takes megabytes).
+	out := make([dynamic]Snap_Node, 0, len(ui.nodes), allocator)
 	snap_node(ui, ui.root, strings.clone("window", allocator), 0, false, &out, allocator)
 	return out[:]
 }
