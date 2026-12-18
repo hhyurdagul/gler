@@ -1,28 +1,40 @@
 #!/usr/bin/env python3
 """Runs a benchmark commands file without a window and prints one table.
 
-usage: bench.py APP FILE [--runs N] [--json OUT] [--compare OTHER_APP]
+usage: bench.py APP FILE [--runs N] [--json OUT] [--compare BASE]
 
 FILE's scenarios each start with a comment `# scenario NAME: ...` and end with
 `perf` then `perf reset` (examples/music/bench.txt). The table has a row per
 scenario: the updates that changed the frame, cascades, frames drawn, partial
 frames, px drawn per frame, then the average microseconds per call of every
 stage that ran. Times are wall clock and vary from run to run; the counters do
-not. Exits non-zero when the app fails or a command fails.
+not. Exits non-zero when the app fails or a command fails (the app's stderr
+is shown then).
 
 --runs N       runs the file N times; each time is the minimum over the runs
-               (the counters must agree, or it fails).
---json OUT     also writes the result (per scenario: counters, gauges and
-               times) to OUT, the form tools/budget.py reads.
---compare APP  runs OTHER_APP the same way, alternating with APP run by run
-               (so both see the same machine load), and prints both tables
-               and the change of every time, OTHER_APP first as the base.
+               (the counters must agree, or it fails); a line under the table
+               gives the spread of the runs (standard deviation over median).
+--json OUT     also writes the result (per scenario: counters, gauges, the
+               minimum times and, with --runs, each time's median and
+               standard deviation) to OUT.
+--compare BASE the base to compare with: another app, run the same way and
+               alternating with APP run by run (so both see the same machine
+               load), or a file --json wrote. Prints both tables, the base
+               first, the change of every time and every changed counter;
+               exits non-zero when a counter grew (more updates, cascades,
+               frames or pixels drawn than the base).
 """
 import argparse
 import json
 import re
+import statistics
 import subprocess
 import sys
+
+# Counters that may grow without anything getting slower: savings (partial
+# and skipped frames) and a ratio (px per frame rises when a cheap frame is
+# dropped). The others growing fails --compare.
+NOT_REGRESSIONS = ('partial', 'skipped', 'px_per_frame')
 
 
 def commands_of(path):
@@ -51,7 +63,11 @@ def run_once(app, path, commands):
     replies = run.stdout.splitlines()
     rows = []
     for (cmd, scenario), reply in zip(commands, replies):
-        r = json.loads(reply)
+        try:
+            r = json.loads(reply)
+        except ValueError:
+            sys.stderr.write(run.stderr)
+            sys.exit(f'bench: {cmd}: the reply is not JSON: {reply[:200]}')
         if not r.get('ok'):
             sys.stderr.write(run.stderr)
             sys.exit(f'bench: {cmd}: {r.get("error")}')
@@ -95,15 +111,43 @@ def summarize(rows):
 
 def merge(runs, app):
     """The runs of one app as one: counters checked equal, the minimum of
-    every time."""
+    every time; with several runs also each time's median and standard
+    deviation (`us_median`, `us_stddev`)."""
     first = runs[0]
     for other in runs[1:]:
         for scenario, s in other.items():
             if s['counters'] != first[scenario]['counters']:
                 sys.exit(f'bench: {app}: counters of {scenario} differ between runs:\n  {first[scenario]["counters"]}\n  {s["counters"]}')
-            for stage, us in s['us'].items():
-                first[scenario]['us'][stage] = min(first[scenario]['us'][stage], us)
+    if len(runs) > 1:
+        for scenario, s in first.items():
+            samples = {stage: [r[scenario]['us'][stage] for r in runs] for stage in s['us']}
+            s['us'] = {stage: min(v) for stage, v in samples.items()}
+            s['us_median'] = {stage: statistics.median(v) for stage, v in samples.items()}
+            s['us_stddev'] = {stage: statistics.stdev(v) for stage, v in samples.items()}
     return first
+
+
+def spread_line(scenarios, runs):
+    """The run-to-run noise of the times: the median and the largest
+    standard deviation over median of every time."""
+    spreads = [(s['us_stddev'][stage] / med * 100, f'{name} {stage}')
+               for name, s in scenarios.items() for stage, med in s['us_median'].items() if med > 0]
+    if not spreads:
+        return ''
+    worst = max(spreads)
+    return f'spread over {runs} runs (stddev / median): median {statistics.median(p for p, _ in spreads):.1f}%, largest {worst[0]:.1f}% ({worst[1]})'
+
+
+def grown(scenarios, base):
+    """Per scenario, the counters that changed from `base`: [(scenario,
+    counter, base value, value)]."""
+    out = []
+    for name, s in scenarios.items():
+        b = base.get(name, {}).get('counters', {})
+        for k, v in s['counters'].items():
+            if b.get(k, 0) != v:
+                out.append((name, k, b.get(k, 0), v))
+    return out
 
 
 def bench(apps, path, runs=1):
@@ -128,29 +172,28 @@ def bench(apps, path, runs=1):
 
 def table(scenarios, base=None):
     """The table of one app; with `base` (another app's scenarios) every time
-    cell also shows its change from the base."""
+    cell also shows its change from the base. Each column is as wide as its
+    widest cell, two spaces apart."""
     stages = []
     for s in scenarios.values():
         for stage in s['us']:
             if stage not in stages:
                 stages.append(stage)
-    width = 16 if base else 9
-    head = f"{'scenario':<16}{'updates':>8}{'cascades':>9}{'frames':>7}{'partial':>8}{'px/frame':>10}"
-    lines = [head + ''.join(f'{s:>{width}}' for s in stages)]
+    rows = [['scenario', 'updates', 'cascades', 'frames', 'partial', 'px/frame'] + stages]
     for name, s in scenarios.items():
         c = s['counters']
-        line = f"{name:<16}{c['updates']:>8}{c['cascades']:>9}{c['presented']:>7}{c['partial']:>8}{c['px_per_frame']:>10}"
+        row = [name] + [str(c[k]) for k in ('updates', 'cascades', 'presented', 'partial', 'px_per_frame')]
         for stage in stages:
             us = s['us'].get(stage)
             if us is None:
-                line += f"{'-':>{width}}"
-            elif base and stage in base.get(name, {}).get('us', {}) and base[name]['us'][stage] > 0:
-                change = (us / base[name]['us'][stage] - 1) * 100
-                line += f"{us:>9.1f}{change:>+6.0f}%"
+                row.append('-')
+            elif base and base.get(name, {}).get('us', {}).get(stage, 0) > 0:
+                row.append(f'{us:.1f} {(us / base[name]["us"][stage] - 1) * 100:+.0f}%')
             else:
-                line += f"{us:>{width}.1f}"
-        lines.append(line)
-    return '\n'.join(lines)
+                row.append(f'{us:.1f}')
+        rows.append(row)
+    widths = [max(len(r[k]) for r in rows) for k in range(len(rows[0]))]
+    return '\n'.join('  '.join([r[0].ljust(widths[0])] + [cell.rjust(w) for cell, w in zip(r[1:], widths[1:])]) for r in rows)
 
 
 def main():
@@ -159,28 +202,49 @@ def main():
     ap.add_argument('file')
     ap.add_argument('--runs', type=int, default=1)
     ap.add_argument('--json')
-    ap.add_argument('--compare', metavar='OTHER_APP')
+    ap.add_argument('--compare', metavar='BASE')
     args = ap.parse_args()
-    apps = [args.compare, args.app] if args.compare else [args.app]
-    results = bench(apps, args.file, max(1, args.runs))
+    runs = max(1, args.runs)
+    # A base read from a file is not run again.
+    base_file = None
+    if args.compare and args.compare.endswith('.json'):
+        with open(args.compare, encoding='utf-8') as f:
+            base_file = json.load(f)
+    apps = [args.compare, args.app] if args.compare and not base_file else [args.app]
+    results = bench(apps, args.file, runs)
     scenarios, peak, scale, start = results[-1]
-    note = f'average µs per call, minimum of {args.runs} runs' if args.runs > 1 else 'average µs per call'
+    note = f'average µs per call, minimum of {runs} runs' if runs > 1 else 'average µs per call'
+    changed = []
     if args.compare:
-        base, base_peak, _, base_start = results[0]
+        if base_file:
+            base, base_peak, base_start = base_file['scenarios'], base_file['peak_kib'], base_file['startup_us']
+            if base_file['scale'] != scale:
+                sys.exit(f'bench: {args.compare} was drawn at scale {base_file["scale"]}, {args.app} at {scale}')
+        else:
+            base, base_peak, _, base_start = results[0]
         print(f'{args.compare} (base), peak {base_peak // 1024} MiB, {startup_line(base_start)}')
         print(table(base))
+        if runs > 1 and not base_file:
+            print(spread_line(base, runs))
         print(f'\n{args.app}, peak {peak // 1024} MiB, {startup_line(start)}, change from the base')
         print(table(scenarios, base))
-        for name, s in scenarios.items():
-            if s['counters'] != base[name]['counters']:
-                print(f'counters of {name} changed: {base[name]["counters"]} -> {s["counters"]}')
+        if runs > 1:
+            print(spread_line(scenarios, runs))
+        changed = grown(scenarios, base)
+        for name, k, was, now in changed:
+            print(f'{name}: {k} {was} -> {now}')
     else:
         print(table(scenarios))
+        if runs > 1:
+            print(spread_line(scenarios, runs))
         print(f'peak resident memory {peak // 1024} MiB; {startup_line(start)}')
     print(f'{note}; frames are frames drawn at scale {scale}; times vary from run to run, counters do not')
     if args.json:
         with open(args.json, 'w', encoding='utf-8') as f:
             json.dump({'scale': scale, 'peak_kib': peak, 'startup_us': start, 'scenarios': scenarios}, f, indent=1)
+    worse = [(name, k) for name, k, was, now in changed if now > was and k not in NOT_REGRESSIONS]
+    if worse:
+        sys.exit('bench: counters grew against the base: ' + ', '.join(f'{name} {k}' for name, k in worse))
 
 
 if __name__ == '__main__':

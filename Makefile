@@ -133,7 +133,8 @@ smoke: counter todo widgets music
 # frames on`); tools/bench.py prints the average µs per stage, the counters
 # of each scenario and the run's peak memory. Times vary from run to run.
 # `tools/bench.py APP FILE --runs N --compare OTHER_APP` compares two builds
-# (alternating runs, the minimum of each time).
+# (alternating runs, the minimum of each time); `--json OUT` keeps a result
+# to compare with later (`--compare OUT`).
 bench: bench-app
 	python3 tools/bench.py $(BUILD)/bench/music examples/music/bench.txt
 	python3 tools/bench.py $(BUILD)/bench/scale tools/scale/bench.txt
