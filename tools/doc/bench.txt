@@ -1,7 +1,7 @@
 # Benchmark scenarios of a long document (tools/doc: 1,500 blocks of text
 # in a scrolling column, a 200-page sidebar, a long textarea): `make bench`
-# runs this file too. Every changed frame is drawn as a window would draw
-# it at 1.8 px per CSS px (`perf frames on`).
+# runs this file too. The frame each command leaves changed is drawn as a
+# window would draw it, at 1.8 px per CSS px (`perf frames on`).
 perf frames on 1.8
 
 # scenario startup: the first frames, at 1280x900

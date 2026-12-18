@@ -1,6 +1,7 @@
 # Benchmark scenarios of a large tree (tools/scale: 2,500 items, about
-# 10,000 nodes): `make bench` runs this file too. Every changed frame is
-# drawn as a window would draw it at 1.8 px per CSS px (`perf frames on`).
+# 10,000 nodes): `make bench` runs this file too. The frame each command
+# leaves changed is drawn as a window would draw it, at 1.8 px per CSS px
+# (`perf frames on`).
 perf frames on 1.8
 
 # scenario startup: the first frames, at 1200x900

@@ -110,6 +110,7 @@ failed :: proc(format: string, args: ..any) -> Reply {
 @(private, optimization_mode = "favor_size")
 execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
 	update(ui)
+	perf_present(ui) // what the commands before did, on screen before this one runs
 	// Input commands that ran go into a recording as sent; the input they
 	// cause is not recorded again.
 	ui.in_command = true

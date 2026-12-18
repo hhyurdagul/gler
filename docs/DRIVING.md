@@ -275,7 +275,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `matches QUERY` | `matches` | Whether a media query list (`(prefers-color-scheme: dark) and (min-width: 600px)`) matches now |
 | `perf` | `frame`, `perf` | Where the time of updates and frames went since the last reset, and what the frames did (see Profiling) |
 | `perf reset` | `frame` | Starts the times and counters over |
-| `perf frames on [SCALE]` \| `perf frames off` | `frame` | Without a window: each update that changes the frame also does a window frame's CPU side at SCALE px per CSS px (default 1), so `perf` times its paint, damage and encode stages; `on` first draws the current frame. Off by default; fails in an app with a window (its frames are timed anyway) |
+| `perf frames on [SCALE]` \| `perf frames off` | `frame` | Without a window: the frame the commands before changed is drawn before the next command runs (and before a `--headless` app waits), as a window shows it, doing a window frame's CPU side at SCALE px per CSS px (default 1), so `perf` times its paint, damage and encode stages; the updates a command makes on its way (a click's hover, press and release) are not drawn each, as a window does not draw them; `on` first draws the current frame. Off by default; fails in an app with a window (its frames are timed anyway) |
 | `quit` | | Ends the app: `sk.wait` returns false, `sk.loop` returns (on the web, the page stops drawing) |
 | `record FILE` | `recording`, `active`, `commands` | Records input as a commands file (see Recording); `ctl` sends FILE as an absolute path |
 | `record stop` | `recording`, `active`, `commands` | Stops recording; `record` alone tells whether it is on (fails when not). Fails when the file could not be written or closed completely (a full disk), with the path and how many whole lines made it; `commands` counts only lines that were written |
@@ -557,7 +557,7 @@ $ printf 'perf frames on 1.8\nclick #nav-library\nperf\n' | ./build/music run
 {"ok":true,"frame":5,"perf":{"since_ms":34.5,"frames_from":"windowless","scale":1.8,
  "stages":{"update":{"calls":5,"avg_us":3597.99,"max_us":7052.84,"last_us":2493.28},
   "style":{"calls":5,"avg_us":2602.36,"max_us":3909.58,"last_us":1752.46},...},
- "counters":{"frames":5,"presented":3,"skipped":1,"partial":0,"drawn_px":7698240,"cascades":3327},
+ "counters":{"frames":5,"presented":2,"skipped":0,"partial":0,"drawn_px":5132160,"cascades":581},
  "memory":{"peak_kib":41208,"gpu_kib":0},
  "startup":{"fonts_us":3712.4,"stylesheet_us":1520.9,"window_us":0.0,"gpu_us":0.0,"first_frame_us":31620.5},
  "gauges":{"nodes":467,"draw_cmds":916,"gpu_instances":759,...}}}

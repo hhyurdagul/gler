@@ -1,8 +1,8 @@
 # Benchmark scenarios of the music player: `make bench` runs this file without
 # a window and prints the stage times and counters of each scenario as a table
-# (tools/bench.py). Every changed frame is also drawn as a window would draw
-# it at 1.8 px per CSS px (`perf frames on`). Each scenario ends with `perf`
-# then `perf reset`; the comment opening it names it.
+# (tools/bench.py). The frame each command leaves changed is also drawn as a
+# window would draw it, at 1.8 px per CSS px (`perf frames on`). Each scenario
+# ends with `perf` then `perf reset`; the comment opening it names it.
 perf frames on 1.8
 
 # scenario startup: the first frames, at 931x1002

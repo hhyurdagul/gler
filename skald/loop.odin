@@ -129,6 +129,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		}
 		when SKALD_TOOLING && SKALD_CONTROL {
 			if ui.control.active {
+				perf_present(ui) // as a window shows its frame before it waits
 				control_io(ui, int(next_tick_ms(ui)))
 				continue
 			}

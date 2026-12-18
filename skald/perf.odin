@@ -56,6 +56,7 @@ Perf :: struct {
 	// whose history, atlases and frame the window path's procs fill.
 	scale:     f32,
 	offscreen: ^Gpu,
+	painted:   u64, // `UI.frame` the last windowless frame painted
 	startup:   Perf_Startup, // never reset
 }
 
@@ -81,13 +82,21 @@ perf_add :: proc(p: ^Perf, stage: Perf_Stage, start: time.Tick) {
 	t.max = max(t.max, d)
 }
 
-// An update that changed the frame, started at `start`; draws it windowless
-// when that is on and there is no window.
+// An update that changed the frame, started at `start`.
 @(private)
 perf_updated :: proc(ui: ^UI, start: time.Tick) {
 	perf_add(&ui.perf, .Update, start)
 	ui.perf.frames += 1
-	if ui.perf.offscreen != nil && !window_is_open(ui) do perf_frame(ui)
+}
+
+// Draws the frame windowless when that is on and it changed since the last
+// one painted: before each command and before an app without a window waits,
+// where a window shows its frame (a window draws once per turn of `wait`,
+// not after each of the updates a command or the app's handler makes on the
+// way: a click's move, press and release).
+@(private)
+perf_present :: proc(ui: ^UI) {
+	if ui.perf.offscreen != nil && ui.perf.painted != ui.frame do perf_frame(ui)
 }
 
 // A frame `f` of `size` px was drawn.
@@ -120,6 +129,7 @@ perf_reset :: proc(ui: ^UI) {
 perf_frame :: proc(ui: ^UI) {
 	p := &ui.perf
 	g := p.offscreen
+	p.painted = ui.frame
 	_ = gpu_sync_atlas(g, &ui.fonts)
 	size := [2]u32{max(u32(ui.size.x * p.scale), 1), max(u32(ui.size.y * p.scale), 1)}
 	t := time.tick_now()

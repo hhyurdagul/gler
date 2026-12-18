@@ -56,6 +56,28 @@ perf_frames_present_changed_frames_and_skip_unchanged :: proc(t: ^testing.T) {
 	testing.expect(t, p.instances > 0)
 }
 
+// A click changes the frame more than once on its way (hovered and pressed,
+// then released), all before the next command: a window shows only the
+// last of them, and so do windowless frames.
+@(test)
+perf_frames_draw_once_per_command :: proc(t: ^testing.T) {
+	ui := sk.create({size = {200, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "perf.txt", commands = "perf frames on 1\nperf reset\nclick #a\nexpect #a:hover\n"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "perf.css", `
+#a { width: 40px; height: 40px; margin: 20px; background: red }
+#a:hover { background: blue }
+#a:active { background: green }
+`)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a")}))
+	for sk.wait(ui) do _ = sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	p := &ui.perf
+	testing.expect_value(t, p.frames, 2)
+	testing.expect_value(t, p.stages[.Paint].calls, 1)
+	testing.expect_value(t, p.presented, 1)
+	testing.expect_value(t, p.skipped, 0)
+}
+
 // The frame kept for the next one's damage keeps what its commands point to
 // (gradient stops in the paint arena) through a frame that draws nothing and
 // the next frame's paint: a gradient that changes is found changed, and
