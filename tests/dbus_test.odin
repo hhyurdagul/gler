@@ -286,6 +286,7 @@ Fake :: struct {
 	rules:    [dynamic]string, // AddMatch rules
 	replies:  [dynamic]Fb_Reply,
 	events:   int, // event signals from the app after `go`
+	bounds:   int, // ...of them BoundsChanged
 	closed:   bool, // the app dropped the connection
 	answered: int,
 	removed:  [dynamic]i32, // the index of each ChildrenChanged "remove" event after `go`, in order
@@ -340,7 +341,10 @@ fb_recv :: proc(f: ^Fake, timeout_ms: int) -> (g: Fb_Got, st: Fb_Recv) {
 			got, size := fb_parse(f.inbuf[:])
 			if size > 0 {
 				f.taken = size
-				if got.type == 4 && strings.has_prefix(got.interface, "org.a11y.atspi.Event.") && sync.atomic_load(&f.go) do f.events += 1
+				if got.type == 4 && strings.has_prefix(got.interface, "org.a11y.atspi.Event.") && sync.atomic_load(&f.go) {
+					f.events += 1
+					if got.member == "BoundsChanged" do f.bounds += 1
+				}
 				if got.type == 4 && got.member == "ChildrenChanged" && sync.atomic_load(&f.go) {
 					rd := Fb_Rd{b = got.body}
 					if fb_r_str(&rd) == "remove" do append(&f.removed, i32(fb_r_u32(&rd)))
@@ -850,18 +854,26 @@ fb_listener_signal :: proc(sender, member: string, args: []string) -> Fb_Msg {
 // `signals` reached it.
 @(private = "file")
 fb_events_after :: proc(t: ^testing.T, name: string, signals: []Fb_Msg) -> int {
+	events, _ := fb_change_events(t, name, signals, proc(ui: ^sk.UI) {sk.set_text(ui, sk.find(ui, "hello"), "Changed")})
+	return events
+}
+
+// The event signals the app raised for `change` after `signals` reached
+// it: all of them, and its BoundsChanged.
+@(private = "file")
+fb_change_events :: proc(t: ^testing.T, name: string, signals: []Fb_Msg, change: proc(ui: ^sk.UI)) -> (events, bounds: int) {
 	f: Fake
 	f.signals = signals
 	addr := fb_start(&f, name, fb_scenario_events)
 	defer fb_finish(&f)
 	ui := fb_ui(addr)
 	defer sk.destroy(ui)
-	if !testing.expect(t, fb_pump(ui, &f, 1), "the app is up") do return -1
-	sk.set_text(ui, sk.find(ui, "hello"), "Changed")
+	if !testing.expect(t, fb_pump(ui, &f, 1), "the app is up") do return -1, -1
+	change(ui)
 	sync.atomic_store(&f.go, true)
 	testing.expect(t, fb_pump(ui, &f, FB_STAGE_DONE), "the scenario ended")
 	testing.expect_value(t, f.failure, "")
-	return f.events
+	return f.events, f.bounds
 }
 
 @(private = "file")
@@ -884,6 +896,54 @@ dbus_believes_only_the_registry_about_listeners :: proc(t: ^testing.T) {
 	defer fb_free_bodies(forged[:])
 	for i in 0 ..< len(forged) do forged[i] = fb_listener_signal(":1.99", "EventListenerRegistered", {fmt.tprintf(":1.%d", 1000 + i), "object:"})
 	testing.expect_value(t, fb_events_after(t, "forged", forged[:]), 0)
+}
+
+// Bounds change with every scroll and animation and update no client's
+// cache: as at-spi2-core's bridge, the app sends them only when a listener
+// registered for them (in the registry's form or as the client wrote it),
+// and the rest of the events still to the others.
+@(test)
+dbus_sends_bounds_only_to_who_asks :: proc(t: ^testing.T) {
+	Case :: struct {
+		events: []string,
+		bounds: bool,
+	}
+	cases := []Case {
+		{{"object:"}, true},
+		{{"Object:BoundsChanged:"}, true},
+		{{"object:bounds-changed"}, true},
+		{{""}, true},
+		{{"object:state-changed", "object:children-changed", "focus:", "window:"}, false},
+		{{"object:bounds-changed:detail"}, false},
+	}
+	// The window shrinks (every box moves) and a label changes (its name).
+	change :: proc(ui: ^sk.UI) {
+		sk.set_window_size(ui, {300, 200})
+		sk.set_text(ui, sk.find(ui, "hello"), "Changed")
+	}
+	for c, k in cases {
+		signals := make([]Fb_Msg, len(c.events))
+		defer {
+			for s in signals do delete(s.body)
+			delete(signals)
+		}
+		for e, j in c.events do signals[j] = fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", e})
+		events, bounds := fb_change_events(t, fmt.tprintf("bounds%d", k), signals, change)
+		testing.expectf(t, events > 0, "%v: the app raised events", c.events)
+		testing.expectf(t, (bounds > 0) == c.bounds, "%v: %d BoundsChanged", c.events, bounds)
+	}
+	// Deregistering the bounds events ends them; the rest go on.
+	join := fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:bounds-changed"})
+	name := fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:property-change"})
+	leave := fb_listener_signal(FB_REGISTRY, "EventListenerDeregistered", {":1.77", "object:bounds-changed"})
+	defer {
+		delete(join.body)
+		delete(name.body)
+		delete(leave.body)
+	}
+	events, bounds := fb_change_events(t, "deregistered", {join, name, leave}, change)
+	testing.expect(t, events > 0, "the other listener stays")
+	testing.expect_value(t, bounds, 0)
 }
 
 // A listener that leaves the bus is forgotten, on the bus's word alone

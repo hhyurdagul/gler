@@ -39,19 +39,29 @@ A11y_Backend :: struct {
 	bus:       Dbus_Conn,
 	call:      u32,       // the connection step's call in flight
 	listing:   u32,       // ...and the call for the registered event listeners
-	listeners: map[string]int, // events registered, by listener's bus name (keys in ui.allocator): no events without
+	listeners: [dynamic]A11y_Listener, // the events registered: no events without
 	registry:  string,    // the registry's unique name (ui.allocator), from its first reply: only it is believed about listeners
 	desktop:   [2]string, // the registry's desktop (bus name, path): the root's parent
 	app_id:    i32,       // the registry's id for the app
 	locale:    string,
 	arena:     virtual.Arena, // the published tree
 	tree:      []Accessible,
-	at:        map[Node]i32, // tree index of each node
+	at:        []i32, // tree index of each node, by node index (a11y_indices)
 	built:     bool,
 	frame:     u64, // the UI frame the tree is from
 	focused:   u32,
 	active:    bool, // the window has input focus, as last announced
 	watcher:   ^A11y_Watcher,
+}
+
+// An event a listener registered with the registry, in the registry's form
+// ("Object:StateChanged:Focused"), split at the first two colons: an empty
+// or missing part takes any.
+@(private)
+A11y_Listener :: struct {
+	bus:   string,    // the listener's bus name (ui.allocator)
+	text:  string,    // the event (ui.allocator)
+	event: [3]string, // its parts, slices of `text`
 }
 
 @(private)
@@ -201,7 +211,7 @@ a11y_stop :: proc(ui: ^UI) {
 	dbus_close(&b.session)
 	dbus_close(&b.bus)
 	virtual.arena_destroy(&b.arena)
-	for k in b.listeners do delete(k, ui.allocator)
+	a11y_listeners_clear(ui)
 	delete(b.listeners)
 	delete(b.registry, ui.allocator)
 	delete(b.desktop[0], ui.allocator)
@@ -329,8 +339,15 @@ a11y_reply :: proc(ui: ^UI, m: ^Dbus_Message) {
 		a11y_listeners_clear(ui)
 		for m.body.ok && m.body.pos < end {
 			dbus_r_align(&m.body, 8)
-			a11y_listener_add(ui, dbus_r_str(&m.body))
-			for rest := elem[2:len(elem) - 1]; len(rest) > 0 && m.body.ok; {
+			bus := dbus_r_str(&m.body)
+			rest := elem[2:len(elem) - 1]
+			event := "" // any, when the entry does not say
+			if strings.has_prefix(rest, "s") {
+				event = dbus_r_str(&m.body)
+				rest = rest[1:]
+			}
+			if m.body.ok do a11y_listener_add(ui, bus, event)
+			for len(rest) > 0 && m.body.ok {
 				n := dbus_sig_len(rest)
 				dbus_r_skip(&m.body, rest[:n])
 				rest = rest[n:]
@@ -351,8 +368,7 @@ a11y_from_registry :: proc(b: ^A11y_Backend, sender: string, learn := false) -> 
 // The news of event listeners: the registry's own (any other client of the
 // bus could send the same signal, and would make the app build its tree for
 // every frame), and the bus's of a client leaving. The registry deregisters
-// every event of a listener (event "") when a client leaves, too; listeners
-// are counted by bus name.
+// every event of a listener (event "") when a client leaves, too.
 @(private)
 a11y_signal :: proc(ui: ^UI, m: ^Dbus_Message) {
 	b := &ui.a11y_backend
@@ -363,7 +379,7 @@ a11y_signal :: proc(ui: ^UI, m: ^Dbus_Message) {
 		event := dbus_r_str(&m.body)
 		if !m.body.ok do return
 		switch m.member {
-		case "EventListenerRegistered":   a11y_listener_add(ui, bus)
+		case "EventListenerRegistered":   a11y_listener_add(ui, bus, event)
 		case "EventListenerDeregistered": a11y_listener_remove(ui, bus, event)
 		}
 	case DBUS_BUS:
@@ -378,33 +394,106 @@ a11y_signal :: proc(ui: ^UI, m: ^Dbus_Message) {
 }
 
 @(private)
-a11y_listener_add :: proc(ui: ^UI, bus: string) {
+a11y_listener_add :: proc(ui: ^UI, bus, event: string) {
 	b := &ui.a11y_backend
-	if n, ok := &b.listeners[bus]; ok {
-		n^ += 1
-		return
-	}
-	if b.listeners == nil do b.listeners = make(map[string]int, ui.allocator)
-	b.listeners[clone(bus, ui.allocator)] = 1
+	if b.listeners == nil do b.listeners = make([dynamic]A11y_Listener, ui.allocator)
+	l := A11y_Listener{bus = clone(bus, ui.allocator), text = a11y_event_name(event, ui.allocator)}
+	l.event = a11y_event_parts(l.text)
+	append(&b.listeners, l)
 }
 
-// Drops one of `bus`'s events, or all of them for event "".
+// Drops `bus`'s events that `event` covers: all of them for event "", as
+// the registry does.
 @(private)
 a11y_listener_remove :: proc(ui: ^UI, bus, event: string) {
 	b := &ui.a11y_backend
-	n, ok := &b.listeners[bus]
-	if !ok do return
-	n^ -= 1
-	if event != "" && n^ > 0 do return
-	key, _ := delete_key(&b.listeners, bus)
-	delete(key, ui.allocator)
+	name := a11y_event_name(event, context.temp_allocator)
+	gone := a11y_event_parts(name)
+	for k := 0; k < len(b.listeners); {
+		l := b.listeners[k]
+		if l.bus != bus || !a11y_event_covers(gone, l.event) {
+			k += 1
+			continue
+		}
+		delete(l.bus, ui.allocator)
+		delete(l.text, ui.allocator)
+		ordered_remove(&b.listeners, k)
+	}
 }
 
 @(private)
 a11y_listeners_clear :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	for k in b.listeners do delete(k, ui.allocator)
+	for l in b.listeners {
+		delete(l.bus, ui.allocator)
+		delete(l.text, ui.allocator)
+	}
 	clear(&b.listeners)
+}
+
+// An event name in the registry's form: "object:bounds-changed" is
+// "Object:BoundsChanged" (each part and each word after a '-' capitalized,
+// the '-' dropped), as at-spi2-core's registry and bridge compare them.
+@(private)
+a11y_event_name :: proc(event: string, allocator := context.allocator) -> string {
+	out := make([]u8, len(event), allocator)
+	n := 0
+	upper := true
+	for ch in transmute([]u8)event {
+		switch {
+		case upper:
+			out[n] = ch - 32 if ch >= 'a' && ch <= 'z' else ch
+			n += 1
+			upper = false
+		case ch == '-':
+			upper = true
+		case ch == ':':
+			out[n] = ch
+			n += 1
+			upper = true
+		case:
+			out[n] = ch
+			n += 1
+		}
+	}
+	return string(out[:n])
+}
+
+// The parts of an event name: class, type and detail (the detail keeps any
+// further colons).
+@(private)
+a11y_event_parts :: proc(name: string) -> (parts: [3]string) {
+	rest := name
+	for k in 0 ..< 2 {
+		c := strings.index_byte(rest, ':')
+		if c < 0 {
+			parts[k] = rest
+			return
+		}
+		parts[k], rest = rest[:c], rest[c + 1:]
+	}
+	parts[2] = rest
+	return
+}
+
+// Event `pattern` takes every event `event` is (its parts up to the first
+// empty one are the same), as at-spi2-core's spi_event_is_subtype.
+@(private)
+a11y_event_covers :: proc(pattern, event: [3]string) -> bool {
+	for p, k in pattern {
+		if p == "" do return true
+		if event[k] != p do return false
+	}
+	return true
+}
+
+// Some listener takes events of `class` and `type` ("Object",
+// "BoundsChanged"): the bridges send an event that updates no client's cache
+// only then.
+@(private)
+a11y_wanted :: proc(b: ^A11y_Backend, class, type: string) -> bool {
+	for l in b.listeners do if a11y_event_covers(l.event, {class, type, ""}) do return true
+	return false
 }
 
 // Publishes the tree when the UI changed since it was built, raising the
@@ -420,16 +509,17 @@ a11y_refresh :: proc(ui: ^UI) {
 	virtual.arena_free_all(&b.arena)
 	al := virtual.arena_allocator(&b.arena)
 	b.tree = make([]Accessible, len(cur), al)
-	b.at = make(map[Node]i32, len(cur), al)
+	b.at = a11y_indices(cur, al)
+	kids := make([]i32, max(len(cur) - 1, 0), al) // every node but the window is a child once
 	for a, k in cur {
 		t := a
 		t.name = clone(a.name, al)
 		t.description = clone(a.description, al)
 		t.value = clone(a.value, al)
-		t.children = make([]i32, len(a.children), al)
+		t.children = kids[:len(a.children)]
 		copy(t.children, a.children)
+		kids = kids[len(a.children):]
 		b.tree[k] = t
-		b.at[a.node] = i32(k)
 	}
 	b.built, b.frame, b.focused = true, ui.frame, ui.focused
 }
@@ -441,14 +531,18 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 	b := &ui.a11y_backend
 	prev := b.tree
 	gained := i32(-1) // the newly focused node: announced last, after the old one lost focus
-	for ch in a11y_diff(prev, cur) {
+	// Bounds change with every scroll and animation, and update no
+	// client's cache: sent only to a listener that asked for them (as
+	// at-spi2-core's bridge does; screen readers do not).
+	bounds := a11y_wanted(b, "Object", "BoundsChanged")
+	for ch in a11y_diff(prev, cur, b.at) {
 		a := &cur[ch.index]
 		path := a11y_path(a.node)
 		if .Added in ch.kinds {
 			if .Focused in a.states do gained = ch.index
 			continue
 		}
-		p := &prev[b.at[a.node]]
+		p := &prev[b.at[a.node.index]] // there: not Added
 		if .Children in ch.kinds do a11y_children_events(b, prev, cur, p, a, path)
 		if .Role in ch.kinds {
 			w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-role", 0, 0, "u")
@@ -481,7 +575,7 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 				}
 			}
 		}
-		if .Bounds in ch.kinds {
+		if .Bounds in ch.kinds && bounds {
 			w := a11y_event(b, path, ATSPI_EVENT, "BoundsChanged", "", 0, 0, "(iiii)")
 			a11y_w_rect(&w, a.bounds, a11y_window_pos(ui))
 			a11y_event_end(&w)
@@ -795,8 +889,7 @@ a11y_object :: proc(ui: ^UI, path: string) -> (i32, bool) {
 	node := Node{u32(index), u32(gen)}
 	if !valid(ui, node) do return 0, false
 	a11y_refresh(ui)
-	k, found := b.at[node]
-	return k, found
+	return a11y_index_of(b.tree, b.at, node)
 }
 
 @(private)
@@ -892,7 +985,7 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		mark := dbus_w_array_begin(&w, 8)
 		if k >= 0 {
 			a := &b.tree[k]
-			if l, ok := b.at[a.labelled_by]; ok {
+			if l, ok := a11y_index_of(b.tree, b.at, a.labelled_by); ok {
 				dbus_w_struct(&w)
 				dbus_w_u32(&w, ATSPI_RELATION_LABELLED_BY)
 				one := dbus_w_array_begin(&w, 8)
@@ -1544,9 +1637,7 @@ a11y_active :: proc(ui: ^UI) -> bool {
 @(private)
 a11y_id :: proc(ui: ^UI, k: i32) -> string {
 	if k < 0 do return ""
-	i := ui.a11y_backend.tree[k].node.index
-	for id, at in ui.ids do if at == i do return id
-	return ""
+	return ui.nodes[ui.a11y_backend.tree[k].node.index].id
 }
 
 // What to add to window coordinates for coordinate type `coord` (screen,

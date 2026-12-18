@@ -96,10 +96,12 @@ a11y_backend_sync :: proc(ui: ^UI) {
 	mem.dynamic_arena_free_all(arena)
 	allocator := mem.dynamic_arena_allocator(arena)
 	kept := make([]Accessible, len(tree), allocator)
+	kids := make([]i32, max(len(tree) - 1, 0), allocator) // every node but the window is a child once
 	for a, k in tree {
 		kept[k] = a
-		kept[k].children = make([]i32, len(a.children), allocator)
+		kept[k].children = kids[:len(a.children)]
 		copy(kept[k].children, a.children)
+		kids = kids[len(a.children):]
 		kept[k].name = clone(a.name, allocator)
 		kept[k].description = clone(a.description, allocator)
 		kept[k].value = clone(a.value, allocator)

@@ -1,8 +1,10 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import "core:strings"
 import "core:unicode/utf8"
+import raster "raster"
 
 // Accessibility: the tree assistive technology sees, built from the node
 // tree on demand (`accessibility_tree`), the actions it can take
@@ -133,37 +135,52 @@ set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_locatio
 }
 
 // The accessibility tree of the UI as of its last update: the window at
-// index 0, every node in document order after its parent. Allocated with
-// `allocator`, the temp allocator by default.
+// index 0, every node in document order after its parent. The nodes and one
+// slice that all their `children` are parts of are allocated with
+// `allocator`, the temp allocator by default; the strings are the nodes'.
 accessibility_tree :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Accessible {
 	out := make([dynamic]Accessible, allocator)
-	kids := make([dynamic][dynamic]i32, context.temp_allocator)
-	a11y_walk(ui, ui.root, -1, &out, &kids)
-	for &a, k in out {
-		a.children = make([]i32, len(kids[k]), allocator)
-		copy(a.children, kids[k][:])
+	// Each node's transform to the window, as full_xf has it, kept for its
+	// descendants' bounds (by node index).
+	xfs := make([]Affine, len(ui.nodes), context.temp_allocator)
+	a11y_walk(ui, ui.root, -1, raster.IDENTITY, &out, xfs)
+	if len(out) == 0 do return out[:] // a root that is not displayed
+	// The children in tree order: counted per parent, then placed.
+	start := make([]i32, len(out) + 1, context.temp_allocator)
+	for a in out[1:] do start[a.parent + 1] += 1
+	for k in 1 ..< len(start) do start[k] += start[k - 1]
+	all := make([]i32, len(out) - 1, allocator)
+	for k in 1 ..< len(out) {
+		p := out[k].parent
+		all[start[p]] = i32(k)
+		start[p] += 1
 	}
+	// start[p] is now where p's children end, start[p - 1] where they began.
+	for &a, k in out do a.children = all[start[k - 1] if k > 0 else 0:start[k]]
 	return out[:]
 }
 
+// Adds node `i` (whose ancestors' transforms are `above`) and its subtree.
 @(private)
-a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, out: ^[dynamic]Accessible, kids: ^[dynamic][dynamic]i32) {
+a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, above: Affine, out: ^[dynamic]Accessible, xfs: []Affine) {
 	n := &ui.nodes[i]
 	if n.style.display == .None do return
+	xf := raster.affine_mul(above, node_matrix(ui, i, 1))
+	xfs[i] = xf
 	at := parent
 	if n.style.visibility == .Visible || i == ui.root {
 		at = i32(len(out))
-		append(out, a11y_node(ui, i, parent))
-		append(kids, make([dynamic]i32, context.temp_allocator))
-		if parent >= 0 do append(&kids[parent], at)
+		append(out, a11y_node(ui, i, parent, xf, xfs))
 	}
+	// What ancestor_xf gives the children: only transformed boxes count.
+	below := xf if is_transformed(ui, &n.style) else above
 	// Generated runs are part of the node's name; generated boxes are
 	// labels (an empty one is left out). A paragraph's spans are part of
 	// its name too; its links are children of their own.
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) && ui.nodes[c].text == "" do continue
 		if ui.nodes[c].kind == .Span do continue
-		a11y_walk(ui, c, at, out, kids)
+		a11y_walk(ui, c, at, below, out, xfs)
 	}
 }
 
@@ -201,8 +218,10 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	return .Group
 }
 
+// Node `i` as assistive technology sees it; `xf` is its transform to the
+// window, `xfs` its ancestors' (by node index).
 @(private)
-a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
+a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Accessible {
 	n := &ui.nodes[i]
 	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), description = n.tooltip}
 	switch {
@@ -262,8 +281,13 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32) -> Accessible {
 		a.bounds = Rect{0, 0, ui.size.x, ui.size.y}
 	} else {
 		// Where it paints and hits: through its and its ancestors'
-		// transforms, within its clip chain (as layer_clip has it).
-		a.bounds = intersect(xf_bounds(full_xf(ui, i, 1), n.rect), layer_clip(ui, i))
+		// transforms, within its clip chain (layer_clip, with the
+		// transforms of the walk: the clip parents are ancestors).
+		r := Rect{0, 0, ui.size.x, ui.size.y}
+		for c := clip_parent(ui, i); c != 0; c = clip_parent(ui, c) {
+			if clips(ui, c) do r = intersect(r, xf_bounds(xfs[c], padding_box(ui, c)))
+		}
+		a.bounds = intersect(xf_bounds(xf, n.rect), r)
 	}
 	return a
 }
@@ -467,14 +491,14 @@ A11y_Change :: struct {
 
 // The nodes of `cur` that are new or differ from `prev` (matched by node);
 // a node gone from the tree shows as a Children change of its parent.
+// `prev_at`: prev's a11y_indices, when kept.
 @(private)
-a11y_diff :: proc(prev, cur: []Accessible, allocator := context.temp_allocator) -> []A11y_Change {
-	before := make(map[Node]i32, len(prev), context.temp_allocator)
-	for a, k in prev do before[a.node] = i32(k)
+a11y_diff :: proc(prev, cur: []Accessible, prev_at: []i32 = nil, allocator := context.temp_allocator) -> []A11y_Change {
+	before := prev_at if prev_at != nil || len(prev) == 0 else a11y_indices(prev, context.temp_allocator)
 	out := make([dynamic]A11y_Change, allocator)
 	for a, k in cur {
 		kinds: bit_set[A11y_Change_Kind]
-		if p, ok := before[a.node]; !ok {
+		if p, ok := a11y_index_of(prev, before, a.node); !ok {
 			kinds += {.Added}
 		} else {
 			b := &prev[p]
@@ -497,4 +521,23 @@ a11y_diff :: proc(prev, cur: []Accessible, allocator := context.temp_allocator) 
 		if kinds != {} do append(&out, A11y_Change{a.node, i32(k), kinds})
 	}
 	return out[:]
+}
+
+// Where each node of `tree` is in it, by node index (-1: not there).
+@(private)
+a11y_indices :: proc(tree: []Accessible, allocator: runtime.Allocator) -> []i32 {
+	top := -1
+	for a in tree do top = max(top, int(a.node.index))
+	at := make([]i32, top + 1, allocator)
+	for &k in at do k = -1
+	for a, k in tree do at[a.node.index] = i32(k)
+	return at
+}
+
+// The index of `node` in `tree`, given its a11y_indices.
+@(private)
+a11y_index_of :: proc(tree: []Accessible, at: []i32, node: Node) -> (i32, bool) {
+	if int(node.index) >= len(at) do return -1, false
+	k := at[node.index]
+	return k, k >= 0 && tree[k].node == node
 }

@@ -1617,12 +1617,21 @@ come from `a11y_diff` after each update: a StateChanged for every AT-SPI
 state bit that flipped, those derived from others too (collapsed,
 enabled/sensitive, showing from the bounds, has-tooltip), since clients
 cache state sets and update them only from events. Events go only while
-the registry reports event listeners, counted by bus name: only signals
+the registry reports event listeners, kept with the events each registered
+(`Object:StateChanged`; deregistering a pattern drops what it covers, as
+the registry does): only signals
 whose sender is the registry's unique name count (the sender of its first
 reply; the match rules say `sender=` too), since any client of the bus can
 send them, and the bus's `NameOwnerChanged` drops a listener that left
 (the registry deregisters a client's listeners then, too):
 without assistive technology no tree is built until something asks.
+BoundsChanged, which every scroll and animation raises and no client
+caches, goes only when a listener registered for it (`Object:BoundsChanged`,
+`Object:` or every event), as at-spi2-core's bridge decides; screen readers
+do not. The tree is built in one walk that carries the transforms down
+(the clip chain reads its ancestors' from it) and its children share one
+slice; the published tree indexes its nodes by node index, which the diff
+reuses.
 Clients get an empty `Cache.GetItems` and ask for each object. While a
 window sleeps in SDL_WaitEvent a helper thread waits on the bus socket and
 wakes it with an SDL event, as the control socket's does; a headless app
