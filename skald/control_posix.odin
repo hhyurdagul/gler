@@ -353,6 +353,7 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 			fd := posix.accept(posix.FD(s.fd), nil, nil)
 			if fd < 0 do break
 			set_nonblocking(fd)
+			no_sigpipe(fd)
 			// Between bind and chmod the socket path was open to others, and
 			// `--control PATH` may sit in a directory they can reach: only
 			// this user's own processes get to drive the app (the commands
@@ -631,6 +632,19 @@ set_nonblocking :: proc(fd: posix.FD) {
 	posix.fcntl(fd, .SETFD, c.int(1)) // FD_CLOEXEC
 }
 
+// A send to a connected socket whose peer is gone fails with EPIPE instead of
+// killing the process with SIGPIPE. Each send asks for that (MSG_NOSIGNAL),
+// which older macOS releases do not know; there the socket's SO_NOSIGPIPE
+// does it (every release has it).
+@(private)
+no_sigpipe :: proc(fd: posix.FD) {
+	when ODIN_OS == .Darwin {
+		SO_NOSIGPIPE :: 0x1022
+		on: c.int = 1
+		posix.setsockopt(fd, posix.SOL_SOCKET, posix.Sock_Option(SO_NOSIGPIPE), &on, size_of(on))
+	}
+}
+
 @(private)
 socket_address :: proc(path: string) -> (addr: posix.sockaddr_un, ok: bool) {
 	if len(path) >= len(addr.sun_path) do return {}, false
@@ -682,6 +696,7 @@ dial :: proc(path: string, timeout_ms: int) -> (fd: posix.FD, res: Dial_Result, 
 	fd = posix.socket(.UNIX, .STREAM)
 	if fd < 0 do return -1, .Failed, posix.errno()
 	set_nonblocking(fd)
+	no_sigpipe(fd)
 	deadline := monotonic_ms() + i64(timeout_ms)
 	e: posix.Errno
 	for {
