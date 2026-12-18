@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:math"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -394,4 +395,41 @@ a_cancelled_press_acts_on_nothing :: proc(t: ^testing.T) {
 	acted := 0
 	for ev in sk.poll(ui) do if ev.kind == .Action do acted += 1
 	testing.expect_value(t, acted, 1)
+}
+
+// A turned box's grip stays under the pointer while it is dragged: the drag
+// is anchored in the window, not in the box, whose transform moves as it
+// grows (about its center). Holding still changes nothing.
+@(test)
+resize_drag_of_a_rotated_box_follows_the_pointer :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 100px; height: 60px; margin: 60px; overflow: hidden; resize: both; align-self: flex-start; transform: rotate(30deg) }`, {400, 400})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	// The grip's point 4px in from the border box's corner, on screen
+	// (rotated about the box's center).
+	grip :: proc(r: sk.Rect) -> [2]f32 {
+		c := math.cos(f32(math.PI) / 6)
+		s := math.sin(f32(math.PI) / 6)
+		p := [2]f32{r.w / 2 - 4, r.h / 2 - 4}
+		return {r.x + r.w / 2 + c * p.x - s * p.y, r.y + r.h / 2 + s * p.x + c * p.y}
+	}
+	start := grip(sk.rect(ui, a))
+	sk.pointer_down(ui, start)
+	testing.expect_value(t, ui.resizing.node, a.index)
+	for step in 1 ..= 3 {
+		to := start + f32(step) * [2]f32{12, 7}
+		for _ in 0 ..< 2 { // the same point twice: no change the second time
+			sk.pointer_move(ui, to)
+			sk.update(ui)
+			at := grip(sk.rect(ui, a))
+			testing.expectf(t, abs(at.x - to.x) < 1 && abs(at.y - to.y) < 1, "step %d: the grip is at %v, the pointer at %v", step, at, to)
+		}
+	}
+	sk.pointer_move(ui, start)
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	testing.expect_value(t, r.w, 100)
+	testing.expect_value(t, r.h, 60)
+	sk.pointer_up(ui, start)
 }

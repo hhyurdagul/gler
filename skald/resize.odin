@@ -1,5 +1,7 @@
 package skald
 
+import raster "raster"
+
 // CSS `resize`: a box that clips (overflow other than visible), or a
 // textarea, with `resize` other than none shows a grip in its padding box's
 // bottom-right corner. Dragging it sizes the box's border box; the size is
@@ -10,9 +12,10 @@ package skald
 RESIZER :: 12 // the grip's side, logical px
 
 Resize_Drag :: struct {
-	node: u32,
-	grab: [2]f32, // the pointer at the press, in the node's space
-	size: [2]f32, // the border-box size at the press
+	node:  u32,
+	grab:  [2]f32,    // the pointer at the press, window px
+	size:  [2]f32,    // the border-box size at the press
+	solve: [2][2]f32, // solve[k]: the change of the size along axis k per window px the pointer moved since the press (x, y)
 }
 
 // Whether node `i` shows a resizer.
@@ -69,14 +72,55 @@ resize_cursor :: proc(ui: ^UI, i: u32) -> Cursor {
 	return .Nwse_Resize
 }
 
-// A press on a grip starts resizing that box.
+// A press on a grip starts resizing that box. The drag is anchored in the
+// window at the press (resize_solve), so the box's transforms, which move
+// as it changes size (their origin is in it), do not feed back into it.
 @(private)
 resize_press :: proc(ui: ^UI, pos: [2]f32) -> bool {
 	n := resizer_at(ui, pos)
 	if n == 0 do return false
 	r := ui.nodes[n].rect
-	ui.resizing = {n, to_local(ui, n, pos), {r.w, r.h}}
+	ui.resizing = {n, pos, {r.w, r.h}, resize_solve(ui, n)}
 	return true
+}
+
+// How the size of node `i`'s border box changes with the pointer's moves
+// in the window so that its grip stays under the pointer through its and
+// its ancestors' transforms: the inverse of how the grip moves as the box
+// grows (a transform about the box's center moves it half as far as one
+// about its corner), or with one axis resizing, the move along the grip's
+// path. Where growing does not move the grip (turned half around about its
+// center), the pointer's move in the box's frame.
+@(private)
+resize_solve :: proc(ui: ^UI, i: u32) -> (solve: [2][2]f32) {
+	r := ui.nodes[i].rect
+	up := ancestor_xf(ui, i, 1)
+	grip :: proc(ui: ^UI, i: u32, up: Affine, r: Rect) -> [2]f32 {
+		p := raster.affine_apply(box_matrix(ui, i, r, 1), r.x + r.w, r.y + r.h)
+		return raster.affine_apply(up, p.x, p.y)
+	}
+	at := grip(ui, i, up, r)
+	// Affine in the size: one px each way gives the columns.
+	j := [2][2]f32{grip(ui, i, up, {r.x, r.y, r.w + 1, r.h}) - at, grip(ui, i, up, {r.x, r.y, r.w, r.h + 1}) - at}
+	axes := resize_axes(ui, i)
+	EPS :: 1e-4
+	if axes.x != axes.y {
+		col := j[0] if axes.x else j[1]
+		if n := col.x * col.x + col.y * col.y; n > EPS {
+			solve[0 if axes.x else 1] = col / n
+			return
+		}
+	} else if det := j[0].x * j[1].y - j[1].x * j[0].y; abs(det) > EPS {
+		solve[0] = [2]f32{j[1].y, -j[1].x} / det
+		solve[1] = [2]f32{-j[0].y, j[0].x} / det
+		return
+	}
+	m := full_xf(ui, i, 1)
+	if inv, ok := raster.affine_invert(m); ok {
+		solve[0] = {inv.a, inv.c}
+		solve[1] = {inv.b, inv.d}
+	}
+	return
 }
 
 // The held grip follows the pointer, down to the edges plus the grip.
@@ -84,7 +128,8 @@ resize_press :: proc(ui: ^UI, pos: [2]f32) -> bool {
 resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	d := ui.resizing
 	n := &ui.nodes[d.node]
-	size := d.size + (to_local(ui, d.node, pos) - d.grab)
+	move := pos - d.grab
+	size := d.size + {d.solve[0].x * move.x + d.solve[0].y * move.y, d.solve[1].x * move.x + d.solve[1].y * move.y}
 	least := edge_sum(&n.style) + RESIZER
 	axes := resize_axes(ui, d.node)
 	if axes.x do n.resized.x = max(size.x, least.x)

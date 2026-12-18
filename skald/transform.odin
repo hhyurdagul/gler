@@ -251,10 +251,16 @@ op_matrix :: proc(op: Transform_Op, r: Rect, scale: f32) -> Affine {
 // physical px at `scale`; the identity when it has none.
 @(private)
 node_matrix :: proc(ui: ^UI, i: u32, scale: f32) -> Affine {
+	return box_matrix(ui, i, ui.nodes[i].rect, scale)
+}
+
+// node_matrix as it would be with layout box `r` (origins and percentages
+// are of the box).
+@(private)
+box_matrix :: proc(ui: ^UI, i: u32, r: Rect, scale: f32) -> Affine {
 	s := &ui.nodes[i].style
 	if !is_transformed(ui, s) do return raster.IDENTITY
 	t := style_transform(ui, s)
-	r := ui.nodes[i].rect
 	ox := (r.x + length_in(t.origin[0], r.w)) * scale
 	oy := (r.y + length_in(t.origin[1], r.h)) * scale
 	m := raster.affine_translate(ox, oy)
