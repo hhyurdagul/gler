@@ -622,7 +622,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			if cs.display == .None do continue
 			size := measure(ui, c, axis)
 			if out_of_flow(cs) do continue // placed on its own: adds nothing here
-			min_size := min_contribution(ui, c, axis)
+			min_size, _ := min_contribution(ui, c, axis)
 			b, a := margins(cs, axis)
 			if axis == main {
 				content += size + b + a
@@ -731,12 +731,13 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 // A box whose content scrolls (overflow auto or scroll) adds only its edges:
 // Skald goes further than CSS here, so a scrolling list does not hold every
 // box around it open. Clipping alone (overflow hidden) keeps the content's
-// minimum. A min-width/min-height replaces all of that.
+// minimum. A min-width/min-height replaces all of that. `content`: it is
+// the content's minimum (CSS: the content-based automatic minimum).
 @(private)
-min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> f32 {
+min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool) {
 	cs := &ui.nodes[c].style
 	size := ui.nodes[c].fit[axis]
-	out := min(ui.nodes[c].content_fit[axis], size)
+	out = min(ui.nodes[c].content_fit[axis], size)
 	_, definite := box_size(cs, size_prop(cs, axis), axis, -1)
 	if !definite && cs.aspect_ratio > 0 && ui.nodes[c].kind != .Image {
 		_, definite = ratio_basis(ui, c, axis)
@@ -745,12 +746,17 @@ min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> f32 {
 		out = size
 	} else if cs.overflow[axis] == .Auto || cs.overflow[axis] == .Scroll {
 		out = edge_sum(cs)[axis]
+	} else {
+		content = true
 	}
 	// An explicit minimum replaces the automatic one (CSS: it applies only
 	// while min-width/min-height is auto), so `min-width: 0` lets a clipped
 	// item shrink below its content.
-	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok do out = max(lo, edge_sum(cs)[axis])
-	return out
+	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok {
+		out = max(lo, edge_sum(cs)[axis])
+		content = false
+	}
+	return
 }
 
 // Size along `axis` an aspect ratio gives from the other axis' border-box

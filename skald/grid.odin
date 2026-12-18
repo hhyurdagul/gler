@@ -1129,14 +1129,196 @@ auto_repeats :: proc(ui: ^UI, s: ^Style, l: ^Grid_List, axis: int, avail: f32) -
 Track_State :: struct {
 	tr:        Grid_Track,
 	base:      f32,
-	limit:     f32, // -1: infinite
+	limit:     f32, // growth limit, -1: infinite
+	fit:       f32, // fit-content(L)'s L, -1: none
 	collapsed: bool,
+	growable:  bool, // infinitely growable (CSS Grid 11.5), for one step
+	planned:   f32,  // a step's planned increase, -1: no item reached it
+	incr:      f32,  // an item's increase within a step
+}
+
+// An in-flow item's contributions along a grid axis (margins included):
+// its minimum, min-content and max-content contributions (CSS Grid 11.5).
+@(private)
+Contrib :: struct {
+	lo, hi:      int, // its tracks
+	min, mc, mx: f32,
+	flex:        bool, // it spans a flexible track
+}
+
+// The steps of CSS Grid 11.5 that size tracks for a group of items: base
+// sizes for minimum, min-content and max-content contributions, then growth
+// limits for min-content and max-content contributions.
+@(private)
+Size_Step :: enum u8 {
+	Intrinsic_Min,
+	Content_Min,
+	Max_Content_Min,
+	Intrinsic_Max,
+	Max_Content_Max,
+}
+
+// A track taking a share of space, up to `room` (INF: no limit).
+@(private)
+Share :: struct {
+	k:         int,
+	room, got: f32,
+}
+
+@(private)
+INF :: max(f32)
+
+// Shares `space` out equally among `takers` (sorted by room, smallest
+// first), none past its room: water-filling, as CSS Grid distributes space
+// to tracks freezing each at its limit. Returns what is left.
+@(private)
+share_equally :: proc(takers: []Share, space: f32) -> f32 {
+	space := space
+	left := 0
+	for s in takers do if s.room > 0 do left += 1
+	for &s in takers {
+		if s.room <= 0 do continue
+		d := min(space / f32(left), s.room)
+		s.got += d
+		space -= d
+		left -= 1
+	}
+	return space
+}
+
+@(private)
+share_less :: proc(a, b: Share) -> bool {return a.room < b.room}
+
+// The tracks a step grows: intrinsic minimums; min-content and
+// max-content minimums; max-content minimums; intrinsic maximums;
+// max-content (and auto, fit-content) maximums.
+@(private)
+step_grows :: proc(t: ^Track_State, step: Size_Step) -> bool {
+	switch step {
+	case .Intrinsic_Min:   return t.tr.min.kind != .Length
+	case .Content_Min:     return t.tr.min.kind == .Min_Content || t.tr.min.kind == .Max_Content
+	case .Max_Content_Min: return t.tr.min.kind == .Max_Content
+	case .Intrinsic_Max:   return intrinsic_max(t)
+	case .Max_Content_Max: return t.tr.fit || t.tr.max.kind == .Auto || t.tr.max.kind == .Max_Content
+	}
+	return false
+}
+
+@(private)
+intrinsic_max :: proc(t: ^Track_State) -> bool {
+	return t.tr.fit || (t.tr.max.kind != .Length && t.tr.max.kind != .Fr)
+}
+
+// The tracks among those a base-size step grows that grow past their
+// limits once all are at them (CSS Grid 11.5.1; none: all of them).
+@(private)
+step_grows_beyond :: proc(t: ^Track_State, step: Size_Step) -> bool {
+	#partial switch step {
+	case .Intrinsic_Min, .Content_Min: return intrinsic_max(t)
+	case .Max_Content_Min:             return t.tr.fit || t.tr.max.kind == .Auto || t.tr.max.kind == .Max_Content
+	}
+	return false
+}
+
+// The growth limit, its base size while infinite.
+@(private)
+definite_limit :: #force_inline proc(t: ^Track_State) -> f32 {
+	return t.limit if t.limit >= 0 else t.base
+}
+
+// How much more a step may give track `t` before it reaches its limit: a
+// base size its growth limit; a growth limit nothing unless infinite or
+// infinitely growable (`enforce` false: in any case), then its
+// fit-content() argument if any.
+@(private)
+growth_potential :: proc(t: ^Track_State, step: Size_Step, enforce: bool) -> f32 {
+	if step < .Intrinsic_Max {
+		if t.limit < 0 do return INF
+		return max(t.limit - t.base - t.incr, 0)
+	}
+	if enforce && t.limit >= 0 && !t.growable do return 0
+	if t.fit >= 0 do return max(t.fit - definite_limit(t) - t.incr, 0)
+	return INF
+}
+
+// One step of CSS Grid 11.5 for a group of items (`flex`: those spanning
+// flexible tracks, which grow only those, by their flex factors): each item
+// spreads what its contribution needs beyond the tracks it spans over the
+// tracks the step grows (11.5.1), and each track grows by the most any item
+// asked of it.
+@(private)
+accommodate :: proc(tracks: []Track_State, items: []Contrib, step: Size_Step, flex: bool, gap: f32, grow, beyond: ^[dynamic]int, takers: ^[dynamic]Share) {
+	for &t in tracks do t.planned = -1
+	for ct in items {
+		clear(grow)
+		clear(beyond)
+		spanned := gap * f32(ct.hi - ct.lo - 1)
+		fr_sum: f32
+		for k in ct.lo ..< ct.hi {
+			t := &tracks[k]
+			spanned += t.base if step < .Intrinsic_Max else definite_limit(t)
+			if (flex && t.tr.max.kind != .Fr) || !step_grows(t, step) do continue
+			if t.planned < 0 do t.planned = 0
+			if flex do fr_sum += t.tr.max.fr
+			append(grow, k)
+			if step_grows_beyond(t, step) do append(beyond, k)
+		}
+		if len(grow) == 0 do continue
+		want: f32
+		switch step {
+		case .Intrinsic_Min:                    want = ct.min
+		case .Content_Min, .Intrinsic_Max:      want = ct.mc
+		case .Max_Content_Min, .Max_Content_Max: want = ct.mx
+		}
+		extra := want - spanned
+		if extra <= 0 do continue
+		if flex && fr_sum > 0 {
+			// Flexible tracks have no limit: shares by flex factor.
+			for k in grow[:] do tracks[k].incr = extra * tracks[k].tr.max.fr / fr_sum
+		} else {
+			clear(takers)
+			for k in grow[:] {
+				tracks[k].incr = 0
+				append(takers, Share{k = k, room = growth_potential(&tracks[k], step, true)})
+			}
+			sort_by(takers[:], share_less)
+			extra = share_equally(takers[:], extra)
+			for sh in takers do tracks[sh.k].incr = sh.got
+			if extra > 0 {
+				// Past the limits: base sizes without limit, growth limits up
+				// to their fit-content() arguments.
+				clear(takers)
+				for k in (beyond[:] if len(beyond) > 0 else grow[:]) {
+					append(takers, Share{k = k, room = INF if step < .Intrinsic_Max else growth_potential(&tracks[k], step, false)})
+				}
+				sort_by(takers[:], share_less)
+				share_equally(takers[:], extra)
+				for sh in takers do tracks[sh.k].incr += sh.got
+			}
+		}
+		for k in grow[:] do tracks[k].planned = max(tracks[k].planned, tracks[k].incr)
+	}
+	for &t in tracks {
+		t.growable = false
+		if t.planned < 0 do continue
+		switch step {
+		case .Intrinsic_Min, .Content_Min, .Max_Content_Min:
+			t.base += t.planned
+			if t.limit >= 0 && t.limit < t.base do t.limit = t.base
+		case .Intrinsic_Max:
+			// A limit that was infinite may still grow in the next step.
+			t.growable = t.limit < 0
+			t.limit = definite_limit(&t) + t.planned
+		case .Max_Content_Max:
+			t.limit = definite_limit(&t) + t.planned
+		}
+	}
 }
 
 // Sizes the tracks of `axis` for content space `avail` (-1: indefinite);
-// `min_content`: size for the container's min-content (intrinsic tracks at
-// their minimum contributions). Returns the sizes, and the auto-fit tracks
-// that collapsed (no size, no gaps).
+// `min_content`: size for the container's min-content (no free space to
+// grow into). Returns the sizes, and the auto-fit tracks that collapsed (no
+// size, no gaps).
 @(private)
 size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_content: bool) -> (out: []f32, collapsed: []bool) {
 	s := &ui.nodes[i].style
@@ -1147,6 +1329,8 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	for k in 0 ..< n {
 		t := &tracks[k]
 		t.tr = axis_track(a, k)
+		t.fit = -1
+		t.limit = -1
 		if t.tr.min.kind == .Length {
 			if v, ok := resolve(t.tr.min.len, ref); ok {
 				t.base = v
@@ -1154,18 +1338,17 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 				t.tr.min.kind = .Auto
 			}
 		}
-		switch t.tr.max.kind {
-		case .Length:
-			if v, ok := resolve(t.tr.max.len, ref); ok {
-				t.limit = v if !t.tr.fit else -1
-			} else {
-				t.tr.max.kind = .Auto
-				t.limit = -1
+		if t.tr.max.kind == .Length {
+			v, ok := resolve(t.tr.max.len, ref)
+			switch {
+			case ok && t.tr.fit: t.fit = v
+			case ok:             t.limit = max(v, t.base)
+			case:
+				// An indefinite % is auto; fit-content(%) is minmax(auto, max-content).
+				t.tr.max.kind = .Max_Content if t.tr.fit else .Auto
+				t.tr.fit = false
 			}
-		case .Fr, .Auto, .Min_Content, .Max_Content:
-			t.limit = -1
 		}
-		if t.tr.max.kind == .Fr do t.limit = t.base
 	}
 	// auto-fit: empty repeated tracks collapse.
 	if a.list != nil && a.list.auto_fit && a.repeats > 0 {
@@ -1184,107 +1367,82 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		}
 	}
 
-	// Item contributions, by span, flexible-track items last.
-	Contrib :: struct {
-		lo, hi:  int,
-		min, max: f32,
-		flex:    bool,
-	}
+	// Item contributions (CSS Grid 11.5, with Skald's scrolling rule:
+	// layout.odin, min_contribution), by span, those spanning flexible
+	// tracks last.
 	contribs := make([dynamic]Contrib, context.temp_allocator)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		ga := ui.nodes[c].grid_area[axis]
+		lo, hi := int(ga[0]), min(int(ga[1]), n)
+		if hi <= lo do continue
 		b, af := margins(cs, axis)
-		max_c := ui.nodes[c].fit[axis] + b + af
-		min_c := min_contribution(ui, c, axis) + b + af // CSS Grid 11.5, with Skald's scrolling rule (layout.odin)
-		flex := false
-		for k in int(ga[0]) ..< int(ga[1]) do if k < n && tracks[k].tr.max.kind == .Fr do flex = true
-		append(&contribs, Contrib{int(ga[0]), min(int(ga[1]), n), min_c, max_c, flex})
+		mc, content_min := min_contribution(ui, c, axis)
+		mn := mc
+		flex, auto_min, fixed_max := false, false, true
+		span_max := gap * f32(hi - lo - 1)
+		for k in lo ..< hi {
+			t := &tracks[k]
+			flex ||= t.tr.max.kind == .Fr
+			auto_min ||= t.tr.min.kind == .Auto
+			if t.tr.max.kind == .Length && !t.tr.fit {
+				span_max += t.limit
+			} else {
+				fixed_max = false
+			}
+		}
+		if content_min {
+			// The automatic minimum (CSS Grid 6.6): none for an item that
+			// spans no auto minimum, or flexible tracks and others; within
+			// what tracks of fixed maximums leave it.
+			edges := edge_sum(cs)[axis]
+			if !auto_min || (flex && hi - lo > 1) {
+				mn = edges
+			} else if fixed_max {
+				mn = min(mn, max(span_max - b - af, edges))
+			}
+		}
+		mx := max(ui.nodes[c].fit[axis], mc)
+		append(&contribs, Contrib{lo, hi, mn + b + af, mc + b + af, mx + b + af, flex})
 	}
 	sort_by(contribs[:], proc(x, y: Contrib) -> bool {
-		if x.flex != y.flex do return !x.flex
+		if x.flex || y.flex do return !x.flex
 		return x.hi - x.lo < y.hi - y.lo
 	})
-
-	is_intrinsic_min :: proc(t: ^Track_State) -> bool {return t.tr.min.kind != .Length && !t.collapsed}
-	for ct in contribs {
-		if ct.flex {
-			// `1fr` is minmax(auto, 1fr): a single-track item's minimum
-			// contribution raises the flexible track's base size.
-			if ct.hi - ct.lo == 1 {
-				t := &tracks[ct.lo]
-				if is_intrinsic_min(t) do t.base = max(t.base, ct.min)
-			}
-			continue
-		}
-		span := ct.hi - ct.lo
-		if span <= 0 do continue
-		if span == 1 {
-			t := &tracks[ct.lo]
-			if t.collapsed do continue
-			contrib_min := ct.max if t.tr.min.kind == .Max_Content && !min_content else ct.min
-			if is_intrinsic_min(t) do t.base = max(t.base, contrib_min)
-			switch {
-			case t.tr.fit:
-				// fit-content(L): max-content, but no more than L (at least the minimum).
-				lim, ok := resolve(t.tr.max.len, ref)
-				if !ok do lim = ct.max
-				t.limit = max(t.limit, min(ct.max, max(lim, ct.min)))
-			case t.tr.max.kind == .Min_Content:
-				t.limit = max(t.limit, ct.min)
-			case t.tr.max.kind == .Max_Content || t.tr.max.kind == .Auto:
-				t.limit = max(t.limit, ct.min if min_content else ct.max)
-			}
-			continue
-		}
-		// Spanning several tracks: grow the intrinsic ones evenly.
-		have_base, have_limit: f32 = gap * f32(span - 1), gap * f32(span - 1)
-		n_int := 0
-		for k in ct.lo ..< ct.hi {
-			have_base += tracks[k].base
-			have_limit += tracks[k].limit if tracks[k].limit >= 0 else tracks[k].base
-			if is_intrinsic_min(&tracks[k]) do n_int += 1
-		}
-		if n_int > 0 && ct.min > have_base {
-			extra := (ct.min - have_base) / f32(n_int)
-			for k in ct.lo ..< ct.hi do if is_intrinsic_min(&tracks[k]) do tracks[k].base += extra
-		}
-		want := ct.min if min_content else ct.max
-		n_grow := 0
-		for k in ct.lo ..< ct.hi do if tracks[k].tr.max.kind != .Length && !tracks[k].collapsed do n_grow += 1
-		if n_grow > 0 && want > have_limit {
-			extra := (want - have_limit) / f32(n_grow)
-			for k in ct.lo ..< ct.hi do if tracks[k].tr.max.kind != .Length && !tracks[k].collapsed {
-				t := &tracks[k]
-				t.limit = (t.limit if t.limit >= 0 else t.base) + extra
-			}
-		}
+	grow := make([dynamic]int, context.temp_allocator)
+	beyond := make([dynamic]int, context.temp_allocator)
+	takers := make([dynamic]Share, context.temp_allocator)
+	// Items not spanning flexible tracks, by span, step by step; then all
+	// those spanning flexible tracks together, into those tracks' base sizes.
+	g0 := 0
+	for g0 < len(contribs) && !contribs[g0].flex {
+		g1 := g0 + 1
+		span := contribs[g0].hi - contribs[g0].lo
+		for g1 < len(contribs) && !contribs[g1].flex && contribs[g1].hi - contribs[g1].lo == span do g1 += 1
+		for step in Size_Step do accommodate(tracks, contribs[g0:g1], step, false, gap, &grow, &beyond, &takers)
+		g0 = g1
 	}
-	for &t in tracks {
-		if t.limit < 0 do t.limit = t.base
-		if t.limit < t.base do t.limit = t.base
+	if g0 < len(contribs) {
+		for step in Size_Step.Intrinsic_Min ..= Size_Step.Max_Content_Min do accommodate(tracks, contribs[g0:], step, true, gap, &grow, &beyond, &takers)
 	}
+	for &t in tracks do if t.limit < 0 do t.limit = t.base
 
 	gaps := gap * f32(max(visible_tracks(tracks) - 1, 0))
-	// Maximize: grow toward the limits with free space (indefinite: all the way).
+	// Maximize: free space grows the tracks toward their limits, equally
+	// (indefinite: all the way; for the min-content: none).
 	if !min_content {
 		if avail < 0 {
-			for &t in tracks do if t.tr.max.kind != .Fr do t.base = t.limit
+			for &t in tracks do t.base = t.limit
 		} else {
 			free := avail - gaps
 			for t in tracks do free -= t.base
-			for _ in 0 ..< 8 {
-				if free <= 0.001 do break
-				growable := 0
-				for t in tracks do if t.base < t.limit && t.tr.max.kind != .Fr do growable += 1
-				if growable == 0 do break
-				share := free / f32(growable)
-				for &t in tracks do if t.base < t.limit && t.tr.max.kind != .Fr {
-					d := min(share, t.limit - t.base)
-					t.base += d
-					free -= d
-				}
+			if free > 0 {
+				clear(&takers)
+				for t, k in tracks do if t.limit > t.base do append(&takers, Share{k = k, room = t.limit - t.base})
+				sort_by(takers[:], share_less)
+				share_equally(takers[:], free)
+				for sh in takers do tracks[sh.k].base += sh.got
 			}
 		}
 	}
@@ -1331,7 +1489,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 						fixed += tracks[k].base
 					}
 				}
-				want := ct.min if min_content else ct.max
+				want := ct.mc if min_content else ct.mx
 				if sum > 0 do fr = max(fr, (want - fixed) / max(sum, 1))
 			}
 		}

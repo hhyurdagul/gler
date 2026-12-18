@@ -445,10 +445,15 @@ spans and areas; the rest auto-placed in order (`grid-auto-flow`, sparse or
 `dense`) into implicit tracks sized by `grid-auto-*`, also before line 1
 for negative lines. Track sizing follows the CSS algorithm: fixed sizes,
 then intrinsic tracks from the items' minimum (min-content, or explicit
-sizes and min sizes) and maximum (preferred) contributions, single-track
-items first and spanning items spread evenly over the intrinsic tracks they
-cross, growth up to the limits, `fr` tracks (minmax(auto, 1fr): a single-track
-item's minimum keeps its track from shrinking below it) sharing what remains (in an
+sizes and min sizes; an automatic minimum within the tracks' fixed
+maximums), min-content and maximum (preferred) contributions, items by the
+number of tracks they span, fewest first: what an item needs beyond the
+tracks it spans goes equally to those it may grow, up to their limits
+(`fit-content()` arguments included) and then past them, first into base
+sizes, then into growth limits; items that span `fr` tracks grow only those,
+by their flex factors (minmax(auto, 1fr): a single-track item's minimum
+keeps its track from shrinking below it). Free space then grows the tracks
+equally up to their limits, `fr` tracks share what remains (in an
 indefinite size: the largest fr their items need), then `auto` tracks
 stretched by `normal`/`stretch` content distribution. Items fill their area
 (`stretch`) unless sized or aligned by `justify-self`/`align-self`.
