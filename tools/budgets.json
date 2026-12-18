@@ -3,17 +3,17 @@
   "bench": {
    "examples/music/bench.txt": {
     "app": "build/bench/music",
-    "peak_kib": 29005,
+    "peak_kib": 27263,
     "scale": 1.8,
     "scenarios": {
      "album-hover": {
       "counters": {
-       "cascades": 1239,
-       "drawn_px": 6128030,
+       "cascades": 926,
+       "drawn_px": 6117558,
        "frames": 123,
-       "partial": 121,
-       "presented": 123,
-       "px_per_frame": 49821,
+       "partial": 120,
+       "presented": 122,
+       "px_per_frame": 50143,
        "skipped": 0,
        "updates": 123
       },
@@ -32,22 +32,22 @@
        "text_breaks": 903
       },
       "us": {
-       "damage": 35.6,
-       "encode": 15.2,
-       "layout": 262.2,
-       "paint": 107.7,
-       "style": 62.2,
-       "update": 70.0
+       "damage": 46.5,
+       "encode": 20.6,
+       "layout": 364.5,
+       "paint": 160.7,
+       "style": 73.6,
+       "update": 84.3
       }
      },
      "equalizer": {
       "counters": {
-       "cascades": 133,
+       "cascades": 114,
        "drawn_px": 32952720,
        "frames": 604,
-       "partial": 594,
-       "presented": 604,
-       "px_per_frame": 54557,
+       "partial": 590,
+       "presented": 600,
+       "px_per_frame": 54921,
        "skipped": 0,
        "updates": 604
       },
@@ -66,17 +66,17 @@
        "text_breaks": 160
       },
       "us": {
-       "damage": 51.2,
-       "encode": 22.7,
-       "layout": 85.7,
-       "paint": 120.3,
-       "style": 47.8,
-       "update": 12.8
+       "damage": 65.8,
+       "encode": 29.8,
+       "layout": 117.4,
+       "paint": 173.9,
+       "style": 42.2,
+       "update": 15.5
       }
      },
      "hover-rows": {
       "counters": {
-       "cascades": 394,
+       "cascades": 291,
        "drawn_px": 23302,
        "frames": 103,
        "partial": 29,
@@ -100,22 +100,22 @@
        "text_breaks": 160
       },
       "us": {
-       "damage": 55.0,
-       "encode": 25.4,
-       "paint": 134.5,
-       "style": 40.3,
-       "update": 41.7
+       "damage": 73.1,
+       "encode": 36.2,
+       "paint": 195.8,
+       "style": 31.3,
+       "update": 33.0
       }
      },
      "navigate": {
       "counters": {
-       "cascades": 8113,
-       "drawn_px": 365431425,
+       "cascades": 2726,
+       "drawn_px": 362403000,
        "frames": 280,
-       "partial": 80,
-       "presented": 201,
-       "px_per_frame": 1818066,
-       "skipped": 79,
+       "partial": 0,
+       "presented": 120,
+       "px_per_frame": 3020025,
+       "skipped": 0,
        "updates": 280
       },
       "gauges": {
@@ -124,7 +124,7 @@
        "draw_cmds": 1305,
        "glyph_bytes": 536413,
        "glyphs": 834,
-       "gpu_instances": 1115,
+       "gpu_instances": 1075,
        "images": 0,
        "lines": 536,
        "nodes": 584,
@@ -133,22 +133,22 @@
        "text_breaks": 656
       },
       "us": {
-       "damage": 54.5,
-       "encode": 69.1,
-       "layout": 229.4,
-       "paint": 144.3,
-       "style": 111.6,
-       "update": 211.9
+       "damage": 105.4,
+       "encode": 132.1,
+       "layout": 394.5,
+       "paint": 304.1,
+       "style": 114.3,
+       "update": 286.6
       }
      },
      "resize-home": {
       "counters": {
-       "cascades": 68,
-       "drawn_px": 160741428,
+       "cascades": 38,
+       "drawn_px": 160741323,
        "frames": 62,
-       "partial": 1,
-       "presented": 62,
-       "px_per_frame": 2592603,
+       "partial": 0,
+       "presented": 61,
+       "px_per_frame": 2635103,
        "skipped": 0,
        "updates": 62
       },
@@ -158,7 +158,7 @@
        "draw_cmds": 1185,
        "glyph_bytes": 700298,
        "glyphs": 1037,
-       "gpu_instances": 835,
+       "gpu_instances": 802,
        "images": 0,
        "lines": 831,
        "nodes": 584,
@@ -167,23 +167,23 @@
        "text_breaks": 898
       },
       "us": {
-       "damage": 34.9,
-       "encode": 88.3,
-       "layout": 185.4,
-       "paint": 195.6,
-       "style": 181.2,
-       "update": 191.0
+       "damage": 45.4,
+       "encode": 96.9,
+       "layout": 260.4,
+       "paint": 279.2,
+       "style": 175.1,
+       "update": 266.1
       }
      },
      "search-typing": {
       "counters": {
-       "cascades": 33443,
-       "drawn_px": 449319960,
+       "cascades": 33325,
+       "drawn_px": 148000965,
        "frames": 163,
-       "partial": 21,
-       "presented": 162,
-       "px_per_frame": 2773580,
-       "skipped": 1,
+       "partial": 32,
+       "presented": 81,
+       "px_per_frame": 1827172,
+       "skipped": 0,
        "updates": 163
       },
       "gauges": {
@@ -192,7 +192,7 @@
        "draw_cmds": 592,
        "glyph_bytes": 671115,
        "glyphs": 990,
-       "gpu_instances": 237,
+       "gpu_instances": 430,
        "images": 0,
        "lines": 218,
        "nodes": 584,
@@ -201,12 +201,12 @@
        "text_breaks": 829
       },
       "us": {
-       "damage": 44.5,
-       "encode": 75.9,
-       "layout": 290.9,
-       "paint": 139.5,
-       "style": 535.7,
-       "update": 827.2
+       "damage": 85.0,
+       "encode": 91.8,
+       "layout": 479.5,
+       "paint": 360.0,
+       "style": 1387.2,
+       "update": 1185.9
       }
      },
      "startup": {
@@ -226,7 +226,7 @@
        "draw_cmds": 1079,
        "glyph_bytes": 263909,
        "glyphs": 450,
-       "gpu_instances": 735,
+       "gpu_instances": 706,
        "images": 0,
        "lines": 186,
        "nodes": 311,
@@ -235,23 +235,23 @@
        "text_breaks": 96
       },
       "us": {
-       "damage": 51.1,
-       "encode": 322.3,
-       "layout": 4560.8,
-       "paint": 4027.4,
-       "style": 1088.4,
-       "update": 5295.2
+       "damage": 67.6,
+       "encode": 481.6,
+       "layout": 6365.0,
+       "paint": 5564.5,
+       "style": 1439.8,
+       "update": 7473.5
       }
      },
      "to-library": {
       "counters": {
-       "cascades": 530,
-       "drawn_px": 9962075,
+       "cascades": 456,
+       "drawn_px": 6040050,
        "frames": 5,
-       "partial": 1,
-       "presented": 4,
-       "px_per_frame": 2490518,
-       "skipped": 1,
+       "partial": 0,
+       "presented": 2,
+       "px_per_frame": 3020025,
+       "skipped": 0,
        "updates": 5
       },
       "gauges": {
@@ -260,7 +260,7 @@
        "draw_cmds": 1188,
        "glyph_bytes": 315981,
        "glyphs": 607,
-       "gpu_instances": 996,
+       "gpu_instances": 957,
        "images": 0,
        "lines": 279,
        "nodes": 532,
@@ -269,22 +269,22 @@
        "text_breaks": 152
       },
       "us": {
-       "damage": 116.5,
-       "encode": 111.1,
-       "layout": 760.1,
-       "paint": 469.9,
-       "style": 423.9,
-       "update": 886.3
+       "damage": 116.0,
+       "encode": 144.4,
+       "layout": 982.4,
+       "paint": 1251.7,
+       "style": 476.8,
+       "update": 1069.6
       }
      },
      "wheel-home": {
       "counters": {
-       "cascades": 128,
-       "drawn_px": 607025319,
+       "cascades": 74,
+       "drawn_px": 607025025,
        "frames": 202,
-       "partial": 1,
-       "presented": 202,
-       "px_per_frame": 3005075,
+       "partial": 0,
+       "presented": 201,
+       "px_per_frame": 3020025,
        "skipped": 0,
        "updates": 202
       },
@@ -294,7 +294,7 @@
        "draw_cmds": 1084,
        "glyph_bytes": 785487,
        "glyphs": 1101,
-       "gpu_instances": 740,
+       "gpu_instances": 711,
        "images": 0,
        "lines": 102,
        "nodes": 680,
@@ -303,24 +303,24 @@
        "text_breaks": 903
       },
       "us": {
-       "damage": 54.7,
-       "encode": 109.5,
-       "layout": 416.4,
-       "paint": 148.1,
-       "scroll": 10.0,
-       "style": 252.5,
-       "update": 31.9
+       "damage": 105.5,
+       "encode": 167.6,
+       "layout": 999.8,
+       "paint": 296.2,
+       "scroll": 21.6,
+       "style": 402.7,
+       "update": 65.1
       }
      },
      "wheel-library": {
       "counters": {
-       "cascades": 4511,
-       "drawn_px": 597058266,
+       "cascades": 3942,
+       "drawn_px": 598927264,
        "frames": 390,
-       "partial": 4,
+       "partial": 3,
        "presented": 200,
-       "px_per_frame": 2985291,
-       "skipped": 190,
+       "px_per_frame": 2994636,
+       "skipped": 0,
        "updates": 390
       },
       "gauges": {
@@ -329,7 +329,7 @@
        "draw_cmds": 1306,
        "glyph_bytes": 367171,
        "glyphs": 764,
-       "gpu_instances": 1116,
+       "gpu_instances": 1076,
        "images": 0,
        "lines": 227,
        "nodes": 584,
@@ -338,24 +338,24 @@
        "text_breaks": 649
       },
       "us": {
-       "damage": 85.7,
-       "encode": 139.1,
-       "layout": 160.0,
-       "paint": 159.7,
-       "style": 74.5,
-       "update": 246.6
+       "damage": 158.6,
+       "encode": 135.6,
+       "layout": 217.0,
+       "paint": 295.7,
+       "style": 80.8,
+       "update": 315.8
       }
      }
     },
     "startup_us": {
-     "first_frame": 30889.8,
-     "fonts": 240.0,
-     "stylesheet": 771.9
+     "first_frame": 44925.0,
+     "fonts": 327.6,
+     "stylesheet": 1019.7
     }
    },
    "tools/doc/bench.txt": {
     "app": "build/bench/doc",
-    "peak_kib": 45765,
+    "peak_kib": 44502,
     "scale": 1.8,
     "scenarios": {
      "hover": {
@@ -384,11 +384,11 @@
        "text_breaks": 1990
       },
       "us": {
-       "damage": 110.7,
-       "encode": 52.3,
-       "paint": 144.1,
-       "style": 22.2,
-       "update": 23.3
+       "damage": 177.3,
+       "encode": 73.0,
+       "paint": 266.0,
+       "style": 41.8,
+       "update": 44.2
       }
      },
      "resize": {
@@ -417,11 +417,11 @@
        "text_breaks": 2064
       },
       "us": {
-       "damage": 64.4,
-       "encode": 157.3,
-       "layout": 11523.7,
-       "paint": 958.0,
-       "update": 11528.8
+       "damage": 84.2,
+       "encode": 184.4,
+       "layout": 16702.6,
+       "paint": 1443.0,
+       "update": 16713.4
       }
      },
      "scroll": {
@@ -450,22 +450,22 @@
        "text_breaks": 1990
       },
       "us": {
-       "damage": 288.2,
-       "encode": 110.3,
-       "paint": 390.1,
-       "scroll": 49.9,
-       "update": 57.1
+       "damage": 369.0,
+       "encode": 135.4,
+       "paint": 618.3,
+       "scroll": 87.2,
+       "update": 100.6
       }
      },
      "select": {
       "counters": {
        "cascades": 276,
-       "drawn_px": 6201671,
+       "drawn_px": 9555820,
        "frames": 40,
-       "partial": 22,
-       "presented": 23,
-       "px_per_frame": 269637,
-       "skipped": 17,
+       "partial": 18,
+       "presented": 20,
+       "px_per_frame": 477791,
+       "skipped": 0,
        "updates": 40
       },
       "gauges": {
@@ -483,11 +483,11 @@
        "text_breaks": 1886
       },
       "us": {
-       "damage": 118.4,
-       "encode": 42.8,
-       "paint": 135.2,
-       "style": 26.8,
-       "update": 27.9
+       "damage": 355.2,
+       "encode": 109.9,
+       "paint": 346.6,
+       "style": 59.7,
+       "update": 62.3
       }
      },
      "startup": {
@@ -516,12 +516,12 @@
        "text_breaks": 1817
       },
       "us": {
-       "damage": 173.6,
-       "encode": 1468.1,
-       "layout": 417242.9,
-       "paint": 6763.1,
-       "style": 2681.4,
-       "update": 421511.7
+       "damage": 229.2,
+       "encode": 975.4,
+       "layout": 535013.0,
+       "paint": 8571.2,
+       "style": 3298.1,
+       "update": 538616.2
       }
      },
      "type-draft": {
@@ -550,12 +550,12 @@
        "text_breaks": 1886
       },
       "us": {
-       "damage": 97.6,
-       "encode": 34.9,
-       "layout": 243.0,
-       "paint": 190.9,
-       "style": 53.6,
-       "update": 235.5
+       "damage": 249.6,
+       "encode": 70.1,
+       "layout": 539.8,
+       "paint": 417.4,
+       "style": 63.2,
+       "update": 521.0
       }
      },
      "type-title": {
@@ -584,34 +584,34 @@
        "text_breaks": 1847
       },
       "us": {
-       "damage": 141.4,
-       "encode": 29.8,
-       "layout": 169.2,
-       "paint": 209.1,
-       "style": 53.4,
-       "update": 164.9
+       "damage": 171.1,
+       "encode": 43.1,
+       "layout": 224.2,
+       "paint": 271.4,
+       "style": 54.4,
+       "update": 218.1
       }
      }
     },
     "startup_us": {
-     "first_frame": 443977.2,
-     "fonts": 239.1,
-     "stylesheet": 798.3
+     "first_frame": 562955.1,
+     "fonts": 300.9,
+     "stylesheet": 1026.0
     }
    },
    "tools/scale/bench.txt": {
     "app": "build/bench/scale",
-    "peak_kib": 68337,
+    "peak_kib": 59128,
     "scale": 1.8,
     "scenarios": {
      "bump": {
       "counters": {
        "cascades": 480,
-       "drawn_px": 1754809,
+       "drawn_px": 1669120,
        "frames": 80,
-       "partial": 80,
-       "presented": 80,
-       "px_per_frame": 21935,
+       "partial": 40,
+       "presented": 40,
+       "px_per_frame": 41728,
        "skipped": 0,
        "updates": 80
       },
@@ -621,7 +621,7 @@
        "draw_cmds": 2049,
        "glyph_bytes": 25690,
        "glyphs": 102,
-       "gpu_instances": 9,
+       "gpu_instances": 35,
        "images": 0,
        "lines": 7871,
        "nodes": 10006,
@@ -630,12 +630,12 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 104.6,
-       "encode": 25.8,
-       "layout": 1545.4,
-       "paint": 413.2,
-       "style": 61.7,
-       "update": 844.2
+       "damage": 147.1,
+       "encode": 44.2,
+       "layout": 2357.6,
+       "paint": 673.2,
+       "style": 76.2,
+       "update": 1267.2
       }
      },
      "hover": {
@@ -664,11 +664,11 @@
        "text_breaks": 2504
       },
       "us": {
-       "damage": 117.6,
-       "encode": 33.6,
-       "paint": 415.9,
-       "style": 66.2,
-       "update": 68.8
+       "damage": 147.3,
+       "encode": 48.3,
+       "paint": 590.7,
+       "style": 94.4,
+       "update": 97.9
       }
      },
      "resize": {
@@ -697,11 +697,11 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 51.3,
-       "encode": 131.4,
-       "layout": 1222.2,
-       "paint": 388.0,
-       "update": 1237.3
+       "damage": 71.0,
+       "encode": 151.3,
+       "layout": 1605.6,
+       "paint": 567.8,
+       "update": 1626.1
       }
      },
      "spin": {
@@ -730,10 +730,10 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 68.0,
-       "encode": 17.5,
-       "paint": 321.7,
-       "update": 5.2
+       "damage": 86.6,
+       "encode": 24.0,
+       "paint": 439.6,
+       "update": 6.6
       }
      },
      "startup": {
@@ -762,12 +762,12 @@
        "text_breaks": 2504
       },
       "us": {
-       "damage": 57.5,
-       "encode": 633.6,
-       "layout": 71829.0,
-       "paint": 1419.6,
-       "style": 22203.6,
-       "update": 94993.2
+       "damage": 71.2,
+       "encode": 356.6,
+       "layout": 99291.3,
+       "paint": 1880.7,
+       "style": 27585.3,
+       "update": 126905.0
       }
      },
      "wheel": {
@@ -796,58 +796,58 @@
        "text_breaks": 2506
       },
       "us": {
-       "damage": 118.5,
-       "encode": 176.3,
-       "paint": 439.8,
-       "scroll": 689.4,
-       "style": 70.9,
-       "update": 790.8
+       "damage": 144.8,
+       "encode": 175.2,
+       "paint": 650.8,
+       "scroll": 1054.4,
+       "style": 98.0,
+       "update": 1196.6
       }
      }
     },
     "startup_us": {
-     "first_frame": 136611.3,
-     "fonts": 256.8,
-     "stylesheet": 807.6
+     "first_frame": 177130.2,
+     "fonts": 329.1,
+     "stylesheet": 985.5
     }
    }
   },
   "files": {
    "build/release/counter": {
-    "bytes": 7493133
+    "bytes": 7638174
    },
    "build/release/music": {
-    "bytes": 8213282
+    "bytes": 8362412
    },
    "build/release/todo": {
-    "bytes": 7505494
+    "bytes": 7654639
    },
    "build/release/widgets": {
-    "bytes": 7501405
+    "bytes": 7658808
    }
   }
  },
  "web": {
   "files": {
    "build/web/counter.wasm": {
-    "brotli": 898740,
-    "bytes": 3094181,
-    "gzip": 1236467
+    "brotli": 925861,
+    "bytes": 3171804,
+    "gzip": 1268814
    },
    "build/web/music.wasm": {
-    "brotli": 916544,
-    "bytes": 3152295,
-    "gzip": 1258777
+    "brotli": 943490,
+    "bytes": 3229902,
+    "gzip": 1291808
    },
    "build/web/todo.wasm": {
-    "brotli": 899921,
-    "bytes": 3099789,
-    "gzip": 1238099
+    "brotli": 926201,
+    "bytes": 3177418,
+    "gzip": 1270249
    },
    "build/web/widgets.wasm": {
-    "brotli": 900560,
-    "bytes": 3098879,
-    "gzip": 1238058
+    "brotli": 927424,
+    "bytes": 3179289,
+    "gzip": 1270885
    }
   }
  }
