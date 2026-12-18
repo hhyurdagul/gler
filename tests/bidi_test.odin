@@ -166,3 +166,257 @@ bidi_arrows_cross_textarea_lines :: proc(t: ^testing.T) {
 		testing.expect_value(t, caret, w)
 	}
 }
+
+// The caret's window x at byte `at` of input `id`'s text, as the IME is
+// told it.
+@(private = "file")
+caret_x :: proc(ui: ^sk.UI, id: string, at: int) -> int {
+	n := sk.find(ui, id)
+	sk.focus(ui, n)
+	sk.set_selection(ui, n, at, at)
+	sk.update(ui)
+	area, _ := sk.ime_area(ui)
+	return int(area[0] + area[4])
+}
+
+@(private = "file")
+dark_in :: proc(c: ^raster.Canvas, x0, x1, y0, y1: int) -> int {
+	n := 0
+	for y in y0 ..< y1 do for x in x0 ..< x1 do if raster.pixel(c, x, y).r < 128 do n += 1
+	return n
+}
+
+// Numbers among right-to-left text resolve by UAX #9's weak and neutral
+// rules, in either paragraph direction: digits read left to right, the
+// spaces between a number and a right-to-left letter go with the letter
+// (a trailing number sits left of the letter it follows), a terminator
+// joins its number, a separator followed by a space does not, and
+// brackets around left-to-right text after it stay with it. (Hebrew in
+// Inter is a .notdef box: the carets show the order all the same.)
+@(test)
+bidi_numbers_and_neutrals_resolve_by_uax9 :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+.f { width: 300px; font-size: 20px }
+.rtl { direction: rtl }
+`, {400, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input("\u05D0 12", id = "trailing", class = "f"), // shows "12 א"
+		sk.input("\u05D0 12 34 \u05D1", id = "two", class = "f rtl"), // "ב 34 12 א"
+		sk.input("\u05D0 $12 \u05D1", id = "currency", class = "f rtl"), // "ב $12 א"
+		sk.input("\u05D0 12, 34 \u05D1", id = "comma", class = "f rtl"), // "ב 34 ,12 א"
+		sk.input("a (b) \u05D2", id = "brackets", class = "f rtl"), // "ג a (b)"
+	}))
+	sk.update(ui)
+	x :: proc(ui: ^sk.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
+	// "א 12" in a left-to-right paragraph: the number starts the line, the
+	// letter's start (the paragraph's) is its right end.
+	testing.expectf(t, x(ui, "trailing", 3) < x(ui, "trailing", 4) && x(ui, "trailing", 4) < x(ui, "trailing", 2), "12 left of the letter: %d %d %d", x(ui, "trailing", 3), x(ui, "trailing", 4), x(ui, "trailing", 2))
+	testing.expectf(t, x(ui, "trailing", 0) > x(ui, "trailing", 5), "the letter at the right: %d vs %d", x(ui, "trailing", 0), x(ui, "trailing", 5))
+	// Two numbers: each left to right, the second left of the first.
+	testing.expectf(t, x(ui, "two", 3) < x(ui, "two", 4) && x(ui, "two", 6) < x(ui, "two", 7), "digits left to right")
+	testing.expectf(t, x(ui, "two", 7) < x(ui, "two", 3), "34 left of 12: %d vs %d", x(ui, "two", 7), x(ui, "two", 3))
+	// "$12": the dollar before its digits.
+	testing.expectf(t, x(ui, "currency", 3) < x(ui, "currency", 4) && x(ui, "currency", 4) < x(ui, "currency", 5), "$ then 12: %d %d %d", x(ui, "currency", 3), x(ui, "currency", 4), x(ui, "currency", 5))
+	// "12, 34": the comma before a space is neutral, the numbers apart.
+	testing.expectf(t, x(ui, "comma", 9) < x(ui, "comma", 3), "34 left of 12: %d vs %d", x(ui, "comma", 9), x(ui, "comma", 3))
+	// "a (b)" left to right, the brackets with it; the letter at the left.
+	for at in 0 ..< 4 do testing.expectf(t, x(ui, "brackets", at) < x(ui, "brackets", at + 1), "a (b) left to right at %d", at)
+	testing.expectf(t, x(ui, "brackets", 8) < x(ui, "brackets", 0), "ג left of a")
+}
+
+// The glyphs of a number between right-to-left letters show in its order
+// (kb_text_shape lays a run of digits out right to left once it shaped
+// right-to-left text of the face; the run is turned back): "12", the 2's
+// bar on the baseline right of the 1's stem.
+@(test)
+bidi_number_glyphs_follow_their_carets :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; background: #ffffff }
+#n { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0 }
+`, {400, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0 12 \u05D1", id = "n")}))
+	sk.update(ui)
+	// Right to left, byte 2's caret is the right side of the space after
+	// (right of) the number.
+	one, two, end := caret_x(ui, "n", 3), caret_x(ui, "n", 4), caret_x(ui, "n", 2)
+	sk.blur(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	testing.expectf(t, one < two && two < end, "carets of 12: %d %d %d", one, two, end)
+	r := sk.rect(ui, sk.find(ui, "n"))
+	bottom := -1
+	for y in int(r.y) ..< int(r.y + r.h) do if dark_in(&c, one, end, y, y + 1) > 0 do bottom = y
+	testing.expectf(t, bottom >= 0 && dark_in(&c, two, end, bottom, bottom + 1) > 2 * dark_in(&c, one, two, bottom, bottom + 1), "the 2 right of the 1: bottom row %d", bottom)
+}
+
+// A font of a base "=" (glyph 1, the square of fallback_test.odin's fonts:
+// x 50..550, y 0..700, advance 600) and a combining acute U+0301 (glyph 2,
+// x 0..200, y 800..1000, no advance) its 'mark' feature attaches at the
+// base's (300, 700) by its own (100, 800): over the base, x 250..450.
+@(private = "file")
+mark_font :: proc() -> []byte {
+	b16 :: proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	cmap := synthetic_buf(64)
+	b16(&cmap, 0, 1, 3, 1)
+	synthetic_put32(&cmap, 12)
+	// Format 4: '=' -> 1, U+0301 -> 2, and the closing 0xFFFF.
+	b16(&cmap, 4, 16 + 8 * 3, 0, 6, 0, 0, 0)
+	b16(&cmap, 0x3D, 0x301, 0xFFFF, 0) // endCode, reservedPad
+	b16(&cmap, 0x3D, 0x301, 0xFFFF) // startCode
+	b16(&cmap, (1 - 0x3D) & 0xFFFF, (2 - 0x301) & 0xFFFF, 1) // idDelta
+	b16(&cmap, 0, 0, 0) // idRangeOffset
+	hhea := synthetic_buf(36)
+	synthetic_put32(&hhea, 0x00010000)
+	b16(&hhea, 800, (-200) & 0xFFFF, 0, 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, 3) // ...numberOfHMetrics 3
+	hmtx := synthetic_buf(12)
+	b16(&hmtx, 600, 0, 600, 50, 0, 0)
+	maxp := synthetic_buf(32)
+	synthetic_put32(&maxp, 0x00010000)
+	b16(&maxp, 3, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	glyf := synthetic_buf(72)
+	square :: proc(g: ^[dynamic]byte, x0, y0, x1, y1: int) {
+		b16(g, 1, x0, y0, x1, y1, 3, 0) // one contour, its bounds, its last point, no instructions
+		append(g, 1, 1, 1, 1) // on curve, 16-bit coordinates
+		b16(g, x0, 0, x1 - x0, 0)
+		b16(g, y0, y1 - y0, 0, y0 - y1)
+		for len(g) % 4 != 0 do append(g, 0)
+	}
+	square(&glyf, 50, 0, 550, 700)
+	first := len(glyf)
+	square(&glyf, 0, 800, 200, 1000)
+	loca := synthetic_buf(8)
+	b16(&loca, 0, 0, first / 2, len(glyf) / 2)
+	gdef := synthetic_buf(22)
+	b16(&gdef, 1, 0, 12, 0, 0, 0) // version 1.0, GlyphClassDef at 12
+	b16(&gdef, 1, 1, 2, 1, 3) // ClassDef format 1 from glyph 1: base, mark
+	gpos := synthetic_buf(102)
+	b16(&gpos, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	b16(&gpos, 1)
+	append(&gpos, 'D', 'F', 'L', 'T')
+	b16(&gpos, 8, 4, 0) // Script: default LangSys 4 on
+	b16(&gpos, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	b16(&gpos, 1)
+	append(&gpos, 'm', 'a', 'r', 'k')
+	b16(&gpos, 8, 0, 1, 0) // Feature: lookup 0
+	b16(&gpos, 1, 4) // LookupList: lookup at 4
+	b16(&gpos, 4, 0, 1, 8) // Lookup: mark-to-base, subtable 8 on
+	b16(&gpos, 1, 12, 18, 1, 24, 36) // MarkBasePosFormat1: coverages, one class, arrays
+	b16(&gpos, 1, 1, 2) // mark coverage: glyph 2
+	b16(&gpos, 1, 1, 1) // base coverage: glyph 1
+	b16(&gpos, 1, 0, 6, 1, 100, 800) // MarkArray: class 0, its anchor
+	b16(&gpos, 1, 4, 1, 300, 700) // BaseArray: the base's anchor
+	assert(len(gpos) == 102)
+	return synthetic_glyf_font_with(0x3D, {"cmap", "hhea", "hmtx", "maxp", "glyf", "loca", "GDEF", "GPOS"}, {cmap[:], hhea[:], hmtx[:], maxp[:], glyf[:], loca[:], gdef[:], gpos[:]})
+}
+
+// A mark on a neutral between right-to-left letters stays where the font
+// attaches it. kb_text_shape lays a run of neutrals out left to right once
+// it shaped such text left to right with the face (the "==" before), and
+// the run shows right to left grapheme by grapheme, each base and its
+// marks kept as shaped. "=" with its acute: the acute over the base (the
+// cell's ink 36 px tall: base and mark), none over the space left of it.
+@(test)
+bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Mk", mark_font()))
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start; background: #ffffff }
+#m { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Mk, Inter }
+.p { font-family: Mk }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("==", class = "p"), sk.input("\u05D0 =\u0301 \u05D1", id = "m")})) // א 0..2, space 2, "=" 3 and its acute 4..6, space 6, ב 7..9
+	sk.update(ui)
+	space_left, base_left, base_right := caret_x(ui, "m", 7), caret_x(ui, "m", 6), caret_x(ui, "m", 3)
+	sk.blur(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "m"))
+	testing.expectf(t, space_left < base_left && base_right - base_left == 24, "ב, space, =́ from the left: %d %d %d", space_left, base_left, base_right)
+	testing.expectf(t, dark_in(&c, space_left + 1, base_left - 1, int(r.y), int(r.y + r.h)) == 0, "no ink over the space at %d..%d", space_left, base_left)
+	top, bottom := -1, -1
+	for y in int(r.y) ..< int(r.y + r.h) do if dark_in(&c, base_left, base_right, y, y + 1) > 0 {
+		if top < 0 do top = y
+		bottom = y
+	}
+	testing.expectf(t, top >= 0 && bottom - top + 1 >= 35, "base and acute in the cell: rows %d..%d", top, bottom)
+}
+
+// A font whose Hebrew alef and bet (U+05D0, U+05D1) are both the square of
+// fallback_test.odin's fonts (glyph 1: x 50..550 of its 600 advance); with
+// `ligature`, its required ligature ('rlig') makes the two one square.
+@(private = "file")
+hebrew_square_font :: proc(ligature: bool) -> []byte {
+	b16 :: proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	cmap := synthetic_buf(64)
+	b16(&cmap, 0, 1, 3, 1)
+	synthetic_put32(&cmap, 12)
+	b16(&cmap, 4, 16 + 8 * 3, 0, 6, 0, 0, 0) // format 4, three segments
+	b16(&cmap, 0x5D0, 0x5D1, 0xFFFF, 0) // endCode, reservedPad
+	b16(&cmap, 0x5D0, 0x5D1, 0xFFFF) // startCode
+	b16(&cmap, (1 - 0x5D0) & 0xFFFF, (1 - 0x5D1) & 0xFFFF, 1) // idDelta: both to glyph 1
+	b16(&cmap, 0, 0, 0) // idRangeOffset
+	if !ligature do return synthetic_glyf_font_with(0x5D0, {"cmap"}, {cmap[:]})
+	g := synthetic_buf(80)
+	b16(&g, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	b16(&g, 1)
+	append(&g, 'D', 'F', 'L', 'T')
+	b16(&g, 8, 4, 0) // Script: default LangSys 4 on
+	b16(&g, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	b16(&g, 1)
+	append(&g, 'r', 'l', 'i', 'g')
+	b16(&g, 8, 0, 1, 0) // Feature: lookup 0
+	b16(&g, 1, 4) // LookupList: lookup at 4
+	b16(&g, 4, 0, 1, 8) // Lookup: ligature substitution, subtable 8 on
+	b16(&g, 1, 8, 1, 14) // LigatureSubstFormat1: coverage at 8, one set at 14
+	b16(&g, 1, 1, 1) // Coverage: glyph 1
+	b16(&g, 1, 4) // LigatureSet: one ligature at 4
+	b16(&g, 1, 2, 1) // Ligature: glyph 1 from 1 + 1
+	assert(len(g) == 80)
+	return synthetic_glyf_font_with(0x5D0, {"cmap", "GSUB"}, {cmap[:], g[:]})
+}
+
+// letter-spacing goes after every grapheme, so right to left on its left:
+// a glyph has its own spacing (all of a ligature's graphemes') and that of
+// what follows it on its left, the paragraph's start at the right edge as
+// its caret is. "אב" in 24 px squares with 10px letter-spacing,
+// right-aligned: as two squares, [10][ב][10][א]; as one ligature, [20][אב].
+@(test)
+bidi_rtl_letter_spacing_on_the_left :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)))
+	testing.expect(t, sk.add_font(ui, "Lig", hebrew_square_font(true)))
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start; background: #ffffff }
+.t { width: 300px; font-size: 40px; color: #000000; direction: rtl; letter-spacing: 10px }
+#s { font-family: Sq }
+#l { font-family: Lig }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\u05D0\u05D1", id = "s", class = "t"), sk.text("\u05D0\u05D1", id = "l", class = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	ink :: proc(c: ^raster.Canvas, r: sk.Rect) -> (x0, x1: int) {
+		x0, x1 = -1, -1
+		for x in int(r.x) ..< int(r.x + r.w) do if dark_in(c, x, x + 1, int(r.y), int(r.y + r.h)) > 0 {
+			if x0 < 0 do x0 = x
+			x1 = x
+		}
+		return
+	}
+	s, l := sk.rect(ui, sk.find(ui, "s")), sk.rect(ui, sk.find(ui, "l"))
+	// The squares' ink is 2..22 px of their 24.
+	sx0, sx1 := ink(&c, s)
+	right := int(s.x + s.w)
+	testing.expectf(t, abs(sx1 - (right - 3)) <= 1 && abs(sx0 - (right - 56)) <= 1, "two squares: ink %d..%d, box to %d", sx0, sx1, right)
+	lx0, lx1 := ink(&c, l)
+	testing.expectf(t, lx0 >= 0 && lx1 - lx0 <= 21, "one square (the ligature): ink %d..%d", lx0, lx1)
+	testing.expectf(t, abs(lx1 - (right - 3)) <= 1, "the ligature at the right edge %d: ink to %d", right, lx1)
+}

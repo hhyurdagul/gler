@@ -99,7 +99,7 @@ face_covers_cluster :: proc(face: ^Font_Face, cluster: string) -> bool {
 	if face_covers(face, cp) do return true
 	if face.kind != .Color_Bitmap || size >= len(cluster) do return false
 	glyphs := make([dynamic]Shaped_Glyph, context.temp_allocator)
-	runs := make([dynamic][2]int, context.temp_allocator)
+	runs := make([dynamic]Kb_Run, context.temp_allocator)
 	shape_segment(face, face, cluster, 0, nil, false, &glyphs, &runs)
 	for g in glyphs do if g.id == 0 || !cbdt_has(&face.cbdt, int(g.id)) do return false
 	return len(glyphs) > 0

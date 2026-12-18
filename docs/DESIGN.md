@@ -959,12 +959,18 @@ alternates and joining forms rule a cut out); shorter text is shaped whole.
 16 KB without a space lays out in under 40 ms (73 ms whole). Its streaming break API replaces
 `BreakEntireString`, which searches every earlier break for each new one.
 
-Bidi: `shape` resolves embedding levels from kb_text_shape's directions
-(UAX #9; right-to-left runs at 1, left-to-right ones at 0, or 2 in a
-right-to-left paragraph and for numbers between right-to-left runs;
-neutrals at the paragraph's ends take its direction), shapes each piece
-of one face and level in its direction, and reorders the pieces for
-display (L2). `Shaped.edges` stay logical advances (widths, wrapping and
+Bidi: `shape` resolves embedding levels with UAX #9 (`bidi.odin`): the
+Unicode 16 bidi classes and paired brackets (`bidi_tables.odin`, written
+by `tools/bidi_tables.py` from the UCD), the weak and neutral rules
+(W1-W7, N0-N2) over the line as one isolating run sequence, the implicit
+levels (I1-I2) and L1's white space at the paragraph's level; it agrees
+with all 91,600 cases of the UCD's BidiCharacterTest.txt without explicit
+controls. It shapes each piece of one face and level in its direction and
+reorders the pieces for display (L2). A kb_text_shape run laid out in the
+other direction (a run of neutrals or digits: its direction falls back to
+the last shaping config of the face, whose cache does not tell scripts of
+one feature set apart) is turned around grapheme by grapheme, each base and
+its marks kept as shaped. `Shaped.edges` stay logical advances (widths, wrapping and
 min-content are unchanged by bidi); `Shaped.carets` are the visual caret
 positions (`edges` itself for left-to-right text), which carets, hit
 testing and selections (`text_spans`, possibly several spans) read. Each

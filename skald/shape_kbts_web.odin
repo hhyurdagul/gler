@@ -67,8 +67,8 @@ kb_glyph :: proc(run: ^kbts.run) -> (^kbts.glyph, bool) {
 
 // The streaming break API (kb_breaks in shape.odin drives it).
 @(private)
-kb_break_begin :: proc(state: ^kbts.break_state, rtl: bool) {
-	BreakBegin(state, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .NORMAL, {})
+kb_break_begin :: proc(state: ^kbts.break_state) {
+	BreakBegin(state, .KBTS_DIRECTION_LTR, .NORMAL, {})
 }
 
 @(private)

@@ -328,9 +328,9 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	fallbacks := opts.fallbacks
 	glyphs := make([dynamic]Shaped_Glyph, 0, len(text), ui.allocator)
 	pieces := make([dynamic]Piece, context.temp_allocator)
-	add_piece :: proc(ui: ^UI, pieces: ^[dynamic]Piece, glyphs: ^[dynamic]Shaped_Glyph, face, run_face: ^Font_Face, text: string, a, b: int, level: u8, opts: Shape_Opts) {
+	add_piece :: proc(ui: ^UI, pieces: ^[dynamic]Piece, glyphs: ^[dynamic]Shaped_Glyph, face, run_face: ^Font_Face, text: string, bounds: []bool, a, b: int, level: u8, opts: Shape_Opts) {
 		first := len(glyphs)
-		w := shape_run(ui, face, run_face, text[a:b], a, opts, level & 1 == 1, glyphs)
+		w := shape_run(ui, face, run_face, text[a:b], a, bounds, opts, level & 1 == 1, glyphs)
 		append(pieces, Piece{start = a, end = b, level = level, first = first, last = len(glyphs), width = w})
 	}
 	run_start, run_face, run_level := 0, -1, u8(0)
@@ -342,12 +342,12 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		lv := levels[g0] if levels != nil else 0
 		if run_face < 0 do run_face, run_level = f, lv
 		if f != run_face || lv != run_level {
-			add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
+			add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, bounds, run_start, g0, run_level, opts)
 			run_start, run_face, run_level = g0, f, lv
 		}
 		g0 = g1
 	}
-	add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
+	add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, bounds, run_start, len(text), run_level, opts)
 	if opts.vertical != 0 {
 		// Upright glyphs of vertical text advance by their vertical advance
 		// (vertical.odin), so lines measure as they show.
@@ -420,10 +420,10 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 				if pc.level & 1 == 0 {
 					g.x += passed[g.cluster] - passed[pc.start]
 				} else {
-					// Right to left, a grapheme's spacing is on its left.
-					q := int(g.cluster) + 1
-					for q < len(text) && !bounds[q] do q += 1
-					g.x += passed[pc.end] - passed[q]
+					// Right to left, the spacing after a grapheme is on its
+					// left: a glyph has its own graphemes' (all of a
+					// ligature's) and those after it on its left.
+					g.x += passed[pc.end] - passed[g.cluster]
 				}
 			}
 			pc.width += passed[pc.end] - passed[pc.start]
@@ -451,9 +451,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 					g.x += shift[g.cluster] - shift[pc.start]
 				} else {
 					// Right to left, what is logically after a glyph is on its left.
-					q := int(g.cluster) + 1
-					for q < len(text) && !bounds[q] do q += 1
-					g.x += shift[pc.end] - shift[q]
+					g.x += shift[pc.end] - shift[g.cluster]
 				}
 			}
 			pc.width += shift[pc.end] - shift[pc.start]
@@ -512,17 +510,17 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 
 // Shapes `sub` (the text from byte `base`; one direction, right to left
 // when `rtl`) with `run_face`, appending its glyphs in visual order with x
-// from its left edge, in `face`'s font units; returns its width. A long
-// left-to-right run is shaped in pieces cut after spaces (shape_split.odin).
+// from its left edge, in `face`'s font units; returns its width. `bounds`:
+// the grapheme boundaries of the text `sub` is part of. A long run is
+// shaped in pieces cut after spaces (shape_split.odin).
 @(private)
-shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
+shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, bounds: []bool, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
 	features := shape_features(opts)
 	// kb_text_shape's runs (by script) come in reading order, each one's
-	// glyphs left to right: right to left, the runs go right to left. A run
-	// of neutrals alone it resolves left to right: in a right-to-left piece
-	// its glyphs are reversed too.
+	// glyphs in its own direction's visual order: right to left, the runs go
+	// right to left.
 	first := len(glyphs)
-	runs := make([dynamic][2]int, context.temp_allocator)
+	runs := make([dynamic]Kb_Run, context.temp_allocator)
 	if len(sub) > ui.fonts.segment_bytes {
 		// In pieces (shape_split.odin), in reading order: right to left,
 		// their runs are placed in reverse below with the rest.
@@ -535,12 +533,34 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 	} else {
 		shape_segment(face, run_face, sub, base, features, rtl, glyphs, &runs)
 	}
+	// A run kb_text_shape laid out the other way (a run of neutrals or
+	// digits it resolves left to right in a right-to-left piece; one of
+	// another script whose shaping it shares) shows in the piece's
+	// direction: its graphemes in reverse, each one's glyphs (a base and its
+	// marks) kept in the order and places they were shaped in.
+	for r in runs {
+		if r.rtl == rtl do continue
+		run := glyphs[r.first:r.last]
+		slice.reverse(run)
+		grapheme :: proc(bounds: []bool, at: i32) -> i32 {
+			p := at
+			for !bounds[p] do p -= 1
+			return p
+		}
+		for k := 0; k < len(run); {
+			j := k + 1
+			g := grapheme(bounds, run[k].cluster)
+			for j < len(run) && grapheme(bounds, run[j].cluster) == g do j += 1
+			slice.reverse(run[k:j])
+			k = j
+		}
+	}
 	if rtl && len(runs) > 1 {
 		laid := make([]Shaped_Glyph, len(glyphs) - first, context.temp_allocator)
 		at := 0
 		for r := len(runs) - 1; r >= 0; r -= 1 {
-			copy(laid[at:], glyphs[runs[r][0]:runs[r][1]])
-			at += runs[r][1] - runs[r][0]
+			copy(laid[at:], glyphs[runs[r].first:runs[r].last])
+			at += runs[r].last - runs[r].first
 		}
 		copy(glyphs[first:], laid)
 	}
@@ -554,10 +574,19 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 	return x
 }
 
-// One kb_text_shape pass over `sub`: appends its glyphs, each one's x its
-// advance, and the extent of each of kbts' runs in `glyphs` to `runs`.
+// A run kb_text_shape shaped: its glyphs in a `glyphs` array, in visual
+// order for its direction.
 @(private)
-shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, features: []Feature, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph, runs: ^[dynamic][2]int) {
+Kb_Run :: struct {
+	first, last: int,
+	rtl:         bool,
+}
+
+// One kb_text_shape pass over `sub` (in a paragraph right to left when
+// `rtl`): appends its glyphs, each one's x its advance, and each of kbts'
+// runs to `runs`.
+@(private)
+shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, features: []Feature, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph, runs: ^[dynamic]Kb_Run) {
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
 	for _, off in sub do append(&starts, i32(base + off))
@@ -583,104 +612,22 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 			}
 			append(glyphs, Shaped_Glyph{id = g.Id, face = u16(run_face.index), x = adv * k, offset = off, cluster = starts[cp]})
 		}
-		if rtl && run.Direction != .KBTS_DIRECTION_RTL do slice.reverse(glyphs[from:])
-		append(runs, [2]int{from, len(glyphs)})
+		append(runs, Kb_Run{from, len(glyphs), run.Direction == .KBTS_DIRECTION_RTL})
 	}
 }
 
-// Bidi embedding levels of `text` per byte (paragraph right to left when
-// `rtl`), from kb_text_shape's resolved directions (UAX #9): right-to-left
-// runs at 1, left-to-right ones at 0 (2 in a right-to-left paragraph, or a
-// number between right-to-left runs). Nil for left-to-right text in a
-// left-to-right paragraph.
-@(private)
-bidi_levels :: proc(text: string, rtl: bool) -> []u8 {
-	if !rtl {
-		strong := false
-		for cp in text {
-			switch cp {
-			case 0x0590 ..= 0x08FF, 0xFB1D ..= 0xFDFF, 0xFE70 ..= 0xFEFF, 0x10800 ..= 0x10FFF, 0x1E800 ..= 0x1EFFF, 0x200F, 0x202B, 0x202E, 0x2067:
-				strong = true
-			}
-			if strong do break
-		}
-		if !strong do return nil
-	}
-	Dir_Run :: struct {
-		start: int,
-		rtl:   bool,
-	}
-	runs := make([dynamic]Dir_Run, context.temp_allocator)
-	append(&runs, Dir_Run{0, rtl})
-	for b in kb_breaks(text, rtl) {
-		if .DIRECTION not_in b.Flags || b.Position < 0 || int(b.Position) >= len(text) do continue
-		r := Dir_Run{int(b.Position), b.Direction == .KBTS_DIRECTION_RTL}
-		if runs[len(runs) - 1].start == r.start {
-			runs[len(runs) - 1] = r
-		} else if runs[len(runs) - 1].rtl != r.rtl {
-			append(&runs, r)
-		}
-	}
-	levels := make([]u8, len(text), context.temp_allocator)
-	for r, k in runs {
-		end := runs[k + 1].start if k + 1 < len(runs) else len(text)
-		lv: u8 = 1 if r.rtl else (2 if rtl else 0)
-		if !r.rtl && !rtl && k > 0 && k + 1 < len(runs) && is_number_run(text[r.start:end]) do lv = 2
-		for p in r.start ..< end do levels[p] = lv
-	}
-	// Neutrals (spaces, punctuation) before the first and after the last
-	// strong character take the paragraph's direction (UAX #9 N1/N2 against
-	// the paragraph's start and end; a number counts as right to left).
-	neutral :: proc(cp: rune) -> bool {
-		// The directional marks (LRM, RLM, ALM) are strong: they keep their level.
-		if cp == 0x200E || cp == 0x200F || cp == 0x061C do return false
-		return !unicode.is_letter(cp) && !unicode.is_digit(cp) && !unicode.is_combining(cp)
-	}
-	para: u8 = 1 if rtl else 0
-	end := len(text)
-	for end > 0 {
-		cp, size := utf8.decode_last_rune_in_string(text[:end])
-		if !neutral(cp) do break
-		end -= size
-		for p in end ..< end + size do levels[p] = para
-	}
-	start := 0
-	for start < end {
-		cp, size := utf8.decode_rune_in_string(text[start:])
-		if !neutral(cp) do break
-		for p in start ..< start + size do levels[p] = para
-		start += size
-	}
-	return levels
-}
-
-// A run of digits and the separators numbers use.
-@(private)
-is_number_run :: proc(s: string) -> bool {
-	digit := false
-	for cp in s {
-		switch cp {
-		case '0' ..= '9', 0x0660 ..= 0x0669, 0x06F0 ..= 0x06F9: digit = true
-		case '.', ',', ':', '+', '-', '%', '/', '#', '$':
-		case:                                                  return false
-		}
-	}
-	return digit
-}
-
-// kb_text_shape's breaks of `text` (UTF-8; directions resolved in a
-// paragraph that is right to left when `rtl`): one entry per byte offset
+// kb_text_shape's breaks of `text` (UTF-8): one entry per byte offset
 // 0..len(text) that has any, in the order the offsets first came up, their
 // flags merged (the last direction and script win). Temp-allocated. What
 // kbts.BreakEntireString returns, without its search of every earlier break
 // for each new one (quadratic in the text's length): the position table
 // finds them at once.
 @(private)
-kb_breaks :: proc(text: string, rtl := false) -> []kbts.break_type {
+kb_breaks :: proc(text: string) -> []kbts.break_type {
 	out := make([dynamic]kbts.break_type, 0, len(text) + 1, context.temp_allocator)
 	at := make([]i32, len(text) + 1, context.temp_allocator) // index + 1 in `out` of the break at each offset
 	state: kbts.break_state
-	kb_break_begin(&state, rtl)
+	kb_break_begin(&state)
 	pos := 0
 	for pos < len(text) {
 		// kbts.DecodeUtf8 (which kb_text_shape shapes with): lax, an invalid
