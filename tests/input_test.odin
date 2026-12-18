@@ -808,3 +808,54 @@ ime_area_follows_transforms :: proc(t: ^testing.T) {
 	testing.expectf(t, moved[0] == plain[0] + 100 && moved[1] == plain[1] + 60, "%v moved by the transform is %v", plain, moved)
 	testing.expect_value(t, moved[4], plain[4]) // the caret at the same place in it
 }
+
+// Words are of whole grapheme clusters: a word move never stops inside an
+// emoji's joiner sequence or before an emoji's variation selector, and an
+// emoji or a flag between words is no word.
+@(test)
+word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	family := "\U0001F468\u200D\U0001F469\u200D\U0001F467"
+	text := strings.concatenate({"hi ", family, " \U0001F1FA\U0001F1F8 yo"}, context.temp_allocator)
+	field := sk.mount(ui, sk.input(text, id = "f"))
+	testing.expect(t, sk.focus(ui, field))
+	sk.set_selection(ui, field, 2, 2)
+	sk.key_down(ui, .Right, WORD)
+	caret, _ := sk.selection(ui, field)
+	testing.expect_value(t, caret, len(text)) // past the family and the flag to the end of "yo"
+	sk.key_down(ui, .Left, WORD)
+	sk.key_down(ui, .Left, WORD)
+	caret, _ = sk.selection(ui, field)
+	testing.expect_value(t, caret, 0)
+
+	heart := "\u2764\uFE0Fab" // ❤️ then a word
+	sk.set_text(ui, field, heart)
+	sk.set_selection(ui, field, len(heart), len(heart))
+	sk.key_down(ui, .Left, WORD)
+	caret, _ = sk.selection(ui, field)
+	testing.expect_value(t, caret, len("\u2764\uFE0F"))
+	sk.set_selection(ui, field, 0, 0)
+	sk.key_down(ui, .Right, WORD)
+	caret, _ = sk.selection(ui, field)
+	testing.expect_value(t, caret, len(heart))
+
+	// A double click past the end after punctuation selects nothing; after
+	// a word right after the emoji, the word alone.
+	sk.set_text(ui, field, "\u2764\uFE0Fab!")
+	sk.update(ui)
+	r := sk.rect(ui, field)
+	double_click :: proc(ui: ^sk.UI, at: [2]f32) {
+		sk.pointer_down(ui, at, 2)
+		sk.pointer_up(ui, at)
+	}
+	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
+	anchor: int
+	caret, anchor = sk.selection(ui, field)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0Fab!"), len("\u2764\uFE0Fab!")})
+	sk.set_text(ui, field, heart)
+	sk.update(ui)
+	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
+	caret, anchor = sk.selection(ui, field)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0F"), len(heart)})
+}

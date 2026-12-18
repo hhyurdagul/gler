@@ -86,3 +86,83 @@ bidi_trailing_rlm_keeps_its_level :: proc(t: ^testing.T) {
 	caret, _ := sk.selection(ui, n)
 	testing.expect_value(t, caret, len("\u05D0!\u200F"))
 }
+
+// Left and Right move the caret the way they point on screen, as browsers
+// do on Linux and Windows: through a right-to-left run backwards in the
+// text, Right from its left end in left-to-right text, Left from the start
+// in right-to-left text. Shift extends the same way; Left and Right
+// collapse a selection to its end on that side; by word they go the way a
+// step goes.
+@(test)
+bidi_arrows_move_visually :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+#ltr, #rtl { width: 300px; font-size: 20px }
+#rtl { direction: rtl }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input("abc \u05D0\u05D1\u05D2", id = "ltr"), // shows "abc גבא": the Hebrew from byte 4 at the right end
+		sk.input("\u05D0\u05D1\u05D2 abc", id = "rtl"), // shows "abc גבא": the paragraph starts at the right
+	}))
+	sk.update(ui)
+	presses :: proc(t: ^testing.T, ui: ^sk.UI, id: string, from: int, key: sk.Key, want: []int, mods := sk.Mods{}) {
+		n := sk.find(ui, id)
+		testing.expect(t, sk.focus(ui, n))
+		sk.set_selection(ui, n, from, from)
+		for w, k in want {
+			sk.key_down(ui, key, mods)
+			caret, anchor := sk.selection(ui, n)
+			testing.expectf(t, caret == w, "%s: press %d of %v from %d: caret %d, want %d", id, k + 1, key, from, caret, w)
+			testing.expect_value(t, anchor, from if .Shift in mods else caret)
+		}
+	}
+	// Left to right: after "abc", Right goes to the run's left end (the
+	// text's end), then through it backwards to its start at the far right.
+	presses(t, ui, "ltr", 0, .Right, {1, 2, 3, 10, 8, 6, 4, 4})
+	presses(t, ui, "ltr", 4, .Left, {6, 8, 10, 3, 2, 1, 0, 0})
+	presses(t, ui, "ltr", 3, .Right, {10, 8}, {.Shift})
+	// Right to left: the start is at the right end; Left reads on.
+	presses(t, ui, "rtl", 0, .Right, {0})
+	presses(t, ui, "rtl", 0, .Left, {2, 4, 6, 10, 9, 8, 7, 7})
+	presses(t, ui, "rtl", 7, .Right, {8, 9, 10, 6, 4, 2, 0})
+
+	rtl := sk.find(ui, "rtl")
+	sk.set_selection(ui, rtl, 0, 6) // the Hebrew word: its start at the right
+	sk.key_down(ui, .Left)
+	caret, anchor := sk.selection(ui, rtl)
+	testing.expect_value(t, caret, 6)
+	testing.expect_value(t, anchor, 6)
+	sk.set_selection(ui, rtl, 0, 6)
+	sk.key_down(ui, .Right)
+	caret, _ = sk.selection(ui, rtl)
+	testing.expect_value(t, caret, 0)
+
+	word := sk.Mods{.Alt} when ODIN_OS == .Darwin else sk.Mods{.Ctrl}
+	presses(t, ui, "rtl", 0, .Left, {6, 7, 7}, word)
+	presses(t, ui, "rtl", 7, .Right, {10, 0, 0}, word)
+}
+
+// In a right-to-left textarea Left goes from a line's left end (its end in
+// the text) on to the next line's right end (its start), Right back.
+@(test)
+bidi_arrows_cross_textarea_lines :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #ta { width: 300px; height: 120px; font-size: 20px; direction: rtl }`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.textarea("\u05D0\u05D1\n\u05D2\u05D3", id = "ta")}))
+	ta := sk.find(ui, "ta")
+	testing.expect(t, sk.focus(ui, ta))
+	sk.set_selection(ui, ta, 2, 2)
+	want_left := []int{4, 5, 7, 9, 9}
+	for w in want_left {
+		sk.key_down(ui, .Left)
+		caret, _ := sk.selection(ui, ta)
+		testing.expect_value(t, caret, w)
+	}
+	want_right := []int{7, 5, 4, 2, 0, 0}
+	for w in want_right {
+		sk.key_down(ui, .Right)
+		caret, _ := sk.selection(ui, ta)
+		testing.expect_value(t, caret, w)
+	}
+}

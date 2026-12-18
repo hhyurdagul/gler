@@ -923,7 +923,14 @@ per face (cached; `shape.odin`): GSUB ligatures and contextual alternates,
 GPOS kerning and mark positioning. Widths, wrapping, caret x and hit testing
 read the shaped line's per-byte `edges` (a ligature's advance is split
 evenly over the graphemes it covers); carets, arrow keys, Backspace and
-Delete move by grapheme cluster (kb_text_shape's segmentation).
+Delete move by grapheme cluster (kb_text_shape's segmentation). Left and
+Right move as the line shows, as browsers do on Linux and Windows: through
+a right-to-left run backwards, at a line's end on that side on to the
+line the paragraph's direction puts there (`arrow_target`); a selection
+collapses to its end on that side. Words (word moves, double click) are
+of whole clusters starting with a letter, digit or `_`, so an emoji's
+joiner sequence or a flag stays whole; on a line with right-to-left text a
+word move goes the way the arrow points (`word_target`).
 `stb_truetype`'s rasterizer draws the glyphs (outlines Skald reads itself,
 below) with 1/4 px horizontal subpixel positioning. The prebuilt kb_text_shape library has no C runtime, so it
 allocates through Odin's heap. It computes the key of its shape-config cache

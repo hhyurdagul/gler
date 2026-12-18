@@ -172,8 +172,8 @@ clear_undo :: proc(ui: ^UI) {
 }
 
 // Editing keys of the focused input. Returns true when the key was used, so
-// it does not reach the app. In vertical text the arrows move as they
-// point on screen (logical_arrow).
+// it does not reach the app. Left and Right move as they point on screen in
+// bidi text too (arrow_target), and in vertical text (logical_arrow).
 @(private)
 edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	text := ui.nodes[i].text
@@ -191,10 +191,9 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		dir := -1 if key == .Left else 1
 		target: int
 		switch {
-		case word:            target = word_boundary(text, caret, dir)
-		case lo != hi && !shift: target = lo if dir < 0 else hi
-		case dir < 0:         target = prev_grapheme(ui, text, caret)
-		case:                 target = next_grapheme(ui, text, caret)
+		case word:               target = word_target(ui, i, caret, dir)
+		case lo != hi && !shift: target = selection_side(ui, i, lo, hi, dir)
+		case:                    target = arrow_target(ui, i, caret, dir)
 		}
 		move_caret(ui, i, target, shift)
 		return true
@@ -231,7 +230,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			dir := -1 if key == .Backspace else 1
 			to: int
 			switch {
-			case word:     to = word_boundary(text, caret, dir)
+			case word:     to = word_boundary(ui, text, caret, dir)
 			case dir < 0:  to = prev_grapheme(ui, text, caret)
 			case:          to = next_grapheme(ui, text, caret)
 			}
@@ -431,18 +430,15 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 		ui.nodes[i].anchor = 0
 		ui.nodes[i].caret = i32(len(text))
 	case clicks == 2:
+		bounds := grapheme_bounds(ui, text)
 		lo, hi := at, at
 		for lo > 0 {
-			r, size := utf8.decode_last_rune_in_string(text[:lo])
-			if !is_word_rune(r) do break
-			lo -= size
+			p := grapheme_before(bounds, lo)
+			if !word_grapheme(text, p) do break
+			lo = p
 		}
-		for hi < len(text) {
-			r, size := utf8.decode_rune_in_string(text[hi:])
-			if !is_word_rune(r) do break
-			hi += size
-		}
-		if lo == hi do hi = next_grapheme(ui, text, hi)
+		for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
+		if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
 		ui.nodes[i].anchor = i32(lo)
 		ui.nodes[i].caret = i32(hi)
 	case:
@@ -715,21 +711,172 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].text_scroll.y = clamp(s, 0, max(0, total - content.h))
 }
 
+// --- visual caret moves ---------------------------------------------------------
+
+// A grapheme boundary of a line where the caret can stop, and its x there
+// as the line shows (font units).
+@(private)
+Caret_Stop :: struct {
+	at: int,
+	x:  f32,
+}
+
+// The lines of field `i` in offsets into its value: an input's one line, a
+// textarea's laid-out lines (an IME composition shown in them left out).
+@(private)
+value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
+	if ui.nodes[i].kind != .Textarea {
+		one := make([]Text_Line, 1, context.temp_allocator)
+		one[0] = {start = 0, end = len(ui.nodes[i].text)}
+		return one
+	}
+	lines, _ := text_lines(ui, i)
+	if i == ui.focused && ui.preedit != "" {
+		for &l in lines {
+			l.start = value_offset(ui, i, l.start)
+			l.end = value_offset(ui, i, l.end)
+		}
+	}
+	return lines
+}
+
+// Line `k` of field `i` (`lines` from value_lines) as it shows: the caret's
+// x at each byte offset from the line's start, and whether it holds
+// right-to-left text (or is of a right-to-left paragraph); else its carets
+// are in the text's order.
+@(private)
+line_carets :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> (carets: []f32, bidi: bool) {
+	s := &ui.nodes[i].style
+	face := &ui.fonts.faces[style_face(ui, s)]
+	sh := shape(ui, face, ui.nodes[i].text[lines[k].start:lines[k].end], shape_opts(ui, face, s))
+	return sh.carets, sh.rtl != nil
+}
+
+// The grapheme boundaries of line `k` (value_lines) where the caret can
+// stop, with their x: up to where End puts it (line_end_offset; where a line
+// wrapped inside a word, that offset is the next line's start).
+@(private)
+line_stops :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> []Caret_Stop {
+	text := ui.nodes[i].text
+	l := lines[k]
+	carets, _ := line_carets(ui, i, lines, k)
+	bounds := grapheme_bounds(ui, text[l.start:l.end])
+	end := line_end_offset(text, lines, k)
+	if k + 1 < len(lines) && lines[k + 1].start == end do end -= 1
+	out := make([dynamic]Caret_Stop, 0, end - l.start + 1, context.temp_allocator)
+	for p in l.start ..= end do if bounds[p - l.start] do append(&out, Caret_Stop{p, carets[p - l.start]})
+	return out[:]
+}
+
+// Where Left (`dir` -1) or Right (1) takes the caret from `at` in field
+// `i`: to the nearest stop on that side on its line as the line shows (in
+// right-to-left text Right goes back in the text; of stops at one place the
+// one nearest in the text), as browsers move on Linux and Windows. Past the
+// line's end on that side it goes on to the line before or after (the next
+// one where the paragraph's direction goes that way), at its end on the
+// side it comes in from. A line of left-to-right text alone moves in the
+// text's order (stops of no width included).
+@(private)
+arrow_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
+	text := ui.nodes[i].text
+	lines := value_lines(ui, i)
+	k := line_of(lines, at)
+	carets, bidi := line_carets(ui, i, lines, k)
+	if !bidi {
+		to := prev_grapheme(ui, text, at) if dir < 0 else next_grapheme(ui, text, at)
+		if to == at || line_of(lines, to) == k do return to
+	} else {
+		x := carets[clamp(at - lines[k].start, 0, len(carets) - 1)]
+		best, best_d := -1, f32(0)
+		for s in line_stops(ui, i, lines, k) {
+			d := (s.x - x) * f32(dir)
+			if s.at == at || d <= 0.001 do continue
+			if best < 0 || d < best_d - 0.001 || (d <= best_d + 0.001 && abs(s.at - at) < abs(best - at)) do best, best_d = s.at, d
+		}
+		if best >= 0 do return best
+	}
+	forward := (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl)
+	next := k + 1 if forward else k - 1
+	if next < 0 || next >= len(lines) do return at
+	// Coming in moving right: the line's left end; of stops there the
+	// first in the text coming from the line before, the last from the one
+	// after.
+	to, to_x := -1, f32(0)
+	for s in line_stops(ui, i, lines, next) {
+		d := (s.x - to_x) * f32(dir)
+		if to < 0 || d < -0.001 || (d <= 0.001 && !forward) do to, to_x = s.at, s.x
+	}
+	return to
+}
+
+// Where Left (`dir` -1) or Right (1) with WORD_MOD takes the caret from
+// `at` in field `i`: past the graphemes that are no word on that side as
+// the text shows, then over the next word to its end on that side (in text
+// of one direction, the next word's end going forward and the previous
+// one's start going back). Lines of left-to-right text alone move in the
+// text's order (word_boundary).
+@(private)
+word_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
+	text := ui.nodes[i].text
+	lines := value_lines(ui, i)
+	if _, bidi := line_carets(ui, i, lines, line_of(lines, at)); !bidi do return word_boundary(ui, text, at, dir)
+	bounds := grapheme_bounds(ui, text)
+	p := at
+	seen := false
+	for {
+		q := arrow_target(ui, i, p, dir)
+		if q == p do return p
+		// The grapheme passed; a step that jumps (where a run ends) passes
+		// none of a word.
+		lo, hi := min(p, q), max(p, q)
+		word := grapheme_after(bounds, lo) == hi && word_grapheme(text, lo)
+		if seen && !word do return p
+		seen ||= word
+		p = q
+	}
+}
+
+// Where Left (`dir` -1) or Right (1) collapses selection lo..hi: its end on
+// that side as it shows; across lines, the end the paragraph's direction
+// puts there.
+@(private)
+selection_side :: proc(ui: ^UI, i: u32, lo, hi: int, dir: int) -> int {
+	lines := value_lines(ui, i)
+	if k := line_of(lines, lo); line_of(lines, hi) == k {
+		if carets, bidi := line_carets(ui, i, lines, k); bidi {
+			xl, xh := carets[lo - lines[k].start], carets[hi - lines[k].start]
+			if xl != xh do return lo if (xl < xh) == (dir < 0) else hi
+		}
+	}
+	return hi if (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl) else lo
+}
+
 // --- text helpers ---------------------------------------------------------------
 
-// A letter, digit or '_', or what continues the grapheme before it (a
-// combining mark, a joiner, a variation selector), so a word move or a
-// double click never ends inside a character ("e" + U+0301).
+// Whether the grapheme cluster starting at byte `at` is part of a word: it
+// starts with a letter, digit or '_' (its combining marks, joiners and
+// variation selectors go with it; an emoji, a flag or punctuation is no
+// word, whatever follows it in its cluster).
 @(private)
-is_word_rune :: proc(r: rune) -> bool {
-	return unicode.is_letter(r) || unicode.is_digit(r) || r == '_' || unicode.is_combining(r) || r == 0x200D || r == 0x200C || (r >= 0xFE00 && r <= 0xFE0F) || (r >= 0xE0100 && r <= 0xE01EF)
+word_grapheme :: proc(text: string, at: int) -> bool {
+	r, _ := utf8.decode_rune_in_string(text[at:])
+	return unicode.is_letter(r) || unicode.is_digit(r) || r == '_'
+}
+
+// The grapheme boundary before (after) byte `at` in `bounds`
+// (grapheme_bounds of the text).
+@(private)
+grapheme_before :: proc(bounds: []bool, at: int) -> int {
+	p := at - 1
+	for p > 0 && !bounds[p] do p -= 1
+	return p
 }
 
 @(private)
-prev_rune :: proc(text: string, at: int) -> int {
-	if at <= 0 do return 0
-	_, size := utf8.decode_last_rune_in_string(text[:at])
-	return at - size
+grapheme_after :: proc(bounds: []bool, at: int) -> int {
+	p := at + 1
+	for p < len(bounds) - 1 && !bounds[p] do p += 1
+	return p
 }
 
 @(private)
@@ -739,34 +886,20 @@ rune_start :: proc(text: string, at: int) -> int {
 	return p
 }
 
-// Next word edge in direction `dir`: left goes to the start of the previous
-// word, right to the end of the next one.
+// Next word edge in direction `dir`: back goes to the start of the previous
+// word, forward to the end of the next one. Words are of whole grapheme
+// clusters (word_grapheme), so a move never ends inside a character.
 @(private)
-word_boundary :: proc(text: string, at: int, dir: int) -> int {
-	p := at
+word_boundary :: proc(ui: ^UI, text: string, at: int, dir: int) -> int {
+	bounds := grapheme_bounds(ui, text)
+	p := clamp(at, 0, len(text))
 	if dir < 0 {
-		for p > 0 {
-			r, size := utf8.decode_last_rune_in_string(text[:p])
-			if is_word_rune(r) do break
-			p -= size
-		}
-		for p > 0 {
-			r, size := utf8.decode_last_rune_in_string(text[:p])
-			if !is_word_rune(r) do break
-			p -= size
-		}
+		for p > 0 && !word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
+		for p > 0 && word_grapheme(text, grapheme_before(bounds, p)) do p = grapheme_before(bounds, p)
 		return p
 	}
-	for p < len(text) {
-		r, size := utf8.decode_rune_in_string(text[p:])
-		if is_word_rune(r) do break
-		p += size
-	}
-	for p < len(text) {
-		r, size := utf8.decode_rune_in_string(text[p:])
-		if !is_word_rune(r) do break
-		p += size
-	}
+	for p < len(text) && !word_grapheme(text, p) do p = grapheme_after(bounds, p)
+	for p < len(text) && word_grapheme(text, p) do p = grapheme_after(bounds, p)
 	return p
 }
 
