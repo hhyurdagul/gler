@@ -539,6 +539,79 @@ fn tile_reach(k: f32) -> f32 {
 	return 1.0;
 }
 
+// The shaped clip's cover of window px p (a rounded or rotated scroll
+// container), 1 without one.
+fn shaped_mask(f: Out, p: vec2f) -> f32 {
+	if (f.clip_shape.z < 0.0) {
+		return 1.0;
+	}
+	let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
+	return coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, bitcast<f32>(f.info.w));
+}
+
+// A glyph (kind 1) at window px p, local point lp: its color times its
+// mask's texel (bilinear between texel centers when transformed).
+fn glyph_paint(f: Out, p: vec2f, lp: vec2f) -> vec4f {
+	var a: f32;
+	if ((f.info.x & 256u) == 0u) {
+		let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
+		a = textureLoad(atlas, texel, 0).r;
+	} else {
+		let uv = lp - f.rect.xy - vec2f(0.5);
+		let t0 = vec2i(floor(uv));
+		let fr = uv - floor(uv);
+		let origin = vec2i(f.inner.xy);
+		let size = vec2i(f.rect.zw);
+		let top = mix(mask_at(origin, size, t0), mask_at(origin, size, t0 + vec2i(1, 0)), fr.x);
+		let bottom = mix(mask_at(origin, size, t0 + vec2i(0, 1)), mask_at(origin, size, t0 + vec2i(1, 1)), fr.x);
+		a = mix(top, bottom, fr.y);
+	}
+	return f.fill * a;
+}
+
+// An image (kind 2) at local point lp: inner = mask box (radii),
+// inner_radii = destination rect (one tile on axes repeated by has_border
+// bits 1, 2), stroke = atlas x, y and image size. Bilinear between pixel
+// centers, clamped to the image's own texels (like raster.draw_image).
+fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
+	var db = bitcast<vec4f>(f.inner_radii);
+	let dest = db;
+	var q = lp - dest.xy;
+	let e = tile_reach(k);
+	if ((f.info.y & 1u) != 0u) {
+		db.x = f.inner.x - e;
+		db.z = f.inner.z + 2.0 * e;
+		q.x = q.x - floor(q.x / dest.z) * dest.z;
+	}
+	if ((f.info.y & 2u) != 0u) {
+		db.y = f.inner.y - e;
+		db.w = f.inner.w + 2.0 * e;
+		q.y = q.y - floor(q.y / dest.w) * dest.w;
+	}
+	let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
+	let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
+	// A sample stays half a texel inside that part (at its middle when
+	// it is thinner than a texel) and inside the image (raster.draw_image).
+	let half = min(vec2f(0.5), sub.zw * 0.5);
+	let local = clamp(clamp(q / dest.zw * sub.zw, half, sub.zw - half) + sub.xy, vec2f(0.5), f.stroke.zw - vec2f(0.5));
+	let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
+	return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov;
+}
+
+// A box's coverage at local point lp: by its outer edge (x) and by its
+// inner (padding) edge (y; the same without a border).
+fn box_cover(f: Out, lp: vec2f, k: f32) -> vec2f {
+	let cov_out = coverage(f.rect, f.radii, lp, k);
+	var cov_in = cov_out;
+	if (f.info.y == 1u) {
+		cov_in = 0.0;
+		if (f.inner.z > 0.0 && f.inner.w > 0.0) {
+			cov_in = min(coverage(f.inner, f.inner_radii, lp, k), cov_out);
+		}
+	}
+	return vec2f(cov_out, cov_in);
+}
+
 @fragment
 fn fs_main(f: Out) -> @location(0) vec4f {
 	let p = f.pos.xy + globals.origin; // pixel center, window px (physical, origin top-left)
@@ -644,12 +717,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return acc;
 	}
-	// The shaped clip (a rounded or rotated scroll container).
-	var mask = 1.0;
-	if (f.clip_shape.z >= 0.0) {
-		let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-		mask = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, clip_k);
-	}
+	let mask = shaped_mask(f, p);
 	let m = mat2x2f(f.inv.xy, f.inv.zw);
 	let moved = (f.info.x & 256u) != 0u;
 	let lp = m * p + f.inv_t.xy;
@@ -707,50 +775,10 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, k) * mask;
 	}
 	if (kind == 1u) {
-		var a: f32;
-		if (!moved) {
-			let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
-			a = textureLoad(atlas, texel, 0).r;
-		} else {
-			// Bilinear between the mask's texel centers.
-			let uv = lp - f.rect.xy - vec2f(0.5);
-			let t0 = vec2i(floor(uv));
-			let fr = uv - floor(uv);
-			let origin = vec2i(f.inner.xy);
-			let size = vec2i(f.rect.zw);
-			let top = mix(mask_at(origin, size, t0), mask_at(origin, size, t0 + vec2i(1, 0)), fr.x);
-			let bottom = mix(mask_at(origin, size, t0 + vec2i(0, 1)), mask_at(origin, size, t0 + vec2i(1, 1)), fr.x);
-			a = mix(top, bottom, fr.y);
-		}
-		return f.fill * a * mask;
+		return glyph_paint(f, p, lp) * mask;
 	}
 	if (kind == 2u) {
-		// Image: inner = mask box (radii), inner_radii = destination rect (one
-		// tile on axes repeated by has_border bits 1, 2), stroke = atlas x, y
-		// and image size. Bilinear between pixel centers, clamped to the
-		// image's own texels (like raster.draw_image).
-		var db = bitcast<vec4f>(f.inner_radii);
-		let dest = db;
-		var q = lp - dest.xy;
-		let e = tile_reach(k);
-		if ((hb & 1u) != 0u) {
-			db.x = f.inner.x - e;
-			db.z = f.inner.z + 2.0 * e;
-			q.x = q.x - floor(q.x / dest.z) * dest.z;
-		}
-		if ((hb & 2u) != 0u) {
-			db.y = f.inner.y - e;
-			db.w = f.inner.w + 2.0 * e;
-			q.y = q.y - floor(q.y / dest.w) * dest.w;
-		}
-		let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
-		let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
-		// A sample stays half a texel inside that part (at its middle when
-		// it is thinner than a texel) and inside the image (raster.draw_image).
-		let half = min(vec2f(0.5), sub.zw * 0.5);
-		let local = clamp(clamp(q / dest.zw * sub.zw, half, sub.zw - half) + sub.xy, vec2f(0.5), f.stroke.zw - vec2f(0.5));
-		let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
-		return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov * mask;
+		return image_paint(f, lp, k) * mask;
 	}
 	if (kind >= 4u && kind <= 6u) {
 		// Gradient (see raster.fill_gradient): rect/radii = painting area,
@@ -807,16 +835,32 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return f.fill * a * mask;
 	}
-	let cov_out = coverage(f.rect, f.radii, lp, k);
-	var cov_in = cov_out;
-	if (hb == 1u) {
-		cov_in = 0.0;
-		if (f.inner.z > 0.0 && f.inner.w > 0.0) {
-			cov_in = min(coverage(f.inner, f.inner_radii, lp, k), cov_out);
-		}
-	}
+	let c = box_cover(f, lp, k);
 	if (kind == 7u) {
-		return (f.fill * cov_in + border_at(f, lp, k, cov_out, cov_in)) * mask;
+		return (f.fill * c.y + border_at(f, lp, k, c.x, c.y)) * mask;
 	}
-	return (f.fill * cov_in + f.stroke * (cov_out - cov_in)) * mask;
+	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
+}
+
+// The common primitives alone (kinds 0, 1 and 2: boxes with a uniform
+// border, glyphs, images), for draws that hold nothing else (gpu.odin
+// Gpu_Op.simple): what fs_main does for them, in a smaller shader.
+@fragment
+fn fs_simple(f: Out) -> @location(0) vec4f {
+	let p = f.pos.xy + globals.origin;
+	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
+		discard;
+	}
+	let kind = f.info.x & 255u;
+	let mask = shaped_mask(f, p);
+	let lp = mat2x2f(f.inv.xy, f.inv.zw) * p + f.inv_t.xy;
+	let k = bitcast<f32>(f.info.z);
+	if (kind == 1u) {
+		return glyph_paint(f, p, lp) * mask;
+	}
+	if (kind == 2u) {
+		return image_paint(f, lp, k) * mask;
+	}
+	let c = box_cover(f, lp, k);
+	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
 }

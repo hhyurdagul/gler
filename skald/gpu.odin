@@ -115,7 +115,8 @@ Gpu_Frame :: struct {
 // A step of a frame:
 // - Draw: instances first ..< first+count into the open pass, with the
 //   image atlas bound as the images (`image` 0) or the frame's `big` image
-//   `image` - 1;
+//   `image` - 1; `simple` when they are all boxes, glyphs and images
+//   (GPU_KIND_BOX ..= GPU_KIND_IMAGE: the shader's fs_simple draws them);
 // - Open: a pass on surface `dst`, cleared (`clear`) or as it is;
 // - Close: the open pass ends;
 // - Filter: a pass of its own: instance `first` draws `src` (and `aux`)
@@ -136,6 +137,7 @@ Gpu_Op :: struct {
 	first:         int,
 	count:         int,
 	image:         u32,
+	simple:        bool,
 	blend:         raster.Blend_Mode,
 	bounds:        [4]u32, // x0, y0, x1, y1
 	src, aux, dst: Gpu_Ref,
@@ -598,7 +600,11 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 	}
 	// Instances since the last step become one draw.
 	flush :: proc(ops: ^[dynamic]Gpu_Op, out: ^[dynamic]Gpu_Instance, run: ^int, image: u32 = 0) {
-		if len(out) > run^ do append(ops, Gpu_Op{kind = .Draw, first = run^, count = len(out) - run^, image = image})
+		if len(out) > run^ {
+			simple := true
+			for inst in out[run^:] do simple &&= inst.kind <= GPU_KIND_IMAGE
+			append(ops, Gpu_Op{kind = .Draw, first = run^, count = len(out) - run^, image = image, simple = simple})
+		}
 		run^ = len(out)
 	}
 	Open_Group :: struct {

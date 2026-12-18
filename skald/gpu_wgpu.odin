@@ -70,6 +70,7 @@ Gpu :: struct {
 	layer_layout:  wgpu.BindGroupLayout, // group 1: a group's texture, the backdrop copy
 	layout:        wgpu.PipelineLayout,
 	pipeline:      wgpu.RenderPipeline,
+	simple:        wgpu.RenderPipeline, // `pipeline` with fs_simple, for draws of boxes, glyphs and images alone (Gpu_Op.simple)
 	overwrite:     wgpu.RenderPipeline, // writes a blended composite's result as is
 	present:       wgpu.RenderPipeline, // `pipeline` for a surface whose format is not GPU_FORMAT (nil otherwise)
 	globals:       wgpu.Buffer, // one GLOBALS_STRIDE slot per pass of a frame
@@ -188,6 +189,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.layout = wgpu.DeviceCreatePipelineLayout(g.device, &{bindGroupLayoutCount = len(group_layouts), bindGroupLayouts = raw_data(group_layouts[:])})
 
 	g.pipeline = gpu_pipeline(g, GPU_FORMAT, true)
+	g.simple = gpu_pipeline(g, GPU_FORMAT, true, "fs_simple")
 	g.overwrite = gpu_pipeline(g, GPU_FORMAT, false)
 
 	g.globals_cap = 8
@@ -226,10 +228,11 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	return ""
 }
 
-// A pipeline drawing instances into targets of `format`: blending them over
-// what is there, or (`blended` false) writing what they give as is.
+// A pipeline drawing instances into targets of `format` with fragment entry
+// point `fragment`: blending them over what is there, or (`blended` false)
+// writing what they give as is.
 @(private)
-gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool) -> wgpu.RenderPipeline {
+gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool, fragment := "fs_main") -> wgpu.RenderPipeline {
 	attributes := [10]wgpu.VertexAttribute {
 		{format = .Float32x4, offset = u64(offset_of(Gpu_Instance, rect)), shaderLocation = 0},
 		{format = .Uint32x4, offset = u64(offset_of(Gpu_Instance, radii)), shaderLocation = 1},
@@ -257,7 +260,7 @@ gpu_pipeline :: proc(g: ^Gpu, format: wgpu.TextureFormat, blended: bool) -> wgpu
 		vertex = {module = g.module, entryPoint = "vs_main", bufferCount = 1, buffers = &vertex_buffer},
 		fragment = &{
 			module = g.module,
-			entryPoint = "fs_main",
+			entryPoint = fragment,
 			targetCount = 1,
 			targets = &wgpu.ColorTargetState{format = format, blend = &blend if blended else nil, writeMask = wgpu.ColorWriteMaskFlags_All},
 		},
@@ -564,6 +567,7 @@ gpu_destroy :: proc(g: ^Gpu) {
 		if g.instances != nil do wgpu.BufferRelease(g.instances)
 		wgpu.BufferRelease(g.globals)
 		wgpu.RenderPipelineRelease(g.pipeline)
+		wgpu.RenderPipelineRelease(g.simple)
 		wgpu.RenderPipelineRelease(g.overwrite)
 		if g.present != nil do wgpu.RenderPipelineRelease(g.present)
 		wgpu.PipelineLayoutRelease(g.layout)
@@ -821,9 +825,14 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	}
 	pass: wgpu.RenderPassEncoder
 	on_frame := false // the open pass draws on the frame
+	simple := false // the open pass has `g.simple` set
 	for op in f.ops {
 		switch op.kind {
 		case .Draw:
+			if op.simple != simple {
+				wgpu.RenderPassEncoderSetPipeline(pass, g.simple if op.simple else g.pipeline)
+				simple = op.simple
+			}
 			if op.image == 0 {
 				draw_in(pass, &f.damage, on_frame, op.first, op.count)
 				break
@@ -843,6 +852,7 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 			on_frame = op.dst.kind == .Frame
 			clear := wgpu.Color{1, 1, 1, 1} if on_frame else {0, 0, 0, 0}
 			pass = begin(g, encoder, t, .Clear if op.clear else .Load, clear, count, globals, &slot)
+			simple = false
 		case .Close:
 			end(pass)
 		case .Filter:
@@ -872,10 +882,15 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 			}
 		case .Composite:
 			src := tex(g, f.regions[:], op.src)
-			if op.blend != .Normal do wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
+			if op.blend != .Normal {
+				wgpu.RenderPassEncoderSetPipeline(pass, g.overwrite)
+			} else if simple {
+				wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
+			}
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, gpu_pair(g, src.layer, &g.backdrop if g.backdrop.texture != nil else &g.empty))
 			draw_in(pass, &f.damage, on_frame, op.first, 1)
 			wgpu.RenderPassEncoderSetPipeline(pass, g.pipeline)
+			simple = false
 			wgpu.RenderPassEncoderSetBindGroup(pass, 1, g.empty_group)
 		}
 	}
