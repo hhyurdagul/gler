@@ -1410,45 +1410,18 @@ color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph
 	cg: Color_Glyph
 	if key.size == 0 {
 		if strike, ok := cbdt_glyph(&ui.fonts.faces[face_index].cbdt, int(g), max(f32)); ok {
-			if decoded, err := decode_image(strike.png, ui.allocator); err == "" do cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}
+			if decoded, err := raster.decode_image(strike.png, MAX_IMAGE_SIDE, ui.allocator); err == "" do cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}
 		}
 	} else if full, ok := color_glyph(ui, face_index, g, 0); ok {
 		k := size / full.strike.ppem
 		w, h := max(raster.px_round(f32(full.image.w) * k), 1), max(raster.px_round(f32(full.image.h) * k), 1)
-		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
+		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(raster.downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
 	}
-	// The GPU keeps images by their pixels' address and version: an evicted
-	// glyph's address comes back for another one, which must not take the
-	// old one's texture or atlas slot, so each gets a version of its own.
-	if cg.image != nil do cg.image.version = next_image_version()
+	// Each bitmap has a version of its own (raster.next_image_version): an
+	// evicted glyph's address comes back for another one, which must not
+	// take the old one's texture or atlas slot.
 	cg = color_glyph_cache_put(ui, key, cg)
 	return cg, cg.image != nil
-}
-
-// `src` (premultiplied) averaged down to w×h (each pixel the mean of the
-// source area it covers).
-@(private)
-downscale_image :: proc(src: ^raster.Image, w, h: int, allocator := context.allocator) -> raster.Image {
-	out := raster.Image{w = w, h = h, pixels = make([][4]u8, w * h, allocator)}
-	sx, sy := f32(src.w) / f32(w), f32(src.h) / f32(h)
-	for y in 0 ..< h do for x in 0 ..< w {
-		u0, u1 := f32(x) * sx, f32(x + 1) * sx
-		v0, v1 := f32(y) * sy, f32(y + 1) * sy
-		sum: [4]f32
-		area: f32
-		for py in int(v0) ..< min(int(math.ceil(v1)), src.h) {
-			wy := min(v1, f32(py + 1)) - max(v0, f32(py))
-			for px in int(u0) ..< min(int(math.ceil(u1)), src.w) {
-				wgt := (min(u1, f32(px + 1)) - max(u0, f32(px))) * wy
-				p := src.pixels[py * src.w + px]
-				sum += [4]f32{f32(p[0]), f32(p[1]), f32(p[2]), f32(p[3])} * wgt
-				area += wgt
-			}
-		}
-		if area > 0 do sum /= area
-		out.pixels[y * w + x] = {u8(sum[0] + 0.5), u8(sum[1] + 0.5), u8(sum[2] + 0.5), u8(sum[3] + 0.5)}
-	}
-	return out
 }
 
 // A font size of `size` physical px as a Glyph_Key's `size` (1/64 px),

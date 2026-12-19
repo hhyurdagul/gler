@@ -385,8 +385,9 @@ atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
 // An image's slot in the image atlas: a 64-bit hash of its pixels' address
 // and version (the address alone can come back for new pixels once the old
 // are freed; every set of pixels made has a version of its own,
-// next_image_version). A polygon's slot there (polygon_key) is odd, an image's even,
-// so an image never takes a polygon's slot, whose texels are read as edges.
+// raster.next_image_version). A polygon's slot there (polygon_key) is odd,
+// an image's even, so an image never takes a polygon's slot, whose texels
+// are read as edges.
 @(private)
 image_key :: proc(img: ^raster.Image) -> u64 {
 	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.version)}

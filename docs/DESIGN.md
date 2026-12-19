@@ -310,7 +310,7 @@ been run.
 | `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; `box_geometry` shared with the GPU |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG/JPEG decoding, downscaling); `box_geometry` shared with the GPU |
 | `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
@@ -397,7 +397,9 @@ been run.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG or JPEG bytes, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
-  RGBA8; images over 2048 px a side are box-filtered down by a whole factor
+  RGBA8, decoded by `skald/raster/image.odin`, which also area-averages
+  color glyph bitmaps down to their size; images over 2048 px a side are
+  box-filtered down by a whole factor
   (the last row and column of cells take what is left of a side the factor
   does not divide),
   so one fits a GPU texture). `add_image` on a used name replaces the pixels

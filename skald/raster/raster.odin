@@ -316,13 +316,6 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 	}
 }
 
-// Decoded image: premultiplied RGBA8, row-major, top-left origin.
-Image :: struct {
-	w, h:    int,
-	pixels:  [][4]u8,
-	version: u32, // new whenever the pixels are (a renderer's cache of them is stale then); Skald gives each set of pixels its own
-}
-
 // Draws `img` stretched over `dest`, inside the rounded box `mask` (radii
 // clamped like a box's), times `opacity`; on `repeat` axes `dest` is one
 // tile of a pattern filling the mask. With `src` (image px) only that part
