@@ -13,7 +13,7 @@ import raster "raster"
 //
 // Stacking (CSS 2.1 Appendix E): stacking contexts nest. A context is the
 // root; a box with a z-index (all boxes here are flex or grid items, so
-// position does not matter), a fixed one, and boxes with opacity below 1, a
+// position does not matter), a fixed or sticky one, and boxes with opacity below 1, a
 // transform, a filter or backdrop-filter, `isolation: isolate`, a blend mode
 // or `will-change` naming one of those. Positioned boxes and contexts are
 // layers: each context paints its own box and flow, its negative z-index
@@ -59,7 +59,7 @@ clip_parent :: proc(ui: ^UI, i: u32) -> u32 {
 	switch ui.nodes[i].style.position {
 	case .Fixed:    return containing_block(ui, i)
 	case .Absolute: return containing_block(ui, i)
-	case .Static, .Relative:
+	case .Static, .Relative, .Sticky:
 	}
 	return ui.nodes[i].parent
 }
@@ -99,7 +99,7 @@ stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 		if s.display == .None do flags += {.Undisplayed}
 		return
 	}
-	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.opacity < 1 || is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
+	ctx := i == ui.root || s.has_z || s.position == .Fixed || s.position == .Sticky || s.opacity < 1 || is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.isolate || s.blend != .Normal || s.will_change & WILL_CHANGE_CONTEXT != 0 || s.clip_path != 0 || has_mask(ui, s)
 	if ctx do flags += {.Context}
 	if s.display == .None {
 		flags += {.Undisplayed}

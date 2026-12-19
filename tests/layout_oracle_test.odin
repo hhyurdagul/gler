@@ -63,20 +63,28 @@ mount_tree :: proc(ui: ^sk.UI, parent: sk.Node, src: string) {
 
 @(private = "file")
 check_cases :: proc(t: ^testing.T, cases: []Oracle_Case) {
-	for c in cases {
-		ui := new_ui(c.css, {780, 600})
-		root := sk.mount(ui, sk.col(id = "root"))
-		mount_tree(ui, root, c.tree)
+	for c in cases do check_case(t, c.name, c.css, c.tree, c.want)
+}
+
+// One case; `scroll` is node #s's scroll offset, set before the boxes are read.
+@(private = "file")
+check_case :: proc(t: ^testing.T, name, css, tree: string, want: []Want, scroll := [2]f32{}) {
+	ui := new_ui(css, {780, 600})
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	mount_tree(ui, root, tree)
+	sk.update(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", name, sk.style_errors(ui))
+	if scroll != {} {
+		sk.scroll_to(ui, sk.find(ui, "s"), scroll)
 		sk.update(ui)
-		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui))
-		for w in c.want {
-			r := sk.rect(ui, sk.find(ui, w.id))
-			got := [4]f32{r.x, r.y, r.w, r.h}
-			ok := true
-			for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
-			testing.expectf(t, ok, "%s %s: got %v, want %v", c.name, w.id, got, w.r)
-		}
-		sk.destroy(ui)
+	}
+	for w in want {
+		r := sk.rect(ui, sk.find(ui, w.id))
+		got := [4]f32{r.x, r.y, r.w, r.h}
+		ok := true
+		for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
+		testing.expectf(t, ok, "%s %s: got %v, want %v", name, w.id, got, w.r)
 	}
 }
 
@@ -159,6 +167,56 @@ abspos_auto_margins_match_chromium :: proc(t: ^testing.T) {
 	mount_tree(ui, root, "b(a1)")
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")), sk.Rect{340, 250, 100, 100})
+}
+
+// position: sticky, at a scroll offset of its scroll container #s.
+@(test)
+sticky_matches_chromium :: proc(t: ^testing.T) {
+	check_case(t, "top_direct", "#s{scrollbar-width:none;height:200px;overflow:auto;padding:5px} #h{position:sticky;top:10px;height:30px;flex-shrink:0;margin-top:3px} #c{height:600px;flex-shrink:0}", "s(h c)", {{"s", {0, 0, 780, 200}}, {"h", {5, 15, 770, 30}}, {"c", {5, -62, 770, 600}}}, {0, 100})
+	check_case(t, "top_unscrolled", "#s{scrollbar-width:none;height:200px;overflow:auto;padding:5px} #h{position:sticky;top:10px;height:30px;flex-shrink:0;margin-top:3px} #c{height:600px;flex-shrink:0}", "s(h c)", {{"s", {0, 0, 780, 200}}, {"h", {5, 15, 770, 30}}, {"c", {5, 38, 770, 600}}}, {0, 0})
+	check_case(t, "section_push", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #sec1{height:150px;padding-bottom:4px} #sec2{height:400px} #h1,#h2{position:sticky;top:0;height:30px;flex-shrink:0;margin-bottom:6px}", "s(sec1(h1) sec2(h2))", {{"s", {0, 0, 780, 200}}, {"sec1", {0, -130, 780, 150}}, {"h1", {0, -20, 780, 30}}, {"sec2", {0, 20, 780, 400}}, {"h2", {0, 20, 780, 30}}}, {0, 130})
+	check_case(t, "section_stuck", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #sec1{height:150px;padding-bottom:4px} #sec2{height:400px} #h1,#h2{position:sticky;top:0;height:30px;flex-shrink:0;margin-bottom:6px}", "s(sec1(h1) sec2(h2))", {{"s", {0, 0, 780, 200}}, {"sec1", {0, -60, 780, 150}}, {"h1", {0, 0, 780, 30}}, {"sec2", {0, 90, 780, 400}}, {"h2", {0, 90, 780, 30}}}, {0, 60})
+	check_case(t, "bottom", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #a{height:300px} #f{position:sticky;bottom:5px;height:20px} #b2{height:300px}", "s(a f b2)", {{"s", {0, 0, 780, 200}}, {"a", {0, -50, 780, 300}}, {"f", {0, 175, 780, 20}}, {"b2", {0, 270, 780, 300}}}, {0, 50})
+	check_case(t, "left", "#s{scrollbar-width:none;width:200px;overflow:auto;flex-direction:row;height:50px} #s>*{flex-shrink:0} #l{position:sticky;left:0;width:40px} #w{width:600px}", "s(w1 l w)", {{"s", {0, 0, 200, 50}}, {"w1", {-100, 0, 0, 50}}, {"l", {0, 0, 40, 50}}, {"w", {-60, 0, 600, 50}}}, {100, 0})
+	check_case(t, "percent", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #h{position:sticky;top:10%;height:30px} #c{height:600px}", "s(c0 h c)", {{"s", {0, 0, 780, 200}}, {"c0", {0, -150, 780, 0}}, {"h", {0, 20, 780, 30}}, {"c", {0, -120, 780, 600}}}, {0, 150})
+	check_case(t, "abs_child", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #h{position:sticky;top:0;height:30px} #ab{position:absolute;top:5px;left:5px;width:10px;height:10px} #c{height:600px}", "s(c0 h(ab) c)", {{"s", {0, 0, 780, 200}}, {"c0", {0, -150, 780, 0}}, {"h", {0, 0, 780, 30}}, {"ab", {5, 5, 10, 10}}, {"c", {0, -120, 780, 600}}}, {0, 150})
+	check_case(t, "top_and_bottom", "#s{scrollbar-width:none;height:200px;overflow:auto} #s>*{flex-shrink:0} #h{position:sticky;top:0;bottom:0;height:30px} #c{height:600px} #c0{height:400px}", "s(c0 h c)", {{"s", {0, 0, 780, 200}}, {"c0", {0, -100, 780, 400}}, {"h", {0, 170, 780, 30}}, {"c", {0, 330, 780, 600}}}, {0, 100})
+}
+
+// A sticky header stays under the pointer as the wheel scrolls its
+// container (no layout: the scroll pass moves it), and what it holds is
+// placed with it: a dropdown's popup opens under the dropdown where it sticks.
+@(test)
+sticky_follows_scrolling :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#s { height: 200px; overflow: auto }
+#s > * { flex-shrink: 0 }
+#h { position: sticky; top: 0; height: 40px; background-color: #eeeeee }
+#c { height: 600px }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "s", children = {sk.col(id = "top", children = {sk.text("x")}), sk.col(id = "h", children = {sk.dropdown({"One", "Two"}, id = "d")}), sk.col(id = "c")})}))
+	sk.update(ui)
+	h := sk.find(ui, "h")
+	y0 := sk.rect(ui, h).y
+	testing.expect(t, sk.pointer_wheel(ui, {50, 100}, {0, 150}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")), [2]f32{0, 150})
+	testing.expect_value(t, sk.rect(ui, h).y, 0)
+	testing.expect(t, y0 > 0)
+	d := sk.find(ui, "d")
+	at, ok := sk.node_at(ui, {300, 20})
+	testing.expect(t, ok && at == d)
+
+	sk.click(ui, d)
+	sk.update(ui)
+	found, err := sk.select(ui, "#d .options")
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, len(found), 1)
+	if len(found) != 1 do return
+	popup := sk.rect(ui, found[0])
+	dr := sk.rect(ui, d)
+	testing.expectf(t, abs(popup.y - (dr.y + dr.h)) < 8, "popup at %v, dropdown at %v", popup, dr)
 }
 
 // A reversed container's content starts at its main end: a scroll offset

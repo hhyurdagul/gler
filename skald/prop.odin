@@ -352,7 +352,7 @@ PROP_INFO := [Prop]Prop_Info {
 	.Scrollbar_Thumb = {name = "scrollbar-color", flags = {.Inherited, .Animated}, parse = .Color}, // its first color
 	.Scrollbar_Track = {name = "scrollbar-color", flags = {.Inherited, .Animated}, parse = .Color}, // its second color
 	.Position = {name = "position", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
-		{"static", u8(Position.Static)}, {"relative", u8(Position.Relative)}, {"absolute", u8(Position.Absolute)}, {"fixed", u8(Position.Fixed)},
+		{"static", u8(Position.Static)}, {"relative", u8(Position.Relative)}, {"absolute", u8(Position.Absolute)}, {"fixed", u8(Position.Fixed)}, {"sticky", u8(Position.Sticky)},
 	}},
 	.Top     = {name = "top", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
 	.Right   = {name = "right", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},

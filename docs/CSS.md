@@ -397,8 +397,8 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `scrollbar-width` | `auto` \| `thin` \| `none` | Overlay scrollbar of a scroll container or textarea: 8px, 5px, or none (it still scrolls) |
 | `scrollbar-color` | `auto` \| thumb track | Thumb, then track colors; `auto`: a translucent grey thumb, no track. Inherited |
 | `cursor` | `[url(src) [x y],]* keyword`; keywords: all of CSS (`auto` `default` `none` `context-menu` `help` `pointer` `progress` `wait` `cell` `crosshair` `text` `vertical-text` `alias` `copy` `move` `no-drop` `not-allowed` `grab` `grabbing` `all-scroll` `col-resize` `row-resize`, the eight `*-resize` directions, `ew-resize` `ns-resize` `nesw-resize` `nwse-resize`, `zoom-in` `zoom-out`) | The mouse cursor over the node. `auto`: text over enabled fields and selectable text, `pointer` over an enabled clickable box (`sk.clickable`) and its content (but a field or control inside it), the arrow elsewhere. Images (names given to `sk.add_image`, else file paths) are tried in order, the first that loads shows with its hotspot at `x y` image pixels (default 0 0), at 1 image pixel per logical px (native: also a copy scaled to the display's whole scale factor); else the keyword. Native windows show the nearest system cursor for keywords the system lacks (`help`, `copy`, `alias`, `zoom-*`, `context-menu`: the arrow; `grab`, `grabbing`, `all-scroll`: move; `cell`: crosshair; `vertical-text`: text; `no-drop`: not-allowed). Inherited |
-| `position` | `static` \| `relative` \| `absolute` \| `fixed` | See Positioning |
-| `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box) |
+| `position` | `static` \| `relative` \| `absolute` \| `fixed` \| `sticky` | See Positioning |
+| `top`, `right`, `bottom`, `left`, `inset` | length \| % \| `auto`, may be negative; `inset` takes 1–4 values like `margin` | Offsets of positioned boxes; % of the containing block (relative: of the parent's content box; sticky: of the scroll container's content box) |
 | `z-index` | `auto` \| integer | Stacking order (see Positioning). Every box is a flex or grid item, so it applies without `position` too, as in CSS |
 | `white-space` | `pre-wrap` \| `pre` | Text shows as written: spaces and `\n` are kept. `pre-wrap` (Skald's initial value) also wraps long lines at Unicode line break opportunities (UAX #14, as Chromium: after spaces, which hang past the line's end, and hyphens, between CJK characters but not before closing punctuation, not after a slash before a letter; Thai, Lao, Khmer and Myanmar, which need a dictionary, only at spaces; a space a combining mark is on is a symbol, as CSS Text has it: it takes room instead of hanging, and a line breaks before it, never between it and its mark); `pre` never wraps. The collapsing values (`normal`, `nowrap`, `pre-line`) are errors: collapsing would make carets and selections disagree with the app's string. Inherited |
 | `overflow-wrap` | `normal` \| `break-word` \| `anywhere` | A word longer than its line overflows (`normal`) or breaks between characters; `anywhere` also lowers the text's minimum width to one character. Inherited |
@@ -510,8 +510,16 @@ positioned children use the container's padding box, not a grid area;
   clip and scroll it.
 - `fixed`: like absolute, in the window; nothing clips or scrolls it (menus,
   dropdowns, dialogs, toasts).
+- `sticky`: laid out in the flow, then, as its nearest scroll container
+  (else the window) scrolls, moved with its subtree to keep each inset it
+  has (`top`, `bottom`, `left`, `right`) from the edges of that container's
+  content box, as far as its parent's content box (less its margins) lets
+  it: a header sticks while its section is in view and is pushed out with
+  it; a child of the scroll container itself sticks throughout. Scrolling
+  moves it without a layout. It becomes the containing block of absolute
+  descendants and a stacking context (CSS).
 - Stacking follows CSS: a stacking context is the window, a box with a
-  `z-index`, a fixed box, and boxes with opacity below 1, a transform,
+  `z-index`, a fixed or sticky box, and boxes with opacity below 1, a transform,
   `isolation: isolate`, a blend mode or a `will-change` for one of those.
   Each paints (and hits, in reverse) its background and border, its
   negative `z-index` children, its flow, then its positioned descendants

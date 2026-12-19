@@ -191,6 +191,8 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 
 @(private)
 scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
+	shift := shift
+	if is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
 	if clips(ui, i) {
 		pb := padding_box(ui, i)
 		pad := ui.nodes[i].edges[PADDING]
@@ -232,6 +234,90 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 		flow := content_shift(ui, i)
 		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents)
 	}
+}
+
+// position: sticky (CSS Positioned Layout 3). A sticky box is laid out in
+// the flow; the scroll pass then moves it (and its subtree) to keep each
+// inset it has (`top`, `right`, `bottom`, `left`; percentages of the
+// scrollport) from the edges of its scrollport, the content box of its
+// nearest scroll container (else the window), as far as its containing
+// block lets it: its parent's content box less its margins, which for a
+// child of the scroll container itself is the whole scrolled content. The
+// offset is part of its shift (`scrolled`), so scrolling moves it without
+// layout, as it moves everything else.
+
+// Whether node `i` is sticky. Only a layer can be: most nodes are answered
+// from their flags.
+@(private)
+is_sticky :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return .Layer in ui.nodes[i].flags && ui.nodes[i].style.position == .Sticky
+}
+
+// Sticky node `i`'s scroll container (0: the window).
+@(private)
+sticky_port :: proc(ui: ^UI, i: u32) -> u32 {
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) do if clips(ui, a) do return a
+	return 0
+}
+
+// `shift` (its clip chain's scroll) less sticky node `i`'s offset, its
+// scroll container and parent being where the scroll pass has put them.
+@(private)
+sticky_shift :: proc(ui: ^UI, i: u32, shift: [2]f32) -> [2]f32 {
+	at := ui.nodes[i].box
+	at.x -= shift.x
+	at.y -= shift.y
+	port := sticky_port(ui, i)
+	return shift - sticky_offset(ui, i, at, port, port_content(ui, port, {}), ui.nodes[ui.nodes[i].parent].rect)
+}
+
+// The content box scroll container `port` (0: the window) keeps sticky
+// boxes in, its border box moved by `moved` from where it is.
+@(private)
+port_content :: proc(ui: ^UI, port: u32, moved: [2]f32) -> Rect {
+	if port == 0 do return {0, 0, ui.size.x, ui.size.y}
+	r := padding_box(ui, port)
+	p := ui.nodes[port].edges[PADDING]
+	return {r.x + p[3] + moved.x, r.y + p[0] + moved.y, max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
+}
+
+// How far sticky node `i` moves from `at` (its border box, scrolled as
+// the flow), its scrollport `content` the content box of `port`, its
+// parent's border box `parent` (both where scrolling put them).
+@(private, optimization_mode = "favor_size")
+sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rect) -> (d: [2]f32) {
+	if ui.nodes[i].parent == 0 do return
+	s := &ui.nodes[i].style
+	p := ui.nodes[i].parent
+	pad, border := ui.nodes[p].edges[PADDING], ui.nodes[p].style.border_width
+	cb := Rect{parent.x + border[3] + pad[3], parent.y + border[0] + pad[0], parent.w - border[1] - border[3] - pad[1] - pad[3], parent.h - border[0] - border[2] - pad[0] - pad[2]}
+	if p == port {
+		// The scroll container's whole content, as scrolled.
+		sign := scroll_sign(ui, p)
+		for axis in 0 ..< 2 {
+			pos, size := axis_span(cb, axis)
+			n := &ui.nodes[p]
+			back := n.scroll[axis] if sign[axis] > 0 else n.scroll_max[axis] - n.scroll[axis]
+			set_span(&cb, axis, pos - back, size + n.scroll_max[axis])
+		}
+	}
+	m := ui.nodes[i].edges[MARGIN]
+	cb = {cb.x + m[3], cb.y + m[0], cb.w - m[1] - m[3], cb.h - m[0] - m[2]}
+	for axis in 0 ..< 2 {
+		ps, pz := axis_span(content, axis)
+		bs, bz := axis_span(at, axis)
+		cs, cz := axis_span(cb, axis)
+		before, after := s.inset[3 - 3 * axis], s.inset[1 + axis] // left/right, top/bottom
+		if v, ok := resolve(after, pz); ok {
+			e := min(0, ps + pz - v - (bs + bz))
+			d[axis] += max(e, min(0, cs - bs))
+		}
+		if v, ok := resolve(before, pz); ok {
+			e := max(0, ps + v - bs)
+			d[axis] += min(e, max(0, cs + cz - (bs + bz)))
+		}
+	}
+	return
 }
 
 // How far node `i`'s scroll moves the children in its flow: its own shift
@@ -336,6 +422,8 @@ rescroll_subtree :: proc(ui: ^UI, c: u32) {
 // well.
 @(private = "file")
 shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
+	shift := shift
+	if is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
 	old := ui.nodes[i].scrolled
 	if old == shift do return
 	// As scroll_walk makes it: where arrange left it, shifted.
@@ -409,6 +497,19 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 		// Rows move relative to the first one built, as in the pass.
 		axis := list_axis(ui, p)
 		shift[axis] = above[axis] + list_row_shift(ui, p)
+	}
+	if is_sticky(ui, i) {
+		// As the pass moves it, from where layout put it and its scroll
+		// container and parent.
+		at := ui.nodes[i].rect
+		at.x -= shift.x
+		at.y -= shift.y
+		port := sticky_port(ui, i)
+		parent := ui.nodes[p].rect
+		ps := above
+		parent.x -= ps.x
+		parent.y -= ps.y
+		shift -= sticky_offset(ui, i, at, port, port_content(ui, port, -scroll_shift(ui, port) if port != 0 else {}), parent)
 	}
 	return shift
 }

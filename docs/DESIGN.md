@@ -245,7 +245,10 @@ Each stage runs only when it is dirty (`UI.dirty`):
   container) is skipped with its subtree. The container's own box, its ink
   (it clips its content) and everything outside stay. Nested containers,
   positioned and fixed boxes and list rows get their shifts from the same
-  `child_shift` as the whole pass; past 8 containers in one update the
+  `child_shift` as the whole pass, and sticky boxes theirs less their
+  sticky offset (`sticky_shift`: their insets kept in their scroll
+  container's content box, within their parent's), so a sticky header
+  moves with scrolling and never takes a layout; past 8 containers in one update the
   whole tree goes again (`rescroll_whole`). Tests and `-debug` builds run
   the whole pass after each incremental one and compare every box's rect,
   ink and offsets, bit for bit. Virtual lists that scroll new
@@ -807,6 +810,9 @@ been run.
   parent's flow. One "clip chain" (`clip_parent`: parent, containing block,
   or none) drives clipping, scrolling (`scrolled`), visibility and hit
   testing, which is what lets a fixed dropdown escape a scroll container.
+  `position: sticky` stays in the flow; the scroll pass offsets it (see
+  Scrolling), and `scroll_shift`, which places overlays from their anchors
+  before that pass, offsets it the same way.
   Stacking contexts nest (CSS 2.1 Appendix E): `scope_layers` lists a
   context's layers (positioned descendants and child contexts up to the next
   context) by z-index; paint and hit testing walk the same order. Whether a

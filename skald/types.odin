@@ -406,6 +406,7 @@ Position :: enum u8 {
 	Relative, // shifted by its insets; a containing block for absolute descendants
 	Absolute, // out of the flow, in its containing block
 	Fixed,    // out of the flow, in the window
+	Sticky,   // in the flow, moved by scrolling to keep its insets in its scroll container (scroll.odin)
 }
 
 // Index into the UI's resolved font-family lists (fallback.odin); 0 is the
