@@ -70,7 +70,7 @@ changes. The pieces:
 | GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
 | Accessibility | `a11y_atspi*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
 | Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
-| Control socket | `control_posix.odin`, `control_other.odin` | `control_*`, `CONTROL_SUPPORTED` (tooling) |
+| Control socket | `control_posix.odin` (+ `control_path_posix.odin`, `control_socket_posix.odin`), `control_other.odin` | `control_*`, `CONTROL_SUPPORTED` (tooling) |
 
 The core keeps what it needs of a window in `Window` (`ui.window`): `open`,
 `backend` (`Window_Backend`: `Pending`, `Gpu`, `Cpu`), the `Gpu`, the CPU

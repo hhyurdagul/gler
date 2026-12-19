@@ -169,7 +169,11 @@ the music example's scenarios.
   values, their storage and parsing), `grid_place.odin` (placing items)
   and `grid.odin` (sizing tracks, measuring, arranging). Commands in
   `commands.odin` (`execute`), `command_args.odin` (words, numbers,
-  selectors, paths) and `command_reply.odin` (pending replies, JSON).
+  selectors, paths) and `command_reply.odin` (pending replies, JSON). The
+  control socket in `control_posix.odin` (listening, clients),
+  `control_path_posix.odin` (socket directory, discovery, locks, peer
+  checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
+  connection).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
