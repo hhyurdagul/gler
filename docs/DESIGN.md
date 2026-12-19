@@ -1051,6 +1051,13 @@ it breaks them while measuring x, from its items' heights at their
 preferred widths, against a definite height; the y pass then flexes each
 line.
 
+Baseline alignment (`baseline.odin`) fits the y pass too: a line (or grid
+row) must know its items' baselines to size itself before they are
+arranged, so a box's first baseline is computed from what measuring left
+(its first text line under its padding, or its first item's, recursively,
+at the item's measured size and alignment), and arrange places each
+baseline-aligned item from the same function.
+
 Grid (`grid.odin`; values in `grid_parse.odin`) fits the same passes.
 Placement (`grid_place.odin`: lines, names, areas,
 auto-flow into an occupancy map) runs while measuring x and again when x is

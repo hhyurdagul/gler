@@ -161,7 +161,8 @@ the music example's scenarios.
     `parse_color` in `color.odin`;
   - layout: `layout.odin` (marks, passes, measuring), `layout_box.odin`
     (`Lay_Box` and the accessors that read a style in a box's axes),
-    `arrange.odin` (placing children: flex, alignment), `ink.odin` (how far
+    `arrange.odin` (placing children: flex, alignment), `baseline.odin`
+    (baseline alignment: boxes' first baselines), `ink.odin` (how far
     nodes paint); grid in `grid_parse.odin` (its values, their storage and
     parsing), `grid_place.odin` (placing items) and `grid.odin` (sizing
     tracks, measuring, arranging);
