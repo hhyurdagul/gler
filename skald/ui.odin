@@ -76,6 +76,10 @@ Dirty_Set :: bit_set[Dirty; u8]
 
 DIRTY_ALL :: Dirty_Set{.Style, .Layout, .Paint}
 
+// The UI's state, by what owns it. Its parts are embedded with `using`, so
+// `ui.focused` is `ui.editing.focused`: they group fields, they do not
+// rename them. What it keeps of a node across changes is a `Node` handle
+// (`live` in node.odin); bare `u32` indices are for a pass or a call only.
 UI :: struct {
 	allocator:    mem.Allocator,
 	config:       Config,
@@ -103,35 +107,13 @@ UI :: struct {
 	draw:         [dynamic]Draw_Cmd, // the window's last frame, in physical px
 	window:       Window,
 
-	pointer:      [2]f32,
-	pressed:      Node, // node under the pointer when the button went down
-	press_clicks: int, // ...and its count of clicks in a row (its release is a double click at 2)
-	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
-	aux_button:   Mouse_Button, // ...that button
-	fields:       map[u32]Field_Opts, // password, read-only and length-limited fields, by node (edit.odin); nil until one is
-	events:       [dynamic]Event, // raised, not handed to the app yet (loop.odin)
-	batch:        [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
+	using input:    Input_State,
+	using editing:  Edit_State,
+	using overlays: Overlay_State,
+	using timing:   Timer_State,
+	using app_loop: Loop_State,
+	using tooling:  Tooling_State,
 
-	selecting:    Node, // input or text node whose text the held mouse button is selecting
-	selected:     Node, // text node holding the (non-input) text selection, {} = none
-	focused:        Node,   // node with keyboard focus, {} = none
-	preedit:        string, // IME composition shown in the focused input, not yet in its value
-	preedit_cursor: i32,    // byte offset of the IME cursor in `preedit`
-	composing:      bool,   // a composition began (begin_composition) and has not been committed
-	compose_field:  Node,   // ...in this field; none once focus moved (its commit types nothing)
-	clipboard:      string, // used when no window is open (deterministic runs)
-	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
-	redo:           [dynamic]Undo_Step,
-	last_edit:      Edit_Kind,
-	altgr:          bool, // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
-	clock:          Clock,
-	caret_key:      Caret_Key, // what the caret blink last restarted for
-	caret_since:    i64,       // clock ms when it restarted
-	caret_on:       bool,      // the caret is in its visible phase
-	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
-	caret_followed: Caret_Key, // textarea caret the scroll last followed
-	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
-	open_dropdown:  Node, // the dropdown whose popup is open, {} = none
 	images:         map[string]^raster.Image, // image.odin: by name or path
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
@@ -159,32 +141,13 @@ UI :: struct {
 	perf:           Perf, // the frame profiler (perf.odin), read with the `perf` command
 	style_moved_layout: bool, // a style pass changed something layout reads
 	ink_nodes:          [dynamic]u32, // ...or only how far these nodes paint (shadows, outlines, transforms: ink_moved, layout.odin)
-	app:            rawptr, // `loop`'s copy of the app value
-	app_size:       int,
-	app_handle:     App_Handler,
-	app_quit:       App_Quit, // `loop`'s `on_quit`, nil for none
 	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
-	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
-	dropdown_highlight: int, // the open popup's keyboard highlight
-	sliding:        Node, // slider whose thumb the held mouse button drags, {} = none
-	resizing:       Resize_Drag, // box whose resizer the held mouse button drags
 	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS
-	slide_grab:     f32, // px between the pointer and the thumb's center while sliding
-	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
 	units:          Unit_Base, // what rem and vw/vh resolve against (style.odin)
-	tooltip:        Node, // the shown tooltip node, {} = none (tooltip.odin)
-	tip_owner:      Node, // node under the pointer whose tooltip is pending or shown
-	tip_since:      i64,  // clock ms when the pointer came to tip_owner
-	tip_dismissed:  bool, // a press, key or wheel hid it until the pointer moves on
-	tip_focus:      bool, // tip_owner has keyboard focus: its tooltip is the focus's (tooltip_focus)
-	popovers:       [dynamic]Open_Popover, // open popovers and menus, top last; each holds or anchors the next (popover.odin)
-	typeahead:      Typeahead, // what was typed into a dropdown or menu to find an item by (typeahead_find)
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
-	timers:         [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
-	last_timer:     Timer, // the id the last timer got
 	titlebar:       Node, // the window's title bar node (see titlebar.odin), {} = none
 	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin): a node wrapped again appends its new ones
 	lines_kept:     int,           // how many of them the last whole layout or compaction kept (lines_compact)
@@ -195,20 +158,101 @@ UI :: struct {
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
-	scroll_rest:    map[u32][2]f32,   // what a scroll offset could not hold of the wheel turns (scroll_taking)
 	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
-	state_chains:   [2][dynamic]Node, // the nodes holding :hover, :active (set_state_chain)
+}
 
+// The pointer: where it is, what its buttons hold and drag (input.odin,
+// slider.odin, scrollbar.odin, resize.odin).
+@(private)
+Input_State :: struct {
+	pointer:      [2]f32,
+	pressed:      Node,         // node under the pointer when the button went down
+	press_clicks: int,          // ...and its count of clicks in a row (its release is a double click at 2)
+	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
+	aux_button:   Mouse_Button, // ...that button
+	selecting:    Node,         // input or text node whose text the held mouse button is selecting
+	selected:     Node,         // text node holding the (non-input) text selection, {} = none
+	sliding:      Node,         // slider whose thumb the held mouse button drags, {} = none
+	slide_grab:   f32,          // px between the pointer and the thumb's center while sliding
+	resizing:     Resize_Drag,  // box whose resizer the held mouse button drags
+	scroll_drag:  Scroll_Drag,  // scrollbar thumb being dragged
+	scroll_rest:  map[u32][2]f32,   // what a scroll offset could not hold of the wheel turns, by node (scroll_taking)
+	state_chains: [2][dynamic]Node, // the nodes holding :hover, :active (set_state_chain)
+}
+
+// Keyboard focus and the focused field's editing: IME composition, undo,
+// the caret (focus.odin, edit.odin, clock.odin).
+@(private)
+Edit_State :: struct {
+	focused:        Node,      // node with keyboard focus, {} = none
+	preedit:        string,    // IME composition shown in the focused input, not yet in its value
+	preedit_cursor: i32,       // byte offset of the IME cursor in `preedit`
+	composing:      bool,      // a composition began (begin_composition) and has not been committed
+	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
+	clipboard:      string,    // used when no window is open (deterministic runs)
+	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
+	redo:           [dynamic]Undo_Step,
+	last_edit:      Edit_Kind,
+	altgr:          bool,      // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
+	caret_key:      Caret_Key, // what the caret blink last restarted for
+	caret_since:    i64,       // clock ms when it restarted
+	caret_on:       bool,      // the caret is in its visible phase
+	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
+	caret_followed: Caret_Key, // textarea caret the scroll last followed
+	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, by node (edit.odin); nil until one is
+}
+
+// What opens over the tree: the dropdown's popup, dialogs, popovers and
+// menus, the tooltip (dropdown.odin, dialog.odin, popover.odin, tooltip.odin).
+@(private)
+Overlay_State :: struct {
+	open_dropdown:      Node, // the dropdown whose popup is open, {} = none
+	dropdown_highlight: int,  // the open popup's keyboard highlight
+	typeahead:          Typeahead, // what was typed into a dropdown or menu to find an item by (typeahead_find)
+	modals:             [dynamic]Modal, // open dialogs, top last (dialog.odin)
+	popovers:           [dynamic]Open_Popover, // open popovers and menus, top last; each holds or anchors the next (popover.odin)
+	tooltip:            Node, // the shown tooltip node, {} = none (tooltip.odin)
+	tip_owner:          Node, // node under the pointer whose tooltip is pending or shown
+	tip_since:          i64,  // clock ms when the pointer came to tip_owner
+	tip_dismissed:      bool, // a press, key or wheel hid it until the pointer moves on
+	tip_focus:          bool, // tip_owner has keyboard focus: its tooltip is the focus's (tooltip_focus)
+}
+
+// The UI clock and the app's timers (clock.odin, timer.odin).
+@(private)
+Timer_State :: struct {
+	clock:      Clock,
+	timers:     [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
+	last_timer: Timer, // the id the last timer got
+}
+
+// The app and its events (loop.odin).
+@(private)
+Loop_State :: struct {
+	app:         rawptr, // `loop`'s copy of the app value
+	app_size:    int,
+	app_handle:  App_Handler,
+	app_quit:    App_Quit, // `loop`'s `on_quit`, nil for none
+	events:      [dynamic]Event, // raised, not handed to the app yet (loop.odin)
+	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
+	quit:        bool,
+	early_batch: bool, // the last `wait` returned events `update` raised, before servicing the loop
+}
+
+// What drives the app from outside: the control socket, commands files and
+// their pending replies, recording, the web bridge (tooling.odin,
+// commands.odin, record.odin, web.odin).
+@(private)
+Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
 	run:             Run,
 	recording:       ^Recording, // `record FILE` in progress, nil when not recording
 	in_command:      bool,       // a command is running: its input is recorded as the command
-	exit_on_failure: bool, // `APP run FILE`: a failed command sets the exit status
-	quit:            bool,
-	early_batch:     bool, // the last `wait` returned events `update` raised, before servicing the loop
+	exit_on_failure: bool,       // `APP run FILE`: a failed command sets the exit status
+	bridge_reply:    strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 }
 
 // Makes a UI, with its window unless `config` (or Skald's command-line
