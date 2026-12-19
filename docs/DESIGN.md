@@ -786,8 +786,9 @@ been run.
   (keyboard focus moved: the node that lost it first), `Double_Click` (the
   second click of a run, after its own Action), `Context_Menu` (the right
   button, the Menu key or Shift+F10: `pos` is where to show a menu),
-  `Aux_Click` (`button`: middle, back, forward) and `Drop` (`files`, `text`
-  dropped at `pos`). Pointer events name the node under the pointer, or
+  `Aux_Click` (`button`: middle, back, forward), `Drop` (`files`, `text`
+  dropped at `pos`) and `Transition_End` (`prop`: a transition of the node
+  ran to its end; see `docs/CSS.md`, "Transitions"). Pointer events name the node under the pointer, or
   the control or clickable box it is in (`event_target`), and carry `pos`
   and `mods`. A `Drop` event's files and text belong to the UI until the
   batch holding it is handled (`clear_events` lets them go, from `wait`,
@@ -2207,7 +2208,14 @@ separate CLI. Reference: `docs/DRIVING.md`.
   styles without a cascade, or restyles those nodes' subtrees when the
   values reach other nodes (see Style above); layout runs only when a new
   value changes something layout reads (a width, a padding), not for
-  colors, opacity or transforms.
+  colors, opacity or transforms. A retargeted transition is CSS's reversing:
+  each running transition keeps its reversing-adjusted start value
+  (`rasv`) and reversing shortening factor (`rsf`), and a new target equal
+  to the running one's `rasv` starts a transition from what shows with
+  `rsf = |ease(progress) * old.rsf + 1 - old.rsf|` of the duration (and of a
+  negative delay). One that runs to its end (`end_transition`) appends a
+  `Transition_End` event; cancelling (`drop_transition`: retargeted, an
+  animation took the property, hidden, removed) raises none.
 - Animations (`animation.odin`) run in the same pass, after transitions:
   `@keyframes` blocks are compiled with their sheet (declarations through
   the same `parse_declaration`) into one track of points per property
@@ -2241,6 +2249,5 @@ hyphenation patterns for US English only), smooth scrolling
 command, `scroll_to`, `scroll_to_row`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
-nothing visible changed. Transitions: no CSS reversal shortening, no
-transition events. Only the left
+nothing visible changed. Only the left
 mouse button is used. One finger only (no pinch or two-finger scroll).

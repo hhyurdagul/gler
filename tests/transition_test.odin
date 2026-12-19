@@ -30,11 +30,12 @@ transition_colors_retarget_from_what_shows :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, bg(ui, "b"), [4]u8{128, 128, 128, 255})
 
-	// Leaving mid-way goes back from the gray that shows, over the full duration.
+	// Leaving mid-way goes back from the gray that shows, over the half of
+	// the duration it had covered (CSS reverses a transition in the time it ran).
 	sk.pointer_move(ui, {200, 200})
 	sk.update(ui)
 	testing.expect_value(t, bg(ui, "b"), [4]u8{128, 128, 128, 255})
-	sk.step_clock(ui, 50)
+	sk.step_clock(ui, 25)
 	sk.update(ui)
 	testing.expect_value(t, bg(ui, "b"), [4]u8{64, 64, 64, 255})
 	tree := sk.snapshot_text(ui, context.temp_allocator)
@@ -405,4 +406,212 @@ a_change_undone_in_its_delay_runs_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.anim_next_ms(ui), -1)
 	sk.pause_clock(ui)
 	testing.expect_value(t, sk.computed_style(ui, a).opacity, 1)
+}
+
+@(private = "file")
+width_of :: proc(ui: ^sk.UI, id: string) -> f32 {
+	return sk.rect(ui, sk.find(ui, id)).w
+}
+
+// Steps the clock `ms` and updates.
+@(private = "file")
+advance :: proc(ui: ^sk.UI, ms: i64) {
+	sk.step_clock(ui, ms)
+	sk.update(ui)
+}
+
+@(private = "file")
+near_px :: proc(t: ^testing.T, got, want: f32, what: string, loc := #caller_location) {
+	testing.expectf(t, abs(got - want) <= 0.25, "%s: got %v, want %v", what, got, want, loc = loc)
+}
+
+// The Transition_End events of `ui` raised since the last call, per node.
+@(private = "file")
+ended :: proc(ui: ^sk.UI, id: string) -> int {
+	n := 0
+	for ev in sk.poll(ui) {
+		if ev.kind == .Transition_End && ev.node == sk.find(ui, id) do n += 1
+	}
+	return n
+}
+
+// A transition back to the value it started from runs for the part of its
+// duration it had covered (CSS Transitions, "reversing"). The expected
+// durations are what Chromium 158 reports for the same sequences (the
+// duration and delay of the CSSTransition after each change, the animation
+// paused at the given time): linear at 500 of 1000 reverses in 500; `ease`
+// at 300 in 513.3 (the easing's output at 0.3); a second reversal in 1000 *
+// |ease(p) * 0.4 + 0.6|; a negative delay shortens too (-160 after 800), a
+// positive one stays; another target runs the whole duration. Each box
+// below is one of those sequences, all on one clock.
+@(test)
+transition_reversal_matches_chromium :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start }
+.w { width: 0px; height: 10px; transition: width 1000ms linear }
+#e { transition-timing-function: ease }
+#n { transition-delay: -200ms }
+#p { transition-delay: 300ms }
+.on { width: 100px }
+.half { width: 40px }
+`, {400, 300})
+	defer sk.destroy(ui)
+	ids := []string{"a", "d", "e", "m", "n", "p"}
+	kids := make([]sk.Desc, len(ids), context.temp_allocator)
+	for id, k in ids do kids[k] = sk.col(id = id, class = "w")
+	sk.mount(ui, sk.col(id = "root", children = kids))
+	sk.update(ui)
+	node :: proc(ui: ^sk.UI, id: string) -> sk.Node {
+		return sk.find(ui, id)
+	}
+	on :: proc(ui: ^sk.UI, id: string, class := "on", set := true) {
+		sk.set_class(ui, sk.find(ui, id), class, set)
+	}
+	for id in ids do on(ui, id)
+	sk.update(ui)
+	near_px(t, width_of(ui, "n"), 20, "a negative delay starts that far in")
+	clear(&ui.events)
+	counts: [6]int
+	count :: proc(ui: ^sk.UI, ids: []string, counts: ^[6]int) {
+		for id, k in ids do counts[k] += ended(ui, id)
+		clear(&ui.events)
+	}
+
+	advance(ui, 300) // t = 300
+	on(ui, "e", set = false) // reversed at 0.3: 51.33px, back in 1000 * ease(0.3) = 513ms
+	sk.update(ui)
+	near_px(t, width_of(ui, "e"), 51.33, "ease at 0.3 (Chromium: 51.3281px)")
+	count(ui, ids, &counts)
+
+	advance(ui, 100) // 400
+	on(ui, "m", set = false) // 40px, back in 400ms
+	sk.update(ui)
+	near_px(t, width_of(ui, "m"), 40, "linear at 0.4")
+	near_px(t, width_of(ui, "e"), 36.78, "the reversed ease, 100ms into its 513 (Chromium: 36.7812px)")
+	count(ui, ids, &counts)
+
+	advance(ui, 100) // 500
+	near_px(t, width_of(ui, "m"), 30, "100ms into the 400 back")
+	on(ui, "a", set = false) // 50px, back in 500ms
+	on(ui, "d", set = false) // another value: 50px to 40px takes the whole 1000ms
+	on(ui, "d", "half")
+	on(ui, "m") // up again: 1000 * |0.25 * 0.4 + 0.6| = 700ms from 30px
+	sk.update(ui)
+	near_px(t, width_of(ui, "a"), 50, "reversed from what shows")
+	near_px(t, width_of(ui, "d"), 50, "retargeted from what shows")
+	near_px(t, width_of(ui, "m"), 30, "reversed twice from what shows")
+	count(ui, ids, &counts)
+
+	advance(ui, 100) // 600
+	near_px(t, width_of(ui, "a"), 40, "100 of the 500 back")
+	near_px(t, width_of(ui, "d"), 49, "100 of 1000 for 10px")
+	near_px(t, width_of(ui, "m"), 40, "100 of the 700 up: 30 + 70 * 1/7")
+	on(ui, "n", set = false) // 80px (600 + 200 of 1000), back in 800ms starting 160 in: 64px at once
+	sk.update(ui)
+	near_px(t, width_of(ui, "n"), 64, "a negative delay shortens with the duration (Chromium: 64px)")
+	count(ui, ids, &counts)
+
+	advance(ui, 200) // 800
+	near_px(t, width_of(ui, "e"), 0.02, "the reversed ease at 500 of its 513 (Chromium: 0.0156px)")
+	near_px(t, width_of(ui, "n"), 44, "360 of the 800")
+	on(ui, "p", set = false) // 500 into the run: 50px, back in 500ms after the same 300ms delay
+	sk.update(ui)
+	near_px(t, width_of(ui, "p"), 50, "reversed during... its run")
+	count(ui, ids, &counts)
+
+	advance(ui, 100) // 900
+	near_px(t, width_of(ui, "a"), 10, "400 of the 500 back")
+	near_px(t, width_of(ui, "m"), 70, "400 of the 700 up")
+	near_px(t, width_of(ui, "p"), 50, "waiting out the delay")
+	testing.expect_value(t, sk.transitions_running(ui, node(ui, "e")), 0) // its 513ms were up at 813
+	count(ui, ids, &counts)
+
+	advance(ui, 200) // 1100
+	near_px(t, width_of(ui, "a"), 0, "done at 1000")
+	near_px(t, width_of(ui, "m"), 90, "600 of the 700 up")
+	near_px(t, width_of(ui, "n"), 14, "660 of the 800")
+	count(ui, ids, &counts)
+
+	advance(ui, 150) // 1250
+	near_px(t, width_of(ui, "m"), 100, "done at 1200")
+	near_px(t, width_of(ui, "n"), 0, "done at 1240")
+	near_px(t, width_of(ui, "p"), 35, "150 of the 500 after the delay")
+	count(ui, ids, &counts)
+
+	advance(ui, 400) // 1650
+	near_px(t, width_of(ui, "p"), 0, "done at 1600")
+	near_px(t, width_of(ui, "d"), 40, "done at 1500")
+	count(ui, ids, &counts)
+	for id in ids do testing.expect_value(t, sk.transitions_running(ui, node(ui, id)), 0)
+	// One Transition_End per box: the transitions that were reversed or
+	// retargeted were cancelled, only the last one of each ran to its end.
+	testing.expect_value(t, counts, [6]int{1, 1, 1, 1, 1, 1})
+}
+
+// Transition_End: one event per property and node when the end value shows,
+// after the last frame; not for a transition that was cancelled.
+@(test)
+transition_end_events :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: flex-start }
+.w { width: 10px; height: 10px; background: #000000; transition: width 100ms linear, background-color 200ms linear }
+.on { width: 50px; background: #ffffff }
+.gone { display: none }
+@keyframes grow { from { width: 10px } to { width: 70px } }
+.anim { animation: grow 1000ms linear }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a", class = "w"), sk.col(id = "b", class = "w"), sk.col(id = "c", class = "w"), sk.col(id = "d", class = "w"), sk.col(id = "e", class = "w")}))
+	sk.update(ui)
+	clear(&ui.events)
+	for id in ([]string{"a", "b", "c", "d", "e"}) do sk.set_class(ui, sk.find(ui, id), "on", true)
+	sk.update(ui)
+	testing.expect_value(t, len(sk.poll(ui)), 0) // nothing has ended yet
+
+	// A transition that ends raises its event in the update that shows the
+	// end value, one per property (a and e ran width and background-color).
+	advance(ui, 100)
+	props := make([dynamic]sk.Prop, context.temp_allocator)
+	for ev in sk.poll(ui) {
+		if ev.kind != .Transition_End do continue
+		append(&props, ev.prop)
+		testing.expect_value(t, width_of(ui, "a"), 50)
+	}
+	testing.expect_value(t, len(props), 5) // the five widths
+	for p in props do testing.expect_value(t, p, sk.Prop.Width)
+	clear(&ui.events)
+	advance(ui, 100)
+	props2 := 0
+	for ev in sk.poll(ui) {
+		testing.expect_value(t, ev.kind, sk.Event_Kind.Transition_End)
+		testing.expect_value(t, ev.prop, sk.Prop.Background_Color)
+		props2 += 1
+	}
+	testing.expect_value(t, props2, 5)
+	clear(&ui.events)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "a")).background, sk.Color{255, 255, 255, 255})
+	sk.settle_clock(ui)
+	sk.update(ui)
+	testing.expect_value(t, len(sk.poll(ui)), 0) // each ended once
+
+	// Not for the cancelled: a change back and forth, an animation taking
+	// the property, display: none, a removed node.
+	for id in ([]string{"a", "b", "c", "d", "e"}) do sk.set_class(ui, sk.find(ui, id), "on", false)
+	sk.update(ui)
+	advance(ui, 50)
+	sk.set_class(ui, sk.find(ui, "a"), "on", true) // retargeted at once: a new transition from what shows
+	sk.set_class(ui, sk.find(ui, "b"), "anim", true) // an animation takes the width
+	sk.set_class(ui, sk.find(ui, "c"), "gone", true) // hidden
+	sk.update(ui)
+	sk.remove(ui, sk.find(ui, "d")) // removed mid-way
+	sk.update(ui)
+	advance(ui, 150)
+	got := make(map[u32]int, context.temp_allocator)
+	for ev in sk.poll(ui) {
+		if ev.kind == .Transition_End && ev.prop == .Width do got[ev.node.index] += 1
+	}
+	testing.expect_value(t, got[sk.find(ui, "a").index], 1) // a: the one it ran to the end (the first was cancelled)
+	testing.expect_value(t, got[sk.find(ui, "b").index], 0)
+	testing.expect_value(t, got[sk.find(ui, "c").index], 0)
+	testing.expect_value(t, got[sk.find(ui, "e").index], 1) // e: its width back down ran to its end
 }

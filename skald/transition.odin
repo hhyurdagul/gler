@@ -94,6 +94,13 @@ Running_Transition :: struct {
 	start:    i64, // clock ms when it starts moving (after the delay)
 	duration: i64,
 	timing:   Timing,
+	// CSS Transitions' reversing: a transition back to where it started runs
+	// for the part of the duration it had covered. `rasv` is its
+	// reversing-adjusted start value (what a reversal compares the new end
+	// value with) and `rsf` its reversing shortening factor (the part of
+	// the full duration it runs).
+	rasv:     Anim_Vec,
+	rsf:      f32,
 }
 
 // An animated value: colors (premultiplied), numbers and lengths use the
@@ -807,6 +814,14 @@ find_transition :: proc(ui: ^UI, i: u32, p: Prop) -> int {
 	return -1
 }
 
+// Ends transition `k` having run to its end: the app hears of it.
+@(private)
+end_transition :: proc(ui: ^UI, k: int) {
+	r := ui.transitions[k]
+	if valid(ui, r.node) do append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = r.prop})
+	drop_transition(ui, k)
+}
+
 @(private)
 drop_transition :: proc(ui: ^UI, k: int) {
 	i := ui.transitions[k].node.index
@@ -852,15 +867,24 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			if k < 0 do continue
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
-				drop_transition(ui, k) // done: the target shows
+				end_transition(ui, k) // done: the target shows
 			} else {
 				anim_set(ui, s, p, transition_value(r, now), r.kind)
 			}
 			continue
 		}
-		// The target changed: from what shows now to the new target.
+		// The target changed: from what shows now to the new target. (A
+		// transition that ended in this very pass is done, not retargeted.)
 		from, from_kind := prev, prev_kind
-		if k >= 0 do from = transition_value(&ui.transitions[k], now)
+		running := k >= 0
+		if k >= 0 {
+			r := &ui.transitions[k]
+			if now >= r.start + r.duration {
+				append(&ui.events, Event{kind = .Transition_End, node = r.node, prop = p})
+				running = false
+			}
+			from = transition_value(r, now)
+		}
 		// Back to what shows already (a change undone within its delay):
 		// nothing to animate, nor a frame to wait for.
 		if ok && prev_ok && anim_same(p, from, from_kind, target, kind) {
@@ -868,6 +892,21 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			continue
 		}
 		duration, delay, timing, has := transition_for(ui, s, p)
+		// Back to where the running transition started: it takes the part of
+		// the duration it had covered (CSS Transitions, "reversing"), and its
+		// delay (when negative) the same part.
+		rasv, rsf := from, f32(1)
+		if has && ok && prev_ok && running && from_kind == kind {
+			old := &ui.transitions[k]
+			if old.kind == kind && anim_same(p, old.rasv, old.kind, target, kind) {
+				done := f32(1)
+				if old.duration > 0 do done = clamp(f32(now - old.start) / f32(old.duration), 0, 1)
+				rasv = old.to
+				rsf = clamp(abs(ease(old.timing, done) * old.rsf + (1 - old.rsf)), 0, 1)
+				duration = i64(math.round(f32(duration) * rsf))
+				if delay < 0 do delay = i64(math.round(f32(delay) * rsf))
+			}
+		}
 		if has && ok && prev_ok && from_kind != kind && p == .Transform {
 			// Unlike transform lists interpolate in a common form.
 			if a, b, ops, good := transform_unify(from, from_kind.ops, target, kind.ops); good {
@@ -879,7 +918,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 			if k >= 0 do drop_transition(ui, k)
 			continue
 		}
-		r := Running_Transition{node = handle(ui, i), prop = p, kind = kind, from = from, to = target, start = now + delay, duration = duration, timing = timing}
+		r := Running_Transition{node = handle(ui, i), prop = p, kind = kind, from = from, to = target, start = now + delay, duration = duration, timing = timing, rasv = rasv, rsf = rsf}
 		if k >= 0 {
 			ui.transitions[k] = r
 		} else {

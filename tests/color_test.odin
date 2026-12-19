@@ -66,7 +66,7 @@ color_functions_match_chromium :: proc(t: ^testing.T) {
 		"lab(50 40)",
 		"oklch(0.5 0.1 30 0.5)",
 		"oklch(0.5 0.1 10%)",
-		"hsl(from red h s l)",
+		"hsl(from currentcolor h s l)",
 		"color(rec2100 0 0 0)",
 		"color-mix(red, blue)",
 		"color-mix(in srgb, red)",

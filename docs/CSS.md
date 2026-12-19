@@ -843,8 +843,12 @@ When a property's computed value changes (a class, `:hover`, a variable,
 a stylesheet), it animates from the value on screen to the new one if
 `transition-property` lists it (the last mention wins; the other lists
 cycle to its length, as in CSS) and its duration plus delay is above 0.
-Changing the target mid-way starts over from what shows, with the full
-duration (CSS's reversal shortening is not done). Colors interpolate
+Changing the target mid-way starts over from what shows; going back to
+the value the running transition started from runs for the part of the
+duration it had covered (CSS's reversing: a transition 50% through reverses
+in half the duration, a second reversal in `|ease(progress) * factor + (1 -
+factor)|` of it, and a negative delay shrinks by the same factor; a positive
+delay and any other target take the whole time). Colors interpolate
 premultiplied; numbers and lengths interpolate when the units match
 (`auto` never does), except paddings and margins, whose px and % parts
 interpolate apart (`20px` to `10%` passes through a mix of both, as `calc()`
@@ -860,8 +864,14 @@ shows the new values at once, and hiding it ends running transitions. Time
 is the UI clock: headless it is paused, so transitions wait at their start
 until `clock step MS` or `clock settle` (see DRIVING.md). While a transition
 waits out its delay nothing moves and no frame is drawn until it starts;
-once it runs, a frame comes every display refresh. No transition events
-reach the app. A property an animation drives does not transition.
+once it runs, a frame comes every display refresh. A `Transition_End` event
+(`node`, `prop`: the longhand, `PROP_INFO[prop].name`) reaches the app once per
+property and node when a transition has run to its end, in the update that
+shows the end value; a transition that was cancelled (its target changed
+again and a new transition started, an animation took the property,
+`display: none` hid the node, the node was removed) raises none, and neither
+does a change that does not run (no duration, an `auto` length). A property an
+animation drives does not transition.
 
 ## Animations
 

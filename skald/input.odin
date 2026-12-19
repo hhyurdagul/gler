@@ -17,6 +17,7 @@ Event_Kind :: enum u8 {
 	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
+	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
 }
 
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
@@ -69,6 +70,7 @@ Event :: struct {
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop: the window point (logical px)
 	files:  []Dropped_File, // Drop: the files dropped
 	text:   string,         // Drop: the text dropped ("" for files)
+	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)
 }
 
 // The contents of dropped file `f`: its `data` in a browser, else read from
