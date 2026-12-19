@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:slice"
 import "core:strings"
 import "core:testing"
-import "core:time"
 import sk "../skald"
 import raster "../skald/raster"
 
@@ -197,9 +196,19 @@ text_breaks_at_unicode_opportunities :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "wrapped")).h, 4 * 22)
 }
 
+// The bytes of text the shape cache holds: what was shaped since the UI
+// started, each text once (the cache trims only at the next update).
+@(private = "file")
+shaped_bytes :: proc(ui: ^sk.UI) -> (n: int) {
+	for k in ui.fonts.shaped do n += len(k.text)
+	return
+}
+
 // A wrapping paragraph with tabs shapes once: tab stops count from each
 // line's start, and the cost stays linear in the text (it once reshaped
-// the whole remaining paragraph for every line).
+// the whole remaining paragraph for every line: about 250 times the
+// text for these 500 lines, where shaping it with and without tab stops is
+// twice).
 @(test)
 wrap_tabs_are_linear :: proc(t: ^testing.T) {
 	ui := new_ui(`
@@ -215,10 +224,9 @@ wrap_tabs_are_linear :: proc(t: ^testing.T) {
 		sk.text("abc\tdef ghi\tjk lmnop\tq rstuv wx\tyz", id = "small"),
 		sk.text(strings.to_string(big), id = "big"),
 	}))
-	start := time.tick_now()
 	sk.update(ui)
-	elapsed := time.duration_seconds(time.tick_since(start))
-	testing.expectf(t, elapsed < 1.0, "32 KB tab paragraph took %.2f s", elapsed)
+	shaped := shaped_bytes(ui)
+	testing.expectf(t, shaped <= 4 * len(big.buf), "a 16 KB tab paragraph had %d bytes of text shaped", shaped)
 	small := sk.rect(ui, sk.find(ui, "small"))
 	// Heights as measured before the change (reshaping each suffix).
 	testing.expect_value(t, small.h, 60)
@@ -267,7 +275,8 @@ wrap_runs_tabs_count_from_the_line_start :: proc(t: ^testing.T) {
 }
 
 // The same with runs: shaped once per run, each line adding its stops over
-// its own span (the cost once grew with the paragraph times its lines).
+// its own span (the cost once grew with the paragraph times its lines; the
+// runs and their ::before and ::after shape about three times the text).
 @(test)
 wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	ui := new_ui(
@@ -282,10 +291,9 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	defer strings.builder_destroy(&big)
 	for k in 0 ..< 4000 do fmt.sbprintf(&big, "w%d\t", k % 97)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
-	start := time.tick_now()
 	sk.update(ui)
-	elapsed := time.duration_seconds(time.tick_since(start))
-	testing.expectf(t, elapsed < 1.0, "32 KB paragraph of runs with tabs took %.2f s", elapsed)
+	shaped := shaped_bytes(ui)
+	testing.expectf(t, shaped <= 4 * len(big.buf), "a 16 KB paragraph of runs with tabs had %d bytes of text shaped", shaped)
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
 }
 
