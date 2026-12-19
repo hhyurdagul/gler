@@ -508,6 +508,191 @@ restyles_with_has_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(100) ..= 110 do if !run_random(t, seed, 15, true) do return
 }
 
+// Sheets whose selectors relate a node to others, each testing classes,
+// states and kinds the changes below toggle: :has() in each relative form
+// (descendant, `>`, `+`, `~`, chains of them, two arguments), in a compound
+// left of the subject and under :not(); sibling combinators; :nth-child(of S).
+@(private = "file")
+relational_sheet :: proc(r: ^Rng) -> string {
+	SUBJECTS := []string{".a", ".b", ".c", ".d", "row", "col", "*", "text", "checkbox", "button"}
+	TESTS := []string {
+		".a", ".b", ".c", ".d", ".a.b", ".c:hover", ":hover", ":focus", ":focus-within", ":checked", ":disabled",
+		"checkbox:checked", "text.d", ":not(.b)",
+	}
+	RELATIVE := []string{"%s", "> %s", "+ %s", "~ %s", ".c %s", "> .b > %s", "+ * %s", "~ .d %s", "+ .a + %s", "> * + %s"}
+	COLORS := []string{"#ff0000", "#00ff00", "#0000ff", "#123456"}
+	// The first four do not move boxes: a rule that tests :hover only
+	// paints, or what is under the resting pointer would depend on how it
+	// got there (a fresh UI hit-tests the boxes it had before hovering).
+	DECLS := []string {
+		"color: %s", "background-color: %s", "--v: %s", "opacity: 0.5", "border: 1px solid %s", "padding: 2px",
+		"font-size: 18px", "letter-spacing: 1px",
+	}
+	has :: proc(r: ^Rng, b: ^strings.Builder, RELATIVE, TESTS: []string) {
+		strings.write_string(b, ":has(")
+		for k in 0 ..< 1 + int(next(r, 4) == 0) {
+			if k > 0 do strings.write_string(b, ", ")
+			strings.write_string(b, fmt.tprintf(pick(r, RELATIVE), pick(r, TESTS)))
+		}
+		strings.write_string(b, ")")
+	}
+	b := strings.builder_make(context.temp_allocator)
+	for _ in 0 ..< 4 + next(r, 5) {
+		start := strings.builder_len(b)
+		subject := pick(r, SUBJECTS)
+		switch next(r, 8) {
+		case 0, 1:
+			strings.write_string(&b, subject)
+			has(r, &b, RELATIVE, TESTS)
+		case 2:
+			// The subject of :has() is an ancestor or earlier sibling of the
+			// node the rule styles.
+			strings.write_string(&b, subject)
+			has(r, &b, RELATIVE, TESTS)
+			strings.write_string(&b, pick(r, []string{" ", " > ", " + ", " ~ "}))
+			strings.write_string(&b, pick(r, SUBJECTS))
+		case 3:
+			strings.write_string(&b, subject)
+			strings.write_string(&b, ":not(")
+			has(r, &b, RELATIVE, TESTS)
+			strings.write_string(&b, ")")
+		case 4:
+			strings.write_string(&b, pick(r, TESTS))
+			strings.write_string(&b, pick(r, []string{" + ", " ~ ", " + * ", " ~ * > "}))
+			strings.write_string(&b, subject)
+		case 5:
+			strings.write_string(&b, pick(r, TESTS))
+			strings.write_string(&b, pick(r, []string{" + ", " ~ "}))
+			strings.write_string(&b, subject)
+			has(r, &b, RELATIVE, TESTS)
+		case 6:
+			strings.write_string(&b, subject)
+			strings.write_string(&b, fmt.tprintf(pick(r, []string{":nth-child(odd of %s)", ":nth-last-child(1 of %s)", ":is(%s + *)", ":is(%s ~ *) > *"}), pick(r, TESTS)))
+		case 7:
+			strings.write_string(&b, pick(r, TESTS))
+			strings.write_string(&b, " ")
+			strings.write_string(&b, subject)
+		}
+		decls := DECLS[:4] if strings.contains(string(b.buf[start:]), ":hover") else DECLS
+		strings.write_string(&b, " { ")
+		for _ in 0 ..< 1 + next(r, 2) {
+			d := pick(r, decls)
+			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
+			strings.write_string(&b, d)
+			strings.write_string(&b, "; ")
+		}
+		strings.write_string(&b, "}\n")
+	}
+	return strings.to_string(b)
+}
+
+// One change a relational selector can see: a class (most often), checked,
+// disabled, focus, hover, a node added or removed.
+@(private = "file")
+relational_change :: proc(r: ^Rng, sc: ^Scene, id: ^int) -> string {
+	ui := sc.ui
+	nodes := make([dynamic]sk.Node, context.temp_allocator)
+	all_nodes(ui, sk.root(ui), &nodes)
+	n := nodes[next(r, len(nodes))]
+	of_kind :: proc(r: ^Rng, ui: ^sk.UI, nodes: []sk.Node, kinds: bit_set[sk.Kind]) -> (sk.Node, bool) {
+		found := make([dynamic]sk.Node, context.temp_allocator)
+		for m in nodes do if sk.node_kind(ui, m) in kinds do append(&found, m)
+		if len(found) == 0 do return {}, false
+		return found[next(r, len(found))], true
+	}
+	switch next(r, 12) {
+	case 0 ..= 5:
+		c := pick(r, CLASSES)
+		on := !sk.has_class(ui, n, c)
+		sk.set_class(ui, n, c, on)
+		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
+	case 6:
+		if box, ok := of_kind(r, ui, nodes[:], {.Checkbox}); ok {
+			sk.set_checked(ui, box, !sk.checked(ui, box))
+			return fmt.tprintf("checked %v on #%s", sk.checked(ui, box), sk.node_id(ui, box))
+		}
+	case 7:
+		if c, ok := of_kind(r, ui, nodes[:], {.Button, .Checkbox, .Input}); ok {
+			sk.set_disabled(ui, c, !sk.is_disabled(ui, c))
+			return fmt.tprintf("disabled %v on #%s", sk.is_disabled(ui, c), sk.node_id(ui, c))
+		}
+	case 8:
+		if c, ok := of_kind(r, ui, nodes[:], {.Button, .Checkbox, .Input}); ok && next(r, 4) > 0 {
+			sk.focus(ui, c)
+			return fmt.tprintf("focus #%s", sk.node_id(ui, c))
+		}
+		sk.blur(ui)
+		return "blur"
+	case 9:
+		rc := sk.rect(ui, n)
+		sc.pointer, sc.hover = {rc.x + rc.w / 2, rc.y + rc.h / 2}, true
+		sk.pointer_move(ui, sc.pointer)
+		return fmt.tprintf("hover #%s", sk.node_id(ui, n))
+	case 10:
+		#partial switch sk.node_kind(ui, n) {
+		case .Root, .Col, .Row:
+			if len(nodes) < 50 {
+				sk.add(ui, n, random_desc(r, id, 2))
+				return fmt.tprintf("add under #%s", sk.node_id(ui, n))
+			}
+		}
+	case 11:
+		if n != sk.root(ui) {
+			what := fmt.tprintf("remove #%s", sk.node_id(ui, n))
+			sk.remove(ui, n)
+			return what
+		}
+	}
+	return "nothing"
+}
+
+// One change at a time (two in a step could each restyle what the other
+// should), the pointer moving straight from node to node: after each update
+// every node's style equals that of a UI built fresh.
+@(private = "file")
+run_relational :: proc(t: ^testing.T, seed: u64, steps: int) -> bool {
+	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
+	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator)}
+	defer sk.destroy(sc.ui)
+	for k in 0 ..< 2 {
+		s := Sheet_Copy{SHEET_NAMES[k], relational_sheet(&r)}
+		append(&sc.sheets, s)
+		sk.add_stylesheet(sc.ui, s.name, s.source)
+	}
+	if errors := sk.style_errors(sc.ui); !testing.expectf(t, len(errors) == 0, "seed %d: the generated sheets have errors: %v", seed, errors) do return false
+	id := 0
+	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0))
+	sk.update(sc.ui)
+	for step in 0 ..< steps {
+		what := relational_change(&r, &sc, &id)
+		sk.update(sc.ui)
+		if sc.hover {
+			// The pointer rests: hover follows what is under it now.
+			sk.pointer_move(sc.ui, sc.pointer)
+			sk.update(sc.ui)
+		}
+		twin := fresh_twin(&sc)
+		ok := compare_styles(t, fmt.tprintf("seed %d step %d (%s)", seed, step, what), sc.ui, twin, sk.root(sc.ui), sk.root(twin))
+		sk.destroy(twin)
+		if !ok {
+			for s in sc.sheets do fmt.eprintfln("%s:\n%s", s.name, s.source)
+			return false
+		}
+	}
+	return true
+}
+
+// :has(), sibling combinators and :nth-child(of S) testing what the changes
+// toggle: each change restyles every node whose match it can change (a
+// change a :has() argument tests: the whole tree). The generators above
+// missed a restyle that ignored :has() arguments (their :has() rules seldom
+// match what a change toggles, and each hover step comes and goes, which
+// restyles the whole tree); here about half the seeds fail on it.
+@(test)
+relational_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(1) ..= 40 do if !run_relational(t, seed, 40) do return
+}
+
 // --- What a change costs ---------------------------------------------------------
 
 @(private = "file")
