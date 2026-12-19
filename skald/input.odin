@@ -150,6 +150,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	record_press(ui, pos, clicks, mods)
 	pointer_move(ui, pos)
 	dismiss_tooltip(ui)
+	stop_scrolling_input(ui) // a press stops a flick, as it stops a scrolling page
 	// A scrollbar takes the press: focus, selections and the pressed node stay.
 	if scrollbar_press(ui, pos) do return
 	// So does a resizer.
@@ -265,6 +266,8 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 		return
 	}
 	record_release(ui, pos)
+	ui.scroll_input.hold.on = false // the track's repeat
+	ui.scroll_input.auto_live, ui.scroll_input.auto_ms = false, 0
 	if live(ui, ui.resizing.node) != 0 {
 		resize_drag(ui, pos)
 		ui.resizing = {}
@@ -324,6 +327,8 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 // stays (a slider's value, a resize, a scroll, a selection); the drag ends.
 pointer_cancel :: proc(ui: ^UI) {
 	record_cancel(ui)
+	ui.scroll_input.hold.on = false
+	ui.scroll_input.auto_live, ui.scroll_input.auto_ms = false, 0
 	ui.resizing = {}
 	if live(ui, ui.scroll_drag.node) != 0 {
 		ui.scroll_drag = {}

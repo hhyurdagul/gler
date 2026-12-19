@@ -3,9 +3,14 @@ package skald
 // Overlay scrollbars for scroll containers (overflow auto or scroll) and
 // textareas: a thumb drawn over the content at the right or bottom edge of
 // the padding box. `overflow: scroll` shows it always; otherwise it shows
-// while the box is hovered or its thumb dragged. Pressing the thumb drags it;
-// pressing the track pages toward the pointer. CSS: `scrollbar-width: auto |
-// thin | none`, `scrollbar-color: auto | THUMB TRACK`.
+// while the box is hovered or its thumb dragged, and after that (or after the
+// box last scrolled, by the wheel, keys or the app) for BAR_LINGER_MS, fading
+// out over BAR_FADE_MS (fling.odin, bar_level). Pressing the thumb drags it;
+// pressing the track pages toward the pointer, again every HOLD_REPEAT_MS
+// after HOLD_DELAY_MS while it is held, until the thumb reaches the pointer.
+// A bar can be grabbed up to SCROLLBAR_HIT px from the box's edge, so thin
+// bars are not a needle to hit. CSS: `scrollbar-width: auto | thin | none`,
+// `scrollbar-color: auto | THUMB TRACK`.
 
 @(private)
 SCROLLBAR_AUTO :: 8
@@ -15,6 +20,8 @@ SCROLLBAR_THIN :: 5
 SCROLLBAR_INSET :: 2      // gap between the bar and the box's edges
 @(private)
 SCROLLBAR_MIN_THUMB :: 24
+@(private)
+SCROLLBAR_HIT :: 12 // the width (across the bar) of what a press grabs, measured from the box's edge
 
 @(private)
 Scroll_Drag :: struct {
@@ -69,7 +76,7 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 	offset, limit, view, box, has := scroll_state(ui, i, axis)
 	if !has do return
 	dragging := live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis
-	if !(s.overflow[axis] == .Scroll || .Hover in ui.nodes[i].flags || dragging) do return
+	if !(s.overflow[axis] == .Scroll || .Hover in ui.nodes[i].flags || dragging || bar_level(ui, i) > 0) do return
 
 	w := f32(SCROLLBAR_THIN if s.scrollbar_width == .Thin else SCROLLBAR_AUTO)
 	_, _, _, _, other := scroll_state(ui, i, 1 - axis)
@@ -112,7 +119,27 @@ scrollbar_at :: proc(ui: ^UI, pos: [2]f32) -> (node: u32, axis: int, on_thumb, o
 		p := to_local(ui, n, pos)
 		for ax in 0 ..< 2 {
 			track, thumb, shown := scrollbar_rects(ui, n, ax)
-			if shown && inside(track, p) do return n, ax, inside(thumb, p), true
+			if !shown do continue
+			// Across the bar, what a press grabs reaches SCROLLBAR_HIT px from
+			// the box's edge (the gap before the bar included).
+			box := padding_box(ui, n)
+			grab := track
+			if ax == 1 {
+				grab.x = max(box.x + box.w - SCROLLBAR_HIT, box.x)
+				grab.w = box.x + box.w - grab.x
+			} else {
+				grab.y = max(box.y + box.h - SCROLLBAR_HIT, box.y)
+				grab.h = box.y + box.h - grab.y
+			}
+			if !inside(grab, p) do continue
+			// The thumb's grab is as wide; along the bar it is the thumb.
+			wide := thumb
+			if ax == 1 {
+				wide.x, wide.w = grab.x, grab.w
+			} else {
+				wide.y, wide.h = grab.y, grab.h
+			}
+			return n, ax, inside(wide, p), true
 		}
 	}
 	return
@@ -130,13 +157,21 @@ scrollbar_press :: proc(ui: ^UI, window_pos: [2]f32) -> bool {
 	if on_thumb {
 		ui.scroll_drag = {handle(ui, node), axis, pos[axis] - thumb_start}
 	} else {
-		offset, _, view, _, _ := scroll_state(ui, node, axis)
-		step := view * 0.9
-		if scroll_sign(ui, node)[axis] < 0 do step = -step
-		set_scroll_offset(ui, node, axis, offset - step if pos[axis] < thumb_start else offset + step)
+		scrollbar_page(ui, node, axis, pos[axis] < thumb_start)
+		// Held, the track goes on paging (track_hold_tick).
+		ui.scroll_input.hold = {node = handle(ui, node), axis = axis, on = true, next_ms = clock_ms(ui) + HOLD_DELAY_MS}
 	}
 	ui.dirty += {.Paint}
 	return true
+}
+
+// One page along `axis` of `node`'s bar, toward the start of the bar or its end.
+@(private)
+scrollbar_page :: proc(ui: ^UI, node: u32, axis: int, toward_start: bool) {
+	offset, _, view, _, _ := scroll_state(ui, node, axis)
+	step := view * 0.9
+	if scroll_sign(ui, node)[axis] < 0 do step = -step
+	set_scroll_offset(ui, node, axis, offset - step if toward_start else offset + step)
 }
 
 // Thumb drag: the thumb follows the pointer.
@@ -156,10 +191,12 @@ scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 }
 
 // Dragging a text selection past the edge of a textarea or a scroll
-// container scrolls it toward the pointer (on each pointer move), along a
-// textarea's block axis, a container's y.
+// container scrolls it toward the pointer, along a textarea's block axis, a
+// container's y: WHEEL_STEP px per 16 ms at most, less nearer the edge, on
+// each pointer move and, while the pointer rests there, on each frame
+// (`autoscroll_tick`, `ticked`: the update that ticks it is running).
 @(private)
-autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
+autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32, ticked := false) {
 	scroller := i if ui.nodes[i].kind == .Textarea else 0
 	if scroller == 0 {
 		for a := scroll_parent(ui, i); a != 0; a = scroll_parent(ui, a) {
@@ -177,9 +214,23 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	over: f32
 	if lp[axis] < start do over = lp[axis] - start
 	if lp[axis] > start + size do over = lp[axis] - (start + size)
-	if over == 0 do return
+	s := &ui.scroll_input
+	if over == 0 {
+		s.auto_live = false
+		return
+	}
+	// The step is for the time since the last one (a paused clock: one frame).
+	now := clock_ms(ui)
+	dt: f32 = 16
+	if s.auto_ms > 0 && now > s.auto_ms do dt = f32(min(now - s.auto_ms, 64))
+	if ticked && !(now > s.auto_ms) do return
+	s.auto_ms, s.auto_live = now, true
 	offset, _, _, _, _ := scroll_state(ui, scroller, axis)
-	set_scroll_offset(ui, scroller, axis, offset + clamp(over * scroll_sign(ui, scroller)[axis], -WHEEL_STEP, WHEEL_STEP))
+	set_scroll_offset(ui, scroller, axis, offset + clamp(over * scroll_sign(ui, scroller)[axis], -WHEEL_STEP, WHEEL_STEP) * dt / 16)
+	if ticked {
+		s.reselect = true // the selection follows on the next frame
+		return
+	}
 	update(ui)
 	// The update can remove the node (a list recycles the row it is in when
 	// the scroll moves away from it): the selection ended with it.
@@ -194,6 +245,11 @@ paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Dr
 	for axis in 0 ..< 2 {
 		track, thumb, ok := scrollbar_rects(ui, i, axis)
 		if !ok do continue
+		opacity := opacity
+		// An auto bar the pointer left or scrolling stopped fades out.
+		if s.overflow[axis] != .Scroll && .Hover not_in ui.nodes[i].flags && !(live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis) {
+			opacity *= bar_level(ui, i)
+		}
 		radius := (track.w if axis == 1 else track.h) * scale / 2
 		if s.scrollbar_track[3] > 0 {
 			append(out, Draw_Rect{rect = snap(scaled(track, scale)), radii = radius, fill = s.scrollbar_track, opacity = opacity})
@@ -207,3 +263,20 @@ paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Dr
 	}
 }
 
+
+// Called by `update` while a selection drag rests past a container's edge:
+// scrolls on with the clock, then lets the selection follow the content.
+@(private)
+autoscroll_tick :: proc(ui: ^UI) {
+	s := &ui.scroll_input
+	i := live(ui, ui.selecting)
+	if i == 0 {
+		s.auto_live, s.reselect = false, false
+		return
+	}
+	if s.reselect {
+		s.reselect = false
+		select_drag(ui, i, ui.pointer)
+	}
+	if s.auto_live do autoscroll_selection(ui, i, ui.pointer, true)
+}

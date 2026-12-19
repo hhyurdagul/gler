@@ -359,6 +359,7 @@ RESCROLL_MAX :: 8
 @(private)
 scroll_moved :: proc(ui: ^UI, i: u32) {
 	ui.dirty += {.Scroll, .Paint}
+	bar_poke(ui, i)
 	if len(ui.rescrolled) > RESCROLL_MAX do return // the whole tree goes again
 	for n in ui.rescrolled do if live(ui, n) == i do return
 	if ui.rescrolled.allocator.procedure == nil do ui.rescrolled = make([dynamic]Node, ui.allocator)
@@ -598,11 +599,39 @@ scroll_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
 // its end) goes on to the next one around it, as CSS scroll chaining does.
 // So turns in one direction add up: two turns scroll as their sum does,
 // which lets a window, a browser and a recording merge them. Returns true
-// when something scrolled.
-pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
+// when something scrolled (or, for a container with `scroll-behavior:
+// smooth`, started to: the wheel's notches ease over WHEEL_SMOOTH_MS and
+// each one moves the target on).
+//
+// `precise` says the turn is a touchpad's or a finger's (steps of a few px,
+// many a second, already smooth): it moves the content at once whatever
+// `scroll-behavior` says. A touchpad scroll that ends while it was still
+// fast goes on as a flick (`touchpad_momentum`).
+pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32, precise := false) -> bool {
+	return wheel_input(ui, pos, delta, precise, precise)
+}
+
+// pointer_wheel; `pad`: it is a touchpad's (not a finger's), so its end may
+// flick.
+@(private)
+wheel_input :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32, precise, pad: bool) -> bool {
 	record_wheel(ui, pos, delta)
 	update(ui)
 	dismiss_tooltip(ui)
+	stop_fling(ui) // the user takes over
+	if pad {
+		pad_note(ui, pos, delta)
+	} else {
+		ui.scroll_input.pad.on = false // a notch or a finger: no touchpad scroll is going on
+	}
+	moved := wheel_chain(ui, pos, delta, precise)
+	if moved do update(ui) // moves the hover along with the content
+	return moved
+}
+
+// The scroll containers under `pos` take `delta` in turn (pointer_wheel).
+@(private)
+wheel_chain :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32, precise: bool) -> bool {
 	rest := delta
 	moved := false
 	for n := hit_test(ui, pos); n != 0 && reachable(ui, n) && rest != {}; n = scroll_parent(ui, n) { // not past an open dialog
@@ -610,13 +639,51 @@ pointer_wheel :: proc(ui: ^UI, pos: [2]f32, delta: [2]f32) -> bool {
 		if ui.nodes[n].kind == .Textarea {
 			taken = scroll_textarea_taking(ui, n, rest)
 		} else if clips(ui, n) {
-			taken = scroll_taking(ui, n, rest)
+			if !precise && ui.nodes[n].style.scroll_behavior == .Smooth {
+				taken = scroll_wheel_smooth(ui, n, rest)
+			} else {
+				taken = scroll_taking(ui, n, rest)
+			}
 		}
 		for axis in 0 ..< 2 do rest[axis] = 0 if abs(rest[axis] - taken[axis]) < 0.001 else rest[axis] - taken[axis]
 		if taken != {} do moved = true
 	}
-	if moved do update(ui) // moves the hover along with the content
 	return moved
+}
+
+// A turn of the wheel on a container with `scroll-behavior: smooth`: its
+// glide's target moves by `delta` (from where it is, when none runs), within
+// the content. Returns the part of `delta` it took.
+@(private)
+scroll_wheel_smooth :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
+	sign := scroll_sign(ui, i)
+	k := smooth_index(ui, i)
+	base := ui.nodes[i].scroll
+	if k >= 0 {
+		if ui.smooth[k].wheel {
+			base = ui.smooth[k].to // more turns pile on the glide's target
+		} else {
+			cancel_smooth(ui, i) // a glide of scroll_to: the user takes over
+			k = -1
+		}
+	}
+	to := base
+	for axis in 0 ..< 2 {
+		if delta[axis] == 0 || !user_scrollable(ui, i, axis) do continue
+		to[axis] = clamp(base[axis] + delta[axis] * sign[axis], 0, ui.nodes[i].scroll_max[axis])
+		taken[axis] = (to[axis] - base[axis]) * sign[axis]
+	}
+	if taken == {} do return
+	k = smooth_index(ui, i)
+	m := Smooth_Scroll{node = handle(ui, i), from = ui.nodes[i].scroll, to = to, start = clock_ms(ui), wheel = true}
+	if k >= 0 {
+		ui.smooth[k] = m
+	} else {
+		if ui.smooth == nil do ui.smooth = make([dynamic]Smooth_Scroll, ui.allocator)
+		append(&ui.smooth, m)
+	}
+	bar_poke(ui, i)
+	return
 }
 
 // Whether wheel turns `a` then `b` scroll as their sum does: neither axis
@@ -732,6 +799,7 @@ Smooth_Scroll :: struct {
 	node:     Node,
 	from, to: [2]f32,
 	start:    i64, // clock ms
+	wheel:    bool, // a turn of the wheel (WHEEL_SMOOTH_MS, eased out), not scroll_to's (SMOOTH_SCROLL_MS, eased in and out)
 	row:      int,      // scroll_to_row on a variable list: 1 + the row, whose edge `to` follows as rows are measured; 0 = none
 	edge:     Row_Edge, // ...which of its edges
 }
@@ -822,8 +890,9 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			ui.smooth[k].from[axis] = clamp(m.from[axis], 0, n.scroll_max[axis])
 		}
 		m = ui.smooth[k]
-		t := clamp(f32(now - m.start) / SMOOTH_SCROLL_MS, 0, 1)
+		t := clamp(f32(now - m.start) / (WHEEL_SMOOTH_MS if m.wheel else SMOOTH_SCROLL_MS), 0, 1)
 		e := t * t * (3 - 2 * t)
+		if m.wheel do e = 1 - (1 - t) * (1 - t) * (1 - t) // a turn starts fast: it answers the wheel at once
 		if next := m.from + (m.to - m.from) * e; next != n.scroll {
 			n.scroll = next
 			scroll_moved(ui, m.node.index)
@@ -843,6 +912,6 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 smooth_left_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	left: i64
-	for &m in ui.smooth do left = max(left, m.start + SMOOTH_SCROLL_MS - now)
-	return left
+	for &m in ui.smooth do left = max(left, m.start + (WHEEL_SMOOTH_MS if m.wheel else SMOOTH_SCROLL_MS) - now)
+	return max(left, fling_left_ms(ui))
 }

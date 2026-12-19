@@ -996,6 +996,7 @@ anim_next_ms :: proc(ui: ^UI) -> i64 {
 	now := clock_ms(ui)
 	frame := frame_interval(ui)
 	next: i64 = frame if len(ui.smooth) > 0 else -1
+	if s := scroll_next_ms(ui, frame); s >= 0 do next = soonest(next, s)
 	for &r in ui.transitions do if valid(ui, r.node) do next = soonest(next, r.start - now if r.start > now else frame)
 	for &a in ui.animations {
 		if a.settled || !valid(ui, a.node) do continue

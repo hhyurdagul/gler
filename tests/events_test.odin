@@ -186,8 +186,9 @@ events_selecting_text_in_a_recycled_row_ends_the_selection :: proc(t: ^testing.T
 	testing.expectf(t, !strings.contains(tree, "selection="), "nothing is selected:\n%s", tree)
 }
 
-// A dropdown that is open and focused when its row is recycled goes with it:
-// nothing keeps its index, and no node is freed twice.
+// A dropdown that is open and focused when its row scrolls out keeps the row
+// (the row with focus is pinned); once focus leaves it the row and the
+// dropdown go: nothing keeps their index, and no node is freed twice.
 @(test)
 events_open_dropdown_in_a_recycled_row_is_closed :: proc(t: ^testing.T) {
 	ui := new_ui(`#l { height: 100px; width: 200px }`, {300, 300})
@@ -205,6 +206,11 @@ events_open_dropdown_in_a_recycled_row_is_closed :: proc(t: ^testing.T) {
 	testing.expect_value(t, ui.open_dropdown, dropdown)
 
 	sk.pointer_wheel(ui, {100, 50}, {0, 600}) // row 0 is far out of view
+	sk.update(ui)
+	clear(&ui.events)
+	testing.expect(t, sk.valid(ui, dropdown), "the row with focus stays")
+	testing.expect_value(t, ui.open_dropdown, dropdown)
+	sk.blur(ui) // closes it too (focus left)
 	sk.update(ui)
 	clear(&ui.events)
 	testing.expect(t, !sk.valid(ui, dropdown))

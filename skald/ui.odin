@@ -165,6 +165,7 @@ UI :: struct {
 	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]Node,    // scroll containers whose offset moved since the scroll pass (scroll_moved)
+	scroll_input:   Scroll_Input,     // fingers, flicks, held scrollbar tracks, fading bars (fling.odin)
 }
 
 // The pointer: where it is, what its buttons hold and drag (input.odin,
@@ -402,6 +403,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 		}
 	}
 	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
+	scroll_input_init(ui)
 	ui.caret_on = true
 	ui.caret_goal = -1
 	when SKALD_TOOLING {
@@ -472,6 +474,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.modals)
 	delete(ui.popovers)
 	delete(ui.lists)
+	scroll_input_destroy(ui)
 	delete(ui.timers)
 	delete(ui.label_refs)
 	delete(ui.config.title)
@@ -497,6 +500,7 @@ update :: proc(ui: ^UI) -> bool {
 	start := time.tick_now()
 	transition_tick(ui)
 	smooth_scroll_tick(ui)
+	scroll_tick(ui)
 	tooltip_tick(ui)
 	timers_tick(ui)
 	shape_cache_trim(ui)

@@ -144,6 +144,8 @@ long_flows_paint_and_hit_every_row_in_view :: proc(t: ^testing.T) {
 	sk.update(ui)
 
 	check :: proc(t: ^testing.T, ui: ^sk.UI, flows: []string, what: string) {
+		sk.step_clock(ui, 2000) // the scrollbars that scrolling showed have faded out
+		sk.update(ui)
 		canvas := sk.render(ui)
 		defer raster.destroy_canvas(&canvas)
 		for f in flows {

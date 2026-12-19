@@ -486,7 +486,8 @@ web_pointer_ui :: proc() -> ^UI {
 // desktop's Pointer_Batch does: a run of moves goes out as the last one, a
 // run of wheel turns at one place as their sum. A touch is a tap (a press
 // and a release where it began) unless it moves: then it scrolls what is
-// under the finger (skald_wheel), going on for a while after a flick.
+// under the finger, going on for a while after a flick (`skald_touch`, the
+// core's touch_down and the rest).
 //
 // `button` is the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward; a
 // Mac's Ctrl+click comes as the right button), `mods` the modifiers held as
@@ -666,11 +667,12 @@ web_cancel_press :: proc(ui: ^UI) {
 	web_handle_events(ui)
 }
 
-// A wheel turn (or a touch drag's) at client point (x, y) by `delta` in
-// WheelEvent.deltaMode `mode` units (0 px, 1 lines, 2 pages). Returns
-// whether something scrolled (a flick's momentum stops where nothing does).
+// A wheel turn at client point (x, y) by `delta` in WheelEvent.deltaMode
+// `mode` units (0 px, 1 lines, 2 pages); `precise`: a touchpad's (small
+// steps in px), which never eases (pointer_wheel). Returns whether something
+// scrolled.
 @(export)
-skald_wheel :: proc "c" (x, y, dx, dy: f64, mode: i32) -> bool {
+skald_wheel :: proc "c" (x, y, dx, dy: f64, mode: i32, precise: bool) -> bool {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
@@ -680,9 +682,29 @@ skald_wheel :: proc "c" (x, y, dx, dy: f64, mode: i32) -> bool {
 	case 1: scale = WHEEL_STEP
 	case 2: scale = f64(ui.size.y)
 	}
-	moved := pointer_wheel(ui, web_point(ui, {x, y}), {f32(dx * scale), f32(dy * scale)})
+	moved := pointer_wheel(ui, web_point(ui, {x, y}), {f32(dx * scale), f32(dy * scale)}, precise)
 	web_handle_events(ui)
 	return moved
+}
+
+// The page's one finger (a touch pointer): `kind` 0 went down, 1 moved, 2
+// lifted, 3 was taken away, at client point (x, y). The core tells a tap
+// from a scroll and flicks on (fling.odin).
+@(export)
+skald_touch :: proc "c" (kind: i32, x, y: f64) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_pointer_ui()
+	if ui == nil do return
+	p := web_point(ui, {x, y})
+	switch kind {
+	case 0: touch_down(ui, p)
+	case 1: touch_move(ui, p)
+	case 2: touch_up(ui, p)
+	case 3: touch_cancel(ui)
+	}
+	web_handle_events(ui)
+	skald_wake() // a flick goes on from here
 }
 
 @(private)

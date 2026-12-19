@@ -103,7 +103,9 @@ state and the GPU's recovery counters; the platform's own state is
 **The core provides** what the platform calls with what happened, from its
 event handling (main thread, or the host's callbacks with a temp allocator
 guard): pointer input `pointer_down/move/up/cancel/wheel` (mouse, pen and touch
-alike, with the button and the modifiers held; a touch drag is a wheel,
+alike, with the button and the modifiers held; a finger on a touch screen
+is `touch_down/move/up/cancel` (a tap or a scroll that flicks on:
+`fling.odin`), `pointer_wheel`'s `precise` marks a touchpad's steps,
 `Pointer_Batch` coalesces moves and wheel turns and turns a Shift+wheel
 sideways on the desktop, where browsers do it themselves), `pointer_drop`
 (files or text dropped on the window: SDL's drop events, the canvas's DOM
@@ -878,7 +880,13 @@ been run.
   scroll their target into view. Programmatic scrolls (the `scroll` command,
   `scroll_to_row`, the app's `scroll_to`; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
-  box stops one. A resizer (`resize.odin`, CSS `resize`) takes presses like
+  box stops one. The wheel eases too on a container with `scroll-behavior:
+  smooth` (its notches only: `pointer_wheel`'s `precise` steps, a touchpad's or a
+  finger's, move at once): each notch moves a glide's target on and the glide
+  eases out over `WHEEL_SMOOTH_MS` (140), a `UI.smooth` entry with `wheel`
+  set (`scroll_wheel_smooth`); the desktop tells a touchpad by its
+  fractional steps, a page by its `wheelDelta` (not a multiple of 120).
+  A resizer (`resize.odin`, CSS `resize`) takes presses like
   a scrollbar; the size it is dragged to lives in `Node_Data.resized` and
   the cascade writes it over width and height. Snapshots compare unscrolled rects, so a
   diff reports one `scroll` line instead of every moved descendant.
@@ -886,8 +894,34 @@ been run.
 - **Scrollbars** (`scrollbar.odin`): overlay thumbs drawn after a scroll
   container's (or textarea's) content, not taking layout space. A press on
   one is handled before hit testing reaches the content under it; a thumb
-  drag maps the pointer back to the scroll offset. Dragging a selection past
-  a scroller's edge scrolls it on each pointer move.
+  drag maps the pointer back to the scroll offset; the press is grabbed up to
+  `SCROLLBAR_HIT` (12) px from the box's edge, so a thin bar is not a needle.
+  A press on the track pages, and held goes on paging (every
+  `HOLD_REPEAT_MS` after `HOLD_DELAY_MS`, until the thumb reaches the
+  pointer: `track_hold_tick`). An auto bar shows while its box is hovered, a
+  thumb dragged, or after either stopped or the box last scrolled (any way:
+  `scroll_moved` pokes it) for `BAR_LINGER_MS`, fading out over `BAR_FADE_MS`
+  (`bar_level`, painted as the bar's opacity; it appears at once, not
+  eased, so a paused clock shows it deterministically). Dragging a selection
+  past a scroller's edge scrolls it on each pointer move and, while the pointer
+  rests there, on each frame by the clock (`autoscroll_tick`): up to 40 px per
+  16 ms, less near the edge.
+- **Touch and flicks** (`fling.odin`): one finger (SDL's `FINGER_*` of direct
+  touch devices, the touch mouse events SDL adds are ignored; on the web the
+  primary touch pointer, `skald_touch`) is a tap (a press and release where
+  it went down; two close ones count as a double click) unless it moves 8
+  px (`TOUCH_SLOP`): then it scrolls what is under where it went down by
+  its steps (never eased), and when it lifts within 100 ms still faster than
+  0.1 px/ms the content flicks on, slowing as e^(-t/325 ms) until under 0.02
+  px/ms or nothing scrolls. A fling is closed form in the clock (`fling_tick`
+  applies what the curve covered since the last frame, so frame timing does
+  not change where it ends), asks for frames while it runs (`scroll_next_ms`
+  in `anim_next_ms`) and is stopped by any press, wheel turn or finger. On
+  Linux a touchpad's scroll (wheel steps with fractions) also flicks on
+  when it stops while still faster than 0.4 px/ms (no step for 45 ms:
+  SDL reports no finger lifts; macOS and Windows send their own momentum as
+  wheel events and the web page's browser does, so it is off there:
+  `set_touchpad_momentum`).
 - **Cursor**: `cursor_at(ui, pos)` resolves CSS `cursor` (auto by content);
   the window sets the SDL system cursor when it changes; `pick` reports it.
 - **Positioning** (`position.odin`): absolute/fixed boxes leave the flex flow
@@ -1907,7 +1941,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   the primary finger is a tap (a press and release where it went down)
   unless it moves 8 px, then it scrolls what is under where it went down
   (as a wheel turned the other way), coasting after a flick with an
-  exponential slowdown until it stops or nothing scrolls; the canvas has
+  exponential slowdown until it stops or nothing scrolls (the core's
+  `touch_*`: skald.js only passes the finger's points to `skald_touch`); the canvas has
   `touch-action: none`. Points go through the canvas's
   box on screen (a CSS transform on the canvas scales them), and a window
   that loses focus (or the browser cancelling the pointer) with the button
@@ -2150,11 +2185,10 @@ optimized build: a text change 4 to 5 ms, a wheel step 0.8 ms; a hover
 is not culled). Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns for US English only), smooth scrolling
-(`scroll-behavior: smooth`) eases only programmatic scrolls (the `scroll`
-command, `scroll_to`, `scroll_to_row`); focus reveals, the wheel and
-scrollbar drags move at once and cancel an easing one, and there is no
-momentum or touch fling, the frame counter advances on every recompute even when
+(`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`
+command, `scroll_to`, `scroll_to_row`) and the wheel's notches; focus reveals
+and scrollbar drags move at once and cancel an easing one, there is no
+overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
 nothing visible changed. Transitions: no CSS reversal shortening, no
 transition events. Only the left
-mouse button is used; selection autoscroll moves only with the pointer (no
-timer). Web: one finger only (no pinch or two-finger scroll).
+mouse button is used. One finger only (no pinch or two-finger scroll).

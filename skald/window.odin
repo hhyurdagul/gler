@@ -53,6 +53,7 @@ Platform_Window :: struct {
 	drop_files:    [dynamic]Dropped_File, // ...these (names owned, on the UI's allocator)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
+	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)
 }
 
 @(private)
@@ -227,6 +228,12 @@ window_min_size :: proc(ui: ^UI, units: f32) {
 	m := ui.config.min_size
 	if m.x <= 0 && m.y <= 0 do return
 	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(f32(max(m.x, 0)) * units)), i32(math.round(f32(max(m.y, 0)) * units)))
+}
+
+// Where a finger event is, in logical px (SDL gives it relative to the window).
+@(private)
+finger_point :: proc(ui: ^UI, e: ^SDL.Event) -> [2]f32 {
+	return {e.tfinger.x * ui.size.x, e.tfinger.y * ui.size.y}
 }
 
 // A point in SDL's window coordinates, in logical px.
@@ -406,6 +413,7 @@ Pointer_Batch :: struct {
 	},
 	pos:     [2]f32, // Move: the pointer's last position; Wheel: where the wheel turned
 	delta:   [2]f32, // Wheel: logical px, positive y scrolls down
+	precise: bool,   // Wheel: a touchpad's steps (pointer_wheel)
 }
 
 // Takes pointer motion to `pos`. Moves in a row merge into the last one; a
@@ -422,16 +430,17 @@ pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 // Turns in a row at the same position merge into their sum (they hit the
 // same scroller, and turns in one direction add up: pointer_wheel); one that
 // turns back, one anywhere else, or one after motion goes out after what
-// came before it.
-pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods: Mods = {}) {
+// came before it. `precise`: the steps are a touchpad's (pointer_wheel); a
+// run merges only with turns of its own kind.
+pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods: Mods = {}, precise := false) {
 	delta := delta
 	if mods == {.Shift} && delta.x == 0 do delta = {delta.y, 0}
-	if b.pending == .Wheel && b.pos == pos && wheel_turns_add(b.delta, delta) {
+	if b.pending == .Wheel && b.pos == pos && b.precise == precise && wheel_turns_add(b.delta, delta) {
 		b.delta += delta
 		return
 	}
 	pointer_batch_flush(ui, b)
-	b.pending, b.pos, b.delta = .Wheel, pos, delta
+	b.pending, b.pos, b.delta, b.precise = .Wheel, pos, delta, precise
 }
 
 // Acts on the held-back input, if any.
@@ -439,7 +448,7 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 	switch b.pending {
 	case .None:
 	case .Move: pointer_move(ui, b.pos)
-	case .Wheel: pointer_wheel(ui, b.pos, b.delta)
+	case .Wheel: pointer_wheel(ui, b.pos, b.delta, b.precise)
 	}
 	b^ = {}
 }
@@ -478,11 +487,14 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	drain: for {
 		#partial switch e.type {
 		case .MOUSE_MOTION:
-			pointer_batch_move(ui, &batch, window_point(ui, e.motion.x, e.motion.y))
+			// (A finger on a touch screen also comes as mouse events: its own are used.)
+			if e.motion.which != SDL.TOUCH_MOUSEID do pointer_batch_move(ui, &batch, window_point(ui, e.motion.x, e.motion.y))
 		case .MOUSE_WHEEL:
 			// y > 0 is away from the user: scroll up. Natural scrolling is
 			// already applied by the system (`direction` only reports it).
-			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()))
+			// A wheel's notches are whole numbers; a touchpad's steps are not.
+			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
+			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
@@ -507,13 +519,33 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.quit = true
+	case .FINGER_DOWN:
+		// One finger of a touch screen scrolls or taps (touch_down).
+		if w.os.finger == 0 && SDL.GetTouchDeviceType(e.tfinger.touchID) == .DIRECT {
+			w.os.finger = e.tfinger.fingerID
+			touch_down(ui, finger_point(ui, e))
+		}
+	case .FINGER_MOTION:
+		if w.os.finger == e.tfinger.fingerID do touch_move(ui, finger_point(ui, e))
+	case .FINGER_UP:
+		if w.os.finger == e.tfinger.fingerID {
+			w.os.finger = 0
+			touch_up(ui, finger_point(ui, e))
+		}
+	case .FINGER_CANCELED:
+		if w.os.finger == e.tfinger.fingerID {
+			w.os.finger = 0
+			touch_cancel(ui)
+		}
 	case .MOUSE_BUTTON_DOWN:
+		if e.button.which == SDL.TOUCH_MOUSEID do break // a finger: its own events act
 		// (SDL's button events carry no modifiers: the keyboard's now.)
 		button, known := sdl_button(e.button.button)
 		if !known do break
 		if button == .Left do w.os.pressed = true
 		pointer_down(ui, window_point(ui, e.button.x, e.button.y), int(e.button.clicks), button, sdl_mods(SDL.GetModState()))
 	case .MOUSE_BUTTON_UP:
+		if e.button.which == SDL.TOUCH_MOUSEID do break
 		button, known := sdl_button(e.button.button)
 		if !known do break
 		if button != .Left {

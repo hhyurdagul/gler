@@ -197,7 +197,6 @@ async function runSkald(wasm, options = {}) {
 		let next;
 		try {
 			flush();
-			if (flick) coast(now);
 			next = exports.skald_frame();
 		} finally {
 			inFrame = false;
@@ -207,7 +206,6 @@ async function runSkald(wasm, options = {}) {
 			exports = null;
 			return;
 		}
-		if (flick) next = 0;
 		if (next < 0) return;
 		if (next <= FRAME_MS) {
 			frameId = requestAnimationFrame(frame);
@@ -225,12 +223,13 @@ async function runSkald(wasm, options = {}) {
 	// other input (flush), as the desktop's Pointer_Batch does: a run of moves
 	// goes out as the last one, a run of turns at one place as their sum (a
 	// touchpad sends many a frame, each one an update otherwise).
-	let held = null; // {x, y} a move, or {wheel: true, x, y, dx, dy, mode}
+	let held = null; // {x, y} a move, {touch: true, x, y} a finger's, or {wheel: true, x, y, dx, dy, mode, precise}
 	function flush() {
 		const h = held;
 		if (!h || !exports) return;
 		held = null;
-		if (h.wheel) exports.skald_wheel(h.x, h.y, h.dx, h.dy, h.mode);
+		if (h.wheel) exports.skald_wheel(h.x, h.y, h.dx, h.dy, h.mode, h.precise);
+		else if (h.touch) exports.skald_touch(1, h.x, h.y);
 		else exports.skald_pointer_move(h.x, h.y);
 	}
 	function holdMove(x, y) {
@@ -241,34 +240,28 @@ async function runSkald(wasm, options = {}) {
 	// Turns in one direction add up (a turn the inner scroller cannot take
 	// whole goes on to the next: pointer_wheel); one that turns back is not
 	// summed, or the clamp at an end would be lost.
-	function holdWheel(x, y, dx, dy, mode) {
-		if (held?.wheel && held.x === x && held.y === y && held.mode === mode && held.dx * dx >= 0 && held.dy * dy >= 0) {
+	function holdWheel(x, y, dx, dy, mode, precise) {
+		if (held?.wheel && held.x === x && held.y === y && held.mode === mode && held.precise === precise && held.dx * dx >= 0 && held.dy * dy >= 0) {
 			held.dx += dx;
 			held.dy += dy;
 			return;
 		}
 		flush();
-		held = { wheel: true, x, y, dx, dy, mode };
+		held = { wheel: true, x, y, dx, dy, mode, precise };
 		wake();
 	}
-	// A finger is a tap (a press and release where it went down) unless it
-	// moves TOUCH_SLOP px: then it drags what is under where it went down, as
-	// a wheel turned the other way, and a flick (still moving when it lifts)
-	// coasts on, slowing down (FLICK_MS), until it stops or nothing scrolls.
-	// One finger only; mice and pens press and drag as they are.
-	const TOUCH_SLOP = 8, FLICK_MS = 325, FLICK_MIN = 0.1, FLICK_STOP = 0.02; // css px, ms, px per ms
-	let touch = null; // {id, x0, y0 (where it went down), x, y, t (last move), vx, vy (px per ms), scrolling}
-	let flick = null; // {x, y (where it scrolls), vx, vy, t}
-	function coast(now) {
-		const f = flick;
-		const dt = Math.min(now - f.t, 50); // a late frame does not jump
-		f.t = now;
-		if (dt <= 0) return;
-		const k = Math.exp(-dt / FLICK_MS);
-		f.vx *= k;
-		f.vy *= k;
-		if (Math.hypot(f.vx, f.vy) < FLICK_STOP || !exports.skald_wheel(f.x, f.y, f.vx * dt, f.vy * dt, 0)) flick = null;
+	// A finger's moves: the last one of a run goes out (the core works out the
+	// speed from the clock, not from how many moves came).
+	function holdTouch(x, y) {
+		if (held?.wheel) flush();
+		held = { touch: true, x, y };
+		wake();
 	}
+	// One finger (a touch pointer) goes to the core (skald_touch): a tap, or a
+	// scroll of what is under where it went down, flicking on when it lifts
+	// still moving, all by the UI's clock (fling.odin). Other fingers are
+	// ignored; mice and pens press and drag as they are.
+	let touchId = null; // the pointerId of the finger the core follows
 	// Modifier bits (web_mods) and MouseEvent.button values, with the
 	// `buttons` bit of each. A Mac's Ctrl+click is its right click.
 	const mods = (e) => (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
@@ -276,11 +269,12 @@ async function runSkald(wasm, options = {}) {
 	const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? "");
 	let macRight = false; // the left button went down with Ctrl on a Mac: a right click, up to its release
 	function pointerDown(e) {
-		flick = null;
 		if (e.pointerType === "touch") {
 			if (!e.isPrimary) return;
-			touch = { id: e.pointerId, x0: e.clientX, y0: e.clientY, x: e.clientX, y: e.clientY, t: e.timeStamp, vx: 0, vy: 0, scrolling: false };
+			flush();
+			touchId = e.pointerId;
 			canvas.setPointerCapture(e.pointerId);
+			exports.skald_touch(0, e.clientX, e.clientY);
 			return;
 		}
 		if (BUTTON_BITS[e.button] === undefined) return;
@@ -302,19 +296,7 @@ async function runSkald(wasm, options = {}) {
 			else holdMove(e.clientX, e.clientY);
 			return;
 		}
-		const t = touch;
-		if (!t || e.pointerId !== t.id) return;
-		if (!t.scrolling && Math.hypot(e.clientX - t.x0, e.clientY - t.y0) < TOUCH_SLOP) return;
-		t.scrolling = true;
-		const dx = t.x - e.clientX, dy = t.y - e.clientY, dt = e.timeStamp - t.t;
-		if (dt > 0) {
-			t.vx = 0.8 * (dx / dt) + 0.2 * t.vx;
-			t.vy = 0.8 * (dy / dt) + 0.2 * t.vy;
-		}
-		t.x = e.clientX;
-		t.y = e.clientY;
-		t.t = e.timeStamp;
-		holdWheel(t.x0, t.y0, dx, dy, 0);
+		if (e.pointerId === touchId) holdTouch(e.clientX, e.clientY);
 	}
 	function pointerUp(e) {
 		if (e.pointerType !== "touch") {
@@ -329,23 +311,20 @@ async function runSkald(wasm, options = {}) {
 			exports.skald_pointer_up(e.clientX, e.clientY, button, bits);
 			return;
 		}
-		const t = touch;
-		if (!t || e.pointerId !== t.id) return;
-		touch = null;
+		if (e.pointerId !== touchId) return;
+		touchId = null;
 		flush();
-		if (!t.scrolling) {
-			exports.skald_pointer_down(t.x0, t.y0, e.timeStamp, 0, 0);
-			exports.skald_pointer_up(t.x0, t.y0, 0, 0);
-		} else if (e.timeStamp - t.t < 100 && Math.hypot(t.vx, t.vy) > FLICK_MIN) {
-			flick = { x: t.x0, y: t.y0, vx: t.vx, vy: t.vy, t: performance.now() };
-			wake();
-		}
+		exports.skald_touch(2, e.clientX, e.clientY);
 	}
 	// The browser took the pointer (a lost capture also follows every
 	// release, when Skald has nothing pressed any more).
 	function pointerCancel(e) {
 		if (e.pointerType === "touch") {
-			if (touch?.id === e.pointerId) touch = null;
+			if (e.pointerId === touchId) {
+				touchId = null;
+				flush();
+				exports.skald_touch(3, 0, 0);
+			}
 			return;
 		}
 		flush();
@@ -361,14 +340,16 @@ async function runSkald(wasm, options = {}) {
 		on("pointercancel", pointerCancel);
 		on("lostpointercapture", pointerCancel);
 		on("pointerleave", (e) => {
-			if (touch?.id === e.pointerId) return;
+			if (touchId === e.pointerId) return;
 			flush();
 			exports.skald_pointer_leave();
 		});
 		on("wheel", (e) => {
 			e.preventDefault(); // the UI scrolls, not the page
-			flick = null;
-			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode);
+			// A touchpad's steps are small and not whole notches (a wheel's are
+			// multiples of 120 in wheelDelta, or come in lines): they never ease.
+			const notch = e.wheelDeltaY || e.wheelDeltaX || 0;
+			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode, e.deltaMode === 0 && (notch === 0 || notch % 120 !== 0));
 		}, { passive: false });
 		// No text selection or focus change on the page (see the pointerdown
 		// listener above), no middle-button autoscroll, no context menu (the
