@@ -26,6 +26,7 @@ APPS := counter todo widgets music
 all: check test
 
 check: check-darwin
+	@! grep -rnE 'slice\.(sort|stable_sort|reverse_sort)' skald --include='*.odin' || { echo 'skald/: sort with sort_by or sort_by_ctx (skald/sort.odin), not core:slice: each element type would add its own sort, ~40 KB'; exit 1; }
 	$(ODIN) check skald -no-entry-point $(VET)
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64

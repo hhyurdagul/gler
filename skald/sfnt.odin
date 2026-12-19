@@ -1,7 +1,6 @@
 package skald
 
 import "core:fmt"
-import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -715,14 +714,14 @@ sfnt_gdef_ok :: proc(t: []byte) -> bool {
 	}
 	// Inside the table, and disjoint but for the same structure named twice
 	// (a shared coverage).
-	slice.sort_by(spans[:], proc(a, b: Span) -> bool { return a.start < b.start || a.start == b.start && a.end < b.end })
+	sort_by(spans[:], proc(a, b: Span) -> bool { return a.start < b.start || a.start == b.start && a.end < b.end })
 	for s, k in spans {
 		if s.end > len(t) do return false
 		if k > 0 && s != spans[k - 1] && s.start < spans[k - 1].end do return false
 	}
 	// The data tables' region indices, each table once: they do not overlap,
 	// so the work is bounded by the table's size.
-	slice.sort(datas[:])
+	sort_by(datas[:], proc(a, b: int) -> bool { return a < b })
 	for data, k in datas {
 		if k > 0 && data == datas[k - 1] do continue
 		indices := sfnt_u16(t, data + 4) or_return
