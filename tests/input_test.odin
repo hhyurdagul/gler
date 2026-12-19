@@ -650,23 +650,23 @@ textarea_follows_the_caret_after_a_same_length_edit_or_reflow :: proc(t: ^testin
 	area := sk.mount(ui, sk.textarea("abcdefg", id = "area"))
 	testing.expect(t, sk.focus(ui, area))
 	sk.update(ui)
-	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0)
+	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0)
 	sk.set_text(ui, area, "a\nb\nc\nd") // as long: the caret stays at byte 7
 	sk.update(ui)
-	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 60) // the fourth line shows
+	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 60) // the fourth line shows
 
 	sk.set_text(ui, area, "one two three four five six")
 	sk.update(ui)
-	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0) // one line
+	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0) // one line
 	sk.set_class(ui, area, "narrow", true)
 	sk.update(ui)
-	testing.expectf(t, ui.nodes[area.index].text_scroll.y > 0, "after narrowing the caret's line does not show (scroll %v)", ui.nodes[area.index].text_scroll.y)
+	testing.expectf(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y > 0, "after narrowing the caret's line does not show (scroll %v)", ui.exts[ui.nodes[area.index].ext].text_scroll.y)
 
 	// The wheel moves it away and it stays.
 	r := sk.rect(ui, area)
 	sk.pointer_wheel(ui, {r.x + 5, r.y + 5}, {0, -100})
 	sk.update(ui)
-	testing.expect_value(t, ui.nodes[area.index].text_scroll.y, 0)
+	testing.expect_value(t, ui.exts[ui.nodes[area.index].ext].text_scroll.y, 0)
 }
 
 // The IME moving its cursor in the composition (same text) shows the caret

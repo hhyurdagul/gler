@@ -13,14 +13,14 @@ import "core:fmt"
 
 @(private)
 build_radios :: proc(ui: ^UI, g: u32, desc: Desc) {
-	sel := int(ui.nodes[g].selected)
+	sel := int(node_ext(ui, g).selected)
 	for o, k in desc.options do build(ui, g, Desc{kind = .Radio, text = o, checked = k == sel, disabled = desc.disabled})
 }
 
 @(private)
 build_tabs :: proc(ui: ^UI, g: u32, desc: Desc) {
 	fmt.assertf(len(desc.children) == 0 || len(desc.children) == len(desc.options), "skald: tabs need one panel per label (%d labels, %d panels)", len(desc.options), len(desc.children))
-	sel := int(ui.nodes[g].selected)
+	sel := int(node_ext(ui, g).selected)
 	list := build(ui, g, Desc{kind = .Tab_List})
 	for o, k in desc.options do build(ui, list, Desc{kind = .Tab, text = o, checked = k == sel, disabled = desc.disabled})
 	for p, k in desc.children do build(ui, g, Desc{kind = .Tab_Panel, checked = k == sel, children = []Desc{p}})
@@ -70,9 +70,9 @@ choice_item :: proc(ui: ^UI, g: u32, k: int) -> u32 {
 // tab's panel, unchecks the others.
 @(private)
 set_choice :: proc(ui: ^UI, g: u32, k: int) {
-	ui.nodes[g].selected = i32(k)
+	make_ext(ui, g).selected = i32(k)
 	delete(ui.nodes[g].text, ui.allocator)
-	ui.nodes[g].text = clone(ui.nodes[g].options[k], ui.allocator) if k >= 0 else ""
+	ui.nodes[g].text = clone(node_ext(ui, g).options[k], ui.allocator) if k >= 0 else ""
 	j := 0
 	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		set_flag(ui, c, .Checked, j == k)
@@ -106,7 +106,7 @@ set_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag, on: bool) {
 choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 	item := choice_item(ui, g, k)
 	if item == 0 || .Disabled in ui.nodes[g].flags || .Disabled in ui.nodes[item].flags do return
-	if int(ui.nodes[g].selected) == k do return
+	if int(node_ext(ui, g).selected) == k do return
 	set_choice(ui, g, k)
 	append(&ui.events, Event{kind = .Change, node = handle(ui, g)})
 }
@@ -118,7 +118,7 @@ is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
 	if ui.nodes[i].kind == .Menu_Item do return false // arrows move through a menu
 	g := choice_group(ui, i)
 	if g == 0 do return true
-	if sel := choice_item(ui, g, int(ui.nodes[g].selected)); sel != 0 && focusable(ui, sel) do return sel == i
+	if sel := choice_item(ui, g, int(node_ext(ui, g).selected)); sel != 0 && focusable(ui, sel) do return sel == i
 	for c := ui.nodes[items_parent(ui, g)].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if focusable(ui, c) do return c == i
 	}

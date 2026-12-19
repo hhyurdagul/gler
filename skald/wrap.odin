@@ -186,8 +186,9 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 		delete(n.wrap_memo, ui.allocator)
 		n.wrap_memo = ""
 	}
-	n.clamped = s.line_clamp > 0 && len(ui.lines) - first > int(s.line_clamp)
-	if n.clamped do resize(&ui.lines, first + int(s.line_clamp))
+	clamped := s.line_clamp > 0 && len(ui.lines) - first > int(s.line_clamp)
+	set_bit(ui, i, .Clamped, clamped)
+	if clamped do resize(&ui.lines, first + int(s.line_clamp))
 	count := len(ui.lines) - first
 	n.line_first = u32(first)
 	n.line_count = u32(count)
@@ -200,7 +201,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	n.text_faces = {}
 	if runs != nil {
 		add_run_faces(ui, text, runs, &n.text_faces)
-	} else if n.clamped || faces[len(faces) - 1] != 0 {
+	} else if clamped || faces[len(faces) - 1] != 0 {
 		for l in ui.lines[mid:min(new_end, len(ui.lines))] do add_faces(&n.text_faces, shaped_entry(ui, face, text[l.start:l.end], opts).faces)
 	} else {
 		n.text_faces = faces
@@ -413,7 +414,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	top := content.y
 	#partial switch ui.nodes[i].kind {
 	case .Button, .Checkbox, .Toggle, .Radio, .Dropdown, .Option, .Tab, .Menu_Item: top += (content.h - frame_text_size(ui, i).y) / 2
-	case .Textarea:                   top -= ui.nodes[i].text_scroll.y
+	case .Textarea:                   top -= node_ext(ui, i).text_scroll.y
 	}
 	src := node_lines(ui, i)
 	out := make([]Text_Line, max(len(src), 1), context.temp_allocator)
@@ -423,7 +424,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	}
 	text := field_text(ui, i)
 	rtl := s.text_dir == .Rtl
-	clamped := ui.nodes[i].clamped
+	clamped := .Clamped in ui.nodes[i].bits
 	for l, k in src {
 		avail := content.w
 		x := content.x

@@ -377,7 +377,7 @@ generate_content :: proc(ui: ^UI) {
 	} else {
 		for i := u32(1); int(i) < len(ui.nodes); i += 1 { // nodes it generates come at the end, or into free slots: skipped as generated
 			if .Alive not_in ui.nodes[i].flags || .Generated in ui.nodes[i].flags do continue
-			if ui.nodes[i].pseudo_els & {.Before, .After} == {} && ui.nodes[i].gen_inline == {} && ui.nodes[i].gen_node == {} do continue
+			if ui.nodes[i].pseudo_els & {.Before, .After} == {} && ui.nodes[i].bits & {.Gen_Inline_Before, .Gen_Inline_After} == {} && node_ext(ui, i).gen_node == {} do continue
 			// Generated content needs the node and its ancestors displayed.
 			shown := true
 			top := i
@@ -526,7 +526,7 @@ resolve_content :: proc(ui: ^UI, i: u32, ps: ^Style, st: ^Gen_State) -> (text, u
 					if k > 0 do strings.write_byte(&b, ' ')
 					strings.write_string(&b, c)
 				}
-			case "placeholder": strings.write_string(&b, n.placeholder)
+			case "placeholder": strings.write_string(&b, node_ext(ui, i).placeholder)
 			case "title":       strings.write_string(&b, n.tooltip)
 			case "value":       strings.write_string(&b, n.text)
 			}
@@ -571,19 +571,20 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 
 	// An inline run (runs.odin); a box keeps none.
 	run_text := text if inline else ""
-	if n.gen_inline[slot] != inline || n.gen_text[slot] != run_text {
-		delete(n.gen_text[slot], ui.allocator)
-		n.gen_text[slot] = strings.clone(run_text, ui.allocator)
-		n.gen_inline[slot] = inline
+	if gen_inline(ui, i, slot) != inline || node_ext(ui, i).gen_text[slot] != run_text {
+		x := make_ext(ui, i)
+		delete(x.gen_text[slot], ui.allocator)
+		x.gen_text[slot] = strings.clone(run_text, ui.allocator)
+		set_bit(ui, i, .Gen_Inline_Before if slot == 0 else .Gen_Inline_After, inline)
 		st.changed = true
 	}
 
 	// A node of its own.
-	g := n.gen_node[slot]
+	g := node_ext(ui, i).gen_node[slot]
 	gkind := Kind.Image if url != "" && text == "" else Kind.Text
 	if g != 0 && (!box || ui.nodes[g].kind != gkind) {
 		drop_subtree(ui, g)
-		ui.nodes[i].gen_node[slot] = 0
+		make_ext(ui, i).gen_node[slot] = 0
 		g = 0
 		st.changed = true
 	}
@@ -596,7 +597,7 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 		} else {
 			append_child(ui, i, g)
 		}
-		ui.nodes[i].gen_node[slot] = g
+		make_ext(ui, i).gen_node[slot] = g
 		st.changed = true
 	}
 	gn := &ui.nodes[g]

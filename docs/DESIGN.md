@@ -13,7 +13,12 @@ same commit as any change that contradicts it.
    layout, text and rasterization. Platform code is limited to windowing,
    input, clipboard and IME.
 2. **Data-oriented retained tree.** Nodes live in a `#soa` store addressed by
-   generational handles. No pointers between nodes.
+   generational handles. No pointers between nodes. Every node pays for
+   every column, so what only some kinds have (a slider's value and range,
+   a dropdown's or group's options, a field's placeholder and text scroll,
+   a grid container's tracks, generated content, what animations set)
+   lives in `UI.exts` (`Node_Ext`, at the node's `ext`, made on the first
+   write), and its booleans are one bit set (`Node_Data.bits`).
 3. **One mutation path.** App code, commands and stylesheet reloads all
    change the UI through the same procedures; a `click` command produces
    exactly the event a mouse click does.
@@ -952,7 +957,7 @@ property: `docs/CSS.md`.
   skip such nodes and hit testing maps them to their element
   (`event_node`; only `cursor_spec_at` reads the box's own style). A
   text node's in-flow pseudo-elements become runs of its
-  displayed text (`Node.gen_text`; `field_text` = before + own + after):
+  displayed text (`Node_Ext.gen_text`; `field_text` = before + own + after):
   `runs.odin` shapes each run in its style (`run_edges`, logical px with
   each inline box's edges), wraps and measures through `para_edges`, lays
   lines out on the runs' shared line box (`run_line_box`), places a line's
@@ -1085,7 +1090,7 @@ these shortcuts:
   child only when the child is marked, its box moved or resized, its
   percentage paddings or margins follow its parent, or a box above it
   moved while boxes placed out of the flow (against a containing block,
-  an anchor or the window) are below it (`out_below`, set by measure).
+  an anchor or the window) are below it (`Out_Below`, set by measure).
 - A box the width pass resized is measured again for its height; a text
   whose text, style and width stand keeps its lines.
 
@@ -1314,7 +1319,7 @@ it (`face_for_cluster`, the pieces instanced at the style's weight, which
 shaped with its share added to word-spacing (`line_opts`), so its carets,
 hit testing and selections agree with its glyphs. `text-indent` narrows
 and shifts a node's first line; `line-clamp` drops the lines past it
-(`Node.clamped`; the last one ellipsized when painted); `text-transform`
+(`Clamped` in its bits; the last one ellipsized when painted); `text-transform`
 maps a text node's string rune for rune (`field_text`), keeping byte
 offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
 and with `hyphens: auto` Liang's algorithm over the bundled US English TeX

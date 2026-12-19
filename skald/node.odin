@@ -2,6 +2,7 @@ package skald
 
 import "base:intrinsics"
 import "core:fmt"
+@(require) import "core:mem" // make_ext checks the zero Node_Ext (CHECKED)
 import "core:strings"
 import css "css"
 import raster "raster"
@@ -66,51 +67,131 @@ Node_Data :: struct {
 	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)
 	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
 	lay:          Lay_Flags, // what changed for that layout (mark_layout)
-	out_below:    bool,      // its subtree holds boxes placed out of the flow (set by measure)
-	height_definite: bool,   // its height as laid out is definite, as CSS has it (set by arrange: laid_out_definite)
+	bits:         Node_Bits, // what layout and generated content note on it (Node_Bit)
 	text_faces:   [MAX_FONT_LIST - 1]u16, // fallback faces its text uses (face + 1; 0 ends), set by wrap_node
-	clamped:      bool, // line-clamp cut its lines: the last one ends in "…"
-	// Generated content (generated.odin): ::before and ::after as inline
-	// runs of its text (runs.odin), or as nodes of their own.
-	gen_text:     [2]string,
-	gen_inline:   [2]bool,
-	gen_node:     [2]u32,
+	ext:          u32,    // its data only some kinds of node have, in `UI.exts` (Node_Ext; 0 = none)
 	// Fields (inputs, textareas): the value is `text`. Caret and anchor are
 	// byte offsets at rune boundaries; the selection runs between them.
-	placeholder:  string,
 	tooltip:      string, // shown after the pointer rests on the node (tooltip.odin)
 	label:        string, // its accessible name, when set (a11y.odin)
 	labelled_by:  Node,   // the node whose shown text names it, when `label` is empty (a11y.odin)
 	caret:        i32,
 	anchor:       i32,
-	text_scroll:  [2]f32, // logical px the text is scrolled by (inputs: x, textareas: y)
 	resized:      [2]f32, // border-box size the user dragged it to (CSS resize), 0 = none
 	// Scroll containers (overflow other than visible): offset of the content
 	// and how far it can go, in logical px.
 	scroll:       [2]f32,
 	scroll_max:   [2]f32,
 	scrolled:     [2]f32, // how far scrolling moved this node (its clip chain's scroll)
-	options:      []string, // dropdowns
-	selected:     i32,      // dropdowns: index of the current option
 	row_index:    i32,      // list rows: the row's index in its list
 	flex_line:    u16,      // its line in a wrapping flex container (flexwrap.odin)
 	grid_area:    [2][2]i32, // its grid tracks [columns, rows][start, end) (grid.odin)
-	grid_tracks:  [2]i32,    // a grid container's track counts
-	grid_before:  [2]int,    // ...and implicit tracks before line 1
-	grid_repeats: [2]i32,    // ...and repeat(auto-fill/auto-fit) repetitions
-	value:        f64,      // sliders (`text` holds it formatted)
-	range:        [2]f64,   // sliders: min, max
-	step:         f64,      // sliders: 0 = any value
 	image:        ^raster.Image, // images: owned by the UI's image table
 	transitions:  u16,  // transitions running on it
 	animations:   u8,   // CSS animations it has (animation.odin)
 	animating:    u8,   // ...of them still moving (not paused or over)
-	animated:     Prop_Set, // properties its animations set in the last style pass
 	pseudo:       [^]Pseudo_Style,       // its pseudo-elements' styles, one per element in `pseudo_els` (cascade.odin, pseudo_entries)
 	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
 	marks:        Style_Marks, // the style pass's notes on it (Style_Mark)
 	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
 	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
+}
+
+// What layout and generated content note on a node, one bit each
+// (`Node_Data.bits`).
+@(private)
+Node_Bit :: enum u8 {
+	Out_Below,       // its subtree holds boxes placed out of the flow (set by measure)
+	Height_Definite, // its height as laid out is definite, as CSS has it (set by arrange: laid_out_definite)
+	Clamped,         // line-clamp cut its lines: the last one ends in "…"
+	// Its ::before, ::after are inline runs of its text (runs.odin; their
+	// text is Node_Ext.gen_text).
+	Gen_Inline_Before,
+	Gen_Inline_After,
+}
+@(private)
+Node_Bits :: bit_set[Node_Bit; u8]
+
+@(private)
+set_bit :: #force_inline proc(ui: ^UI, i: u32, b: Node_Bit, on: bool) {
+	if on {
+		ui.nodes[i].bits += {b}
+	} else {
+		ui.nodes[i].bits -= {b}
+	}
+}
+
+// Whether node `i`'s ::before (slot 0) or ::after (1) is an inline run of
+// its text.
+@(private)
+gen_inline :: #force_inline proc(ui: ^UI, i: u32, slot: int) -> bool {
+	return (Node_Bit.Gen_Inline_Before if slot == 0 else .Gen_Inline_After) in ui.nodes[i].bits
+}
+
+// What only some kinds of node have, kept apart from Node_Data (whose
+// columns every node pays for) in `UI.exts`, at the node's `ext`: made for
+// a node when something is first written (`make_ext`), freed with it.
+Node_Ext :: struct {
+	// Sliders (`text` holds the value formatted).
+	value:        f64,
+	range:        [2]f64,   // min, max
+	step:         f64,      // 0 = any value
+	// Dropdowns, radio groups, tabs.
+	options:      []string,
+	selected:     i32,      // index of the current option
+	// Fields (inputs, textareas).
+	placeholder:  string,
+	text_scroll:  [2]f32,   // logical px the text is scrolled by (inputs: x, textareas: y)
+	// Grid containers (grid.odin).
+	grid_tracks:  [2]i32,   // track counts
+	grid_before:  [2]int,   // ...and implicit tracks before line 1
+	grid_repeats: [2]i32,   // ...and repeat(auto-fill/auto-fit) repetitions
+	// Generated content (generated.odin): ::before and ::after as inline
+	// runs of its text (runs.odin; Gen_Inline_* in its bits), or as nodes of
+	// their own.
+	gen_text:     [2]string,
+	gen_node:     [2]u32,
+	animated:     Prop_Set, // properties its animations set in the last style pass
+}
+
+// Node `i`'s Node_Ext to read: the zero one (`UI.exts[0]`) when it has
+// none. Never written through: `make_ext` gives one to write.
+@(private)
+node_ext :: #force_inline proc(ui: ^UI, i: u32) -> ^Node_Ext {
+	return &ui.exts[ui.nodes[i].ext]
+}
+
+// Node `i`'s Node_Ext to write, made when it has none. Like a pointer into
+// `UI.nodes`, it holds until the table grows: until the next `make_ext`.
+@(private)
+make_ext :: proc(ui: ^UI, i: u32) -> ^Node_Ext {
+	e := ui.nodes[i].ext
+	if e == 0 {
+		when CHECKED do assert(mem.check_zero_ptr(&ui.exts[0], size_of(Node_Ext)), "skald: the zero Node_Ext was written to (node_ext is for reading)")
+		if n := len(ui.ext_free); n > 0 {
+			e = pop(&ui.ext_free)
+		} else {
+			append(&ui.exts, Node_Ext{})
+			e = u32(len(ui.exts) - 1)
+		}
+		ui.nodes[i].ext = e
+	}
+	return &ui.exts[e]
+}
+
+// Frees node `i`'s Node_Ext, if it has one.
+@(private)
+free_ext :: proc(ui: ^UI, i: u32) {
+	e := ui.nodes[i].ext
+	if e == 0 do return
+	x := &ui.exts[e]
+	for o in x.options do delete(o, ui.allocator)
+	delete(x.options, ui.allocator)
+	delete(x.placeholder, ui.allocator)
+	for t in x.gen_text do delete(t, ui.allocator)
+	x^ = {}
+	append(&ui.ext_free, e)
+	ui.nodes[i].ext = 0
 }
 
 // What the style pass notes on a node, one bit each (`Node_Data.marks`).
@@ -670,11 +751,12 @@ set_classes :: proc(ui: ^UI, node: Node, classes: string, loc := #caller_locatio
 set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_field(ui.nodes[i].kind), "skald: set_placeholder takes an input or a textarea", loc)
-	if ui.nodes[i].placeholder == text do return
-	had := ui.nodes[i].placeholder != ""
+	if node_ext(ui, i).placeholder == text do return
+	had := node_ext(ui, i).placeholder != ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
-	delete(ui.nodes[i].placeholder, ui.allocator)
-	ui.nodes[i].placeholder = next
+	x := make_ext(ui, i)
+	delete(x.placeholder, ui.allocator)
+	x.placeholder = next
 	if had != (next != "") do restyle_state(ui, i, {.Placeholder_Shown})
 	ui.dirty += {.Paint}
 	if ui.has_generated do ui.dirty += {.Nodes} // content: attr(placeholder) reads it
@@ -727,9 +809,10 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc :
 	if i == live(ui, ui.open_dropdown) do close_dropdown(ui)
 	next := make([]string, len(options), ui.allocator) // before the old ones go: `options` may hold them
 	for o, k in options do next[k] = clone(o, ui.allocator)
-	for o in ui.nodes[i].options do delete(o, ui.allocator)
-	delete(ui.nodes[i].options, ui.allocator)
-	ui.nodes[i].options = next
+	x := make_ext(ui, i)
+	for o in x.options do delete(o, ui.allocator)
+	delete(x.options, ui.allocator)
+	x.options = next
 	lowest := -1 if kind == .Radio_Group else 0
 	if is_choice_group(kind) {
 		items := items_parent(ui, i)
@@ -753,7 +836,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc :
 	}
 	if len(next) == 0 {
 		// Nothing to choose: as built without options.
-		ui.nodes[i].selected = i32(lowest)
+		make_ext(ui, i).selected = i32(lowest)
 		if ui.nodes[i].text != "" do set_node_text(ui, i, "")
 	} else if is_choice_group(kind) {
 		set_choice(ui, i, clamp(selected, lowest, len(next) - 1)) // the chosen item's flag, the group's text
@@ -907,7 +990,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 		ui.nodes[i].classes = classes
 	}
 	ui.nodes[i].text = clone(desc.text, ui.allocator)
-	ui.nodes[i].placeholder = clone(desc.placeholder, ui.allocator)
+	if desc.placeholder != "" do make_ext(ui, i).placeholder = clone(desc.placeholder, ui.allocator)
 	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
 	ui.nodes[i].label = clone(desc.label, ui.allocator)
 	if desc.labelled_by != "" {
@@ -924,18 +1007,20 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {
 		options := make([]string, len(desc.options), ui.allocator)
 		for o, k in desc.options do options[k] = clone(o, ui.allocator)
-		ui.nodes[i].options = options
 		sel := clamp(desc.selected, -1 if desc.kind == .Radio_Group else 0, len(options) - 1)
-		ui.nodes[i].selected = i32(sel)
+		x := make_ext(ui, i)
+		x.options = options
+		x.selected = i32(sel)
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = clone(options[sel], ui.allocator) if sel >= 0 else ""
 	} else if desc.kind == .Radio_Group {
-		ui.nodes[i].selected = -1 // no options: none chosen
+		make_ext(ui, i).selected = -1 // no options: none chosen
 	}
 	if desc.kind == .Slider {
-		ui.nodes[i].range = {desc.min, max(desc.min, desc.max)}
-		ui.nodes[i].step = max(desc.step, 0)
-		ui.nodes[i].value = snap_value(ui, i, desc.value)
+		x := make_ext(ui, i)
+		x.range = {desc.min, max(desc.min, desc.max)}
+		x.step = max(desc.step, 0)
+		x.value = snap_value(ui, i, desc.value)
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
@@ -981,7 +1066,7 @@ link_child :: proc(ui: ^UI, parent, child, before: u32) {
 @(private)
 append_child :: proc(ui: ^UI, parent, child: u32) {
 	ui.tree_gen += 1
-	if after := ui.nodes[parent].gen_node[1]; after != 0 && after != child {
+	if after := node_ext(ui, parent).gen_node[1]; after != 0 && after != child {
 		prev := ui.nodes[after].prev_sibling
 		ui.nodes[child].parent = parent
 		ui.nodes[child].prev_sibling = prev
@@ -1091,17 +1176,13 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
 	delete(ui.nodes[i].id, ui.allocator)
 	delete(ui.nodes[i].text, ui.allocator)
-	delete(ui.nodes[i].placeholder, ui.allocator)
+	free_ext(ui, i)
 	delete(ui.nodes[i].tooltip, ui.allocator)
 	delete(ui.nodes[i].label, ui.allocator)
 	for c in ui.nodes[i].classes do delete(c, ui.allocator)
 	delete(ui.nodes[i].classes, ui.allocator)
-	for o in ui.nodes[i].options do delete(o, ui.allocator)
-	delete(ui.nodes[i].options, ui.allocator)
-	ui.nodes[i].options = nil
 	ui.nodes[i].id = ""
 	ui.nodes[i].text = ""
-	ui.nodes[i].placeholder = ""
 	ui.nodes[i].tooltip = ""
 	ui.nodes[i].label = ""
 	delete(ui.nodes[i].wrap_memo, ui.allocator)
@@ -1109,9 +1190,5 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].classes = nil
 	delete(pseudo_entries(ui, i), ui.allocator)
 	ui.nodes[i].pseudo, ui.nodes[i].pseudo_els = nil, {}
-	for &t in ui.nodes[i].gen_text {
-		delete(t, ui.allocator)
-		t = ""
-	}
-	ui.nodes[i].gen_inline, ui.nodes[i].gen_node = {}, {}
+	ui.nodes[i].bits -= {.Gen_Inline_Before, .Gen_Inline_After}
 }

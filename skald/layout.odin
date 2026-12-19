@@ -250,14 +250,15 @@ layout_check :: proc(ui: ^UI) {
 		wrap_width:                                         f32,
 		line_count:                                         u32,
 		flex_line:                                          u16,
-		clamped, out_below, height_definite:                bool,
+		bits:                                               Node_Bits, // Clamped, Out_Below, Height_Definite
 	}
 	snap :: proc(ui: ^UI, k: int) -> Kept {
 		n := &ui.nodes[k]
+		x := node_ext(ui, u32(k))
 		return {
 			n.rect, n.box, n.ink, n.fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
-			n.style.padding, n.style.margin, n.grid_area, n.grid_tracks, n.grid_repeats, n.grid_before, n.text_faces,
-			n.wrap_width, n.line_count, n.flex_line, n.clamped, n.out_below, n.height_definite,
+			n.style.padding, n.style.margin, n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
+			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite},
 		}
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -300,9 +301,9 @@ layout_check :: proc(ui: ^UI) {
 			check(&field, &was, &now, "grid_tracks", a.grid_tracks, b.grid_tracks)
 			check(&field, &was, &now, "grid_before", a.grid_before, b.grid_before)
 			check(&field, &was, &now, "grid_repeats", a.grid_repeats, b.grid_repeats)
-			check(&field, &was, &now, "height_definite", a.height_definite, b.height_definite)
+			check(&field, &was, &now, "height_definite", .Height_Definite in a.bits, .Height_Definite in b.bits)
 			check(&field, &was, &now, "flex_line", a.flex_line, b.flex_line)
-			check(&field, &was, &now, "out_below", a.out_below, b.out_below)
+			check(&field, &was, &now, "out_below", .Out_Below in a.bits, .Out_Below in b.bits)
 		case 1:
 			check(&field, &was, &now, "box", a.box, b.box)
 			check(&field, &was, &now, "rect", a.rect, b.rect)
@@ -314,7 +315,7 @@ layout_check :: proc(ui: ^UI) {
 			check(&field, &was, &now, "line_count", a.line_count, b.line_count)
 			check(&field, &was, &now, "text_size", a.text_size, b.text_size)
 			check(&field, &was, &now, "text_faces", a.text_faces, b.text_faces)
-			check(&field, &was, &now, "clamped", a.clamped, b.clamped)
+			check(&field, &was, &now, "clamped", .Clamped in a.bits, .Clamped in b.bits)
 			if field == "" && first[k] >= 0 && held(ui, k) {
 				for l, j in node_lines(ui, u32(k)) {
 					if l != lines[first[k] + j] {
@@ -420,7 +421,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		// their padding and borders, which paint past the line box on its
 		// block sides.
 		for e, k in ([2]css.Pseudo_Element{.Before, .After}) {
-			if !n.gen_inline[k] do continue
+			if !gen_inline(ui, i, k) do continue
 			p := pseudo_entry(ui, i, e)
 			if p == nil do continue
 			ps := &p.style
@@ -701,9 +702,9 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		out := false
 		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
-			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || ui.nodes[c].out_below)
+			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
 		}
-		ui.nodes[i].out_below = out
+		set_bit(ui, i, .Out_Below, out)
 	}
 	return size
 }
@@ -744,13 +745,13 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	switch s.height.unit {
 	case .Auto:
 	case .Percent:
-		return ui.nodes[p].height_definite
+		return .Height_Definite in ui.nodes[p].bits
 	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax:
 		return true
 	}
 	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false
 	ps := &ui.nodes[p].style
-	if !is_grid(ui, p) && main_axis(ps) == 1 do return ui.nodes[p].height_definite
+	if !is_grid(ui, p) && main_axis(ps) == 1 do return .Height_Definite in ui.nodes[p].bits
 	align := s.align_self if s.align_self != .Auto else ps.align_items
 	top, bottom := margin_autos(s, 1)
 	return align == .Stretch && !top && !bottom
@@ -821,7 +822,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		if kind == .Dropdown {
 			// As wide as its widest option, so choosing one does not move things.
 			w: f32
-			for o in ui.nodes[i].options {
+			for o in node_ext(ui, i).options {
 				ow, _ := text_widths(ui, o, s)
 				w = max(w, ow)
 			}
@@ -893,8 +894,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	turned := false
 	if axis == 1 {
 		d := laid_out_definite(ui, i)
-		turned = d != ui.nodes[i].height_definite
-		ui.nodes[i].height_definite = d
+		turned = d != (.Height_Definite in ui.nodes[i].bits)
+		set_bit(ui, i, .Height_Definite, d)
 	}
 	// The children's spans as the last layout left them, to tell which
 	// this one moves.
@@ -977,7 +978,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		if axis == 0 && (z != was[1] || has_pct_edges(&ui.nodes[c].style)) do lay_add(ui, c, {.Width})
 		f := lay_flags(ui, c)
 		cforce := force || moved || f & {.Self, .Style} != {}
-		if moved || f != {} || restyled || turned || (cforce && ui.nodes[c].out_below) || has_pct_edges(&ui.nodes[c].style) {
+		if moved || f != {} || restyled || turned || (cforce && .Out_Below in ui.nodes[c].bits) || has_pct_edges(&ui.nodes[c].style) {
 			arrange(ui, c, axis, cforce)
 		}
 	}

@@ -241,7 +241,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	case n.label != "":            a.name = n.label
 	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
 	case i == ui.root:             a.name = ui.config.title if ui.config.title != "" || !window_is_open(ui) else "Skald" // as the window shows it
-	case is_field(n.kind):         a.name = n.placeholder // the hint, without a label
+	case is_field(n.kind):         a.name = node_ext(ui, i).placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  a.name = a11y_shown_text(ui, i) // as a button's: its content's text
 	// The tab list is what assistive technology moves through: the tabs'
 	// label (`tabs(label = ...)`, set_label on the tabs) names it.
@@ -266,15 +266,16 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		a.states += {.Expandable}
 		if live(ui, ui.open_dropdown) == i do a.states += {.Expanded}
 	case .Slider:
+		x := node_ext(ui, i)
 		a.value = n.text
-		a.range = {n.value, n.range[0], n.range[1]}
-		a.step = n.step
+		a.range = {x.value, x.range[0], x.range[1]}
+		a.step = x.step
 	case .Option:
 		if n.action.type == Dropdown_Choice {
 			dd := ui.nodes[n.parent].parent
 			// What an open popup's user is on is its keyboard highlight (Up and
 			// Down move it; the combo box has the choice until Enter makes it).
-			at := int(ui.nodes[dd].selected)
+			at := int(node_ext(ui, dd).selected)
 			if live(ui, ui.open_dropdown) == dd do at = ui.dropdown_highlight
 			if int(n.action.value) == at do a.states += {.Selected}
 		}
@@ -435,9 +436,9 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 		ui.dirty += {.Nodes, .Layout, .Paint}
 		return true
 	case .Increment, .Decrement:
-		n := &ui.nodes[i]
-		step := n.step if n.step > 0 else (n.range[1] - n.range[0]) / 100
-		slide_to(ui, i, n.value + (step if action == .Increment else -step))
+		x := node_ext(ui, i)
+		step := x.step if x.step > 0 else (x.range[1] - x.range[0]) / 100
+		slide_to(ui, i, x.value + (step if action == .Increment else -step))
 		return true
 	}
 	return false

@@ -16,7 +16,7 @@ import "core:strconv"
 
 // The slider's value.
 slider_value :: proc(ui: ^UI, node: Node, loc := #caller_location) -> f64 {
-	return ui.nodes[index_of(ui, node, loc)].value
+	return node_ext(ui, index_of(ui, node, loc)).value
 }
 
 // Sets the value, snapped to the step and the range (no Change event: the
@@ -33,9 +33,9 @@ set_slider_range :: proc(ui: ^UI, node: Node, min, max: f64, loc := #caller_loca
 	i := index_of(ui, node, loc)
 	assert(ui.nodes[i].kind == .Slider, "skald: set_slider_range needs a slider", loc)
 	r := [2]f64{min, min if max < min else max}
-	if r == ui.nodes[i].range do return
-	ui.nodes[i].range = r
-	set_value(ui, i, snap_value(ui, i, ui.nodes[i].value))
+	if r == node_ext(ui, i).range do return
+	make_ext(ui, i).range = r
+	set_value(ui, i, snap_value(ui, i, node_ext(ui, i).value))
 	if text := format_value(ui, i, context.temp_allocator); text != ui.nodes[i].text {
 		// The new minimum can change the decimals of an unchanged value.
 		delete(ui.nodes[i].text, ui.allocator)
@@ -46,14 +46,14 @@ set_slider_range :: proc(ui: ^UI, node: Node, min, max: f64, loc := #caller_loca
 
 // The slider's range.
 slider_range :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (min, max: f64) {
-	r := ui.nodes[index_of(ui, node, loc)].range
+	r := node_ext(ui, index_of(ui, node, loc)).range
 	return r[0], r[1]
 }
 
 @(private)
 set_value :: proc(ui: ^UI, i: u32, v: f64) {
-	if v == ui.nodes[i].value do return
-	ui.nodes[i].value = v
+	if v == node_ext(ui, i).value do return
+	make_ext(ui, i).value = v
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	ui.dirty += {.Paint}
@@ -65,7 +65,7 @@ set_value :: proc(ui: ^UI, i: u32, v: f64) {
 slide_to :: proc(ui: ^UI, i: u32, v: f64) {
 	if .Disabled in ui.nodes[i].flags do return
 	next := snap_value(ui, i, v)
-	if next == ui.nodes[i].value do return
+	if next == node_ext(ui, i).value do return
 	set_value(ui, i, next)
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
@@ -75,9 +75,9 @@ slide_to :: proc(ui: ^UI, i: u32, v: f64) {
 // decimals the step and the minimum need.
 @(private)
 snap_value :: proc(ui: ^UI, i: u32, v: f64) -> f64 {
-	lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
+	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
 	x := clamp(v, lo, hi)
-	step := ui.nodes[i].step
+	step := node_ext(ui, i).step
 	if step <= 0 do return x
 	p := math.pow(10, f64(value_decimals(ui, i)))
 	k := math.round((x - lo) / step)
@@ -92,7 +92,7 @@ snap_value :: proc(ui: ^UI, i: u32, v: f64) -> f64 {
 // at: those of the step and of the minimum, which the grid starts from.
 @(private)
 value_decimals :: proc(ui: ^UI, i: u32) -> int {
-	return max(step_decimals(ui.nodes[i].step), step_decimals(ui.nodes[i].range[0]))
+	return max(step_decimals(node_ext(ui, i).step), step_decimals(node_ext(ui, i).range[0]))
 }
 
 // Decimals a step needs: 0 for 1 or 5, 1 for 0.5, 2 for 0.25 (at most 9).
@@ -111,9 +111,9 @@ step_decimals :: proc(step: f64) -> int {
 
 @(private)
 format_value :: proc(ui: ^UI, i: u32, allocator := context.allocator) -> string {
-	v := ui.nodes[i].value
+	v := node_ext(ui, i).value
 	if v == 0 do v = 0 // no "-0"
-	if ui.nodes[i].step > 0 do return fmt.aprintf("%.*f", value_decimals(ui, i), v, allocator = allocator)
+	if node_ext(ui, i).step > 0 do return fmt.aprintf("%.*f", value_decimals(ui, i), v, allocator = allocator)
 	buf: [64]byte
 	return clone(float_text(buf[:], v), allocator)
 }
@@ -136,8 +136,8 @@ thumb_size :: proc(ui: ^UI, i: u32) -> f32 {
 thumb_x :: proc(ui: ^UI, i: u32) -> f32 {
 	c := input_content(ui, i)
 	d := thumb_size(ui, i)
-	lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
-	t := f32((ui.nodes[i].value - lo) / (hi - lo)) if hi > lo else 0
+	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
+	t := f32((node_ext(ui, i).value - lo) / (hi - lo)) if hi > lo else 0
 	return c.x + d / 2 + t * max(c.w - d, 0)
 }
 
@@ -149,7 +149,7 @@ slider_value_at :: proc(ui: ^UI, i: u32, x: f32) -> f64 {
 	room := c.w - d
 	t: f32 = 0
 	if room > 0 do t = clamp((x - c.x - d / 2) / room, 0, 1)
-	lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
+	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
 	return lo + f64(t) * (hi - lo)
 }
 
@@ -168,10 +168,10 @@ slider_press :: proc(ui: ^UI, i: u32, x: f32) {
 @(private)
 slider_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	if mods != {} || .Disabled in ui.nodes[i].flags do return false
-	lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
-	unit := ui.nodes[i].step if ui.nodes[i].step > 0 else (hi - lo) / 100
+	lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
+	unit := node_ext(ui, i).step if node_ext(ui, i).step > 0 else (hi - lo) / 100
 	page := max(unit, (hi - lo) / 10)
-	v := ui.nodes[i].value
+	v := node_ext(ui, i).value
 	#partial switch key {
 	case .Left, .Down:   v -= unit
 	case .Right, .Up:    v += unit
@@ -208,7 +208,7 @@ paint_slider :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyn
 // Snapshot detail of a slider: its range and step.
 @(private)
 slider_info :: proc(ui: ^UI, i: u32, allocator := context.allocator) -> string {
-	n := &ui.nodes[i]
+	x := node_ext(ui, i)
 	buf: [3][64]byte
-	return fmt.aprintf("min=%s max=%s step=%s", float_text(buf[0][:], n.range[0]), float_text(buf[1][:], n.range[1]), float_text(buf[2][:], n.step), allocator = allocator)
+	return fmt.aprintf("min=%s max=%s step=%s", float_text(buf[0][:], x.range[0]), float_text(buf[1][:], x.range[1]), float_text(buf[2][:], x.step), allocator = allocator)
 }

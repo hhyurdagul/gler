@@ -140,7 +140,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 		kind = ui.nodes[i].kind,
 		classes = classes,
 		text = strings.clone(value, allocator),
-		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
+		placeholder = strings.clone(node_ext(ui, i).placeholder, allocator),
 		tooltip = strings.clone(ui.nodes[i].tooltip, allocator),
 		states = states,
 		action = strings.clone(ui.nodes[i].action.name, allocator),

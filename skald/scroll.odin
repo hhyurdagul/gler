@@ -539,11 +539,11 @@ scroll_textarea_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32
 	d := delta[axis] * sign
 	line_h := node_line_height(ui, i)
 	limit := max(0, f32(max(ui.nodes[i].line_count, 1)) * line_h - input_content(ui, i).h)
-	old := ui.nodes[i].text_scroll.y
-	ui.nodes[i].text_scroll.y = clamp(old + d, 0, limit)
-	if ui.nodes[i].text_scroll.y == old do return
+	old := node_ext(ui, i).text_scroll.y
+	set_text_scroll(ui, i, 1, clamp(old + d, 0, limit))
+	if node_ext(ui, i).text_scroll.y == old do return
 	ui.dirty += {.Paint}
-	taken[axis] = (ui.nodes[i].text_scroll.y - old) * sign
+	taken[axis] = (node_ext(ui, i).text_scroll.y - old) * sign
 	return
 }
 

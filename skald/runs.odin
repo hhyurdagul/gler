@@ -62,8 +62,7 @@ run_style :: proc(ui: ^UI, r: Text_Run) -> ^Style {
 
 @(private)
 has_runs :: #force_inline proc(ui: ^UI, i: u32) -> bool {
-	g := ui.nodes[i].gen_inline
-	return g[0] || g[1] || has_spans(ui, i)
+	return ui.nodes[i].bits & {.Gen_Inline_Before, .Gen_Inline_After} != {} || has_spans(ui, i)
 }
 
 // Whether text node `i` holds spans (its children; a text node without
@@ -90,7 +89,7 @@ text_owner :: proc(ui: ^UI, i: u32) -> u32 {
 // Where the node's content starts in its displayed text.
 @(private)
 gen_shift :: proc(ui: ^UI, i: u32) -> int {
-	return len(ui.nodes[i].gen_text[0]) if ui.nodes[i].gen_inline[0] else 0
+	return len(node_ext(ui, i).gen_text[0]) if gen_inline(ui, i, 0) else 0
 }
 
 // A span's computed style without what does not apply to an inline box:
@@ -126,13 +125,14 @@ content_text :: proc(ui: ^UI, i: u32) -> string {
 @(private)
 run_text :: proc(ui: ^UI, i: u32, own: string) -> string {
 	n := &ui.nodes[i]
+	gen := node_ext(ui, i).gen_text
 	b := strings.builder_make(context.temp_allocator)
-	if n.gen_inline[0] do strings.write_string(&b, transform_text(n.gen_text[0], pseudo_entry(ui, i, .Before).style.text_transform))
+	if gen_inline(ui, i, 0) do strings.write_string(&b, transform_text(gen[0], pseudo_entry(ui, i, .Before).style.text_transform))
 	strings.write_string(&b, own)
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if span_shown(ui, c) do strings.write_string(&b, transform_text(ui.nodes[c].text, ui.nodes[c].style.text_transform))
 	}
-	if n.gen_inline[1] do strings.write_string(&b, transform_text(n.gen_text[1], pseudo_entry(ui, i, .After).style.text_transform))
+	if gen_inline(ui, i, 1) do strings.write_string(&b, transform_text(gen[1], pseudo_entry(ui, i, .After).style.text_transform))
 	return strings.to_string(b)
 }
 
@@ -155,8 +155,9 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 		return r
 	}
 	out := make([dynamic]Text_Run, 0, 3, context.temp_allocator)
-	at := len(n.gen_text[0]) if n.gen_inline[0] else 0
-	if n.gen_inline[0] do append(&out, box(ui, 0, at, i, .Before, start, end))
+	gen := node_ext(ui, i).gen_text
+	at := len(gen[0]) if gen_inline(ui, i, 0) else 0
+	if gen_inline(ui, i, 0) do append(&out, box(ui, 0, at, i, .Before, start, end))
 	spans := has_spans(ui, i)
 	if !spans || n.text != "" {
 		append(&out, Text_Run{start = at, end = at + len(n.text), face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own})
@@ -167,7 +168,7 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 		append(&out, box(ui, at, at + len(ui.nodes[c].text), c, .Span, start, end))
 		at += len(ui.nodes[c].text)
 	}
-	if n.gen_inline[1] do append(&out, box(ui, at, at + len(n.gen_text[1]), i, .After, start, end))
+	if gen_inline(ui, i, 1) do append(&out, box(ui, at, at + len(gen[1]), i, .After, start, end))
 	return out[:]
 }
 

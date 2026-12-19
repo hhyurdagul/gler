@@ -440,6 +440,14 @@ animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Directio
 	return directed(local, iter, dir), true, false
 }
 
+// Notes the properties node `i`'s animations set (Node_Ext.animated): a
+// node without a Node_Ext gets one only when they set some.
+@(private = "file")
+set_animated :: proc(ui: ^UI, i: u32, set: Prop_Set) {
+	if set == {} && ui.nodes[i].ext == 0 do return
+	make_ext(ui, i).animated = set
+}
+
 // Advances node `i`'s animations at the clock and writes their values into
 // `s` (its style with transitions applied); `parent` resolves `inherit`.
 // `hidden`: `display: none` hides the node (itself or an ancestor), which
@@ -447,7 +455,7 @@ animation_progress :: proc(t: f64, duration: f32, count: f32, dir: Anim_Directio
 @(private)
 animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool) {
 	if s.animation_name == 0 && ui.nodes[i].animations == 0 {
-		ui.nodes[i].animated = {}
+		set_animated(ui, i, {})
 		return
 	}
 	names := anim_names(ui, s.animation_name)
@@ -458,7 +466,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		if hidden || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
 	}
 	if hidden {
-		ui.nodes[i].animated = {}
+		set_animated(ui, i, {})
 		return
 	}
 	now := clock_ms(ui)
@@ -503,7 +511,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		}
 		if active do apply_keyframes(ui, i, s, parent, kf, progress, list_at(anim_timings(ui, s.animation_timing), slot), &animated)
 	}
-	ui.nodes[i].animated = animated
+	set_animated(ui, i, animated)
 	for p in ([]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}) do if prop_has(animated, p) {
 		decorations_in_effect(ui, s, parent)
 		break

@@ -463,7 +463,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 			ok = f != 0 && is_ancestor_or_self(ui, i, f)
 		case .Disabled:          ok = .Disabled in flags
 		case .Enabled:           ok = is_operable(ui, i) && .Disabled not_in flags
-		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
+		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && node_ext(ui, i).placeholder != ""
 		case .Checked:           ok = .Checked in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
 			if ui.nodes[i].parent == 0 do return false
@@ -1207,7 +1207,7 @@ current_colors_follow :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 	n := &ui.nodes[i]
 	if n.transitions == 0 && n.animations == 0 do return
 	moving :: proc(ui: ^UI, i: u32, p: Prop) -> bool {
-		return prop_has(ui.nodes[i].animated, p) || find_transition(ui, i, p) >= 0
+		return prop_has(node_ext(ui, i).animated, p) || find_transition(ui, i, p) >= 0
 	}
 	if !moving(ui, i, .Color) do return
 	for p, k in BORDER_COLOR_PROPS do if Current_Color(k) in s.current_colors && !moving(ui, i, p) do s.border_colors[k] = s.color

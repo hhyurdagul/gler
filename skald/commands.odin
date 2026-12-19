@@ -468,7 +468,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if !focusable(ui, i) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, i)), false
 		v, ok := parse_finite(args[1])
 		if !ok do return failed("slide: %q is not a number", args[1]), false
-		lo, hi := ui.nodes[i].range[0], ui.nodes[i].range[1]
+		lo, hi := node_ext(ui, i).range[0], node_ext(ui, i).range[1]
 		if v < lo || v > hi do return failed("%s goes from %v to %v; %v is outside", node_key(ui, i), lo, hi, v), false
 		begin_pending(ui, origin, "slid")
 		focus(ui, node)

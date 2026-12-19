@@ -771,7 +771,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 
 	text, caret := display_text(ui, i)
 	focused := i == live(ui, ui.focused)
-	x0 := content.x + (input_shift(ui, i, text) - ui.nodes[i].text_scroll.x) * scale
+	x0 := content.x + (input_shift(ui, i, text) - node_ext(ui, i).text_scroll.x) * scale
 	x_at :: proc(ui: ^UI, i: u32, text: string, offset: int, x0, scale: f32) -> f32 {
 		return x0 + input_text_x(ui, i, text, offset) * scale
 	}
@@ -791,7 +791,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	}
 
 	if text == "" {
-		if ui.nodes[i].placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
+		if node_ext(ui, i).placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
 	} else if s.color[3] > 0 || s.text_shadows != 0 {
 		run := style_run(ui, face_index, s)
 		decos := text_decorations(ui, i, s)
@@ -842,7 +842,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	if text != "" {
 		paint_text(ui, i, s, opacity, scale, out)
 		if selecting do paint_selected_text(ui, i, s, opacity, scale, out, ps)
-	} else if ui.nodes[i].placeholder != "" {
+	} else if node_ext(ui, i).placeholder != "" {
 		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, node_line_height(ui, i) * scale, opacity, scale, out)
 	}
 	if !focused do return
@@ -1014,7 +1014,7 @@ paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale
 	size := ts.font_size * scale
 	font_scale := face.em_scale * size
 	baseline := line_baseline(ui, face, nil, size, top, lh)
-	text := ui.nodes[i].placeholder
+	text := node_ext(ui, i).placeholder
 	run := style_run(ui, face_index, ts)
 	decos := text_decorations(ui, i, ts)
 	x1 := x + line_width(ui, face, font_scale, text, run.opts)
@@ -1049,7 +1049,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
 	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
-	clamped := ui.nodes[i].clamped
+	clamped := .Clamped in ui.nodes[i].bits
 	c := input_content(ui, i)
 	off := label_offset(ui, i)
 	left, room := c.x + label_shift(ui, i), c.w - off

@@ -28,7 +28,7 @@ POPUP_GAP :: 4 // px between a dropdown and its popup
 // Index of the current option of a dropdown, radio group or tabs (-1: a
 // radio group with none chosen).
 selected_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
-	return int(ui.nodes[index_of(ui, node, loc)].selected)
+	return int(node_ext(ui, index_of(ui, node, loc)).selected)
 }
 
 // Makes option `index` of a dropdown, radio group or tabs current (-1 clears
@@ -38,7 +38,7 @@ set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
 	kind := ui.nodes[i].kind
 	assert(kind == .Dropdown || is_choice_group(kind), "skald: set_selected takes a dropdown, a radio group or tabs", loc)
 	lowest := -1 if kind == .Radio_Group else 0
-	if index < lowest || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
+	if index < lowest || index >= len(node_ext(ui, i).options) || int(node_ext(ui, i).selected) == index do return
 	if is_choice_group(kind) {
 		set_choice(ui, i, index)
 	} else {
@@ -48,10 +48,10 @@ set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
 
 @(private)
 set_option :: proc(ui: ^UI, i: u32, index: int) {
-	ui.nodes[i].selected = i32(index)
+	make_ext(ui, i).selected = i32(index)
 	was_empty := ui.nodes[i].text == ""
 	delete(ui.nodes[i].text, ui.allocator)
-	ui.nodes[i].text = clone(ui.nodes[i].options[index], ui.allocator)
+	ui.nodes[i].text = clone(node_ext(ui, i).options[index], ui.allocator)
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
 	// Its text is what it shows: :empty follows it, as with set_text.
@@ -63,18 +63,18 @@ set_option :: proc(ui: ^UI, i: u32, index: int) {
 @(private)
 choose_option :: proc(ui: ^UI, i: u32, index: int) {
 	close_dropdown(ui)
-	if index < 0 || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
+	if index < 0 || index >= len(node_ext(ui, i).options) || int(node_ext(ui, i).selected) == index do return
 	set_option(ui, i, index)
 	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 @(private)
 open_dropdown :: proc(ui: ^UI, i: u32) {
-	if live(ui, ui.open_dropdown) == i || .Disabled in ui.nodes[i].flags || len(ui.nodes[i].options) == 0 do return
+	if live(ui, ui.open_dropdown) == i || .Disabled in ui.nodes[i].flags || len(node_ext(ui, i).options) == 0 do return
 	close_dropdown(ui)
-	options := ui.nodes[i].options
+	options := node_ext(ui, i).options
 	items := make([]Desc, len(options), context.temp_allocator)
-	sel := int(ui.nodes[i].selected)
+	sel := int(node_ext(ui, i).selected)
 	for o, k in options {
 		class := "selected highlight" if k == sel else ""
 		items[k] = Desc{kind = .Option, class = class, text = o, action = Action{type = Dropdown_Choice, value = i64(k), name = "choose"}}
@@ -103,7 +103,7 @@ close_dropdown :: proc(ui: ^UI) {
 @(private)
 highlight_option :: proc(ui: ^UI, to: int) {
 	i := live(ui, ui.open_dropdown)
-	n := len(ui.nodes[i].options)
+	n := len(node_ext(ui, i).options)
 	if n == 0 do return
 	k := clamp(to, 0, n - 1)
 	popup := ui.nodes[i].first_child
@@ -128,14 +128,14 @@ in_popup :: proc(ui: ^UI, n: u32) -> bool {
 @(private)
 dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	if .Disabled in ui.nodes[i].flags do return false
-	n := len(ui.nodes[i].options)
+	n := len(node_ext(ui, i).options)
 	if live(ui, ui.open_dropdown) == i {
 		// Tab (with or without Shift) closes it and moves focus as usual; the
 		// other keys act without modifiers only (type-ahead letters also
 		// with Shift).
 		if key == .Tab && mods - {.Shift} == {} do close_dropdown(ui)
 		if c, ok := typeahead_char(key, mods); ok {
-			if k := typeahead_find(ui, ui.nodes[i].options, ui.dropdown_highlight, c); k >= 0 do highlight_option(ui, k)
+			if k := typeahead_find(ui, node_ext(ui, i).options, ui.dropdown_highlight, c); k >= 0 do highlight_option(ui, k)
 			return true
 		}
 		if mods != {} do return false
@@ -160,7 +160,7 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		return false
 	}
 	if c, ok := typeahead_char(key, mods); ok {
-		if k := typeahead_find(ui, ui.nodes[i].options, int(ui.nodes[i].selected), c); k >= 0 do choose_option(ui, i, k)
+		if k := typeahead_find(ui, node_ext(ui, i).options, int(node_ext(ui, i).selected), c); k >= 0 do choose_option(ui, i, k)
 		return true
 	}
 	if mods != {} && !(mods == {.Alt} && key == .Down) do return false
@@ -172,11 +172,11 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		if mods == {.Alt} {
 			open_dropdown(ui, i)
 		} else {
-			choose_option(ui, i, int(ui.nodes[i].selected) + 1)
+			choose_option(ui, i, int(node_ext(ui, i).selected) + 1)
 		}
 		return true
 	case .Up:
-		choose_option(ui, i, int(ui.nodes[i].selected) - 1)
+		choose_option(ui, i, int(node_ext(ui, i).selected) - 1)
 		return true
 	case .Home, .End:
 		choose_option(ui, i, 0 if key == .Home else n - 1)
@@ -254,6 +254,6 @@ paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dy
 // `choose SEL TEXT`: the option whose text is TEXT.
 @(private)
 option_index :: proc(ui: ^UI, i: u32, text: string) -> (int, string) {
-	for o, k in ui.nodes[i].options do if o == text do return k, ""
-	return -1, fmt.tprintf("%s has no option %q (options: %q)", node_key(ui, i), text, ui.nodes[i].options)
+	for o, k in node_ext(ui, i).options do if o == text do return k, ""
+	return -1, fmt.tprintf("%s has no option %q (options: %q)", node_key(ui, i), text, node_ext(ui, i).options)
 }

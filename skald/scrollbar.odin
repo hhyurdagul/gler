@@ -36,7 +36,7 @@ scroll_state :: proc(ui: ^UI, i: u32, axis: int) -> (offset, limit, view: f32, b
 		line_h := node_line_height(ui, i)
 		c := input_content(ui, i) // logical: c.h runs along the block axis
 		limit = max(0, f32(max(n.line_count, 1)) * line_h - c.h)
-		return n.text_scroll.y, limit, c.h, padding_box(ui, i), limit > 0
+		return node_ext(ui, i).text_scroll.y, limit, c.h, padding_box(ui, i), limit > 0
 	}
 	o := n.style.overflow[axis]
 	if o != .Auto && o != .Scroll do return
@@ -51,8 +51,8 @@ set_scroll_offset :: proc(ui: ^UI, i: u32, axis: int, offset: f32) {
 	_, limit, _, _, _ := scroll_state(ui, i, axis)
 	v := clamp(offset, 0, limit)
 	if ui.nodes[i].kind == .Textarea {
-		if v == ui.nodes[i].text_scroll.y do return
-		ui.nodes[i].text_scroll.y = v
+		if v == node_ext(ui, i).text_scroll.y do return
+		set_text_scroll(ui, i, 1, v)
 		ui.dirty += {.Paint}
 		return
 	}

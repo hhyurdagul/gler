@@ -90,6 +90,8 @@ UI :: struct {
 	free_list:    [dynamic]u32,
 	ids:          map[string]u32,
 	root:         u32,
+	exts:         [dynamic]Node_Ext, // what only some nodes have (Node_Data.ext); 0 is the zero one, never written
+	ext_free:     [dynamic]u32,
 
 	sheets:       [dynamic]Sheet,
 	var_errors:   [dynamic]Style_Error, // errors found while resolving var(); cleared when sheets change
@@ -347,6 +349,9 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	pools_init(ui)
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
+	ui.exts = make([dynamic]Node_Ext)
+	append(&ui.exts, Node_Ext{}) // the zero one, for nodes without
+	ui.ext_free = make([dynamic]u32)
 	ui.root = alloc_node(ui, .Root)
 
 	mark := time.tick_now()
@@ -445,6 +450,8 @@ destroy :: proc(ui: ^UI) {
 	walk_caches_destroy(ui)
 	delete(ui.nodes)
 	delete(ui.free_list)
+	delete(ui.exts)
+	delete(ui.ext_free)
 	delete(ui.ids)
 	delete(ui.sheets)
 	delete(ui.var_errors)

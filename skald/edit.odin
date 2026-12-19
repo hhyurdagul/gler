@@ -320,7 +320,7 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 		line.y, line.h = l.y, line_h
 		x = line_x(ui, i, text, l, caret)
 	} else {
-		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - ui.nodes[i].text_scroll.x
+		x = line.x + input_shift(ui, i, text) + input_text_x(ui, i, text, caret) - node_ext(ui, i).text_scroll.x
 	}
 	m := full_xf(ui, i, 1)
 	if f, vertical := frame_of(ui, i, 1); vertical {
@@ -798,7 +798,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 	text := field_text(ui, i)
 	at: int
 	if ui.nodes[i].kind == .Input {
-		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + ui.nodes[i].text_scroll.x)
+		at = nearest_offset(ui, i, text, pos.x - input_content(ui, i).x - input_shift(ui, i, text) + node_ext(ui, i).text_scroll.x)
 	} else {
 		lines, line_h := text_lines(ui, i)
 		// The lines are from the last layout; the text may have changed since
@@ -881,20 +881,20 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		fs := &ui.nodes[i].style
 		face := &ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
-		s := ui.nodes[i].text_scroll.x
+		s := node_ext(ui, i).text_scroll.x
 		if i == live(ui, ui.focused) {
 			cx := input_text_x(ui, i, text, caret)
 			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
 			if cx - s < 0 do s = cx
 		}
-		ui.nodes[i].text_scroll.x = clamp(s, 0, max(0, total - content.w + 1))
+		set_text_scroll(ui, i, 0, clamp(s, 0, max(0, total - content.w + 1)))
 		return
 	}
 	// Textarea: vertical. Follow the caret only when it moved or the text
 	// changed, so the wheel can scroll it away.
 	line_h := node_line_height(ui, i)
 	total := f32(max(ui.nodes[i].line_count, 1)) * line_h
-	s := ui.nodes[i].text_scroll.y
+	s := node_ext(ui, i).text_scroll.y
 	if i == live(ui, ui.focused) {
 		lines := node_lines(ui, i)
 		k := 0
@@ -909,7 +909,15 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 			if top + line_h > s + content.h do s = top + line_h - content.h
 		}
 	}
-	ui.nodes[i].text_scroll.y = clamp(s, 0, max(0, total - content.h))
+	set_text_scroll(ui, i, 1, clamp(s, 0, max(0, total - content.h)))
+}
+
+// Scrolls field `i`'s text to `v` along `axis` (Node_Ext.text_scroll): a
+// field that stays at 0 gets no Node_Ext for it.
+@(private)
+set_text_scroll :: proc(ui: ^UI, i: u32, axis: int, v: f32) {
+	if node_ext(ui, i).text_scroll[axis] == v do return
+	make_ext(ui, i).text_scroll[axis] = v
 }
 
 // --- visual caret moves ---------------------------------------------------------

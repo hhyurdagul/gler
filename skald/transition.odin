@@ -787,9 +787,10 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	}
 	old := n.style
 	now := clock_ms(ui)
+	animated := node_ext(ui, i).animated
 	for p in ANIMATABLE {
 		// An animation drives it: no transition (it would fight the animation).
-		if prop_has(n.animated, p) {
+		if prop_has(animated, p) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
