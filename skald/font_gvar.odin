@@ -236,11 +236,26 @@ gvar_point_count :: proc(g: ^Gvar, glyph: int) -> (n: int, ok: bool) {
 	return n, true
 }
 
-// The advance phantom point's delta minus the origin phantom point's, for a
-// glyph with `n` points before them.
+// Glyph `glyph`'s vertical advance delta at `coords` in font units: its top
+// origin phantom point's y delta minus its bottom one's (0 when the glyph
+// does not parse).
 @(private)
-gvar_phantom :: proc(g: ^Gvar, glyph: int, coords: []f32, n: int) -> (delta: f32, ok: bool) {
+gvar_v_advance_delta :: proc(g: ^Gvar, glyph: int, coords: []f32) -> f32 {
+	n, ok := gvar_point_count(g, glyph)
+	if !ok {
+		return 0
+	}
+	delta, delta_ok := gvar_phantom(g, glyph, coords, n, vertical = true)
+	return delta if delta_ok else 0
+}
+
+// The advance phantom point's x delta minus the origin phantom point's, for
+// a glyph with `n` points before them; `vertical`: the top origin phantom
+// point's (n + 2) y delta minus the bottom one's (n + 3).
+@(private)
+gvar_phantom :: proc(g: ^Gvar, glyph: int, coords: []f32, n: int, vertical := false) -> (delta: f32, ok: bool) {
 	e := gvar_entry(g, glyph) or_return
+	first := n + 2 if vertical else n
 	for e.count > 0 {
 		t := gvar_next(g, &e, coords) or_return
 		if t.scalar == 0 {
@@ -251,20 +266,26 @@ gvar_phantom :: proc(g: ^Gvar, glyph: int, coords: []f32, n: int) -> (delta: f32
 			b = t.deltas,
 		}
 		count := p.count if p.count > 0 else n + 4
-		left, right: f32
-		for i in 0 ..< count {
-			pt := i
-			if p.count > 0 {
-				pt = gvar_point(&p) or_return
-			}
-			v := gvar_delta(&d) or_return
-			if pt == n {
-				left = v
-			} else if pt == n + 1 {
-				right = v
+		a, b: f32
+		// The y deltas follow all the x deltas, for the same points.
+		for pass in 0 ..= int(vertical) {
+			q := p
+			for i in 0 ..< count {
+				pt := i
+				if p.count > 0 {
+					pt = gvar_point(&q) or_return
+				}
+				v := gvar_delta(&d) or_return
+				if pass == int(vertical) {
+					if pt == first {
+						a = v
+					} else if pt == first + 1 {
+						b = v
+					}
+				}
 			}
 		}
-		delta += t.scalar * (right - left)
+		delta += t.scalar * (a - b if vertical else b - a)
 	}
 	return delta, true
 }

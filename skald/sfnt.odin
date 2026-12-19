@@ -439,7 +439,7 @@ face_advance :: proc(face: ^Font_Face, g: int) -> int {
 face_h_advance :: proc(face: ^Font_Face, g: int) -> f32 {
 	if face.kind == .Variable do return gvar_advance(&face.gvar, g, face.coords)
 	advance := f32(face_advance(face, g))
-	if face.hvar != nil do advance += hvar_advance_delta(face.hvar, g, face.coords)
+	if face.hvar != nil do advance += advance_var_delta(face.hvar, g, face.coords)
 	return advance
 }
 

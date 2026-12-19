@@ -1013,18 +1013,19 @@ cff2_arith :: proc(r: ^Cff2_Run, op: int) -> bool {
 	return true
 }
 
-// Glyph `glyph`'s advance-width delta at `coords` from an 'HVAR' table (its
-// ItemVariationStore and advance-width DeltaSetIndexMap), in font units; 0 for
-// anything the table does not say or says outside itself. CFF2 outlines have
-// no phantom points to carry it, as 'glyf' has in 'gvar' (face_h_advance).
+// Glyph `glyph`'s advance delta at `coords` from an 'HVAR' or 'VVAR' table
+// (the same header: an ItemVariationStore, then the advance width's or
+// height's DeltaSetIndexMap), in font units; 0 for anything the table does
+// not say or says outside itself. CFF2 outlines have no phantom points to
+// carry it, as 'glyf' has in 'gvar' (face_h_advance, vertical_advance).
 @(private)
-hvar_advance_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> f32 {
-	delta, ok := hvar_delta(hvar, glyph, coords)
+advance_var_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> f32 {
+	delta, ok := advance_var_delta_checked(hvar, glyph, coords)
 	return delta if ok else 0
 }
 
 @(private)
-hvar_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> (delta: f32, ok: bool) {
+advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (delta: f32, ok: bool) {
 	store_at := cff2_read(hvar, 4, 4) or_return
 	map_at := cff2_read(hvar, 8, 4) or_return
 	if store_at == 0 || store_at >= len(hvar) || glyph < 0 do return

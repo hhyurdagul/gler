@@ -22,6 +22,12 @@ import raster "../skald/raster"
 // At 100 px (0.1 px per unit): default 50×70 px, advance 60; wght 900: 50×90,
 // advance 70; wght 650 → avar 0.25: 50×75, advance 62.5; wdth 125: 70×70,
 // advance 80.
+//
+// The wght tuple also moves the vertical phantom points: the top one (6) up
+// by 100, the bottom one (7) down by 100. With `vmtx`, 'vhea' and 'vmtx' give
+// every glyph a vertical advance of 1000 (so wght 900 makes it 1200, 650
+// 1050); with `vvar` too, a 'VVAR' adds 500 to glyph 1's at wght 900 (and
+// 125 at 650): where it is, it gives the advance, not the phantom points.
 
 @(private = "file")
 CP :: 0xE070
@@ -33,7 +39,7 @@ put16s :: proc(b: ^[dynamic]byte, values: ..int) {
 
 // `space`: the space maps to glyph 1 too (a 'cmap' of U+0020 and CP).
 @(private = "file")
-variable_font :: proc(origin := 0, space := false) -> []byte {
+variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0) // contours, bbox, last point, no instructions
 	append(&glyf, 1, 1, 1, 1) // on curve, 16-bit coordinates
@@ -70,7 +76,7 @@ variable_font :: proc(origin := 0, space := false) -> []byte {
 	append(&data, 0x47) // 8 words: x
 	put16s(&data, 0, 0, 0, 0, origin, 100 + origin, 0, 0) // the origin phantom point (4) moves by `origin`
 	append(&data, 0x47) // 8 words: y
-	put16s(&data, 0, 200, 200, 0, 0, 0, 0, 0)
+	put16s(&data, 0, 200, 200, 0, 0, 0, 100, -100 & 0xFFFF) // the vertical phantom points (6, 7) apart by 200
 	append(&data, 3, 0x02, 0, 2, 3) // B: 3 points, one byte-run: 0, 2, 5
 	append(&data, 0x42) // x: 3 words
 	put16s(&data, 0, 200, 200)
@@ -85,7 +91,37 @@ variable_font :: proc(origin := 0, space := false) -> []byte {
 	put16s(&gvar, 0, 0, len(data) / 2) // glyph 0 has none
 	append(&gvar, ..data[:])
 
-	if !space do return synthetic_truetype_with(CP, {"glyf", "loca", "fvar", "avar", "gvar"}, {glyf[:], loca[:], fvar[:], avar[:], gvar[:]})
+	if !space {
+		tags := make([dynamic]string, context.temp_allocator)
+		tables := make([dynamic][]byte, context.temp_allocator)
+		append(&tags, "glyf", "loca", "fvar", "avar", "gvar")
+		append(&tables, glyf[:], loca[:], fvar[:], avar[:], gvar[:])
+		if vmtx {
+			vhea := synthetic_buf(36)
+			synthetic_put32(&vhea, 0x00011000)
+			put16s(&vhea, 500, -500 & 0xFFFF, 0, 1000, 0, 0, 1000, 1, 0, 0, 0, 0, 0, 0, 0, 2) // ...numOfLongVerMetrics 2
+			vm := synthetic_buf(8)
+			put16s(&vm, 1000, 0, 1000, 100) // advance height, top side bearing
+			append(&tags, "vhea", "vmtx")
+			append(&tables, vhea[:], vm[:])
+		}
+		if vvar {
+			v := synthetic_buf(64)
+			put16s(&v, 1, 0)
+			synthetic_put32(&v, 24) // ItemVariationStore
+			for _ in 0 ..< 4 do synthetic_put32(&v, 0) // no mappings: glyph = inner index
+			put16s(&v, 1) // store format
+			synthetic_put32(&v, 12) // region list
+			put16s(&v, 1) // one data set
+			synthetic_put32(&v, 28)
+			put16s(&v, 2, 1, 0, 0x4000, 0x4000, 0, 0, 0) // 2 axes, 1 region: wght 0, 1, 1; wdth 0, 0, 0
+			put16s(&v, 2, 1, 1, 0) // two items, one word delta, one region, region 0
+			put16s(&v, 0, 500) // glyph 0: 0; glyph 1: +500
+			append(&tags, "VVAR")
+			append(&tables, v[:])
+		}
+		return synthetic_truetype_with(CP, tags[:], tables[:])
+	}
 	// Format 4: segments [U+0020], [CP] (each to glyph 1) and the closing 0xFFFF.
 	cmap := synthetic_buf(64)
 	put16s(&cmap, 0, 1, 3, 1, 0, 12) // version, one record: Windows Unicode BMP at 12
@@ -371,4 +407,44 @@ text { position: absolute; top: 20px; left: 50px; font-size: 100px; line-height:
 	testing.expect_value(t, p0, int(rp.x) + 5)
 	testing.expect_value(t, m0, int(rm.x) - 5)
 	testing.expect_value(t, m1 - m0, p1 - p0)
+}
+
+// Upright vertical text advances by the face's vertical advance at its
+// instance: 'vmtx' moved by gvar's vertical phantom points, or by 'VVAR'
+// where the font has one. Two glyphs at 100px: 200 px tall at wght 400;
+// 210 at 650 and 240 at 900 by gvar (1050 and 1200 units each); 225 and 300
+// by VVAR (1125 and 1500).
+@(test)
+variable_font_vertical_advances_follow_vvar_or_gvar :: proc(t: ^testing.T) {
+	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	for w in ([3]u16{400, 650, 900}) {
+		testing.expect(t, sk.add_font(ui, "G", variable_font(vmtx = true), w))
+		testing.expect(t, sk.add_font(ui, "V", variable_font(vmtx = true, vvar = true), w))
+	}
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start; flex-direction: row }
+text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-orientation: upright }
+.g { font-family: G }
+.v { font-family: V }
+.w650 { font-weight: 650 }
+.w900 { font-weight: 900 }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\uE070\uE070", id = "g400", class = "g"),
+		sk.text("\uE070\uE070", id = "g650", class = "g w650"),
+		sk.text("\uE070\uE070", id = "g900", class = "g w900"),
+		sk.text("\uE070\uE070", id = "v400", class = "v"),
+		sk.text("\uE070\uE070", id = "v650", class = "v w650"),
+		sk.text("\uE070\uE070", id = "v900", class = "v w900"),
+	}))
+	sk.update(ui)
+	for want in ([?]struct {
+		id: string,
+		h:  f32,
+	}{{"g400", 200}, {"g650", 210}, {"g900", 240}, {"v400", 200}, {"v650", 225}, {"v900", 300}}) {
+		got := sk.rect(ui, sk.find(ui, want.id)).h
+		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
+	}
 }

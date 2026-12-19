@@ -49,6 +49,7 @@ Font_Face :: struct {
 	gvar:      Gvar,
 	coords:    []f32, // variation coordinates (normalized) for `weight`
 	hvar:      []byte, // 'HVAR' of a variable CFF2 face: its advances at `coords` (font_cff2.odin)
+	vvar:      []byte, // 'VVAR' of a variable face: its vertical advances at `coords` (vertical_advance)
 	cbdt:      Cbdt,
 	data:      []byte, // owned when `owned` is set
 	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table (shaper_font_data); heap-allocated
@@ -499,6 +500,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		if gv, has := gvar_init(data, s.start); has {
 			if coords := variation_coords(data, s.start, f32(weight), stretch, allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
+				face.vvar, _ = cff2_table(data, s.start, "VVAR")
 			}
 		}
 	case .Cff in s.has:
@@ -511,7 +513,10 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.cff, ok = cff2_init(s.tables[.Cff2])
 		if !ok do return face, "table 'CFF2' is damaged"
 		face.coords = variation_coords(data, s.start, f32(weight), stretch, allocator)
-		if face.coords != nil do face.hvar, _ = cff2_table(data, s.start, "HVAR")
+		if face.coords != nil {
+			face.hvar, _ = cff2_table(data, s.start, "HVAR")
+			face.vvar, _ = cff2_table(data, s.start, "VVAR")
+		}
 		face.kind = .Cff
 	case:
 		ok: bool

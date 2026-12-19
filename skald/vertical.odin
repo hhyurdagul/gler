@@ -515,9 +515,11 @@ upright_rune :: proc(cp: rune) -> bool {
 	return false
 }
 
-// Glyph `g`'s vertical advance in font units: 'vmtx' when the face has it,
-// else its ascent plus descent (as browsers synthesize: each rounded to
-// whole px at `px_per_unit`, when given).
+// Glyph `g`'s vertical advance in font units: 'vmtx' when the face has it
+// (a variable face's at its instance: moved by its 'VVAR' delta, else, for
+// TrueType outlines, by gvar's vertical phantom points), else its ascent
+// plus descent (as browsers synthesize: each rounded to whole px at
+// `px_per_unit`, when given).
 @(private)
 vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 {
 	start := face.start
@@ -527,7 +529,14 @@ vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 
 		n, _ := cff2_read(vhea, 34, 2)
 		if n > 0 {
 			k := min(int(g), n - 1)
-			if adv, ok := cff2_read(vmtx, 4 * k, 2); ok do return f32(adv)
+			if adv, ok := cff2_read(vmtx, 4 * k, 2); ok {
+				switch {
+				case face.coords == nil:     return f32(adv)
+				case face.vvar != nil:       return f32(adv) + advance_var_delta(face.vvar, int(g), face.coords)
+				case face.kind == .Variable: return f32(adv) + gvar_v_advance_delta(&face.gvar, int(g), face.coords)
+				}
+				return f32(adv)
+			}
 		}
 	}
 	if px_per_unit > 0 do return (math.round(face.ascent * px_per_unit) + math.round(-face.descent * px_per_unit)) / px_per_unit

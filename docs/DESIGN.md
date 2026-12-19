@@ -1137,7 +1137,10 @@ when the font has gvar and fvar, else static; CFF and CFF2 outlines
 weight through fvar/avar and blend deltas, their advances through 'HVAR')
 share one Type 2 charstring interpreter (CFF's arithmetic, storage and
 conditional operators included), which refuses a glyph of more than
-65536 vertices (as it does one of more than 65536 operators). A bold style gets a variable fallback font's weight-700
+65536 vertices (as it does one of more than 65536 operators). A variable
+face's vertical advances ('vmtx', upright glyphs of vertical text) are
+moved to its instance by 'VVAR' when the font has one, else (TrueType) by
+gvar's vertical phantom points. A bold style gets a variable fallback font's weight-700
 instance;
 CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
 are area-averaged to each size and drawn as images, or as their alpha for
