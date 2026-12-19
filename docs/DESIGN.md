@@ -951,7 +951,8 @@ property: `docs/CSS.md`.
 - Spans (inline formatting context, `runs.odin`): a text node's `span` and
   `link` children are runs after its own text, generalizing the ::before /
   ::after runs from three to N: `node_runs` lists before, own, each
-  displayed span, after (`Text_Run.node` names whose text each is), so
+  displayed span, after (`Text_Run.node` and `.kind` name whose text and
+  style each is, never a pointer into the node store: `run_style`), so
   wrapping, measuring, the shared line box, painting and hit testing are
   the same code; breaks fall anywhere in the paragraph's text, across span
   boundaries. Spans are real nodes (styled, matched, focused, in `tree` and

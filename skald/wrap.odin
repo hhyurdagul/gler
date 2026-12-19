@@ -312,7 +312,8 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	if runs != nil {
 		for r, k in runs {
 			rface := &ui.fonts.faces[r.face]
-			tab_px[k] = shape_opts(ui, rface, r.style).tab * rface.em_scale * r.style.font_size
+			s := run_style(ui, r)
+			tab_px[k] = shape_opts(ui, rface, s).tab * rface.em_scale * s.font_size
 		}
 	} else {
 		tab_px[0] = opts.tab * scale
