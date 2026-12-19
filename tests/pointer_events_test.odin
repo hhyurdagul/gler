@@ -278,6 +278,43 @@ pointer_drop_files :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(sk.poll(ui)), 2)
 }
 
+// Text dropped on an editable input goes in at the grapheme boundary
+// nearest to the drop, focused and selected, as browsers do: a Change
+// event (no Drop), one undo step. A read-only input, or files, are reported
+// as a Drop event instead.
+@(test)
+pointer_drop_text_into_a_field :: proc(t: ^testing.T) {
+	ui := pointer_ui()
+	defer sk.destroy(ui)
+	in_ := sk.find(ui, "in")
+	// Where the caret before "world" shows (as the IME is told it).
+	sk.focus(ui, in_)
+	sk.set_selection(ui, in_, 6, 6)
+	sk.update(ui)
+	area, _ := sk.ime_area(ui)
+	at := [2]f32{f32(area[0] + area[4]) + 1, center(ui, "in").y}
+	sk.blur(ui)
+	clear(&ui.events)
+
+	sk.pointer_drop(ui, at, nil, "big\n ")
+	kinds := take_kinds(ui)
+	testing.expect_value(t, len(kinds), 2)
+	if len(kinds) == 2 do testing.expect(t, kinds[0] == .Focus && kinds[1] == .Change, "focus, then a change")
+	testing.expect_value(t, sk.get_text(ui, in_), "hello big world") // an input drops the line break
+	caret, anchor := sk.selection(ui, in_)
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{6, 10})
+	f, _ := sk.focused(ui)
+	testing.expect_value(t, f, in_)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, in_), "hello world")
+
+	sk.set_read_only(ui, in_, true)
+	sk.pointer_drop(ui, at, nil, "big ")
+	evs := sk.poll(ui)
+	testing.expect(t, len(evs) > 0 && evs[len(evs) - 1].kind == .Drop && evs[len(evs) - 1].node == in_ && evs[len(evs) - 1].text == "big ", "a read-only input reports the drop")
+	testing.expect_value(t, sk.get_text(ui, in_), "hello world")
+}
+
 // An open menu closes on a press of any button outside it (a Close event),
 // as on a left press; the right button in it does nothing (no second
 // menu), and a right press outside asks for a menu there.

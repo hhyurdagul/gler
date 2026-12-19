@@ -345,12 +345,15 @@ pointer_cancel :: proc(ui: ^UI) {
 
 // Files (or text) dropped on the window at `pos`: a Drop event for the node
 // there (event_target; the root outside any). The files and text are copied:
-// the event holds them until the batch that holds it is handled.
+// the event holds them until the batch that holds it is handled. Text
+// dropped on an editable input or textarea goes in where it fell instead
+// (drop_text: a Change event, no Drop).
 pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
 	record_drop(ui, pos, files)
 	pointer_move(ui, pos)
 	if len(files) == 0 && text == "" do return
 	hit := hit_test(ui, pos)
+	if len(files) == 0 && hit != 0 && drop_text(ui, hit, pos, text) do return
 	target := event_target(ui, hit) if hit != 0 else ui.root
 	if in_titlebar(ui, target) do target = ui.root
 	ev := Event{kind = .Drop, node = handle(ui, target), pos = pos, text = clone(text, ui.allocator)}

@@ -1189,6 +1189,9 @@ clipboard set "pasted"
 focus #name
 key primary+v
 expect #name "pasted"
+drop #name --text " world"
+expect #name "pasted world"
+drop #go --text hi
 fill #pw secret
 expect #pw "••••••"
 fill #ro x
@@ -1217,6 +1220,7 @@ fill #ro x
 			case .Aux_Click:    if ev.button == .Middle do aux += 1
 			case .Drop:
 				drops += 1
+				if len(ev.files) == 0 do testing.expect_value(t, ev.text, "hi")
 				if len(ev.files) == 1 {
 					data, _ := sk.read_dropped(ev.files[0], context.temp_allocator)
 					dropped = strings.clone(string(data), context.temp_allocator)
@@ -1224,13 +1228,13 @@ fill #ro x
 			}
 		}
 	}
-	testing.expect_value(t, sk.run_failure(ui), "ptr.txt:13: fill #ro x: #ro is read-only")
+	testing.expect_value(t, sk.run_failure(ui), "ptr.txt:16: fill #ro x: #ro is read-only")
 	testing.expect_value(t, menus, 1)
 	testing.expect_value(t, actions, 3) // the modifier click, the double click's two
 	testing.expect_value(t, mods, sk.Mods{.Ctrl, .Shift})
 	testing.expect_value(t, doubles, 1)
 	testing.expect_value(t, aux, 1)
-	testing.expect_value(t, drops, 1)
+	testing.expect_value(t, drops, 2) // the file, the text on a button
 	testing.expect_value(t, dropped, "12345")
 	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "vol")), 100)
 	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")

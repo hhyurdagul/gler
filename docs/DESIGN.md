@@ -787,7 +787,9 @@ been run.
   second click of a run, after its own Action), `Context_Menu` (the right
   button, the Menu key or Shift+F10: `pos` is where to show a menu),
   `Aux_Click` (`button`: middle, back, forward), `Drop` (`files`, `text`
-  dropped at `pos`) and `Transition_End` (`prop`: a transition of the node
+  dropped at `pos`; text dropped on an editable input or textarea goes in
+  where it fell instead, focused and selected, with a Change event:
+  `drop_text`) and `Transition_End` (`prop`: a transition of the node
   ran to its end; see `docs/CSS.md`, "Transitions"). Pointer events name the node under the pointer, or
   the control or clickable box it is in (`event_target`), and carry `pos`
   and `mods`. A `Drop` event's files and text belong to the UI until the

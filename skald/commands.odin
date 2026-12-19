@@ -24,6 +24,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
                            TO is SEL, X Y or --by DX DY
   drop SEL FILE... | drop X Y FILE...
                            drop files on SEL (or at a point) as dragged from a file manager (a Drop event)
+  drop SEL --text TEXT | drop X Y --text TEXT
+                           drop TEXT as dragged from another app: an editable input, textarea
+                           or para takes it where it falls, anything else gets a Drop event
   clipboard                the clipboard's text
   clipboard set TEXT       put TEXT on the clipboard
   hover SEL                move the pointer to the center of SEL's first match
@@ -258,7 +261,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		return {}, true
 
 	case "drop":
-		usage :: "usage: drop SEL FILE... | drop X Y FILE..."
+		usage :: "usage: drop SEL FILE... | drop X Y FILE... | drop SEL --text TEXT | drop X Y --text TEXT"
 		if len(args) < 2 do return failed(usage), false
 		at: [2]f32
 		names := args[1:]
@@ -270,9 +273,15 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			if err != "" do return failed("%s", err), false
 			at, res = click_point(ui, node)
 		}
+		text := names[0] == "--text"
+		if text && len(names) != 2 do return failed(usage), false
 		p := begin_pending(ui, origin, "")
 		p.result = CLICK_RESULT_NAMES[res] if res != .Clicked else "dropped"
 		if res != .Clicked do return {}, true
+		if text {
+			pointer_drop(ui, at, nil, names[1])
+			return {}, true
+		}
 		files := make([]Dropped_File, len(names), context.temp_allocator)
 		for path, k in names {
 			// As a file manager gives it: the whole path (a browser has the

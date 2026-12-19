@@ -232,6 +232,26 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	return true
 }
 
+// Text dropped at window point `pos` on node `hit`: when that is an input or
+// textarea the user can edit, it takes focus and the text (as `text_input`
+// cleans it, cut to its max length) goes in at the grapheme boundary nearest
+// to the drop, selected, as browsers do: one undo step, a Change event.
+// Returns false when it did not take it (the drop is reported as a Drop
+// event then).
+@(private)
+drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
+	i := hit
+	if !is_field(ui.nodes[i].kind) || !focusable(ui, i) || !is_editable(ui, i) do return false
+	clean := field_value(ui, i, text)
+	if clean == "" do return false
+	set_focus(ui, i, false)
+	at := offset_at(ui, i, pos)
+	ui.nodes[i].caret, ui.nodes[i].anchor = i32(at), i32(at)
+	replace_range(ui, i, at, at, clean, .Other)
+	ui.nodes[i].anchor = i32(at)
+	return true
+}
+
 // Shows `text` as the IME composition at the caret of the focused input,
 // without changing its value; "" ends the composition. `cursor` is a byte
 // offset into `text` (-1 = its end).
