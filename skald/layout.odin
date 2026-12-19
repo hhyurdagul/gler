@@ -643,7 +643,7 @@ max_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
 // A width/height/min-/max-/flex-basis resolved to a border-box size
 // (box-sizing: content-box adds the padding and border).
 @(private)
-box_size :: #force_inline proc(b: Lay_Box, l: Length, axis: int, ref: f32) -> (f32, bool) {
+box_size :: proc(b: Lay_Box, l: Length, axis: int, ref: f32) -> (f32, bool) {
 	v, ok := resolve(l, ref)
 	if ok && b.s.box_sizing == .Content_Box do v += edge_along(b, axis)
 	return v, ok
