@@ -1026,7 +1026,10 @@ Flexbox: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`,
 `border-width`, `box-sizing`. Percentages resolve against the parent's
 content box; percentage paddings and margins against its width, in the x
 pass (measure resets them first, so intrinsic sizes leave them out and
-layout stays idempotent). Layout runs one axis
+layout stays idempotent). The used paddings and margins (percentages
+resolved) are the node's (`Node_Data.edges`), not its style's: the style
+keeps the computed px parts and percentages, and storing one with other
+paddings or margins starts the used ones over from its px parts. Layout runs one axis
 at a time, as Clay does: x bottom-up (preferred and minimum content widths),
 x top-down (rows flex, columns align), then every text wraps at its final
 width, then y the same way. Flexbox splits cleanly like this because a

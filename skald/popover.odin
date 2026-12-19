@@ -447,10 +447,10 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	s := &ui.nodes[i].style
 	win := layout_window(ui)
 	size = ui.nodes[i].fit[axis]
-	if v, ok := box_size(s, size_prop(s, axis), axis, win[axis]); ok do size = v
-	if v, ok := box_size(s, max_prop(s, axis), axis, win[axis]); ok do size = min(size, v)
-	if v, ok := box_size(s, min_prop(s, axis), axis, win[axis]); ok do size = max(size, v)
-	size = max(min(size, win[axis]), edge_sum(s)[axis])
+	if v, ok := box_size(ui, i, size_prop(ui, i, axis), axis, win[axis]); ok do size = v
+	if v, ok := box_size(ui, i, max_prop(ui, i, axis), axis, win[axis]); ok do size = min(size, v)
+	if v, ok := box_size(ui, i, min_prop(ui, i, axis), axis, win[axis]); ok do size = max(size, v)
+	size = max(min(size, win[axis]), edge_sum(ui, i)[axis])
 	rtl := s.text_dir == .Rtl
 	lo, length := axis_span(anchor, axis)
 	across := (axis == 0) == (p.side == .Below || p.side == .Above)
@@ -461,7 +461,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	}
 	at := lo
 	if axis == 0 && rtl do at = lo + length - size
-	if axis == 1 do at -= edge_before(s, 1) // beside it: its content level with the anchor
+	if axis == 1 do at -= edge_before(ui, i, 1) // beside it: its content level with the anchor
 	return anchor_align(at, size, win[axis], 0), size
 }
 

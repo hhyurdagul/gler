@@ -118,7 +118,7 @@ list_axis :: proc(ui: ^UI, i: u32) -> int {
 // Length of the list's content box along its rows: the rows it shows.
 @(private)
 list_view_height :: proc(ui: ^UI, i: u32) -> f32 {
-	pad := ui.nodes[i].style.padding
+	pad := ui.nodes[i].edges.padding
 	pb := padding_box(ui, i)
 	if list_axis(ui, i) == 0 do return max(0, pb.w - pad[1] - pad[3])
 	return max(0, pb.h - pad[0] - pad[2])
@@ -141,7 +141,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 		// The rows the padding box shows, as content coordinates: padding
 		// before the first row shows rows scrolled past the content start.
 		pb := padding_box(ui, li)
-		pad := ui.nodes[li].style.padding
+		pad := ui.nodes[li].edges.padding
 		before := pad[0] if axis == 1 else (pad[1] if scroll_sign(ui, li).x < 0 else pad[3])
 		top := ui.nodes[li].scroll[axis] - before
 		length := pb.h if axis == 1 else pb.w

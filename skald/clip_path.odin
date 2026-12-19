@@ -449,7 +449,7 @@ arc :: proc(out: ^[dynamic][4]f32, a, b: [2]f32, rx_in, ry_in, rotation: f32, la
 clip_geometry :: proc(ui: ^UI, i: u32) -> (r: Rect, radii: raster.Radii, edges: [][4]f32, evenodd: bool) {
 	s := &ui.nodes[i].style
 	sh := &ui.clip_shapes[s.clip_path - 1]
-	box, box_radii := bg_box(ui, ui.nodes[i].rect, s, sh.box)
+	box, box_radii := bg_box(ui, ui.nodes[i].rect, s, ui.nodes[i].edges, sh.box)
 	fs := s.font_size
 	// `round` percentages: of the reference box (as Chromium); overlapping
 	// radii scale down to fit `r`.

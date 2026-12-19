@@ -694,12 +694,12 @@ selected_text :: proc(ui: ^UI) -> string {
 @(private)
 input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	r := ui.nodes[i].rect
-	s := &ui.nodes[i].style
+	b, p := &ui.nodes[i].style.border_width, &ui.nodes[i].edges.padding
 	c := Rect {
-		r.x + s.border_width[3] + s.padding[3],
-		r.y + s.border_width[0] + s.padding[0],
-		r.w - s.border_width[1] - s.border_width[3] - s.padding[1] - s.padding[3],
-		r.h - s.border_width[0] - s.border_width[2] - s.padding[0] - s.padding[2],
+		r.x + b[3] + p[3],
+		r.y + b[0] + p[0],
+		r.w - b[1] - b[3] - p[1] - p[3],
+		r.h - b[0] - b[2] - p[0] - p[2],
 	}
 	return {c.x, c.y, c.h, c.w} if vertical_text(ui, i) else c
 }

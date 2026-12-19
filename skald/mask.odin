@@ -169,7 +169,7 @@ paint_mask :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]Draw_C
 			grouped := mode == .Luminance || blend != .Normal
 			at := len(out)
 			if grouped do append(out, Draw_Group{opacity = 1, blend = blend, filters = paint_filters(ui, &luminance, 1) if mode == .Luminance else nil})
-			paint_bg_layer(ui, lr, &ms, k, r, radii, border, 1, scale, .Border_Box, out)
+			paint_bg_layer(ui, lr, &ms, ui.nodes[i].edges, k, r, radii, border, 1, scale, .Border_Box, out)
 			if grouped do end_group(out, at)
 		}
 	}

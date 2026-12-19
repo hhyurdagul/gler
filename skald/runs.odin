@@ -103,10 +103,7 @@ span_style :: proc(s: ^Style) {
 	s.transform, s.filter, s.backdrop_filter, s.clip_path, s.mask_image = 0, 0, 0, 0, 0
 	s.isolate, s.blend, s.will_change = false, .Normal, 0
 	s.shadows, s.border_image, s.overflow = 0, 0, {.Visible, .Visible}
-	if s.padding_pct != {} || s.margin_pct != {} {
-		s.padding_pct, s.margin_pct = {}, {}
-		s.padding, s.margin = s.edge_fixed[0], s.edge_fixed[1]
-	}
+	s.padding_pct, s.margin_pct = {}, {}
 }
 
 // The node's content, which its caret and selection offsets are in: its
@@ -554,9 +551,10 @@ place_spans :: proc(ui: ^UI, i: u32) {
 		r^ = b.rect if r.w < 0 else union_rect(r^, b.rect)
 	}
 	s := &ui.nodes[i].style
+	pad := ui.nodes[i].edges.padding
 	at := ui.nodes[i].rect
-	at.x += s.border_width[3] + s.padding[3]
-	at.y += s.border_width[0] + s.padding[0]
+	at.x += s.border_width[3] + pad[3]
+	at.y += s.border_width[0] + pad[0]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_span(ui.nodes[c].kind) && ui.nodes[c].rect.w < 0 do ui.nodes[c].rect = {at.x, at.y, 0, 0}
 	}

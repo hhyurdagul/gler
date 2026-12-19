@@ -615,9 +615,8 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 	same := same_layout(ui, &gn.style, ps)
 	if !same do st.changed = true
 	if !same_ink(ui, &gn.style, ps) do ink_moved(ui, g)
-	used_padding, used_margin := gn.style.padding, gn.style.margin
+	if !same do gn.edges = {ps.padding, ps.margin} // until layout resolves their percentages
 	gn.style = ps^
-	if same do keep_used_edges(&gn.style, used_padding, used_margin)
 	stacking_sync(ui, g)
 	gn.marks += {.Styled}
 }

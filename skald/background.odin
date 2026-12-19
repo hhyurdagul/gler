@@ -867,12 +867,12 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 // A border box `lr`'s border, padding or content box, in logical px, and
 // its radii.
 @(private)
-bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
+bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, box: Bg_Box) -> (r: Rect, radii: raster.Radii) {
 	r = lr
 	radii = box_radii(ui, s, lr.w, lr.h)
 	if box == .Border_Box || box == .No_Clip do return
 	if box == .Margin_Box {
-		m := s.margin
+		m := e.margin
 		r = Rect{r.x - m[3], r.y - m[0], r.w + m[1] + m[3], r.h + m[0] + m[2]}
 		radii = raster.inset_radii(radii, -m)
 		return
@@ -880,7 +880,7 @@ bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, box: Bg_Box) -> (r: Rect, radii: ra
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
 	r, radii = Rect(geo.inner), geo.inner_radii
 	if box == .Content_Box {
-		p := s.padding
+		p := e.padding
 		r = Rect{r.x + p[3], r.y + p[0], max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
 		radii = raster.inset_radii(radii, p)
 	}
@@ -905,7 +905,7 @@ bg_color_box :: proc(ui: ^UI, s: ^Style) -> Bg_Box {
 // The border, padding or content box of a painted box: `r`, its `radii` and
 // device `border` in physical px, so clips meet the border as drawn.
 @(private)
-paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale: f32, box: Bg_Box) -> (Rect, raster.Radii) {
+paint_box :: proc(r: Rect, radii: raster.Radii, border, pad: [4]f32, scale: f32, box: Bg_Box) -> (Rect, raster.Radii) {
 	switch box {
 	case .Border_Box, .Margin_Box:
 		return r, radii
@@ -916,7 +916,7 @@ paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = border})
 	inner, ir := Rect(geo.inner), geo.inner_radii
 	if box == .Padding_Box do return inner, ir
-	p := s.padding * scale
+	p := pad * scale
 	c := Rect{inner.x + p[3], inner.y + p[0], max(0, inner.w - p[1] - p[3]), max(0, inner.h - p[0] - p[2])}
 	return c, raster.inset_radii(ir, p)
 }
@@ -925,19 +925,19 @@ paint_box :: proc(r: Rect, radii: raster.Radii, border: [4]f32, s: ^Style, scale
 // logical px), last first; `r`, `radii` and `border` are that box, its
 // radii and its borders in physical px, as painted.
 @(private)
-paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	for k := len(bg_images(ui, s.bg_image)) - 1; k >= 0; k -= 1 do paint_bg_layer(ui, lr, s, k, r, radii, border, opacity, scale, .Padding_Box, out)
+paint_bg_images :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	for k := len(bg_images(ui, s.bg_image)) - 1; k >= 0; k -= 1 do paint_bg_layer(ui, lr, s, e, k, r, radii, border, opacity, scale, .Padding_Box, out)
 }
 
 // Layer `k` of `s`'s background-* lists (or mask-* ones: masks position in
 // the border box by default, `default_origin`).
 @(private)
-paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, k: int, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, default_origin: Bg_Box, out: ^[dynamic]Draw_Cmd) {
+paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Rect, radii: raster.Radii, border: [4]f32, opacity, scale: f32, default_origin: Bg_Box, out: ^[dynamic]Draw_Cmd) {
 	im := bg_images(ui, s.bg_image)[k]
 	if im.kind == .None do return
-	area, _ := bg_box(ui, lr, s, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
+	area, _ := bg_box(ui, lr, s, e, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
 	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
-	clip, clip_radii := paint_box(r, radii, border, s, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
+	clip, clip_radii := paint_box(r, radii, border, e.padding, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 	if clip.w <= 0 || clip.h <= 0 do return
 	img: ^raster.Image
 	natural: [2]f32

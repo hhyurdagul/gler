@@ -86,8 +86,6 @@ swap_style :: proc(s: ^Style, m: Writing_Mode, to_logical: bool) {
 	permute_sides(&s.padding_pct, sides, to_logical)
 	permute_sides(&s.margin_pct, sides, to_logical)
 	permute_sides(&s.margin_auto, sides, to_logical)
-	permute_sides(&s.edge_fixed[0], sides, to_logical)
-	permute_sides(&s.edge_fixed[1], sides, to_logical)
 	permute_sides(&s.border_width, sides, to_logical)
 	permute_sides(&s.inset, sides, to_logical)
 	s.overflow[0], s.overflow[1] = s.overflow[1], s.overflow[0]
@@ -100,6 +98,9 @@ swap_style :: proc(s: ^Style, m: Writing_Mode, to_logical: bool) {
 swap_subtree :: proc(ui: ^UI, i: u32, m: Writing_Mode, to_logical: bool, ratios: ^[dynamic]f32, next: ^int) {
 	s := &ui.nodes[i].style
 	swap_style(s, m, to_logical)
+	sides := logical_sides(m)
+	permute_sides(&ui.nodes[i].edges.padding, sides, to_logical)
+	permute_sides(&ui.nodes[i].edges.margin, sides, to_logical)
 	if s.aspect_ratio > 0 {
 		if to_logical {
 			append(ratios, s.aspect_ratio)
@@ -160,13 +161,13 @@ cb_height :: proc(ui: ^UI, i: u32) -> (f32, bool) {
 		cb := containing_block(ui, i)
 		if cb == 0 do return ui.size.y, true
 		h, ok := definite_height(ui, cb)
-		b := ui.nodes[cb].style.border_width
-		return max(0, h - b[0] - b[2]), ok
+		before, after := borders(ui, cb, 1)
+		return max(0, h - before - after), ok
 	}
 	p := ui.nodes[i].parent
 	if p == 0 do return ui.size.y, true
 	h, ok := definite_height(ui, p)
-	return max(0, h - edge_sum(&ui.nodes[p].style).y), ok
+	return max(0, h - edge_sum(ui, p).y), ok
 }
 
 // Node `i`'s border-box height when known before layout (CSS: definite):
@@ -179,24 +180,25 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 	s := &ui.nodes[i].style
 	cb, has_cb := cb_height(ui, i)
 	ref: f32 = cb if has_cb else -1
-	h, ok = box_size(s, s.height, 1, ref)
+	h, ok = box_size(ui, i, size_prop(ui, i, 1), 1, ref)
 	if !ok && has_cb {
-		mb, ma := margins(s, 1)
+		mb, ma := margins(ui, i, 1)
 		if out_of_flow(s) {
-			top, has_top := resolve(s.inset[0], cb)
-			bottom, has_bottom := resolve(s.inset[2], cb)
+			inset_b, inset_a := insets(ui, i, 1)
+			top, has_top := resolve(inset_b, cb)
+			bottom, has_bottom := resolve(inset_a, cb)
 			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
 		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
 			ps := &ui.nodes[p].style
 			align := s.align_self if s.align_self != .Auto else ps.align_items
-			auto_top, auto_bottom := margin_autos(s, 1)
+			auto_top, auto_bottom := margin_autos(ui, i, 1)
 			if main_axis(ps) == 0 && !wraps(ps) && align == .Stretch && !auto_top && !auto_bottom do h, ok = cb - mb - ma, true
 		}
 	}
 	if !ok do return
-	if v, has := box_size(s, s.max_height, 1, ref); has do h = min(h, v)
-	if v, has := box_size(s, s.min_height, 1, ref); has do h = max(h, v)
-	return max(h, edge_sum(s).y), true
+	if v, has := box_size(ui, i, max_prop(ui, i, 1), 1, ref); has do h = min(h, v)
+	if v, has := box_size(ui, i, min_prop(ui, i, 1), 1, ref); has do h = max(h, v)
+	return max(h, edge_sum(ui, i).y), true
 }
 
 // The inline size (physical height) orthogonal root `r` is laid out at to
@@ -209,16 +211,17 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, size, lo, hi: f32, definite: boo
 	size, definite = definite_height(ui, r)
 	cb, has_cb := cb_height(ui, r)
 	if !has_cb do cb = ui.size.y
-	mb, ma := margins(s, 1)
+	mb, ma := margins(ui, r, 1)
 	room = cb - mb - ma
 	if out_of_flow(s) {
-		if top, ok := resolve(s.inset[0], cb); ok do room -= top
-		if bottom, ok := resolve(s.inset[2], cb); ok do room -= bottom
+		inset_b, inset_a := insets(ui, r, 1)
+		if top, ok := resolve(inset_b, cb); ok do room -= top
+		if bottom, ok := resolve(inset_a, cb); ok do room -= bottom
 	}
 	ref: f32 = cb if has_cb else -1
 	lo, hi = 0, max(f32)
-	if v, ok := box_size(s, s.min_height, 1, ref); ok do lo = v
-	if v, ok := box_size(s, s.max_height, 1, ref); ok do hi = v
+	if v, ok := box_size(ui, r, min_prop(ui, r, 1), 1, ref); ok do lo = v
+	if v, ok := box_size(ui, r, max_prop(ui, r, 1), 1, ref); ok do hi = v
 	return
 }
 
@@ -234,7 +237,7 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	if !final do room, size, lo, hi, definite = inline_space(ui, r)
 	// Its own paddings and margins as its parent resolved them (percentages
 	// of the parent's width): measure resets the percentages.
-	pad, margin := ui.nodes[r].style.padding, ui.nodes[r].style.margin
+	pad, margin := ui.nodes[r].edges.padding, ui.nodes[r].edges.margin
 	sides := logical_sides(m)
 	permute_sides(&pad, sides, true)
 	permute_sides(&margin, sides, true)
@@ -247,10 +250,10 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	n := &ui.nodes[r]
 	inline := p.h
 	if final {
-		n.style.padding, n.style.margin = pad, margin
+		n.edges = {pad, margin}
 	} else {
 		inline = size if definite else min(n.fit[0], max(n.content_fit[0], room)) // fit-content
-		inline = max(min(inline, hi), lo, edge_sum(&n.style).x)
+		inline = max(min(inline, hi), lo, edge_sum(ui, r).x)
 	}
 	n.rect = {0, 0, inline, p.w}
 	arrange(ui, r, 0)
@@ -315,11 +318,12 @@ frame_of :: proc(ui: ^UI, i: u32, scale: f32) -> (f: V_Frame, ok: bool) {
 	s := &ui.nodes[i].style
 	r := ui.nodes[i].rect
 	f.mode, f.orient, f.scale = s.writing_mode, s.text_orientation, scale
+	b, p := &s.border_width, &ui.nodes[i].edges.padding
 	f.c = {
-		r.x + s.border_width[3] + s.padding[3],
-		r.y + s.border_width[0] + s.padding[0],
-		r.w - s.border_width[1] - s.border_width[3] - s.padding[1] - s.padding[3],
-		r.h - s.border_width[0] - s.border_width[2] - s.padding[0] - s.padding[2],
+		r.x + b[3] + p[3],
+		r.y + b[0] + p[0],
+		r.w - b[1] - b[3] - p[1] - p[3],
+		r.h - b[0] - b[2] - p[0] - p[2],
 	}
 	lines, lh := text_lines(ui, i)
 	f.band0, f.lh = lines[0].y, max(lh, 1)

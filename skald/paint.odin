@@ -401,10 +401,10 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	if seen && split {
 		if s.background[3] > 0 {
-			cb, cr := paint_box(r, radii, border, s, scale, color_box)
+			cb, cr := paint_box(r, radii, border, ui.nodes[i].edges.padding, scale, color_box)
 			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
 		}
-		if images do paint_bg_images(ui, ui.nodes[i].rect, s, r, radii, border, opacity, scale, out)
+		if images do paint_bg_images(ui, ui.nodes[i].rect, s, ui.nodes[i].edges, r, radii, border, opacity, scale, out)
 	}
 	if seen && s.shadows != 0 do paint_shadows(ui, s, r, radii, border, opacity, scale, out, true)
 	if seen && split && has_border {
@@ -753,7 +753,7 @@ paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: 
 // caret, clipped to the content box and scrolled to keep the caret in view.
 @(private)
 paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
-	pad := s.padding * scale
+	pad := ui.nodes[i].edges.padding * scale
 	content := Rect {
 		r.x + border[3] + pad[3],
 		r.y + border[0] + pad[0],
@@ -1030,7 +1030,7 @@ paint_backdrop :: proc(ui: ^UI, bd: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd)
 	win := Rect{0, 0, ui.size.x, ui.size.y}
 	r := snap(scaled(win, scale))
 	if bd.background[3] > 0 do append(out, Draw_Rect{rect = r, fill = bd.background, opacity = bd.opacity})
-	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, r, {}, {}, bd.opacity, scale, out)
+	if has_bg_images(ui, bd) do paint_bg_images(ui, win, bd, {bd.padding, bd.margin}, r, {}, {}, bd.opacity, scale, out)
 }
 
 // Text nodes with more lines than this paint only the lines that show.

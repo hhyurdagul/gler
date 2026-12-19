@@ -406,9 +406,10 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
 
 	r := ui.nodes[i].rect
-	edges := edge_sum(&s)
+	edges := edge_sum(ui, i)
+	used := ui.nodes[i].edges
 	strings.write_string(&b, "\nbox:\n")
-	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(s.margin), sides(s.border_width), sides(s.padding), r.w - edges.x, r.h - edges.y)
+	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(used.margin), sides(s.border_width), sides(used.padding), r.w - edges.x, r.h - edges.y)
 	fit := ui.nodes[i].fit
 	fmt.sbprintf(&b, "  preferred %vx%v, content-based %vx%v\n", fit.x, fit.y, ui.nodes[i].content_fit.x, ui.nodes[i].content_fit.y)
 	return strings.to_string(b)

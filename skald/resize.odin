@@ -131,7 +131,7 @@ resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	n := &ui.nodes[i]
 	move := pos - d.grab
 	size := d.size + {d.solve[0].x * move.x + d.solve[0].y * move.y, d.solve[1].x * move.x + d.solve[1].y * move.y}
-	least := edge_sum(&n.style) + RESIZER
+	least := edge_sum(ui, i) + RESIZER
 	axes := resize_axes(ui, i)
 	if axes.x do n.resized.x = max(size.x, least.x)
 	if axes.y do n.resized.y = max(size.y, least.y)

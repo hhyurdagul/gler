@@ -416,11 +416,10 @@ Style :: struct {
 	flex_basis:       Length,
 	flex_grow:        f32,
 	flex_shrink:      f32,
-	padding:          [4]f32, // top, right, bottom, left (after layout: with % resolved)
-	margin:           [4]f32, // top, right, bottom, left (after layout: with % resolved; auto: 0)
+	padding:          [4]f32, // top, right, bottom, left: the px part (used values, % resolved: Node_Data.edges)
+	margin:           [4]f32, // top, right, bottom, left: the px part (auto: 0)
 	padding_pct:      [4]f32, // % of the containing block's width, on top of the px part
 	margin_pct:       [4]f32,
-	edge_fixed:       [2][4]f32, // padding, margin without their % parts (layout starts from these)
 	order:            i32,
 	aspect_ratio:     f32, // width / height; 0 = auto
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)

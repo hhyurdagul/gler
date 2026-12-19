@@ -1079,24 +1079,25 @@ has_auto_repeat :: proc(ui: ^UI, s: ^Style, axis: int) -> bool {
 	return l != nil && l.auto_at >= 0
 }
 
-// How many times repeat(auto-fill/auto-fit) repeats along `axis` in a
-// container whose content size there is `avail` (-1: indefinite; 0 when it
+// How many times repeat(auto-fill/auto-fit) repeats along `axis` in grid
+// container `i`, whose content size there is `avail` (-1: indefinite; 0 when it
 // has none): as many as fit that size, else its definite size or max size;
 // else as few as fill its min size; at least 1.
 @(private)
-auto_repeats :: proc(ui: ^UI, s: ^Style, axis: int, avail: f32) -> int {
+auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
+	s := &ui.nodes[i].style
 	l := grid_list(ui, s.grid_template[axis])
 	if l == nil || l.auto_at < 0 do return 0
 	room := avail
 	fill := false
 	if room < 0 {
-		size, has_size := box_size(s, size_prop(s, axis), axis, -1)
-		limit, has_limit := box_size(s, max_prop(s, axis), axis, -1)
-		least, has_least := box_size(s, min_prop(s, axis), axis, -1)
+		size, has_size := box_size(ui, i, size_prop(ui, i, axis), axis, -1)
+		limit, has_limit := box_size(ui, i, max_prop(ui, i, axis), axis, -1)
+		least, has_least := box_size(ui, i, min_prop(ui, i, axis), axis, -1)
 		switch {
-		case has_size:  room = max(0, size - edge_sum(s)[axis])
-		case has_limit: room = max(0, limit - edge_sum(s)[axis])
-		case has_least: room, fill = max(0, least - edge_sum(s)[axis]), true
+		case has_size:  room = max(0, size - edge_sum(ui, i)[axis])
+		case has_limit: room = max(0, limit - edge_sum(ui, i)[axis])
+		case has_least: room, fill = max(0, least - edge_sum(ui, i)[axis]), true
 		case:           return 1
 		}
 	}
@@ -1387,7 +1388,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		ga := ui.nodes[c].grid_area[axis]
 		lo, hi := int(ga[0]), min(int(ga[1]), n)
 		if hi <= lo do continue
-		b, af := margins(cs, axis)
+		b, af := margins(ui, c, axis)
 		mc, content_min := min_contribution(ui, c, axis)
 		mn := mc
 		flex, auto_min, fixed_max := false, false, true
@@ -1406,7 +1407,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 			// The automatic minimum (CSS Grid 6.6): none for an item that
 			// spans no auto minimum, or flexible tracks and others; within
 			// what tracks of fixed maximums leave it.
-			edges := edge_sum(cs)[axis]
+			edges := edge_sum(ui, c)[axis]
 			if !auto_min || (flex && hi - lo > 1) {
 				mn = edges
 			} else if fixed_max {
@@ -1543,12 +1544,11 @@ stretches_tracks :: proc(s: ^Style, axis: int) -> bool {
 // follow a height its parent gives it here: arrange_grid).
 @(private)
 measure_grid :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) {
-	s := &ui.nodes[i].style
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display != .None do measure(ui, c, 0)
 		}
-		axes := grid_place(ui, i, {auto_repeats(ui, s, 0, -1), auto_repeats(ui, s, 1, -1)})
+		axes := grid_place(ui, i, {auto_repeats(ui, i, 0, -1), auto_repeats(ui, i, 1, -1)})
 		return track_total(ui, i, 0, &axes[0], -1, false), track_total(ui, i, 0, &axes[0], -1, true)
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -1556,7 +1556,7 @@ measure_grid :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	}
 	// The last layout may have left the items where a definite height put
 	// them: here they go where the width pass puts them.
-	if rows := auto_repeats(ui, s, 1, -1); i32(rows) != node_ext(ui, i).grid_repeats[1] {
+	if rows := auto_repeats(ui, i, 1, -1); i32(rows) != node_ext(ui, i).grid_repeats[1] {
 		grid_replace(ui, i, {int(node_ext(ui, i).grid_repeats[0]), rows})
 	}
 	axes := grid_axes(ui, i)
@@ -1632,10 +1632,10 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	rows := repeats[1]
 	// Rows repeat to fill a height that is definite once laid out too (a
 	// flex item's, a stretched one's, a percentage's).
-	if axis == 1 && has_auto_repeat(ui, s, 1) do rows = auto_repeats(ui, s, 1, avail if .Height_Definite in ui.nodes[i].bits else -1)
+	if axis == 1 && has_auto_repeat(ui, s, 1) do rows = auto_repeats(ui, i, 1, avail if .Height_Definite in ui.nodes[i].bits else -1)
 	if axis == 0 && has_auto_repeat(ui, s, 0) {
 		// Columns repeat to fill the width: placed again at it.
-		axes = grid_place(ui, i, {auto_repeats(ui, s, 0, avail), repeats[1]})
+		axes = grid_place(ui, i, {auto_repeats(ui, i, 0, avail), repeats[1]})
 	} else if rows != repeats[1] {
 		axes = grid_replace(ui, i, {repeats[0], rows})
 	} else {

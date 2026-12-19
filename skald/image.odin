@@ -92,20 +92,20 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	p := ui.nodes[i].image
 	if p == nil || p.w == 0 do return 0
 	s := &ui.nodes[i].style
-	edges := edge_sum(s)
+	edges := edge_sum(ui, i)
 	nat := [2]f32{f32(p.w), f32(p.h)}
 	if ui.vertical_inner != 0 do nat = nat.yx // laid out in a vertical box's logical axes
-	explicit := s.aspect_ratio > 0 && !s.aspect_auto
+	explicit := aspect_of(ui, i) > 0 && !s.aspect_auto
 	if axis == 0 {
-		if _, has_w := resolve(s.width, -1); !has_w {
-			if h, ok := box_size(s, s.height, 1, -1); ok {
-				if explicit do return max(ratio_size(s, 0, h) - edges.x, 0)
+		if _, has_w := resolve(size_prop(ui, i, 0), -1); !has_w {
+			if h, ok := box_size(ui, i, size_prop(ui, i, 1), 1, -1); ok {
+				if explicit do return max(ratio_size(ui, i, 0, h) - edges.x, 0)
 				return max(h - edges.y, 0) * nat.x / nat.y
 			}
 		}
 		return nat.x
 	}
-	if explicit do return max(ratio_size(s, 1, ui.nodes[i].rect.w) - edges.y, 0)
+	if explicit do return max(ratio_size(ui, i, 1, ui.nodes[i].rect.w) - edges.y, 0)
 	return max(ui.nodes[i].rect.w - edges.x, 0) * nat.y / nat.x
 }
 
@@ -116,7 +116,7 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	p := ui.nodes[i].image
 	if p == nil || p.w == 0 do return
 	r := ui.nodes[i].rect
-	inset := s.border_width + s.padding // top, right, bottom, left
+	inset := s.border_width + ui.nodes[i].edges.padding // top, right, bottom, left
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)

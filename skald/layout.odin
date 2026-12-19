@@ -102,13 +102,6 @@ lay_measures :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 	return p != 0 && .Style in lay_flags(ui, p)
 }
 
-// Percentage paddings and margins left out, as measure wants them (its
-// parent's arrange resolves them).
-@(private)
-lay_reset_edges :: #force_inline proc(s: ^Style) {
-	if has_pct_edges(s) do s.padding, s.margin = s.edge_fixed[0], s.edge_fixed[1]
-}
-
 // The update's layout: whole when asked (`.Layout`), for generated content,
 // while vertical boxes are laid out, or when nothing is marked (a popup or
 // tooltip placed from scroll offsets, relayout); else what the marks reach.
@@ -159,7 +152,7 @@ layout_passes :: proc(ui: ^UI) {
 	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 	measure(ui, r, 0)
 	ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
-	resolve_pct_edges(&ui.nodes[r].style, ui.size.x)
+	resolve_pct_edges(ui, r, ui.size.x)
 	arrange(ui, r, 0, force)
 	if len(ui.popovers) > 0 do place_popovers(ui, 0) // against anchors arranged by now
 	measure(ui, r, 1) // text wraps at the widths just arranged
@@ -257,7 +250,7 @@ layout_check :: proc(ui: ^UI) {
 		x := node_ext(ui, u32(k))
 		return {
 			n.rect, n.box, n.ink, n.fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
-			n.style.padding, n.style.margin, n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
+			n.edges.padding, n.edges.margin, n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
 			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite},
 		}
 	}
@@ -434,10 +427,10 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		// Alignment may push overflowing text either way.
 		// A checkbox's label starts after its indicator; a negative
 		// text-indent pulls the first line out the start side.
-		over := n.text_size + {label_offset(ui, i), 0} - (([2]f32{r.w, r.h}) - edge_sum(s))
+		over := n.text_size + {label_offset(ui, i), 0} - (([2]f32{r.w, r.h}) - edge_sum(ui, i))
 		if over.x > 0 do x0, x1 = x0 - over.x, x1 + over.x
 		if over.y > 0 do y0, y1 = y0 - over.y, y1 + over.y
-		if indent := text_indent_px(s, max(r.w - edge_sum(s).x, 0)); indent < 0 do x0, x1 = x0 + indent, x1 - indent
+		if indent := text_indent_px(s, max(r.w - edge_sum(ui, i).x, 0)); indent < 0 do x0, x1 = x0 + indent, x1 - indent
 	}
 	if !clips(ui, i) do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		ci := ui.nodes[c].ink
@@ -462,61 +455,109 @@ is_container :: #force_inline proc(k: Kind) -> bool {
 	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog || k == .List || k == .Popover || k == .Menu
 }
 
-// Padding plus border, horizontal and vertical.
+// A node's used paddings and margins, top, right, bottom, left: its
+// style's px parts with the percentages layout resolved. Layout writes them
+// (measure resets them, its parent's arrange resolves them), never the
+// style; a style stored with other paddings or margins starts them over.
 @(private)
-edge_sum :: proc(s: ^Style) -> [2]f32 {
-	return {
-		s.padding[1] + s.padding[3] + s.border_width[1] + s.border_width[3],
-		s.padding[0] + s.padding[2] + s.border_width[0] + s.border_width[2],
-	}
+Box_Edges :: struct {
+	padding, margin: [4]f32,
 }
 
-// Padding plus border before the content along `axis` (left or top).
+// Padding plus border, horizontal and vertical, of paddings `p` and
+// borders `b`.
 @(private)
-edge_before :: proc(s: ^Style, axis: int) -> f32 {
-	return s.padding[3] + s.border_width[3] if axis == 0 else s.padding[0] + s.border_width[0]
+edges_of :: #force_inline proc(p, b: [4]f32) -> [2]f32 {
+	return {p[1] + p[3] + b[1] + b[3], p[0] + p[2] + b[0] + b[2]}
 }
 
-// Margins before and after along `axis` (0 = x, 1 = y).
+// Node `i`'s padding plus border, horizontal and vertical.
 @(private)
-margins :: proc(s: ^Style, axis: int) -> (before, after: f32) {
-	if axis == 0 do return s.margin[3], s.margin[1]
-	return s.margin[0], s.margin[2]
+edge_sum :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	return edges_of(ui.nodes[i].edges.padding, ui.nodes[i].style.border_width)
 }
 
-// Whether the margins before and after along `axis` are auto.
+// Node `i`'s padding plus border before its content along `axis` (left or
+// top).
 @(private)
-margin_autos :: proc(s: ^Style, axis: int) -> (before, after: bool) {
-	if axis == 0 do return s.margin_auto[3], s.margin_auto[1]
-	return s.margin_auto[0], s.margin_auto[2]
+edge_before :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
+	p, b := &ui.nodes[i].edges.padding, &ui.nodes[i].style.border_width
+	return p[3] + b[3] if axis == 0 else p[0] + b[0]
 }
 
-// A width/height/min-/max-/flex-basis resolved to a border-box size
-// (box-sizing: content-box adds the padding and border).
+// Node `i`'s borders before and after along `axis`.
 @(private)
-box_size :: proc(s: ^Style, l: Length, axis: int, ref: f32) -> (f32, bool) {
+borders :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: f32) {
+	b := &ui.nodes[i].style.border_width
+	if axis == 0 do return b[3], b[1]
+	return b[0], b[2]
+}
+
+// Node `i`'s margins before and after along `axis` (0 = x, 1 = y).
+@(private)
+margins :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: f32) {
+	m := &ui.nodes[i].edges.margin
+	if axis == 0 do return m[3], m[1]
+	return m[0], m[2]
+}
+
+// Whether node `i`'s margins before and after along `axis` are auto.
+@(private)
+margin_autos :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: bool) {
+	m := &ui.nodes[i].style.margin_auto
+	if axis == 0 do return m[3], m[1]
+	return m[0], m[2]
+}
+
+// Node `i`'s insets before and after along `axis`.
+@(private)
+insets :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: Length) {
+	s := &ui.nodes[i].style
+	if axis == 0 do return s.inset[3], s.inset[1]
+	return s.inset[0], s.inset[2]
+}
+
+// Node `i`'s overflow along `axis`.
+@(private)
+overflow_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> Overflow {
+	return ui.nodes[i].style.overflow[axis]
+}
+
+// Node `i`'s aspect ratio (width / height; 0 = auto).
+@(private)
+aspect_of :: #force_inline proc(ui: ^UI, i: u32) -> f32 {
+	return ui.nodes[i].style.aspect_ratio
+}
+
+// A width/height/min-/max-/flex-basis of node `i` resolved to a border-box
+// size (box-sizing: content-box adds the padding and border).
+@(private)
+box_size :: proc(ui: ^UI, i: u32, l: Length, axis: int, ref: f32) -> (f32, bool) {
 	v, ok := resolve(l, ref)
-	if ok && s.box_sizing == .Content_Box do v += edge_sum(s)[axis]
+	if ok && ui.nodes[i].style.box_sizing == .Content_Box do v += edge_sum(ui, i)[axis]
 	return v, ok
 }
 
-// Percentage paddings and margins, of the containing block's width (CSS:
-// on every side). Intrinsic sizes leave them out: measure resets them.
+// Node `i`'s paddings and margins as measure wants them: percentages left
+// out (its parent's arrange resolves them).
 @(private)
-resolve_pct_edges :: proc(s: ^Style, cb: f32) {
-	if s.padding_pct == {} && s.margin_pct == {} do return
-	for k in 0 ..< 4 {
-		s.padding[k] = clamp_length(s.edge_fixed[0][k] + s.padding_pct[k] * cb / 100)
-		s.margin[k] = clamp_length(s.edge_fixed[1][k] + s.margin_pct[k] * cb / 100)
-	}
+lay_reset_edges :: #force_inline proc(ui: ^UI, i: u32) {
+	s := &ui.nodes[i].style
+	if has_pct_edges(s) do ui.nodes[i].edges = {s.padding, s.margin}
 }
 
-// A restyle that lays out the same keeps layout's used paddings and margins
-// (percentages resolved): the fresh style holds only their px part.
+// Node `i`'s percentage paddings and margins, of its containing block's
+// width `cb` (CSS: on every side). Intrinsic sizes leave them out: measure
+// resets them.
 @(private)
-keep_used_edges :: proc(s: ^Style, padding, margin: [4]f32) {
-	if s.padding_pct == {} && s.margin_pct == {} do return
-	s.padding, s.margin = padding, margin
+resolve_pct_edges :: proc(ui: ^UI, i: u32, cb: f32) {
+	s := &ui.nodes[i].style
+	if !has_pct_edges(s) do return
+	e := &ui.nodes[i].edges
+	for k in 0 ..< 4 {
+		e.padding[k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100)
+		e.margin[k] = clamp_length(s.margin[k] + s.margin_pct[k] * cb / 100)
+	}
 }
 
 // A container's in-flow order: by `order`, then tree order (one array;
@@ -555,18 +596,22 @@ main_axis :: proc(s: ^Style) -> int {
 	return 0 if s.direction == .Row else 1
 }
 
+// Node `i`'s width or height, min- and max-width or -height along `axis`.
 @(private)
-size_prop :: proc(s: ^Style, axis: int) -> Length {
+size_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
+	s := &ui.nodes[i].style
 	return s.width if axis == 0 else s.height
 }
 
 @(private)
-min_prop :: proc(s: ^Style, axis: int) -> Length {
+min_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
+	s := &ui.nodes[i].style
 	return s.min_width if axis == 0 else s.min_height
 }
 
 @(private)
-max_prop :: proc(s: ^Style, axis: int) -> Length {
+max_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
+	s := &ui.nodes[i].style
 	return s.max_width if axis == 0 else s.max_height
 }
 
@@ -606,14 +651,14 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if !ui.lay_all && !lay_measures(ui, i, axis) {
-		if axis == 0 do lay_reset_edges(&ui.nodes[i].style)
+		if axis == 0 do lay_reset_edges(ui, i)
 		return ui.nodes[i].fit[axis]
 	}
 	if i != ui.vertical_inner && is_ortho_root(ui, i) {
 		ui.lay_ortho = true
 		return measure_vertical(ui, i, axis)
 	}
-	if axis == 0 do lay_reset_edges(&ui.nodes[i].style)
+	if axis == 0 do lay_reset_edges(ui, i)
 	s := &ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {
@@ -628,7 +673,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			size := measure(ui, c, axis)
 			if out_of_flow(cs) do continue // placed on its own: adds nothing here
 			min_size, _ := min_contribution(ui, c, axis)
-			b, a := margins(cs, axis)
+			b, a := margins(ui, c, axis)
 			if axis == main {
 				content += size + b + a
 				min_content += min_size + b + a
@@ -668,17 +713,17 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			if ui.nodes[c].style.display != .None && !is_span(ui.nodes[c].kind) do measure(ui, c, axis)
 		}
 	}
-	edges := edge_sum(s)[axis]
+	edges := edge_sum(ui, i)[axis]
 	size := content + edges
 	ui.nodes[i].content_fit[axis] = min_content + edges
-	if v, ok := box_size(s, size_prop(s, axis), axis, -1); ok {
+	if v, ok := box_size(ui, i, size_prop(ui, i, axis), axis, -1); ok {
 		size = max(v, edges)
-	} else if s.aspect_ratio > 0 && ui.nodes[i].kind != .Image {
+	} else if aspect_of(ui, i) > 0 && ui.nodes[i].kind != .Image {
 		// The size the ratio gives from the other axis; visible content can
 		// make the box bigger, and it is the box's automatic minimum.
 		if other, has := ratio_basis(ui, i, axis); has {
-			size = ratio_size(s, axis, other)
-			if s.overflow[axis] == .Visible {
+			size = ratio_size(ui, i, axis, other)
+			if overflow_along(ui, i, axis) == .Visible {
 				size = max(size, ui.nodes[i].content_fit[axis] if axis == 0 else content + edges)
 				ui.nodes[i].content_fit[axis] = size
 			}
@@ -687,14 +732,14 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	// A flex item's flex-basis stands in for its size along the container's
 	// main axis (percentages need the container: they resolve in arrange).
 	if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
-		if v, ok := box_size(s, s.flex_basis, axis, -1); ok do size = max(v, edges)
+		if v, ok := box_size(ui, i, s.flex_basis, axis, -1); ok do size = max(v, edges)
 	}
-	if v, ok := box_size(s, max_prop(s, axis), axis, -1); ok {
+	if v, ok := box_size(ui, i, max_prop(ui, i, axis), axis, -1); ok {
 		size = min(size, v)
 		// A definite maximum caps the automatic minimum too (CSS).
 		ui.nodes[i].content_fit[axis] = min(ui.nodes[i].content_fit[axis], v)
 	}
-	if v, ok := box_size(s, min_prop(s, axis), axis, -1); ok do size = max(size, v)
+	if v, ok := box_size(ui, i, min_prop(ui, i, axis), axis, -1); ok do size = max(size, v)
 	ui.nodes[i].fit[axis] = size
 	if axis == 0 {
 		// Whether boxes below are placed against something outside it (an
@@ -716,18 +761,18 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	if axis == 1 do return ui.nodes[i].rect.w, true
 	s := &ui.nodes[i].style
-	if h, ok := box_size(s, s.height, 1, -1); ok do return h, true
+	if h, ok := box_size(ui, i, size_prop(ui, i, 1), 1, -1); ok do return h, true
 	p := ui.nodes[i].parent
 	if p == 0 || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
 	ps := &ui.nodes[p].style
 	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) do return 0, false
 	align := s.align_self if s.align_self != .Auto else ps.align_items
-	top, bottom := margin_autos(s, 1)
+	top, bottom := margin_autos(ui, i, 1)
 	if align != .Stretch || top || bottom do return 0, false
-	ph, ok := box_size(ps, ps.height, 1, -1)
+	ph, ok := box_size(ui, p, size_prop(ui, p, 1), 1, -1)
 	if !ok do return 0, false
-	b, a := margins(s, 1)
-	return max(0, ph - edge_sum(ps)[1] - b - a), true
+	b, a := margins(ui, i, 1)
+	return max(0, ph - edge_sum(ui, p)[1] - b - a), true
 }
 
 // Whether node `i`'s height, as its parent laid it out, is definite as CSS
@@ -741,8 +786,12 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
 	if p == 0 || i == ui.vertical_inner do return true
 	s := &ui.nodes[i].style
-	if out_of_flow(s) do return s.height.unit != .Auto || (s.inset[0].unit != .Auto && s.inset[2].unit != .Auto)
-	switch s.height.unit {
+	height := size_prop(ui, i, 1)
+	if out_of_flow(s) {
+		top, bottom := insets(ui, i, 1)
+		return height.unit != .Auto || (top.unit != .Auto && bottom.unit != .Auto)
+	}
+	switch height.unit {
 	case .Auto:
 	case .Percent:
 		return .Height_Definite in ui.nodes[p].bits
@@ -753,7 +802,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	ps := &ui.nodes[p].style
 	if !is_grid(ui, p) && main_axis(ps) == 1 do return .Height_Definite in ui.nodes[p].bits
 	align := s.align_self if s.align_self != .Auto else ps.align_items
-	top, bottom := margin_autos(s, 1)
+	top, bottom := margin_autos(ui, i, 1)
 	return align == .Stretch && !top && !bottom
 }
 
@@ -767,25 +816,25 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 // the content's minimum (CSS: the content-based automatic minimum).
 @(private)
 min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool) {
-	cs := &ui.nodes[c].style
 	size := ui.nodes[c].fit[axis]
 	out = min(ui.nodes[c].content_fit[axis], size)
-	_, definite := box_size(cs, size_prop(cs, axis), axis, -1)
-	if !definite && cs.aspect_ratio > 0 && ui.nodes[c].kind != .Image {
+	_, definite := box_size(ui, c, size_prop(ui, c, axis), axis, -1)
+	if !definite && aspect_of(ui, c) > 0 && ui.nodes[c].kind != .Image {
 		_, definite = ratio_basis(ui, c, axis)
 	}
+	o := overflow_along(ui, c, axis)
 	if definite {
 		out = size
-	} else if cs.overflow[axis] == .Auto || cs.overflow[axis] == .Scroll {
-		out = edge_sum(cs)[axis]
+	} else if o == .Auto || o == .Scroll {
+		out = edge_sum(ui, c)[axis]
 	} else {
 		content = true
 	}
 	// An explicit minimum replaces the automatic one (CSS: it applies only
 	// while min-width/min-height is auto), so `min-width: 0` lets a clipped
 	// item shrink below its content.
-	if lo, ok := box_size(cs, min_prop(cs, axis), axis, -1); ok {
-		out = max(lo, edge_sum(cs)[axis])
+	if lo, ok := box_size(ui, c, min_prop(ui, c, axis), axis, -1); ok {
+		out = max(lo, edge_sum(ui, c)[axis])
 		content = false
 	}
 	return
@@ -794,10 +843,11 @@ min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool
 // Size along `axis` an aspect ratio gives from the other axis' border-box
 // size: between border boxes, or content boxes with box-sizing: content-box.
 @(private)
-ratio_size :: proc(s: ^Style, axis: int, other: f32) -> f32 {
-	e := edge_sum(s)
-	r := s.aspect_ratio if axis == 0 else 1 / s.aspect_ratio
-	if s.box_sizing == .Content_Box do return max(other - e[1 - axis], 0) * r + e[axis]
+ratio_size :: proc(ui: ^UI, i: u32, axis: int, other: f32) -> f32 {
+	e := edge_sum(ui, i)
+	ratio := aspect_of(ui, i)
+	r := ratio if axis == 0 else 1 / ratio
+	if ui.nodes[i].style.box_sizing == .Content_Box do return max(other - e[1 - axis], 0) * r + e[axis]
 	return other * r
 }
 
@@ -840,7 +890,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		d := thumb_size(ui, i)
 		return d, d
 	}
-	width := ui.nodes[i].rect.w - edge_sum(s).x - offset
+	width := ui.nodes[i].rect.w - edge_sum(ui, i).x - offset
 	h: f32
 	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width {
 		h = ui.nodes[i].text_size.y // its lines stand: the same text and style at the same width
@@ -887,8 +937,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	}
 	s := &ui.nodes[i].style
 	pos, size := axis_span(ui.nodes[i].rect, axis)
-	origin := pos + edge_before(s, axis)
-	avail := max(0, size - edge_sum(s)[axis])
+	origin := pos + edge_before(ui, i, axis)
+	avail := max(0, size - edge_sum(ui, i)[axis])
 	// Whether its height turned definite or not: what reads its children's
 	// (a grid's repeated rows) is laid out again below.
 	turned := false
@@ -912,7 +962,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			// block's padding box, not of its parent.
 			cb := avail
 			if out_of_flow(&ui.nodes[c].style) do cb = containing_block_width(ui, c)
-			resolve_pct_edges(&ui.nodes[c].style, cb)
+			resolve_pct_edges(ui, c, cb)
 		}
 	}
 	if ui.nodes[i].kind == .List {
@@ -1021,7 +1071,9 @@ mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
 		// The margins stay on their physical sides: mirroring moved the gap
 		// laid out for the left one to the right.
-		if !n.style.margin_auto[3] && !n.style.margin_auto[1] do n.rect.x += n.style.margin[3] - n.style.margin[1]
+		auto_b, auto_a := margin_autos(ui, c, 0)
+		b, a := margins(ui, c, 0)
+		if !auto_b && !auto_a do n.rect.x += b - a
 	}
 }
 
@@ -1039,13 +1091,13 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		if out_of_flow(cs) do continue
 		fit := ui.nodes[c].fit[axis]
 		content_fit := ui.nodes[c].content_fit[axis]
-		edges := edge_sum(cs)[axis]
+		edges := edge_sum(ui, c)[axis]
 		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
-		it.before, it.after = margins(cs, axis)
-		it.auto_before, it.auto_after = margin_autos(cs, axis)
+		it.before, it.after = margins(ui, c, axis)
+		it.auto_before, it.auto_after = margin_autos(ui, c, axis)
 
-		explicit, has_explicit := box_size(cs, size_prop(cs, axis), axis, avail)
-		if b, ok := box_size(cs, cs.flex_basis, axis, avail); ok {
+		explicit, has_explicit := box_size(ui, c, size_prop(ui, c, axis), axis, avail)
+		if b, ok := box_size(ui, c, cs.flex_basis, axis, avail); ok {
 			it.base = b
 		} else if has_explicit {
 			it.base = explicit
@@ -1053,10 +1105,10 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 			it.base = fit
 		}
 		it.base = max(it.base, edges)
-		max_v, has_max := box_size(cs, max_prop(cs, axis), axis, avail)
-		if v, ok := box_size(cs, min_prop(cs, axis), axis, avail); ok {
+		max_v, has_max := box_size(ui, c, max_prop(ui, c, axis), axis, avail)
+		if v, ok := box_size(ui, c, min_prop(ui, c, axis), axis, avail); ok {
 			it.lo = v
-		} else if cs.overflow[axis] != .Visible {
+		} else if overflow_along(ui, c, axis) != .Visible {
 			it.lo = 0 // a scroll container's automatic minimum (CSS)
 		} else {
 			it.lo = min(content_fit, explicit) if has_explicit else content_fit
@@ -1175,26 +1227,25 @@ place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f
 // text wraps instead of overflowing.
 @(private)
 place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32) {
-	cs := &ui.nodes[c].style
-	b, a := margins(cs, axis)
+	b, a := margins(ui, c, axis)
 	room := avail - b - a
 	// Auto margins take the free space (CSS): they override the alignment
 	// and keep the item from stretching.
 	align := self_align
-	auto_b, auto_a := margin_autos(cs, axis)
+	auto_b, auto_a := margin_autos(ui, c, axis)
 	if auto_b || auto_a do align = .Center if auto_b && auto_a else .End if auto_b else .Start
 
 	size: f32
-	if v, ok := box_size(cs, size_prop(cs, axis), axis, ref); ok {
+	if v, ok := box_size(ui, c, size_prop(ui, c, axis), axis, ref); ok {
 		size = v
 	} else if align == .Stretch {
 		size = room
 	} else {
 		size = min(ui.nodes[c].fit[axis], max(ui.nodes[c].content_fit[axis], room))
 	}
-	if v, ok := box_size(cs, max_prop(cs, axis), axis, ref); ok do size = min(size, v)
-	if v, ok := box_size(cs, min_prop(cs, axis), axis, ref); ok do size = max(size, v)
-	size = max(size, edge_sum(cs)[axis])
+	if v, ok := box_size(ui, c, max_prop(ui, c, axis), axis, ref); ok do size = min(size, v)
+	if v, ok := box_size(ui, c, min_prop(ui, c, axis), axis, ref); ok do size = max(size, v)
+	size = max(size, edge_sum(ui, c)[axis])
 
 	pos: f32
 	switch align {

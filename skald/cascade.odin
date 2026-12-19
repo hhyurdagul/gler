@@ -1250,7 +1250,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// A percentage padding is only known at layout: size the border box
 		// itself then, so the box does not jump when the drag starts.
 		if style.box_sizing == .Content_Box && style.padding_pct != {} do style.box_sizing = .Border_Box
-		l := Length{v - (edge_sum(&style)[axis] if style.box_sizing == .Content_Box else 0), .Px}
+		l := Length{v - (edges_of(style.padding, style.border_width)[axis] if style.box_sizing == .Content_Box else 0), .Px}
 		if axis == 0 do style.width = l
 		else do style.height = l
 		// Along a flex container's main axis the size is the item's basis
@@ -1277,9 +1277,10 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// never laid out.
 		if .Styled in n.marks && n.style.display == .None && style.display != .None do mark_layout_subtree(ui, i)
 		mark_layout(ui, i, {.Style})
-	} else {
-		keep_used_edges(&style, n.style.padding, n.style.margin)
-		if !same_ink(ui, &n.style, &style) do ink_moved(ui, i)
+		// Until layout resolves their percentages.
+		n.edges = {style.padding, style.margin}
+	} else if !same_ink(ui, &n.style, &style) {
+		ink_moved(ui, i)
 	}
 	n.style = style
 	stacking_sync(ui, i)
@@ -1410,7 +1411,7 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.min_width == b.min_width && a.min_height == b.min_height &&
 		a.max_width == b.max_width && a.max_height == b.max_height &&
 		a.flex_basis == b.flex_basis && a.flex_grow == b.flex_grow && a.flex_shrink == b.flex_shrink &&
-		a.edge_fixed == b.edge_fixed && a.border_width == b.border_width && a.gap == b.gap &&
+		a.padding == b.padding && a.margin == b.margin && a.border_width == b.border_width && a.gap == b.gap &&
 		a.align_items == b.align_items && a.align_self == b.align_self && a.justify == b.justify &&
 		a.wrap == b.wrap && a.align_content == b.align_content &&
 		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&

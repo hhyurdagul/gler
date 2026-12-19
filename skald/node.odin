@@ -56,6 +56,7 @@ Node_Data :: struct {
 	text:         string,
 	action:       Action,
 	style:        Style,
+	edges:        Box_Edges, // used paddings and margins: the style's with percentages resolved (set by layout)
 	rect:         Rect,   // border box in window coordinates
 	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
@@ -851,9 +852,13 @@ rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 	return ui.nodes[index_of(ui, node, loc)].rect
 }
 
-// Computed style of `node`, as of the last `update`.
+// Computed style of `node`, as of the last `update`; its paddings and
+// margins are the used ones (percentages resolved by layout).
 computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
-	return ui.nodes[index_of(ui, node, loc)].style
+	i := index_of(ui, node, loc)
+	s := ui.nodes[i].style
+	s.padding, s.margin = ui.nodes[i].edges.padding, ui.nodes[i].edges.margin
+	return s
 }
 
 // The node's id, "" for none. The string is borrowed from the node: it stays
