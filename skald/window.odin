@@ -501,7 +501,7 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.os.wake_event {
-		when SKALD_TOOLING && SKALD_CONTROL do control_wake(ui)
+		watcher_woken(ui)
 		return
 	}
 	#partial switch e.type {
@@ -718,10 +718,10 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
-// Wakes `window_wait` from another thread (the control socket's and the
-// accessibility bus's watchers; `data` is the UI). The event can fail to
-// queue (SDL's queue is full): the watchers ask again until the main thread
-// answers (`control_wake`, `a11y_backend_poll`).
+// Wakes `window_wait` from another thread (the window's watcher, which waits
+// on the control socket and the accessibility bus; `data` is the UI). The
+// event can fail to queue (SDL's queue is full): the watcher asks again until
+// the main thread answers (`watcher_answer`).
 @(private)
 window_wake :: proc "contextless" (data: rawptr) {
 	ui := (^UI)(data)

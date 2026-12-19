@@ -343,7 +343,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 					return nil, err, 1
 				}
 			}
-			if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
+			watcher_sync(ui) // with a window, its watcher waits on the socket
 		} else {
 			if ui.config.control != "" && !ui.config.no_control {
 				fmt.eprintln("skald: this app was built without the control socket (-define:SKALD_CONTROL=false)")
@@ -361,13 +361,11 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
-	when SKALD_TOOLING {
-		when SKALD_CONTROL do control_watch_stop(ui)
-		stop_recording(ui)
-	}
+	watcher_stop(ui) // it wakes the window (window_wake): gone before it is
+	when SKALD_TOOLING do stop_recording(ui)
 	perf_frames_off(ui)
 	watch_destroy(ui)
-	a11y_backend_destroy(ui) // its threads wake the window (window_wake): gone before it is
+	a11y_backend_destroy(ui)
 	window_close(ui)
 	when SKALD_TOOLING {
 		when SKALD_CONTROL do control_close(ui)

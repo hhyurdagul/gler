@@ -6,9 +6,7 @@ import "core:fmt"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:sync"
 import "core:sys/posix"
-import "core:thread"
 import "core:time"
 
 @(private)
@@ -329,9 +327,8 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	s := &ui.control
 	if !s.active do return
 	control_reap(ui)
-	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 1, context.temp_allocator)
-	append(&fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
-	for cl in s.clients do append(&fds, client_pollfd(cl))
+	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 2, context.temp_allocator)
+	control_pollfds(ui, &fds)
 	// The accessibility bus wakes a windowless app too (a11y_atspi.odin).
 	when ODIN_OS == .Linux {
 		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
@@ -373,6 +370,16 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 
 @(private)
 MAX_ACCEPT :: 16
+
+// What the control socket waits on: the listener, then each client
+// (`client_pollfd`), in order.
+@(private)
+control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]posix.pollfd) {
+	s := &ui.control
+	if !s.active do return
+	append(fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
+	for cl in s.clients do append(fds, client_pollfd(cl))
+}
 
 // Reads what the client has sent, up to MAX_INBUF unread bytes (the rest
 // stays in the kernel's buffer, which holds the peer back). A line over
@@ -426,12 +433,15 @@ client_pollfd :: proc(cl: Client) -> posix.pollfd {
 // Closes clients that have nothing left to do: connections that failed, and
 // ones whose peer is done sending once every command it sent has run and its
 // replies (also deferred ones, see `finish_pending`) were written. Replies
-// find their client by id, so one retired early just loses them.
+// find their client by id, so one retired early just loses them. The window's
+// watcher is held out of poll() while their sockets close.
 @(private)
 control_reap :: proc(ui: ^UI) {
 	s := &ui.control
 	now := monotonic_ms()
 	stall := s.stall_ms if s.stall_ms != 0 else STALL_MS
+	held := false
+	defer if held do watcher_release(ui)
 	for k := len(s.clients) - 1; k >= 0; k -= 1 {
 		cl := &s.clients[k]
 		if cl.stalled != 0 && now - cl.stalled > stall do cl.closed = true // it never reads its replies
@@ -440,6 +450,10 @@ control_reap :: proc(ui: ^UI) {
 			awaited := false
 			for p in ui.pending do if p.origin == cl.id do awaited = true
 			if awaited do continue
+		}
+		if !held {
+			watcher_hold(ui)
+			held = true
 		}
 		close_client(cl)
 		ordered_remove(&s.clients, k)
@@ -461,132 +475,6 @@ control_next_ms :: proc(ui: ^UI) -> i64 {
 		if next < 0 || left < next do next = left
 	}
 	return next
-}
-
-// While a window is open the main thread sleeps in SDL_WaitEvent, so a helper
-// thread waits on the sockets and wakes it with `wake` when one is ready. The
-// thread then waits until the main thread has handled the sockets
-// (`control_wake`) and picks up the new set of descriptors. `wake` may not
-// get through (SDL's event queue is full): the thread asks again, every
-// WAKE_RETRY, until the main thread answers.
-@(private)
-Control_Watcher :: struct {
-	thread: ^thread.Thread,
-	mutex:  sync.Mutex,
-	resume: sync.Sema,
-	fds:    [dynamic]posix.pollfd, // guarded by mutex
-	pipe:   [2]posix.FD,           // written to make the thread re-read `fds`
-	stop:   bool,
-	parked: bool, // the thread waits for the main thread's answer: `control_wake` posts `resume` once for it
-	wake:   proc "contextless" (data: rawptr),
-	data:   rawptr,
-}
-
-@(private)
-WAKE_RETRY :: 50 * time.Millisecond
-
-@(private)
-control_watch_start :: proc(ui: ^UI, wake: proc "contextless" (data: rawptr), data: rawptr) {
-	if !ui.control.active do return
-	w := new(Control_Watcher, ui.allocator)
-	w.fds = make([dynamic]posix.pollfd, ui.allocator)
-	w.wake, w.data = wake, data
-	if posix.pipe(&w.pipe) != .OK {
-		fmt.eprintfln("skald: pipe(): %s", posix.strerror())
-		free(w, ui.allocator)
-		return
-	}
-	set_nonblocking(w.pipe[0])
-	set_nonblocking(w.pipe[1])
-	ui.control.watcher = w
-	watcher_set_fds(ui)
-	w.thread = thread.create_and_start_with_poly_data(w, watcher_run)
-}
-
-@(private)
-control_watch_stop :: proc(ui: ^UI) {
-	w := ui.control.watcher
-	if w == nil do return
-	sync.atomic_store(&w.stop, true)
-	poke := [1]u8{1}
-	posix.write(w.pipe[1], raw_data(poke[:]), 1)
-	sync.sema_post(&w.resume)
-	thread.join(w.thread)
-	thread.destroy(w.thread)
-	posix.close(w.pipe[0])
-	posix.close(w.pipe[1])
-	delete(w.fds)
-	free(w, ui.allocator)
-	ui.control.watcher = nil
-}
-
-// Main thread, after the watcher's wake-up: handle the sockets, then let the
-// watcher wait again on the updated descriptors. (A wake-up asked for twice
-// is handled twice, and answered once.)
-@(private)
-control_wake :: proc(ui: ^UI) {
-	w := ui.control.watcher
-	if w == nil do return
-	control_io(ui, 0)
-	watcher_set_fds(ui)
-	if sync.atomic_exchange(&w.parked, false) do sync.sema_post(&w.resume)
-}
-
-// Makes the watcher re-read the descriptors (e.g. to wait for a client to
-// become writable after a large reply).
-@(private)
-control_poke :: proc(ui: ^UI) {
-	w := ui.control.watcher
-	if w == nil do return
-	watcher_set_fds(ui)
-	poke := [1]u8{1}
-	posix.write(w.pipe[1], raw_data(poke[:]), 1)
-}
-
-@(private)
-watcher_set_fds :: proc(ui: ^UI) {
-	w := ui.control.watcher
-	s := &ui.control
-	sync.mutex_lock(&w.mutex)
-	defer sync.mutex_unlock(&w.mutex)
-	clear(&w.fds)
-	append(&w.fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
-	for cl in s.clients do append(&w.fds, client_pollfd(cl))
-}
-
-@(private)
-watcher_run :: proc(w: ^Control_Watcher) {
-	local := make([dynamic]posix.pollfd)
-	defer delete(local)
-	for !sync.atomic_load(&w.stop) {
-		clear(&local)
-		sync.mutex_lock(&w.mutex)
-		append(&local, ..w.fds[:])
-		sync.mutex_unlock(&w.mutex)
-		append(&local, posix.pollfd{fd = w.pipe[0], events = {.IN}})
-
-		if posix.poll(raw_data(local), posix.nfds_t(len(local)), -1) <= 0 do continue
-		if sync.atomic_load(&w.stop) do break
-		if .IN in local[len(local) - 1].revents {
-			buf: [64]u8
-			for posix.read(w.pipe[0], raw_data(buf[:]), len(buf)) > 0 {}
-		}
-		ready := false
-		for p in local[:len(local) - 1] {
-			if p.revents != {} {
-				ready = true
-				break
-			}
-		}
-		if ready {
-			sync.atomic_store(&w.parked, true)
-			w.wake(w.data)
-			for !sync.sema_wait_with_timeout(&w.resume, WAKE_RETRY) {
-				if sync.atomic_load(&w.stop) do break
-				w.wake(w.data)
-			}
-		}
-	}
 }
 
 // Writes as much queued output as the socket accepts now. `stalled` marks

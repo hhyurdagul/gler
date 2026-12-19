@@ -22,7 +22,8 @@ import raster "raster"
 //
 // What the core keeps of a window is `Window`; the platform's own state is
 // its `os` field. The core calls the platform only on the main thread, and
-// only `window_wake` may be called from other threads. The platform hands
+// only `window_wake` may be called from other threads (the window's watcher,
+// one thread for every descriptor the app serves). The platform hands
 // input to the core through the procedures in input.odin, edit.odin and
 // focus.odin (pointer_down, key_down, text_input, set_preedit, ...), sizes
 // through set_window_size and media_sync, and lifecycle through the
@@ -60,6 +61,7 @@ Window :: struct {
 	gpu_frames:       u32,    // frames that reached the screen through the GPU (tests: web_smoke.py)
 	gpu_error:        bool,      // starting the GPU again failed and was reported
 	gpu_failed:       time.Tick, // ...last when (it is tried again after present_retry_ms)
+	watcher:          ^Fd_Watcher, // the one thread that wakes the window: for the control socket and the accessibility bus (fd_watch_posix.odin)
 }
 
 // True while the app shows a window: false for headless apps, command runs

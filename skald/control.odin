@@ -14,7 +14,6 @@ Control :: struct {
 	fd:          i32,
 	clients:     [dynamic]Client,
 	next_client: u64,
-	watcher:     ^Control_Watcher, // set while a window is open
 	backlog:     bool,             // the last turn ran out of its command budget with lines left
 	first:       int,              // the client whose lines run first (an index into clients, wrapped): the one after the client that ran out the last budget
 	ran:         int,              // commands run since the window and the sockets last had a turn (control_served)
@@ -100,7 +99,7 @@ control_process :: proc(ui: ^UI) -> bool {
 		defer if ci < len(ui.control.clients) {
 			c := &ui.control.clients[ci]
 			remove_range(&c.inbuf, 0, min(consumed, len(c.inbuf)))
-			if was_full && len(c.inbuf) < MAX_INBUF do control_poke(ui) // reading this client resumes
+			if was_full && len(c.inbuf) < MAX_INBUF do watcher_sync(ui) // reading this client resumes
 		}
 		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
@@ -153,7 +152,7 @@ send_line :: proc(ui: ^UI, client: Origin, line: string) {
 		append(&c.outbuf, ..transmute([]u8)line)
 		append(&c.outbuf, '\n')
 		client_flush(&c)
-		if len(c.outbuf) > 0 do control_poke(ui)
+		if len(c.outbuf) > 0 do watcher_sync(ui) // the watcher waits for it to take the rest
 		return
 	}
 }

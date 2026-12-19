@@ -31,9 +31,10 @@ DBUS_NO_REPLY_EXPECTED :: 0x1
 @(private)
 Dbus_State :: enum u8 {
 	Closed,
-	Auth,  // waiting for the server's OK
-	Hello, // waiting for our unique name
+	Auth,   // waiting for the server's OK
+	Hello,  // waiting for our unique name
 	Ready,
+	Broken, // the peer broke the protocol: its owner closes it (dbus_close)
 }
 
 @(private)
@@ -280,7 +281,8 @@ dbus_read :: proc(conn: ^Dbus_Conn) -> bool {
 
 // The next complete message that arrived. Authentication and the Hello
 // reply are handled here. False when there is none yet, or the connection
-// failed (state Closed).
+// failed (state Broken: the descriptor stays open until its owner closes it,
+// which may first have to take it from a thread that polls it).
 @(private)
 dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 	for {
@@ -291,16 +293,16 @@ dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 		}
 		pending := conn.inbuf[conn.consumed:]
 		switch conn.state {
-		case .Closed:
+		case .Closed, .Broken:
 			return false
 		case .Auth:
 			end := strings.index(string(pending), "\r\n")
 			if end < 0 {
-				if len(pending) > DBUS_AUTH_MAX do dbus_close(conn)
+				if len(pending) > DBUS_AUTH_MAX do conn.state = .Broken
 				return false
 			}
 			if !strings.has_prefix(string(pending[:end]), "OK ") {
-				dbus_close(conn) // REJECTED: no way in
+				conn.state = .Broken // REJECTED: no way in
 				return false
 			}
 			conn.consumed += end + 2
@@ -313,14 +315,14 @@ dbus_next :: proc(conn: ^Dbus_Conn, m: ^Dbus_Message) -> bool {
 			size := dbus_parse(pending, m)
 			if size == 0 do return false
 			if size < 0 {
-				dbus_close(conn)
+				conn.state = .Broken
 				return false
 			}
 			conn.consumed += size
 			if conn.state == .Hello && m.reply_serial == conn.hello && (m.type == .Method_Return || m.type == .Error) {
 				name := dbus_r_str(&m.body)
 				if m.type == .Error || !m.body.ok {
-					dbus_close(conn)
+					conn.state = .Broken
 					return false
 				}
 				conn.name = strings.clone(name, conn.allocator)

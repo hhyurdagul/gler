@@ -81,9 +81,9 @@ state and the GPU's recovery counters; the platform's own state is
 | `WINDOW_CPU` | `present.odin` | the platform can show CPU frames (`window_blit`); the CPU backend is compiled in only then |
 | `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`set_window_size`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
 | `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: an error is retried later) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
-| `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); every thread that wakes it is stopped first (the core destroys the control watcher and the accessibility backend before) |
+| `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); the thread that wakes it is stopped first (the core stops the window's watcher before) |
 | `window_wait(ui, timeout_ms) -> bool` | `wait` | waits for input or a wake-up, at most `timeout_ms` (-1: no limit; 0: only what is pending; else what `window_wait_ms` computed: caret blink, timers, animation, a frame to retry), hands every pending event to the core, true when `ui.events` has some |
-| `window_wake(data) "contextless"` | other threads (control socket and AT-SPI watchers), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (callers ask again); the only procedure callable off the main thread |
+| `window_wake(data) "contextless"` | the window's watcher thread (it waits on the control socket and the AT-SPI connection), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (the watcher asks again); the only procedure callable off the main thread |
 | `window_host_loop(ui)` | `loop` (hosted platforms) | takes the UI: from now on the host calls back |
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
@@ -107,7 +107,7 @@ sideways on the desktop, where browsers do it themselves), `pointer_drop`
 and end), sizes
 (`set_window_size`, after setting `scale` and `pixel_size` and configuring
 the GPU when the pixels changed; `media_sync` for the theme, density and
-media preferences in `ui.media_system`), `ui.quit`, `control_wake` after a
+media preferences in `ui.media_system`), `ui.quit`, `watcher_woken` after a
 wake-up, and the lifecycle procedures in `platform.odin`. A platform hands
 on input events until one makes events for the app, and leaves the rest for
 after the app handled them (SDL's queue, the browser's next DOM event), so a
@@ -623,8 +623,18 @@ been run.
   scale setting); there the window's size, pointer positions, hit tests
   and the IME's area go between pixels and CSS px by that scale
   (`window_sync_size`). The control socket works with the window open: a
-  helper thread waits on the sockets and wakes the event loop; commands run
-  on the main thread.
+  helper thread, the window's watcher (`fd_watch_posix.odin`), waits on the
+  sockets and wakes the event loop; commands run on the main thread. It is
+  one thread for every descriptor the app serves (the control socket's
+  listener and clients, the accessibility bus), started with the first and
+  stopped when none is left: an app without either has none. Woken, the
+  main thread serves the sockets at once and the bus in the same turn of
+  `wait`, then answers (`watcher_answer`), and the watcher polls the set as
+  it is then; unanswered, it wakes the window again every 50 ms (SDL's
+  queue may have been full). Before the main thread closes or switches a
+  descriptor of the set it holds the watcher out of poll() and lets it go
+  with the new set (`watcher_hold`, `watcher_release`), so no thread polls a
+  closed descriptor, or another file that got its number.
 - **Title bar** (`titlebar.odin`): the window is borderless and Skald draws
   its own bar, as Tern does: `row #titlebar` with `#window-title` and the
   buttons `#window-minimize`, `#window-maximize`, `#window-close`, built as
@@ -1878,11 +1888,13 @@ do not. The tree is built in one walk that carries the transforms down
 slice; the published tree indexes its nodes by node index, which the diff
 reuses.
 Clients get an empty `Cache.GetItems` and ask for each object. While a
-window sleeps in SDL_WaitEvent a helper thread waits on the bus socket and
-wakes it with an SDL event, as the control socket's does; a headless app
-polls the bus in `control_io`. That thread only ever polls a descriptor that
-is open: when the session bus's part is done, it is stopped before the
-session connection closes and started again on the accessibility bus's.
+window sleeps in SDL_WaitEvent the window's watcher waits on the bus socket
+too, beside the control socket's (one thread); a headless app polls the bus
+in `control_io`. The watcher only ever polls a descriptor that is open: it
+is held out of poll() while the session connection closes once the
+accessibility bus's is open, or while the connections close when the
+backend stops; a connection that broke the protocol stays open (`Broken`)
+until then.
 The client keeps to limits: the handshake's lines are at most 4 KiB, a turn
 reads at most 1 MiB, a message (header and body together) at most 64 MiB,
 and a connection whose unsent output passes 8 MiB is dropped; type 0

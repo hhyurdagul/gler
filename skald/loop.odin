@@ -113,7 +113,11 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		} else {
 			if ui.quit do return false
 		}
-		if a11y_backend_poll(ui) do return true
+		polled := a11y_backend_poll(ui)
+		// Every descriptor the window's watcher waits on was served: it
+		// waits again.
+		watcher_answer(ui)
+		if polled do return true
 		if ui.quit do return false
 		when SKALD_TOOLING {
 			if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run

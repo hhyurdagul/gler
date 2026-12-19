@@ -7,9 +7,7 @@ import "core:mem/virtual"
 import "core:os"
 import "core:strconv"
 import "core:strings"
-import "core:sync"
 import "core:sys/posix"
-import "core:thread"
 import "core:unicode/utf8"
 
 // The AT-SPI2 backend (a11y.odin): screen readers and other assistive
@@ -51,7 +49,6 @@ A11y_Backend :: struct {
 	frame:     u64, // the UI frame the tree is from
 	focused:   u32,
 	active:    bool, // the window has input focus, as last announced
-	watcher:   ^A11y_Watcher,
 }
 
 // An event a listener registered with the registry, in the registry's form
@@ -103,7 +100,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 			a11y_stop(ui)
 			return
 		}
-		a11y_watch_update(b)
+		watcher_sync(ui) // output left waits for the socket
 	case .Session, .Bus, .Embedding, .Disabled:
 	}
 }
@@ -113,30 +110,24 @@ a11y_backend_sync :: proc(ui: ^UI) {
 a11y_backend_poll :: proc(ui: ^UI) -> bool {
 	b := &ui.a11y_backend
 	if b.link == .Off || b.link == .Disabled do return false
-	// The watcher woke the main thread and waits until the socket was read.
-	resume := b.watcher != nil && sync.atomic_exchange(&b.watcher.waiting, false)
 	had := len(ui.events)
 	#partial switch b.link {
 	case .Session: a11y_poll_session(ui)
 	case:          a11y_poll_bus(ui)
 	}
 	switch {
-	case b.link == .Disabled: // stopped, with the watcher
+	case b.link == .Disabled: // stopped
 	case b.session.state != .Closed && b.link != .Session:
 		// The accessibility bus is open: the session bus's part is done. The
-		// watcher may be polling its descriptor (whether we woke on its
-		// word or not), so it stops before that closes and starts again on
-		// the new connection: no thread polls a descriptor that is closed
-		// (or taken by something else after).
-		restart := b.watcher != nil
-		a11y_watch_stop(ui)
+		// window's watcher may be polling its descriptor, so it is held out
+		// of poll() while that closes and goes on with the new connection:
+		// no thread polls a descriptor that is closed (or taken by something
+		// else after).
+		watcher_hold(ui)
 		dbus_close(&b.session)
-		if restart do a11y_watch_start(ui)
-	case b.watcher != nil:
-		// What it waits on first, then let it go on: it polls what is
-		// current when it wakes.
-		a11y_watch_update(b)
-		if resume do sync.sema_post(&b.watcher.resume)
+		watcher_release(ui)
+	case:
+		watcher_sync(ui) // output left waits for the socket
 	}
 	return len(ui.events) > had
 }
@@ -146,8 +137,8 @@ a11y_backend_destroy :: proc(ui: ^UI) {
 	a11y_stop(ui)
 }
 
-// The connection to wait on and for what, for a windowless app's poll
-// (control_io).
+// The connection to wait on and for what: for the window's watcher
+// (watcher_fds), and a windowless app's poll (control_io).
 @(private)
 a11y_backend_pollfd :: proc(ui: ^UI) -> (fd: posix.FD, events: posix.Poll_Event, ok: bool) {
 	c := a11y_conn(&ui.a11y_backend)
@@ -200,14 +191,15 @@ a11y_start :: proc(ui: ^UI) {
 	}
 	if end := strings.index_any(locale, ".@"); end > 0 do locale = locale[:end]
 	b.locale = clone(locale, ui.allocator)
-	if window_is_open(ui) do a11y_watch_start(ui)
+	watcher_sync(ui)
 }
 
 // Turns the backend off for good.
 @(private)
 a11y_stop :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	a11y_watch_stop(ui)
+	watcher_hold(ui) // (released once its connections are gone)
+	defer watcher_release(ui)
 	dbus_close(&b.session)
 	dbus_close(&b.bus)
 	virtual.arena_destroy(&b.arena)
@@ -237,13 +229,13 @@ a11y_poll_session :: proc(ui: ^UI) {
 			a11y_stop(ui)
 			return
 		}
-		// The session connection closes in `a11y_backend_poll`, once the
-		// watcher is off it.
+		// The session connection closes in `a11y_backend_poll`, with the
+		// watcher held off it.
 		b.call = 0
 		b.link = .Bus
 		return
 	}
-	if c.state == .Closed {
+	if c.state == .Broken {
 		a11y_stop(ui)
 		return
 	}
@@ -279,7 +271,7 @@ a11y_poll_bus :: proc(ui: ^UI) {
 		}
 	}
 	if b.link == .Disabled do return
-	if c.state == .Closed {
+	if c.state == .Broken {
 		a11y_stop(ui)
 		return
 	}
@@ -1856,96 +1848,4 @@ INTROSPECT := [A11y_Iface]string {
 <method name="DeleteText"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 </interface>
 `,
-}
-
-// While a window is open the main thread sleeps in `window_wait`, so a
-// helper thread waits on the bus connection and wakes it (`window_wake`)
-// when it is ready (as for the control socket, control_posix.odin), then
-// waits until `a11y_backend_poll` read it. A windowless app polls the
-// connection itself (control_io).
-@(private)
-A11y_Watcher :: struct {
-	thread:  ^thread.Thread,
-	fd:      posix.FD, // the connection; these four are shared with the thread
-	out:     bool,     // wait for it to take output too
-	waiting: bool,     // the thread woke the main thread and waits for `resume`
-	stop:    bool,
-	resume:  sync.Sema,
-	pipe:    [2]posix.FD, // written to make the thread re-read `fd` and `out`
-	ui:      ^UI,         // whose window `window_wake` wakes
-}
-
-@(private)
-a11y_watch_start :: proc(ui: ^UI) {
-	b := &ui.a11y_backend
-	w := new(A11y_Watcher, ui.allocator)
-	w.ui = ui
-	if posix.pipe(&w.pipe) != .OK {
-		free(w, ui.allocator)
-		return
-	}
-	set_nonblocking(w.pipe[0])
-	set_nonblocking(w.pipe[1])
-	c := a11y_conn(b)
-	w.fd = c.fd
-	w.out = len(c.outbuf) > 0 // the first bytes may not have left yet
-	b.watcher = w
-	w.thread = thread.create_and_start_with_poly_data(w, a11y_watch_run)
-}
-
-// Also called before the window closes (a11y_backend_destroy): the thread
-// must not wake a window that is gone.
-@(private)
-a11y_watch_stop :: proc(ui: ^UI) {
-	b := &ui.a11y_backend
-	w := b.watcher
-	if w == nil do return
-	sync.atomic_store(&w.stop, true)
-	a11y_watch_poke(w)
-	sync.sema_post(&w.resume)
-	thread.join(w.thread)
-	thread.destroy(w.thread)
-	posix.close(w.pipe[0])
-	posix.close(w.pipe[1])
-	free(w, ui.allocator)
-	b.watcher = nil
-}
-
-// Hands the thread the connection to wait on (the session bus, then the
-// accessibility bus) and whether output waits.
-@(private)
-a11y_watch_update :: proc(b: ^A11y_Backend) {
-	w := b.watcher
-	c := a11y_conn(b)
-	if w == nil || c == nil do return
-	out := len(c.outbuf) > 0
-	if sync.atomic_load(&w.fd) == c.fd && sync.atomic_load(&w.out) == out do return
-	sync.atomic_store(&w.fd, c.fd)
-	sync.atomic_store(&w.out, out)
-	a11y_watch_poke(w)
-}
-
-@(private)
-a11y_watch_poke :: proc(w: ^A11y_Watcher) {
-	poke := [1]u8{1}
-	posix.write(w.pipe[1], raw_data(poke[:]), 1)
-}
-
-@(private)
-a11y_watch_run :: proc(w: ^A11y_Watcher) {
-	for !sync.atomic_load(&w.stop) {
-		fds := [2]posix.pollfd{{fd = sync.atomic_load(&w.fd), events = {.IN}}, {fd = w.pipe[0], events = {.IN}}}
-		if sync.atomic_load(&w.out) do fds[0].events += {.OUT}
-		if posix.poll(&fds[0], 2, -1) <= 0 do continue
-		if sync.atomic_load(&w.stop) do break
-		if .IN in fds[1].revents {
-			buf: [64]u8
-			for posix.read(w.pipe[0], raw_data(buf[:]), len(buf)) > 0 {}
-		}
-		if fds[0].revents != {} {
-			sync.atomic_store(&w.waiting, true)
-			window_wake(w.ui) // fails only when the queue is full, which wakes the loop anyway
-			sync.sema_wait(&w.resume)
-		}
-	}
 }

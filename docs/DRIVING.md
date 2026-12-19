@@ -200,8 +200,9 @@ or tests through Skald's means either (no `ctl`, no `run`, no `skald.run`), so
 use it for the shipped binary and keep the default for the one you test.
 What it removes (the code is not in the binary, not just switched off):
 
-- the control socket and the thread that watches it (so `SKALD_CONTROL` is
-  implied), `APP ctl`, and every socket default;
+- the control socket (so `SKALD_CONTROL` is implied; the window's watcher
+  thread then waits only on the accessibility bus, and an app off that bus
+  starts none), `APP ctl`, and every socket default;
 - every command-line option of Skald: `run`, `ctl`, `help`, `--headless`,
   `--control`, `--no-control`, `--gpu`, `--titlebar`, `--size`, `--out`,
   `-h`. `sk.create` reads no arguments, they are the app's own (`--gpu`
