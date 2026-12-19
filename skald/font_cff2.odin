@@ -38,6 +38,8 @@ Cff2 :: struct {
 	fd_array:    Cff2_Index, // Font DICTs; empty: no local subroutines (CFF: the Top DICT's Private)
 	fd_select:   []byte, // from the format byte to the table end; nil: every glyph uses FD 0
 	vstore:      []byte, // ItemVariationStore, for the region counts blends need
+	charset:     []byte, // CFF: from the format byte to the table end; nil: ISOAdobe (glyph = SID)
+	seac:        bool, // CFF: seac accents can be found (not CID-keyed; an ISOAdobe charset or its own)
 }
 
 @(private)
@@ -867,7 +869,11 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 			// return (CFF2 drops it, but older tools still emit it)
 			return .End
 		case 14:
-			// endchar, likewise
+			// endchar, likewise; with adx ady bchar achar (and a width) on
+			// the stack, a CFF accented glyph (Type 1's seac)
+			if (n == 4 || n == 5) && r.cff.count_size == 2 {
+				return .Endchar if cff1_seac(r, s[n - 4], s[n - 3], cff2_int(s[n - 2]), cff2_int(s[n - 1]), depth) else .Fail
+			}
 			return .Endchar
 		case 15:
 			// vsindex

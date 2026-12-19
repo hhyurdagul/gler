@@ -1136,7 +1136,9 @@ when the font has gvar and fvar, else static; CFF and CFF2 outlines
 (`font_cff2.odin`, `font_cff1.odin`: CFF2 variable fonts at the face's
 weight through fvar/avar and blend deltas, their advances through 'HVAR')
 share one Type 2 charstring interpreter (CFF's arithmetic, storage and
-conditional operators included), which refuses a glyph of more than
+conditional operators included, and CFF's accented glyphs: `endchar` with
+seac's arguments draws a base and an accent named by StandardEncoding codes,
+found through the charset), which refuses a glyph of more than
 65536 vertices (as it does one of more than 65536 operators). A variable
 face's vertical advances ('vmtx', upright glyphs of vertical text) are
 moved to its instance by 'VVAR' when the font has one, else (TrueType) by

@@ -481,6 +481,149 @@ font_cff1_bad_arithmetic_draws_nothing :: proc(t: ^testing.T) {
 	}
 }
 
+// A 'CFF ' table of `glyphs` charstrings (no subroutines, no Private DICT)
+// and, when given, `charset` (from its format byte; nil: none in the Top
+// DICT, the predefined ISOAdobe one, glyph = SID); `cid`: CID-keyed (an ROS
+// in the Top DICT, after the charset).
+@(private = "file")
+cff1_glyphs_table :: proc(glyphs: [][]byte, charset: []byte = nil, cid := false) -> []byte {
+	dict_int :: proc(b: ^[dynamic]byte, v: int) {
+		append(b, 29)
+		synthetic_put32(b, v)
+	}
+	top_len := (6 if charset == nil else 12) + (17 if cid else 0)
+	charstrings := 4 + 6 + (3 + 2 + top_len) + 2 + 2
+	data := 0
+	for g in glyphs do data += len(g)
+	charset_at := charstrings + 2 + 1 + 2 * (len(glyphs) + 1) + data
+	b := synthetic_buf(charset_at + len(charset))
+	append(&b, 1, 0, 4, 1) // major, minor, hdrSize, offSize
+	synthetic_put16(&b, 1) // Name INDEX: "A"
+	append(&b, 1, 1, 2, 'A')
+	synthetic_put16(&b, 1) // Top DICT INDEX
+	append(&b, 1, 1, byte(1 + top_len))
+	dict_int(&b, charstrings)
+	append(&b, 17) // CharStrings
+	if charset != nil {
+		dict_int(&b, charset_at)
+		append(&b, 15) // charset
+	}
+	if cid {
+		for _ in 0 ..< 3 do dict_int(&b, 0)
+		append(&b, 12, 30) // ROS
+	}
+	synthetic_put16(&b, 0) // String INDEX
+	synthetic_put16(&b, 0) // Global Subr INDEX
+	assert(len(b) == charstrings)
+	synthetic_put16(&b, len(glyphs)) // CharStrings INDEX, 2-byte offsets
+	append(&b, 2)
+	at := 1
+	synthetic_put16(&b, at)
+	for g in glyphs {
+		at += len(g)
+		synthetic_put16(&b, at)
+	}
+	for g in glyphs do append(&b, ..g)
+	assert(len(b) == charset_at)
+	append(&b, ..charset)
+	return b[:]
+}
+
+// An accented glyph made with endchar's seac arguments (Type 2 charstrings,
+// Appendix C) draws its base, StandardEncoding's "A" (code 65, SID 34), at
+// its origin and its accent, "acute" (code 194, SID 125), with its origin at
+// (adx, ady) = (150, 600): the base a 500 x 500 square from (50, 0), the
+// accent a 200 x 100 box from its origin, so at 100px the ink is the 50 x 50
+// px square from x 5 and, 10 px above it, the 20 x 10 px accent from x 15
+// (from the text box's left; the baseline 80 px down). The glyphs are found
+// through each kind of charset: SIDs one by one (format 0), ranges (format
+// 1 and 2), and the predefined ISOAdobe one (glyph = SID). Codes naming no
+// glyph, an Expert charset and a CID-keyed font draw nothing.
+@(test)
+font_cff1_seac_composes_base_and_accent :: proc(t: ^testing.T) {
+	A, ACUTE :: 34, 125
+	base := charstring("700 50 0 rmoveto 500 0 0 500 -500 0 rlineto endchar")
+	accent := charstring("0 0 0 rmoveto 200 0 0 100 -200 0 rlineto endchar")
+	composite :: proc(bchar, achar: int) -> []byte {
+		return charstring(fmt.tprintf("700 150 600 %d %d endchar", bchar, achar))
+	}
+	empty := charstring("endchar")
+	// Glyph 1 the composite, 2 the base, 3 the accent; SIDs 300, 34, 125.
+	set := [4][]byte{empty, composite(65, 194), base, accent}
+	format0 := synthetic_buf(8)
+	append(&format0, 0)
+	for sid in ([3]int{300, A, ACUTE}) do synthetic_put16(&format0, sid)
+	format1 := synthetic_buf(12)
+	append(&format1, 1)
+	for r in ([3][2]int{{300, 0}, {A, 0}, {ACUTE, 0}}) {
+		synthetic_put16(&format1, r[0])
+		append(&format1, byte(r[1]))
+	}
+	format2 := synthetic_buf(12)
+	append(&format2, 2)
+	for r in ([3][2]int{{300, 0}, {A, 0}, {ACUTE, 0}}) {
+		synthetic_put16(&format2, r[0])
+		synthetic_put16(&format2, r[1])
+	}
+	// ISOAdobe: the base and accent at glyphs 34 and 125.
+	iso := make([][]byte, 126, context.temp_allocator)
+	for &g in iso do g = empty
+	iso[1], iso[A], iso[ACUTE] = composite(65, 194), base, accent
+	for c in ([?]struct {
+		name:    string,
+		glyphs:  [][]byte,
+		charset: []byte,
+	}{{"format 0", set[:], format0[:]}, {"format 1", set[:], format1[:]}, {"format 2", set[:], format2[:]}, {"ISOAdobe", iso, nil}}) {
+		font := synthetic_font_with(0x4F54544F, 0xE001, "CFF ", cff1_glyphs_table(c.glyphs, c.charset))
+		ink := cff1_ink(font)
+		testing.expectf(t, ink.square == {5, 30, 55, 80}, "%s: base square %v", c.name, ink.square)
+		testing.expectf(t, ink.accent == {15, 10, 35, 20}, "%s: accent %v", c.name, ink.accent)
+		testing.expectf(t, ink.dark == 50 * 50 + 20 * 10, "%s: %d dark pixels", c.name, ink.dark)
+	}
+	// Nothing to compose: a code without a glyph (StandardEncoding 127; "B",
+	// whose SID 35 the charset lacks), an Expert charset, a CID-keyed font.
+	for glyphs, k in ([2][4][]byte{{empty, composite(127, 194), base, accent}, {empty, composite(66, 194), base, accent}}) {
+		g := glyphs
+		font := synthetic_font_with(0x4F54544F, 0xE001, "CFF ", cff1_glyphs_table(g[:], format0[:]))
+		testing.expectf(t, cff1_ink(font).dark == 0, "unknown code %d drew", k)
+	}
+	expert := cff1_glyphs_table(set[:], format0[:])
+	wr32(expert, 4 + 6 + 5 + 6 + 1, 1) // the charset operand (after the CharStrings one): Expert
+	testing.expect_value(t, cff1_ink(synthetic_font_with(0x4F54544F, 0xE001, "CFF ", expert)).dark, 0)
+	cid := cff1_glyphs_table(set[:], format0[:], cid = true)
+	testing.expect_value(t, cff1_ink(synthetic_font_with(0x4F54544F, 0xE001, "CFF ", cid)).dark, 0)
+}
+
+// The ink of "\uE001" set in `font` at 100px (black on white) from its text
+// box's left and top: the box of the rows at or under 30 px from the top
+// (`square`), the box of those above (`accent`), and the dark pixels.
+@(private = "file")
+Cff1_Ink :: struct {
+	square, accent: [4]int,
+	dark:           int,
+}
+
+@(private = "file")
+cff1_ink :: proc(font: []byte) -> (ink: Cff1_Ink) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	if !sk.add_font(ui, "Seac", font) do return
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Seac; font-size: 100px; line-height: 100px; color: #000000 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	ink.square, ink.accent = {1 << 30, 1 << 30, -1, -1}, {1 << 30, 1 << 30, -1, -1}
+	for y in 0 ..< c.h do for x in 0 ..< c.w {
+		if raster.pixel(&c, x, y).r >= 128 do continue
+		ink.dark += 1
+		px, py := x - int(r.x), y - int(r.y)
+		b := &ink.square if py >= 30 else &ink.accent
+		b^ = {min(b[0], px), min(b[1], py), max(b[2], px + 1), max(b[3], py + 1)}
+	}
+	return
+}
+
 @(test)
 font_load_damaged_cff1 :: proc(t: ^testing.T) {
 	table, charstrings_end := cff1_table()
