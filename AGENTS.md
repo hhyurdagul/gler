@@ -162,7 +162,10 @@ the music example's scenarios.
   it on the CPU: `render`, `screenshot`), `paint.odin` (the tree walk:
   boxes, clips, layers), `paint_text.odin` (text, fields, selection) and
   `glyph_raster.odin` (glyph masks: slant, blur, color glyphs, huge
-  glyphs' tiles).
+  glyphs' tiles). The AT-SPI backend in `a11y_atspi.odin` (connecting,
+  listeners, publishing), `a11y_atspi_iface.odin` (requests, replies),
+  `a11y_atspi_events.odin` (signals) and `a11y_atspi_defs.odin` (names,
+  roles, states, introspection data).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.

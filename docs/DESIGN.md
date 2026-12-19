@@ -68,7 +68,7 @@ changes. The pieces:
 | Window | `window.odin`, `web.odin` (+ `window_linux.odin`/`window_other.odin` for SDL's start on Wayland) | `Platform_Window` and the `window_*` procedures below |
 | GPU device request | `gpu_native.odin` (synchronous), `web.odin` (asynchronous) | `gpu_start`/`gpu_init`: instance, adapter, device with its device-lost callback, then the shared `gpu_setup` |
 | GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
-| Accessibility | `a11y_atspi.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
+| Accessibility | `a11y_atspi*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
 | Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
 | Control socket | `control_posix.odin`, `control_other.odin` | `control_*`, `CONTROL_SUPPORTED` (tooling) |
 
@@ -1889,12 +1889,15 @@ stays where the edit was (or goes where the caller's editor has it, its
 selection), states, bounds, relations): the platform
 backends keep the last tree they published and turn the diff into their
 events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
-`a11y_backend_poll` in the wait loop): `a11y_atspi.odin` (Linux),
+`a11y_backend_poll` in the wait loop): `a11y_atspi*.odin` (Linux),
 `a11y_web.odin` (the browser), `a11y_other.odin` (none).
 
 On Linux `a11y_atspi.odin` speaks AT-SPI2 through a small D-Bus client of
 its own (`dbus.odin`: Unix transports, EXTERNAL authentication, the wire
-format, non-blocking I/O; no libdbus). It connects once a window is open, or
+format, non-blocking I/O; no libdbus), answering requests in
+`a11y_atspi_iface.odin`, sending events from `a11y_atspi_events.odin`, with
+the interfaces' names, roles, states and introspection data in
+`a11y_atspi_defs.odin`. It connects once a window is open, or
 with `SKALD_A11Y=1` (`0` keeps it off): the session bus's `org.a11y.Bus`
 gives the accessibility bus (`AT_SPI_BUS_ADDRESS` overrides it, and
 `Config.a11y_bus`, which also connects without a window, that), where the
