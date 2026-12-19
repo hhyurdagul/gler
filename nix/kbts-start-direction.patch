@@ -1,0 +1,18 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -32598,6 +32598,15 @@
+ 
+     if(ParagraphDirection)
+     {
++      // Skald: the start of text stands in slot 1 as a character of the
++      // paragraph's direction, and the first flush of slot 1 is its own: at
++      // offset -100 its break was dropped while LastDirection took its
++      // direction, so text whose first resolved direction is the
++      // paragraph's (neutrals alone, Thaana in a right-to-left paragraph)
++      // got no direction break, and its run the shaper's default (left to
++      // right but for the Arabic and Hebrew shapers). The start of text is
++      // at position 0: its break forces the first direction as intended.
++      State->Bidirectional1PositionOffset = 0;
+       kbts__DoBreak(State, 0, KBTS_BREAK_FLAG_PARAGRAPH_DIRECTION, 0, ParagraphDirection, 0);
+     }
+   }

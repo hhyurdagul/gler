@@ -101,7 +101,12 @@
           # match a script and language, not only the lookups (a UID): a
           # face whose tables are the same for two scripts (Inter for Hebrew
           # and for digits) got the first one's shaper for both, and with it
-          # its direction (digits after Hebrew came out right to left). The
+          # its direction (digits after Hebrew came out right to left).
+          # nix/kbts-start-direction.patch: the break at the start of text
+          # that was to force the first direction break was dropped, so text
+          # whose direction is the paragraph's got none and its run took the
+          # shaper's default (left to right but for Arabic and Hebrew):
+          # neutrals alone, or Thaana, in a right-to-left paragraph. The
           # web build compiles the same patched header.
           odinRoot = pkgs.runCommandCC "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } (''
             mkdir -p $out
@@ -114,7 +119,7 @@
             mkdir $kb/src
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
-            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
           '');
           # libglvnd's libEGL: the OpenGL fallback (wgpu loads it by name).
           runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-loader libglvnd ];

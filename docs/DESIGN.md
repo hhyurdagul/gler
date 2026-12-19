@@ -1024,7 +1024,12 @@ script and language, not only its key (the lookups it runs): a face whose
 tables are the same for two scripts (Inter has none for Hebrew) otherwise
 got the shaper, and so the direction, of the first one it shaped for both
 (digits after Hebrew came out right to left; the prebuilt library still
-does). The web build compiles the same patched header (`make web`). kb_text_shape takes time quadratic in the
+does), and with `nix/kbts-start-direction.patch`: the direction break its
+start of text was to force was dropped, so text whose direction is the
+paragraph's got no direction break and its run the shaper's default, left
+to right but for Arabic and Hebrew (a piece of neutrals alone, or Thaana,
+in a right-to-left paragraph came out left to right, brackets unmirrored;
+the prebuilt library still does). The web build compiles the same patched header (`make web`). kb_text_shape takes time quadratic in the
 length of a run (an insertion sort in its lookups), so a run over 1 KB, in
 either direction, is shaped in pieces cut after a space (`shape_split.odin`),
 or where none gives one (text without spaces: CJK, an identifier) before any
@@ -1041,10 +1046,7 @@ by `tools/bidi_tables.py` from the UCD), the weak and neutral rules
 levels (I1-I2) and L1's white space at the paragraph's level; it agrees
 with all 91,600 cases of the UCD's BidiCharacterTest.txt without explicit
 controls. It shapes each piece of one face and level in its direction and
-reorders the pieces for display (L2). A kb_text_shape run laid out in the
-other direction (a piece of neutrals alone, which it lays out left to right
-in a right-to-left paragraph) is turned around grapheme by grapheme, each
-base and its marks kept as shaped. `Shaped.edges` stay logical advances (widths, wrapping and
+reorders the pieces for display (L2). `Shaped.edges` stay logical advances (widths, wrapping and
 min-content are unchanged by bidi); `Shaped.carets` are the visual caret
 positions (`edges` itself for left-to-right text), which carets, hit
 testing and selections (`text_spans`, possibly several spans) read. Each

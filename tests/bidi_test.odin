@@ -317,8 +317,9 @@ mark_font :: proc() -> []byte {
 
 // Neutrals between right-to-left letters show right to left, a mark on
 // one where the font attaches it. A piece of neutrals alone (here in a face
-// of its own) kb_text_shape lays out left to right: it shows right to left
-// grapheme by grapheme, each base and its marks kept as shaped. "=", then
+// of its own) shows right to left too (kb_text_shape laid it out left to
+// right before nix/kbts-start-direction.patch), each base and its marks
+// kept as shaped. "=", then
 // "=" with its acute: the acute over the left cell (that cell's ink 36 px
 // tall, base and mark; the right one's 28, its base), none over the space
 // left of it.
@@ -350,6 +351,71 @@ bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
 	}
 	testing.expectf(t, rows(&c, marked_left, between, r) >= 35, "base and acute in the left cell: %d rows", rows(&c, marked_left, between, r))
 	testing.expectf(t, rows(&c, between, plain_right, r) <= 29, "the base alone in the right cell: %d rows", rows(&c, between, plain_right, r))
+}
+
+// A font of two bars: "(" (glyph 1, x 50..150) and ")" (glyph 2, x
+// 450..550), each y 0..700 of a 600 advance.
+@(private = "file")
+bracket_font :: proc() -> []byte {
+	b16 :: proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	cmap := synthetic_buf(48)
+	b16(&cmap, 0, 1, 3, 1)
+	synthetic_put32(&cmap, 12)
+	b16(&cmap, 4, 16 + 8 * 2, 0, 4, 0, 0, 0) // format 4, two segments
+	b16(&cmap, 0x29, 0xFFFF, 0) // endCode, reservedPad
+	b16(&cmap, 0x28, 0xFFFF) // startCode
+	b16(&cmap, (1 - 0x28) & 0xFFFF, 1) // idDelta: "(" to 1, ")" to 2
+	b16(&cmap, 0, 0) // idRangeOffset
+	hhea := synthetic_buf(36)
+	synthetic_put32(&hhea, 0x00010000)
+	b16(&hhea, 800, (-200) & 0xFFFF, 0, 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, 3) // ...numberOfHMetrics 3
+	hmtx := synthetic_buf(12)
+	b16(&hmtx, 600, 0, 600, 50, 600, 450)
+	maxp := synthetic_buf(32)
+	synthetic_put32(&maxp, 0x00010000)
+	b16(&maxp, 3, 4, 1, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	glyf := synthetic_buf(72)
+	bar :: proc(g: ^[dynamic]byte, x0, x1: int) {
+		b16(g, 1, x0, 0, x1, 700, 3, 0) // one contour, its bounds, its last point, no instructions
+		append(g, 1, 1, 1, 1) // on curve, 16-bit coordinates
+		b16(g, x0, 0, x1 - x0, 0)
+		b16(g, 0, 700, 0, -700)
+	}
+	bar(&glyf, 50, 150)
+	first := len(glyf)
+	bar(&glyf, 450, 550)
+	loca := synthetic_buf(8)
+	b16(&loca, 0, 0, first / 2, len(glyf) / 2)
+	return synthetic_glyf_font_with(0x28, {"cmap", "hhea", "hmtx", "maxp", "glyf", "loca"}, {cmap[:], hhea[:], hmtx[:], maxp[:], glyf[:], loca[:]})
+}
+
+// A piece of neutrals alone in a right-to-left paragraph (here a bracket in
+// a face of its own, the letters in another) is shaped right to left, its
+// bracket mirrored as browsers show it (UAX #9 L4): "א(ב" shows "(" as the
+// ")" glyph, the bar at the right of its 24 px cell (x 18..22), opening
+// toward the ב on its left.
+@(test)
+bidi_neutral_piece_mirrors_right_to_left :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Br", bracket_font()))
+	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)))
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start; background: #ffffff }
+#b { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Sq, Br }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.input("\u05D0(\u05D1", id = "b")})) // א 0..2, "(" 2, ב 3..5
+	sk.update(ui)
+	left, right := caret_x(ui, "b", 3), caret_x(ui, "b", 2)
+	sk.blur(ui)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "b"))
+	testing.expectf(t, right - left == 24, "the bracket's cell: %d..%d", left, right)
+	testing.expectf(t, dark_in(&c, left, left + 12, int(r.y), int(r.y + r.h)) == 0, "no ink in the left half of %d..%d", left, right)
+	testing.expectf(t, dark_in(&c, left + 12, right, int(r.y), int(r.y + r.h)) > 0, "the mirrored bar in the right half of %d..%d", left, right)
 }
 
 // A font whose Hebrew alef and bet (U+05D0, U+05D1) are both the square of
