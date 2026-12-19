@@ -339,3 +339,35 @@ offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
 	pos, size := axis_span(ui.nodes[i].rect, axis)
 	set_span(&ui.nodes[i].rect, axis, pos + d, size)
 }
+
+// Anchored boxes (a dropdown's popup, a tooltip, popovers and menus) are
+// placed one axis at a time against their anchor's span on it, in window px.
+
+// Along the axis an anchored box sits on a side of its anchor (spanning
+// `lo` to `hi`): after it (`after`; else before it), `gap` px away, on the
+// other side instead when it does not fit and that side has more room. A
+// box that `shrink`s takes at most its side's room (it scrolls its
+// content); any other is moved back into the window (`win` px long).
+@(private)
+anchor_side :: proc(lo, hi, size, gap, win: f32, after, shrink: bool) -> (pos, length: f32) {
+	room_after := win - hi - gap
+	room_before := lo - gap
+	prefer, other := room_after, room_before
+	if !after do prefer, other = other, prefer
+	a := after
+	if size > prefer && other > prefer do a = !after
+	room := room_after if a else room_before
+	if shrink {
+		s := min(size, room)
+		return hi + gap if a else lo - gap - s, max(s, 0)
+	}
+	p := hi + gap if a else lo - gap - size
+	return clamp(p, 0, max(0, win - size)), size
+}
+
+// Along the other axis: at `at` (aligned with the anchor as the box wants),
+// moved to keep `margin` px from the window's sides where it fits.
+@(private)
+anchor_align :: proc(at, size, win, margin: f32) -> f32 {
+	return clamp(at, margin, max(margin, win - size - margin))
+}

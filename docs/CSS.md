@@ -55,7 +55,7 @@ names are not.
 | `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |
 | `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)` | The n-th sibling of the same kind |
 | `:empty` | No children, and no text (inputs, textareas and images always count as empty) |
-| `:open` | An open dialog or dropdown |
+| `:open` | An open dialog, dropdown, popover or menu |
 | `:not(S)`, `:is(S)`, `:where(S)` | Matches none / any of the selector list `S`. Specificity: the most specific selector in `S`; `:where()` adds none |
 | `:has(R)` | Some node reached by the relative selectors `R` matches: `:has(.x)` a descendant, `:has(> .x)` a child, `:has(+ .x)` the next sibling, `:has(~ .x)` a later one |
 | `a b`, `a > b`, `a + b`, `a ~ b` | Descendant, child, next sibling, later sibling |
@@ -526,7 +526,7 @@ node per option (its own kind, like HTML's `<option>`, so `button` rules do
 not reach it); the current one has class `selected`, the keyboard's one
 `highlight`. Style them like any nodes (`#lang option.highlight { ... }`).
 Skald places the popup below the
-dropdown (above when only there it fits), at least as wide, in the window;
+dropdown (above when it fits only there or has more room there, then as tall as that room), at least as wide, in the window;
 its `max-height` bounds it and the UA sheet makes it `position: fixed`
 (keep it so: that is how it escapes scroll containers) with `z-index: 3000`
 (above dialogs, so a dropdown in a dialog opens over it).
@@ -616,8 +616,34 @@ A shown tooltip is a `tooltip` node, the window's last child. The UA sheet
 makes it `position: fixed` with `z-index: 4000` (keep it fixed: Skald
 places it), `max-width: 280px` (longer text wraps), 4px 8px padding, a 4px
 radius, white 12px text on `#1b1d22`. Skald puts it 6px below its node,
-centered on it (above when it only fits there), at least 6px from the
-window's sides. The pointer passes through it.
+centered on it (above when it fits only there or has more room there), at
+least 6px from the window's sides. The pointer passes through it. It shows
+for the node under the pointer, and for the node focused from the keyboard.
+
+## Popovers and menus
+
+A `popover` or `menu` is `display: none` until the app opens it; open, it
+matches `:open`, which the UA sheet makes `position: fixed` with `z-index:
+3000` (keep it fixed: Skald places it; above dialogs, as a dropdown's
+popup), `overflow: auto`, a 1px `#c9ccd3` border, an 8px radius, a white
+background and a shadow; a popover has 12px padding and an 8px gap, a menu
+4px padding and `min-width: 160px`. Skald places it against its anchor:
+on the side the app asked for (4px away), or on the other side when it
+does not fit there and that side has more room, then no taller (or wider)
+than the room, scrolling; at a point (a context menu) right from the point,
+back from it in right-to-left text. Its `width`, `height` and min/max sizes
+apply (percentages of the window); insets are not used.
+
+A `menu-item` is a control (`:hover`, `:focus`, `:disabled`) with `padding:
+6px 24px` and a 4px radius; the UA sheet highlights it in `#e9ebef` on
+`:hover`, `:focus` and `:focus-within` (an item whose submenu has focus)
+and shows a disabled one at 50% opacity. An item with a submenu holds it
+as its `menu` child (`#more > menu`) and paints an arrow (▶, ◀ in
+right-to-left text) in its end padding, in the text color at 60% alpha.
+
+A `separator` is a line: `flex-shrink: 0`, `min-width` and `min-height`
+1px and a `#e2e4e9` background, so it is 1px across a column and 1px wide
+in a row; in a menu it has a `4px 0` margin.
 
 ## Virtual lists
 

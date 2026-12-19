@@ -4,7 +4,10 @@ import "core:fmt"
 import sk "../../skald"
 
 // A gallery of Skald's controls on the built-in (UA) look: each tab shows a
-// group of widgets, and the app reacts to their events.
+// group of widgets, and the app reacts to their events. The "…" button opens
+// a menu of actions (with a submenu), the "Share" button a popover; Shift+F10
+// (the keyboard's context-menu key) opens the same menu as a context menu at
+// the focused control.
 
 STYLE :: #load("widgets.css", string)
 
@@ -17,6 +20,10 @@ Msg :: enum {
 	Ask_Save, // opens the dialog that names a preset
 	Save,
 	Cancel_Save,
+	More,      // opens the actions menu under the "…" button
+	Pick_Size, // a size from the menu's submenu (data: its index)
+	Share,     // opens the share popover
+	Share_Done,
 }
 
 App :: struct {
@@ -29,6 +36,10 @@ App :: struct {
 	confirm:      sk.Node,
 	save:         sk.Node,
 	preset:       sk.Node,
+	more:         sk.Node,
+	actions:      sk.Node,
+	share:        sk.Node,
+	share_pop:    sk.Node,
 }
 
 main :: proc() {
@@ -60,6 +71,8 @@ main :: proc() {
 				sk.row(class = "actions", children = {
 					sk.button("Reset…", Msg.Ask_Reset, id = "reset", tooltip = "Put the volume and size back"),
 					sk.button("Save…", Msg.Ask_Save, id = "save-as", tooltip = "Save these settings as a preset"),
+					sk.button("Share", Msg.Share, id = "share", tooltip = "Share these settings", ref = &app.share),
+					sk.button("…", Msg.More, id = "more", tooltip = "More actions", ref = &app.more),
 				}),
 			}),
 			// 10,000 rows; only those in view exist as nodes (Fill events).
@@ -77,6 +90,26 @@ main :: proc() {
 			sk.button("Reset", Msg.Reset, id = "confirm-reset", class = "primary"),
 		}),
 	}))
+	// The actions menu: opened under "…", or at the focused control with
+	// Shift+F10 (where a right click would open a context menu).
+	sk.mount(ui, sk.menu(id = "actions", label = "Actions", ref = &app.actions, items = {
+		sk.menu_item("Reset…", Msg.Ask_Reset, id = "menu-reset"),
+		sk.menu_item("Save as preset…", Msg.Ask_Save, id = "menu-save"),
+		sk.separator(),
+		sk.submenu("Size", id = "menu-size", items = {
+			sk.menu_item("Small", Msg.Pick_Size, data = 0),
+			sk.menu_item("Medium", Msg.Pick_Size, data = 1),
+			sk.menu_item("Large", Msg.Pick_Size, data = 2),
+		}),
+		sk.separator(),
+		sk.menu_item("Delete preset", Msg.Cancel, id = "menu-delete", disabled = true),
+	}))
+	// A popover: content anchored under the Share button, not modal.
+	sk.mount(ui, sk.popover(id = "share-pop", labelled_by = "share-title", ref = &app.share_pop, children = {
+		sk.text("Share these settings", id = "share-title", class = "title"),
+		sk.checkbox("Include my name", true, id = "share-name"),
+		sk.row(class = "actions", children = {sk.button("Done", Msg.Share_Done, id = "share-done", class = "primary")}),
+	}))
 	// Enter in the preset's name saves it, as the Save button does.
 	sk.mount(ui, sk.dialog(id = "save", labelled_by = "save-title", ref = &app.save, children = {
 		sk.text("Save these settings", id = "save-title", class = "title"),
@@ -93,6 +126,17 @@ main :: proc() {
 				if ev.node == app.volume do sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
 			case .Submit:
 				if ev.node == app.preset do save_preset(ui, app)
+			case .Key:
+				// Shift+F10: the actions as a context menu, at the bottom left
+				// of the focused control (or the window's top left).
+				if sk.is_key(ev, .F10, {.Shift}) {
+					at := [2]f32{20, 20}
+					if f, ok := sk.focused(ui); ok {
+						r := sk.rect(ui, f)
+						at = {r.x, r.y + r.h}
+					}
+					sk.open_popover_at(ui, app.actions, at)
+				}
 			case .Fill:
 				if !sk.valid(ui, ev.node) do continue
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
@@ -112,6 +156,22 @@ main :: proc() {
 					sk.open_dialog(ui, app.save)
 				case .Save:        save_preset(ui, app)
 				case .Cancel_Save: sk.close_dialog(ui, app.save)
+				// The button that opened a popover closes it again (a press
+				// on it does not dismiss it).
+				case .More:
+					if sk.popover_open(ui, app.actions) {
+						sk.close_popover(ui, app.actions)
+					} else {
+						sk.open_popover(ui, app.actions, app.more)
+					}
+				case .Pick_Size: sk.set_selected(ui, app.size, ev.action.data)
+				case .Share:
+					if sk.popover_open(ui, app.share_pop) {
+						sk.close_popover(ui, app.share_pop)
+					} else {
+						sk.open_popover(ui, app.share_pop, app.share)
+					}
+				case .Share_Done: sk.close_popover(ui, app.share_pop)
 				}
 			}
 			sk.set_text(ui, app.summary, summary(ui, app))

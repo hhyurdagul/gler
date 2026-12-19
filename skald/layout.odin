@@ -161,9 +161,11 @@ layout_passes :: proc(ui: ^UI) {
 	ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
 	resolve_pct_edges(&ui.nodes[r].style, ui.size.x)
 	arrange(ui, r, 0, force)
+	if len(ui.popovers) > 0 do place_popovers(ui, 0) // against anchors arranged by now
 	measure(ui, r, 1) // text wraps at the widths just arranged
 	ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
 	arrange(ui, r, 1, force)
+	if len(ui.popovers) > 0 do place_popovers(ui, 1)
 	// Spans go where their paragraphs' lines, now laid out, put them.
 	for p in ui.lay_paras do place_spans(ui, p)
 	clear(&ui.lay_paras)
@@ -456,7 +458,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 
 @(private)
 is_container :: #force_inline proc(k: Kind) -> bool {
-	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog || k == .List
+	return k == .Root || k == .Col || k == .Row || k == .Radio_Group || k == .Tabs || k == .Tab_List || k == .Tab_Panel || k == .Dialog || k == .List || k == .Popover || k == .Menu
 }
 
 // Padding plus border, horizontal and vertical.
@@ -808,6 +810,7 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	s := &ui.nodes[i].style
 	kind := ui.nodes[i].kind
+	if kind == .Separator do return 0, 0 // a line: its edges and min sizes
 	offset := label_offset(ui, i)
 	if axis == 0 {
 		if is_field(kind) || kind == .Slider do return 0, 0 // the value scrolls inside (a slider's track spans the box): no widening
@@ -937,6 +940,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			place_popup(ui, c, axis)
 			continue
 		}
+		if placed_popover(ui, c) do continue // placed last (layout_passes)
 		if .Open in ui.nodes[c].flags && out_of_flow(cs) {
 			place_dialog(ui, c, axis)
 			continue
@@ -953,6 +957,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			// The tooltip is the window's last child: its owner's box is set
 			// by now, and a tooltip goes where the owner is.
 			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+			if placed_popover(ui, c) do continue
 			arrange(ui, c, axis)
 		}
 		return
@@ -962,7 +967,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		was := ui.lay_spans[k]
 		k += 1
-		if ui.nodes[c].style.display == .None do continue
+		if ui.nodes[c].style.display == .None || placed_popover(ui, c) do continue
 		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
 		p, z := axis_span(ui.nodes[c].rect, axis)
 		moved := p != was[0] || z != was[1]

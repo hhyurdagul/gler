@@ -44,6 +44,46 @@ expect #save:not(:open)
 expect #saved "Saved as “Evening”"
 expect #save-as:focus
 
+# The actions menu under "…": arrows through its items (past the separator
+# and the disabled item), Right into the submenu, Enter chooses there.
+click #more
+expect #actions:open
+key down
+expect #menu-reset:focus
+key end
+expect #menu-size:focus
+key right
+expect "#menu-size menu-item:focus" Small
+screenshot menu
+key down down enter
+expect #size Large
+expect #actions:not(:open)
+expect #more:focus
+
+# The same menu as a context menu: Shift+F10 opens it at the focused
+# control, `popover` at a point (where a right click would), and an item
+# is chosen by its text.
+focus #name
+key shift+f10
+expect #actions:open
+key escape
+expect #name:focus
+popover #actions 300 200
+screenshot context-menu
+choose #actions "Reset…"
+expect #confirm:open
+click #cancel
+
+# The share popover: focus moves into it, Escape gives it back.
+click #share
+expect #share-pop:open
+expect #share-name:focus
+screenshot share
+key escape
+expect #share-pop:not(:open)
+expect #share:focus
+check
+
 # The virtual list: 10,000 rows, nodes only for those in view.
 choose #tabs List
 expect "#rows text" "Row 1"

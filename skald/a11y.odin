@@ -41,6 +41,9 @@ Role :: enum u8 {
 	Tooltip,
 	Link,      // a link span in a paragraph (whose name holds its text too)
 	List_Box,  // an open dropdown's popup, holding its options
+	Menu,
+	Menu_Item, // expandable when it opens a submenu
+	Separator,
 }
 
 ROLE_NAMES := [Role]string {
@@ -67,6 +70,9 @@ ROLE_NAMES := [Role]string {
 	.Tooltip      = "tooltip",
 	.Link         = "link",
 	.List_Box     = "list box",
+	.Menu         = "menu",
+	.Menu_Item    = "menu item",
+	.Separator    = "separator",
 }
 
 A11y_State :: enum u8 {
@@ -75,8 +81,8 @@ A11y_State :: enum u8 {
 	Disabled,
 	Checked,    // check boxes, switches, radio buttons
 	Selected,   // the chosen tab, the highlighted option
-	Expandable, // combo boxes
-	Expanded,   // an open combo box
+	Expandable, // combo boxes, menu items with a submenu
+	Expanded,   // an open combo box, a menu item whose submenu is open
 	Modal,      // an open dialog
 	Editable,   // text fields
 	Multiline,  // text areas
@@ -210,6 +216,10 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	case .Tab:         return .Tab
 	case .Tab_Panel:   return .Tab_Panel
 	case .Dialog:      return .Dialog
+	case .Popover:     return .Dialog // not modal
+	case .Menu:        return .Menu
+	case .Menu_Item:   return .Menu_Item
+	case .Separator:   return .Separator
 	case .Tooltip:     return .Tooltip
 	case .List:        return .List
 	case .Link:        return .Link
@@ -261,6 +271,11 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		}
 	case .Dialog:
 		for m in ui.modals do if m.dialog == i do a.states += {.Modal}
+	case .Menu_Item:
+		if sub := submenu_of(ui, i); sub != 0 {
+			a.states += {.Expandable}
+			if .Open in ui.nodes[sub].flags do a.states += {.Expanded}
+		}
 	}
 	// The flag that shows a tab's panel is no state of the panel: only
 	// checkable controls are checked, and a chosen tab is selected.
@@ -336,7 +351,7 @@ a11y_shown_text :: proc(ui: ^UI, i: u32) -> string {
 
 // What assistive technology asks of a node.
 A11y_Action :: enum u8 {
-	Activate,  // press a button, toggle a check box or switch, choose a radio button, tab or option, open a combo box
+	Activate,  // press a button, toggle a check box or switch, choose a radio button, tab, option or menu item (opening its submenu), open a combo box
 	Focus,
 	Increment, // sliders: one step up (a hundredth of the range without a step)
 	Decrement,
@@ -360,7 +375,7 @@ a11y_actions :: proc(ui: ^UI, i: u32) -> bit_set[A11y_Action] {
 	if focusable(ui, i) do out += {.Focus}
 	if a11y_disabled(ui, i) do return out // focus still reaches a disabled group's items
 	#partial switch n.kind {
-	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option, .Link: out += {.Activate}
+	case .Button, .Checkbox, .Toggle, .Radio, .Tab, .Option, .Link, .Menu_Item: out += {.Activate}
 	case .Dropdown:                                          out += {.Activate, .Expand, .Collapse}
 	case .Slider:                                            out += {.Increment, .Decrement}
 	case .Col, .Row:                                         if is_clickable_box(ui, i) do out += {.Activate}

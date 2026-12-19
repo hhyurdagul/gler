@@ -115,6 +115,7 @@ choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 // one that can take focus. Nodes outside groups always are.
 @(private)
 is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
+	if ui.nodes[i].kind == .Menu_Item do return false // arrows move through a menu
 	g := choice_group(ui, i)
 	if g == 0 do return true
 	if sel := choice_item(ui, g, int(ui.nodes[g].selected)); sel != 0 && focusable(ui, sel) do return sel == i

@@ -478,13 +478,13 @@ counter_ref :: proc(st: ^Gen_State, name: string, scope: u32) -> ^Counter_Instan
 // items), or inline runs of text.
 @(private)
 generates_boxes :: proc(k: Kind) -> bool {
-	return k == .Col || k == .Row || k == .Tab_Panel || k == .Dialog
+	return k == .Col || k == .Row || k == .Tab_Panel || k == .Dialog || k == .Popover || k == .Menu
 }
 
 @(private)
 generates_runs :: proc(k: Kind) -> bool {
 	#partial switch k {
-	case .Text, .Button, .Tab, .Tooltip, .Option, .Checkbox, .Toggle, .Radio: return true
+	case .Text, .Button, .Tab, .Tooltip, .Option, .Checkbox, .Toggle, .Radio, .Menu_Item: return true
 	}
 	return false
 }

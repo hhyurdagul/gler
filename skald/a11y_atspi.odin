@@ -746,6 +746,9 @@ ATSPI_ROLES := [Role]u32 {
 	.Tooltip      = 64,
 	.Link         = 88,
 	.List_Box     = 98,
+	.Menu         = 33,
+	.Menu_Item    = 35,
+	.Separator    = 50,
 }
 
 @(private)
@@ -773,6 +776,9 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Tooltip      = "tool tip",
 	.Link         = "link",
 	.List_Box     = "list box",
+	.Menu         = "menu",
+	.Menu_Item    = "menu item",
+	.Separator    = "separator",
 }
 
 @(private)
@@ -1109,7 +1115,7 @@ a11y_component :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		layer: u32 = 3 // widget
 		#partial switch a.role {
 		case .Window:           layer = 7
-		case .Tooltip, .Option: layer = 5 // popup
+		case .Tooltip, .Option, .Menu, .Menu_Item: layer = 5 // popup
 		}
 		a11y_ret_u32(b, m, layer)
 	case "GetMDIZOrder":

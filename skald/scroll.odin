@@ -409,8 +409,8 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	return shift
 }
 
-// Whether the open dropdown's popup or the shown tooltip sits somewhere
-// other than where its anchor, as scrolled now, puts it.
+// Whether the open dropdown's popup, the shown tooltip or an open popover
+// sits somewhere other than where its anchor, as scrolled now, puts it.
 @(private)
 overlays_stale :: proc(ui: ^UI) -> bool {
 	off :: proc(ui: ^UI, n: u32, axis: int, pos, size: f32) -> bool {
@@ -433,7 +433,7 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 			if off(ui, t, axis, pos, size) do return true
 		}
 	}
-	return false
+	return len(ui.popovers) > 0 && popovers_stale(ui)
 }
 
 // Content may have moved under a still pointer (a scroll that is not the

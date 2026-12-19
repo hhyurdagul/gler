@@ -29,7 +29,11 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   type TEXT                type TEXT into the focused input or textarea
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
   fill SEL TEXT            focus the input or textarea SEL and replace its value with TEXT, as typed
-  choose SEL TEXT          choose the option TEXT of the dropdown, radio group or tabs SEL, as a person would
+  choose SEL TEXT          choose the option TEXT of the dropdown, radio group or tabs SEL, or the item TEXT
+                           of the open menu SEL, as a person would
+  popover SEL X Y | popover SEL ANCHOR [below|above|start|end]
+                           open the popover or menu SEL at a window point (a context menu)
+                           or against the node ANCHOR, as the app's open_popover does
   slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL [ROW]         scroll SEL's first match into view; with ROW, show row ROW of the list SEL
@@ -289,7 +293,17 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		i := node.index
 		kind := ui.nodes[i].kind
-		if kind != .Dropdown && !is_choice_group(kind) do return failed("%s is a %s, not a dropdown, radio group or tabs", node_key(ui, i), KIND_NAMES[kind]), false
+		if kind == .Menu {
+			if .Open not_in ui.nodes[i].flags do return failed("%s is not open (open it as the app does, or with 'popover %s X Y')", node_key(ui, i), node_key(ui, i)), false
+			item, ierr := menu_item_named(ui, i, args[1])
+			if ierr != "" do return failed("%s", ierr), false
+			if !focusable(ui, item) do return failed("%s cannot be used (disabled or hidden)", node_key(ui, item)), false
+			begin_pending(ui, origin, "chosen")
+			set_focus(ui, item, true)
+			menu_key(ui, item, .Enter, {}) // its action, or its submenu
+			return {}, true
+		}
+		if kind != .Dropdown && !is_choice_group(kind) do return failed("%s is a %s, not a dropdown, radio group, tabs or menu", node_key(ui, i), KIND_NAMES[kind]), false
 		k, oerr := option_index(ui, i, args[1])
 		if oerr != "" do return failed("%s", oerr), false
 		// A dropdown is used itself; a group through the item for TEXT.
@@ -303,6 +317,35 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		} else {
 			choose_choice(ui, i, k)
 		}
+		return {}, true
+
+	case "popover":
+		usage :: "usage: popover SEL X Y | popover SEL ANCHOR [below|above|start|end]"
+		if len(args) != 2 && len(args) != 3 do return failed(usage), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		i := node.index
+		if !is_popover(ui.nodes[i].kind) do return failed("%s is a %s, not a popover or menu", node_key(ui, i), KIND_NAMES[ui.nodes[i].kind]), false
+		if pos, is_point := parse_point(args[1:]); is_point && len(args) == 3 {
+			begin_pending(ui, origin, "opened")
+			open_popover_at(ui, node, pos)
+			return {}, true
+		}
+		anchor, aerr := first_match(ui, args[1])
+		if aerr != "" do return failed("%s", aerr), false
+		if is_ancestor_or_self(ui, i, anchor.index) do return failed("%s is inside %s: a popover is placed against a node outside it", node_key(ui, anchor.index), node_key(ui, i)), false
+		side := Popover_Side.Below
+		if len(args) == 3 {
+			switch args[2] {
+			case "below": side = .Below
+			case "above": side = .Above
+			case "start": side = .Start
+			case "end":   side = .End
+			case:         return failed("popover: unknown side %q (below, above, start, end); %s", args[2], usage), false
+			}
+		}
+		begin_pending(ui, origin, "opened")
+		open_popover(ui, node, anchor, side)
 		return {}, true
 
 	case "slide":

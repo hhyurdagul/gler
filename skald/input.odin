@@ -8,7 +8,7 @@ Event_Kind :: enum u8 {
 	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input
-	Close,  // the user closed a dialog (Escape); `node` is the dialog
+	Close,  // the user closed a dialog (Escape), or a popover or menu (Escape, a press outside it, focus leaving it); `node` is it
 	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
 }
 
@@ -80,7 +80,13 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	// A press outside an open dropdown closes it; one in its popup keeps the
 	// focus on the dropdown (the option acts on release).
 	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, target) do close_dropdown(ui)
+	// So does one outside an open popover or menu, and outside its anchor
+	// (whose button may close it on release).
+	if len(ui.popovers) > 0 do close_popovers_outside(ui, target, true)
 	if in_titlebar(ui, target) || in_popup(ui, target) do return // window chrome: focus and selections stay
+	// In an open menu, a press on what takes no focus (a separator, its
+	// padding, a disabled item) leaves focus on its item.
+	if open_menu_of(ui, target) != 0 && !focusable(ui, target) do return
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	if owner != ui.selected do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
@@ -152,6 +158,8 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 			open_dropdown(ui, press)
 		}
 	}
+	// A menu item with a submenu opens it.
+	if press != 0 && press == hit && ui.nodes[press].kind == .Menu_Item && .Disabled not_in ui.nodes[press].flags do menu_item_clicked(ui, press)
 }
 
 // Ends the press that is down without a release: the platform took the
@@ -180,7 +188,9 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	ui.altgr = false
 	record_key(ui, key, mods)
+	shown := ui.tooltip != 0
 	dismiss_tooltip(ui)
+	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := ui.focused
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
@@ -190,6 +200,8 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return
 	if f != 0 && ui.nodes[f].kind == .Slider && slider_key(ui, f, key, mods) do return
 	if f != 0 && choice_group(ui, f) != 0 && choice_key(ui, f, key, mods) do return
+	if f != 0 && len(ui.popovers) > 0 && menu_key(ui, f, key, mods) do return
+	if key == .Escape && mods == {} && dismiss_top_popover(ui) do return
 	if key == .Escape && mods == {} && dismiss_top_modal(ui) do return
 	if key == .Tab && mods - {.Shift} == {} {
 		focus_step(ui, .Shift in mods)
@@ -243,6 +255,7 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
 		window_button(ui, Window_Button(a.value))
 		return
 	}
+	if ui.nodes[i].kind == .Menu_Item do menu_chosen(ui, i)
 	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key})
 }
 
@@ -555,5 +568,8 @@ set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 			assert(held, "skald: a node holds :hover or :active off the pointer's chain")
 		}
 	}
-	if flag == .Hover do tooltip_hover(ui, target)
+	if flag == .Hover {
+		tooltip_hover(ui, target)
+		if len(ui.popovers) > 0 do menu_hover(ui, target)
+	}
 }

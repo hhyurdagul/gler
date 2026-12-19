@@ -2,8 +2,9 @@ package skald
 
 // Keyboard focus. Enabled, visible buttons, clickable boxes and inputs can
 // take focus; Tab and Shift+Tab move through them in tree order, wrapping
-// around. Focus from the keyboard (Tab, `focus`) matches :focus-visible; a
-// mouse click focuses a button without it. A focused input always matches
+// around (menu items are no Tab stops: arrows move through a menu). Focus
+// from the keyboard (Tab, `focus`) matches :focus-visible; a mouse click
+// focuses a button without it. A focused input always matches
 // :focus-visible, as in browsers.
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
@@ -80,6 +81,10 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		if visible || is_field(ui.nodes[i].kind) do ui.nodes[i].flags += {.Focus_Visible}
 	}
 	restyle_moved(ui, old, i)
+	tooltip_focus(ui, i, visible)
+	// Focus left the open popovers and menus that hold neither it nor
+	// their anchor: they close.
+	if i != 0 && len(ui.popovers) > 0 do close_popovers_outside(ui, i, true)
 }
 
 // Restyles what moving focus from `old` to `new` changes: both nodes

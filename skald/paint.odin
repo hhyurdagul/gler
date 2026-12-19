@@ -430,7 +430,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
 	case .Textarea:
 		paint_textarea(ui, i, s, opacity, scale, out, ps)
-	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List, .Span, .Link:
+	case .Root, .Col, .Row, .Radio_Group, .Tabs, .Tab_List, .Tab_Panel, .Dialog, .List, .Span, .Link, .Popover, .Menu, .Separator:
+	case .Menu_Item:
+		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
+		// An item that opens a submenu shows an arrow toward it.
+		if submenu_of(ui, i) != 0 do paint_chevron(ui, i, s, opacity, scale, out, "\u25c0" if s.text_dir == .Rtl else "\u25b6", s.text_dir == .Rtl)
 	case .Checkbox, .Toggle, .Radio:
 		paint_indicator(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)

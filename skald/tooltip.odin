@@ -10,6 +10,13 @@ package skald
 // pressing, a key or the wheel hide it; it stays hidden until the pointer
 // moves to another node with a tooltip. On a paused clock (headless runs)
 // it shows after `clock step 500`, so screenshots stay deterministic.
+//
+// Keyboard focus shows it too (the WAI-ARIA tooltip pattern): a node that
+// takes focus from the keyboard (Tab, `focus`) with a tooltip shows it
+// after the same delay, until focus leaves it; a key hides it, and Escape
+// does nothing else then (WCAG 1.4.13: dismissible without moving focus).
+// The pointer moving onto another node with a tooltip takes it over;
+// moving onto a node without one leaves the focused node's showing.
 
 TOOLTIP_DELAY_MS :: 500
 @(private)
@@ -54,10 +61,33 @@ tooltip_hover :: proc(ui: ^UI, hit: u32) {
 		}
 	}
 	if owner == ui.tip_owner do return
+	if owner == 0 && ui.tip_focus do return // the focused node's stays
+	tooltip_start(ui, owner, false)
+}
+
+// Keyboard focus moved to `i` (0: nowhere; `visible`: from the keyboard):
+// the tooltip of the node that had it goes, and `i`'s waits its delay.
+@(private)
+tooltip_focus :: proc(ui: ^UI, i: u32, visible: bool) {
+	if visible && i != 0 && ui.nodes[i].tooltip != "" {
+		// (Its tooltip shown for the pointer stays; one a key hid starts over.)
+		if i != ui.tip_owner || ui.tip_dismissed do tooltip_start(ui, i, true)
+		ui.tip_focus = true
+	} else if ui.tip_focus {
+		hide_tooltip(ui)
+		ui.tip_owner = 0
+		ui.tip_focus = false
+	}
+}
+
+// Node `owner` (0: none) is the tooltip's owner from now; its delay starts.
+@(private = "file")
+tooltip_start :: proc(ui: ^UI, owner: u32, by_focus: bool) {
 	hide_tooltip(ui)
 	ui.tip_owner = owner
 	ui.tip_since = clock_ms(ui)
 	ui.tip_dismissed = false
+	ui.tip_focus = by_focus
 }
 
 // Hides the tooltip until the pointer moves to another node (a press, a
@@ -129,10 +159,6 @@ tooltip_span :: proc(ui: ^UI, t: u32, axis: int, anchor: Rect) -> (pos, size: f3
 	size = ui.nodes[t].fit[axis]
 	if v, ok := box_size(s, max_prop(s, axis), axis, win[axis]); ok do size = min(size, v)
 	size = min(size, win[axis])
-	if axis == 0 {
-		return clamp(anchor.x + (anchor.w - size) / 2, TOOLTIP_GAP, max(TOOLTIP_GAP, win.x - size - TOOLTIP_GAP)), size
-	}
-	below := anchor.y + anchor.h + TOOLTIP_GAP
-	if below + size > win.y && anchor.y - TOOLTIP_GAP - size >= 0 do return anchor.y - TOOLTIP_GAP - size, size
-	return below, size
+	if axis == 0 do return anchor_align(anchor.x + (anchor.w - size) / 2, size, win.x, TOOLTIP_GAP), size
+	return anchor_side(anchor.y, anchor.y + anchor.h, size, TOOLTIP_GAP, win.y, true, false)
 }

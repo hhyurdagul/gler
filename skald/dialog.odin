@@ -24,6 +24,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	assert(ui.nodes[i].kind == .Dialog, "skald: open_dialog needs a dialog node", loc)
 	if .Open in ui.nodes[i].flags do return
 	close_dropdown(ui)
+	close_popovers_outside(ui, i, false) // what it does not hold is behind it now
 	back: Node
 	visible: bool
 	if ui.focused != 0 {
@@ -75,6 +76,11 @@ close_modal :: proc(ui: ^UI, i: u32) {
 		break
 	}
 	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do close_dropdown(ui)
+	for p, k in ui.popovers {
+		if !is_ancestor_or_self(ui, i, p.node) do continue
+		close_popovers(ui, k, false, false) // and those above it
+		break
+	}
 	set_flag(ui, i, .Open, false)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
@@ -114,19 +120,22 @@ reachable :: proc(ui: ^UI, i: u32) -> bool {
 // order), or removes focus when there is none.
 @(private)
 focus_first_in :: proc(ui: ^UI, i: u32) {
-	first :: proc(ui: ^UI, i: u32) -> u32 {
-		if ui.nodes[i].style.display == .None do return 0
-		if focusable(ui, i) && is_tab_stop(ui, i) do return i
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if f := first(ui, c); f != 0 do return f
-		}
-		return 0
-	}
-	if f := first(ui, i); f != 0 {
+	if f := first_focusable(ui, i); f != 0 {
 		set_focus(ui, f, true)
 		return
 	}
 	blur(ui)
+}
+
+// The first node in `i`'s subtree that can take focus by Tab, 0 for none.
+@(private)
+first_focusable :: proc(ui: ^UI, i: u32) -> u32 {
+	if ui.nodes[i].style.display == .None do return 0
+	if focusable(ui, i) && is_tab_stop(ui, i) do return i
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if f := first_focusable(ui, c); f != 0 do return f
+	}
+	return 0
 }
 
 // Escape closed the top dialog: a Close event for the app.

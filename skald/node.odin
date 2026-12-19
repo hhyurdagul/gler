@@ -1020,6 +1020,7 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	if i == ui.caret_key.node do ui.caret_key = {}
 	if i == ui.caret_followed.node do ui.caret_followed = {}
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
+	if len(ui.popovers) > 0 do forget_popover(ui, i)
 	drop_node_events(ui, i)
 	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
 	if i == ui.tooltip do ui.tooltip = 0

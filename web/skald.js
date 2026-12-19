@@ -78,10 +78,10 @@ async function runSkald(wasm, options = {}) {
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
-		"listbox",
+		"listbox", "menu", "menuitem", "separator",
 	];
 	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
-		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22;
+		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24;
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
 		INERT = 1024;
@@ -483,7 +483,7 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? String(!!(s & CHECKED)) : null);
 		attr(el, "aria-selected", role === TAB || role === OPTION ? String(!!(s & SELECTED)) : null);
 		attr(el, "aria-expanded", s & EXPANDABLE ? String(!!(s & EXPANDED)) : null);
-		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : null);
+		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : role === MENU_ITEM && s & EXPANDABLE ? "menu" : null);
 		attr(el, "aria-modal", s & MODAL ? "true" : null);
 		attr(el, "aria-multiline", role === TEXT_AREA ? "true" : null);
 		if (role === WINDOW) {

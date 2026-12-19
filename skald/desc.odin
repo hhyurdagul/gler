@@ -212,6 +212,44 @@ dialog :: proc(id := "", class := "", children: []Desc = nil, label := "", label
 	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children), label = label, labelled_by = labelled_by, ref = ref}
 }
 
+// A popover: content hidden until `open_popover` shows it against a node
+// (or `open_popover_at` at a point), not modal. Escape, a press outside it
+// or focus leaving it close it (a Close event), as `close_popover` does.
+// `label` names it for assistive technology (a dialog that is not modal),
+// or `labelled_by` its heading's id.
+popover :: proc(id := "", class := "", children: []Desc = nil, label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Popover, id = id, class = class, children = desc_slice(children), label = label, labelled_by = labelled_by, ref = ref}
+}
+
+// A menu of `items` (`menu_item`, `submenu`, `separator`), hidden until
+// `open_popover_at` opens it at a point (a context menu) or `open_popover`
+// against a node (a menu button); a popover otherwise. Arrow keys, Home,
+// End and type-ahead move through its items; choosing one reports its
+// action and closes the menu.
+menu :: proc(items: []Desc, id := "", class := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Menu, id = id, class = class, children = desc_slice(items), label = label, labelled_by = labelled_by, ref = ref}
+}
+
+// An item of a menu that reports `on_click` (any enum value, with the
+// integer `data` readable as `ev.action.data`) when chosen: clicked, or
+// Enter or Space while it has focus. The menus it is in close first.
+menu_item :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "", label := "", ref: ^Node = nil) -> Desc where intrinsics.type_is_enum(T) {
+	return Desc{kind = .Menu_Item, id = id, class = class, text = text, disabled = disabled, tooltip = tooltip, label = label, ref = ref, action = make_action(on_click, data)}
+}
+
+// An item of a menu that opens a menu of `items` beside it (at its end
+// side): when the pointer comes to it, on a click, Enter, Space or Right.
+// `ref` gets the item (its submenu is its child).
+submenu :: proc(text: string, items: []Desc, id := "", class := "", disabled := false, tooltip := "", label := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Menu_Item, id = id, class = class, text = text, disabled = disabled, tooltip = tooltip, label = label, ref = ref, children = desc_slice([]Desc{{kind = .Menu, children = desc_slice(items)}})}
+}
+
+// A thin line between groups: of a menu's items, or of any boxes (1px
+// across a column, down a row).
+separator :: proc(id := "", class := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Separator, id = id, class = class, ref = ref}
+}
+
 // A virtual list of `count` rows, each `row_height` px tall, that holds
 // nodes only for the rows in view: each row that comes into view is an
 // empty `row` announced with a Fill event (`ev.node`, `ev.index`); add its

@@ -87,6 +87,29 @@ dialog:open {
   background-color: #ffffff;
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
 }
+/* Popovers and menus (popover.odin): hidden until opened; Skald places an
+   open one against its anchor or point, keep it fixed. Above dialogs, as a
+   dropdown's popup. */
+popover, menu { display: none; }
+popover:open, menu:open {
+  display: flex;
+  position: fixed;
+  z-index: 3000;
+  overflow: auto;
+  border: 1px solid #c9ccd3;
+  border-radius: 8px;
+  background-color: #ffffff;
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.15);
+}
+popover:open { padding: 12px; gap: 8px; }
+menu:open { min-width: 160px; padding: 4px; }
+/* The end padding holds a submenu's arrow (the right one, the left in
+   right-to-left text). */
+menu-item { padding: 6px 24px; border-radius: 4px; }
+menu-item:hover, menu-item:focus, menu-item:focus-within { background-color: #e9ebef; }
+menu-item:disabled { opacity: 0.5; background-color: transparent; }
+separator { flex-shrink: 0; min-width: 1px; min-height: 1px; background-color: #e2e4e9; }
+menu separator { margin: 4px 0; }
 /* Tooltips (tooltip.odin): Skald places them under their node; keep them
    fixed, above everything. */
 tooltip {

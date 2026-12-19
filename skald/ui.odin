@@ -174,6 +174,9 @@ UI :: struct {
 	tip_owner:      u32,  // node under the pointer whose tooltip is pending or shown
 	tip_since:      i64,  // clock ms when the pointer came to tip_owner
 	tip_dismissed:  bool, // a press, key or wheel hid it until the pointer moves on
+	tip_focus:      bool, // tip_owner has keyboard focus: its tooltip is the focus's (tooltip_focus)
+	popovers:       [dynamic]Open_Popover, // open popovers and menus, top last; each holds or anchors the next (popover.odin)
+	typeahead:      Typeahead, // what was typed into a dropdown or menu to find an item by (typeahead_find)
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	timers:         [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
@@ -288,6 +291,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.ink_nodes = make([dynamic]u32)
 	ui.lists = make(map[u32]List_State)
 	ui.modals = make([dynamic]Modal)
+	ui.popovers = make([dynamic]Open_Popover)
 	ui.pending = make([dynamic]Pending)
 	ui.var_reported = make(map[rawptr]struct{})
 	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
@@ -403,6 +407,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.lay_paras)
 	delete(ui.ink_nodes)
 	delete(ui.modals)
+	delete(ui.popovers)
 	delete(ui.lists)
 	delete(ui.timers)
 	delete(ui.label_refs)

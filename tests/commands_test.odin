@@ -382,7 +382,7 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 	} {
 		{"click #inc\nexpect #count 5\nclick #inc\n", 1, `check.txt:2: expect #count 5: #count shows "1", expected "5"`},
 		{"click #missing\n", 0, `check.txt:1: click #missing: no node matches '#missing'`},
-		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option, slider, radio-group, radio, tabs, tab-list, tab, tab-panel, dialog, tooltip, list, span, link)`},
+		{"\nclick div\n", 0, `check.txt:2: click div: bad selector 'div': unknown element kind 'div' (kinds: window, col, row, text, button, input, textarea, checkbox, toggle, dropdown, image, option, slider, radio-group, radio, tabs, tab-list, tab, tab-panel, dialog, tooltip, list, span, link, popover, menu, menu-item, separator)`},
 		{"frobnicate\n", 0, `check.txt:1: frobnicate: unknown command 'frobnicate' (send 'help' for the list)`},
 		{"click \"#inc\n", 0, `check.txt:1: click "#inc: unclosed quote`},
 		{"check\ncheck --target 100 #inc\n", 0, "check.txt:2: check --target 100 #inc: 1 usability problem:\n  small-target: #inc is 39x31, smaller than 100x100"},

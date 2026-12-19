@@ -260,7 +260,8 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys); after a key that makes events for the app (a Submit, an Action, a Change) the app handles them before the next key, as with keys sent one by one, and the reply comes once, after the last |
 | `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
-| `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; fails listing the options when none matches |
+| `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; on an open menu SEL, focuses its item TEXT and chooses it as Enter does (its Action event, the menus closing; an item with a submenu opens it); fails listing the options or items when none matches, and on a closed menu or a disabled item |
+| `popover SEL X Y` \| `popover SEL ANCHOR [SIDE]` | `frame`, `result`, `diff` | Opens the popover or menu SEL at window point X Y (a context menu, where a right click would open it) or against the node ANCHOR on SIDE (`below`, the default, `above`, `start`, `end`), as the app's `open_popover_at`/`open_popover` do: focus moves into it; one already open moves there. Result `opened` |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |
 | `wheel X Y DX DY` | `frame`, `result`, `diff` | Mouse wheel at a point: the innermost scroll container under it that can move scrolls by DX DY px (DY > 0 = down); result `scrolled` or `nothing to scroll` |
 | `scroll SEL [ROW]` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); with ROW, scrolls the list SEL until its row ROW shows whole (the reply comes after the app filled the rows that came into view); result `scrolled` or `already in view`. A container with `scroll-behavior: smooth` eases there over 300ms of clock time: `clock settle` finishes it |
@@ -367,6 +368,29 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   the focused one. On a focused tab: `left`/`right` do the same,
   `home`/`end` go to the first or last tab, `enter`/`space` choose. A
   group is one `tab` stop: its chosen item.
+- Typing letters or digits on a focused dropdown (or in an open menu)
+  finds an option (an item) by type-ahead: the next one starting with what
+  was typed, case ignored; the same letter again goes on to the next one
+  starting with it. Letters typed within a second of clock time make one
+  prefix (`key d e` finds "Deutsch"); without a window the clock is paused,
+  so `clock step 1000` starts a new search. Closed, the dropdown chooses
+  the option (a Change event); open, its highlight moves there.
+  `pageup`/`pagedown` move an open dropdown's highlight by the options its
+  popup shows.
+- In an open menu (`menu #actions open` in `tree`; the app opens it, or
+  `popover SEL X Y`): the menu has focus, `down`/`up` move it through the
+  items that can take it (wrapping, past separators and disabled items),
+  `home`/`end` to the first and last, `enter` or `space` choose the focused
+  item (its Action event; the menus close and focus goes back where it was
+  before they opened), `right` (`left` in right-to-left text) or `enter`
+  opens an item's submenu and focuses its first item, `left` closes the
+  submenu, `escape` closes the top menu, `tab` closes the menus and moves
+  focus on. `hover` on an item focuses it and opens its submenu; `click`
+  chooses it.
+- In an open popover, `tab` moves through its controls; `escape` closes it
+  and gives focus back to where it was, while a `click` outside it (but
+  not on its anchor) or focus moving out of it closes it and leaves focus
+  where it went. Each of these is a Close event for the app.
 - While a dialog is open (`dialog #confirm open` in `tree`), `escape`
   closes it (the app gets a Close event) and focus returns to where it was;
   `tab` cycles through the dialog's controls only. Clicks on anything
@@ -457,7 +481,9 @@ tooltip="Save the file"`). To see it as a person would, rest the pointer
 on it: `hover #save`, then `clock step 500` (without a window the clock is
 paused, so the delay passes only when you step it). The tooltip appears as
 the window's last child, `tooltip "Save the file"`, and `screenshot`
-captures it. A click, key or wheel hides it.
+captures it. A click, key or wheel hides it. Keyboard focus shows it too:
+`focus #save` (or `key tab` onto it), then `clock step 500`; it goes when
+focus moves on, and `key escape` hides it and does nothing else.
 
 ### Diffs
 

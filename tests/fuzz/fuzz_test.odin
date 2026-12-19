@@ -184,6 +184,13 @@ build_tree :: proc(ui: ^sk.UI, rich: bool) {
 		sk.image("nope.png", id = "img"),
 		sk.para(id = "para", children = {sk.span("a ", id = "sp1"), sk.link("link", Msg.A, id = "lk"), sk.span(" end")}),
 		sk.dialog(id = "dlg", children = {sk.button("OK", Msg.A, id = "ok", tooltip = "Close it"), sk.input(id = "di")}),
+		sk.menu(id = "mn", items = {
+			sk.menu_item("One", Msg.A),
+			sk.menu_item("Two", Msg.B, disabled = true),
+			sk.separator(),
+			sk.submenu("More", id = "more", items = {sk.menu_item("Deep", Msg.A), sk.menu_item("Down", Msg.B)}),
+		}),
+		sk.popover(id = "pp", children = {sk.text("Pop"), sk.input(id = "pi"), sk.button("Done", Msg.B, id = "pd")}),
 	}))
 	sk.set_tooltip(ui, sk.find(ui, "b1"), "Go there")
 	sk.set_labelled_by(ui, sk.find(ui, "i1"), sk.find(ui, "t1"))
@@ -252,6 +259,24 @@ exercise :: proc(css: string, rich: bool, gpu := false) {
 	render(ui)
 	_ = sk.accessibility_tree(ui)
 	sk.key_down(ui, .Escape)
+	// The menu at a point, its submenu by the pointer and the keys, then
+	// a popover against a node, dismissed by a press outside it.
+	sk.open_popover_at(ui, sk.find(ui, "mn"), {100, 100})
+	sk.update(ui)
+	more := sk.rect(ui, sk.find(ui, "more"))
+	sk.pointer_move(ui, {more.x + more.w / 2, more.y + more.h / 2})
+	sk.key_down(ui, .Right)
+	sk.key_down(ui, .D)
+	sk.update(ui)
+	render(ui)
+	_ = sk.accessibility_tree(ui)
+	sk.key_down(ui, .Left)
+	sk.key_down(ui, .Enter)
+	sk.open_popover(ui, sk.find(ui, "pp"), sk.find(ui, "b1"), .End)
+	sk.update(ui)
+	render(ui)
+	sk.pointer_down(ui, {5, 235})
+	sk.pointer_up(ui, {5, 235})
 	sk.pointer_move(ui, {200, 120})
 	sk.pointer_down(ui, {200, 120})
 	sk.pointer_move(ui, {210, 160})
@@ -431,11 +456,11 @@ run_files :: proc(t: ^testing.T, k: int) {
 @(test) fuzz_files_2 :: proc(t: ^testing.T) {run_files(t, 2)}
 @(test) fuzz_files_3 :: proc(t: ^testing.T) {run_files(t, 3)}
 
-CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "quit", "bogus", ""}
+CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "popover", "quit", "bogus", ""}
 
 ARGS := [?]string{"#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
 
-VALID := [?]string{"click #b1", "focus #i1", "type hello", "key tab", "hover #b1", "down 60 20", "up 70 30", "wheel 100 150 0 40", "clock step 100", "size 200 150", "choose #d1 two", "slide #s1 50", "fill #i1 xyz", "scroll #list 30", "media prefers-color-scheme dark", "focus #ta", "key primary+a", "click #c1", "click #ck", "key enter", "move 10 10", "clock settle", "focus #d1", "key down", "key space", "focus #s1", "key right", "key end", "key home", "focus #rg", "size 0 0", "size 1 1", "key escape", "key shift+tab", "type \xc3", "key backspace", "key delete", "key left", "key up", "size 16384 2", "size 2 16384", "size 0.01 0.01", "size 100000 100000", "size 1e30 5", "size 3000 2000", "screenshot big", "perf", "perf reset", "perf frames on 1.5", "check", "click #lk", "hover #b1", "clock step 600"}
+VALID := [?]string{"popover #mn 40 30", "popover #mn #b1 end", "popover #pp #i1", "popover #pp 300 230", "choose #mn One", "choose #mn More", "hover #more", "click #more", "key d", "click #b1", "focus #i1", "type hello", "key tab", "hover #b1", "down 60 20", "up 70 30", "wheel 100 150 0 40", "clock step 100", "size 200 150", "choose #d1 two", "slide #s1 50", "fill #i1 xyz", "scroll #list 30", "media prefers-color-scheme dark", "focus #ta", "key primary+a", "click #c1", "click #ck", "key enter", "move 10 10", "clock settle", "focus #d1", "key down", "key space", "focus #s1", "key right", "key end", "key home", "focus #rg", "size 0 0", "size 1 1", "key escape", "key shift+tab", "type \xc3", "key backspace", "key delete", "key left", "key up", "size 16384 2", "size 2 16384", "size 0.01 0.01", "size 100000 100000", "size 1e30 5", "size 3000 2000", "screenshot big", "perf", "perf reset", "perf frames on 1.5", "check", "click #lk", "hover #b1", "clock step 600"}
 
 BASE_CSS :: `
 #root { gap: 4px; padding: 4px }

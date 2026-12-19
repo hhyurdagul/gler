@@ -318,12 +318,14 @@ been run.
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Skald inside an open dropdown), `Slider`,
   `Radio_Group` and its `Radio`s, `Tabs` with the `Tab_List`, `Tab` and
-  Skald), `List`, `Span` and `Link` (runs of a paragraph's text, below).
+  Skald), `List`, `Span` and `Link` (runs of a paragraph's text, below),
+  `Popover`, `Menu` with its `Menu_Item`s, and `Separator`.
   CSS type selectors use the lowercase kind name, with `-`
   for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`, `radio_group`, `tabs`, `dialog`, `list`, `para`, `span`, `link`;
+  `slider`, `radio_group`, `tabs`, `dialog`, `popover`, `menu`, `menu_item`,
+  `submenu`, `separator`, `list`, `para`, `span`, `link`;
   `mount`/`add` turn them into nodes and copy everything they need, so a
   Desc retains nothing. Until then it points at nothing in its maker's stack
   frame either: the constructors copy the slices they are given (`children`,
@@ -414,13 +416,19 @@ been run.
   builds its popup as real child nodes (flagged `Popup`): `option` nodes,
   their own kind so an app's `button` rules cannot restyle them. CSS styles
   them, `tree` shows them and clicks reach them; layout places the popup
-  with its own rule (below, or above when only there it fits) instead of
+  with its own rule (below, or above when it fits only there or has more room there) instead of
   insets.
   A dropdown without options has no popup to open. While open it acts on
   plain keys only (Tab, with or without Shift, closes it). Popup nodes take
   no focus: the dropdown keeps it, and moving focus or
   pressing outside closes the popup. Leaf nodes measure and place their
-  out-of-flow children for this.
+  out-of-flow children for this. Letters and digits typed on it (Shift
+  allowed) find an option by type-ahead (`typeahead_find`, shared with
+  menus): the typed prefix (reset after TYPEAHEAD_MS, 1000, of clock time
+  between letters) goes to the next option starting with it, ASCII case
+  ignored, the same letter again to the one after; closed that chooses it
+  (a Change event), open it moves the highlight. PageUp/PageDown move the
+  open popup's highlight by as many options as its box shows.
 - **Sliders** (`slider.odin`): `slider(value, min, max, step)`;
   `slider_value`/`set_slider_value`, `slider_range`/`set_slider_range`
   (keeps the step, re-snaps the value). Values snap to `min` plus a multiple
@@ -470,6 +478,45 @@ been run.
   as their contexts do).
   Dropdown popups use `z-index: 3000`, above dialogs (2000), so a
   dropdown in a dialog opens over it.
+- **Popovers and menus** (`popover.odin`): `popover(children)` and
+  `menu(items)` are hidden until `open_popover(ui, node, anchor, side)`
+  (against a node: `Popover_Side` `.Below`, `.Above`, `.Start`, `.End`) or
+  `open_popover_at(ui, node, pos)` (at a window point: a context menu, which
+  the app opens where its right click was); `close_popover`,
+  `popover_open`. Open, they have the `Open` flag (`:open`), which the UA
+  sheet makes a fixed layer at `z-index: 3000`. Layout skips them while
+  arranging their parent and places them once the whole tree is arranged
+  along an axis (`place_popovers`, from the bottom of the stack), so the
+  anchor's box is final whatever their order in the tree; the shared rule
+  (`anchor_side`, `anchor_align` in `position.odin`, which the dropdown's
+  popup and the tooltip use too) puts the box on its side of the anchor
+  (4px away; from a point, at it), on the other side when it does not fit
+  and that side has more room (as long as that room: it scrolls), aligned
+  with the anchor's start across (beside it, its content level with the
+  anchor), moved back into the window. A popover anchored in a scroll
+  container follows it (`overlays_stale`). Not modal: opening moves focus
+  into it (a popover's first control, else focus stays; a menu itself)
+  and notes where focus was. Open ones form a stack (`UI.popovers`),
+  each holding or anchoring the next; opening one closes those holding
+  neither it nor its anchor (the app's doing: no events), as a dialog
+  opening closes those outside it. The user closes them: Escape the top
+  one (focus goes back), a press outside one and its anchor, or focus
+  moving out of both (focus stays where the user put it), each with a
+  `Close` event on what the app opened (not on submenus). A press on the
+  anchor leaves it open, so the button that opened it can close it. A
+  removed anchor leaves it where the anchor was.
+  Menus hold `menu_item(text, msg)`s (controls: a click, Enter or Space
+  report their action after the menus close and focus goes back),
+  `separator`s and `submenu(text, items)`s (an item holding a `menu`, which
+  opens at its end side). Items are no Tab stops: Up/Down (wrapping),
+  Home/End and type-ahead move focus through the items that can take it;
+  Right (Left in right-to-left text) or Enter opens a submenu with focus on
+  its first item, Left closes it, Tab closes the menus and moves on from
+  where they opened. The pointer on an item focuses it (without
+  `:focus-visible`) and opens its submenu at once, so runs stay
+  deterministic; a press inside a menu on what takes no focus leaves focus
+  alone. The submenu's arrow is painted in the item's end padding, as the
+  dropdown's chevron.
 - **Tooltips** (`tooltip.odin`): `set_tooltip`/`tooltip`, or the `tooltip`
   parameter of `text` and the control builders. Hover tracking (the end of
   `set_state_chain` for `Hover`) picks the nearest node with a tooltip at
@@ -481,7 +528,11 @@ been run.
   hidden or covered by a dialog (checked after each update's styles, like
   focus): a pending tooltip then stops waiting, so it wakes nothing. The wait loop wakes for a
   pending tooltip (`next_tick_ms`); on a paused clock only `clock step`
-  shows it, so runs stay deterministic.
+  shows it, so runs stay deterministic. Keyboard focus shows it too
+  (WAI-ARIA's tooltip pattern, `tooltip_focus` from `set_focus`): a node
+  focused from the keyboard with a tooltip becomes its owner with the same
+  delay, until focus leaves it (the pointer reaching a node without a
+  tooltip leaves it be); Escape while one shows only hides it (WCAG 1.4.13).
 - **Virtual lists** (`list.odin`): `list(count, row_height)` stands for
   `count` fixed-height rows but holds nodes only for those in view plus
   LIST_OVERSCAN (3) each side. After layout, `update` realizes each list:
@@ -596,7 +647,8 @@ been run.
 - **Events** (`poll`): `Action` (a button, a clickable box, a timer), `Key`
   (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
   `Change` (the user changed an input's value), `Submit` (Enter in an
-  input), `Close` (the user closed a dialog with Escape) and `Fill` (a
+  input), `Close` (the user closed a dialog with Escape, or a popover or
+  menu: Escape, a press outside, focus leaving) and `Fill` (a
   virtual list row came into view: add its content). Events carry the node
   (none for timers); the app reads values with `get_text`. Removing a node
   drops the events about it the app was not handed yet (not `Key` events).
@@ -1675,7 +1727,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
 `a11y.odin` builds the tree assistive technology sees on demand
 (`accessibility_tree`): the window first, then every node that shows in
 document order, each with a role (from its kind; an open dropdown's popup
-is a list box), a name (`label`, else
+is a list box, a popover a dialog that is not modal, a menu's items menu
+items, expandable when they open a submenu), a name (`label`, else
 the shown text of the node `set_labelled_by` names, else its own shown
 text with generated runs; a field's placeholder as a fallback), a
 description (its tooltip), a value (a field's text, a combo box's choice, a

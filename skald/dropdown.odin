@@ -13,8 +13,11 @@ import "core:math"
 // do not restyle them.
 //
 // Keys: Space, Enter or Alt+Down opens; while open Up/Down move the
-// highlight, Enter or Space chooses, Escape or Tab closes; while closed
-// Up/Down/Home/End change the value directly.
+// highlight (PageUp/PageDown by a popup's height of options), Enter or
+// Space chooses, Escape or Tab closes; while closed Up/Down/Home/End change
+// the value directly. Typing letters or digits goes to the next option that
+// starts with them (type-ahead, typeahead_find): the highlight while open,
+// the value while closed, as native selects do.
 
 @(private)
 Dropdown_Choice :: distinct i64 // action type of the popup's options
@@ -127,8 +130,13 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	n := len(ui.nodes[i].options)
 	if ui.open_dropdown == i {
 		// Tab (with or without Shift) closes it and moves focus as usual; the
-		// other keys act without modifiers only.
+		// other keys act without modifiers only (type-ahead letters also
+		// with Shift).
 		if key == .Tab && mods - {.Shift} == {} do close_dropdown(ui)
+		if c, ok := typeahead_char(key, mods); ok {
+			if k := typeahead_find(ui, ui.nodes[i].options, ui.dropdown_highlight, c); k >= 0 do highlight_option(ui, k)
+			return true
+		}
 		if mods != {} do return false
 		#partial switch key {
 		case .Up, .Down:
@@ -136,6 +144,10 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 			return true
 		case .Home, .End:
 			highlight_option(ui, 0 if key == .Home else n - 1)
+			return true
+		case .Page_Up, .Page_Down:
+			page := popup_page(ui, i)
+			highlight_option(ui, ui.dropdown_highlight + (-page if key == .Page_Up else page))
 			return true
 		case .Enter, .Space:
 			choose_option(ui, i, ui.dropdown_highlight)
@@ -145,6 +157,10 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 			return true
 		}
 		return false
+	}
+	if c, ok := typeahead_char(key, mods); ok {
+		if k := typeahead_find(ui, ui.nodes[i].options, int(ui.nodes[i].selected), c); k >= 0 do choose_option(ui, i, k)
+		return true
 	}
 	if mods != {} && !(mods == {.Alt} && key == .Down) do return false
 	#partial switch key {
@@ -182,7 +198,10 @@ place_popup :: proc(ui: ^UI, p: u32, axis: int) {
 	set_span(&ui.nodes[p].rect, axis, pos + scroll_shift(ui, p)[axis], size)
 }
 
-// The popup `p`'s extent along `axis` for a dropdown at `dr` (window px).
+// The popup `p`'s extent along `axis` for a dropdown at `dr` (window px):
+// below it, or above when it fits only there or has more room there (then
+// as tall as that room), aligned with its left edge, at least as wide and
+// moved back into the window.
 @(private)
 popup_span :: proc(ui: ^UI, p: u32, axis: int, dr: Rect) -> (pos, size: f32) {
 	fit := ui.nodes[p].fit
@@ -190,29 +209,40 @@ popup_span :: proc(ui: ^UI, p: u32, axis: int, dr: Rect) -> (pos, size: f32) {
 	win := layout_window(ui)
 	if axis == 0 {
 		w := min(max(fit.x, dr.w), win.x)
-		return clamp(dr.x, 0, max(0, win.x - w)), w
+		return anchor_align(dr.x, w, win.x, 0), w
 	}
 	h := fit.y
 	if v, ok := resolve(s.max_height, win.y); ok do h = min(h, v)
-	below := dr.y + dr.h + POPUP_GAP
-	room_below := win.y - below
-	room_above := dr.y - POPUP_GAP
-	if h <= room_below || room_below >= room_above do return below, max(min(h, room_below), 0)
-	h = min(h, room_above)
-	return dr.y - POPUP_GAP - h, max(h, 0)
+	return anchor_side(dr.y, dr.y + dr.h, h, POPUP_GAP, win.y, true, true)
 }
 
-// The chevron at the dropdown's right, in its right padding.
+// How many options PageUp and PageDown move the open popup's highlight:
+// as many as its box shows (at least one).
 @(private)
-paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+popup_page :: proc(ui: ^UI, i: u32) -> int {
+	popup := ui.nodes[i].first_child
+	for popup != 0 && (.Popup not_in ui.nodes[popup].flags) do popup = ui.nodes[popup].next_sibling // generated boxes may come first
+	if popup == 0 do return 1
+	for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue
+		if h := ui.nodes[c].rect.h; h > 0 do return max(1, int(padding_box(ui, popup).h / h))
+		break
+	}
+	return 1
+}
+
+// The chevron at the dropdown's right, in its right padding (`mark`, at
+// the left in its left padding when `left`: a menu item's submenu arrow in
+// right-to-left text).
+@(private)
+paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, mark := "\u25bc", left := false) {
 	r := ui.nodes[i].rect
 	face_index := face_for(ui, s.font, 400)
 	face := &ui.fonts.faces[face_index]
 	size := s.font_size * 0.6
-	mark := "\u25bc"
 	w := line_width(ui, face, face.em_scale * size, mark)
-	room := s.padding[1]
-	x := r.x + r.w - s.border_width[1] - room / 2 - w / 2
+	room := s.padding[3] if left else s.padding[1]
+	x := r.x + s.border_width[3] + room / 2 - w / 2 if left else r.x + r.w - s.border_width[1] - room / 2 - w / 2
 	glyph_h := (face.ascent - face.descent) * face.em_scale * size
 	baseline := math.round((r.y + (r.h - glyph_h) / 2) * scale + face.ascent * face.em_scale * size * scale)
 	color := s.color
