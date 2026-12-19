@@ -25,21 +25,21 @@ import raster "raster"
 Anim_Ref :: distinct u32
 
 // A set of properties (a transition-property item: the longhands one name
-// covers). Four words: Prop outgrows a 128-bit bit_set, and Odin's
-// array-backed bit_sets fail as constants.
+// covers). Words, as many as `Prop` needs: it outgrows a 128-bit bit_set, and
+// Odin's array-backed bit_sets fail as constants.
 @(private)
 Prop_Set :: struct {
-	bits: [4]u64,
+	bits: [(len(Prop) + 63) / 64]u64,
 }
 
 @(private)
-prop_has :: #force_inline proc(s: Prop_Set, p: Prop) -> bool {
-	return s.bits[u8(p) >> 6] & (1 << (u64(p) & 63)) != 0
+prop_has :: #force_inline proc "contextless" (s: Prop_Set, p: Prop) -> bool {
+	return s.bits[uint(p) >> 6] & (1 << (u64(p) & 63)) != 0
 }
 
 @(private)
-prop_incl :: #force_inline proc(s: ^Prop_Set, p: Prop) {
-	s.bits[u8(p) >> 6] |= 1 << (u64(p) & 63)
+prop_incl :: #force_inline proc "contextless" (s: ^Prop_Set, p: Prop) {
+	s.bits[uint(p) >> 6] |= 1 << (u64(p) & 63)
 }
 
 // Every property.
@@ -112,26 +112,6 @@ Anim_Kind :: struct {
 	unit:  Length_Unit,
 	shape: u16,
 	ops:   u64,
-}
-
-// Properties that interpolate.
-@(private)
-ANIMATABLE := [?]Prop {
-	.Background_Color, .Color, .Caret_Color, .Accent_Color, .Outline_Color,
-	.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
-	.Scrollbar_Thumb, .Scrollbar_Track,
-	.Opacity, .Flex_Grow, .Flex_Shrink, .Font_Size, .Font_Weight,
-	.Width, .Height, .Min_Width, .Min_Height, .Max_Width, .Max_Height, .Flex_Basis,
-	.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left,
-	.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left,
-	.Row_Gap, .Column_Gap,
-	.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
-	.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius,
-	.Outline_Width, .Outline_Offset, .Line_Height,
-	.Top, .Right, .Bottom, .Left,
-	.Box_Shadow, .Text_Shadow,
-	.Transform, .Translate, .Rotate, .Scale, .Transform_Origin,
-	.Filter, .Backdrop_Filter,
 }
 
 // A running clock redraws transitions this often (ms) unless the window's
@@ -505,8 +485,8 @@ transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
 	return r.from + (r.to - r.from) * e
 }
 
-// A property's animatable value. ok = false when it cannot interpolate
-// (auto lengths).
+// A property's animatable value (one PROP_INFO marks .Animated). ok = false
+// when it cannot interpolate (auto lengths).
 @(private)
 anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
 	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind) {
@@ -689,6 +669,7 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Bottom:            return length(s.inset[2])
 	case .Left:              return length(s.inset[3])
 	}
+	when CHECKED do panic(fmt.tprintf("skald: '%s' is .Animated (PROP_INFO) but anim_get has no value for it", PROP_INFO[p].name))
 	return {}, .Auto, false
 }
 
@@ -753,6 +734,8 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Right:             s.inset[1] = {x, unit}
 	case .Bottom:            s.inset[2] = {x, unit}
 	case .Left:              s.inset[3] = {x, unit}
+	case:
+		when CHECKED do panic(fmt.tprintf("skald: '%s' is .Animated (PROP_INFO) but anim_set cannot set it", PROP_INFO[p].name))
 	}
 }
 
@@ -911,15 +894,12 @@ transition_tick :: proc(ui: ^UI) {
 		if kf := find_keyframes(ui, a.name); kf != nil do for w in 0 ..< len(t.props.bits) do t.props.bits[w] |= kf.props.bits[w]
 		t.moves ||= !a.settled && animation_wait_ms(ui, &a, now) == 0
 	}
-	reach: Prop_Set
-	for p in INHERITED do prop_incl(&reach, p)
-	for p in TICK_REACHING do prop_incl(&reach, p)
 	// Every restyle is marked before any node takes the short way: one
 	// inside a marked subtree is left to the restyle.
 	fast := make([dynamic]u32, context.temp_allocator)
 	for i, t in nodes {
 		if !t.moves do continue
-		if tick_restyles(ui, i, t.props, reach) {
+		if tick_restyles(ui, i, t.props, TICK_REACH) {
 			mark_restyle(ui, i)
 		} else {
 			append(&fast, i)
@@ -928,24 +908,17 @@ transition_tick :: proc(ui: ^UI) {
 	for i in fast do tick_node(ui, i)
 }
 
-// Properties other nodes' styles read besides the inherited ones: whether
-// descendants are hidden (`display`), the text decorations children
-// continue (and `position`, which decides whether a box continues its
-// parent's), and what generated content counts and shows.
-@(private)
-TICK_REACHING := [?]Prop {
-	.Display, .Position,
-	.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness,
-	.Counter_Reset, .Counter_Increment, .Counter_Set, .Content,
-}
-
 // Whether a tick moving `props` (what node `i`'s transitions and
 // animations set) must restyle its subtree rather than only advance its
 // values (`tick_node`):
 // - a whole-tree restyle is due (a sheet, vw units): the stored cascaded
 //   style may be stale;
-// - what moves reaches other nodes' styles (`reach`): its pseudo-elements
-//   and children inherit it, or read it (TICK_REACHING);
+// - what moves reaches other nodes' styles (`reach`, TICK_REACH): its
+//   pseudo-elements and children inherit it, or read it (PROP_INFO's
+//   .Reaching: whether descendants are hidden (`display`), the text
+//   decorations children continue (and `position`, which decides whether a
+//   box continues its parent's), and what generated content counts and
+//   shows);
 // - a pseudo-element or child takes a non-inherited property from it with
 //   `inherit` (recorded by the cascade, for any such property);
 // - `display: none` hides it, where nothing runs (a restyle drops them).

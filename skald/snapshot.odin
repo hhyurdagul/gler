@@ -436,7 +436,7 @@ border_colors_string :: proc(c: [4]Color) -> string {
 @(private)
 border_styles_string :: proc(st: [4]Border_Style) -> string {
 	name :: proc(s: Border_Style) -> string {
-		for o in BORDER_STYLE_OPTIONS do if Border_Style(o.value) == s do return o.name
+		for o in PROP_INFO[.Border_Top_Style].options do if Border_Style(o.value) == s do return o.name
 		return "none"
 	}
 	if st[0] == st[1] && st[1] == st[2] && st[2] == st[3] do return name(st[0])

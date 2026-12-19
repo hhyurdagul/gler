@@ -178,8 +178,20 @@ the music example's scenarios.
   style, and the other piecewise-kept state (ink) against computing it whole.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
-- New CSS properties: add parsing and computing in `skald/style.odin`, list
-  them in `docs/CSS.md`, add a test in `tests/style_test.odin`.
+- New CSS properties: a longhand is a `Prop` value with its row in
+  `PROP_INFO` (`skald/style.odin`): name, effect (what a change makes Skald
+  redo: `.Layout`, `.Ink` or `.Paint`), flags (`.Inherited`, `.Animated`,
+  `.Reaching`) and parser (keywords, a length, a color... or `.Custom`, then
+  a case in `parse_longhand`); a shorthand is a `Shorthand` value with its
+  longhands in `SHORTHAND_INFO` and a case in `parse_shorthand`. Every list
+  the stages read (inherited, animatable, the tick's reach) is made from the
+  table. The compiler then names what else the property needs: its
+  computing (`apply_value`), copying (`copy_prop`) and two sample values
+  (`PROP_SAMPLES`, `tests/style_test.odin`). Then compare its field in
+  `same_layout` or `same_ink` (cascade.odin) as its effect says, and give
+  an `.Animated` one its `anim_get`/`anim_set` cases (transition.odin):
+  `style_prop_table` checks both. List it in `docs/CSS.md` and test what it
+  does in `tests/style_test.odin`.
 - New commands: implement in `execute` (`skald/commands.odin`), add them to
   `COMMANDS_HELP` and `docs/DRIVING.md`, add a test in
   `tests/commands_test.odin`.

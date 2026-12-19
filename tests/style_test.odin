@@ -361,3 +361,236 @@ style_error_messages_list_every_kind_and_shorthand :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(errs), 1)
 	if len(errs) == 1 do testing.expectf(t, strings.contains(errs[0].message, "'font-variant'"), "%s", errs[0].message)
 }
+
+// Two values of each longhand as CSS, both valid and computing to different
+// styles (scrollbar-color sets its two parts together). A property without
+// them fails to compile here: add them with its PROP_INFO entry.
+@(private)
+PROP_SAMPLES := [sk.Prop][2]string {
+	.Display                    = {"flex", "grid"},
+	.Flex_Direction             = {"row", "column"},
+	.Width                      = {"10px", "20px"},
+	.Height                     = {"10px", "20px"},
+	.Min_Width                  = {"10px", "20px"},
+	.Min_Height                 = {"10px", "20px"},
+	.Max_Width                  = {"100px", "200px"},
+	.Max_Height                 = {"100px", "200px"},
+	.Flex_Grow                  = {"1", "2"},
+	.Flex_Shrink                = {"1", "2"},
+	.Flex_Basis                 = {"10px", "20px"},
+	.Padding_Top                = {"1px", "2px"},
+	.Padding_Right              = {"1px", "2px"},
+	.Padding_Bottom             = {"1px", "2px"},
+	.Padding_Left               = {"1px", "2px"},
+	.Margin_Top                 = {"1px", "2px"},
+	.Margin_Right               = {"1px", "2px"},
+	.Margin_Bottom              = {"1px", "2px"},
+	.Margin_Left                = {"1px", "2px"},
+	.Row_Gap                    = {"1px", "2px"},
+	.Column_Gap                 = {"1px", "2px"},
+	.Align_Items                = {"start", "center"},
+	.Align_Self                 = {"start", "center"},
+	.Justify_Content            = {"start", "center"},
+	.Background_Color           = {"red", "blue"},
+	.Color                      = {"red", "blue"},
+	.Border_Top_Color           = {"red", "blue"},
+	.Border_Right_Color         = {"red", "blue"},
+	.Border_Bottom_Color        = {"red", "blue"},
+	.Border_Left_Color          = {"red", "blue"},
+	.Border_Top_Style           = {"solid", "dashed"},
+	.Border_Right_Style         = {"solid", "dashed"},
+	.Border_Bottom_Style        = {"solid", "dashed"},
+	.Border_Left_Style          = {"solid", "dashed"},
+	.Border_Top_Width           = {"1px", "2px"},
+	.Border_Right_Width         = {"1px", "2px"},
+	.Border_Bottom_Width        = {"1px", "2px"},
+	.Border_Left_Width          = {"1px", "2px"},
+	.Border_Top_Left_Radius     = {"1px", "2px"},
+	.Border_Top_Right_Radius    = {"1px", "2px"},
+	.Border_Bottom_Right_Radius = {"1px", "2px"},
+	.Border_Bottom_Left_Radius  = {"1px", "2px"},
+	.Opacity                    = {"0.5", "0.75"},
+	.Font_Family                = {"Inter", "Other, Inter"},
+	.Font_Size                  = {"10px", "20px"},
+	.Font_Weight                = {"400", "700"},
+	.Line_Height                = {"10px", "20px"},
+	.Text_Align                 = {"left", "center"},
+	.Caret_Color                = {"red", "blue"},
+	.Accent_Color               = {"red", "blue"},
+	.Outline_Width              = {"1px", "2px"},
+	.Outline_Style              = {"solid", "dashed"},
+	.Outline_Color              = {"red", "blue"},
+	.Outline_Offset             = {"1px", "2px"},
+	.User_Select                = {"auto", "none"},
+	.Overflow_X                 = {"hidden", "scroll"},
+	.Overflow_Y                 = {"hidden", "scroll"},
+	.White_Space                = {"pre-wrap", "pre"},
+	.Overflow_Wrap              = {"normal", "anywhere"},
+	.Cursor                     = {"pointer", "text"},
+	.Scrollbar_Width            = {"auto", "thin"},
+	.Scrollbar_Thumb            = {"red blue", "green yellow"},
+	.Scrollbar_Track            = {"red blue", "green yellow"},
+	.Position                   = {"static", "relative"},
+	.Top                        = {"1px", "2px"},
+	.Right                      = {"1px", "2px"},
+	.Bottom                     = {"1px", "2px"},
+	.Left                       = {"1px", "2px"},
+	.Z_Index                    = {"1", "2"},
+	.Object_Fit                 = {"fill", "cover"},
+	.Transition_Property        = {"all", "opacity"},
+	.Transition_Duration        = {"1s", "2s"},
+	.Transition_Timing_Function = {"ease", "linear"},
+	.Transition_Delay           = {"1s", "2s"},
+	.Visibility                 = {"visible", "hidden"},
+	.Box_Shadow                 = {"1px 1px red", "2px 2px red"},
+	.Text_Overflow              = {"clip", "ellipsis"},
+	.Flex_Wrap                  = {"nowrap", "wrap"},
+	.Align_Content              = {"start", "center"},
+	.Font_Style                 = {"normal", "italic"},
+	.Font_Variant_Numeric       = {"normal", "tabular-nums"},
+	.Letter_Spacing             = {"1px", "2px"},
+	.Text_Decoration_Line       = {"none", "underline"},
+	.Text_Decoration_Style      = {"solid", "dashed"},
+	.Text_Decoration_Color      = {"red", "blue"},
+	.Text_Decoration_Thickness  = {"1px", "2px"},
+	.Transform                  = {"rotate(5deg)", "rotate(10deg)"},
+	.Transform_Origin           = {"1px 1px", "2px 2px"},
+	.Translate                  = {"1px", "2px"},
+	.Rotate                     = {"5deg", "10deg"},
+	.Scale                      = {"1.5", "2"},
+	.Animation_Name             = {"none", "nothing"},
+	.Animation_Duration         = {"1s", "2s"},
+	.Animation_Timing_Function  = {"ease", "linear"},
+	.Animation_Delay            = {"1s", "2s"},
+	.Animation_Iteration_Count  = {"1", "2"},
+	.Animation_Direction        = {"normal", "reverse"},
+	.Animation_Fill_Mode        = {"none", "forwards"},
+	.Animation_Play_State       = {"running", "paused"},
+	.Background_Image           = {"linear-gradient(red, blue)", "linear-gradient(blue, red)"},
+	.Background_Size            = {"10px", "20px"},
+	.Background_Position        = {"left", "right"},
+	.Background_Repeat          = {"repeat", "no-repeat"},
+	.Background_Origin          = {"padding-box", "content-box"},
+	.Background_Clip            = {"border-box", "padding-box"},
+	.Background_Attachment      = {"scroll", "fixed"},
+	.Grid_Template_Columns      = {"10px", "20px"},
+	.Grid_Template_Rows         = {"10px", "20px"},
+	.Grid_Template_Areas        = {`"a"`, `"b"`},
+	.Grid_Auto_Columns          = {"10px", "20px"},
+	.Grid_Auto_Rows             = {"10px", "20px"},
+	.Grid_Auto_Flow             = {"row", "column"},
+	.Grid_Row_Start             = {"1", "2"},
+	.Grid_Row_End               = {"1", "2"},
+	.Grid_Column_Start          = {"1", "2"},
+	.Grid_Column_End            = {"1", "2"},
+	.Justify_Items              = {"start", "end"},
+	.Justify_Self               = {"start", "end"},
+	.Box_Sizing                 = {"border-box", "content-box"},
+	.Order                      = {"1", "2"},
+	.Aspect_Ratio               = {"1", "2"},
+	.Object_Position            = {"left top", "right bottom"},
+	.Pointer_Events             = {"auto", "none"},
+	.Resize                     = {"none", "both"},
+	.Scroll_Behavior            = {"auto", "smooth"},
+	.Border_Image_Source        = {"linear-gradient(red, blue)", "linear-gradient(blue, red)"},
+	.Border_Image_Slice         = {"10", "20"},
+	.Border_Image_Width         = {"1", "2"},
+	.Border_Image_Outset        = {"1px", "2px"},
+	.Border_Image_Repeat        = {"stretch", "repeat"},
+	.Text_Shadow                = {"1px 1px red", "2px 2px red"},
+	.Isolation                  = {"auto", "isolate"},
+	.Mix_Blend_Mode             = {"normal", "multiply"},
+	.Will_Change                = {"auto", "opacity"},
+	.Filter                     = {"blur(1px)", "blur(2px)"},
+	.Backdrop_Filter            = {"blur(1px)", "blur(2px)"},
+	.Clip_Path                  = {"inset(1px)", "inset(2px)"},
+	.Mask_Image                 = {"linear-gradient(red, blue)", "linear-gradient(blue, red)"},
+	.Mask_Mode                  = {"alpha", "luminance"},
+	.Mask_Repeat                = {"repeat", "no-repeat"},
+	.Mask_Position              = {"left", "right"},
+	.Mask_Size                  = {"10px", "20px"},
+	.Mask_Origin                = {"border-box", "content-box"},
+	.Mask_Clip                  = {"border-box", "content-box"},
+	.Mask_Composite             = {"add", "subtract"},
+	.Direction                  = {"ltr", "rtl"},
+	.Word_Spacing               = {"1px", "2px"},
+	.Tab_Size                   = {"4", "8"},
+	.Text_Transform             = {"none", "uppercase"},
+	.Text_Indent                = {"1px", "2px"},
+	.Word_Break                 = {"normal", "break-all"},
+	.Line_Clamp                 = {"none", "2"},
+	.Text_Align_Last            = {"auto", "center"},
+	.Font_Stretch               = {"100%", "75%"},
+	.Font_Variant_Ligatures     = {"normal", "none"},
+	.Font_Variant_Caps          = {"normal", "small-caps"},
+	.Font_Variant_East_Asian    = {"normal", "ruby"},
+	.Font_Variant_Position      = {"normal", "super"},
+	.Font_Feature_Settings      = {"normal", `"liga" 0`},
+	.Hyphens                    = {"manual", "auto"},
+	.Writing_Mode               = {"horizontal-tb", "vertical-rl"},
+	.Text_Orientation           = {"mixed", "upright"},
+	.Content                    = {"none", `"x"`},
+	.Quotes                     = {"none", `"a" "b"`},
+	.Counter_Reset              = {"none", "c"},
+	.Counter_Increment          = {"none", "c"},
+	.Counter_Set                = {"none", "c 2"},
+}
+
+// The property table (PROP_INFO) against what Skald does, property by
+// property: a box with a child switches from one value to another
+// (PROP_SAMPLES). Layout runs exactly for the .Layout ones (`same_layout`
+// sees them; a missed .Ink one fails the checked ink comparison), the child
+// takes an .Inherited value (and nothing else, but what .Reaching ones
+// propagate), and an .Animated one transitions while the others change at
+// once. Every value parses (its parser is the one the table names).
+@(test)
+style_prop_table :: proc(t: ^testing.T) {
+	for info, p in sk.PROP_INFO {
+		testing.expectf(t, info.name != "", "%v has no name", p)
+		testing.expectf(t, (info.parse == .Keyword) == (len(info.options) > 0), "%v: keywords are for .Keyword properties", p)
+	}
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "@font-face { font-family: Other; src: url(assets/fonts/Inter-Bold.ttf) }\n")
+	strings.write_string(&b, ".box { border-style: solid; outline-style: solid }\n.moving { transition: all 10s linear }\n")
+	for info, p in sk.PROP_INFO {
+		v := PROP_SAMPLES[p]
+		fmt.sbprintf(&b, "#p%d.a {{ %s: %s }}\n#p%d.b {{ %s: %s }}\n", int(p), info.name, v[0], int(p), info.name, v[1])
+	}
+	for moving in ([]bool{false, true}) {
+		ui := new_ui(strings.to_string(b))
+		defer sk.destroy(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "samples: %v", sk.style_errors(ui))
+		boxes := make([dynamic]sk.Desc, context.temp_allocator)
+		for p in sk.Prop {
+			class := "box a moving" if moving else "box a"
+			append(&boxes, sk.col(id = fmt.tprintf("p%d", int(p)), class = class, children = {sk.col(id = fmt.tprintf("k%d", int(p)))}))
+		}
+		sk.mount(ui, sk.col(children = boxes[:]))
+		sk.update(ui)
+		for info, p in sk.PROP_INFO {
+			box, kid := sk.find(ui, fmt.tprintf("p%d", int(p))), sk.find(ui, fmt.tprintf("k%d", int(p)))
+			box_before, kid_before := sk.computed_style(ui, box), sk.computed_style(ui, kid)
+			box_records, kid_records := sk.style_records(ui, box_before), sk.style_records(ui, kid_before)
+			layouts := ui.perf.stages[.Layout].calls
+			sk.set_class(ui, box, "a", false)
+			sk.set_class(ui, box, "b", true)
+			sk.update(ui)
+			if moving {
+				running := sk.transitions_running(ui, box) > 0
+				testing.expectf(t, running == (.Animated in info.flags), "%s: transitions %v, PROP_INFO says animated %v", info.name, running, .Animated in info.flags)
+				continue
+			}
+			box_after, kid_after := sk.computed_style(ui, box), sk.computed_style(ui, kid)
+			box_changed := without_records(box_before) != without_records(box_after) || box_records != sk.style_records(ui, box_after)
+			kid_changed := without_records(kid_before) != without_records(kid_after) || kid_records != sk.style_records(ui, kid_after)
+			testing.expectf(t, box_changed, "%s: %s and %s compute the same", info.name, PROP_SAMPLES[p][0], PROP_SAMPLES[p][1])
+			laid_out := ui.perf.stages[.Layout].calls > layouts
+			testing.expectf(t, laid_out == (info.effect == .Layout), "%s: layout ran %v, PROP_INFO's effect is %v", info.name, laid_out, info.effect)
+			if .Inherited in info.flags {
+				testing.expectf(t, kid_changed, "%s is inherited, but the child's style stayed", info.name)
+			} else if .Reaching not_in info.flags {
+				testing.expectf(t, !kid_changed, "%s is not inherited, but the child's style changed", info.name)
+			}
+		}
+	}
+}

@@ -44,10 +44,6 @@ BI_WIDTH_INITIAL :: Border_Image_Sides{lengths = {{1, .Px}, {1, .Px}, {1, .Px}, 
 @(private)
 BI_OUTSET_INITIAL :: Border_Image_Sides{number = {true, true, true, true}}
 
-@(private)
-BORDER_IMAGE_PROPS :: [5]Prop{.Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat}
-
-
 // Em lengths as px (the cascade resolves rem and viewport units first).
 @(private)
 bi_px :: proc(s: Border_Image_Sides, font_size: f32) -> Border_Image_Sides {
@@ -68,7 +64,7 @@ border_image_ready :: proc(ui: ^UI, s: ^Style) -> bool {
 // %, auto; outset: lengths), expanded the CSS way.
 @(private)
 parse_bi_sides :: proc(comps: []Component, prop: Prop) -> (s: Border_Image_Sides, err: string) {
-	name := PROP_NAMES[prop]
+	name := PROP_INFO[prop].name
 	n := 0
 	for c in comps {
 		if prop == .Border_Image_Slice && c.tok.kind == .Ident && c.tok.text == "fill" {

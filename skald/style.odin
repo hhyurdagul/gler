@@ -178,177 +178,476 @@ Prop :: enum u8 {
 	Counter_Set,
 }
 
-PROP_NAMES := [Prop]string {
-	.Display                    = "display",
-	.Flex_Direction             = "flex-direction",
-	.Width                      = "width",
-	.Height                     = "height",
-	.Min_Width                  = "min-width",
-	.Min_Height                 = "min-height",
-	.Max_Width                  = "max-width",
-	.Max_Height                 = "max-height",
-	.Flex_Grow                  = "flex-grow",
-	.Flex_Shrink                = "flex-shrink",
-	.Flex_Basis                 = "flex-basis",
-	.Padding_Top                = "padding-top",
-	.Padding_Right              = "padding-right",
-	.Padding_Bottom             = "padding-bottom",
-	.Padding_Left               = "padding-left",
-	.Margin_Top                 = "margin-top",
-	.Margin_Right               = "margin-right",
-	.Margin_Bottom              = "margin-bottom",
-	.Margin_Left                = "margin-left",
-	.Row_Gap                    = "row-gap",
-	.Column_Gap                 = "column-gap",
-	.Align_Items                = "align-items",
-	.Align_Self                 = "align-self",
-	.Justify_Content            = "justify-content",
-	.Background_Color           = "background-color",
-	.Color                      = "color",
-	.Border_Top_Color           = "border-top-color",
-	.Border_Right_Color         = "border-right-color",
-	.Border_Bottom_Color        = "border-bottom-color",
-	.Border_Left_Color          = "border-left-color",
-	.Border_Top_Style           = "border-top-style",
-	.Border_Right_Style         = "border-right-style",
-	.Border_Bottom_Style        = "border-bottom-style",
-	.Border_Left_Style          = "border-left-style",
-	.Border_Top_Width           = "border-top-width",
-	.Border_Right_Width         = "border-right-width",
-	.Border_Bottom_Width        = "border-bottom-width",
-	.Border_Left_Width          = "border-left-width",
-	.Border_Top_Left_Radius     = "border-top-left-radius",
-	.Border_Top_Right_Radius    = "border-top-right-radius",
-	.Border_Bottom_Right_Radius = "border-bottom-right-radius",
-	.Border_Bottom_Left_Radius  = "border-bottom-left-radius",
-	.Opacity                    = "opacity",
-	.Font_Family                = "font-family",
-	.Font_Size                  = "font-size",
-	.Font_Weight                = "font-weight",
-	.Line_Height                = "line-height",
-	.Text_Align                 = "text-align",
-	.Caret_Color                = "caret-color",
-	.Accent_Color               = "accent-color",
-	.Outline_Width              = "outline-width",
-	.Outline_Style              = "outline-style",
-	.Outline_Color              = "outline-color",
-	.Outline_Offset             = "outline-offset",
-	.User_Select                = "user-select",
-	.Overflow_X                 = "overflow-x",
-	.Overflow_Y                 = "overflow-y",
-	.White_Space                = "white-space",
-	.Overflow_Wrap              = "overflow-wrap",
-	.Cursor                     = "cursor",
-	.Scrollbar_Width            = "scrollbar-width",
-	.Scrollbar_Thumb            = "scrollbar-color",
-	.Scrollbar_Track            = "scrollbar-color",
-	.Position                   = "position",
-	.Top                        = "top",
-	.Right                      = "right",
-	.Bottom                     = "bottom",
-	.Left                       = "left",
-	.Z_Index                    = "z-index",
-	.Object_Fit                 = "object-fit",
-	.Transition_Property        = "transition-property",
-	.Transition_Duration        = "transition-duration",
-	.Transition_Timing_Function = "transition-timing-function",
-	.Transition_Delay           = "transition-delay",
-	.Visibility                 = "visibility",
-	.Box_Shadow                 = "box-shadow",
-	.Text_Overflow              = "text-overflow",
-	.Flex_Wrap                  = "flex-wrap",
-	.Align_Content              = "align-content",
-	.Font_Style                 = "font-style",
-	.Font_Variant_Numeric       = "font-variant-numeric",
-	.Letter_Spacing             = "letter-spacing",
-	.Text_Decoration_Line       = "text-decoration-line",
-	.Text_Decoration_Style      = "text-decoration-style",
-	.Text_Decoration_Color      = "text-decoration-color",
-	.Text_Decoration_Thickness  = "text-decoration-thickness",
-	.Transform                  = "transform",
-	.Transform_Origin           = "transform-origin",
-	.Translate                  = "translate",
-	.Rotate                     = "rotate",
-	.Scale                      = "scale",
-	.Animation_Name             = "animation-name",
-	.Animation_Duration         = "animation-duration",
-	.Animation_Timing_Function  = "animation-timing-function",
-	.Animation_Delay            = "animation-delay",
-	.Animation_Iteration_Count  = "animation-iteration-count",
-	.Animation_Direction        = "animation-direction",
-	.Animation_Fill_Mode        = "animation-fill-mode",
-	.Animation_Play_State       = "animation-play-state",
-	.Background_Image           = "background-image",
-	.Background_Size            = "background-size",
-	.Background_Position        = "background-position",
-	.Background_Repeat          = "background-repeat",
-	.Background_Origin          = "background-origin",
-	.Background_Clip            = "background-clip",
-	.Background_Attachment      = "background-attachment",
-	.Grid_Template_Columns      = "grid-template-columns",
-	.Grid_Template_Rows         = "grid-template-rows",
-	.Grid_Template_Areas        = "grid-template-areas",
-	.Grid_Auto_Columns          = "grid-auto-columns",
-	.Grid_Auto_Rows             = "grid-auto-rows",
-	.Grid_Auto_Flow             = "grid-auto-flow",
-	.Grid_Row_Start             = "grid-row-start",
-	.Grid_Row_End               = "grid-row-end",
-	.Grid_Column_Start          = "grid-column-start",
-	.Grid_Column_End            = "grid-column-end",
-	.Justify_Items              = "justify-items",
-	.Justify_Self               = "justify-self",
-	.Box_Sizing                 = "box-sizing",
-	.Order                      = "order",
-	.Aspect_Ratio               = "aspect-ratio",
-	.Object_Position            = "object-position",
-	.Pointer_Events             = "pointer-events",
-	.Resize                     = "resize",
-	.Scroll_Behavior            = "scroll-behavior",
-	.Border_Image_Source        = "border-image-source",
-	.Border_Image_Slice         = "border-image-slice",
-	.Border_Image_Width         = "border-image-width",
-	.Border_Image_Outset        = "border-image-outset",
-	.Border_Image_Repeat        = "border-image-repeat",
-	.Text_Shadow                = "text-shadow",
-	.Isolation                  = "isolation",
-	.Mix_Blend_Mode             = "mix-blend-mode",
-	.Will_Change                = "will-change",
-	.Filter                     = "filter",
-	.Backdrop_Filter            = "backdrop-filter",
-	.Clip_Path                  = "clip-path",
-	.Mask_Image                 = "mask-image",
-	.Mask_Mode                  = "mask-mode",
-	.Mask_Repeat                = "mask-repeat",
-	.Mask_Position              = "mask-position",
-	.Mask_Size                  = "mask-size",
-	.Mask_Origin                = "mask-origin",
-	.Mask_Clip                  = "mask-clip",
-	.Mask_Composite             = "mask-composite",
-	.Direction                  = "direction",
-	.Word_Spacing               = "word-spacing",
-	.Tab_Size                   = "tab-size",
-	.Text_Transform             = "text-transform",
-	.Text_Indent                = "text-indent",
-	.Word_Break                 = "word-break",
-	.Line_Clamp                 = "line-clamp",
-	.Text_Align_Last            = "text-align-last",
-	.Font_Stretch               = "font-stretch",
-	.Font_Variant_Ligatures     = "font-variant-ligatures",
-	.Font_Variant_Caps          = "font-variant-caps",
-	.Font_Variant_East_Asian    = "font-variant-east-asian",
-	.Font_Variant_Position      = "font-variant-position",
-	.Font_Feature_Settings      = "font-feature-settings",
-	.Hyphens                    = "hyphens",
-	.Writing_Mode               = "writing-mode",
-	.Text_Orientation           = "text-orientation",
-	.Content                    = "content",
-	.Quotes                     = "quotes",
-	.Counter_Reset              = "counter-reset",
-	.Counter_Increment          = "counter-increment",
-	.Counter_Set                = "counter-set",
+// --- Property table ---------------------------------------------------------
+//
+// Everything Skald knows about a longhand that is data rather than code, in
+// one place (PROP_INFO): its name, whether it is inherited, animates or is
+// read by other nodes' styles, what a change of it makes Skald redo, and how
+// its value parses. The lists other stages iterate (INHERITED, ANIMATABLE)
+// and the sets they test (INTERPOLATES, TICK_REACH) are made from it once,
+// before any UI runs. What stays code is exhaustive on `Prop`, so the
+// compiler names a property that lacks it: computing (`apply_value`),
+// copying (`copy_prop`); the table itself is a complete enumerated array.
+// `anim_get`/`anim_set` (transition.odin) cover the .Animated ones, and
+// `same_layout`/`same_ink` (cascade.odin) compare the fields of the .Layout
+// and .Ink ones; tests/style_test.odin (style_prop_table) checks both against
+// the table, property by property.
+
+// What a change of a property's computed value makes Skald redo, at the
+// least: layout when `same_layout` (cascade.odin) sees it, the ink of its box
+// and its ancestors when `same_ink` does, else a repaint. (`same_ink` reads
+// some by what they decide: whether opacity is below 1, a z-index is given;
+// `same_layout` reads transforms, filters and will-change for whether the box
+// holds positioned descendants.) Generated content (`content`, counters,
+// quotes) is rebuilt by generate_content, whatever this says.
+Prop_Effect :: enum u8 {
+	Paint,  // a repaint, or nothing to draw (cursor, pointer-events, transition-*)
+	Ink,    // how far the box paints, whether it makes a stacking context or a layer
+	Layout, // layout runs again
 }
 
-SHORTHANDS := [?]string{"padding", "margin", "font", "font-variant", "border", "border-width", "border-color", "border-style", "border-top", "border-right", "border-bottom", "border-left", "border-radius", "border-image", "flex", "flex-flow", "gap", "background", "mask", "outline", "overflow", "scrollbar-color", "inset", "transition", "text-decoration", "animation", "grid", "grid-template", "grid-row", "grid-column", "grid-area", "place-items", "place-self", "place-content"}
+Prop_Flag :: enum u8 {
+	Inherited, // a node's value starts as its parent's (compute_style, same_inherited)
+	Animated,  // interpolates in transitions and animations (anim_get, anim_set)
+	Reaching,  // other nodes' styles read it though it is not inherited (tick_restyles)
+}
+Prop_Flags :: bit_set[Prop_Flag; u8]
+
+// How `parse_declaration` reads a property's value.
+Prop_Parse :: enum u8 {
+	Custom,     // a parser of its own (parse_longhand, parse_shorthand)
+	Keyword,    // one of `options`
+	Length,     // a length (px, em, rem, viewport units, `0`), and what `allows` adds
+	Color,      // a color or currentcolor
+	Line_Width, // a border or outline width: a length, thin, medium or thick
+	Grid,       // parse_grid (grid.odin), on the raw tokens (line names use brackets)
+}
+
+Prop_Info :: struct {
+	name:    string,
+	effect:  Prop_Effect,
+	flags:   Prop_Flags,
+	parse:   Prop_Parse,
+	allows:  Length_Allows,    // .Length
+	options: []Keyword_Option, // .Keyword: each keyword and the value it computes to
+}
+
+// Keywords several longhands take. Constants: each property's entry holds
+// its own copy, which procedures read (PROP_INFO[p].options); a constant
+// slice named in a procedure would be built on its stack at every call.
+@(private)
+BORDER_STYLE_OPTIONS :: []Keyword_Option {
+	{"none", u8(Border_Style.None)},
+	{"hidden", u8(Border_Style.Hidden)},
+	{"solid", u8(Border_Style.Solid)},
+	{"dotted", u8(Border_Style.Dotted)},
+	{"dashed", u8(Border_Style.Dashed)},
+	{"double", u8(Border_Style.Double)},
+	{"groove", u8(Border_Style.Groove)},
+	{"ridge", u8(Border_Style.Ridge)},
+	{"inset", u8(Border_Style.Inset)},
+	{"outset", u8(Border_Style.Outset)},
+}
+@(private)
+OVERFLOW_OPTIONS :: []Keyword_Option {
+	{"visible", u8(Overflow.Visible)},
+	{"hidden", u8(Overflow.Hidden)},
+	{"clip", u8(Overflow.Hidden)},
+	{"auto", u8(Overflow.Auto)},
+	{"scroll", u8(Overflow.Scroll)},
+}
+
+// Every longhand (the parts of `scrollbar-color` have its name). A
+// constant-initialized table: it is data in the binary, not code run at start.
+PROP_INFO := [Prop]Prop_Info {
+	.Display = {name = "display", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
+		{"flex", u8(Display.Flex)}, {"inline-flex", u8(Display.Flex)}, {"grid", u8(Display.Grid)}, {"inline-grid", u8(Display.Grid)}, {"none", u8(Display.None)},
+	}},
+	.Flex_Direction = {name = "flex-direction", effect = .Layout, parse = .Keyword, options = {{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}}},
+	.Width          = {name = "width", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
+	.Height         = {name = "height", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
+	.Min_Width      = {name = "min-width", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
+	.Min_Height     = {name = "min-height", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
+	.Max_Width      = {name = "max-width", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.None, .Percent}},
+	.Max_Height     = {name = "max-height", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.None, .Percent}},
+	.Flex_Grow      = {name = "flex-grow", effect = .Layout, flags = {.Animated}},
+	.Flex_Shrink    = {name = "flex-shrink", effect = .Layout, flags = {.Animated}},
+	.Flex_Basis     = {name = "flex-basis", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
+	.Padding_Top    = {name = "padding-top", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
+	.Padding_Right  = {name = "padding-right", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
+	.Padding_Bottom = {name = "padding-bottom", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
+	.Padding_Left   = {name = "padding-left", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
+	.Margin_Top     = {name = "margin-top", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Right   = {name = "margin-right", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Bottom  = {name = "margin-bottom", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Left    = {name = "margin-left", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Row_Gap        = {name = "row-gap", effect = .Layout, flags = {.Animated}, parse = .Length},
+	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length},
+	.Align_Items = {name = "align-items", effect = .Layout, parse = .Keyword, options = {
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Start)}, {"start", u8(Align.Start)},
+		{"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
+	}},
+	.Align_Self = {name = "align-self", effect = .Layout, parse = .Keyword, options = {
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Start)},
+		{"start", u8(Align.Start)}, {"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
+	}},
+	.Justify_Content = {name = "justify-content", effect = .Layout, parse = .Keyword, options = {
+		{"normal", u8(Justify.Normal)}, {"stretch", u8(Justify.Stretch)}, {"left", u8(Justify.Start)}, {"right", u8(Justify.End)},
+		{"flex-start", u8(Justify.Start)}, {"start", u8(Justify.Start)}, {"center", u8(Justify.Center)}, {"flex-end", u8(Justify.End)}, {"end", u8(Justify.End)},
+		{"space-between", u8(Justify.Space_Between)}, {"space-around", u8(Justify.Space_Around)}, {"space-evenly", u8(Justify.Space_Evenly)},
+	}},
+	.Background_Color           = {name = "background-color", flags = {.Animated}, parse = .Color},
+	.Color                      = {name = "color", flags = {.Inherited, .Animated}, parse = .Color},
+	.Border_Top_Color           = {name = "border-top-color", flags = {.Animated}, parse = .Color},
+	.Border_Right_Color         = {name = "border-right-color", flags = {.Animated}, parse = .Color},
+	.Border_Bottom_Color        = {name = "border-bottom-color", flags = {.Animated}, parse = .Color},
+	.Border_Left_Color          = {name = "border-left-color", flags = {.Animated}, parse = .Color},
+	.Border_Top_Style           = {name = "border-top-style", parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Right_Style         = {name = "border-right-style", parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Bottom_Style        = {name = "border-bottom-style", parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Left_Style          = {name = "border-left-style", parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Top_Width           = {name = "border-top-width", effect = .Layout, flags = {.Animated}, parse = .Line_Width},
+	.Border_Right_Width         = {name = "border-right-width", effect = .Layout, flags = {.Animated}, parse = .Line_Width},
+	.Border_Bottom_Width        = {name = "border-bottom-width", effect = .Layout, flags = {.Animated}, parse = .Line_Width},
+	.Border_Left_Width          = {name = "border-left-width", effect = .Layout, flags = {.Animated}, parse = .Line_Width},
+	.Border_Top_Left_Radius     = {name = "border-top-left-radius", flags = {.Animated}},
+	.Border_Top_Right_Radius    = {name = "border-top-right-radius", flags = {.Animated}},
+	.Border_Bottom_Right_Radius = {name = "border-bottom-right-radius", flags = {.Animated}},
+	.Border_Bottom_Left_Radius  = {name = "border-bottom-left-radius", flags = {.Animated}},
+	.Opacity                    = {name = "opacity", effect = .Ink, flags = {.Animated}},
+	.Font_Family                = {name = "font-family", effect = .Layout, flags = {.Inherited}},
+	.Font_Size                  = {name = "font-size", effect = .Layout, flags = {.Inherited, .Animated}, parse = .Length, allows = {.Percent}},
+	.Font_Weight                = {name = "font-weight", effect = .Layout, flags = {.Inherited, .Animated}},
+	.Line_Height                = {name = "line-height", effect = .Layout, flags = {.Inherited, .Animated}},
+	.Text_Align = {name = "text-align", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"left", u8(Text_Align.Left)}, {"start", u8(Text_Align.Start)}, {"center", u8(Text_Align.Center)},
+		{"right", u8(Text_Align.Right)}, {"end", u8(Text_Align.End)}, {"justify", u8(Text_Align.Justify)},
+	}},
+	.Caret_Color    = {name = "caret-color", flags = {.Animated}},
+	.Accent_Color   = {name = "accent-color", flags = {.Inherited, .Animated}, parse = .Color},
+	.Outline_Width  = {name = "outline-width", effect = .Ink, flags = {.Animated}, parse = .Line_Width},
+	// No hidden; auto draws solid.
+	.Outline_Style = {name = "outline-style", parse = .Keyword, options = {
+		{"none", u8(Border_Style.None)}, {"auto", u8(Border_Style.Solid)}, {"solid", u8(Border_Style.Solid)}, {"dotted", u8(Border_Style.Dotted)},
+		{"dashed", u8(Border_Style.Dashed)}, {"double", u8(Border_Style.Double)}, {"groove", u8(Border_Style.Groove)}, {"ridge", u8(Border_Style.Ridge)},
+		{"inset", u8(Border_Style.Inset)}, {"outset", u8(Border_Style.Outset)},
+	}},
+	.Outline_Color  = {name = "outline-color", flags = {.Animated}, parse = .Color},
+	.Outline_Offset = {name = "outline-offset", effect = .Ink, flags = {.Animated}, parse = .Length, allows = {.Negative}},
+	.User_Select = {name = "user-select", flags = {.Inherited}, parse = .Keyword, options = {
+		{"auto", u8(User_Select.Auto)}, {"text", u8(User_Select.Text)}, {"none", u8(User_Select.None)}, {"all", u8(User_Select.All)},
+	}},
+	.Overflow_X    = {name = "overflow-x", effect = .Layout, parse = .Keyword, options = OVERFLOW_OPTIONS},
+	.Overflow_Y    = {name = "overflow-y", effect = .Layout, parse = .Keyword, options = OVERFLOW_OPTIONS},
+	.White_Space   = {name = "white-space", effect = .Layout, flags = {.Inherited}},
+	.Overflow_Wrap = {name = "overflow-wrap", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"normal", u8(Overflow_Wrap.Normal)}, {"break-word", u8(Overflow_Wrap.Break_Word)}, {"anywhere", u8(Overflow_Wrap.Anywhere)},
+	}},
+	.Cursor = {name = "cursor", flags = {.Inherited}},
+	.Scrollbar_Width = {name = "scrollbar-width", parse = .Keyword, options = {
+		{"auto", u8(Scrollbar_Width.Auto)}, {"thin", u8(Scrollbar_Width.Thin)}, {"none", u8(Scrollbar_Width.None)},
+	}},
+	.Scrollbar_Thumb = {name = "scrollbar-color", flags = {.Inherited, .Animated}, parse = .Color}, // its first color
+	.Scrollbar_Track = {name = "scrollbar-color", flags = {.Inherited, .Animated}, parse = .Color}, // its second color
+	.Position = {name = "position", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
+		{"static", u8(Position.Static)}, {"relative", u8(Position.Relative)}, {"absolute", u8(Position.Absolute)}, {"fixed", u8(Position.Fixed)},
+	}},
+	.Top     = {name = "top", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Right   = {name = "right", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Bottom  = {name = "bottom", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Left    = {name = "left", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Z_Index = {name = "z-index", effect = .Ink},
+	.Object_Fit = {name = "object-fit", parse = .Keyword, options = {
+		{"fill", u8(Object_Fit.Fill)}, {"contain", u8(Object_Fit.Contain)}, {"cover", u8(Object_Fit.Cover)}, {"none", u8(Object_Fit.None)}, {"scale-down", u8(Object_Fit.Scale_Down)},
+	}},
+	.Transition_Property        = {name = "transition-property"},
+	.Transition_Duration        = {name = "transition-duration"},
+	.Transition_Timing_Function = {name = "transition-timing-function"},
+	.Transition_Delay           = {name = "transition-delay"},
+	.Visibility = {name = "visibility", flags = {.Inherited}, parse = .Keyword, options = {
+		{"visible", u8(Visibility.Visible)}, {"hidden", u8(Visibility.Hidden)}, {"collapse", u8(Visibility.Hidden)},
+	}},
+	.Box_Shadow    = {name = "box-shadow", effect = .Ink, flags = {.Animated}},
+	.Text_Overflow = {name = "text-overflow", parse = .Keyword, options = {{"clip", u8(Text_Overflow.Clip)}, {"ellipsis", u8(Text_Overflow.Ellipsis)}}},
+	.Flex_Wrap = {name = "flex-wrap", effect = .Layout, parse = .Keyword, options = {
+		{"nowrap", u8(Flex_Wrap.No_Wrap)}, {"wrap", u8(Flex_Wrap.Wrap)}, {"wrap-reverse", u8(Flex_Wrap.Wrap_Reverse)},
+	}},
+	.Align_Content = {name = "align-content", effect = .Layout, parse = .Keyword, options = {
+		{"normal", u8(Align_Content.Stretch)}, {"stretch", u8(Align_Content.Stretch)}, {"flex-start", u8(Align_Content.Start)}, {"start", u8(Align_Content.Start)},
+		{"center", u8(Align_Content.Center)}, {"flex-end", u8(Align_Content.End)}, {"end", u8(Align_Content.End)},
+		{"space-between", u8(Align_Content.Space_Between)}, {"space-around", u8(Align_Content.Space_Around)}, {"space-evenly", u8(Align_Content.Space_Evenly)},
+	}},
+	.Font_Style            = {name = "font-style", effect = .Layout, flags = {.Inherited}},
+	.Font_Variant_Numeric  = {name = "font-variant-numeric", effect = .Layout, flags = {.Inherited}},
+	.Letter_Spacing        = {name = "letter-spacing", effect = .Layout, flags = {.Inherited}},
+	.Text_Decoration_Line  = {name = "text-decoration-line", flags = {.Reaching}},
+	.Text_Decoration_Style = {name = "text-decoration-style", flags = {.Reaching}, parse = .Keyword, options = {
+		{"solid", u8(Decoration_Style.Solid)}, {"double", u8(Decoration_Style.Double)}, {"dotted", u8(Decoration_Style.Dotted)},
+		{"dashed", u8(Decoration_Style.Dashed)}, {"wavy", u8(Decoration_Style.Wavy)},
+	}},
+	.Text_Decoration_Color     = {name = "text-decoration-color", flags = {.Reaching}, parse = .Color},
+	.Text_Decoration_Thickness = {name = "text-decoration-thickness", flags = {.Reaching}},
+	.Transform                 = {name = "transform", effect = .Ink, flags = {.Animated}},
+	.Transform_Origin          = {name = "transform-origin", effect = .Ink, flags = {.Animated}},
+	.Translate                 = {name = "translate", effect = .Ink, flags = {.Animated}},
+	.Rotate                    = {name = "rotate", effect = .Ink, flags = {.Animated}},
+	.Scale                     = {name = "scale", effect = .Ink, flags = {.Animated}},
+	.Animation_Name            = {name = "animation-name"},
+	.Animation_Duration        = {name = "animation-duration"},
+	.Animation_Timing_Function = {name = "animation-timing-function"},
+	.Animation_Delay           = {name = "animation-delay"},
+	.Animation_Iteration_Count = {name = "animation-iteration-count"},
+	.Animation_Direction       = {name = "animation-direction"},
+	.Animation_Fill_Mode       = {name = "animation-fill-mode"},
+	.Animation_Play_State      = {name = "animation-play-state"},
+	.Background_Image          = {name = "background-image"},
+	.Background_Size           = {name = "background-size"},
+	.Background_Position       = {name = "background-position"},
+	.Background_Repeat         = {name = "background-repeat"},
+	.Background_Origin         = {name = "background-origin"},
+	.Background_Clip           = {name = "background-clip"},
+	.Background_Attachment     = {name = "background-attachment"},
+	.Grid_Template_Columns     = {name = "grid-template-columns", effect = .Layout, parse = .Grid},
+	.Grid_Template_Rows        = {name = "grid-template-rows", effect = .Layout, parse = .Grid},
+	.Grid_Template_Areas       = {name = "grid-template-areas", effect = .Layout, parse = .Grid},
+	.Grid_Auto_Columns         = {name = "grid-auto-columns", effect = .Layout, parse = .Grid},
+	.Grid_Auto_Rows            = {name = "grid-auto-rows", effect = .Layout, parse = .Grid},
+	.Grid_Auto_Flow            = {name = "grid-auto-flow", effect = .Layout, parse = .Grid},
+	.Grid_Row_Start            = {name = "grid-row-start", effect = .Layout, parse = .Grid},
+	.Grid_Row_End              = {name = "grid-row-end", effect = .Layout, parse = .Grid},
+	.Grid_Column_Start         = {name = "grid-column-start", effect = .Layout, parse = .Grid},
+	.Grid_Column_End           = {name = "grid-column-end", effect = .Layout, parse = .Grid},
+	// Left and right as start and end.
+	.Justify_Items = {name = "justify-items", effect = .Layout, parse = .Keyword, options = {
+		{"normal", u8(Align.Stretch)}, {"legacy", u8(Align.Stretch)}, {"stretch", u8(Align.Stretch)}, {"start", u8(Align.Start)},
+		{"self-start", u8(Align.Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Start)}, {"center", u8(Align.Center)},
+		{"end", u8(Align.End)}, {"self-end", u8(Align.End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.End)},
+	}},
+	.Justify_Self = {name = "justify-self", effect = .Layout, parse = .Keyword, options = {
+		{"auto", u8(Align.Auto)}, {"normal", u8(Align.Stretch)}, {"stretch", u8(Align.Stretch)}, {"start", u8(Align.Start)},
+		{"self-start", u8(Align.Start)}, {"flex-start", u8(Align.Start)}, {"left", u8(Align.Start)}, {"center", u8(Align.Center)},
+		{"end", u8(Align.End)}, {"self-end", u8(Align.End)}, {"flex-end", u8(Align.End)}, {"right", u8(Align.End)},
+	}},
+	.Box_Sizing = {name = "box-sizing", effect = .Layout, parse = .Keyword, options = {{"border-box", u8(Box_Sizing.Border_Box)}, {"content-box", u8(Box_Sizing.Content_Box)}}},
+	.Order           = {name = "order", effect = .Layout},
+	.Aspect_Ratio    = {name = "aspect-ratio", effect = .Layout},
+	.Object_Position = {name = "object-position"},
+	// The SVG values act as auto on boxes.
+	.Pointer_Events = {name = "pointer-events", flags = {.Inherited}, parse = .Keyword, options = {
+		{"auto", u8(Pointer_Events.Auto)}, {"none", u8(Pointer_Events.None)}, {"visiblePainted", u8(Pointer_Events.Auto)}, {"visibleFill", u8(Pointer_Events.Auto)},
+		{"visibleStroke", u8(Pointer_Events.Auto)}, {"visible", u8(Pointer_Events.Auto)}, {"painted", u8(Pointer_Events.Auto)}, {"fill", u8(Pointer_Events.Auto)},
+		{"stroke", u8(Pointer_Events.Auto)}, {"all", u8(Pointer_Events.Auto)}, {"bounding-box", u8(Pointer_Events.Auto)},
+	}},
+	// block and inline follow the box's writing mode (resize.odin: resize_axes).
+	.Resize = {name = "resize", parse = .Keyword, options = {
+		{"none", u8(Resize.None)}, {"both", u8(Resize.Both)}, {"horizontal", u8(Resize.Horizontal)},
+		{"vertical", u8(Resize.Vertical)}, {"block", u8(Resize.Block)}, {"inline", u8(Resize.Inline)},
+	}},
+	.Scroll_Behavior     = {name = "scroll-behavior", parse = .Keyword, options = {{"auto", u8(Scroll_Behavior.Auto)}, {"smooth", u8(Scroll_Behavior.Smooth)}}},
+	.Border_Image_Source = {name = "border-image-source", effect = .Ink},
+	.Border_Image_Slice  = {name = "border-image-slice"},
+	.Border_Image_Width  = {name = "border-image-width"},
+	.Border_Image_Outset = {name = "border-image-outset", effect = .Ink},
+	.Border_Image_Repeat = {name = "border-image-repeat"},
+	.Text_Shadow         = {name = "text-shadow", effect = .Ink, flags = {.Inherited, .Animated}},
+	.Isolation           = {name = "isolation", effect = .Ink, parse = .Keyword, options = {{"auto", 0}, {"isolate", 1}}},
+	.Mix_Blend_Mode = {name = "mix-blend-mode", effect = .Ink, parse = .Keyword, options = {
+		{"normal", u8(raster.Blend_Mode.Normal)}, {"multiply", u8(raster.Blend_Mode.Multiply)}, {"screen", u8(raster.Blend_Mode.Screen)},
+		{"overlay", u8(raster.Blend_Mode.Overlay)}, {"darken", u8(raster.Blend_Mode.Darken)}, {"lighten", u8(raster.Blend_Mode.Lighten)},
+		{"color-dodge", u8(raster.Blend_Mode.Color_Dodge)}, {"color-burn", u8(raster.Blend_Mode.Color_Burn)}, {"hard-light", u8(raster.Blend_Mode.Hard_Light)},
+		{"soft-light", u8(raster.Blend_Mode.Soft_Light)}, {"difference", u8(raster.Blend_Mode.Difference)}, {"exclusion", u8(raster.Blend_Mode.Exclusion)},
+		{"hue", u8(raster.Blend_Mode.Hue)}, {"saturation", u8(raster.Blend_Mode.Saturation)}, {"color", u8(raster.Blend_Mode.Color)},
+		{"luminosity", u8(raster.Blend_Mode.Luminosity)}, {"plus-lighter", u8(raster.Blend_Mode.Plus_Lighter)},
+	}},
+	.Will_Change     = {name = "will-change", effect = .Ink},
+	.Filter          = {name = "filter", effect = .Ink, flags = {.Animated}},
+	.Backdrop_Filter = {name = "backdrop-filter", effect = .Ink, flags = {.Animated}},
+	.Clip_Path       = {name = "clip-path", effect = .Ink},
+	.Mask_Image      = {name = "mask-image", effect = .Ink},
+	.Mask_Mode       = {name = "mask-mode"},
+	.Mask_Repeat     = {name = "mask-repeat"},
+	.Mask_Position   = {name = "mask-position"},
+	.Mask_Size       = {name = "mask-size"},
+	.Mask_Origin     = {name = "mask-origin"},
+	.Mask_Clip       = {name = "mask-clip"},
+	.Mask_Composite  = {name = "mask-composite"},
+	.Direction       = {name = "direction", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {{"ltr", u8(Text_Direction.Ltr)}, {"rtl", u8(Text_Direction.Rtl)}}},
+	.Word_Spacing    = {name = "word-spacing", effect = .Layout, flags = {.Inherited}},
+	.Tab_Size        = {name = "tab-size", effect = .Layout, flags = {.Inherited}},
+	.Text_Transform = {name = "text-transform", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"none", u8(Text_Transform.None)}, {"uppercase", u8(Text_Transform.Uppercase)}, {"lowercase", u8(Text_Transform.Lowercase)}, {"capitalize", u8(Text_Transform.Capitalize)},
+	}},
+	.Text_Indent = {name = "text-indent", effect = .Layout, flags = {.Inherited}, parse = .Length, allows = {.Percent, .Negative}},
+	.Word_Break = {name = "word-break", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"normal", u8(Word_Break.Normal)}, {"break-all", u8(Word_Break.Break_All)}, {"keep-all", u8(Word_Break.Keep_All)}, {"break-word", u8(Word_Break.Break_Word)},
+	}},
+	.Line_Clamp = {name = "line-clamp", effect = .Layout},
+	.Text_Align_Last = {name = "text-align-last", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"auto", u8(Text_Align_Last.Auto)}, {"left", u8(Text_Align_Last.Left)}, {"start", u8(Text_Align_Last.Start)}, {"center", u8(Text_Align_Last.Center)},
+		{"right", u8(Text_Align_Last.Right)}, {"end", u8(Text_Align_Last.End)}, {"justify", u8(Text_Align_Last.Justify)},
+	}},
+	.Font_Stretch            = {name = "font-stretch", effect = .Layout, flags = {.Inherited}},
+	.Font_Variant_Ligatures  = {name = "font-variant-ligatures", effect = .Layout, flags = {.Inherited}},
+	.Font_Variant_Caps       = {name = "font-variant-caps", effect = .Layout, flags = {.Inherited}},
+	.Font_Variant_East_Asian = {name = "font-variant-east-asian", effect = .Layout, flags = {.Inherited}},
+	.Font_Variant_Position   = {name = "font-variant-position", effect = .Layout, flags = {.Inherited}},
+	.Font_Feature_Settings   = {name = "font-feature-settings", effect = .Layout, flags = {.Inherited}},
+	.Hyphens = {name = "hyphens", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {{"manual", u8(Hyphens.Manual)}, {"none", u8(Hyphens.None)}, {"auto", u8(Hyphens.Auto)}}},
+	.Writing_Mode = {name = "writing-mode", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"horizontal-tb", u8(Writing_Mode.Horizontal_Tb)}, {"vertical-rl", u8(Writing_Mode.Vertical_Rl)}, {"vertical-lr", u8(Writing_Mode.Vertical_Lr)},
+		{"sideways-rl", u8(Writing_Mode.Sideways_Rl)}, {"sideways-lr", u8(Writing_Mode.Sideways_Lr)},
+	}},
+	.Text_Orientation = {name = "text-orientation", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {
+		{"mixed", u8(Text_Orientation.Mixed)}, {"upright", u8(Text_Orientation.Upright)}, {"sideways", u8(Text_Orientation.Sideways)},
+	}},
+	.Content           = {name = "content", flags = {.Reaching}},
+	.Quotes            = {name = "quotes", flags = {.Inherited}},
+	.Counter_Reset     = {name = "counter-reset", flags = {.Reaching}},
+	.Counter_Increment = {name = "counter-increment", flags = {.Reaching}},
+	.Counter_Set       = {name = "counter-set", flags = {.Reaching}},
+}
+
+// Shorthands: each expands into its longhands at parse time (parse_shorthand).
+Shorthand :: enum u8 {
+	Padding,
+	Margin,
+	Font,
+	Font_Variant,
+	Border,
+	Border_Width,
+	Border_Color,
+	Border_Style,
+	Border_Top,
+	Border_Right,
+	Border_Bottom,
+	Border_Left,
+	Border_Radius,
+	Border_Image,
+	Flex,
+	Flex_Flow,
+	Gap,
+	Background,
+	Mask,
+	Outline,
+	Overflow,
+	Scrollbar_Color,
+	Inset,
+	Transition,
+	Text_Decoration,
+	Animation,
+	Grid,
+	Grid_Template,
+	Grid_Row,
+	Grid_Column,
+	Grid_Area,
+	Place_Items,
+	Place_Self,
+	Place_Content,
+}
+
+Shorthand_Info :: struct {
+	name:      string,
+	longhands: []Prop, // what it sets: `inherit`, `initial`, transition-property; sides in CSS order
+	parse:     Prop_Parse, // .Custom or .Grid
+}
+
+SHORTHAND_INFO := [Shorthand]Shorthand_Info {
+	.Padding      = {name = "padding", longhands = {.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}},
+	.Margin       = {name = "margin", longhands = {.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}},
+	.Font         = {name = "font", longhands = {
+		.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Stretch,
+		.Font_Variant_Numeric, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position,
+	}},
+	.Font_Variant = {name = "font-variant", longhands = {.Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_Numeric, .Font_Variant_East_Asian, .Font_Variant_Position}},
+	.Border       = {name = "border", longhands = {
+		.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
+		.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style,
+		.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
+		.Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat,
+	}},
+	.Border_Width    = {name = "border-width", longhands = {.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}},
+	.Border_Color    = {name = "border-color", longhands = {.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color}},
+	.Border_Style    = {name = "border-style", longhands = {.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style}},
+	// Width, style, color (parse_border).
+	.Border_Top      = {name = "border-top", longhands = {.Border_Top_Width, .Border_Top_Style, .Border_Top_Color}},
+	.Border_Right    = {name = "border-right", longhands = {.Border_Right_Width, .Border_Right_Style, .Border_Right_Color}},
+	.Border_Bottom   = {name = "border-bottom", longhands = {.Border_Bottom_Width, .Border_Bottom_Style, .Border_Bottom_Color}},
+	.Border_Left     = {name = "border-left", longhands = {.Border_Left_Width, .Border_Left_Style, .Border_Left_Color}},
+	.Border_Radius   = {name = "border-radius", longhands = {.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}},
+	.Border_Image    = {name = "border-image", longhands = {.Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat}},
+	.Flex            = {name = "flex", longhands = {.Flex_Grow, .Flex_Shrink, .Flex_Basis}},
+	.Flex_Flow       = {name = "flex-flow", longhands = {.Flex_Direction, .Flex_Wrap}},
+	.Gap             = {name = "gap", longhands = {.Row_Gap, .Column_Gap}},
+	.Background      = {name = "background", longhands = {.Background_Color, .Background_Image, .Background_Size, .Background_Position, .Background_Repeat, .Background_Origin, .Background_Clip, .Background_Attachment}},
+	.Mask            = {name = "mask", longhands = {.Mask_Image, .Mask_Size, .Mask_Position, .Mask_Repeat, .Mask_Origin, .Mask_Clip, .Mask_Mode, .Mask_Composite}},
+	.Outline         = {name = "outline", longhands = {.Outline_Width, .Outline_Style, .Outline_Color}},
+	.Overflow        = {name = "overflow", longhands = {.Overflow_X, .Overflow_Y}},
+	.Scrollbar_Color = {name = "scrollbar-color", longhands = {.Scrollbar_Thumb, .Scrollbar_Track}},
+	.Inset           = {name = "inset", longhands = {.Top, .Right, .Bottom, .Left}},
+	.Transition      = {name = "transition", longhands = {.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}},
+	.Text_Decoration = {name = "text-decoration", longhands = {.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}},
+	.Animation       = {name = "animation", longhands = {
+		.Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
+		.Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
+	}},
+	.Grid            = {name = "grid", parse = .Grid, longhands = {.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas, .Grid_Auto_Rows, .Grid_Auto_Columns, .Grid_Auto_Flow}},
+	.Grid_Template   = {name = "grid-template", parse = .Grid, longhands = {.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas}},
+	.Grid_Row        = {name = "grid-row", parse = .Grid, longhands = {.Grid_Row_Start, .Grid_Row_End}},
+	.Grid_Column     = {name = "grid-column", parse = .Grid, longhands = {.Grid_Column_Start, .Grid_Column_End}},
+	.Grid_Area       = {name = "grid-area", parse = .Grid, longhands = {.Grid_Row_Start, .Grid_Column_Start, .Grid_Row_End, .Grid_Column_End}},
+	// Align, then justify.
+	.Place_Items     = {name = "place-items", longhands = {.Align_Items, .Justify_Items}},
+	.Place_Self      = {name = "place-self", longhands = {.Align_Self, .Justify_Self}},
+	.Place_Content   = {name = "place-content", longhands = {.Align_Content, .Justify_Content}},
+}
+
+// Made from PROP_INFO once, before any UI runs (UIs on several threads read
+// them): the inherited properties, which `compute_style` copies from the
+// parent; the animatable ones, which `transition_apply` goes through; the
+// same as a set (keyframes test it); and what a running transition or
+// animation reaches beyond its node when it moves (`tick_restyles`).
+@(private)
+INHERITED: []Prop
+@(private)
+ANIMATABLE: []Prop
+@(private)
+INTERPOLATES: Prop_Set
+@(private)
+TICK_REACH: Prop_Set
+@(private)
+prop_lists: [2][len(Prop)]Prop
+
+@(private, init)
+prop_tables_init :: proc "contextless" () {
+	n: [2]int
+	for info, p in PROP_INFO {
+		if .Inherited in info.flags {
+			prop_lists[0][n[0]] = p
+			n[0] += 1
+		}
+		if .Animated in info.flags {
+			prop_lists[1][n[1]] = p
+			n[1] += 1
+			prop_incl(&INTERPOLATES, p)
+		}
+		if info.flags & {.Inherited, .Reaching} != {} do prop_incl(&TICK_REACH, p)
+	}
+	INHERITED, ANIMATABLE = prop_lists[0][:n[0]], prop_lists[1][:n[1]]
+}
+
+// The shorthand named `name`.
+@(private)
+find_shorthand :: proc(name: string) -> (Shorthand, bool) {
+	for info, sh in SHORTHAND_INFO do if info.name == name do return sh, true
+	return {}, false
+}
+
+// The longhand named `name` (shorthands first: `scrollbar-color` is one).
+@(private)
+find_longhand :: proc(name: string) -> (Prop, bool) {
+	for info, p in PROP_INFO do if info.name == name do return p, true
+	return {}, false
+}
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
 @(private)
@@ -357,58 +656,6 @@ NOT_YET_SUPPORTED := [?]string {
 	"float", "clear", "columns", "list-style", "scroll-snap-type",
 	"appearance",
 }
-
-@(private)
-BOX_SIZING_OPTIONS := []Keyword_Option{{"border-box", u8(Box_Sizing.Border_Box)}, {"content-box", u8(Box_Sizing.Content_Box)}}
-// The SVG values act as auto on boxes.
-@(private)
-POINTER_EVENTS_OPTIONS := []Keyword_Option {
-	{"auto", u8(Pointer_Events.Auto)},
-	{"none", u8(Pointer_Events.None)},
-	{"visiblePainted", u8(Pointer_Events.Auto)},
-	{"visibleFill", u8(Pointer_Events.Auto)},
-	{"visibleStroke", u8(Pointer_Events.Auto)},
-	{"visible", u8(Pointer_Events.Auto)},
-	{"painted", u8(Pointer_Events.Auto)},
-	{"fill", u8(Pointer_Events.Auto)},
-	{"stroke", u8(Pointer_Events.Auto)},
-	{"all", u8(Pointer_Events.Auto)},
-	{"bounding-box", u8(Pointer_Events.Auto)},
-}
-@(private)
-ISOLATION_OPTIONS := []Keyword_Option{{"auto", 0}, {"isolate", 1}}
-@(private)
-BLEND_OPTIONS := []Keyword_Option {
-	{"normal", u8(raster.Blend_Mode.Normal)},
-	{"multiply", u8(raster.Blend_Mode.Multiply)},
-	{"screen", u8(raster.Blend_Mode.Screen)},
-	{"overlay", u8(raster.Blend_Mode.Overlay)},
-	{"darken", u8(raster.Blend_Mode.Darken)},
-	{"lighten", u8(raster.Blend_Mode.Lighten)},
-	{"color-dodge", u8(raster.Blend_Mode.Color_Dodge)},
-	{"color-burn", u8(raster.Blend_Mode.Color_Burn)},
-	{"hard-light", u8(raster.Blend_Mode.Hard_Light)},
-	{"soft-light", u8(raster.Blend_Mode.Soft_Light)},
-	{"difference", u8(raster.Blend_Mode.Difference)},
-	{"exclusion", u8(raster.Blend_Mode.Exclusion)},
-	{"hue", u8(raster.Blend_Mode.Hue)},
-	{"saturation", u8(raster.Blend_Mode.Saturation)},
-	{"color", u8(raster.Blend_Mode.Color)},
-	{"luminosity", u8(raster.Blend_Mode.Luminosity)},
-	{"plus-lighter", u8(raster.Blend_Mode.Plus_Lighter)},
-}
-// block and inline follow the box's writing mode (resize.odin: resize_axes).
-@(private)
-RESIZE_OPTIONS := []Keyword_Option {
-	{"none", u8(Resize.None)},
-	{"both", u8(Resize.Both)},
-	{"horizontal", u8(Resize.Horizontal)},
-	{"vertical", u8(Resize.Vertical)},
-	{"block", u8(Resize.Block)},
-	{"inline", u8(Resize.Inline)},
-}
-@(private)
-SCROLL_BEHAVIOR_OPTIONS := []Keyword_Option{{"auto", u8(Scroll_Behavior.Auto)}, {"smooth", u8(Scroll_Behavior.Smooth)}}
 
 // `auto | <ratio> | auto && <ratio>`, a ratio being `w [/ h]` (h defaults
 // to 1; a zero side makes it auto). The value: 0 for auto, the ratio, or
@@ -583,175 +830,7 @@ Keyword_Option :: struct {
 }
 
 @(private)
-DISPLAY_OPTIONS := []Keyword_Option{{"flex", u8(Display.Flex)}, {"inline-flex", u8(Display.Flex)}, {"grid", u8(Display.Grid)}, {"inline-grid", u8(Display.Grid)}, {"none", u8(Display.None)}}
-@(private)
-DIRECTION_OPTIONS := []Keyword_Option{{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}}
-@(private)
-ALIGN_OPTIONS := []Keyword_Option {
-	{"normal", u8(Align.Stretch)},
-	{"self-start", u8(Align.Start)},
-	{"self-end", u8(Align.End)},
-	{"flex-start", u8(Align.Start)},
-	{"start", u8(Align.Start)},
-	{"center", u8(Align.Center)},
-	{"flex-end", u8(Align.End)},
-	{"end", u8(Align.End)},
-	{"stretch", u8(Align.Stretch)},
-}
-@(private)
-ALIGN_SELF_OPTIONS := []Keyword_Option {
-	{"normal", u8(Align.Stretch)},
-	{"self-start", u8(Align.Start)},
-	{"self-end", u8(Align.End)},
-	{"auto", u8(Align.Auto)},
-	{"flex-start", u8(Align.Start)},
-	{"start", u8(Align.Start)},
-	{"center", u8(Align.Center)},
-	{"flex-end", u8(Align.End)},
-	{"end", u8(Align.End)},
-	{"stretch", u8(Align.Stretch)},
-}
-// justify-items (justify-self adds auto): left and right as start and end.
-@(private)
-JUSTIFY_ITEMS_OPTIONS := []Keyword_Option {
-	{"normal", u8(Align.Stretch)},
-	{"legacy", u8(Align.Stretch)},
-	{"stretch", u8(Align.Stretch)},
-	{"start", u8(Align.Start)},
-	{"self-start", u8(Align.Start)},
-	{"flex-start", u8(Align.Start)},
-	{"left", u8(Align.Start)},
-	{"center", u8(Align.Center)},
-	{"end", u8(Align.End)},
-	{"self-end", u8(Align.End)},
-	{"flex-end", u8(Align.End)},
-	{"right", u8(Align.End)},
-}
-@(private)
-JUSTIFY_SELF_OPTIONS := []Keyword_Option {
-	{"auto", u8(Align.Auto)},
-	{"normal", u8(Align.Stretch)},
-	{"stretch", u8(Align.Stretch)},
-	{"start", u8(Align.Start)},
-	{"self-start", u8(Align.Start)},
-	{"flex-start", u8(Align.Start)},
-	{"left", u8(Align.Start)},
-	{"center", u8(Align.Center)},
-	{"end", u8(Align.End)},
-	{"self-end", u8(Align.End)},
-	{"flex-end", u8(Align.End)},
-	{"right", u8(Align.End)},
-}
-@(private)
-JUSTIFY_OPTIONS := []Keyword_Option {
-	{"normal", u8(Justify.Normal)},
-	{"stretch", u8(Justify.Stretch)},
-	{"left", u8(Justify.Start)},
-	{"right", u8(Justify.End)},
-	{"flex-start", u8(Justify.Start)},
-	{"start", u8(Justify.Start)},
-	{"center", u8(Justify.Center)},
-	{"flex-end", u8(Justify.End)},
-	{"end", u8(Justify.End)},
-	{"space-between", u8(Justify.Space_Between)},
-	{"space-around", u8(Justify.Space_Around)},
-	{"space-evenly", u8(Justify.Space_Evenly)},
-}
-@(private)
-TEXT_ALIGN_OPTIONS := []Keyword_Option {
-	{"left", u8(Text_Align.Left)},
-	{"start", u8(Text_Align.Start)},
-	{"center", u8(Text_Align.Center)},
-	{"right", u8(Text_Align.Right)},
-	{"end", u8(Text_Align.End)},
-	{"justify", u8(Text_Align.Justify)},
-}
-@(private)
-TEXT_ALIGN_LAST_OPTIONS := []Keyword_Option {
-	{"auto", u8(Text_Align_Last.Auto)},
-	{"left", u8(Text_Align_Last.Left)},
-	{"start", u8(Text_Align_Last.Start)},
-	{"center", u8(Text_Align_Last.Center)},
-	{"right", u8(Text_Align_Last.Right)},
-	{"end", u8(Text_Align_Last.End)},
-	{"justify", u8(Text_Align_Last.Justify)},
-}
-@(private)
-TEXT_TRANSFORM_OPTIONS := []Keyword_Option{{"none", u8(Text_Transform.None)}, {"uppercase", u8(Text_Transform.Uppercase)}, {"lowercase", u8(Text_Transform.Lowercase)}, {"capitalize", u8(Text_Transform.Capitalize)}}
-@(private)
-WORD_BREAK_OPTIONS := []Keyword_Option{{"normal", u8(Word_Break.Normal)}, {"break-all", u8(Word_Break.Break_All)}, {"keep-all", u8(Word_Break.Keep_All)}, {"break-word", u8(Word_Break.Break_Word)}}
-@(private)
-HYPHENS_OPTIONS := []Keyword_Option{{"manual", u8(Hyphens.Manual)}, {"none", u8(Hyphens.None)}, {"auto", u8(Hyphens.Auto)}}
-@(private)
-WRITING_MODE_OPTIONS := []Keyword_Option {
-	{"horizontal-tb", u8(Writing_Mode.Horizontal_Tb)},
-	{"vertical-rl", u8(Writing_Mode.Vertical_Rl)},
-	{"vertical-lr", u8(Writing_Mode.Vertical_Lr)},
-	{"sideways-rl", u8(Writing_Mode.Sideways_Rl)},
-	{"sideways-lr", u8(Writing_Mode.Sideways_Lr)},
-}
-@(private)
-TEXT_ORIENTATION_OPTIONS := []Keyword_Option{{"mixed", u8(Text_Orientation.Mixed)}, {"upright", u8(Text_Orientation.Upright)}, {"sideways", u8(Text_Orientation.Sideways)}}
-@(private)
-TEXT_DIRECTION_OPTIONS := []Keyword_Option{{"ltr", u8(Text_Direction.Ltr)}, {"rtl", u8(Text_Direction.Rtl)}}
-@(private)
-BORDER_STYLE_OPTIONS := []Keyword_Option {
-	{"none", u8(Border_Style.None)},
-	{"hidden", u8(Border_Style.Hidden)},
-	{"solid", u8(Border_Style.Solid)},
-	{"dotted", u8(Border_Style.Dotted)},
-	{"dashed", u8(Border_Style.Dashed)},
-	{"double", u8(Border_Style.Double)},
-	{"groove", u8(Border_Style.Groove)},
-	{"ridge", u8(Border_Style.Ridge)},
-	{"inset", u8(Border_Style.Inset)},
-	{"outset", u8(Border_Style.Outset)},
-}
-// outline-style: no hidden; auto draws solid.
-@(private)
-OUTLINE_STYLE_OPTIONS := []Keyword_Option {
-	{"none", u8(Border_Style.None)},
-	{"auto", u8(Border_Style.Solid)},
-	{"solid", u8(Border_Style.Solid)},
-	{"dotted", u8(Border_Style.Dotted)},
-	{"dashed", u8(Border_Style.Dashed)},
-	{"double", u8(Border_Style.Double)},
-	{"groove", u8(Border_Style.Groove)},
-	{"ridge", u8(Border_Style.Ridge)},
-	{"inset", u8(Border_Style.Inset)},
-	{"outset", u8(Border_Style.Outset)},
-}
-@(private)
-USER_SELECT_OPTIONS := []Keyword_Option {
-	{"auto", u8(User_Select.Auto)},
-	{"text", u8(User_Select.Text)},
-	{"none", u8(User_Select.None)},
-	{"all", u8(User_Select.All)},
-}
-@(private)
-OVERFLOW_OPTIONS := []Keyword_Option {
-	{"visible", u8(Overflow.Visible)},
-	{"hidden", u8(Overflow.Hidden)},
-	{"clip", u8(Overflow.Hidden)},
-	{"auto", u8(Overflow.Auto)},
-	{"scroll", u8(Overflow.Scroll)},
-}
-@(private)
 WHITE_SPACE_OPTIONS := []Keyword_Option{{"pre-wrap", u8(White_Space.Pre_Wrap)}, {"pre", u8(White_Space.Pre)}}
-@(private)
-OVERFLOW_WRAP_OPTIONS := []Keyword_Option {
-	{"normal", u8(Overflow_Wrap.Normal)},
-	{"break-word", u8(Overflow_Wrap.Break_Word)},
-	{"anywhere", u8(Overflow_Wrap.Anywhere)},
-}
-@(private)
-OBJECT_FIT_OPTIONS := []Keyword_Option {
-	{"fill", u8(Object_Fit.Fill)},
-	{"contain", u8(Object_Fit.Contain)},
-	{"cover", u8(Object_Fit.Cover)},
-	{"none", u8(Object_Fit.None)},
-	{"scale-down", u8(Object_Fit.Scale_Down)},
-}
 @(private)
 CURSOR_OPTIONS := []Keyword_Option {
 	{"auto", u8(Cursor.Auto)},
@@ -791,36 +870,6 @@ CURSOR_OPTIONS := []Keyword_Option {
 	{"zoom-in", u8(Cursor.Zoom_In)},
 	{"zoom-out", u8(Cursor.Zoom_Out)},
 }
-@(private)
-SCROLLBAR_WIDTH_OPTIONS := []Keyword_Option{{"auto", u8(Scrollbar_Width.Auto)}, {"thin", u8(Scrollbar_Width.Thin)}, {"none", u8(Scrollbar_Width.None)}}
-@(private)
-POSITION_OPTIONS := []Keyword_Option {
-	{"static", u8(Position.Static)},
-	{"relative", u8(Position.Relative)},
-	{"absolute", u8(Position.Absolute)},
-	{"fixed", u8(Position.Fixed)},
-}
-@(private)
-VISIBILITY_OPTIONS := []Keyword_Option{{"visible", u8(Visibility.Visible)}, {"hidden", u8(Visibility.Hidden)}, {"collapse", u8(Visibility.Hidden)}}
-@(private)
-TEXT_OVERFLOW_OPTIONS := []Keyword_Option{{"clip", u8(Text_Overflow.Clip)}, {"ellipsis", u8(Text_Overflow.Ellipsis)}}
-@(private)
-FLEX_WRAP_OPTIONS := []Keyword_Option{{"nowrap", u8(Flex_Wrap.No_Wrap)}, {"wrap", u8(Flex_Wrap.Wrap)}, {"wrap-reverse", u8(Flex_Wrap.Wrap_Reverse)}}
-@(private)
-ALIGN_CONTENT_OPTIONS := []Keyword_Option {
-	{"normal", u8(Align_Content.Stretch)},
-	{"stretch", u8(Align_Content.Stretch)},
-	{"flex-start", u8(Align_Content.Start)},
-	{"start", u8(Align_Content.Start)},
-	{"center", u8(Align_Content.Center)},
-	{"flex-end", u8(Align_Content.End)},
-	{"end", u8(Align_Content.End)},
-	{"space-between", u8(Align_Content.Space_Between)},
-	{"space-around", u8(Align_Content.Space_Around)},
-	{"space-evenly", u8(Align_Content.Space_Evenly)},
-}
-@(private)
-INSET_PROPS :: [4]Prop{.Top, .Right, .Bottom, .Left}
 
 @(private)
 Named_Color :: struct {
@@ -994,93 +1043,11 @@ Length_Allows :: bit_set[Length_Allow; u8]
 // Longhands a property name sets, or nil if the name is unknown.
 @(private)
 longhands_of :: proc(name: string) -> []Prop {
-	@(static) padding := [?]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
-	@(static) margin := [?]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
-	@(static) font := [?]Prop {
-		.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Stretch,
-		.Font_Variant_Numeric, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position,
-	}
-	@(static) font_variant := [?]Prop{.Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_Numeric, .Font_Variant_East_Asian, .Font_Variant_Position}
-	@(static) border_width := [?]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
-	@(static) border := [?]Prop {
-		.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width,
-		.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style,
-		.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color,
-		.Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat,
-	}
-	@(static) border_image := BORDER_IMAGE_PROPS
-	@(static) border_color := BORDER_COLOR_PROPS
-	@(static) border_style := BORDER_STYLE_PROPS
-	@(static) border_side := [4][3]Prop {
-		{.Border_Top_Width, .Border_Top_Style, .Border_Top_Color},
-		{.Border_Right_Width, .Border_Right_Style, .Border_Right_Color},
-		{.Border_Bottom_Width, .Border_Bottom_Style, .Border_Bottom_Color},
-		{.Border_Left_Width, .Border_Left_Style, .Border_Left_Color},
-	}
-	@(static) radius := [?]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
-	@(static) flex := [?]Prop{.Flex_Grow, .Flex_Shrink, .Flex_Basis}
-	@(static) gap := [?]Prop{.Row_Gap, .Column_Gap}
-	@(static) grid := [?]Prop{.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas, .Grid_Auto_Rows, .Grid_Auto_Columns, .Grid_Auto_Flow}
-	@(static) grid_template := [?]Prop{.Grid_Template_Rows, .Grid_Template_Columns, .Grid_Template_Areas}
-	@(static) grid_row := [?]Prop{.Grid_Row_Start, .Grid_Row_End}
-	@(static) grid_column := [?]Prop{.Grid_Column_Start, .Grid_Column_End}
-	@(static) grid_area := [?]Prop{.Grid_Row_Start, .Grid_Column_Start, .Grid_Row_End, .Grid_Column_End}
-	@(static) place_items := [?]Prop{.Align_Items, .Justify_Items}
-	@(static) place_self := [?]Prop{.Align_Self, .Justify_Self}
-	@(static) place_content := [?]Prop{.Align_Content, .Justify_Content}
-	@(static) background := [?]Prop{.Background_Color, .Background_Image, .Background_Size, .Background_Position, .Background_Repeat, .Background_Origin, .Background_Clip, .Background_Attachment}
-	@(static) mask := [?]Prop{.Mask_Image, .Mask_Size, .Mask_Position, .Mask_Repeat, .Mask_Origin, .Mask_Clip, .Mask_Mode, .Mask_Composite}
-	@(static) outline := [?]Prop{.Outline_Width, .Outline_Style, .Outline_Color}
-	@(static) overflow := [?]Prop{.Overflow_X, .Overflow_Y}
-	@(static) scrollbar_color := [?]Prop{.Scrollbar_Thumb, .Scrollbar_Track}
-	@(static) inset := [?]Prop{.Top, .Right, .Bottom, .Left}
-	@(static) transition := [?]Prop{.Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay}
-	@(static) flex_flow := [?]Prop{.Flex_Direction, .Flex_Wrap}
-	@(static) decoration := [?]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}
-	@(static) animation := [?]Prop{.Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay, .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State}
-
-	switch name {
-	case "padding":       return padding[:]
-	case "margin":        return margin[:]
-	case "font":          return font[:]
-	case "font-variant":  return font_variant[:]
-	case "border-width":  return border_width[:]
-	case "border":        return border[:]
-	case "border-color":  return border_color[:]
-	case "border-style":  return border_style[:]
-	case "border-top":    return border_side[0][:]
-	case "border-right":  return border_side[1][:]
-	case "border-bottom": return border_side[2][:]
-	case "border-left":   return border_side[3][:]
-	case "border-radius": return radius[:]
-	case "border-image":  return border_image[:]
-	case "flex":          return flex[:]
-	case "gap":           return gap[:]
-	case "background":    return background[:]
-	case "outline":       return outline[:]
-	case "overflow":      return overflow[:]
-	case "scrollbar-color": return scrollbar_color[:]
-	case "inset":         return inset[:]
-	case "transition":    return transition[:]
-	case "flex-flow":     return flex_flow[:]
-	case "text-decoration": return decoration[:]
-	case "animation":       return animation[:]
-	case "grid":            return grid[:]
-	case "grid-template":   return grid_template[:]
-	case "grid-row":        return grid_row[:]
-	case "grid-column":     return grid_column[:]
-	case "grid-area":       return grid_area[:]
-	case "place-items":     return place_items[:]
-	case "place-self":      return place_self[:]
-	case "place-content":   return place_content[:]
-	case "mask":            return mask[:]
-	}
-	for pname, p in PROP_NAMES {
-		if pname == name {
-			out := make([]Prop, 1, context.temp_allocator)
-			out[0] = p
-			return out
-		}
+	if sh, ok := find_shorthand(name); ok do return SHORTHAND_INFO[sh].longhands
+	if p, ok := find_longhand(name); ok {
+		out := make([]Prop, 1, context.temp_allocator)
+		out[0] = p
+		return out
 	}
 	return nil
 }
@@ -1104,8 +1071,8 @@ unknown_property_message :: proc(name: string) -> string {
 			best_dist^ = d
 		}
 	}
-	for n in PROP_NAMES do consider(name, n, &best, &best_dist)
-	for n in SHORTHANDS do consider(name, n, &best, &best_dist)
+	for info in PROP_INFO do consider(name, info.name, &best, &best_dist)
+	for info in SHORTHAND_INFO do consider(name, info.name, &best, &best_dist)
 	if best_dist <= max(2, len(name) / 3) do return fmt.tprintf("unknown property '%s' (did you mean '%s'?)", name, best)
 	return fmt.tprintf("unknown property '%s'", name)
 }
@@ -1114,44 +1081,60 @@ unknown_property_message :: proc(name: string) -> string {
 // message (temp-allocated) or "" on success. `ui` resolves font families.
 @(private, optimization_mode = "favor_size")
 parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
-	longhands := longhands_of(name)
-	if longhands == nil do return unknown_property_message(name)
-	if is_grid_prop(name) do return parse_grid(ui, name, toks, out) // line names use [brackets]
+	sh, shorthand := find_shorthand(name)
+	p, longhand := Prop{}, false
+	if !shorthand do p, longhand = find_longhand(name)
+	if !shorthand && !longhand do return unknown_property_message(name)
+	if (SHORTHAND_INFO[sh].parse if shorthand else PROP_INFO[p].parse) == .Grid do return parse_grid(ui, name, toks, out) // line names use [brackets]
 
 	comps, cerr := split_components(toks)
 	if cerr != "" do return cerr
 	if len(comps) == 0 do return fmt.tprintf("empty value for '%s'", name)
 
-	if len(comps) == 1 && comps[0].tok.kind == .Ident {
-		switch comps[0].tok.text {
-		case "inherit":
-			for p in longhands do append(out, Prop_Value{p, Global.Inherit})
-			return ""
-		case "initial":
-			for p in longhands do append(out, Prop_Value{p, Global.Initial})
-			return ""
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && (comps[0].tok.text == "inherit" || comps[0].tok.text == "initial") {
+		g := Global.Inherit if comps[0].tok.text == "inherit" else Global.Initial
+		if shorthand {
+			for q in SHORTHAND_INFO[sh].longhands do append(out, Prop_Value{q, g})
+		} else {
+			append(out, Prop_Value{p, g})
 		}
+		return ""
 	}
+	if shorthand do return parse_shorthand(ui, sh, name, toks, comps, out)
 
-	switch name {
-	case "box-shadow", "text-shadow":
-		return parse_shadows(name, comps, out)
-	case "animation", "animation-name", "animation-duration", "animation-timing-function", "animation-delay",
-	     "animation-iteration-count", "animation-direction", "animation-fill-mode", "animation-play-state":
-		return parse_animation(ui, name, comps, out)
-	case "transition", "transition-property", "transition-duration", "transition-timing-function", "transition-delay":
-		return parse_transition(ui, name, comps, out)
-	case "padding":
-		return parse_sides(comps, name, {.Percent}, PADDING_PROPS, out)
-	case "margin":
-		return parse_sides(comps, name, {.Negative, .Percent, .Auto}, MARGIN_PROPS, out)
-	case "border-width":
-		return parse_sides(comps, name, {}, BORDER_WIDTH_PROPS, out)
-	case "border-radius":
+	info := &PROP_INFO[p]
+	if info.parse == .Custom do return parse_longhand(ui, p, name, toks, comps, out)
+	if len(comps) != 1 do return fmt.tprintf("'%s' takes a single value", name)
+	v: Value
+	err: string
+	switch info.parse {
+	case .Keyword:       v, err = parse_keyword(comps[0], name, info.options)
+	case .Length:        v, err = parse_length(comps[0], name, info.allows)
+	case .Color:         v, err = parse_color(comps[0])
+	case .Line_Width:    v, err = parse_line_width(comps[0], name)
+	case .Custom, .Grid: unreachable()
+	}
+	if err != "" do return err
+	append(out, Prop_Value{p, v})
+	return ""
+}
+
+// A shorthand's value, into its longhands (SHORTHAND_INFO).
+@(private, optimization_mode = "favor_size")
+parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	longhands := SHORTHAND_INFO[sh].longhands
+	switch sh {
+	case .Padding:
+		return parse_sides(comps, name, {.Percent}, longhands, out)
+	case .Margin:
+		return parse_sides(comps, name, {.Negative, .Percent, .Auto}, longhands, out)
+	case .Border_Width:
+		return parse_sides(comps, name, {}, longhands, out)
+	case .Inset:
+		return parse_sides(comps, name, {.Auto, .Percent, .Negative}, longhands, out)
+	case .Border_Radius:
 		return parse_radius(comps, out)
-	case "border-top-left-radius", "border-top-right-radius", "border-bottom-right-radius", "border-bottom-left-radius":
-		return parse_corner_radius(comps, name, out)
-	case "border-color":
+	case .Border_Color:
 		if len(comps) > 4 do return "'border-color' takes one to four colors"
 		vals: [4]Value
 		for c, k in comps {
@@ -1160,23 +1143,28 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 			vals[k] = v
 		}
 		expand_sides(&vals, len(comps))
-		for p, k in BORDER_COLOR_PROPS do append(out, Prop_Value{p, vals[k]})
+		for p, k in longhands do append(out, Prop_Value{p, vals[k]})
 		return ""
-	case "border-style":
+	case .Border_Style:
 		if len(comps) > 4 do return "'border-style' takes one to four styles"
 		vals: [4]Value
 		for c, k in comps {
-			v, err := parse_keyword(c, name, BORDER_STYLE_OPTIONS)
+			v, err := parse_keyword(c, name, PROP_INFO[.Border_Top_Style].options)
 			if err != "" do return err
 			vals[k] = v
 		}
 		expand_sides(&vals, len(comps))
-		for p, k in BORDER_STYLE_PROPS do append(out, Prop_Value{p, vals[k]})
+		for p, k in longhands do append(out, Prop_Value{p, vals[k]})
 		return ""
-	case "border-top", "border-right", "border-bottom", "border-left":
-		side := longhands_of(name)
-		return parse_border(comps, name, side[:1], side[1:2], side[2:3], BORDER_STYLE_OPTIONS, out)
-	case "gap":
+	case .Border_Top, .Border_Right, .Border_Bottom, .Border_Left, .Outline:
+		return parse_border(comps, name, longhands[:1], longhands[1:2], longhands[2:3], out)
+	case .Border:
+		if err := parse_border(comps, name, longhands[:4], longhands[4:8], longhands[8:12], out); err != "" do return err
+		// The border shorthand resets border-image too (CSS).
+		append(out, Prop_Value{.Border_Image_Source, Bg_Ref(0)}, Prop_Value{.Border_Image_Slice, value_ptr(out, BI_SLICE_INITIAL)}, Prop_Value{.Border_Image_Width, value_ptr(out, BI_WIDTH_INITIAL)},
+			Prop_Value{.Border_Image_Outset, value_ptr(out, BI_OUTSET_INITIAL)}, Prop_Value{.Border_Image_Repeat, Keyword(0)})
+		return ""
+	case .Gap:
 		if len(comps) > 2 do return fmt.tprintf("'gap' takes one or two lengths")
 		row, err := parse_length(comps[0], name, {})
 		if err != "" do return err
@@ -1187,89 +1175,46 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		}
 		append(out, Prop_Value{.Row_Gap, row}, Prop_Value{.Column_Gap, column})
 		return ""
-	case "border-image", "border-image-source", "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat":
+	case .Border_Image:
 		return parse_border_image(ui, name, comps, out)
-	case "aspect-ratio":
-		return parse_aspect_ratio(comps, out)
-	case "object-position":
-		pos, err := parse_bg_position(comps, name)
-		if err != "" do return err
-		append(out, Prop_Value{.Object_Position, value_ptr(out, Object_Position(pos))})
-		return ""
-	case "flex":
+	case .Flex:
 		return parse_flex(comps, out)
-	case "font":
+	case .Font:
 		return parse_font(ui, toks, comps, out)
-	case "font-style":
-		return parse_font_style(comps, out)
-	case "font-variant-numeric":
-		return parse_font_variant_numeric(comps, out)
-	case "font-variant", "font-variant-ligatures", "font-variant-caps", "font-variant-east-asian", "font-variant-position":
+	case .Font_Variant:
 		return parse_font_variant(name, comps, out)
-	case "content":
-		return parse_content(ui, comps, out)
-	case "quotes":
-		return parse_quotes(ui, comps, out)
-	case "counter-reset":
-		return parse_counters(ui, .Counter_Reset, name, comps, 0, out)
-	case "counter-increment":
-		return parse_counters(ui, .Counter_Increment, name, comps, 1, out)
-	case "counter-set":
-		return parse_counters(ui, .Counter_Set, name, comps, 0, out)
-	case "font-feature-settings":
-		return parse_font_feature_settings(ui, comps, out)
-	case "text-decoration-line":
-		return parse_decoration_line(comps, out)
-	case "transform":
-		return parse_transform(comps, out)
-	case "translate":
-		return parse_translate_prop(comps, out)
-	case "rotate":
-		return parse_rotate_prop(comps, out)
-	case "scale":
-		return parse_scale_prop(comps, out)
-	case "transform-origin":
-		return parse_transform_origin(comps, out)
-	case "text-decoration":
+	case .Text_Decoration:
 		return parse_text_decoration(comps, out)
-	case "flex-flow":
+	case .Flex_Flow:
 		// A direction and a wrap, either order, either optional.
 		if len(comps) > 2 do return "'flex-flow' takes a direction and a wrap"
 		dir: Value = Keyword(Direction.Row)
 		wrap: Value = Keyword(Flex_Wrap.No_Wrap)
 		have_dir, have_wrap := false, false
 		for c in comps {
-			if v, err := parse_keyword(c, name, DIRECTION_OPTIONS); err == "" && !have_dir {
+			if v, err := parse_keyword(c, name, PROP_INFO[.Flex_Direction].options); err == "" && !have_dir {
 				dir, have_dir = v, true
 				continue
 			}
-			v, err := parse_keyword(c, name, FLEX_WRAP_OPTIONS)
+			v, err := parse_keyword(c, name, PROP_INFO[.Flex_Wrap].options)
 			if err != "" || have_wrap do return fmt.tprintf("invalid value %s for 'flex-flow' (expected a direction and a wrap)", css.token_string(c.tok))
 			wrap, have_wrap = v, true
 		}
 		append(out, Prop_Value{.Flex_Direction, dir}, Prop_Value{.Flex_Wrap, wrap})
 		return ""
-	case "border":
-		b := BORDER_WIDTH_PROPS
-		st := BORDER_STYLE_PROPS
-		co := BORDER_COLOR_PROPS
-		if err := parse_border(comps, name, b[:], st[:], co[:], BORDER_STYLE_OPTIONS, out); err != "" do return err
-		// The border shorthand resets border-image too (CSS).
-		append(out, Prop_Value{.Border_Image_Source, Bg_Ref(0)}, Prop_Value{.Border_Image_Slice, value_ptr(out, BI_SLICE_INITIAL)}, Prop_Value{.Border_Image_Width, value_ptr(out, BI_WIDTH_INITIAL)},
-			Prop_Value{.Border_Image_Outset, value_ptr(out, BI_OUTSET_INITIAL)}, Prop_Value{.Border_Image_Repeat, Keyword(0)})
-		return ""
-	case "overflow":
+	case .Overflow:
 		if len(comps) > 2 do return "'overflow' takes one or two values (x then y)"
-		x, err := parse_keyword(comps[0], name, OVERFLOW_OPTIONS)
+		options := PROP_INFO[.Overflow_X].options
+		x, err := parse_keyword(comps[0], name, options)
 		if err != "" do return err
 		y := x
 		if len(comps) == 2 {
-			y, err = parse_keyword(comps[1], name, OVERFLOW_OPTIONS)
+			y, err = parse_keyword(comps[1], name, options)
 			if err != "" do return err
 		}
 		append(out, Prop_Value{.Overflow_X, x}, Prop_Value{.Overflow_Y, y})
 		return ""
-	case "scrollbar-color":
+	case .Scrollbar_Color:
 		// `auto`, or the thumb color then the track color.
 		if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "auto" {
 			append(out, Prop_Value{.Scrollbar_Thumb, Color{}}, Prop_Value{.Scrollbar_Track, Color{}})
@@ -1283,83 +1228,112 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		if err != "" do return err
 		append(out, Prop_Value{.Scrollbar_Thumb, thumb}, Prop_Value{.Scrollbar_Track, track})
 		return ""
-	case "inset":
-		return parse_sides(comps, name, {.Auto, .Percent, .Negative}, INSET_PROPS, out)
-	case "outline":
-		return parse_border(comps, name, {.Outline_Width}, {.Outline_Style}, {.Outline_Color}, OUTLINE_STYLE_OPTIONS, out)
-	case "background", "background-image", "background-size", "background-position", "background-repeat",
-	     "background-origin", "background-clip", "background-attachment":
+	case .Background:
 		return parse_background(ui, name, comps, out)
-	case "place-items", "place-self", "place-content":
+	case .Mask:
+		return parse_mask(ui, name, comps, out)
+	case .Transition:
+		return parse_transition(ui, name, comps, out)
+	case .Animation:
+		return parse_animation(ui, name, comps, out)
+	case .Place_Items, .Place_Self, .Place_Content:
+		// Align, then justify: one value sets both.
 		if len(comps) > 2 do return fmt.tprintf("'%s' takes one or two values", name)
-		props := longhands_of(name)
-		opts: [2][]Keyword_Option
-		switch name {
-		case "place-items":   opts = {ALIGN_OPTIONS, JUSTIFY_ITEMS_OPTIONS}
-		case "place-self":    opts = {ALIGN_SELF_OPTIONS, JUSTIFY_SELF_OPTIONS}
-		case:                 opts = {ALIGN_CONTENT_OPTIONS, JUSTIFY_OPTIONS}
-		}
-		for k in 0 ..< 2 {
-			v, err := parse_keyword(comps[min(k, len(comps) - 1)], name, opts[k])
+		for p, k in longhands {
+			v, err := parse_keyword(comps[min(k, len(comps) - 1)], name, PROP_INFO[p].options)
 			if err != "" do return err
-			append(out, Prop_Value{props[k], v})
+			append(out, Prop_Value{p, v})
 		}
 		return ""
-	case "cursor":
+	case .Grid, .Grid_Template, .Grid_Row, .Grid_Column, .Grid_Area:
+		unreachable() // parse_grid, on the tokens before they are split
+	}
+	return ""
+}
+
+// A longhand that has a parser of its own (PROP_INFO's .Custom).
+@(private, optimization_mode = "favor_size")
+parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	// Lists, url()s and values of several parts.
+	#partial switch p {
+	case .Box_Shadow, .Text_Shadow:
+		return parse_shadows(name, comps, out)
+	case .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
+	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State:
+		return parse_animation(ui, name, comps, out)
+	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay:
+		return parse_transition(ui, name, comps, out)
+	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
+		return parse_corner_radius(comps, name, out)
+	case .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat:
+		return parse_border_image(ui, name, comps, out)
+	case .Aspect_Ratio:
+		return parse_aspect_ratio(comps, out)
+	case .Object_Position:
+		pos, err := parse_bg_position(comps, name)
+		if err != "" do return err
+		append(out, Prop_Value{.Object_Position, value_ptr(out, Object_Position(pos))})
+		return ""
+	case .Font_Style:
+		return parse_font_style(comps, out)
+	case .Font_Variant_Numeric:
+		return parse_font_variant_numeric(comps, out)
+	case .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position:
+		return parse_font_variant(name, comps, out)
+	case .Content:
+		return parse_content(ui, comps, out)
+	case .Quotes:
+		return parse_quotes(ui, comps, out)
+	case .Counter_Reset:
+		return parse_counters(ui, .Counter_Reset, name, comps, 0, out)
+	case .Counter_Increment:
+		return parse_counters(ui, .Counter_Increment, name, comps, 1, out)
+	case .Counter_Set:
+		return parse_counters(ui, .Counter_Set, name, comps, 0, out)
+	case .Font_Feature_Settings:
+		return parse_font_feature_settings(ui, comps, out)
+	case .Text_Decoration_Line:
+		return parse_decoration_line(comps, out)
+	case .Transform:
+		return parse_transform(comps, out)
+	case .Translate:
+		return parse_translate_prop(comps, out)
+	case .Rotate:
+		return parse_rotate_prop(comps, out)
+	case .Scale:
+		return parse_scale_prop(comps, out)
+	case .Transform_Origin:
+		return parse_transform_origin(comps, out)
+	case .Background_Image, .Background_Size, .Background_Position, .Background_Repeat, .Background_Origin, .Background_Clip, .Background_Attachment:
+		return parse_background(ui, name, comps, out)
+	case .Cursor:
 		return parse_cursor(ui, comps, out)
-	case "will-change":
+	case .Will_Change:
 		return parse_will_change(comps, out)
-	case "clip-path":
+	case .Clip_Path:
 		return parse_clip_path(ui, comps, out)
-	case "mask", "mask-image", "mask-mode", "mask-repeat", "mask-position", "mask-size", "mask-origin", "mask-clip", "mask-composite":
+	case .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite:
 		return parse_mask(ui, name, comps, out)
-	case "filter", "backdrop-filter":
+	case .Filter, .Backdrop_Filter:
 		return parse_filters(name, comps, out)
-	case "font-family": // a comma-separated list: several components
+	case .Font_Family: // a comma-separated list: several components
 		return parse_font_family(ui, toks, out)
 	}
 
-	prop := longhands[0]
+	// The others take a single value.
 	if len(comps) != 1 do return fmt.tprintf("'%s' takes a single value", name)
 	c := comps[0]
 	v: Value
 	err: string
-	switch prop {
-	case .Display:         v, err = parse_keyword(c, name, DISPLAY_OPTIONS)
-	case .Flex_Direction:  v, err = parse_keyword(c, name, DIRECTION_OPTIONS)
-	case .Align_Items:     v, err = parse_keyword(c, name, ALIGN_OPTIONS)
-	case .Align_Self:      v, err = parse_keyword(c, name, ALIGN_SELF_OPTIONS)
-	case .Justify_Items:   v, err = parse_keyword(c, name, JUSTIFY_ITEMS_OPTIONS)
-	case .Justify_Self:    v, err = parse_keyword(c, name, JUSTIFY_SELF_OPTIONS)
-	case .Box_Sizing:      v, err = parse_keyword(c, name, BOX_SIZING_OPTIONS)
-	case .Pointer_Events:  v, err = parse_keyword(c, name, POINTER_EVENTS_OPTIONS)
-	case .Resize:          v, err = parse_keyword(c, name, RESIZE_OPTIONS)
-	case .Scroll_Behavior: v, err = parse_keyword(c, name, SCROLL_BEHAVIOR_OPTIONS)
-	case .Isolation:       v, err = parse_keyword(c, name, ISOLATION_OPTIONS)
-	case .Mix_Blend_Mode:  v, err = parse_keyword(c, name, BLEND_OPTIONS)
-	case .Aspect_Ratio, .Object_Position, .Border_Image_Source, .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset, .Border_Image_Repeat, .Will_Change, .Filter, .Backdrop_Filter,
-	     .Clip_Path, .Mask_Image, .Mask_Mode, .Mask_Repeat, .Mask_Position, .Mask_Size, .Mask_Origin, .Mask_Clip, .Mask_Composite, .Font_Family: // parsed by name
-	case .Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius:
-		l: Length
-		l, err = parse_length(c, name, {.Percent})
-		v = Length_Pair{l, l}
+	#partial switch p {
 	case .Order:
 		if c.tok.kind != .Number || !is_integer(c.tok.num, -1e6, 1e6) do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
 		v = f32(c.tok.num)
-	case .Justify_Content: v, err = parse_keyword(c, name, JUSTIFY_OPTIONS)
-	case .Text_Align:      v, err = parse_keyword(c, name, TEXT_ALIGN_OPTIONS)
-	case .Direction:       v, err = parse_keyword(c, name, TEXT_DIRECTION_OPTIONS)
-	case .Text_Align_Last: v, err = parse_keyword(c, name, TEXT_ALIGN_LAST_OPTIONS)
 	case .Font_Stretch:
 		stretch: f32
 		stretch, err = parse_font_stretch(c, name)
 		v = stretch
-	case .Text_Transform:  v, err = parse_keyword(c, name, TEXT_TRANSFORM_OPTIONS)
-	case .Word_Break:      v, err = parse_keyword(c, name, WORD_BREAK_OPTIONS)
-	case .Hyphens:         v, err = parse_keyword(c, name, HYPHENS_OPTIONS)
-	case .Writing_Mode:    v, err = parse_keyword(c, name, WRITING_MODE_OPTIONS)
-	case .Text_Orientation: v, err = parse_keyword(c, name, TEXT_ORIENTATION_OPTIONS)
-	case .Word_Spacing:
+	case .Word_Spacing, .Letter_Spacing:
 		if c.tok.kind == .Ident && c.tok.text == "normal" {
 			v = Length{0, .Px}
 		} else {
@@ -1372,7 +1346,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else {
 			v, err = parse_length(c, name, {})
 		}
-	case .Text_Indent:     v, err = parse_length(c, name, {.Percent, .Negative})
 	case .Line_Clamp:
 		if c.tok.kind == .Ident && c.tok.text == "none" {
 			v = f32(0)
@@ -1381,29 +1354,8 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else {
 			v = f32(c.tok.num)
 		}
-	case .Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style:
-		v, err = parse_keyword(c, name, BORDER_STYLE_OPTIONS)
-	case .Outline_Style:   v, err = parse_keyword(c, name, OUTLINE_STYLE_OPTIONS)
-	case .User_Select:     v, err = parse_keyword(c, name, USER_SELECT_OPTIONS)
-	case .Overflow_X, .Overflow_Y: v, err = parse_keyword(c, name, OVERFLOW_OPTIONS)
-	case .Overflow_Wrap:   v, err = parse_keyword(c, name, OVERFLOW_WRAP_OPTIONS)
-	case .Object_Fit:      v, err = parse_keyword(c, name, OBJECT_FIT_OPTIONS)
-	case .Position:        v, err = parse_keyword(c, name, POSITION_OPTIONS)
-	case .Visibility:      v, err = parse_keyword(c, name, VISIBILITY_OPTIONS)
-	case .Text_Overflow:   v, err = parse_keyword(c, name, TEXT_OVERFLOW_OPTIONS)
-	case .Flex_Wrap:       v, err = parse_keyword(c, name, FLEX_WRAP_OPTIONS)
-	case .Align_Content:   v, err = parse_keyword(c, name, ALIGN_CONTENT_OPTIONS)
-	case .Text_Decoration_Style: v, err = parse_keyword(c, name, DECORATION_STYLE_OPTIONS)
-	case .Text_Decoration_Color: v, err = parse_color(c)
-	case .Text_Decoration_Thickness: v, err = parse_thickness(c, name)
-	case .Letter_Spacing:
-		if c.tok.kind == .Ident && c.tok.text == "normal" {
-			v = Length{0, .Px}
-		} else {
-			v, err = parse_length(c, name, {.Negative})
-		}
-	case .Top, .Right, .Bottom, .Left:
-		v, err = parse_length(c, name, {.Auto, .Percent, .Negative})
+	case .Text_Decoration_Thickness:
+		v, err = parse_thickness(c, name)
 	case .Z_Index:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = Keyword(0) // auto: anything but a number
@@ -1412,7 +1364,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else {
 			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
 		}
-	case .Scrollbar_Width: v, err = parse_keyword(c, name, SCROLLBAR_WIDTH_OPTIONS)
 	case .White_Space:
 		v, err = parse_keyword(c, name, WHITE_SPACE_OPTIONS)
 		if err != "" && c.tok.kind == .Ident {
@@ -1421,22 +1372,6 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 				err = fmt.tprintf("'white-space: %s' is not supported: Skald shows text as written (no collapsing); use pre-wrap (wraps, the default) or pre (no wrapping)", c.tok.text)
 			}
 		}
-	case .Width, .Height, .Flex_Basis:
-		v, err = parse_length(c, name, {.Auto, .Percent})
-	case .Min_Width, .Min_Height:
-		v, err = parse_length(c, name, {.Auto, .Percent})
-	case .Max_Width, .Max_Height:
-		v, err = parse_length(c, name, {.None, .Percent})
-	case .Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left:
-		v, err = parse_length(c, name, {.Percent})
-	case .Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width, .Outline_Width:
-		v, err = parse_line_width(c, name)
-	case .Row_Gap, .Column_Gap:
-		v, err = parse_length(c, name, {})
-	case .Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left:
-		v, err = parse_length(c, name, {.Negative, .Percent, .Auto})
-	case .Outline_Offset:
-		v, err = parse_length(c, name, {.Negative})
 	case .Flex_Grow, .Flex_Shrink:
 		v, err = parse_number(c, name, 0, max(f32))
 	case .Opacity:
@@ -1447,17 +1382,12 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 			n, err = parse_number(c, name, min(f32), max(f32))
 			v = clamp(n, 0, 1)
 		}
-	case .Background_Color, .Color, .Accent_Color, .Outline_Color, .Scrollbar_Thumb, .Scrollbar_Track,
-	     .Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color:
-		v, err = parse_color(c)
 	case .Caret_Color:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = CURRENT_COLOR
 		} else {
 			v, err = parse_color(c)
 		}
-	case .Font_Size:
-		v, err = parse_length(c, name, {.Percent})
 	case .Font_Weight:
 		if c.tok.kind == .Ident {
 			switch c.tok.text {
@@ -1476,36 +1406,18 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 		} else {
 			v, err = parse_length(c, name, {.Percent})
 		}
-	case .Transition_Property, .Transition_Duration, .Transition_Timing_Function, .Transition_Delay, .Box_Shadow, .Text_Shadow,
-	     .Font_Style, .Font_Variant_Numeric, .Text_Decoration_Line,
-	     .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position, .Font_Feature_Settings,
-	     .Content, .Quotes, .Counter_Reset, .Counter_Increment, .Counter_Set,
-	     .Transform, .Transform_Origin, .Translate, .Rotate, .Scale,
-	     .Animation_Name, .Animation_Duration, .Animation_Timing_Function, .Animation_Delay,
-	     .Animation_Iteration_Count, .Animation_Direction, .Animation_Fill_Mode, .Animation_Play_State,
-	     .Background_Image, .Background_Size, .Background_Position, .Background_Repeat,
-	     .Background_Origin, .Background_Clip, .Background_Attachment, .Cursor,
-	     .Grid_Template_Columns, .Grid_Template_Rows, .Grid_Template_Areas, .Grid_Auto_Columns, .Grid_Auto_Rows, .Grid_Auto_Flow,
-	     .Grid_Row_Start, .Grid_Row_End, .Grid_Column_Start, .Grid_Column_End:
-		// Lists and url()s: parsed by name above.
+	case:
+		panic(fmt.tprintf("skald: '%s' is parsed by its own parser (PROP_INFO) but parse_longhand has none", name))
 	}
 	if err != "" do return err
-	append(out, Prop_Value{prop, v})
+	append(out, Prop_Value{p, v})
 	return ""
 }
 
 @(private)
-PADDING_PROPS :: [4]Prop{.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}
-@(private)
-MARGIN_PROPS :: [4]Prop{.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}
-@(private)
-BORDER_WIDTH_PROPS :: [4]Prop{.Border_Top_Width, .Border_Right_Width, .Border_Bottom_Width, .Border_Left_Width}
-@(private)
 RADIUS_PROPS :: [4]Prop{.Border_Top_Left_Radius, .Border_Top_Right_Radius, .Border_Bottom_Right_Radius, .Border_Bottom_Left_Radius}
 @(private)
 BORDER_COLOR_PROPS :: [4]Prop{.Border_Top_Color, .Border_Right_Color, .Border_Bottom_Color, .Border_Left_Color}
-@(private)
-BORDER_STYLE_PROPS :: [4]Prop{.Border_Top_Style, .Border_Right_Style, .Border_Bottom_Style, .Border_Left_Style}
 
 // Fills the sides (or corners) 1-3 values leave out, the CSS way.
 @(private)
@@ -1572,7 +1484,7 @@ parse_corner_radius :: proc(comps: []Component, name: string, out: ^[dynamic]Pro
 
 // 1-4 values expanded the CSS way: all; vertical horizontal; top horizontal bottom; top right bottom left.
 @(private)
-parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, props: [4]Prop, out: ^[dynamic]Prop_Value) -> string {
+parse_sides :: proc(comps: []Component, name: string, allow: Length_Allows, props: []Prop, out: ^[dynamic]Prop_Value) -> string {
 	if len(comps) > 4 do return fmt.tprintf("'%s' takes one to four values", name)
 	vals: [4]Length
 	for c, i in comps {
@@ -1741,9 +1653,11 @@ parse_will_change :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> stri
 	return ""
 }
 
-// `border` and `outline`: width, style and color in any order.
+// `border` and `outline`: width, style and color in any order (the styles
+// the style longhands take).
 @(private)
-parse_border :: proc(comps: []Component, name: string, width_props, style_props, color_props: []Prop, styles: []Keyword_Option, out: ^[dynamic]Prop_Value) -> string {
+parse_border :: proc(comps: []Component, name: string, width_props, style_props, color_props: []Prop, out: ^[dynamic]Prop_Value) -> string {
+	styles := PROP_INFO[style_props[0]].options
 	width := Length{3, .Px} // medium
 	style := Border_Style.None
 	color: Value = CURRENT_COLOR
@@ -2042,23 +1956,12 @@ resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 	return l
 }
 
-// Inherited properties: a node's style starts from its parent's values of
-// these. What else reads the parent's style (`inherit`, text decorations) is
-// in `compute_style` and `apply_value`; the animation tick
-// (`tick_restyles`) relies on this being the whole list.
-@(private)
-INHERITED := [?]Prop {
-	.Color, .Font_Family, .Font_Weight, .Font_Size, .Line_Height, .Text_Align, .Direction,
-	.Accent_Color, .User_Select, .White_Space, .Overflow_Wrap, .Cursor,
-	.Scrollbar_Thumb, .Scrollbar_Track, .Visibility, .Font_Style, .Font_Variant_Numeric,
-	.Font_Stretch, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian,
-	.Font_Variant_Position, .Font_Feature_Settings, .Letter_Spacing, .Word_Spacing,
-	.Tab_Size, .Text_Transform, .Text_Indent, .Word_Break, .Hyphens, .Writing_Mode,
-	.Text_Orientation, .Quotes, .Text_Align_Last, .Pointer_Events, .Text_Shadow,
-}
-
 // Computes a node's style from its specified values (nil = not set). The
-// values stay as they are: rem and viewport units resolve on a copy.
+// values stay as they are: rem and viewport units resolve on a copy. It
+// starts from the parent's values of the inherited properties (INHERITED,
+// from PROP_INFO); what else reads the parent's style (`inherit`, text
+// decorations) is here and in `apply_value`, and the animation tick
+// (`tick_restyles`) relies on that being all.
 @(private)
 compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^Style) -> Style {
 	s := initial_style(kind)

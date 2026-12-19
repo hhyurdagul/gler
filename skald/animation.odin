@@ -346,7 +346,7 @@ compile_keyframes :: proc(ui: ^UI, sheet: ^Sheet, errors: ^[dynamic]Style_Error,
 		ck := Compiled_Keyframes{name = k.name}
 		for f in frames do for pv in f.values {
 			prop_incl(&ck.props, pv.prop)
-			if g, is_global := pv.value.(Global); is_global && g == .Inherit && !slice.contains(INHERITED[:], pv.prop) do ck.inherits = true
+			if g, is_global := pv.value.(Global); is_global && g == .Inherit && .Inherited not_in PROP_INFO[pv.prop].flags do ck.inherits = true
 		}
 		tracks := make([dynamic]Keyframe_Track, context.temp_allocator)
 		for p in Prop {
@@ -508,16 +508,6 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		decorations_in_effect(ui, s, parent)
 		break
 	}
-}
-
-// The properties that interpolate (ANIMATABLE) as a set, made once before
-// any UI runs (UIs on several threads read it).
-@(private)
-INTERPOLATES: Prop_Set
-
-@(private, init)
-interpolates_init :: proc "contextless" () {
-	for p in ANIMATABLE do INTERPOLATES.bits[u8(p) >> 6] |= 1 << (u64(p) & 63)
 }
 
 // Each property `kf` names, at `progress` through it, into `s`.

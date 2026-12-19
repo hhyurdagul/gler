@@ -31,15 +31,6 @@ DECORATION_LINE_OPTIONS := []Keyword_Option {
 	{"line-through", u8(Decoration_Line.Line_Through)},
 }
 
-@(private)
-DECORATION_STYLE_OPTIONS := []Keyword_Option {
-	{"solid", u8(Decoration_Style.Solid)},
-	{"double", u8(Decoration_Style.Double)},
-	{"dotted", u8(Decoration_Style.Dotted)},
-	{"dashed", u8(Decoration_Style.Dashed)},
-	{"wavy", u8(Decoration_Style.Wavy)},
-}
-
 // The synthesized slant of `italic` and a bare `oblique` (CSS: 14deg).
 @(private)
 DEFAULT_OBLIQUE :: 14
@@ -59,7 +50,7 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 	if len(comps) == 1 && comps[0].tok.kind == .Ident {
 		switch comps[0].tok.text {
 		case "caption", "icon", "menu", "message-box", "small-caption", "status-bar":
-			for p in longhands_of("font") do append(out, Prop_Value{p, Global.Initial})
+			for p in SHORTHAND_INFO[.Font].longhands do append(out, Prop_Value{p, Global.Initial})
 			return ""
 		}
 	}
@@ -289,7 +280,7 @@ parse_text_decoration :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> 
 				if err := add_decoration_line(c, &lines, &none, name); err != "" do return err
 				continue
 			}
-			if v, ok := keyword_in(DECORATION_STYLE_OPTIONS, t.text); ok && !have_style {
+			if v, ok := keyword_in(PROP_INFO[.Text_Decoration_Style].options, t.text); ok && !have_style {
 				style, have_style = Keyword(v), true
 				continue
 			}

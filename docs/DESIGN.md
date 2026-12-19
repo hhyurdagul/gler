@@ -213,15 +213,17 @@ Each stage runs only when it is dirty (`UI.dirty`):
   values reach other nodes' styles is the node's subtree restyled
   (`tick_restyles`): an inherited property (`INHERITED`, the list
   `compute_style` copies), `display`, `position`, text decorations,
-  counters and `content`; a child or pseudo-element that takes a property
+  counters and `content` (`PROP_INFO`'s `.Inherited` and `.Reaching`
+  flags, style.odin); a child or pseudo-element that takes a property
   from it with `inherit` (in rules or keyframes, noted by the cascade); a
   node in a `display: none` subtree, or any frame where a whole-tree
   restyle is due. That restyle is not widened by `:has()` or sibling
   selectors (`mark_restyle`). Stylesheets and fonts restyle everything; a
   mounted or added subtree is styled whole.
 - **Layout** runs when content or sizes changed, or when a new style changed
-  something layout reads (`same_layout`, cascade.odin); a hover that only
-  recolors does not relayout. It lays out what changed (Layout:
+  something layout reads (`same_layout`, cascade.odin: the properties
+  whose `PROP_INFO` effect is `.Layout`); a hover that only recolors does
+  not relayout. It lays out what changed (Layout:
   Invalidation): a keystroke in a field lays out the field, not the
   document around it. Text segmentation (grapheme and line-break
   opportunities, `text_breaks`) is cached per text beside the shapes, so

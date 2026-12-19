@@ -1079,7 +1079,7 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 			specified[pv.prop] = &pv.value
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 			if set != nil do prop_incl(set, pv.prop)
-			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && !slice.contains(INHERITED[:], pv.prop) do inherits^ = true
+			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && .Inherited not_in PROP_INFO[pv.prop].flags do inherits^ = true
 		}
 	}
 	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, parent_style)
@@ -1378,7 +1378,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 }
 
 // Whether two styles give children the same style: what they inherit
-// (`INHERITED`, as `compute_style` copies it) and the text decorations they
+// (INHERITED, as `compute_style` copies it) and the text decorations they
 // continue. (A child that takes another property with `inherit` notes it,
 // `Style_Mark.Inherits`.) Bytes are compared (pooled values by their record
 // index), so a difference only in padding counts too, which costs a
@@ -1396,7 +1396,9 @@ same_inherited :: proc(ui: ^UI, a, b: ^Style) -> bool {
 }
 
 // Whether two styles lay out the same: only paint differs (colors, opacity,
-// radii, outlines, cursor, stacking, object-fit, transitions...).
+// radii, outlines, cursor, stacking, object-fit, transitions...). It compares
+// the fields of every property PROP_INFO gives the .Layout effect
+// (tests/style_test.odin: style_prop_table).
 @(private)
 same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 	return a.display == b.display && a.direction == b.direction &&
@@ -1439,8 +1441,9 @@ same_containing_block_role :: proc(ui: ^UI, a, b: ^Style) -> bool {
 }
 
 // Whether two styles that lay out the same also reach as far when painted
-// (culling reads the ink: shadows, outlines, transforms). Pooled values
-// compare by record index (equal indices, equal values).
+// (culling reads the ink: shadows, outlines, transforms): the properties
+// PROP_INFO gives the .Ink effect. Pooled values compare by record index
+// (equal indices, equal values).
 @(private)
 same_ink :: proc(ui: ^UI, a, b: ^Style) -> bool {
 	return a.outline_width == b.outline_width && a.outline_offset == b.outline_offset &&

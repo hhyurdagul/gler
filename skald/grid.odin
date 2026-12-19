@@ -167,20 +167,8 @@ grid_name :: proc(ui: ^UI, s: string) -> u16 {
 
 // --- parsing ----------------------------------------------------------------
 
-@(private)
-GRID_PROPS := [?]string {
-	"grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas",
-	"grid-auto-columns", "grid-auto-rows", "grid-auto-flow",
-	"grid-row", "grid-column", "grid-area", "grid-row-start", "grid-row-end", "grid-column-start", "grid-column-end",
-}
-
-@(private)
-is_grid_prop :: proc(name: string) -> bool {
-	for p in GRID_PROPS do if p == name do return true
-	return false
-}
-
-// Grid properties read raw tokens (line names use brackets).
+// Grid properties (PROP_INFO's and SHORTHAND_INFO's .Grid) read raw tokens
+// (line names use brackets).
 @(private)
 parse_grid :: proc(ui: ^UI, name: string, raw: []css.Token, out: ^[dynamic]Prop_Value) -> string {
 	toks := make([dynamic]css.Token, context.temp_allocator)
