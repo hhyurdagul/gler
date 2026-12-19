@@ -60,9 +60,14 @@ expect #size Large
 expect #actions:not(:open)
 expect #more:focus
 
-# The same menu as a context menu: Shift+F10 opens it at the focused
-# control, `popover` at a point (where a right click would), and an item
-# is chosen by its text.
+# The same menu as a context menu: a right click opens it where it was
+# pressed (the app's Context_Menu event), a press of any button outside
+# closes it; Shift+F10 opens it at the focused control, `popover` at a
+# point, and an item is chosen by its text.
+click --button right #summary
+expect #actions:open
+click --button middle #volume-label
+expect #actions:not(:open)
 focus #name
 key shift+f10
 expect #actions:open

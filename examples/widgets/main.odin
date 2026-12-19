@@ -5,9 +5,9 @@ import sk "../../skald"
 
 // A gallery of Skald's controls on the built-in (UA) look: each tab shows a
 // group of widgets, and the app reacts to their events. The "…" button opens
-// a menu of actions (with a submenu), the "Share" button a popover; Shift+F10
-// (the keyboard's context-menu key) opens the same menu as a context menu at
-// the focused control.
+// a menu of actions (with a submenu), the "Share" button a popover; a right
+// click, the Menu key or Shift+F10 opens the same menu as a context menu
+// (the Context_Menu event says where).
 
 STYLE :: #load("widgets.css", string)
 
@@ -90,8 +90,8 @@ main :: proc() {
 			sk.button("Reset", Msg.Reset, id = "confirm-reset", class = "primary"),
 		}),
 	}))
-	// The actions menu: opened under "…", or at the focused control with
-	// Shift+F10 (where a right click would open a context menu).
+	// The actions menu: opened under "…", or as a context menu where the app
+	// is asked for one (a right click, the Menu key, Shift+F10).
 	sk.mount(ui, sk.menu(id = "actions", label = "Actions", ref = &app.actions, items = {
 		sk.menu_item("Reset…", Msg.Ask_Reset, id = "menu-reset"),
 		sk.menu_item("Save as preset…", Msg.Ask_Save, id = "menu-save"),
@@ -126,17 +126,11 @@ main :: proc() {
 				if ev.node == app.volume do sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
 			case .Submit:
 				if ev.node == app.preset do save_preset(ui, app)
-			case .Key:
-				// Shift+F10: the actions as a context menu, at the bottom left
-				// of the focused control (or the window's top left).
-				if sk.is_key(ev, .F10, {.Shift}) {
-					at := [2]f32{20, 20}
-					if f, ok := sk.focused(ui); ok {
-						r := sk.rect(ui, f)
-						at = {r.x, r.y + r.h}
-					}
-					sk.open_popover_at(ui, app.actions, at)
-				}
+			case .Context_Menu:
+				// The actions as a context menu: where the right button went
+				// down, or from the keyboard at the middle of the focused
+				// control (or of the window).
+				sk.open_popover_at(ui, app.actions, ev.pos)
 			case .Fill:
 				if !sk.valid(ui, ev.node) do continue
 				sk.add(ui, ev.node, sk.text(fmt.tprintf("Row %d", ev.index + 1)))
