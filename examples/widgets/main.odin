@@ -35,24 +35,28 @@ main :: proc() {
 	ui := sk.create({title = "Widgets", size = {520, 420}})
 	sk.add_stylesheet(ui, "widgets.css", STYLE)
 
+	// `ref`s fill in the app's handles as the tree is built; the slider, the
+	// radio group, the name field and the dialogs are named by the text
+	// beside them (`labelled_by`), for assistive technology.
+	app: App
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.tabs({"Controls", "List", "About"}, {
 			sk.col(id = "controls", children = {
 				sk.row(class = "field", children = {
 					sk.text("Volume", id = "volume-label", class = "label"),
-					sk.slider(40, id = "volume"),
-					sk.text("40", id = "volume-value"),
+					sk.slider(40, id = "volume", labelled_by = "volume-label", ref = &app.volume),
+					sk.text("40", id = "volume-value", ref = &app.volume_value),
 				}),
 				sk.row(class = "field", children = {
 					sk.text("Size", id = "size-label", class = "label"),
-					sk.radio_group(SIZES, selected = 1, id = "size"),
+					sk.radio_group(SIZES, selected = 1, id = "size", labelled_by = "size-label", ref = &app.size),
 				}),
 				sk.row(class = "field", children = {
 					sk.text("Name", id = "name-label", class = "label"),
-					sk.input(placeholder = "Your name", id = "name"),
+					sk.input(placeholder = "Your name", id = "name", labelled_by = "name-label", ref = &app.name),
 				}),
-				sk.text("Medium, volume 40", id = "summary"),
-				sk.text("No preset saved", id = "saved"),
+				sk.text("Medium, volume 40", id = "summary", ref = &app.summary),
+				sk.text("No preset saved", id = "saved", ref = &app.saved),
 				sk.row(class = "actions", children = {
 					sk.button("Reset…", Msg.Ask_Reset, id = "reset", tooltip = "Put the volume and size back"),
 					sk.button("Save…", Msg.Ask_Save, id = "save-as", tooltip = "Save these settings as a preset"),
@@ -65,7 +69,7 @@ main :: proc() {
 			}),
 		}, id = "tabs"),
 	}))
-	sk.mount(ui, sk.dialog(id = "confirm", children = {
+	sk.mount(ui, sk.dialog(id = "confirm", labelled_by = "confirm-title", ref = &app.confirm, children = {
 		sk.text("Reset the controls?", id = "confirm-title", class = "title"),
 		sk.text("Volume goes back to 40 and size to Medium."),
 		sk.row(class = "actions", children = {
@@ -74,32 +78,14 @@ main :: proc() {
 		}),
 	}))
 	// Enter in the preset's name saves it, as the Save button does.
-	sk.mount(ui, sk.dialog(id = "save", children = {
+	sk.mount(ui, sk.dialog(id = "save", labelled_by = "save-title", ref = &app.save, children = {
 		sk.text("Save these settings", id = "save-title", class = "title"),
-		sk.input(placeholder = "Preset name", id = "preset", label = "Preset name"),
+		sk.input(placeholder = "Preset name", id = "preset", label = "Preset name", ref = &app.preset),
 		sk.row(class = "actions", children = {
 			sk.button("Cancel", Msg.Cancel_Save, id = "save-cancel"),
 			sk.button("Save", Msg.Save, id = "save-ok", class = "primary"),
 		}),
 	}))
-	// The slider, the radio group, the name field and the dialogs are named by the text
-	// beside them, for assistive technology.
-	sk.set_labelled_by(ui, sk.find(ui, "volume"), sk.find(ui, "volume-label"))
-	sk.set_labelled_by(ui, sk.find(ui, "size"), sk.find(ui, "size-label"))
-	sk.set_labelled_by(ui, sk.find(ui, "name"), sk.find(ui, "name-label"))
-	sk.set_labelled_by(ui, sk.find(ui, "confirm"), sk.find(ui, "confirm-title"))
-	sk.set_labelled_by(ui, sk.find(ui, "save"), sk.find(ui, "save-title"))
-	app := App {
-		volume       = sk.find(ui, "volume"),
-		volume_value = sk.find(ui, "volume-value"),
-		size         = sk.find(ui, "size"),
-		name         = sk.find(ui, "name"),
-		summary      = sk.find(ui, "summary"),
-		saved        = sk.find(ui, "saved"),
-		confirm      = sk.find(ui, "confirm"),
-		save         = sk.find(ui, "save"),
-		preset       = sk.find(ui, "preset"),
-	}
 	sk.loop(ui, app, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 		for ev in events {
 			#partial switch ev.kind {

@@ -335,9 +335,44 @@ been run.
   and node keys (`#id/button[0]`) stay unambiguous; another id panics, as a
   duplicate does. Constructors of one kind take the same
   trailing parameters in the same order (`id`, `class`, `disabled`,
-  `tooltip`, `label`, where they apply); the ones that report an action
-  take the content first and the enum value second (`button(text, msg)`,
-  `clickable(desc, msg)`).
+  `tooltip`, `label`, `labelled_by`, `ref`, where they apply); the ones
+  that report an action take the content first and the enum value second
+  (`button(text, msg)`, `clickable(desc, msg)`). Whatever the node API sets
+  on a node a constructor takes too: `label` names a button, link,
+  checkbox, toggle, col, row, dialog or list for assistive technology,
+  `labelled_by` (an id) names a control by another node's text as
+  `set_labelled_by` does, resolved once the whole Desc is built (so it may
+  name a node built after it, in the same `mount`, or one already in the
+  UI; an id that names nothing panics, as a duplicate id does), and
+  `clickable` takes `disabled` and `tooltip`. `ref: ^Node` is where
+  `mount`, `add` and `insert_*` store the handle of the node they build
+  from that Desc, so an app gets its handles while it describes the tree
+  (`sk.text("0", ref = &app.count)`), with no `find` by id afterwards.
+- **Tree changes** (`node.odin`): `mount`/`add` build a Desc last,
+  `insert_at(parent, index, desc)` and `insert_before(sibling, desc)` in
+  place; `remove`, `clear_children` (every child, as `remove` does each:
+  focus inside blurs, events about them are dropped; the title bar and a
+  shown tooltip stay) and `replace_children(node, descs)`.
+  `move_node(node, parent, index = -1)` reorders a node or takes it to
+  another parent, its handle and state intact: focus stays on it while
+  `:focus-within` moves from its old ancestors to the new ones, the
+  pointer's `:hover`/`:active` chain is rebuilt from the node up, a
+  selection in a paragraph whose spans it changes ends, and the subtree is
+  restyled and laid out again (its parents' :nth-child, :empty and the
+  like too). Positions count the app's children only: a generated
+  `::before` box stays first and `::after` last. Walking:
+  `children`, `child_count`, `first_child`, `last_child`, `next_sibling`,
+  `prev_sibling`, `parent`. Classes: `set_class`, `toggle_class`,
+  `set_classes` (replaces them; restyles what the classes that came or
+  went reach). Content: `set_text`, `set_placeholder`, `set_options`
+  (a dropdown's, a radio group's or tabs' options; a group keeps the items
+  that stay and the focus on one, an open dropdown closes, no Change
+  event), `set_action` (a button's, link's or clickable box's, or a
+  clickable list's rows'; a col or row without one becomes clickable).
+  Nodes Skald builds and places (radios, tabs, a list's rows, popups, the
+  title bar) are not the app's to move or insert beside, and a node whose
+  children Skald builds (a dropdown, a group, a list) takes none from the
+  app: those assert.
 - **Memory of results**: results an app keeps or frees itself (snapshots,
   screenshots, `render`, `explain`, `check_usability`) default to
   `context.allocator` and take an `allocator`; views for the handler at

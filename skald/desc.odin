@@ -25,6 +25,7 @@ Desc :: struct {
 	placeholder: string,
 	tooltip:     string, // shown when the pointer rests on it
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
+	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
 	disabled:    bool,
 	checked:     bool, // checkboxes and toggles
 	options:     []string, // dropdowns
@@ -36,7 +37,20 @@ Desc :: struct {
 	row_height:  f32,      // lists: every row's height in px
 	action:      Action,
 	children:    []Desc,
+	ref:         ^Node, // `mount`, `add` and `insert_*` store the built node's handle here
 }
+
+// Every constructor takes `ref`: a place for the handle of the node it
+// becomes, filled in by `mount`, `add` or `insert_*` as they build it. An
+// app gets its handles while it describes the tree, with no `find` by id
+// after it (an id is then only for CSS and agents):
+//
+//	app: App
+//	sk.mount(ui, sk.col(children = {
+//		sk.text("0", ref = &app.count),
+//		sk.button("+", Msg.Inc, ref = &app.inc),
+//	}))
+//	sk.loop(ui, app, handle) // the handles go with the copy
 
 // A slice a Desc holds until it is mounted: a copy in temp memory.
 @(private)
@@ -44,16 +58,19 @@ desc_slice :: proc(items: []$T) -> []T {
 	return clone_slice(items, context.temp_allocator)
 }
 
-col :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children)}
+// A column of `children`. `label` names it for assistive technology (a
+// group's name; a clickable one's, see `clickable`).
+col :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, ref = ref}
 }
 
-row :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children)}
+// A row of `children`; as `col`.
+row :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, ref = ref}
 }
 
-text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
-	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip}
+text :: proc(text: string, id := "", class := "", tooltip := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip, ref = ref}
 }
 
 // A paragraph of spans: a text node whose text is its spans' (`span`,
@@ -61,27 +78,30 @@ text :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
 // across them, on one baseline), each span in its own style.
 //
 //	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "") -> Desc {
-	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children)}
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), ref = ref}
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own
 // style: CSS selects it as `span`, its id and classes.
-span :: proc(text: string, id := "", class := "", tooltip := "") -> Desc {
-	return Desc{kind = .Span, id = id, class = class, text = text, tooltip = tooltip}
+span :: proc(text: string, id := "", class := "", tooltip := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Span, id = id, class = class, text = text, tooltip = tooltip, ref = ref}
 }
 
 // A span that reports `on_click` (an enum value, as for `button`, with the
 // integer `data` readable as `ev.action.data`) when clicked, or when Enter
 // is pressed while it has focus. It is a tab stop, matches :hover, :active
-// and :focus-visible, and is a link to assistive technology.
-link :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
-	return Desc{kind = .Link, id = id, class = class, text = text, disabled = disabled, tooltip = tooltip, action = make_action(on_click, data)}
+// and :focus-visible, and is a link to assistive technology, named `label`,
+// else by its text.
+link :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "", label := "", ref: ^Node = nil) -> Desc where intrinsics.type_is_enum(T) {
+	return Desc{kind = .Link, id = id, class = class, text = text, disabled = disabled, tooltip = tooltip, label = label, action = make_action(on_click, data), ref = ref}
 }
 
 // A button that reports `on_click` (any enum value) when clicked, with the
-// integer `data` (an index, say) readable as `ev.action.data`.
-button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "") -> Desc where intrinsics.type_is_enum(T) {
+// integer `data` (an index, say) readable as `ev.action.data`. `label`
+// names it for assistive technology when its text does not (an icon's
+// glyph, "×").
+button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc where intrinsics.type_is_enum(T) {
 	return Desc {
 		kind = .Button,
 		id = id,
@@ -89,7 +109,10 @@ button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", dis
 		text = text,
 		disabled = disabled,
 		tooltip = tooltip,
+		label = label,
+		labelled_by = labelled_by,
 		action = make_action(on_click, data),
+		ref = ref,
 	}
 }
 
@@ -100,17 +123,20 @@ button :: proc(text: string, on_click: $T, data := 0, id := "", class := "", dis
 // :focus-visible, shows the pointer cursor (unless CSS sets `cursor`), and is
 // a button to assistive technology, named `label`, else by its shown
 // descendants' text. A control inside it (a button, an input, ...) keeps its
-// own clicks; `set_disabled` stops it.
+// own clicks; `disabled` (or `set_disabled`) stops it. `tooltip` and
+// `label`, when given, replace the box's own.
 //
 // For a `list`, every row it builds is clickable: the event's node is the
 // row and `ev.action.data` is the row's index (`data` is not used).
 //
 //	sk.clickable(sk.row(class = "track", children = {sk.text("Song"), sk.text("3:12")}), Msg.Play, data = 3)
 //	sk.clickable(sk.list(2000, 56, id = "songs"), Msg.Play) // ev.action.data: the row
-clickable :: proc(desc: Desc, on_click: $T, data := 0, label := "", loc := #caller_location) -> Desc where intrinsics.type_is_enum(T) {
+clickable :: proc(desc: Desc, on_click: $T, data := 0, disabled := false, tooltip := "", label := "", loc := #caller_location) -> Desc where intrinsics.type_is_enum(T) {
 	assert(desc.kind == .Col || desc.kind == .Row || desc.kind == .List, "skald: clickable takes a col, a row or a list", loc)
 	d := desc
 	d.action = make_action(on_click, data)
+	if disabled do d.disabled = true
+	if tooltip != "" do d.tooltip = tooltip
 	if label != "" do d.label = label
 	return d
 }
@@ -124,46 +150,49 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 
 // A single-line text field. The app reads its value with `get_text` and hears
 // about edits through Change and Submit events (Enter) carrying the node.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label}
+// A field needs a name for assistive technology: `label`, or `labelled_by`
+// the id of the text that shows one.
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
-textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label}
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
-// A checkbox with its label. A click or Space flips it and reports a Change
-// event; read it with `checked`.
-checkbox :: proc(label: string, checked := false, id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Checkbox, id = id, class = class, text = label, checked = checked, disabled = disabled, tooltip = tooltip}
+// A checkbox with its text beside it, which names it unless `label` or
+// `labelled_by` does. A click or Space flips it and reports a Change event;
+// read it with `checked`.
+checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
-// An on/off switch with its label; behaves like a checkbox.
-toggle :: proc(label: string, on := false, id := "", class := "", disabled := false, tooltip := "") -> Desc {
-	return Desc{kind = .Toggle, id = id, class = class, text = label, checked = on, disabled = disabled, tooltip = tooltip}
+// An on/off switch with its text; behaves like a checkbox.
+toggle :: proc(text: string, on := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A dropdown (a select) over `options`, showing option `selected`. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
-dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label}
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from
 // `min` (0: any value). Dragging it or arrow keys report Change events; read
 // it with `slider_value`.
-slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label}
+slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A column of radios, one per option, with option `selected` checked (-1:
 // none yet). Choosing another reports a Change event on the group; read it
 // with `selected_index` or `get_text`. `label` names the group for assistive
 // technology.
-radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label}
+radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // Tabs: a tab per label over `panels`, panel k showing while tab k is
@@ -171,29 +200,31 @@ radio_group :: proc(options: []string, selected := 0, id := "", class := "", dis
 // content itself). Choosing another tab reports a Change event on the
 // tabs node; read it with `selected_index` or `get_text`. `label` names the
 // tab list for assistive technology; `disabled` stops the user choosing.
-tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Tabs, id = id, class = class, options = desc_slice(labels), selected = selected, children = desc_slice(panels), disabled = disabled, tooltip = tooltip, label = label}
+tabs :: proc(labels: []string, panels: []Desc = nil, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Tabs, id = id, class = class, options = desc_slice(labels), selected = selected, children = desc_slice(panels), disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A modal dialog: hidden until `open_dialog`, then centered over the
 // window, which it makes inert until `close_dialog` or Escape (a Close
-// event).
-dialog :: proc(id := "", class := "", children: []Desc = nil) -> Desc {
-	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children)}
+// event). `label` names it for assistive technology, or `labelled_by` its
+// heading's id.
+dialog :: proc(id := "", class := "", children: []Desc = nil, label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Dialog, id = id, class = class, children = desc_slice(children), label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // A virtual list of `count` rows, each `row_height` px tall, that holds
 // nodes only for the rows in view: each row that comes into view is an
 // empty `row` announced with a Fill event (`ev.node`, `ev.index`); add its
 // content then. Style it as a scroll container (it is `overflow: auto`).
-// `clickable(list(...), msg)` makes the rows clickable.
-list :: proc(count: int, row_height: f32, id := "", class := "") -> Desc {
-	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height}
+// `clickable(list(...), msg)` makes the rows clickable. `label` names it
+// for assistive technology.
+list :: proc(count: int, row_height: f32, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file
 // (loaded once). Its natural size is its pixel size; set `width` or
 // `height` in CSS to scale it (the other follows the aspect ratio).
-image :: proc(src: string, id := "", class := "", tooltip := "", label := "") -> Desc {
-	return Desc{kind = .Image, id = id, class = class, text = src, tooltip = tooltip, label = label}
+image :: proc(src: string, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Image, id = id, class = class, text = src, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }

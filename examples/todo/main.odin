@@ -33,26 +33,19 @@ main :: proc() {
 	ui := sk.create({title = "Todo", size = {420, 480}})
 	sk.add_stylesheet(ui, "todo.css", STYLE)
 
+	app := App{ui = ui}
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.text("Todo", id = "title"),
 		sk.row(id = "new", children = {
-			sk.input(id = "entry", placeholder = "What needs doing?", label = "New todo"),
-			sk.button("Add", Msg.Add, id = "add", disabled = true),
+			sk.input(id = "entry", placeholder = "What needs doing?", label = "New todo", ref = &app.entry),
+			sk.button("Add", Msg.Add, id = "add", disabled = true, ref = &app.add),
 		}),
-		sk.col(id = "items"),
+		sk.col(id = "items", ref = &app.items),
 		sk.row(id = "footer", children = {
-			sk.text("0 items", id = "count"),
-			sk.dropdown(FILTERS, id = "filter", label = "Show"),
+			sk.text("0 items", id = "count", ref = &app.count),
+			sk.dropdown(FILTERS, id = "filter", label = "Show", ref = &app.filter),
 		}),
 	}))
-	app := App {
-		ui     = ui,
-		entry  = sk.find(ui, "entry"),
-		add    = sk.find(ui, "add"),
-		items  = sk.find(ui, "items"),
-		count  = sk.find(ui, "count"),
-		filter = sk.find(ui, "filter"),
-	}
 	sk.focus(ui, app.entry)
 	sk.loop(ui, app, handle)
 }
@@ -92,7 +85,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 		case .Close, .Fill: // no dialogs or lists here
 		}
 	}
-	n := len(sk.children(ui, app.items))
+	n := sk.child_count(ui, app.items)
 	sk.set_text(ui, app.count, fmt.tprintf("%d item%s", n, "" if n == 1 else "s"))
 }
 
@@ -100,15 +93,14 @@ add_item :: proc(app: ^App) {
 	text := strings.trim_space(sk.get_text(app.ui, app.entry))
 	if text == "" do return
 	app.next_id += 1
-	row := sk.add(app.ui, app.items, sk.row(id = fmt.tprintf("item-%d", app.next_id), class = "item", children = {
-		sk.checkbox("", class = "done"),
-		sk.text(text, class = "label"),
-		sk.button("×", Msg.Remove, class = "remove"),
-	}))
 	// Names for assistive technology: the checkbox's is the item's text.
-	kids := sk.children(app.ui, row)
-	sk.set_labelled_by(app.ui, kids[0], kids[1])
-	sk.set_label(app.ui, kids[2], fmt.tprintf("Remove %s", text))
+	id := fmt.tprintf("item-%d", app.next_id)
+	label := fmt.tprintf("%s-label", id)
+	sk.add(app.ui, app.items, sk.row(id = id, class = "item", children = {
+		sk.checkbox("", class = "done", labelled_by = label),
+		sk.text(text, id = label, class = "label"),
+		sk.button("×", Msg.Remove, class = "remove", label = fmt.tprintf("Remove %s", text)),
+	}))
 	sk.set_text(app.ui, app.entry, "")
 	sk.set_disabled(app.ui, app.add, true)
 	sk.focus(app.ui, app.entry) // clicking Add moved focus to the button

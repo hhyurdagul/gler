@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:strings"
 import css "css"
@@ -158,14 +159,32 @@ try_find :: proc(ui: ^UI, id: string) -> (Node, bool) {
 }
 
 // Builds `desc` as the last child of the window.
-mount :: proc(ui: ^UI, desc: Desc) -> Node {
-	return handle(ui, build(ui, ui.root, desc))
+mount :: proc(ui: ^UI, desc: Desc, loc := #caller_location) -> Node {
+	return handle(ui, build_desc(ui, ui.root, desc, 0, loc))
 }
 
 // Builds `desc` as the last child of `parent`.
 add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node {
 	p := index_of(ui, parent, loc)
-	return handle(ui, build(ui, p, desc))
+	return handle(ui, build_desc(ui, p, desc, 0, loc))
+}
+
+// Builds `desc` as child `index` of `parent`: before the child now at that
+// position (0: first), or last when `index` is the child count or more.
+insert_at :: proc(ui: ^UI, parent: Node, index: int, desc: Desc, loc := #caller_location) -> Node {
+	p := index_of(ui, parent, loc)
+	assert(index >= 0, "skald: insert_at needs an index of 0 or more", loc)
+	assert(holds_app_children(ui, p), "skald: insert_at: Skald builds this node's children", loc)
+	return handle(ui, build_desc(ui, p, desc, nth_child(ui, p, index), loc))
+}
+
+// Builds `desc` as the sibling right before `sibling`.
+insert_before :: proc(ui: ^UI, sibling: Node, desc: Desc, loc := #caller_location) -> Node {
+	s := index_of(ui, sibling, loc)
+	p := ui.nodes[s].parent
+	assert(p != 0, "skald: insert_before: the root has no siblings", loc)
+	assert(holds_app_children(ui, p) && !skald_built(ui, s), "skald: insert_before: Skald builds this node's siblings", loc)
+	return handle(ui, build_desc(ui, p, desc, s, loc))
 }
 
 // Removes `node` and its whole subtree. Handles to them become stale.
@@ -173,6 +192,151 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(i != ui.root, "skald: cannot remove the root", loc)
 	remove_node(ui, i)
+}
+
+// Removes every child of `node` with its subtree, as `remove` does each
+// (focus inside them goes, events about them are dropped). The window's
+// title bar and a shown tooltip stay: Skald owns them. Asserts on a node
+// whose children Skald builds (a dropdown, a radio group, tabs, a list).
+clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(holds_app_children(ui, i), "skald: clear_children: Skald builds this node's children", loc)
+	c := ui.nodes[i].first_child
+	if c == 0 do return
+	for c != 0 {
+		next := ui.nodes[c].next_sibling
+		if !skald_built(ui, c) do drop_subtree(ui, c)
+		c = next
+	}
+	restyle_children(ui, i)
+	ui.dirty += {.Paint}
+}
+
+// Replaces the children of `node` with `children`, built in order: what
+// `clear_children` and an `add` of each do.
+replace_children :: proc(ui: ^UI, node: Node, children: []Desc, loc := #caller_location) {
+	clear_children(ui, node, loc)
+	i := node.index
+	for d in children do build_desc(ui, i, d, 0, loc)
+}
+
+// Moves `node` with its subtree to be child `index` of `parent` (-1, or the
+// child count or more: last), reordering it among its siblings or taking it
+// to another parent. Its handle, and its descendants', stay valid, and
+// everything it holds stays with it: focus (`:focus-within` follows it to
+// its new ancestors), the pointer's `:hover` and `:active`, its text
+// selection, scroll offsets and state. It is styled and laid out again where
+// it lands. Asserts when `parent` is in `node`'s subtree, and on nodes Skald
+// builds and places itself (radios, tabs, a list's rows, popups).
+move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	p := index_of(ui, parent, loc)
+	assert(i != ui.root, "skald: cannot move the root", loc)
+	assert(!is_ancestor_or_self(ui, i, p), "skald: move_node: cannot move a node into its own subtree", loc)
+	assert(!skald_built(ui, i) && holds_app_children(ui, p), "skald: move_node: Skald builds and places this node", loc)
+	if is_span(ui.nodes[i].kind) do assert(ui.nodes[p].kind == .Text, "skald: a span or link goes in a text node (para)", loc)
+	old := ui.nodes[i].parent
+	if old == p {
+		// It is there already: last, or at `index`.
+		at, from_end := int(child_position(ui, i, false)) - 1, int(child_position(ui, i, true)) - 1
+		if (index < 0 || index >= at + from_end) ? from_end == 0 : at == index do return
+	}
+	// A paragraph's text is its spans': a selection in it is in offsets of
+	// that text.
+	if ui.selected != 0 && is_span(ui.nodes[i].kind) && (old == ui.selected || p == ui.selected) do clear_text_selection(ui)
+	focus_inside := ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused)
+	if focus_inside do for a := old; a != 0; a = ui.nodes[a].parent do restyle_state(ui, a, {.Focus_Within})
+	mark_layout(ui, old)
+	detach(ui, i)
+	link_child(ui, p, i, nth_child(ui, p, index) if index >= 0 else 0)
+	mark_layout(ui, p)
+	mark_layout_subtree(ui, i) // what it inherits and is laid out in changed
+	mark_restyle(ui, i)
+	restyle_children(ui, old)
+	if p != old do restyle_children(ui, p)
+	if focus_inside do for a := p; a != 0; a = ui.nodes[a].parent do restyle_state(ui, a, {.Focus_Within})
+	// :hover and :active hold the chain from their node up: it is the new
+	// ancestors' now.
+	for chain, k in ui.state_chains {
+		if len(chain) > 0 && is_ancestor_or_self(ui, i, chain[0]) do set_state_chain(ui, .Hover if k == 0 else .Active, chain[0])
+	}
+	ui.dirty += {.Paint}
+}
+
+// How many children `node` has (generated ::before and ::after boxes are
+// not children).
+child_count :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
+	i := index_of(ui, node, loc)
+	n := 0
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do n += 1
+	return n
+}
+
+// The first child of `node`; false when it has none.
+first_child :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
+	c := ui.nodes[index_of(ui, node, loc)].first_child
+	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].next_sibling
+	return handle(ui, c), c != 0
+}
+
+// The last child of `node`; false when it has none.
+last_child :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
+	c := last_app_child(ui, index_of(ui, node, loc))
+	return handle(ui, c), c != 0
+}
+
+// The sibling after `node`; false when it is the last child (or the root).
+next_sibling :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
+	c := ui.nodes[index_of(ui, node, loc)].next_sibling
+	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].next_sibling
+	return handle(ui, c), c != 0
+}
+
+// The sibling before `node`; false when it is the first child (or the root).
+prev_sibling :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (Node, bool) {
+	c := ui.nodes[index_of(ui, node, loc)].prev_sibling
+	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].prev_sibling
+	return handle(ui, c), c != 0
+}
+
+// Child `index` of node `p` (generated boxes do not count), 0 past the last.
+@(private)
+nth_child :: proc(ui: ^UI, p: u32, index: int) -> u32 {
+	k := 0
+	for c := ui.nodes[p].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue
+		if k == index do return c
+		k += 1
+	}
+	return 0
+}
+
+// Node `p`'s last child that is not generated, 0 for none.
+@(private)
+last_app_child :: proc(ui: ^UI, p: u32) -> u32 {
+	c := ui.nodes[p].last_child
+	for c != 0 && is_generated(ui, c) do c = ui.nodes[c].prev_sibling
+	return c
+}
+
+// Whether the app places node `i`'s children (Skald builds a dropdown's
+// popup, a group's radios or tabs, a list's rows).
+@(private)
+holds_app_children :: proc(ui: ^UI, i: u32) -> bool {
+	#partial switch ui.nodes[i].kind {
+	case .Dropdown, .Radio_Group, .Tabs, .Tab_List, .List, .Option, .Tooltip: return false
+	}
+	return !is_generated(ui, i)
+}
+
+// Whether Skald built node `i` and keeps it where it is: a group's items, a
+// list's row, a popup, the title bar, the tooltip, generated content.
+@(private)
+skald_built :: proc(ui: ^UI, i: u32) -> bool {
+	#partial switch ui.nodes[i].kind {
+	case .Radio, .Tab, .Tab_List, .Tab_Panel, .Option, .Tooltip: return true
+	}
+	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == ui.titlebar
 }
 
 // Detaches node `i` and frees its subtree, restyling what its going changes.
@@ -444,6 +608,138 @@ set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_l
 	if ui.generated.attrs && ui.has_generated do ui.dirty += {.Nodes, .Paint} // content: attr(class) reads it
 }
 
+// Adds `class` when the node lacks it, else removes it; returns whether
+// the node has it now.
+toggle_class :: proc(ui: ^UI, node: Node, class: string, loc := #caller_location) -> bool {
+	on := !has_class(ui, node, class, loc)
+	set_class(ui, node, class, on, loc)
+	return on
+}
+
+// Replaces the node's classes with `classes` (space-separated, as a
+// constructor's `class`). Only what the classes that came or went can
+// change is restyled.
+set_classes :: proc(ui: ^UI, node: Node, classes: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	fields := strings.fields(classes, context.temp_allocator)
+	old := ui.nodes[i].classes
+	if len(fields) == len(old) {
+		same := true
+		for f, k in fields do same &&= f == old[k]
+		if same do return
+	}
+	contains :: proc(list: []string, s: string) -> bool {
+		for c in list do if c == s do return true
+		return false
+	}
+	for c in old do if !contains(fields, c) do restyle_class(ui, i, c)
+	for f in fields do if !contains(old, f) do restyle_class(ui, i, f)
+	next := make([]string, len(fields), ui.allocator) // before the old ones go: `classes` may be a slice of one
+	for f, k in fields do next[k] = clone(f, ui.allocator)
+	for c in old do delete(c, ui.allocator)
+	delete(old, ui.allocator)
+	ui.nodes[i].classes = next
+	if ui.generated.attrs && ui.has_generated do ui.dirty += {.Nodes, .Paint} // content: attr(class) reads it
+}
+
+// Sets a text field's placeholder ("" for none): the hint shown while it is
+// empty, its accessible name when it has no label.
+set_placeholder :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_field(ui.nodes[i].kind), "skald: set_placeholder takes an input or a textarea", loc)
+	if ui.nodes[i].placeholder == text do return
+	had := ui.nodes[i].placeholder != ""
+	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
+	delete(ui.nodes[i].placeholder, ui.allocator)
+	ui.nodes[i].placeholder = next
+	if had != (next != "") do restyle_state(ui, i, {.Placeholder_Shown})
+	ui.dirty += {.Paint}
+	if ui.has_generated do ui.dirty += {.Nodes} // content: attr(placeholder) reads it
+}
+
+// Makes a button, link or clickable col or row (or a clickable list's rows)
+// report `on_click` with `data`, as if built with them. A col or row
+// without an action becomes clickable.
+set_action :: proc(ui: ^UI, node: Node, on_click: $T, data := 0, loc := #caller_location) where intrinsics.type_is_enum(T) {
+	i := index_of(ui, node, loc)
+	kind := ui.nodes[i].kind
+	assert(kind == .Button || kind == .Link || kind == .Col || kind == .Row || kind == .List, "skald: set_action takes a button, a link, a col, a row or a list", loc)
+	action := make_action(on_click, data)
+	if kind == .List {
+		if st, ok := &ui.lists[i]; ok do st.action = action
+		// The rows built already report it, each with its index.
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if .List_Row not_in ui.nodes[c].flags do continue
+			was_clickable := ui.nodes[c].action.type != nil
+			ui.nodes[c].action = action
+			ui.nodes[c].action.data = int(ui.nodes[c].row_index)
+			if !was_clickable do restyle_state(ui, c, {.Enabled})
+		}
+		ui.dirty += {.Paint}
+		return
+	}
+	was_clickable := ui.nodes[i].action.type != nil
+	ui.nodes[i].action = action
+	// A col or row that becomes clickable is a control now (:enabled, a
+	// button to assistive technology, the pointer cursor).
+	if !was_clickable do restyle_state(ui, i, {.Enabled})
+	ui.dirty += {.Paint}
+}
+
+// Replaces the options of a dropdown, a radio group or tabs and makes
+// option `selected` current (clamped to the options; -1 leaves a radio
+// group with none chosen). No Change event: the app did it. An open
+// dropdown closes. A group keeps the radios or tabs it has as far as the
+// new options go (focus on one stays) and builds or removes the rest; tabs
+// with panels keep them, so they take as many labels as they have panels.
+set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	kind := ui.nodes[i].kind
+	assert(kind == .Dropdown || is_choice_group(kind), "skald: set_options takes a dropdown, a radio group or tabs", loc)
+	if kind == .Tabs {
+		panels := 0
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if ui.nodes[c].kind == .Tab_Panel do panels += 1
+		fmt.assertf(panels == 0 || panels == len(options), "skald: tabs need one label per panel (%d labels, %d panels)", len(options), panels, loc = loc)
+	}
+	if i == ui.open_dropdown do close_dropdown(ui)
+	next := make([]string, len(options), ui.allocator) // before the old ones go: `options` may hold them
+	for o, k in options do next[k] = clone(o, ui.allocator)
+	for o in ui.nodes[i].options do delete(o, ui.allocator)
+	delete(ui.nodes[i].options, ui.allocator)
+	ui.nodes[i].options = next
+	lowest := -1 if kind == .Radio_Group else 0
+	if is_choice_group(kind) {
+		items := items_parent(ui, i)
+		item_kind := Kind.Radio if kind == .Radio_Group else .Tab
+		disabled := .Disabled in ui.nodes[i].flags
+		k := 0
+		for c := ui.nodes[items].first_child; c != 0; {
+			after := ui.nodes[c].next_sibling
+			if ui.nodes[c].kind == item_kind {
+				if k < len(next) {
+					set_text(ui, handle(ui, c), next[k])
+				} else {
+					drop_subtree(ui, c)
+				}
+				k += 1
+			}
+			c = after
+		}
+		for ; k < len(next); k += 1 do build(ui, items, Desc{kind = item_kind, text = next[k], disabled = disabled})
+		restyle_children(ui, items)
+	}
+	if len(next) == 0 {
+		// Nothing to choose: as built without options.
+		ui.nodes[i].selected = i32(lowest)
+		if ui.nodes[i].text != "" do set_text(ui, node, "")
+	} else if is_choice_group(kind) {
+		set_choice(ui, i, clamp(selected, lowest, len(next) - 1)) // the chosen item's flag, the group's text
+	} else {
+		set_option(ui, i, clamp(selected, 0, len(next) - 1))
+	}
+	ui.dirty += {.Paint}
+}
+
 // Border box of `node` in window coordinates, as of the last `update`.
 rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 	return ui.nodes[index_of(ui, node, loc)].rect
@@ -521,8 +817,31 @@ valid_id :: proc(id: string) -> bool {
 	return true
 }
 
+// Builds `desc` for the app (mount, add, insert_*): the node goes before
+// `before` (0: last), and `labelled_by` ids are resolved once the whole
+// subtree is built, so a control can name a label built after it.
 @(private)
-build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
+build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
+	i := build(ui, parent, desc, before)
+	for r in ui.label_refs {
+		l, ok := ui.ids[r.id]
+		if !ok do fmt.panicf("skald: labelled_by %q: no node has that id", r.id, loc = loc)
+		ui.nodes[r.node].labelled_by = handle(ui, l)
+	}
+	clear(&ui.label_refs)
+	return i
+}
+
+// A node built with `labelled_by`, named by the node with id `id`: resolved
+// once its subtree is built (build_desc).
+@(private)
+Label_Ref :: struct {
+	node: u32,
+	id:   string, // the Desc's: valid while it is being built
+}
+
+@(private)
+build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
 		if parent == ui.selected do clear_text_selection(ui) // its offsets are in the paragraph's text
@@ -544,6 +863,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	ui.nodes[i].placeholder = clone(desc.placeholder, ui.allocator)
 	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
 	ui.nodes[i].label = clone(desc.label, ui.allocator)
+	if desc.labelled_by != "" {
+		if ui.label_refs == nil do ui.label_refs = make([dynamic]Label_Ref, ui.allocator)
+		append(&ui.label_refs, Label_Ref{i, desc.labelled_by})
+	}
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	if desc.kind != .List do ui.nodes[i].action = desc.action // a list's belongs to its rows
@@ -569,7 +892,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
 	if desc.kind == .List do ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1), action = desc.action}
-	append_child(ui, parent, i)
+	link_child(ui, parent, i, before)
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
 	case .Tabs:        build_tabs(ui, i, desc)
@@ -580,7 +903,29 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc) -> u32 {
 	// parent is no longer :empty.
 	restyle_children(ui, parent)
 	mark_layout(ui, i)
+	if desc.ref != nil do desc.ref^ = handle(ui, i)
 	return i
+}
+
+// Links `child` into `parent` right before `before`, or last (append_child)
+// when `before` is 0.
+@(private)
+link_child :: proc(ui: ^UI, parent, child, before: u32) {
+	if before == 0 {
+		append_child(ui, parent, child)
+		return
+	}
+	ui.tree_gen += 1
+	prev := ui.nodes[before].prev_sibling
+	ui.nodes[child].parent = parent
+	ui.nodes[child].prev_sibling = prev
+	ui.nodes[child].next_sibling = before
+	ui.nodes[before].prev_sibling = child
+	if prev != 0 {
+		ui.nodes[prev].next_sibling = child
+	} else {
+		ui.nodes[parent].first_child = child
+	}
 }
 
 // Links `child` as the last child of `parent`, before a generated ::after

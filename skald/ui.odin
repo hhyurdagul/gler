@@ -155,6 +155,7 @@ UI :: struct {
 	app:            rawptr, // `loop`'s copy of the app value
 	app_size:       int,
 	app_handle:     App_Handler,
+	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
 	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
 	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
@@ -364,6 +365,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.modals)
 	delete(ui.lists)
 	delete(ui.timers)
+	delete(ui.label_refs)
 	delete(ui.config.title)
 	delete(ui.config.control)
 	delete(ui.config.commands)

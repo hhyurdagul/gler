@@ -519,7 +519,7 @@ open_view :: proc(app: ^App, album, list: int) {
 refresh_search :: proc(app: ^App) {
 	ui := app.ui
 	query := strings.to_lower(strings.trim_space(sk.get_text(ui, app.search)), context.temp_allocator)
-	for n in sk.children(ui, app.search_body) do sk.remove(ui, n)
+	sk.clear_children(ui, app.search_body)
 	clear(&app.found)
 	sk.scroll_to(ui, app.pages[.Search], {0, 0})
 	if query == "" {
