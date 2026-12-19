@@ -3,7 +3,8 @@ package skald
 import "base:intrinsics"
 
 // Timers on the UI clock (clock.odin): each firing is an Action event
-// carrying the timer's enum value and its `Timer` (`ev.timer`), with no node
+// carrying the timer's enum value, its integer `data` (`ev.action.data`, as
+// a button's) and its `Timer` (`ev.timer`), with no node
 // (`ev.node` is the zero Node), handed to the app like a button's. `update` fires the ones that
 // are due, so `wait` wakes for them, the browser's frame loop fires them,
 // and on a paused clock (no window: run FILE, tests) they fire only when the
@@ -24,17 +25,27 @@ Running_Timer :: struct {
 }
 
 // Reports `on_tick` every `interval_ms` ms of UI clock time (> 0), until
-// `stop_timer`.
-every :: proc(ui: ^UI, interval_ms: int, on_tick: $T, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
+// `stop_timer`, with `data` as `ev.action.data` (which of several things
+// the timer is for: one enum value serves them all).
+every :: proc(ui: ^UI, interval_ms: int, on_tick: $T, data := 0, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
 	assert(interval_ms > 0, "skald: every needs an interval above 0 ms", loc)
-	return start_timer(ui, i64(interval_ms), i64(interval_ms), make_action(on_tick))
+	return start_timer(ui, i64(interval_ms), i64(interval_ms), make_action(on_tick, data))
 }
 
 // Reports `on_fire` once, `delay_ms` ms of UI clock time from now (0: at
-// the next `update`). `stop_timer` cancels it.
-after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
+// the next `update`), with `data` as `ev.action.data`. `stop_timer` cancels
+// it.
+after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, data := 0, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
 	assert(delay_ms >= 0, "skald: after needs a delay of 0 ms or more", loc)
-	return start_timer(ui, i64(delay_ms), 0, make_action(on_fire))
+	return start_timer(ui, i64(delay_ms), 0, make_action(on_fire, data))
+}
+
+// Whether timer `t` will fire again: started and not stopped, and for an
+// `after` not fired yet. False for 0.
+timer_active :: proc(ui: ^UI, t: Timer) -> bool {
+	if t == 0 do return false
+	for r in ui.timers do if r.id == t do return true
+	return false
 }
 
 // Stops a timer: it fires no more, and a firing already made but not yet

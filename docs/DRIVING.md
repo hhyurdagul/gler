@@ -434,9 +434,11 @@ rows it fills. (To assistive technology the row stays a list item.)
 
 `sk.every(ui, interval_ms, msg)` and `sk.after(ui, delay_ms, msg)` start a
 repeating or one-shot timer on the UI clock (see Time); `sk.stop_timer(ui,
-timer)` stops it (0, or a finished timer, is fine). Each firing reaches the
-app as an Action event carrying `msg` and the timer (`ev.timer`), with
-`ev.node` the zero Node. Stopping a timer also cancels its firing that is
+timer)` stops it (0, or a finished timer, is fine) and `sk.timer_active(ui,
+timer)` tells whether it will fire again. Each firing reaches the
+app as an Action event carrying `msg`, the timer's `data` (`data = n` when
+it was started: `ev.action.data`, as a button's) and the timer
+(`ev.timer`), with `ev.node` the zero Node. Stopping a timer also cancels its firing that is
 already in the batch being handled, like a browser's `clearTimeout`: the
 event stays in the batch as an empty Action (`sk.action` decodes nothing). A
 timer fires at most once per wake-up: after a late wake-up or a long `clock

@@ -208,3 +208,29 @@ timer_huge_values_do_not_wrap :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.events), 1)
 	testing.expect_value(t, fired(ui, .Once), 1)
 }
+
+// A timer's `data` comes with each firing (one enum value serves several
+// timers), and `timer_active` tells which still fire.
+@(test)
+timer_data_and_active :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col())
+	once := sk.after(ui, 100, Tick.Once, data = 7)
+	fast := sk.every(ui, 50, Tick.Fast, data = -2)
+	testing.expect(t, sk.timer_active(ui, once) && sk.timer_active(ui, fast), "both started")
+	testing.expect(t, !sk.timer_active(ui, 0), "0 is no timer")
+	step(ui, 100)
+	datas: [Tick]int
+	for ev in sk.poll(ui) {
+		msg := sk.action(ev, Tick) or_continue
+		datas[msg] = ev.action.data
+	}
+	clear(&ui.events)
+	testing.expect_value(t, datas[.Once], 7)
+	testing.expect_value(t, datas[.Fast], -2)
+	testing.expect(t, !sk.timer_active(ui, once), "an after that fired is done")
+	testing.expect(t, sk.timer_active(ui, fast), "a repeating timer goes on")
+	sk.stop_timer(ui, fast)
+	testing.expect(t, !sk.timer_active(ui, fast), "stopped")
+}

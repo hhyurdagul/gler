@@ -518,8 +518,10 @@ been run.
   press inside a clickable box focuses the box and starts no text
   selection.
 - **Timers** (`timer.odin`): `every`/`after` keep a list on the UI (due
-  clock ms, interval, Action); `update` turns each due one into an Action
-  event without a node, carrying the `Timer` (`ev.timer`), at most once per update (a late or long step
+  clock ms, interval, Action with the `data` they were given, as a
+  button's); `timer_active` tells whether one will fire again; `update`
+  turns each due one into an Action event without a node, carrying the
+  `Timer` (`ev.timer`), at most once per update (a late or long step
   coalesces; a repeating timer keeps its phase when on time, else counts
   from now). `stop_timer` also cancels the timer's events not yet handled
   (the rest of the batch the app is working through becomes empty Action
