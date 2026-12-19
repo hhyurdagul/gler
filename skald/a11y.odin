@@ -44,6 +44,7 @@ Role :: enum u8 {
 	Menu,
 	Menu_Item, // expandable when it opens a submenu
 	Separator,
+	Password_Text, // a password input (its value is its mask)
 }
 
 ROLE_NAMES := [Role]string {
@@ -73,6 +74,7 @@ ROLE_NAMES := [Role]string {
 	.Menu         = "menu",
 	.Menu_Item    = "menu item",
 	.Separator    = "separator",
+	.Password_Text = "password text",
 }
 
 A11y_State :: enum u8 {
@@ -84,9 +86,10 @@ A11y_State :: enum u8 {
 	Expandable, // combo boxes, menu items with a submenu
 	Expanded,   // an open combo box, a menu item whose submenu is open
 	Modal,      // an open dialog
-	Editable,   // text fields
+	Editable,   // text fields (read-only ones too: their text is text a user could edit elsewhere)
 	Multiline,  // text areas
 	Inert,      // behind an open modal dialog: out of reach until it closes
+	Read_Only,  // a read-only text field (set_read_only)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -201,7 +204,7 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 		return .Button if n.action.type != nil else .Group // clickable boxes act as buttons
 	case .Text:        return .Label
 	case .Button:      return .Button
-	case .Input:       return .Text_Field
+	case .Input:       return .Password_Text if field_opts(ui, i).password else .Text_Field
 	case .Textarea:    return .Text_Area
 	case .Checkbox:    return .Check_Box
 	case .Toggle:      return .Switch
@@ -252,6 +255,12 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		a.caret, a.anchor = n.caret, n.anchor
 		a.states += {.Editable}
 		if n.kind == .Textarea do a.states += {.Multiline}
+		if o := field_opts(ui, i); o.password {
+			a.value = masked(ui, n.text) // never the real text
+			a.caret, a.anchor = i32(mask_offset(ui, n.text, int(n.caret))), i32(mask_offset(ui, n.text, int(n.anchor)))
+		} else if o.read_only {
+			a.states += {.Read_Only}
+		}
 	case .Dropdown:
 		a.value = n.text
 		a.states += {.Expandable}
@@ -448,24 +457,42 @@ a11y_set_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location)
 // part that differs from the field's text is replaced, so the caret lands
 // after that part, or at `caret` (a byte offset in `text`; -1: none) when
 // given: where the editor that made the change has it, since a change can
-// be ambiguous ("hello" to "helo" removes either l).
+// be ambiguous ("hello" to "helo" removes either l). A password field's
+// text is its mask (as the tree has it) with the change made: what differs
+// from the mask replaces the graphemes it covers. A read-only field takes
+// none.
 a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
-	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags || !a11y_operable(ui, i) do return false
+	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags || !is_editable(ui, i) || !a11y_operable(ui, i) do return false
 	next := field_value(ui, i, text)
-	old := ui.nodes[i].text
+	value := ui.nodes[i].text
+	password := field_opts(ui, i).password
+	old := masked(ui, value) if password else value
 	pre, suf := common_ends(old, next)
 	at := -1 // the caret in `next`
 	if caret >= 0 {
 		c := min(caret, len(text))
 		for c > 0 && c < len(text) && !utf8.rune_start(text[c]) do c -= 1
 		at = min(len(field_value(ui, i, text[:c])), len(next))
-		// The replaced part runs up to the caret.
-		pre, suf = min(pre, at), min(suf, len(next) - at)
+		// The replaced part runs up to the caret; then what the two share
+		// at their end is counted again from there ("abbb" to "ab|b": the
+		// b before the caret went, not the last one).
+		if at < pre {
+			pre = at
+			suf = 0
+			for suf < len(old) - pre && suf < len(next) - pre && old[len(old) - 1 - suf] == next[len(next) - 1 - suf] do suf += 1
+			for suf > 0 && !utf8.rune_start(old[len(old) - suf]) do suf -= 1
+		}
+		suf = min(suf, len(next) - at)
 	}
 	if pre + suf == len(old) && pre + suf == len(next) do return true // the same text
+	if password {
+		// The caret goes after what was put in.
+		replace_range(ui, i, unmask_offset(ui, value, pre), unmask_offset(ui, value, len(old) - suf), next[pre:len(next) - suf], .Other)
+		return true
+	}
 	replace_range(ui, i, pre, len(old) - suf, next[pre:len(next) - suf], .Other)
-	if at >= 0 {
+	if at >= 0 && len(ui.nodes[i].text) == len(next) { // (a max length cut nothing)
 		ui.nodes[i].caret = i32(at)
 		ui.nodes[i].anchor = ui.nodes[i].caret
 	}

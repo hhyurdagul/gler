@@ -349,7 +349,7 @@ control :: proc(name, label: string, msg: Msg) -> sk.Desc {
 
 handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 	for ev in events {
-		switch ev.kind {
+		#partial switch ev.kind {
 		case .Action:
 			msg := sk.action(ev, Msg) or_continue
 			if ev.key == .Space && msg in SPACE_PLAYS {

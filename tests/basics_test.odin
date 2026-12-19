@@ -238,12 +238,12 @@ removing_a_node_drops_its_unhandled_events :: proc(t: ^testing.T) {
 	sk.focus(ui, sk.find(ui, "field"))
 	sk.text_input(ui, "x")
 	sk.key_down(ui, .F5)
-	testing.expect_value(t, len(sk.poll(ui)), 4) // two actions, a change, a key
+	testing.expect_value(t, len(without_focus(ui)), 4) // two actions, a change, a key
 	sk.remove(ui, sk.find(ui, "go"))
 	sk.remove(ui, sk.find(ui, "field"))
 	kinds: [dynamic]sk.Event_Kind
 	defer delete(kinds)
-	for ev in sk.poll(ui) do append(&kinds, ev.kind)
+	for ev in without_focus(ui) do append(&kinds, ev.kind)
 	testing.expect_value(t, len(kinds), 2)
 	testing.expect_value(t, kinds[0], sk.Event_Kind.Action)
 	testing.expect_value(t, kinds[1], sk.Event_Kind.Key)

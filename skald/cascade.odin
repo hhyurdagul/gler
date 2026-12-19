@@ -477,6 +477,8 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
 		case .Open:              ok = .Open in flags || ui.open_dropdown == i
+		case .Read_Write:        ok = is_field(kind) && .Disabled not_in flags && is_editable(ui, i)
+		case .Read_Only:         ok = !(is_field(kind) && .Disabled not_in flags && is_editable(ui, i))
 		}
 		if !ok do return false
 	}

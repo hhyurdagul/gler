@@ -76,7 +76,7 @@ app_quit :: proc(ui: ^UI) {
 //	}
 wait :: proc(ui: ^UI) -> (more: bool) {
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
-	clear(&ui.batch) // the app handled it; what is raised since waits in ui.events
+	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
 	defer if more do take_batch(ui)
 	for {
 		// Commands, replies, snapshots and hit tests allocate on the temp
@@ -194,7 +194,7 @@ poll :: proc(ui: ^UI) -> []Event {
 @(private)
 take_batch :: proc(ui: ^UI) -> []Event {
 	ui.altgr = false // the app has its Key events now
-	clear(&ui.batch)
+	clear_events(ui, &ui.batch)
 	ui.batch, ui.events = ui.events, ui.batch
 	return ui.batch[:]
 }

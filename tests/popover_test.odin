@@ -26,6 +26,7 @@ focused_id :: proc(ui: ^sk.UI) -> string {
 take_events :: proc(ui: ^sk.UI) -> string {
 	b := strings.builder_make(context.temp_allocator)
 	for ev in sk.poll(ui) {
+		if ev.kind == .Focus || ev.kind == .Blur do continue // focus moves: not what these tests count
 		if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
 		if msg, ok := sk.action(ev, Act); ok {
 			fmt.sbprintf(&b, "Action:%v", msg)

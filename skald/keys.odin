@@ -12,6 +12,7 @@ Key :: enum u8 {
 	Home, End, Page_Up, Page_Down, Left, Right, Up, Down,
 	F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
 	Minus, Equals, Comma, Period, Slash, Semicolon, Quote, Backquote, Bracket_Left, Bracket_Right, Backslash,
+	Menu, // the context menu key
 }
 
 KEY_NAMES := [Key]string {
@@ -29,6 +30,7 @@ KEY_NAMES := [Key]string {
 	.Minus = "minus", .Equals = "equals", .Comma = "comma", .Period = "period", .Slash = "slash",
 	.Semicolon = "semicolon", .Quote = "quote", .Backquote = "backquote",
 	.Bracket_Left = "bracketleft", .Bracket_Right = "bracketright", .Backslash = "backslash",
+	.Menu = "menu",
 }
 
 Mod :: enum u8 {
@@ -67,14 +69,9 @@ parse_key :: proc(s: string) -> (key: Key, mods: Mods, ok: bool) {
 	parts := strings.split(strings.to_lower(s, context.temp_allocator), "+", context.temp_allocator)
 	for p, i in parts {
 		if i < len(parts) - 1 {
-			switch p {
-			case "ctrl", "control": mods += {.Ctrl}
-			case "shift":           mods += {.Shift}
-			case "alt", "option":   mods += {.Alt}
-			case "super", "cmd", "meta", "win": mods += {.Super}
-			case "primary":         mods += {PRIMARY_MOD}
-			case:                   return .None, {}, false
-			}
+			m, known := mod_named(p)
+			if !known do return .None, {}, false
+			mods += {m}
 			continue
 		}
 		for name, k in KEY_NAMES {
@@ -86,6 +83,28 @@ parse_key :: proc(s: string) -> (key: Key, mods: Mods, ok: bool) {
 		}
 	}
 	return .None, {}, false
+}
+
+// "ctrl+shift", "primary": modifiers alone (the `click` command's `--mods`).
+@(private)
+parse_mods :: proc(s: string) -> (mods: Mods, ok: bool) {
+	for p in strings.split(strings.to_lower(s, context.temp_allocator), "+", context.temp_allocator) {
+		m := mod_named(p) or_return
+		mods += {m}
+	}
+	return mods, true
+}
+
+@(private)
+mod_named :: proc(name: string) -> (Mod, bool) {
+	switch name {
+	case "ctrl", "control":             return .Ctrl, true
+	case "shift":                       return .Shift, true
+	case "alt", "option":               return .Alt, true
+	case "super", "cmd", "meta", "win": return .Super, true
+	case "primary":                     return PRIMARY_MOD, true
+	}
+	return {}, false
 }
 
 // "ctrl+shift+a"

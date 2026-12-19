@@ -52,7 +52,7 @@ expect "#l text" "Item 0"
 				// The focus call announced rows; the app's batch is as it was.
 				testing.expect_value(t, len(sk.poll(ui)), len(batch))
 				testing.expect(t, raw_data(sk.poll(ui)) == raw_data(batch))
-			case .Key, .Change, .Submit, .Close:
+			case .Key, .Change, .Submit, .Close, .Focus, .Blur, .Double_Click, .Context_Menu, .Aux_Click, .Drop:
 			}
 		}
 	}
@@ -101,7 +101,7 @@ events_raised_before_the_loop_are_the_first_batch :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.input(id = "in"), sk.list(100, 20, id = "l")}))
 	testing.expect(t, sk.focus(ui, sk.find(ui, "in")))
-	announced := len(sk.poll(ui))
+	announced := len(without_focus(ui))
 	testing.expect(t, announced >= 5, "the rows in view were announced")
 	filled := make([dynamic]int, context.temp_allocator)
 	batches := 0
@@ -141,7 +141,7 @@ events_press_on_a_removed_button_does_not_click_its_successor :: proc(t: ^testin
 	// B works as any button: a press and release on it clicks it.
 	sk.pointer_down(ui, p)
 	sk.pointer_up(ui, p)
-	events := sk.poll(ui)
+	events := without_focus(ui)
 	testing.expect_value(t, len(events), 1)
 	if len(events) == 1 {
 		msg, ok := sk.action(events[0], Ev_Act)

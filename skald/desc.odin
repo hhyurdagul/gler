@@ -27,6 +27,9 @@ Desc :: struct {
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
 	disabled:    bool,
+	password:    bool, // inputs: masked (set_password)
+	read_only:   bool, // inputs, textareas: not editable (set_read_only)
+	max_length:  int,  // inputs, textareas: graphemes the user can make it hold, 0 = any (set_max_length)
 	checked:     bool, // checkboxes and toggles
 	options:     []string, // dropdowns
 	selected:    int,      // dropdowns: index of the current option
@@ -151,15 +154,18 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 // A single-line text field. The app reads its value with `get_text` and hears
 // about edits through Change and Submit events (Enter) carrying the node.
 // A field needs a name for assistive technology: `label`, or `labelled_by`
-// the id of the text that shows one.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+// the id of the text that shows one. `password` masks it (set_password),
+// `read_only` keeps the user from changing it (set_read_only), `max_length`
+// limits it to that many graphemes (set_max_length).
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0) -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
-textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+// `read_only` and `max_length` as for `input`.
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, read_only := false, max_length := 0) -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, read_only = read_only, max_length = max_length}
 }
 
 // A checkbox with its text beside it, which names it unless `label` or

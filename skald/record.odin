@@ -29,7 +29,12 @@ Recording :: struct {
 	pressing: bool,
 	press_at: [2]f32,
 	press_key: string, // key of the button or input pressed, "" for anything else
+	press_clicks: int,
+	press_mods: Mods,
 	dragged:  bool,
+	click:    string, // the click being merged (Click): its target (a quoted key, or "X Y"), owned
+	clicks:   int,    // ...presses in a row so far
+	click_mods: Mods,
 }
 
 @(private)
@@ -38,6 +43,7 @@ Record_Merge :: enum u8 {
 	Typed,
 	Keys,
 	Wheel,
+	Click, // clicks in a row at one place, one `click --clicks N` line
 }
 
 @(private)
@@ -83,6 +89,7 @@ stop_recording :: proc(ui: ^UI) -> (path: string, commands: int, err: string) {
 	delete(r.err, ui.allocator)
 	delete(r.path, ui.allocator)
 	delete(r.press_key, ui.allocator)
+	delete(r.click, ui.allocator)
 	strings.builder_destroy(&r.typed)
 	strings.builder_destroy(&r.keys)
 	free(r, ui.allocator)
@@ -130,8 +137,25 @@ record_flush :: proc(ui: ^UI) {
 	case .Wheel:
 		write_record_line(r, fmt.tprintf("wheel %v %v %v %v", math.round(r.wheel_at.x), math.round(r.wheel_at.y), math.round(r.wheel.x), math.round(r.wheel.y)))
 		r.wheel = {}
+	case .Click:
+		write_record_line(r, fmt.tprintf("click%s%s %s", fmt.tprintf(" --clicks %d", r.clicks) if r.clicks > 1 else "", mods_flag(r.click_mods), r.click))
+		delete(r.click, r.allocator)
+		r.click = ""
 	}
 	r.merging = .None
+}
+
+// ` --mods ctrl+shift` for a click with modifiers, "" without.
+@(private)
+mods_flag :: proc(mods: Mods) -> string {
+	if mods == {} do return ""
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, " --mods ")
+	for m in Mod do if m in mods {
+		if strings.builder_len(b) > len(" --mods ") do strings.write_byte(&b, '+')
+		strings.write_string(&b, MOD_NAMES[m])
+	}
+	return strings.to_string(b)
 }
 
 @(private)
@@ -144,7 +168,7 @@ record_merge :: proc(ui: ^UI, kind: Record_Merge) {
 @(private)
 recorded_command :: proc(cmd: string) -> bool {
 	switch cmd {
-	case "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "size", "popover":
+	case "click", "drag", "drop", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "size", "popover":
 		return true
 	}
 	return false
@@ -180,13 +204,14 @@ record_size :: proc(ui: ^UI) {
 }
 
 @(private)
-record_press :: proc(ui: ^UI, pos: [2]f32) {
+record_press :: proc(ui: ^UI, pos: [2]f32, clicks: int, mods: Mods) {
 	when SKALD_TOOLING {
 		r := live_recording(ui)
 		if r == nil do return
 		update(ui)
 		if in_titlebar(ui, hit_test(ui, pos)) do return // window chrome: nothing to replay
 		r.pressing, r.press_at, r.dragged = true, pos, false
+		r.press_clicks, r.press_mods = clicks, mods
 		delete(r.press_key, ui.allocator)
 		r.press_key = ""
 		_, _, _, on_bar := scrollbar_at(ui, pos)
@@ -228,15 +253,34 @@ record_release :: proc(ui: ^UI, pos: [2]f32) {
 		r.pressing = false
 		top := record_top(ui)
 		p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y - top)}
-		switch {
-		case r.dragged:
+		if r.dragged {
 			record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
 			record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y - top)))
-		case r.press_key != "":
-			record_line(ui, fmt.tprintf("click %s", quote_arg(r.press_key)))
-		case:
-			record_line(ui, fmt.tprintf("click %v %v", p.x, p.y))
+			return
 		}
+		target := quote_arg(r.press_key) if r.press_key != "" else fmt.tprintf("%v %v", p.x, p.y)
+		// The next click of a run (a double or triple click) at the same
+		// place adds to the one before.
+		if r.merging == .Click && r.click == target && r.press_clicks == r.clicks + 1 && r.press_mods == r.click_mods {
+			r.clicks += 1
+			return
+		}
+		record_flush(ui)
+		r.merging = .Click
+		r.click = strings.clone(target, r.allocator)
+		r.clicks, r.click_mods = 1, r.press_mods
+	}
+}
+
+// A press of a button other than the left one, recorded as a click of it
+// where it was (its release ends it there).
+@(private)
+record_aux :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
+	when SKALD_TOOLING {
+		if live_recording(ui) == nil do return
+		update(ui)
+		if in_titlebar(ui, hit_test(ui, pos)) do return
+		record_line(ui, fmt.tprintf("click --button %s%s %v %v", MOUSE_BUTTON_NAMES[button], mods_flag(mods), math.round(pos.x), math.round(pos.y - record_top(ui))))
 	}
 }
 

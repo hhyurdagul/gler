@@ -41,7 +41,7 @@ Platform_Window :: struct {
 	handle:        ^SDL.Window,
 	shown:         bool,
 	wake_event:    u32,
-	text_input_on: bool,
+	text_input:    Text_Input, // what SDL's text input was started for (Off: stopped)
 	cursor:        Cursor, // shown now (Auto = not set yet)
 	cursor_ref:    Cursor_Ref, // ...and its images (0: none loaded)
 	cursors:       [Cursor]^SDL.Cursor, // system cursors, created on first use
@@ -49,6 +49,10 @@ Platform_Window :: struct {
 	pressed:       bool, // the left button is down (SDL reports its motion and release outside the window too)
 	left:          bool, // the pointer left the window while it was down: it leaves the UI when released
 	units:         f32,  // SDL's window coordinates per logical px (window_sync_size)
+	dropping:      bool, // a drop began (SDL's DROP_BEGIN): its files and text come until DROP_COMPLETE
+	drop_files:    [dynamic]Dropped_File, // ...these (names owned, on the UI's allocator)
+	drop_text:     strings.Builder,
+	drop_at:       [2]f32, // ...where they were dropped
 }
 
 @(private)
@@ -164,6 +168,9 @@ window_close :: proc(ui: ^UI) {
 	for c in w.os.cursors do if c != nil do SDL.DestroyCursor(c)
 	for _, c in w.os.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
 	delete(w.os.image_cursors)
+	window_drop_reset(ui)
+	delete(w.os.drop_files)
+	strings.builder_destroy(&w.os.drop_text)
 	SDL.DestroyWindow(w.os.handle)
 	SDL.Quit()
 	w^ = {}
@@ -356,23 +363,33 @@ window_shown :: proc(ui: ^UI) {
 	w.os.shown = true
 }
 
-// Text input (and the IME) is on while an input has focus; the IME places its
-// candidate window at the caret (text_input_sync calls this on a change).
+// Text input (and the IME) is on while an editable input has focus; the IME
+// places its candidate window at the caret (text_input_sync calls this on a
+// change). A password field's tells the system so (no IME, no suggestions:
+// SDL's hidden-password input type); a read-only field's is off.
 @(private)
-window_set_text_input :: proc(ui: ^UI, active: bool, area: [5]i32) {
+window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
 	w := &ui.window
-	if !active {
-		_ = SDL.StopTextInput(w.os.handle)
-		w.os.text_input_on = false
-		return
-	}
-	// Turned on with no area yet: none is sent until the field has one.
-	was_on := w.os.text_input_on
-	if !was_on {
-		_ = SDL.StartTextInput(w.os.handle)
-		w.os.text_input_on = true
+	want := mode if mode != .Read_Only else .Off
+	if want != w.os.text_input {
+		if w.os.text_input != .Off do _ = SDL.StopTextInput(w.os.handle)
+		w.os.text_input = want
+		switch want {
+		case .Off, .Read_Only:
+			return
+		case .Text:
+			_ = SDL.StartTextInput(w.os.handle)
+		case .Password:
+			props := SDL.CreateProperties()
+			_ = SDL.SetNumberProperty(props, SDL.PROP_TEXTINPUT_TYPE_NUMBER, SDL.Sint64(SDL.TextInputType.TEXT_PASSWORD_HIDDEN))
+			_ = SDL.SetBooleanProperty(props, SDL.PROP_TEXTINPUT_AUTOCORRECT_BOOLEAN, false)
+			_ = SDL.StartTextInputWithProperties(w.os.handle, props)
+			SDL.DestroyProperties(props)
+		}
+		// Turned on with no area yet: none is sent until the field has one.
 		if area == {} do return
 	}
+	if want == .Off do return
 	// (SDL takes window coordinates.)
 	u := w.os.units
 	rect := SDL.Rect{i32(f32(area[0]) * u), i32(f32(area[1]) * u), i32(f32(area[2]) * u), i32(f32(area[3]) * u)}
@@ -399,11 +416,16 @@ pointer_batch_move :: proc(ui: ^UI, b: ^Pointer_Batch, pos: [2]f32) {
 	b.pending, b.pos = .Move, pos
 }
 
-// Takes a wheel turn of `delta` at `pos`. Turns in a row at the same position
-// merge into their sum (they hit the same scroller, and turns in one
-// direction add up: pointer_wheel); one that turns back, one anywhere else,
-// or one after motion goes out after what came before it.
-pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32) {
+// Takes a wheel turn of `delta` at `pos`, with modifiers `mods` held: with
+// Shift alone, a turn that only goes up or down scrolls sideways instead (as
+// browsers and toolkits do; a touchpad's sideways motion stays as it is).
+// Turns in a row at the same position merge into their sum (they hit the
+// same scroller, and turns in one direction add up: pointer_wheel); one that
+// turns back, one anywhere else, or one after motion goes out after what
+// came before it.
+pointer_batch_wheel :: proc(ui: ^UI, b: ^Pointer_Batch, pos, delta: [2]f32, mods: Mods = {}) {
+	delta := delta
+	if mods == {.Shift} && delta.x == 0 do delta = {delta.y, 0}
 	if b.pending == .Wheel && b.pos == pos && wheel_turns_add(b.delta, delta) {
 		b.delta += delta
 		return
@@ -460,7 +482,7 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 		case .MOUSE_WHEEL:
 			// y > 0 is away from the user: scroll up. Natural scrolling is
 			// already applied by the system (`direction` only reports it).
-			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP})
+			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()))
 		case:
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
@@ -486,19 +508,50 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED:
 		ui.quit = true
 	case .MOUSE_BUTTON_DOWN:
-		if e.button.button == SDL.BUTTON_LEFT {
-			w.os.pressed = true
-			pointer_down(ui, window_point(ui, e.button.x, e.button.y), int(e.button.clicks))
-		}
+		// (SDL's button events carry no modifiers: the keyboard's now.)
+		button, known := sdl_button(e.button.button)
+		if !known do break
+		if button == .Left do w.os.pressed = true
+		pointer_down(ui, window_point(ui, e.button.x, e.button.y), int(e.button.clicks), button, sdl_mods(SDL.GetModState()))
 	case .MOUSE_BUTTON_UP:
-		if e.button.button == SDL.BUTTON_LEFT {
-			w.os.pressed = false
-			pointer_up(ui, window_point(ui, e.button.x, e.button.y))
-			if w.os.left {
-				w.os.left = false
-				pointer_move(ui, {-1, -1})
+		button, known := sdl_button(e.button.button)
+		if !known do break
+		if button != .Left {
+			pointer_up(ui, window_point(ui, e.button.x, e.button.y), button, sdl_mods(SDL.GetModState()))
+			break
+		}
+		w.os.pressed = false
+		pointer_up(ui, window_point(ui, e.button.x, e.button.y), .Left, sdl_mods(SDL.GetModState()))
+		if w.os.left {
+			w.os.left = false
+			pointer_move(ui, {-1, -1})
+		}
+	case .DROP_BEGIN:
+		window_drop_reset(ui)
+		w.os.dropping = true
+	case .DROP_POSITION:
+		// Dragged over the window: what it is over shows hovered.
+		pointer_move(ui, window_point(ui, e.drop.x, e.drop.y))
+	case .DROP_FILE, .DROP_TEXT:
+		w.os.drop_at = window_point(ui, e.drop.x, e.drop.y)
+		if w.os.drop_files == nil {
+			w.os.drop_files = make([dynamic]Dropped_File, 0, 4, ui.allocator) // (not nil from now on)
+			w.os.drop_text = strings.builder_make(ui.allocator)
+		}
+		if e.drop.data != nil {
+			if e.type == .DROP_FILE {
+				path := string(e.drop.data)
+				_, size, regular := sys_stat(path)
+				append(&w.os.drop_files, Dropped_File{name = strings.clone(path, ui.allocator), size = int(size) if regular else -1})
+			} else {
+				strings.write_string(&w.os.drop_text, string(e.drop.data))
 			}
 		}
+		// A file the system opens with the app (no drop around it) is a
+		// drop of its own.
+		if !w.os.dropping do window_drop_end(ui)
+	case .DROP_COMPLETE:
+		window_drop_end(ui)
 	case .WINDOW_MOUSE_ENTER:
 		w.os.left = false
 	case .WINDOW_MOUSE_LEAVE:
@@ -543,6 +596,39 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .DID_ENTER_FOREGROUND:
 		when ODIN_PLATFORM_SUBTARGET != .Default do window_resume(ui)
 	}
+}
+
+// The drop that SDL finished: a Drop event with its files and text.
+@(private)
+window_drop_end :: proc(ui: ^UI) {
+	w := &ui.window.os
+	if len(w.drop_files) > 0 || strings.builder_len(w.drop_text) > 0 {
+		pointer_drop(ui, w.drop_at, w.drop_files[:], strings.to_string(w.drop_text))
+	}
+	window_drop_reset(ui)
+}
+
+// Lets go of what a drop gathered.
+@(private)
+window_drop_reset :: proc(ui: ^UI) {
+	w := &ui.window.os
+	for f in w.drop_files do delete(f.name, ui.allocator)
+	clear(&w.drop_files)
+	strings.builder_reset(&w.drop_text)
+	w.dropping = false
+}
+
+// SDL's mouse button numbers.
+@(private)
+sdl_button :: proc(b: u8) -> (Mouse_Button, bool) {
+	switch b {
+	case SDL.BUTTON_LEFT:   return .Left, true
+	case SDL.BUTTON_RIGHT:  return .Right, true
+	case SDL.BUTTON_MIDDLE: return .Middle, true
+	case SDL.BUTTON_X1:     return .Back, true
+	case SDL.BUTTON_X2:     return .Forward, true
+	}
+	return .Left, false
 }
 
 // Byte offset of the `n`th rune of `s` (-1 and out of range: the end).
@@ -599,6 +685,7 @@ sdl_key :: proc(k: SDL.Keycode) -> Key {
 	case SDL.K_LEFTBRACKET:  return .Bracket_Left
 	case SDL.K_RIGHTBRACKET: return .Bracket_Right
 	case SDL.K_BACKSLASH:    return .Backslash
+	case SDL.K_APPLICATION, SDL.K_MENU: return .Menu
 	}
 	return .None
 }

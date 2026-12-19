@@ -257,7 +257,7 @@ a11y_activate_presses_the_named_box :: proc(t: ^testing.T) {
 	hit, _ := sk.node_at(ui, {r.x + r.w / 2, r.y + r.h / 2})
 	testing.expect(t, hit == inner, "the button covers the card's centre")
 	testing.expect(t, sk.a11y_do(ui, card, .Activate))
-	events := sk.poll(ui)
+	events := without_focus(ui)
 	testing.expect_value(t, len(events), 1)
 	msg, ok := sk.action(events[0], Act)
 	testing.expect(t, ok && msg == .Save && events[0].node == card, "the card reports its own action")
@@ -267,7 +267,7 @@ a11y_activate_presses_the_named_box :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.button("OK", Act.Other, id = "ok")}))
 	sk.open_dialog(ui, sk.find(ui, "dialog"))
 	testing.expect(t, !sk.a11y_do(ui, card, .Activate))
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 }
 
 // Radio groups and tabs take the label, tooltip and disabled parameters of
@@ -381,7 +381,7 @@ a11y_actions_refuse_inert_and_hidden_nodes :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.get_text(ui, query), "text")
 	testing.expect(t, !sk.a11y_do(ui, color, .Expand), "a combo box behind it does not open")
 	testing.expect(t, !sk.a11y_do(ui, save, .Activate), "a button behind it is not pressed")
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 
 	// The dialog's own take them.
 	testing.expect(t, sk.a11y_set_text(ui, inside, "changed"), "the dialog's field takes text")

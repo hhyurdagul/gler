@@ -19,7 +19,15 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   dump [SEL]               JSON: every node (or SEL's matches) with its box
   pick X Y                 the node at a window point
   explain SEL              rules, declarations and box behind SEL's first match
-  click X Y | click SEL    press and release there; replies with what changed
+  click [FLAGS] X Y | click [FLAGS] SEL
+                           press and release there; replies with what changed. FLAGS:
+                           --button left|right|middle|back|forward, --mods ctrl+shift (any of
+                           ctrl, shift, alt, super, primary), --clicks N (2: a double click)
+  drag FROM TO             press at FROM, move to TO, release; FROM is SEL or X Y,
+                           TO is SEL, X Y or --by DX DY
+  drop SEL FILE...         drop files on SEL as dragged from a file manager (a Drop event)
+  clipboard                the clipboard's text
+  clipboard set TEXT       put TEXT on the clipboard
   hover SEL                move the pointer to the center of SEL's first match
   move X Y                 move the pointer
   down [X Y]               press the button (moving there first)
@@ -120,7 +128,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	ui.in_command = true
 	defer ui.in_command = false
 	defer if ui.recording != nil && (deferred || reply.error == "") {
-		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && recorded_command(words[0]) {
+		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1)) {
 			record_line(ui, strings.trim_space(line))
 			if words[0] == "size" do ui.recording.size = ui.size // not again when the window reports it
 		}
@@ -174,18 +182,119 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		write_json_string(&b, explain(ui, node, context.temp_allocator))
 
 	case "click":
-		if pos, is_point := parse_point(args); is_point && len(args) == 2 {
+		usage :: "usage: click [--button left|right|middle|back|forward] [--mods MODS] [--clicks N] (X Y | SEL)"
+		button := Mouse_Button.Left
+		mods: Mods
+		clicks := 1
+		rest_args := args
+		for len(rest_args) >= 2 && strings.has_prefix(rest_args[0], "--") {
+			switch rest_args[0] {
+			case "--button":
+				found := false
+				for name, b in MOUSE_BUTTON_NAMES do if name == rest_args[1] {
+					button, found = b, true
+				}
+				if !found do return failed("unknown button '%s' (left, right, middle, back, forward)", rest_args[1]), false
+			case "--mods":
+				m, ok := parse_mods(rest_args[1])
+				if !ok do return failed("unknown modifiers '%s' (ctrl, shift, alt, super, primary, joined with +)", rest_args[1]), false
+				mods = m
+			case "--clicks":
+				n, ok := strconv.parse_int(rest_args[1])
+				if !ok || n < 1 || n > 3 do return failed("--clicks takes 1, 2 or 3"), false
+				clicks = n
+			case:
+				return failed(usage), false
+			}
+			rest_args = rest_args[2:]
+		}
+		if pos, is_point := parse_point(rest_args); is_point && len(rest_args) == 2 {
 			begin_pending(ui, origin, "clicked")
-			pointer_down(ui, pos)
-			pointer_up(ui, pos)
+			click_at(ui, pos, button, mods, clicks)
 			return {}, true
 		}
-		if len(args) != 1 do return failed("usage: click X Y | click SEL"), false
-		node, err := first_match(ui, args[0])
+		if len(rest_args) != 1 do return failed(usage), false
+		node, err := first_match(ui, rest_args[0])
 		if err != "" do return failed("%s", err), false
 		p := begin_pending(ui, origin, "")
-		p.result = CLICK_RESULT_NAMES[click(ui, node)]
+		p.result = CLICK_RESULT_NAMES[click(ui, node, button, mods, clicks)]
 		return {}, true
+
+	case "drag":
+		usage :: "usage: drag FROM TO (FROM: SEL or X Y; TO: SEL, X Y or --by DX DY)"
+		from, to: [2]f32
+		rest_args := args
+		from_node: Node
+		if pos, is_point := parse_point(rest_args); is_point {
+			from, rest_args = pos, rest_args[2:]
+		} else if len(rest_args) >= 1 {
+			node, err := first_match(ui, rest_args[0])
+			if err != "" do return failed("%s", err), false
+			from_node, rest_args = node, rest_args[1:]
+		}
+		if len(rest_args) == 0 do return failed(usage), false
+		if from_node != {} {
+			at, res := click_point(ui, from_node)
+			if res != .Clicked {
+				p := begin_pending(ui, origin, "")
+				p.result = CLICK_RESULT_NAMES[res]
+				return {}, true
+			}
+			from = at
+		}
+		switch {
+		case rest_args[0] == "--by":
+			d, ok := parse_point(rest_args[1:])
+			if !ok || len(rest_args) != 3 do return failed(usage), false
+			to = from + d
+		case len(rest_args) == 2:
+			pos, ok := parse_point(rest_args)
+			if !ok do return failed(usage), false
+			to = pos
+		case len(rest_args) == 1:
+			node, err := first_match(ui, rest_args[0])
+			if err != "" do return failed("%s", err), false
+			i := node.index
+			if r := ui.nodes[i].rect; r.w <= 0 || r.h <= 0 || hidden(ui, i) do return failed("%s has no visible box to drag to", node_key(ui, i)), false
+			at, shown := aim_point(ui, i)
+			if !shown do return failed("%s is outside the window", node_key(ui, i)), false
+			to = at
+		case:
+			return failed(usage), false
+		}
+		begin_pending(ui, origin, "dragged")
+		drag(ui, from, to)
+		return {}, true
+
+	case "drop":
+		if len(args) < 2 do return failed("usage: drop SEL FILE..."), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		at, res := click_point(ui, node)
+		p := begin_pending(ui, origin, "")
+		p.result = CLICK_RESULT_NAMES[res] if res != .Clicked else "dropped"
+		if res != .Clicked do return {}, true
+		files := make([]Dropped_File, len(args) - 1, context.temp_allocator)
+		for path, k in args[1:] {
+			// As a file manager gives it: the whole path (a browser has the
+			// name alone, and no contents to give here).
+			name := absolute(path) if HAS_FILES else path
+			_, size, regular := sys_stat(name)
+			files[k] = {name = name, size = int(size) if regular else (-1 if HAS_FILES else 0)}
+		}
+		pointer_drop(ui, at, files)
+		return {}, true
+
+	case "clipboard":
+		switch {
+		case len(args) == 0:
+		case len(args) == 2 && args[0] == "set":
+			clipboard_set(ui, args[1])
+		case:
+			return failed(`usage: clipboard | clipboard set TEXT (quote text with spaces)`), false
+		}
+		strings.write_string(&b, `,"clipboard":`)
+		write_json_string(&b, clipboard_get(ui))
 
 	case "hover":
 		if len(args) != 1 do return failed("usage: hover SEL"), false
@@ -251,6 +360,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	case "type":
 		if len(args) != 1 do return failed(`usage: type TEXT (quote text with spaces: type "hello world")`), false
 		if focused_input(ui) == 0 do return failed("no input or textarea has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
+		if !is_editable(ui, focused_input(ui)) do return failed("%s is read-only", node_key(ui, focused_input(ui))), false
 		begin_pending(ui, origin, "typed")
 		text_input(ui, args[0])
 		return {}, true
@@ -275,6 +385,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		if !is_field(ui.nodes[node.index].kind) do return failed("%s is a %s, not an input or textarea", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
 		if !focusable(ui, node.index) do return failed("%s cannot take focus (disabled or hidden)", node_key(ui, node.index)), false
+		if !is_editable(ui, node.index) do return failed("%s is read-only", node_key(ui, node.index)), false
 		begin_pending(ui, origin, "filled")
 		focus(ui, node)
 		i := node.index
@@ -470,6 +581,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		if len(args) == 2 {
 			got := ui.nodes[node.index].text
+			if field_opts(ui, node.index).password do got = masked(ui, got) // what it shows
 			if got != args[1] do return failed("%s shows %q, expected %q", node_key(ui, node.index), got, args[1]), false
 		}
 		fmt.sbprintf(&b, `,"frame":%d,"node":`, ui.frame)

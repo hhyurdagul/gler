@@ -53,7 +53,7 @@ Window :: struct {
 	presented_frame:  u64,
 	needs_redraw:     bool,
 	suspended:        bool,   // the app is in the background (window_suspend): no frames
-	text_input_on:    bool,   // the platform's text input (IME) is on (window_set_text_input)
+	text_input:       Text_Input, // what the platform's text input (IME) is on for (window_set_text_input)
 	ime_area:         [5]i32, // ...and the area last sent to it
 	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
 	gpu_losses:       u32,    // GPU devices (or surfaces) lost since the window opened
@@ -76,11 +76,12 @@ window_is_open :: proc(ui: ^UI) -> bool {
 @(private)
 text_input_sync :: proc(ui: ^UI) {
 	w := &ui.window
-	area, active := ime_area(ui)
-	if active == w.text_input_on && (!active || area == w.ime_area) do return
-	w.text_input_on = active
-	w.ime_area = area if active else {}
-	window_set_text_input(ui, active, area)
+	area, _ := ime_area(ui)
+	mode := text_input_mode(ui)
+	if mode == w.text_input && (mode == .Off || area == w.ime_area) do return
+	w.text_input = mode
+	w.ime_area = area if mode != .Off else {}
+	window_set_text_input(ui, mode, area)
 }
 
 // Shows the cursor of whatever is under the pointer (CSS `cursor`), with its

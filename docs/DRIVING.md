@@ -251,15 +251,19 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, scroll, action. Rects are layout boxes: CSS transforms move what paints and hits, not the rect |
 | `pick X Y` | `frame`, `key`, `node`, `cursor`; `cursor_image`, `cursor_hotspot` when an image cursor shows | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...; with `cursor: url(...)`, the image's source and hotspot, `cursor` being the fallback keyword) |
 | `explain SEL` | `frame`, `text` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model |
-| `click X Y` \| `click SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center (where a CSS transform puts it); `click SEL` first scrolls SEL into view, as a person would |
+| `click [FLAGS] X Y` \| `click [FLAGS] SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center (where a CSS transform puts it); `click SEL` first scrolls SEL into view, as a person would. Flags, before the target: `--button left\|right\|middle\|back\|forward` (the right button focuses as a press does and raises a Context_Menu event; the middle, back and forward ones an Aux_Click), `--mods MODS` (modifiers held, `ctrl+shift`: any of `ctrl`, `shift`, `alt`, `super`, `primary`; an Action carries them, `shift` extends a selection), `--clicks N` (1 to 3 clicks in a row: 2 is a double click, which selects a word in text and raises a Double_Click event after the second click's own) |
+| `drag FROM TO` | `frame`, `result`, `diff` | Presses the left button at FROM (`SEL`, its center scrolled into view as for `click`, or `X Y`), moves to TO in steps (`SEL`'s center, `X Y`, or `--by DX DY` from FROM) and releases: a slider, a selection, a scrollbar or a resizer follows. Result `dragged`, or why FROM cannot be pressed (`hidden`, `covered`) |
+| `drop SEL FILE...` | `frame`, `result`, `diff` | Drops files on SEL's center as a file manager does (a Drop event for SEL, or the control or clickable box it is in), with their paths made absolute (in a browser: the names, with no contents). Result `dropped`, `hidden` or `covered` |
+| `clipboard` | `clipboard` | The clipboard's text (the system's with a window, the in-memory one without) |
+| `clipboard set TEXT` | `clipboard` | Puts TEXT on the clipboard, as copying elsewhere would (then `key primary+v` pastes it) |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to the center of SEL's visible part (through any CSS transform), scrolling it into view first as `click` does; result `moved`, or `hidden` (nothing moved) when it has no visible box |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
 | `focus SEL` | `frame`, `result`, `diff` | Keyboard focus to SEL (an enabled, visible button, clickable box or input), as from the keyboard (`:focus-visible`) |
 | `blur` | `frame`, `result`, `diff` | Removes keyboard focus |
-| `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection); fails when neither has focus |
+| `type TEXT` | `frame`, `result`, `diff` | Types TEXT into the focused input or textarea (replacing its selection; cut to its max length); fails when neither has focus or it is read-only |
 | `key KEY...` | `frame`, `result`, `diff` | Presses keys in order, as the keyboard does (see Keys); after a key that makes events for the app (a Submit, an Action, a Change) the app handles them before the next key, as with keys sent one by one, and the reply comes once, after the last |
-| `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea) |
+| `fill SEL TEXT` | `frame`, `result`, `diff` | Focuses the input or textarea SEL, selects its value and types TEXT over it (`""` clears it; `\n` breaks lines in a textarea; cut to its max length); fails on a read-only field |
 | `choose SEL TEXT` | `frame`, `result`, `diff` | Chooses option TEXT of the dropdown, radio group or tabs SEL (focusing the dropdown, or the radio or tab for TEXT), a Change event when it changed; on an open menu SEL, focuses its item TEXT and chooses it as Enter does (its Action event, the menus closing; an item with a submenu opens it); fails listing the options or items when none matches, and on a closed menu or a disabled item |
 | `popover SEL X Y` \| `popover SEL ANCHOR [SIDE]` | `frame`, `result`, `diff` | Opens the popover or menu SEL at window point X Y (a context menu, where a right click would open it) or against the node ANCHOR on SIDE (`below`, the default, `above`, `start`, `end`), as the app's `open_popover_at`/`open_popover` do: focus moves into it; one already open moves there. Result `opened` |
 | `slide SEL VALUE` | `frame`, `result`, `diff` | Focuses the slider SEL and moves it to VALUE, snapped to its step (a Change event when it moved); fails when VALUE is outside its range |
@@ -267,7 +271,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `scroll SEL [ROW]` | `frame`, `result`, `diff` | Scrolls SEL into view (every clipping ancestor, the least needed); with ROW, scrolls the list SEL until its row ROW shows whole (the reply comes after the app filled the rows that came into view); result `scrolled` or `already in view`. A container with `scroll-behavior: smooth` eases there over 300ms of clock time: `clock settle` finishes it |
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks) |
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
-| `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT |
+| `expect SEL [TEXT]` | `frame`, `node` | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT (a password field shows a `•` per character) |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
 | `css NAME` | `frame` | Removes stylesheet NAME |
@@ -331,7 +335,7 @@ focuses the box); clicking anything else removes focus.
 `space`, `left`, `right`, `up`, `down`, `home`, `end`, `pageup`, `pagedown`,
 `a`–`z`, `0`–`9`, `f1`–`f12`, `minus`, `equals`, `comma`, `period`, `slash`,
 `semicolon`, `quote`, `backquote`, `bracketleft`, `bracketright`,
-`backslash`, joined to modifiers with `+`: `ctrl`, `shift`, `alt`, `super`
+`backslash`, `menu` (the context menu key), joined to modifiers with `+`: `ctrl`, `shift`, `alt`, `super`
 (`cmd`), and `primary` (Cmd on macOS, Ctrl elsewhere: use it for portable
 shortcuts like `primary+a`). Each key goes where a real key press goes:
 
@@ -395,7 +399,17 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   closes it (the app gets a Close event) and focus returns to where it was;
   `tab` cycles through the dialog's controls only. Clicks on anything
   behind it reply `covered`, and `focus` refuses those nodes.
+- `menu` or `shift+f10` asks for the focused node's context menu (the
+  window's with nothing focused): a Context_Menu event at its middle.
 - Anything else reaches the app as a Key event (shortcuts, `escape`).
+
+A password field (`sk.input(password = true)`) shows a `•` per character
+(grapheme) in `tree`, `dump`, screenshots and to `expect`; `primary+c` and
+`primary+x` do nothing in it, and word moves go to its ends. A read-only
+field (`read_only = true`, `tree` state `read-only`) takes focus, selects
+and copies, but no typing, paste, cut or deletion; printable keys reach the
+app as Key events. A field with a max length (`max_length = N`) takes what
+fits of typed, pasted and filled text.
 
 Without a window, copy and paste use an in-memory clipboard, so runs never
 touch your system clipboard and stay deterministic.
@@ -535,8 +549,10 @@ command causes is not recorded twice). The file starts with `size W H`.
 |---|---|
 | Click on a button, clickable box or input | `click "KEY"`, by node key, so replays survive layout changes, when a click at its center does the same: the press was at the center, or where it was does not matter (not a slider's value or a field's caret) and the center has the same thing to act on (not a button inside a clickable box) |
 | Other click | `click X Y` |
+| Clicks in a row at one place (a double click), modifier clicks | `click --clicks N ...`, `click --mods MODS ...` (a click is written once the next input shows it is not part of a run) |
+| Right, middle, back or forward button | `click --button B X Y` (at the press) |
 | Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |
-| Typed text | `type "TEXT"` (one line per run of typing) |
+| Typed text | `type "TEXT"` (one line per run of typing; text typed into a password field is left out) |
 | Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
 | Wheel | `wheel X Y DX DY` (steps at one point in one direction summed: they scroll as their sum does; a step back starts a new line) |
 | Window resize | `size W H` |
@@ -549,7 +565,8 @@ recorded, and key paths do not count the bar among their siblings (so
 recorded as sent.
 
 Not recorded: hover-only pointer moves, IME compositions in progress (the
-committed text is), click counts (a double click replays as two clicks).
+committed text is), what is typed into a password field, files dropped on
+the window (a `drop` command is recorded as sent).
 Apps can record too: `sk.start_recording(ui, path)`, `sk.stop_recording(ui)`.
 
 ### Time

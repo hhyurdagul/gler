@@ -127,9 +127,9 @@ spans_hit_and_links :: proc(t: ^testing.T) {
 	p := r_of(ui, "p")
 	hit, ok = sk.node_at(ui, {p.x + p.w - 1, p.y + p.h - 2})
 	testing.expectf(t, ok && hit == pn, "past the last line's text: the paragraph, got %v", hit)
-	n := len(sk.poll(ui))
+	n := len(without_focus(ui))
 	testing.expect_value(t, sk.click(ui, l), sk.Click_Result.Clicked)
-	evs := sk.poll(ui)
+	evs := without_focus(ui)
 	testing.expect_value(t, len(evs), n + 1)
 	if len(evs) > n {
 		msg, is := sk.action(evs[n], Msg)
@@ -256,9 +256,9 @@ spans_accessibility :: proc(t: ^testing.T) {
 	testing.expect_value(t, tree[lk].name, "a link here")
 	testing.expect_value(t, tree[lk].parent, i32(pk))
 	testing.expect(t, .Focusable in tree[lk].states && .Activate in sk.a11y_actions_of(ui, l))
-	n := len(sk.poll(ui))
+	n := len(without_focus(ui))
 	testing.expect(t, sk.a11y_do(ui, l, .Activate))
-	testing.expect_value(t, len(sk.poll(ui)), n + 1)
+	testing.expect_value(t, len(without_focus(ui)), n + 1)
 }
 
 // A selection runs across spans: dragging from one span into another

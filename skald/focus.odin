@@ -5,7 +5,8 @@ package skald
 // around (menu items are no Tab stops: arrows move through a menu). Focus
 // from the keyboard (Tab, `focus`) matches :focus-visible; a mouse click
 // focuses a button without it. A focused input always matches
-// :focus-visible, as in browsers.
+// :focus-visible, as in browsers. Each move raises a Blur event for the node
+// that had focus and a Focus event for the one that takes it.
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
 // button, clickable box or input, disabled, or hidden), or when the update
@@ -82,6 +83,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	}
 	restyle_moved(ui, old, i)
 	tooltip_focus(ui, i, visible)
+	if old != 0 do append(&ui.events, Event{kind = .Blur, node = handle(ui, old)})
+	if i != 0 do append(&ui.events, Event{kind = .Focus, node = handle(ui, i)})
 	// Focus left the open popovers and menus that hold neither it nor
 	// their anchor: they close.
 	if i != 0 && len(ui.popovers) > 0 do close_popovers_outside(ui, i, true)

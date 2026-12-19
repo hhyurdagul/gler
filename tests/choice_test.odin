@@ -48,7 +48,7 @@ choose #size "Huge"
 	sk.pointer_down(ui, {r.x + 5, r.y + r.h / 2})
 	sk.pointer_up(ui, {r.x + 5, r.y + r.h / 2})
 	testing.expect_value(t, sk.selected_index(ui, off), 0)
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 
 	// The app clears it; the tree shows the group's choice and the checked radio.
 	size := sk.find(ui, "size")
@@ -109,7 +109,7 @@ expect #settings "About"
 	testing.expect_value(t, sk.get_text(ui, f), "About")
 
 	sk.set_selected(ui, settings, 1)
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, `tab[1] "Advanced" hover checked`) && strings.contains(tree, `text #about "About Skald" hidden`), "tree:\n%s", tree)
 }

@@ -57,7 +57,7 @@ random_selector :: proc(r: ^Rng, b: ^strings.Builder, rich := false) {
 		"", "", "", "", ":hover", ":focus", ":focus-within", ":checked", ":disabled", ":enabled", ":first-child",
 		":last-child", ":nth-child(2n+1)", ":nth-child(odd of .a)", ":empty", ":not(.b)", ":is(.c, .d)",
 		":placeholder-shown", ":focus-visible", ":nth-last-of-type(2)", ":only-child", ":where(.a .b)", ":is(.a + .c)",
-		":not(:hover)", ".a", ".b",
+		":not(:hover)", ":read-only", ":read-write", ".a", ".b",
 	}
 	COMBINATORS := []string{" ", " ", " > ", " + ", " ~ "}
 	// Rich: `>` half as likely as each of the others.

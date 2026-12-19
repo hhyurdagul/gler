@@ -749,6 +749,7 @@ ATSPI_ROLES := [Role]u32 {
 	.Menu         = 33,
 	.Menu_Item    = 35,
 	.Separator    = 50,
+	.Password_Text = 40,
 }
 
 @(private)
@@ -779,6 +780,7 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Menu         = "menu",
 	.Menu_Item    = "menu item",
 	.Separator    = "separator",
+	.Password_Text = "password text",
 }
 
 @(private)
@@ -807,6 +809,7 @@ Atspi_State :: enum u8 {
 	Single_Line = 26,
 	Visible     = 30,
 	Checkable   = 41,
+	Read_Only   = 43,
 }
 
 // Their names, as StateChanged events give them.
@@ -832,6 +835,7 @@ ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
 	.Single_Line = "single-line",
 	.Visible     = "visible",
 	.Checkable   = "checkable",
+	.Read_Only   = "read-only",
 }
 
 // AtspiRelationType values.
@@ -911,7 +915,7 @@ a11y_ifaces :: proc(ui: ^UI, k: i32) -> bit_set[A11y_Iface] {
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
 	if a.role == .Slider do out += {.Value}
 	if a.role == .Label || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
-	if .Editable in a.states do out += {.Editable_Text}
+	if .Editable in a.states && .Read_Only not_in a.states do out += {.Editable_Text}
 	return out
 }
 
@@ -1622,7 +1626,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	if .Selected in a.states do out += {.Selected}
 	if .Expandable in a.states do out += {.Expandable, .Expanded if .Expanded in a.states else .Collapsed}
 	if .Modal in a.states do out += {.Modal}
-	if .Editable in a.states do out += {.Editable, .Multi_Line if .Multiline in a.states else .Single_Line}
+	if .Editable in a.states do out += {.Editable if .Read_Only not_in a.states else .Read_Only, .Multi_Line if .Multiline in a.states else .Single_Line}
 	if a.description != "" do out += {.Has_Tooltip}
 	#partial switch a.role {
 	case .Window:                               if a11y_active(ui) do out += {.Active}

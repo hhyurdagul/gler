@@ -38,6 +38,7 @@ Snap_State :: enum u8 {
 	Broken,    // an image that could not be loaded
 	Animating, // CSS transitions are running on it
 	Open,      // an open dialog or dropdown
+	Read_Only, // a read-only field (set_read_only)
 }
 Snap_States :: bit_set[Snap_State; u16]
 
@@ -52,6 +53,7 @@ SNAP_STATE_NAMES := [Snap_State]string {
 	.Broken   = "broken",
 	.Animating = "animating",
 	.Open      = "open",
+	.Read_Only = "read-only",
 }
 
 // Captures the tree after bringing it up to date. The nodes (and every
@@ -105,6 +107,10 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
 	if .Open in flags || ui.open_dropdown == i do states += {.Open}
+	opts := field_opts(ui, i)
+	if opts.read_only do states += {.Read_Only}
+	// A password field's value shows as its mask, here too.
+	value := masked(ui, ui.nodes[i].text) if opts.password else ui.nodes[i].text
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
 		if _, shown := aim_point(ui, i); !shown do states += {.Clipped} // as click finds it (transforms too)
@@ -116,9 +122,8 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
 	caret: string
 	if i == ui.focused && is_field(ui.nodes[i].kind) {
-		text := ui.nodes[i].text
-		c := strings.rune_count(text[:ui.nodes[i].caret])
-		a := strings.rune_count(text[:ui.nodes[i].anchor])
+		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
+		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
 		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	} else if i == ui.selected && ui.nodes[i].caret != ui.nodes[i].anchor {
 		text := content_text(ui, i) // a paragraph's spans' too
@@ -134,7 +139,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 		depth = depth,
 		kind = ui.nodes[i].kind,
 		classes = classes,
-		text = strings.clone(ui.nodes[i].text, allocator),
+		text = strings.clone(value, allocator),
 		placeholder = strings.clone(ui.nodes[i].placeholder, allocator),
 		tooltip = strings.clone(ui.nodes[i].tooltip, allocator),
 		states = states,

@@ -146,7 +146,8 @@ recording_reports_a_failing_file :: proc(t: ^testing.T) {
 	ui := form_ui()
 	defer sk.destroy(ui)
 	testing.expect_value(t, sk.start_recording(ui, path), "")
-	sk.click(ui, sk.find(ui, "name")) // written: `click "#name"`
+	sk.click(ui, sk.find(ui, "name"))
+	sk.key_down(ui, .Escape) // the click is written (a next click could have made it a double click)
 	// Point the recording's descriptor at /dev/full, which refuses every write.
 	full := posix.open("/dev/full", {.WRONLY})
 	testing.expect(t, full >= 0)
@@ -399,4 +400,36 @@ type "@"
 key ctrl+alt+s
 type "x"
 `)
+}
+
+// A double click, a modifier click and a right click are recorded with
+// their flags, and replay as one: the double click selects the word again.
+// What is typed into a password field is left out.
+@(test)
+recording_keeps_click_runs_buttons_and_modifiers :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-clicks-%d.txt", posix.getpid())
+	defer os.remove(path)
+	ui := form_ui()
+	sk.add(ui, sk.find(ui, "root"), sk.input(id = "pw", password = true))
+	sk.update(ui)
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	sk.click(ui, sk.find(ui, "save"), mods = {.Ctrl})
+	sk.click(ui, sk.find(ui, "save"), clicks = 2)
+	sk.click(ui, sk.find(ui, "save"), button = .Right)
+	sk.click(ui, sk.find(ui, "pw"))
+	sk.text_input(ui, "hunter2")
+	_, _, err := sk.stop_recording(ui)
+	testing.expect_value(t, err, "")
+	r := sk.rect(ui, sk.find(ui, "save"))
+	sk.destroy(ui)
+
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	want := fmt.tprintf(`# Recorded by skald; replay with: APP run FILE
+size 300 200
+click --mods ctrl "#save"
+click --clicks 2 "#save"
+click --button right %v %v
+click "#pw"
+`, math.round(r.x + r.w / 2), math.round(r.y + r.h / 2))
+	testing.expect_value(t, string(data), want)
 }

@@ -23,6 +23,191 @@ Undo_Step :: struct {
 	caret, anchor: i32,
 }
 
+// What a field is beyond its value, for the fields that have any (UI.fields;
+// the others take none of the work below).
+@(private)
+Field_Opts :: struct {
+	password:   bool, // an input that shows its value masked (PASSWORD_MASK per grapheme)
+	read_only:  bool, // focusable, selectable and copyable, not editable
+	max_length: i32,  // graphemes the user can make the value hold; 0 = any
+}
+
+// What a password input shows for each grapheme of its value.
+PASSWORD_MASK :: "•"
+
+// Makes input `node` a password field, or a plain one again: it shows a
+// PASSWORD_MASK per grapheme of its value (also in `tree`, `dump`,
+// screenshots and to assistive technology, which knows it as a password
+// field), its text cannot be copied or cut, word moves and double clicks
+// take the whole value, the IME stays off, and a recording leaves out what is
+// typed into it. `get_text` reads the real value.
+set_password :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Input, "skald: only an input can be a password field", loc)
+	o := field_opts(ui, i)
+	if o.password == on do return
+	o.password = on
+	set_field_opts(ui, i, o)
+	if i == ui.focused do end_preedit(ui)
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
+}
+
+// Makes input or textarea `node` read-only, or editable again: it still
+// takes focus, its text can be selected and copied, but typing, pasting,
+// deleting, `fill`, `type` and assistive technology cannot change it (the app
+// still can: `set_text`). CSS matches it as :read-only (an editable,
+// enabled field is :read-write). Keys that would type in it reach the app.
+set_read_only :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_field(ui.nodes[i].kind), "skald: only an input or a textarea can be read-only", loc)
+	o := field_opts(ui, i)
+	if o.read_only == on do return
+	o.read_only = on
+	set_field_opts(ui, i, o)
+	if i == ui.focused do end_preedit(ui)
+	restyle_state(ui, i, {.Read_Only, .Read_Write})
+	ui.dirty += {.Paint} // the caret
+}
+
+// Limits what the user can make input or textarea `node` hold to `graphemes`
+// grapheme clusters (characters as they show: an emoji with its modifiers,
+// a letter with its accents; 0 = no limit). Typed, pasted and composed text
+// (an IME's commit), `fill`, `type` and assistive technology are cut to
+// fit; the app's own `set_text` is not, and a value longer than the limit
+// takes no more until it is shorter.
+set_max_length :: proc(ui: ^UI, node: Node, graphemes: int, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_field(ui.nodes[i].kind), "skald: only an input or a textarea has a max length", loc)
+	o := field_opts(ui, i)
+	o.max_length = i32(clamp(graphemes, 0, int(max(i32))))
+	set_field_opts(ui, i, o)
+}
+
+// Field `i`'s options (none for most).
+@(private)
+field_opts :: #force_inline proc(ui: ^UI, i: u32) -> Field_Opts {
+	if len(ui.fields) == 0 do return {}
+	return ui.fields[i]
+}
+
+@(private)
+set_field_opts :: proc(ui: ^UI, i: u32, o: Field_Opts) {
+	if o == {} {
+		delete_key(&ui.fields, i)
+		return
+	}
+	if ui.fields == nil do ui.fields = make(map[u32]Field_Opts, ui.allocator)
+	ui.fields[i] = o
+}
+
+// A new field's options, from its Desc.
+@(private)
+field_opts_init :: proc(ui: ^UI, i: u32, desc: Desc) {
+	if !is_field(desc.kind) || (!desc.password && !desc.read_only && desc.max_length <= 0) do return
+	assert(!desc.password || desc.kind == .Input, "skald: only an input can be a password field")
+	set_field_opts(ui, i, {password = desc.password, read_only = desc.read_only, max_length = i32(clamp(desc.max_length, 0, int(max(i32))))})
+}
+
+// Whether the user can change field `i`.
+@(private)
+is_editable :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return !field_opts(ui, i).read_only
+}
+
+// What the platform's text input is for while field `i` has focus
+// (window_set_text_input, text_input_mode).
+Text_Input :: enum u8 {
+	Off,       // no field has focus
+	Text,      // an editable field: the IME places its candidates at the caret (ime_area)
+	Password,  // a password field: typed text, no IME, suggestions or history
+	Read_Only, // a read-only field: focused, but nothing types in it (the IME stays off)
+}
+
+// What the platform's text input is for now: for hosts with a loop of their
+// own, beside `ime_area`.
+text_input_mode :: proc(ui: ^UI) -> Text_Input {
+	i := focused_input(ui)
+	if i == 0 do return .Off
+	o := field_opts(ui, i)
+	return .Read_Only if o.read_only else .Password if o.password else .Text
+}
+
+// The graphemes in `s`.
+@(private)
+grapheme_count :: proc(ui: ^UI, s: string) -> int {
+	n := 0
+	for b in grapheme_bounds(ui, s)[1:] do if b do n += 1
+	return n
+}
+
+// Of `insert` replacing old[from:to] in field `i`, what fits its max length:
+// all of it when the result holds no more graphemes than that, else its
+// first graphemes as far as they fit (none when the rest of the value has
+// them all already).
+@(private)
+fit_max_length :: proc(ui: ^UI, i: u32, old: string, from, to: int, insert: string) -> string {
+	limit := int(field_opts(ui, i).max_length)
+	if limit <= 0 || insert == "" do return insert
+	joined :: proc(old: string, from, to: int, insert: string) -> string {
+		return strings.concatenate({old[:from], insert, old[to:]}, context.temp_allocator)
+	}
+	if grapheme_count(ui, joined(old, from, to, insert)) <= limit do return insert
+	room := limit - grapheme_count(ui, joined(old, from, to, ""))
+	if room <= 0 do return ""
+	bounds := grapheme_bounds(ui, insert)
+	end, k := 0, 0
+	for p in 1 ..< len(insert) {
+		if !bounds[p] do continue
+		k += 1
+		end = p
+		if k == room do break
+	}
+	// Joined with what is around it a cut can count more (rarely): fewer
+	// then.
+	for end > 0 && grapheme_count(ui, joined(old, from, to, insert[:end])) > limit do end = prev_grapheme(ui, insert, end)
+	return insert[:end]
+}
+
+// What password field `i` shows of `text` (its value): a PASSWORD_MASK per
+// grapheme.
+@(private)
+masked :: proc(ui: ^UI, text: string) -> string {
+	return strings.repeat(PASSWORD_MASK, grapheme_count(ui, text), context.temp_allocator)
+}
+
+// The offset in a password field's mask of byte `at` of its value `text`.
+@(private)
+mask_offset :: proc(ui: ^UI, text: string, at: int) -> int {
+	n := 0
+	bounds := grapheme_bounds(ui, text)
+	for p in 1 ..= min(at, len(text)) do if bounds[p] do n += 1
+	return n * len(PASSWORD_MASK)
+}
+
+// The offset in a password field's value `text` of byte `at` of its mask.
+@(private)
+unmask_offset :: proc(ui: ^UI, text: string, at: int) -> int {
+	want := (at + len(PASSWORD_MASK) / 2) / len(PASSWORD_MASK) // the nearest bullet's edge
+	if want <= 0 do return 0
+	n := 0
+	bounds := grapheme_bounds(ui, text)
+	for p in 1 ..= len(text) {
+		if !bounds[p] do continue
+		n += 1
+		if n == want do return p
+	}
+	return len(text)
+}
+
+// The offset in what field `i` shows (display_text) of byte `at` of its
+// value: a password field's mask has its own.
+@(private)
+shown_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
+	if !field_opts(ui, i).password do return at
+	return mask_offset(ui, ui.nodes[i].text, at)
+}
+
 // The undo history keeps the latest steps within these bounds (the newest
 // step stays whatever its size, so one undo always works).
 @(private)
@@ -32,14 +217,15 @@ UNDO_MAX_BYTES :: 8 << 20
 
 // Types `text` into the focused field, replacing the selection, as typing on
 // the keyboard does (committed IME text arrives here too). Control
-// characters are dropped, and line breaks too except in a textarea. Returns
-// false when no field is focused.
+// characters are dropped, and line breaks too except in a textarea; a max
+// length cuts it (set_max_length). Returns false when no field is focused,
+// or it is read-only.
 text_input :: proc(ui: ^UI, text: string) -> bool {
 	update(ui)
 	i := focused_input(ui)
-	if i == 0 do return false
+	if i == 0 || !is_editable(ui, i) do return false
 	take_back_altgr(ui)
-	record_text(ui, text)
+	record_text(ui, "" if field_opts(ui, i).password else text)
 	end_preedit(ui)
 	clean := field_value(ui, i, text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
@@ -50,7 +236,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 // without changing its value; "" ends the composition. `cursor` is a byte
 // offset into `text` (-1 = its end).
 set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
-	if focused_input(ui) == 0 do return
+	if text_input_mode(ui) != .Text do return // a password's and a read-only field's IME is off
 	if text != ui.preedit {
 		// Cloned before the old one goes: `text` may be a slice of it.
 		next := clone(text, ui.allocator)
@@ -185,12 +371,14 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 	others := mods - {.Shift, WORD_MOD}
 	key := logical_arrow(ui.nodes[i].style.writing_mode, pressed) if vertical_text(ui, i) else pressed
 
+	opts := field_opts(ui, i)
 	#partial switch key {
 	case .Left, .Right:
 		if others != {} do return false
 		dir := -1 if key == .Left else 1
 		target: int
 		switch {
+		case word && opts.password: target = 0 if dir < 0 else len(text) // no words to show
 		case word:               target = word_target(ui, i, caret, dir)
 		case lo != hi && !shift: target = selection_side(ui, i, lo, hi, dir)
 		case:                    target = arrow_target(ui, i, caret, dir)
@@ -226,10 +414,12 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 
 	case .Backspace, .Delete:
 		if others != {} do return false
+		if opts.read_only do return true
 		if lo == hi {
 			dir := -1 if key == .Backspace else 1
 			to: int
 			switch {
+			case word && opts.password: to = 0 if dir < 0 else len(text)
 			case word:     to = word_boundary(ui, text, caret, dir)
 			case dir < 0:  to = prev_grapheme(ui, text, caret)
 			case:          to = next_grapheme(ui, text, caret)
@@ -244,7 +434,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		if ui.nodes[i].kind == .Textarea {
 			switch mods {
 			case {}:
-				replace_selection(ui, i, "\n", .Typing)
+				if !opts.read_only do replace_selection(ui, i, "\n", .Typing)
 				return true
 			case {PRIMARY_MOD}:
 				append(&ui.events, Event{kind = .Submit, node = handle(ui, i)})
@@ -269,16 +459,20 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			return true
 		case .C, .X:
 			if shift do break
-			if lo != hi {
+			// A password's text stays where it is; a read-only one copies
+			// but does not cut.
+			if lo != hi && !opts.password && (key == .C || !opts.read_only) {
 				clipboard_set(ui, text[lo:hi])
 				if key == .X do replace_range(ui, i, lo, hi, "", .Other)
 			}
 			return true
 		case .V:
 			if shift do break
+			if opts.read_only do return true
 			if pasted := field_value(ui, i, clipboard_get(ui)); pasted != "" do replace_selection(ui, i, pasted, .Other)
 			return true
 		case .Z:
+			if opts.read_only do return true
 			if shift {
 				undo_redo(ui, i, &ui.redo, &ui.undo)
 			} else {
@@ -287,14 +481,15 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			return true
 		case .Y:
 			if shift || ODIN_OS == .Darwin do break
-			undo_redo(ui, i, &ui.redo, &ui.undo)
+			if !opts.read_only do undo_redo(ui, i, &ui.redo, &ui.undo)
 			return true
 		}
 	}
 
 	// Printable keys type text, which arrives through `text_input`; they never
-	// reach the app as Key events while an input is focused.
-	return is_printable_key(key) && mods & TYPING_BLOCKERS == {}
+	// reach the app as Key events while an input is focused (a read-only one
+	// types nothing: they do).
+	return is_printable_key(key) && mods & TYPING_BLOCKERS == {} && !opts.read_only
 }
 
 // Modifiers that turn a printable key into a shortcut instead of typing.
@@ -353,11 +548,14 @@ replace_selection :: proc(ui: ^UI, i: u32, insert: string, kind: Edit_Kind) {
 	replace_range(ui, i, min(caret, anchor), max(caret, anchor), insert, kind)
 }
 
-// Replaces text[from:to] with `insert`, records undo, puts the caret after the
-// insertion and reports a Change event.
+// Replaces text[from:to] with `insert` (as much of it as the field's max
+// length takes), records undo, puts the caret after the insertion and
+// reports a Change event.
 @(private)
 replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_Kind) {
 	old := ui.nodes[i].text
+	put := fit_max_length(ui, i, old, from, to, insert)
+	if from == to && put == "" do return // it was full: nothing changes
 	// The history belongs to the focused field: an edit of another one (the
 	// accessibility API's) must not push its text onto it.
 	if i == ui.focused {
@@ -372,8 +570,8 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 		ui.caret_goal = -1
 	}
 
-	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
-	ui.nodes[i].caret = i32(from + len(insert))
+	ui.nodes[i].text = strings.concatenate({old[:from], put, old[to:]}, ui.allocator)
+	ui.nodes[i].caret = i32(from + len(put))
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	value_changed(ui, i, old)
 	delete(old, ui.allocator)
@@ -426,7 +624,7 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	ui.caret_goal = -1
 	text := content_text(ui, i) // a paragraph's: its spans' too
 	switch {
-	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All):
+	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All) || (clicks == 2 && field_opts(ui, i).password):
 		ui.nodes[i].anchor = 0
 		ui.nodes[i].caret = i32(len(text))
 	case clicks == 2:
@@ -635,6 +833,7 @@ offset_at :: proc(ui: ^UI, i: u32, window_pos: [2]f32) -> int {
 value_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	at := at
 	value := content_text(ui, i)
+	if is_field(ui.nodes[i].kind) && field_opts(ui, i).password do return unmask_offset(ui, value, at) // no IME composition in it
 	if i == ui.focused && ui.preedit != "" {
 		caret := int(ui.nodes[i].caret)
 		if at >= caret + len(ui.preedit) {
@@ -646,11 +845,13 @@ value_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	return rune_start(value, min(at, len(value)))
 }
 
-// What the input shows: its value with the IME composition at the caret.
+// What the input shows: its value with the IME composition at the caret (a
+// password field: its mask).
 @(private)
 display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 	value := ui.nodes[i].text
 	caret = int(ui.nodes[i].caret)
+	if field_opts(ui, i).password do return masked(ui, value), mask_offset(ui, value, caret)
 	if i != ui.focused || ui.preedit == "" do return value, caret
 	return strings.concatenate({value[:caret], ui.preedit, value[caret:]}, context.temp_allocator), caret + int(ui.preedit_cursor)
 }
@@ -746,6 +947,7 @@ value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 // are in the text's order.
 @(private)
 line_carets :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> (carets: []f32, bidi: bool) {
+	if field_opts(ui, i).password do return nil, false // its mask runs left to right
 	s := &ui.nodes[i].style
 	face := &ui.fonts.faces[style_face(ui, s)]
 	sh := shape(ui, face, ui.nodes[i].text[lines[k].start:lines[k].end], shape_opts(ui, face, s))

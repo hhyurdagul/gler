@@ -55,7 +55,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 		// An earlier event of this batch may have removed the event's node
 		// (two presses of one × in a row: the first removes its item).
 		if !sk.valid(ui, ev.node) do continue
-		switch ev.kind {
+		#partial switch ev.kind {
 		case .Change:
 			if ev.node == app.entry {
 				sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")

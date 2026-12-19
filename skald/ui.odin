@@ -105,6 +105,10 @@ UI :: struct {
 
 	pointer:      [2]f32,
 	pressed:      u32, // node under the pointer when the button went down
+	press_clicks: int, // ...and its count of clicks in a row (its release is a double click at 2)
+	aux_pressed:  u32,          // node another button went down on (event_target), 0 = none
+	aux_button:   Mouse_Button, // ...that button
+	fields:       map[u32]Field_Opts, // password, read-only and length-limited fields, by node (edit.odin); nil until one is
 	events:       [dynamic]Event, // raised, not handed to the app yet (loop.odin)
 	batch:        [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 
@@ -400,8 +404,11 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.var_errors)
 	delete(ui.var_reported)
 	delete(ui.draw)
+	clear_events(ui, &ui.events)
+	clear_events(ui, &ui.batch)
 	delete(ui.events)
 	delete(ui.batch)
+	delete(ui.fields)
 	delete(ui.lines)
 	delete(ui.lay_spans)
 	delete(ui.lay_paras)

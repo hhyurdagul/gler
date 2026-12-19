@@ -778,7 +778,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	push_clip(out, ps, vclip(ui, content))
 	defer pop_clip(out, ps)
 
-	anchor := int(ui.nodes[i].anchor)
+	anchor := shown_offset(ui, i, int(ui.nodes[i].anchor)) // a password's: in its mask
 	selecting := focused && ui.preedit == "" && anchor != caret
 	sel_bg, sel_fg, recolor := selection_colors(ui, i, s)
 	spans: [][2]f32
@@ -817,7 +817,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 		// In right-to-left text the composition's start is its right end.
 		append(out, Draw_Rect{rect = snap(Rect{min(a, b), baseline + thin, abs(b - a), thin}), fill = s.color, opacity = opacity})
 	}
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
 		cx := math.round(x_at(ui, i, text, caret, x0, scale))
 		append(out, Draw_Rect{rect = Rect{cx, math.round(top), thin, math.round(lh)}, fill = s.caret_color, opacity = opacity})
 	}
@@ -859,7 +859,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
 		}
 	}
-	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on {
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
 		l := lines[line_of(lines, caret)]
 		cx := math.round(line_x(ui, i, text, l, caret) * scale)
 		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})

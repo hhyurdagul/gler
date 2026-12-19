@@ -43,17 +43,37 @@ async function runSkald(wasm, options = {}) {
 	// pickers reach it; its text goes to the field (skald_text, skald_preedit,
 	// skald_compose_start and skald_commit).
 	// While a field is focused it also speaks for it to screen readers: the
-	// field's role, name, text and selection (see speak).
-	const ime = document.createElement("textarea");
-	ime.setAttribute("autocomplete", "off");
-	ime.setAttribute("autocapitalize", "off");
-	ime.setAttribute("spellcheck", "false");
-	ime.setAttribute("aria-hidden", "true");
-	Object.assign(ime.style, {
-		position: "fixed", opacity: "0", padding: "0", border: "0", margin: "0", outline: "none",
-		resize: "none", overflow: "hidden", whiteSpace: "pre", caretColor: "transparent",
-		width: "1px", height: "1px", left: "0px", top: "0px", pointerEvents: "none",
-	});
+	// field's role, name, text and selection (see speak). A password field
+	// has an <input type=password> instead (`secret`: the browser turns the
+	// IME and suggestions off and tells screen readers what it is), which
+	// holds its mask; a read-only field's textarea is read-only (skald_ime).
+	const area = document.createElement("textarea");
+	const secret = document.createElement("input");
+	secret.type = "password";
+	for (const el of [area, secret]) {
+		el.setAttribute("autocomplete", "off");
+		el.setAttribute("autocapitalize", "off");
+		el.setAttribute("spellcheck", "false");
+		el.setAttribute("aria-hidden", "true");
+		Object.assign(el.style, {
+			position: "fixed", opacity: "0", padding: "0", border: "0", margin: "0", outline: "none",
+			resize: "none", overflow: "hidden", whiteSpace: "pre", caretColor: "transparent",
+			width: "1px", height: "1px", left: "0px", top: "0px", pointerEvents: "none",
+		});
+	}
+	let ime = area; // the one in use, where the other would be
+	// Text_Input values (edit.odin), as skald_ime gets them.
+	const IME_OFF = 0, IME_PASSWORD = 2, IME_READ_ONLY = 3;
+	function useIme(mode) {
+		area.readOnly = mode === IME_READ_ONLY;
+		const want = mode === IME_PASSWORD ? secret : area;
+		if (want === ime) return;
+		const had = document.activeElement === ime;
+		if (ime.parentNode) ime.replaceWith(want);
+		ime.value = "";
+		ime = want;
+		if (had) ime.focus({ preventScroll: true });
+	}
 
 	// The mirror DOM (a11y_web.odin): one element per node of Skald's
 	// accessibility tree, nested as the tree is and each at its node's bounds,
@@ -78,13 +98,14 @@ async function runSkald(wasm, options = {}) {
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
-		"listbox", "menu", "menuitem", "separator",
+		"listbox", "menu", "menuitem", "separator", "textbox",
 	];
 	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
-		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24;
+		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26;
+	const isField = (role) => role === TEXT_FIELD || role === TEXT_AREA || role === PASSWORD;
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
-		INERT = 1024;
+		INERT = 1024, READ_ONLY = 2048;
 	const ACTIVATE = 0, FOCUS = 1;
 	// The mirror's nodes by node index: {i, g (the node's gen), el, text (its
 	// text node), role, states, name, description, value, bounds, now, min,
@@ -248,6 +269,12 @@ async function runSkald(wasm, options = {}) {
 		f.vy *= k;
 		if (Math.hypot(f.vx, f.vy) < FLICK_STOP || !exports.skald_wheel(f.x, f.y, f.vx * dt, f.vy * dt, 0)) flick = null;
 	}
+	// Modifier bits (web_mods) and MouseEvent.button values, with the
+	// `buttons` bit of each. A Mac's Ctrl+click is its right click.
+	const mods = (e) => (e.ctrlKey ? 1 : 0) | (e.shiftKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
+	const BUTTON_BITS = [1, 4, 2, 8, 16];
+	const mac = /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? "");
+	let macRight = false; // the left button went down with Ctrl on a Mac: a right click, up to its release
 	function pointerDown(e) {
 		flick = null;
 		if (e.pointerType === "touch") {
@@ -256,16 +283,22 @@ async function runSkald(wasm, options = {}) {
 			canvas.setPointerCapture(e.pointerId);
 			return;
 		}
-		if (e.button !== 0) return;
+		if (BUTTON_BITS[e.button] === undefined) return;
 		flush();
-		canvas.setPointerCapture(e.pointerId);
-		exports.skald_pointer_down(e.clientX, e.clientY, e.timeStamp);
+		let button = e.button, bits = mods(e);
+		macRight = mac && button === 0 && e.ctrlKey;
+		if (macRight) {
+			button = 2;
+			bits &= ~1;
+		}
+		if (button === 0) canvas.setPointerCapture(e.pointerId);
+		exports.skald_pointer_down(e.clientX, e.clientY, e.timeStamp, button, bits);
 	}
 	function pointerMove(e) {
 		if (e.pointerType !== "touch") {
-			// The left button went down or up while another was held: pointer
-			// events report that as a move (a chorded button change).
-			if (e.button === 0) (e.buttons & 1 ? pointerDown : pointerUp)(e);
+			// A button went down or up while another was held: pointer events
+			// report that as a move (a chorded button change).
+			if (BUTTON_BITS[e.button] !== undefined) (e.buttons & BUTTON_BITS[e.button] ? pointerDown : pointerUp)(e);
 			else holdMove(e.clientX, e.clientY);
 			return;
 		}
@@ -285,9 +318,15 @@ async function runSkald(wasm, options = {}) {
 	}
 	function pointerUp(e) {
 		if (e.pointerType !== "touch") {
-			if (e.button !== 0) return;
+			if (BUTTON_BITS[e.button] === undefined) return;
 			flush();
-			exports.skald_pointer_up(e.clientX, e.clientY);
+			let button = e.button, bits = mods(e);
+			if (macRight && button === 0) {
+				macRight = false;
+				button = 2;
+				bits &= ~1;
+			}
+			exports.skald_pointer_up(e.clientX, e.clientY, button, bits);
 			return;
 		}
 		const t = touch;
@@ -295,8 +334,8 @@ async function runSkald(wasm, options = {}) {
 		touch = null;
 		flush();
 		if (!t.scrolling) {
-			exports.skald_pointer_down(t.x0, t.y0, e.timeStamp);
-			exports.skald_pointer_up(t.x0, t.y0);
+			exports.skald_pointer_down(t.x0, t.y0, e.timeStamp, 0, 0);
+			exports.skald_pointer_up(t.x0, t.y0, 0, 0);
 		} else if (e.timeStamp - t.t < 100 && Math.hypot(t.vx, t.vy) > FLICK_MIN) {
 			flick = { x: t.x0, y: t.y0, vx: t.vx, vy: t.vy, t: performance.now() };
 			wake();
@@ -332,10 +371,44 @@ async function runSkald(wasm, options = {}) {
 			holdWheel(e.clientX, e.clientY, e.deltaX, e.deltaY, e.deltaMode);
 		}, { passive: false });
 		// No text selection or focus change on the page (see the pointerdown
-		// listener above), no context menu.
-		canvas.addEventListener("mousedown", (e) => { if (e.button === 0) e.preventDefault(); });
+		// listener above), no middle-button autoscroll, no context menu (the
+		// app's Context_Menu event comes from the press), and the back and
+		// forward buttons do not leave the page.
+		canvas.addEventListener("mousedown", (e) => e.preventDefault());
+		canvas.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
 		canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+		// Files (or text) dragged in from elsewhere: what they are over shows
+		// hovered, and a drop hands them over (skald_drop_file, _end) once the
+		// files are read.
+		const dragging = (e) => {
+			if (!e.dataTransfer) return;
+			e.preventDefault();
+			e.dataTransfer.dropEffect = "copy";
+			holdMove(e.clientX, e.clientY);
+		};
+		on("dragenter", dragging);
+		on("dragover", dragging);
+		on("drop", (e) => {
+			if (!e.dataTransfer) return;
+			e.preventDefault();
+			const files = [...e.dataTransfer.files];
+			const text = files.length ? "" : e.dataTransfer.getData("text/plain");
+			const x = e.clientX, y = e.clientY;
+			Promise.all(files.map((f) => (f.size <= MAX_DROP_BYTES ? f.arrayBuffer() : Promise.resolve(null)).catch(() => null))).then((datas) => {
+				if (!exports) return;
+				flush();
+				files.forEach((f, k) => {
+					const name = encoder.encode(f.name), data = datas[k] ? new Uint8Array(datas[k]) : new Uint8Array(0);
+					const ptr = exports.skald_input(name.length + data.length);
+					new Uint8Array(memory.buffer, ptr, name.length).set(name);
+					new Uint8Array(memory.buffer, ptr + name.length, data.length).set(data);
+					exports.skald_drop_file(name.length, data.length, f.size);
+				});
+				exports.skald_drop_end(x, y, put(text));
+			});
+		});
 	}
+	const MAX_DROP_BYTES = 64 << 20; // as input.odin's
 
 	function attr(el, name, value) {
 		if (value === null) {
@@ -486,6 +559,7 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : role === MENU_ITEM && s & EXPANDABLE ? "menu" : null);
 		attr(el, "aria-modal", s & MODAL ? "true" : null);
 		attr(el, "aria-multiline", role === TEXT_AREA ? "true" : null);
+		attr(el, "aria-readonly", s & READ_ONLY ? "true" : null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];
 			return;
@@ -506,7 +580,7 @@ async function runSkald(wasm, options = {}) {
 		} else {
 			// A label's text, a field's or a combo box's value: the content
 			// screen readers read.
-			const text = role === LABEL ? e.name : role === TEXT_FIELD || role === TEXT_AREA || role === COMBO_BOX ? e.value : "";
+			const text = role === LABEL ? e.name : isField(role) || role === COMBO_BOX ? e.value : "";
 			if (e.text) {
 				if (e.text.data !== text) e.text.data = text;
 			} else if (text) {
@@ -540,7 +614,7 @@ async function runSkald(wasm, options = {}) {
 		focused = e;
 		if (field && field !== e) {
 			attr(field.el, "aria-hidden", null);
-			for (const name of ["role", "aria-label", "aria-description", "aria-multiline"]) attr(ime, name, null);
+			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly"]) attr(ime, name, null);
 			attr(ime, "aria-hidden", "true");
 			// Back to the container, which is never inert: left beside the
 			// field, it could end up behind an open dialog and refuse focus.
@@ -554,7 +628,7 @@ async function runSkald(wasm, options = {}) {
 		if (!e) {
 			const a = document.activeElement;
 			if (a !== ime && a !== mirror && mirror.contains(a)) a.blur();
-		} else if (e.role === TEXT_FIELD || e.role === TEXT_AREA) {
+		} else if (isField(e.role)) {
 			field = e;
 			speak(e);
 		} else if (document.activeElement !== e.el) {
@@ -568,10 +642,12 @@ async function runSkald(wasm, options = {}) {
 	function speak(e) {
 		attr(e.el, "aria-hidden", "true");
 		attr(ime, "aria-hidden", null);
-		attr(ime, "role", "textbox");
+		// The password input is a password field of itself.
+		attr(ime, "role", ime === secret ? null : "textbox");
 		attr(ime, "aria-label", e.name || null);
 		attr(ime, "aria-description", e.description || null);
-		attr(ime, "aria-multiline", String(e.role === TEXT_AREA));
+		attr(ime, "aria-multiline", ime === secret ? null : String(e.role === TEXT_AREA));
+		attr(ime, "aria-readonly", e.states & READ_ONLY ? "true" : null);
 		if (composing) return; // moving or rewriting the textarea would end it
 		if (e.el.nextSibling !== ime) e.el.after(ime); // which blurs it
 		// The textarea has the focus whenever Skald wants it to (skald_ime said
@@ -616,12 +692,18 @@ async function runSkald(wasm, options = {}) {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
 			},
 			skald_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
-			skald_ime: (active, x, y, w, h, caret) => {
-				imeActive = active;
-				if (!active) {
+			skald_ime: (mode, x, y, w, h, caret) => {
+				imeActive = mode !== IME_OFF;
+				if (!imeActive) {
 					ime.blur();
 					ime.value = "";
 					return;
+				}
+				if ((mode === IME_PASSWORD) !== (ime === secret)) {
+					useIme(mode);
+					if (field) speak(field); // in the field's place, with its text
+				} else {
+					area.readOnly = mode === IME_READ_ONLY;
 				}
 				Object.assign(ime.style, { left: `${x + caret}px`, top: `${y}px`, height: `${h}px`, fontSize: `${Math.max(h * 0.8, 1)}px` });
 				// Placing it is not a claim on focus: while the page's own
@@ -647,7 +729,7 @@ async function runSkald(wasm, options = {}) {
 				resized.observe(canvas);
 			},
 			skald_key_ours: () => keyOurs,
-			skald_is_mac: () => /Mac|iPhone|iPad|iPod/i.test(navigator.userAgentData?.platform ?? navigator.platform ?? ""),
+			skald_is_mac: () => mac,
 			skald_wake: wake,
 			skald_blit: (ptr, w, h, x, y, bw, bh) => {
 				context2d ??= canvas.getContext("2d", { alpha: false }) ?? freshCanvas().getContext("2d", { alpha: false });
@@ -743,52 +825,60 @@ async function runSkald(wasm, options = {}) {
 	// (Skald replaces only the part that differs). After each, the textarea
 	// goes back to what Skald has (the exports bring the mirror up to date).
 	// (None of them reach the module once the app quit: `exports` is null.)
-	ime.addEventListener("compositionstart", () => {
-		composing = true;
-		compositionStart = ime.selectionStart;
-		exports?.skald_compose_start(); // its commit goes to this field only
-	});
-	ime.addEventListener("compositionupdate", (e) => {
-		if (!exports) return;
-		const text = e.data ?? "";
-		// The IME's cursor in the composition, as a UTF-8 byte offset.
-		const at = Math.max(0, Math.min(ime.selectionEnd - compositionStart, text.length));
-		exports.skald_preedit(put(text), encoder.encode(text.slice(0, at)).length);
-	});
-	ime.addEventListener("compositionend", (e) => {
-		composing = false;
-		if (!exports) return;
-		flush();
-		// Into the field the composition began in, if it kept focus.
-		exports.skald_commit(put(e.data ?? ""));
-		// What moved while the composition lasted (focus to another field, a
-		// dialog opening) left the textarea where it was: it goes where it
-		// belongs now.
-		// A composition ends this way when the field's part of the mirror
-		// went inert under the textarea (a dialog opened over it): the
-		// browser takes the focus away right after this event, wherever the
-		// textarea went, so it takes the focus back after that.
-		const losing = document.activeElement === ime && ime.parentElement.closest("[inert]") !== null;
-		if (field) speak(field);
-		else if (ime.parentNode !== mirror) mirror.appendChild(ime);
-		if (losing) {
-			ime.addEventListener("blur", () => {
-				if (field && imeActive && engaged) ime.focus({ preventScroll: true });
-			}, { once: true });
-		}
-	});
-	ime.addEventListener("input", (e) => {
-		if (composing || e.isComposing || !field || !exports) return;
-		flush();
-		if (e.inputType === "insertText") {
-			if (e.data) exports.skald_text(put(e.data));
-		} else if (!/Composition/.test(e.inputType ?? "") && ime.value !== field.value) {
-			const caret = ime.selectionDirection === "backward" ? ime.selectionStart : ime.selectionEnd;
-			exports.skald_a11y_set_text(field.i, field.g, put(ime.value), encoder.encode(ime.value.slice(0, caret)).length);
-		}
-		restore();
-	});
+	// Both elements (area, secret) take them: whichever is in use.
+	for (const el of [area, secret]) {
+		el.addEventListener("compositionstart", () => {
+			composing = true;
+			compositionStart = ime.selectionStart;
+			exports?.skald_compose_start(); // its commit goes to this field only
+		});
+		el.addEventListener("compositionupdate", (e) => {
+			if (!exports) return;
+			const text = e.data ?? "";
+			// The IME's cursor in the composition, as a UTF-8 byte offset.
+			const at = Math.max(0, Math.min(ime.selectionEnd - compositionStart, text.length));
+			exports.skald_preedit(put(text), encoder.encode(text.slice(0, at)).length);
+		});
+		el.addEventListener("compositionend", (e) => {
+			composing = false;
+			if (!exports) return;
+			flush();
+			// Into the field the composition began in, if it kept focus.
+			exports.skald_commit(put(e.data ?? ""));
+			// What moved while the composition lasted (focus to another field, a
+			// dialog opening) left the textarea where it was: it goes where it
+			// belongs now.
+			// A composition ends this way when the field's part of the mirror
+			// went inert under the textarea (a dialog opened over it): the
+			// browser takes the focus away right after this event, wherever the
+			// textarea went, so it takes the focus back after that.
+			const losing = document.activeElement === ime && ime.parentElement.closest("[inert]") !== null;
+			if (field) speak(field);
+			else if (ime.parentNode !== mirror) mirror.appendChild(ime);
+			if (losing) {
+				ime.addEventListener("blur", () => {
+					if (field && imeActive && engaged) ime.focus({ preventScroll: true });
+				}, { once: true });
+			}
+		});
+		el.addEventListener("input", (e) => {
+			if (composing || e.isComposing || !field || !exports) return;
+			flush();
+			if (e.inputType === "insertText") {
+				if (e.data) exports.skald_text(put(e.data));
+			} else if (!/Composition/.test(e.inputType ?? "") && ime.value !== field.value) {
+				// (A password field's text is its mask, with the change made in
+				// it: Skald finds which graphemes it covers.)
+				const caret = ime.selectionDirection === "backward" ? ime.selectionStart : ime.selectionEnd;
+				exports.skald_a11y_set_text(field.i, field.g, put(ime.value), encoder.encode(ime.value.slice(0, caret)).length);
+			}
+			restore();
+		});
+	}
 
+	// The Menu key (or Shift+F10) on a focused element of the mirror is the
+	// app's Context_Menu event (web_key_down), not the browser's menu.
+	mirror.addEventListener("contextmenu", (e) => e.preventDefault());
 	// What screen readers do on the mirror. A click (their activation) on an
 	// element activates its node, or focuses it if it does not take that:
 	// the nearest node up the tree that takes either.

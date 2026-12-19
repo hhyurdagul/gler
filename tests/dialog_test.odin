@@ -63,7 +63,7 @@ dialog_is_modal :: proc(t: ^testing.T) {
 	// Escape closes it with a Close event; focus goes back to #name.
 	sk.key_down(ui, .Escape)
 	testing.expect(t, !sk.dialog_open(ui, confirm))
-	events := sk.poll(ui)
+	events := without_focus(ui)
 	testing.expect(t, len(events) == 1 && events[0].kind == .Close && events[0].node == confirm)
 	f, _ = sk.focused(ui)
 	testing.expect_value(t, f, name)
@@ -73,7 +73,7 @@ dialog_is_modal :: proc(t: ^testing.T) {
 	clear(&ui.events)
 	sk.open_dialog(ui, confirm)
 	sk.close_dialog(ui, confirm)
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 	sk.open_dialog(ui, confirm)
 	sk.remove(ui, confirm)
 	testing.expect(t, sk.focus(ui, name))

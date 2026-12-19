@@ -407,7 +407,7 @@ restyle_flag :: proc(ui: ^UI, i: u32, flag: Node_Flag) {
 	case .Focus_Visible: restyle_state(ui, i, {.Focus_Visible})
 	case .Checked:       restyle_state(ui, i, {.Checked})
 	case .Open:          restyle_state(ui, i, {.Open})
-	case .Disabled:      restyle_state(ui, i, {.Disabled, .Enabled})
+	case .Disabled:      restyle_state(ui, i, {.Disabled, .Enabled, .Read_Only, .Read_Write})
 	case:                restyle(ui, i)
 	}
 }
@@ -566,7 +566,7 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
-	restyle_state(ui, i, {.Disabled, .Enabled, .Active})
+	restyle_state(ui, i, {.Disabled, .Enabled, .Active, .Read_Only, .Read_Write})
 }
 
 is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
@@ -871,6 +871,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	ui.nodes[i].anchor = ui.nodes[i].caret
 	if desc.kind != .List do ui.nodes[i].action = desc.action // a list's belongs to its rows
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
+	field_opts_init(ui, i, desc)
 	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
 	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
 	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {
@@ -1014,6 +1015,8 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 	// A press, drag or resize in progress ends with its node: the index goes
 	// to the next node built, which the gesture must not act on.
 	if i == ui.pressed do ui.pressed = 0
+	if i == ui.aux_pressed do ui.aux_pressed = 0
+	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
 	if i == ui.scroll_drag.node do ui.scroll_drag = {}
 	if i == ui.resizing.node do ui.resizing = {}
 	if i == ui.titlebar do ui.titlebar = 0
@@ -1042,7 +1045,9 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 drop_node_events :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.events) - 1; k >= 0; k -= 1 {
 		ev := ui.events[k]
-		if ev.kind != .Key && ev.node.index == i do ordered_remove(&ui.events, k)
+		if ev.kind == .Key || ev.node.index != i do continue
+		free_event(ui, ev)
+		ordered_remove(&ui.events, k)
 	}
 }
 

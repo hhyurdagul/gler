@@ -49,7 +49,7 @@ scrollbar_shows_on_hover_and_drags :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, {196, 42})
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "row-0")).y, row0 - 100)
 	// The bar took the press: no button pressed, focus kept.
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 	f, ok := sk.focused(ui)
 	testing.expect(t, ok && sk.node_id(ui, f) == "field")
 

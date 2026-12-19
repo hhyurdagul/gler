@@ -17,6 +17,14 @@ events_of :: proc(ui: ^sk.UI, kind: sk.Event_Kind) -> int {
 	return n
 }
 
+// The events to handle but focus moves (Focus and Blur events), which most
+// tests of other things do not count (temp-allocated).
+without_focus :: proc(ui: ^sk.UI) -> []sk.Event {
+	out := make([dynamic]sk.Event, context.temp_allocator)
+	for ev in sk.poll(ui) do if ev.kind != .Focus && ev.kind != .Blur do append(&out, ev)
+	return out[:]
+}
+
 @(test)
 tab_moves_focus_in_tree_order :: proc(t: ^testing.T) {
 	ui := new_ui(`#gone, .gone { display: none }`)
@@ -176,7 +184,7 @@ ime_composition_is_not_committed :: proc(t: ^testing.T) {
 	sk.focus(ui, field)
 	sk.set_preedit(ui, "にほ")
 	testing.expect_value(t, sk.get_text(ui, field), "")
-	testing.expect_value(t, len(sk.poll(ui)), 0)
+	testing.expect_value(t, len(without_focus(ui)), 0)
 	sk.text_input(ui, "日本")
 	testing.expect_value(t, sk.get_text(ui, field), "日本")
 	sk.blur(ui)

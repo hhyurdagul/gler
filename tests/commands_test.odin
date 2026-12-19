@@ -391,7 +391,7 @@ commands_file_stops_at_the_first_failure :: proc(t: ^testing.T) {
 		{"size NaN 100\n", 0, `check.txt:1: size NaN 100: usage: size W H (positive numbers)`},
 		{"size 100 -inf\n", 0, `check.txt:1: size 100 -inf: usage: size W H (positive numbers)`},
 		{"size 1e999 100\n", 0, `check.txt:1: size 1e999 100: usage: size W H (positive numbers)`},
-		{"click nan nan\n", 0, `check.txt:1: click nan nan: usage: click X Y | click SEL`},
+		{"click nan nan\n", 0, `check.txt:1: click nan nan: usage: click [--button left|right|middle|back|forward] [--mods MODS] [--clicks N] (X Y | SEL)`},
 		{"check --target NaN\n", 0, `check.txt:1: check --target NaN: usage: check [--target PX] [--contrast RATIO] [SEL]`},
 		{"wheel 10 10 inf 4\n", 0, `check.txt:1: wheel 10 10 inf 4: usage: wheel X Y DX DY (DY > 0 scrolls down)`},
 		// A device is not a stylesheet (`/dev/zero` never ends).
@@ -426,7 +426,7 @@ click_reports_hidden_and_covered_nodes :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "gone")), sk.Click_Result.Hidden)
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "over")), sk.Click_Result.Clicked)
-	events := sk.poll(ui)
+	events := without_focus(ui)
 	testing.expect_value(t, len(events), 1)
 	if len(events) == 1 {
 		msg, ok := sk.action(events[0], Msg)
@@ -1163,4 +1163,75 @@ size_is_bounded :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.window_size(ui), [2]f32{sk.MAX_WINDOW_SIDE, 3})
 	data, ok := sk.screenshot_png(ui, {}, context.temp_allocator)
 	testing.expect(t, ok && len(data) > 0)
+}
+
+@(private = "file")
+Pointer_Msg :: enum {Go}
+
+// The input commands for buttons, modifiers, double clicks, drags, drops and
+// the clipboard reach the app as a person's input would; editing commands
+// refuse a read-only field and `expect` sees a password field's mask.
+@(test)
+commands_drive_pointer_buttons_drops_and_the_clipboard :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	dir := fmt.tprintf("%s/skald-cmd-drop-%d", tmp, posix.getpid())
+	_ = os.make_directory(dir)
+	defer os.remove_all(dir)
+	file := fmt.tprintf("%s/notes.txt", dir)
+	_ = os.write_entire_file(file, transmute([]byte)string("12345"))
+	commands := fmt.tprintf(`click --button right #go
+click --mods ctrl+shift #go
+click --clicks 2 #go
+click --button middle #go
+drop #go %q
+drag #vol --by 300 0
+clipboard set "pasted"
+focus #name
+key primary+v
+expect #name "pasted"
+fill #pw secret
+expect #pw "••••••"
+fill #ro x
+`, file)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ptr.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "p.css", `#vol { width: 200px; height: 30px; flex-shrink: 0 }`)
+	sk.mount(ui, sk.col(children = {
+		sk.button("Go", Pointer_Msg.Go, id = "go"),
+		sk.slider(0, id = "vol"),
+		sk.input(id = "name"),
+		sk.input(id = "pw", password = true),
+		sk.input("fixed", id = "ro", read_only = true),
+	}))
+	menus, actions, doubles, aux, drops := 0, 0, 0, 0, 0
+	mods: sk.Mods
+	dropped: string
+	for sk.wait(ui) {
+		for ev in sk.poll(ui) {
+			#partial switch ev.kind {
+			case .Context_Menu: menus += 1
+			case .Action:
+				actions += 1
+				if actions == 1 do mods = ev.mods
+			case .Double_Click: doubles += 1
+			case .Aux_Click:    if ev.button == .Middle do aux += 1
+			case .Drop:
+				drops += 1
+				if len(ev.files) == 1 {
+					data, _ := sk.read_dropped(ev.files[0], context.temp_allocator)
+					dropped = strings.clone(string(data), context.temp_allocator)
+				}
+			}
+		}
+	}
+	testing.expect_value(t, sk.run_failure(ui), "ptr.txt:13: fill #ro x: #ro is read-only")
+	testing.expect_value(t, menus, 1)
+	testing.expect_value(t, actions, 3) // the modifier click, the double click's two
+	testing.expect_value(t, mods, sk.Mods{.Ctrl, .Shift})
+	testing.expect_value(t, doubles, 1)
+	testing.expect_value(t, aux, 1)
+	testing.expect_value(t, drops, 1)
+	testing.expect_value(t, dropped, "12345")
+	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "vol")), 100)
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")
 }

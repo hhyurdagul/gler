@@ -1,6 +1,7 @@
 package skald
 
 import "base:intrinsics"
+import "core:fmt"
 import raster "raster"
 
 Event_Kind :: enum u8 {
@@ -10,16 +11,75 @@ Event_Kind :: enum u8 {
 	Submit, // Enter in an input
 	Close,  // the user closed a dialog (Escape), or a popover or menu (Escape, a press outside it, focus leaving it); `node` is it
 	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
+	Focus,  // `node` took keyboard focus (a press, Tab, `focus`, assistive technology)
+	Blur,   // `node` lost keyboard focus (before the Focus event of the node that took it, if any)
+	Double_Click, // the left button pressed twice in a row at one place and released on `node` (after the second click's own events); `pos`, `mods`
+	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
+	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
+	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
 }
 
+// The mouse buttons. Back and forward are the side buttons (X1, X2).
+Mouse_Button :: enum u8 {
+	Left,
+	Right,
+	Middle,
+	Back,
+	Forward,
+}
+
+MOUSE_BUTTON_NAMES := [Mouse_Button]string {
+	.Left    = "left",
+	.Right   = "right",
+	.Middle  = "middle",
+	.Back    = "back",
+	.Forward = "forward",
+}
+
+// A file dropped on the window (a Drop event). On the desktop `name` is its
+// path and `data` is nil: read it when the app wants it (`read_dropped`). In
+// a browser, which gives no paths, `name` is the file's name and `data` its
+// contents (nil for a file larger than MAX_DROP_BYTES).
+Dropped_File :: struct {
+	name: string,
+	data: []byte,
+	size: int, // bytes (-1: unknown, a path that could not be read)
+}
+
+// The largest file a browser drop hands over (its contents are copied into
+// the module's memory).
+MAX_DROP_BYTES :: 64 << 20
+
+// The event's node is the one under the pointer, or the control or
+// clickable box it is in: `node` of Double_Click, Context_Menu, Aux_Click and
+// Drop events (event_target).
+//
+// The strings and slices of a Drop event (`files`, `text`) belong to the
+// UI: they stay valid while the app handles the batch that holds the event
+// (until the next `wait`); copy what must last longer.
 Event :: struct {
 	kind:   Event_Kind,
 	node:   Node,
 	action: Action, // Action events
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
-	mods:   Mods,   // Key events
+	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click: the modifiers held
 	index:  int,    // Fill events: the row's index
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
+	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
+	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop: the window point (logical px)
+	files:  []Dropped_File, // Drop: the files dropped
+	text:   string,         // Drop: the text dropped ("" for files)
+}
+
+// The contents of dropped file `f`: its `data` in a browser, else read from
+// its path (allocated with `allocator`). `err` says why there are none.
+read_dropped :: proc(f: Dropped_File, allocator := context.allocator) -> (data: []byte, err: string) {
+	if !HAS_FILES {
+		if f.data == nil && f.size > 0 do return nil, fmt.tprintf("%s: %d bytes, more than the %d a browser drop hands over", f.name, f.size, MAX_DROP_BYTES)
+		return clone_slice(f.data, allocator), ""
+	}
+	if f.data != nil do return clone_slice(f.data, allocator), ""
+	return sys_read_file(f.name, allocator)
 }
 
 // Decodes an action event as enum `T`: `msg := sk.action(ev, Msg) or_continue`.
@@ -42,6 +102,15 @@ CLICK_RESULT_NAMES := [Click_Result]string {
 	.Covered  = "covered",
 }
 
+// The node a pointer event at node `hit` is about: the control (button,
+// input, checkbox...) or clickable box it is in, else `hit` itself (0 for
+// none).
+@(private)
+event_target :: proc(ui: ^UI, hit: u32) -> u32 {
+	for n := hit; n != 0; n = ui.nodes[n].parent do if is_operable(ui, n) do return n
+	return hit
+}
+
 pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	record_motion(ui, pos)
 	update(ui)
@@ -60,14 +129,24 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	}
 }
 
-// Presses the button at `pos`. `clicks` counts rapid presses at the same spot
-// (2 = double click): in an input or text node they select a word, 3 all of
-// its text. Pressing a button, clickable box (or anything inside one) or
-// input focuses it; pressing anything else removes focus. Pressing a
-// selectable text node starts a text selection; pressing anywhere else drops
-// it.
-pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
-	record_press(ui, pos)
+// Presses mouse `button` at `pos` with modifiers `mods` held. `clicks`
+// counts rapid presses at the same spot (2 = double click): in an input or
+// text node they select a word, 3 all of its text. Pressing a button,
+// clickable box (or anything inside one) or input focuses it; pressing
+// anything else removes focus. Pressing a selectable text node starts a text
+// selection; pressing anywhere else drops it. With Shift a press in the field
+// or text that holds the selection extends it.
+//
+// The right button focuses as the left one does (a field takes the caret
+// there unless the press is on its selection) and raises a Context_Menu
+// event; the middle, back and forward buttons only act on their release
+// (Aux_Click). Neither presses anything (:active, actions).
+pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.Left, mods: Mods = {}) {
+	if button != .Left {
+		aux_down(ui, pos, button, mods)
+		return
+	}
+	record_press(ui, pos, clicks, mods)
 	pointer_move(ui, pos)
 	dismiss_tooltip(ui)
 	// A scrollbar takes the press: focus, selections and the pressed node stay.
@@ -76,6 +155,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	if resize_press(ui, pos) do return
 	target := hit_test(ui, pos)
 	ui.pressed = target
+	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
 	// A press outside an open dropdown closes it; one in its popup keeps the
 	// focus on the dropdown (the option acts on release).
@@ -88,12 +168,18 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 	// padding, a disabled item) leaves focus on its item.
 	if open_menu_of(ui, target) != 0 && !focusable(ui, target) do return
 	owner := text_owner(ui, target) // a span selects in its paragraph
+	extend := .Shift in mods && clicks == 1
 	if owner != ui.selected do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
+		extend &&= target == ui.focused
 		set_focus(ui, target, false)
 		if is_field(ui.nodes[target].kind) {
-			select_at(ui, target, pos, clicks)
+			if extend {
+				select_drag(ui, target, pos)
+			} else {
+				select_at(ui, target, pos, clicks)
+			}
 			ui.selecting = target
 		}
 		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos).x)
@@ -107,15 +193,76 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1) {
 		}
 	case owner != 0 && selectable(ui, owner):
 		blur(ui)
-		ui.selected = owner
-		select_at(ui, owner, pos, clicks)
+		if extend && owner == ui.selected {
+			select_drag(ui, owner, pos)
+		} else {
+			ui.selected = owner
+			select_at(ui, owner, pos, clicks)
+		}
 		ui.selecting = owner
 	case:
 		blur(ui)
 	}
 }
 
-pointer_up :: proc(ui: ^UI, pos: [2]f32) {
+// A press of a button other than the left one (pointer_down).
+@(private)
+aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
+	record_aux(ui, pos, button, mods)
+	pointer_move(ui, pos)
+	dismiss_tooltip(ui)
+	if _, _, _, on_bar := scrollbar_at(ui, pos); on_bar do return
+	hit := hit_test(ui, pos)
+	if hit == 0 || in_titlebar(ui, hit) do return // window chrome
+	// Any button outside an open dropdown, popover or menu (and its anchor)
+	// closes it, as a left press does.
+	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, hit) do close_dropdown(ui)
+	if len(ui.popovers) > 0 do close_popovers_outside(ui, hit, true)
+	target := event_target(ui, hit)
+	if button != .Right {
+		ui.aux_pressed, ui.aux_button = target, button
+		return
+	}
+	// In a dropdown's popup or an open menu the right button does nothing.
+	if in_popup(ui, hit) || open_menu_of(ui, hit) != 0 do return
+	// Focus moves as for the left button, so the menu is about what has it;
+	// a selection the press is on stays, for the menu to copy.
+	if focusable(ui, target) {
+		in_selection := false
+		if is_field(ui.nodes[target].kind) && target == ui.focused {
+			c, a := ui.nodes[target].caret, ui.nodes[target].anchor
+			at := i32(offset_at(ui, target, pos))
+			in_selection = c != a && at >= min(c, a) && at <= max(c, a)
+		}
+		set_focus(ui, target, false)
+		if is_field(ui.nodes[target].kind) && !in_selection do select_at(ui, target, pos, 1)
+	} else {
+		blur(ui)
+	}
+	append(&ui.events, Event{kind = .Context_Menu, node = handle(ui, target), button = .Right, pos = pos, mods = mods})
+}
+
+// The release of a button other than the left one: an Aux_Click when it
+// was pressed on the same node (and that is enabled).
+@(private)
+aux_up :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
+	pointer_move(ui, pos)
+	pressed := ui.aux_pressed
+	if button != ui.aux_button || pressed == 0 do return
+	ui.aux_pressed = 0
+	target := event_target(ui, hit_test(ui, pos))
+	if target != pressed || .Disabled in ui.nodes[target].flags do return
+	append(&ui.events, Event{kind = .Aux_Click, node = handle(ui, target), button = button, pos = pos, mods = mods})
+}
+
+// Releases mouse `button` at `pos` with modifiers `mods` held: what was
+// pressed and released on acts (an Action carries `mods`), a second click
+// in a row raises Double_Click.
+pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods = {}) {
+	if button != .Left {
+		aux_up(ui, pos, button, mods)
+		return
+	}
 	record_release(ui, pos)
 	if ui.resizing.node != 0 {
 		resize_drag(ui, pos)
@@ -138,9 +285,16 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32) {
 	pressed := actionable(ui, press)
 	ui.pressed = 0
 	set_state_chain(ui, .Active, 0)
+	// A second click in a row on the same node is a double click, once
+	// what the click itself does is done (its node may be gone then).
+	double: Node
+	if ui.press_clicks == 2 && press != 0 && !in_titlebar(ui, press) {
+		if t := event_target(ui, hit); t != 0 && t == event_target(ui, press) && .Disabled not_in ui.nodes[t].flags do double = handle(ui, t)
+	}
+	defer if valid(ui, double) do append(&ui.events, Event{kind = .Double_Click, node = double, pos = pos, mods = mods})
 	if target != 0 && target == pressed && .Disabled not_in ui.nodes[target].flags {
 		pressed_node := handle(ui, press)
-		emit_action(ui, target)
+		emit_action(ui, target, mods = mods)
 		// Choosing a dropdown's option removes its popup, and the node with it.
 		if !valid(ui, pressed_node) do return
 	}
@@ -177,7 +331,46 @@ pointer_cancel :: proc(ui: ^UI) {
 	ui.selecting = 0
 	ui.sliding = 0
 	ui.pressed = 0
+	ui.aux_pressed = 0
 	set_state_chain(ui, .Active, 0)
+}
+
+// Files (or text) dropped on the window at `pos`: a Drop event for the node
+// there (event_target; the root outside any). The files and text are copied:
+// the event holds them until the batch that holds it is handled.
+pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
+	pointer_move(ui, pos)
+	if len(files) == 0 && text == "" do return
+	hit := hit_test(ui, pos)
+	target := event_target(ui, hit) if hit != 0 else ui.root
+	if in_titlebar(ui, target) do target = ui.root
+	ev := Event{kind = .Drop, node = handle(ui, target), pos = pos, text = clone(text, ui.allocator)}
+	if len(files) > 0 {
+		ev.files = make([]Dropped_File, len(files), ui.allocator)
+		for f, k in files do ev.files[k] = {name = clone(f.name, ui.allocator), data = clone_slice(f.data, ui.allocator) if f.data != nil else nil, size = f.size}
+	}
+	append(&ui.events, ev)
+}
+
+// Lets go of what an event holds (a Drop event's files and text): it is
+// handled, or dropped unhandled.
+@(private)
+free_event :: proc(ui: ^UI, ev: Event) {
+	if ev.kind != .Drop do return
+	for f in ev.files {
+		delete(f.name, ui.allocator)
+		delete(f.data, ui.allocator)
+	}
+	delete(ev.files, ui.allocator)
+	delete(ev.text, ui.allocator)
+}
+
+// Empties a list of events (`ui.events`, `ui.batch`), letting go of what
+// they hold.
+@(private)
+clear_events :: proc(ui: ^UI, events: ^[dynamic]Event) {
+	for ev in events do free_event(ui, ev)
+	clear(events)
 }
 
 // A key press from the keyboard or the `key` command. The focused input uses
@@ -220,6 +413,15 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		return
 	}
 	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
+	if (key == .Menu && mods == {}) || (key == .F10 && mods == {.Shift}) {
+		// The keyboard's context menu: for the focused node, shown at the
+		// middle of what shows of it.
+		n := f if f != 0 else ui.root
+		pos, visible := aim_point(ui, n)
+		if !visible do pos = {}
+		append(&ui.events, Event{kind = .Context_Menu, node = handle(ui, n), button = .Right, pos = pos})
+		return
+	}
 	append(&ui.events, Event{kind = .Key, node = handle(ui, f if f != 0 else ui.root), key = key, mods = mods})
 	ui.altgr = f != 0 && focused_input(ui) == f && may_be_altgr(key, mods)
 }
@@ -244,7 +446,7 @@ take_back_altgr :: proc(ui: ^UI) {
 // (`key`: the key that pressed it, .None for a click), except the title
 // bar's buttons, which Skald handles itself.
 @(private)
-emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
+emit_action :: proc(ui: ^UI, i: u32, key := Key.None, mods: Mods = {}) {
 	a := ui.nodes[i].action
 	if a.type == Dropdown_Choice {
 		// An option of the open popup: its dropdown is the popup's parent.
@@ -256,33 +458,67 @@ emit_action :: proc(ui: ^UI, i: u32, key := Key.None) {
 		return
 	}
 	if ui.nodes[i].kind == .Menu_Item do menu_chosen(ui, i)
-	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key})
+	append(&ui.events, Event{kind = .Action, node = handle(ui, i), action = a, key = key, mods = mods})
 }
 
 // Clicks the center of `node` the way a mouse would: scroll it into view if
 // a scroll container hides it, then move, press, release at the center of its
-// visible part (a span's: of its first box that shows). A node the update
-// before the click removes (a refreshed list's row) is `.Hidden`: its slot
-// may hold another node by then, which the click must not reach.
-click :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Click_Result {
+// visible part (a span's: of its first box that shows), with mouse `button`
+// and modifiers `mods` held, `clicks` times in a row (2: a double click). A
+// node the update before the click removes (a refreshed list's row) is
+// `.Hidden`: its slot may hold another node by then, which the click must not
+// reach.
+click :: proc(ui: ^UI, node: Node, button := Mouse_Button.Left, mods: Mods = {}, clicks := 1, loc := #caller_location) -> Click_Result {
 	i := index_of(ui, node, loc)
-	update(ui)
-	if !valid(ui, node) do return .Hidden
-	r := ui.nodes[i].rect
-	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return .Hidden
-	scroll_into_view(ui, i)
-	if !valid(ui, node) do return .Hidden
-	center, shown := aim_point(ui, i)
-	if !shown do return .Hidden // outside the window
-	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return .Covered
-	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return .Covered
+	center, result := click_point(ui, node)
+	if result != .Clicked do return result
 	// Pressing can remove the node (an option of a dropdown's popup): ask
 	// before.
 	target := actionable(ui, i)
 	disabled := .Disabled in ui.nodes[i].flags || (target != 0 && .Disabled in ui.nodes[target].flags)
-	pointer_down(ui, center)
-	pointer_up(ui, center)
+	click_at(ui, center, button, mods, clicks)
 	return .Disabled if disabled else .Clicked
+}
+
+// Presses and releases `button` at `pos`, `clicks` times in a row.
+@(private)
+click_at :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods, clicks: int) {
+	for k in 1 ..= max(clicks, 1) {
+		pointer_down(ui, pos, k, button, mods)
+		pointer_up(ui, pos, button, mods)
+	}
+}
+
+// Drags with the left button from `from` to `to`: presses, moves there in
+// steps (about DRAG_STEP px each, at most 64 of them: as a hand moves, so
+// hover and autoscroll follow), releases.
+@(private)
+drag :: proc(ui: ^UI, from, to: [2]f32) {
+	DRAG_STEP :: 16
+	pointer_down(ui, from)
+	d := to - from
+	steps := clamp(int(max(abs(d.x), abs(d.y)) / DRAG_STEP), 1, 64)
+	for k in 1 ..= steps do pointer_move(ui, from + d * f32(k) / f32(steps))
+	pointer_up(ui, to)
+}
+
+// Where a click on `node` lands (aim_point), with it scrolled into view
+// first: `.Clicked` when it would land on it, else why not.
+@(private)
+click_point :: proc(ui: ^UI, node: Node) -> (center: [2]f32, result: Click_Result) {
+	i := node.index
+	update(ui)
+	if !valid(ui, node) do return {}, .Hidden
+	r := ui.nodes[i].rect
+	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return {}, .Hidden
+	scroll_into_view(ui, i)
+	if !valid(ui, node) do return {}, .Hidden
+	shown: bool
+	center, shown = aim_point(ui, i)
+	if !shown do return {}, .Hidden // outside the window
+	if !is_ancestor_or_self(ui, i, hit_test(ui, center)) do return center, .Covered
+	if _, _, _, on_bar := scrollbar_at(ui, center); on_bar do return center, .Covered
+	return center, .Clicked
 }
 
 // Where on the screen (window px) a click on node `i` lands: the center of

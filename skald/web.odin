@@ -51,10 +51,12 @@ foreign skald_js {
 	// matchMedia results as bits (see web_sync_media), read when one of the
 	// queries changes (skald_media_changed) and when a window opens
 	skald_media_prefs :: proc() -> u32 ---
-	// Places the IME textarea at the caret of the focused field (canvas
-	// px: its content box and the caret's x in it) and focuses it, or
-	// blurs it (`active` false).
-	skald_ime :: proc(active: bool, x, y, w, h, caret: f64) ---
+	// Places the IME element at the caret of the focused field (canvas px:
+	// its content box and the caret's x in it) and focuses it, or blurs it
+	// (`mode` 0, Text_Input.Off). A password field's is an <input
+	// type=password> (mode 2: no IME, no suggestions), a read-only field's a
+	// read-only textarea (mode 3).
+	skald_ime :: proc(mode: i32, x, y, w, h, caret: f64) ---
 	// Applies a batch of accessibility changes to the mirror DOM (format:
 	// a11y_web.odin); an empty one takes it down.
 	skald_a11y :: proc(batch: []byte) ---
@@ -103,6 +105,7 @@ Platform_Window :: struct {
 	last_press_at: [2]f32,
 	clicks:        int,
 	mac:           bool, // the page runs on a Mac
+	drop_files:    [dynamic]Dropped_File, // a drop's files so far (skald_drop_file; owned, on the UI's allocator)
 }
 
 // The UI `loop` runs (one per page).
@@ -329,10 +332,12 @@ window_close :: proc(ui: ^UI) {
 	js.remove_window_event_listener(.Blur, ui, web_blur)
 	web_remove_window_listener("pagehide", ui, web_page_hide, false)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
-	if w.text_input_on do skald_ime(false, 0, 0, 0, 0, 0)
+	if w.text_input != .Off do skald_ime(0, 0, 0, 0, 0, 0)
 	window_backend_destroy(ui)
 	for _, c in w.os.cursor_urls do delete(c.url, ui.allocator)
 	delete(w.os.cursor_urls)
+	web_drop_reset(ui)
+	delete(w.os.drop_files)
 	w^ = {}
 }
 
@@ -406,11 +411,11 @@ window_set_cursor :: proc(ui: ^UI, c: Cursor, ref: Cursor_Ref, img: ^raster.Imag
 	js.set_element_style(w.os.canvas, "cursor", value)
 }
 
-// Keeps the IME textarea at the focused field's caret (blurred with none);
+// Keeps the IME element at the focused field's caret (blurred with none);
 // text_input_sync calls it on a change.
 @(private)
-window_set_text_input :: proc(ui: ^UI, active: bool, area: [5]i32) {
-	skald_ime(active, f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
+window_set_text_input :: proc(ui: ^UI, mode: Text_Input, area: [5]i32) {
+	skald_ime(i32(mode), f64(area[0]), f64(area[1]), f64(area[2]), f64(area[3]), f64(area[4]))
 }
 
 // The page shows the canvas from the start.
@@ -482,14 +487,25 @@ web_pointer_ui :: proc() -> ^UI {
 // run of wheel turns at one place as their sum. A touch is a tap (a press
 // and a release where it began) unless it moves: then it scrolls what is
 // under the finger (skald_wheel), going on for a while after a flick.
+//
+// `button` is the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward; a
+// Mac's Ctrl+click comes as the right button), `mods` the modifiers held as
+// bits (1 Ctrl, 2 Shift, 4 Alt, 8 Meta: web_mods).
 @(export)
-skald_pointer_down :: proc "c" (x, y, timestamp: f64) {
+skald_pointer_down :: proc "c" (x, y, timestamp: f64, button, mods: i32) {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
 	if ui == nil do return
+	b, known := web_button(button)
+	if !known do return
 	w := &ui.window.os
 	p := web_point(ui, {x, y})
+	if b != .Left {
+		pointer_down(ui, p, 1, b, web_mods(mods))
+		web_handle_events(ui)
+		return
+	}
 	d := p - w.last_press_at
 	if timestamp - w.last_press < DOUBLE_CLICK_MS && d.x * d.x + d.y * d.y < 16 {
 		w.clicks += 1
@@ -498,8 +514,33 @@ skald_pointer_down :: proc "c" (x, y, timestamp: f64) {
 	}
 	w.last_press, w.last_press_at = timestamp, p
 	w.pressed = true
-	pointer_down(ui, p, w.clicks)
+	pointer_down(ui, p, w.clicks, .Left, web_mods(mods))
 	web_handle_events(ui)
+}
+
+// A DOM MouseEvent.button.
+@(private)
+web_button :: proc(b: i32) -> (Mouse_Button, bool) {
+	switch b {
+	case 0: return .Left, true
+	case 1: return .Middle, true
+	case 2: return .Right, true
+	case 3: return .Back, true
+	case 4: return .Forward, true
+	}
+	return .Left, false
+}
+
+// Modifier bits from skald.js (1 Ctrl, 2 Shift, 4 Alt, 8 Meta): Cmd is the
+// primary modifier on a Mac, so Meta counts as Ctrl, as for keys
+// (web_key_down).
+@(private)
+web_mods :: proc(bits: i32) -> Mods {
+	mods: Mods
+	if bits & (1 | 8) != 0 do mods += {.Ctrl}
+	if bits & 2 != 0 do mods += {.Shift}
+	if bits & 4 != 0 do mods += {.Alt}
+	return mods
 }
 
 @(export)
@@ -515,14 +556,66 @@ skald_pointer_move :: proc "c" (x, y: f64) {
 }
 
 @(export)
-skald_pointer_up :: proc "c" (x, y: f64) {
+skald_pointer_up :: proc "c" (x, y: f64, button, mods: i32) {
 	context = runtime.default_context()
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ui := web_pointer_ui()
-	if ui == nil || !ui.window.os.pressed do return
+	if ui == nil do return
+	b, known := web_button(button)
+	if !known do return
+	if b != .Left {
+		pointer_up(ui, web_point(ui, {x, y}), b, web_mods(mods))
+		web_handle_events(ui)
+		return
+	}
+	if !ui.window.os.pressed do return
 	ui.window.os.pressed = false
-	pointer_up(ui, web_point(ui, {x, y}))
+	pointer_up(ui, web_point(ui, {x, y}), .Left, web_mods(mods))
 	web_handle_events(ui)
+}
+
+// A drop on the canvas, from skald.js, which reads its files (the DOM gives
+// their contents asynchronously) and then hands them over in one go: each
+// file (skald_drop_file), then the drop itself (skald_drop_end).
+//
+// The input buffer holds the file's name (`name_len` bytes) and then its
+// contents (`data_len` bytes; none for a file larger than MAX_DROP_BYTES,
+// whose `size` says how large it is).
+@(export)
+skald_drop_file :: proc "c" (name_len, data_len: i32, size: f64) {
+	context = runtime.default_context()
+	ui := web_pointer_ui()
+	all, ok := bridge_text(name_len + data_len)
+	if ui == nil || !ok || name_len < 0 || data_len < 0 do return
+	w := &ui.window.os
+	if w.drop_files == nil do w.drop_files = make([dynamic]Dropped_File, 0, 4, ui.allocator)
+	data := transmute([]byte)all[name_len:]
+	append(&w.drop_files, Dropped_File{name = clone(all[:name_len], ui.allocator), data = clone_slice(data, ui.allocator), size = int(size)})
+}
+
+// The drop at client point (x, y) with the files given so far and the text
+// in the input buffer (`text_len` bytes): a Drop event.
+@(export)
+skald_drop_end :: proc "c" (x, y: f64, text_len: i32) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_pointer_ui()
+	if ui == nil do return
+	text, ok := bridge_text(text_len)
+	if !ok do text = ""
+	pointer_drop(ui, web_point(ui, {x, y}), ui.window.os.drop_files[:], text)
+	web_drop_reset(ui)
+	web_handle_events(ui)
+}
+
+// Lets go of the files a drop gathered.
+@(private)
+web_drop_reset :: proc(ui: ^UI) {
+	for f in ui.window.os.drop_files {
+		delete(f.name, ui.allocator)
+		delete(f.data, ui.allocator)
+	}
+	clear(&ui.window.os.drop_files)
 }
 
 // The pointer left the canvas (not while pressed: it is captured then).
@@ -641,7 +734,7 @@ web_key_down :: proc(e: js.Event) {
 		// (outside a Mac, where Option+arrows move by word: WORD_MOD).
 		browser_key := (mods == {} && key in bit_set[Key]{.F5, .F11, .F12}) || (!mac && k.alt && !k.ctrl && !k.meta && !k.shift && (key == .Left || key == .Right))
 		shortcut := browser_key || .Ctrl in mods && key not_in bit_set[Key]{.A, .C, .X, .Z, .Y, .Left, .Right, .Up, .Down, .Home, .End, .Backspace, .Delete, .Enter}
-		typed := ui.window.text_input_on && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
+		typed := (ui.window.text_input == .Text || ui.window.text_input == .Password) && (.Ctrl not_in mods || k.alt) && utf8.rune_count_in_string(k.key) == 1
 		if !shortcut && !typed do js.event_prevent_default()
 		key_down(ui, key, mods)
 	}
@@ -725,6 +818,7 @@ web_key :: proc(code, key: string) -> Key {
 	case "BracketLeft":  return .Bracket_Left
 	case "BracketRight": return .Bracket_Right
 	case "Backslash":    return .Backslash
+	case "ContextMenu":  return .Menu
 	}
 	return .None
 }
@@ -840,7 +934,7 @@ web_app_events :: proc(ui: ^UI) {
 	for _ in 0 ..< 8 {
 		if len(ui.events) == 0 do break
 		ui.app_handle(ui, ui.app, take_batch(ui))
-		clear(&ui.batch)
+		clear_events(ui, &ui.batch)
 		update(ui)
 	}
 }

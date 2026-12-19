@@ -86,7 +86,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_wake(data) "contextless"` | other threads (control socket and AT-SPI watchers), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (callers ask again); the only procedure callable off the main thread |
 | `window_host_loop(ui)` | `loop` (hosted platforms) | takes the UI: from now on the host calls back |
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
-| `window_set_text_input(ui, active, area)` | `text_input_sync` | turns text input / the IME on or off and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
+| `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
 | `window_blit(ui, canvas, rect)` | CPU backend (`WINDOW_CPU`) | puts `rect` of the CPU frame on screen |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
@@ -98,8 +98,11 @@ state and the GPU's recovery counters; the platform's own state is
 **The core provides** what the platform calls with what happened, from its
 event handling (main thread, or the host's callbacks with a temp allocator
 guard): pointer input `pointer_down/move/up/cancel/wheel` (mouse, pen and touch
-alike; a touch drag is a wheel, `Pointer_Batch` coalesces moves and wheel
-turns), `key_down`, `text_input`, `set_preedit` (IME composition;
+alike, with the button and the modifiers held; a touch drag is a wheel,
+`Pointer_Batch` coalesces moves and wheel turns and turns a Shift+wheel
+sideways on the desktop, where browsers do it themselves), `pointer_drop`
+(files or text dropped on the window: SDL's drop events, the canvas's DOM
+`drop` with its files read), `key_down`, `text_input`, `set_preedit` (IME composition;
 `begin_composition`/`commit_composition` where the IME reports its start
 and end), sizes
 (`set_window_size`, after setting `scale` and `pixel_size` and configuring
@@ -637,7 +640,15 @@ been run.
   matters for GL/Vulkan FIFO pacing, not our Mailbox wgpu surface.
 - **Input**: `pointer_move/down/up` and `click(ui, node)` go through hit
   testing, so `:hover`/`:active` and covered or disabled targets behave as
-  with a real mouse. Moving `:hover` or `:active` touches only the chain
+  with a real mouse. `pointer_down/up` take a `Mouse_Button` and the `Mods`
+  held: the left button presses (an Action carries the modifiers of its
+  click; Shift+press extends the selection of the field or text holding
+  it), the right one focuses as a press does (a field takes the caret there
+  unless the press is on its selection) and raises `Context_Menu`, the
+  middle, back and forward ones raise `Aux_Click` when released on the node
+  they went down on; only the left one makes `:active`. A press of any
+  button outside an open dropdown, popover or menu closes it; the right
+  button inside a menu does nothing. Moving `:hover` or `:active` touches only the chain
   that holds it and the new one (`set_state_chain` keeps each chain), not
   every node. A `click` command calls the same `click`. A press, a
   scrollbar drag or a resize drag in progress ends with the node it is on
@@ -648,8 +659,20 @@ been run.
   (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
   `Change` (the user changed an input's value), `Submit` (Enter in an
   input), `Close` (the user closed a dialog with Escape, or a popover or
-  menu: Escape, a press outside, focus leaving) and `Fill` (a
-  virtual list row came into view: add its content). Events carry the node
+  menu: Escape, a press outside, focus leaving), `Fill` (a
+  virtual list row came into view: add its content), `Focus` and `Blur`
+  (keyboard focus moved: the node that lost it first), `Double_Click` (the
+  second click of a run, after its own Action), `Context_Menu` (the right
+  button, the Menu key or Shift+F10: `pos` is where to show a menu),
+  `Aux_Click` (`button`: middle, back, forward) and `Drop` (`files`, `text`
+  dropped at `pos`). Pointer events name the node under the pointer, or
+  the control or clickable box it is in (`event_target`), and carry `pos`
+  and `mods`. A `Drop` event's files and text belong to the UI until the
+  batch holding it is handled (`clear_events` lets them go, from `wait`,
+  `take_batch` and node removal): on the desktop a file is its path
+  (`read_dropped` reads it), in a browser its name and contents (up to
+  `MAX_DROP_BYTES`, read by `skald.js` before the drop reaches the
+  module). Events carry the node
   (none for timers); the app reads values with `get_text`. Removing a node
   drops the events about it the app was not handed yet (not `Key` events).
 - **Focus**: enabled, visible buttons, clickable boxes and inputs.
@@ -682,6 +705,21 @@ been run.
   under it: an edit, an undo, `set_text`; a click while composing maps to
   the value); SDL gets the caret rect for the
   candidate window. The caret blinks on the UI clock (`clock.odin`).
+  Fields can be password fields, read-only or limited in length
+  (`input(password, read_only, max_length)`, `set_password`,
+  `set_read_only`, `set_max_length`; `UI.fields` holds them, so other
+  fields pay nothing). A password field shows a `PASSWORD_MASK` per
+  grapheme (`display_text`; offsets map between the value and the mask:
+  `shown_offset`, `value_offset`), which is all that the tree, `dump`,
+  `expect`, screenshots and assistive technology (a password role) get;
+  copy and cut do nothing, word moves and double clicks take the whole
+  value, the IME is off and a recording leaves its typing out. A read-only
+  field takes focus, selects and copies, shows no caret, and takes no
+  typing, paste, cut, deletion, `fill`, `type` or accessibility edit; keys
+  that would type reach the app (CSS `:read-only` / `:read-write`). A max
+  length counts graphemes: what the user types, pastes, commits from an
+  IME or sets through `fill` and assistive technology is cut to fit
+  (`fit_max_length`, in `replace_range`); the app's `set_text` is not.
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
   focus; `primary+c` copies it when no input takes the key. One selection at
@@ -1668,8 +1706,14 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   Mac's Option) is text for the textarea, not a key for the app. On a Mac
   Option moves and deletes by word (`WORD_MOD`) and Cmd+Left/Right go to the
   line's ends. Pointer events come from `skald.js` (`skald_pointer_down`
-  and the rest), which captures the pointer while it is pressed (moves and
-  the release keep coming off the canvas). Mouse and pen press and drag;
+  and the rest, with the DOM's button and modifiers; a Mac's Ctrl+click is
+  the right button), which captures the pointer while the left button is
+  pressed (moves and the release keep coming off the canvas); the canvas's
+  default actions for the other buttons (middle-button autoscroll, the
+  browser's context menu, back and forward) are prevented. Files dragged
+  onto the canvas hover what they are over; a drop reads each file
+  (`arrayBuffer`, up to `MAX_DROP_BYTES`) and then hands them over
+  (`skald_drop_file`, `skald_drop_end`) as one Drop. Mouse and pen press and drag;
   the primary finger is a tap (a press and release where it went down)
   unless it moves 8 px, then it scrolls what is under where it went down
   (as a wheel turned the other way), coasting after a flick with an
@@ -1718,7 +1762,10 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   element, whose keys still reach Skald's key listener. While a modal
   dialog is open, every element outside it (its ancestors aside) is
   `inert`, so assistive technology can neither read nor focus what the
-  dialog covers. A focused text field is the IME textarea's instead: it
+  dialog covers. A focused text field is the IME textarea's instead (a
+  password field's is an `<input type=password>` holding its mask, which
+  the browser keeps the IME, suggestions and screen readers' echo off; a
+  read-only field's textarea is `readOnly`): it
   moves next to the field's element (hidden meanwhile) and takes its role,
   name, text and selection, and goes back to the container when the field
   loses focus; each update brings the mirror up to date before the textarea
@@ -1758,7 +1805,8 @@ the shown text of the node `set_labelled_by` names, else its own shown
 text with generated runs; a field's placeholder as a fallback), a
 description (its tooltip), a value (a field's text, a combo box's choice, a
 slider's value and range), states (focusable, focused, disabled, checked,
-selected, expandable/expanded, modal, editable, multiline, inert) and its
+selected, expandable/expanded, modal, editable, multiline, inert,
+read-only; a password field has its own role and its mask for a value) and its
 visible bounds. Bounds are where the node paints and hits: its box through
 its and its ancestors' CSS transforms, cut by its clip chain as hit testing
 cuts it (`layer_clip`). The items of a disabled radio group or tabs are

@@ -144,7 +144,7 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 
 	rows := sk.children(ui, log)
 	testing.expect_value(t, sk.click(ui, rows[4]), sk.Click_Result.Clicked)
-	evs := sk.poll(ui)
+	evs := without_focus(ui)
 	testing.expect_value(t, len(evs), 1)
 	msg, ok := sk.action(evs[0], Pick)
 	testing.expect(t, ok && msg == .Row && evs[0].node == rows[4], "the row reports the action")
@@ -154,7 +154,7 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 	// The keyboard: the row is a tab stop; its action carries its index.
 	sk.focus(ui, rows[1])
 	sk.key_down(ui, .Enter)
-	evs = sk.poll(ui)
+	evs = without_focus(ui)
 	testing.expect_value(t, len(evs), 1)
 	testing.expect_value(t, evs[0].action.data, 1)
 	testing.expect_value(t, evs[0].key, sk.Key.Enter)
@@ -162,7 +162,7 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 
 	// A button inside a row keeps its own action and payload.
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "inner")), sk.Click_Result.Clicked)
-	evs = sk.poll(ui)
+	evs = without_focus(ui)
 	testing.expect_value(t, len(evs), 1)
 	testing.expect_value(t, evs[0].node, sk.find(ui, "inner"))
 	testing.expect_value(t, evs[0].action.data, -1)
@@ -179,7 +179,7 @@ clickable_list_rows_report_their_index :: proc(t: ^testing.T) {
 	idx, _ := sk.list_row(ui, rows[len(rows) / 2])
 	testing.expect(t, idx > 90)
 	testing.expect(t, sk.a11y_do(ui, rows[len(rows) / 2], .Activate))
-	evs = sk.poll(ui)
+	evs = without_focus(ui)
 	testing.expect_value(t, len(evs), 1)
 	testing.expect_value(t, evs[0].action.data, idx)
 	for a in sk.accessibility_tree(ui) do if a.node == rows[0] do testing.expect_value(t, a.role, sk.Role.List_Item)
@@ -271,7 +271,7 @@ stale_row_handle_after_refresh_reaches_no_other_row :: proc(t: ^testing.T) {
 		clear(&ui.events)
 		rows := sk.children(ui, log)
 		testing.expect_value(t, sk.click(ui, rows[1]), sk.Click_Result.Clicked)
-		evs := sk.poll(ui)
+		evs := without_focus(ui)
 		testing.expect_value(t, len(evs), 1)
 		if len(evs) == 1 do testing.expect_value(t, evs[0].action.data, 1)
 		sk.destroy(ui)
