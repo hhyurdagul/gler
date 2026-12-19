@@ -41,7 +41,7 @@ Shaped :: struct {
 	rtl:    []bool, // per byte: in a right-to-left run (nil for left-to-right text)
 	width:  f32, // font units
 	used:   u64, // the frame that last asked for it (cache eviction)
-	masks:  [2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint.odin)
+	masks:  [2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint_text.odin)
 	// The faces its glyphs come from other than the shaped one (face index
 	// + 1; 0 ends), in the order the glyphs first show them, as many as fit
 	// (add_faces): what a node's line height takes from its text.

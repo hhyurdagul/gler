@@ -84,8 +84,8 @@ Fonts :: struct {
 	families:      [dynamic]Font_Family,
 	glyphs:        map[Glyph_Key]Glyph,
 	glyph_bytes:   int, // what `glyphs` holds (glyph_cost), trimmed at GLYPH_CACHE_BYTES
-	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (paint.odin)
-	solid:         []u8, // GLYPH_TILE² px of full ink: the mask of every tile that is all ink (paint.odin)
+	color_glyphs:  map[Glyph_Key]Color_Glyph, // emoji bitmaps (glyph_raster.odin)
+	solid:         []u8, // GLYPH_TILE² px of full ink: the mask of every tile that is all ink (glyph_raster.odin)
 	color_bytes:   int, // what `color_glyphs` holds, trimmed at COLOR_GLYPH_CACHE_BYTES
 	// Counts the trims that freed a mask or bitmap: the GPU atlases key them
 	// by address, which a new one may reuse (a GPU that saw another count

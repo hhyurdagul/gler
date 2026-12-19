@@ -158,7 +158,11 @@ the music example's scenarios.
   and `Shorthand` tables), `style.odin` (declaration values),
   `parse_style.odin` (parsing declarations) and `compute_style.odin`
   (computing; initial styles); named colors and `parse_color` in
-  `color.odin`.
+  `color.odin`. Painting in `draw.odin` (the draw list's commands; drawing
+  it on the CPU: `render`, `screenshot`), `paint.odin` (the tree walk:
+  boxes, clips, layers), `paint_text.odin` (text, fields, selection) and
+  `glyph_raster.odin` (glyph masks: slant, blur, color glyphs, huge
+  glyphs' tiles).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.

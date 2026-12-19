@@ -11,7 +11,7 @@ import "core:unicode/utf8"
 // with `manual` and `auto`; `auto` adds the points Liang's algorithm finds
 // with the US English TeX patterns (assets/hyphen, the only language
 // bundled) in words of ASCII letters. A line broken at either shows a
-// hyphen at its end (wrap.odin, paint.odin).
+// hyphen at its end (wrap.odin, paint_text.odin).
 
 @(private)
 HYPH_PATTERNS := #load("../assets/hyphen/hyph-en-us.pat.txt", string)
