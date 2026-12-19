@@ -62,6 +62,9 @@ Font_Face :: struct {
 	hvar:      []byte, // 'HVAR' of a variable CFF2 face: its advances at `coords` (font_cff2.odin)
 	vvar:      []byte, // 'VVAR' of a variable face: its vertical advances at `coords` (vertical_advance)
 	cbdt:      Cbdt,
+	colr:      Colr, // COLR/CPAL color layers and paints (font_colr.odin)
+	sbix:      Sbix, // 'sbix' bitmaps (font_sbix.odin)
+	colors:    bit_set[Color_Source], // the color glyph sources the face has
 	data:      []byte, // owned when `owned` is set
 	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table (shaper_font_data); heap-allocated
 	owned:     bool,
@@ -190,6 +193,7 @@ Glyph_Key :: struct {
 	glyph: i32,
 	size:  u32, // font size in 1/64 px
 	blur:  u32, // Gaussian sigma in 1/8 px (text-shadow; 0 = sharp)
+	fg:    u32, // a COLR glyph that paints with the text color: that color (packed RGBA), else 0
 }
 
 @(private)
@@ -653,6 +657,18 @@ load_face :: proc(ui: ^UI, data: []byte, weight: u16, italic, owned: bool, stret
 		face.cbdt, ok = cbdt_init(s.tables[.Cblc], s.tables[.Cbdt])
 		if !ok do return face, "tables 'CBLC' and 'CBDT' are damaged"
 		face.kind = .Color_Bitmap
+		face.colors += {.Cbdt}
+	}
+	// Color layers and bitmaps beside outlines: a table that is damaged is
+	// left unused, the glyphs drawing as their outlines.
+	if face.kind != .Color_Bitmap {
+		if colr, has := sfnt_table(data, s.start, "COLR"); has {
+			cpal, _ := sfnt_table(data, s.start, "CPAL")
+			if c, ok := colr_init(colr, cpal); ok do face.colr, face.colors = c, face.colors + {.Colr}
+		}
+		if sbix, has := sfnt_table(data, s.start, "sbix"); has {
+			if b, ok := sbix_init(sbix, s.glyphs); ok do face.sbix, face.colors = b, face.colors + {.Sbix}
+		}
 	}
 	if face.coords != nil {
 		_, _, face.slnt = fvar_axis(data, s.start, "slnt")
@@ -918,7 +934,7 @@ style_distance :: proc(italic: bool, italic_dir: i8, ital_axis: bool, slants: [2
 @(private)
 face_for_cluster :: proc(ui: ^UI, face: int, cluster: string, color: bool, weight: u16, stretch: f32) -> int {
 	covers :: proc(f: ^Font_Face, cluster: string, color: bool) -> bool {
-		if color do return f.kind == .Color_Bitmap && face_covers_cluster(f, cluster)
+		if color do return f.colors != {} && face_covers_cluster(f, cluster)
 		cp, _ := utf8.decode_rune_in_string(cluster)
 		return face_covers(f, cp)
 	}

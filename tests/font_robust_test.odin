@@ -530,6 +530,31 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	testing.expectf(t, hit == total, "system keycap: %d of %d bitmap pixels green", hit, total)
 }
 
+// A system font with COLR layers is a color font for emoji fallback, as a CBDT
+// one is: Inter has no U+1F600, the system's color font draws it in its own
+// colors (a 40 px red square at 100px), not the text color.
+@(test)
+system_colr_font_draws_emoji_fallback :: proc(t: ^testing.T) {
+	sync.mutex_guard(&env_lock)
+	root := fmt.tprintf("/tmp/skald-syscolr-%d", posix.getpid())
+	defer os.remove_all(root)
+	put_file(fmt.tprintf("%s/data/fonts/colr.ttf", root), synthetic_colr_emoji_font(0x1F600))
+	conf := fmt.tprintf("%s/fonts.conf", root)
+	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/data/fonts</dir></fontconfig>", root))
+	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	defer env_restore(saved)
+	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #0000ff }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\U0001F600", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	red, _ := count_color(&c, 0, 0, 400, 200, RED4)
+	blue, _ := count_color(&c, 0, 0, 400, 200, [4]u8{0, 0, 255, 255})
+	testing.expect_value(t, red, 1600)
+	testing.expect_value(t, blue, 0)
+}
+
 // A variable CFF2 font: 'wght' 400..900 (default 400), the square of glyph 1
 // (advance 600) and an 'HVAR' that adds `delta` to glyph 1's advance at wght
 // 900, in a 16-bit delta, or a 32-bit one (`long`, LONG_WORDS).

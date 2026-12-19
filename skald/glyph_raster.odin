@@ -6,25 +6,78 @@ import "core:mem"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
 
-// A color glyph's bitmap at a font size (area-averaged down from its
-// largest strike, decoded once) and that strike's metrics.
+// A color glyph's image at a font size: a bitmap font's (CBDT, sbix)
+// area-averaged down from its largest strike, decoded once, with that
+// strike's metrics, or a COLR glyph (`vector`) rendered at the size, with
+// the offset of its top left from the pen.
 @(private)
 Color_Glyph :: struct {
 	image:  ^raster.Image,
 	strike: Cbdt_Glyph,
+	origin: [2]i32, // vector: the image's top left from the pen on the baseline, px (y down)
+	vector: bool,
+	fg:     bool, // vector, no image: the glyph paints with the text color, so its images are cached by color (Glyph_Key.fg)
 	used:   u64, // the frame that last drew it (cache eviction)
 }
 
+// The color glyph `g` of face `face_index` at `size` px, for text of color
+// `fg` (only a COLR glyph that paints with it depends on it).
 @(private)
-color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph, bool) {
+color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, fg: Color) -> (Color_Glyph, bool) {
+	face := ui.fonts.faces[face_index]
+	if .Colr in face.colors && colr_has(&face.colr, int(g)) do return colr_color_glyph(ui, face_index, g, size, fg)
+	return bitmap_color_glyph(ui, face_index, g, size)
+}
+
+@(private)
+colr_color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, fg: Color) -> (Color_Glyph, bool) {
+	probe := Glyph_Key{face = u16(face_index), glyph = g, size = glyph_size_key(size)}
+	if probe.size == 0 do return {}, false
+	cached, hit := color_glyph_cache_get(ui, probe)
+	if hit && !cached.fg do return cached, cached.image != nil
+	// A glyph that paints with the text color has an image per color (the
+	// entry at fg 0 only says so).
+	key := probe
+	key.fg = u32(fg[0]) | u32(fg[1]) << 8 | u32(fg[2]) << 16 | u32(fg[3]) << 24
+	if hit {
+		if by_color, found := color_glyph_cache_get(ui, key); found do return by_color, by_color.image != nil
+	}
+	img, ok := colr_render(ui.fonts.faces[face_index], int(g), size, fg, ui.allocator)
+	cg: Color_Glyph
+	if ok do cg = Color_Glyph{image = new_clone(img.image, ui.allocator), origin = img.origin, vector = true}
+	if ok && img.uses_fg {
+		if !hit do color_glyph_cache_put(ui, probe, Color_Glyph{fg = true, vector = true})
+		cg = color_glyph_cache_put(ui, key, cg)
+	} else {
+		cg = color_glyph_cache_put(ui, probe, cg)
+	}
+	return cg, cg.image != nil
+}
+
+// A bitmap font's glyph: 'sbix' first, then CBDT.
+@(private)
+bitmap_strike :: proc(face: ^Font_Face, g: i32, ppem: f32) -> (Cbdt_Glyph, bool) {
+	if .Sbix in face.colors {
+		if strike, ok := sbix_glyph(&face.sbix, int(g), ppem); ok do return strike, true
+	}
+	if .Cbdt in face.colors do return cbdt_glyph(&face.cbdt, int(g), ppem)
+	return {}, false
+}
+
+@(private)
+bitmap_color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Color_Glyph, bool) {
 	key := Glyph_Key{face = u16(face_index), glyph = g, size = glyph_size_key(size)}
 	if cached, ok := color_glyph_cache_get(ui, key); ok do return cached, cached.image != nil
 	cg: Color_Glyph
 	if key.size == 0 {
-		if strike, ok := cbdt_glyph(&ui.fonts.faces[face_index].cbdt, int(g), max(f32)); ok {
-			if decoded, err := raster.decode_image(strike.png, MAX_IMAGE_SIDE, ui.allocator); err == "" do cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}
+		if strike, ok := bitmap_strike(ui.fonts.faces[face_index], g, max(f32)); ok {
+			if decoded, err := raster.decode_image(strike.png, MAX_IMAGE_SIDE, ui.allocator); err == "" {
+				// sbix gives the bitmap's bottom edge: the top is its height more.
+				if strike.sbix do strike.bearing_y += i32(decoded.h)
+				cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}
+			}
 		}
-	} else if full, ok := color_glyph(ui, face_index, g, 0); ok {
+	} else if full, ok := bitmap_color_glyph(ui, face_index, g, 0); ok {
 		k := size / full.strike.ppem
 		w, h := max(raster.px_round(f32(full.image.w) * k), 1), max(raster.px_round(f32(full.image.h) * k), 1)
 		if glyph_fits(w, h) do cg = Color_Glyph{image = new_clone(raster.downscale_image(full.image, w, h, ui.allocator), ui.allocator), strike = full.strike}
@@ -68,13 +121,21 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 	scale := face.em_scale * size
 	shift := f32(sub) / 4
 	glyph: Glyph
-	switch face.kind {
+	// A shadow of a color glyph is its image's alpha (COLR and sbix glyphs
+	// have outlines too: the image is what shows).
+	colored := false
+	if face.kind != .Color_Bitmap && glyph_has_color(face, int(g)) {
+		if cg, ok := color_glyph(ui, face_index, g, size, {0, 0, 0, 255}); ok {
+			glyph, colored = color_glyph_mask(cg, size, ui.allocator), true
+		}
+	}
+	if !colored do switch face.kind {
 	case .Glyf, .Variable:
 		glyph = rasterize_shape(gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
 	case .Cff:
 		glyph = rasterize_shape(cff2_glyph_shape(&face.cff, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
 	case .Color_Bitmap:
-		if cg, ok := color_glyph(ui, face_index, g, size); ok do glyph = color_glyph_mask(cg, size, ui.allocator)
+		if cg, ok := color_glyph(ui, face_index, g, size, {0, 0, 0, 255}); ok do glyph = color_glyph_mask(cg, size, ui.allocator)
 	}
 	if slant != 0 && glyph.w > 0 && glyph.h > 0 do glyph = slant_glyph(glyph, math.tan(f32(slant) * f32(math.PI) / 180), ui.allocator)
 	return glyph_cache_put(ui, key, glyph)
@@ -349,9 +410,12 @@ rasterize_shape :: proc(verts: []stbtt.vertex, scale, shift: f32, allocator := c
 // A color glyph's alpha (at its size) as a mask, for text shadows.
 @(private)
 color_glyph_mask :: proc(cg: Color_Glyph, size: f32, allocator := context.allocator) -> Glyph {
-	k := size / cg.strike.ppem
 	img := cg.image
-	glyph := Glyph{w = i32(img.w), h = i32(img.h), x0 = i32(math.round(f32(cg.strike.bearing_x) * k)), y0 = -i32(math.round(f32(cg.strike.bearing_y) * k))}
+	glyph := Glyph{w = i32(img.w), h = i32(img.h), x0 = cg.origin.x, y0 = cg.origin.y}
+	if !cg.vector {
+		k := size / cg.strike.ppem
+		glyph.x0, glyph.y0 = i32(math.round(f32(cg.strike.bearing_x) * k)), -i32(math.round(f32(cg.strike.bearing_y) * k))
+	}
 	glyph.alpha = make([]u8, img.w * img.h, allocator)
 	for p, j in img.pixels do glyph.alpha[j] = p[3]
 	return glyph

@@ -205,7 +205,8 @@ too.
   16 to 16384, a bad `loca`, no usable `cmap`...) does not load: the next
   `src` is tried, and when none does the rule is a style error that says why
   for each. Supported: TrueType (`glyf`, variable with `gvar`), CFF and CFF2
-  outlines and CBDT color bitmaps in an sfnt file; of a collection (`.ttc`,
+  outlines and CBDT or `sbix` (PNG, JPEG, `dupe`) color bitmaps in an sfnt
+  file, and `COLR`/`CPAL` color glyphs beside outlines (below); of a collection (`.ttc`,
   `.otc`) the font whose `name` table gives the rule's `font-family` as its
   family (ignoring case; the nearest in style, then weight, when several
   do), else its first. WOFF files are not. `font-weight`
@@ -250,6 +251,24 @@ too.
   a replacing `add_stylesheet`) reuses the face a family already has of the
   same file contents and descriptors, so reloads do not pile up
   faces (at most 65,535 are kept). Top level only.
+- Color fonts: a glyph with color draws as an image in its own colors instead
+  of as a mask in the text color: `COLR`/`CPAL` version 0 (layers) and 1 (the
+  paint graph: solid colors, linear, radial and sweep gradients with pad,
+  repeat and reflect, `PaintGlyph` clips, translate/scale/rotate/skew/affine
+  transforms, the Porter-Duff and blend composite modes, clip boxes, `PaintColrGlyph`
+  reuse, and the variable `Var*` formats at the face's `font-variation-settings`
+  instance), `sbix` and CBDT bitmaps. Skald rasterizes a COLR glyph on the CPU
+  at its size (once per face, glyph and size; a glyph that paints with the
+  text color, palette entry `0xFFFF`, once per text color) into the same
+  premultiplied image both renderers draw, so they agree; it is placed on whole
+  pixels. The first palette is used (no `font-palette`). A clip box applies to
+  the glyph drawn, not to one `PaintColrGlyph` reuses; a linear gradient whose
+  points are collinear draws nothing; a glyph whose canvas would pass 2 million
+  px or the glyph size limit, or whose graph has more than 16,384 paints, is
+  deeper than 64 or nests more than 12 composites, draws as its outline. Bitmap
+  glyphs use the font's largest strike, scaled; `sbix` origin offsets place the
+  bitmap's lower left corner from the pen. A `text-shadow` of a color glyph is
+  its silhouette. Color glyphs are not slanted by synthesized `font-style`.
 - `@keyframes`: see Animations. Top level only.
 
 Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
@@ -357,7 +376,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `mask-clip` | as `mask-origin` \| `no-clip`, per layer | The box a layer paints within (`border-box` by default) |
 | `mask-composite` | `add` (default) \| `subtract` \| `intersect` \| `exclude`, per layer | How a layer combines with the layers under it: over them, cut out of them (source-out), where both are (source-in), or either but not both (xor). The bottom layer's is unused |
 | `font` | `[style] [small-caps] [weight] [stretch keyword] size[/line-height] family` \| `caption` `icon` `menu` `message-box` `small-caption` `status-bar` | Shorthand: sets `font-style`, `font-variant-caps`, `font-weight`, `font-stretch`, `font-size`, `line-height`, `font-family` and resets the other `font-variant-*` longhands, `font-variation-settings` and `font-optical-sizing`; `normal` resets one of the first three. The system keywords set the initial font (Inter). `bolder`/`lighter` are rejected |
-| `font-family` | list of names | Generic families (bare identifiers; a quoted `"serif"` is a family name): `sans-serif`, `system-ui` and `ui-sans-serif` are Inter. The others, `serif` (`ui-serif`), `monospace` (`ui-monospace`), `cursive`, `fantasy`, `ui-rounded`, `emoji`, `math` and `fangsong`, are, in this order: a family the app registered under that name (`add_font(ui, "monospace", ...)`, `@font-face { font-family: monospace }`: the way a web build, which has only the fonts it is given, gets one); on the desktop a system font: the first family of the generic's preference list that the system has (found by its file name under the font directories, then its `name` table; all its weights and styles; `monospace`: DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Cousine, Inconsolata, Ubuntu Mono, Source Code Pro, Fira Mono and Code, JetBrains Mono, Hack, Menlo, SF Mono, Monaco, Consolas, Andale Mono, Courier New, Nimbus Mono, Courier; `serif`: DejaVu Serif, Liberation Serif, Noto Serif, Tinos, Times New Roman, Nimbus Roman, Source Serif, Georgia, Times, New York; `cursive`: Z003, Comic Neue, Comic Sans MS, URW Chancery, Zapf Chancery, Apple Chancery, Zapfino, Segoe Script, Brush Script; `fantasy`: Impact, Copperplate, Papyrus, Herculanum, Haettenschweiler, Chalkduster, Luminari; the lists of `ui-rounded`, `emoji`, `math` and `fangsong` are in `font_generic.odin`), else the first font whose file name holds a word the generic stands for (`mono`, `serif`, `script`...); else Inter, so a generic never leaves a list without a font. With `no_system_fonts` and on the web they are Inter unless registered. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
+| `font-family` | list of names | Generic families (bare identifiers; a quoted `"serif"` is a family name): `sans-serif`, `system-ui` and `ui-sans-serif` are Inter. The others, `serif` (`ui-serif`), `monospace` (`ui-monospace`), `cursive`, `fantasy`, `ui-rounded`, `emoji`, `math` and `fangsong`, are, in this order: a family the app registered under that name (`add_font(ui, "monospace", ...)`, `@font-face { font-family: monospace }`: the way a web build, which has only the fonts it is given, gets one); on the desktop a system font: the first family of the generic's preference list that the system has (found by its file name under the font directories, then its `name` table; all its weights and styles; `monospace`: DejaVu Sans Mono, Liberation Mono, Noto Sans Mono, Cousine, Inconsolata, Ubuntu Mono, Source Code Pro, Fira Mono and Code, JetBrains Mono, Hack, Menlo, SF Mono, Monaco, Consolas, Andale Mono, Courier New, Nimbus Mono, Courier; `serif`: DejaVu Serif, Liberation Serif, Noto Serif, Tinos, Times New Roman, Nimbus Roman, Source Serif, Georgia, Times, New York; `cursive`: Z003, Comic Neue, Comic Sans MS, URW Chancery, Zapf Chancery, Apple Chancery, Zapfino, Segoe Script, Brush Script; `fantasy`: Impact, Copperplate, Papyrus, Herculanum, Haettenschweiler, Chalkduster, Luminari; the lists of `ui-rounded`, `emoji`, `math` and `fangsong` are in `font_generic.odin`), else the first font whose file name holds a word the generic stands for (`mono`, `serif`, `script`...); else Inter, so a generic never leaves a list without a font. With `no_system_fonts` and on the web they are Inter unless registered. The first available family draws the text; characters it lacks come from the next listed family that has them, then (desktop) from the system's fonts (fontconfig's directories: CJK, emoji, other scripts), color emoji (CBDT, sbix, COLR) included; emoji presentation sequences prefer a color font. With `line-height: normal` a line grows to the tallest font it uses. In the browser only listed families (`@font-face`, `add_font`) are used |
 | `font-size` | length \| % | At most 10000px (see Limits under Values) |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Picks the family's face as CSS Fonts 4 does: one registered for the weight (or a range holding it), else for 400 to 500 the heavier faces up to 500 (nearest first), then the lighter ones, then those over 500; below 400 the lighter ones first, over 500 the heavier ones first. A variable font registered for a range is instanced at the weight |
 | `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered for that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`, or a range holding it), else for 100% or less the narrower faces first (nearest first), over 100% the wider ones first; before matching style and weight. A variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |

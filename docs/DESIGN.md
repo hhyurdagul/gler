@@ -1375,9 +1375,19 @@ face's vertical advances ('vmtx', upright glyphs of vertical text) are
 moved to its instance by 'VVAR' when the font has one, else (TrueType) by
 gvar's vertical phantom points. A bold style gets a variable fallback font's weight-700
 instance;
-CBDT color bitmaps (`font_cbdt.odin`) decode their largest strike once,
-are area-averaged to each size and drawn as images, or as their alpha for
-text shadows. With `line-height: normal`, a text node's line box takes
+CBDT and sbix color bitmaps (`font_cbdt.odin`, `font_sbix.odin`) decode
+their largest strike once, are area-averaged to each size and drawn as
+images, or as their alpha for text shadows. COLR/CPAL glyphs (`font_colr.odin`)
+are rasterized on the CPU per face, glyph and size into the same kind of image
+(`color_glyph`, `glyph_raster.odin`; a glyph that paints with the text color
+is cached per color, `Glyph_Key.fg`, with an entry at color 0 marking it): the
+graph is walked with bounds-checked reads and limits (`colr_walk`), outlines
+transformed to canvas px and rasterized by stb_truetype into clip masks that
+the leaf paints fill (solid and the three gradients per pixel), composites on
+canvases of their own with Porter-Duff and raster's blend modes, so the two
+renderers draw the same image and no shader changed. `Font_Face.colors` says
+which sources a face has (`glyph_color_source`: COLR, then sbix, then CBDT);
+fallback treats any font with one as a color font. With `line-height: normal`, a text node's line box takes
 the largest ascent and descent of the faces its text uses (one for all
 its lines). The web has no system fonts: only the list's families.
 

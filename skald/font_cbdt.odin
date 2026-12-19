@@ -22,6 +22,10 @@ Cbdt_Glyph :: struct {
 	bearing_x: i32, // left edge from the pen, strike px
 	bearing_y: i32, // top edge above the baseline, strike px (y up)
 	advance:   i32, // strike px
+	// An 'sbix' glyph (font_sbix.odin): `bearing_y` is the bitmap's bottom
+	// edge above the baseline, as the table gives it (color_glyph moves it
+	// to the top edge once the image is decoded), the image a PNG or JPEG.
+	sbix:      bool,
 }
 
 @(private)

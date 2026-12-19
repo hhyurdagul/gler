@@ -32,7 +32,7 @@ System_Font :: struct {
 	rank:    int, // by name: lower first
 	covered: int, // codepoints it maps
 	usable:  bool, // has outlines or bitmaps Skald draws
-	color:   bool, // CBDT color bitmaps (emoji)
+	color:   bool, // color glyphs: CBDT or sbix bitmaps, COLR layers (emoji)
 	ranges:  [][2]rune, // covered codepoints, sorted
 	face:    int, // index in ui.fonts.faces; -1 until loaded (-2: failed)
 	// Where its cmap lies while it waits for its rank's tier (a collection's
@@ -86,22 +86,23 @@ face_covers :: proc(face: ^Font_Face, cp: rune) -> bool {
 	g := face_glyph(face, cp)
 	if g == 0 do return false
 	if face.kind == .Color_Bitmap do return cbdt_has(&face.cbdt, g)
-	return true
+	return true // COLR and sbix glyphs have outlines too
 }
 
-// Whether `face` draws grapheme `cluster`: its first character (`face_covers`),
-// or, for color bitmaps, what the font's substitutions make of the whole
-// cluster: a flag or a keycap is one ligature glyph with a bitmap, while the
-// regional indicators or the digit alone may have none.
+// Whether `face` draws grapheme `cluster` in color: its first character
+// (`face_covers`; for a font with color layers or bitmaps beside outlines,
+// when that character's glyph has color), or what the font's substitutions
+// make of the whole cluster: a flag or a keycap is one ligature glyph with
+// color, while the regional indicators or the digit alone may have none.
 @(private)
 face_covers_cluster :: proc(face: ^Font_Face, cluster: string) -> bool {
 	cp, size := utf8.decode_rune_in_string(cluster)
-	if face_covers(face, cp) do return true
-	if face.kind != .Color_Bitmap || size >= len(cluster) do return false
+	if face_covers(face, cp) && (face.kind == .Color_Bitmap || glyph_has_color(face, face_glyph(face, cp))) do return true
+	if face.colors == {} || size >= len(cluster) do return false
 	glyphs := make([dynamic]Shaped_Glyph, context.temp_allocator)
 	runs := make([dynamic]Kb_Run, context.temp_allocator)
 	shape_segment(face, face, cluster, 0, nil, false, &glyphs, &runs)
-	for g in glyphs do if g.id == 0 || !cbdt_has(&face.cbdt, int(g.id)) do return false
+	for g in glyphs do if g.id == 0 || !glyph_has_color(face, int(g.id)) do return false
 	return len(glyphs) > 0
 }
 
@@ -122,7 +123,7 @@ cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string, w
 			if fb == 0 do break
 			if f := face_for_cluster(ui, int(fb - 1), cluster, true, weight, stretch); f >= 0 do return f
 		}
-		if f := system_fallback(ui, cp, true, bold, cluster if size < len(cluster) else ""); f >= 0 && ui.fonts.faces[f].kind == .Color_Bitmap do return f
+		if f := system_fallback(ui, cp, true, bold, cluster if size < len(cluster) else ""); f >= 0 && ui.fonts.faces[f].colors != {} do return f
 	}
 	if f := face_for_cluster(ui, primary, cluster, false, weight, stretch); f >= 0 do return f
 	for fb in fallbacks {
@@ -437,7 +438,7 @@ read_system_font :: proc(r: ^Font_File_Reader, file: System_File, sf: ^System_Fo
 		case "cmap":                 cmap_at, cmap_len = int(at), int(size)
 		case "name":                 name_at, name_len = int(at), int(size)
 		case "glyf", "CFF ", "CFF2": outlines = true
-		case "CBDT":                 sf.color = true
+		case "CBDT", "COLR", "sbix": sf.color = true
 		}
 	}
 	if cmap_at < 0 || cmap_len <= 0 || cmap_len > SYSTEM_CMAP_MAX || (!outlines && !sf.color) do return

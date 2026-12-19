@@ -1019,21 +1019,26 @@ advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (d
 
 	vs := hvar[store_at:]
 	outer, inner := 0, glyph
-	if map_at != 0 {
-		// DeltaSetIndexMap: format (0: 16-bit count, 1: 32-bit), entryFormat
-		// (bits 0-3: inner index bits - 1, 4-5: entry bytes - 1), count, entries.
-		format := sfnt_u8(hvar, map_at) or_return
-		entry_format := sfnt_u8(hvar, map_at + 1) or_return
-		count_size := 2 if format == 0 else 4
-		if format > 1 do return
-		count := sfnt_uint(hvar, map_at + 2, count_size) or_return
-		if count == 0 do return
-		size := (entry_format >> 4 & 3) + 1
-		entry := sfnt_uint(hvar, map_at + 2 + count_size + min(glyph, count - 1) * size, size) or_return
-		bits := uint(entry_format & 0xF) + 1
-		outer, inner = entry >> bits, entry & (1 << bits - 1)
-	}
+	if map_at != 0 do outer, inner = delta_set_index(hvar, map_at, glyph) or_return
 	return ivs_delta(vs, outer, inner, coords)
+}
+
+// Entry `index` (the last one for an index past them) of the
+// DeltaSetIndexMap at `at` in `b`, as the outer and inner index of an
+// ItemVariationStore item: format (0: 16-bit count, 1: 32-bit), entryFormat
+// (bits 0-3: inner index bits - 1, 4-5: entry bytes - 1), count, entries.
+@(private)
+delta_set_index :: proc(b: []byte, at, index: int) -> (outer, inner: int, ok: bool) {
+	format := sfnt_u8(b, at) or_return
+	entry_format := sfnt_u8(b, at + 1) or_return
+	count_size := 2 if format == 0 else 4
+	if format > 1 do return
+	count := sfnt_uint(b, at + 2, count_size) or_return
+	if count == 0 do return
+	size := (entry_format >> 4 & 3) + 1
+	entry := sfnt_uint(b, at + 2 + count_size + min(index, count - 1) * size, size) or_return
+	bits := uint(entry_format & 0xF) + 1
+	return entry >> bits, entry & (1 << bits - 1), true
 }
 
 // The delta of item `inner` of ItemVariationData `outer` in the

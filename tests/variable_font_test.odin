@@ -39,7 +39,7 @@ put16s :: proc(b: ^[dynamic]byte, values: ..int) {
 
 // `space`: the space maps to glyph 1 too (a 'cmap' of U+0020 and CP).
 @(private = "file")
-variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false, mvar := false) -> []byte {
+variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false, mvar := false, colr := false) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0) // contours, bbox, last point, no instructions
 	append(&glyf, 1, 1, 1, 1) // on curve, 16-bit coordinates
@@ -119,6 +119,43 @@ variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false,
 			put16s(&v, 0, 500) // glyph 0: 0; glyph 1: +500
 			append(&tags, "VVAR")
 			append(&tables, v[:])
+		}
+		if colr {
+			// Glyph 1 in red, moved right by a PaintVarTranslate whose dx
+			// grows by 300 units at wght 900 (the glyph's outline varies too).
+			c := synthetic_buf(128)
+			put16s(&c, 1, 0)
+			synthetic_put32(&c, 34)
+			synthetic_put32(&c, 34)
+			put16s(&c, 0)
+			synthetic_put32(&c, 34) // BaseGlyphList
+			for _ in 0 ..< 3 do synthetic_put32(&c, 0) // no LayerList, ClipList or index map
+			synthetic_put32(&c, 68) // ItemVariationStore
+			synthetic_put32(&c, 1) // BaseGlyphList: glyph 1's paint 10 on
+			put16s(&c, 1)
+			synthetic_put32(&c, 10)
+			append(&c, 15, 0, 0, 12) // PaintVarTranslate (at 44): its paint 12 on
+			put16s(&c, 0, 0)
+			synthetic_put32(&c, 0) // varIndexBase 0: dx, dy
+			append(&c, 10, 0, 0, 6) // PaintGlyph (at 56): its paint 6 on
+			put16s(&c, 1)
+			append(&c, 2) // PaintSolid (at 62): entry 0, alpha 1
+			put16s(&c, 0, 0x4000)
+			append(&c, 0) // padding to 68
+			put16s(&c, 1) // ItemVariationStore
+			synthetic_put32(&c, 12)
+			put16s(&c, 1)
+			synthetic_put32(&c, 28)
+			put16s(&c, 2, 1, 0, 0x4000, 0x4000, 0, 0, 0)
+			put16s(&c, 2, 1, 1, 0)
+			put16s(&c, 300, 0)
+			cpal := synthetic_buf(32)
+			put16s(&cpal, 0, 1, 1, 1)
+			synthetic_put32(&cpal, 14)
+			put16s(&cpal, 0)
+			append(&cpal, 0, 0, 255, 255) // BGRA: red
+			append(&tags, "COLR", "CPAL")
+			append(&tables, c[:], cpal[:])
 		}
 		if mvar {
 			// 'MVAR': 'hasc' +100 and 'hdsc' -100 units at wght 900 (the ascent
@@ -873,4 +910,46 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 		got := sk.rect(ui, sk.find(ui, want.id)).h
 		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
 	}
+}
+
+// A COLR version 1 glyph of a variable font follows the face's instance:
+// its outline (gvar: 90 instead of 70 px tall at wght 900) and a
+// PaintVarTranslate's deltas ('COLR' ItemVariationStore: dx +300 units, 30 px,
+// at wght 900).
+@(test)
+colr_var_paints_and_outlines_follow_the_instance :: proc(t: ^testing.T) {
+	ui := sk.create({size = {500, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	font := variable_font(colr = true)
+	testing.expect(t, sk.add_font(ui, "V", font, 400))
+	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
+#a { left: 20px }
+#b { left: 200px; font-weight: 900 }
+#c { left: 380px; font-variation-settings: "wght" 900 }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "a"), sk.text("\uE070", id = "b"), sk.text("\uE070", id = "c")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	red :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> (x0, y0, x1, y1: int) {
+		r := sk.rect(ui, sk.find(ui, id))
+		x0, y0, x1, y1 = 1 << 30, 1 << 30, -1, -1
+		for y in 0 ..< c.h do for x in max(int(r.x) - 45, 0) ..< min(int(r.x) + 100, c.w) {
+			if raster.pixel(c, x, y) != {255, 0, 0, 255} do continue
+			x0, y0, x1, y1 = min(x0, x), min(y0, y), max(x1, x + 1), max(y1, y + 1)
+		}
+		return
+	}
+	ax0, ay0, ax1, ay1 := red(ui, &c, "a")
+	testing.expectf(t, ax1 - ax0 == 50 && ay1 - ay0 == 70, "wght 400: %d × %d px of red", ax1 - ax0, ay1 - ay0)
+	for id in ([?]string{"b", "c"}) {
+		x0, y0, x1, y1 := red(ui, &c, id)
+		r := sk.rect(ui, sk.find(ui, id))
+		testing.expectf(t, x1 - x0 == 50 && y1 - y0 == 90, "%s: %d × %d px of red, want 50 × 90", id, x1 - x0, y1 - y0)
+		// The square starts 5 px into the glyph, and 30 px further with the delta.
+		testing.expectf(t, x0 - int(r.x) == 35, "%s: the square starts %d px right of the pen, want 35", id, x0 - int(r.x))
+	}
+	testing.expect_value(t, ax0 - int(sk.rect(ui, sk.find(ui, "a")).x), 5)
 }

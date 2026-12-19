@@ -569,7 +569,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		if f == nil && (pen_x < vis[0] || pen_x > vis[1]) do continue
 		pen_y := baseline - g.offset.y * font_scale
 		gf := ui.fonts.faces[g.face]
-		color_bitmap := !shadow && gf.kind == .Color_Bitmap
+		color_bitmap := !shadow && glyph_has_color(gf, int(g.id))
 		turn: u8
 		if f != nil {
 			// Vertical text (vertical.odin): pen positions in the window.
@@ -592,12 +592,21 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			}
 		}
 		if color_bitmap {
-			if cg, ok := color_glyph(ui, int(g.face), i32(g.id), size); ok {
-				k := size / cg.strike.ppem
-				dest := Rect{pen_x + f32(cg.strike.bearing_x) * k, pen_y - f32(cg.strike.bearing_y) * k, f32(cg.image.w), f32(cg.image.h)}
+			if cg, ok := color_glyph(ui, int(g.face), i32(g.id), size, color); ok {
+				dest: Rect
+				if cg.vector {
+					// Rendered at this size: on whole pixels, as outlines' masks.
+					dest = Rect{f32(raster.px_round(pen_x)) + f32(cg.origin.x), f32(raster.px_round(pen_y)) + f32(cg.origin.y), f32(cg.image.w), f32(cg.image.h)}
+				} else {
+					k := size / cg.strike.ppem
+					dest = Rect{pen_x + f32(cg.strike.bearing_x) * k, pen_y - f32(cg.strike.bearing_y) * k, f32(cg.image.w), f32(cg.image.h)}
+				}
 				append(out, Draw_Image{image = cg.image, dest = dest, mask = dest, opacity = opacity})
+				continue
 			}
-			continue
+			// Bitmaps have no outline to fall back to; COLR and sbix glyphs
+			// (too large for a canvas) draw as theirs.
+			if gf.kind == .Color_Bitmap do continue
 		}
 		gx, gy: i32
 		glyph: Glyph

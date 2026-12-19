@@ -631,6 +631,10 @@ solid_png :: proc(w, h: int, color: [4]u8) -> []byte {
 
 // The builders above and the square check, for font_load_test.odin.
 
+synthetic_solid_png :: proc(w, h: int, color: [4]u8) -> []byte {
+	return solid_png(w, h, color)
+}
+
 synthetic_glyf_font :: proc(cp: rune) -> []byte {
 	return glyf_font(cp)
 }
