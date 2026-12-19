@@ -307,7 +307,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	// Between both insets it stretches; else it takes its fit-content size.
 	stretch := has_start && has_end
 	room := cb_size - start - end - mb - ma if stretch else cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
-	size := used_size(ui, i, axis, room, cb_size, stretch)
+	size := used_size(ui, i, b, axis, room, cb_size, stretch)
 
 	pos: f32
 	switch {

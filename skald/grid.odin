@@ -1402,7 +1402,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 			// The automatic minimum (CSS Grid 6.6): none for an item that
 			// spans no auto minimum, or flexible tracks and others; within
 			// what tracks of fixed maximums leave it.
-			edges := edge_sum(lay_box(ui, c))[axis]
+			edges := edge_along(lay_box(ui, c), axis)
 			if !auto_min || (flex && hi - lo > 1) {
 				mn = edges
 			} else if fixed_max {

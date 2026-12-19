@@ -156,6 +156,6 @@ place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	size := ui.nodes[i].fit[axis]
 	b := lay_box(ui, i)
 	if v, ok := definite_size(b, axis, avail); ok do size = v
-	size = max(min(clamp_size(b, axis, avail, size), avail), edge_sum(b)[axis])
+	size = max(min(clamp_size(b, axis, avail, size), avail), edge_along(b, axis))
 	set_span(&ui.nodes[i].rect, axis, (avail - size) / 2, size)
 }

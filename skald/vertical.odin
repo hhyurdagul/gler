@@ -53,13 +53,20 @@ is_ortho_root :: proc(ui: ^UI, i: u32) -> bool {
 // block-end, left = inline-start), the physical side it is.
 @(private)
 logical_sides :: proc(m: Writing_Mode) -> [4]int {
-	switch m {
-	case .Horizontal_Tb:            return {0, 1, 2, 3}
-	case .Vertical_Rl, .Sideways_Rl: return {1, 2, 3, 0}
-	case .Vertical_Lr:              return {3, 2, 1, 0}
-	case .Sideways_Lr:              return {3, 0, 1, 2}
-	}
-	return {0, 1, 2, 3}
+	a := &AXIS_SIDES[m]
+	return {int(a[1][0]), int(a[0][1]), int(a[1][1]), int(a[0][0])}
+}
+
+// For each writing mode and logical axis (0 inline, 1 block), the physical
+// sides it starts and ends at: the logical block-start, inline-end,
+// block-end and inline-start sides are [1][0], [0][1], [1][1] and [0][0].
+@(private, rodata)
+AXIS_SIDES := [Writing_Mode][2][2]u8 {
+	.Horizontal_Tb = {{3, 1}, {0, 2}},
+	.Vertical_Rl   = {{0, 2}, {1, 3}},
+	.Sideways_Rl   = {{0, 2}, {1, 3}},
+	.Vertical_Lr   = {{0, 2}, {3, 1}},
+	.Sideways_Lr   = {{2, 0}, {3, 1}},
 }
 
 // Permutes physical sides `a` to the logical ones `sides` gives, or back.
