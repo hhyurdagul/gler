@@ -74,7 +74,7 @@ font_list_ref :: proc(ui: ^UI, list: Font_List) -> Font_Id {
 list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
 	if int(s.font) >= len(ui.fonts.lists) do return
 	l := ui.fonts.lists[s.font]
-	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, style_slant(s), s.font_stretch) + 1)
+	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, style_slant(s), s.font_stretch, style_axes(s)) + 1)
 	return
 }
 

@@ -441,7 +441,7 @@ Glyph_Run :: struct {
 style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 	face := ui.fonts.faces[face_index]
 	run := Glyph_Run{opts = shape_opts(ui, face, s)}
-	if s.font_style != .Normal && !face.italic && face.slant == 0 do run.slant = i8(math.round(s.oblique_angle))
+	if s.font_style != .Normal && !face.italic && !face.ital && face.slant == 0 do run.slant = i8(math.round(s.oblique_angle))
 	return run
 }
 

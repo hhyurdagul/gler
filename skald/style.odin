@@ -65,6 +65,7 @@ Value :: union {
 	^Filter_Specs,       // filter, backdrop-filter
 	Clip_Ref,           // clip-path
 	Feature_Ref,        // font-feature-settings
+	Variation_Ref,      // font-variation-settings
 	Content_Ref,        // content
 	Counter_Ref,        // counter-reset, counter-increment, counter-set
 	Quotes_Ref,         // quotes

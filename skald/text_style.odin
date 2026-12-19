@@ -66,10 +66,14 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 		case .Ident:
 			switch t.text {
 			case "normal":
-			case "italic", "oblique":
+			case "italic", "oblique", "left", "right":
 				if have_style do return "two font styles in 'font'"
 				have_style = true
 				style = Keyword(Font_Style.Italic)
+				switch t.text {
+				case "left":  style = Keyword(Font_Style.Left)
+				case "right": style = Keyword(Font_Style.Right)
+				}
 				if t.text == "oblique" {
 					angle: f32 = DEFAULT_OBLIQUE
 					if k + 1 < len(comps) && comps[k + 1].tok.kind == .Dimension && is_angle_unit(comps[k + 1].tok.unit) {
@@ -130,20 +134,27 @@ parse_font :: proc(ui: ^UI, toks: []css.Token, comps: []Component, out: ^[dynami
 	append(out, Prop_Value{.Font_Style, style}, Prop_Value{.Font_Weight, weight}, Prop_Value{.Font_Size, size},
 		Prop_Value{.Line_Height, line_height}, Prop_Value{.Font_Variant_Numeric, NORMAL}, Prop_Value{.Font_Stretch, stretch},
 		Prop_Value{.Font_Variant_Ligatures, NORMAL}, Prop_Value{.Font_Variant_Caps, Keyword(caps)},
-		Prop_Value{.Font_Variant_East_Asian, NORMAL}, Prop_Value{.Font_Variant_Position, NORMAL})
+		Prop_Value{.Font_Variant_East_Asian, NORMAL}, Prop_Value{.Font_Variant_Position, NORMAL},
+		Prop_Value{.Font_Variation_Settings, Variation_Ref(0)}, Prop_Value{.Font_Optical_Sizing, Keyword(Font_Optical.Auto)})
 	return ""
 }
 
-// `normal | italic | oblique [<angle>]`: a Keyword for the first two, the
-// angle (degrees, f32) for oblique.
+// `normal | italic | left | right | oblique [<angle>]`: a Keyword for all
+// but oblique, the angle (degrees, f32) for oblique.
 @(private)
 parse_font_style :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
-	EXPECTED :: "(expected normal, italic or oblique [angle])"
+	EXPECTED :: "(expected normal, italic, left, right or oblique [angle])"
 	if len(comps) == 0 || comps[0].tok.kind != .Ident do return "invalid value for 'font-style' " + EXPECTED
 	switch comps[0].tok.text {
-	case "normal", "italic":
+	case "normal", "italic", "left", "right":
 		if len(comps) != 1 do return "'font-style' takes an angle only after oblique"
-		append(out, Prop_Value{.Font_Style, Keyword(Font_Style.Normal if comps[0].tok.text == "normal" else Font_Style.Italic)})
+		keyword := Font_Style.Normal
+		switch comps[0].tok.text {
+		case "italic": keyword = .Italic
+		case "left":   keyword = .Left
+		case "right":  keyword = .Right
+		}
+		append(out, Prop_Value{.Font_Style, Keyword(keyword)})
 		return ""
 	case "oblique":
 		angle: f32 = DEFAULT_OBLIQUE
@@ -522,4 +533,72 @@ parse_font_feature_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]
 	ref := Feature_Ref(k if found else 0)
 	append(out, Prop_Value{.Font_Feature_Settings, ref})
 	return ""
+}
+
+// One resolved font-variation-settings list (ui.fonts.variation_lists; 0 is
+// `normal`, empty), its axes sorted by tag, each once.
+@(private)
+MAX_VARIATIONS :: 8
+
+@(private)
+Variation_List :: struct {
+	items: [MAX_VARIATIONS]Variation_Setting,
+	count: u8,
+}
+
+Variation_Ref :: distinct u16
+
+// The values animated lists give are rounded to 1/32, so a transition makes
+// some thousands of lists at most (each is kept for the life of the UI).
+@(private)
+VARIATION_STEP :: 32
+
+// `normal`, or `"tag" <number>`, comma-separated.
+@(private)
+parse_font_variation_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> string {
+	name :: "font-variation-settings"
+	if len(comps) == 1 && comps[0].tok.kind == .Ident && comps[0].tok.text == "normal" {
+		append(out, Prop_Value{.Font_Variation_Settings, Variation_Ref(0)})
+		return ""
+	}
+	items, err := comma_items(comps, name)
+	if err != "" do return err
+	if len(items) > MAX_VARIATIONS do return fmt.tprintf("'%s' takes at most %d axes", name, MAX_VARIATIONS)
+	list: Variation_List
+	for item in items {
+		if len(item) != 2 || item[0].tok.kind != .String || item[1].tok.kind != .Number do return fmt.tprintf("each '%s' entry is a quoted 4-letter axis tag and a number", name)
+		tag := item[0].tok.text
+		if len(tag) != 4 do return fmt.tprintf("'%s' in '%s' is not a 4-letter tag", tag, name)
+		for ch in transmute([]u8)tag do if ch < 0x20 || ch > 0x7e do return fmt.tprintf("'%s' in '%s' is not a 4-letter tag", tag, name)
+		set := Variation_Setting{variation_tag(tag), f32(clamp(item[1].tok.num, -MAX_LENGTH, MAX_LENGTH))}
+		// An axis named twice takes the last value.
+		at := -1
+		for existing, k in list.items[:list.count] do if existing.tag == set.tag do at = k
+		if at >= 0 {
+			list.items[at] = set
+		} else {
+			list.items[list.count] = set
+			list.count += 1
+		}
+	}
+	append(out, Prop_Value{.Font_Variation_Settings, intern_variations(ui, list)})
+	return ""
+}
+
+// The ref of `list` (its axes put in tag order), made when new; `normal`
+// when there are 65536 lists already.
+@(private)
+intern_variations :: proc(ui: ^UI, list: Variation_List) -> Variation_Ref {
+	list := list
+	sort_by(list.items[:list.count], proc(a, b: Variation_Setting) -> bool {return a.tag < b.tag})
+	if list.count == 0 do return 0
+	h := content_hash(&list)
+	same :: proc(a, b: Variation_List) -> bool {return a == b}
+	k, found := list_find(&ui.pools.lists.variations, h, ui.fonts.variation_lists[:], list, same)
+	if !found && len(ui.fonts.variation_lists) < 65536 {
+		append(&ui.fonts.variation_lists, list)
+		k, found = len(ui.fonts.variation_lists) - 1, true
+		list_note(&ui.pools.lists.variations, h, k, ui.allocator)
+	}
+	return Variation_Ref(k if found else 0)
 }

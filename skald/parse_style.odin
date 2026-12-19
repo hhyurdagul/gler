@@ -294,6 +294,8 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 		return parse_counters(ui, .Counter_Set, name, comps, 0, out)
 	case .Font_Feature_Settings:
 		return parse_font_feature_settings(ui, comps, out)
+	case .Font_Variation_Settings:
+		return parse_font_variation_settings(ui, comps, out)
 	case .Text_Decoration_Line:
 		return parse_decoration_line(comps, out)
 	case .Transform:
@@ -709,28 +711,42 @@ parse_border :: proc(comps: []Component, name: string, width_props, style_props,
 
 @(private)
 parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
-	// Comma-separated list of strings or space-separated identifier runs.
+	// Comma-separated list of strings or space-separated identifier runs. A
+	// bare identifier may be a generic family (font_generic.odin).
+	Item :: struct {
+		name: string,
+		bare: bool, // one identifier and nothing else
+	}
 	names := make([dynamic]string, context.temp_allocator)
+	items := make([dynamic]Item, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
+	words, strings_seen := 0, 0
+	end_item :: proc(items: ^[dynamic]Item, b: ^strings.Builder, words, strings_seen: int) {
+		append(items, Item{strings.trim_space(strings.to_string(b^)), words == 1 && strings_seen == 0})
+	}
 	for t in toks {
 		#partial switch t.kind {
 		case .Comma:
-			append(&names, strings.trim_space(strings.to_string(b)))
+			end_item(&items, &b, words, strings_seen)
 			b = strings.builder_make(context.temp_allocator)
+			words, strings_seen = 0, 0
 		case .String, .Ident:
 			if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
 			strings.write_string(&b, t.text)
+			words += 1
+			if t.kind == .String do strings_seen += 1
 		case .Whitespace:
 		case:
 			return fmt.tprintf("unexpected %s in 'font-family'", css.token_string(t))
 		}
 	}
-	append(&names, strings.trim_space(strings.to_string(b)))
+	end_item(&items, &b, words, strings_seen)
+	for item in items do append(&names, item.name)
 	// The available families, in order, as one font list (the first draws,
 	// the others are fallbacks).
 	list: Font_List
-	for n in names {
-		id, ok := font_family_index(ui, n)
+	for item in items {
+		id, ok := font_family_index(ui, item.name, item.bare)
 		if !ok || int(list.count) == MAX_FONT_LIST do continue
 		dup := false
 		for k in 0 ..< int(list.count) do dup ||= int(list.ids[k]) == id

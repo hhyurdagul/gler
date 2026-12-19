@@ -123,7 +123,7 @@ Style_Pools :: struct {
 // images, generated content, font features): `List_Index`.
 @(private)
 List_Indexes :: struct {
-	bg, anim, grid, clip, cursor, contents, counters, quotes, features: List_Index,
+	bg, anim, grid, clip, cursor, contents, counters, quotes, features, variations: List_Index,
 }
 
 // The interned lists of one kind by a hash of their contents
@@ -161,7 +161,7 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.decorations, ui.allocator)
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
-	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features}) do delete(x^)
+	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do delete(x^)
 	p.lists = {}
 }
 

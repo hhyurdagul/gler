@@ -629,6 +629,9 @@ PROP_SAMPLES := [sk.Prop][2]string {
 	.Border_Block_End_Color     = {"red", "blue"},
 	.Border_Inline_Start_Color  = {"red", "blue"},
 	.Border_Inline_End_Color    = {"red", "blue"},
+	// imp/fontfeat
+	.Font_Variation_Settings    = {`"wght" 400`, `"wght" 700`},
+	.Font_Optical_Sizing        = {"auto", "none"},
 }
 
 // The physical property logical property `name` sets in horizontal-tb,

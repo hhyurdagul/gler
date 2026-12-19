@@ -1423,6 +1423,7 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.font_style == b.font_style && a.oblique_angle == b.oblique_angle && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
 		a.font_stretch == b.font_stretch && a.font_ligatures == b.font_ligatures && a.font_caps == b.font_caps &&
 		a.font_east_asian == b.font_east_asian && a.font_position == b.font_position && a.font_features == b.font_features &&
+		a.font_variations == b.font_variations && a.font_optical == b.font_optical &&
 		a.word_spacing == b.word_spacing && a.tab_size == b.tab_size && a.text_transform == b.text_transform &&
 		a.text_indent == b.text_indent && a.word_break == b.word_break && a.hyphens == b.hyphens && a.writing_mode == b.writing_mode && a.text_orientation == b.text_orientation && a.line_clamp == b.line_clamp && a.text_dir == b.text_dir &&
 		a.white_space == b.white_space && a.overflow_wrap == b.overflow_wrap && a.overflow == b.overflow &&

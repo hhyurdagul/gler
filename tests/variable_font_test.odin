@@ -39,7 +39,7 @@ put16s :: proc(b: ^[dynamic]byte, values: ..int) {
 
 // `space`: the space maps to glyph 1 too (a 'cmap' of U+0020 and CP).
 @(private = "file")
-variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false) -> []byte {
+variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false, mvar := false) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0) // contours, bbox, last point, no instructions
 	append(&glyf, 1, 1, 1, 1) // on curve, 16-bit coordinates
@@ -119,6 +119,25 @@ variable_font :: proc(origin := 0, space := false, vmtx := false, vvar := false)
 			put16s(&v, 0, 500) // glyph 0: 0; glyph 1: +500
 			append(&tags, "VVAR")
 			append(&tables, v[:])
+		}
+		if mvar {
+			// 'MVAR': 'hasc' +100 and 'hdsc' -100 units at wght 900 (the ascent
+			// 800 and descent -200 become 900 and -300), 0 at 400.
+			m := synthetic_buf(64)
+			put16s(&m, 1, 0, 0, 8, 2, 12 + 2 * 8)
+			append(&m, 'h', 'a', 's', 'c')
+			put16s(&m, 0, 0)
+			append(&m, 'h', 'd', 's', 'c')
+			put16s(&m, 0, 1)
+			put16s(&m, 1) // the ItemVariationStore
+			synthetic_put32(&m, 12)
+			put16s(&m, 1)
+			synthetic_put32(&m, 28)
+			put16s(&m, 2, 1, 0, 0x4000, 0x4000, 0, 0, 0)
+			put16s(&m, 2, 1, 1, 0)
+			put16s(&m, 100, -100 & 0xFFFF)
+			append(&tags, "MVAR")
+			append(&tables, m[:])
 		}
 		return synthetic_truetype_with(CP, tags[:], tables[:])
 	}
@@ -479,6 +498,14 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 // point's delta at slnt -20 (so the glyph's advance grows with the angle).
 @(private = "file")
 slant_font :: proc(advance := 0) -> []byte {
+	return lean_font("slnt", -20, 0, 0xC000, advance)
+}
+
+// The same font over axis `tag` (`lo`, default `lo` or 0, `hi`) whose tuple
+// peaks at `peak` (F2Dot14: 0x4000 is 1, 0xC000 is -1): the top points
+// move 255 units right at the peak, in proportion before it.
+@(private = "file")
+lean_font :: proc(tag: string, lo, hi, peak: int, advance := 0) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0)
 	append(&glyf, 1, 1, 1, 1)
@@ -489,12 +516,12 @@ slant_font :: proc(advance := 0) -> []byte {
 	put16s(&loca, 0, 0, len(glyf) / 2)
 	fvar := synthetic_buf(40)
 	put16s(&fvar, 1, 0, 16, 2, 1, 20, 0, 0)
-	append(&fvar, 's', 'l', 'n', 't')
-	for v in ([3]int{-20, 0, 0}) do synthetic_put32(&fvar, v << 16)
+	append(&fvar, ..transmute([]byte)tag)
+	for v in ([3]int{lo, min(max(0, lo), hi), hi}) do synthetic_put32(&fvar, v << 16)
 	put16s(&fvar, 0, 256)
 	data := synthetic_buf(32)
 	put16s(&data, 1, 4 + 6) // one tuple, its data after the header
-	put16s(&data, 1 + 17 + 1, 0xA000, 0xC000) // every point, embedded peak slnt -1
+	put16s(&data, 1 + 17 + 1, 0xA000, peak) // every point, embedded peak
 	append(&data, 0, 0x47) // every point; x: 8 words
 	put16s(&data, 0, 255, 255, 0, 0, advance, 0, 0)
 	append(&data, 0x87, 0) // y: 8 zeros; padding
@@ -605,5 +632,245 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 	for id, k in ids {
 		got := lean(ui, &c, id)
 		testing.expectf(t, abs(f32(got) - want[k]) <= 1.5, "%s: leans %d px, want %v", id, got, want[k])
+	}
+}
+
+// font-variation-settings sets axes over what font-weight and font-stretch
+// ask (CSS Fonts 4): "wght" 900 draws variable_font's 90 px tall square at
+// font-weight 400, "wdth" 125 its 70 px wide one, "wght" 400 beats
+// font-weight: 900, and an axis named twice takes the last value.
+@(test)
+variable_font_variation_settings_override_weight_and_width :: proc(t: ^testing.T) {
+	ui := sk.create({size = {700, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
+#plain { left: 10px }
+#wght { left: 130px; font-variation-settings: "wght" 900 }
+#wdth { left: 250px; font-variation-settings: "wdth" 125 }
+#beats { left: 370px; font-weight: 900; font-variation-settings: "wght" 400 }
+#last { left: 490px; font-variation-settings: "wght" 900, "wght" 400 }
+#normal { left: 580px; font-variation-settings: "wght" 900; font-variation-settings: normal }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\uE070", id = "plain"), sk.text("\uE070", id = "wght"), sk.text("\uE070", id = "wdth"),
+		sk.text("\uE070", id = "beats"), sk.text("\uE070", id = "last"), sk.text("\uE070", id = "normal"),
+	}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for want in ([?]struct {
+		id:   string,
+		w, h: int,
+	}{{"plain", 50, 70}, {"wght", 50, 90}, {"wdth", 70, 70}, {"beats", 50, 70}, {"last", 50, 70}, {"normal", 50, 70}}) {
+		k, _ := ink(ui, &c, want.id)
+		testing.expectf(t, k.x1 - k.x0 == want.w && k.y1 - k.y0 == want.h, "%s: %d × %d px, want %d × %d", want.id, k.x1 - k.x0, k.y1 - k.y0, want.w, want.h)
+	}
+}
+
+// font-variation-settings animates axis by axis when the lists name the
+// same axes: halfway from "wght" 400 to 900 is 650 (75 px tall through
+// avar, as variable_font_weight_follows_gvar_deltas), and the end is the
+// target's.
+@(test)
+variable_font_variation_settings_transition :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff }
+text { position: absolute; top: 20px; left: 10px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
+#t { font-variation-settings: "wght" 400; transition: font-variation-settings 1000ms linear }
+#t.on { font-variation-settings: "wght" 900 }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
+	sk.update(ui)
+	n := sk.find(ui, "t")
+	rows :: proc(ui: ^sk.UI) -> int {
+		c := sk.render(ui)
+		defer raster.destroy_canvas(&c)
+		k, _ := ink(ui, &c, "t")
+		return k.y1 - k.y0
+	}
+	testing.expect_value(t, rows(ui), 70)
+	sk.set_class(ui, n, "on", true)
+	sk.update(ui)
+	testing.expect_value(t, rows(ui), 70)
+	sk.step_clock(ui, 500)
+	sk.update(ui)
+	testing.expect_value(t, rows(ui), 75)
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	testing.expect_value(t, rows(ui), 90)
+}
+
+// What font-variation-settings refuses is reported as a style error, the
+// declaration dropped: unquoted or short tags, a missing number, more axes
+// than a list holds; `normal` and plain lists are fine.
+@(test)
+variable_font_variation_settings_errors :: proc(t: ^testing.T) {
+	ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	errs := sk.add_stylesheet(ui, "t.css", `
+#a { font-variation-settings: wght 400 }
+#b { font-variation-settings: "wght" }
+#c { font-variation-settings: "wgh" 400 }
+#d { font-variation-settings: "wght" 1, "wdth" 2, "slnt" 3, "ital" 4, "opsz" 5, "GRAD" 6, "XOPQ" 7, "XTRA" 8, "YOPQ" 9 }
+#e { font-variation-settings: "wght" 1 2 }
+#ok1 { font-variation-settings: normal }
+#ok2 { font-variation-settings: "wght" 400, "wdth" 87.5, "XOPQ" -3 }
+#ok3 { font-optical-sizing: none }
+#bad { font-optical-sizing: sometimes }
+`)
+	testing.expectf(t, len(errs) == 6, "%d style errors: %v", len(errs), errs)
+}
+
+// An 'opsz' axis follows the font size (font-optical-sizing: auto, the
+// initial value; CSS px) and font-variation-settings overrides it: a font
+// whose tuple moves the top 255 units right at opsz 100 (default 10) leans
+// 25.5 px at 100px, 5.7 at 50px (opsz 50), none with
+// font-optical-sizing: none or "opsz" 10.
+@(test)
+variable_font_optical_size_follows_font_size :: proc(t: ^testing.T) {
+	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "O", lean_font("opsz", 10, 100, 0x4000)))
+	sk.add_stylesheet(ui, "t.css", `
+#root { background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }
+text { font-family: O; font-size: 100px; line-height: 100px; color: #000000 }
+#none { font-optical-sizing: none }
+#set { font-variation-settings: "opsz" 10 }
+#half { font-size: 50px; line-height: 50px }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	ids := [?]string{"auto", "none", "set", "half"}
+	want := [?]f32{25.5, 0, 0, 5.67}
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for id in ids do append(&kids, sk.text("\uE070", id = id))
+	sk.mount(ui, sk.row(id = "root", children = kids[:]))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for id, k in ids {
+		got := lean(ui, &c, id)
+		testing.expectf(t, abs(f32(got) - want[k]) <= 1.5, "%s: leans %d px, want %v", id, got, want[k])
+	}
+}
+
+// An 'ital' axis is the italic of a variable font: a face registered for
+// `font-style: auto` (the initial descriptor) serves normal upright and
+// italic both, the italic instance at ital 1 and not slanted again by
+// synthesis; an explicit `italic` face is at ital 1 whatever the style asks
+// (it is the family's only face); oblique angles, which the font has no axis
+// for, are still synthesized.
+@(test)
+variable_font_ital_axis_is_the_italic :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-ital.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, lean_font("ital", 0, 1, 0x4000)), nil)
+	defer os.remove(path)
+	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: A; src: url(%s) }}
+@font-face {{ font-family: I; src: url(%s); font-style: italic }}
+#root {{ background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }}
+text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
+#italic {{ font-style: italic }}
+#only {{ font-family: I }}
+#oblique {{ font-style: oblique 10deg }}
+`, path, path))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	ids := [?]string{"normal", "italic", "only", "oblique"}
+	want := [?]f32{0, 25.5, 25.5, 12.2}
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for id in ids do append(&kids, sk.text("\uE070", id = id))
+	sk.mount(ui, sk.row(id = "root", children = kids[:]))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for id, k in ids {
+		got := lean(ui, &c, id)
+		testing.expectf(t, abs(f32(got) - want[k]) <= 1.5, "%s: leans %d px, want %v", id, got, want[k])
+	}
+}
+
+// font-style: left and right (CSS Fonts 4) ask for an italic face of one
+// slant, or an oblique of that sign: with a left face (the italic default
+// direction) at weight 400 and a right face at 900, `right` gets the 90 px
+// tall one and `left` and `italic` the 70 px one. The keywords are computed
+// values (an oblique of ±14deg for synthesis), parse in `font`, and the
+// @font-face descriptor takes them (but not with angles).
+@(test)
+font_style_left_and_right_match_italic_faces_by_slant :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-left-right.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
+	defer os.remove(path)
+	ui := sk.create({size = {800, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	errs := sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: F; src: url(%s); font-style: left; font-weight: 400 }}
+@font-face {{ font-family: F; src: url(%s); font-style: right; font-weight: 900 }}
+@font-face {{ font-family: Bad; src: url(%s); font-style: left 10deg }}
+#root {{ background: #ffffff }}
+text {{ position: absolute; top: 20px; font-family: F; font-size: 100px; line-height: 100px; color: #000000 }}
+#left {{ left: 10px; font-style: left }}
+#right {{ left: 130px; font-style: right }}
+#italic {{ left: 250px; font-style: italic }}
+#short {{ left: 370px; font: right 100px/100px F }}
+`, path, path, path))
+	testing.expectf(t, len(errs) == 1, "%d style errors, want the one for left with an angle: %v", len(errs), errs)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\uE070", id = "left"), sk.text("\uE070", id = "right"), sk.text("\uE070", id = "italic"), sk.text("\uE070", id = "short"),
+	}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for want in ([?]struct {
+		id: string,
+		h:  int,
+	}{{"left", 70}, {"right", 90}, {"italic", 70}, {"short", 90}}) {
+		k, _ := ink(ui, &c, want.id)
+		testing.expectf(t, k.y1 - k.y0 == want.h, "%s: %d px tall, want %d", want.id, k.y1 - k.y0, want.h)
+	}
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "left")).font_style, sk.Font_Style.Left)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "left")).oblique_angle, 14)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "right")).font_style, sk.Font_Style.Right)
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "right")).oblique_angle, -14)
+}
+
+// A variable font without 'vmtx' has its vertical advance from its ascent
+// plus descent at the instance ('MVAR' 'hasc' and 'hdsc' move them): two
+// upright glyphs at 100px are 200 px tall at wght 400 (ascent 80, descent
+// 20), and with the table 240 at wght 900 (90 + 30 each); without it 200.
+@(test)
+variable_font_vertical_advance_without_vmtx_follows_mvar :: proc(t: ^testing.T) {
+	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	for w in ([2]u16{400, 900}) {
+		testing.expect(t, sk.add_font(ui, "M", variable_font(mvar = true), w))
+		testing.expect(t, sk.add_font(ui, "N", variable_font(), w))
+	}
+	sk.add_stylesheet(ui, "t.css", `
+#root { align-items: start; flex-direction: row }
+text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-orientation: upright }
+.m { font-family: M }
+.n { font-family: N }
+.w900 { font-weight: 900 }
+`)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("\uE070\uE070", id = "m400", class = "m"),
+		sk.text("\uE070\uE070", id = "m900", class = "m w900"),
+		sk.text("\uE070\uE070", id = "n900", class = "n w900"),
+	}))
+	sk.update(ui)
+	for want in ([?]struct {
+		id: string,
+		h:  f32,
+	}{{"m400", 200}, {"m900", 240}, {"n900", 200}}) {
+		got := sk.rect(ui, sk.find(ui, want.id)).h
+		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
 	}
 }

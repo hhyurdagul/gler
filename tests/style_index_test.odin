@@ -265,7 +265,7 @@ without_refs :: proc(s: sk.Style) -> sk.Style {
 	s := s
 	s.bg_image, s.bg_size, s.bg_position, s.bg_repeat, s.bg_origin, s.bg_clip, s.bg_attachment = 0, 0, 0, 0, 0, 0, 0
 	s.mask_image, s.mask_mode, s.mask_repeat, s.mask_position, s.mask_size, s.mask_origin, s.mask_clip, s.mask_composite = 0, 0, 0, 0, 0, 0, 0, 0
-	s.border_image, s.clip_path, s.cursor_image, s.font, s.font_features = 0, 0, 0, 0, 0
+	s.border_image, s.clip_path, s.cursor_image, s.font, s.font_features, s.font_variations = 0, 0, 0, 0, 0, 0
 	s.content, s.quotes, s.counter_reset, s.counter_increment, s.counter_set = 0, 0, 0, 0, 0
 	s.grid_template, s.grid_auto, s.grid_areas, s.grid_lines = {}, {}, 0, {}
 	s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay = 0, 0, 0, 0

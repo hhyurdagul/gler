@@ -728,3 +728,97 @@ steep_edge_ending_by_a_pixel_edge_draws :: proc(t: ^testing.T) {
 	for y in 0 ..< c.h do for x in int(r.x) + 2 ..< int(r.x) + 8 do if raster.pixel(&c, x, y).r < 255 do ink += 1
 	testing.expectf(t, ink > 0, "the edge drew no ink near x %v", r.x)
 }
+
+// Generic font families on the desktop: found by file name and family in the
+// system font directories (font_generic.odin). A system font here is the
+// square font mapping 'A' and 'B' with a 'name' of `family` and an advance
+// of its own, which shows which font drew "A".
+
+@(private = "file")
+generic_font :: proc(family: string, advance: int, weight := 400, italic := false) -> []byte {
+	hmtx := synthetic_buf(8)
+	for v in ([?]int{advance, 0, advance, 50}) do synthetic_put16(&hmtx, v)
+	f := synthetic_glyf_font_with(0x41, {"cmap", "name", "hmtx"}, {cmap_of({{3, 10, cmap12({{0x41, 0x42, 1}})}}), synthetic_name_table(family), hmtx[:]})
+	// 'OS/2': usWeightClass at 4, fsSelection at 62.
+	for k in 0 ..< int(f[4]) << 8 | int(f[5]) {
+		rec := 12 + 16 * k
+		if string(f[rec:][:4]) != "OS/2" do continue
+		at := int(f[rec + 8]) << 24 | int(f[rec + 9]) << 16 | int(f[rec + 10]) << 8 | int(f[rec + 11])
+		f[at + 4], f[at + 5] = byte(weight >> 8), byte(weight)
+		f[at + 63] = 1 if italic else 0
+	}
+	return f
+}
+
+// The width of "A" at 100px in `family` (a font-family list), in a UI whose
+// system fonts are the ones under `dir` (a fontconfig directory), or Inter's
+// only with `system` false.
+@(private = "file")
+width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^sk.UI) = nil, system := true, style := "") -> f32 {
+	conf := fmt.tprintf("%s/fonts.conf", dir)
+	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/fonts</dir></fontconfig>", dir))
+	saved := env_set({{name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", dir)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	defer env_restore(saved)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system})
+	defer sk.destroy(ui)
+	if extra != nil do extra(ui)
+	errs := sk.add_stylesheet(ui, "t.css", fmt.tprintf("text {{ position: absolute; font-family: %s; font-size: 100px; %s }}", family, style))
+	testing.expectf(t, len(errs) == 0, "font-family: %s: %v", family, errs)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "a")}))
+	sk.update(ui)
+	return sk.rect(ui, sk.find(ui, "a")).w
+}
+
+@(test)
+generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
+	sync.mutex_guard(&env_lock)
+	root := fmt.tprintf("/tmp/skald-generic-%d", posix.getpid())
+	defer os.remove_all(root)
+	// Monospace: the first family of the preference list the system has, not
+	// the first file (Liberation Mono sorts before it); its styles are faces of
+	// the family: the italic and bold ones have advances of their own.
+	fonts := fmt.tprintf("%s/a/fonts", root)
+	put_file(fmt.tprintf("%s/LiberationMono-Regular.ttf", fonts), generic_font("Liberation Mono", 400))
+	put_file(fmt.tprintf("%s/DejaVuSansMono.ttf", fonts), generic_font("DejaVu Sans Mono", 300))
+	put_file(fmt.tprintf("%s/DejaVuSansMono-Bold.ttf", fonts), generic_font("DejaVu Sans Mono", 350, 700))
+	put_file(fmt.tprintf("%s/DejaVuSansMono-Oblique.ttf", fonts), generic_font("DejaVu Sans Mono", 320, 400, true))
+	put_file(fmt.tprintf("%s/DejaVuSerif.ttf", fonts), generic_font("DejaVu Serif", 500))
+	// Not a family the lists name: found by the word in its file name.
+	put_file(fmt.tprintf("%s/b/fonts/FreeMono.ttf", root), generic_font("Free Monospaced", 450))
+	a := fmt.tprintf("%s/a", root)
+	inter := width_of_a(t, a, "Inter", system = false)
+	testing.expect_value(t, width_of_a(t, a, "monospace"), 30)
+	testing.expect_value(t, width_of_a(t, a, "ui-monospace, Inter"), 30)
+	testing.expect_value(t, width_of_a(t, a, "monospace", style = "font-weight: bold"), 35)
+	testing.expect_value(t, width_of_a(t, a, "monospace", style = "font-style: italic"), 32)
+	testing.expect_value(t, width_of_a(t, a, "serif"), 50)
+	testing.expect_value(t, width_of_a(t, a, "ui-serif"), 50)
+	// Inter stays what sans-serif, system-ui and ui-sans-serif are.
+	for generic in ([?]string{"sans-serif", "system-ui", "ui-sans-serif"}) {
+		testing.expect_value(t, width_of_a(t, a, generic), inter)
+	}
+	// Nothing for it in the system: Inter, no style error.
+	for generic in ([?]string{"cursive", "fantasy", "ui-rounded", "emoji", "math", "fangsong"}) {
+		testing.expect_value(t, width_of_a(t, a, generic), inter)
+	}
+	// By the word in the name when no listed family is there.
+	testing.expect_value(t, width_of_a(t, fmt.tprintf("%s/b", root), "monospace"), 45)
+	// A quoted name is a family name, not the generic: no such family.
+	{
+		saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", root)}})
+		defer env_restore(saved)
+		ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer sk.destroy(ui)
+		testing.expect_value(t, len(sk.add_stylesheet(ui, "t.css", `text { font-family: "monospace" }`)), 1)
+		testing.expect_value(t, len(sk.add_stylesheet(ui, "t.css", `text { font-family: monospace }`)), 0)
+	}
+	// An app's own family of the generic's name beats the system's, and is the
+	// way to give a web build (no system fonts) a font for it.
+	own :: proc(ui: ^sk.UI) {
+		sk.add_font(ui, "monospace", generic_font("Mine", 900))
+	}
+	testing.expect_value(t, width_of_a(t, a, "monospace", own), 90)
+	testing.expect_value(t, width_of_a(t, a, "monospace", own, system = false), 90)
+	// Without system fonts a generic is Inter.
+	testing.expect_value(t, width_of_a(t, a, "monospace", system = false), inter)
+}

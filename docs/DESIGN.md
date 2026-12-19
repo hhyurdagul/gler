@@ -1397,7 +1397,20 @@ angle, upright being 0deg), then weight, a face matching every value of
 its descriptor ranges; `auto` descriptors take a variable font's own axis
 ranges, `face_auto`; a variable face is instanced at the asked values and
 the matched angle on its `slnt` axis, `face_instance`, once per weight,
-stretch and angle). Faces of one family with the same descriptors (`auto`
+stretch and angle, and per `Face_Axes`: an italic style on an `ital` axis,
+the font size on an `opsz` axis (`font-optical-sizing`), and the interned
+`font-variation-settings` list, whose settings `variation_coords` applies
+last; each instance's line metrics come from hhea, post and OS/2 moved by
+'MVAR', `face_metrics`, which is what a font without 'vmtx' synthesizes its
+vertical advances from; `font-variation-settings` interpolates in
+transitions axis by axis, its lists interned with values to 1/32). `left`
+and `right` ask `style_distance` for an italic face of that lean (a face's
+`italic_dir`: the descriptor's, else its 'post' italicAngle's). Generic
+families (`font_generic.odin`) are resolved when a stylesheet names one:
+a registered family of that name, Inter for `sans-serif`/`system-ui`/
+`ui-sans-serif`, a system font found by file name (the family's preference
+list, then a word in the name), else Inter; `ui.fonts.generics` keeps the
+family each group resolved to. Faces of one family with the same descriptors (`auto`
 alike) are a composite (`@font-face` unicode-range pieces):
 a character is drawn by its last registered face whose range and cmap have
 it (`face_for_cluster`, the pieces instanced at the style's weight, which

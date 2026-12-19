@@ -325,7 +325,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -354,9 +354,11 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Align_Content:              s.align_content = Align_Content(v.(Keyword))
 	case .Font_Style:
 		switch x in v {
-		case Keyword: s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
+		case Keyword:
+			s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
+			if s.font_style == .Right do s.oblique_angle = -DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Font_Stretch:               s.font_stretch = v.(f32)
@@ -365,6 +367,8 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Font_Variant_East_Asian:    s.font_east_asian = u8(v.(Keyword))
 	case .Font_Variant_Position:      s.font_position = Font_Position(v.(Keyword))
 	case .Font_Feature_Settings:      s.font_features = v.(Feature_Ref)
+	case .Font_Variation_Settings:    s.font_variations = v.(Variation_Ref)
+	case .Font_Optical_Sizing:        s.font_optical = Font_Optical(v.(Keyword))
 	case .Letter_Spacing:             s.letter_spacing = px(v, fs)
 	case .Word_Spacing:               s.word_spacing = px(v, fs)
 	case .Tab_Size:
@@ -471,7 +475,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
 		}
 	}
 }
@@ -624,6 +628,8 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Font_Variant_East_Asian:    dst.font_east_asian = src.font_east_asian
 	case .Font_Variant_Position:      dst.font_position = src.font_position
 	case .Font_Feature_Settings:      dst.font_features = src.font_features
+	case .Font_Variation_Settings:    dst.font_variations = src.font_variations
+	case .Font_Optical_Sizing:        dst.font_optical = src.font_optical
 	case .Letter_Spacing:             dst.letter_spacing = src.letter_spacing
 	case .Word_Spacing:               dst.word_spacing = src.word_spacing
 	case .Tab_Size:                   dst.tab_size = src.tab_size

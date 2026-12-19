@@ -224,13 +224,36 @@ fvar_axis :: proc(font: []byte, fontstart: int, tag: string) -> (lo, hi: f32, ok
 	return
 }
 
-// Normalized coordinates of the instance with 'wght' at `wght`, 'wdth' at
-// `wdth` (percent) and, when given, 'slnt' at the oblique angle `slnt`
-// (degrees clockwise: the axis value negated), each clamped to its axis
-// range, every other axis at its default; nil without 'fvar'. Any variable
-// font's (gvar or CFF2).
+// One axis value `font-variation-settings` gives: `tag` packed little-endian
+// (as Feature_List's).
 @(private)
-variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 100, slnt: Maybe(f32) = nil, allocator := context.allocator) -> []f32 {
+Variation_Setting :: struct {
+	tag:   u32,
+	value: f32,
+}
+
+// What an instance of a variable face is asked for (variation_coords).
+@(private)
+Variation_Request :: struct {
+	wght:     f32,
+	wdth:     f32, // percent
+	slnt:     Maybe(f32), // the oblique angle, degrees clockwise (the axis value negated)
+	ital:     bool, // 'ital' at 1
+	opsz:     f32, // 'opsz' at this (CSS px); 0: its default
+	settings: []Variation_Setting, // font-variation-settings: set their axes last, whatever the others ask
+}
+
+@(private)
+variation_tag :: proc(tag: string) -> u32 {
+	return u32(tag[0]) | u32(tag[1]) << 8 | u32(tag[2]) << 16 | u32(tag[3]) << 24
+}
+
+// Normalized coordinates of the instance `req` asks for: 'wght' at `wght`,
+// 'wdth' at `wdth`, 'slnt', 'ital' and 'opsz' when it gives them, then the
+// axes `settings` name, each clamped to its axis range, every other axis
+// at its default; nil without 'fvar'. Any variable font's (gvar or CFF2).
+@(private)
+variation_coords :: proc(font: []byte, fontstart: int, req: Variation_Request, allocator := context.allocator) -> []f32 {
 	axes, count, size, ok := cff2_fvar_axes(font, fontstart)
 	if !ok || count == 0 {
 		return nil
@@ -245,15 +268,19 @@ variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 10
 	for &coord, a in coords {
 		rec := axes[a * size:]
 		v: f32
-		want, moves := wght, true
-		switch string(rec[:4]) {
+		want, moves := req.wght, true
+		tag := string(rec[:4])
+		switch tag {
 		case "wght":
-		case "wdth": want = wdth
+		case "wdth": want = req.wdth
 		case "slnt":
-			angle, has := slnt.?
+			angle, has := req.slnt.?
 			want, moves = -angle, has
+		case "ital": want, moves = 1, req.ital
+		case "opsz": want, moves = req.opsz, req.opsz > 0
 		case:        moves = false
 		}
+		for set in req.settings do if set.tag == variation_tag(tag) do want, moves = set.value, true
 		if moves {
 			lo, _ := sfnt_fixed(rec, 4)
 			def, _ := sfnt_fixed(rec, 8)
@@ -1006,6 +1033,15 @@ advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (d
 		bits := uint(entry_format & 0xF) + 1
 		outer, inner = entry >> bits, entry & (1 << bits - 1)
 	}
+	return ivs_delta(vs, outer, inner, coords)
+}
+
+// The delta of item `inner` of ItemVariationData `outer` in the
+// ItemVariationStore `vs` at `coords`, in the store's units (font units, or
+// whatever the table that holds the store counts in); false when the
+// store does not say.
+@(private)
+ivs_delta :: proc(vs: []byte, outer, inner: int, coords: []f32) -> (delta: f32, ok: bool) {
 	groups := sfnt_u16(vs, 6) or_return
 	if outer >= groups do return
 	data := sfnt_offset(vs, 8 + 4 * outer) or_return

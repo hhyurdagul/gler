@@ -10,6 +10,8 @@ import css "css"
 // and oblique angles it gives (one value, or a range of two that a variable
 // font is instanced in as styles ask; `auto`, the initial value: the
 // font's own, face_auto) used for the characters of its unicode-range.
+// font-style takes auto, normal, italic, left, right (an italic that leans
+// clockwise or counter-clockwise) or oblique [angle{1,2}].
 @(private)
 load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	family: string
@@ -69,11 +71,13 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 			keyword := strings.to_lower(comps[0].tok.text, context.temp_allocator)
 			if keyword != "oblique" && len(comps) > 1 do return "@font-face font-style takes angles only after oblique"
 			desc.auto -= {.Style}
-			desc.italic, desc.slants = false, {}
+			desc.italic, desc.italic_dir, desc.slants = false, 0, {}
 			switch keyword {
 			case "auto":    desc.auto += {.Style}
 			case "normal":
 			case "italic":  desc.italic = true
+			case "left":    desc.italic, desc.italic_dir = true, 1
+			case "right":   desc.italic, desc.italic_dir = true, -1
 			case "oblique":
 				// No angle: 14deg; one, or a range of two.
 				if len(comps) > 3 do return "@font-face font-style: oblique takes an angle or a range of two"

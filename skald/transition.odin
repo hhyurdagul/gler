@@ -98,9 +98,10 @@ Running_Transition :: struct {
 
 // An animated value: colors (premultiplied), numbers and lengths use the
 // first floats; box-shadow lists 8 per shadow; transform lists 6 per
-// function (transform.odin); filter lists 8 per function.
+// function (transform.odin); filter lists 8 per function;
+// font-variation-settings lists 3 per axis.
 @(private)
-ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTERS)
+ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTERS, 3 * MAX_VARIATIONS)
 @(private)
 Anim_Vec :: [ANIM_FLOATS]f32
 
@@ -537,6 +538,17 @@ anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, 
 	case .Rotate:
 		v[0] = style_transform(ui, s).rotate
 		return v, {unit = .Px}, true
+	case .Font_Variation_Settings:
+		// Per axis: its tag as two 16-bit halves (equal in both lists, so they
+		// interpolate to themselves), then its value. Lists interpolate when
+		// their axes match.
+		for set in variation_settings(ui, s.font_variations) {
+			b := 3 * int(kind.shape)
+			v[b], v[b + 1], v[b + 2] = f32(set.tag & 0xFFFF), f32(set.tag >> 16), set.value
+			kind.ops = (kind.ops ~ u64(set.tag)) * 0x100000001b3
+			kind.shape += 1
+		}
+		return v, kind, true
 	}
 	v4: [4]f32
 	v4, kind.unit, ok = anim_get4(ui, s, p)
@@ -591,6 +603,15 @@ anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 		case:                   t.rotate = v[0]
 		}
 		s.transform = intern_transform(ui, t)
+		return
+	case .Font_Variation_Settings:
+		list := Variation_List{count = u8(kind.shape)}
+		for k in 0 ..< int(list.count) {
+			b := 3 * k
+			tag := u32(v[b]) | u32(v[b + 1]) << 16
+			list.items[k] = {tag, math.round(v[b + 2] * VARIATION_STEP) / VARIATION_STEP}
+		}
+		s.font_variations = intern_variations(ui, list)
 		return
 	}
 	anim_set4(ui, s, p, {v[0], v[1], v[2], v[3]}, kind.unit)

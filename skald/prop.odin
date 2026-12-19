@@ -209,6 +209,9 @@ Prop :: enum u16 {
 	Border_Block_End_Color,
 	Border_Inline_Start_Color,
 	Border_Inline_End_Color,
+	// imp/fontfeat
+	Font_Variation_Settings,
+	Font_Optical_Sizing,
 }
 
 // --- Property table ---------------------------------------------------------
@@ -573,6 +576,9 @@ PROP_INFO := [Prop]Prop_Info {
 	.Border_Block_End_Color    = {name = "border-block-end-color", flags = {.Logical}, parse = .Color},
 	.Border_Inline_Start_Color = {name = "border-inline-start-color", flags = {.Logical}, parse = .Color},
 	.Border_Inline_End_Color   = {name = "border-inline-end-color", flags = {.Logical}, parse = .Color},
+	// imp/fontfeat
+	.Font_Variation_Settings = {name = "font-variation-settings", effect = .Layout, flags = {.Inherited, .Animated}},
+	.Font_Optical_Sizing     = {name = "font-optical-sizing", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {{"auto", u8(Font_Optical.Auto)}, {"none", u8(Font_Optical.None)}}},
 }
 
 // Shorthands: each expands into its longhands at parse time (parse_shorthand).
@@ -644,6 +650,7 @@ SHORTHAND_INFO := [Shorthand]Shorthand_Info {
 	.Font         = {name = "font", longhands = {
 		.Font_Style, .Font_Weight, .Font_Size, .Line_Height, .Font_Family, .Font_Stretch,
 		.Font_Variant_Numeric, .Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_East_Asian, .Font_Variant_Position,
+		.Font_Variation_Settings, .Font_Optical_Sizing,
 	}},
 	.Font_Variant = {name = "font-variant", longhands = {.Font_Variant_Ligatures, .Font_Variant_Caps, .Font_Variant_Numeric, .Font_Variant_East_Asian, .Font_Variant_Position}},
 	.Border       = {name = "border", longhands = {

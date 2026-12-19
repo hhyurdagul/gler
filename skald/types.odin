@@ -503,6 +503,7 @@ Style :: struct {
 	grid_lines:       [2][2]Grid_Line, // [columns, rows][start, end]
 	cursor_image:     Cursor_Ref, // cursor url() images (cursor.odin)
 	font_features:    Feature_Ref, // font-feature-settings (ui.fonts.feature_lists); 0 = normal
+	font_variations:  Variation_Ref, // font-variation-settings (ui.fonts.variation_lists); 0 = normal
 	content:          Content_Ref, // ::before/::after (generated.odin); 0 = none
 	quotes:           Quotes_Ref,  // 0 = auto
 	counter_reset:    Counter_Ref, // 0 = none
@@ -554,6 +555,7 @@ Style :: struct {
 	wrap:             Flex_Wrap,
 	align_content:    Align_Content,
 	font_style:       Font_Style,
+	font_optical:     Font_Optical,
 	font_numeric:     Numeric_Variants,
 	font_ligatures:   Ligatures,
 	font_caps:        Font_Caps,
@@ -614,6 +616,15 @@ Font_Style :: enum u8 {
 	Normal,
 	Italic,
 	Oblique,
+	Left,  // an italic face that leans clockwise (an oblique of +14deg when there is none)
+	Right, // an italic face that leans counter-clockwise (an oblique of -14deg)
+}
+
+// CSS `font-optical-sizing`: `auto` sets a font's 'opsz' axis to the font
+// size (CSS px), `none` leaves it at its default.
+Font_Optical :: enum u8 {
+	Auto,
+	None,
 }
 
 // CSS `font-variant-numeric` values: OpenType features, used when the font
