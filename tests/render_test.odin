@@ -2,6 +2,7 @@ package skald_tests
 
 import "base:runtime"
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:slice"
 import "core:strings"
@@ -220,12 +221,23 @@ pin_old_opengl :: proc "contextless" () {
 	free_all(context.temp_allocator)
 }
 
+// The wgpu-native library binds GL textures itself where the GLSL version
+// cannot (the flake patches it; the Makefile sets this from
+// SKALD_WGPU_GL_BINDINGS). Without it every texture reads unit 0 on GL 3.3
+// drivers with compute shaders (Mesa's, NVIDIA's): the frame is white.
+@(private = "file")
+SKALD_WGPU_GL_BINDINGS :: #config(SKALD_WGPU_GL_BINDINGS, false)
+
 // The OpenGL fallback (gpu_start's last resort, when Vulkan cannot start)
 // draws as the CPU does: rounded corners of every radius (half floats
 // decoded in the shader), border styles inset from them, shadows, gradients,
 // text, a polygon, a filter chain and a backdrop blur whose edges mirror.
 @(test)
 render_gpu_opengl_matches_cpu :: proc(t: ^testing.T) {
+	if !SKALD_WGPU_GL_BINDINGS {
+		log.warn("render_gpu_opengl_matches_cpu: this wgpu-native leaves GL texture bindings to shaders that cannot hold them (not the flake's, or a shell entered before the flake patched it); the OpenGL comparison did NOT run")
+		return
+	}
 	ui := new_ui(`
 :root { background: #20242c; color: #e8e8e8 }
 #root { padding: 8px; gap: 6px; align-items: flex-start }

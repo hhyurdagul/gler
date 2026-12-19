@@ -53,7 +53,8 @@
           # driver has compute shaders, but naga writes them only for GLSL
           # 4.20 or ES 3.10 up: on an older GLSL with GL_ARB_compute_shader
           # (NVIDIA's and Mesa's software GL 3.3) every texture read texture
-          # unit 0 and the frame came out white (gfx-rs/wgpu#11427).
+          # unit 0 and the frame came out white (gfx-rs/wgpu#11427). The shell
+          # exports SKALD_WGPU_GL_BINDINGS=1 for it: the GL test needs it.
           postPatch = (old.postPatch or "") + ''
             substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/gles/adapter.rs \
               --replace-fail 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT,' 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT, (shading_language_version >= naga::back::glsl::Version::Desktop(420) || shading_language_version >= naga::back::glsl::Version::new_gles(310)) &&'
@@ -144,7 +145,7 @@
             # here also run from a plain terminal.
             shellHook = ''
               export ODIN_ROOT=${odinRoot}/
-              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1"}
+              ${pkgs.lib.optionalString pkgs.stdenv.hostPlatform.isLinux "export SKALD_WGPU_REPORTS_LOSS=1 SKALD_WGPU_GL_BINDINGS=1"}
               export SKALD_RPATH=${pkgs.lib.makeLibraryPath runtimeLibs}
               export LD_LIBRARY_PATH=$SKALD_RPATH''${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
             '';

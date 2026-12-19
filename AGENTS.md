@@ -34,9 +34,12 @@ field for it, so the flake patches the one line); a device lost at a submit,
 a poll or a surface texture is reported instead of aborting (patched too;
 the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
 case run); its GL backend binds textures itself where the GLSL version
-cannot (below 4.20: NVIDIA's GL 3.3 drew white frames, gfx-rs/wgpu#11427).
-The tests run GL on Mesa as version 3.3 (`MESA_GL_VERSION_OVERRIDE`, unless
-set). It also builds Odin's vendored kb_text_shape again with
+cannot (below 4.20: NVIDIA's GL 3.3 drew white frames, gfx-rs/wgpu#11427;
+`SKALD_WGPU_GL_BINDINGS=1` lets the GL test run). The tests run GL on Mesa
+as version 3.3 (`MESA_GL_VERSION_OVERRIDE`, unless set). A shell entered
+before the flake changed keeps the old `ODIN_ROOT` (and library) and
+variables: after pulling a flake change, enter it again or prefix commands
+with `nix develop -c`. It also builds Odin's vendored kb_text_shape again with
 `nix/kbts-uid-memo.patch` (it ran its whole shape-config placement on every
 shaping call only to find the cached config: a large tree starts about 20%
 faster, a keystroke's relayout 10-15%) and `nix/kbts-config-script.patch`

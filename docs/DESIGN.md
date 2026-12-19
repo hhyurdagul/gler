@@ -1597,7 +1597,8 @@ size. Outlines are border-only rects painted after the node's children.
   ES 3.10): it left that to the shaders on any driver with compute shaders,
   so on GL 3.3 with `GL_ARB_compute_shader` (NVIDIA's driver, Mesa's
   software GL) every texture read unit 0 and frames came out white
-  (gfx-rs/wgpu#11427; the prebuilt release still has it). Apps get
+  (gfx-rs/wgpu#11427; the prebuilt release still has it, and the GL test
+  runs only with `SKALD_WGPU_GL_BINDINGS=1`, which the shell sets). Apps get
   libglvnd's `libEGL` in their runpath with SDL3 and the Vulkan loader, so
   the fallback starts on NixOS too.
 - Size: `make release` links with unused sections dropped and strips
