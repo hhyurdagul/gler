@@ -1410,7 +1410,8 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.align_items == b.align_items && a.align_self == b.align_self && a.justify == b.justify &&
 		a.wrap == b.wrap && a.align_content == b.align_content &&
 		a.font == b.font && a.font_weight == b.font_weight && a.font_size == b.font_size && a.line_height == b.line_height &&
-		a.font_style == b.font_style && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
+		// The oblique angle picks a variable face's 'slnt' instance, whose advances can differ.
+		a.font_style == b.font_style && a.oblique_angle == b.oblique_angle && a.font_numeric == b.font_numeric && a.letter_spacing == b.letter_spacing &&
 		a.font_stretch == b.font_stretch && a.font_ligatures == b.font_ligatures && a.font_caps == b.font_caps &&
 		a.font_east_asian == b.font_east_asian && a.font_position == b.font_position && a.font_features == b.font_features &&
 		a.word_spacing == b.word_spacing && a.tab_size == b.tab_size && a.text_transform == b.text_transform &&

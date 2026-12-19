@@ -453,9 +453,10 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 // of variable_font: at slnt -20 (the tuple's peak) its top points (P1, P2)
 // are 255 units right of the upright ones, so at slnt -a (a CSS oblique
 // angle of a degrees) the square's top edge is 255 a / 20 units right of
-// its bottom: 12.75 px at 100px for 10deg.
+// its bottom: 12.75 px at 100px for 10deg. `advance`: the advance phantom
+// point's delta at slnt -20 (so the glyph's advance grows with the angle).
 @(private = "file")
-slant_font :: proc() -> []byte {
+slant_font :: proc(advance := 0) -> []byte {
 	glyf := synthetic_buf(36)
 	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0)
 	append(&glyf, 1, 1, 1, 1)
@@ -473,7 +474,7 @@ slant_font :: proc() -> []byte {
 	put16s(&data, 1, 4 + 6) // one tuple, its data after the header
 	put16s(&data, 1 + 17 + 1, 0xA000, 0xC000) // every point, embedded peak slnt -1
 	append(&data, 0, 0x47) // every point; x: 8 words
-	put16s(&data, 0, 255, 255, 0, 0, 0, 0, 0)
+	put16s(&data, 0, 255, 255, 0, 0, advance, 0, 0)
 	append(&data, 0x87, 0) // y: 8 zeros; padding
 	gvar := synthetic_buf(64)
 	put16s(&gvar, 1, 0, 1, 0)
@@ -502,6 +503,41 @@ lean :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
 	}
 	if top < 0 do return -1000
 	return left(c, top, x0, x1) - left(c, bottom, x0, x1)
+}
+
+// A face instanced at the oblique angle asked for advances as that instance
+// does: changing only the angle lays the text out again, as wide as text
+// first laid out at the new angle (the angle is not paint alone).
+@(test)
+variable_font_slnt_angle_change_relayouts :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-slnt-advance.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, slant_font(advance = 400)), nil)
+	defer os.remove(path)
+	css := fmt.tprintf(`
+@font-face {{ font-family: A; src: url(%s) }}
+text {{ font-family: A; font-size: 100px; line-height: 100px }}
+.o5 {{ font-style: oblique 5deg }}
+.o20 {{ font-style: oblique 20deg }}
+`, path)
+	width :: proc(css, class: string, switch_to := "") -> f32 {
+		ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer sk.destroy(ui)
+		sk.add_stylesheet(ui, "t.css", css)
+		sk.mount(ui, sk.row(children = {sk.text("\uE070\uE070", id = "t", class = class)}))
+		sk.update(ui)
+		if switch_to != "" {
+			n := sk.find(ui, "t")
+			sk.set_class(ui, n, class, false)
+			sk.set_class(ui, n, switch_to, true)
+			sk.update(ui)
+		}
+		return sk.rect(ui, sk.find(ui, "t")).w
+	}
+	w5, w20 := width(css, "o5"), width(css, "o20")
+	testing.expectf(t, w20 > w5, "the 20deg instance advances wider: %v vs %v px", w20, w5)
+	testing.expect_value(t, width(css, "o5", "o20"), w20)
+	testing.expect_value(t, width(css, "o20", "o5"), w5)
 }
 
 // A variable font's 'slnt' axis serves oblique styles (CSS Fonts 4 font
