@@ -1024,13 +1024,16 @@ advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (d
 	cff2_scalars(&table, outer, coords, scalars[:regions]) or_return
 	at := 0
 	for r in 0 ..< regions {
+		// Deltas are signed: int8, int16, or int32 (long words).
 		size := big if r < short_count else small
-		v := sfnt_uint(row, at, size) or_return
+		v: int
+		switch size {
+		case 1: v = sfnt_i8(row, at) or_return
+		case 2: v = sfnt_i16(row, at) or_return
+		case:   v = sfnt_i32(row, at) or_return
+		}
 		at += size
-		// Sign-extend.
-		bits := uint(8 * size)
-		signed := v - (1 << bits if v >= 1 << (bits - 1) else 0)
-		delta += scalars[r] * f32(signed)
+		delta += scalars[r] * f32(v)
 	}
 	return delta, true
 }

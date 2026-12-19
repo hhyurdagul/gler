@@ -531,9 +531,10 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 }
 
 // A variable CFF2 font: 'wght' 400..900 (default 400), the square of glyph 1
-// (advance 600) and an 'HVAR' that adds 200 to glyph 1's advance at wght 900.
+// (advance 600) and an 'HVAR' that adds `delta` to glyph 1's advance at wght
+// 900, in a 16-bit delta, or a 32-bit one (`long`, LONG_WORDS).
 @(private = "file")
-cff2_variable_font :: proc() -> []byte {
+cff2_variable_font :: proc(delta := 200, long := false) -> []byte {
 	p := proc(b: ^[dynamic]byte, values: ..int) {
 		for v in values do synthetic_put16(b, v)
 	}
@@ -553,8 +554,13 @@ cff2_variable_font :: proc() -> []byte {
 	p(&hvar, 1) // one data set
 	synthetic_put32(&hvar, 22)
 	p(&hvar, 1, 1, 0, 0x4000, 0x4000) // regions: 1 axis, 1 region: 0, 1, 1
-	p(&hvar, 2, 1, 1, 0) // two items, one short delta, one region, region 0
-	p(&hvar, 0, 200) // glyph 0: 0; glyph 1: +200
+	p(&hvar, 2, 1 | (0x8000 if long else 0), 1, 0) // two items, one word delta, one region, region 0
+	if long {
+		synthetic_put32(&hvar, 0) // glyph 0
+		synthetic_put32(&hvar, delta & 0xFFFF_FFFF) // glyph 1
+	} else {
+		p(&hvar, 0, delta & 0xFFFF)
+	}
 	return synthetic_truetype_with(0xE001, {"CFF2", "fvar", "HVAR"}, {cff2_vertex_bomb_table(0), fvar[:], hvar[:]})
 }
 
@@ -577,6 +583,21 @@ text { font-family: V; font-size: 40px }
 	regular, bold := sk.rect(ui, sk.find(ui, "regular")).w, sk.rect(ui, sk.find(ui, "bold")).w
 	testing.expectf(t, abs(regular - 24) < 0.01, "regular advance %v", regular)
 	testing.expectf(t, abs(bold - 32) < 0.01, "bold advance %v", bold)
+}
+
+// 'HVAR' deltas in long words (32 bits) are signed: -200 narrows glyph 1
+// at weight 900 (600 - 200 units at 40px: 16px); one read as unsigned (past
+// 2^31) was lost.
+@(test)
+cff2_advance_follows_negative_long_hvar_delta :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "V", cff2_variable_font(-200, long = true), 900))
+	sk.add_stylesheet(ui, "t.css", `#root { align-items: start } text { font-family: V; font-size: 40px; font-weight: 900 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "bold")}))
+	sk.update(ui)
+	bold := sk.rect(ui, sk.find(ui, "bold")).w
+	testing.expectf(t, abs(bold - 16) < 0.01, "bold advance %v", bold)
 }
 
 // A font whose GSUB names a feature table outside where its features are
