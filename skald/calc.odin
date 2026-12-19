@@ -357,9 +357,17 @@ Bnode :: struct {
 	c:    [len(Calc_Class)]f64,
 }
 
+// A name a calc() takes as a number: the channels of a relative color.
+@(private)
+Calc_Const :: struct {
+	name:  string,
+	value: f64,
+}
+
 @(private)
 Calc_Builder :: struct {
-	nodes: [dynamic]Bnode,
+	nodes:  [dynamic]Bnode,
+	consts: []Calc_Const,
 	toks:  []css.Token,
 	pos:   int,
 	depth: int,
@@ -542,6 +550,7 @@ cb_operand :: proc(b: ^Calc_Builder) -> Cx {
 		}
 		return cb_nested(b, t.text)
 	case .Ident:
+		for k in b.consts do if strings.equal_fold(t.text, k.name) do return cb_leaf(b, css.Token{kind = .Number, num = k.value})
 		switch {
 		case strings.equal_fold(t.text, "pi"): return cb_leaf(b, css.Token{kind = .Number, num = math.PI})
 		case strings.equal_fold(t.text, "e"):  return cb_leaf(b, css.Token{kind = .Number, num = math.E})
@@ -745,11 +754,14 @@ CALC_UNIT :: "(calc)"
 // percentage, a dimension), or, for an expression that mixes units, a
 // CALC_UNIT dimension holding its index in the UI's store (`parsing_ui`).
 // So a property parses an expression as it parses a value, and the tokens
-// that hold none are returned as they are.
+// that hold none are returned as they are. A relative color's arguments are
+// left alone (`rgb(from ...)`: its expressions take the color's channels,
+// `consts`, which the color parser knows), and `consts` name numbers in the
+// expressions.
 @(private)
-fold_calc_tokens :: proc(toks: []css.Token) -> ([]css.Token, string) {
+fold_calc_tokens :: proc(toks: []css.Token, consts: []Calc_Const = nil) -> ([]css.Token, string) {
 	first := -1
-	for t, k in toks do if t.kind == .Function && is_calc_function(t.text) {
+	for t, k in toks do if t.kind == .Function && (is_calc_function(t.text) || (is_color_function(t.text) && is_relative_color(toks[k + 1:]))) {
 		first = k
 		break
 	}
@@ -758,7 +770,8 @@ fold_calc_tokens :: proc(toks: []css.Token) -> ([]css.Token, string) {
 	append(&out, ..toks[:first])
 	for i := first; i < len(toks); {
 		t := toks[i]
-		if t.kind != .Function || !is_calc_function(t.text) {
+		relative := t.kind == .Function && is_color_function(t.text) && is_relative_color(toks[i + 1:])
+		if t.kind != .Function || (!is_calc_function(t.text) && !relative) {
 			append(&out, t)
 			i += 1
 			continue
@@ -773,8 +786,14 @@ fold_calc_tokens :: proc(toks: []css.Token) -> ([]css.Token, string) {
 			j += 1
 		}
 		if j >= len(toks) do return nil, fmt.tprintf("unclosed '%s('", t.text)
+		if relative {
+			append(&out, ..toks[i:j + 1])
+			i = j + 1
+			continue
+		}
 		b := Calc_Builder {
-			nodes = make([dynamic]Bnode, context.temp_allocator),
+			nodes  = make([dynamic]Bnode, context.temp_allocator),
+			consts = consts,
 		}
 		x := calc_parse(&b, t.text, toks[i + 1:j])
 		if b.err != "" do return nil, b.err

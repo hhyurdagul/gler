@@ -392,8 +392,19 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   CSS parses them, `rgb()`, `hsl()` and `hwb()` components are clamped to
   their range, the lightness of `lab()`, `lch()`, `oklab()` and `oklch()` to
   0..100%, and a negative chroma is 0; a component past ±1e12 counts as that.
-  Not supported: relative colors (`from`) and `currentcolor` inside
-  `color-mix()`.
+  Relative colors, `rgb(from <color> r g b / alpha)` and the same with
+  `hsl()`, `hwb()`, `lab()`, `lch()`, `oklab()`, `oklch()` and `color()`
+  (`color(from <color> display-p3 r g b)`, `xyz x y z`), convert the
+  origin color to the function's space and name its channels: `r g b` as
+  0 to 255 in `rgb()`, `h` in degrees, `s l w b` as 0 to 100 in `hsl()` and
+  `hwb()`, `l a b` and `l c h` as in `lab()`, `lch()`, `oklab()` and
+  `oklch()` (`oklch(from var(--accent) calc(l + 0.1) c h)` is a lighter
+  accent), and `alpha` as 0 to 1. A component is a keyword, a number, a
+  percentage, an angle, `none` or a `calc()`, `min()`, `max()` or `clamp()`
+  over the keywords; an omitted alpha is the origin's. The origin is any
+  color, also a variable. Not supported: `currentcolor` as an origin or
+  inside `color-mix()` (colors resolve when the sheet is parsed; a
+  `currentcolor` there is a style error).
 
 ## Properties
 

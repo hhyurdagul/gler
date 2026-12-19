@@ -221,3 +221,131 @@ color_mix_mixes_exact_colors :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// Relative colors (CSS Color 5): `fn(from <origin> ...)`. Expected values
+// are what Chromium 158 paints for the same CSS (a canvas fill, read back);
+// with an alpha the channels may differ by one, as its premultiplied
+// storage rounds.
+@(test)
+relative_colors_match_chromium :: proc(t: ^testing.T) {
+	Case :: struct {
+		css:  string,
+		want: sk.Color,
+	}
+	cases := []Case {
+		{"rgb(from #336699 r g b)", {51, 102, 153, 255}},
+		{"rgb(from #336699 r g b / 50%)", {51, 102, 153, 128}},
+		{"rgb(from #336699 calc(r * 0.5) g b)", {26, 102, 153, 255}},
+		{"rgb(from #336699 255 g b)", {255, 102, 153, 255}},
+		{"rgb(from #336699 b g r)", {153, 102, 51, 255}},
+		{"rgb(from #336699 calc(r + 10) calc(g + 10) calc(b + 10) / alpha)", {61, 112, 163, 255}},
+		{"rgb(from rgb(10 20 30 / 0.5) r g b / calc(alpha * 2))", {10, 20, 30, 255}},
+		{"rgb(from rgb(10 20 30 / 0.5) r g b)", {10, 20, 30, 128}},
+		{"rgb(from #336699 r g b / 20%)", {51, 102, 153, 51}},
+		{"rgb(from #336699 r g 50%)", {51, 102, 128, 255}},
+		{"rgb(from #336699 none g b)", {0, 102, 153, 255}},
+		{"rgb(from #336699 r g b / none)", {51, 102, 153, 0}}, // (Chromium's canvas reads transparent black back)
+		{"rgb(from #336699 clamp(0, r * 2, 255) g b)", {102, 102, 153, 255}},
+		{"rgb(from #336699 min(r, 20) max(g, 100) b)", {20, 102, 153, 255}},
+		{"hsl(from #336699 h s l)", {51, 102, 153, 255}},
+		{"hsl(from #336699 calc(h + 60) s l)", {102, 51, 153, 255}},
+		{"hsl(from #336699 h calc(s - 20) l)", {71, 102, 133, 255}},
+		{"hsl(from #336699 h s calc(l + 20))", {102, 153, 204, 255}},
+		{"hsl(from #336699 120 s l)", {51, 153, 51, 255}},
+		{"hsl(from #336699 h 50% 50%)", {64, 128, 191, 255}},
+		{"hwb(from #336699 h calc(w + 20) b)", {102, 128, 153, 255}},
+		{"lab(from #336699 calc(l + 20) a b)", {107, 153, 208, 255}},
+		{"lab(from #336699 l calc(a * -1) b)", {77, 97, 153, 255}},
+		{"lch(from #336699 l c calc(h + 90))", {145, 74, 107, 255}},
+		{"lch(from #336699 calc(l + 10) c h)", {79, 127, 180, 255}},
+		{"oklab(from #336699 calc(l + 0.2) a b)", {110, 163, 218, 255}},
+		{"oklab(from #336699 l calc(a * 0.5) calc(b * 0.5))", {78, 101, 127, 255}},
+		{"oklch(from #336699 calc(l + 0.2) c h)", {110, 163, 218, 255}},
+		{"oklch(from #336699 l c calc(h + 180))", {134, 88, 21, 255}},
+		{"oklch(from #336699 l calc(c * 0.5) h)", {78, 101, 127, 255}},
+		{"oklch(from #336699 0.7 0.1 h)", {109, 163, 219, 255}},
+		{"oklch(from #336699 l c h / 50%)", {51, 102, 153, 128}},
+		{"oklch(from #336699 l c h / calc(alpha / 2))", {51, 102, 153, 128}},
+		{"oklch(from oklch(0.6 0.15 30) calc(l - 0.1) c h)", {168, 55, 42, 255}},
+		{"oklch(from #336699 l c none)", {144, 73, 97, 255}},
+		{"oklch(from #336699 50% c h)", {51, 102, 153, 255}},
+		{"oklch(from rgb(from #336699 r g b) l c h)", {51, 102, 153, 255}},
+		{"oklch(from red l c h)", {255, 0, 0, 255}},
+		{"oklch(from gray l c h)", {128, 128, 128, 255}},
+		{"oklch(from #fff l c h)", {255, 255, 255, 255}},
+		{"color(from #336699 srgb calc(r * 0.5) g b)", {26, 102, 153, 255}},
+		{"color(from #336699 display-p3 r g b)", {51, 102, 153, 255}},
+		{"color(from #336699 xyz-d50 x y z)", {51, 102, 153, 255}},
+		{"color(from #336699 srgb r g b / 0.5)", {51, 102, 153, 128}},
+		{"hsl(from #336699 h s l / 10%)", {51, 102, 153, 26}}, // (its canvas reads 49 98 157: premultiplied storage)
+		{"rgb(from hsl(120 100% 25%) r g b)", {0, 128, 0, 255}},
+		{"oklch(from color(display-p3 1 0 0) l c h)", {255, 0, 0, 255}},
+	}
+	for c in cases {
+		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
+		root := sk.mount(ui, sk.col(id = "x"))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.css, sk.style_errors(ui))
+		got := sk.computed_style(ui, root).color
+		tol := 2 if c.want[3] == 255 else 3
+		ok := true
+		for k in 0 ..< 4 do if abs(int(got[k]) - int(c.want[k])) > tol do ok = false
+		testing.expectf(t, ok, "%s: got %v, want %v", c.css, got, c.want)
+		sk.destroy(ui)
+	}
+}
+
+// Invalid relative colors are style errors (Chromium rejects each), and the
+// color stays what it was.
+@(test)
+relative_colors_report_errors :: proc(t: ^testing.T) {
+	bad := []string {
+		"rgb(from #336699 r, g, b)",
+		"rgb(from #336699 r g b h)",
+		"rgb(from #336699 r g)",
+		"rgb(from #336699 x g b)",
+		"rgb(from)",
+		"rgb(from #336699)",
+		"rgb(from #336699 calc(r * 1px) g b)",
+		"rgb(from #336699 calc(r + 1px + 1%) g b)",
+		"rgb(from currentcolor r g b)", // Chromium takes it; here colors resolve when the sheet is parsed
+		"color-mix(from red, red, blue)",
+		"rgb(from notacolor r g b)",
+	}
+	for css in bad {
+		ui := new_ui(fmt.tprintf("#x {{ color: #123456; color: %s }}", css))
+		root := sk.mount(ui, sk.col(id = "x"))
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: %v", css, sk.style_errors(ui))
+		testing.expect_value(t, sk.computed_style(ui, root).color, sk.Color{0x12, 0x34, 0x56, 255})
+		sk.destroy(ui)
+	}
+}
+
+// A variable holds the origin of a relative color (or a part of one), the
+// reason for the syntax: derived shades of one accent.
+@(test)
+relative_colors_derive_from_variables :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { --accent: #336699; --step: 0.1 }
+#a { color: oklch(from var(--accent) calc(l + 0.2) c h) }
+#b { --accent: #ff0000; color: oklch(from var(--accent) l c h); background: rgb(from var(--accent) r g b / 50%) }
+#c { color: hsl(from var(--accent) h s calc(l + var(--step) * 100)) }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	get := proc(ui: ^sk.UI, id: string) -> sk.Style {
+		return sk.computed_style(ui, sk.find(ui, id))
+	}
+	near :: proc(a, b: sk.Color) -> bool {
+		for k in 0 ..< 4 do if abs(int(a[k]) - int(b[k])) > 2 do return false
+		return true
+	}
+	testing.expect(t, near(get(ui, "a").color, {110, 163, 218, 255}), fmt.tprint(get(ui, "a").color))
+	testing.expect(t, near(get(ui, "b").color, {255, 0, 0, 255}), fmt.tprint(get(ui, "b").color))
+	testing.expect(t, near(get(ui, "b").background, {255, 0, 0, 128}), fmt.tprint(get(ui, "b").background))
+	// hsl(210 50% 40%) with the lightness raised by 10: hsl(210 50% 50%).
+	testing.expect(t, near(get(ui, "c").color, {64, 128, 191, 255}), fmt.tprint(get(ui, "c").color))
+}

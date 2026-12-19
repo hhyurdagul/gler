@@ -12,8 +12,12 @@ import css "css"
 // colors past sRGB lose nothing between steps. Colors resolve when the
 // stylesheet is parsed, to 8-bit sRGB, clipped per channel once at the end.
 // `none` components count as 0 in a color and are carried forward in a mix.
-// Relative colors (`from`) and currentcolor inside color-mix() are not
-// supported.
+// Relative colors (`rgb(from <color> r g b / alpha)`, in every function but
+// color-mix()) take the origin color in the function's space; their
+// components are channel keywords, numbers, percentages, `none` or
+// calc()/min()/max()/clamp() over the keywords. currentcolor inside
+// color-mix() or as an origin is not supported (colors resolve when the
+// stylesheet is parsed, and currentcolor is the element's).
 
 @(private)
 Color_Space :: enum u8 {
@@ -148,7 +152,6 @@ read_channels :: proc(comps: []Component, fn: string, legacy_ok: bool) -> (ch: [
 				append(&vals, Channel{0, .None})
 				continue
 			}
-			if strings.equal_fold(t.text, "from") do return {}, 0, false, fmt.tprintf("relative colors ('%s(from ...)') are not supported", fn)
 		}
 		return {}, 0, false, fmt.tprintf("unexpected %s in '%s()'", css.token_string(t), fn)
 	}
@@ -206,21 +209,22 @@ parse_color_function :: proc(c: Component) -> (Value, string) {
 @(private)
 color_function :: proc(c: Component) -> (col: Exact_Color, err: string) {
 	fn := strings.to_lower(c.tok.text, context.temp_allocator)
-	comps, serr := split_components(c.args)
+	comps: []Component
+	serr: string
+	if is_relative_color(c.args) && fn != "color-mix" {
+		comps, serr = relative_components(c, fn)
+	} else {
+		comps, serr = split_components(c.args)
+	}
 	if serr != "" do return {}, serr
 	if fn == "color-mix" do return color_mix(comps)
 	ch: [3]Channel
 	alpha_none: bool
 	if fn == "color" {
 		if len(comps) == 0 || comps[0].tok.kind != .Ident do return {}, "'color()' starts with a color space"
-		switch strings.to_lower(comps[0].tok.text, context.temp_allocator) {
-		case "srgb":           col.space = .Srgb
-		case "srgb-linear":    col.space = .Srgb_Linear
-		case "display-p3":     col.space = .Display_P3
-		case "xyz", "xyz-d65": col.space = .Xyz_D65
-		case "xyz-d50":        col.space = .Xyz_D50
-		case:                  return {}, fmt.tprintf("unsupported color space '%s' in 'color()' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)", comps[0].tok.text)
-		}
+		space, ok := color_space_named(comps[0].tok.text)
+		if !ok do return {}, fmt.tprintf("unsupported color space '%s' in 'color()' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)", comps[0].tok.text)
+		col.space = space
 		ch, col.alpha, alpha_none, err = read_channels(comps[1:], fn, false)
 		if err != "" do return {}, err
 		for k in 0 ..< 3 {
@@ -274,6 +278,100 @@ color_function :: proc(c: Component) -> (col: Exact_Color, err: string) {
 	return col, ""
 }
 
+// The color space color() names.
+@(private)
+color_space_named :: proc(name: string) -> (Color_Space, bool) {
+	switch strings.to_lower(name, context.temp_allocator) {
+	case "srgb":           return .Srgb, true
+	case "srgb-linear":    return .Srgb_Linear, true
+	case "display-p3":     return .Display_P3, true
+	case "xyz", "xyz-d65": return .Xyz_D65, true
+	case "xyz-d50":        return .Xyz_D50, true
+	}
+	return {}, false
+}
+
+// Whether a color function's arguments `args` (or the tokens after its
+// name, past its end too) start with `from`.
+@(private)
+is_relative_color :: proc(args: []css.Token) -> bool {
+	for t in args {
+		if t.kind == .Whitespace do continue
+		return t.kind == .Ident && strings.equal_fold(t.text, "from")
+	}
+	return false
+}
+
+// The components of a relative color `fn(from <origin> ...)` as an
+// absolute one's: the origin color converted to the function's space, its
+// channels named (`r g b`, `h s l`, `h w b`, `l a b`, `l c h`, `x y z` in
+// color(), and `alpha`; rgb() channels 0..255, hsl() and hwb() saturation,
+// lightness, whiteness and blackness 0..100, as CSS Color 5 gives them) and
+// replaced where the components use them, also inside calc(), min(), max()
+// and clamp().
+@(private)
+relative_components :: proc(c: Component, fn: string) -> ([]Component, string) {
+	comps, err := split_components(c.args, false)
+	if err != "" do return nil, err
+	for x in comps do if x.tok.kind == .Comma do return nil, fmt.tprintf("'%s(from ...)' takes space-separated components", fn)
+	if len(comps) < 2 do return nil, fmt.tprintf("'%s(from ...)' needs an origin color", fn)
+	origin, oerr := parse_exact_color(comps[1])
+	if oerr != "" do return nil, oerr
+	rest := comps[2:]
+	space: Color_Space
+	names: [3]string
+	scale := [3]f64{1, 1, 1}
+	switch fn {
+	case "rgb", "rgba": space, names, scale = .Srgb, {"r", "g", "b"}, {255, 255, 255}
+	case "hsl", "hsla": space, names, scale = .Hsl, {"h", "s", "l"}, {1, 100, 100}
+	case "hwb":         space, names, scale = .Hwb, {"h", "w", "b"}, {1, 100, 100}
+	case "lab":         space, names = .Lab, {"l", "a", "b"}
+	case "lch":         space, names = .Lch, {"l", "c", "h"}
+	case "oklab":       space, names = .Oklab, {"l", "a", "b"}
+	case "oklch":       space, names = .Oklch, {"l", "c", "h"}
+	case "color":
+		if len(rest) == 0 || rest[0].tok.kind != .Ident do return nil, "'color()' starts with a color space"
+		ok: bool
+		space, ok = color_space_named(rest[0].tok.text)
+		if !ok do return nil, fmt.tprintf("unsupported color space '%s' in 'color()' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65)", rest[0].tok.text)
+		names = {"x", "y", "z"} if space == .Xyz_D65 || space == .Xyz_D50 else {"r", "g", "b"}
+	case:
+		return nil, fmt.tprintf("'%s()' has no relative form", fn)
+	}
+	o := convert_for_mix(origin, space)
+	consts: [4]Calc_Const
+	for k in 0 ..< 3 do consts[k] = {names[k], o.v[k] * scale[k]}
+	consts[3] = {"alpha", 0 if 3 in o.missing else o.alpha}
+	out := make([dynamic]Component, context.temp_allocator)
+	if fn == "color" {
+		append(&out, rest[0])
+		rest = rest[1:]
+	}
+	for x in rest {
+		t := x.tok
+		switch {
+		case t.kind == .Ident:
+			for k in consts do if strings.equal_fold(t.text, k.name) {
+				t.kind, t.num, t.text, t.unit = .Number, k.value, "", ""
+				break
+			}
+		case t.kind == .Function && is_calc_function(t.text):
+			folded, ferr := fold_calc_tokens(c.args[x.at:x.at + len(x.args) + 2], consts[:])
+			if ferr != "" do return nil, ferr
+			if len(folded) != 1 || folded[0].unit == CALC_UNIT do return nil, fmt.tprintf("a component of '%s()' is a number, a percentage or an angle, not %s()", fn, t.text)
+			t = folded[0]
+		}
+		append(&out, Component{tok = t, at = x.at})
+	}
+	// Without an alpha, the origin's (`alpha`).
+	have_alpha := false
+	for x in out do have_alpha ||= x.tok.kind == .Delim && x.tok.text == "/"
+	if !have_alpha {
+		append(&out, Component{tok = css.Token{kind = .Delim, text = "/"}}, Component{tok = css.Token{kind = .Number, num = consts[3].value}})
+	}
+	return out[:], ""
+}
+
 // A color for color-mix(): a color function as it is, a hex or named color
 // as sRGB.
 @(private)
@@ -282,7 +380,7 @@ parse_exact_color :: proc(c: Component) -> (Exact_Color, string) {
 	v, err := parse_color(c)
 	if err != "" do return {}, err
 	col, ok := v.(Color)
-	if !ok do return {}, "currentcolor inside 'color-mix()' is not supported"
+	if !ok do return {}, "currentcolor inside 'color-mix()' or as the origin of a relative color is not supported"
 	return {v = {f64(col[0]) / 255, f64(col[1]) / 255, f64(col[2]) / 255}, alpha = f64(col[3]) / 255, space = .Srgb}, ""
 }
 

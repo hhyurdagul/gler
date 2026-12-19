@@ -774,9 +774,13 @@ parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value)
 }
 
 @(private)
-split_components :: proc(src: []css.Token) -> ([]Component, string) {
-	toks, ferr := fold_calc_tokens(src) // an expression is one component
-	if ferr != "" do return nil, ferr
+split_components :: proc(src: []css.Token, fold := true) -> ([]Component, string) {
+	toks := src
+	if fold { // an expression is one component
+		ferr: string
+		toks, ferr = fold_calc_tokens(src)
+		if ferr != "" do return nil, ferr
+	}
 	out := make([dynamic]Component, context.temp_allocator)
 	i := 0
 	for i < len(toks) {
