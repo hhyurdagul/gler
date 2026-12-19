@@ -434,7 +434,7 @@ Style :: struct {
 	aspect_ratio:     f32, // width / height; 0 = auto
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)
 	radius:           Radius_Ref, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
-	gap:              [2]f32, // row, column
+	gap:              [2]f32, // row, column: px, or a percentage negated (gaps are never negative: gap_along)
 	grid_template:    [2]Grid_Ref,  // columns, rows (grid_parse.odin)
 	grid_auto:        [2]Grid_Ref,  // grid-auto-columns, grid-auto-rows
 	grid_areas:       Grid_Ref,

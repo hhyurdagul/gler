@@ -100,6 +100,23 @@ flex_reverse_matches_chromium :: proc(t: ^testing.T) {
 	})
 }
 
+// Percentage gaps: of the content box as laid out, 0 in intrinsic sizes
+// (so a fit-content box's items shrink to make room for them, as Chromium's).
+@(test)
+percent_gap_matches_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"row_column_gap", "#b{flex-direction:row;width:300px;column-gap:10%} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {0, 0, 50, 20}}, {"a2", {80, 0, 50, 20}}, {"a3", {160, 0, 50, 20}}}},
+		{"column_row_gap_definite", "#b{height:200px;row-gap:10%} #b>*{height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 780, 200}}, {"a1", {0, 0, 780, 20}}, {"a2", {0, 40, 780, 20}}, {"a3", {0, 80, 780, 20}}}},
+		{"column_row_gap_auto", "#root{align-items:flex-start} #b{row-gap:10%} #b>*{height:20px;width:30px}", "b(a1 a2 a3)", {{"b", {0, 0, 30, 60}}, {"a1", {0, 0, 30, 16}}, {"a2", {0, 22, 30, 16}}, {"a3", {0, 44, 30, 16}}}},
+		{"row_fit_width", "#root{align-items:flex-start} #b{flex-direction:row;column-gap:10%} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 150, 20}}, {"a1", {0, 0, 40, 20}}, {"a2", {55, 0, 40, 20}}, {"a3", {110, 0, 40, 20}}}},
+		{"wrap_row_gap", "#b{flex-direction:row;flex-wrap:wrap;width:130px;gap:10% 10%} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 130, 40}}, {"a1", {0, 0, 50, 20}}, {"a2", {63, 0, 50, 20}}, {"a3", {0, 24, 50, 20}}}},
+		{"wrap_row_gap_definite", "#b{flex-direction:row;flex-wrap:wrap;width:130px;height:100px;align-content:flex-start;gap:10%} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 130, 100}}, {"a1", {0, 0, 50, 20}}, {"a2", {63, 0, 50, 20}}, {"a3", {0, 30, 50, 20}}}},
+		{"grid_gap", "#b{display:grid;width:400px;height:300px;grid-template-columns:1fr 1fr;grid-auto-rows:20px;gap:10% 5%}", "b(a1 a2 a3)", {{"b", {0, 0, 400, 300}}, {"a1", {0, 0, 190, 20}}, {"a2", {210, 0, 190, 20}}, {"a3", {0, 50, 190, 20}}}},
+		{"grid_gap_auto_height", "#b{display:grid;width:400px;grid-template-columns:1fr 1fr;grid-auto-rows:20px;gap:10% 5%}", "b(a1 a2 a3)", {{"b", {0, 0, 400, 40}}, {"a1", {0, 0, 190, 20}}, {"a2", {210, 0, 190, 20}}, {"a3", {0, 24, 190, 20}}}},
+		{"grid_auto_fill_gap", "#b{display:grid;width:400px;grid-template-columns:repeat(auto-fill,90px);grid-auto-rows:20px;column-gap:5%}", "b(a1 a2 a3 a4 a5)", {{"b", {0, 0, 400, 40}}, {"a1", {0, 0, 90, 20}}, {"a2", {110, 0, 90, 20}}, {"a3", {220, 0, 90, 20}}, {"a4", {0, 20, 90, 20}}, {"a5", {110, 20, 90, 20}}}},
+	})
+}
+
 // A reversed container's content starts at its main end: a scroll offset
 // counts from there, and the overflow lies before its start.
 @(test)

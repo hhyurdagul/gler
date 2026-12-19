@@ -394,7 +394,7 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 		if from == SIZE_NONE do return 1
 		fill = from == SIZE_MIN
 	}
-	gap := s.gap[1] if axis == 0 else s.gap[0]
+	gap := gap_along(s, axis, room)
 	fixed_size :: proc(tr: Grid_Track, ref: f32) -> f32 {
 		if tr.max.kind == .Length {
 			if v, ok := resolve(tr.max.len, ref); ok {

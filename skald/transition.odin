@@ -651,8 +651,9 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, true
 	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, true
 	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, true
-	case .Row_Gap:           return num(s.gap[0])
-	case .Column_Gap:        return num(s.gap[1])
+	// A percentage gap (stored negated) interpolates only with another.
+	case .Row_Gap:           return {abs(s.gap[0]), 0, 0, 0}, .Percent if s.gap[0] < 0 else .Px, true
+	case .Column_Gap:        return {abs(s.gap[1]), 0, 0, 0}, .Percent if s.gap[1] < 0 else .Px, true
 	case .Border_Top_Width:  return num(s.border_width[0])
 	case .Border_Right_Width: return num(s.border_width[1])
 	case .Border_Bottom_Width: return num(s.border_width[2])
@@ -717,8 +718,8 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Margin_Right:      s.margin[1], s.margin_pct[1] = x, v[1]
 	case .Margin_Bottom:     s.margin[2], s.margin_pct[2] = x, v[1]
 	case .Margin_Left:       s.margin[3], s.margin_pct[3] = x, v[1]
-	case .Row_Gap:           s.gap[0] = nn
-	case .Column_Gap:        s.gap[1] = nn
+	case .Row_Gap:           s.gap[0] = -nn if unit == .Percent else nn
+	case .Column_Gap:        s.gap[1] = -nn if unit == .Percent else nn
 	case .Border_Top_Width:  s.border_width[0] = nn
 	case .Border_Right_Width: s.border_width[1] = nn
 	case .Border_Bottom_Width: s.border_width[2] = nn

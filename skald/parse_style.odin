@@ -136,11 +136,11 @@ parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token,
 		return ""
 	case .Gap:
 		if len(comps) > 2 do return fmt.tprintf("'gap' takes one or two lengths")
-		row, err := parse_length(comps[0], name, {})
+		row, err := parse_length(comps[0], name, {.Percent})
 		if err != "" do return err
 		column := row
 		if len(comps) == 2 {
-			column, err = parse_length(comps[1], name, {})
+			column, err = parse_length(comps[1], name, {.Percent})
 			if err != "" do return err
 		}
 		append(out, Prop_Value{.Row_Gap, row}, Prop_Value{.Column_Gap, column})

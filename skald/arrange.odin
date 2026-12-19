@@ -232,7 +232,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		place_main(ui, s, items[:], axis, origin, avail)
 	} else if axis == 0 {
 		// A row breaks into lines here, by its items' hypothetical widths.
-		for r in break_flex_lines(ui, items[:], main_gap(s), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail)
+		for r in break_flex_lines(ui, items[:], main_gap(s, avail), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail)
 	} else {
 		// A column's lines were broken at measure time (column_lines).
 		start := 0
@@ -251,7 +251,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 @(private)
 place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail: f32) {
 	n := len(items)
-	gap := main_gap(s)
+	gap := main_gap(s, avail)
 	fixed := gap * f32(max(n - 1, 0))
 	for it in items do fixed += it.before + it.after
 	resolve_flexible(items, avail - fixed)

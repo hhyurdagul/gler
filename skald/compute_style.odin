@@ -186,6 +186,12 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		}
 		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false
 	}
+	// A gap: px, or a percentage stored negated (gap_along).
+	gap_value :: proc(v: Value, font_size: f32) -> f32 {
+		l := v.(Length)
+		if l.unit == .Percent do return -l.value
+		return em_px(l.value, font_size) if l.unit == .Em else l.value
+	}
 	len_value :: proc(v: Value, font_size: f32) -> Length {
 		l := v.(Length)
 		if l.unit == .Em do return {em_px(l.value, font_size), .Px}
@@ -221,8 +227,8 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1] = edge(v, fs)
 	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2] = edge(v, fs)
 	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3] = edge(v, fs)
-	case .Row_Gap:                    s.gap[0] = px(v, fs)
-	case .Column_Gap:                 s.gap[1] = px(v, fs)
+	case .Row_Gap:                    s.gap[0] = gap_value(v, fs)
+	case .Column_Gap:                 s.gap[1] = gap_value(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
 	case .Justify_Items:              s.justify_items = Align(v.(Keyword))
 	case .Justify_Self:               s.justify_self = Align(v.(Keyword))

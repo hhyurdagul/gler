@@ -413,9 +413,19 @@ ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {
 	return out
 }
 
+// The gap between items or tracks along `axis` (column-gap along x,
+// row-gap along y) in px: a percentage of `ref`, the content box's size
+// along it; with -1 (an intrinsic size) a percentage is 0, as in CSS.
 @(private)
-main_gap :: proc(s: ^Style) -> f32 {
-	return s.gap[1] if main_axis(s) == 0 else s.gap[0]
+gap_along :: #force_inline proc(s: ^Style, axis: int, ref: f32) -> f32 {
+	g := s.gap[1 - axis]
+	if g >= 0 do return g
+	return clamp_length(-g * ref / 100) if ref >= 0 else 0
+}
+
+@(private)
+main_gap :: proc(s: ^Style, ref: f32) -> f32 {
+	return gap_along(s, main_axis(s), ref)
 }
 
 @(private)
@@ -497,7 +507,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			count += 1
 		}
 		if axis == main && count > 1 {
-			g := main_gap(s) * f32(count - 1)
+			g := main_gap(s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
 			content += g
 			min_content += g
 		}

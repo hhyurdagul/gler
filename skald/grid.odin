@@ -208,7 +208,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	s := &ui.nodes[i].style
 	n := a.count
 	tracks := make([]Track_State, n, context.temp_allocator)
-	gap := s.gap[1] if axis == 0 else s.gap[0]
+	gap := gap_along(s, axis, avail)
 	ref := avail // % of the content box; indefinite: as auto
 	for k in 0 ..< n {
 		t := &tracks[k]
@@ -480,12 +480,12 @@ grid_axes :: proc(ui: ^UI, i: u32) -> (axes: [2]Grid_Axis) {
 @(private)
 track_total :: proc(ui: ^UI, i: u32, axis: int, a: ^Grid_Axis, avail: f32, min_content: bool) -> f32 {
 	sizes, collapsed := size_tracks(ui, i, a, axis, avail, min_content)
-	return sum_tracks(&ui.nodes[i].style, axis, sizes, collapsed)
+	return sum_tracks(&ui.nodes[i].style, axis, sizes, collapsed, avail)
 }
 
 @(private)
-sum_tracks :: proc(s: ^Style, axis: int, sizes: []f32, collapsed: []bool) -> f32 {
-	gap := s.gap[1] if axis == 0 else s.gap[0]
+sum_tracks :: proc(s: ^Style, axis: int, sizes: []f32, collapsed: []bool, ref: f32) -> f32 {
+	gap := gap_along(s, axis, ref)
 	total: f32
 	visible := 0
 	for v, k in sizes {
@@ -517,9 +517,9 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	}
 	a := &axes[axis]
 	sizes, collapsed := size_tracks(ui, i, a, axis, avail, false)
-	gap := s.gap[1] if axis == 0 else s.gap[0]
+	gap := gap_along(s, axis, avail)
 	n := len(sizes)
-	used := sum_tracks(s, axis, sizes, collapsed)
+	used := sum_tracks(s, axis, sizes, collapsed, avail)
 	left := avail - used
 	vn := 0 // tracks that take space: auto-fit's collapsed ones do not
 	for c in collapsed do if !c do vn += 1

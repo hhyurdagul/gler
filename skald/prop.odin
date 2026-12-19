@@ -283,8 +283,8 @@ PROP_INFO := [Prop]Prop_Info {
 	.Margin_Right   = {name = "margin-right", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
 	.Margin_Bottom  = {name = "margin-bottom", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
 	.Margin_Left    = {name = "margin-left", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
-	.Row_Gap        = {name = "row-gap", effect = .Layout, flags = {.Animated}, parse = .Length},
-	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length},
+	.Row_Gap        = {name = "row-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
+	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Align_Items = {name = "align-items", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Start)}, {"start", u8(Align.Start)},
 		{"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},

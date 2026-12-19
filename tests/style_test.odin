@@ -277,6 +277,43 @@ style_value_grammar_edges :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.oblique_angle, 14)
 }
 
+// Percentage gaps parse (not negative ones), interpolate with percentages and
+// jump between a length and a percentage (CSS: unlike types are discrete).
+@(test)
+style_percent_gap :: proc(t: ^testing.T) {
+	bad := new_ui("#x { row-gap: -10% }")
+	testing.expect_value(t, len(sk.style_errors(bad)), 1)
+	sk.destroy(bad)
+
+	ui := new_ui(`
+#b { flex-direction: row; width: 200px; column-gap: 10%; transition: column-gap 100ms linear }
+#b.wide { column-gap: 30% }
+#b.px { column-gap: 50px }
+#b > * { width: 10px; height: 10px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "b", children = {sk.col(id = "a1"), sk.col(id = "a2")})}))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	b := sk.find(ui, "b")
+	gap :: proc(ui: ^sk.UI) -> f32 {
+		return sk.rect(ui, sk.find(ui, "a2")).x - sk.rect(ui, sk.find(ui, "a1")).x - 10
+	}
+	testing.expect_value(t, gap(ui), 20)
+	sk.set_classes(ui, b, "wide")
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect_value(t, gap(ui), 40) // half way from 10% to 30% of 200px
+	sk.settle_clock(ui)
+	sk.update(ui)
+	testing.expect_value(t, gap(ui), 60)
+	sk.set_classes(ui, b, "px")
+	sk.update(ui)
+	testing.expect_value(t, gap(ui), 50) // 30% to 50px: no interpolation
+	testing.expect_value(t, sk.transitions_running(ui, b), 0)
+}
+
 // top/right/bottom/left/inset in em are px at the node's font size (they were
 // left unresolved, which laid the box out as if auto).
 @(test)
