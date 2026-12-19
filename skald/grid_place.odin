@@ -395,26 +395,26 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 		fill = from == SIZE_MIN
 	}
 	gap := gap_along(s, axis, room)
-	fixed_size :: proc(tr: Grid_Track, ref: f32) -> f32 {
+	fixed_size :: proc(ui: ^UI, tr: Grid_Track, ref: f32) -> f32 {
 		if tr.max.kind == .Length {
-			if v, ok := resolve(tr.max.len, ref); ok {
+			if v, ok := resolve(ui, tr.max.len, ref); ok {
 				if tr.min.kind == .Length {
-					if m, ok2 := resolve(tr.min.len, ref); ok2 do return max(v, m)
+					if m, ok2 := resolve(ui, tr.min.len, ref); ok2 do return max(v, m)
 				}
 				return v
 			}
 		}
-		if v, ok := resolve(tr.min.len, ref); ok do return v
+		if v, ok := resolve(ui, tr.min.len, ref); ok do return v
 		return 0
 	}
 	others: f32
 	n_others := 0
 	for tr in l.tracks {
-		others += fixed_size(tr, room)
+		others += fixed_size(ui, tr, room)
 		n_others += 1
 	}
 	rep: f32
-	for tr in l.auto_tracks do rep += fixed_size(tr, room)
+	for tr in l.auto_tracks do rep += fixed_size(ui, tr, room)
 	rep_gaps := gap * f32(len(l.auto_tracks))
 	if rep + rep_gaps <= 0 do return 1
 	free := room - others - gap * f32(max(n_others, 0))

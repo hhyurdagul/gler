@@ -304,8 +304,8 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	}
 	b := lay_box(ui, i)
 	inset_b, inset_a := insets(b, axis)
-	start, has_start := resolve(inset_b, cb_size)
-	end, has_end := resolve(inset_a, cb_size)
+	start, has_start := resolve(ui, inset_b, cb_size)
+	end, has_end := resolve(ui, inset_a, cb_size)
 	mb, ma := margins(b, axis)
 
 	// Between both insets it stretches; else it takes its fit-content size.
@@ -342,8 +342,8 @@ auto_margin_shift :: proc(ui: ^UI, cb: u32, axis: int, free: f32, auto_b, auto_a
 @(private)
 offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
 	inset_b, inset_a := insets(lay_box(ui, i), axis)
-	start, has_start := resolve(inset_b, ref)
-	end, has_end := resolve(inset_a, ref)
+	start, has_start := resolve(ui, inset_b, ref)
+	end, has_end := resolve(ui, inset_a, ref)
 	d := start if has_start else (-end if has_end else 0)
 	if d == 0 do return
 	pos, size := axis_span(ui.nodes[i].rect, axis)

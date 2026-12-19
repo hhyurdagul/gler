@@ -110,7 +110,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		over := n.text_size + {label_offset(ui, i), 0} - (([2]f32{r.w, r.h}) - edges)
 		if over.x > 0 do x0, x1 = x0 - over.x, x1 + over.x
 		if over.y > 0 do y0, y1 = y0 - over.y, y1 + over.y
-		if indent := text_indent_px(s, max(r.w - edges.x, 0)); indent < 0 do x0, x1 = x0 + indent, x1 - indent
+		if indent := text_indent_px(ui, s, max(r.w - edges.x, 0)); indent < 0 do x0, x1 = x0 + indent, x1 - indent
 	}
 	if !clips(ui, i) do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		ci := ui.nodes[c].ink

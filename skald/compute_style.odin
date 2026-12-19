@@ -32,10 +32,15 @@ Unit_Base :: struct {
 	used_viewport: bool,   // some value used vw/vh/vmin/vmax: a resize restyles
 }
 
-// `l` with rem and viewport units turned into px; em and % stay.
+// `l` with rem and viewport units turned into px; em and % stay. A calc()
+// expression resolves whole (`fs` is its em): to px, or to a computed one
+// that still depends on a percentage.
 @(private)
-resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
+resolve_units :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
+	u := &ui.units
 	#partial switch l.unit {
+	case .Calc:
+		return calc_compute(ui, l, fs)
 	case .Rem:
 		return {em_px(l.value, u.root_font), .Px}
 	case .Vw, .Vh, .Vmin, .Vmax:
@@ -122,15 +127,16 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 // (`apply_value` resolves those of the large values, which it copies.)
 @(private)
 apply_specified :: proc(ui: ^UI, s: ^Style, prop: Prop, v: ^Value, parent, initial: ^Style) {
-	units := &ui.units
+	fs := s.font_size
+	if prop == .Font_Size do fs = parent.font_size if parent != nil else initial.font_size // its em is the parent's
 	#partial switch x in v^ {
 	case Length:
 		if x.unit < .Rem do break
-		apply_value(ui, s, prop, resolve_units(x, units), parent, initial)
+		apply_value(ui, s, prop, resolve_units(ui, x, fs), parent, initial)
 		return
 	case Length_Pair:
 		r := x
-		for &l in r do l = resolve_units(l, units)
+		for &l in r do l = resolve_units(ui, l, fs)
 		apply_value(ui, s, prop, r, parent, initial)
 		return
 	}
@@ -180,14 +186,18 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		return em_px(l.value, font_size) if l.unit == .Em else l.value
 	}
 	// A padding or margin: px, or a percentage (of the containing block's
-	// width, resolved at layout), or auto (margins).
-	edge :: proc(v: Value, font_size: f32) -> (px_value, pct: f32, auto: bool) {
+	// width, resolved at layout), or auto (margins), or a calc() that is
+	// not `px + %` (an expression, resolved at layout).
+	edge :: proc(ui: ^UI, v: Value, font_size: f32) -> (px_value, pct: f32, auto: bool, calc: u32) {
 		l := v.(Length)
 		#partial switch l.unit {
-		case .Percent: return 0, l.value, false
-		case .Auto:    return 0, 0, true
+		case .Percent: return 0, l.value, false, 0
+		case .Auto:    return 0, 0, true, 0
+		case .Calc:
+			if lpx, lpct, ok := calc_linear(ui, l); ok do return lpx, lpct, false, 0
+			return 0, 0, false, u32(l.value)
 		}
-		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false
+		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false, 0
 	}
 	// A gap: px, or a percentage stored negated (gap_along).
 	gap_value :: proc(v: Value, font_size: f32) -> f32 {
@@ -222,14 +232,14 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Flex_Grow:                  s.flex_grow = v.(f32)
 	case .Flex_Shrink:                s.flex_shrink = v.(f32)
 	case .Flex_Basis:                 s.flex_basis = len_value(v, fs)
-	case .Padding_Top:                s.padding[0], s.padding_pct[0], _ = edge(v, fs)
-	case .Padding_Right:              s.padding[1], s.padding_pct[1], _ = edge(v, fs)
-	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _ = edge(v, fs)
-	case .Padding_Left:               s.padding[3], s.padding_pct[3], _ = edge(v, fs)
-	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0] = edge(v, fs)
-	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1] = edge(v, fs)
-	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2] = edge(v, fs)
-	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3] = edge(v, fs)
+	case .Padding_Top:                s.padding[0], s.padding_pct[0], _, s.edge_calc[0] = edge(ui, v, fs)
+	case .Padding_Right:              s.padding[1], s.padding_pct[1], _, s.edge_calc[1] = edge(ui, v, fs)
+	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _, s.edge_calc[2] = edge(ui, v, fs)
+	case .Padding_Left:               s.padding[3], s.padding_pct[3], _, s.edge_calc[3] = edge(ui, v, fs)
+	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0], s.edge_calc[4] = edge(ui, v, fs)
+	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1], s.edge_calc[5] = edge(ui, v, fs)
+	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2], s.edge_calc[6] = edge(ui, v, fs)
+	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3], s.edge_calc[7] = edge(ui, v, fs)
 	case .Row_Gap:                    s.gap[0] = gap_value(v, fs)
 	case .Column_Gap:                 s.gap[1] = gap_value(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
@@ -247,7 +257,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Will_Change:                s.will_change = u8(v.(Keyword))
 	case .Filter, .Backdrop_Filter:
 		specs := v.(^Filter_Specs)^
-		for &op in specs.ops[:specs.count] do for &l in op.lengths do l = resolve_units(l, &ui.units)
+		for &op in specs.ops[:specs.count] do for &l in op.lengths do l = resolve_units(ui, l, fs)
 		ref := intern_filters(ui, filters_px(specs, fs, s.color))
 		if prop == .Filter do s.filter = ref
 		else do s.backdrop_filter = ref
@@ -266,7 +276,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
 		b := style_border_image(ui, s)^
 		sides := v.(^Border_Image_Sides)^
-		for &l in sides.lengths do l = resolve_units(l, &ui.units)
+		for &l in sides.lengths do l = resolve_units(ui, l, fs)
 		#partial switch prop {
 		case .Border_Image_Slice: b.slice = sides
 		case .Border_Image_Width: b.width = bi_px(sides, fs)
@@ -401,7 +411,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			t.list = v.(^Transform_List)^
 			for &op in t.list.ops[:t.list.count] do if op.kind == .Translate {
 				for a in 0 ..< 2 {
-					l := resolve_units({op.v[a], op.units[a]}, &ui.units)
+					l := resolve_units(ui, {op.v[a], op.units[a]}, fs)
 					op.v[a], op.units[a] = l.value, l.unit
 				}
 			}
@@ -420,7 +430,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		s.transform = intern_transform(ui, t)
 	case .Box_Shadow, .Text_Shadow:
 		specs := v.(^Shadow_Specs)^
-		for k in 0 ..< int(specs.count) do for &l in specs.items[k].lengths do l = resolve_units(l, &ui.units)
+		for k in 0 ..< int(specs.count) do for &l in specs.items[k].lengths do l = resolve_units(ui, l, fs)
 		em :: proc(l: Length, fs: f32) -> f32 {
 			return em_px(l.value, fs) if l.unit == .Em else l.value
 		}
@@ -460,6 +470,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		case .Em:      s.font_size = l.value * parent_fs
 		case .Percent: s.font_size = l.value * parent_fs / 100
 		case .Auto:    s.font_size = parent_fs
+		case .Calc:    s.font_size = calc_px(ui, l, parent_fs)
 		case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 		}
 		s.font_size = min(s.font_size, MAX_FONT_SIZE)
@@ -475,6 +486,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			case .Em:      s.line_height = {em_px(x.value, fs), .Px}
 			case .Percent: s.line_height = {clamp_length(x.value * fs / 100), .Px}
 			case .Auto:    s.line_height = {}
+			case .Calc:    s.line_height = {calc_px(ui, x, fs), .Px}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
 		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
@@ -508,14 +520,14 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Flex_Grow:                  dst.flex_grow = src.flex_grow
 	case .Flex_Shrink:                dst.flex_shrink = src.flex_shrink
 	case .Flex_Basis:                 dst.flex_basis = src.flex_basis
-	case .Padding_Top:                dst.padding[0], dst.padding_pct[0] = src.padding[0], src.padding_pct[0]
-	case .Padding_Right:              dst.padding[1], dst.padding_pct[1] = src.padding[1], src.padding_pct[1]
-	case .Padding_Bottom:             dst.padding[2], dst.padding_pct[2] = src.padding[2], src.padding_pct[2]
-	case .Padding_Left:               dst.padding[3], dst.padding_pct[3] = src.padding[3], src.padding_pct[3]
-	case .Margin_Top:                 dst.margin[0], dst.margin_pct[0], dst.margin_auto[0] = src.margin[0], src.margin_pct[0], src.margin_auto[0]
-	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1] = src.margin[1], src.margin_pct[1], src.margin_auto[1]
-	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2] = src.margin[2], src.margin_pct[2], src.margin_auto[2]
-	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3] = src.margin[3], src.margin_pct[3], src.margin_auto[3]
+	case .Padding_Top:                dst.padding[0], dst.padding_pct[0], dst.edge_calc[0] = src.padding[0], src.padding_pct[0], src.edge_calc[0]
+	case .Padding_Right:              dst.padding[1], dst.padding_pct[1], dst.edge_calc[1] = src.padding[1], src.padding_pct[1], src.edge_calc[1]
+	case .Padding_Bottom:             dst.padding[2], dst.padding_pct[2], dst.edge_calc[2] = src.padding[2], src.padding_pct[2], src.edge_calc[2]
+	case .Padding_Left:               dst.padding[3], dst.padding_pct[3], dst.edge_calc[3] = src.padding[3], src.padding_pct[3], src.edge_calc[3]
+	case .Margin_Top:                 dst.margin[0], dst.margin_pct[0], dst.margin_auto[0], dst.edge_calc[4] = src.margin[0], src.margin_pct[0], src.margin_auto[0], src.edge_calc[4]
+	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1], dst.edge_calc[5] = src.margin[1], src.margin_pct[1], src.margin_auto[1], src.edge_calc[5]
+	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2], dst.edge_calc[6] = src.margin[2], src.margin_pct[2], src.margin_auto[2], src.edge_calc[6]
+	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3], dst.edge_calc[7] = src.margin[3], src.margin_pct[3], src.margin_auto[3], src.edge_calc[7]
 	case .Row_Gap:                    dst.gap[0] = src.gap[0]
 	case .Column_Gap:                 dst.gap[1] = src.gap[1]
 	case .Align_Items:                dst.align_items = src.align_items

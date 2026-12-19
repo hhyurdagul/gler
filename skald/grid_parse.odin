@@ -164,8 +164,10 @@ grid_name :: proc(ui: ^UI, s: string) -> u16 {
 // (line names use brackets).
 @(private)
 parse_grid :: proc(ui: ^UI, name: string, raw: []css.Token, out: ^[dynamic]Prop_Value) -> string {
+	folded, ferr := fold_calc_tokens(raw)
+	if ferr != "" do return ferr
 	toks := make([dynamic]css.Token, context.temp_allocator)
-	for t in raw do if t.kind != .Whitespace do append(&toks, t)
+	for t in folded do if t.kind != .Whitespace do append(&toks, t)
 	if len(toks) == 0 do return fmt.tprintf("empty value for '%s'", name)
 	if len(toks) == 1 && toks[0].kind == .Ident && (toks[0].text == "inherit" || toks[0].text == "initial") {
 		g := Global.Inherit if toks[0].text == "inherit" else Global.Initial

@@ -37,6 +37,14 @@ parse_aspect_ratio :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> str
 	return ""
 }
 
+// The UI whose declaration is being parsed (parse_declaration puts it in
+// the context): calc() expressions that stay expressions are stored in its
+// pools, and parse_length has no UI of its own.
+@(private)
+parsing_ui :: #force_inline proc() -> ^UI {
+	return (^UI)(context.user_ptr)
+}
+
 @(private)
 Length_Allow :: enum u8 {
 	Auto,
@@ -52,6 +60,7 @@ Length_Allows :: bit_set[Length_Allow; u8]
 // message (temp-allocated) or "" on success. `ui` resolves font families.
 @(private, optimization_mode = "favor_size")
 parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
+	context.user_ptr = ui // parse_length stores calc() expressions in it (parsing_ui)
 	sh, shorthand := find_shorthand(name)
 	p, longhand := Prop{}, false
 	if !shorthand do p, longhand = find_longhand(name)
@@ -335,8 +344,9 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	err: string
 	#partial switch p {
 	case .Order:
-		if c.tok.kind != .Number || !is_integer(c.tok.num, -1e6, 1e6) do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
-		v = f32(c.tok.num)
+		n := calc_integer(c.tok)
+		if c.tok.kind != .Number || !is_integer(n, -1e6, 1e6) do return fmt.tprintf("invalid value %s for 'order' (an integer)", css.token_string(c.tok))
+		v = f32(n)
 	case .Font_Stretch:
 		stretch: f32
 		stretch, err = parse_font_stretch(c, name)
@@ -357,18 +367,18 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 	case .Line_Clamp:
 		if c.tok.kind == .Ident && c.tok.text == "none" {
 			v = f32(0)
-		} else if c.tok.kind != .Number || !is_integer(c.tok.num, 1, 1e6) {
+		} else if n := calc_integer(c.tok); c.tok.kind != .Number || !is_integer(n, 1, 1e6) {
 			return fmt.tprintf("invalid value %s for 'line-clamp' (none or a positive integer)", css.token_string(c.tok))
 		} else {
-			v = f32(c.tok.num)
+			v = f32(n)
 		}
 	case .Text_Decoration_Thickness:
 		v, err = parse_thickness(c, name)
 	case .Z_Index:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = Keyword(0) // auto: anything but a number
-		} else if c.tok.kind == .Number && is_integer(c.tok.num, f64(min(i32)), f64(max(i32))) {
-			v = f32(c.tok.num)
+		} else if n := calc_integer(c.tok); c.tok.kind == .Number && is_integer(n, f64(min(i32)), f64(max(i32))) {
+			v = f32(n)
 		} else {
 			err = fmt.tprintf("'z-index' takes auto or an integer, got '%s'", css.token_string(c.tok))
 		}
@@ -764,7 +774,9 @@ parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value)
 }
 
 @(private)
-split_components :: proc(toks: []css.Token) -> ([]Component, string) {
+split_components :: proc(src: []css.Token) -> ([]Component, string) {
+	toks, ferr := fold_calc_tokens(src) // an expression is one component
+	if ferr != "" do return nil, ferr
 	out := make([dynamic]Component, context.temp_allocator)
 	i := 0
 	for i < len(toks) {
@@ -825,6 +837,13 @@ clamp_length :: #force_inline proc(x: f32) -> f32 {
 	return clamp(x, -MAX_LENGTH, MAX_LENGTH)
 }
 
+// The number of token `t` for a property that takes an integer: a calc()
+// result is rounded to one (CSS Values 4), a written number is as it is.
+@(private)
+calc_integer :: #force_inline proc(t: css.Token) -> f64 {
+	return math.round(t.num) if t.text == "calc" else t.num
+}
+
 // Whether `n` is a whole number in [lo, hi]: checked before any integer cast,
 // which is undefined (and traps on the web) for NaN and out of range values.
 @(private)
@@ -856,6 +875,7 @@ parse_line_width :: proc(c: Component, name: string) -> (Length, string) {
 parse_number :: proc(c: Component, name: string, lo, hi: f32) -> (f32, string) {
 	if c.tok.kind != .Number do return 0, fmt.tprintf("invalid value %s for '%s' (expected a number)", css.token_string(c.tok), name)
 	n := clamp_length(f32(c.tok.num))
+	if c.tok.text == "calc" do return clamp(n, lo, hi), "" // an expression's result is clamped to what the property takes
 	if n < lo || n > hi do return 0, fmt.tprintf("value %v for '%s' is out of range [%v, %v]", n, name, lo, hi)
 	return n, ""
 }
@@ -874,6 +894,7 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 		case "vh":   l = {clamp_length(f32(t.num)), .Vh}
 		case "vmin": l = {clamp_length(f32(t.num)), .Vmin}
 		case "vmax": l = {clamp_length(f32(t.num)), .Vmax}
+		case CALC_UNIT: return calc_length(parsing_ui(), t, name, allow)
 		case:        return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax or %%)", t.unit, name)
 		}
 	case .Number:
@@ -897,6 +918,9 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 	case:
 		return {}, fmt.tprintf("invalid value %s for '%s' (expected a length)", css.token_string(t), name)
 	}
-	if l.value < 0 && .Negative not_in allow do return {}, fmt.tprintf("negative value in '%s'", name)
+	if l.value < 0 && .Negative not_in allow {
+		if t.text == "calc" do l.value = 0 // an expression's result is clamped to what the property takes
+		else do return {}, fmt.tprintf("negative value in '%s'", name)
+	}
 	return l, ""
 }

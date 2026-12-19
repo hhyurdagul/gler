@@ -490,10 +490,10 @@ transition_value :: proc(r: ^Running_Transition, now: i64) -> Anim_Vec {
 // when it cannot interpolate (auto lengths).
 @(private)
 anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
-	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind) {
+	pair :: proc(l: [2]Length) -> (v: Anim_Vec, kind: Anim_Kind, ok: bool) {
 		v[0], v[1] = l[0].value, l[1].value
 		kind.unit, kind.shape = .Px, u16(l[0].unit) | u16(l[1].unit) << 8
-		return
+		return v, kind, l[0].unit != .Calc && l[1].unit != .Calc // an expression does not interpolate
 	}
 	#partial switch p {
 	case .Filter, .Backdrop_Filter:
@@ -523,14 +523,14 @@ anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, 
 		}
 		return v, kind, true
 	case .Transform:
-		v, kind.ops = transform_anim(&style_transform(ui, s).list)
+		list := &style_transform(ui, s).list
+		v, kind.ops = transform_anim(list)
+		for op in list.ops[:list.count] do if op.units[0] == .Calc || op.units[1] == .Calc do return v, kind, false // an expression does not interpolate
 		return v, kind, true
 	case .Translate:
-		v, kind = pair(style_transform(ui, s).translate)
-		return v, kind, true
+		return pair(style_transform(ui, s).translate)
 	case .Transform_Origin:
-		v, kind = pair(style_transform(ui, s).origin)
-		return v, kind, true
+		return pair(style_transform(ui, s).origin)
 	case .Scale:
 		sc := style_transform(ui, s).scale
 		v[0], v[1] = sc.x, sc.y
@@ -625,7 +625,13 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 		a := f32(c[3]) / 255
 		return {f32(c[0]) / 255 * a, f32(c[1]) / 255 * a, f32(c[2]) / 255 * a, a}
 	}
-	length :: proc(l: Length) -> ([4]f32, Length_Unit, bool) {
+	// A calc() expression that is one term, `px + pct%`, interpolates the
+	// parts apart (with another such expression).
+	length :: proc(ui: ^UI, l: Length) -> ([4]f32, Length_Unit, bool) {
+		if l.unit == .Calc {
+			px, pct, linear := calc_linear(ui, l)
+			return {px, pct, 0, 0}, .Calc, linear
+		}
 		return {l.value, 0, 0, 0}, l.unit, l.unit != .Auto
 	}
 	num :: proc(x: f32) -> ([4]f32, Length_Unit, bool) {
@@ -635,7 +641,7 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	corner :: proc(p: Length_Pair) -> ([4]f32, Length_Unit, bool) {
 		ux := p[0].unit if p[0].unit != .Auto else .Px
 		uy := p[1].unit if p[1].unit != .Auto else .Px
-		return {p[0].value, p[1].value, 0, 0}, ux, ux == uy
+		return {p[0].value, p[1].value, 0, 0}, ux, ux == uy && ux != .Calc
 	}
 	#partial switch p {
 	case .Background_Color:  return color(s.background), .Px, true
@@ -654,24 +660,24 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Flex_Shrink:       return num(s.flex_shrink)
 	case .Font_Size:         return num(s.font_size)
 	case .Font_Weight:       return num(f32(s.font_weight))
-	case .Width:             return length(s.width)
-	case .Height:            return length(s.height)
-	case .Min_Width:         return length(s.min_width)
-	case .Min_Height:        return length(s.min_height)
-	case .Max_Width:         return length(s.max_width)
-	case .Max_Height:        return length(s.max_height)
-	case .Flex_Basis:        return length(s.flex_basis)
-	case .Line_Height:       return length(s.line_height)
+	case .Width:             return length(ui, s.width)
+	case .Height:            return length(ui, s.height)
+	case .Min_Width:         return length(ui, s.min_width)
+	case .Min_Height:        return length(ui, s.min_height)
+	case .Max_Width:         return length(ui, s.max_width)
+	case .Max_Height:        return length(ui, s.max_height)
+	case .Flex_Basis:        return length(ui, s.flex_basis)
+	case .Line_Height:       return length(ui, s.line_height)
 	// Computed paddings and margins: the px part and the percentage, which
 	// interpolate apart (a mix of both, as calc() would).
-	case .Padding_Top:       return {s.padding[0], s.padding_pct[0], 0, 0}, .Px, true
-	case .Padding_Right:     return {s.padding[1], s.padding_pct[1], 0, 0}, .Px, true
-	case .Padding_Bottom:    return {s.padding[2], s.padding_pct[2], 0, 0}, .Px, true
-	case .Padding_Left:      return {s.padding[3], s.padding_pct[3], 0, 0}, .Px, true
-	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, true
-	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, true
-	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, true
-	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, true
+	case .Padding_Top:       return {s.padding[0], s.padding_pct[0], 0, 0}, .Px, s.edge_calc[0] == 0
+	case .Padding_Right:     return {s.padding[1], s.padding_pct[1], 0, 0}, .Px, s.edge_calc[1] == 0
+	case .Padding_Bottom:    return {s.padding[2], s.padding_pct[2], 0, 0}, .Px, s.edge_calc[2] == 0
+	case .Padding_Left:      return {s.padding[3], s.padding_pct[3], 0, 0}, .Px, s.edge_calc[3] == 0
+	case .Margin_Top:        return {s.margin[0], s.margin_pct[0], 0, 0}, .Px, s.edge_calc[4] == 0
+	case .Margin_Right:      return {s.margin[1], s.margin_pct[1], 0, 0}, .Px, s.edge_calc[5] == 0
+	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0
+	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0
 	// A percentage gap (stored negated) interpolates only with another.
 	case .Row_Gap:           return {abs(s.gap[0]), 0, 0, 0}, .Percent if s.gap[0] < 0 else .Px, true
 	case .Column_Gap:        return {abs(s.gap[1]), 0, 0, 0}, .Percent if s.gap[1] < 0 else .Px, true
@@ -685,13 +691,21 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Border_Bottom_Left_Radius:  return corner(style_radius(ui, s)[3])
 	case .Outline_Width:     return num(s.outline_width)
 	case .Outline_Offset:    return num(s.outline_offset)
-	case .Top:               return length(s.inset[0])
-	case .Right:             return length(s.inset[1])
-	case .Bottom:            return length(s.inset[2])
-	case .Left:              return length(s.inset[3])
+	case .Top:               return length(ui, s.inset[0])
+	case .Right:             return length(ui, s.inset[1])
+	case .Bottom:            return length(ui, s.inset[2])
+	case .Left:              return length(ui, s.inset[3])
 	}
 	when CHECKED do panic(fmt.tprintf("skald: '%s' is .Animated (PROP_INFO) but anim_get has no value for it", PROP_INFO[p].name))
 	return {}, .Auto, false
+}
+
+// The length an animated value `v` of `unit` makes: `x` of the unit, or a
+// calc() expression of the interpolated `px + pct%`.
+@(private)
+anim_length :: proc(v: [4]f32, x: f32, unit: Length_Unit, nonneg: bool, ui: ^UI) -> Length {
+	if unit == .Calc do return calc_from_linear(ui, v[0], v[1], nonneg)
+	return {x, unit}
 }
 
 @(private)
@@ -723,22 +737,22 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Flex_Shrink:       s.flex_shrink = max(x, 0)
 	case .Font_Size:         s.font_size = max(x, 0)
 	case .Font_Weight:       s.font_weight = u16(clamp(math.round(x), 1, 1000))
-	case .Width:             s.width = {nn, unit}
-	case .Height:            s.height = {nn, unit}
-	case .Min_Width:         s.min_width = {nn, unit}
-	case .Min_Height:        s.min_height = {nn, unit}
-	case .Max_Width:         s.max_width = {nn, unit}
-	case .Max_Height:        s.max_height = {nn, unit}
-	case .Flex_Basis:        s.flex_basis = {nn, unit}
+	case .Width:             s.width = anim_length(v, nn, unit, true, ui)
+	case .Height:            s.height = anim_length(v, nn, unit, true, ui)
+	case .Min_Width:         s.min_width = anim_length(v, nn, unit, true, ui)
+	case .Min_Height:        s.min_height = anim_length(v, nn, unit, true, ui)
+	case .Max_Width:         s.max_width = anim_length(v, nn, unit, true, ui)
+	case .Max_Height:        s.max_height = anim_length(v, nn, unit, true, ui)
+	case .Flex_Basis:        s.flex_basis = anim_length(v, nn, unit, true, ui)
 	case .Line_Height:       s.line_height = {nn, unit}
-	case .Padding_Top:       s.padding[0], s.padding_pct[0] = nn, max(v[1], 0)
-	case .Padding_Right:     s.padding[1], s.padding_pct[1] = nn, max(v[1], 0)
-	case .Padding_Bottom:    s.padding[2], s.padding_pct[2] = nn, max(v[1], 0)
-	case .Padding_Left:      s.padding[3], s.padding_pct[3] = nn, max(v[1], 0)
-	case .Margin_Top:        s.margin[0], s.margin_pct[0] = x, v[1]
-	case .Margin_Right:      s.margin[1], s.margin_pct[1] = x, v[1]
-	case .Margin_Bottom:     s.margin[2], s.margin_pct[2] = x, v[1]
-	case .Margin_Left:       s.margin[3], s.margin_pct[3] = x, v[1]
+	case .Padding_Top:       s.padding[0], s.padding_pct[0], s.edge_calc[0] = nn, max(v[1], 0), 0
+	case .Padding_Right:     s.padding[1], s.padding_pct[1], s.edge_calc[1] = nn, max(v[1], 0), 0
+	case .Padding_Bottom:    s.padding[2], s.padding_pct[2], s.edge_calc[2] = nn, max(v[1], 0), 0
+	case .Padding_Left:      s.padding[3], s.padding_pct[3], s.edge_calc[3] = nn, max(v[1], 0), 0
+	case .Margin_Top:        s.margin[0], s.margin_pct[0], s.edge_calc[4] = x, v[1], 0
+	case .Margin_Right:      s.margin[1], s.margin_pct[1], s.edge_calc[5] = x, v[1], 0
+	case .Margin_Bottom:     s.margin[2], s.margin_pct[2], s.edge_calc[6] = x, v[1], 0
+	case .Margin_Left:       s.margin[3], s.margin_pct[3], s.edge_calc[7] = x, v[1], 0
 	case .Row_Gap:           s.gap[0] = -nn if unit == .Percent else nn
 	case .Column_Gap:        s.gap[1] = -nn if unit == .Percent else nn
 	case .Border_Top_Width:  s.border_width[0] = nn
@@ -751,10 +765,10 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Border_Bottom_Left_Radius:  set_corner(ui, s, 3, {{max(x, 0), unit}, {max(v[1], 0), unit}})
 	case .Outline_Width:     s.outline_width = nn
 	case .Outline_Offset:    s.outline_offset = x
-	case .Top:               s.inset[0] = {x, unit}
-	case .Right:             s.inset[1] = {x, unit}
-	case .Bottom:            s.inset[2] = {x, unit}
-	case .Left:              s.inset[3] = {x, unit}
+	case .Top:               s.inset[0] = anim_length(v, x, unit, false, ui)
+	case .Right:             s.inset[1] = anim_length(v, x, unit, false, ui)
+	case .Bottom:            s.inset[2] = anim_length(v, x, unit, false, ui)
+	case .Left:              s.inset[3] = anim_length(v, x, unit, false, ui)
 	case:
 		when CHECKED do panic(fmt.tprintf("skald: '%s' is .Animated (PROP_INFO) but anim_set cannot set it", PROP_INFO[p].name))
 	}

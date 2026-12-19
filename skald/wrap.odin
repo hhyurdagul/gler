@@ -138,7 +138,7 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	first := len(ui.lines)
 	wraps := s.white_space == .Pre_Wrap && ui.nodes[i].kind != .Input && ui.nodes[i].kind != .Dropdown // one line
 	opts := shape_opts(ui, face, s)
-	indent := text_indent_px(s, width)
+	indent := text_indent_px(ui, s, width)
 	runs := node_runs(ui, i)
 	break_words := s.overflow_wrap != .Normal || s.word_break == .Break_Word
 	n := &ui.nodes[i]
@@ -215,8 +215,12 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 
 // text-indent in px for a content box `width` wide.
 @(private)
-text_indent_px :: proc(s: ^Style, width: f32) -> f32 {
-	return s.text_indent.value * width / 100 if s.text_indent.unit == .Percent else s.text_indent.value
+text_indent_px :: proc(ui: ^UI, s: ^Style, width: f32) -> f32 {
+	#partial switch s.text_indent.unit {
+	case .Percent: return s.text_indent.value * width / 100
+	case .Calc:    return calc_px(ui, s.text_indent, width)
+	}
+	return s.text_indent.value
 }
 
 // `text` with text-transform applied rune by rune, each rune keeping its
@@ -430,7 +434,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 		x := content.x
 		if k == 0 {
 			// text-indent: from the start side.
-			indent := text_indent_px(s, content.w)
+			indent := text_indent_px(ui, s, content.w)
 			avail -= indent
 			if !rtl do x += indent
 		}

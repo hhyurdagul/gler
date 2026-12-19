@@ -151,6 +151,11 @@ Length_Unit :: enum u8 {
 	Vh,
 	Vmin,
 	Vmax,
+	// A mix of units a percentage depends on (`calc(100% - 20px)`,
+	// `min(50%, 20em)`): `value` is the index of the expression in the UI's
+	// pools (calc.odin). Only computed styles hold it; it resolves at layout
+	// (`resolve`), against the percentage's basis.
+	Calc,
 }
 
 Length :: struct {
@@ -432,6 +437,7 @@ Style :: struct {
 	margin:           [4]f32, // top, right, bottom, left: the px part (auto: 0)
 	padding_pct:      [4]f32, // % of the containing block's width, on top of the px part
 	margin_pct:       [4]f32,
+	edge_calc:        [8]u32, // padding then margin: a calc() expression (calc.odin) that is not `px + %`, replacing both parts; 0 = none
 	order:            i32,
 	aspect_ratio:     f32, // width / height; 0 = auto
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)

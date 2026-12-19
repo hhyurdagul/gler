@@ -115,6 +115,7 @@ Style_Pools :: struct {
 	decorations:   Pool(Decoration_List),
 	radii:         Pool([4]Length_Pair),
 	positions:     Pool([2]Bg_Offset),
+	calcs:         Calc_Store, // calc() expressions (calc.odin)
 	lists:         List_Indexes,
 }
 
@@ -149,6 +150,7 @@ pools_init :: proc(ui: ^UI) {
 	pool_init(&p.decorations, Decoration_List{}, ui.allocator)
 	pool_init(&p.radii, [4]Length_Pair{}, ui.allocator)
 	pool_init(&p.positions, [2]Bg_Offset{{50, {}}, {50, {}}}, ui.allocator)
+	calc_init(ui)
 }
 
 @(private)
@@ -161,6 +163,7 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.decorations, ui.allocator)
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
+	calc_destroy(ui)
 	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do delete(x^)
 	p.lists = {}
 }
@@ -336,7 +339,7 @@ pools_collect :: proc(ui: ^UI) {
 	if pool_live(&p.filters) < p.filters.sweep_at && pool_live(&p.transforms) < p.transforms.sweep_at &&
 	   pool_live(&p.shadows) < p.shadows.sweep_at && pool_live(&p.border_images) < p.border_images.sweep_at &&
 	   pool_live(&p.decorations) < p.decorations.sweep_at && pool_live(&p.radii) < p.radii.sweep_at &&
-	   pool_live(&p.positions) < p.positions.sweep_at {
+	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at {
 		return
 	}
 	pools_sweep(ui)
@@ -358,7 +361,10 @@ pools_sweep :: proc(ui: ^UI) {
 		radii         = make([]bool, len(p.radii.items), context.temp_allocator),
 		positions     = make([]bool, len(p.positions.items), context.temp_allocator),
 	}
-	mark :: #force_inline proc(m: ^Marks, s: ^Style) {
+	calcs := make([]bool, len(p.calcs.exprs), context.temp_allocator)
+	mark :: #force_inline proc(m: ^Marks, s: ^Style, calcs: []bool) {
+		for l in ([]Length{s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height, s.flex_basis, s.text_indent, s.inset[0], s.inset[1], s.inset[2], s.inset[3]}) do calc_mark(calcs, l)
+		for e in s.edge_calc do calcs[e] = true
 		m.filters[s.filter] = true
 		m.filters[s.backdrop_filter] = true
 		m.transforms[s.transform] = true
@@ -371,10 +377,26 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
-		mark(&m, &ui.nodes[i].style)
-		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style)
+		mark(&m, &ui.nodes[i].style, calcs)
+		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs)
 	}
-	for _, &s in ui.anim_base do mark(&m, &s)
+	for _, &s in ui.anim_base do mark(&m, &s, calcs)
+	// The expressions inside the records that stay.
+	for r, k in p.radii.items do if m.radii[k] do for pair in r do for l in pair do calc_mark(calcs, l)
+	for &t, k in p.transforms.items do if m.transforms[k] {
+		for op in t.list.ops[:t.list.count] do if op.kind == .Translate {
+			for a in 0 ..< 2 do if op.units[a] == .Calc do calcs[int(op.v[a])] = true
+		}
+		for l in t.translate do calc_mark(calcs, l)
+		for l in t.origin do calc_mark(calcs, l)
+	}
+	for b, k in p.border_images.items do if m.border_images[k] {
+		for l in b.slice.lengths do calc_mark(calcs, l)
+		for l in b.width.lengths do calc_mark(calcs, l)
+		for l in b.outset.lengths do calc_mark(calcs, l)
+	}
+	for o, k in p.positions.items do if m.positions[k] do for off in o do calc_mark(calcs, off.len)
+	calc_sweep(ui, calcs)
 	pool_sweep(&p.filters, m.filters, ui.allocator)
 	pool_sweep(&p.transforms, m.transforms, ui.allocator)
 	pool_sweep(&p.shadows, m.shadows, ui.allocator)
@@ -389,7 +411,7 @@ pools_sweep :: proc(ui: ^UI) {
 pool_records :: proc(ui: ^UI) -> int {
 	p := &ui.pools
 	return pool_live(&p.filters) + pool_live(&p.transforms) + pool_live(&p.shadows) + pool_live(&p.border_images) +
-		pool_live(&p.decorations) + pool_live(&p.radii) + pool_live(&p.positions)
+		pool_live(&p.decorations) + pool_live(&p.radii) + pool_live(&p.positions) + p.calcs.computed
 }
 
 // --- Reading and writing a style's records ---

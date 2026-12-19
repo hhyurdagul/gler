@@ -605,8 +605,8 @@ box_radii :: proc(ui: ^UI, s: ^Style, w, h: f32) -> raster.Radii {
 	if s.radius == 0 do return {}
 	out: raster.Radii
 	for c, k in style_radius(ui, s) {
-		out[k].x, _ = resolve(c[0], w)
-		out[k].y, _ = resolve(c[1], h)
+		out[k].x, _ = resolve(ui, c[0], w)
+		out[k].y, _ = resolve(ui, c[1], h)
 	}
 	return out
 }

@@ -155,7 +155,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 // parent arranges it: its content box follows its parent's width).
 @(private)
 has_pct_edges :: #force_inline proc(s: ^Style) -> bool {
-	return s.padding_pct != {} || s.margin_pct != {}
+	return s.padding_pct != {} || s.margin_pct != {} || s.edge_calc != {}
 }
 
 // Mirrors node `i`'s in-flow children horizontally within its content box

@@ -103,7 +103,7 @@ span_style :: proc(s: ^Style) {
 	s.transform, s.filter, s.backdrop_filter, s.clip_path, s.mask_image = 0, 0, 0, 0, 0
 	s.isolate, s.blend, s.will_change = false, .Normal, 0
 	s.shadows, s.border_image, s.overflow = 0, 0, {.Visible, .Visible}
-	s.padding_pct, s.margin_pct = {}, {}
+	s.padding_pct, s.margin_pct, s.edge_calc = {}, {}, {}
 }
 
 // The node's content, which its caret and selection offsets are in: its

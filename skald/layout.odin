@@ -382,8 +382,8 @@ resolve_pct_edges :: proc(ui: ^UI, i: u32, cb: f32) {
 	s := &ui.nodes[i].style
 	e := &ui.nodes[i].edges
 	for k in 0 ..< 4 {
-		e[PADDING][k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100)
-		e[MARGIN][k] = clamp_length(s.margin[k] + s.margin_pct[k] * cb / 100)
+		e[PADDING][k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100) if s.edge_calc[k] == 0 else calc_px(ui, {f32(s.edge_calc[k]), .Calc}, cb)
+		e[MARGIN][k] = clamp_length(s.margin[k] + s.margin_pct[k] * cb / 100) if s.edge_calc[4 + k] == 0 else calc_px(ui, {f32(s.edge_calc[4 + k]), .Calc}, cb)
 	}
 }
 
@@ -457,12 +457,14 @@ set_span :: proc(r: ^Rect, axis: int, pos, size: f32) {
 
 // Resolves a size. `ref` < 0 means the percentage basis is unknown.
 @(private)
-resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
+resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 	switch l.unit {
 	case .Px:
 		return l.value, true
 	case .Percent:
 		if ref >= 0 do return clamp_length(l.value * ref / 100), true
+	case .Calc:
+		if ref >= 0 do return calc_px(ui, l, ref), true
 	case .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: // relative units are px after styling
 	}
 	return 0, false
@@ -635,7 +637,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	}
 	switch height.unit {
 	case .Auto:
-	case .Percent:
+	case .Percent, .Calc:
 		return .Height_Definite in ui.nodes[p].bits
 	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax:
 		return true

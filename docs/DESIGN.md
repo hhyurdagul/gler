@@ -1046,7 +1046,7 @@ property: `docs/CSS.md`.
   `Node_Data.pseudo`: one entry per pseudo-element some rule styled there
   (`pseudo_els`), so an input styled through `::placeholder` holds one style,
   not six; paint reads them with `pseudo_style`.
-- Style storage: a `Style` (616 bytes) keeps its fields ordered by
+- Style storage: a `Style` (620 bytes) keeps its fields ordered by
   alignment, without padding. The values that take many bytes and that most
   nodes leave at their initial value (filters, transforms with
   translate/rotate/scale/origin, box and text shadows, border-image
@@ -1069,6 +1069,33 @@ property: `docs/CSS.md`.
   hold their large variants (shadow, transform and filter lists,
   border-image sides, object-position) by pointer into the sheet's arena,
   or into the var() parse store, which copies and frees them with the parse.
+- Math functions (`calc.odin`): `calc()`, `min()`, `max()` and `clamp()` are
+  folded and type-checked before a property parses its value:
+  `split_components` (and `parse_grid`, on the raw tokens) replaces each
+  outermost one by `fold_calc_tokens` with a single token, the number,
+  percentage or dimension an expression that ends in one unit comes to, or,
+  for one that mixes units, a dimension of the unit `(calc)` (no stylesheet
+  can write it) whose number is the expression's index in
+  `UI.pools.calcs` (parse_declaration puts the UI in `context.user_ptr` for
+  `parse_length`, which turns the token into `Length{index, .Calc}`). So
+  every parser that takes a length takes an expression, and the ones that
+  test for `Dimension` need no change. A stored expression is a list of
+  nodes (a sum of units' coefficients, `Add`, `Scale` by a number, `Min`,
+  `Max`; at most 48). `compute_style` (`resolve_units`) resolves `em`, `rem`
+  and the viewport units against the node's font size, the root's and the
+  window (`calc_compute`): without a percentage left the result is a px
+  length, one `px + %` term a px or a percentage length, anything else a
+  new interned `.Calc` expression of px and % that layout resolves with
+  `resolve` (`calc_px`, against the percentage's basis). Paddings and
+  margins keep a linear expression as their px and % parts, anything else in
+  `Style.edge_calc`. The computed expressions are swept with the other
+  style records (`pools_sweep` marks the `.Calc` lengths of styles and
+  records); the parsed ones live as long as the UI. The lists stages
+  evaluate at paint (background positions and sizes, gradient stops,
+  clip-path shapes) keep the parsed expression and evaluate it with the
+  node's font size (`bg_px`). Transitions interpolate a `px + %` term's
+  parts apart (`anim_get4`, `Length_Unit.Calc` as the kind) and change other
+  expressions at once.
 - Generated content (`generated.odin`): after styling, `generate_content`
   walks the tree in document order (element, ::before, children, ::after)
   keeping the counters in scope (an instance per reset, scoped to the

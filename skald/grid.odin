@@ -216,14 +216,14 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		t.fit = -1
 		t.limit = -1
 		if t.tr.min.kind == .Length {
-			if v, ok := resolve(t.tr.min.len, ref); ok {
+			if v, ok := resolve(ui, t.tr.min.len, ref); ok {
 				t.base = v
 			} else {
 				t.tr.min.kind = .Auto
 			}
 		}
 		if t.tr.max.kind == .Length {
-			v, ok := resolve(t.tr.max.len, ref)
+			v, ok := resolve(ui, t.tr.max.len, ref)
 			switch {
 			case ok && t.tr.fit: t.fit = v
 			case ok:             t.limit = max(v, t.base)

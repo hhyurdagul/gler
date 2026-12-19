@@ -766,7 +766,7 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 	}
 	length :: proc(c: Component, name: string) -> (Bg_Offset, string) {
 		if c.tok.kind == .Percentage do return {clamp_length(f32(c.tok.num)), {}}, ""
-		l, err := parse_length(c, name, {.Negative})
+		l, err := parse_length(c, name, {.Negative, .Percent}) // only a calc() can hold one here: its % is of the same room
 		return {0, l}, err
 	}
 	center := Bg_Offset{50, {}}
@@ -860,6 +860,7 @@ bg_px :: proc(ui: ^UI, l: Length, fs, ref: f32) -> f32 {
 	case .Vh:      return clamp_length(l.value * ui.size.y / 100)
 	case .Vmin:    return clamp_length(l.value * min(ui.size.x, ui.size.y) / 100)
 	case .Vmax:    return clamp_length(l.value * max(ui.size.x, ui.size.y) / 100)
+	case .Calc:    return calc_value(ui, l, {ref = ref, fs = fs, root = ui.units.root_font, viewport = ui.size})
 	}
 	return 0
 }
@@ -1088,7 +1089,7 @@ resolve_stops :: proc(ui: ^UI, s: ^Style, im: Bg_Image, length, scale: f32) -> [
 	for st, k in im.stops {
 		if st.pos.unit == .Auto do continue
 		known[k] = true
-		pos[k] = st.pos.value / 100 if st.pos.unit == .Percent else bg_px(ui, st.pos, s.font_size, 0) * scale / length
+		pos[k] = st.pos.value / 100 if st.pos.unit == .Percent else bg_px(ui, st.pos, s.font_size, length / scale) * scale / length
 	}
 	if !known[0] do pos[0], known[0] = 0, true
 	if !known[n - 1] do pos[n - 1], known[n - 1] = 1, true

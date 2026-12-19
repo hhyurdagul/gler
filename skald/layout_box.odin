@@ -48,6 +48,7 @@ lay_mode :: proc(ui: ^UI, i: u32) -> Writing_Mode {
 // per node they ask about.
 @(private)
 Lay_Box :: struct {
+	ui:    ^UI,
 	s:     ^Style,
 	e:     ^Box_Edges,
 	sides: Packed_Sides,
@@ -67,7 +68,7 @@ pack_sides :: #force_inline proc(m: [2][2]u8) -> Packed_Sides {
 @(private)
 lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
 	sides := pack_sides(AXIS_SIDES[.Horizontal_Tb]) if intrinsics.expect(ui.vertical_inner == 0, true) else turned_sides(ui, i)
-	return {&ui.nodes[i].style, &ui.nodes[i].edges, sides}
+	return {ui, &ui.nodes[i].style, &ui.nodes[i].edges, sides}
 }
 
 // lay_box's sides in a vertical box, out of line: layout outside vertical
@@ -195,7 +196,7 @@ max_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
 // (box-sizing: content-box adds the padding and border).
 @(private)
 box_size :: proc(b: Lay_Box, l: Length, axis: int, ref: f32) -> (f32, bool) {
-	v, ok := resolve(l, ref)
+	v, ok := resolve(b.ui, l, ref)
 	if ok && b.s.box_sizing == .Content_Box do v += edge_along(b, axis)
 	return v, ok
 }

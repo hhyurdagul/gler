@@ -1280,7 +1280,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	for v, axis in ui.nodes[i].resized do if v > 0 {
 		// A percentage padding is only known at layout: size the border box
 		// itself then, so the box does not jump when the drag starts.
-		if style.box_sizing == .Content_Box && style.padding_pct != {} do style.box_sizing = .Border_Box
+		if style.box_sizing == .Content_Box && (style.padding_pct != {} || (style.edge_calc[0] | style.edge_calc[1] | style.edge_calc[2] | style.edge_calc[3]) != 0) do style.box_sizing = .Border_Box
 		l := Length{v - (edges_of(style.padding, style.border_width)[axis] if style.box_sizing == .Content_Box else 0), .Px}
 		if axis == 0 do style.width = l
 		else do style.height = l
@@ -1462,7 +1462,7 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.grid_template == b.grid_template && a.grid_auto == b.grid_auto && a.grid_areas == b.grid_areas &&
 		a.grid_flow == b.grid_flow && a.grid_lines == b.grid_lines &&
 		a.box_sizing == b.box_sizing && a.order == b.order && a.margin_auto == b.margin_auto &&
-		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct &&
+		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct && a.edge_calc == b.edge_calc &&
 		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto &&
 		a.container_type == b.container_type && // size containment
 		same_containing_block_role(ui, a, b)

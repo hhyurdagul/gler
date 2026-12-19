@@ -159,8 +159,8 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 		mb, ma := margins(b, 1)
 		if out_of_flow(s) {
 			inset_b, inset_a := insets(b, 1)
-			top, has_top := resolve(inset_b, cb)
-			bottom, has_bottom := resolve(inset_a, cb)
+			top, has_top := resolve(ui, inset_b, cb)
+			bottom, has_bottom := resolve(ui, inset_a, cb)
 			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
 		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
 			ps := &ui.nodes[p].style
@@ -190,8 +190,8 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, size, ref: f32, definite: bool) 
 	room = cb - mb - ma
 	if out_of_flow(s) {
 		inset_b, inset_a := insets(b, 1)
-		if top, ok := resolve(inset_b, cb); ok do room -= top
-		if bottom, ok := resolve(inset_a, cb); ok do room -= bottom
+		if top, ok := resolve(ui, inset_b, cb); ok do room -= top
+		if bottom, ok := resolve(ui, inset_a, cb); ok do room -= bottom
 	}
 	ref = cb if has_cb else -1
 	return

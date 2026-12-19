@@ -508,8 +508,8 @@ explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Alloca
 	strings.write_string(&b, "\ncomputed:\n")
 	fmt.sbprintf(&b, "  color %s, background %s, border %s %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), border_styles_string(s.border_styles), border_colors_string(s.border_colors), s.opacity)
 	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v, direction %v\n", strings.join(families[:], ", ", context.temp_allocator), s.font_weight, s.font_size, s.text_align, s.text_dir)
-	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(s.flex_basis), s.align_self)
-	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
+	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(ui, s.flex_basis), s.align_self)
+	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(ui, s.width), length_string(ui, s.height), length_string(ui, s.min_width), length_string(ui, s.min_height), length_string(ui, s.max_width), length_string(ui, s.max_height))
 
 	strings.write_string(&b, "\nbox:\n")
 	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(used[MARGIN]), sides(s.border_width), sides(used[PADDING]), r.w - edges.x, r.h - edges.y)
@@ -547,7 +547,7 @@ border_styles_string :: proc(st: [4]Border_Style) -> string {
 }
 
 @(private)
-length_string :: proc(l: Length) -> string {
+length_string :: proc(ui: ^UI, l: Length) -> string {
 	switch l.unit {
 	case .Auto:    return INTRINSIC_NAMES[clamp(intrinsic(l), 0, len(INTRINSIC_NAMES) - 1)]
 	case .Px:      return fmt.tprintf("%vpx", l.value)
@@ -558,6 +558,7 @@ length_string :: proc(l: Length) -> string {
 	case .Vh:      return fmt.tprintf("%vvh", l.value)
 	case .Vmin:    return fmt.tprintf("%vvmin", l.value)
 	case .Vmax:    return fmt.tprintf("%vvmax", l.value)
+	case .Calc:    return calc_string(ui, int(l.value))
 	}
 	return "?"
 }

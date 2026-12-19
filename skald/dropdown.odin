@@ -212,7 +212,7 @@ popup_span :: proc(ui: ^UI, p: u32, axis: int, dr: Rect) -> (pos, size: f32) {
 		return anchor_align(dr.x, w, win.x, 0), w
 	}
 	h := fit.y
-	if v, ok := resolve(max_prop(lay_box(ui, p), 1), win.y); ok do h = min(h, v)
+	if v, ok := resolve(ui, max_prop(lay_box(ui, p), 1), win.y); ok do h = min(h, v)
 	return anchor_side(dr.y, dr.y + dr.h, h, POPUP_GAP, win.y, true, true)
 }
 

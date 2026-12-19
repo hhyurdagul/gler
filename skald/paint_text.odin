@@ -327,7 +327,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
-			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+			line_room := room - (text_indent_px(ui, s, c.w) if k == 0 else 0)
 			overflows := !last && cut && l.width > room + 0.5
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
@@ -347,7 +347,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
-			line_room := room - (text_indent_px(s, c.w) if k == 0 else 0)
+			line_room := room - (text_indent_px(ui, s, c.w) if k == 0 else 0)
 			overflows := !last && cut && l.width > room + 0.5
 			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width
 			lrun := run

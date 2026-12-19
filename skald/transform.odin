@@ -222,8 +222,12 @@ parse_transform_origin :: proc(comps: []Component, out: ^[dynamic]Prop_Value) ->
 // --- Matrices ---
 
 @(private)
-length_in :: #force_inline proc(l: Length, size: f32) -> f32 {
-	return l.value * size / 100 if l.unit == .Percent else l.value
+length_in :: #force_inline proc(ui: ^UI, l: Length, size: f32) -> f32 {
+	#partial switch l.unit {
+	case .Percent: return l.value * size / 100
+	case .Calc:    return calc_px(ui, l, size)
+	}
+	return l.value
 }
 
 @(private)
@@ -235,10 +239,10 @@ rotation :: proc(deg: f32) -> Affine {
 
 // One function in physical px (`scale` px per logical px) for a box `r`.
 @(private)
-op_matrix :: proc(op: Transform_Op, r: Rect, scale: f32) -> Affine {
+op_matrix :: proc(ui: ^UI, op: Transform_Op, r: Rect, scale: f32) -> Affine {
 	switch op.kind {
 	case .None:      return raster.IDENTITY
-	case .Translate: return raster.affine_translate(length_in({op.v[0], op.units[0]}, r.w) * scale, length_in({op.v[1], op.units[1]}, r.h) * scale)
+	case .Translate: return raster.affine_translate(length_in(ui, {op.v[0], op.units[0]}, r.w) * scale, length_in(ui, {op.v[1], op.units[1]}, r.h) * scale)
 	case .Scale:     return {op.v[0], 0, 0, op.v[1], 0, 0}
 	case .Rotate:    return rotation(op.v[0])
 	case .Skew:      return {1, math.tan(op.v[1] * f32(math.PI) / 180), math.tan(op.v[0] * f32(math.PI) / 180), 1, 0, 0}
@@ -261,15 +265,15 @@ box_matrix :: proc(ui: ^UI, i: u32, r: Rect, scale: f32) -> Affine {
 	s := &ui.nodes[i].style
 	if !is_transformed(ui, s) do return raster.IDENTITY
 	t := style_transform(ui, s)
-	ox := (r.x + length_in(t.origin[0], r.w)) * scale
-	oy := (r.y + length_in(t.origin[1], r.h)) * scale
+	ox := (r.x + length_in(ui, t.origin[0], r.w)) * scale
+	oy := (r.y + length_in(ui, t.origin[1], r.h)) * scale
 	m := raster.affine_translate(ox, oy)
 	if t.translate[0].value != 0 || t.translate[1].value != 0 {
-		m = raster.affine_mul(m, raster.affine_translate(length_in(t.translate[0], r.w) * scale, length_in(t.translate[1], r.h) * scale))
+		m = raster.affine_mul(m, raster.affine_translate(length_in(ui, t.translate[0], r.w) * scale, length_in(ui, t.translate[1], r.h) * scale))
 	}
 	if t.rotate != 0 do m = raster.affine_mul(m, rotation(t.rotate))
 	if t.scale != {1, 1} do m = raster.affine_mul(m, Affine{t.scale.x, 0, 0, t.scale.y, 0, 0})
-	for op in t.list.ops[:t.list.count] do m = raster.affine_mul(m, op_matrix(op, r, scale))
+	for op in t.list.ops[:t.list.count] do m = raster.affine_mul(m, op_matrix(ui, op, r, scale))
 	return raster.affine_mul(m, raster.affine_translate(-ox, -oy))
 }
 
@@ -383,7 +387,7 @@ anim_matrix :: proc(v: Anim_Vec, ops: u64) -> (m: Affine, ok: bool) {
 	for k in 0 ..< sig_count(ops) {
 		sig := (ops >> u64(8 * k)) & 0xff
 		if sig & 24 != 0 do return {}, false
-		m = raster.affine_mul(m, op_matrix(op_from(sig, v, k), {}, 1))
+		m = raster.affine_mul(m, op_matrix(nil, op_from(sig, v, k), {}, 1))
 	}
 	return m, true
 }

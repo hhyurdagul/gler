@@ -333,6 +333,35 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   parent's), `rem` (the root's font size; the root's own `font-size` takes the initial 16px, its other properties its computed font size), `vw`, `vh`, `vmin`, `vmax` (1% of
   the window's width, height, smaller or larger side; a resize recomputes
   them), `%` where noted, unitless `0`.
+- Math functions: `calc()`, `min()`, `max()` and `clamp()` (`clamp(MIN, VAL,
+  MAX)`, where `MIN` or `MAX` may be `none`), nested and mixed, wherever a
+  number, a length, a percentage, an angle or a time goes (also in
+  `var()` values, which can hold a whole expression or part of one): `px`,
+  `em`, `rem`, `vw`, `vh`, `vmin`, `vmax` and `%` in one length (`height:
+  calc(100vh - 34px)`, `width: min(100%, 40em)`, `padding: clamp(8px, 2vw,
+  24px)`), numbers, `deg`/`rad`/`grad`/`turn` and `s`/`ms`, and the constants
+  `pi` and `e`. The types are checked as CSS Values 4 does and an invalid
+  expression is a style error that drops the declaration: `+` and `-` take
+  the same type on both sides and whitespace around them (`1px + 2` is
+  invalid, as is `1px+2px`), `*` needs a number on one side and `/` on the
+  right, and a length-percentage needs a property that takes a percentage
+  (`gap: calc(100% - 1px)` is invalid). What ends in one unit folds when the
+  stylesheet is compiled (`calc(2 * (3px + 1px))` is `8px`, `calc(100% / 4)`
+  is `25%`), so every property that takes the value takes the expression,
+  and `em`, `rem` and the viewport units resolve when styles are computed.
+  An expression that still mixes a percentage with other units (`calc(100% -
+  20px)`, `min(50%, 300px)`) resolves at layout against the percentage's
+  basis, as the plain percentage would: in `width`, `height` and their
+  minimums and maximums, `flex-basis`, `top`/`right`/`bottom`/`left`,
+  `padding` and `margin`, `border-radius`, `text-indent`, `translate`,
+  `transform` translations, `transform-origin`, `border-image-width`,
+  `object-position`, `background-position` and `-size`, gradients, `clip-path`
+  and grid track sizes. A result below 0 in a property that takes no
+  negative length (a size, a padding) is 0, and an integer property rounds a
+  number result (`order: calc(1.5)` is 2), as browsers do; `calc(1px / 0)` is
+  the largest length. `abs()`, `round()`, `sin()` and the other CSS math
+  functions are not supported. Expressions have at most 48 terms and
+  nest 16 deep.
 - Limits: lengths and numbers are clamped to ±33554431 (2^25 - 1; px, or
   the factor of `em`/`rem`/`%`/`vw`...), the size Chromium's layout saturates
   at, so a huge or infinite value (a very long digit string) lays out as that
@@ -808,7 +837,9 @@ duration (CSS's reversal shortening is not done). Colors interpolate
 premultiplied; numbers and lengths interpolate when the units match
 (`auto` never does), except paddings and margins, whose px and % parts
 interpolate apart (`20px` to `10%` passes through a mix of both, as `calc()`
-would); `box-shadow` lists interpolate shadow by shadow when
+would); a `calc()` of one px part and one % part (`calc(100% - 20px)`)
+interpolates its parts apart too, with another such expression (an
+expression with `min()`, `max()` or `clamp()` of both changes at once); `box-shadow` lists interpolate shadow by shadow when
 they have the same count and the same `inset` ones (CSS pads the shorter
 list; Skald changes at once); other properties change at once. Children inherit the
 animated values. A node's first style, and `display: none` on the node or

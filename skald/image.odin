@@ -157,7 +157,7 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if is_turned(b) do nat = nat.yx // laid out in a vertical box's logical axes
 	explicit := aspect_of(b) > 0 && !s.aspect_auto
 	if axis == 0 {
-		if _, has_w := resolve(size_prop(b, 0), -1); !has_w {
+		if _, has_w := resolve(ui, size_prop(b, 0), -1); !has_w {
 			if h, ok := definite_size(b, 1, -1); ok {
 				if explicit do return max(ratio_size(b, 0, h) - edges.x, 0)
 				return max(h - edges.y, 0) * nat.x / nat.y

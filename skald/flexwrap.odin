@@ -70,7 +70,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		cb := lay_box(ui, c)
 		basis, has_basis := box_size(cb, cs.flex_basis, 1, ref)
 		height := size_prop(cb, 1)
-		if !has_basis && height.unit == .Percent do basis, has_basis = box_size(cb, height, 1, ref)
+		if !has_basis && (height.unit == .Percent || height.unit == .Calc) do basis, has_basis = box_size(cb, height, 1, ref)
 		if has_basis do h = max(basis, edge_along(cb, 1))
 		if lo, ok := box_size(cb, min_prop(cb, 1), 1, ref); ok do h = max(h, lo)
 		if hi, ok := box_size(cb, max_prop(cb, 1), 1, ref); ok do h = min(h, max(hi, edge_along(cb, 1)))
