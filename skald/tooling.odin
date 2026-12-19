@@ -208,8 +208,7 @@ usage_exit :: proc(msg: string) -> ! {
 // OPTIONS_HELP with this program's name for APP.
 @(private)
 options_help :: proc() -> string {
-	program := os.stem(os.args[0]) if len(os.args) > 0 else "APP"
-	text, _ := strings.replace_all(OPTIONS_HELP, "APP", program, context.temp_allocator)
+	text, _ := strings.replace_all(OPTIONS_HELP, "APP", program_name(), context.temp_allocator)
 	return text
 }
 
@@ -387,31 +386,15 @@ shorten_reply :: proc(reply: string, max_bytes: int) -> string {
 	return strings.concatenate({reply[:n], "…"}, context.temp_allocator)
 }
 
-// Joins shell arguments into one command line, quoting arguments with spaces.
-// tree, dump, explain and matches take the rest of the line as one text (a
-// selector, a media query), unquoted. A command is one line: a line break in
-// an argument is written as the escape `\n` (in quotes), or, in the text
-// commands, as a space.
+// Joins shell arguments into one command line, quoting arguments with spaces
+// (`quote_arg`). tree, dump, explain and matches take the rest of the line as
+// one text (a selector, a media query), unquoted. A command is one line: a
+// line break in an argument is written as the escape `\n` (in quotes), or,
+// in the text commands, as a space.
 command_line :: proc(words: []string) -> string {
 	write_word :: proc(b: ^strings.Builder, arg: string) {
-		if arg != "" && strings.index_any(arg, " \t\"\n\r") < 0 {
-			strings.write_string(b, arg)
-			return
-		}
-		strings.write_byte(b, '"')
-		for ch in transmute([]u8)arg {
-			switch ch {
-			case '"', '\\':
-				strings.write_byte(b, '\\')
-			case '\n':
-				strings.write_string(b, `\n`)
-				continue
-			case '\r':
-				continue
-			}
-			strings.write_byte(b, ch)
-		}
-		strings.write_byte(b, '"')
+		plain := arg != "" && strings.index_any(arg, " \t\"\n\r") < 0
+		strings.write_string(b, arg if plain else quote_arg(arg))
 	}
 	b := strings.builder_make(context.temp_allocator)
 	write_word(&b, words[0])

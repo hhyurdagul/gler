@@ -117,8 +117,7 @@ run_next_line :: proc(r: ^Run) -> (string, bool) {
 @(private)
 nothing_to_do_notice :: proc() {
 	when SKALD_TOOLING {
-		program := "app"
-		if args := sys_args(); len(args) > 0 do program = args[0][strings.last_index_byte(args[0], '/') + 1:]
+		program := program_name()
 		fmt.eprintfln("skald: nothing to do: no window, no control socket and no commands (try `%s --headless` or `%s run FILE`)", program, program)
 	} else {
 		fmt.eprintln("skald: nothing to do: no window")

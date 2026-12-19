@@ -355,8 +355,10 @@ record_text :: proc(ui: ^UI, text: string) {
 	}
 }
 
-// One command argument, always quoted (keys and typed text may hold spaces,
-// quotes, backslashes, tabs or newlines).
+// One command argument, always quoted, as `split_words` reads it back (keys
+// and typed text may hold spaces, quotes, backslashes, tabs or newlines). A
+// command is one line: a carriage return (a CR LF line break) is dropped.
+// Recordings and `ctl` (command_line) write arguments with it.
 @(private)
 quote_arg :: proc(s: string) -> string {
 	b := strings.builder_make(context.temp_allocator)
@@ -369,6 +371,8 @@ quote_arg :: proc(s: string) -> string {
 			continue
 		case '\t':
 			strings.write_string(&b, `\t`)
+			continue
+		case '\r':
 			continue
 		}
 		strings.write_byte(&b, ch)

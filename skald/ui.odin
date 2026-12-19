@@ -359,6 +359,10 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	return ui, "", 0
 }
 
+// Frees the UI: its window, control socket, threads and nodes. Under
+// `APP run FILE` (Skald's command line, not `ignore_args`) it then ends the
+// process with status 1 when a command failed: that mode's result, as `ctl`
+// and `--help` end in `create`. Nothing else exits.
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
 	watcher_stop(ui) // it wakes the window (window_wake): gone before it is

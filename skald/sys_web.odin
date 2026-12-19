@@ -74,6 +74,12 @@ sys_args :: proc() -> []string {
 	return nil
 }
 
+// The program's name: a page has no arguments to take it from.
+@(private)
+program_name :: proc() -> string {
+	return "app"
+}
+
 @(private)
 sys_stat :: proc(path: string) -> (modified: time.Time, size: i64, ok: bool) {
 	return
