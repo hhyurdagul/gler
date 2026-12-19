@@ -28,14 +28,26 @@ titlebar_build :: proc(ui: ^UI) {
 	title := ui.config.title if ui.config.title != "" else "Skald"
 	// The buttons show glyphs; assistive technology reads what they do.
 	bar := [?]Desc {
-		text(title, id = "window-title"),
-		button("\u2212", Window_Button.Minimize, id = "window-minimize", label = "Minimize"),
-		button("\u25a1", Window_Button.Maximize, id = "window-maximize", label = "Maximize"),
-		button("\u00d7", Window_Button.Close, id = "window-close", label = "Close"),
+		text(title),
+		button("\u2212", Window_Button.Minimize, label = "Minimize"),
+		button("\u25a1", Window_Button.Maximize, label = "Maximize"),
+		button("\u00d7", Window_Button.Close, label = "Close"),
 	}
+	ids := [?]string{"window-title", "window-minimize", "window-maximize", "window-close"}
 	// A window of fixed size cannot be maximized: no button for it.
-	if ui.config.fixed_size do bar[2] = bar[3]
-	ui.titlebar = build(ui, ui.root, row(id = "titlebar", children = bar[:3] if ui.config.fixed_size else bar[:]))
+	if ui.config.fixed_size {
+		bar[2] = bar[3]
+		ids[2] = ids[3]
+	}
+	// The ids are reserved (reserved_id): build refuses them, so they are
+	// given once the bar is built.
+	ui.titlebar = build(ui, ui.root, row(children = bar[:3] if ui.config.fixed_size else bar[:]))
+	set_node_id(ui, ui.titlebar, "titlebar")
+	k := 0
+	for c := ui.nodes[ui.titlebar].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		set_node_id(ui, c, ids[k])
+		k += 1
+	}
 }
 
 // Node `i` is the bar or inside it.

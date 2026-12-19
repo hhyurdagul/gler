@@ -817,6 +817,23 @@ valid_id :: proc(id: string) -> bool {
 	return true
 }
 
+// Ids Skald gives the window's title bar and its parts (titlebar.odin):
+// an app's node with one would be styled as the bar and clicked as its
+// buttons (`click #window-close`).
+@(private)
+reserved_id :: proc(id: string) -> bool {
+	return id == "titlebar" || strings.has_prefix(id, "window-")
+}
+
+// Gives node `i`, which has none, the id `id`.
+@(private)
+set_node_id :: proc(ui: ^UI, i: u32, id: string) {
+	if _, exists := ui.ids[id]; exists do fmt.panicf("skald: duplicate node id %q", id)
+	if !valid_id(id) do fmt.panicf("skald: node id %q: use letters, digits, '-' and '_' (an id is matched as #id by CSS selectors and starts node keys such as #id/button[0])", id)
+	ui.nodes[i].id = clone(id, ui.allocator)
+	ui.ids[ui.nodes[i].id] = i
+}
+
 // Builds `desc` for the app (mount, add, insert_*): the node goes before
 // `before` (0: last), and `labelled_by` ids are resolved once the whole
 // subtree is built, so a control can name a label built after it.
@@ -848,10 +865,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	}
 	i := alloc_node(ui, desc.kind)
 	if desc.id != "" {
-		if _, exists := ui.ids[desc.id]; exists do fmt.panicf("skald: duplicate node id %q", desc.id)
-		if !valid_id(desc.id) do fmt.panicf("skald: node id %q: use letters, digits, '-' and '_' (an id is matched as #id by CSS selectors and starts node keys such as #id/button[0])", desc.id)
-		ui.nodes[i].id = clone(desc.id, ui.allocator)
-		ui.ids[ui.nodes[i].id] = i
+		if reserved_id(desc.id) do fmt.panicf("skald: node id %q is the window's (its title bar is #titlebar and its parts #window-*): pick another", desc.id)
+		set_node_id(ui, i, desc.id)
 	}
 	if desc.class != "" {
 		fields := strings.fields(desc.class, context.temp_allocator)

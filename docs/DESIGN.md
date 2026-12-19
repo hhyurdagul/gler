@@ -340,7 +340,9 @@ been run.
   the Desc is mounted. An `id` is unique in the UI and made of CSS name
   characters (letters, digits, `-`, `_`, non-ASCII), so `#id` selects it
   and node keys (`#id/button[0]`) stay unambiguous; another id panics, as a
-  duplicate does. Constructors of one kind take the same
+  duplicate does, and so do the window's own ids, `titlebar` and any
+  starting with `window-` (its title bar's parts), in every app, with a
+  window or not. Constructors of one kind take the same
   trailing parameters in the same order (`id`, `class`, `disabled`,
   `tooltip`, `label`, `labelled_by`, `ref`, where they apply); the ones
   that report an action take the content first and the enum value second

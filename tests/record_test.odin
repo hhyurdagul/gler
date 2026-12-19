@@ -273,13 +273,14 @@ slice_equal :: proc(a, b: []int) -> bool {
 // A recording made in a window with Skald's title bar replays in `APP run`,
 // which has none: keys of nodes without ids leave the bar out, points and
 // the size are the app's (the bar's height off), presses on the bar are not
-// recorded. (The bar is made by hand here: tests open no window.)
+// recorded. (The bar is made by hand here, under ids of its own, since the
+// window's are reserved: tests open no window.)
 @(test)
 recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
 	path := fmt.tprintf("/tmp/skald-record-bar-%d.txt", posix.getpid())
 	defer os.remove(path)
 	CSS :: `
-#titlebar { height: 30px; flex-shrink: 0 }
+#bar { height: 30px; flex-shrink: 0 }
 #app { flex: 1; padding: 8px; gap: 8px; align-items: flex-start }
 #list { height: 60px; width: 150px; overflow: auto; flex-shrink: 0 }
 .item { height: 30px; flex-shrink: 0 }
@@ -292,14 +293,14 @@ recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
 	}
 	ui := sk.create({size = {300, 230}, quiet = true, ignore_args = true, no_window = true})
 	sk.add_stylesheet(ui, "app.css", CSS)
-	bar := sk.mount(ui, sk.row(id = "titlebar", children = {sk.button("x", Msg.Dec, id = "window-close")}))
+	bar := sk.mount(ui, sk.row(id = "bar", children = {sk.button("x", Msg.Dec, id = "bar-close")}))
 	ui.titlebar = bar.index
 	app(ui)
 	sk.update(ui)
 	testing.expect_value(t, sk.start_recording(ui, path), "")
 	go := sk.children(ui, sk.children(ui, sk.find(ui, "app"))[0])[0]
 	sk.click(ui, go)
-	sk.click(ui, sk.find(ui, "window-close")) // chrome: not recorded
+	sk.click(ui, sk.find(ui, "bar-close")) // chrome: not recorded
 	l := sk.rect(ui, sk.find(ui, "list"))
 	sk.pointer_wheel(ui, {l.x + 10, l.y + 10}, {0, 40})
 	scrolled := sk.scroll_offset(ui, sk.find(ui, "list"))
@@ -311,7 +312,7 @@ recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
 	text := string(data)
 	testing.expectf(t, strings.contains(text, "size 300 200\n"), "%s", text)
 	testing.expectf(t, strings.contains(text, `click "#app/row[0]/button[0]"`), "%s", text)
-	testing.expectf(t, !strings.contains(text, "window-close"), "%s", text)
+	testing.expectf(t, !strings.contains(text, "bar-close"), "%s", text)
 
 	replay := sk.create({size = {300, 230}, quiet = true, ignore_args = true, no_window = true, commands = text, commands_name = "replay.txt"})
 	defer sk.destroy(replay)
