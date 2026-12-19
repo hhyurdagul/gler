@@ -804,15 +804,12 @@ resolve :: proc(l: Length, ref: f32) -> (f32, bool) {
 // incremental layout a node nothing reached keeps the last layout's sizes.
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
-	if !ui.lay_all && !lay_measures(ui, i, axis) {
-		if axis == 0 do lay_reset_edges(ui, i)
-		return ui.nodes[i].fit[axis]
-	}
+	if axis == 0 do lay_reset_edges(ui, i)
+	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
 	if i != ui.vertical_inner && is_ortho_root(ui, i) {
 		ui.lay_ortho = true
 		return measure_vertical(ui, i, axis)
 	}
-	if axis == 0 do lay_reset_edges(ui, i)
 	s := &ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {

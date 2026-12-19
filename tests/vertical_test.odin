@@ -216,6 +216,28 @@ vertical_box_keeps_its_percent_padding :: proc(t: ^testing.T) {
 	testing.expect_value(t, a.y - pa.y, 40)
 }
 
+// A vertical box sizes alike in every layout: the room it fits its inline
+// size in leaves its percentage margins out (as intrinsic sizes do), rather
+// than taking them as the layout before resolved them.
+@(test)
+vertical_box_sizes_alike_in_every_layout :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { width: 400px; height: 300px; align-items: start; font-size: 15px; line-height: 20px }
+#v { writing-mode: vertical-rl; margin-top: 40% }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "v", children = {sk.text("Some words that wrap into a few vertical lines here")}),
+		sk.text("a", id = "other"),
+	}))
+	sk.update(ui)
+	first := sk.rect(ui, sk.find(ui, "v"))
+	testing.expect_value(t, first.y, 160)
+	sk.set_text(ui, sk.find(ui, "other"), "b") // lays the tree out again
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "v")), first)
+}
+
 // A text shadow's offset is the window's in every vertical mode: a shadow
 // 12px to the left of vertical-lr text lands there.
 @(test)

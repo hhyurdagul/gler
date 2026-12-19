@@ -164,7 +164,9 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 // definite height; else (`room`) its containing block's definite height, or
 // the window's, less its margins and insets there (it takes its
 // fit-content size in that room, within its min- and max-height: the
-// percentages of `ref`).
+// percentages of `ref`). Its margins are their px parts here: measure left
+// their percentages out, as of every box it sizes (its parent resolves
+// them later), so the size does not hang on the layout before.
 @(private)
 inline_space :: proc(ui: ^UI, r: u32) -> (room, size, ref: f32, definite: bool) {
 	s := &ui.nodes[r].style
