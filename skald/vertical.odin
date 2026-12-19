@@ -142,7 +142,7 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 	s := &ui.nodes[i].style
 	cb, has_cb := cb_height(ui, i)
 	ref: f32 = cb if has_cb else -1
-	h, ok = box_size(ui, i, size_prop(ui, i, 1), 1, ref)
+	h, ok = definite_size(ui, i, 1, ref)
 	if !ok && has_cb {
 		mb, ma := margins(ui, i, 1)
 		if out_of_flow(s) {
@@ -152,23 +152,21 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
 		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
 			ps := &ui.nodes[p].style
-			align := s.align_self if s.align_self != .Auto else ps.align_items
-			auto_top, auto_bottom := margin_autos(ui, i, 1)
-			if main_axis(ps) == 0 && !wraps(ps) && align == .Stretch && !auto_top && !auto_bottom do h, ok = cb - mb - ma, true
+			if main_axis(ps) == 0 && !wraps(ps) && stretches(ui, i, 1) do h, ok = cb - mb - ma, true
 		}
 	}
 	if !ok do return
-	if v, has := box_size(ui, i, max_prop(ui, i, 1), 1, ref); has do h = min(h, v)
-	if v, has := box_size(ui, i, min_prop(ui, i, 1), 1, ref); has do h = max(h, v)
-	return max(h, edge_sum(ui, i).y), true
+	return clamp_size(ui, i, 1, ref, h), true
 }
 
-// The inline size (physical height) orthogonal root `r` is laid out at to
+// The inline space (physical height) orthogonal root `r` is laid out in to
 // size it, before its parent sets its box (CSS orthogonal flows): its
-// definite height; else fit-content within its containing block's definite
-// height, or the window's; within its min- and max-height.
+// definite height; else (`room`) its containing block's definite height, or
+// the window's, less its margins and insets there (it takes its
+// fit-content size in that room, within its min- and max-height: the
+// percentages of `ref`).
 @(private)
-inline_space :: proc(ui: ^UI, r: u32) -> (room, size, lo, hi: f32, definite: bool) {
+inline_space :: proc(ui: ^UI, r: u32) -> (room, size, ref: f32, definite: bool) {
 	s := &ui.nodes[r].style
 	size, definite = definite_height(ui, r)
 	cb, has_cb := cb_height(ui, r)
@@ -180,10 +178,7 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, size, lo, hi: f32, definite: boo
 		if top, ok := resolve(inset_b, cb); ok do room -= top
 		if bottom, ok := resolve(inset_a, cb); ok do room -= bottom
 	}
-	ref: f32 = cb if has_cb else -1
-	lo, hi = 0, max(f32)
-	if v, ok := box_size(ui, r, min_prop(ui, r, 1), 1, ref); ok do lo = v
-	if v, ok := box_size(ui, r, max_prop(ui, r, 1), 1, ref); ok do hi = v
+	ref = cb if has_cb else -1
 	return
 }
 
@@ -194,9 +189,9 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, size, lo, hi: f32, definite: boo
 layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	p := ui.nodes[r].rect
 	m := ui.nodes[r].style.writing_mode
-	room, size, lo, hi: f32
+	room, size, ref: f32
 	definite: bool
-	if !final do room, size, lo, hi, definite = inline_space(ui, r)
+	if !final do room, size, ref, definite = inline_space(ui, r)
 	// Its own paddings and margins as its parent resolved them (percentages
 	// of the parent's width): measure resets the percentages.
 	edges := ui.nodes[r].edges
@@ -208,8 +203,7 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	if final {
 		n.edges = edges
 	} else {
-		inline = size if definite else min(n.fit[0], max(n.content_fit[0], room)) // fit-content
-		inline = max(min(inline, hi), lo, edge_sum(ui, r).x)
+		inline = clamp_size(ui, r, 0, ref, size if definite else fit_content(ui, r, 0, room))
 	}
 	n.rect = {0, 0, inline, p.w}
 	arrange(ui, r, 0)

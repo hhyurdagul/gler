@@ -154,9 +154,7 @@ dismiss_top_modal :: proc(ui: ^UI) -> bool {
 place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	avail := layout_window(ui)[axis]
 	size := ui.nodes[i].fit[axis]
-	if v, ok := box_size(ui, i, size_prop(ui, i, axis), axis, avail); ok do size = v
-	if v, ok := box_size(ui, i, max_prop(ui, i, axis), axis, avail); ok do size = min(size, v)
-	if v, ok := box_size(ui, i, min_prop(ui, i, axis), axis, avail); ok do size = max(size, v)
-	size = max(min(size, avail), edge_sum(ui, i)[axis])
+	if v, ok := definite_size(ui, i, axis, avail); ok do size = v
+	size = max(min(clamp_size(ui, i, axis, avail, size), avail), edge_sum(ui, i)[axis])
 	set_span(&ui.nodes[i].rect, axis, (avail - size) / 2, size)
 }

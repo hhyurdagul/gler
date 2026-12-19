@@ -1091,15 +1091,10 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 	room := avail
 	fill := false
 	if room < 0 {
-		size, has_size := box_size(ui, i, size_prop(ui, i, axis), axis, -1)
-		limit, has_limit := box_size(ui, i, max_prop(ui, i, axis), axis, -1)
-		least, has_least := box_size(ui, i, min_prop(ui, i, axis), axis, -1)
-		switch {
-		case has_size:  room = max(0, size - edge_sum(ui, i)[axis])
-		case has_limit: room = max(0, limit - edge_sum(ui, i)[axis])
-		case has_least: room, fill = max(0, least - edge_sum(ui, i)[axis]), true
-		case:           return 1
-		}
+		from: Size_From
+		room, from = own_content_size(ui, i, axis)
+		if from == .None do return 1
+		fill = from == .Min
 	}
 	gap := s.gap[1] if axis == 0 else s.gap[0]
 	fixed_size :: proc(tr: Grid_Track, ref: f32) -> f32 {
@@ -1650,35 +1645,8 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	left := avail - used
 	vn := 0 // tracks that take space: auto-fit's collapsed ones do not
 	for c in collapsed do if !c do vn += 1
-	// Content distribution.
-	start, between: f32 = 0, gap
-	dist: Align_Content
-	if axis == 0 {
-		switch s.justify {
-		case .Normal, .Stretch, .Start: dist = .Start
-		case .Center:                   dist = .Center
-		case .End:                      dist = .End
-		case .Space_Between:            dist = .Space_Between
-		case .Space_Around:             dist = .Space_Around
-		case .Space_Evenly:             dist = .Space_Evenly
-		}
-	} else {
-		dist = s.align_content
-	}
-	switch dist {
-	case .Stretch, .Start:
-	case .Center: start = left / 2
-	case .End:    start = left
-	case .Space_Between:
-		if vn > 1 && left > 0 do between += left / f32(vn - 1)
-	case .Space_Around:
-		if left > 0 && vn > 0 {
-			start = left / f32(vn) / 2
-			between += left / f32(vn)
-		}
-	case .Space_Evenly:
-		if left > 0 do start, between = left / f32(vn + 1), gap + left / f32(vn + 1)
-	}
+	// Content distribution (auto tracks were stretched by size_tracks).
+	start, between := distribute(justify_distribution(s.justify) if axis == 0 else s.align_content, left, vn, gap)
 	// Track starts; a collapsed track takes no gap.
 	pos := make([]f32, n, context.temp_allocator)
 	p := origin + start

@@ -303,18 +303,10 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	end, has_end := resolve(inset_a, cb_size)
 	mb, ma := margins(ui, i, axis)
 
-	size: f32
-	if v, ok := box_size(ui, i, size_prop(ui, i, axis), axis, cb_size); ok {
-		size = v
-	} else if has_start && has_end {
-		size = cb_size - start - end - mb - ma
-	} else {
-		room := cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
-		size = min(ui.nodes[i].fit[axis], max(ui.nodes[i].content_fit[axis], room))
-	}
-	if v, ok := box_size(ui, i, max_prop(ui, i, axis), axis, cb_size); ok do size = min(size, v)
-	if v, ok := box_size(ui, i, min_prop(ui, i, axis), axis, cb_size); ok do size = max(size, v)
-	size = max(size, edge_sum(ui, i)[axis])
+	// Between both insets it stretches; else it takes its fit-content size.
+	stretch := has_start && has_end
+	room := cb_size - start - end - mb - ma if stretch else cb_size - mb - ma - (start if has_start else 0) - (end if has_end else 0)
+	size := used_size(ui, i, axis, room, cb_size, stretch)
 
 	pos: f32
 	switch {

@@ -573,6 +573,124 @@ box_size :: proc(ui: ^UI, i: u32, l: Length, axis: int, ref: f32) -> (f32, bool)
 	return v, ok
 }
 
+// Node `i`'s width or height along `axis` as a border box, when definite
+// (percentages of `ref`; -1: unknown).
+@(private)
+definite_size :: #force_inline proc(ui: ^UI, i: u32, axis: int, ref: f32) -> (f32, bool) {
+	return box_size(ui, i, size_prop(ui, i, axis), axis, ref)
+}
+
+// Border-box `size` within node `i`'s min- and max- size along `axis`
+// (percentages of `ref`), and no smaller than its padding and border.
+@(private)
+clamp_size :: proc(ui: ^UI, i: u32, axis: int, ref, size: f32) -> f32 {
+	size := size
+	if v, ok := box_size(ui, i, max_prop(ui, i, axis), axis, ref); ok do size = min(size, v)
+	if v, ok := box_size(ui, i, min_prop(ui, i, axis), axis, ref); ok do size = max(size, v)
+	return max(size, edge_sum(ui, i)[axis])
+}
+
+// Node `i`'s fit-content size along `axis` in `room`: its preferred size,
+// but no more than the room, down to its minimum (so wrapping text wraps
+// instead of overflowing).
+@(private)
+fit_content :: #force_inline proc(ui: ^UI, i: u32, axis: int, room: f32) -> f32 {
+	return min(ui.nodes[i].fit[axis], max(ui.nodes[i].content_fit[axis], room))
+}
+
+// Node `i`'s size along `axis` in `room`: its definite size, else the room
+// when it `stretch`es, else its fit-content size; within its min- and max-
+// size (percentages of `ref`).
+@(private)
+used_size :: proc(ui: ^UI, i: u32, axis: int, room, ref: f32, stretch: bool) -> f32 {
+	if v, ok := definite_size(ui, i, axis, ref); ok do return clamp_size(ui, i, axis, ref, v)
+	return clamp_size(ui, i, axis, ref, room if stretch else fit_content(ui, i, axis, room))
+}
+
+// Where node `i`'s content size along `axis` comes from when its own style
+// gives it one (own_content_size).
+@(private)
+Size_From :: enum u8 {
+	None,
+	Size, // its width or height
+	Max,  // its max-width or max-height
+	Min,  // its min-width or min-height
+}
+
+// Node `i`'s content size along `axis` from its own style alone (no
+// percentage basis): its definite size, else its maximum, else its minimum.
+@(private)
+own_content_size :: proc(ui: ^UI, i: u32, axis: int) -> (f32, Size_From) {
+	from := Size_From.Size
+	v, ok := definite_size(ui, i, axis, -1)
+	if !ok {
+		v, ok = box_size(ui, i, max_prop(ui, i, axis), axis, -1)
+		from = .Max
+	}
+	if !ok {
+		v, ok = box_size(ui, i, min_prop(ui, i, axis), axis, -1)
+		from = .Min
+	}
+	if !ok do return 0, .None
+	return max(0, v - edge_sum(ui, i)[axis]), from
+}
+
+// Whether item `i` stretches along `axis` across its line or area:
+// align-self (else its container's align-items) stretch, and no auto margin
+// on that axis.
+@(private)
+stretches :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	s, ps := &ui.nodes[i].style, &ui.nodes[ui.nodes[i].parent].style
+	align := s.align_self if s.align_self != .Auto else ps.align_items
+	before, after := margin_autos(ui, i, axis)
+	return align == .Stretch && !before && !after
+}
+
+// Content distribution (justify-content, align-content) of `free` space
+// over `n` items, lines or tracks `gap` apart: where the first starts and
+// how far each is from the next. Stretch starts at the start (its caller
+// grows what it stretches).
+@(private)
+distribute :: proc(d: Align_Content, free: f32, n: int, gap: f32) -> (start, between: f32) {
+	between = gap
+	switch d {
+	case .Stretch, .Start:
+	case .Center:
+		start = free / 2
+	case .End:
+		start = free
+	case .Space_Between:
+		if n > 1 && free > 0 do between += free / f32(n - 1)
+	case .Space_Around:
+		if free > 0 && n > 0 {
+			start = free / f32(n) / 2
+			between += free / f32(n)
+		}
+	case .Space_Evenly:
+		if free > 0 {
+			start = free / f32(n + 1)
+			between += free / f32(n + 1)
+		}
+	}
+	return
+}
+
+// justify-content as a content distribution (normal and stretch start, as
+// in a flex container; a grid stretches its auto tracks apart:
+// stretches_tracks).
+@(private)
+justify_distribution :: proc(j: Justify) -> Align_Content {
+	switch j {
+	case .Normal, .Start, .Stretch: return .Start
+	case .Center:                   return .Center
+	case .End:                      return .End
+	case .Space_Between:            return .Space_Between
+	case .Space_Around:             return .Space_Around
+	case .Space_Evenly:             return .Space_Evenly
+	}
+	return .Start
+}
+
 // Node `i`'s paddings and margins as measure wants them: percentages left
 // out (its parent's arrange resolves them).
 @(private)
@@ -752,7 +870,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	edges := edge_sum(ui, i)[axis]
 	size := content + edges
 	ui.nodes[i].content_fit[axis] = min_content + edges
-	if v, ok := box_size(ui, i, size_prop(ui, i, axis), axis, -1); ok {
+	if v, ok := definite_size(ui, i, axis, -1); ok {
 		size = max(v, edges)
 	} else if aspect_of(ui, i) > 0 && ui.nodes[i].kind != .Image {
 		// The size the ratio gives from the other axis; visible content can
@@ -797,15 +915,12 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	if axis == 1 do return ui.nodes[i].rect.w, true
 	s := &ui.nodes[i].style
-	if h, ok := box_size(ui, i, size_prop(ui, i, 1), 1, -1); ok do return h, true
+	if h, ok := definite_size(ui, i, 1, -1); ok do return h, true
 	p := ui.nodes[i].parent
 	if p == 0 || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
 	ps := &ui.nodes[p].style
-	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) do return 0, false
-	align := s.align_self if s.align_self != .Auto else ps.align_items
-	top, bottom := margin_autos(ui, i, 1)
-	if align != .Stretch || top || bottom do return 0, false
-	ph, ok := box_size(ui, p, size_prop(ui, p, 1), 1, -1)
+	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) || !stretches(ui, i, 1) do return 0, false
+	ph, ok := definite_size(ui, p, 1, -1)
 	if !ok do return 0, false
 	b, a := margins(ui, i, 1)
 	return max(0, ph - edge_sum(ui, p)[1] - b - a), true
@@ -835,11 +950,8 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 		return true
 	}
 	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false
-	ps := &ui.nodes[p].style
-	if !is_grid(ui, p) && main_axis(ps) == 1 do return .Height_Definite in ui.nodes[p].bits
-	align := s.align_self if s.align_self != .Auto else ps.align_items
-	top, bottom := margin_autos(ui, i, 1)
-	return align == .Stretch && !top && !bottom
+	if !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == 1 do return .Height_Definite in ui.nodes[p].bits
+	return stretches(ui, i, 1)
 }
 
 // What child `c` adds to its container's minimum along `axis` (without
@@ -854,7 +966,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool) {
 	size := ui.nodes[c].fit[axis]
 	out = min(ui.nodes[c].content_fit[axis], size)
-	_, definite := box_size(ui, c, size_prop(ui, c, axis), axis, -1)
+	_, definite := definite_size(ui, c, axis, -1)
 	if !definite && aspect_of(ui, c) > 0 && ui.nodes[c].kind != .Image {
 		_, definite = ratio_basis(ui, c, axis)
 	}
@@ -1132,7 +1244,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		it.before, it.after = margins(ui, c, axis)
 		it.auto_before, it.auto_after = margin_autos(ui, c, axis)
 
-		explicit, has_explicit := box_size(ui, c, size_prop(ui, c, axis), axis, avail)
+		explicit, has_explicit := definite_size(ui, c, axis, avail)
 		if b, ok := box_size(ui, c, cs.flex_basis, axis, avail); ok {
 			it.base = b
 		} else if has_explicit {
@@ -1201,26 +1313,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 		}
 		left = 0
 	}
-	start, between: f32 = 0, gap
-	switch s.justify {
-	case .Normal, .Start, .Stretch:
-	case .End:
-		start = left
-	case .Center:
-		start = left / 2
-	case .Space_Between:
-		if n > 1 && left > 0 do between += left / f32(n - 1)
-	case .Space_Around:
-		if left > 0 && n > 0 {
-			start = left / f32(n) / 2
-			between += left / f32(n)
-		}
-	case .Space_Evenly:
-		if left > 0 {
-			start = left / f32(n + 1)
-			between += left / f32(n + 1)
-		}
-	}
+	start, between := distribute(justify_distribution(s.justify), left, n, gap)
 
 	pos := origin + start
 	for it in items {
@@ -1257,10 +1350,8 @@ place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f
 }
 
 // Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`;
-// percentage sizes are of `ref`.
-// Items that are not stretched get their fit-content size: the preferred
-// size, but no more than the space (down to their minimum), so wrapping
-// text wraps instead of overflowing.
+// percentage sizes are of `ref`. Items that are not stretched get their
+// fit-content size (used_size).
 @(private)
 place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32) {
 	b, a := margins(ui, c, axis)
@@ -1271,17 +1362,7 @@ place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align
 	auto_b, auto_a := margin_autos(ui, c, axis)
 	if auto_b || auto_a do align = .Center if auto_b && auto_a else .End if auto_b else .Start
 
-	size: f32
-	if v, ok := box_size(ui, c, size_prop(ui, c, axis), axis, ref); ok {
-		size = v
-	} else if align == .Stretch {
-		size = room
-	} else {
-		size = min(ui.nodes[c].fit[axis], max(ui.nodes[c].content_fit[axis], room))
-	}
-	if v, ok := box_size(ui, c, max_prop(ui, c, axis), axis, ref); ok do size = min(size, v)
-	if v, ok := box_size(ui, c, min_prop(ui, c, axis), axis, ref); ok do size = max(size, v)
-	size = max(size, edge_sum(ui, c)[axis])
+	size := used_size(ui, c, axis, room, ref, align == .Stretch)
 
 	pos: f32
 	switch align {

@@ -47,9 +47,8 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 @(private)
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
-	avail, definite := box_size(ui, i, size_prop(ui, i, 1), 1, -1)
-	if !definite do avail, definite = box_size(ui, i, max_prop(ui, i, 1), 1, -1)
-	if definite do avail = max(0, avail - edge_sum(ui, i)[1])
+	avail, from := own_content_size(ui, i, 1)
+	definite := from == .Size || from == .Max
 	widths := make([dynamic]f32, context.temp_allocator)
 	line: u16 = 0
 	used: f32 = 0
@@ -171,28 +170,8 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	total := gap * f32(n - 1)
 	for sz in sizes do total += sz
 	free := avail - total
-	start, between: f32 = 0, gap
-	switch s.align_content {
-	case .Stretch:
-		if free > 0 do for &sz in sizes do sz += free / f32(n)
-	case .Start:
-	case .Center:
-		start = free / 2
-	case .End:
-		start = free
-	case .Space_Between:
-		if n > 1 && free > 0 do between += free / f32(n - 1)
-	case .Space_Around:
-		if free > 0 {
-			start = free / f32(n) / 2
-			between += free / f32(n)
-		}
-	case .Space_Evenly:
-		if free > 0 {
-			start = free / f32(n + 1)
-			between += free / f32(n + 1)
-		}
-	}
+	if s.align_content == .Stretch && free > 0 do for &sz in sizes do sz += free / f32(n)
+	start, between := distribute(s.align_content, free, n, gap)
 	pos := make([]f32, n, context.temp_allocator)
 	p := origin + start
 	for k in 0 ..< n {
