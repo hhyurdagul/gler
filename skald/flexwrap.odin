@@ -44,7 +44,7 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 // height, from their heights at their preferred widths (measured here, at
 // measure time, so the width pass knows the lines). Returns the lines'
 // total width and the widest item (the minimum).
-@(private)
+@(private, optimization_mode = "favor_size")
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
 	avail, from := own_content_size(lay_box(ui, i), 1)

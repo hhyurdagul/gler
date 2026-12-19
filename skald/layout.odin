@@ -674,10 +674,10 @@ own_content_size :: proc(b: Lay_Box, axis: int) -> (f32, Size_From) {
 // align-self (else its container's align-items) stretch, and no auto margin
 // on that axis.
 @(private)
-stretches :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
-	s, ps := &ui.nodes[i].style, &ui.nodes[ui.nodes[i].parent].style
+stretches :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int) -> bool {
+	s, ps := b.s, &ui.nodes[ui.nodes[i].parent].style
 	align := s.align_self if s.align_self != .Auto else ps.align_items
-	before, after := margin_autos(lay_box(ui, i), axis)
+	before, after := margin_autos(b, axis)
 	return align == .Stretch && !before && !after
 }
 
@@ -924,7 +924,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 // The other axis' border-box size an aspect ratio works from: a definite
 // height (its own, or a row's definite height it stretches to) for the
 // width; the width layout gave it for the height.
-@(private)
+@(private, optimization_mode = "favor_size")
 ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	if axis == 1 do return ui.nodes[i].rect.w, true
 	s := &ui.nodes[i].style
@@ -933,7 +933,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	p := ui.nodes[i].parent
 	if p == 0 || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
 	ps := &ui.nodes[p].style
-	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) || !stretches(ui, i, 1) do return 0, false
+	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) || !stretches(ui, i, b, 1) do return 0, false
 	pb := lay_box(ui, p)
 	ph, ok := definite_size(pb, 1, -1)
 	if !ok do return 0, false
@@ -967,7 +967,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	}
 	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false
 	if !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == 1 do return .Height_Definite in ui.nodes[p].bits
-	return stretches(ui, i, 1)
+	return stretches(ui, i, b, 1)
 }
 
 // What child `c` adds to its container's minimum along `axis` (without
@@ -1229,7 +1229,7 @@ has_pct_edges :: #force_inline proc(s: ^Style) -> bool {
 
 // Mirrors node `i`'s in-flow children horizontally within its content box
 // (`origin`, `avail` px wide): right-to-left placement.
-@(private)
+@(private, optimization_mode = "favor_size")
 mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		n := &ui.nodes[c]

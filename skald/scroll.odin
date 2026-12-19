@@ -411,7 +411,7 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 
 // Whether the open dropdown's popup, the shown tooltip or an open popover
 // sits somewhere other than where its anchor, as scrolled now, puts it.
-@(private)
+@(private, optimization_mode = "favor_size")
 overlays_stale :: proc(ui: ^UI) -> bool {
 	off :: proc(ui: ^UI, n: u32, axis: int, pos, size: f32) -> bool {
 		p, s := axis_span(ui.nodes[n].rect, axis)

@@ -124,7 +124,7 @@ layout_window :: proc(ui: ^UI) -> [2]f32 {
 // The height of node `i`'s containing block (its parent's content box; an
 // absolute or fixed box's containing block's padding box, the window's
 // for none) when known before layout (see definite_height).
-@(private)
+@(private, optimization_mode = "favor_size")
 cb_height :: proc(ui: ^UI, i: u32) -> (f32, bool) {
 	if out_of_flow(&ui.nodes[i].style) {
 		cb := containing_block(ui, i)
@@ -143,7 +143,7 @@ cb_height :: proc(ui: ^UI, i: u32) -> (f32, bool) {
 // the window's for the root; its height in px, or in % of a definite
 // containing block; stretched by a flex row of definite height, or between
 // top and bottom insets; within its min- and max-height.
-@(private)
+@(private, optimization_mode = "favor_size")
 definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 	if i == ui.root do return ui.size.y, true
 	s := &ui.nodes[i].style
@@ -160,7 +160,7 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
 		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
 			ps := &ui.nodes[p].style
-			if main_axis(ps) == 0 && !wraps(ps) && stretches(ui, i, 1) do h, ok = cb - mb - ma, true
+			if main_axis(ps) == 0 && !wraps(ps) && stretches(ui, i, b, 1) do h, ok = cb - mb - ma, true
 		}
 	}
 	if !ok do return

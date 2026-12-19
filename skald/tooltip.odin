@@ -153,7 +153,7 @@ place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 }
 
 // The tooltip `t`'s extent along `axis` for an owner at `anchor` (window px).
-@(private)
+@(private, optimization_mode = "favor_size")
 tooltip_span :: proc(ui: ^UI, t: u32, axis: int, anchor: Rect) -> (pos, size: f32) {
 	win := layout_window(ui)
 	size = ui.nodes[t].fit[axis]

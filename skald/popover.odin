@@ -441,7 +441,7 @@ popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 // window; on its side of the anchor (POPUP_GAP px away; at a point, right
 // at it), else on the other; across, at the anchor's start (a submenu's
 // first item level with its item), kept in the window.
-@(private = "file")
+@(private = "file", optimization_mode = "favor_size")
 popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos, size: f32) {
 	i := live(ui, p.node)
 	s := &ui.nodes[i].style
