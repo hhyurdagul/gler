@@ -1453,8 +1453,16 @@ paint through the background painter (luminance layers in a
 luminance-to-alpha group, `mask-composite` as groups blending with
 source-out, source-in or xor: `Blend_Mode.Mask_*`) and the clip shape
 paints white (a rounded `Draw_Rect`, or a `Draw_Polygon`: closed edges
-filled nonzero or even-odd, path data flattened at parse time; GPU kind
-11 reads its edges as float texels from the image atlas), intersected
+filled nonzero or even-odd; path data is parsed into lines, cubic curves
+and arcs (`Path_Seg`) and flattened where it is painted, by the device px
+it spans (the scale and the transform's larger stretch,
+`raster.affine_stretch`): each curve takes the lines that keep it within
+1/8 px (`PATH_TOLERANCE`; Wang's formula for a cubic, 2·acos(1 − tol/r)
+of turn a line for an arc), at least one and at most 256, so a small icon
+draws with few edges and a large or magnified shape stays round; both
+renderers fill the same edges. GPU kind
+11 reads its edges as float texels from the image atlas, rounded to 1/64 of
+a window px through the transform), intersected
 with the layers when both exist. When the group ends its content is
 filtered, multiplied by the mask's alpha (`raster.apply_mask`, kind 9
 pass 7), then composited: CSS's filter, clip, mask, opacity order. The

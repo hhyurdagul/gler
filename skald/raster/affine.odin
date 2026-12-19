@@ -65,3 +65,11 @@ affine_axis_aligned :: proc(m: Affine) -> bool {
 affine_scale :: proc(m: Affine) -> f32 {
 	return math.sqrt(abs(m.a * m.d - m.b * m.c))
 }
+
+// The most canvas px a local unit spans in any direction (the larger
+// singular value of `m`'s linear part).
+affine_stretch :: proc(m: Affine) -> f32 {
+	s := m.a * m.a + m.b * m.b + m.c * m.c + m.d * m.d
+	det := m.a * m.d - m.b * m.c
+	return math.sqrt(0.5 * (s + math.sqrt(max(s * s - 4 * det * det, 0))))
+}

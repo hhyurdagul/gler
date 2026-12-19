@@ -566,11 +566,12 @@ render_huge_glyph_tiles_are_cached :: proc(t: ^testing.T) {
 	testing.expect(t, !slice.equal(first.pixels, scrolled.pixels))
 }
 
-// A shape of more than 512 edges (40 cubic curves, 16 edges each) does not
-// fit one atlas row: it spans several, and draws like on the CPU.
+// A shape of more than 128 edges (40 wavy cubic curves, 8 edges each at
+// this size) does not fit one atlas row (512 texels, 4 to an edge): it
+// spans several, and draws like on the CPU.
 @(test)
 render_gpu_polygon_with_many_edges_matches_cpu :: proc(t: ^testing.T) {
-	path := strings.concatenate({"M0 0 ", strings.repeat("c 0.8 0 1.6 0 2.5 0 ", 40, context.temp_allocator), "L100 100 L0 100 Z"}, context.temp_allocator)
+	path := strings.concatenate({"M0 0 ", strings.repeat("c 0 8 2.5 8 2.5 0 ", 40, context.temp_allocator), "L100 100 L0 100 Z"}, context.temp_allocator)
 	css := strings.concatenate({`:root { background: #fff } #s { width: 100px; height: 100px; background: #f00; clip-path: path("`, path, `") }`}, context.temp_allocator)
 	ui := new_ui(css, {120, 120})
 	defer sk.destroy(ui)
@@ -581,6 +582,39 @@ render_gpu_polygon_with_many_edges_matches_cpu :: proc(t: ^testing.T) {
 	gpu, ok := gpu_matches_cpu(t, ui, tolerance = 3)
 	if !ok do return
 	testing.expect_value(t, raster.pixel(&gpu, 50, 50), [4]u8{255, 0, 0, 255})
+}
+
+// A path's curves are flattened by the size they show at: a circle drawn as
+// a path of two arcs 200px across, and one 40px across scaled up 5 times,
+// stay within an eighth of a px of the circle, so they cover as
+// `clip-path: circle()` beside them does (at most 0.125 of a px's
+// coverage, plus the two ramps' rounding). A turn of π/16 per line, at any
+// size, was 0.5 px off there (about 120 levels). The same on the GPU.
+@(test)
+render_paths_are_flattened_by_their_size :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+.b { position: absolute; width: 200px; height: 200px; background: #ff0000 }
+.s { position: absolute; width: 40px; height: 40px; background: #ff0000; transform: scale(5); transform-origin: 0 0 }
+#p { left: 0; top: 0; clip-path: path("M0 100 A100 100 0 0 1 200 100 A100 100 0 0 1 0 100 Z") }
+#c { left: 210px; top: 0; clip-path: circle(100px) }
+#ps { left: 0; top: 210px; clip-path: path("M0 20 A20 20 0 0 1 40 20 A20 20 0 0 1 0 20 Z") }
+#cs { left: 210px; top: 210px; clip-path: circle(20px) }
+`, {420, 420})
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "p", class = "b"), sk.col(id = "c", class = "b"), sk.col(id = "ps", class = "s"), sk.col(id = "cs", class = "s")}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	for top in ([]int{0, 210}) {
+		worst := 0
+		for y in top ..< top + 200 do for x in 0 ..< 200 {
+			a, b := raster.pixel(&cpu, x, y), raster.pixel(&cpu, x + 210, y)
+			worst = max(worst, abs(int(a[1]) - int(b[1])))
+		}
+		testing.expectf(t, worst <= 40, "the path at y %d differs from the circle by up to %d", top, worst)
+	}
+	gpu_matches_cpu(t, ui, tolerance = 3)
 }
 
 @(private = "file")

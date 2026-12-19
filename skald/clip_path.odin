@@ -34,8 +34,31 @@ Clip_Shape :: struct {
 	at:      [2]Bg_Offset, // circle and ellipse centers
 	evenodd: bool,
 	points:  [][2]Length, // polygon
-	edges:   [][4]f32, // path, flattened (px in the reference box)
+	path:    []Path_Seg, // path (px in the reference box), flattened at the size it is drawn at
 }
+
+// A segment of a path as parsed (parse_path): a line, a cubic curve
+// (quadratic ones raised to cubic) or an elliptical arc (by its center),
+// flattened into lines where it is drawn, by the size it shows at
+// (flatten_path). Each subpath ends with the line that closes it.
+Path_Seg :: struct {
+	kind: enum u8 {
+		Line,
+		Cubic,
+		Arc,
+	},
+	p:    [4][2]f32, // line: from, to; cubic: its points; arc: from, to, its center, its radii
+	arc:  [3]f32, // arc: its rotation, the angle it starts at and the angle it turns (radians)
+}
+
+// How far (device px) a flattened curve may stray from the curve: an arc
+// of radius r takes a line per 2·acos(1 − PATH_TOLERANCE / r) of turn, a
+// cubic the lines Wang's formula gives (its second differences); a curve
+// takes at most PATH_MAX_LINES.
+@(private)
+PATH_TOLERANCE :: 0.125
+@(private)
+PATH_MAX_LINES :: 256
 
 @(private)
 CLIP_BOX_OPTIONS := []Keyword_Option {
@@ -52,7 +75,7 @@ CLIP_BOX_OPTIONS := []Keyword_Option {
 clip_destroy :: proc(ui: ^UI) {
 	for sh in ui.clip_shapes {
 		delete(sh.points, ui.allocator)
-		delete(sh.edges, ui.allocator)
+		delete(sh.path, ui.allocator)
 	}
 	delete(ui.clip_shapes)
 }
@@ -91,7 +114,7 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 	}
 	owned := sh
 	owned.points = clone_slice(sh.points, ui.allocator)
-	owned.edges = clone_slice(sh.edges, ui.allocator)
+	owned.path = clone_slice(sh.path, ui.allocator)
 	if ui.clip_shapes == nil do ui.clip_shapes = make([dynamic]Clip_Shape, ui.allocator)
 	append(&ui.clip_shapes, owned)
 	list_note(&ui.pools.lists.clip, h, len(ui.clip_shapes) - 1, ui.allocator)
@@ -103,7 +126,7 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 same_clip_shape :: proc(a, b: Clip_Shape) -> bool {
 	return(
 		a.kind == b.kind && a.box == b.box && a.v == b.v && a.radius == b.radius && a.at == b.at && a.evenodd == b.evenodd &&
-		same_slice(a.points, b.points) && same_slice(a.edges, b.edges)
+		same_slice(a.points, b.points) && same_slice(a.path, b.path)
 	)
 }
 
@@ -207,9 +230,9 @@ parse_basic_shape :: proc(c: Component, sh: ^Clip_Shape) -> string {
 			items = items[1:]
 		}
 		if len(items) != 1 || len(items[0]) != 1 || items[0][0].tok.kind != .String do return "'path()' takes an optional fill rule and a string of path data"
-		edges, err := flatten_path(items[0][0].tok.text)
+		path, err := parse_path(items[0][0].tok.text)
 		if err != "" do return err
-		sh.edges = edges
+		sh.path = path
 	case:
 		return fmt.tprintf("unknown basic shape '%s()' (expected inset, rect, xywh, circle, ellipse, polygon or path)", fn)
 	}
@@ -229,11 +252,11 @@ split_commas :: proc(comps: []Component) -> [][]Component {
 	return out[:]
 }
 
-// SVG path data as the edges of its subpaths (each closed), curves and arcs
-// flattened (temp-allocated).
+// SVG path data as the segments of its subpaths, each closed
+// (temp-allocated).
 @(private)
-flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
-	out := make([dynamic][4]f32, context.temp_allocator)
+parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
+	out := make([dynamic]Path_Seg, context.temp_allocator)
 	i := 0
 	skip :: proc(d: string, i: ^int) {
 		for i^ < len(d) && (d[i^] == ' ' || d[i^] == ',' || d[i^] == '\t' || d[i^] == '\n' || d[i^] == '\r') do i^ += 1
@@ -272,13 +295,12 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 		}
 		return false, false
 	}
-	line :: proc(out: ^[dynamic][4]f32, a, b: [2]f32) {
-		if a != b do append(out, [4]f32{a.x, a.y, b.x, b.y})
+	line :: proc(out: ^[dynamic]Path_Seg, a, b: [2]f32) {
+		if a != b do append(out, Path_Seg{kind = .Line, p = {a, b, {}, {}}})
 	}
 	cur, start, ctrl: [2]f32
 	cmd: u8
 	last: u8 // the previous command, for S/T's reflected control point
-	CURVE_STEPS :: 16
 	for {
 		skip(d, &i)
 		if i >= len(d) do break
@@ -358,14 +380,7 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 				ctrl = q
 			}
 			if upper == 'C' || upper == 'S' do ctrl = p2
-			prev_pt := p0
-			for s in 1 ..= CURVE_STEPS {
-				t := f32(s) / CURVE_STEPS
-				u := 1 - t
-				p := u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3
-				line(&out, prev_pt, p)
-				prev_pt = p
-			}
+			append(&out, Path_Seg{kind = .Cubic, p = {p0, p1, p2, p3}})
 			cur = p3
 		case 'A':
 			v: [7]f32
@@ -393,13 +408,14 @@ flatten_path :: proc(d: string) -> (edges: [][4]f32, err: string) {
 	return out[:], ""
 }
 
-// An SVG elliptical arc from `a` to `b` as lines (the SVG implementation
-// notes' endpoint to center conversion).
+// An SVG elliptical arc from `a` to `b` as a segment by its center (the SVG
+// implementation notes' endpoint to center conversion), a line when a
+// radius is 0.
 @(private)
-arc :: proc(out: ^[dynamic][4]f32, a, b: [2]f32, rx_in, ry_in, rotation: f32, large, sweep: bool) {
+arc :: proc(out: ^[dynamic]Path_Seg, a, b: [2]f32, rx_in, ry_in, rotation: f32, large, sweep: bool) {
 	if a == b do return
 	if rx_in == 0 || ry_in == 0 {
-		append(out, [4]f32{a.x, a.y, b.x, b.y})
+		append(out, Path_Seg{kind = .Line, p = {a, b, {}, {}}})
 		return
 	}
 	// In f64: the squares and products of coordinates up to MAX_LENGTH
@@ -432,21 +448,74 @@ arc :: proc(out: ^[dynamic][4]f32, a, b: [2]f32, rx_in, ry_in, rotation: f32, la
 	dt := angle(u, w)
 	if !sweep && dt > 0 do dt -= 2 * math.PI
 	if sweep && dt < 0 do dt += 2 * math.PI
-	steps := max(4, int(math.ceil(abs(dt) / (math.PI / 16)))) // |dt| <= 2 pi
-	prev := a
-	for s in 1 ..= steps {
-		t := t0 + dt * f64(s) / f64(steps)
-		ex, ey := rx * math.cos(t), ry * math.sin(t)
-		p := [2]f32{f32(cs * ex - sn * ey + c.x), f32(sn * ex + cs * ey + c.y)} if s < steps else b
-		append(out, [4]f32{prev.x, prev.y, p.x, p.y})
-		prev = p
+	append(out, Path_Seg{kind = .Arc, p = {a, b, {f32(c.x), f32(c.y)}, {f32(rx), f32(ry)}}, arc = {f32(phi), f32(t0), f32(dt)}})
+}
+
+// The edges (x0, y0, x1, y1) of `path` moved by `at`, its curves as lines
+// straying at most `tol` from them (in the path's units: PATH_TOLERANCE
+// over the device px a unit spans where it is drawn), temp-allocated. The
+// same edges go to both renderers.
+@(private)
+flatten_path :: proc(path: []Path_Seg, at: [2]f32, tolerance: f32) -> [][4]f32 {
+	out := make([dynamic][4]f32, 0, len(path), context.temp_allocator)
+	line :: proc(out: ^[dynamic][4]f32, a, b: [2]f32) {
+		if a != b do append(out, [4]f32{a.x, a.y, b.x, b.y})
 	}
+	tol := tolerance if tolerance > 0 else PATH_TOLERANCE
+	for s in path {
+		a := s.p[0]
+		switch s.kind {
+		case .Line:
+			line(&out, a + at, s.p[1] + at)
+		case .Cubic:
+			// Wang's formula: n lines keep within tol of a cubic whose
+			// second differences are at most d long when n² >= 3d / (4 tol).
+			p0, p1, p2, p3 := s.p[0], s.p[1], s.p[2], s.p[3]
+			d1, d2 := p0 - 2 * p1 + p2, p1 - 2 * p2 + p3
+			d := math.sqrt(max(d1.x * d1.x + d1.y * d1.y, d2.x * d2.x + d2.y * d2.y))
+			n := lines_for(math.sqrt(0.75 * d / tol))
+			prev := p0
+			for k in 1 ..= n {
+				t := f32(k) / f32(n)
+				u := 1 - t
+				p := u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3 if k < n else p3
+				line(&out, prev + at, p + at)
+				prev = p
+			}
+		case .Arc:
+			// A chord of a turn of h strays r·(1 − cos(h / 2)) from a circle
+			// of radius r: the larger radius bounds an ellipse's.
+			b, c, rad := s.p[1], s.p[2], s.p[3]
+			r := max(rad.x, rad.y)
+			dt := f64(s.arc[2])
+			step := 2 * math.acos(f64(max(1 - tol / r, -1)))
+			n := lines_for(f32(abs(dt) / step) if step > 0 else 1)
+			cs, sn := math.cos(f64(s.arc[0])), math.sin(f64(s.arc[0]))
+			prev := a
+			for k in 1 ..= n {
+				t := f64(s.arc[1]) + dt * f64(k) / f64(n)
+				ex, ey := f64(rad.x) * math.cos(t), f64(rad.y) * math.sin(t)
+				p := [2]f32{f32(cs * ex - sn * ey + f64(c.x)), f32(sn * ex + cs * ey + f64(c.y))} if k < n else b
+				line(&out, prev + at, p + at)
+				prev = p
+			}
+		}
+	}
+	return out[:]
+}
+
+// The lines for a curve that needs `x` of them: at least 1, at most
+// PATH_MAX_LINES (NaN: the most).
+@(private)
+lines_for :: proc(x: f32) -> int {
+	if !(x < PATH_MAX_LINES) do return PATH_MAX_LINES
+	return max(1, int(math.ceil(x)))
 }
 
 // Node `i`'s clip shape in its layout space (logical px): a rounded rect,
-// or edges (temp-allocated).
+// or edges (temp-allocated), a path's curves within `tol` logical px.
 @(private)
-clip_geometry :: proc(ui: ^UI, i: u32) -> (r: Rect, radii: raster.Radii, edges: [][4]f32, evenodd: bool) {
+clip_geometry :: proc(ui: ^UI, i: u32, tol: f32) -> (r: Rect, radii: raster.Radii, edges: [][4]f32, evenodd: bool) {
 	s := &ui.nodes[i].style
 	sh := &ui.clip_shapes[s.clip_path - 1]
 	box, box_radii := bg_box(ui, ui.nodes[i].rect, s, ui.nodes[i].edges, sh.box)
@@ -516,17 +585,19 @@ clip_geometry :: proc(ui: ^UI, i: u32) -> (r: Rect, radii: raster.Radii, edges: 
 		}
 		return {}, {}, out, sh.evenodd
 	case .Path:
-		out := make([][4]f32, len(sh.edges), context.temp_allocator)
-		for e, k in sh.edges do out[k] = e + {box.x, box.y, box.x, box.y}
-		return {}, {}, out, sh.evenodd
+		return {}, {}, flatten_path(sh.path, {box.x, box.y}, tol), sh.evenodd
 	}
 	return
 }
 
-// The clip shape, white, into the mask (local space, physical px).
+// The clip shape, white, into the mask (local space, physical px). A
+// path's curves are flattened by the device px it spans (`scale` and the
+// transform it is drawn through).
 @(private)
 paint_clip_path :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	r, radii, edges, evenodd := clip_geometry(ui, i)
+	k := scale
+	if ui.paint_ps != nil do k *= raster.affine_stretch(ui.paint_ps.xf)
+	r, radii, edges, evenodd := clip_geometry(ui, i, PATH_TOLERANCE / k if k > 0 else PATH_TOLERANCE)
 	white := Color{255, 255, 255, 255}
 	if edges == nil {
 		append(out, Draw_Rect{rect = scaled(r, scale), radii = radii * scale, fill = white, opacity = 1})
@@ -541,7 +612,7 @@ paint_clip_path :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]D
 @(private)
 clip_allows :: proc(ui: ^UI, i: u32, p: [2]f32) -> bool {
 	if ui.nodes[i].style.clip_path == 0 do return true
-	r, radii, edges, evenodd := clip_geometry(ui, i)
+	r, radii, edges, evenodd := clip_geometry(ui, i, PATH_TOLERANCE)
 	if edges == nil do return inside_rounded(r, radii, p)
 	return raster.polygon_coverage(edges, evenodd, p, 1) >= 0.5
 }

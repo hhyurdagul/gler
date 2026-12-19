@@ -927,8 +927,11 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			if n < 2 || d.opacity <= 0 || d.color[3] == 0 do continue
 			// Its edges (x0 y0 x1 y1) as float bits, one per texel, an image
 			// keyed by its contents, POLYGON_ROW texels to a row. They are
-			// relative to the shape's bounds and rounded to 1/64 px, so a
-			// shape that only moved (scrolled) keeps its place instead of
+			// relative to the shape's bounds and rounded to 1/64 of a window
+			// px or finer (a power of two over the transform's stretch: a
+			// shape scaled up 5 times keeps its edges within 1/64 px, and one
+			// whose scale animates keeps its texels until the scale doubles),
+			// so a shape that only moved (scrolled) keeps its place instead of
 			// taking a new slot every frame. One too long for the atlas is
 			// left out at once, instead of resetting both atlases to find that
 			// out.
@@ -937,9 +940,11 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			row_w := min(4 * n, POLYGON_ROW)
 			b := raster.edges_bounds(d.edges)
 			texels := make([][4]u8, row_w * rows, context.temp_allocator)
+			grid := f32(64)
+			for s := raster.affine_stretch(xf); grid < 1 << 20 && grid < 64 * s; grid *= 2 {}
 			for e, k in d.edges {
 				rel := e - {b.x, b.y, b.x, b.y}
-				for v, j in rel do texels[4 * k + j] = transmute([4]u8)(math.round(v * 64) / 64)
+				for v, j in rel do texels[4 * k + j] = transmute([4]u8)(math.round(v * grid) / grid)
 			}
 			key := polygon_key(texels)
 			slot, placed := images.slots[key]
