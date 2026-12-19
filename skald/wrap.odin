@@ -66,7 +66,7 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 // character with overflow-wrap: anywhere or word-break: break-word); with
 // `runs`, each run in its style.
 @(private)
-text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) -> (max_w, min_w: f32) {
+text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil, lang: i32 = HYPH_EN_US) -> (max_w, min_w: f32) {
 	_, face, scale, _ := text_face(ui, s)
 	opts := shape_opts(ui, face, s)
 	wraps := s.white_space == .Pre_Wrap
@@ -98,7 +98,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil) ->
 				// opportunities (its trailing spaces hanging, box edges
 				// after them not) or hyphenation points (a hyphen added).
 				breaks, _ := line_breaks(ui, para, s.word_break)
-				hyph := hyphen_points(ui, para, s.hyphens)
+				hyph := hyphen_points(ui, para, {s.hyphens, lang})
 				hw := line_width(ui, face, scale, hyphen_text(face), opts) if s.hyphens != .None else 0
 				start := 0
 				for p in 1 ..= len(para) {
@@ -162,7 +162,8 @@ wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
 	}
 	mid := len(ui.lines)
 	faces: [MAX_FONT_LIST - 1]u16 // of the paragraphs wrapped
-	wrap_text(ui, face, scale, text, width, indent, wraps, break_words, s.word_break, s.hyphens, opts, &ui.lines, runs, from, to, &faces)
+	hy := Hyph{s.hyphens, hyph_lang(ui, i) if s.hyphens == .Auto else HYPH_EN_US}
+	wrap_text(ui, face, scale, text, width, indent, wraps, break_words, s.word_break, hy, opts, &ui.lines, runs, from, to, &faces)
 	new_end := len(ui.lines)
 	if to >= 0 {
 		// The paragraphs after the change, moved by what it added.
@@ -276,7 +277,7 @@ node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 // one starting at byte `to` (-1: to the end). Without runs, the fallback
 // faces of those paragraphs are added to `faces` (add_faces).
 @(private)
-wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, from := 0, to := -1, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
+wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, indent: f32, wraps, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, from := 0, to := -1, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
 	start := from
 	for start != to {
 		nl := strings.index_byte(text[start:], '\n')
@@ -302,7 +303,7 @@ wrap_text :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, width, in
 // fallback faces are added to `faces` (add_faces) and, when it wraps, its
 // shape's glyphs are dropped (shape_drop_glyphs: its lines paint).
 @(private)
-wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyphens, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
+wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, p1: int, full_width, indent: f32, break_words: bool, mode: Word_Break, hyphens: Hyph, opts: Shape_Opts, out: ^[dynamic]Line, runs: []Text_Run = nil, faces: ^[MAX_FONT_LIST - 1]u16 = nil) {
 	if p0 == p1 {
 		append(out, Line{i32(p0), i32(p1), 0, false})
 		return
@@ -327,7 +328,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	tab_opts := opts
 	if line_tabs do tab_opts.tab = 0
 	// The hyphen first: `sh` stays valid while nothing else is shaped.
-	hw := line_width(ui, face, scale, hyphen_text(face), opts) if hyphens != .None else 0
+	hw := line_width(ui, face, scale, hyphen_text(face), opts) if hyphens.mode != .None else 0
 	ex, sh := para_edges(ui, face, scale, tab_opts, text, p0, p1, runs, tabs = !line_tabs)
 	if sh != nil && faces != nil do add_faces(faces, sh.faces)
 	breaks, bounds := line_breaks(ui, para, mode)

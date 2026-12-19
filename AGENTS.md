@@ -189,8 +189,9 @@ the music example's scenarios.
   results against `tools/budgets.json` (`make budget`); `tools/scale` (a large
   tree) and `tools/doc` (a long document) are bench apps; `tools/web_smoke.py` drives the web build in
   headless Chromium (`make web-smoke`).
-- `assets/fonts/` bundled fonts, `assets/hyphen/` the US English
-  hyphenation patterns (both embedded with `#load`).
+- `assets/fonts/` bundled fonts, `assets/hyphen/` hyphenation patterns
+  (embedded with `#load`: US English in the core, German, French, Spanish
+  and Turkish by `skald/hyphen`, only into apps that add them).
 
 ## Conventions
 

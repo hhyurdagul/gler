@@ -3,6 +3,7 @@ package skald_tests
 import "core:fmt"
 import "core:testing"
 import sk "../skald"
+import hyphen "../skald/hyphen"
 import raster "../skald/raster"
 
 // Soft hyphens: invisible and zero-width unless a line breaks there
@@ -126,4 +127,100 @@ hyphens_auto_works_beside_curly_punctuation :: proc(t: ^testing.T) {
 			testing.expectf(t, auto < manual * 0.6, "%q hyphenates: min-content %v of %v", w, auto, manual)
 		}
 	}
+}
+
+// `text` with a '-' at each of `points` (byte offsets).
+@(private = "file")
+with_hyphens :: proc(text: string, points: []int) -> string {
+	out := make([dynamic]u8, context.temp_allocator)
+	prev := 0
+	for p in points {
+		append(&out, text[prev:p])
+		append(&out, '-')
+		prev = p
+	}
+	append(&out, text[prev:])
+	return string(out[:])
+}
+
+// The languages of skald/hyphen break words as their dictionaries (and TeX,
+// with the same hyph-utf8 patterns) do: German, French (its apostrophes
+// inside words), Spanish and Turkish (İ and I lowercase as Turkish has it)
+// with left and right minimums of 2. US English is there without adding
+// it; a language without patterns gets soft hyphens alone; a variant tag
+// takes its language's patterns, and a language added twice keeps the
+// last patterns.
+@(test)
+hyphens_languages_from_hyph_utf8 :: proc(t: ^testing.T) {
+	ui := new_ui("")
+	defer sk.destroy(ui)
+	testing.expect(t, hyphen.german(ui), "German patterns")
+	testing.expect(t, hyphen.french(ui), "French patterns")
+	testing.expect(t, hyphen.spanish(ui), "Spanish patterns")
+	testing.expect(t, hyphen.turkish(ui), "Turkish patterns")
+	cases := [?][3]string {
+		{"de", "Silbentrennung", "Sil-ben-tren-nung"},
+		{"de", "Donaudampfschifffahrt", "Do-nau-dampf-schiff-fahrt"},
+		{"de-AT", "Straße", "Stra-ße"},
+		{"DE", "Grundstücksverkehrsgenehmigungszuständigkeitsübertragungsverordnung", "Grund-stücks-ver-kehrs-ge-neh-mi-gungs-zu-stän-dig-keits-über-tra-gungs-ver-ord-nung"},
+		{"fr", "hyphénation", "hy-phé-na-tion"},
+		{"fr", "anticonstitutionnellement", "an-ti-cons-ti-tu-tion-nel-le-ment"},
+		{"fr", "aujourd\u2019hui", "au-jour-d\u2019hui"},
+		{"fr-CA", "l'homme", "l'homme"},
+		{"es", "murciélago dirección", "mur-cié-la-go di-rec-ción"},
+		{"tr", "İstanbul", "İs-tan-bul"},
+		{"tr", "KİTAPLIK kitaplık", "Kİ-TAP-LIK ki-tap-lık"},
+		{"", "hyphenation", "hy-phen-ation"},
+		{"en-GB", "hyphenation", "hy-phen-ation"},
+		{"ja", "hyphenation extra\u00ADordinary", "hyphenation extra\u00AD-ordinary"},
+		{"de", "Silbentrennung naïve 3D-Druck", "Sil-ben-tren-nung naï-ve 3D-Druck"},
+	}
+	for c in cases {
+		got := with_hyphens(c[1], sk.hyphenate(ui, c[1], c[0], context.temp_allocator))
+		testing.expectf(t, got == c[2], "%s %q: got %q, want %q", c[0], c[1], got, c[2])
+	}
+	// Patterns of another form are refused; adding again replaces.
+	testing.expect(t, !sk.add_hyphenation(ui, "xx", ""), "no patterns")
+	testing.expect(t, !sk.add_hyphenation(ui, "", "a1b"), "no tag")
+	testing.expect(t, sk.add_hyphenation(ui, "de", "b e g i l r s t u 1n"), "German again, a break before each n")
+	testing.expect_value(t, with_hyphens("Silbentrennung", sk.hyphenate(ui, "Silbentrennung", "de", context.temp_allocator)), "Silbe-ntre-n-nu-ng")
+	// A word with a letter the patterns lack is left alone.
+	testing.expect_value(t, with_hyphens("Silbentrennungk", sk.hyphenate(ui, "Silbentrennungk", "de", context.temp_allocator)), "Silbentrennungk")
+}
+
+// hyphens: auto takes the patterns of the text's language: its own `lang`,
+// else its nearest ancestor's, the root's being the document's; text in a
+// language without patterns is not hyphenated. Changing a language lays
+// out again.
+@(test)
+hyphens_auto_follows_lang :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 16px; line-height: 20px; hyphens: auto }
+.min { display: grid; grid-template-columns: min-content }
+`, {500, 400})
+	defer sk.destroy(ui)
+	hyphen.german(ui)
+	WORD :: "Donaudampfschifffahrt"
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(class = "min", children = {sk.text(WORD, id = "doc")}),
+		sk.col(class = "min", lang = "ja", children = {sk.text(WORD, id = "ja")}),
+		sk.col(class = "min", lang = "ja", children = {sk.text(WORD, id = "own", lang = "de-CH")}),
+		sk.col(class = "min", children = {sk.text("Do\u2010nau\u2010dampf\u2010schiff\u2010fahrt", id = "pieces")}),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	whole := w(ui, "ja")
+	testing.expectf(t, w(ui, "own") < whole * 0.4, "its own lang (de-CH: de) hyphenates it: %v of %v", w(ui, "own"), whole)
+	// The widest German piece is "schiff" with its hyphen (the min-content
+	// of the word written with hyphens, whose hyphens are breaks too).
+	testing.expectf(t, abs(w(ui, "own") - w(ui, "pieces")) < 1, "German pieces: %v, written out %v", w(ui, "own"), w(ui, "pieces"))
+	doc_en := w(ui, "doc")
+	sk.set_lang(ui, sk.root(ui), "de")
+	sk.update(ui)
+	testing.expectf(t, abs(w(ui, "doc") - w(ui, "pieces")) < 1, "the document's lang: %v, want %v (as en-us: %v)", w(ui, "doc"), w(ui, "pieces"), doc_en)
+	testing.expect_value(t, w(ui, "ja"), whole) // its own column's lang still holds
+	testing.expect_value(t, sk.node_lang(ui, sk.root(ui)), "de")
+	sk.set_lang(ui, sk.find(ui, "own"), "")
+	sk.update(ui)
+	testing.expect_value(t, w(ui, "own"), whole) // its column's: ja
 }

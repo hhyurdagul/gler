@@ -399,7 +399,10 @@ been run.
   (a dropdown's, a radio group's or tabs' options; a group keeps the items
   that stay and the focus on one, an open dropdown closes, no Change
   event), `set_action` (a button's, link's or clickable box's, or a
-  clickable list's rows'; a col or row without one becomes clickable).
+  clickable list's rows'; a col or row without one becomes clickable),
+  `set_lang` (the language of a node and its subtree, a BCP 47 tag, as
+  `Desc.lang`: `hyphens: auto` takes its patterns; the root's is the
+  document's).
   Nodes Skald builds and places (radios, tabs, a list's rows, popups, the
   title bar) are not the app's to move or insert beside, and a node whose
   children Skald builds (a dropdown, a group, a list) takes none from the
@@ -1551,14 +1554,30 @@ and shifts a node's first line; `line-clamp` drops the lines past it
 (`Clamped` in its bits; the last one ellipsized when painted); `text-transform`
 maps a text node's string rune for rune (`field_text`), keeping byte
 offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
-and with `hyphens: auto` Liang's algorithm over the bundled US English TeX
-patterns (one trie for the process, about 73 KB of static memory, built
-once on the first `hyphens: auto` under a `sync.Once`, since UIs may run on
-several threads, and only read after; a node's children are consecutive
-and found by a bit mask; the 14 exceptions are matched in their text;
-a text's `auto` points are kept with its segmentation, `Text_Breaks.hyphens`,
-so rewrapping a paragraph does not hyphenate it again, and soft hyphens
-are found by a byte scan for their UTF-8 lead);
+and with `hyphens: auto` Liang's algorithm over the TeX patterns of the
+text's language (`hyph_lang`: the text node's `lang`, else its nearest
+ancestor's, the root's being the document's; `set_lang`, `Desc.lang`).
+US English is bundled and taken where no language is set or it is
+English (one trie for the process, about 145 KB, built once on the first
+`hyphens: auto` in English under a `sync.Once`, since UIs may run on
+several threads, and only read after); other languages are data the app
+opts into: `add_hyphenation(ui, lang, patterns, exceptions, left, right)`
+builds a trie of hyph-utf8's `.pat.txt` form for the UI (matched by tag,
+then by primary subtag: "de-CH" takes "de"), and the `skald/hyphen`
+package's `german`, `french`, `spanish` and `turkish` pass it bundled
+patterns (assets/hyphen), each linked only into apps that call it. Text
+in a language without patterns gets soft hyphens alone, as in browsers. A
+trie's alphabet is its patterns' characters (ASCII by a table, the others
+by a sorted list; at most 57 and '.'), a node's children are consecutive
+and found by a bit mask; a word is a run of letters, combining marks, soft
+hyphens and the patterns' other characters (French's apostrophes),
+lowercased (Turkish and Azerbaijani: I to ı, İ to i), hyphenated only when
+the patterns have all its characters (else, an accented letter English
+lacks or a soft hyphen, its author placed the breaks); exceptions are
+matched in their text; a text's `auto` points are kept with its
+segmentation, `Text_Breaks.hyphens` with their language, so rewrapping a
+paragraph does not hyphenate it again, and soft hyphens are found by a
+byte scan for their UTF-8 lead; `hyphenate` gives the points to the app;
 `wrap_paragraph` takes one only when no plain break fits and the line
 with its hyphen does, marking the line (`Line.hyphen`) so paint appends
 the hyphen. Italic and oblique
@@ -2246,7 +2265,8 @@ optimized build: a text change 4 to 5 ms, a wheel step 0.8 ms; a hover
 0.35 ms and a frame of one running animation 0.17 ms, which walk only what
 is not culled). Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
-hyphenation patterns for US English only), smooth scrolling
+hyphenation patterns bundled for US English, German, French, Spanish and
+Turkish, one language per paragraph: a span takes its paragraph's), smooth scrolling
 (`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`
 command, `scroll_to`, `scroll_to_row`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no

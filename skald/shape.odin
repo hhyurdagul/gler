@@ -736,6 +736,7 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 Text_Breaks :: struct {
 	grapheme, line: []bool, // one allocation, `grapheme` first
 	hyphens:        []bool, // hyphens: auto's points (hyphen_points), once asked for; else nil
+	hyph_lang:      i32,    // ...by the patterns of this language (Hyph.lang)
 	used:           u64, // the frame that last asked for it (cache eviction)
 }
 

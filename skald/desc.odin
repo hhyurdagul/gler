@@ -26,6 +26,7 @@ Desc :: struct {
 	tooltip:     string, // shown when the pointer rests on it
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
+	lang:        string, // its language and its subtree's, a BCP 47 tag (set_lang)
 	disabled:    bool,
 	password:    bool, // inputs: masked (set_password)
 	read_only:   bool, // inputs, textareas: not editable (set_read_only)
@@ -64,17 +65,17 @@ desc_slice :: proc(items: []$T) -> []T {
 
 // A column of `children`. `label` names it for assistive technology (a
 // group's name; a clickable one's, see `clickable`).
-col :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, ref = ref}
+col :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, lang = lang, ref = ref}
 }
 
 // A row of `children`; as `col`.
-row :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, ref = ref}
+row :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, lang = lang, ref = ref}
 }
 
-text :: proc(text: string, id := "", class := "", tooltip := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip, ref = ref}
+text :: proc(text: string, id := "", class := "", tooltip := "", lang := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip, lang = lang, ref = ref}
 }
 
 // A paragraph of spans: a text node whose text is its spans' (`span`,
@@ -82,8 +83,8 @@ text :: proc(text: string, id := "", class := "", tooltip := "", ref: ^Node = ni
 // across them, on one baseline), each span in its own style.
 //
 //	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), ref = ref}
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, ref = ref}
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own

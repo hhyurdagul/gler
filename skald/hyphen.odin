@@ -9,105 +9,315 @@ import "core:unicode/utf8"
 
 // Hyphenation (`hyphens`): soft hyphens (U+00AD) are break opportunities
 // with `manual` and `auto`; `auto` adds the points Liang's algorithm finds
-// with the US English TeX patterns (assets/hyphen, the only language
-// bundled) in words of ASCII letters. A line broken at either shows a
-// hyphen at its end (wrap.odin, paint_text.odin).
+// with the TeX patterns of the text's language (`lang`, from the node or
+// its nearest ancestor that has one: the root's is the document's). US
+// English is bundled (assets/hyphen) and used where no language is given or
+// it is English; the app adds others (`add_hyphenation`, or the
+// `skald/hyphen` package's German, French, Spanish and Turkish), and text
+// in a language without patterns gets no `auto` points. A line broken at
+// either shows a hyphen at its end (wrap.odin, paint_text.odin).
 
 @(private)
 HYPH_PATTERNS := #load("../assets/hyphen/hyph-en-us.pat.txt", string)
 @(private)
 HYPH_EXCEPTIONS := #load("../assets/hyphen/hyph-en-us.hyp.txt", string)
 
-// The patterns' own limits: no hyphen before 2 letters or after the last 3.
-@(private)
-HYPH_LEFT :: 2
-@(private)
-HYPH_RIGHT :: 3
-
 @(private)
 SOFT_HYPHEN :: "\u00AD"
 
-// The patterns as a trie that every UI shares: built from HYPH_PATTERNS on
-// the first `hyphens: auto` of the process, once (UIs run on several
-// threads), into static memory, and only read after. A node's children
-// are consecutive from `first`, one per bit of its mask, in symbol order
-// (a-z, then '.' for a word's ends); a node that ends a pattern holds the
-// pattern's nonzero values in `points`.
+// Symbols a trie can have (a word's characters and '.' for its ends): the
+// bits of a node's mask below its point count.
 @(private)
-HYPH_NODES :: 8399 // the patterns' distinct prefixes and the root
+HYPH_MAX_SYMBOLS :: 58
 @(private)
-HYPH_POINTS :: 5691 // the patterns' digits
+HYPH_SYMBOL_MASK :: u64(1) << HYPH_MAX_SYMBOLS - 1
 @(private)
-HYPH_SYMBOLS :: 27
-@(private)
-HYPH_SYMBOL_MASK :: 1 << HYPH_SYMBOLS - 1
+HYPH_NONE :: 255 // no symbol: a character the patterns do not have
 
+// Patterns as a trie. A node's children are consecutive from `first`, one
+// per bit of its mask, in symbol order; a node that ends a pattern holds
+// the pattern's nonzero values in `points` from `at`.
 @(private)
 Hyph_Node :: struct {
-	mask:  u32, // bit k: a child for symbol k; from bit HYPH_SYMBOLS on, how many points the node has
-	first: u16, // the first child
-	at:    u16, // the first point
+	mask:  u64, // bit k: a child for symbol k; from bit HYPH_MAX_SYMBOLS on, how many points the node has
+	first: u32, // the first child
+	at:    u32, // the first point
+}
+
+// A pattern's value `value` before its letter at `pos` (its length: after
+// the last).
+@(private)
+Hyph_Point :: struct {
+	pos, value: u8,
 }
 
 @(private)
 Hyph_Trie :: struct {
-	nodes:  [HYPH_NODES]Hyph_Node,
-	points: [HYPH_POINTS]u8, // position << 4 | value: the value before the pattern's letter at `position` (its length: after the last)
+	nodes:       []Hyph_Node,
+	points:      []Hyph_Point,
+	ascii:       [128]u8, // an ASCII character's symbol, HYPH_NONE for none
+	others:      []rune,  // the other characters of the patterns, sorted: symbols from `first_other` on
+	first_other: u8,
+	dot:         u8,      // the symbol of '.', a word's ends
+	exceptions:  string,  // words with hyphens at their breaks, separated by white space
+	left, right: u8,      // no break before `left` letters or after the last `right`
+	turkic:      bool,    // I lowercases to ı and İ to i (Turkish, Azerbaijani)
 }
 
+// A language the app added (add_hyphenation): its tag, lowercase.
+@(private)
+Hyph_Lang :: struct {
+	tag:  string,
+	trie: Hyph_Trie,
+}
+
+// How a text hyphenates: its `hyphens`, and for `auto` the patterns of its
+// language (hyph_lang: HYPH_EN_US, an added language's index + 1, or
+// HYPH_NO_LANG).
+@(private)
+Hyph :: struct {
+	mode: Hyphens,
+	lang: i32,
+}
+@(private)
+HYPH_EN_US :: 0
+@(private)
+HYPH_NO_LANG :: -1
+
+// The US English trie, which every UI shares: built from HYPH_PATTERNS on
+// the first `hyphens: auto` in English of the process, once (UIs run on
+// several threads), in memory never freed, and only read after.
 @(private = "file")
-hyph_trie: Hyph_Trie
+hyph_en_us: Hyph_Trie
 @(private = "file")
 hyph_once: sync.Once
 
-// The shared trie, built on first use.
+// The shared US English trie, built on first use (en-us: no break before 2
+// letters or after the last 3).
 @(private)
 hyph_patterns :: proc() -> ^Hyph_Trie {
-	sync.once_do(&hyph_once, hyph_build)
-	return &hyph_trie
+	sync.once_do(&hyph_once, proc() {
+		ok := hyph_build(&hyph_en_us, HYPH_PATTERNS, HYPH_EXCEPTIONS, 2, 3, false, runtime.heap_allocator())
+		assert(ok, "skald: the bundled hyphenation patterns build")
+	})
+	return &hyph_en_us
 }
 
-// A letter's symbol in the trie; HYPH_SYMBOLS for anything else.
-@(private)
-hyph_symbol :: #force_inline proc(ch: u8) -> u32 {
-	switch ch {
-	case 'a' ..= 'z': return u32(ch - 'a')
-	case '.':         return HYPH_SYMBOLS - 1
+// Adds the TeX hyphenation patterns `patterns` (Liang's: letters with
+// digits between them, '.' for a word's ends, separated by white space; the
+// `.pat.txt` files of hyph-utf8) for language `lang` (a BCP 47 tag, "de"),
+// with the words `exceptions` (`.hyp.txt`: words with a '-' at each break)
+// and no break before `left` letters or after the last `right` (the
+// patterns' hyphenmins). `hyphens: auto` uses them for text whose `lang`
+// (set_lang, `Desc.lang`, the root's for the document) is `lang` or a
+// variant of it ("de-CH" takes "de" when there is no "de-CH"). Turkish and
+// Azerbaijani lowercase I to ı. Returns false, adding nothing, when the
+// patterns are not of that form or have more than 57 characters. Adding
+// a language already there replaces it. The patterns are copied into a trie
+// held by the UI; `skald/hyphen` has German, French, Spanish and Turkish.
+add_hyphenation :: proc(ui: ^UI, lang: string, patterns: string, exceptions := "", left := 2, right := 2) -> bool {
+	if lang == "" do return false
+	t: Hyph_Trie
+	tag := strings.to_lower(lang, ui.allocator)
+	primary := tag[:strings.index_byte(tag, '-')] if strings.index_byte(tag, '-') >= 0 else tag
+	if !hyph_build(&t, patterns, exceptions, clamp(left, 1, 32), clamp(right, 1, 32), primary == "tr" || primary == "az", ui.allocator) {
+		delete(tag, ui.allocator)
+		return false
 	}
-	return HYPH_SYMBOLS
+	for &l in ui.hyph_langs do if l.tag == tag {
+		hyph_free(&l.trie, ui.allocator)
+		delete(tag, ui.allocator)
+		l.trie = t
+		hyph_changed(ui)
+		return true
+	}
+	if ui.hyph_langs == nil do ui.hyph_langs = make([dynamic]Hyph_Lang, ui.allocator)
+	append(&ui.hyph_langs, Hyph_Lang{tag, t})
+	hyph_changed(ui)
+	return true
 }
 
-// Builds the trie: first with each node's children as a list sorted by
-// symbol (in temp memory), then laid out breadth first so that a node's
-// children are consecutive.
+// Text laid out with `hyphens: auto` may break elsewhere now.
 @(private = "file")
-hyph_build :: proc() {
+hyph_changed :: proc(ui: ^UI) {
+	for _, &tb in ui.fonts.breaks do if tb.hyphens != nil {
+		delete(tb.hyphens, ui.allocator)
+		tb.hyphens = nil
+	}
+	ui.dirty += {.Layout, .Paint}
+}
+
+// Frees the languages the app added (destroy).
+@(private)
+hyph_free_langs :: proc(ui: ^UI) {
+	for &l in ui.hyph_langs {
+		hyph_free(&l.trie, ui.allocator)
+		delete(l.tag, ui.allocator)
+	}
+	delete(ui.hyph_langs)
+}
+
+@(private = "file")
+hyph_free :: proc(t: ^Hyph_Trie, allocator: runtime.Allocator) {
+	delete(t.nodes, allocator)
+	delete(t.points, allocator)
+	delete(t.others, allocator)
+	delete(t.exceptions, allocator)
+}
+
+// Sets the language of `node` and its subtree (a BCP 47 tag, "de", "fr-CA";
+// "" for its parent's): `hyphens: auto` hyphenates its text by that
+// language's patterns (add_hyphenation). The root's language is the
+// document's. Text whose language (its own, or its nearest ancestor's) is
+// unset or English uses the bundled US English patterns; one in a language
+// without patterns is not hyphenated, as in browsers. A span takes its
+// paragraph's.
+set_lang :: proc(ui: ^UI, node: Node, lang: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if node_ext(ui, i).lang == lang do return
+	next := clone(lang, ui.allocator) // before the old one goes: `lang` may be a slice of it
+	x := make_ext(ui, i)
+	delete(x.lang, ui.allocator)
+	x.lang = next
+	mark_layout_subtree(ui, i)
+	ui.dirty += {.Paint}
+}
+
+// The language of node `i` (set_lang), "" for none.
+node_lang :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+	return node_ext(ui, index_of(ui, node, loc)).lang
+}
+
+// The byte offsets of `text` where `hyphens: auto` may break a line of
+// text in language `lang` (as `set_lang` takes it; "" for no language: US
+// English): after its soft hyphens, and inside its words where the
+// language's patterns put a hyphen. In ascending order, allocated with
+// `allocator`; for a language without patterns, its soft hyphens' alone.
+hyphenate :: proc(ui: ^UI, text: string, lang: string, allocator := context.allocator) -> []int {
+	points := hyphen_points(ui, text, {.Auto, lang_index(ui, lang)})
+	out := make([dynamic]int, allocator)
+	for on, p in points do if on do append(&out, p)
+	return out[:]
+}
+
+// The patterns `hyphens: auto` uses for node `i`'s text: those of its
+// language (its own, else its nearest ancestor's): an added language whose
+// tag is it, or its primary subtag; English and no language at all take the
+// bundled US English ones; HYPH_NO_LANG for other languages.
+@(private)
+hyph_lang :: proc(ui: ^UI, i: u32) -> i32 {
+	lang: string
+	for a := i; a != 0 && lang == ""; a = ui.nodes[a].parent do lang = node_ext(ui, a).lang
+	return lang_index(ui, lang)
+}
+
+// hyph_lang for language tag `lang`.
+@(private = "file")
+lang_index :: proc(ui: ^UI, lang: string) -> i32 {
+	if lang == "" do return HYPH_EN_US
+	primary := lang[:strings.index_byte(lang, '-')] if strings.index_byte(lang, '-') >= 0 else lang
+	for l, k in ui.hyph_langs do if strings.equal_fold(l.tag, lang) do return i32(k + 1)
+	for l, k in ui.hyph_langs do if strings.equal_fold(l.tag, primary) do return i32(k + 1)
+	return HYPH_EN_US if strings.equal_fold(primary, "en") else HYPH_NO_LANG
+}
+
+// The trie of `lang` (hyph_lang), nil for none.
+@(private)
+hyph_trie :: proc(ui: ^UI, lang: i32) -> ^Hyph_Trie {
+	if lang == HYPH_EN_US do return hyph_patterns()
+	if lang <= 0 || int(lang) > len(ui.hyph_langs) do return nil
+	return &ui.hyph_langs[lang - 1].trie
+}
+
+// Character `r`'s symbol in `t`, HYPH_NONE when the patterns lack it.
+@(private)
+hyph_symbol :: #force_inline proc(t: ^Hyph_Trie, r: rune) -> u32 {
+	if r >= 0 && r < 128 do return u32(t.ascii[r])
+	lo, hi := 0, len(t.others)
+	for lo < hi {
+		mid := (lo + hi) / 2
+		if t.others[mid] < r do lo = mid + 1
+		else do hi = mid
+	}
+	return u32(t.first_other) + u32(lo) if lo < len(t.others) && t.others[lo] == r else HYPH_NONE
+}
+
+// `r` lowercase, as the patterns are written.
+@(private = "file")
+hyph_lower :: #force_inline proc(t: ^Hyph_Trie, r: rune) -> rune {
+	if t.turkic && (r == 'I' || r == 'İ') do return 'ı' if r == 'I' else 'i'
+	if r < 128 do return r + 32 if r >= 'A' && r <= 'Z' else r
+	return unicode.to_lower(r)
+}
+
+// Builds `t` from TeX patterns (hyph-utf8's form) and exceptions: first with
+// each node's children as a list sorted by symbol (in temp memory), then
+// laid out breadth first so that a node's children are consecutive. False
+// for patterns not of that form, or of more than HYPH_MAX_SYMBOLS - 1
+// characters.
+@(private = "file")
+hyph_build :: proc(t: ^Hyph_Trie, patterns, exceptions: string, left, right: int, turkic: bool, allocator: runtime.Allocator) -> bool {
 	Temp_Node :: struct {
 		child, next: i32, // the first child; the next sibling (-1: none)
 		symbol:      u32,
-		at:          u16, // its points
+		at:          u32, // its points
 		count:       u32,
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-	nodes := make([dynamic]Temp_Node, 0, HYPH_NODES, context.temp_allocator)
+	t^ = {left = u8(left), right = u8(right), turkic = turkic}
+	// The alphabet: ASCII characters first, then the others, each in order.
+	seen_ascii: [128]bool
+	others := make([dynamic]rune, context.temp_allocator)
+	digits := 0
+	for r in patterns {
+		switch {
+		case r >= '0' && r <= '9':
+			digits += 1
+		case unicode.is_white_space(r):
+		case r < 128:
+			seen_ascii[r] = true
+		case:
+			append(&others, r)
+		}
+	}
+	if strings.trim_space(patterns) == "" do return false
+	sort_by(others[:], proc(a, b: rune) -> bool {return a < b})
+	unique := 0
+	for r, k in others do if k == 0 || r != others[unique - 1] {
+		others[unique] = r
+		unique += 1
+	}
+	n := 0
+	for &s in t.ascii do s = HYPH_NONE
+	for seen, ch in seen_ascii do if seen {
+		t.ascii[ch] = u8(n)
+		n += 1
+	}
+	if t.ascii['.'] == HYPH_NONE {
+		t.ascii['.'] = u8(n) // in no pattern, a word's ends all the same
+		n += 1
+	}
+	t.dot = t.ascii['.']
+	t.first_other = u8(n)
+	if n + unique > HYPH_MAX_SYMBOLS do return false
+	t.others = make([]rune, unique, allocator)
+	copy(t.others, others[:unique])
+
+	nodes := make([dynamic]Temp_Node, 0, 1024, context.temp_allocator)
 	append(&nodes, Temp_Node{child = -1, next = -1})
-	points := 0
-	rest := HYPH_PATTERNS
+	points := make([dynamic]Hyph_Point, 0, digits, context.temp_allocator)
+	rest := patterns
 	for tok in strings.fields_iterator(&rest) {
 		k := i32(0)
-		at := points
-		pos := u8(0)
-		for ch in transmute([]u8)tok {
-			if ch >= '0' && ch <= '9' {
-				if ch != '0' {
-					hyph_trie.points[points] = pos << 4 | (ch - '0')
-					points += 1
-				}
+		at := len(points)
+		pos := 0
+		for r in tok {
+			if r >= '0' && r <= '9' {
+				if r != '0' do append(&points, Hyph_Point{u8(min(pos, 255)), u8(r - '0')})
 				continue
 			}
 			pos += 1
-			s := hyph_symbol(ch)
-			assert(s < HYPH_SYMBOLS, "hyphenation patterns hold only a-z and '.'")
+			s := hyph_symbol(t, r)
 			// The child for `s`, in its place among the sorted children.
 			link := &nodes[k].child
 			for link^ >= 0 && nodes[link^].symbol < s do link = &nodes[link^].next
@@ -119,81 +329,89 @@ hyph_build :: proc() {
 			}
 			k = link^
 		}
-		nodes[k].at, nodes[k].count = u16(at), u32(points - at)
+		if pos == 0 || pos > 255 || len(points) - at >= 1 << (64 - HYPH_MAX_SYMBOLS) {
+			hyph_free(t, allocator)
+			return false // digits alone, or a pattern too long
+		}
+		nodes[k].at, nodes[k].count = u32(at), u32(len(points) - at)
 	}
-	assert(len(nodes) == HYPH_NODES && points == HYPH_POINTS, "HYPH_NODES and HYPH_POINTS match the patterns")
 	// Breadth first: node `order[f]` lands at f, its children at `next`
 	// on.
+	t.nodes = make([]Hyph_Node, len(nodes), allocator)
+	t.points = make([]Hyph_Point, len(points), allocator)
+	copy(t.points, points[:])
 	order := make([]i32, len(nodes), context.temp_allocator)
 	next := 1
 	for f in 0 ..< len(nodes) {
-		t := nodes[order[f]]
-		out := &hyph_trie.nodes[f]
-		out.first, out.at = u16(next), t.at
-		out.mask = t.count << HYPH_SYMBOLS
-		for c := t.child; c >= 0; c = nodes[c].next {
+		tn := nodes[order[f]]
+		out := &t.nodes[f]
+		out.first, out.at = u32(next), tn.at
+		out.mask = u64(tn.count) << HYPH_MAX_SYMBOLS
+		for c := tn.child; c >= 0; c = nodes[c].next {
 			out.mask |= 1 << nodes[c].symbol
 			order[next] = c
 			next += 1
 		}
 	}
+	t.exceptions = strings.clone(exceptions, allocator)
+	return true
 }
 
-// Marks in `out` (indexed by byte offset into `word`, a run of ASCII
-// letters) where a hyphen may break it.
+// Marks in `out` (indexed by byte offset into `word`, len(word) + 1
+// values) where a hyphen may break `word`, whose letters are all the
+// patterns' (`syms`: their symbols, lowercase; `offs`: where each starts).
 @(private)
-hyphenate_word :: proc(word: string, out: []bool) {
-	n := len(word)
-	if n < HYPH_LEFT + HYPH_RIGHT do return
-	if hyph_exception(word, out) do return
-	// The word between dots, lowercase; points[k + 1] is the value before
-	// word[k]. On the stack unless the word is long.
-	w_buf, p_buf: [64]u8
-	w := w_buf[:n + 2] if n + 3 <= len(w_buf) else make([]u8, n + 2, context.temp_allocator)
-	points := p_buf[:n + 3] if n + 3 <= len(p_buf) else make([]u8, n + 3, context.temp_allocator)
-	w[0], w[n + 1] = '.', '.'
-	for k in 0 ..< n {
-		ch := word[k]
-		w[k + 1] = ch + 32 if ch >= 'A' && ch <= 'Z' else ch
-	}
-	t := hyph_patterns()
+hyphenate_word :: proc(t: ^Hyph_Trie, word: string, syms: []u32, offs: []int, out: []bool) {
+	n := len(syms)
+	left, right := int(t.left), int(t.right)
+	if n < left + right do return
+	if hyph_exception(t, word, offs, out) do return
+	// The word between dots; points[k + 1] is the value before letter k.
+	// On the stack unless the word is long.
+	w_buf, p_buf: [64]u32
+	w := w_buf[:n + 2] if n + 3 <= len(w_buf) else make([]u32, n + 2, context.temp_allocator)
+	points := p_buf[:n + 3] if n + 3 <= len(p_buf) else make([]u32, n + 3, context.temp_allocator)
+	w[0], w[n + 1] = u32(t.dot), u32(t.dot)
+	copy(w[1:], syms)
 	for i in 0 ..< len(w) {
 		k := 0
 		for j in i ..< len(w) {
-			bit := u32(1) << hyph_symbol(w[j])
+			bit := u64(1) << w[j]
 			m := t.nodes[k].mask
 			if m & HYPH_SYMBOL_MASK & bit == 0 do break
 			k = int(t.nodes[k].first) + int(intrinsics.count_ones(m & (bit - 1)))
 			node := t.nodes[k]
-			for p in t.points[node.at:][:node.mask >> HYPH_SYMBOLS] {
-				at := i + int(p >> 4)
-				points[at] = max(points[at], p & 15)
+			for p in t.points[node.at:][:node.mask >> HYPH_MAX_SYMBOLS] {
+				at := i + int(p.pos)
+				points[at] = max(points[at], u32(p.value))
 			}
 		}
 	}
-	for k in HYPH_LEFT ..= n - HYPH_RIGHT do if points[k + 1] % 2 == 1 do out[k] = true
+	for k in left ..= n - right do if points[k + 1] % 2 == 1 do out[offs[k]] = true
 }
 
-// When `word` is one of the exceptions (letter case aside), marks its
-// hyphens in `out`.
+// When `word` (its letters starting at `offs`) is one of the exceptions
+// (letter case aside), marks its hyphens in `out`.
 @(private = "file")
-hyph_exception :: proc(word: string, out: []bool) -> bool {
-	lower :: proc(ch: u8) -> u8 {return ch + 32 if ch >= 'A' && ch <= 'Z' else ch}
-	rest := HYPH_EXCEPTIONS
+hyph_exception :: proc(t: ^Hyph_Trie, word: string, offs: []int, out: []bool) -> bool {
+	if t.exceptions == "" do return false
+	rest := t.exceptions
 	words: for tok in strings.fields_iterator(&rest) {
 		k := 0
-		for ch in transmute([]u8)tok {
-			if ch == '-' do continue
-			if k == len(word) || lower(word[k]) != ch do continue words
+		for r in tok {
+			if r == '-' do continue
+			if k == len(offs) do continue words
+			c, _ := utf8.decode_rune_in_string(word[offs[k]:])
+			if hyph_lower(t, c) != r do continue words
 			k += 1
 		}
-		if k != len(word) do continue
+		if k != len(offs) do continue
 		k = 0
-		for ch in transmute([]u8)tok {
-			if ch != '-' {
+		for r in tok {
+			if r != '-' {
 				k += 1
-			} else if k >= HYPH_LEFT && k <= len(word) - HYPH_RIGHT {
-				out[k] = true
+			} else if k >= int(t.left) && k <= len(offs) - int(t.right) {
+				out[offs[k]] = true
 			}
 		}
 		return true
@@ -203,18 +421,28 @@ hyph_exception :: proc(word: string, out: []bool) -> bool {
 
 // Byte offsets of `text` where a hyphenating break may go (`len(text) + 1`
 // values; read-only, valid until the next update), or nil where there is
-// none: after each soft hyphen, and with `auto` inside words. `auto`'s are
-// computed once per text (Text_Breaks.hyphens: rewrapping a paragraph
-// takes them again), the soft hyphens alone found by a byte scan.
+// none: after each soft hyphen, and with `auto` inside words, by the
+// patterns of `hy.lang`. `auto`'s are computed once per text and language
+// (Text_Breaks.hyphens: rewrapping a paragraph takes them again), the soft
+// hyphens alone found by a byte scan.
 @(private)
-hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
-	switch mode {
+hyphen_points :: proc(ui: ^UI, text: string, hy: Hyph) -> []bool {
+	switch hy.mode {
 	case .None:   return nil
 	case .Manual: return soft_hyphen_points(text, nil)
 	case .Auto:
 	}
+	t := hyph_trie(ui, hy.lang)
+	if t == nil do return soft_hyphen_points(text, nil)
 	tb := text_breaks_entry(ui, text)
-	if tb.hyphens == nil do tb.hyphens = auto_hyphen_points(text, make([]bool, len(text) + 1, ui.allocator))
+	if tb.hyphens != nil && tb.hyph_lang != hy.lang {
+		delete(tb.hyphens, ui.allocator)
+		tb.hyphens = nil
+	}
+	if tb.hyphens == nil {
+		tb.hyphens = auto_hyphen_points(t, text, make([]bool, len(text) + 1, ui.allocator))
+		tb.hyph_lang = hy.lang
+	}
 	return tb.hyphens
 }
 
@@ -237,35 +465,68 @@ soft_hyphen_points :: proc(text: string, out: []bool) -> []bool {
 	return out
 }
 
-// hyphens: auto's points of `text` in `out` (len(text) + 1 values).
+// hyphens: auto's points of `text` in `out` (len(text) + 1 values) by the
+// patterns `t`: in each word (a run of letters, combining marks, soft
+// hyphens and the patterns' other characters, French's apostrophes) whose
+// characters the patterns all have. A word with others (an accented letter
+// English patterns lack, a combining mark, a soft hyphen: its author placed
+// the breaks) is left alone; punctuation (a curly quote, a dash, an
+// ellipsis), a digit or a no-break space next to it is no part of it.
 @(private = "file")
-auto_hyphen_points :: proc(text: string, out: []bool) -> []bool {
+auto_hyphen_points :: proc(t: ^Hyph_Trie, text: string, out: []bool) -> []bool {
 	soft_hyphen_points(text, out)
-	is_letter :: proc(ch: u8) -> bool {return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')}
-	k := 0
-	for k < len(text) {
-		if !is_letter(text[k]) {
-			k += 1
+	part_of_word :: #force_inline proc(t: ^Hyph_Trie, r: rune) -> bool {
+		if r < 128 do return (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r != '.' && t.ascii[r] != HYPH_NONE)
+		return r == 0xAD || unicode.is_letter(r) || unicode.is_combining(r) || hyph_symbol(t, r) != HYPH_NONE
+	}
+	s_buf: [64]u32
+	o_buf: [64]int
+	p := 0
+	for p < len(text) {
+		r, size := rune(text[p]), 1
+		if r >= 0x80 do r, size = utf8.decode_rune_in_string(text[p:])
+		if !part_of_word(t, r) {
+			p += size
 			continue
 		}
-		start := k
-		for k < len(text) && is_letter(text[k]) do k += 1
-		// A word next to other letters (accented, a combining mark, a soft
-		// hyphen) is left alone: it is not all ASCII, or its author placed
-		// the breaks. Punctuation (a curly quote, a dash, an ellipsis) or a
-		// no-break space next to it does not make it another word.
-		part_of_word :: proc(r: rune) -> bool {
-			return r == 0xAD || unicode.is_letter(r) || unicode.is_combining(r)
+		start := p
+		syms: [dynamic]u32 // a long word's symbols
+		n := 0
+		known := true
+		for p < len(text) {
+			r, size = rune(text[p]), 1
+			if r >= 0x80 do r, size = utf8.decode_rune_in_string(text[p:])
+			if !part_of_word(t, r) do break
+			s := hyph_symbol(t, hyph_lower(t, r))
+			if s == HYPH_NONE || s == u32(t.dot) do known = false
+			if known {
+				if n < len(s_buf) {
+					s_buf[n], o_buf[n] = s, p - start
+				} else {
+					if syms == nil {
+						syms = make([dynamic]u32, 0, 2 * len(s_buf), context.temp_allocator)
+						append(&syms, ..s_buf[:])
+					}
+					append(&syms, s)
+				}
+				n += 1
+			}
+			p += size
 		}
-		if start > 0 {
-			r, _ := utf8.decode_last_rune_in_string(text[:start])
-			if r >= 0x80 && part_of_word(r) do continue
+		if !known do continue
+		if n <= len(s_buf) {
+			hyphenate_word(t, text[start:p], s_buf[:n], o_buf[:n], out[start:p + 1])
+			continue
 		}
-		if k < len(text) && text[k] >= 0x80 {
-			r, _ := utf8.decode_rune_in_string(text[k:])
-			if part_of_word(r) do continue
+		// A long word: its offsets again, off the stack.
+		offs := make([]int, n, context.temp_allocator)
+		k := 0
+		for q := start; q < p; k += 1 {
+			offs[k] = q - start
+			_, sz := utf8.decode_rune_in_string(text[q:])
+			q += sz
 		}
-		hyphenate_word(text[start:k], out[start:k + 1])
+		hyphenate_word(t, text[start:p], syms[:], offs, out[start:p + 1])
 	}
 	return out
 }

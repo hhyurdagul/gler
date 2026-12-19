@@ -8,6 +8,8 @@ Skald itself has no license yet. What it bundles or links:
 |---|---|---|
 | [Inter](https://github.com/rsms/inter) (Regular, SemiBold, Bold), the default font, embedded in every binary | `assets/fonts/` | SIL Open Font License 1.1, [`assets/fonts/LICENSE-Inter.txt`](assets/fonts/LICENSE-Inter.txt) |
 | US English hyphenation patterns (`hyph-en-us`) from the [hyph-utf8](https://www.hyphenation.org/tex) package, embedded for `hyphens: auto` | `assets/hyphen/` | Gerard D.C. Kuiken's permissive notice (copying and distribution permitted in any medium without royalty, provided the notice is preserved), [`assets/hyphen/LICENSE-hyph-en-us.txt`](assets/hyphen/LICENSE-hyph-en-us.txt) |
+| German (reformed spelling, `hyph-de-1996`), French (`hyph-fr`) and Spanish (`hyph-es`) hyphenation patterns from hyph-utf8, unmodified, embedded only into apps that call `skald/hyphen`'s `german`, `french` or `spanish` | `assets/hyphen/` | MIT, [`LICENSE-hyph-de-1996.txt`](assets/hyphen/LICENSE-hyph-de-1996.txt), [`LICENSE-hyph-fr.txt`](assets/hyphen/LICENSE-hyph-fr.txt), [`LICENSE-hyph-es.txt`](assets/hyphen/LICENSE-hyph-es.txt) |
+| Turkish hyphenation patterns (`hyph-tr`) from hyph-utf8, unmodified, embedded only into apps that call `skald/hyphen`'s `turkish` | `assets/hyphen/` | LaTeX Project Public License 1.0 or later (an unmodified copy; a modified one must be renamed), [`LICENSE-hyph-tr.txt`](assets/hyphen/LICENSE-hyph-tr.txt) |
 
 ## Linked from Odin's `vendor:` tree (not copied here)
 

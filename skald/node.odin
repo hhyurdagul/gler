@@ -153,6 +153,7 @@ Node_Ext :: struct {
 	gen_text:     [2]string,
 	gen_node:     [2]u32,
 	animated:     Prop_Set, // properties its animations set in the last style pass
+	lang:         string,   // its language (set_lang), "" for its parent's
 }
 
 // Node `i`'s Node_Ext to read: the zero one (`UI.exts[0]`) when it has
@@ -190,6 +191,7 @@ free_ext :: proc(ui: ^UI, i: u32) {
 	delete(x.options, ui.allocator)
 	delete(x.placeholder, ui.allocator)
 	for t in x.gen_text do delete(t, ui.allocator)
+	delete(x.lang, ui.allocator)
 	x^ = {}
 	append(&ui.ext_free, e)
 	ui.nodes[i].ext = 0
@@ -996,6 +998,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	}
 	ui.nodes[i].text = clone(desc.text, ui.allocator)
 	if desc.placeholder != "" do make_ext(ui, i).placeholder = clone(desc.placeholder, ui.allocator)
+	if desc.lang != "" do make_ext(ui, i).lang = clone(desc.lang, ui.allocator)
 	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
 	ui.nodes[i].label = clone(desc.label, ui.allocator)
 	if desc.labelled_by != "" {

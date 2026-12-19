@@ -100,6 +100,7 @@ UI :: struct {
 	var_reported: map[rawptr]struct{},
 
 	fonts:        Fonts,
+	hyph_langs:   [dynamic]Hyph_Lang, // hyphenation patterns the app added (add_hyphenation)
 	vertical_inner: u32,      // the orthogonal root laying out its subtree (vertical.odin)
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
@@ -444,6 +445,7 @@ destroy :: proc(ui: ^UI) {
 	style_index_destroy(ui)
 	clear_var_errors(ui)
 	fonts_destroy(ui)
+	hyph_free_langs(ui)
 	generated_destroy(ui)
 	container_destroy(ui)
 	images_destroy(ui)
