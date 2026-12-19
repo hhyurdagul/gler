@@ -26,7 +26,9 @@ page's paste and resizing without errors. Then the widgets app's name field
 and its Save dialog's field (`dialog`): keys, inserted text and IME
 compositions must reach the focused field as the dialog opens over the
 focused name field (during a composition too), when its field is pressed
-or tabbed to, and after it closes.
+or tabbed to, and after it closes; its actions menu, opened by a real
+press, must be a menu of menu items in the accessibility mirror that real
+keys move through and close.
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -421,6 +423,24 @@ def run_dialog(chromium, profile, url):
         problem = expect_focus('TEXTAREA Name', 'a press on #name after the dialog') or expect('#name', 'Adaz', 'keys after the dialog closed')
         if problem:
             return problem
+        # The actions menu by a real press: the mirror has a menu of menu
+        # items (Size opens a submenu); a real ArrowDown puts DOM focus on an
+        # item; Escape closes it.
+        press_on('#more')
+        menu = page.evaluate('(() => { const m = document.querySelector("#skald-a11y [role=menu]"); if (!m) return null; '
+                             'const items = [...m.querySelectorAll("[role=menuitem]")]; '
+                             'return {items: items.length, submenus: items.filter(e => e.getAttribute("aria-haspopup") === "menu").length}; })()')
+        if not menu or menu.get('items') != 4 or menu.get('submenus') != 1:
+            return f'the open menu in the mirror: {menu}'
+        page.press('ArrowDown')
+        settle()
+        role = page.evaluate('document.activeElement && document.activeElement.getAttribute("role")')
+        if role != 'menuitem':
+            return f'ArrowDown in the menu: DOM focus on role {role!r}, not a menuitem'
+        page.press('Escape')
+        settle()
+        if ' open' in page.line('menu #actions'):
+            return 'Escape did not close the menu'
         errors = page.evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:
@@ -482,7 +502,7 @@ class Page:
     """A page loaded in headless Chromium (on the CPU: no WebGPU flags),
     driven with real input over the DevTools protocol."""
 
-    KEYS = {'Tab': 9, 'Enter': 13, 'Escape': 27}
+    KEYS = {'Tab': 9, 'Enter': 13, 'Escape': 27, 'ArrowDown': 40}
 
     def __init__(self, chromium, profile, url):
         env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
