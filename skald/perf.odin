@@ -161,16 +161,7 @@ perf_frames_on :: proc(ui: ^UI, scale: f32) {
 	if p.offscreen == nil {
 		g := new(Gpu, ui.allocator)
 		g.allocator = ui.allocator
-		g.atlas.slots = make(map[u64][2]i32, ui.allocator)
-		g.images.slots = make(map[u64][2]i32, ui.allocator)
-		g.frame.instances = make([dynamic]Gpu_Instance, ui.allocator)
-		g.frame.data = make([dynamic][4]u32, ui.allocator)
-		g.frame.ops = make([dynamic]Gpu_Op, ui.allocator)
-		g.frame.regions = make([dynamic][4]u32, ui.allocator)
-		g.frame.uploads = make([dynamic]Atlas_Upload, ui.allocator)
-		g.frame.image_uploads = make([dynamic]Image_Upload, ui.allocator)
-		g.frame.big = make([dynamic]Gpu_Big_Image, ui.allocator)
-		draw_history_init(&g.history, ui.allocator)
+		gpu_cpu_init(g)
 		g.atlas_epoch = ui.fonts.atlas_epoch
 		p.offscreen = g
 	}
@@ -183,16 +174,7 @@ perf_frames_off :: proc(ui: ^UI) {
 	p := &ui.perf
 	g := p.offscreen
 	if g == nil do return
-	delete(g.atlas.slots)
-	delete(g.images.slots)
-	delete(g.frame.instances)
-	delete(g.frame.data)
-	delete(g.frame.ops)
-	delete(g.frame.regions)
-	delete(g.frame.uploads)
-	delete(g.frame.image_uploads)
-	delete(g.frame.big)
-	draw_history_destroy(&g.history)
+	gpu_cpu_destroy(g)
 	free(g, ui.allocator)
 	p.offscreen, p.scale = nil, 0
 }

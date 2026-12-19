@@ -214,6 +214,19 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.empty = gpu_layer(g, {1, 1}, {.TextureBinding})
 	g.empty_group = gpu_layer_group(g, g.empty.view, g.empty.view)
 
+	gpu_cpu_init(g)
+	g.big_textures = make(map[u64]Gpu_Big_Texture, g.allocator)
+	g.layers = make([dynamic]Gpu_Layer, g.allocator)
+	g.pairs = make([dynamic]Gpu_Pair, g.allocator)
+	g.ready = true
+	return ""
+}
+
+// The CPU side of `g`, in `g.allocator`: the atlases' slots, the frame
+// build_instances fills and the history damage is found against. A device's
+// (gpu_setup) and windowless frames' (perf_frames_on) alike.
+@(private)
+gpu_cpu_init :: proc(g: ^Gpu) {
 	g.atlas.slots = make(map[u64][2]i32, g.allocator)
 	g.images.slots = make(map[u64][2]i32, g.allocator)
 	g.frame.instances = make([dynamic]Gpu_Instance, g.allocator)
@@ -223,12 +236,22 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.frame.uploads = make([dynamic]Atlas_Upload, g.allocator)
 	g.frame.image_uploads = make([dynamic]Image_Upload, g.allocator)
 	g.frame.big = make([dynamic]Gpu_Big_Image, g.allocator)
-	g.big_textures = make(map[u64]Gpu_Big_Texture, g.allocator)
-	g.layers = make([dynamic]Gpu_Layer, g.allocator)
-	g.pairs = make([dynamic]Gpu_Pair, g.allocator)
 	draw_history_init(&g.history, g.allocator)
-	g.ready = true
-	return ""
+}
+
+// Frees what gpu_cpu_init made.
+@(private)
+gpu_cpu_destroy :: proc(g: ^Gpu) {
+	delete(g.atlas.slots)
+	delete(g.images.slots)
+	delete(g.frame.instances)
+	delete(g.frame.data)
+	delete(g.frame.ops)
+	delete(g.frame.regions)
+	delete(g.frame.uploads)
+	delete(g.frame.image_uploads)
+	delete(g.frame.big)
+	draw_history_destroy(&g.history)
 }
 
 // A pipeline drawing instances into targets of `format` with fragment entry
@@ -579,20 +602,11 @@ gpu_destroy :: proc(g: ^Gpu) {
 		wgpu.ShaderModuleRelease(g.module)
 		wgpu.QueueRelease(g.queue)
 		for _, &t in g.big_textures do gpu_release_big(&t)
-		delete(g.atlas.slots)
-		delete(g.images.slots)
 		delete(g.big_textures)
-		delete(g.frame.instances)
-		delete(g.frame.data)
-		delete(g.frame.ops)
-		delete(g.frame.regions)
-		delete(g.frame.uploads)
-		delete(g.frame.image_uploads)
-		delete(g.frame.big)
 		delete(g.layers)
 		gpu_drop_pairs(g)
 		delete(g.pairs)
-		draw_history_destroy(&g.history)
+		gpu_cpu_destroy(g)
 	}
 	if g.device != nil do wgpu.DeviceRelease(g.device)
 	if g.adapter != nil do wgpu.AdapterRelease(g.adapter)
