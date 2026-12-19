@@ -193,7 +193,6 @@ bg_destroy :: proc(ui: ^UI) {
 		delete(l.modes, ui.allocator)
 	}
 	delete(ui.bg_lists)
-	if ui.paint_arena.block_allocator.procedure != nil do mem.dynamic_arena_destroy(&ui.paint_arena)
 }
 
 @(private)

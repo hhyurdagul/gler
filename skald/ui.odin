@@ -406,6 +406,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.var_errors)
 	delete(ui.var_reported)
 	delete(ui.draw)
+	if ui.paint_arena.block_allocator.procedure != nil do mem.dynamic_arena_destroy(&ui.paint_arena)
 	clear_events(ui, &ui.events)
 	clear_events(ui, &ui.batch)
 	delete(ui.events)
