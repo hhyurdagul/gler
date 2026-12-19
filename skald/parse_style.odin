@@ -218,6 +218,37 @@ parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token,
 		return ""
 	case .Grid, .Grid_Template, .Grid_Row, .Grid_Column, .Grid_Area:
 		unreachable() // parse_grid, on the tokens before they are split
+	// imp/layoutfeat: logical shorthands.
+	case .Margin_Block, .Margin_Inline, .Padding_Block, .Padding_Inline, .Inset_Block, .Inset_Inline,
+	     .Border_Block_Width, .Border_Inline_Width, .Border_Block_Style, .Border_Inline_Style, .Border_Block_Color, .Border_Inline_Color:
+		return parse_start_end(comps, name, longhands, out)
+	case .Border_Block, .Border_Inline:
+		return parse_border(comps, name, longhands[:2], longhands[2:4], longhands[4:6], out)
+	case .Border_Block_Start, .Border_Block_End, .Border_Inline_Start, .Border_Inline_End:
+		return parse_border(comps, name, longhands[:1], longhands[1:2], longhands[2:3], out)
+	}
+	return ""
+}
+
+// imp/layoutfeat: a logical shorthand's start and end values (one value
+// sets both), each parsed as its longhand is.
+@(private)
+parse_start_end :: proc(comps: []Component, name: string, longhands: []Prop, out: ^[dynamic]Prop_Value) -> string {
+	if len(comps) > 2 do return fmt.tprintf("'%s' takes one or two values (start, then end)", name)
+	for p, k in longhands {
+		c := comps[min(k, len(comps) - 1)]
+		info := &PROP_INFO[p]
+		v: Value
+		err: string
+		#partial switch info.parse {
+		case .Length:     v, err = parse_length(c, name, info.allows)
+		case .Line_Width: v, err = parse_line_width(c, name)
+		case .Keyword:    v, err = parse_keyword(c, name, info.options)
+		case .Color:      v, err = parse_color(c)
+		case:             unreachable()
+		}
+		if err != "" do return err
+		append(out, Prop_Value{p, v})
 	}
 	return ""
 }

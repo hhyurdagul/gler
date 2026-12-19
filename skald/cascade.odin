@@ -1057,6 +1057,8 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	// The winning value of each property, in the compiled sheets or the
 	// var() parses (none of which change before compute_style returns).
 	specified: [Prop]^Value
+	order: [Prop]u32 = --- // when each was declared: read where specified (logical properties)
+	seq: u32
 	for &m in matches {
 		if m.decl.custom do continue
 		values := m.decl.values
@@ -1081,14 +1083,16 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 		}
 		for &pv in values {
 			specified[pv.prop] = &pv.value
+			order[pv.prop] = seq
+			seq += 1
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
 			if set != nil do prop_incl(set, pv.prop)
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && .Inherited not_in PROP_INFO[pv.prop].flags do inherits^ = true
 		}
 	}
-	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, parent_style)
+	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, parent_style, &order)
 	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size // for its own font-size (compute_style then takes its computed one)
-	return compute_style(ui, ui.nodes[i].kind, &specified, parent_style)
+	return compute_style(ui, ui.nodes[i].kind, &specified, parent_style, &order)
 }
 
 @(private)

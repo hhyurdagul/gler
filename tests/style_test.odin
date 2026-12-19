@@ -318,6 +318,30 @@ style_percent_gap :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.transitions_running(ui, b), 0)
 }
 
+// A logical property named in transition-property transitions the physical
+// one it sets on that element: the left margin left to right, the right one
+// right to left.
+@(test)
+style_logical_transitions :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.m { margin-inline-start: 0px; transition: margin-inline-start 100ms linear; width: 10px; height: 10px }
+.m.on { margin-inline-start: 40px }
+#r { direction: rtl }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "l", class = "m"), sk.col(id = "r", class = "m")}))
+	sk.update(ui)
+	for id in ([]string{"l", "r"}) do sk.set_classes(ui, sk.find(ui, id), "m on")
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	l, r := sk.computed_style(ui, sk.find(ui, "l")), sk.computed_style(ui, sk.find(ui, "r"))
+	testing.expect_value(t, l.margin[3], 20)
+	testing.expect_value(t, l.margin[1], 0)
+	testing.expect_value(t, r.margin[1], 20)
+	testing.expect_value(t, r.margin[3], 0)
+}
+
 // top/right/bottom/left/inset in em are px at the node's font size (they were
 // left unresolved, which laid the box out as if auto).
 @(test)
@@ -575,6 +599,48 @@ PROP_SAMPLES := [sk.Prop][2]string {
 	.Counter_Reset              = {"none", "c"},
 	.Counter_Increment          = {"none", "c"},
 	.Counter_Set                = {"none", "c 2"},
+	.Inline_Size                = {"10px", "20px"},
+	.Block_Size                 = {"10px", "20px"},
+	.Min_Inline_Size            = {"10px", "20px"},
+	.Min_Block_Size             = {"10px", "20px"},
+	.Max_Inline_Size            = {"10px", "20px"},
+	.Max_Block_Size             = {"10px", "20px"},
+	.Margin_Block_Start         = {"1px", "2px"},
+	.Margin_Block_End           = {"1px", "2px"},
+	.Margin_Inline_Start        = {"1px", "2px"},
+	.Margin_Inline_End          = {"1px", "2px"},
+	.Padding_Block_Start        = {"1px", "2px"},
+	.Padding_Block_End          = {"1px", "2px"},
+	.Padding_Inline_Start       = {"1px", "2px"},
+	.Padding_Inline_End         = {"1px", "2px"},
+	.Inset_Block_Start          = {"1px", "2px"},
+	.Inset_Block_End            = {"1px", "2px"},
+	.Inset_Inline_Start         = {"1px", "2px"},
+	.Inset_Inline_End           = {"1px", "2px"},
+	.Border_Block_Start_Width   = {"1px", "2px"},
+	.Border_Block_End_Width     = {"1px", "2px"},
+	.Border_Inline_Start_Width  = {"1px", "2px"},
+	.Border_Inline_End_Width    = {"1px", "2px"},
+	.Border_Block_Start_Style   = {"solid", "dashed"},
+	.Border_Block_End_Style     = {"solid", "dashed"},
+	.Border_Inline_Start_Style  = {"solid", "dashed"},
+	.Border_Inline_End_Style    = {"solid", "dashed"},
+	.Border_Block_Start_Color   = {"red", "blue"},
+	.Border_Block_End_Color     = {"red", "blue"},
+	.Border_Inline_Start_Color  = {"red", "blue"},
+	.Border_Inline_End_Color    = {"red", "blue"},
+}
+
+// The physical property logical property `name` sets in horizontal-tb,
+// left to right (CSS Logical Properties 1).
+@(private = "file")
+physical_of :: proc(name: string) -> sk.Prop_Info {
+	n := name
+	for r in ([][2]string{{"inset-", ""}, {"inline-size", "width"}, {"block-size", "height"}, {"inline-start", "left"}, {"inline-end", "right"}, {"block-start", "top"}, {"block-end", "bottom"}}) {
+		n, _ = strings.replace(n, r[0], r[1], 1, context.temp_allocator)
+	}
+	for info in sk.PROP_INFO do if info.name == n do return info
+	panic(n)
 }
 
 // The property table (PROP_INFO) against what Skald does, property by
@@ -618,7 +684,9 @@ style_prop_table :: proc(t: ^testing.T) {
 			sk.update(ui)
 			if moving {
 				running := sk.transitions_running(ui, box) > 0
-				testing.expectf(t, running == (.Animated in info.flags), "%s: transitions %v, PROP_INFO says animated %v", info.name, running, .Animated in info.flags)
+				// A logical property transitions as the physical one it sets.
+				animated := .Animated in info.flags || (.Logical in info.flags && .Animated in physical_of(info.name).flags)
+				testing.expectf(t, running == animated, "%s: transitions %v, PROP_INFO says animated %v", info.name, running, animated)
 				continue
 			}
 			box_after, kid_after := sk.computed_style(ui, box), sk.computed_style(ui, kid)

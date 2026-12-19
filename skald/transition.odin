@@ -745,7 +745,16 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, timing: Timing, ok: bool) {
 	props := anim_props(ui, s.transition_property)
 	k := -1
-	for set, idx in props do if prop_has(set, p) do k = idx // the last mention wins
+	logical := p // the logical property that sets `p` here, found when one is listed
+	for set, idx in props {
+		if prop_has(set, p) {
+			k = idx // the last mention wins
+			continue
+		}
+		if !lists_logical(set) do continue
+		if logical == p do logical = physical_logical(p, s.writing_mode, s.text_dir)
+		if logical != p && prop_has(set, logical) do k = idx
+	}
 	if k < 0 do return
 	durations := anim_times(ui, s.transition_duration)
 	delays := anim_times(ui, s.transition_delay)

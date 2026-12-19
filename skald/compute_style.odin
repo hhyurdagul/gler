@@ -57,12 +57,15 @@ resolve_units :: proc(l: Length, u: ^Unit_Base) -> Length {
 // starts from the parent's values of the inherited properties (INHERITED,
 // from PROP_INFO); what else reads the parent's style (`inherit`, text
 // decorations) is here and in `apply_value`, and the animation tick
-// (`tick_restyles`) relies on that being all.
+// (`tick_restyles`) relies on that being all. `order` says when each
+// specified value was declared (read where one is): logical properties
+// become physical ones by it (logical.odin).
 @(private)
-compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^Style) -> Style {
+compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^Style, order: ^[Prop]u32) -> Style {
 	s := initial_style(kind)
 	if parent != nil do for p in INHERITED do copy_prop(ui, &s, parent, p)
 	initial := initial_style(kind)
+	if has_logical(specified) do map_logical(ui, &s, specified, order, parent, &initial)
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).
 	if v := specified[.Font_Size]; v != nil do apply_specified(ui, &s, .Font_Size, v, parent, &initial)
@@ -378,6 +381,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Counter_Reset:              s.counter_reset = v.(Counter_Ref)
 	case .Counter_Increment:          s.counter_increment = v.(Counter_Ref)
 	case .Counter_Set:                s.counter_set = v.(Counter_Ref)
+	case FIRST_LOGICAL ..= LAST_LOGICAL: // set the physical ones (map_logical)
 	case .Line_Clamp:                 s.line_clamp = i32(v.(f32))
 	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
@@ -634,6 +638,7 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Counter_Reset:              dst.counter_reset = src.counter_reset
 	case .Counter_Increment:          dst.counter_increment = src.counter_increment
 	case .Counter_Set:                dst.counter_set = src.counter_set
+	case FIRST_LOGICAL ..= LAST_LOGICAL: // computed as the physical ones (map_logical)
 	case .Line_Clamp:                 dst.line_clamp = src.line_clamp
 	case .Text_Align_Last:            dst.text_align_last = src.text_align_last
 	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines

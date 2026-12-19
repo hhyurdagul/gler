@@ -176,6 +176,39 @@ Prop :: enum u16 {
 	Counter_Reset,
 	Counter_Increment,
 	Counter_Set,
+	// imp/layoutfeat: logical properties (CSS Logical Properties 1), each
+	// mapped to a physical one by the element's writing mode and direction
+	// when its style is computed (logical.odin). In the order LOGICAL_MAP has.
+	Inline_Size,
+	Block_Size,
+	Min_Inline_Size,
+	Min_Block_Size,
+	Max_Inline_Size,
+	Max_Block_Size,
+	Margin_Block_Start,
+	Margin_Block_End,
+	Margin_Inline_Start,
+	Margin_Inline_End,
+	Padding_Block_Start,
+	Padding_Block_End,
+	Padding_Inline_Start,
+	Padding_Inline_End,
+	Inset_Block_Start,
+	Inset_Block_End,
+	Inset_Inline_Start,
+	Inset_Inline_End,
+	Border_Block_Start_Width,
+	Border_Block_End_Width,
+	Border_Inline_Start_Width,
+	Border_Inline_End_Width,
+	Border_Block_Start_Style,
+	Border_Block_End_Style,
+	Border_Inline_Start_Style,
+	Border_Inline_End_Style,
+	Border_Block_Start_Color,
+	Border_Block_End_Color,
+	Border_Inline_Start_Color,
+	Border_Inline_End_Color,
 }
 
 // --- Property table ---------------------------------------------------------
@@ -210,6 +243,7 @@ Prop_Flag :: enum u8 {
 	Inherited, // a node's value starts as its parent's (compute_style, same_inherited)
 	Animated,  // interpolates in transitions and animations (anim_get, anim_set)
 	Reaching,  // other nodes' styles read it though it is not inherited (tick_restyles)
+	Logical,   // sets the physical property the element's writing mode and direction map it to (logical.odin)
 }
 Prop_Flags :: bit_set[Prop_Flag; u8]
 
@@ -508,6 +542,37 @@ PROP_INFO := [Prop]Prop_Info {
 	.Counter_Reset     = {name = "counter-reset", flags = {.Reaching}},
 	.Counter_Increment = {name = "counter-increment", flags = {.Reaching}},
 	.Counter_Set       = {name = "counter-set", flags = {.Reaching}},
+	// imp/layoutfeat: logical properties; effect and parsing as the physical ones.
+	.Inline_Size               = {name = "inline-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Intrinsic}},
+	.Block_Size                = {name = "block-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Intrinsic}},
+	.Min_Inline_Size           = {name = "min-inline-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent}},
+	.Min_Block_Size            = {name = "min-block-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent}},
+	.Max_Inline_Size           = {name = "max-inline-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.None, .Percent}},
+	.Max_Block_Size            = {name = "max-block-size", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.None, .Percent}},
+	.Margin_Block_Start        = {name = "margin-block-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Block_End          = {name = "margin-block-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Inline_Start       = {name = "margin-inline-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Margin_Inline_End         = {name = "margin-inline-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Negative, .Percent, .Auto}},
+	.Padding_Block_Start       = {name = "padding-block-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Percent}},
+	.Padding_Block_End         = {name = "padding-block-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Percent}},
+	.Padding_Inline_Start      = {name = "padding-inline-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Percent}},
+	.Padding_Inline_End        = {name = "padding-inline-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Percent}},
+	.Inset_Block_Start         = {name = "inset-block-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Inset_Block_End           = {name = "inset-block-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Inset_Inline_Start        = {name = "inset-inline-start", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Inset_Inline_End          = {name = "inset-inline-end", effect = .Layout, flags = {.Logical}, parse = .Length, allows = {.Auto, .Percent, .Negative}},
+	.Border_Block_Start_Width  = {name = "border-block-start-width", effect = .Layout, flags = {.Logical}, parse = .Line_Width},
+	.Border_Block_End_Width    = {name = "border-block-end-width", effect = .Layout, flags = {.Logical}, parse = .Line_Width},
+	.Border_Inline_Start_Width = {name = "border-inline-start-width", effect = .Layout, flags = {.Logical}, parse = .Line_Width},
+	.Border_Inline_End_Width   = {name = "border-inline-end-width", effect = .Layout, flags = {.Logical}, parse = .Line_Width},
+	.Border_Block_Start_Style  = {name = "border-block-start-style", flags = {.Logical}, parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Block_End_Style    = {name = "border-block-end-style", flags = {.Logical}, parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Inline_Start_Style = {name = "border-inline-start-style", flags = {.Logical}, parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Inline_End_Style   = {name = "border-inline-end-style", flags = {.Logical}, parse = .Keyword, options = BORDER_STYLE_OPTIONS},
+	.Border_Block_Start_Color  = {name = "border-block-start-color", flags = {.Logical}, parse = .Color},
+	.Border_Block_End_Color    = {name = "border-block-end-color", flags = {.Logical}, parse = .Color},
+	.Border_Inline_Start_Color = {name = "border-inline-start-color", flags = {.Logical}, parse = .Color},
+	.Border_Inline_End_Color   = {name = "border-inline-end-color", flags = {.Logical}, parse = .Color},
 }
 
 // Shorthands: each expands into its longhands at parse time (parse_shorthand).
@@ -546,6 +611,25 @@ Shorthand :: enum u8 {
 	Place_Items,
 	Place_Self,
 	Place_Content,
+	// imp/layoutfeat: logical shorthands.
+	Margin_Block,
+	Margin_Inline,
+	Padding_Block,
+	Padding_Inline,
+	Inset_Block,
+	Inset_Inline,
+	Border_Block,
+	Border_Inline,
+	Border_Block_Start,
+	Border_Block_End,
+	Border_Inline_Start,
+	Border_Inline_End,
+	Border_Block_Width,
+	Border_Inline_Width,
+	Border_Block_Style,
+	Border_Inline_Style,
+	Border_Block_Color,
+	Border_Inline_Color,
 }
 
 Shorthand_Info :: struct {
@@ -602,6 +686,30 @@ SHORTHAND_INFO := [Shorthand]Shorthand_Info {
 	.Place_Items     = {name = "place-items", longhands = {.Align_Items, .Justify_Items}},
 	.Place_Self      = {name = "place-self", longhands = {.Align_Self, .Justify_Self}},
 	.Place_Content   = {name = "place-content", longhands = {.Align_Content, .Justify_Content}},
+	// imp/layoutfeat: logical shorthands, start then end (border-block and
+	// -inline: widths, styles, colors; each side: width, style, color).
+	.Margin_Block        = {name = "margin-block", longhands = {.Margin_Block_Start, .Margin_Block_End}},
+	.Margin_Inline       = {name = "margin-inline", longhands = {.Margin_Inline_Start, .Margin_Inline_End}},
+	.Padding_Block       = {name = "padding-block", longhands = {.Padding_Block_Start, .Padding_Block_End}},
+	.Padding_Inline      = {name = "padding-inline", longhands = {.Padding_Inline_Start, .Padding_Inline_End}},
+	.Inset_Block         = {name = "inset-block", longhands = {.Inset_Block_Start, .Inset_Block_End}},
+	.Inset_Inline        = {name = "inset-inline", longhands = {.Inset_Inline_Start, .Inset_Inline_End}},
+	.Border_Block        = {name = "border-block", longhands = {
+		.Border_Block_Start_Width, .Border_Block_End_Width, .Border_Block_Start_Style, .Border_Block_End_Style, .Border_Block_Start_Color, .Border_Block_End_Color,
+	}},
+	.Border_Inline       = {name = "border-inline", longhands = {
+		.Border_Inline_Start_Width, .Border_Inline_End_Width, .Border_Inline_Start_Style, .Border_Inline_End_Style, .Border_Inline_Start_Color, .Border_Inline_End_Color,
+	}},
+	.Border_Block_Start  = {name = "border-block-start", longhands = {.Border_Block_Start_Width, .Border_Block_Start_Style, .Border_Block_Start_Color}},
+	.Border_Block_End    = {name = "border-block-end", longhands = {.Border_Block_End_Width, .Border_Block_End_Style, .Border_Block_End_Color}},
+	.Border_Inline_Start = {name = "border-inline-start", longhands = {.Border_Inline_Start_Width, .Border_Inline_Start_Style, .Border_Inline_Start_Color}},
+	.Border_Inline_End   = {name = "border-inline-end", longhands = {.Border_Inline_End_Width, .Border_Inline_End_Style, .Border_Inline_End_Color}},
+	.Border_Block_Width  = {name = "border-block-width", longhands = {.Border_Block_Start_Width, .Border_Block_End_Width}},
+	.Border_Inline_Width = {name = "border-inline-width", longhands = {.Border_Inline_Start_Width, .Border_Inline_End_Width}},
+	.Border_Block_Style  = {name = "border-block-style", longhands = {.Border_Block_Start_Style, .Border_Block_End_Style}},
+	.Border_Inline_Style = {name = "border-inline-style", longhands = {.Border_Inline_Start_Style, .Border_Inline_End_Style}},
+	.Border_Block_Color  = {name = "border-block-color", longhands = {.Border_Block_Start_Color, .Border_Block_End_Color}},
+	.Border_Inline_Color = {name = "border-inline-color", longhands = {.Border_Inline_Start_Color, .Border_Inline_End_Color}},
 }
 
 // Made from PROP_INFO once, before any UI runs (UIs on several threads read

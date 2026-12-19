@@ -274,6 +274,24 @@ baseline_follows_incremental_changes :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 0)
 }
 
+// Logical properties, mapped by each element's own writing mode and
+// direction; a logical and a physical property share a value, the later
+// declaration (or the more specific one) winning.
+@(test)
+logical_properties_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"ltr", "#b{width:400px;height:300px;align-items:flex-start} #a{inline-size:100px;block-size:50px;margin-inline-start:10px;margin-block-start:4px;padding-inline:5px 20px;border-inline-start:3px solid red;position:relative;inset-inline-start:7px;inset-block-start:2px} #k{flex-grow:1}", "b(a(k))", {{"b", {0, 0, 400, 300}}, {"a", {17, 6, 100, 50}}, {"k", {25, 6, 72, 50}}}},
+		{"rtl", "#b{width:400px;height:300px;align-items:flex-start;direction:rtl} #a{inline-size:100px;block-size:50px;margin-inline-start:10px;margin-block-start:4px;padding-inline:5px 20px;border-inline-start:3px solid red;position:relative;inset-inline-start:7px;inset-block-start:2px} #k{flex-grow:1}", "b(a(k))", {{"b", {0, 0, 400, 300}}, {"a", {283, 6, 100, 50}}, {"k", {303, 6, 72, 50}}}},
+		{"own_direction", "#b{width:400px;align-items:flex-start} #a{margin-inline-start:10px;direction:rtl;inline-size:50px;block-size:20px;padding-inline-start:6px} #k{flex-grow:1}", "b(a(k))", {{"b", {0, 0, 400, 20}}, {"a", {0, 0, 50, 20}}, {"k", {0, 0, 44, 20}}}},
+		{"later_wins", "#b{width:400px;align-items:flex-start} #b>*{width:50px;height:10px} #a1{margin-left:5px;margin-inline-start:10px} #a2{margin-inline-start:10px;margin-left:5px} #a3{margin-inline-start:10px} .x{margin-left:30px}", "b(a1 a2 a3)", {{"b", {0, 0, 400, 30}}, {"a1", {10, 0, 50, 10}}, {"a2", {5, 10, 50, 10}}, {"a3", {10, 20, 50, 10}}}},
+		{"shorthands", "#b{width:400px;height:300px;position:relative;align-items:flex-start} #a{margin-block:4px 8px;padding-block:3px;border-block:2px solid red;width:50px;height:20px} #c{position:absolute;inset-inline:10px auto;inset-block:5px 15px;inline-size:30px} #d{margin-inline:auto;width:40px;height:10px;border-inline-width:1px 4px;border-inline-style:solid}", "b(a c d)", {{"b", {0, 0, 400, 300}}, {"a", {0, 4, 50, 20}}, {"c", {10, 5, 30, 280}}, {"d", {180, 32, 40, 10}}}},
+		{"min_max", "#b{width:400px;align-items:flex-start} #a{min-inline-size:120px;max-block-size:15px;block-size:40px} #c{max-inline-size:60px;min-block-size:25px}", "b(a c\"Hello world again\")", {{"b", {0, 0, 400, 66}}, {"a", {0, 0, 120, 15}}, {"c", {0, 15, 60, 51}}}},
+		{"vertical_rl", "#b{width:300px;height:200px;writing-mode:vertical-rl} #a{inline-size:50px;block-size:30px;margin-block-start:10px;margin-inline-start:5px;padding-block-end:4px;border-inline-end:2px solid} #c{inline-size:20px;block-size:20px}", "b(a c)", {{"b", {0, 0, 300, 200}}, {"a", {260, 5, 30, 50}}, {"c", {240, 0, 20, 20}}}},
+		{"vertical_lr", "#b{width:300px;height:200px;writing-mode:vertical-lr} #a{inline-size:50px;block-size:30px;margin-block-start:10px;margin-inline-start:5px} #c{inline-size:20px;block-size:20px;margin-block-end:3px}", "b(a c)", {{"b", {0, 0, 300, 200}}, {"a", {10, 5, 30, 50}}, {"c", {40, 0, 20, 20}}}},
+		{"specificity", "#b{width:400px;align-items:flex-start} #b>*{width:50px;height:10px} #b>#a1{margin-left:30px} #a1{margin-inline-start:10px} #a2{margin-inline-end:10px;margin-inline-start:auto}", "b(a1 a2)", {{"b", {0, 0, 400, 20}}, {"a1", {30, 0, 50, 10}}, {"a2", {340, 10, 50, 10}}}},
+	})
+}
+
 // A reversed container's content starts at its main end: a scroll offset
 // counts from there, and the overflow lies before its start.
 @(test)
