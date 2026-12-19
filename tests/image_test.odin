@@ -173,6 +173,52 @@ image_revisions_have_their_own_versions :: proc(t: ^testing.T) {
 	testing.expectf(t, gpu.pixels[at] == cpu.pixels[at], "the GPU shows %v where the CPU shows %v", gpu.pixels[at], cpu.pixels[at])
 }
 
+// Pixels the app has, as they are: straight alpha, row-major from the top
+// left, premultiplied when registered (half-transparent blue over white is
+// (127, 127, 255)); nil is a transparent image. update_rgba_image replaces
+// a rect of them in place: the node shows the new pixels at the same size.
+// Sizes and byte counts that do not fit, a rect outside the image and an
+// unknown name are errors that change nothing.
+@(test)
+image_rgba_pixels_register_and_update_in_place :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: flex-start }`, {50, 50})
+	defer sk.destroy(ui)
+	px := []u8{
+		255, 0, 0, 255, 0, 0, 255, 128, 0, 0, 0, 0, 0, 255, 0, 255,
+		0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255, 0, 255,
+	}
+	testing.expect_value(t, sk.add_rgba_image(ui, "px", 4, 2, px), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "clear", 3, 3, nil), "")
+	testing.expect(t, sk.add_rgba_image(ui, "bad", 4, 2, px[:31]) != "")
+	testing.expect(t, sk.add_rgba_image(ui, "bad", 0, 2, nil) != "")
+	testing.expect(t, sk.add_rgba_image(ui, "bad", sk.MAX_IMAGE_SIDE + 1, 1, nil) != "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.image("px", id = "px"), sk.image("clear", id = "clear")}))
+	sk.update(ui)
+	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "px")), [2]int{4, 2})
+	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "clear")), [2]int{3, 3})
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	testing.expect_value(t, raster.pixel(&c, 0, 0), RED)
+	testing.expect_value(t, raster.pixel(&c, 1, 0), [4]u8{127, 127, 255, 255})
+	testing.expect_value(t, raster.pixel(&c, 2, 0), [4]u8{255, 255, 255, 255})
+	testing.expect_value(t, raster.pixel(&c, 3, 1), [4]u8{0, 255, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 1, 3), [4]u8{255, 255, 255, 255}) // the clear image
+
+	yellow := []u8{255, 255, 0, 255, 255, 255, 0, 255}
+	testing.expect_value(t, sk.update_rgba_image(ui, "px", 2, 1, 2, 1, yellow), "")
+	testing.expect(t, sk.update_rgba_image(ui, "px", 3, 1, 2, 1, yellow) != "") // past the right edge
+	testing.expect(t, sk.update_rgba_image(ui, "px", -1, 0, 2, 1, yellow) != "")
+	testing.expect(t, sk.update_rgba_image(ui, "px", 0, 0, 1, 1, yellow) != "") // 8 bytes for 1 px
+	testing.expect(t, sk.update_rgba_image(ui, "nope", 0, 0, 2, 1, yellow) != "")
+	d := sk.render(ui)
+	defer raster.destroy_canvas(&d)
+	testing.expect_value(t, raster.pixel(&d, 0, 0), RED)
+	testing.expect_value(t, raster.pixel(&d, 1, 1), [4]u8{0, 255, 0, 255})
+	testing.expect_value(t, raster.pixel(&d, 2, 1), [4]u8{255, 255, 0, 255})
+	testing.expect_value(t, raster.pixel(&d, 3, 1), [4]u8{255, 255, 0, 255})
+	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "px")), [2]int{4, 2})
+}
+
 // Scaling down by a whole factor covers the whole image: a last column and
 // a last row the factor does not divide still show (as partial cells).
 @(test)

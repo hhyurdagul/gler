@@ -745,6 +745,139 @@ render_gpu_large_images_match_cpu_and_stay_uploaded :: proc(t: ^testing.T) {
 	testing.expect_value(t, worst, 0)
 }
 
+// A w x h checkerboard of 1px squares, black and white, opaque, as
+// add_rgba_image's straight-alpha bytes.
+@(private = "file")
+checker_rgba :: proc(w, h: int) -> []u8 {
+	out := make([]u8, w * h * 4, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w {
+		v := u8(255 if (x + y) % 2 == 0 else 0)
+		copy(out[4 * (y * w + x):][:4], []u8{v, v, v, 255})
+	}
+	return out
+}
+
+// A w x h ramp (red with x, blue with y), translucent toward the bottom
+// right, as add_rgba_image's straight-alpha bytes.
+@(private = "file")
+ramp_rgba :: proc(w, h: int) -> []u8 {
+	out := make([]u8, w * h * 4, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w do copy(out[4 * (y * w + x):][:4], []u8{u8(x * 255 / w), 40, u8(y * 255 / h), u8(255 - (x + y) * 120 / (w + h))})
+	return out
+}
+
+// An image drawn smaller than its size is the mean of the image px each
+// window px covers, as a browser downscales: a checkerboard of 1px squares
+// at a third and at a seventh of its size is an even grey (127.5), where
+// sampling the image alone, between 4 px around a point, gave black and
+// white stripes. Drawn at its size or larger it takes no mip chain.
+@(test)
+render_images_drawn_smaller_average_their_pixels :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ff0000 }
+#root { flex-direction: row; gap: 4px; padding: 4px; align-items: flex-start }
+#third { width: 21px; height: 21px }
+#seventh { width: 9px; height: 9px }
+#big { width: 126px; height: 126px }
+`, {300, 160})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_rgba_image(ui, "chk", 63, 63, checker_rgba(63, 63)), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "same", 63, 63, checker_rgba(63, 63)), "")
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.image("chk", id = "third"),
+		sk.image("chk", id = "seventh"),
+		sk.image("same", id = "natural"),
+		sk.image("same", id = "big"),
+	}))
+	canvas := sk.render(ui)
+	defer raster.destroy_canvas(&canvas)
+	for id in ([]string{"third", "seventh"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		// Inside its edges (the chain's odd last column and row cover one
+		// image px less there).
+		for y in int(r.y) + 2 ..< int(r.y + r.h) - 2 do for x in int(r.x) + 2 ..< int(r.x + r.w) - 2 {
+			p := raster.pixel(&canvas, x, y)
+			ok := p[3] == 255 && p[0] == p[1] && p[1] == p[2] && abs(int(p[0]) - 128) <= 2
+			if !testing.expectf(t, ok, "%s: px %d,%d is %v, not grey", id, x, y, p) do return
+		}
+	}
+	testing.expect(t, ui.images["chk"].mips != nil)
+	testing.expect(t, ui.images["same"].mips == nil, "an image drawn at its size or larger makes no mip chain")
+}
+
+// The GPU samples the same mip levels as the CPU and mixes them alike:
+// images at a third and a seventh of their size, in the image atlas and in
+// textures of their own (over 256 px), turned, translucent, a part of one
+// (border-image slices) and a background pattern of small tiles.
+@(test)
+render_gpu_images_drawn_smaller_match_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { flex-direction: row; flex-wrap: wrap; gap: 6px; padding: 5px; align-items: flex-start }
+#a { width: 21px; height: 21px }
+#b { width: 9px; height: 9px }
+#c { width: 100px; height: 43px }
+#d { width: 43px; height: 18.4px; transform: rotate(25deg) }
+#e { width: 33px; height: 33px; transform: scale(0.4, 0.9) }
+#f { width: 90px; height: 40px; background: url(chk) 0 0 / 9px 9px }
+#g { width: 60px; height: 60px; border: 14px solid; border-image: url(ramp) 90 / 14px round }
+#h { width: 64px; height: 64px; opacity: 0.7; border-radius: 12px }
+`, {340, 240})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_rgba_image(ui, "chk", 63, 63, checker_rgba(63, 63)), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "ramp", 300, 129, ramp_rgba(300, 129)), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "small", 200, 200, ramp_rgba(200, 200)), "")
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.image("chk", id = "a"),
+		sk.image("chk", id = "b"),
+		sk.image("ramp", id = "c"),
+		sk.image("ramp", id = "d"),
+		sk.image("small", id = "e"),
+		sk.col(id = "f"),
+		sk.col(id = "g"),
+		sk.image("small", id = "h"),
+	}))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	gpu_matches_cpu(t, ui, tolerance = 3)
+}
+
+// An image changed in place (update_rgba_image) goes to the GPU as what
+// changed alone: the rect into its atlas slot, into its texture of its own,
+// and (drawn smaller) into its mip chain beside it, each level's part; the
+// frame is the CPU's. More changes between two frames than an image keeps
+// a record of (8) still all arrive, and a frame with none uploads nothing.
+@(test)
+render_gpu_images_updated_in_place_upload_what_changed :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { flex-direction: row; gap: 4px; padding: 4px; align-items: flex-start }
+#b { width: 100px; height: 100px }
+#c { width: 40px; height: 40px }
+`, {400, 220})
+	defer sk.destroy(ui)
+	testing.expect_value(t, sk.add_rgba_image(ui, "a", 200, 200, ramp_rgba(200, 200)), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "b", 300, 300, ramp_rgba(300, 300)), "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "c", 120, 120, checker_rgba(120, 120)), "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.image("a", id = "a"), sk.image("b", id = "b"), sk.image("c", id = "c")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	if _, ok := gpu_matches_cpu(t, ui, "first", s = &s); !ok do return
+	square := make([]u8, 4 * 4 * 4, context.temp_allocator)
+	for k in 0 ..< 16 do copy(square[4 * k:][:4], []u8{30, 200, 90, 255})
+	for name in ([]string{"a", "b", "c"}) do testing.expect_value(t, sk.update_rgba_image(ui, name, 10, 10, 4, 4, square), "")
+	stats: sk.Gpu_Stats
+	if _, ok := gpu_matches_cpu(t, ui, "a square each", s = &s, stats = &stats); !ok do return
+	// 3 × 64 bytes, and the mip chains' parts (up to 4 px a level).
+	testing.expectf(t, stats.bytes >= 3 * 64 && stats.bytes <= 3 * 64 + 2 * 10 * 4 * 4, "%d bytes uploaded", stats.bytes)
+	for k in 0 ..< 10 do testing.expect_value(t, sk.update_rgba_image(ui, "c", 7 * k, 5 + 9 * k, 4, 4, square), "")
+	stats = {}
+	if _, ok := gpu_matches_cpu(t, ui, "ten squares", s = &s, stats = &stats); !ok do return
+	testing.expectf(t, stats.bytes > 0 && stats.bytes < 120 * 120 * 4, "%d bytes uploaded", stats.bytes)
+	stats = {}
+	if _, ok := gpu_matches_cpu(t, ui, "unchanged", s = &s, stats = &stats); !ok do return
+	testing.expect_value(t, stats.bytes, 0)
+}
+
 // Each nesting depth of groups has a texture. It covers what the groups at
 // that depth draw, not the window: 120 nested opacity groups of about 30px in
 // a 1200² window kept 120 full-window textures (690 MB), and the same drawing

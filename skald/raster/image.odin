@@ -1,6 +1,7 @@
 package skald_raster
 
 import "base:intrinsics"
+import "base:runtime"
 import "core:fmt"
 import "core:image"
 import _ "core:image/jpeg"
@@ -13,10 +14,34 @@ import "core:mem"
 
 // Pixels are premultiplied RGBA8, row-major, top-left origin.
 Image :: struct {
-	w, h:    int,
-	pixels:  [][4]u8,
-	version: u32, // new whenever the pixels are (a renderer's cache of them is stale then): decode_image and downscale_image give each set of pixels its own
+	w, h:          int,
+	pixels:        [][4]u8,
+	version:       u32, // new whenever the pixels are, or change (a renderer's copy of them is stale then): decode_image and downscale_image give each set of pixels its own, image_changed a changed one
+	serial:        u32, // the pixels' own, kept while they change in place (image_changed): the version they were made with
+	// Its mip chain past level 0 (mip_level), made with `mip_allocator`
+	// the first time it is drawn smaller (image_mips): nil until then, and
+	// for an image without that allocator (it is then sampled from its
+	// pixels alone at any size).
+	mips:          [][4]u8,
+	mip_allocator: runtime.Allocator,
+	changes:       ^Image_Changes, // what changed in place (image_changed), made with `mip_allocator`; nil until something did
 }
+
+// What changed in an image's pixels lately, as up to IMAGE_CHANGES
+// entries, oldest first: entry k holds the rect (x0, y0, x1, y1) that the
+// changes from version `from` (the version before them) to version `to`
+// touched. A copy of the pixels made at version v (a GPU texture) is
+// brought up to date by the entries whose `to` is past v; one older than
+// the first entry's `from` takes the pixels whole.
+Image_Changes :: struct {
+	count:   int,
+	entries: [IMAGE_CHANGES]struct {
+		from, to: u32,
+		rect:     [4]int,
+	},
+}
+
+IMAGE_CHANGES :: 8
 
 // A version no image had before (in this process): the GPU keeps images by
 // their pixels' address and version, and freed pixels' address comes back
@@ -97,13 +122,15 @@ decode_image :: proc(data: []byte, max_side: int, allocator := context.allocator
 			}
 		}
 	}
-	return Image{w = ow, h = oh, pixels = out, version = next_image_version()}, ""
+	v := next_image_version()
+	return Image{w = ow, h = oh, pixels = out, version = v, serial = v}, ""
 }
 
 // `src` averaged down to w×h (each pixel the mean of the source area it
 // covers).
 downscale_image :: proc(src: ^Image, w, h: int, allocator := context.allocator) -> Image {
-	out := Image{w = w, h = h, pixels = make([][4]u8, w * h, allocator), version = next_image_version()}
+	v := next_image_version()
+	out := Image{w = w, h = h, pixels = make([][4]u8, w * h, allocator), version = v, serial = v}
 	sx, sy := f32(src.w) / f32(w), f32(src.h) / f32(h)
 	for y in 0 ..< h do for x in 0 ..< w {
 		u0, u1 := f32(x) * sx, f32(x + 1) * sx
@@ -123,4 +150,167 @@ downscale_image :: proc(src: ^Image, w, h: int, allocator := context.allocator) 
 		out.pixels[y * w + x] = {u8(sum[0] + 0.5), u8(sum[1] + 0.5), u8(sum[2] + 0.5), u8(sum[3] + 0.5)}
 	}
 	return out
+}
+
+// Frees what `img` holds: its pixels (made with `allocator`), its mip chain
+// and its record of changes.
+delete_image :: proc(img: ^Image, allocator := context.allocator) {
+	delete(img.pixels, allocator)
+	if img.mips != nil do delete(img.mips, img.mip_allocator)
+	if img.changes != nil do free(img.changes, img.mip_allocator)
+	img.pixels, img.mips, img.changes = nil, nil, nil
+}
+
+// Mip chains. Level 0 is the image; level l + 1 is level l halved, rounding
+// up, each pixel the mean of the (up to) 2×2 pixels of level l it covers,
+// premultiplied; the last level is 1×1. Level l + 1's px x spans level l's
+// 2x ..< 2x + 2, so a point at level 0 px u is at u / 2^l on level l.
+// Levels from 1 lie one under the other in `Image.mips`, a column as wide as
+// level 1, level 1 at its top; on the GPU that column goes beside the image
+// (at x = w) in its texture or atlas slot.
+
+// The number of levels of a w×h image's chain, level 0 included.
+mip_levels :: proc(w, h: int) -> int {
+	n := 1
+	lw, lh := w, h
+	for lw > 1 || lh > 1 {
+		lw, lh = (lw + 1) / 2, (lh + 1) / 2
+		n += 1
+	}
+	return n
+}
+
+// Level l's size, and (l >= 1) the row of the mip column its first row is.
+mip_level :: proc(w, h, l: int) -> (lw, lh, row: int) {
+	lw, lh = w, h
+	for j in 1 ..= l {
+		if j > 1 do row += lh
+		lw, lh = (lw + 1) / 2, (lh + 1) / 2
+	}
+	return
+}
+
+// The size of a w×h image's mip column: as wide as level 1, as tall as the
+// levels from 1 together; 0×0 for a single pixel.
+mip_column :: proc(w, h: int) -> (cw, ch: int) {
+	n := mip_levels(w, h)
+	if n == 1 do return 0, 0
+	_, lh, row := mip_level(w, h, n - 1)
+	return (w + 1) / 2, row + lh
+}
+
+// One level of an image's chain: its pixels, `stride` to a row, and size.
+@(private)
+Mip :: struct {
+	pixels:       [][4]u8,
+	stride, w, h: int,
+}
+
+@(private)
+mip_of :: proc(img: ^Image, l: int) -> Mip {
+	if l == 0 do return {img.pixels, img.w, img.w, img.h}
+	lw, lh, row := mip_level(img.w, img.h, l)
+	cw := (img.w + 1) / 2
+	return {img.mips[row * cw:], cw, lw, lh}
+}
+
+// Makes `img`'s mip chain when it has none and can (it has a
+// `mip_allocator` and more than one pixel). Returns whether it has one.
+image_mips :: proc(img: ^Image) -> bool {
+	if img.mips != nil do return true
+	if img.mip_allocator.procedure == nil || img.w <= 0 || img.h <= 0 || (img.w == 1 && img.h == 1) || len(img.pixels) < img.w * img.h do return false
+	cw, ch := mip_column(img.w, img.h)
+	mips, err := make([][4]u8, cw * ch, img.mip_allocator)
+	if err != nil do return false
+	img.mips = mips
+	mips_update(img, {0, 0, img.w, img.h})
+	return true
+}
+
+// Makes the mip chain's pixels over `r` (x0, y0, x1, y1 of level 0) again.
+@(private)
+mips_update :: proc(img: ^Image, r: [4]int) {
+	r := r
+	for l in 1 ..< mip_levels(img.w, img.h) {
+		src, dst := mip_of(img, l - 1), mip_of(img, l)
+		r = {r[0] / 2, r[1] / 2, (r[2] + 1) / 2, (r[3] + 1) / 2}
+		for y in r[1] ..< r[3] do for x in r[0] ..< r[2] {
+			sum: [4]u32
+			n: u32
+			for sy in 2 * y ..< min(2 * y + 2, src.h) do for sx in 2 * x ..< min(2 * x + 2, src.w) {
+				p := src.pixels[sy * src.stride + sx]
+				sum += {u32(p[0]), u32(p[1]), u32(p[2]), u32(p[3])}
+				n += 1
+			}
+			sum += n / 2
+			dst.pixels[y * dst.stride + x] = {u8(sum[0] / n), u8(sum[1] / n), u8(sum[2] / n), u8(sum[3] / n)}
+		}
+	}
+}
+
+// The mip level is taken this much below log2 of the image px a canvas px
+// spans: a bias toward the sharper level (bilinear sampling holds up to a
+// 2×2 footprint). An image drawn at 1/√2 of its size or more is sampled from
+// its pixels alone, as before mip chains, and makes none.
+MIP_BIAS :: 0.5
+
+// The mip level (fractional: filtered between the two around it) `img` is
+// sampled at where its part `sub` (image px) is drawn over `dest` (local
+// units) that `xf` maps to canvas px: log2 of the most image px one canvas
+// px spans along either of its axes (as a GPU picks its level), less
+// MIP_BIAS, at most the last level; 0 for an image drawn at 1/√2 of its
+// size or larger, or one that can have no mip chain (image_mips makes it
+// here). Both renderers sample at the level this gives.
+image_lod :: proc(img: ^Image, dest, sub: Rect, xf: Affine) -> f32 {
+	inv, ok := affine_invert(xf)
+	if !ok || !(dest.w > 0) || !(dest.h > 0) do return 0
+	sx, sy := sub.w / dest.w, sub.h / dest.h
+	dx := [2]f32{inv.a * sx, inv.b * sy} // image px per canvas px along x
+	dy := [2]f32{inv.c * sx, inv.d * sy} // ...and along y
+	lod := 0.5 * math.log2(max(dx.x * dx.x + dx.y * dx.y, dy.x * dy.x + dy.y * dy.y)) - MIP_BIAS
+	if !(lod > 0) || !image_mips(img) do return 0
+	return min(lod, f32(mip_levels(img.w, img.h) - 1))
+}
+
+// Records that the pixels in `r` (x0, y0, x1, y1, cut to the image) were
+// changed in place: the image gets a new version, its mip chain is made
+// again there, and the change is kept (Image_Changes, with
+// `mip_allocator`; without one, copies of the pixels take them whole).
+image_changed :: proc(img: ^Image, rect: [4]int) {
+	r := [4]int{clamp(rect[0], 0, img.w), clamp(rect[1], 0, img.h), clamp(rect[2], 0, img.w), clamp(rect[3], 0, img.h)}
+	if r[2] <= r[0] || r[3] <= r[1] do return
+	from := img.version
+	img.version = next_image_version()
+	if img.mips != nil do mips_update(img, r)
+	if img.changes == nil {
+		if img.mip_allocator.procedure == nil do return
+		img.changes = new(Image_Changes, img.mip_allocator)
+		if img.changes == nil do return
+	}
+	ch := img.changes
+	if ch.count == IMAGE_CHANGES {
+		// The two oldest become one.
+		a, b := ch.entries[0], ch.entries[1]
+		ch.entries[1] = {a.from, b.to, {min(a.rect[0], b.rect[0]), min(a.rect[1], b.rect[1]), max(a.rect[2], b.rect[2]), max(a.rect[3], b.rect[3])}}
+		copy(ch.entries[:], ch.entries[1:])
+		ch.count -= 1
+	}
+	ch.entries[ch.count] = {from, img.version, r}
+	ch.count += 1
+}
+
+// What changed in `img` since version `v` (a copy of its pixels made then)
+// as a rect (x0, y0, x1, y1; empty when nothing did), and true; false when
+// the copy must take the pixels whole: its version is older than what the
+// record of changes holds.
+image_changed_since :: proc(img: ^Image, v: u32) -> (r: [4]int, ok: bool) {
+	if v == img.version do return {}, true
+	ch := img.changes
+	if ch == nil || ch.count == 0 || v < ch.entries[0].from do return {}, false
+	r = {img.w, img.h, 0, 0}
+	for e in ch.entries[:ch.count] do if e.to > v {
+		r = {min(r[0], e.rect[0]), min(r[1], e.rect[1]), max(r[2], e.rect[2]), max(r[3], e.rect[3])}
+	}
+	if r[2] <= r[0] do r = {}
+	return r, true
 }

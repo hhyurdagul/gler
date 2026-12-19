@@ -4,10 +4,12 @@ import "core:fmt"
 import raster "raster"
 
 // Images: `image(src)` shows a PNG or JPEG. `src` is a name given to
-// `add_image` (bytes the app has, e.g. `#load`ed), else a file path, loaded
-// once. Pixels are kept premultiplied, the way both renderers draw them; one
-// image pixel is one logical px. An image that cannot be loaded stays empty
-// and shows as `broken` in the tree.
+// `add_image` (bytes the app has, e.g. `#load`ed) or `add_rgba_image` (its
+// pixels), else a file path, loaded once. Pixels are kept premultiplied, the
+// way both renderers draw them; one image pixel is one logical px. An image
+// that cannot be loaded stays empty and shows as `broken` in the tree. An
+// image drawn smaller than its size is sampled from its mip chain (made the
+// first time it is: raster.image_mips), so it does not alias.
 
 // Longest side kept: larger images are scaled down when loaded, so any image
 // fits a texture of its own on the GPU (and a few photos cannot take all its
@@ -20,11 +22,64 @@ MAX_IMAGE_SIDE :: ATLAS_SIZE
 add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 	decoded, err := raster.decode_image(data, MAX_IMAGE_SIDE, ui.allocator)
 	if err != "" do return err
-	slot := image_slot(ui, name)
-	delete(slot.pixels, ui.allocator)
-	slot^ = decoded // a version of its own (raster.decode_image)
+	image_set(ui, image_slot(ui, name), decoded)
 	ui.dirty += {.Layout, .Paint}
 	return ""
+}
+
+// Registers an image under `name` from `w` × `h` RGBA8 pixels (straight
+// alpha, row-major from the top left, 4 bytes each; nil: transparent), as
+// `add_image` does: a canvas (canvas.odin), or pixels the app made or
+// decoded itself. Returns an error message, "" when registered.
+add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string {
+	if w <= 0 || h <= 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE do return fmt.tprintf("an RGBA image is 1 to %d px a side, not %dx%d", MAX_IMAGE_SIDE, w, h)
+	if pixels != nil && len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d RGBA image (%d expected)", len(pixels), w, h, w * h * 4)
+	out := make([][4]u8, w * h, ui.allocator)
+	if pixels != nil do premultiply_rgba(out, pixels)
+	v := raster.next_image_version()
+	image_set(ui, image_slot(ui, name), {w = w, h = h, pixels = out, version = v, serial = v})
+	ui.dirty += {.Layout, .Paint}
+	return ""
+}
+
+// Replaces the pixels of the `w` × `h` rect at x, y of the image `name`
+// with `pixels` (RGBA8, straight alpha, as add_rgba_image takes them), in
+// place: what shows it is drawn again, and the GPU uploads that rect alone.
+// Returns an error message, "" when updated.
+update_rgba_image :: proc(ui: ^UI, name: string, x, y, w, h: int, pixels: []u8) -> string {
+	p, ok := ui.images[name]
+	if !ok || p.w == 0 do return fmt.tprintf("no image %q", name)
+	if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > p.w || y + h > p.h do return fmt.tprintf("the rect %dx%d at %d,%d is not within the %dx%d image %q", w, h, x, y, p.w, p.h, name)
+	if len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d rect (%d expected)", len(pixels), w, h, w * h * 4)
+	for row in 0 ..< h do premultiply_rgba(p.pixels[(y + row) * p.w + x:][:w], pixels[row * w * 4:][:w * 4])
+	image_touched(ui, p, {x, y, x + w, y + h})
+	return ""
+}
+
+// Straight-alpha RGBA8 bytes `src` into premultiplied pixels `dst`.
+@(private)
+premultiply_rgba :: proc(dst: [][4]u8, src: []u8) {
+	for &d, k in dst {
+		s := src[4 * k:][:4]
+		a := u32(s[3])
+		d = {u8((u32(s[0]) * a + 127) / 255), u8((u32(s[1]) * a + 127) / 255), u8((u32(s[2]) * a + 127) / 255), s[3]}
+	}
+}
+
+// Puts the new image `img` (its pixels in ui.allocator) in `slot`, freeing
+// what was there: the nodes showing the slot show it.
+@(private)
+image_set :: proc(ui: ^UI, slot: ^raster.Image, img: raster.Image) {
+	raster.delete_image(slot, ui.allocator)
+	slot^ = img
+	slot.mip_allocator = ui.allocator
+}
+
+// Image `p`'s pixels in `r` (x0, y0, x1, y1) were changed in place.
+@(private)
+image_touched :: proc(ui: ^UI, p: ^raster.Image, r: [4]int) {
+	raster.image_changed(p, r)
+	ui.dirty += {.Paint}
 }
 
 // Natural size of node's image in px ({0, 0} when broken).
@@ -39,7 +94,11 @@ lookup_image :: proc(ui: ^UI, src: string) -> ^raster.Image {
 	if p, ok := ui.images[src]; ok do return p
 	slot := image_slot(ui, src)
 	data, err := sys_read_file(src, context.temp_allocator)
-	if err == "" do slot^, err = raster.decode_image(data, MAX_IMAGE_SIDE, ui.allocator)
+	if err == "" {
+		decoded: raster.Image
+		decoded, err = raster.decode_image(data, MAX_IMAGE_SIDE, ui.allocator)
+		if err == "" do image_set(ui, slot, decoded)
+	}
 	if err != "" && !ui.config.quiet do fmt.eprintfln("skald: image %q: %s", src, err)
 	return slot
 }
@@ -57,7 +116,7 @@ image_slot :: proc(ui: ^UI, name: string) -> ^raster.Image {
 images_destroy :: proc(ui: ^UI) {
 	for name, p in ui.images {
 		delete(name, ui.allocator)
-		delete(p.pixels, ui.allocator)
+		raster.delete_image(p, ui.allocator)
 		free(p, ui.allocator)
 	}
 	delete(ui.images)

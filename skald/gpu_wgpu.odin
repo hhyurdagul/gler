@@ -4,7 +4,6 @@ import "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:time"
-import raster "raster"
 import "vendor:wgpu"
 
 // wgpu backend: draws the instances from gpu.odin with one pipeline, in one
@@ -163,6 +162,7 @@ Gpu_Big_Texture :: struct {
 	group:   wgpu.BindGroup,
 	size:    [2]int,
 	used:    u64,
+	version: u32, // the image's version it holds (raster.Image.version)
 }
 
 // Builds the pipeline and textures on `g.device`, which the platform's
@@ -230,12 +230,14 @@ gpu_cpu_init :: proc(g: ^Gpu) {
 	when CHECKED do gpu_check_shader()
 	g.atlas.slots = make(map[u64][2]i32, g.allocator)
 	g.images.slots = make(map[u64][2]i32, g.allocator)
+	g.images.versions = make(map[u64]u32, g.allocator)
 	g.frame.instances = make([dynamic]Gpu_Instance, g.allocator)
 	g.frame.data = make([dynamic][4]u32, g.allocator)
 	g.frame.ops = make([dynamic]Gpu_Op, g.allocator)
 	g.frame.regions = make([dynamic][4]u32, g.allocator)
 	g.frame.uploads = make([dynamic]Atlas_Upload, g.allocator)
 	g.frame.image_uploads = make([dynamic]Image_Upload, g.allocator)
+	g.frame.image_patches = make([dynamic]Image_Upload, g.allocator)
 	g.frame.big = make([dynamic]Gpu_Big_Image, g.allocator)
 	draw_history_init(&g.history, g.allocator)
 }
@@ -245,12 +247,14 @@ gpu_cpu_init :: proc(g: ^Gpu) {
 gpu_cpu_destroy :: proc(g: ^Gpu) {
 	delete(g.atlas.slots)
 	delete(g.images.slots)
+	delete(g.images.versions)
 	delete(g.frame.instances)
 	delete(g.frame.data)
 	delete(g.frame.ops)
 	delete(g.frame.regions)
 	delete(g.frame.uploads)
 	delete(g.frame.image_uploads)
+	delete(g.frame.image_patches)
 	delete(g.frame.big)
 	draw_history_destroy(&g.history)
 }
@@ -523,37 +527,54 @@ gpu_release_atlas :: proc(t: ^Gpu_Atlas_Texture) {
 	t^ = {}
 }
 
-// The texture of image `key`, uploaded when it has none or one of another
-// size, marked as drawn in this frame.
+// The texture of big image `b`, uploaded when it has none or one of another
+// size, and what changed of it in place since (raster.image_changed) when
+// it holds an older version; marked as drawn in this frame.
 @(private)
-gpu_big_texture :: proc(g: ^Gpu, key: u64, img: ^raster.Image) {
-	t, found := g.big_textures[key]
-	size := [2]int{img.w, img.h}
+gpu_big_texture :: proc(g: ^Gpu, b: Gpu_Big_Image) {
+	img := b.image
+	t, found := g.big_textures[b.key]
+	size := image_texels(img, b.mipped)
+	stale := [4]int{0, 0, img.w, img.h}
 	if !found || t.size != size {
 		if found do gpu_release_big(&t)
 		t.size = size
 		t.texture = wgpu.DeviceCreateTexture(g.device, &{
 			usage = {.TextureBinding, .CopyDst},
 			dimension = ._2D,
-			size = {u32(img.w), u32(img.h), 1},
+			size = {u32(size.x), u32(size.y), 1},
 			format = .RGBA8Unorm,
 			mipLevelCount = 1,
 			sampleCount = 1,
 		})
 		t.view = wgpu.TextureCreateView(t.texture, nil)
-		wgpu.QueueWriteTexture(
-			g.queue,
-			&{texture = t.texture, aspect = .All},
-			raw_data(img.pixels),
-			uint(len(img.pixels) * 4),
-			&{bytesPerRow = u32(img.w) * 4, rowsPerImage = u32(img.h)},
-			&{u32(img.w), u32(img.h), 1},
-		)
-		g.stats.uploads += 1
-		g.stats.bytes += len(img.pixels) * 4
+	} else {
+		stale = image_stale(img, t.version)
 	}
+	writes := make([dynamic]Image_Upload, context.temp_allocator)
+	image_writes(&writes, img, {}, b.mipped, stale)
+	for w in writes do gpu_write_image(g, t.texture, w)
+	if len(writes) > 0 do g.stats.uploads += 1
+	t.version = img.version
 	t.used = g.frame_no
-	g.big_textures[key] = t
+	g.big_textures[b.key] = t
+}
+
+// Writes `u` (texels `stride` to a row) into `texture` (counted in the
+// stats' bytes; the caller counts the upload).
+@(private)
+gpu_write_image :: proc(g: ^Gpu, texture: wgpu.Texture, u: Image_Upload) {
+	stride := u.stride if u.stride > 0 else u.w
+	n := (int(u.h) - 1) * int(stride) + int(u.w)
+	wgpu.QueueWriteTexture(
+		g.queue,
+		&{texture = texture, origin = {u32(u.x), u32(u.y), 0}, aspect = .All},
+		raw_data(u.data),
+		uint(n * 4),
+		&{bytesPerRow = u32(stride) * 4, rowsPerImage = u32(u.h)},
+		&{u32(u.w), u32(u.h), 1},
+	)
+	g.stats.bytes += int(u.w) * int(u.h) * 4
 }
 
 @(private)
@@ -731,15 +752,21 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 		g.stats.uploads += 1
 		g.stats.bytes += len(r.data) * 4
 	}
-	for b in f.big do gpu_big_texture(g, b.key, b.image)
-	// Images left out of a partial frame are still on it: their textures stay.
+	for p in f.image_patches {
+		gpu_write_image(g, g.image_texture.texture, p)
+		g.stats.uploads += 1
+	}
+	for b in f.big do gpu_big_texture(g, b)
+	// Images left out of a partial frame are still on it: their textures
+	// stay (with or without the mip column).
 	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw[:] {
 		d, is_image := cmd.(Draw_Image)
 		if !is_image do continue
-		key := image_key(d.image)
-		if t, found := g.big_textures[key]; found {
-			t.used = g.frame_no
-			g.big_textures[key] = t
+		for key in ([2]u64{image_key(d.image), image_key(d.image) | IMAGE_MIPPED}) {
+			if t, found := g.big_textures[key]; found {
+				t.used = g.frame_no
+				g.big_textures[key] = t
+			}
 		}
 	}
 	gpu_sweep_big_textures(g)

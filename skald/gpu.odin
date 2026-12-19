@@ -187,11 +187,13 @@ Gpu_Ref :: struct {
 	region: u32,
 }
 
-// A texture of its own for an image too large for the image atlas.
+// A texture of its own for an image too large for the image atlas (with its
+// mip column beside it when `mipped`, as an atlas slot has it).
 @(private)
 Gpu_Big_Image :: struct {
-	key:   u64, // image_key
-	image: ^raster.Image,
+	key:    u64, // image_key
+	image:  ^raster.Image,
+	mipped: bool,
 }
 
 // Everything the backend needs to draw one frame: the instances, the steps
@@ -206,6 +208,7 @@ Gpu_Frame :: struct {
 	regions:       [dynamic][4]u32,
 	uploads:       [dynamic]Atlas_Upload,
 	image_uploads: [dynamic]Image_Upload,
+	image_patches: [dynamic]Image_Upload, // parts of images in the atlas changed in place, each written alone
 	big:           [dynamic]Gpu_Big_Image,
 	damage:        Damage,
 }
@@ -391,18 +394,24 @@ Atlas_Upload :: struct {
 	data:       []u8,
 }
 
-// An image (premultiplied RGBA8) to copy into the image atlas.
+// An image (premultiplied RGBA8) to copy into the image atlas: `w` × `h`
+// texels from `data`, `stride` to a row (0: `w`).
 Image_Upload :: struct {
 	x, y, w, h: i32,
 	data:       [][4]u8,
+	stride:     i32,
 }
 
 // Shelf packer for glyph masks and for images; slots are keyed by the
 // pixels' address, stable while the glyph cache or the image lives (a
-// replaced image has new pixels, so it is uploaded again).
+// replaced image has new pixels, so it is uploaded again). The image atlas
+// keeps the version uploaded of each image changed in place
+// (raster.image_changed: its slot is the same), by slot; an image not in
+// `versions` is there as it was made.
 Glyph_Atlas :: struct {
 	x, y, row_h: i32,
 	slots:       map[u64][2]i32,
+	versions:    map[u64]u32,
 	was_reset:   bool, // emptied since its texture was last fitted: what it held is uploaded again, so the texture may shrink
 }
 
@@ -410,6 +419,7 @@ Glyph_Atlas :: struct {
 atlas_reset :: proc(a: ^Glyph_Atlas) {
 	a.x, a.y, a.row_h = 0, 0, 0
 	clear(&a.slots)
+	clear(&a.versions)
 	a.was_reset = true
 }
 
@@ -481,15 +491,61 @@ atlas_regions :: proc(uploads: []$U, $T: typeid) -> []Atlas_Region(T) {
 }
 
 // An image's slot in the image atlas: a 64-bit hash of its pixels' address
-// and version (the address alone can come back for new pixels once the old
-// are freed; every set of pixels made has a version of its own,
-// raster.next_image_version). A polygon's slot there (polygon_key) is odd,
-// an image's even, so an image never takes a polygon's slot, whose texels
-// are read as edges.
+// and serial (the address alone can come back for new pixels once the old
+// are freed; every set of pixels made has a serial of its own,
+// raster.next_image_version, kept while they change in place). A polygon's
+// slot there (polygon_key) is odd, an image's even, so an image never takes
+// a polygon's slot, whose texels are read as edges; the slot of an image
+// with its mip column (IMAGE_MIPPED) has bit 1 set.
 @(private)
 image_key :: proc(img: ^raster.Image) -> u64 {
-	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.version)}
-	return hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 1
+	id := [2]u64{u64(uintptr(raw_data(img.pixels))), u64(img.serial)}
+	return hash.fnv64a(mem.slice_to_bytes(id[:])) &~ 3
+}
+
+@(private)
+IMAGE_MIPPED :: u64(2)
+
+// The size of image `img`'s texels on the GPU: its pixels, with `mipped`
+// its mip column beside them (raster.mip_level).
+@(private)
+image_texels :: proc(img: ^raster.Image, mipped: bool) -> [2]int {
+	if !mipped do return {img.w, img.h}
+	cw, ch := raster.mip_column(img.w, img.h)
+	return {img.w + cw, max(img.h, ch)}
+}
+
+// The writes putting rect `r` (x0, y0, x1, y1, image px) of image `img` at
+// x, y of a texture (atlas slot or texture of its own), and with `mipped`
+// what it changes of the mip column beside it, into `out`. The whole image
+// is two writes of whole rows each (its pixels, its mip column), at the
+// same y: the image atlas's uploads of a shelf go to the texture as one.
+@(private)
+image_writes :: proc(out: ^[dynamic]Image_Upload, img: ^raster.Image, at: [2]i32, mipped: bool, r: [4]int) {
+	if r[2] <= r[0] || r[3] <= r[1] do return
+	append(out, Image_Upload{at.x + i32(r[0]), at.y + i32(r[1]), i32(r[2] - r[0]), i32(r[3] - r[1]), img.pixels[r[1] * img.w + r[0]:], i32(img.w)})
+	if !mipped do return
+	cw := (img.w + 1) / 2
+	if r == {0, 0, img.w, img.h} {
+		_, ch := raster.mip_column(img.w, img.h)
+		append(out, Image_Upload{at.x + i32(img.w), at.y, i32(cw), i32(ch), img.mips, i32(cw)})
+		return
+	}
+	q := r
+	for l in 1 ..< raster.mip_levels(img.w, img.h) {
+		q = {q[0] / 2, q[1] / 2, (q[2] + 1) / 2, (q[3] + 1) / 2}
+		_, _, row := raster.mip_level(img.w, img.h, l)
+		append(out, Image_Upload{at.x + i32(img.w + q[0]), at.y + i32(row + q[1]), i32(q[2] - q[0]), i32(q[3] - q[1]), img.mips[(row + q[1]) * cw + q[0]:], i32(cw)})
+	}
+}
+
+// What of image `img`, copied to the GPU at version `have`, must be written
+// again (x0, y0, x1, y1): what changed in place since, or all of it when the
+// image's record of changes does not reach that far back.
+@(private)
+image_stale :: proc(img: ^raster.Image, have: u32) -> [4]int {
+	r, ok := raster.image_changed_since(img, have)
+	return r if ok else {0, 0, img.w, img.h}
 }
 
 // A polygon's slot in the image atlas, by its edges' texels.
@@ -508,9 +564,9 @@ ATLAS_IMAGE_SIDE :: 256
 // The frame's `big` image `key`, added when it is the first use: its number
 // for `Gpu_Op.image` (one more than its place).
 @(private)
-big_image :: proc(big: ^[dynamic]Gpu_Big_Image, key: u64, img: ^raster.Image) -> u32 {
+big_image :: proc(big: ^[dynamic]Gpu_Big_Image, key: u64, img: ^raster.Image, mipped: bool) -> u32 {
 	for b, k in big do if b.key == key do return u32(k + 1)
-	append(big, Gpu_Big_Image{key = key, image = img})
+	append(big, Gpu_Big_Image{key = key, image = img, mipped = mipped})
 	return u32(len(big))
 }
 
@@ -534,6 +590,7 @@ build_instances :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: Damage, atl
 		clear(&f.regions)
 		clear(&f.uploads)
 		clear(&f.image_uploads)
+		clear(&f.image_patches)
 		clear(&f.big)
 		if attempt == 1 {
 			atlas_reset(atlas)
@@ -894,7 +951,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				}
 				images.slots[key] = pos
 				slot = pos
-				append(image_uploads, Image_Upload{pos.x, pos.y, i32(row_w), i32(rows), texels})
+				append(image_uploads, Image_Upload{pos.x, pos.y, i32(row_w), i32(rows), texels, 0})
 			}
 			append(out, Gpu_Instance {
 				rect = {b.x - 1, b.y - 1, b.w + 2, b.h + 2},
@@ -975,25 +1032,40 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			x1 := math.ceil(min(db.x + db.w, d.mask.x + d.mask.w))
 			y1 := math.ceil(min(db.y + db.h, d.mask.y + d.mask.h))
 			if x1 <= x0 || y1 <= y0 do continue
-			key := image_key(img)
+			sub := d.src if d.src.w > 0 && d.src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
+			// Drawn smaller, it is sampled from its mip chain too, beside it
+			// in a slot (or texture) of its own (raster.image_lod, as the CPU).
+			lod := raster.image_lod(img, raster.Rect(d.dest), raster.Rect(sub), xf)
+			mipped := lod > 0
+			key := image_key(img) | (IMAGE_MIPPED if mipped else 0)
+			size := image_texels(img, mipped)
 			slot, placed := images.slots[key]
 			big := u32(0)
-			if !placed {
-				fits := max(img.w, img.h) <= ATLAS_IMAGE_SIDE
+			if placed {
+				// Changed in place since it was uploaded: what changed goes
+				// to its slot again.
+				have, known := images.versions[key]
+				if !known do have = img.serial
+				if have != img.version {
+					image_writes(&fr.image_patches, img, slot, mipped, image_stale(img, have))
+					images.versions[key] = img.version
+				}
+			} else {
+				fits := max(size.x, size.y) <= ATLAS_IMAGE_SIDE
 				if fits {
 					pos: [2]i32
-					pos, fits = atlas_place(images, i32(img.w), i32(img.h))
+					pos, fits = atlas_place(images, i32(size.x), i32(size.y))
 					if fits {
 						images.slots[key] = pos
 						slot = pos
-						append(image_uploads, Image_Upload{pos.x, pos.y, i32(img.w), i32(img.h), img.pixels})
+						image_writes(image_uploads, img, pos, mipped, {0, 0, img.w, img.h})
+						if img.version != img.serial do images.versions[key] = img.version
 					}
 				}
-				if !fits do big = big_image(&fr.big, key, img)
+				if !fits do big = big_image(&fr.big, key, img, mipped)
 			}
 			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, radii = d.radii})
 			o := clamp(d.opacity, 0, 1)
-			sub := d.src if d.src.w > 0 && d.src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
 			// An image with a texture of its own is drawn by itself, with that
 			// texture bound as the images.
 			if big != 0 do flush(ops, out, &run)
@@ -1002,7 +1074,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				radii = pack_radii(geo.outer_radii),
 				inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
 				inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
-				fill = {o, o, o, o},
+				fill = {lod, 0, 0, o},
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
 				kind = GPU_KIND_IMAGE,
 				has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0),

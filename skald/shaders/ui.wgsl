@@ -666,10 +666,45 @@ fn glyph_paint(f: Out, p: vec2f, lp: vec2f) -> vec4f {
 	return f.fill * a;
 }
 
+// Mip level l of an image of `size` px (raster.mip_level): where its texels
+// start in the image's slot (x, y) and its size (z, w). Level 0 is the image;
+// the levels from 1 lie one under the other beside it, each the one before
+// halved, rounding up.
+fn mip_level(size: vec2f, l: u32) -> vec4f {
+	if (l == 0u) {
+		return vec4f(0.0, 0.0, size);
+	}
+	var s = size;
+	var row = 0.0;
+	for (var j = 1u; j <= l; j++) {
+		if (j > 1u) {
+			row += s.y;
+		}
+		s = floor((s + vec2f(1.0)) * 0.5);
+	}
+	return vec4f(size.x, row, s);
+}
+
+// Mip level l of an image (stroke: its slot's corner, its size) sampled at
+// t, a point of its part `sub` (image px from its corner): bilinear at
+// t / 2^l, staying half a texel inside the part (at its middle when it is
+// thinner than a texel) and inside the level (raster.sample_level).
+fn image_level(f: Out, t: vec2f, sub: vec4f, l: u32) -> vec4f {
+	let lv = mip_level(f.stroke.zw, l);
+	let s = 1.0 / f32(1u << l);
+	let sz = sub.zw * s;
+	let half = min(vec2f(0.5), sz * 0.5);
+	let local = clamp(clamp(t * s, half, sz - half) + sub.xy * s, vec2f(0.5), lv.zw - vec2f(0.5));
+	let uv = (f.stroke.xy + lv.xy + local) / vec2f(textureDimensions(images));
+	return textureSampleLevel(images, image_sampler, uv, 0.0);
+}
+
 // An image (KIND_IMAGE) at local point lp: inner = mask box (radii),
 // inner_radii = destination rect (one tile on axes repeated by has_border's
-// REPEAT_X, REPEAT_Y), stroke = atlas x, y and image size. Bilinear between pixel
-// centers, clamped to the image's own texels (like raster.draw_image).
+// REPEAT_X, REPEAT_Y), stroke = atlas x, y and image size, fill.x = its mip
+// level (raster.image_lod: the two levels around it are mixed), fill.w =
+// opacity. Bilinear between pixel centers, clamped to the image's own
+// texels (like raster.draw_image).
 fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
 	var db = bitcast<vec4f>(f.inner_radii);
 	let dest = db;
@@ -687,12 +722,14 @@ fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
 	}
 	let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
 	let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
-	// A sample stays half a texel inside that part (at its middle when
-	// it is thinner than a texel) and inside the image (raster.draw_image).
-	let half = min(vec2f(0.5), sub.zw * 0.5);
-	let local = clamp(clamp(q / dest.zw * sub.zw, half, sub.zw - half) + sub.xy, vec2f(0.5), f.stroke.zw - vec2f(0.5));
-	let uv = (f.stroke.xy + local) / vec2f(textureDimensions(images));
-	return textureSampleLevel(images, image_sampler, uv, 0.0) * f.fill.a * cov;
+	let t = q / dest.zw * sub.zw;
+	let level = floor(f.fill.x);
+	let mix_by = f.fill.x - level;
+	var c = image_level(f, t, sub, u32(level));
+	if (mix_by > 0.0) {
+		c += (image_level(f, t, sub, u32(level) + 1u) - c) * mix_by;
+	}
+	return c * f.fill.a * cov;
 }
 
 // A box's coverage at local point lp: by its outer edge (x) and by its

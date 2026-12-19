@@ -319,8 +319,9 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 // Draws `img` stretched over `dest`, inside the rounded box `mask` (radii
 // clamped like a box's), times `opacity`; on `repeat` axes `dest` is one
 // tile of a pattern filling the mask. With `src` (image px) only that part
-// is drawn and sampled. Bilinear between pixel centers, edges clamped; the
-// GPU shader samples the same way.
+// is drawn and sampled. Bilinear between pixel centers, edges clamped; an
+// image drawn smaller is sampled from the two mip levels around its level
+// (image_lod) and those mixed. The GPU shader samples the same way.
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}, src := Rect{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
@@ -335,9 +336,10 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	sub := src if src.w > 0 && src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
 	sx, sy := sub.w / dest.w, sub.h / dest.h
-	// A sample stays half a texel inside the part drawn (at its middle when
-	// it is thinner than a texel), and inside the image whatever `src` is.
-	half := [2]f32{min(0.5, sub.w * 0.5), min(0.5, sub.h * 0.5)}
+	lod := image_lod(img, dest, sub, c.xf)
+	level := int(lod)
+	mix := lod - f32(level)
+	m0, m1 := mip_of(img, level), mip_of(img, level + 1 if mix > 0 else level)
 	o := clamp(opacity, 0, 1) / 255
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
@@ -349,12 +351,26 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 			q := p - [2]f32{dest.x, dest.y}
 			if repeat.x do q.x -= math.floor(q.x / dest.w) * dest.w
 			if repeat.y do q.y -= math.floor(q.y / dest.h) * dest.h
-			u := clamp(clamp(q.x * sx, half.x, sub.w - half.x) + sub.x, 0.5, f32(img.w) - 0.5) - 0.5
-			v := clamp(clamp(q.y * sy, half.y, sub.h - half.y) + sub.y, 0.5, f32(img.h) - 0.5) - 0.5
-			col := sample(img, u, v) * o
+			col := sample_level(&m0, level, {q.x * sx, q.y * sy}, sub)
+			if mix > 0 do col += (sample_level(&m1, level + 1, {q.x * sx, q.y * sy}, sub) - col) * mix
+			col *= o
 			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
 		}
 	}
+}
+
+// Mip level `l` (pixels `m`) sampled at `t`, a point of the image part
+// `sub` (image px from its corner): bilinear at t / 2^l, staying half a
+// texel inside the part (at its middle when it is thinner than a texel)
+// and inside the level whatever `sub` is.
+@(private)
+sample_level :: #force_inline proc(m: ^Mip, l: int, t: [2]f32, sub: Rect) -> [4]f32 {
+	s := 1 / f32(int(1) << uint(l))
+	sw, sh := sub.w * s, sub.h * s
+	half := [2]f32{min(0.5, sw * 0.5), min(0.5, sh * 0.5)}
+	u := clamp(clamp(t.x * s, half.x, sw - half.x) + sub.x * s, 0.5, f32(m.w) - 0.5) - 0.5
+	v := clamp(clamp(t.y * s, half.y, sh - half.y) + sub.y * s, 0.5, f32(m.h) - 0.5) - 0.5
+	return sample(m, u, v)
 }
 
 // How far past a repeating pattern's mask its tile box is taken to reach, in
@@ -365,17 +381,18 @@ tile_reach :: #force_inline proc(k: f32) -> f32 {
 	return max(1, 1 / k) if k > 0 else 1
 }
 
-// Bilinear sample at image coordinates (u, v), pixel centers at integers.
+// Bilinear sample of mip level `m` at its coordinates (u, v), pixel centers
+// at integers.
 @(private)
-sample :: #force_inline proc(img: ^Image, u, v: f32) -> [4]f32 {
+sample :: #force_inline proc(m: ^Mip, u, v: f32) -> [4]f32 {
 	ux, vy := math.floor(u), math.floor(v)
 	fx, fy := u - ux, v - vy
 	x0, y0 := int(ux), int(vy)
-	x1, y1 := min(x0 + 1, img.w - 1), min(y0 + 1, img.h - 1)
-	p00 := to_f32(img.pixels[y0 * img.w + x0])
-	p10 := to_f32(img.pixels[y0 * img.w + x1])
-	p01 := to_f32(img.pixels[y1 * img.w + x0])
-	p11 := to_f32(img.pixels[y1 * img.w + x1])
+	x1, y1 := min(x0 + 1, m.w - 1), min(y0 + 1, m.h - 1)
+	p00 := to_f32(m.pixels[y0 * m.stride + x0])
+	p10 := to_f32(m.pixels[y0 * m.stride + x1])
+	p01 := to_f32(m.pixels[y1 * m.stride + x0])
+	p11 := to_f32(m.pixels[y1 * m.stride + x1])
 	top := p00 + (p10 - p00) * fx
 	bottom := p01 + (p11 - p01) * fx
 	return top + (bottom - top) * fy

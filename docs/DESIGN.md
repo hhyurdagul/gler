@@ -430,15 +430,45 @@ been run.
   does not divide),
   so one fits a GPU texture). `add_image` on a used name replaces the pixels
   in place, so its nodes update; a source that cannot load leaves the node
-  `broken` (0×0). Both renderers sample bilinearly between pixel centers;
-  there are no mipmaps, so shrinking by more than 2× aliases. The GPU packs
-  images of up to 256 px a side (`ATLAS_IMAGE_SIDE`) into one RGBA atlas
+  `broken` (0×0). Both renderers sample bilinearly between pixel centers.
+  An image drawn smaller is sampled from its **mip chain** (anti-aliased
+  downscaling): levels of premultiplied pixels, each the one before halved
+  (rounding up, each px the mean of the up to 2×2 it covers) down to 1×1,
+  made on the CPU (`raster.image_mips`) the first time the image is drawn
+  smaller than its size, in a column beside the image (`Image.mips`;
+  `raster.mip_level` places a level). `raster.image_lod` gives the level
+  once per draw: log2 of the most image px a window px spans along either
+  axis, through the draw's transform (as a GPU picks its level), less half
+  a level (`MIP_BIAS`: toward the sharper level; bilinear sampling holds up
+  to a 2×2 footprint, so an image drawn at 1/√2 of its size or more is
+  sampled from its pixels alone, as before, and slices squeezed a little by
+  `border-image: round` stay as Chromium draws them), at most the last
+  level; both renderers sample the two levels around
+  it bilinearly (the point at level 0 px u is at u / 2^l on level l, kept
+  half a texel inside the part drawn) and mix them by its fraction. The GPU
+  gets the level in the instance (`fill.x`) and the column beside the image
+  in its slot or texture, so the CPU and the GPU compute the same. An image
+  that never needs a level makes no chain (color glyphs, whose images have
+  no `mip_allocator`, never do). The GPU
+  packs images of up to 256 px a side (`ATLAS_IMAGE_SIDE`; with their mip
+  column, its size beside them) into one RGBA atlas
   (made at the first image, as tall as its shelves reach, like the glyph
   atlas below), so a frame of icons stays one instanced
   draw; a larger image, or one the atlas has no room for, gets a texture of
   its own at its natural size, drawn as a run of its own with that texture
   bound as the images. Those textures are uploaded once and kept while frames
   draw them, so no image is left out and a steady frame uploads nothing.
+  `add_rgba_image(ui, name, w, h, pixels)` registers straight-alpha RGBA8
+  pixels as they are (no PNG round trip; nil: transparent);
+  `update_rgba_image(ui, name, x, y, w, h, pixels)` changes a rect of them
+  in place. A change in place (`raster.image_changed`) gives the image a
+  new `version` (the frame comparison draws what shows it again) but keeps
+  its `serial`, which the GPU keys its atlas slot and texture by, makes its
+  mip chain again over the rect, and goes into the image's record of its
+  last changes (`Image_Changes`: 8 entries, the two oldest merged when
+  full). The GPU keeps the version each slot or texture holds and writes
+  what changed since (the rect, and each mip level's part of it), or the
+  whole image when its version is older than the record.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label (in its reading order: at the
