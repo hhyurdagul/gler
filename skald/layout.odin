@@ -936,9 +936,21 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	} else {
 		// A leaf's out-of-flow children (a menu item's closed submenu) that
 		// are not displayed collapse as a container's do: no box, no lines
-		// left from when they showed. (A paragraph's spans are its text.)
+		// left from when they showed. One an app sheet shows that nothing
+		// else places (not a popup, nor absolute or fixed: a closed
+		// submenu with `display` set) sits at the leaf's content start at
+		// its own size, as an absolute box without insets does, so its box
+		// does not depend on the layouts before it (a relative offset
+		// is added to it below). (A paragraph's spans are its text.)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].style.display == .None && !is_span(ui.nodes[c].kind) do hide_subtree(ui, c, axis, origin)
+			cs := &ui.nodes[c].style
+			if is_span(ui.nodes[c].kind) do continue
+			if cs.display == .None {
+				hide_subtree(ui, c, axis, origin)
+			} else if .Popup not_in ui.nodes[c].flags && !out_of_flow(cs) {
+				mb, _ := margins(cs, axis)
+				set_span(&ui.nodes[c].rect, axis, origin + mb, ui.nodes[c].fit[axis])
+			}
 		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {

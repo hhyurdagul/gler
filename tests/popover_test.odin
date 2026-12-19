@@ -410,6 +410,27 @@ closed_submenu_of_a_shown_menu_collapses :: proc(t: ^testing.T) {
 	testing.expect(t, r.w == 0 && r.h == 0)
 }
 
+// A submenu an app sheet shows (and offsets) while it is closed: nothing
+// places it, so it sits where a leaf puts a child it does not place, the
+// same after any number of layouts, whole or incremental.
+@(test)
+shown_closed_submenu_is_placed_by_its_item :: proc(t: ^testing.T) {
+	ui := new_ui("#ctx, #more > menu { display: flex; position: relative; left: 3.5px }", {400, 300})
+	defer sk.destroy(ui)
+	mount_menu(ui)
+	sk.update(ui)
+	sub := sk.children(ui, sk.find(ui, "more"))[0]
+	first := sk.rect(ui, sub)
+	sk.set_text(ui, sk.find(ui, "copy"), "Copy all")
+	sk.update(ui)
+	sk.set_text(ui, sk.find(ui, "paste"), "Paste here")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sub).x, first.x)
+	testing.expect_value(t, sk.rect(ui, sub).y, first.y)
+	item := sk.rect(ui, sk.find(ui, "more"))
+	testing.expectf(t, first.x >= item.x + 3.5 && first.x < item.x + item.w + 3.5 && first.y >= item.y && first.y < item.y + item.h, "the submenu %v is not at its item %v", first, item)
+}
+
 // Driving them from a commands file: `popover` opens one at a point or
 // against a node, `choose` picks a menu's item (its Action, or its
 // submenu), `click` works on items as on buttons; mistakes are reported.

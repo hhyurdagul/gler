@@ -446,7 +446,10 @@ been run.
   plain keys only (Tab, with or without Shift, closes it). Popup nodes take
   no focus: the dropdown keeps it, and moving focus or
   pressing outside closes the popup. Leaf nodes measure and place their
-  out-of-flow children for this. Letters and digits typed on it (Shift
+  out-of-flow children for this (a displayed one that nothing else places (not
+  a popup, absolute or fixed), such as a closed submenu an app sheet shows,
+  sits at the leaf's content start at its own size; one that is not
+  displayed collapses to that point). Letters and digits typed on it (Shift
   allowed) find an option by type-ahead (`typeahead_find`, shared with
   menus): the typed prefix (reset after TYPEAHEAD_MS, 1000, of clock time
   between letters) goes to the next option starting with it, ASCII case
