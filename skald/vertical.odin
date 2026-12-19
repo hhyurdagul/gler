@@ -523,13 +523,13 @@ upright_rune :: proc(cp: rune) -> bool {
 @(private)
 vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 {
 	start := face.start
-	vhea, has_vhea := cff2_table(face.data, start, "vhea")
-	vmtx, has_vmtx := cff2_table(face.data, start, "vmtx")
+	vhea, has_vhea := sfnt_table(face.data, start, "vhea")
+	vmtx, has_vmtx := sfnt_table(face.data, start, "vmtx")
 	if has_vhea && has_vmtx && len(vhea) >= 36 {
-		n, _ := cff2_read(vhea, 34, 2)
+		n, _ := sfnt_u16(vhea, 34)
 		if n > 0 {
 			k := min(int(g), n - 1)
-			if adv, ok := cff2_read(vmtx, 4 * k, 2); ok {
+			if adv, ok := sfnt_u16(vmtx, 4 * k); ok {
 				switch {
 				case face.coords == nil:     return f32(adv)
 				case face.vvar != nil:       return f32(adv) + advance_var_delta(face.vvar, int(g), face.coords)
@@ -548,10 +548,10 @@ vertical_advance :: proc(face: ^Font_Face, g: u16, px_per_unit: f32 = 0) -> f32 
 // plus descent (an ideographic em box's 0.88), else the hhea ones'.
 @(private)
 upright_baseline :: proc(face: ^Font_Face) -> f32 {
-	if os2, ok := cff2_table(face.data, face.start, "OS/2"); ok && len(os2) >= 72 {
-		a, _ := cff2_read(os2, 68, 2)
-		d, _ := cff2_read(os2, 70, 2)
-		asc, desc := f32(i16(a)), f32(i16(d))
+	if os2, ok := sfnt_table(face.data, face.start, "OS/2"); ok && len(os2) >= 72 {
+		a, _ := sfnt_i16(os2, 68)
+		d, _ := sfnt_i16(os2, 70)
+		asc, desc := f32(a), f32(d)
 		if asc - desc > 0 do return asc / (asc - desc)
 	}
 	return face.ascent / max(face.ascent - face.descent, 1)

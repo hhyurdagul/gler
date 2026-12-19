@@ -30,8 +30,8 @@ CBLC_SIZE_RECORD :: 48
 // `cblc` and `cbdt` are the whole CBLC and CBDT tables (slices of the font file).
 @(private)
 cbdt_init :: proc(cblc, cbdt: []byte) -> (Cbdt, bool) {
-	major, ok_major := cbdt_u16(cblc, 0)
-	count, ok_count := cbdt_u32(cblc, 4)
+	major, ok_major := sfnt_u16(cblc, 0)
+	count, ok_count := sfnt_u32(cblc, 4)
 	if !ok_major || !ok_count || (major != 2 && major != 3) || len(cbdt) < 4 {
 		return {}, false
 	}
@@ -89,17 +89,17 @@ cbdt_strike_glyph :: proc(c: ^Cbdt, strike, glyph: int) -> (Cbdt_Glyph, bool) {
 		return {}, false
 	}
 	rec := 8 + strike * CBLC_SIZE_RECORD
-	start, _ := cbdt_u16(c.cblc, rec + 40)
-	end, _ := cbdt_u16(c.cblc, rec + 42)
+	start, _ := sfnt_u16(c.cblc, rec + 40)
+	end, _ := sfnt_u16(c.cblc, rec + 42)
 	if glyph < int(start) || glyph > int(end) {
 		return {}, false
 	}
-	ppem_y, _ := cbdt_u8(c.cblc, rec + 45)
+	ppem_y, _ := sfnt_u8(c.cblc, rec + 45)
 	if ppem_y == 0 {
 		return {}, false // a strike of no size: paint divides by its ppem
 	}
-	array_off, _ := cbdt_u32(c.cblc, rec)
-	num_subtables, _ := cbdt_u32(c.cblc, rec + 8)
+	array_off, _ := sfnt_u32(c.cblc, rec)
+	num_subtables, _ := sfnt_u32(c.cblc, rec + 8)
 	// Offsets are checked against the table before becoming ints, which are
 	// 32-bit on wasm.
 	if u64(array_off) >= u64(len(c.cblc)) {
@@ -109,9 +109,9 @@ cbdt_strike_glyph :: proc(c: ^Cbdt, strike, glyph: int) -> (Cbdt_Glyph, bool) {
 
 	for i in 0 ..< int(num_subtables) {
 		entry := arr + i * 8
-		first, ok_first := cbdt_u16(c.cblc, entry)
-		last, ok_last := cbdt_u16(c.cblc, entry + 2)
-		add, ok_add := cbdt_u32(c.cblc, entry + 4)
+		first, ok_first := sfnt_u16(c.cblc, entry)
+		last, ok_last := sfnt_u16(c.cblc, entry + 2)
+		add, ok_add := sfnt_u32(c.cblc, entry + 4)
 		if !ok_first || !ok_last || !ok_add {
 			return {}, false
 		}
@@ -122,7 +122,7 @@ cbdt_strike_glyph :: proc(c: ^Cbdt, strike, glyph: int) -> (Cbdt_Glyph, bool) {
 			return {}, false
 		}
 		sub := arr + int(add)
-		image_format, _ := cbdt_u16(c.cblc, sub + 2)
+		image_format, _ := sfnt_u16(c.cblc, sub + 2)
 		img, size, metrics, has_metrics, ok := cbdt_locate(c.cblc, sub, glyph, int(first), int(last))
 		if !ok {
 			return {}, false
@@ -150,8 +150,8 @@ Cbdt_Metrics :: struct {
 // values cannot wrap.
 @(private)
 cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size: u64, metrics: Cbdt_Metrics, has_metrics, ok: bool) {
-	index_format, ok_index := cbdt_u16(cblc, sub)
-	data_off, ok_data := cbdt_u32(cblc, sub + 4)
+	index_format, ok_index := sfnt_u16(cblc, sub)
+	data_off, ok_data := sfnt_u32(cblc, sub + 4)
 	if !ok_index || !ok_data {
 		return
 	}
@@ -163,15 +163,15 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 		i := glyph - first
 		a, b: u64
 		if index_format == 1 {
-			a32, ok_a := cbdt_u32(cblc, body + i * 4)
-			b32, ok_b := cbdt_u32(cblc, body + (i + 1) * 4)
+			a32, ok_a := sfnt_u32(cblc, body + i * 4)
+			b32, ok_b := sfnt_u32(cblc, body + (i + 1) * 4)
 			if !ok_a || !ok_b {
 				return
 			}
 			a, b = u64(a32), u64(b32)
 		} else {
-			a16, ok_a := cbdt_u16(cblc, body + i * 2)
-			b16, ok_b := cbdt_u16(cblc, body + (i + 1) * 2)
+			a16, ok_a := sfnt_u16(cblc, body + i * 2)
+			b16, ok_b := sfnt_u16(cblc, body + (i + 1) * 2)
 			if !ok_a || !ok_b {
 				return
 			}
@@ -183,7 +183,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 		}
 		return base + a, b - a, {}, false, true
 	case 2:
-		image_size, ok_size := cbdt_u32(cblc, body)
+		image_size, ok_size := sfnt_u32(cblc, body)
 		m, ok_m := cbdt_big_metrics(cblc, body + 4)
 		if !ok_size || !ok_m || image_size == 0 {
 			return
@@ -191,7 +191,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 		return base + u64(glyph - first) * u64(image_size), u64(image_size), m, true, true
 	case 4:
 		// Sparse (glyphID, offset) pairs sorted by glyph id, plus one end pair.
-		n32, ok_n := cbdt_u32(cblc, body)
+		n32, ok_n := sfnt_u32(cblc, body)
 		if !ok_n || u64(n32) > u64(last - first + 1) {
 			return
 		}
@@ -200,7 +200,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 		lo, hi := 0, n
 		for lo < hi {
 			mid := (lo + hi) / 2
-			id, ok_id := cbdt_u16(cblc, pairs + mid * 4)
+			id, ok_id := sfnt_u16(cblc, pairs + mid * 4)
 			if !ok_id {
 				return
 			}
@@ -210,18 +210,18 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 				hi = mid
 			}
 		}
-		id, ok_id := cbdt_u16(cblc, pairs + lo * 4)
-		a, ok_a := cbdt_u16(cblc, pairs + lo * 4 + 2)
-		b, ok_b := cbdt_u16(cblc, pairs + (lo + 1) * 4 + 2)
+		id, ok_id := sfnt_u16(cblc, pairs + lo * 4)
+		a, ok_a := sfnt_u16(cblc, pairs + lo * 4 + 2)
+		b, ok_b := sfnt_u16(cblc, pairs + (lo + 1) * 4 + 2)
 		if lo >= n || !ok_id || !ok_a || !ok_b || int(id) != glyph || b <= a {
 			return
 		}
 		return base + u64(a), u64(b - a), {}, false, true
 	case 5:
 		// Fixed-size images for a sorted list of glyph ids.
-		image_size, ok_size := cbdt_u32(cblc, body)
+		image_size, ok_size := sfnt_u32(cblc, body)
 		m, ok_m := cbdt_big_metrics(cblc, body + 4)
-		n32, ok_n := cbdt_u32(cblc, body + 12)
+		n32, ok_n := sfnt_u32(cblc, body + 12)
 		if !ok_size || !ok_m || !ok_n || image_size == 0 || u64(n32) > 0x10000 {
 			return
 		}
@@ -229,7 +229,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 		lo, hi := 0, int(n32)
 		for lo < hi {
 			mid := (lo + hi) / 2
-			id, ok_id := cbdt_u16(cblc, ids + mid * 2)
+			id, ok_id := sfnt_u16(cblc, ids + mid * 2)
 			if !ok_id {
 				return
 			}
@@ -239,7 +239,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 				hi = mid
 			}
 		}
-		id, ok_id := cbdt_u16(cblc, ids + lo * 2)
+		id, ok_id := sfnt_u16(cblc, ids + lo * 2)
 		if lo >= int(n32) || !ok_id || int(id) != glyph {
 			return
 		}
@@ -251,7 +251,7 @@ cbdt_locate :: proc(cblc: []byte, sub, glyph, first, last: int) -> (offset, size
 // Decodes the image record at `cbdt[offset:][:size]`. Image format 19 has no
 // metrics of its own and takes them from the index subtable.
 @(private)
-cbdt_image :: proc(cbdt: []byte, offset, size: u64, image_format: u16, metrics: Cbdt_Metrics, has_metrics: bool) -> (Cbdt_Glyph, bool) {
+cbdt_image :: proc(cbdt: []byte, offset, size: u64, image_format: int, metrics: Cbdt_Metrics, has_metrics: bool) -> (Cbdt_Glyph, bool) {
 	if size == 0 || offset > u64(len(cbdt)) || size > u64(len(cbdt)) - offset {
 		return {}, false
 	}
@@ -260,17 +260,11 @@ cbdt_image :: proc(cbdt: []byte, offset, size: u64, image_format: u16, metrics: 
 	at: int
 	switch image_format {
 	case 17:
-		// Small metrics: height, width, bearingX, bearingY, advance.
-		if len(rec) < 5 {
+		small, ok := sfnt_slice(rec, 0, 5)
+		if !ok {
 			return {}, false
 		}
-		m = {
-			height    = i32(rec[0]),
-			width     = i32(rec[1]),
-			bearing_x = i32(i8(rec[2])),
-			bearing_y = i32(i8(rec[3])),
-			advance   = i32(rec[4]),
-		}
+		m = cbdt_metrics(small)
 		at = 5
 	case 18:
 		ok: bool
@@ -287,7 +281,7 @@ cbdt_image :: proc(cbdt: []byte, offset, size: u64, image_format: u16, metrics: 
 	case:
 		return {}, false
 	}
-	data_len, ok_len := cbdt_u32(rec, at)
+	data_len, ok_len := sfnt_u32(rec, at)
 	at += 4
 	if !ok_len || data_len == 0 || u64(data_len) > u64(len(rec) - at) {
 		return {}, false
@@ -305,39 +299,16 @@ cbdt_image :: proc(cbdt: []byte, offset, size: u64, image_format: u16, metrics: 
 
 @(private)
 cbdt_big_metrics :: proc(b: []byte, at: int) -> (Cbdt_Metrics, bool) {
-	if at < 0 || at > len(b) - 8 {
+	big, ok := sfnt_slice(b, at, 8)
+	if !ok {
 		return {}, false
 	}
-	return {
-			height = i32(b[at]),
-			width = i32(b[at + 1]),
-			bearing_x = i32(i8(b[at + 2])),
-			bearing_y = i32(i8(b[at + 3])),
-			advance = i32(b[at + 4]),
-		},
-		true
+	return cbdt_metrics(big), true
 }
 
+// Small metrics (5 bytes) or the start of big ones (8): height, width,
+// horiBearingX, horiBearingY, horiAdvance; `m` holds at least 5 bytes.
 @(private)
-cbdt_u8 :: proc(b: []byte, at: int) -> (u8, bool) {
-	if at < 0 || at >= len(b) {
-		return 0, false
-	}
-	return b[at], true
-}
-
-@(private)
-cbdt_u16 :: proc(b: []byte, at: int) -> (u16, bool) {
-	if at < 0 || at > len(b) - 2 {
-		return 0, false
-	}
-	return u16(b[at]) << 8 | u16(b[at + 1]), true
-}
-
-@(private)
-cbdt_u32 :: proc(b: []byte, at: int) -> (u32, bool) {
-	if at < 0 || at > len(b) - 4 {
-		return 0, false
-	}
-	return u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3]), true
+cbdt_metrics :: proc(m: []byte) -> Cbdt_Metrics {
+	return {height = i32(m[0]), width = i32(m[1]), bearing_x = i32(i8(m[2])), bearing_y = i32(i8(m[3])), advance = i32(m[4])}
 }

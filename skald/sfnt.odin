@@ -7,8 +7,9 @@ import "core:unicode/utf8"
 // Reading font files that cannot be trusted: a font comes from `add_font`, a
 // stylesheet's `@font-face` or a file in the system's font directories, and a
 // corrupt or hostile one must be refused, not crash the app. Skald parses
-// every font table it uses itself, through bounds-checked reads (`cff2_read`,
-// `cff2_slice`); stb_truetype only rasterizes outlines Skald hands it.
+// every font table it uses itself, through the bounds-checked reads below
+// (`sfnt_u16`, `sfnt_slice`, ...); stb_truetype only rasterizes outlines
+// Skald hands it.
 // `sfnt_parse` checks the file before any face is built from it: its
 // signature, table directory, the tables it needs and their sizes, the
 // 'cmap' subtable it looks codepoints up in, and 'loca' against 'glyf'.
@@ -56,6 +57,113 @@ Sfnt :: struct {
 	long_loca: bool, // TrueType outlines: head.indexToLocFormat
 }
 
+// --- Reading font data ----------------------------------------------------------
+
+// Every font parser reads through these. A table is cut out of the file once,
+// its offset and length checked against it (sfnt_parse, sfnt_table); each
+// field is then read from the table's slice: big-endian, its type's size
+// checked against the slice, `ok` false (and the value 0) when the field is
+// not wholly inside it. Values come as `int` but for sfnt_u32, which keeps
+// the whole unsigned range; a 32-bit offset or count is read with
+// sfnt_offset, which refuses values from 2^31 so that it stays positive in
+// a 32-bit `int` (wasm).
+
+@(private)
+sfnt_u8 :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	if pos < 0 || pos >= len(b) do return
+	return int(b[pos]), true
+}
+
+@(private)
+sfnt_i8 :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	if pos < 0 || pos >= len(b) do return
+	return int(i8(b[pos])), true
+}
+
+@(private)
+sfnt_u16 :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	if pos < 0 || pos > len(b) - 2 do return
+	return int(b[pos]) << 8 | int(b[pos + 1]), true
+}
+
+@(private)
+sfnt_i16 :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	if pos < 0 || pos > len(b) - 2 do return
+	return int(i16(u16(b[pos]) << 8 | u16(b[pos + 1]))), true
+}
+
+@(private)
+sfnt_u32 :: #force_inline proc(b: []byte, pos: int) -> (v: u32, ok: bool) {
+	if pos < 0 || pos > len(b) - 4 do return
+	return u32(b[pos]) << 24 | u32(b[pos + 1]) << 16 | u32(b[pos + 2]) << 8 | u32(b[pos + 3]), true
+}
+
+@(private)
+sfnt_i32 :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	u := sfnt_u32(b, pos) or_return
+	return int(i32(u)), true
+}
+
+// A 32-bit offset or count: false from 2^31 up.
+@(private)
+sfnt_offset :: #force_inline proc(b: []byte, pos: int) -> (v: int, ok: bool) {
+	u := sfnt_u32(b, pos) or_return
+	if u >= 0x8000_0000 do return
+	return int(u), true
+}
+
+// An unsigned value of `size` bytes (1 to 4, as CFF's offset sizes vary), 4
+// bytes read as sfnt_offset.
+@(private)
+sfnt_uint :: proc(b: []byte, pos, size: int) -> (v: int, ok: bool) {
+	switch size {
+	case 1: return sfnt_u8(b, pos)
+	case 2: return sfnt_u16(b, pos)
+	case 3:
+		if pos < 0 || pos > len(b) - 3 do return
+		return int(b[pos]) << 16 | int(b[pos + 1]) << 8 | int(b[pos + 2]), true
+	case 4: return sfnt_offset(b, pos)
+	}
+	return
+}
+
+// F2DOT14: a signed 2.14 fixed-point number.
+@(private)
+sfnt_f2dot14 :: #force_inline proc(b: []byte, pos: int) -> (v: f32, ok: bool) {
+	n := sfnt_i16(b, pos) or_return
+	return f32(n) / 16384, true
+}
+
+// Fixed: a signed 16.16 fixed-point number.
+@(private)
+sfnt_fixed :: #force_inline proc(b: []byte, pos: int) -> (v: f32, ok: bool) {
+	n := sfnt_i32(b, pos) or_return
+	return f32(n) / 65536, true
+}
+
+// `size` bytes of `b` from `start`; false unless they all lie inside it.
+@(private)
+sfnt_slice :: #force_inline proc(b: []byte, start, size: int) -> ([]byte, bool) {
+	if start < 0 || size < 0 || start > len(b) || size > len(b) - start do return nil, false
+	return b[start:][:size], true
+}
+
+// Table `tag` of the font whose table directory is at `start` in `font` (the
+// first record of the tag); false when it has none or it lies outside the file.
+@(private)
+sfnt_table :: proc(font: []byte, start: int, tag: string) -> (table: []byte, ok: bool) {
+	count := sfnt_u16(font, start + 4) or_return
+	for i in 0 ..< count {
+		rec := sfnt_slice(font, start + 12 + 16 * i, 16) or_return
+		if string(rec[:4]) == tag {
+			at := sfnt_offset(rec, 8) or_return
+			size := sfnt_offset(rec, 12) or_return
+			return sfnt_slice(font, at, size)
+		}
+	}
+	return
+}
+
 @(private)
 sfnt_signature :: proc(tag: string) -> bool {
 	switch tag {
@@ -63,17 +171,6 @@ sfnt_signature :: proc(tag: string) -> bool {
 		return true
 	}
 	return false
-}
-
-@(private)
-sfnt_u16 :: #force_inline proc(b: []byte, pos: int) -> (int, bool) {
-	return cff2_read(b, pos, 2)
-}
-
-@(private)
-sfnt_i16 :: #force_inline proc(b: []byte, pos: int) -> int {
-	v, _ := cff2_read(b, pos, 2)
-	return int(i16(u16(v)))
 }
 
 // The most fonts read from one collection (a .ttc or .otc file; real ones
@@ -86,7 +183,7 @@ SFNT_MAX_COLLECTION :: 256
 @(private)
 sfnt_font_count :: proc(data: []byte) -> int {
 	if len(data) < 12 || string(data[:4]) != "ttcf" do return 1
-	count, _ := cff2_read(data, 8, 4)
+	count, _ := sfnt_offset(data, 8)
 	return clamp(count, 0, min((len(data) - 12) / 4, SFNT_MAX_COLLECTION))
 }
 
@@ -99,12 +196,12 @@ sfnt_font_start :: proc(data: []byte, index: int) -> (start: int, err: string) {
 		if index != 0 do return 0, "the file is a single font, not a collection"
 		return 0, ""
 	}
-	version, _ := cff2_read(data, 4, 4)
-	count, _ := cff2_read(data, 8, 4)
+	version, _ := sfnt_offset(data, 4)
+	count, _ := sfnt_offset(data, 8)
 	if version != 0x00010000 && version != 0x00020000 do return 0, "unknown font collection version"
 	if count < 1 do return 0, "the font collection has no fonts"
 	if index < 0 || index >= count do return 0, fmt.tprintf("the font collection has no font %d", index)
-	at, at_ok := cff2_read(data, 12 + 4 * index, 4)
+	at, at_ok := sfnt_offset(data, 12 + 4 * index)
 	if !at_ok || at > len(data) - 12 do return 0, fmt.tprintf("the font collection's font %d is outside the file", index)
 	return at, ""
 }
@@ -121,7 +218,7 @@ sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
 	s.start = start
 
 	count, _ := sfnt_u16(data, start + 4)
-	dir, dir_ok := cff2_slice(data, start + 12, 16 * count)
+	dir, dir_ok := sfnt_slice(data, start + 12, 16 * count)
 	if !dir_ok do return s, "the table directory runs past the end of the file"
 	for k in 0 ..< count {
 		rec := dir[16 * k:][:16]
@@ -141,9 +238,9 @@ sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
 		case:        continue
 		}
 		if which in s.has do continue // the first record of a tag counts
-		at, at_ok := cff2_read(rec, 8, 4)
-		size, size_ok := cff2_read(rec, 12, 4)
-		table, in_file := cff2_slice(data, at, size)
+		at, at_ok := sfnt_offset(rec, 8)
+		size, size_ok := sfnt_offset(rec, 12)
+		table, in_file := sfnt_slice(data, at, size)
 		if !at_ok || !size_ok || !in_file do return s, fmt.tprintf("table '%s' lies outside the file", string(rec[:4]))
 		s.tables[which] = table
 		s.has += {which}
@@ -157,7 +254,9 @@ sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
 	if len(maxp) < 6 do return s, "table 'maxp' is shorter than 6 bytes"
 	s.upem, _ = sfnt_u16(head, 18)
 	if s.upem < SFNT_MIN_UPEM || s.upem > SFNT_MAX_UPEM do return s, fmt.tprintf("unitsPerEm %d is outside %d to %d", s.upem, SFNT_MIN_UPEM, SFNT_MAX_UPEM)
-	s.ascent, s.descent, s.line_gap = sfnt_i16(hhea, 4), sfnt_i16(hhea, 6), sfnt_i16(hhea, 8)
+	s.ascent, _ = sfnt_i16(hhea, 4)
+	s.descent, _ = sfnt_i16(hhea, 6)
+	s.line_gap, _ = sfnt_i16(hhea, 8)
 	s.h_metrics, _ = sfnt_u16(hhea, 34)
 	s.glyphs, _ = sfnt_u16(maxp, 4)
 	if s.glyphs < 1 do return s, "the font has no glyphs"
@@ -191,13 +290,13 @@ sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bo
 	count := sfnt_u16(name, 2) or_return
 	storage := sfnt_u16(name, 4) or_return
 	for ; at^ < count; at^ += 1 {
-		rec := cff2_slice(name, 6 + 12 * at^, 12) or_return
+		rec := sfnt_slice(name, 6 + 12 * at^, 12) or_return
 		platform, _ := sfnt_u16(rec, 0)
 		encoding, _ := sfnt_u16(rec, 2)
 		name_id, _ := sfnt_u16(rec, 6)
 		size, _ := sfnt_u16(rec, 8)
 		offset, _ := sfnt_u16(rec, 10)
-		raw, in_table := cff2_slice(name, storage + offset, size)
+		raw, in_table := sfnt_slice(name, storage + offset, size)
 		if name_id != id || !in_table do continue
 		b := strings.builder_make(0, len(raw), context.temp_allocator)
 		switch {
@@ -246,10 +345,10 @@ collection_font :: proc(data: []byte, family: string, weights: [2]u16, italic: b
 	for k in 0 ..< sfnt_font_count(data) {
 		start, err := sfnt_font_start(data, k)
 		if err != "" do continue
-		name, has_name := cff2_table(data, start, "name")
+		name, has_name := sfnt_table(data, start, "name")
 		if !has_name || !sfnt_names_family(name, family) do continue
 		weight, is_italic := 400, false
-		if os2, has_os2 := cff2_table(data, start, "OS/2"); has_os2 {
+		if os2, has_os2 := sfnt_table(data, start, "OS/2"); has_os2 {
 			if w, ok := sfnt_u16(os2, 4); ok do weight = w
 			if sel, ok := sfnt_u16(os2, 62); ok do is_italic = sel & 1 != 0
 		}
@@ -299,14 +398,14 @@ sfnt_cmap :: proc(cmap: []byte) -> (sub: []byte, err: string) {
 cmap_subtables :: proc(cmap: []byte) -> (unicode, symbol: int, ok: bool) {
 	unicode, symbol = -1, -1
 	count := sfnt_u16(cmap, 2) or_return
-	records := cff2_slice(cmap, 4, 8 * count) or_return
+	records := sfnt_slice(cmap, 4, 8 * count) or_return
 	for k in 0 ..< count {
 		rec := records[8 * k:][:8]
 		platform, _ := sfnt_u16(rec, 0)
 		encoding, _ := sfnt_u16(rec, 2)
-		at, at_ok := cff2_read(rec, 4, 4)
+		at, at_ok := sfnt_offset(rec, 4)
 		// A subtable starts with its format and length.
-		if _, in_table := cff2_slice(cmap, at, 4); !at_ok || !in_table do continue
+		if _, in_table := sfnt_slice(cmap, at, 4); !at_ok || !in_table do continue
 		switch format, _ := sfnt_u16(cmap, at); format {
 		case 0, 4, 6, 12, 13:
 		case:
@@ -333,7 +432,7 @@ sfnt_check_loca :: proc(head, loca: []byte, glyf_size, glyphs: int) -> (long: bo
 	limit := (glyf_size + 3) &~ 3
 	prev := 0
 	for i in 0 ..= glyphs {
-		v, ok := cff2_read(loca, i * size, size)
+		v, ok := sfnt_uint(loca, i * size, size)
 		if !ok do return long, "table 'loca' has an offset out of range"
 		if !long do v *= 2
 		if v < prev do return long, "table 'loca' offsets decrease"
@@ -354,7 +453,7 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 	switch format {
 	case 0:
 		if c < 256 {
-			g, _ := cff2_read(sub, 6 + c, 1)
+			g, _ := sfnt_u8(sub, 6 + c)
 			return g
 		}
 	case 6:
@@ -384,21 +483,21 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 		if lo == segs do return 0
 		start, _ := sfnt_u16(sub, starts + 2 * lo)
 		if c < start do return 0
-		delta := sfnt_i16(sub, deltas + 2 * lo)
+		delta, _ := sfnt_i16(sub, deltas + 2 * lo)
 		offset, _ := sfnt_u16(sub, offsets + 2 * lo)
 		if offset == 0 do return (c + delta) & 0xFFFF
 		g, ok := sfnt_u16(sub, offsets + 2 * lo + offset + 2 * (c - start))
 		if !ok || g == 0 do return 0
 		return (g + delta) & 0xFFFF
 	case 12, 13:
-		n, _ := cff2_read(sub, 12, 4)
+		n, _ := sfnt_offset(sub, 12)
 		n = min(n, max(len(sub) - 16, 0) / 12)
 		lo, hi := 0, n
 		for lo < hi {
 			mid := (lo + hi) / 2
-			first, first_ok := cff2_read(sub, 16 + 12 * mid, 4)
-			last, last_ok := cff2_read(sub, 16 + 12 * mid + 4, 4)
-			glyph, glyph_ok := cff2_read(sub, 16 + 12 * mid + 8, 4)
+			first, first_ok := sfnt_offset(sub, 16 + 12 * mid)
+			last, last_ok := sfnt_offset(sub, 16 + 12 * mid + 4)
+			glyph, glyph_ok := sfnt_offset(sub, 16 + 12 * mid + 8)
 			if !first_ok || !last_ok || !glyph_ok do return 0
 			switch {
 			case c < first: hi = mid
@@ -457,13 +556,13 @@ shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocato
 	count, ok := sfnt_u16(data, start + 4)
 	if !ok do return data, false
 	for k in 0 ..< count {
-		rec, in_file := cff2_slice(data, start + 12 + 16 * k, 16)
+		rec, in_file := sfnt_slice(data, start + 12 + 16 * k, 16)
 		if !in_file do break
 		tag := string(rec[:4])
 		if tag != "GSUB" && tag != "GPOS" && tag != "GDEF" do continue
-		at, at_ok := cff2_read(rec, 8, 4)
-		size, size_ok := cff2_read(rec, 12, 4)
-		table, table_ok := cff2_slice(data, at, size)
+		at, at_ok := sfnt_offset(rec, 8)
+		size, size_ok := sfnt_offset(rec, 12)
+		table, table_ok := sfnt_slice(data, at, size)
 		good := at_ok && size_ok && table_ok && (sfnt_gdef_ok(table) if tag == "GDEF" else sfnt_layout_ok(table))
 		if good do continue
 		if !copied {

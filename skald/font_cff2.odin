@@ -69,49 +69,25 @@ Cff2_Run :: struct {
 	verts:       [dynamic]stbtt.vertex,
 }
 
-// Big-endian unsigned of `size` (1-4) bytes at `pos`. Values from 2^31 up are
-// rejected so offsets stay positive on 32-bit targets.
-@(private)
-cff2_read :: proc(b: []byte, pos, size: int) -> (v: int, ok: bool) {
-	if pos < 0 || size < 1 || size > 4 || pos > len(b) - size {
-		return
-	}
-	if size == 4 && b[pos] >= 0x80 {
-		return
-	}
-	for k in 0 ..< size {
-		v = v << 8 | int(b[pos + k])
-	}
-	return v, true
-}
-
-@(private)
-cff2_slice :: proc(b: []byte, start, size: int) -> ([]byte, bool) {
-	if start < 0 || size < 0 || start > len(b) || size > len(b) - start {
-		return nil, false
-	}
-	return b[start:][:size], true
-}
-
 // INDEX: count (`count_size` bytes: CFF2 4, CFF 2), then (if non-zero)
 // offSize and count+1 offsets.
 @(private)
 cff2_index :: proc(b: []byte, pos: int, count_size := 4) -> (idx: Cff2_Index, ok: bool) {
-	count := cff2_read(b, pos, count_size) or_return
+	count := sfnt_uint(b, pos, count_size) or_return
 	if count == 0 {
 		return Cff2_Index{size = count_size}, true
 	}
-	size := cff2_read(b, pos + count_size, 1) or_return
+	size := sfnt_u8(b, pos + count_size) or_return
 	if size < 1 || size > 4 || count >= len(b) / size {
 		return
 	}
 	head := pos + count_size + 1
-	idx.offsets = cff2_slice(b, head, (count + 1) * size) or_return
-	last := cff2_read(idx.offsets, count * size, size) or_return
+	idx.offsets = sfnt_slice(b, head, (count + 1) * size) or_return
+	last := sfnt_uint(idx.offsets, count * size, size) or_return
 	if last < 1 {
 		return
 	}
-	idx.data = cff2_slice(b, head + len(idx.offsets), last - 1) or_return
+	idx.data = sfnt_slice(b, head + len(idx.offsets), last - 1) or_return
 	idx.count = count
 	idx.off_size = size
 	idx.size = count_size + 1 + len(idx.offsets) + len(idx.data)
@@ -123,8 +99,8 @@ cff2_index_get :: proc(idx: Cff2_Index, i: int) -> (obj: []byte, ok: bool) {
 	if i < 0 || i >= idx.count {
 		return
 	}
-	start := cff2_read(idx.offsets, i * idx.off_size, idx.off_size) or_return
-	end := cff2_read(idx.offsets, (i + 1) * idx.off_size, idx.off_size) or_return
+	start := sfnt_uint(idx.offsets, i * idx.off_size, idx.off_size) or_return
+	end := sfnt_uint(idx.offsets, (i + 1) * idx.off_size, idx.off_size) or_return
 	if start < 1 || end < start || end - 1 > len(idx.data) {
 		return
 	}
@@ -134,18 +110,12 @@ cff2_index_get :: proc(idx: Cff2_Index, i: int) -> (obj: []byte, ok: bool) {
 // Region count of ItemVariationData `vsindex`: the deltas per blended value.
 @(private)
 cff2_regions :: proc(c: ^Cff2, vsindex: int) -> (n: int, ok: bool) {
-	count := cff2_read(c.vstore, 6, 2) or_return
+	count := sfnt_u16(c.vstore, 6) or_return
 	if vsindex < 0 || vsindex >= count {
 		return
 	}
-	data := cff2_read(c.vstore, 8 + 4 * vsindex, 4) or_return
-	return cff2_read(c.vstore, data + 4, 2)
-}
-
-@(private)
-cff2_f2dot14 :: proc(b: []byte, pos: int) -> (v: f32, ok: bool) {
-	u := cff2_read(b, pos, 2) or_return
-	return f32(i16(u16(u))) / 16384, true
+	data := sfnt_offset(c.vstore, 8 + 4 * vsindex) or_return
+	return sfnt_u16(c.vstore, data + 4)
 }
 
 // Scalars at `coords` of the regions ItemVariationData `vsindex` lists, one
@@ -153,28 +123,28 @@ cff2_f2dot14 :: proc(b: []byte, pos: int) -> (v: f32, ok: bool) {
 @(private)
 cff2_scalars :: proc(c: ^Cff2, vsindex: int, coords: []f32, out: []f32) -> (ok: bool) {
 	vs := c.vstore
-	count := cff2_read(vs, 6, 2) or_return
+	count := sfnt_u16(vs, 6) or_return
 	if vsindex < 0 || vsindex >= count {
 		return
 	}
-	data := cff2_read(vs, 8 + 4 * vsindex, 4) or_return
-	list := cff2_read(vs, 2, 4) or_return
-	axes := cff2_read(vs, list, 2) or_return
-	regions := cff2_read(vs, list + 2, 2) or_return
+	data := sfnt_offset(vs, 8 + 4 * vsindex) or_return
+	list := sfnt_offset(vs, 2) or_return
+	axes := sfnt_u16(vs, list) or_return
+	regions := sfnt_u16(vs, list + 2) or_return
 	if axes > 0 && regions > len(vs) / (axes * 6) {
 		return
 	}
 	for &scalar, r in out {
-		region := cff2_read(vs, data + 6 + 2 * r, 2) or_return
+		region := sfnt_u16(vs, data + 6 + 2 * r) or_return
 		if region >= regions {
 			return
 		}
 		scalar = 1
 		for a in 0 ..< axes {
 			at := list + 4 + (region * axes + a) * 6
-			start := cff2_f2dot14(vs, at) or_return
-			peak := cff2_f2dot14(vs, at + 2) or_return
-			end := cff2_f2dot14(vs, at + 4) or_return
+			start := sfnt_f2dot14(vs, at) or_return
+			peak := sfnt_f2dot14(vs, at + 2) or_return
+			end := sfnt_f2dot14(vs, at + 4) or_return
 			// Malformed or axis-spanning ranges, and zero peaks, don't constrain.
 			if start > peak || peak > end || peak == 0 || (start < 0 && end > 0) {
 				continue
@@ -193,40 +163,18 @@ cff2_scalars :: proc(c: ^Cff2, vsindex: int, coords: []f32, out: []f32) -> (ok: 
 	return true
 }
 
-// Table `tag` of the font whose table directory is at `fontstart`.
-@(private)
-cff2_table :: proc(font: []byte, fontstart: int, tag: string) -> (table: []byte, ok: bool) {
-	count := cff2_read(font, fontstart + 4, 2) or_return
-	for i in 0 ..< count {
-		rec := cff2_slice(font, fontstart + 12 + 16 * i, 16) or_return
-		if string(rec[:4]) == tag {
-			at := cff2_read(rec, 8, 4) or_return
-			size := cff2_read(rec, 12, 4) or_return
-			return cff2_slice(font, at, size)
-		}
-	}
-	return
-}
-
 // 'fvar' axis records, each `size` (at least 20) bytes.
 @(private)
 cff2_fvar_axes :: proc(font: []byte, fontstart: int) -> (axes: []byte, count, size: int, ok: bool) {
-	fvar := cff2_table(font, fontstart, "fvar") or_return
-	at := cff2_read(fvar, 4, 2) or_return
-	count = cff2_read(fvar, 8, 2) or_return
-	size = cff2_read(fvar, 10, 2) or_return
+	fvar := sfnt_table(font, fontstart, "fvar") or_return
+	at := sfnt_u16(fvar, 4) or_return
+	count = sfnt_u16(fvar, 8) or_return
+	size = sfnt_u16(fvar, 10) or_return
 	if size < 20 {
 		return
 	}
-	axes = cff2_slice(fvar, at, count * size) or_return
+	axes = sfnt_slice(fvar, at, count * size) or_return
 	return axes, count, size, true
-}
-
-// 16.16 at `pos`; the caller has bounds-checked it.
-@(private)
-cff2_fixed :: proc(b: []byte, pos: int) -> f32 {
-	u := u32(b[pos]) << 24 | u32(b[pos + 1]) << 16 | u32(b[pos + 2]) << 8 | u32(b[pos + 3])
-	return f32(i32(u)) / 65536
 }
 
 // Coordinates are F2DOT14 values.
@@ -238,20 +186,20 @@ cff2_round14 :: proc(v: f32) -> f32 {
 // Maps `v` through the 'avar' segment map at `pos`, piecewise linearly.
 @(private)
 cff2_avar_map :: proc(avar: []byte, pos: int, v: f32) -> (mapped: f32, next: int, ok: bool) {
-	count := cff2_read(avar, pos, 2) or_return
-	maps := cff2_slice(avar, pos + 2, count * 4) or_return
+	count := sfnt_u16(avar, pos) or_return
+	maps := sfnt_slice(avar, pos + 2, count * 4) or_return
 	next = pos + 2 + len(maps)
 	if count == 0 {
 		return v, next, true
 	}
-	from0 := cff2_f2dot14(maps, 0) or_return
-	to0 := cff2_f2dot14(maps, 2) or_return
+	from0 := sfnt_f2dot14(maps, 0) or_return
+	to0 := sfnt_f2dot14(maps, 2) or_return
 	if v <= from0 {
 		return v + to0 - from0, next, true
 	}
 	for k in 1 ..< count {
-		from1 := cff2_f2dot14(maps, 4 * k) or_return
-		to1 := cff2_f2dot14(maps, 4 * k + 2) or_return
+		from1 := sfnt_f2dot14(maps, 4 * k) or_return
+		to1 := sfnt_f2dot14(maps, 4 * k + 2) or_return
 		if v < from1 {
 			return to0 + (to1 - to0) * (v - from0) / (from1 - from0), next, true
 		}
@@ -268,7 +216,9 @@ fvar_axis :: proc(font: []byte, fontstart: int, tag: string) -> (lo, hi: f32, ok
 	for a in 0 ..< count {
 		rec := axes[a * size:]
 		if string(rec[:4]) != tag do continue
-		lo, hi = cff2_fixed(rec, 4), cff2_fixed(rec, 12)
+		// Records are at least 20 bytes (cff2_fvar_axes): these are inside.
+		lo, _ = sfnt_fixed(rec, 4)
+		hi, _ = sfnt_fixed(rec, 12)
 		return min(lo, hi), max(lo, hi), true
 	}
 	return
@@ -285,9 +235,9 @@ variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 10
 	if !ok || count == 0 {
 		return nil
 	}
-	avar, has_avar := cff2_table(font, fontstart, "avar")
+	avar, has_avar := sfnt_table(font, fontstart, "avar")
 	if has_avar {
-		n, _ := cff2_read(avar, 6, 2)
+		n, _ := sfnt_u16(avar, 6)
 		has_avar = n == count
 	}
 	at := 8 // next avar segment map
@@ -305,7 +255,9 @@ variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 10
 		case:        moves = false
 		}
 		if moves {
-			lo, def, hi := cff2_fixed(rec, 4), cff2_fixed(rec, 8), cff2_fixed(rec, 12)
+			lo, _ := sfnt_fixed(rec, 4)
+			def, _ := sfnt_fixed(rec, 8)
+			hi, _ := sfnt_fixed(rec, 12)
 			w := clamp(want, min(lo, hi), max(lo, hi))
 			if w < def && def > lo {
 				v = (w - def) / (def - lo)
@@ -341,10 +293,7 @@ cff2_dict_get :: proc(c: ^Cff2, dict: []byte, op: int, out: []int) -> (n: int, f
 			key := b0
 			i += 1
 			if b0 == 12 {
-				if i >= len(dict) {
-					return
-				}
-				key = 1200 + int(dict[i])
+				key = 1200 + (sfnt_u8(dict, i) or_return)
 				i += 1
 			}
 			if key == 23 {
@@ -369,16 +318,10 @@ cff2_dict_get :: proc(c: ^Cff2, dict: []byte, op: int, out: []int) -> (n: int, f
 			sp = 0
 			continue
 		case 28:
-			if i + 3 > len(dict) {
-				return
-			}
-			v = int(i16(u16(dict[i + 1]) << 8 | u16(dict[i + 2])))
+			v = sfnt_i16(dict, i + 1) or_return
 			i += 3
 		case 29:
-			if i + 5 > len(dict) {
-				return
-			}
-			v = int(i32(u32(dict[i + 1]) << 24 | u32(dict[i + 2]) << 16 | u32(dict[i + 3]) << 8 | u32(dict[i + 4])))
+			v = sfnt_i32(dict, i + 1) or_return
 			i += 5
 		case 30:
 			// Nibbles up to the 0xf terminator.
@@ -397,16 +340,10 @@ cff2_dict_get :: proc(c: ^Cff2, dict: []byte, op: int, out: []int) -> (n: int, f
 			v = b0 - 139
 			i += 1
 		case 247 ..= 250:
-			if i + 2 > len(dict) {
-				return
-			}
-			v = (b0 - 247) * 256 + int(dict[i + 1]) + 108
+			v = (b0 - 247) * 256 + (sfnt_u8(dict, i + 1) or_return) + 108
 			i += 2
 		case 251 ..= 254:
-			if i + 2 > len(dict) {
-				return
-			}
-			v = -(b0 - 251) * 256 - int(dict[i + 1]) - 108
+			v = -(b0 - 251) * 256 - (sfnt_u8(dict, i + 1) or_return) - 108
 			i += 2
 		case:
 			return
@@ -422,21 +359,21 @@ cff2_dict_get :: proc(c: ^Cff2, dict: []byte, op: int, out: []int) -> (n: int, f
 
 @(private)
 cff2_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
-	major := cff2_read(table, 0, 1) or_return
-	header := cff2_read(table, 2, 1) or_return
-	top_len := cff2_read(table, 3, 2) or_return
+	major := sfnt_u8(table, 0) or_return
+	header := sfnt_u8(table, 2) or_return
+	top_len := sfnt_u16(table, 3) or_return
 	if major != 2 {
 		return
 	}
-	top := cff2_slice(table, header, top_len) or_return
+	top := sfnt_slice(table, header, top_len) or_return
 	c.data, c.count_size = table, 4
 	c.gsubrs = cff2_index(table, header + top_len) or_return
 
 	v: [1]int
 	if n, found := cff2_dict_get(&c, top, 24, v[:]); found && n == 1 {
 		// The store is prefixed by its u16 length.
-		size := cff2_read(table, v[0], 2) or_return
-		c.vstore = cff2_slice(table, v[0] + 2, size) or_return
+		size := sfnt_u16(table, v[0]) or_return
+		c.vstore = sfnt_slice(table, v[0] + 2, size) or_return
 	}
 	if n, found := cff2_dict_get(&c, top, 17, v[:]); !found || n != 1 {
 		return
@@ -449,7 +386,7 @@ cff2_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
 		c.fd_array = cff2_index(table, v[0]) or_return
 	}
 	if n, found := cff2_dict_get(&c, top, 1237, v[:]); found && n == 1 && c.fd_array.count > 0 {
-		c.fd_select = cff2_slice(table, v[0], len(table) - v[0]) or_return
+		c.fd_select = sfnt_slice(table, v[0], len(table) - v[0]) or_return
 	}
 	return c, true
 }
@@ -461,18 +398,18 @@ cff2_fd :: proc(c: ^Cff2, glyph: int) -> (fd: int, ok: bool) {
 	if s == nil {
 		return 0, true
 	}
-	format := cff2_read(s, 0, 1) or_return
+	format := sfnt_u8(s, 0) or_return
 	if format == 0 {
-		return cff2_read(s, 1 + glyph, 1)
+		return sfnt_u8(s, 1 + glyph)
 	}
 	// Ranges of (first glyph, fd) sorted by first, then a sentinel glyph.
 	count, first, fd_size, base: int
 	switch format {
 	case 3:
-		count = cff2_read(s, 1, 2) or_return
+		count = sfnt_u16(s, 1) or_return
 		first, fd_size, base = 2, 1, 3
 	case 4:
-		count = cff2_read(s, 1, 4) or_return
+		count = sfnt_offset(s, 1) or_return
 		first, fd_size, base = 4, 2, 5
 	case:
 		return
@@ -484,19 +421,19 @@ cff2_fd :: proc(c: ^Cff2, glyph: int) -> (fd: int, ok: bool) {
 	lo, hi := 0, count
 	for hi - lo > 1 {
 		mid := (lo + hi) / 2
-		g := cff2_read(s, base + mid * stride, first) or_return
+		g := sfnt_uint(s, base + mid * stride, first) or_return
 		if g <= glyph {
 			lo = mid
 		} else {
 			hi = mid
 		}
 	}
-	start := cff2_read(s, base + lo * stride, first) or_return
-	end := cff2_read(s, base + (lo + 1) * stride, first) or_return
+	start := sfnt_uint(s, base + lo * stride, first) or_return
+	end := sfnt_uint(s, base + (lo + 1) * stride, first) or_return
 	if glyph < start || glyph >= end {
 		return
 	}
-	return cff2_read(s, base + lo * stride + first, fd_size)
+	return sfnt_uint(s, base + lo * stride + first, fd_size)
 }
 
 // Local subroutines and default vsindex from the glyph's Private DICT.
@@ -515,7 +452,7 @@ cff2_private :: proc(c: ^Cff2, glyph: int) -> (local: Cff2_Index, vsindex: int, 
 		return {}, 0, true
 	}
 	priv_at := v[1]
-	priv := cff2_slice(c.data, priv_at, v[0]) or_return
+	priv := sfnt_slice(c.data, priv_at, v[0]) or_return
 	n, found = cff2_dict_get(c, priv, 22, v[:])
 	if found && n == 1 {
 		vsindex = v[0]
@@ -659,35 +596,32 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 		b0 := int(cs[i])
 		if b0 >= 32 || b0 == 28 {
 			v: f32
+			ok := true
 			switch b0 {
 			case 28:
-				if i + 3 > len(cs) {
-					return .Fail
-				}
-				v = f32(i16(u16(cs[i + 1]) << 8 | u16(cs[i + 2])))
+				n: int
+				n, ok = sfnt_i16(cs, i + 1)
+				v = f32(n)
 				i += 3
 			case 32 ..= 246:
 				v = f32(b0 - 139)
 				i += 1
 			case 247 ..= 250:
-				if i + 2 > len(cs) {
-					return .Fail
-				}
-				v = f32((b0 - 247) * 256 + int(cs[i + 1]) + 108)
+				b1: int
+				b1, ok = sfnt_u8(cs, i + 1)
+				v = f32((b0 - 247) * 256 + b1 + 108)
 				i += 2
 			case 251 ..= 254:
-				if i + 2 > len(cs) {
-					return .Fail
-				}
-				v = f32(-(b0 - 251) * 256 - int(cs[i + 1]) - 108)
+				b1: int
+				b1, ok = sfnt_u8(cs, i + 1)
+				v = f32(-(b0 - 251) * 256 - b1 - 108)
 				i += 2
 			case:
-				// 16.16 fixed
-				if i + 5 > len(cs) {
-					return .Fail
-				}
-				v = f32(i32(u32(cs[i + 1]) << 24 | u32(cs[i + 2]) << 16 | u32(cs[i + 3]) << 8 | u32(cs[i + 4]))) / 65536
+				v, ok = sfnt_fixed(cs, i + 1)
 				i += 5
+			}
+			if !ok {
+				return .Fail
 			}
 			if r.sp >= CFF2_MAX_STACK {
 				return .Fail
@@ -704,10 +638,11 @@ cff2_run :: proc(r: ^Cff2_Run, cs: []byte, depth: int) -> Cff2_Exit {
 		op := b0
 		i += 1
 		if op == 12 {
-			if i >= len(cs) {
+			b1, ok := sfnt_u8(cs, i)
+			if !ok {
 				return .Fail
 			}
-			op = 1200 + int(cs[i])
+			op = 1200 + b1
 			i += 1
 		}
 		n := r.sp
@@ -1051,8 +986,8 @@ advance_var_delta :: proc(hvar: []byte, glyph: int, coords: []f32) -> f32 {
 
 @(private)
 advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (delta: f32, ok: bool) {
-	store_at := cff2_read(hvar, 4, 4) or_return
-	map_at := cff2_read(hvar, 8, 4) or_return
+	store_at := sfnt_offset(hvar, 4) or_return
+	map_at := sfnt_offset(hvar, 8) or_return
 	if store_at == 0 || store_at >= len(hvar) || glyph < 0 do return
 
 	vs := hvar[store_at:]
@@ -1060,37 +995,37 @@ advance_var_delta_checked :: proc(hvar: []byte, glyph: int, coords: []f32) -> (d
 	if map_at != 0 {
 		// DeltaSetIndexMap: format (0: 16-bit count, 1: 32-bit), entryFormat
 		// (bits 0-3: inner index bits - 1, 4-5: entry bytes - 1), count, entries.
-		format := cff2_read(hvar, map_at, 1) or_return
-		entry_format := cff2_read(hvar, map_at + 1, 1) or_return
+		format := sfnt_u8(hvar, map_at) or_return
+		entry_format := sfnt_u8(hvar, map_at + 1) or_return
 		count_size := 2 if format == 0 else 4
 		if format > 1 do return
-		count := cff2_read(hvar, map_at + 2, count_size) or_return
+		count := sfnt_uint(hvar, map_at + 2, count_size) or_return
 		if count == 0 do return
 		size := (entry_format >> 4 & 3) + 1
-		entry := cff2_read(hvar, map_at + 2 + count_size + min(glyph, count - 1) * size, size) or_return
+		entry := sfnt_uint(hvar, map_at + 2 + count_size + min(glyph, count - 1) * size, size) or_return
 		bits := uint(entry_format & 0xF) + 1
 		outer, inner = entry >> bits, entry & (1 << bits - 1)
 	}
-	groups := cff2_read(vs, 6, 2) or_return
+	groups := sfnt_u16(vs, 6) or_return
 	if outer >= groups do return
-	data := cff2_read(vs, 8 + 4 * outer, 4) or_return
-	items := cff2_read(vs, data, 2) or_return
-	short_count := cff2_read(vs, data + 2, 2) or_return
-	regions := cff2_read(vs, data + 4, 2) or_return
+	data := sfnt_offset(vs, 8 + 4 * outer) or_return
+	items := sfnt_u16(vs, data) or_return
+	short_count := sfnt_u16(vs, data + 2) or_return
+	regions := sfnt_u16(vs, data + 4) or_return
 	wide := short_count & 0x8000 != 0
 	short_count &= 0x7FFF
 	if inner >= items || short_count > regions || regions > CFF2_MAX_STACK do return
 	small, big := 1, 2
 	if wide do small, big = 2, 4
 	row_size := big * short_count + small * (regions - short_count)
-	row := cff2_slice(vs, data + 6 + 2 * regions + inner * row_size, row_size) or_return
+	row := sfnt_slice(vs, data + 6 + 2 * regions + inner * row_size, row_size) or_return
 	scalars: [CFF2_MAX_STACK]f32
 	table := Cff2{vstore = vs}
 	cff2_scalars(&table, outer, coords, scalars[:regions]) or_return
 	at := 0
 	for r in 0 ..< regions {
 		size := big if r < short_count else small
-		v := cff2_read(row, at, size) or_return
+		v := sfnt_uint(row, at, size) or_return
 		at += size
 		// Sign-extend.
 		bits := uint(8 * size)

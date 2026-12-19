@@ -12,8 +12,8 @@ package skald
 
 @(private)
 cff1_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
-	major := cff2_read(table, 0, 1) or_return
-	header := cff2_read(table, 2, 1) or_return
+	major := sfnt_u8(table, 0) or_return
+	header := sfnt_u8(table, 2) or_return
 	if major != 1 || header < 4 {
 		return
 	}
@@ -39,7 +39,7 @@ cff1_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
 		c.fd_array = cff2_index(table, v[0], 2) or_return
 	}
 	if n, found := cff2_dict_get(&c, c.top, 1237, v[:]); found && n == 1 && c.fd_array.count > 0 {
-		c.fd_select = cff2_slice(table, v[0], len(table) - v[0]) or_return
+		c.fd_select = sfnt_slice(table, v[0], len(table) - v[0]) or_return
 	}
 	// seac names its glyphs by StandardEncoding codes, found through the
 	// charset's SIDs: not in a CID-keyed font (ROS), whose charset holds
@@ -52,7 +52,7 @@ cff1_init :: proc(table: []byte) -> (c: Cff2, ok: bool) {
 	switch {
 	case cid || charset == 1 || charset == 2:
 	case charset == 0: c.seac = true
-	case:              c.charset, c.seac = cff2_slice(table, charset, len(table) - charset)
+	case:              c.charset, c.seac = sfnt_slice(table, charset, len(table) - charset)
 	}
 	return c, true
 }
@@ -67,20 +67,20 @@ cff1_glyph_of_sid :: proc(c: ^Cff2, sid: int) -> (glyph: int, ok: bool) {
 	}
 	// From glyph 1 on (.notdef has no entry): format 0 one SID each, formats
 	// 1 and 2 ranges of a first SID and a count left (1 or 2 bytes).
-	format := cff2_read(c.charset, 0, 1) or_return
+	format := sfnt_u8(c.charset, 0) or_return
 	glyphs := c.charstrings.count
 	switch format {
 	case 0:
 		for g in 1 ..< glyphs {
-			v := cff2_read(c.charset, 1 + 2 * (g - 1), 2) or_return
+			v := sfnt_u16(c.charset, 1 + 2 * (g - 1)) or_return
 			if v == sid do return g, true
 		}
 	case 1, 2:
 		left_size := format
 		at := 1
 		for g := 1; g < glyphs; {
-			first := cff2_read(c.charset, at, 2) or_return
-			left := cff2_read(c.charset, at + 2, left_size) or_return
+			first := sfnt_u16(c.charset, at) or_return
+			left := sfnt_uint(c.charset, at + 2, left_size) or_return
 			if sid >= first && sid <= first + left do return g + sid - first, g + sid - first < glyphs
 			g += left + 1
 			at += 2 + left_size

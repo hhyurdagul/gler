@@ -573,7 +573,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		if gv, has := gvar_init(data, s.start); has {
 			if coords := variation_coords(data, s.start, f32(weight), stretch, slant, allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
-				face.vvar, _ = cff2_table(data, s.start, "VVAR")
+				face.vvar, _ = sfnt_table(data, s.start, "VVAR")
 			}
 		}
 	case .Cff in s.has:
@@ -587,8 +587,8 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		if !ok do return face, "table 'CFF2' is damaged"
 		face.coords = variation_coords(data, s.start, f32(weight), stretch, slant, allocator)
 		if face.coords != nil {
-			face.hvar, _ = cff2_table(data, s.start, "HVAR")
-			face.vvar, _ = cff2_table(data, s.start, "VVAR")
+			face.hvar, _ = sfnt_table(data, s.start, "HVAR")
+			face.vvar, _ = sfnt_table(data, s.start, "VVAR")
 		}
 		face.kind = .Cff
 	case:
@@ -631,17 +631,16 @@ line_metrics :: proc(face: ^Font_Face, start: int) {
 	upem := 1 / face.em_scale
 	face.underline = {-upem * 0.1, upem / 14}
 	face.strike = {upem * 0.3, upem / 14}
-	signed :: proc(v: int) -> f32 {return f32(v - 0x10000 if v >= 0x8000 else v)}
 	// Each table must hold the fields read: its own length, not the file's.
-	if post, ok := cff2_table(face.data, start, "post"); ok && len(post) >= 12 {
-		thickness, _ := sfnt_u16(post, 10)
-		position, _ := sfnt_u16(post, 8)
-		face.underline = {signed(position), signed(thickness)}
+	if post, ok := sfnt_table(face.data, start, "post"); ok && len(post) >= 12 {
+		thickness, _ := sfnt_i16(post, 10)
+		position, _ := sfnt_i16(post, 8)
+		face.underline = {f32(position), f32(thickness)}
 	}
-	if os2, ok := cff2_table(face.data, start, "OS/2"); ok && len(os2) >= 30 {
-		thickness, _ := sfnt_u16(os2, 26)
-		position, _ := sfnt_u16(os2, 28)
-		face.strike = {signed(position), signed(thickness)}
+	if os2, ok := sfnt_table(face.data, start, "OS/2"); ok && len(os2) >= 30 {
+		thickness, _ := sfnt_i16(os2, 26)
+		position, _ := sfnt_i16(os2, 28)
+		face.strike = {f32(position), f32(thickness)}
 	}
 	face.underline[1] = max(face.underline[1], 1)
 	face.strike[1] = max(face.strike[1], 1)

@@ -351,9 +351,13 @@ read_system_file :: proc(ui: ^UI, file: System_File) {
 	// SFNT_MAX_COLLECTION).
 	starts := []int{0}
 	if string(r.head[:4]) == "ttcf" {
-		offsets := font_file_read(&r, 12, 4 * min(int(be32(r.head, 8)), SFNT_MAX_COLLECTION))
+		count, _ := sfnt_u32(r.head, 8)
+		offsets := font_file_read(&r, 12, 4 * min(int(count), SFNT_MAX_COLLECTION))
 		starts = make([]int, len(offsets) / 4, context.temp_allocator)
-		for &s, k in starts do s = int(be32(offsets, 4 * k))
+		for &s, k in starts {
+			at, _ := sfnt_u32(offsets, 4 * k)
+			s = int(at)
+		}
 	}
 	for start, index in starts {
 		sf := System_Font{path = file.path, index = index, rank = file.rank, face = -1}
@@ -419,17 +423,19 @@ SYSTEM_CMAP_MAX :: 16 << 20
 read_system_font :: proc(r: ^Font_File_Reader, file: System_File, sf: ^System_Font, start: int, full_name: bool, allocator := context.allocator) {
 	head := font_file_read(r, start, 12)
 	if len(head) < 12 || !sfnt_signature(string(head[:4])) do return
-	n := int(be16(head, 4))
+	n, _ := sfnt_u16(head, 4)
 	dir := font_file_read(r, start + 12, 16 * n)
 	if len(dir) < 16 * n do return
 	cmap_at, cmap_len := -1, 0
 	name_at, name_len := -1, 0
 	outlines := false
 	for k in 0 ..< n {
-		tag := string(dir[16 * k:][:4])
-		switch tag {
-		case "cmap":                 cmap_at, cmap_len = int(be32(dir, 16 * k + 8)), int(be32(dir, 16 * k + 12))
-		case "name":                 name_at, name_len = int(be32(dir, 16 * k + 8)), int(be32(dir, 16 * k + 12))
+		rec := dir[16 * k:][:16]
+		at, _ := sfnt_u32(rec, 8)
+		size, _ := sfnt_u32(rec, 12)
+		switch string(rec[:4]) {
+		case "cmap":                 cmap_at, cmap_len = int(at), int(size)
+		case "name":                 name_at, name_len = int(at), int(size)
 		case "glyf", "CFF ", "CFF2": outlines = true
 		case "CBDT":                 sf.color = true
 		}
@@ -457,16 +463,6 @@ system_font_coverage :: proc(sf: ^System_Font, cmap: []byte, allocator := contex
 	sf.usable = len(sf.ranges) > 0
 }
 
-@(private)
-be16 :: #force_inline proc(b: []byte, at: int) -> u16 {
-	return u16(b[at]) << 8 | u16(b[at + 1])
-}
-
-@(private)
-be32 :: #force_inline proc(b: []byte, at: int) -> u32 {
-	return u32(b[at]) << 24 | u32(b[at + 1]) << 16 | u32(b[at + 2]) << 8 | u32(b[at + 3])
-}
-
 // The codepoint ranges a cmap table maps (its Unicode subtable, the one
 // `sfnt_cmap` reads, when that is format 4, 12 or 13), sorted, overlapping or
 // touching ranges merged (`ranges_have` bisects them).
@@ -474,7 +470,7 @@ be32 :: #force_inline proc(b: []byte, at: int) -> u32 {
 cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
 	best, _, _ := cmap_subtables(cmap)
 	if best < 0 do return nil
-	best_format := int(be16(cmap, best))
+	best_format, _ := sfnt_u16(cmap, best)
 	// Groups and segments come sorted, and most touch (Noto Sans CJK's 15,000
 	// groups are 2,000 ranges): each is merged into the last range as it
 	// comes, and only an unsorted table is sorted after.
@@ -494,23 +490,27 @@ cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
 	}
 	switch best_format {
 	case 12, 13:
-		if best + 16 > len(cmap) do break
-		groups := min(int(be32(cmap, best + 12)), (len(cmap) - best - 16) / 12)
+		count, ok := sfnt_u32(cmap, best + 12)
+		if !ok do break
+		groups := min(int(count), (len(cmap) - best - 16) / 12)
 		for g in 0 ..< groups {
 			at := best + 16 + 12 * g
-			lo, hi := be32(cmap, at), be32(cmap, at + 4)
+			lo, _ := sfnt_u32(cmap, at)
+			hi, _ := sfnt_u32(cmap, at + 4)
 			if lo > hi || hi > 0x10FFFF do continue
 			add(&out, &sorted, rune(lo), rune(hi))
 		}
 	case 4:
 		if best + 14 > len(cmap) do break
-		segs := int(be16(cmap, best + 6)) / 2
+		x2, _ := sfnt_u16(cmap, best + 6)
+		segs := x2 / 2
 		ends, starts := best + 14, best + 16 + 2 * segs
 		if starts + 2 * segs > len(cmap) do break
 		for s in 0 ..< segs {
-			lo, hi := rune(be16(cmap, starts + 2 * s)), rune(be16(cmap, ends + 2 * s))
+			lo, _ := sfnt_u16(cmap, starts + 2 * s)
+			hi, _ := sfnt_u16(cmap, ends + 2 * s)
 			if lo == 0xFFFF || lo > hi do continue
-			add(&out, &sorted, lo, hi)
+			add(&out, &sorted, rune(lo), rune(hi))
 		}
 	}
 	if sorted do return out[:]

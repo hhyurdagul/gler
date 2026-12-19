@@ -92,43 +92,43 @@ Gvar_Deltas :: struct {
 // `font` is the whole file, `fontstart` the font's table directory offset.
 @(private)
 gvar_init :: proc(font: []byte, fontstart: int) -> (g: Gvar, ok: bool) {
-	g.glyf = cff2_table(font, fontstart, "glyf") or_return
-	g.loca = cff2_table(font, fontstart, "loca") or_return
-	g.gvar = cff2_table(font, fontstart, "gvar") or_return
-	head := cff2_table(font, fontstart, "head") or_return
-	format := cff2_read(head, 50, 2) or_return
+	g.glyf = sfnt_table(font, fontstart, "glyf") or_return
+	g.loca = sfnt_table(font, fontstart, "loca") or_return
+	g.gvar = sfnt_table(font, fontstart, "gvar") or_return
+	head := sfnt_table(font, fontstart, "head") or_return
+	format := sfnt_u16(head, 50) or_return
 	if format > 1 {
 		return
 	}
 	g.long_loca = format == 1
 	g.glyphs = len(g.loca) / (4 if g.long_loca else 2) - 1
-	if maxp, has_maxp := cff2_table(font, fontstart, "maxp"); has_maxp {
-		if n, n_ok := cff2_read(maxp, 4, 2); n_ok {
+	if maxp, has_maxp := sfnt_table(font, fontstart, "maxp"); has_maxp {
+		if n, n_ok := sfnt_u16(maxp, 4); n_ok {
 			g.glyphs = min(g.glyphs, n)
 		}
 	}
 
 	v := g.gvar
-	major := cff2_read(v, 0, 2) or_return
+	major := sfnt_u16(v, 0) or_return
 	if major != 1 {
 		return
 	}
-	g.axes = cff2_read(v, 4, 2) or_return
-	count := cff2_read(v, 6, 2) or_return
-	at := cff2_read(v, 8, 4) or_return
+	g.axes = sfnt_u16(v, 4) or_return
+	count := sfnt_u16(v, 6) or_return
+	at := sfnt_offset(v, 8) or_return
 	if g.axes > 0 && count > len(v) / (2 * g.axes) {
 		return
 	}
-	g.shared = cff2_slice(v, at, 2 * g.axes * count) or_return
-	g.var_glyphs = cff2_read(v, 12, 2) or_return
-	flags := cff2_read(v, 14, 2) or_return
+	g.shared = sfnt_slice(v, at, 2 * g.axes * count) or_return
+	g.var_glyphs = sfnt_u16(v, 12) or_return
+	flags := sfnt_u16(v, 14) or_return
 	g.long_offsets = flags & 1 != 0
-	g.array = cff2_read(v, 16, 4) or_return
-	g.offsets = cff2_slice(v, 20, (g.var_glyphs + 1) * (4 if g.long_offsets else 2)) or_return
+	g.array = sfnt_offset(v, 16) or_return
+	g.offsets = sfnt_slice(v, 20, (g.var_glyphs + 1) * (4 if g.long_offsets else 2)) or_return
 
-	if hhea, has_hhea := cff2_table(font, fontstart, "hhea"); has_hhea {
-		hmtx, has_hmtx := cff2_table(font, fontstart, "hmtx")
-		n, n_ok := cff2_read(hhea, 34, 2)
+	if hhea, has_hhea := sfnt_table(font, fontstart, "hhea"); has_hhea {
+		hmtx, has_hmtx := sfnt_table(font, fontstart, "hmtx")
+		n, n_ok := sfnt_u16(hhea, 34)
 		if has_hmtx && n_ok && n > 0 && n <= len(hmtx) / 4 {
 			g.hmtx, g.metrics = hmtx, n
 		}
@@ -186,7 +186,7 @@ gvar_hmtx :: proc(g: ^Gvar, glyph: int) -> f32 {
 	if g.metrics == 0 || glyph < 0 {
 		return 0
 	}
-	v, _ := cff2_read(g.hmtx, 4 * min(glyph, g.metrics - 1), 2)
+	v, _ := sfnt_u16(g.hmtx, 4 * min(glyph, g.metrics - 1))
 	return f32(v)
 }
 
@@ -198,17 +198,17 @@ gvar_glyph :: proc(g: ^Gvar, glyph: int) -> (data: []byte, ok: bool) {
 	}
 	start, end: int
 	if g.long_loca {
-		start = cff2_read(g.loca, 4 * glyph, 4) or_return
-		end = cff2_read(g.loca, 4 * glyph + 4, 4) or_return
+		start = sfnt_offset(g.loca, 4 * glyph) or_return
+		end = sfnt_offset(g.loca, 4 * glyph + 4) or_return
 	} else {
-		start = cff2_read(g.loca, 2 * glyph, 2) or_return
-		end = cff2_read(g.loca, 2 * glyph + 2, 2) or_return
+		start = sfnt_u16(g.loca, 2 * glyph) or_return
+		end = sfnt_u16(g.loca, 2 * glyph + 2) or_return
 		start, end = 2 * start, 2 * end
 	}
 	if end < start {
 		return
 	}
-	return cff2_slice(g.glyf, start, end - start)
+	return sfnt_slice(g.glyf, start, end - start)
 }
 
 // The number of points gvar varies before the phantom points: outline
@@ -219,9 +219,9 @@ gvar_point_count :: proc(g: ^Gvar, glyph: int) -> (n: int, ok: bool) {
 	if len(data) == 0 {
 		return 0, true
 	}
-	contours := i16(u16(cff2_read(data, 0, 2) or_return))
+	contours := sfnt_i16(data, 0) or_return
 	if contours > 0 {
-		last := cff2_read(data, 10 + 2 * (int(contours) - 1), 2) or_return
+		last := sfnt_u16(data, 10 + 2 * (contours - 1)) or_return
 		return last + 1, true
 	}
 	pos := 10
@@ -300,12 +300,12 @@ gvar_load :: proc(st: ^Gvar_Load, glyph, depth: int) -> (ok: bool) {
 	if len(data) == 0 {
 		return true
 	}
-	contours := i16(u16(cff2_read(data, 0, 2) or_return))
+	contours := sfnt_i16(data, 0) or_return
 	if contours < 0 {
 		return gvar_composite(st, glyph, data, depth)
 	}
 	base, ends := len(st.pts), len(st.ends)
-	n := gvar_simple(st, data, int(contours)) or_return
+	n := gvar_simple(st, data, contours) or_return
 	if len(st.coords) == 0 || n == 0 {
 		return true
 	}
@@ -327,12 +327,12 @@ gvar_load :: proc(st: ^Gvar_Load, glyph, depth: int) -> (ok: bool) {
 // contours; `n` is its point count.
 @(private)
 gvar_simple :: proc(st: ^Gvar_Load, data: []byte, contours: int) -> (n: int, ok: bool) {
-	ins := cff2_read(data, 10 + 2 * contours, 2) or_return
+	ins := sfnt_u16(data, 10 + 2 * contours) or_return
 	pos := 12 + 2 * contours + ins
 	base := len(st.pts)
 	last := -1
 	for c in 0 ..< contours {
-		end := cff2_read(data, 10 + 2 * c, 2) or_return
+		end := sfnt_u16(data, 10 + 2 * c) or_return
 		if end <= last {
 			return
 		}
@@ -351,10 +351,10 @@ gvar_simple :: proc(st: ^Gvar_Load, data: []byte, contours: int) -> (n: int, ok:
 		if repeat > 0 {
 			repeat -= 1
 		} else {
-			flags = cff2_read(data, pos, 1) or_return
+			flags = sfnt_u8(data, pos) or_return
 			pos += 1
 			if flags & 8 != 0 {
-				repeat = cff2_read(data, pos, 1) or_return
+				repeat = sfnt_u8(data, pos) or_return
 				pos += 1
 			}
 		}
@@ -363,26 +363,26 @@ gvar_simple :: proc(st: ^Gvar_Load, data: []byte, contours: int) -> (n: int, ok:
 	x: i32
 	for &p in pts {
 		if p.flags & 2 != 0 {
-			d := cff2_read(data, pos, 1) or_return
+			d := sfnt_u8(data, pos) or_return
 			pos += 1
 			x += i32(d) if p.flags & 16 != 0 else -i32(d)
 		} else if p.flags & 16 == 0 {
-			d := cff2_read(data, pos, 2) or_return
+			d := sfnt_i16(data, pos) or_return
 			pos += 2
-			x += i32(i16(u16(d)))
+			x += i32(d)
 		}
 		p.x = x
 	}
 	y: i32
 	for &p in pts {
 		if p.flags & 4 != 0 {
-			d := cff2_read(data, pos, 1) or_return
+			d := sfnt_u8(data, pos) or_return
 			pos += 1
 			y += i32(d) if p.flags & 32 != 0 else -i32(d)
 		} else if p.flags & 32 == 0 {
-			d := cff2_read(data, pos, 2) or_return
+			d := sfnt_i16(data, pos) or_return
 			pos += 2
-			y += i32(i16(u16(d)))
+			y += i32(d)
 		}
 		p.y = y
 	}
@@ -392,37 +392,38 @@ gvar_simple :: proc(st: ^Gvar_Load, data: []byte, contours: int) -> (n: int, ok:
 // The component record at `pos` of composite glyph `data`.
 @(private)
 gvar_component :: proc(data: []byte, pos: int) -> (c: Gvar_Component, next: int, ok: bool) {
-	c.flags = cff2_read(data, pos, 2) or_return
-	c.glyph = cff2_read(data, pos + 2, 2) or_return
+	c.flags = sfnt_u16(data, pos) or_return
+	c.glyph = sfnt_u16(data, pos + 2) or_return
 	next = pos + 4
 	xy := c.flags & 2 != 0 // ARGS_ARE_XY_VALUES
-	if c.flags & 1 != 0 { 	// ARG_1_AND_2_ARE_WORDS
-		c.a1 = cff2_read(data, next, 2) or_return
-		c.a2 = cff2_read(data, next + 2, 2) or_return
-		next += 4
-		if xy {
-			c.a1, c.a2 = int(i16(u16(c.a1))), int(i16(u16(c.a2)))
-		}
-	} else {
-		c.a1 = cff2_read(data, next, 1) or_return
-		c.a2 = cff2_read(data, next + 1, 1) or_return
-		next += 2
-		if xy {
-			c.a1, c.a2 = int(i8(u8(c.a1))), int(i8(u8(c.a2)))
-		}
+	// Offsets (xy) are signed, point numbers not.
+	switch {
+	case c.flags & 1 != 0 && xy: 	// ARG_1_AND_2_ARE_WORDS
+		c.a1 = sfnt_i16(data, next) or_return
+		c.a2 = sfnt_i16(data, next + 2) or_return
+	case c.flags & 1 != 0:
+		c.a1 = sfnt_u16(data, next) or_return
+		c.a2 = sfnt_u16(data, next + 2) or_return
+	case xy:
+		c.a1 = sfnt_i8(data, next) or_return
+		c.a2 = sfnt_i8(data, next + 1) or_return
+	case:
+		c.a1 = sfnt_u8(data, next) or_return
+		c.a2 = sfnt_u8(data, next + 1) or_return
 	}
+	next += 4 if c.flags & 1 != 0 else 2
 	c.m = {1, 0, 0, 1}
 	if c.flags & 0x08 != 0 { 	// WE_HAVE_A_SCALE
-		s := cff2_f2dot14(data, next) or_return
+		s := sfnt_f2dot14(data, next) or_return
 		c.m = {s, 0, 0, s}
 		next += 2
 	} else if c.flags & 0x40 != 0 { 	// WE_HAVE_AN_X_AND_Y_SCALE
-		c.m[0] = cff2_f2dot14(data, next) or_return
-		c.m[3] = cff2_f2dot14(data, next + 2) or_return
+		c.m[0] = sfnt_f2dot14(data, next) or_return
+		c.m[3] = sfnt_f2dot14(data, next + 2) or_return
 		next += 4
 	} else if c.flags & 0x80 != 0 { 	// WE_HAVE_A_TWO_BY_TWO
 		for &v, k in c.m {
-			v = cff2_f2dot14(data, next + 2 * k) or_return
+			v = sfnt_f2dot14(data, next + 2 * k) or_return
 		}
 		next += 8
 	}
@@ -630,11 +631,11 @@ gvar_entry :: proc(g: ^Gvar, glyph: int) -> (e: Gvar_Entry, ok: bool) {
 	}
 	start, end: int
 	if g.long_offsets {
-		start = cff2_read(g.offsets, 4 * glyph, 4) or_return
-		end = cff2_read(g.offsets, 4 * glyph + 4, 4) or_return
+		start = sfnt_offset(g.offsets, 4 * glyph) or_return
+		end = sfnt_offset(g.offsets, 4 * glyph + 4) or_return
 	} else {
-		start = cff2_read(g.offsets, 2 * glyph, 2) or_return
-		end = cff2_read(g.offsets, 2 * glyph + 2, 2) or_return
+		start = sfnt_u16(g.offsets, 2 * glyph) or_return
+		end = sfnt_u16(g.offsets, 2 * glyph + 2) or_return
 		start, end = 2 * start, 2 * end
 	}
 	if end < start {
@@ -643,9 +644,9 @@ gvar_entry :: proc(g: ^Gvar, glyph: int) -> (e: Gvar_Entry, ok: bool) {
 	if end == start {
 		return {}, true
 	}
-	e.data = cff2_slice(g.gvar, g.array + start, end - start) or_return
-	tvc := cff2_read(e.data, 0, 2) or_return
-	off := cff2_read(e.data, 2, 2) or_return
+	e.data = sfnt_slice(g.gvar, g.array + start, end - start) or_return
+	tvc := sfnt_u16(e.data, 0) or_return
+	off := sfnt_u16(e.data, 2) or_return
 	if off > len(e.data) {
 		return
 	}
@@ -666,24 +667,24 @@ gvar_entry :: proc(g: ^Gvar, glyph: int) -> (e: Gvar_Entry, ok: bool) {
 @(private)
 gvar_next :: proc(g: ^Gvar, e: ^Gvar_Entry, coords: []f32) -> (t: Gvar_Tuple, ok: bool) {
 	e.count -= 1
-	size := cff2_read(e.data, e.header, 2) or_return
-	index := cff2_read(e.data, e.header + 2, 2) or_return
+	size := sfnt_u16(e.data, e.header) or_return
+	index := sfnt_u16(e.data, e.header + 2) or_return
 	at := e.header + 4
 	span := 2 * g.axes
 	peak, start, end: []byte
 	if index & 0x8000 != 0 { 	// EMBEDDED_PEAK_TUPLE
-		peak = cff2_slice(e.data, at, span) or_return
+		peak = sfnt_slice(e.data, at, span) or_return
 		at += span
 	} else {
-		peak = cff2_slice(g.shared, (index & 0x0FFF) * span, span) or_return
+		peak = sfnt_slice(g.shared, (index & 0x0FFF) * span, span) or_return
 	}
 	if index & 0x4000 != 0 { 	// INTERMEDIATE_REGION
-		start = cff2_slice(e.data, at, span) or_return
-		end = cff2_slice(e.data, at + span, span) or_return
+		start = sfnt_slice(e.data, at, span) or_return
+		end = sfnt_slice(e.data, at + span, span) or_return
 		at += 2 * span
 	}
 	e.header = at
-	data := cff2_slice(e.data, e.serial, size) or_return
+	data := sfnt_slice(e.data, e.serial, size) or_return
 	e.serial += size
 	t.scalar = gvar_scalar(peak, start, end, coords)
 	if t.scalar == 0 {
@@ -708,14 +709,14 @@ gvar_next :: proc(g: ^Gvar, e: ^Gvar_Entry, coords: []f32) -> (t: Gvar_Tuple, ok
 gvar_scalar :: proc(peak, start, end: []byte, coords: []f32) -> f32 {
 	scalar: f32 = 1
 	for a in 0 ..< len(peak) / 2 {
-		p, _ := cff2_f2dot14(peak, 2 * a)
+		p, _ := sfnt_f2dot14(peak, 2 * a)
 		if p == 0 {
 			continue
 		}
 		lo, hi := min(p, 0), max(p, 0)
 		if start != nil {
-			lo, _ = cff2_f2dot14(start, 2 * a)
-			hi, _ = cff2_f2dot14(end, 2 * a)
+			lo, _ = sfnt_f2dot14(start, 2 * a)
+			hi, _ = sfnt_f2dot14(end, 2 * a)
 			// Malformed or zero-spanning regions don't constrain.
 			if lo > p || p > hi || (lo < 0 && hi > 0) {
 				continue
@@ -737,10 +738,10 @@ gvar_scalar :: proc(peak, start, end: []byte, coords: []f32) -> f32 {
 @(private)
 gvar_points :: proc(b: []byte) -> (p: Gvar_Points, ok: bool) {
 	p.b = b
-	p.count = cff2_read(b, 0, 1) or_return
+	p.count = sfnt_u8(b, 0) or_return
 	p.pos = 1
 	if p.count & 0x80 != 0 {
-		lo := cff2_read(b, 1, 1) or_return
+		lo := sfnt_u8(b, 1) or_return
 		p.count = (p.count & 0x7F) << 8 | lo
 		p.pos = 2
 	}
@@ -750,13 +751,13 @@ gvar_points :: proc(b: []byte) -> (p: Gvar_Points, ok: bool) {
 @(private)
 gvar_point :: proc(p: ^Gvar_Points) -> (pt: int, ok: bool) {
 	if p.run == 0 {
-		control := cff2_read(p.b, p.pos, 1) or_return
+		control := sfnt_u8(p.b, p.pos) or_return
 		p.pos += 1
 		p.run = (control & 0x7F) + 1
 		p.words = control & 0x80 != 0 // POINTS_ARE_WORDS
 	}
 	size := 2 if p.words else 1
-	d := cff2_read(p.b, p.pos, size) or_return
+	d := sfnt_uint(p.b, p.pos, size) or_return
 	p.pos += size
 	p.run -= 1
 	p.last += d
@@ -776,7 +777,7 @@ gvar_points_end :: proc(p: Gvar_Points) -> (pos: int, ok: bool) {
 @(private)
 gvar_delta :: proc(d: ^Gvar_Deltas) -> (v: f32, ok: bool) {
 	if d.run == 0 {
-		control := cff2_read(d.b, d.pos, 1) or_return
+		control := sfnt_u8(d.b, d.pos) or_return
 		d.pos += 1
 		d.run = (control & 0x3F) + 1
 		d.kind = control >> 6 // DELTAS_ARE_ZERO 0x80, DELTAS_ARE_WORDS 0x40, both: longs
@@ -784,20 +785,19 @@ gvar_delta :: proc(d: ^Gvar_Deltas) -> (v: f32, ok: bool) {
 	d.run -= 1
 	switch d.kind {
 	case 0:
-		u := cff2_read(d.b, d.pos, 1) or_return
+		u := sfnt_i8(d.b, d.pos) or_return
 		d.pos += 1
-		return f32(i8(u8(u))), true
+		return f32(u), true
 	case 1:
-		u := cff2_read(d.b, d.pos, 2) or_return
+		u := sfnt_i16(d.b, d.pos) or_return
 		d.pos += 2
-		return f32(i16(u16(u))), true
+		return f32(u), true
 	case 2:
 		return 0, true
 	}
-	hi := cff2_read(d.b, d.pos, 2) or_return
-	lo := cff2_read(d.b, d.pos + 2, 2) or_return
+	u := sfnt_i32(d.b, d.pos) or_return
 	d.pos += 4
-	return f32(i32(u32(hi) << 16 | u32(lo))), true
+	return f32(u), true
 }
 
 @(private)
