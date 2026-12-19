@@ -117,7 +117,7 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	p := ui.nodes[i].image
 	if p == nil || p.w == 0 do return
 	r := ui.nodes[i].rect
-	inset := s.border_width + ui.nodes[i].edges.padding // top, right, bottom, left
+	inset := s.border_width + ui.nodes[i].edges[PADDING] // top, right, bottom, left
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)

@@ -48,7 +48,7 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
 	avail, from := own_content_size(lay_box(ui, i), 1)
-	definite := from == .Size || from == .Max
+	definite := from == SIZE_OWN || from == SIZE_MAX
 	widths := make([dynamic]f32, context.temp_allocator)
 	line: u16 = 0
 	used: f32 = 0

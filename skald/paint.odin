@@ -401,7 +401,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	}
 	if seen && split {
 		if s.background[3] > 0 {
-			cb, cr := paint_box(r, radii, border, ui.nodes[i].edges.padding, scale, color_box)
+			cb, cr := paint_box(r, radii, border, ui.nodes[i].edges[PADDING], scale, color_box)
 			append(out, Draw_Rect{rect = cb, radii = cr, fill = s.background, opacity = opacity})
 		}
 		if images do paint_bg_images(ui, ui.nodes[i].rect, s, ui.nodes[i].edges, r, radii, border, opacity, scale, out)
@@ -753,7 +753,7 @@ paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: 
 // caret, clipped to the content box and scrolled to keep the caret in view.
 @(private)
 paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
-	pad := ui.nodes[i].edges.padding * scale
+	pad := ui.nodes[i].edges[PADDING] * scale
 	content := Rect {
 		r.x + border[3] + pad[3],
 		r.y + border[0] + pad[0],

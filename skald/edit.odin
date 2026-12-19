@@ -694,7 +694,7 @@ selected_text :: proc(ui: ^UI) -> string {
 @(private)
 input_content :: proc(ui: ^UI, i: u32) -> Rect {
 	r := ui.nodes[i].rect
-	b, p := &ui.nodes[i].style.border_width, &ui.nodes[i].edges.padding
+	b, p := &ui.nodes[i].style.border_width, &ui.nodes[i].edges[PADDING]
 	c := Rect {
 		r.x + b[3] + p[3],
 		r.y + b[0] + p[0],

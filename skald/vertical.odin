@@ -282,7 +282,7 @@ frame_of :: proc(ui: ^UI, i: u32, scale: f32) -> (f: V_Frame, ok: bool) {
 	s := &ui.nodes[i].style
 	r := ui.nodes[i].rect
 	f.mode, f.orient, f.scale = s.writing_mode, s.text_orientation, scale
-	b, p := &s.border_width, &ui.nodes[i].edges.padding
+	b, p := &s.border_width, &ui.nodes[i].edges[PADDING]
 	f.c = {
 		r.x + b[3] + p[3],
 		r.y + b[0] + p[0],

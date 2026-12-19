@@ -1093,8 +1093,8 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 	if room < 0 {
 		from: Size_From
 		room, from = own_content_size(lay_box(ui, i), axis)
-		if from == .None do return 1
-		fill = from == .Min
+		if from == SIZE_NONE do return 1
+		fill = from == SIZE_MIN
 	}
 	gap := s.gap[1] if axis == 0 else s.gap[0]
 	fixed_size :: proc(tr: Grid_Track, ref: f32) -> f32 {

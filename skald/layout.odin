@@ -251,7 +251,7 @@ layout_check :: proc(ui: ^UI) {
 		x := node_ext(ui, u32(k))
 		return {
 			n.rect, n.box, n.ink, n.fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
-			n.edges.padding, n.edges.margin, n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
+			n.edges[PADDING], n.edges[MARGIN], n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
 			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite},
 		}
 	}
@@ -461,10 +461,16 @@ is_container :: #force_inline proc(k: Kind) -> bool {
 // style's px parts with the percentages layout resolved. Layout writes them
 // (measure resets them, its parent's arrange resolves them), never the
 // style; a style stored with other paddings or margins starts them over.
+// (Indexed by PADDING and MARGIN: a struct held by the node store, and the
+// enum Size_From would be, add their type information to the binary, about
+// 1 KB for the two.)
 @(private)
-Box_Edges :: struct {
-	padding, margin: [4]f32,
-}
+Box_Edges :: [2][4]f32
+
+@(private)
+PADDING :: 0
+@(private)
+MARGIN :: 1
 
 // Padding plus border, horizontal and vertical, of paddings `p` and
 // borders `b`.
@@ -550,7 +556,7 @@ is_turned :: #force_inline proc(b: Lay_Box) -> bool {
 // Padding plus border, along both axes.
 @(private)
 edge_sum :: #force_inline proc(b: Lay_Box) -> [2]f32 {
-	sum := edges_of(b.e.padding, b.s.border_width)
+	sum := edges_of(b.e[PADDING], b.s.border_width)
 	return sum.yx if is_turned(b) else sum
 }
 
@@ -558,7 +564,7 @@ edge_sum :: #force_inline proc(b: Lay_Box) -> [2]f32 {
 @(private)
 edge_along :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
 	j := 1 ~ phys_axis(b, axis) // sides 0 and 2, or 1 and 3
-	p, w := &b.e.padding, &b.s.border_width
+	p, w := &b.e[PADDING], &b.s.border_width
 	return p[j] + p[j + 2] + w[j] + w[j + 2]
 }
 
@@ -567,14 +573,14 @@ edge_along :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
 // out, so no logical axes).
 @(private)
 laid_out_edges :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
-	return edges_of(ui.nodes[i].edges.padding, ui.nodes[i].style.border_width)
+	return edges_of(ui.nodes[i].edges[PADDING], ui.nodes[i].style.border_width)
 }
 
 // Padding plus border before the content along `axis`.
 @(private)
 edge_before :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
 	before, _ := axis_sides(b, axis)
-	return b.e.padding[before] + b.s.border_width[before]
+	return b.e[PADDING][before] + b.s.border_width[before]
 }
 
 // Borders before and after along `axis`.
@@ -588,7 +594,7 @@ borders :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: f32) {
 @(private)
 margins :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: f32) {
 	i, j := axis_sides(b, axis)
-	return b.e.margin[i], b.e.margin[j]
+	return b.e[MARGIN][i], b.e[MARGIN][j]
 }
 
 // Whether the margins before and after along `axis` are auto.
@@ -684,30 +690,31 @@ used_size :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int, room, re
 }
 
 // Where a content size along an axis comes from when a box's own style
-// gives it one (own_content_size).
+// gives it one (own_content_size): none, its width or height, its max-width
+// or max-height, its min-width or min-height.
 @(private)
-Size_From :: enum u8 {
-	None,
-	Size, // its width or height
-	Max,  // its max-width or max-height
-	Min,  // its min-width or min-height
-}
+Size_From :: distinct u8
+
+SIZE_NONE :: Size_From(0)
+SIZE_OWN :: Size_From(1)
+SIZE_MAX :: Size_From(2)
+SIZE_MIN :: Size_From(3)
 
 // The content size along `axis` from the style alone (no percentage
 // basis): the definite size, else the maximum, else the minimum.
 @(private)
 own_content_size :: proc(b: Lay_Box, axis: int) -> (f32, Size_From) {
-	from := Size_From.Size
+	from := SIZE_OWN
 	v, ok := definite_size(b, axis, -1)
 	if !ok {
 		v, ok = box_size(b, max_prop(b, axis), axis, -1)
-		from = .Max
+		from = SIZE_MAX
 	}
 	if !ok {
 		v, ok = box_size(b, min_prop(b, axis), axis, -1)
-		from = .Min
+		from = SIZE_MIN
 	}
-	if !ok do return 0, .None
+	if !ok do return 0, SIZE_NONE
 	return max(0, v - edge_along(b, axis)), from
 }
 
@@ -783,8 +790,8 @@ resolve_pct_edges :: proc(ui: ^UI, i: u32, cb: f32) {
 	s := &ui.nodes[i].style
 	e := &ui.nodes[i].edges
 	for k in 0 ..< 4 {
-		e.padding[k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100)
-		e.margin[k] = clamp_length(s.margin[k] + s.margin_pct[k] * cb / 100)
+		e[PADDING][k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100)
+		e[MARGIN][k] = clamp_length(s.margin[k] + s.margin_pct[k] * cb / 100)
 	}
 }
 

@@ -190,7 +190,7 @@ record_top :: proc(ui: ^UI) -> f32 {
 	t := live(ui, ui.titlebar)
 	if t == 0 || hidden(ui, t) do return 0
 	r := ui.nodes[t].rect
-	return max(0, r.y + r.h + ui.nodes[t].edges.margin[2])
+	return max(0, r.y + r.h + ui.nodes[t].edges[MARGIN][2])
 }
 
 @(private)

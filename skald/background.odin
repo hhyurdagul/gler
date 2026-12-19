@@ -872,7 +872,7 @@ bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, box: Bg_Box) -> (r: R
 	radii = box_radii(ui, s, lr.w, lr.h)
 	if box == .Border_Box || box == .No_Clip do return
 	if box == .Margin_Box {
-		m := e.margin
+		m := e[MARGIN]
 		r = Rect{r.x - m[3], r.y - m[0], r.w + m[1] + m[3], r.h + m[0] + m[2]}
 		radii = raster.inset_radii(radii, -m)
 		return
@@ -880,7 +880,7 @@ bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, box: Bg_Box) -> (r: R
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
 	r, radii = Rect(geo.inner), geo.inner_radii
 	if box == .Content_Box {
-		p := e.padding
+		p := e[PADDING]
 		r = Rect{r.x + p[3], r.y + p[0], max(0, r.w - p[1] - p[3]), max(0, r.h - p[0] - p[2])}
 		radii = raster.inset_radii(radii, p)
 	}
@@ -937,7 +937,7 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	if im.kind == .None do return
 	area, _ := bg_box(ui, lr, s, e, list_at(bg_boxes(ui, s.bg_origin, default_origin), k))
 	if list_at(bg_attachments(ui, s.bg_attachment), k) == .Fixed do area = Rect{0, 0, ui.size.x, ui.size.y}
-	clip, clip_radii := paint_box(r, radii, border, e.padding, scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
+	clip, clip_radii := paint_box(r, radii, border, e[PADDING], scale, list_at(bg_boxes(ui, s.bg_clip, .Border_Box), k))
 	if clip.w <= 0 || clip.h <= 0 do return
 	img: ^raster.Image
 	natural: [2]f32

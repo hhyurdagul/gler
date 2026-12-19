@@ -551,7 +551,7 @@ place_spans :: proc(ui: ^UI, i: u32) {
 		r^ = b.rect if r.w < 0 else union_rect(r^, b.rect)
 	}
 	s := &ui.nodes[i].style
-	pad := ui.nodes[i].edges.padding
+	pad := ui.nodes[i].edges[PADDING]
 	at := ui.nodes[i].rect
 	at.x += s.border_width[3] + pad[3]
 	at.y += s.border_width[0] + pad[0]

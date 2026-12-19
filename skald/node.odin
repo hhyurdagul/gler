@@ -857,7 +857,7 @@ rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
 	i := index_of(ui, node, loc)
 	s := ui.nodes[i].style
-	s.padding, s.margin = ui.nodes[i].edges.padding, ui.nodes[i].edges.margin
+	s.padding, s.margin = ui.nodes[i].edges[PADDING], ui.nodes[i].edges[MARGIN]
 	return s
 }
 

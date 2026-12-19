@@ -137,7 +137,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 		if owner != 0 && i != owner && !is_span(ui.nodes[i].kind) { // a span is part of its paragraph's text
 			r := ui.nodes[i].rect
 			m: [4]f32
-			if ui.nodes[i].parent == owner && !out_of_flow(&ui.nodes[i].style) do m = ui.nodes[i].edges.margin
+			if ui.nodes[i].parent == owner && !out_of_flow(&ui.nodes[i].style) do m = ui.nodes[i].edges[MARGIN]
 			o := &out[owner]
 			o.near = {min(o.near.x, r.x - m[3]), min(o.near.y, r.y - m[0])}
 			o.far = {max(o.far.x, r.x + r.w + m[1]), max(o.far.y, r.y + r.h + m[2])}
@@ -154,7 +154,7 @@ scroll_extents :: proc(ui: ^UI) -> []Scroll_Extent {
 		n := &ui.nodes[i]
 		if s := scope[i]; s != 0 && paints_text(n.kind) && !is_field(n.kind) && !is_span(n.kind) && n.style.display != .None {
 			r := n.rect
-			b, p := &n.style.border_width, &n.edges.padding
+			b, p := &n.style.border_width, &n.edges[PADDING]
 			o := &out[s]
 			start := r.x + b[3] + p[3] + label_shift(ui, i)
 			o.far.y = max(o.far.y, r.y + b[0] + p[0] + n.text_size.y)
@@ -189,7 +189,7 @@ scroll_pass :: proc(ui: ^UI, i: u32, shift: [2]f32) {
 scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 	if clips(ui, i) {
 		pb := padding_box(ui, i)
-		pad := ui.nodes[i].edges.padding
+		pad := ui.nodes[i].edges[PADDING]
 		sign := scroll_sign(ui, i)
 		near, far := extents[i].near, extents[i].far
 		if ui.nodes[i].kind == .List {
