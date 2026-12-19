@@ -380,6 +380,36 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	testing.expect_value(t, take_events(ui), "Action:Large")
 }
 
+// A menu an app sheet shows in the flow while closed: its item's submenu,
+// once closed, has no box and no lines left from when it showed, in an
+// incremental layout as in a whole one (a leaf's undisplayed child
+// collapses as a container's does; found by fuzzing, `#root > * {
+// display: grid }` over the fuzz UI's menu).
+@(test)
+closed_submenu_of_a_shown_menu_collapses :: proc(t: ^testing.T) {
+	ui := new_ui("#ctx { display: flex }", {400, 300})
+	defer sk.destroy(ui)
+	mount_menu(ui)
+	ctx, more, small := sk.find(ui, "ctx"), sk.find(ui, "more"), sk.find(ui, "small")
+	sub := sk.children(ui, more)[0]
+	sk.open_popover_at(ui, ctx, {20, 20})
+	sk.update(ui)
+	sk.pointer_move(ui, middle(ui, "more"))
+	sk.update(ui)
+	testing.expect(t, sk.popover_open(ui, sub) && sk.rect(ui, small).w > 0)
+	sk.close_popover(ui, ctx)
+	sk.update(ui)
+	r := sk.rect(ui, small)
+	testing.expectf(t, r.w == 0 && r.h == 0, "the closed submenu's item keeps a box: %v", r)
+	// Incremental layouts after it (compared with whole ones under CHECKED).
+	sk.set_text(ui, sk.find(ui, "copy"), "Copy all")
+	sk.update(ui)
+	sk.set_text(ui, sk.find(ui, "paste"), "Paste here")
+	sk.update(ui)
+	r = sk.rect(ui, small)
+	testing.expect(t, r.w == 0 && r.h == 0)
+}
+
 // Driving them from a commands file: `popover` opens one at a point or
 // against a node, `choose` picks a menu's item (its Action, or its
 // submenu), `click` works on items as on buttons; mistakes are reported.

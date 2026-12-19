@@ -933,6 +933,13 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		}
 		// direction: rtl: a row runs from the right, a column's items start there.
 		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
+	} else {
+		// A leaf's out-of-flow children (a menu item's closed submenu) that
+		// are not displayed collapse as a container's do: no box, no lines
+		// left from when they showed. (A paragraph's spans are its text.)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display == .None && !is_span(ui.nodes[c].kind) do hide_subtree(ui, c, axis, origin)
+		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
