@@ -1,6 +1,7 @@
 #+build js
 package skald
 
+import "base:runtime"
 import "core:c"
 import kbts "vendor:kb_text_shape"
 
@@ -29,8 +30,8 @@ foreign kbts_wasm {
 }
 
 @(private)
-kb_new :: proc(font: []byte, index: int) -> ^kbts.shape_context {
-	ctx := CreateShapeContext(kbts_heap, nil)
+kb_new :: proc(font: []byte, index: int, heap: ^runtime.Allocator) -> ^kbts.shape_context {
+	ctx := CreateShapeContext(kbts_heap, heap)
 	if ctx == nil do return nil
 	if ShapePushFontFromMemory(ctx, raw_data(font), c.int(len(font)), c.int(index)) == nil || ShapeError(ctx) != .NONE {
 		DestroyShapeContext(ctx)

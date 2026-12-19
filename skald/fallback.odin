@@ -398,7 +398,7 @@ font_name_rank :: proc(name: string) -> int {
 load_system_face :: proc(ui: ^UI, path: string, font: int) -> int {
 	data, err := sys_read_file(path, ui.allocator)
 	if err != "" do return -2
-	face, load_err := load_face(data, 400, false, true, 100, ui.allocator, index = font)
+	face, load_err := load_face(ui, data, 400, false, true, 100, index = font)
 	if load_err == "" {
 		if index := register_face(ui, face); index >= 0 do return index
 		delete(face.coords, ui.allocator)

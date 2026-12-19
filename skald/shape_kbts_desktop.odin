@@ -1,14 +1,15 @@
 #+build !js
 package skald
 
+import "base:runtime"
 import kbts "vendor:kb_text_shape"
 
 // kb_text_shape through Odin's vendored native library. The web build links
 // the same C code compiled to wasm (shape_kbts_web.odin).
 
 @(private)
-kb_new :: proc(font: []byte, index: int) -> ^kbts.shape_context {
-	ctx := kbts.CreateShapeContext(kbts_heap, nil)
+kb_new :: proc(font: []byte, index: int, heap: ^runtime.Allocator) -> ^kbts.shape_context {
+	ctx := kbts.CreateShapeContext(kbts_heap, heap)
 	if ctx == nil do return nil
 	if kbts.ShapePushFontFromMemory(ctx, font, i32(index)) == nil || kbts.ShapeError(ctx) != .NONE {
 		kbts.DestroyShapeContext(ctx)

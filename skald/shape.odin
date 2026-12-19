@@ -222,31 +222,34 @@ SHAPE_CACHE_MAX :: 4096
 @(private)
 BREAK_CACHE_BYTES :: 1 << 20
 
-// kb_text_shape is built without the C runtime: it allocates through this.
-// Frees carry no size, so each block starts with its own.
+// kb_text_shape is built without the C runtime: it allocates through this,
+// on the allocator `data` points to (the face's `heap`, the UI's allocator,
+// so leak checks cover it). Frees carry no size, so each block starts with
+// its own.
 @(private)
 kbts_heap :: proc "c" (data: rawptr, op: ^kbts.allocator_op) {
 	context = runtime.default_context()
+	allocator := (^runtime.Allocator)(data)^
 	HEADER :: 16
 	#partial switch op.Kind {
 	case .ALLOCATE:
 		size := int(op.Allocate.Size) + HEADER
-		block, err := runtime.mem_alloc_non_zeroed(size, HEADER)
+		block, err := runtime.mem_alloc_non_zeroed(size, HEADER, allocator)
 		if err != nil do return
 		(^int)(raw_data(block))^ = size
 		op.Allocate.Pointer = rawptr(uintptr(raw_data(block)) + HEADER)
 	case .FREE:
 		if op.Free.Pointer == nil do return
 		base := rawptr(uintptr(op.Free.Pointer) - HEADER)
-		runtime.mem_free_with_size(base, (^int)(base)^)
+		runtime.mem_free_with_size(base, (^int)(base)^, allocator)
 	}
 }
 
 @(private)
 shaper_init :: proc(face: ^Font_Face) -> bool {
-	font, copied := shaper_font_data(face.data, face.start, runtime.heap_allocator())
+	font, copied := shaper_font_data(face.data, face.start, face.heap^)
 	if copied do face.shaper_data = font
-	face.shaper = kb_new(font, face.index_in_file)
+	face.shaper = kb_new(font, face.index_in_file, face.heap)
 	if face.shaper == nil do shaper_free(face)
 	return face.shaper != nil
 }
@@ -256,7 +259,7 @@ shaper_init :: proc(face: ^Font_Face) -> bool {
 shaper_free :: proc(face: ^Font_Face) {
 	kb_free(face.shaper)
 	face.shaper = nil
-	delete(face.shaper_data, runtime.heap_allocator())
+	delete(face.shaper_data, face.heap^)
 	face.shaper_data = nil
 }
 

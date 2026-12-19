@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import "core:slice"
 import "core:strings"
@@ -69,6 +70,7 @@ Font_Face :: struct {
 	em_scale:  f32, // px per font unit at font-size 1px
 	index:     int, // in ui.fonts.faces
 	shaper:    ^kbts.shape_context, // shape.odin
+	heap:      ^runtime.Allocator, // the UI's allocator: the shaper and its data live on it (kbts_heap)
 }
 
 @(private)
@@ -446,7 +448,7 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc, owned: 
 	slant := clamp(0, desc.slants[0], desc.slants[1])
 	slnt: Maybe(f32)
 	if desc.slants != {} do slnt = slant
-	face, load_err := load_face(data, weight, desc.italic, owned, stretch, ui.allocator, lazy_shaper, index, slnt)
+	face, load_err := load_face(ui, data, weight, desc.italic, owned, stretch, lazy_shaper, index, slnt)
 	if load_err != "" do return load_err
 	face.weights, face.stretches, face.slants, face.slant, face.auto, face.ranges = desc.weights, desc.stretches, desc.slants, slant, desc.auto, desc.ranges
 	face_index := register_face(ui, face)
@@ -538,14 +540,16 @@ face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32,
 // A face from font `index` of font data (a collection's, else 0), after `sfnt_parse`
 // has checked it: TrueType outlines (variable fonts at `weight`, `stretch`
 // and, when given, the oblique angle `slant`), CFF outlines, CFF2 outlines
-// (variable fonts likewise), or CBDT color bitmaps. A font that does not
-// load gives `err` (temp-allocated), the face owning nothing.
+// (variable fonts likewise), or CBDT color bitmaps, its memory on
+// ui.allocator. A font that does not load gives `err` (temp-allocated), the
+// face owning nothing.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false, index := 0, slant: Maybe(f32) = nil) -> (face: Font_Face, err: string) {
+load_face :: proc(ui: ^UI, data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, lazy_shaper := false, index := 0, slant: Maybe(f32) = nil) -> (face: Font_Face, err: string) {
 	s, parse_err := sfnt_parse(data, index)
 	if parse_err != "" do return face, parse_err
 	face = Font_Face {
 		data      = data,
+		heap      = &ui.allocator,
 		owned     = owned,
 		weight    = weight,
 		italic    = italic,
@@ -574,7 +578,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.kind = .Glyf
 		face.gvar = Gvar{glyf = s.tables[.Glyf], loca = s.tables[.Loca], long_loca = s.long_loca, glyphs = s.glyphs}
 		if gv, has := gvar_init(data, s.start); has {
-			if coords := variation_coords(data, s.start, f32(weight), stretch, slant, allocator); coords != nil {
+			if coords := variation_coords(data, s.start, f32(weight), stretch, slant, ui.allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
 				face.vvar, _ = sfnt_table(data, s.start, "VVAR")
 			}
@@ -588,7 +592,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		ok: bool
 		face.cff, ok = cff2_init(s.tables[.Cff2])
 		if !ok do return face, "table 'CFF2' is damaged"
-		face.coords = variation_coords(data, s.start, f32(weight), stretch, slant, allocator)
+		face.coords = variation_coords(data, s.start, f32(weight), stretch, slant, ui.allocator)
 		if face.coords != nil {
 			face.hvar, _ = sfnt_table(data, s.start, "HVAR")
 			face.vvar, _ = sfnt_table(data, s.start, "VVAR")
@@ -604,7 +608,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 	line_metrics(&face, s.start)
 	face.space = int(math.round(face_h_advance(&face, face_glyph(&face, ' '))))
 	if !lazy_shaper && !shaper_init(&face) {
-		delete(face.coords, allocator)
+		delete(face.coords, ui.allocator)
 		return face, "the text shaper cannot read the font"
 	}
 	return face, ""
