@@ -739,6 +739,89 @@ render_gpu_group_textures_cover_their_content :: proc(t: ^testing.T) {
 	gpu_matches_cpu(t, ui, tolerance = 4)
 }
 
+// Every border style, its four sides in translucent colors of their own over
+// a backdrop that varies, square and with radii, thick and thin (uneven
+// sides), and the styles mixed on one box: the same on both renderers.
+@(test)
+render_gpu_border_styles_with_alpha_match_cpu :: proc(t: ^testing.T) {
+	STYLES :: [?]string{"solid", "dashed", "dotted", "double", "groove", "ridge", "inset", "outset", "solid dashed dotted double", "groove ridge inset outset"}
+	css := strings.builder_make(context.temp_allocator)
+	strings.write_string(&css, `
+:root { background: linear-gradient(90deg, #202020, #e8e8e8) }
+#root { flex-direction: row; flex-wrap: wrap; padding: 5px; gap: 6px; align-items: flex-start }
+.b { width: 34px; height: 24px; border-width: 7px; background: rgba(255, 255, 255, 0.25); border-color: rgba(220, 30, 30, 0.6) rgba(30, 170, 60, 0.5) rgba(40, 70, 230, 0.75) rgba(250, 190, 20, 0.4) }
+.r { border-radius: 14px 3px 18px 9px }
+.thin { border-width: 3px 2px 4px 1px; border-radius: 6px 0 10px 4px }
+`)
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for style, k in STYLES {
+		fmt.sbprintf(&css, ".s%d {{ border-style: %s }}\n", k, style)
+		for variant in ([]string{"", " r", " thin"}) do append(&kids, sk.col(class = fmt.tprintf("b s%d%s", k, variant)))
+	}
+	ui := new_ui(strings.to_string(css), {360, 130})
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	gpu_matches_cpu(t, ui)
+}
+
+// Every mix-blend-mode, a translucent gradient box with text in it blended
+// over a backdrop of its own (a gradient across hues and lightness).
+@(test)
+render_gpu_blend_modes_match_cpu :: proc(t: ^testing.T) {
+	MODES :: [?]string {
+		"normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn", "hard-light",
+		"soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity", "plus-lighter",
+	}
+	css := strings.builder_make(context.temp_allocator)
+	strings.write_string(&css, `
+:root { background: #ffffff }
+#root { flex-direction: row; flex-wrap: wrap; padding: 4px; gap: 4px; align-items: flex-start }
+.cell { width: 64px; height: 44px; background: linear-gradient(90deg, #0a1428, #d03020 30%, #f0d040 55%, #30c0a0 80%, #f8f8f8) }
+.m { margin: 6px; width: 50px; height: 32px; border-radius: 8px; color: #ffffff; font-size: 14px; background: linear-gradient(rgba(255, 40, 120, 0.85), rgba(40, 255, 90, 0.6) 50%, rgba(30, 60, 220, 0.9)) }
+`)
+	kids := make([]sk.Desc, len(MODES), context.temp_allocator)
+	for mode, k in MODES {
+		fmt.sbprintf(&css, "#m%d {{ mix-blend-mode: %s }}\n", k, mode)
+		kids[k] = sk.col(class = "cell", children = {sk.col(id = fmt.tprintf("m%d", k), class = "m", children = {sk.text("Ag")})})
+	}
+	ui := new_ui(strings.to_string(css), {350, 200})
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = kids))
+	gpu_matches_cpu(t, ui)
+}
+
+// Repeating gradients where each period ends and the next begins: periods
+// of fractional px at angles, a soft one whose seam is a hard step from its
+// last color to its first, radial (circle, ellipse, off center) and conic
+// ones (a period that does not divide the turn: its last repeat is cut).
+@(test)
+render_gpu_repeating_gradient_seams_match_cpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { flex-direction: row; flex-wrap: wrap; padding: 4px; gap: 4px; align-items: flex-start }
+.g { width: 70px; height: 46px }
+#l0 { background: repeating-linear-gradient(90deg, #e33 0 3.37px, #33e 3.37px 7.43px) }
+#l1 { background: repeating-linear-gradient(30deg, #e33, #33e 6.7px) }
+#l2 { background: repeating-linear-gradient(135deg, #e33 2px, #fd3 5.5px, #33e 9.1px) }
+#l3 { background: repeating-linear-gradient(-17deg, rgba(220, 30, 30, 0.2), #36c 4.4px, rgba(220, 30, 30, 0.2) 8.8px) }
+#r0 { background: repeating-radial-gradient(circle at 30% 40%, #e33 0 2.6px, #33e 2.6px 5.9px) }
+#r1 { background: repeating-radial-gradient(ellipse at 70% 20%, #e33, #fd3 4.2px, #33e 7.7px) }
+#r2 { background: repeating-radial-gradient(closest-side circle at 10px 10px, #33e 1px, #e33 3.5px) }
+#c0 { background: repeating-conic-gradient(from 13deg at 40% 60%, #e33 0 7%, #33e 7% 13%) }
+#c1 { background: repeating-conic-gradient(at 50% 50%, #e33, #fd3 11%, #33e 17%) }
+#c2 { border-radius: 23px; background: repeating-conic-gradient(from 90deg at 30px 20px, rgba(30, 60, 220, 0.3) 0 9deg, #e33 9deg 25deg) }
+`, {310, 160})
+	defer sk.destroy(ui)
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	ids := []string{"l0", "l1", "l2", "l3", "r0", "r1", "r2", "c0", "c1", "c2"}
+	kids := make([]sk.Desc, len(ids), context.temp_allocator)
+	for &kid, k in kids do kid = sk.col(id = ids[k], class = "g")
+	sk.mount(ui, sk.col(id = "root", children = kids))
+	gpu_matches_cpu(t, ui)
+}
+
 // A frame the window could not present (an outdated or lost surface) is not
 // on the screen: the wait for events must be short then, or it stays blank
 // until the next input. When the screen shows the frame the wait is not cut.
