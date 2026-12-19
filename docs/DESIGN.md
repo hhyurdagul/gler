@@ -1383,11 +1383,19 @@ line breaks, both computed once per text).
 
 Bidi: `shape` resolves embedding levels with UAX #9 (`bidi.odin`): the
 Unicode 16 bidi classes and paired brackets (`bidi_tables.odin`, written
-by `tools/bidi_tables.py` from the UCD), the weak and neutral rules
-(W1-W7, N0-N2) over the line as one isolating run sequence, the implicit
-levels (I1-I2) and L1's white space at the paragraph's level; it agrees
-with all 91,600 cases of the UCD's BidiCharacterTest.txt without explicit
-controls. It shapes each piece of one face and level in its direction and
+by `tools/bidi_tables.py` from the UCD), the explicit embeddings,
+overrides and isolates (X1-X8: LRE, RLE, LRO, RLO, PDF, LRI, RLI, FSI,
+PDI, to depth 125, FSI's direction by P2 and P3 over what it isolates),
+X9's removal of embedding controls and boundary neutrals (they take the
+level of the character before them for shaping), the isolating run
+sequences (X10) with their sos and eos, the weak and neutral rules (W1-W7,
+N0-N2) over each, the implicit levels (I1-I2) and L1's white space and
+isolate controls at the paragraph's level. It agrees with every case of
+the UCD's BidiTest.txt and BidiCharacterTest.txt (861,948;
+`tests/bidi_conformance_test.odin` runs the ones with explicit controls
+sampled in `tests/data`, all of them with `SKALD_UCD_DIR` set to a
+directory holding the two files). `bidi_resolve` gives an app the levels
+of a line (and P2/P3's paragraph level). It shapes each piece of one face and level in its direction and
 reorders the pieces for display (L2). `Shaped.edges` stay logical advances (widths, wrapping and
 min-content are unchanged by bidi); `Shaped.carets` are the visual caret
 positions (`edges` itself for left-to-right text), which carets, hit
@@ -1395,8 +1403,7 @@ testing and selections (`text_spans`, possibly several spans) read. Each
 line is reordered on its own (it is shaped alone). `direction: rtl` makes
 the paragraph right to left, resolves `text-align: start`/`end`, mirrors
 a flex or grid container's children (`mirror_children`) and right-aligns
-an input's text when it fits. No explicit embeddings or isolates (bidi
-control characters are not interpreted).
+an input's text when it fits.
 
 Vertical writing (`vertical.odin`): a box in a vertical writing mode under
 a horizontal parent (an orthogonal root) lays out its subtree on its own.

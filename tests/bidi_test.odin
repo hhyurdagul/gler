@@ -491,3 +491,37 @@ bidi_rtl_letter_spacing_on_the_left :: proc(t: ^testing.T) {
 	testing.expectf(t, lx0 >= 0 && lx1 - lx0 <= 21, "one square (the ligature): ink %d..%d", lx0, lx1)
 	testing.expectf(t, abs(lx1 - (right - 3)) <= 1, "the ligature at the right edge %d: ink to %d", right, lx1)
 }
+
+// Explicit controls take effect: a right-to-left override shows Latin
+// letters right to left (each caret further left the further in the text),
+// a left-to-right isolate keeps a number with its Latin text in a
+// right-to-left paragraph (its carets left to right), and the text after a
+// PDF or PDI shows as before.
+@(test)
+bidi_explicit_overrides_and_isolates :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start }
+input { width: 300px; font-size: 20px }
+#rtl { direction: rtl }
+`, {400, 300})
+	defer sk.destroy(ui)
+	// a b RLO c d PDF e f: bytes a0 b1 RLO2-4 c5 d6 PDF7-9 e10 f11.
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input("ab\u202Ecd\u202Cef", id = "rlo"),
+		sk.input("ab\u2067cd\u2069ef", id = "rli"),
+		sk.input("\u05D0 \u2066ab 12\u2069", id = "rtl"),
+	}))
+	sk.update(ui)
+	x :: proc(ui: ^sk.UI, id: string, at: int) -> int {return caret_x(ui, id, at)}
+	// Overridden: c shows right of d; a, b, e, f in order around them.
+	testing.expectf(t, x(ui, "rlo", 6) < x(ui, "rlo", 5), "c then d right to left: %d %d", x(ui, "rlo", 5), x(ui, "rlo", 6))
+	testing.expectf(t, x(ui, "rlo", 0) < x(ui, "rlo", 1) && x(ui, "rlo", 10) < x(ui, "rlo", 11), "a b and e f left to right")
+	testing.expectf(t, x(ui, "rlo", 1) < x(ui, "rlo", 6) && x(ui, "rlo", 6) < x(ui, "rlo", 11), "the override's run between them")
+	// An RLI holding Latin text alone: still left to right inside.
+	testing.expectf(t, x(ui, "rli", 5) < x(ui, "rli", 6), "Latin in an RLI: %d %d", x(ui, "rli", 5), x(ui, "rli", 6))
+	// Right-to-left paragraph: the LRI's "ab 12" reads left to right, left
+	// of the Hebrew letter. Bytes: alef 0-1, space 2, LRI 3-5, a6 b7 space8
+	// 1 9 2 10, PDI 11-13.
+	testing.expectf(t, x(ui, "rtl", 6) < x(ui, "rtl", 7) && x(ui, "rtl", 9) < x(ui, "rtl", 10), "isolated text left to right")
+	testing.expectf(t, x(ui, "rtl", 10) < x(ui, "rtl", 1), "the isolate left of the alef")
+}

@@ -6,15 +6,16 @@ brackets bidi.odin resolves embedding levels with (UAX #9).
 
 UCD_DIR holds extracted/DerivedBidiClass.txt and BidiBrackets.txt of the
 Unicode Character Database (https://www.unicode.org/Public/16.0.0/ucd/).
-Explicit embedding, override and isolate controls are written as BN: Skald
-does not interpret them (docs/DESIGN.md, "Bidi").
+The explicit embedding, override and isolate controls have classes of their
+own (LRE ... PDI), after the others: bidi.odin's Bidi_Class has that order.
 """
 
 import os
 import sys
 
 VERSION = "16.0.0"
-CLASSES = ["L", "R", "AL", "EN", "ES", "ET", "AN", "CS", "NSM", "BN", "B", "S", "WS", "ON"]
+CLASSES = ["L", "R", "AL", "EN", "ES", "ET", "AN", "CS", "NSM", "BN", "B", "S", "WS", "ON",
+           "LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"]
 LONG = {
     "Left_To_Right": "L", "Right_To_Left": "R", "Arabic_Letter": "AL",
     "European_Number": "EN", "European_Separator": "ES", "European_Terminator": "ET",
@@ -22,7 +23,6 @@ LONG = {
     "Boundary_Neutral": "BN", "Paragraph_Separator": "B", "Segment_Separator": "S",
     "White_Space": "WS", "Other_Neutral": "ON",
 }
-EXPLICIT = {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
 
 
 def ranges(field):
@@ -46,7 +46,6 @@ def main():
                 explicit.append([s.strip() for s in line.split(";")])
     for field, value in explicit:
         lo, hi = ranges(field)
-        value = "BN" if value in EXPLICIT else value
         cls[lo:hi + 1] = [value] * (hi - lo + 1)
     starts = [0]
     for cp in range(1, 0x110000):
