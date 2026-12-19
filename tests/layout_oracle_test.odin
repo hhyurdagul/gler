@@ -138,6 +138,29 @@ intrinsic_sizes_match_chromium :: proc(t: ^testing.T) {
 	})
 }
 
+// Auto margins of a box between both insets (CSS 2.1 10.3.7, 10.6.4).
+@(test)
+abspos_auto_margins_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"center", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;inset:0;width:100px;height:50px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {100, 75, 100, 50}}}},
+		{"one_auto", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;left:0;right:0;top:0;bottom:0;width:100px;height:50px;margin-left:auto;margin-top:auto;margin-bottom:10px}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {200, 140, 100, 50}}}},
+		{"overflow", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;inset:0;width:400px;height:300px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {0, -50, 400, 300}}}},
+		{"overflow_rtl", "#b{position:relative;width:300px;height:200px;direction:rtl} #a1{position:absolute;inset:0;width:400px;height:50px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {-100, 75, 400, 50}}}},
+		{"one_inset", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;left:10px;top:5px;width:100px;height:50px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {10, 5, 100, 50}}}},
+		{"auto_size_fills", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;inset:10px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {10, 10, 280, 180}}}},
+		{"max_width", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;inset:0;max-width:100px;max-height:60px;margin:auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {100, 70, 100, 60}}}},
+		{"fit_content", "#b{position:relative;width:300px;height:200px} #a1{position:absolute;inset:10px 20px;width:fit-content;height:fit-content;margin:auto}", "b(a1\"Hello\")", {{"b", {0, 0, 300, 200}}, {"a1", {133.125, 91.5, 33.75, 17}}}},
+		{"insets_margins", "#b{position:relative;width:300px;height:200px;border:5px solid;padding:7px} #a1{position:absolute;inset:10px 20px 30px 40px;width:100px;height:50px;margin:auto 3px auto auto}", "b(a1)", {{"b", {0, 0, 300, 200}}, {"a1", {172, 65, 100, 50}}}},
+	})
+	// A fixed box centers in the window.
+	ui := new_ui("#a1 { position: fixed; inset: 0; width: 100px; height: 100px; margin: auto }", {780, 600})
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	mount_tree(ui, root, "b(a1)")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")), sk.Rect{340, 250, 100, 100})
+}
+
 // A reversed container's content starts at its main end: a scroll offset
 // counts from there, and the overflow lies before its start.
 @(test)

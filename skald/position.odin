@@ -287,7 +287,10 @@ layer_clip_shape :: proc(ui: ^UI, i: u32) -> u32 {
 
 // Places an absolute or fixed box along `axis` in its containing block.
 // Without a start or end inset it stays at its parent's content start (an
-// approximation of CSS's static position).
+// approximation of CSS's static position). Between both insets, auto
+// margins share the space its size leaves (CSS 2.1 10.3.7, 10.6.4): both
+// center it, except that along the inline axis an overflowing box keeps
+// to its containing block's start side.
 @(private)
 place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	cb := containing_block(ui, i)
@@ -315,7 +318,22 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	case has_end:   pos = cb_pos + cb_size - end - ma - size
 	case:           pos = parent_origin + mb
 	}
+	if stretch {
+		if auto_b, auto_a := margin_autos(b, axis); auto_b || auto_a do pos += auto_margin_shift(ui, cb, axis, room - size, auto_b, auto_a)
+	}
 	set_span(&ui.nodes[i].rect, axis, pos, size)
+}
+
+// How far auto margins move a box between both insets from its start, with
+// `free` px left along `axis` (place_positioned). The inline axis' start
+// side is the containing block's `direction`'s (`cb` 0: the window's root).
+@(private, optimization_mode = "favor_size")
+auto_margin_shift :: proc(ui: ^UI, cb: u32, axis: int, free: f32, auto_b, auto_a: bool) -> f32 {
+	if !auto_b do return 0 // the margin after takes it all
+	if !auto_a do return free
+	if free >= 0 || axis == 1 do return free / 2
+	rtl := ui.nodes[cb if cb != 0 else ui.root].style.text_dir == .Rtl
+	return free if rtl else 0
 }
 
 // `relative`: shifts the box by its start inset (or back by its end one),

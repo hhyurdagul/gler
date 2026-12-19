@@ -317,7 +317,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `grid-row`, `grid-column`, `grid-area` | start [/ end], `grid-area` row-start / column-start / row-end / column-end | A missing end copies a name, else `auto` |
 | `grid-template`, `grid` | `none` \| rows / columns \| areas with row sizes [/ columns]; `grid` also `rows / auto-flow [dense] [auto-columns]` and `auto-flow [dense] [auto-rows] / columns` | Shorthands |
 | `padding`, `padding-*` | 1–4 lengths \| % | % of the containing block's width, on every side (as CSS); percentages count as 0 in intrinsic (fit-content) sizes |
-| `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On absolutely positioned boxes `auto` is 0 |
+| `margin`, `margin-*` | 1–4 lengths \| % \| `auto`, may be negative | % as `padding`. `auto` margins of flex items take the line's positive free space first (equally, before `justify-content`) and, across, center or push the item and keep it from stretching; the same in grid areas. On an absolutely positioned box between both insets (`left` and `right`, or `top` and `bottom`) they share the space its size leaves: both center it, one takes it all (an overflowing box centers vertically but keeps to its containing block's start side horizontally, as CSS 2.1); otherwise `auto` is 0 |
 | `border` | width style color, any order | All four sides. Style defaults to `none` as in CSS, so `border: 1px red` draws nothing |
 | `border-top`, `border-right`, `border-bottom`, `border-left` | width style color, any order | One side |
 | `border-width`, `border-*-width` | 1–4 lengths \| `thin` `medium` `thick` | |
@@ -503,7 +503,8 @@ positioned children use the container's padding box, not a grid area;
 - `absolute`: out of the flow (its parent's layout ignores it), placed in its
   containing block: the padding box of the nearest positioned ancestor, else
   the window. With both `left` and `right` (or `top` and `bottom`) it
-  stretches between them; otherwise it gets its fit-content size. Without
+  stretches between them, unless it has a size (then `margin: auto`
+  centers it there); otherwise it gets its fit-content size. Without
   either inset it sits at its parent's content start (simpler than CSS's
   static position). Only its containing block and that block's ancestors
   clip and scroll it.
