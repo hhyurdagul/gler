@@ -1221,7 +1221,15 @@ height or the window's, within its min-/max-height (`inline_space`,
 `definite_height`); the height pass lays it out at its final box, keeping
 the percentage paddings and margins its parent resolved. Images there swap
 their natural sizes. Descendants share its writing mode (compute_style), so
-there is never a frame inside a frame. Scroll containers whose content
+there is never a frame inside a frame. The accessors already read a box
+that lays out its subtree in another mode as an item of its parent's
+frame (`lay_mode`), and `is_ortho_root` and `containing_block` would only
+need to see a `horizontal-tb` box under a vertical one; what a nested
+frame still lacks is a definite block size for the frame it sits in while
+that frame is only being sized (`definite_height` walks up to the window),
+mapping its rects into that frame rather than to the window
+(`map_subtree`, `to_physical`), and an explicit `writing-mode` surviving
+the inheritance. Scroll containers whose content
 starts at the right (`vertical-rl`, `sideways-rl`) or the bottom
 (`sideways-lr`) count their offset from there (`scroll_sign`): content
 shifts the other way, wheel and scrollbar follow; a virtual list's rows
