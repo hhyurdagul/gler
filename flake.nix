@@ -111,8 +111,13 @@
           # nix/kbts-grapheme-zwj.patch: its grapheme breaks ended an emoji
           # ZWJ sequence after its first joined pictograph, so a family
           # emoji ("👩‍👩‍👧") was two graphemes (UAX #29 GB11). The
-          # web build compiles the same patched header.
-          odinRoot = pkgs.runCommandCC "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir ]; } (''
+          # web build compiles the same patched header. stb_truetype is
+          # built again (native and wasm32) with
+          # nix/stb-truetype-steep-edge.patch: a steep edge ending just right
+          # of a pixel's edge inside a scanline rounded its last crossing past
+          # its end and failed an assertion, aborting the app (a damaged
+          # font's outline found by `make fuzz`).
+          odinRoot = pkgs.runCommandCC "odin-root-with-wgpu" { nativeBuildInputs = [ pkgs.lndir pkgs.llvmPackages.clang-unwrapped ]; } (''
             mkdir -p $out
             lndir -silent ${pkgs.odin}/share $out
             mkdir -p $out/vendor/wgpu/lib
@@ -124,6 +129,12 @@
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
             (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            st=$out/vendor/stb
+            rm -rf $st/src $st/lib/stb_truetype.a $st/lib/stb_truetype_wasm.o
+            mkdir $st/src
+            cp ${pkgs.odin}/share/vendor/stb/src/* $st/src/
+            chmod -R u+w $st/src
+            (cd $st/src && patch -p1 < ${./nix/stb-truetype-steep-edge.patch} && $CC -O2 -Os -fPIC -c stb_truetype.c && $AR rcs ../lib/stb_truetype.a stb_truetype.o && rm stb_truetype.o && clang -c -Os --target=wasm32 --sysroot=$out/vendor/libc-shim stb_truetype.c -o ../lib/stb_truetype_wasm.o)
           '');
           # libglvnd's libEGL: the OpenGL fallback (wgpu loads it by name).
           runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-loader libglvnd ];

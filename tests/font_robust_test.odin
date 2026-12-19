@@ -602,3 +602,61 @@ font_with_broken_layout_tables_shapes_without_them :: proc(t: ^testing.T) {
 	raster.destroy_canvas(&c)
 	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 50)
 }
+
+// A steep edge that ends inside a scanline just right of a pixel's edge:
+// stb_truetype's rasterizer rounded its last crossing past the edge's end
+// and failed an assertion, aborting the app (nix/stb-truetype-steep-edge.patch).
+// The outline is a damaged Inter's .notdef that `make fuzz` found, cut to
+// that edge (from (511, -15105) to (512, 836)) and specks that keep its
+// mask's bounds, at 17px, a quarter pixel left of the pixel grid. It draws.
+@(test)
+steep_edge_ending_by_a_pixel_edge_draws :: proc(t: ^testing.T) {
+	CP :: 0xE001
+	contours := [?][][2]int {
+		{{-32768, 18303}, {-32768, 18304}, {-32767, 18304}},
+		{{0, 0}, {0, 1}, {1, 1}}, // keeps the coordinate deltas within 16 bits
+		{{512, 836}, {512, 831}, {512, -15329}, {512, -15265}, {511, -15265}, {511, -15105}},
+		{{1016, -16385}, {1016, -16384}, {1015, -16384}},
+	}
+	g := synthetic_buf(256)
+	synthetic_put16(&g, len(contours))
+	for v in ([4]int{-32768, -16385, 1016, 18304}) do synthetic_put16(&g, v & 0xFFFF) // bounding box
+	n := 0
+	for c in contours {
+		n += len(c)
+		synthetic_put16(&g, n - 1) // endPtsOfContours
+	}
+	synthetic_put16(&g, 0) // no instructions
+	for _ in 0 ..< n do append(&g, 1) // on curve, 16-bit deltas
+	for axis in 0 ..< 2 {
+		last := 0
+		for c in contours do for p in c {
+			synthetic_put16(&g, (p[axis] - last) & 0xFFFF)
+			last = p[axis]
+		}
+	}
+	for len(g) % 4 != 0 do append(&g, 0)
+	loca := synthetic_buf(6)
+	for v in ([3]int{0, 0, len(g) / 2}) do synthetic_put16(&loca, v)
+	font := synthetic_glyf_font_with(CP, {"glyf", "loca"}, {g[:], loca[:]})
+	// unitsPerEm 2048, as Inter's: the scale the edge was drawn at.
+	for k in 0 ..< int(font[4]) << 8 | int(font[5]) {
+		rec := font[12 + 16 * k:]
+		if string(rec[:4]) != "head" do continue
+		at := int(rec[8]) << 24 | int(rec[9]) << 16 | int(rec[10]) << 8 | int(rec[11])
+		font[at + 18], font[at + 19] = 0x08, 0x00
+	}
+
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Steep", font))
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 300.75px; top: 200px; font-family: Steep; font-size: 17px; color: #000000 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// The edge's column, about 4 px right of the pen.
+	r := sk.rect(ui, sk.find(ui, "t"))
+	ink := 0
+	for y in 0 ..< c.h do for x in int(r.x) + 2 ..< int(r.x) + 8 do if raster.pixel(&c, x, y).r < 255 do ink += 1
+	testing.expectf(t, ink > 0, "the edge drew no ink near x %v", r.x)
+}

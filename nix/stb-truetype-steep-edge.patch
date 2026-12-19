@@ -1,0 +1,37 @@
+--- a/stb_truetype.h
++++ b/stb_truetype.h
+@@ -3293,10 +3293,11 @@
+                //
+                // goal is to measure the area covered by '.' in each pixel
+ 
+-               // if x2 is right at the right edge of x1, y_crossing can blow up, github #1057
+-               // @TODO: maybe test against sy1 rather than y_bottom?
+-               if (y_crossing > y_bottom)
+-                  y_crossing = y_bottom;
++               // if x2 is right at the right edge of x1, y_crossing can blow up, github #1057;
++               // the segment ends at sy1 (<= y_bottom), and rounding can carry the
++               // crossings of a steep segment past it
++               if (y_crossing > sy1)
++                  y_crossing = sy1;
+ 
+                sign = e->direction;
+ 
+@@ -3306,12 +3307,14 @@
+                // area of the triangle (x_top,sy0), (x1+1,sy0), (x1+1,y_crossing)
+                scanline[x1] += stbtt__sized_triangle_area(area, x1+1 - x_top);
+ 
+-               // check if final y_crossing is blown up; no test case for this
+-               if (y_final > y_bottom) {
++               // check if final y_crossing is blown up: a steep segment that ends
++               // inside the scanline (sy1 < y_bottom) just right of a pixel edge
++               // gets a y_final past its end from rounding
++               if (y_final > sy1) {
+                   int denom = (x2 - (x1+1));
+-                  y_final = y_bottom;
++                  y_final = sy1;
+                   if (denom != 0)
+-                     dy = (y_final - y_crossing ) / denom; // if denom=0, y_final = y_crossing, so y_final <= y_bottom
++                     dy = (y_final - y_crossing ) / denom; // if denom=0, y_final = y_crossing, so y_final <= sy1
+                }
+ 
+                // in second pixel, area covered by line segment found in first pixel

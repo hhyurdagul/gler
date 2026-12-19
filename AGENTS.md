@@ -51,7 +51,10 @@ got no direction break, so a piece of neutrals alone came out left to right
 in a right-to-left paragraph) and `nix/kbts-grapheme-zwj.patch` (an emoji
 ZWJ sequence broke after its first joined pictograph: "👩‍👩‍👧" was two
 graphemes); `make web` compiles
-the same patched header. A release app
+the same patched header. It builds stb_truetype again too, native and
+wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
+just right of a pixel's edge inside a scanline failed an assertion and
+aborted the app). A release app
 (`make release`) is about 7.3 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
@@ -90,7 +93,9 @@ The flake only provides these; any machine with them works:
 - Odin's other vendored C libraries (`stb`, `kb_text_shape`, `miniaudio`) built
   for your platform: on Linux run `vendor/stb/src/build_stb.sh`,
   `vendor/kb_text_shape/src/build_unix.sh` and
-  `vendor/miniaudio/src/build_miniaudio.sh` once (a C compiler and `ar`).
+  `vendor/miniaudio/src/build_miniaudio.sh` once (a C compiler and `ar`),
+  after applying `nix/stb-truetype-steep-edge.patch` in `vendor/stb/src`
+  (`patch -p1`; without it a damaged font can abort the app).
 - **SDL3** (`libSDL3`, development files and runtime) and the **Vulkan loader**
   (`libvulkan.so.1`, with a driver) on Linux. When they are not on the default
   library path, set `SKALD_RPATH=/dir1:/dir2` so the Makefile bakes it into
