@@ -77,7 +77,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	}
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	for p, k in ui.popovers {
-		if !is_ancestor_or_self(ui, i, p.node) do continue
+		if !is_ancestor_or_self(ui, i, live(ui, p.node)) do continue
 		close_popovers(ui, k, false, false) // and those above it
 		break
 	}

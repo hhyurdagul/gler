@@ -326,7 +326,7 @@ been run.
   fails an assertion with a clear message instead of touching another node.
   What the UI itself keeps of a node across changes (focus, the pointer's
   press, selection and drags, the `:hover`/`:active` chains, the open
-  dropdown, the dialog stack, the tooltip and its owner, the title bar) is a
+  dropdown, the dialog and popover stacks, the tooltip and its owner, the title bar) is a
   handle too, read through `live` (0 once the node is gone), so a removed
   node's index, reused, is never taken for it.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,

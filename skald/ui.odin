@@ -80,8 +80,8 @@ DIRTY_ALL :: Dirty_Set{.Style, .Layout, .Paint}
 // `ui.focused` is `ui.editing.focused`: they group fields, they do not
 // rename them. What it keeps of a node across changes is a `Node` handle
 // (`live` in node.odin), or an entry keyed by its index that goes with it
-// (side tables, `free_node_data`; the open popovers, `forget_popover`);
-// other bare `u32` indices are for a pass or a call only.
+// (side tables, `free_node_data`); other bare `u32` indices are for a pass
+// or a call only.
 UI :: struct {
 	allocator:    mem.Allocator,
 	config:       Config,

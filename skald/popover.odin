@@ -46,7 +46,7 @@ Popover_Side :: enum u8 {
 
 @(private)
 Open_Popover :: struct {
-	node:           u32,
+	node:           Node,
 	anchor:         Node, // the node it is placed against, {} for a point
 	at:             Rect, // the point (no size), or where the anchor was when it was removed
 	side:           Popover_Side,
@@ -95,14 +95,14 @@ is_popover :: #force_inline proc(k: Kind) -> bool {
 // Where open popover `i` is in the stack, -1 when it is not open.
 @(private)
 popover_index :: proc(ui: ^UI, i: u32) -> int {
-	for p, k in ui.popovers do if p.node == i do return k
+	for p, k in ui.popovers do if live(ui, p.node) == i do return k
 	return -1
 }
 
 // Open popover `p` holds node `n`: `n` is inside it or its anchor.
 @(private = "file")
 popover_holds :: proc(ui: ^UI, p: Open_Popover, n: u32) -> bool {
-	if is_ancestor_or_self(ui, p.node, n) do return true
+	if is_ancestor_or_self(ui, live(ui, p.node), n) do return true
 	return valid(ui, p.anchor) && is_ancestor_or_self(ui, p.anchor.index, n)
 }
 
@@ -128,7 +128,7 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 		back = ui.focused
 		visible = .Focus_Visible in ui.nodes[f].flags
 	}
-	append(&ui.popovers, Open_Popover{node = i, anchor = anchor, at = at, side = side, return_focus = back, return_visible = visible})
+	append(&ui.popovers, Open_Popover{node = handle(ui, i), anchor = anchor, at = at, side = side, return_focus = back, return_visible = visible})
 	set_flag(ui, i, .Open, true)
 	if is_submenu(ui, i) do restyle_state(ui, ui.nodes[i].parent, {.Open}) // its item matches :open
 	ui.dirty += {.Layout, .Paint}
@@ -153,12 +153,13 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 	inside := false
 	for len(ui.popovers) > k {
 		p := pop(&ui.popovers)
+		n := live(ui, p.node)
 		f := live(ui, ui.focused)
-		inside ||= f != 0 && is_ancestor_or_self(ui, p.node, f)
-		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, p.node, d) do close_dropdown(ui)
-		set_flag(ui, p.node, .Open, false)
-		if is_submenu(ui, p.node) do restyle_state(ui, ui.nodes[p.node].parent, {.Open})
-		if user && !is_submenu(ui, p.node) do append(&ui.events, Event{kind = .Close, node = handle(ui, p.node)})
+		inside ||= f != 0 && is_ancestor_or_self(ui, n, f)
+		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, n, d) do close_dropdown(ui)
+		set_flag(ui, n, .Open, false)
+		if is_submenu(ui, n) do restyle_state(ui, ui.nodes[n].parent, {.Open})
+		if user && !is_submenu(ui, n) do append(&ui.events, Event{kind = .Close, node = p.node})
 	}
 	ui.dirty += {.Layout, .Paint}
 	if !inside do return
@@ -201,7 +202,7 @@ dismiss_top_popover :: proc(ui: ^UI) -> bool {
 forget_popover :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.popovers) - 1; k >= 0; k -= 1 {
 		p := &ui.popovers[k]
-		if p.node == i {
+		if live(ui, p.node) == i {
 			ordered_remove(&ui.popovers, k)
 			ui.dirty += {.Layout, .Paint}
 		} else if p.anchor.index == i && valid(ui, p.anchor) {
@@ -248,7 +249,7 @@ open_menu_of :: proc(ui: ^UI, i: u32) -> u32 {
 @(private = "file")
 menu_root :: proc(ui: ^UI, m: u32) -> int {
 	k := popover_index(ui, m)
-	for k > 0 && is_submenu(ui, ui.popovers[k].node) && ui.nodes[ui.popovers[k - 1].node].kind == .Menu do k -= 1
+	for k > 0 && is_submenu(ui, live(ui, ui.popovers[k].node)) && ui.nodes[live(ui, ui.popovers[k - 1].node)].kind == .Menu do k -= 1
 	return k
 }
 
@@ -391,7 +392,7 @@ menu_item_named :: proc(ui: ^UI, m: u32, text: string) -> (u32, string) {
 @(private)
 place_popovers :: proc(ui: ^UI, axis: int) {
 	for p in ui.popovers {
-		i := p.node
+		i := live(ui, p.node)
 		if !placed_popover(ui, i) || !displayed(ui, i) do continue
 		_, was := axis_span(ui.nodes[i].rect, axis)
 		pos, size := popover_span(ui, p, axis, popover_anchor(ui, p, true))
@@ -442,9 +443,10 @@ popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 // first item level with its item), kept in the window.
 @(private = "file")
 popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos, size: f32) {
-	s := &ui.nodes[p.node].style
+	i := live(ui, p.node)
+	s := &ui.nodes[i].style
 	win := layout_window(ui)
-	size = ui.nodes[p.node].fit[axis]
+	size = ui.nodes[i].fit[axis]
 	if v, ok := box_size(s, size_prop(s, axis), axis, win[axis]); ok do size = v
 	if v, ok := box_size(s, max_prop(s, axis), axis, win[axis]); ok do size = min(size, v)
 	if v, ok := box_size(s, min_prop(s, axis), axis, win[axis]); ok do size = max(size, v)
@@ -468,7 +470,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 @(private)
 popovers_stale :: proc(ui: ^UI) -> bool {
 	for p in ui.popovers {
-		i := p.node
+		i := live(ui, p.node)
 		if !placed_popover(ui, i) || !displayed(ui, i) do continue
 		anchor := popover_anchor(ui, p, false)
 		for axis in 0 ..< 2 {
