@@ -1,0 +1,120 @@
+package skald_tests
+
+import "core:math"
+import "core:testing"
+import sk "../skald"
+
+// Layout checked against Chromium: each case's expected boxes are what
+// headless Chromium lays out for the same tree and CSS, every element a
+// border-box flex column (Skald's defaults), text in Inter 16px, the root
+// 780 × 600 px.
+
+@(private = "file")
+Want :: struct {
+	id: string,
+	r:  [4]f32,
+}
+
+@(private = "file")
+Oracle_Case :: struct {
+	name, css, tree: string,
+	want:            []Want,
+}
+
+// Mounts `tree` under the root: `id ["text"] [( children )]`, a text node
+// when it has text, else a column.
+@(private = "file")
+mount_tree :: proc(ui: ^sk.UI, parent: sk.Node, src: string) {
+	pos := 0
+	skip :: proc(src: string, pos: ^int) {
+		for pos^ < len(src) && (src[pos^] == ' ' || src[pos^] == '\n' || src[pos^] == '\t') do pos^ += 1
+	}
+	node :: proc(ui: ^sk.UI, parent: sk.Node, src: string, pos: ^int) {
+		skip(src, pos)
+		start := pos^
+		for pos^ < len(src) && src[pos^] != ' ' && src[pos^] != '(' && src[pos^] != ')' && src[pos^] != '"' do pos^ += 1
+		id := src[start:pos^]
+		skip(src, pos)
+		if pos^ < len(src) && src[pos^] == '"' {
+			pos^ += 1
+			t := pos^
+			for src[pos^] != '"' do pos^ += 1
+			sk.add(ui, parent, sk.text(src[t:pos^], id = id))
+			pos^ += 1
+			return
+		}
+		n := sk.add(ui, parent, sk.col(id = id))
+		if pos^ < len(src) && src[pos^] == '(' {
+			pos^ += 1
+			for {
+				skip(src, pos)
+				if src[pos^] == ')' do break
+				node(ui, n, src, pos)
+			}
+			pos^ += 1
+		}
+	}
+	for {
+		skip(src, &pos)
+		if pos >= len(src) do break
+		node(ui, parent, src, &pos)
+	}
+}
+
+@(private = "file")
+check_cases :: proc(t: ^testing.T, cases: []Oracle_Case) {
+	for c in cases {
+		ui := new_ui(c.css, {780, 600})
+		root := sk.mount(ui, sk.col(id = "root"))
+		mount_tree(ui, root, c.tree)
+		sk.update(ui)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.name, sk.style_errors(ui))
+		for w in c.want {
+			r := sk.rect(ui, sk.find(ui, w.id))
+			got := [4]f32{r.x, r.y, r.w, r.h}
+			ok := true
+			for k in 0 ..< 4 do if math.abs(got[k] - w.r[k]) > 0.6 do ok = false
+			testing.expectf(t, ok, "%s %s: got %v, want %v", c.name, w.id, got, w.r)
+		}
+		sk.destroy(ui)
+	}
+}
+
+@(test)
+flex_reverse_matches_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"row_reverse", "#b{flex-direction:row-reverse;width:300px;gap:10px} #b>*{width:50px;height:20px} #a2{margin-left:5px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {250, 0, 50, 20}}, {"a2", {190, 0, 50, 20}}, {"a3", {125, 0, 50, 20}}}},
+		{"row_reverse_flex_end", "#b{flex-direction:row-reverse;width:300px;justify-content:flex-end} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {100, 0, 50, 20}}, {"a2", {50, 0, 50, 20}}, {"a3", {0, 0, 50, 20}}}},
+		{"row_reverse_start", "#b{flex-direction:row-reverse;width:300px;justify-content:start} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {100, 0, 50, 20}}, {"a2", {50, 0, 50, 20}}, {"a3", {0, 0, 50, 20}}}},
+		{"row_reverse_end", "#b{flex-direction:row-reverse;width:300px;justify-content:end} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {250, 0, 50, 20}}, {"a2", {200, 0, 50, 20}}, {"a3", {150, 0, 50, 20}}}},
+		{"row_reverse_between", "#b{flex-direction:row-reverse;width:300px;justify-content:space-between} #b>*{width:50px;height:20px} #a1{margin-right:7px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {243, 0, 50, 20}}, {"a2", {121.5, 0, 50, 20}}, {"a3", {0, 0, 50, 20}}}},
+		{"row_reverse_auto_margin", "#b{flex-direction:row-reverse;width:300px} #b>*{width:50px;height:20px} #a2{margin-right:auto}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {250, 0, 50, 20}}, {"a2", {50, 0, 50, 20}}, {"a3", {0, 0, 50, 20}}}},
+		{"row_reverse_rtl", "#b{flex-direction:row-reverse;width:300px;direction:rtl;gap:4px} #b>*{width:50px;height:20px} #a1{margin-left:3px}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {3, 0, 50, 20}}, {"a2", {57, 0, 50, 20}}, {"a3", {111, 0, 50, 20}}}},
+		{"row_reverse_grow", "#b{flex-direction:row-reverse;width:300px} #b>*{width:50px;height:20px} #a3{flex-grow:1}", "b(a1 a2 a3)", {{"b", {0, 0, 300, 20}}, {"a1", {250, 0, 50, 20}}, {"a2", {200, 0, 50, 20}}, {"a3", {0, 0, 200, 20}}}},
+		{"column_reverse", "#b{flex-direction:column-reverse;height:200px;width:100px;gap:5px} #b>*{height:30px} #a1{margin-bottom:10px}", "b(a1 a2 a3)", {{"b", {0, 0, 100, 200}}, {"a1", {0, 160, 100, 30}}, {"a2", {0, 125, 100, 30}}, {"a3", {0, 90, 100, 30}}}},
+		{"column_reverse_center", "#b{flex-direction:column-reverse;height:200px;justify-content:center;align-items:flex-end;width:100px} #b>*{height:30px;width:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 100, 200}}, {"a1", {80, 115, 20, 30}}, {"a2", {80, 85, 20, 30}}, {"a3", {80, 55, 20, 30}}}},
+		{"column_reverse_auto_height", "#root{align-items:flex-start} #b{flex-direction:column-reverse} #b>*{height:30px;width:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 20, 90}}, {"a1", {0, 60, 20, 30}}, {"a2", {0, 30, 20, 30}}, {"a3", {0, 0, 20, 30}}}},
+		{"row_reverse_wrap", "#b{flex-direction:row-reverse;flex-wrap:wrap;width:130px;gap:10px} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 130, 50}}, {"a1", {80, 0, 50, 20}}, {"a2", {20, 0, 50, 20}}, {"a3", {80, 30, 50, 20}}}},
+		{"row_reverse_wrap_reverse", "#b{flex-flow:row-reverse wrap-reverse;width:130px;gap:10px} #b>*{width:50px;height:20px}", "b(a1 a2 a3)", {{"b", {0, 0, 130, 50}}, {"a1", {80, 30, 50, 20}}, {"a2", {20, 30, 50, 20}}, {"a3", {80, 0, 50, 20}}}},
+		{"column_reverse_order", "#b{flex-direction:column-reverse;height:100px} #b>*{height:20px} #a1{order:2}", "b(a1 a2 a3)", {{"b", {0, 0, 780, 100}}, {"a1", {0, 40, 780, 20}}, {"a2", {0, 80, 780, 20}}, {"a3", {0, 60, 780, 20}}}},
+	})
+}
+
+// A reversed container's content starts at its main end: a scroll offset
+// counts from there, and the overflow lies before its start.
+@(test)
+flex_reverse_scrolls_from_main_end :: proc(t: ^testing.T) {
+	ui := new_ui("#b { flex-direction: column-reverse; height: 100px; overflow: auto } #b > * { height: 40px; flex-shrink: 0 }")
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col(id = "root"))
+	mount_tree(ui, root, "b(a1 a2 a3)")
+	sk.update(ui)
+	b := sk.find(ui, "b")
+	// Unscrolled, the first item sits at the bottom and the third pokes out above.
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")).y, 60)
+	testing.expect(t, sk.scroll_to(ui, b, {0, 20}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, b), [2]f32{0, 20})
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a3")).y, 0)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")).y, 80)
+}

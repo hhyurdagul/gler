@@ -263,7 +263,9 @@ PROP_INFO := [Prop]Prop_Info {
 	.Display = {name = "display", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
 		{"flex", u8(Display.Flex)}, {"inline-flex", u8(Display.Flex)}, {"grid", u8(Display.Grid)}, {"inline-grid", u8(Display.Grid)}, {"none", u8(Display.None)},
 	}},
-	.Flex_Direction = {name = "flex-direction", effect = .Layout, parse = .Keyword, options = {{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}}},
+	.Flex_Direction = {name = "flex-direction", effect = .Layout, parse = .Keyword, options = {
+		{"row", u8(Direction.Row)}, {"column", u8(Direction.Column)}, {"row-reverse", u8(Direction.Row_Reverse)}, {"column-reverse", u8(Direction.Column_Reverse)},
+	}},
 	.Width          = {name = "width", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
 	.Height         = {name = "height", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
 	.Min_Width      = {name = "min-width", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Auto, .Percent}},
@@ -293,7 +295,7 @@ PROP_INFO := [Prop]Prop_Info {
 	}},
 	.Justify_Content = {name = "justify-content", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Justify.Normal)}, {"stretch", u8(Justify.Stretch)}, {"left", u8(Justify.Start)}, {"right", u8(Justify.End)},
-		{"flex-start", u8(Justify.Start)}, {"start", u8(Justify.Start)}, {"center", u8(Justify.Center)}, {"flex-end", u8(Justify.End)}, {"end", u8(Justify.End)},
+		{"flex-start", u8(Justify.Flex_Start)}, {"start", u8(Justify.Start)}, {"center", u8(Justify.Center)}, {"flex-end", u8(Justify.Flex_End)}, {"end", u8(Justify.End)},
 		{"space-between", u8(Justify.Space_Between)}, {"space-around", u8(Justify.Space_Around)}, {"space-evenly", u8(Justify.Space_Evenly)},
 	}},
 	.Background_Color           = {name = "background-color", flags = {.Animated}, parse = .Color},

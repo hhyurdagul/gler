@@ -290,7 +290,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | Property | Values | Notes |
 |---|---|---|
 | `display` | `flex` \| `grid` \| `none` (`inline-flex`, `inline-grid` as `flex`, `grid`) | Every container is a flex container, or a grid container with `grid` (see Grid). Leaf kinds (text, button, ...) ignore `grid` |
-| `flex-direction` | `row` \| `column` | Default: `row` for `row`, `column` otherwise |
+| `flex-direction` | `row` \| `column` \| `row-reverse` \| `column-reverse` | Default: `row` for `row`, `column` otherwise. The reversed ones run their items from the main end (the right, or the left in `direction: rtl`; the bottom), auto margins and `flex-start`/`flex-end` with them, while `start`/`end` stay the writing mode's; their scroll origin is that end too (the overflow lies before the start, as in browsers) |
 | `flex-wrap` | `nowrap` \| `wrap` \| `wrap-reverse` | Items break into lines where the next would overflow; each line flexes and justifies alone, items align within their line. A column wraps only against a definite `height` or `max-height` (in px), as in CSS, and its lines come from the items' heights at their preferred widths |
 | `flex-flow` | direction and wrap, either order | Shorthand for the two above |
 | `align-content` | `normal` `stretch` `flex-start` `start` `center` `flex-end` `end` `space-between` `space-around` `space-evenly` | Spreads a wrapping container's lines across; `normal` = `stretch` (lines share the free space). No effect without `flex-wrap`. In a grid: distributes the rows (`normal`/`stretch` grow `auto` rows) |
@@ -304,7 +304,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `gap`, `row-gap`, `column-gap` | length | `gap: row column` |
 | `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
 | `aspect-ratio` | `auto` \| ratio (`w [/ h]`) \| `auto` and a ratio | A box with one size definite gets the other through the ratio: the width from a definite height (its own, or a row's definite height it stretches to), the height from the width layout gave it. Visible content can make it bigger, and that size is its automatic minimum (with `overflow` other than visible the ratio holds). Stretching across a flex line wins over the ratio; `box-sizing` picks the boxes it relates. On images, a ratio without `auto` replaces the natural one |
-| `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
+| `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`; `flex-start`/`flex-end` follow a reversed direction, `start`/`end` do not. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
 | `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` | Default `stretch` (`normal`) |
 | `align-self` | `auto` or an `align-items` value | |
 | `justify-items`, `justify-self` | as `align-items` (`justify-self`: also `auto`), plus `left`, `right`, `legacy` | Grid items along the row; default `stretch` |

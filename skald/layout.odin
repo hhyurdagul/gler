@@ -349,13 +349,16 @@ distribute :: proc(d: Align_Content, free: f32, n: int, gap: f32) -> (start, bet
 
 // justify-content as a content distribution (normal and stretch start, as
 // in a flex container; a grid stretches its auto tracks apart:
-// stretches_tracks).
+// stretches_tracks), from the main start. A reversed (`rev`) flex container's
+// main start is the writing mode's end: start and end swap there.
 @(private)
-justify_distribution :: proc(j: Justify) -> Align_Content {
+justify_distribution :: proc(j: Justify, rev := false) -> Align_Content {
 	switch j {
-	case .Normal, .Start, .Stretch: return .Start
-	case .Center:                   return .Center
-	case .End:                      return .End
+	case .Normal, .Stretch, .Flex_Start: return .Start
+	case .Flex_End:                      return .End
+	case .Start:                         return .End if rev else .Start
+	case .End:                           return .Start if rev else .End
+	case .Center:                        return .Center
 	case .Space_Between:            return .Space_Between
 	case .Space_Around:             return .Space_Around
 	case .Space_Evenly:             return .Space_Evenly
@@ -412,12 +415,19 @@ ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {
 
 @(private)
 main_gap :: proc(s: ^Style) -> f32 {
-	return s.gap[1] if s.direction == .Row else s.gap[0]
+	return s.gap[1] if main_axis(s) == 0 else s.gap[0]
 }
 
 @(private)
-main_axis :: proc(s: ^Style) -> int {
-	return 0 if s.direction == .Row else 1
+main_axis :: #force_inline proc(s: ^Style) -> int {
+	return int(s.direction) & 1
+}
+
+// Whether a flex container's items run from its main end (row-reverse,
+// column-reverse).
+@(private)
+is_reversed :: #force_inline proc(s: ^Style) -> bool {
+	return s.direction >= .Row_Reverse
 }
 
 @(private)

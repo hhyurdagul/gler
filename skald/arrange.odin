@@ -179,6 +179,7 @@ mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 @(private)
 arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
+	rev := is_reversed(s)
 	items := make([dynamic]Flex_Item, context.temp_allocator)
 	for c in ordered_children(ui, i) {
 		cs := &ui.nodes[c].style
@@ -194,6 +195,11 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
 		it.before, it.after = margins(b, axis)
 		it.auto_before, it.auto_after = margin_autos(b, axis)
+		if rev {
+			// From the main start: the margins on the writing mode's end side first.
+			it.before, it.after = it.after, it.before
+			it.auto_before, it.auto_after = it.auto_after, it.auto_before
+		}
 
 		explicit, has_explicit := definite_size(b, axis, avail)
 		if basis, ok := box_size(b, cs.flex_basis, axis, avail); ok {
@@ -240,7 +246,8 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 }
 
 // One line of flex items along the main axis: flexible lengths, then
-// justify-content.
+// justify-content, from the main start (a reversed container's is the
+// writing mode's end: the line is laid out forward, then mirrored).
 @(private)
 place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail: f32) {
 	n := len(items)
@@ -264,12 +271,14 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 		}
 		left = 0
 	}
-	start, between := distribute(justify_distribution(s.justify), left, n, gap)
+	rev := is_reversed(s)
+	start, between := distribute(justify_distribution(s.justify, rev), left, n, gap)
 
 	pos := origin + start
 	for it in items {
 		pos += it.before
-		set_span(&ui.nodes[it.node].rect, axis, pos, it.size)
+		at := origin + avail - (pos - origin) - it.size if rev else pos
+		set_span(&ui.nodes[it.node].rect, axis, at, it.size)
 		pos += it.size + it.after + between
 	}
 }

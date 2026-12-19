@@ -98,17 +98,21 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 // in the window: -1 where its writing mode starts its content at the far
 // side (vertical-rl and sideways-rl blocks stack leftward, sideways-lr
 // lines run upward, a horizontal rtl box starts at its right), so the offset counts from the start of its content
-// and its content extents past the near side.
+// and its content extents past the near side. A reversed flex container
+// (row-reverse, column-reverse) starts its content at its main end.
 @(private)
 scroll_sign :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	switch ui.nodes[i].style.writing_mode {
+	s := &ui.nodes[i].style
+	switch s.writing_mode {
 	case .Vertical_Rl, .Sideways_Rl: return {-1, 1}
 	case .Sideways_Lr:               return {1, -1}
 	case .Vertical_Lr:
 	case .Horizontal_Tb:
 		// direction: rtl starts the content at the right edge and overflows
 		// leftward (layout mirrors it: mirror_children).
-		if ui.nodes[i].style.text_dir == .Rtl do return {-1, 1}
+		sign := [2]f32{-1 if s.text_dir == .Rtl else 1, 1}
+		if is_reversed(s) && is_container(ui.nodes[i].kind) && ui.nodes[i].kind != .List && !is_grid(ui, i) do sign[main_axis(s)] *= -1
+		return sign
 	}
 	return {1, 1}
 }

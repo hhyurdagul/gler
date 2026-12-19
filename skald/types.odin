@@ -171,9 +171,14 @@ Box_Sizing :: enum u8 {
 	Content_Box,
 }
 
+// flex-direction. The main axis is the value's low bit (main_axis); the
+// reversed ones place their items from the main end (arrange.odin:
+// place_main).
 Direction :: enum u8 {
 	Row,
 	Column,
+	Row_Reverse,
+	Column_Reverse,
 }
 
 Align :: enum u8 {
@@ -193,6 +198,11 @@ Justify :: enum u8 {
 	Space_Around,
 	Space_Evenly,
 	Stretch, // flex: like start; grid: stretches auto tracks
+	// flex-start and flex-end: the main start and end, which a reversed
+	// flex direction swaps (start and end are the writing mode's); a grid's
+	// start and end.
+	Flex_Start,
+	Flex_End,
 }
 
 Text_Align :: enum u8 {

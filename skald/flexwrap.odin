@@ -16,7 +16,7 @@ wraps :: #force_inline proc(s: ^Style) -> bool {
 
 @(private)
 cross_gap :: proc(s: ^Style) -> f32 {
-	return s.gap[0] if s.direction == .Row else s.gap[1]
+	return s.gap[0] if main_axis(s) == 0 else s.gap[1]
 }
 
 // Splits flex items (in order) into lines that fit `avail` along the main
