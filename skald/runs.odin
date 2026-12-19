@@ -243,7 +243,7 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 			fixed = lo
 			pen += r.lead
 		}
-		face := &ui.fonts.faces[r.face]
+		face := ui.fonts.faces[r.face]
 		s := run_style(ui, r)
 		scale := face.em_scale * s.font_size
 		opts := line_opts(ui, face, s, justify)
@@ -280,13 +280,13 @@ run_line_box :: proc(ui: ^UI, i: u32) -> (lh, above: f32) {
 	extra := ui.nodes[i].text_faces[:]
 	vertical := vertical_text(ui, i)
 	for r in node_runs(ui, i) {
-		face := &ui.fonts.faces[r.face]
+		face := ui.fonts.faces[r.face]
 		s := run_style(ui, r)
 		size := s.font_size
 		asc, desc := math.round(face.ascent * face.em_scale * size), math.round(-face.descent * face.em_scale * size)
 		if !vertical do for e in extra {
 			if e == 0 do break
-			f := &ui.fonts.faces[e - 1]
+			f := ui.fonts.faces[e - 1]
 			asc, desc = max(asc, math.round(f.ascent * f.em_scale * size)), max(desc, math.round(-f.descent * f.em_scale * size))
 		}
 		rl := line_height_px(ui, face, s, extra)
@@ -335,13 +335,13 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 	for r, k in runs {
 		lo, hi, starts, ends, on := run_on_line(text, r, l.start, l.end)
 		if !on || (lo == hi && !starts && !ends) do continue
-		face := &ui.fonts.faces[r.face]
+		face := ui.fonts.faces[r.face]
 		append(&out, Run_Piece{run = k, lo = lo, hi = hi, str = text[lo:hi], starts = starts, ends = ends, opts = line_opts(ui, face, run_style(ui, r), l.justify)})
 	}
 	if len(out) == 0 do return
 	if l.hyphen {
 		last := &out[len(out) - 1]
-		last.str = strings.concatenate({last.str, hyphen_text(&ui.fonts.faces[runs[last.run].face])}, context.temp_allocator)
+		last.str = strings.concatenate({last.str, hyphen_text(ui.fonts.faces[runs[last.run].face])}, context.temp_allocator)
 	}
 	if room >= 0 {
 		// The last grapheme boundary of any run that leaves room for "…",
@@ -351,7 +351,7 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 		pen: f32
 		for p, k in out {
 			r := runs[p.run]
-			face := &ui.fonts.faces[r.face]
+			face := ui.fonts.faces[r.face]
 			s := run_style(ui, r)
 			scale := face.em_scale * s.font_size
 			if p.starts do pen += r.lead
@@ -373,7 +373,7 @@ run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run
 	pen: f32
 	for &p in out {
 		r := runs[p.run]
-		face := &ui.fonts.faces[r.face]
+		face := ui.fonts.faces[r.face]
 		s := run_style(ui, r)
 		if p.starts do pen += r.lead
 		p.tab = pen
@@ -422,7 +422,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs
 			own := r.kind == .Own
 			if own_only && (r.kind == .Before || r.kind == .After) do continue
 			if s.visibility == .Hidden && !own do continue
-			face := &ui.fonts.faces[r.face]
+			face := ui.fonts.faces[r.face]
 			size := s.font_size * scale
 			grun := style_run(ui, r.face, s)
 			grun.opts = p.opts
@@ -498,7 +498,7 @@ piece_box :: proc(ui: ^UI, i: u32, l: Text_Line, p: Run_Piece, r: Text_Run, abov
 	s := run_style(ui, r)
 	sides := run_sides(ui, i)
 	rtl := ui.nodes[i].style.text_dir == .Rtl
-	face := &ui.fonts.faces[r.face]
+	face := ui.fonts.faces[r.face]
 	pad, bw: [4]f32
 	for j in 0 ..< 4 do pad[j], bw[j] = s.padding[sides[j]], s.border_width[sides[j]]
 	left_shown, right_shown := p.ends if rtl else p.starts, p.starts if rtl else p.ends
@@ -598,7 +598,7 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 @(private)
 add_run_faces :: proc(ui: ^UI, text: string, runs: []Text_Run, faces: ^[MAX_FONT_LIST - 1]u16) {
 	for r in runs {
-		face := &ui.fonts.faces[r.face]
+		face := ui.fonts.faces[r.face]
 		add_faces(faces, shaped_entry(ui, face, text[r.start:r.end], shape_opts(ui, face, run_style(ui, r))).faces)
 	}
 }

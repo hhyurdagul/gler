@@ -1736,7 +1736,7 @@ parse_font_family :: proc(ui: ^UI, toks: []css.Token, out: ^[dynamic]Prop_Value)
 		dup := false
 		for k in 0 ..< int(list.count) do dup ||= int(list.ids[k]) == id
 		if dup do continue
-		list.ids[list.count] = u8(id)
+		list.ids[list.count] = u16(id)
 		list.count += 1
 	}
 	if list.count == 0 do return fmt.tprintf("no available font in '%s' (available: %s)", strings.join(names[:], ", ", context.temp_allocator), font_family_list(ui))

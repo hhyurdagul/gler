@@ -762,7 +762,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	}
 	if vertical_text(ui, i) do content.w, content.h = content.h, content.w // its logical frame
 	face_index := style_face(ui, s)
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	size := s.font_size * scale
 	font_scale := face.em_scale * size
 	lh := node_line_height(ui, i) * scale
@@ -892,7 +892,7 @@ line_baseline :: proc(ui: ^UI, face: ^Font_Face, extra: []u16, size, top, lh: f3
 	descent := math.round(-face.descent * face.em_scale * size)
 	for e in extra {
 		if e == 0 do break
-		f := &ui.fonts.faces[e - 1]
+		f := ui.fonts.faces[e - 1]
 		ascent = max(ascent, math.round(f.ascent * f.em_scale * size))
 		descent = max(descent, math.round(-f.descent * f.em_scale * size))
 	}
@@ -1010,7 +1010,7 @@ paint_placeholder :: proc(ui: ^UI, i: u32, s: ^Style, x, top, lh, opacity, scale
 	if ph, _ := pseudo_style(ui, i, .Placeholder); ph != nil do ts, op = ph, opacity * ph.opacity
 	if ts.color[3] == 0 && ts.text_shadows == 0 do return
 	face_index := style_face(ui, ts)
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	size := ts.font_size * scale
 	font_scale := face.em_scale * size
 	baseline := line_baseline(ui, face, nil, size, top, lh)
@@ -1132,7 +1132,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 // offset and in the shadow's color. `x0`..`x1` and `baseline` are physical.
 @(private)
 paint_text_shadows :: proc(ui: ^UI, s: ^Style, face_index: int, run: Glyph_Run, decos: []Decoration, line: string, x0, x1, baseline, scale, opacity: f32, out: ^[dynamic]Draw_Cmd) {
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	tinted := make([]Decoration, len(decos), context.temp_allocator)
 	shadows := style_shadows(ui, s.text_shadows)
 	for k := len(shadows) - 1; k >= 0; k -= 1 {
@@ -1192,7 +1192,7 @@ Glyph_Run :: struct {
 
 @(private)
 style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	run := Glyph_Run{opts = shape_opts(ui, face, s)}
 	if s.font_style != .Normal && !face.italic && face.slant == 0 do run.slant = i8(math.round(s.oblique_angle))
 	return run
@@ -1264,7 +1264,7 @@ line_masks_mark :: proc(ui: ^UI) {
 // glyphs draw as images, or as their silhouette in `color` for a shadow.
 @(private)
 paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baseline: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd, run := Glyph_Run{}, blur: f32 = 0, shadow := false) {
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	f := ui.vframe
 	sh := shaped_entry(ui, face, line, run.opts, painted = true)
@@ -1321,7 +1321,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		pen_x := x + (g.x + g.offset.x) * font_scale
 		if f == nil && (pen_x < vis[0] || pen_x > vis[1]) do continue
 		pen_y := baseline - g.offset.y * font_scale
-		gf := &ui.fonts.faces[g.face]
+		gf := ui.fonts.faces[g.face]
 		color_bitmap := !shadow && gf.kind == .Color_Bitmap
 		turn: u8
 		if f != nil {
@@ -1453,7 +1453,7 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 		return glyph_cache_put(ui, key, glyph)
 	}
 
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	scale := face.em_scale * size
 	shift := f32(sub) / 4
 	glyph: Glyph
@@ -1567,7 +1567,7 @@ shear_shape :: proc(verts: []stbtt.vertex, t: f32) -> (shape: []stbtt.vertex, k:
 paint_glyph_tiles :: proc(ui: ^UI, face_index: int, verts: []stbtt.vertex, g: i32, size: f32, pen: [2]i32, sub: u8, slant: i8, turn: u8, blur: f32, color: Color, opacity: f32, out: ^[dynamic]Draw_Cmd) {
 	view, shown := paint_visible(ui)
 	if !shown do return
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	shape, k := shear_shape(verts, glyph_slant_tan(slant))
 	s := face.em_scale * size / k // px per point unit
 	shift := f32(sub) / 4

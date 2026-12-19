@@ -94,7 +94,7 @@ paint_indicator :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[
 	append(out, Draw_Rect{rect = snap(scaled(box, scale)), radii = radius, fill = accent, opacity = opacity})
 	// The check mark: Inter's ✓, white, centered in the box.
 	face_index := face_for(ui, s.font, 700)
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	glyph_size := size.y * 0.85
 	mark := "\u2713"
 	w := line_width(ui, face, face.em_scale * glyph_size, mark)

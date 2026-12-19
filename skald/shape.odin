@@ -391,12 +391,12 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		lv := levels[g0] if levels != nil else 0
 		if run_face < 0 do run_face, run_level = f, lv
 		if f != run_face || lv != run_level {
-			add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
+			add_piece(ui, &pieces, &glyphs, face, ui.fonts.faces[run_face], text, run_start, g0, run_level, opts)
 			run_start, run_face, run_level = g0, f, lv
 		}
 		g0 = g1
 	}
-	add_piece(ui, &pieces, &glyphs, face, &ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
+	add_piece(ui, &pieces, &glyphs, face, ui.fonts.faces[run_face], text, run_start, len(text), run_level, opts)
 	if opts.vertical != 0 {
 		// Upright glyphs of vertical text advance by their vertical advance
 		// (vertical.odin), so lines measure as they show.
@@ -408,7 +408,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 				adv := right - g.x
 				cp, _ := utf8.decode_rune_in_string(text[g.cluster:])
 				if adv != 0 && (opts.vertical == 2 || upright_rune(cp)) {
-					gf := &ui.fonts.faces[g.face]
+					gf := ui.fonts.faces[g.face]
 					adv = vertical_advance(gf, g.id, opts.v_unit * gf.em_scale / face.em_scale) * gf.em_scale / face.em_scale
 				}
 				g.x = x

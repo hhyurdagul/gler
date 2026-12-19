@@ -1261,8 +1261,8 @@ opened once (a collection's font that ranks past its file's name waits for
 its own tier): the first fallback reads the best-ranked files only, not
 every font. A file that is not an sfnt font, or whose
 'cmap' length is over 16 MiB, is skipped (reads never go past the file); the face loads on first use. Faces never move
-(`MAX_FACES` reserved), since pointers to them are held while shaping
-loads one. Font files are not trusted (`add_font`, `@font-face` and
+(each is allocated on its own, `ui.fonts.faces` holds pointers), since
+pointers to them are held while shaping loads one. Font files are not trusted (`add_font`, `@font-face` and
 system fonts can all hand over a damaged one): `sfnt_parse` (`sfnt.odin`)
 checks a font before a face is built from it (signature, table directory,
 every table Skald uses inside the file and big enough for the fields read,

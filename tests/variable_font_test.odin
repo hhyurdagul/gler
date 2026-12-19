@@ -321,9 +321,8 @@ text {{ font-family: V; font-size: 100px }}
 
 // Every weight and width of a variable face's ranges asked for (as
 // transitions ask) leaves room for fonts loaded later: instances are made
-// per 10 of weight, past the instances' share of faces a style gets the
-// nearest instance made, and a font added after 2,500 styles still loads
-// and draws.
+// per 10 of weight, past the most instances made a style gets the nearest
+// one, and a font added after 2,500 styles still loads and draws.
 @(test)
 variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})

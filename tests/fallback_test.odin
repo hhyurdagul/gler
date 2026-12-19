@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:hash"
 import "core:slice"
 import "core:strings"
@@ -699,8 +700,7 @@ check_fallback_square :: proc(t: ^testing.T, family: string, font: []byte, text:
 
 // Adding a stylesheet again (a reload, `css NAME PATH`, a replacing
 // add_stylesheet) must not register its @font-face fonts again: faces would
-// pile up to the 256 a UI holds, after which fonts stop loading and system
-// fallback fails for good.
+// pile up with every reload.
 @(test)
 font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
@@ -723,6 +723,24 @@ font_face_reload_reuses_the_face :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(ui.fonts.faces), faces + 2)
 	sk.update(ui)
 	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 0)
+}
+
+// A UI holds more than 256 faces and families: the 300th font added loads,
+// and a style naming its family gets that family (its line height, from
+// its own ascent), not the one whose index has the same low 8 bits.
+@(test)
+fonts_past_256_load_and_keep_their_family :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	for k in 0 ..< 300 {
+		if !testing.expectf(t, sk.add_font(ui, fmt.tprintf("F%d", k), glyf_font(0xE001, ascent = 800 + k)), "font %d", k) do return
+		free_all(context.temp_allocator)
+	}
+	sk.add_stylesheet(ui, "t.css", `#t { font-family: F299; font-size: 100px }`)
+	sk.mount(ui, sk.col(children = {sk.text("\uE001", id = "t")}))
+	sk.update(ui)
+	h := sk.rect(ui, sk.find(ui, "t")).h
+	testing.expectf(t, abs(h - f32(800 + 299 + 200) / 10) < 0.01, "line height %v", h)
 }
 
 // A sheet's @supports (font-family: F) sees the fonts its own @font-face

@@ -78,7 +78,7 @@ Font_Family :: struct {
 }
 
 Fonts :: struct {
-	faces:         [dynamic]Font_Face,
+	faces:         [dynamic]^Font_Face, // each allocated on its own: a face never moves (register_face)
 	families:      [dynamic]Font_Family,
 	glyphs:        map[Glyph_Key]Glyph,
 	glyph_bytes:   int, // what `glyphs` holds (glyph_cost), trimmed at GLYPH_CACHE_BYTES
@@ -105,6 +105,7 @@ Fonts :: struct {
 	system_listed: bool,
 	fallback:      map[Fallback_Key]i32, // system face per character (-1: none)
 	instances:     map[Instance_Key]i32, // variable faces' instances at other weights and stretches (face_instance)
+	instanced:     int, // instances made (face_instance, MAX_INSTANCES)
 }
 
 @(private)
@@ -321,7 +322,7 @@ add_font_checked :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc)
 family_has_face :: proc(ui: ^UI, family: string, data: []byte, index: int, desc: Face_Desc) -> bool {
 	for fam in ui.fonts.families do if strings.equal_fold(fam.name, family) {
 		for fi in fam.faces {
-			f := &ui.fonts.faces[fi]
+			f := ui.fonts.faces[fi]
 			if f.index_in_file == index && same_style(face_desc(f), desc) && slice.equal(f.ranges, desc.ranges) && slice.equal(f.data, data) do return true
 		}
 	}
@@ -372,7 +373,7 @@ face_auto :: proc(data: []byte, index: int, desc: Face_Desc) -> Face_Desc {
 @(private)
 fonts_init :: proc(ui: ^UI) {
 	f := &ui.fonts
-	f.faces = make([dynamic]Font_Face, 0, MAX_FACES, ui.allocator)
+	f.faces = make([dynamic]^Font_Face, ui.allocator)
 	f.families = make([dynamic]Font_Family, ui.allocator)
 	// Every cache lives on ui.allocator, whatever allocator is current when
 	// it first fills.
@@ -400,11 +401,12 @@ fonts_init :: proc(ui: ^UI) {
 @(private)
 fonts_destroy :: proc(ui: ^UI) {
 	f := &ui.fonts
-	for &face in f.faces {
+	for face in f.faces {
 		if face.owned do delete(face.data, ui.allocator)
 		if face.base < 0 do delete(face.ranges, ui.allocator)
 		delete(face.coords, ui.allocator)
-		shaper_free(&face)
+		shaper_free(face)
+		free(face, ui.allocator)
 	}
 	delete(f.instances)
 	shape_cache_clear(ui)
@@ -460,15 +462,15 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc, owned: 
 		append(&ui.fonts.families, Font_Family{name = clone(family, ui.allocator), faces = make([dynamic]int, ui.allocator)})
 	}
 	fam := &ui.fonts.families[family_index]
-	f := &ui.fonts.faces[face_index]
+	f := ui.fonts.faces[face_index]
 	f.family = family_index
 	for other in fam.faces {
-		o := &ui.fonts.faces[other]
+		o := ui.fonts.faces[other]
 		if !same_style(face_desc(o), face_desc(f)) do continue
 		// A composite: which face draws a character now depends on the
 		// characters, for its instances and the shapes made so far too.
 		if !o.composite {
-			for &g in ui.fonts.faces do if g.index == other || g.base == other do g.composite = true
+			for g in ui.fonts.faces do if g.index == other || g.base == other do g.composite = true
 			shape_cache_clear(ui)
 		}
 		f.composite = true
@@ -477,12 +479,11 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc, owned: 
 	return ""
 }
 
-// Faces kept for fonts loaded (add_font, @font-face, system fallback):
-// variable fonts' instances fill the face array only up to the rest, as a
+// The most instances of variable faces made (face_instance), as a
 // font-weight transition over a variable face asks for every weight on its
 // way.
 @(private)
-FACES_FOR_FONTS :: 64
+MAX_INSTANCES :: 192
 
 // Face `base` instanced at `weight`, `stretch` and oblique angle `slant` (a
 // variable font's instance, sharing its data, made once and kept), or
@@ -490,11 +491,11 @@ FACES_FOR_FONTS :: 64
 // at weights rounded to a multiple of 10, whole percents of stretch and
 // whole degrees (within the face's ranges when the asked values are; the
 // angle only for a face registered oblique whose font has a 'slnt' axis),
-// so a transition makes some dozens; past the instances' share of faces
-// (FACES_FOR_FONTS) the nearest instance made already (or `base`) serves.
+// so a transition makes some dozens; past MAX_INSTANCES the nearest
+// instance made already (or `base`) serves.
 @(private)
 face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32, asked_slant: f32) -> int {
-	b := &ui.fonts.faces[base]
+	b := ui.fonts.faces[base]
 	if b.coords == nil do return base
 	weight := u16(clamp((int(asked_weight) + 5) / 10 * 10, 1, 1000))
 	stretch := math.round(asked_stretch)
@@ -505,12 +506,12 @@ face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32,
 	if b.weight == weight && b.stretch == stretch && b.slant == slant do return base
 	key := Instance_Key{i32(base), weight, stretch, slant}
 	if hit, ok := ui.fonts.instances[key]; ok do return int(hit)
-	if len(ui.fonts.faces) >= MAX_FACES - FACES_FOR_FONTS {
+	if ui.fonts.instanced >= MAX_INSTANCES {
 		distance :: proc(f: ^Font_Face, weight: u16, stretch, slant: f32) -> f32 {return abs(f32(f.weight) - f32(weight)) + abs(f.stretch - stretch) + abs(f.slant - slant)}
 		nearest, nearest_d := base, distance(b, weight, stretch, slant)
 		for k, v in ui.fonts.instances do if k.base == i32(base) {
 			// Ties go to the face made first: map order is not an order.
-			d := distance(&ui.fonts.faces[v], weight, stretch, slant)
+			d := distance(ui.fonts.faces[v], weight, stretch, slant)
 			if d < nearest_d || (d == nearest_d && int(v) < nearest) do nearest, nearest_d = int(v), d
 		}
 		ui.fonts.instances[key] = i32(nearest)
@@ -527,6 +528,8 @@ face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32,
 	if index < 0 {
 		delete(v.coords, ui.allocator)
 		index = base
+	} else {
+		ui.fonts.instanced += 1
 	}
 	ui.fonts.instances[key] = i32(index)
 	return index
@@ -607,21 +610,24 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 	return face, ""
 }
 
-// Faces never move (pointers to them are held while shaping loads fallback
-// faces): their array is allocated once.
+// The most faces: glyph and shape keys hold a face index in 16 bits, a
+// node's fallback faces the index + 1.
 @(private)
-MAX_FACES :: 256
+MAX_FACES :: 1 << 16 - 1
 
 // Adds a face (no family: fallback faces are found by coverage), or -1
-// when there are MAX_FACES already. Shapes already cached stay valid: a
-// fallback face is loaded while shaping the first text that needs it.
+// when there are MAX_FACES already. Each face is allocated on its own and
+// never moves, as pointers to faces are held while shaping loads a fallback
+// face; shapes already cached stay valid: a fallback face is loaded while
+// shaping the first text that needs it.
 @(private)
 register_face :: proc(ui: ^UI, face: Font_Face) -> int {
 	f := &ui.fonts
 	if len(f.faces) >= MAX_FACES do return -1
-	append(&f.faces, face)
-	f.faces[len(f.faces) - 1].index = len(f.faces) - 1
-	return len(f.faces) - 1
+	p := new_clone(face, ui.allocator)
+	p.index = len(f.faces)
+	append(&f.faces, p)
+	return p.index
 }
 
 // Reads the underline ('post') and strikeout ('OS/2') metrics from the font's
@@ -693,13 +699,13 @@ family_face :: proc(ui: ^UI, family: int, weight: u16, style := Style_Slant{}, s
 		return false
 	}
 	best := fam.faces[0]
-	best_key, best_angle := match_key(&ui.fonts.faces[best], weight, style, stretch)
+	best_key, best_angle := match_key(ui.fonts.faces[best], weight, style, stretch)
 	for fi in fam.faces[1:] {
-		f := &ui.fonts.faces[fi]
+		f := ui.fonts.faces[fi]
 		key, angle := match_key(f, weight, style, stretch)
-		if nearer(key, best_key) || (key == best_key && (has_space(f) || !has_space(&ui.fonts.faces[best]))) do best, best_key, best_angle = fi, key, angle
+		if nearer(key, best_key) || (key == best_key && (has_space(f) || !has_space(ui.fonts.faces[best]))) do best, best_key, best_angle = fi, key, angle
 	}
-	b := &ui.fonts.faces[best]
+	b := ui.fonts.faces[best]
 	return face_instance(ui, best, clamp(weight, b.weights[0], b.weights[1]), clamp(stretch, b.stretches[0], b.stretches[1]), best_angle)
 }
 
@@ -789,12 +795,12 @@ face_for_cluster :: proc(ui: ^UI, face: int, cluster: string, color: bool, weigh
 		cp, _ := utf8.decode_rune_in_string(cluster)
 		return face_covers(f, cp)
 	}
-	f := &ui.fonts.faces[face]
+	f := ui.fonts.faces[face]
 	if !f.composite do return face if covers(f, cluster, color) else -1
 	desc := face_desc(f)
 	w, s := weight if weight != 0 else f.weight, stretch if weight != 0 else f.stretch
 	#reverse for fi in ui.fonts.families[f.family].faces {
-		g := &ui.fonts.faces[fi]
+		g := ui.fonts.faces[fi]
 		if same_style(face_desc(g), desc) && covers(g, cluster, color) do return face_instance(ui, fi, clamp(w, g.weights[0], g.weights[1]), clamp(s, g.stretches[0], g.stretches[1]), f.slant)
 	}
 	return -1
@@ -820,7 +826,7 @@ line_height_px :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, extra: []u16 = nil)
 	asc, desc, gap := face.ascent * face.em_scale, -face.descent * face.em_scale, face.line_gap * face.em_scale
 	for e in extra {
 		if e == 0 do break
-		f := &ui.fonts.faces[e - 1]
+		f := ui.fonts.faces[e - 1]
 		asc, desc, gap = max(asc, f.ascent * f.em_scale), max(desc, -f.descent * f.em_scale), max(gap, f.line_gap * f.em_scale)
 	}
 	return (asc + desc + gap) * s.font_size

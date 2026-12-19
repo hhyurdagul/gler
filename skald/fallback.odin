@@ -18,7 +18,7 @@ MAX_FONT_LIST :: 4
 
 @(private)
 Font_List :: struct {
-	ids:   [MAX_FONT_LIST]u8,
+	ids:   [MAX_FONT_LIST]u16,
 	count: u8,
 }
 
@@ -133,10 +133,10 @@ cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string, w
 	// Drawn as a missing glyph: the first face's whose unicode-range takes
 	// the character (one that leaves it out may have a glyph for it).
 	admits :: proc(f: ^Font_Face, cp: rune) -> bool {return f.ranges == nil || ranges_have(f.ranges, cp)}
-	if admits(&ui.fonts.faces[primary], cp) do return primary
+	if admits(ui.fonts.faces[primary], cp) do return primary
 	for fb in fallbacks {
 		if fb == 0 do break
-		if admits(&ui.fonts.faces[fb - 1], cp) do return int(fb - 1)
+		if admits(ui.fonts.faces[fb - 1], cp) do return int(fb - 1)
 	}
 	return primary
 }
@@ -204,7 +204,7 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool, sequence := "") ->
 			if !sf.usable || sf.color != color || !ranges_have(sf.ranges, cp) do continue
 			if sf.face == -1 do sf.face = load_system_face(ui, sf.path, sf.index)
 			if sf.face < 0 do continue
-			if face_covers(&f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(&f.faces[sf.face], sequence)) {
+			if face_covers(f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(f.faces[sf.face], sequence)) {
 				found = face_instance(ui, sf.face, 700, f.faces[sf.face].stretch, f.faces[sf.face].slant) if bold else sf.face
 				break search
 			}

@@ -710,7 +710,7 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 input_shift :: proc(ui: ^UI, i: u32, text: string) -> f32 {
 	s := &ui.nodes[i].style
 	if s.text_dir != .Rtl do return 0
-	face := &ui.fonts.faces[style_face(ui, s)]
+	face := ui.fonts.faces[style_face(ui, s)]
 	w := line_width(ui, face, face.em_scale * s.font_size, text, shape_opts(ui, face, s))
 	return max(0, input_content(ui, i).w - w - 1) // room for the 1px caret
 }
@@ -729,7 +729,7 @@ line_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, justify: f32 = 0) -> Sha
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 0, hyphen := false) -> f32 {
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[style_face(ui, s)]
+	face := ui.fonts.faces[style_face(ui, s)]
 	return shape(ui, face, shown_line(ui, i, text, hyphen), line_opts(ui, face, s, justify)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
 
@@ -739,7 +739,7 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 
 @(private)
 text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> [][2]f32 {
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[style_face(ui, s)]
+	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	a, b := clamp(from, 0, len(text)), clamp(to, 0, len(text))
 	line := shown_line(ui, i, text, hyphen)
@@ -776,7 +776,7 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> int {
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[style_face(ui, s)]
+	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	line := shown_line(ui, i, text, hyphen)
 	carets := shape(ui, face, line, at_line_offset(line_opts(ui, face, s, justify), face, s, line, tab_from)).carets
@@ -879,7 +879,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 	content := input_content(ui, i)
 	if ui.nodes[i].kind == .Input {
 		fs := &ui.nodes[i].style
-		face := &ui.fonts.faces[style_face(ui, fs)]
+		face := ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
 		s := node_ext(ui, i).text_scroll.x
 		if i == live(ui, ui.focused) {
@@ -957,7 +957,7 @@ value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 line_carets :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> (carets: []f32, bidi: bool) {
 	if field_opts(ui, i).password do return nil, false // its mask runs left to right
 	s := &ui.nodes[i].style
-	face := &ui.fonts.faces[style_face(ui, s)]
+	face := ui.fonts.faces[style_face(ui, s)]
 	sh := shape(ui, face, ui.nodes[i].text[lines[k].start:lines[k].end], shape_opts(ui, face, s))
 	return sh.carets, sh.rtl != nil
 }

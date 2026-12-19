@@ -240,7 +240,7 @@ too.
   `font-display` has no effect. Adding a sheet again (a reload, `css NAME PATH`,
   a replacing `add_stylesheet`) reuses the face a family already has of the
   same file contents and descriptors, so reloads do not pile up
-  faces (at most 256 are kept). Top level only.
+  faces (at most 65,535 are kept). Top level only.
 - `@keyframes`: see Animations. Top level only.
 
 Not supported (errors): `@import`, `@layer`, `@container`, `@property`,

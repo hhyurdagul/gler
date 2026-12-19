@@ -43,7 +43,7 @@ Text_Line :: struct {
 @(private)
 text_face :: proc(ui: ^UI, s: ^Style) -> (face_index: int, face: ^Font_Face, scale, line_h: f32) {
 	face_index = style_face(ui, s)
-	face = &ui.fonts.faces[face_index]
+	face = ui.fonts.faces[face_index]
 	scale = face.em_scale * s.font_size
 	line_h = line_height_px(ui, face, s)
 	return
@@ -58,7 +58,7 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 		return lh
 	}
 	s := &ui.nodes[i].style
-	return line_height_px(ui, &ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
+	return line_height_px(ui, ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
 }
 
 // The widest line without wrapping (max-content, the first one indented)
@@ -312,7 +312,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	tab_px := make([]f32, max(len(runs), 1), context.temp_allocator) // each run's tab-size, px (0: none)
 	if runs != nil {
 		for r, k in runs {
-			rface := &ui.fonts.faces[r.face]
+			rface := ui.fonts.faces[r.face]
 			s := run_style(ui, r)
 			tab_px[k] = shape_opts(ui, rface, s).tab * rface.em_scale * s.font_size
 		}
@@ -532,5 +532,5 @@ line_x :: proc(ui: ^UI, i: u32, text: string, line: Text_Line, at: int) -> f32 {
 @(private)
 shown_line :: proc(ui: ^UI, i: u32, line: string, hyphen: bool) -> string {
 	if !hyphen do return line
-	return strings.concatenate({line, hyphen_text(&ui.fonts.faces[style_face(ui, &ui.nodes[i].style)])}, context.temp_allocator)
+	return strings.concatenate({line, hyphen_text(ui.fonts.faces[style_face(ui, &ui.nodes[i].style)])}, context.temp_allocator)
 }

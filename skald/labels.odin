@@ -54,7 +54,7 @@ draw_label :: proc(ui: ^UI, i: u32, v: Rect, out: ^[dynamic]Draw_Cmd) {
 
 	key := node_key(ui, i)
 	face_index := face_for(ui, ui.nodes[ui.root].style.font, 600)
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	scale := face.em_scale * LABEL_FONT_SIZE
 	ascent := math.ceil(face.ascent * scale)
 	text_h := ascent - math.floor(face.descent * scale)

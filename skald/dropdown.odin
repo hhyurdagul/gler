@@ -239,7 +239,7 @@ popup_page :: proc(ui: ^UI, i: u32) -> int {
 paint_chevron :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, mark := "\u25bc", left := false) {
 	r := ui.nodes[i].rect
 	face_index := face_for(ui, s.font, 400)
-	face := &ui.fonts.faces[face_index]
+	face := ui.fonts.faces[face_index]
 	size := s.font_size * 0.6
 	w := line_width(ui, face, face.em_scale * size, mark)
 	room := s.padding[3] if left else s.padding[1]
