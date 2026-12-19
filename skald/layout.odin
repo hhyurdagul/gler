@@ -1213,7 +1213,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			if cs.display == .None {
 				hide_subtree(ui, c, axis, origin)
 			} else if .Popup not_in ui.nodes[c].flags && !out_of_flow(cs) {
-				mb, _ := margins(cs, axis)
+				mb, _ := margins(lay_box(ui, c), axis)
 				set_span(&ui.nodes[c].rect, axis, origin + mb, ui.nodes[c].fit[axis])
 			}
 		}
