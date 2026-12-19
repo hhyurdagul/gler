@@ -59,7 +59,7 @@ Shape_Opts :: struct {
 	caps:       Font_Caps,
 	east_asian: u8, // font-variant-east-asian, packed (text_style.odin)
 	position:   Font_Position,
-	features:   Feature_List, // font-feature-settings
+	features:   Feature_Ref, // font-feature-settings (ui.fonts.feature_lists, interned: equal lists, equal refs)
 	spacing:    f32, // letter-spacing in font units, added after every grapheme
 	word:       f32, // word-spacing (and a justified line's share) in font units, added after every space
 	tab:        f32, // the tab stop interval in font units (tab-size)
@@ -97,7 +97,7 @@ shape_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style) -> Shape_Opts {
 		case .Sideways:
 		}
 	}
-	if s.font_features != 0 && int(s.font_features) < len(ui.fonts.feature_lists) do o.features = ui.fonts.feature_lists[s.font_features]
+	if int(s.font_features) < len(ui.fonts.feature_lists) do o.features = s.font_features
 	if s.font_size <= 0 do return o
 	unit := face.em_scale * s.font_size // px per font unit
 	o.spacing = s.letter_spacing / unit
@@ -123,7 +123,7 @@ Feature :: struct {
 // font-feature-settings, which overrides them tag by tag. Letter-spacing
 // turns optional ligatures off (CSS: spaced letters must not join).
 @(private)
-shape_features :: proc(opts: Shape_Opts) -> []Feature {
+shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 	@(static) TAGS := [Numeric_Variant]kbts.feature_tag {
 		.Lining             = .lnum,
 		.Oldstyle           = .onum,
@@ -162,10 +162,11 @@ shape_features :: proc(opts: Shape_Opts) -> []Feature {
 	case .Sub:   append(&out, Feature{.subs, 1})
 	case .Super: append(&out, Feature{.sups, 1})
 	}
-	for k in 0 ..< int(opts.features.count) {
-		tag := kbts.feature_tag(opts.features.tags[k])
+	list := &ui.fonts.feature_lists[opts.features]
+	for k in 0 ..< int(list.count) {
+		tag := kbts.feature_tag(list.tags[k])
 		for j := len(out) - 1; j >= 0; j -= 1 do if out[j].tag == tag do ordered_remove(&out, j)
-		append(&out, Feature{tag, opts.features.values[k]})
+		append(&out, Feature{tag, list.values[k]})
 	}
 	return out[:]
 }
@@ -515,7 +516,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 // run is shaped in pieces cut after spaces (shape_split.odin).
 @(private)
 shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, opts: Shape_Opts, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph) -> f32 {
-	features := shape_features(opts)
+	features := shape_features(ui, opts)
 	// kb_text_shape's runs (by script) come in reading order, each one's
 	// glyphs in the piece's visual order (a piece of neutrals alone too:
 	// nix/kbts-start-direction.patch): right to left, the runs go right to
