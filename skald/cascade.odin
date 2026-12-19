@@ -263,7 +263,7 @@ select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_
 	walk :: proc(ui: ^UI, i: u32, sels: []css.Selector, limit: int, out: ^[dynamic]Node) {
 		if limit > 0 && len(out) >= limit do return
 		for &sel in sels {
-			if match_selector(ui, i, sel.compounds) {
+			if match_selector(ui, i, sel.compounds, false) {
 				append(out, handle(ui, i))
 				break
 			}
@@ -435,7 +435,7 @@ contains_var :: proc(toks: []css.Token) -> bool {
 // --- matching ---------------------------------------------------------------
 
 @(private)
-match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
+match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 	kind := ui.nodes[i].kind
 	flags := ui.nodes[i].flags
 	if c.type_name != "" && KIND_NAMES[kind] != c.type_name do return false
@@ -465,7 +465,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 		case .Checked:           ok = .Checked in flags
 		case .First_Child, .Last_Child, .Only_Child, .First_Of_Type, .Last_Of_Type, .Only_Of_Type:
 			if ui.nodes[i].parent == 0 do return false
-			note_siblings_read(ui, i, positions = true)
+			if note do note_siblings_read(ui, i, positions = true)
 			#partial switch p {
 			case .First_Child:   ok = sibling(ui, i, false) == 0
 			case .Last_Child:    ok = sibling(ui, i, true) == 0
@@ -485,12 +485,12 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 	for &fn in c.fns {
 		ok: bool
 		switch fn.kind {
-		case .Not:       ok = !any_selector(ui, i, fn.args)
-		case .Is, .Where: ok = any_selector(ui, i, fn.args)
-		case .Has:       ok = has_relative(ui, i, fn.args)
+		case .Not:       ok = !any_selector(ui, i, fn.args, note)
+		case .Is, .Where: ok = any_selector(ui, i, fn.args, note)
+		case .Has:       ok = has_relative(ui, i, fn.args, note)
 		case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type:
-			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args)) do return false
-			note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
+			if ui.nodes[i].parent == 0 || (len(fn.args) > 0 && !any_selector(ui, i, fn.args, note)) do return false
+			if note do note_siblings_read(ui, i, positions = true, states = len(fn.args) > 0)
 			from_end := fn.kind == .Nth_Last_Child || fn.kind == .Nth_Last_Of_Type
 			n: i32 = 1
 			if (fn.kind == .Nth_Child || fn.kind == .Nth_Last_Child) && len(fn.args) == 0 {
@@ -498,7 +498,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 			} else {
 				for s := sibling(ui, i, from_end); s != 0; s = sibling(ui, s, from_end) {
 					if (fn.kind == .Nth_Of_Type || fn.kind == .Nth_Last_Of_Type) && ui.nodes[s].kind != kind do continue
-					if len(fn.args) > 0 && !any_selector(ui, s, fn.args) do continue
+					if len(fn.args) > 0 && !any_selector(ui, s, fn.args, note) do continue
 					n += 1
 				}
 			}
@@ -581,18 +581,18 @@ type_position :: proc(ui: ^UI, i: u32, from_end: bool) -> int {
 }
 
 @(private)
-any_selector :: proc(ui: ^UI, i: u32, sels: []css.Selector) -> bool {
-	for &s in sels do if match_selector(ui, i, s.compounds) do return true
+any_selector :: proc(ui: ^UI, i: u32, sels: []css.Selector, note: bool) -> bool {
+	for &s in sels do if match_selector(ui, i, s.compounds, note) do return true
 	return false
 }
 
 // :has(): some node the relative selectors reach from `anchor` matches.
 @(private)
-has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
-	in_subtree :: proc(ui: ^UI, first: u32, sel: ^css.Selector, anchor: u32) -> bool {
+has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector, note: bool) -> bool {
+	in_subtree :: proc(ui: ^UI, first: u32, sel: ^css.Selector, anchor: u32, note: bool) -> bool {
 		for c := first; c != 0; c = ui.nodes[c].next_sibling {
 			if is_generated(ui, c) do continue
-			if match_selector(ui, c, sel.compounds, anchor) || in_subtree(ui, ui.nodes[c].first_child, sel, anchor) do return true
+			if match_selector(ui, c, sel.compounds, note, anchor) || in_subtree(ui, ui.nodes[c].first_child, sel, anchor, note) do return true
 		}
 		return false
 	}
@@ -603,11 +603,11 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 			// child, `+ X`: the next sibling, `~ X`: a later sibling).
 			if comb == .Child {
 				for c := ui.nodes[anchor].first_child; c != 0; c = ui.nodes[c].next_sibling {
-					if !is_generated(ui, c) && match_compound(ui, c, &sel.compounds[0]) do return true
+					if !is_generated(ui, c) && match_compound(ui, c, &sel.compounds[0], note) do return true
 				}
 			} else {
 				for s := sibling(ui, anchor, true); s != 0; s = sibling(ui, s, true) {
-					if match_compound(ui, s, &sel.compounds[0]) do return true
+					if match_compound(ui, s, &sel.compounds[0], note) do return true
 					if comb == .Next_Sibling do break
 				}
 			}
@@ -615,11 +615,11 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 		}
 		#partial switch comb {
 		case .Child, .Descendant:
-			if in_subtree(ui, ui.nodes[anchor].first_child, &sel, anchor) do return true
+			if in_subtree(ui, ui.nodes[anchor].first_child, &sel, anchor, note) do return true
 		case:
 			// `+` / `~`: later siblings and what is inside them.
 			for s := sibling(ui, anchor, true); s != 0; s = sibling(ui, s, true) {
-				if match_selector(ui, s, sel.compounds, anchor) || in_subtree(ui, ui.nodes[s].first_child, &sel, anchor) do return true
+				if match_selector(ui, s, sel.compounds, note, anchor) || in_subtree(ui, ui.nodes[s].first_child, &sel, anchor, note) do return true
 			}
 		}
 	}
@@ -628,30 +628,32 @@ has_relative :: proc(ui: ^UI, anchor: u32, sels: []css.Selector) -> bool {
 
 // Whether node `i` matches the compounds (right to left). With an
 // `anchor` (a :has() relative selector), the first compound must also
-// relate to it by its combinator.
+// relate to it by its combinator. `note`: the cascade is matching, and what
+// the selector read of siblings is noted on their parent
+// (`note_siblings_read`); `select` only asks and leaves the tree as it is.
 @(private)
-match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, anchor: u32 = 0) -> bool {
+match_selector :: proc(ui: ^UI, i: u32, compounds: []css.Compound, note: bool, anchor: u32 = 0) -> bool {
 	last := len(compounds) - 1
-	if !match_compound(ui, i, &compounds[last]) do return false
+	if !match_compound(ui, i, &compounds[last], note) do return false
 	if last == 0 do return anchor == 0 || relates(ui, i, anchor, compounds[0].combinator)
 	rest := compounds[:last]
 	switch compounds[last].combinator {
 	case .Child:
 		p := ui.nodes[i].parent
-		return p != 0 && match_selector(ui, p, rest, anchor)
+		return p != 0 && match_selector(ui, p, rest, note, anchor)
 	case .Descendant:
 		for p := ui.nodes[i].parent; p != 0; p = ui.nodes[p].parent {
-			if match_selector(ui, p, rest, anchor) do return true
+			if match_selector(ui, p, rest, note, anchor) do return true
 		}
 		return false
 	case .Next_Sibling:
-		note_siblings_read(ui, i, positions = true, states = true)
+		if note do note_siblings_read(ui, i, positions = true, states = true)
 		s := sibling(ui, i, false)
-		return s != 0 && match_selector(ui, s, rest, anchor)
+		return s != 0 && match_selector(ui, s, rest, note, anchor)
 	case .Subsequent_Sibling:
-		note_siblings_read(ui, i, positions = true, states = true)
+		if note do note_siblings_read(ui, i, positions = true, states = true)
 		for s := sibling(ui, i, false); s != 0; s = sibling(ui, s, false) {
-			if match_selector(ui, s, rest, anchor) do return true
+			if match_selector(ui, s, rest, note, anchor) do return true
 		}
 		return false
 	case .None:
@@ -806,7 +808,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 	ri := &ui.style_index.rules[element]
 	hits := make([dynamic]^Indexed_Selector, context.temp_allocator)
 	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector) {
-		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds) do append(hits, &e)
+		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) do append(hits, &e)
 	}
 	if id := ui.nodes[i].id; id != "" {
 		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits)
