@@ -1,5 +1,7 @@
 package skald
 
+import "base:intrinsics"
+
 import "base:runtime"
 import "core:fmt"
 import css "css"
@@ -514,7 +516,7 @@ pack_sides :: #force_inline proc(m: [2][2]u8) -> Packed_Sides {
 
 @(private)
 lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
-	sides := pack_sides(AXIS_SIDES[.Horizontal_Tb]) if ui.vertical_inner == 0 else turned_sides(ui, i)
+	sides := pack_sides(AXIS_SIDES[.Horizontal_Tb]) if intrinsics.expect(ui.vertical_inner == 0, true) else turned_sides(ui, i)
 	return {&ui.nodes[i].style, &ui.nodes[i].edges, sides}
 }
 
