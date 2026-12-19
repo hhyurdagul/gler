@@ -8,37 +8,7 @@ import "vendor:wgpu"
 
 // Regressions of the CPU rasterizer and the GPU renderer (drawing commands,
 // the draw list and its damage). Scenes that must look the same on both
-// renderers go through `same_on_gpu`.
-
-// The most a channel of a pixel of `a` differs from `b` (same size), and
-// where.
-@(private)
-max_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
-	for p, k in a.pixels {
-		q := b.pixels[k]
-		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst do worst, at = d, k
-	}
-	return
-}
-
-// Renders `ui` on the CPU and on the GPU: whether the GPU drew, and the
-// pixels of both are within `tolerance` (a failure says where). Skipped
-// (with a warning) when no GPU adapter exists.
-@(private = "file")
-same_on_gpu :: proc(t: ^testing.T, ui: ^sk.UI, test: string, tolerance := 2) -> bool {
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, test)
-		return false
-	}
-	defer raster.destroy_canvas(&gpu)
-	if !testing.expectf(t, gpu.w == cpu.w && gpu.h == cpu.h, "%s: the GPU frame is %dx%d, the CPU's %dx%d", test, gpu.w, gpu.h, cpu.w, cpu.h) do return true
-	worst, at := max_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= tolerance, "%s: pixel (%d,%d) differs by %d: cpu %v, gpu %v", test, at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
-	return true
-}
+// renderers go through `gpu_matches_cpu` (render_test.odin).
 
 // A 4x4 image whose texels are all different.
 @(private = "file")
@@ -86,7 +56,7 @@ border_image_slices_thinner_than_a_texel_draw_the_same_on_both_renderers :: proc
 		root := sk.mount(ui, sk.col(id = "root"))
 		sk.add(ui, root, sk.col(id = "b"))
 		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", slice, sk.style_errors(ui))
-		same_on_gpu(t, ui, fmt.tprintf("border-image-slice: %s", slice))
+		gpu_matches_cpu(t, ui, fmt.tprintf("border-image-slice: %s", slice))
 	}
 }
 
@@ -139,7 +109,7 @@ empty_mask_layers_still_composite :: proc(t: ^testing.T) {
 		defer raster.destroy_canvas(&c)
 		want := [3]u8{255, 0, 0} if cs.visible else {255, 255, 255}
 		testing.expectf(t, raster.pixel(&c, 25, 25).rgb == want, "mask-composite: %s: the center is %v, want %v", cs.composite, raster.pixel(&c, 25, 25).rgb, want)
-		same_on_gpu(t, ui, fmt.tprintf("mask-composite: %s with a none layer", cs.composite))
+		gpu_matches_cpu(t, ui, fmt.tprintf("mask-composite: %s with a none layer", cs.composite))
 	}
 }
 
@@ -209,7 +179,7 @@ lopsided_scales_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
 `, {260, 220})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "bar"), sk.col(id = "flat"), sk.col(id = "thin")}))
-	same_on_gpu(t, ui, "lopsided scales")
+	gpu_matches_cpu(t, ui, "lopsided scales")
 }
 
 // Dashes and dots are fitted to the side's length the same on both: sides
@@ -234,7 +204,7 @@ dashed_and_dotted_borders_fit_alike_on_both_renderers :: proc(t: ^testing.T) {
 	kids := make([]sk.Desc, 8, context.temp_allocator)
 	for &kid, k in kids do kid = sk.col(id = fmt.tprintf("b%d", k))
 	sk.mount(ui, sk.col(id = "root", children = kids))
-	same_on_gpu(t, ui, "dashed and dotted borders")
+	gpu_matches_cpu(t, ui, "dashed and dotted borders")
 }
 
 // A backdrop-filter over a transformed box blurs what is under the box's
@@ -253,7 +223,7 @@ transformed_backdrop_filters_draw_the_same_on_both_renderers :: proc(t: ^testing
 `, {300, 200})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "stage", children = {sk.col(id = "g1", class = "glass"), sk.col(id = "g2", class = "glass"), sk.col(id = "g3", class = "glass"), sk.col(id = "g4", class = "glass"), sk.col(id = "g5", class = "glass")}))
-	same_on_gpu(t, ui, "transformed backdrop-filters", 3)
+	gpu_matches_cpu(t, ui, "transformed backdrop-filters", 3)
 }
 
 // A backdrop-filter drop-shadow over a backdrop with transparent parts (the
@@ -269,7 +239,7 @@ backdrop_drop_shadow_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
 `, {180, 120})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "g", children = {sk.col(id = "bar"), sk.col(id = "glass")}))
-	same_on_gpu(t, ui, "backdrop-filter: drop-shadow")
+	gpu_matches_cpu(t, ui, "backdrop-filter: drop-shadow")
 }
 
 // A window surface that does not offer BGRA8Unorm (OpenGL ES, some browsers
@@ -359,7 +329,7 @@ conic_gradient_center_draws_the_same_on_both_renderers :: proc(t: ^testing.T) {
 `, {110, 70})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a"), sk.col(id = "b")}))
-	same_on_gpu(t, ui, "conic gradient center")
+	gpu_matches_cpu(t, ui, "conic gradient center")
 }
 
 // The inside of a box the CPU fills without its coverage math (a box's
@@ -430,7 +400,7 @@ wide_blurs_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
 		sk.col(id = "b", class = "stripes", children = {sk.col(id = "glass")}),
 		sk.col(id = "c"),
 	}))
-	same_on_gpu(t, ui, "wide blurs")
+	gpu_matches_cpu(t, ui, "wide blurs")
 }
 
 // Gradients of more stops than one texel of the GPU's data holds positions
@@ -447,7 +417,7 @@ gradients_of_many_stops_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
 `, {170, 180})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}))
-	same_on_gpu(t, ui, "gradients of many stops")
+	gpu_matches_cpu(t, ui, "gradients of many stops")
 }
 
 // Corner radii past what a half float holds (65504) do not turn a box to
@@ -461,7 +431,7 @@ huge_corner_radii_draw_the_same_on_both_renderers :: proc(t: ^testing.T) {
 `, {120, 100})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "big"))
-	same_on_gpu(t, ui, "radii past a half float")
+	gpu_matches_cpu(t, ui, "radii past a half float")
 	c := sk.render(ui)
 	defer raster.destroy_canvas(&c)
 	testing.expect_value(t, raster.pixel(&c, 60, 50).rgb, [3]u8{0x33, 0x66, 0xcc})
@@ -501,7 +471,7 @@ repeated_backgrounds_do_not_fade_at_small_scales :: proc(t: ^testing.T) {
 			if !testing.expectf(t, d <= 2, "%s at %d,%d: %v, unrepeated %v", name, x, y, got, want) do return
 		}
 	}
-	same_on_gpu(t, ui, "repeated backgrounds at scale 0.1")
+	gpu_matches_cpu(t, ui, "repeated backgrounds at scale 0.1")
 }
 
 // The longest horizontal run of `want` pixels in a row of `r`.

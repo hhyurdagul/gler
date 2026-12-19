@@ -233,29 +233,16 @@ filtered_content_stays_in_its_ancestors_clip :: proc(t: ^testing.T) {
 		}
 		cpu := sk.render(ui)
 		check(t, &cpu, "cpu", rounded)
+		raster.destroy_canvas(&cpu)
 		s: sk.Gpu_Session
-		gpu, ok := sk.render_gpu(ui, session = &s)
+		gpu, ok := gpu_matches_cpu(t, ui, "rounded" if rounded else "square", s = &s)
 		if ok {
 			check(t, &gpu, "gpu", rounded)
-			worst, at := max_diff(&cpu, &gpu)
-			testing.expectf(t, worst <= 2, "rounded %v: gpu differs from cpu by %d at (%d,%d)", rounded, worst, at % cpu.w, at / cpu.w)
 			// A partial frame over the last (the blur grows).
 			sk.set_class(ui, sk.find(ui, "kid"), "more", true)
-			part, part_ok := sk.render_gpu(ui, session = &s)
-			cpu2 := sk.render(ui)
-			if part_ok {
-				check(t, &part, "gpu partial", rounded)
-				worst, at = max_diff(&cpu2, &part)
-				testing.expectf(t, worst <= 2, "rounded %v: the partial gpu frame differs from cpu by %d at (%d,%d)", rounded, worst, at % cpu2.w, at / cpu2.w)
-			}
-			raster.destroy_canvas(&part)
-			raster.destroy_canvas(&cpu2)
-		} else {
-			no_gpu(t, "filtered_content_stays_in_its_ancestors_clip")
+			if part, part_ok := gpu_matches_cpu(t, ui, "rounded, partial frame" if rounded else "square, partial frame", s = &s); part_ok do check(t, &part, "gpu partial", rounded)
 		}
-		raster.destroy_canvas(&gpu)
 		sk.end_gpu_session(&s)
-		raster.destroy_canvas(&cpu)
 		sk.destroy(ui)
 	}
 }

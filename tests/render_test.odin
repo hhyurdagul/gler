@@ -161,28 +161,7 @@ render_gpu_matches_cpu :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {label.x + 4, label.y + 4}, 3)
 	sk.pointer_up(ui, {label.x + 4, label.y + 4})
 	sk.focus(ui, field)
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_matches_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-
-	testing.expect_value(t, gpu.w, cpu.w)
-	testing.expect_value(t, gpu.h, cpu.h)
-	if gpu.w != cpu.w || gpu.h != cpu.h do return
-	worst, at := 0, 0
-	for p, k in cpu.pixels {
-		q := gpu.pixels[k]
-		for c in 0 ..< 4 {
-			if d := abs(int(p[c]) - int(q[c])); d > worst {
-				worst, at = d, k
-			}
-		}
-	}
-	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu_matches_cpu(t, ui)
 }
 
 // Paragraphs of spans (runs.odin) draw the same on the GPU: span
@@ -220,19 +199,7 @@ render_gpu_matches_cpu_spans :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {p.x + p.w - 10, p.y + 30})
 	sk.pointer_up(ui, {p.x + p.w - 10, p.y + 30})
 	sk.focus(ui, sk.find(ui, "l"))
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_matches_cpu_spans")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	testing.expect_value(t, gpu.w, cpu.w)
-	testing.expect_value(t, gpu.h, cpu.h)
-	if gpu.w != cpu.w || gpu.h != cpu.h do return
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 2, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu_matches_cpu(t, ui)
 }
 
 // Pixels darker than mid grey (black text on white).
@@ -259,18 +226,9 @@ render_gpu_uploads_again_after_an_atlas_reset :: proc(t: ^testing.T) {
 	for k in 0 ..< 24 {
 		sk.add_stylesheet(ui, "size.css", fmt.tprintf("#root {{ align-items: start }} #t {{ font-size: %vpx; line-height: 1; color: #000000 }}", 300 + f32(k)))
 		stats: sk.Gpu_Stats
-		gpu, ok := sk.render_gpu(ui, stats = &stats, session = &s)
-		if !ok {
-			no_gpu(t, "render_gpu_uploads_again_after_an_atlas_reset")
-			return
-		}
-		defer raster.destroy_canvas(&gpu)
-		cpu := sk.render(ui)
-		defer raster.destroy_canvas(&cpu)
+		if _, ok := gpu_matches_cpu(t, ui, fmt.tprintf("size %d", k), s = &s, stats = &stats); !ok do return
 		// Seven new masks of up to about 250 px a side: one shelf, or two.
 		testing.expectf(t, stats.uploads >= 1 && stats.uploads <= 2, "size %d: %d uploads", k, stats.uploads)
-		worst, at := worst_diff(&cpu, &gpu)
-		testing.expectf(t, worst <= 2, "size %d: pixel (%d,%d) differs by %d: cpu %v, gpu %v", k, at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 	}
 	testing.expect(t, ui.fonts.atlas_epoch != epoch, "the glyph cache was trimmed, the atlases reset")
 }
@@ -303,7 +261,7 @@ render_gpu_atlas_grows_keeping_its_masks :: proc(t: ^testing.T) {
 		defer raster.destroy_canvas(&kept)
 		fresh, _ := sk.render_gpu(ui)
 		defer raster.destroy_canvas(&fresh)
-		worst, at := worst_diff(&fresh, &kept)
+		worst, at := max_diff(&fresh, &kept)
 		testing.expectf(t, worst == 0, "line %d: pixel (%d,%d) differs by %d: fresh %v, kept %v", k, at % fresh.w, at / fresh.w, worst, fresh.pixels[at], kept.pixels[at])
 		// One shelf of new masks (two where it wraps), never the old ones again.
 		testing.expectf(t, stats.uploads >= 1 && stats.uploads <= 2, "line %d: %d uploads", k, stats.uploads)
@@ -339,15 +297,48 @@ render_gpu_glyphs_past_the_atlas :: proc(t: ^testing.T) {
 	testing.expect(t, ink(&gpu) <= ink(&cpu))
 }
 
-// The most a pixel of `a` differs from `b` (same size), and where.
-@(private = "file")
-worst_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
+// The most a channel of a pixel of `a` differs from `b` (same size), and
+// where.
+@(private)
+max_diff :: proc(a, b: ^raster.Canvas) -> (worst, at: int) {
 	for p, k in a.pixels {
 		q := b.pixels[k]
-		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
-			worst, at = d, k
-		}
+		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst do worst, at = d, k
 	}
+	return
+}
+
+// The CPU/GPU parity check. Draws `ui` on the CPU and on the GPU, and
+// expects the two frames within `tolerance` per channel; a failure says
+// where, after `what` (else the test's name). The GPU is session `s` when
+// given: a test's GPU over several frames, its device started by the first
+// one and kept for the later ones, which draw over the frame before only
+// where it changed, as a window does (the test ends it with
+// `sk.end_gpu_session`); else one for this frame. Returns the GPU's frame
+// (temp memory), and false when there is none: no GPU adapter (`no_gpu`
+// reports it for the calling test, which returns), or a started GPU that
+// drew none (a failure).
+@(private)
+gpu_matches_cpu :: proc(t: ^testing.T, ui: ^sk.UI, what := "", tolerance := 2, s: ^sk.Gpu_Session = nil, stats: ^sk.Gpu_Stats = nil, loc := #caller_location) -> (gpu: raster.Canvas, ok: bool) {
+	name := what if what != "" else loc.procedure
+	own: sk.Gpu_Session
+	s := s
+	if s == nil do s = &own
+	defer sk.end_gpu_session(&own)
+	started := s.gpu.ready
+	gpu, ok = sk.render_gpu(ui, context.temp_allocator, stats = stats, session = s)
+	if !ok {
+		if started {
+			testing.expectf(t, false, "%s: the GPU drew no frame", name, loc = loc)
+		} else {
+			no_gpu(t, loc.procedure)
+		}
+		return
+	}
+	cpu := sk.render(ui, context.temp_allocator)
+	if !testing.expectf(t, gpu.w == cpu.w && gpu.h == cpu.h, "%s: the GPU frame is %dx%d, the CPU's %dx%d", name, gpu.w, gpu.h, cpu.w, cpu.h, loc = loc) do return
+	worst, at := max_diff(&cpu, &gpu)
+	testing.expectf(t, worst <= tolerance, "%s: pixel (%d,%d) differs by %d: cpu %v, gpu %v", name, at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at], loc = loc)
 	return
 }
 
@@ -363,16 +354,7 @@ render_gpu_glyph_larger_than_the_atlas :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&cpu)
 	testing.expect(t, ink(&cpu) > 20000)
 	testing.expect(t, ink(&cpu) < 400000) // not the whole window
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_glyph_larger_than_the_atlas")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	testing.expect_value(t, gpu.w, cpu.w)
-	testing.expect_value(t, gpu.h, cpu.h)
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu_matches_cpu(t, ui, tolerance = 8)
 }
 
 // The same glyph with a text shadow (offset, blurred): its tiles are blurred
@@ -393,14 +375,7 @@ render_gpu_huge_glyph_shadow_matches_cpu :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, blue > 5000)
 	testing.expect(t, soft > 1000)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_huge_glyph_shadow_matches_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 8, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu_matches_cpu(t, ui, tolerance = 8)
 }
 
 // A 2600px glyph placed so that its top left is 700px left of and 400px above
@@ -535,15 +510,9 @@ render_gpu_polygon_with_many_edges_matches_cpu :: proc(t: ^testing.T) {
 	cpu := sk.render(ui)
 	defer raster.destroy_canvas(&cpu)
 	testing.expect_value(t, raster.pixel(&cpu, 50, 50), [4]u8{255, 0, 0, 255})
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_polygon_with_many_edges_matches_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
+	gpu, ok := gpu_matches_cpu(t, ui, tolerance = 3)
+	if !ok do return
 	testing.expect_value(t, raster.pixel(&gpu, 50, 50), [4]u8{255, 0, 0, 255})
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 }
 
 @(private = "file")
@@ -581,29 +550,12 @@ render_gpu_layers_in_shaped_clips_match_cpu :: proc(t: ^testing.T) {
 		sk.col(id = "outer", children = {sk.col(id = "inner", children = {sk.col(class = "fill")})}),
 		sk.col(id = "turn", children = {sk.col(class = "fill")}),
 	}))
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_layers_in_shaped_clips_match_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	testing.expect_value(t, gpu.w, cpu.w)
-	testing.expect_value(t, gpu.h, cpu.h)
-	if gpu.w != cpu.w || gpu.h != cpu.h do return
-	worst, at := 0, 0
-	for p, k in cpu.pixels {
-		q := gpu.pixels[k]
-		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
-			worst, at = d, k
-		}
-	}
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
 	// The card's corner (inside its square, outside its circle) is the
 	// window background, not the fill, on both.
-	bg := raster.pixel(&cpu, 16, 16)
-	testing.expect_value(t, bg.rgb, [3]u8{0x10, 0x18, 0x20})
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	testing.expect_value(t, raster.pixel(&cpu, 16, 16).rgb, [3]u8{0x10, 0x18, 0x20})
+	gpu_matches_cpu(t, ui, tolerance = 3)
 }
 
 // More nested groups than a u8 surface index holds, each its own texture:
@@ -620,23 +572,8 @@ render_gpu_deep_groups_match_cpu :: proc(t: ^testing.T) {
 		d = sk.col(class = "n", children = ch)
 	}
 	sk.mount(ui, d)
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_deep_groups_match_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	testing.expect_value(t, gpu.w, cpu.w)
-	worst, at := 0, 0
-	for p, k in cpu.pixels {
-		q := gpu.pixels[k]
-		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst {
-			worst, at = d, k
-		}
-	}
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu, ok := gpu_matches_cpu(t, ui, tolerance = 3)
+	if !ok do return
 	// Red all through (260 blends only round it a little toward the white
 	// under it): not blank, not a wrapped layer.
 	testing.expect(t, gpu.pixels[0][0] == 255 && gpu.pixels[0][1] < 16 && gpu.pixels[0][2] < 16)
@@ -723,17 +660,9 @@ render_gpu_large_images_match_cpu_and_stay_uploaded :: proc(t: ^testing.T) {
 		sk.image("p1", id = "p1", class = "i"),
 		sk.col(id = "box"),
 	}))
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
 	stats: sk.Gpu_Stats
-	gpu, ok := sk.render_gpu(ui, stats = &stats)
-	if !ok {
-		no_gpu(t, "render_gpu_large_images_match_cpu_and_stay_uploaded")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu, ok := gpu_matches_cpu(t, ui, tolerance = 3, stats = &stats)
+	if !ok do return
 	// A pixel of the second image (flat green at 80%, under nothing else).
 	testing.expect(t, gpu.pixels[60 * gpu.w + 190][1] > 150 && gpu.pixels[60 * gpu.w + 190][0] > 40, "the second large image is drawn")
 	testing.expect_value(t, stats.uploads, 3) // the two large images, and the small one in the atlas
@@ -744,7 +673,7 @@ render_gpu_large_images_match_cpu_and_stay_uploaded :: proc(t: ^testing.T) {
 	defer raster.destroy_canvas(&repeat)
 	testing.expect_value(t, again.uploads, 0)
 	testing.expect_value(t, again.bytes, 0)
-	worst, at = worst_diff(&gpu, &repeat)
+	worst, _ := max_diff(&gpu, &repeat)
 	testing.expect_value(t, worst, 0)
 }
 
@@ -764,17 +693,9 @@ render_gpu_deep_groups_take_memory_by_their_size :: proc(t: ^testing.T) {
 		d = sk.col(class = "n", children = ch)
 	}
 	sk.mount(ui, d)
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
 	stats: sk.Gpu_Stats
-	gpu, ok := sk.render_gpu(ui, stats = &stats)
-	if !ok {
-		no_gpu(t, "render_gpu_deep_groups_take_memory_by_their_size")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu, ok := gpu_matches_cpu(t, ui, tolerance = 3, stats = &stats)
+	if !ok do return
 	// A texture per depth (and a few idle ones), each a step or two of 128px,
 	// never the window's 5.7 MB.
 	testing.expectf(t, stats.layer_bytes > 0 && stats.layer_bytes < 16 * 1024 * 1024, "group textures take %d bytes", stats.layer_bytes)
@@ -815,16 +736,7 @@ render_gpu_group_textures_cover_their_content :: proc(t: ^testing.T) {
 		sk.col(id = "off"),
 		sk.col(id = "nest", children = {sk.col()}),
 	}))
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "render_gpu_group_textures_cover_their_content")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	worst, at := worst_diff(&cpu, &gpu)
-	testing.expectf(t, worst <= 4, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
+	gpu_matches_cpu(t, ui, tolerance = 4)
 }
 
 // A frame the window could not present (an outdated or lost surface) is not

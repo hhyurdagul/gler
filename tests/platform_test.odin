@@ -34,27 +34,6 @@ quarters_png :: proc() -> []byte {
 	return data
 }
 
-// Renders `ui` in session `s` and checks the frame against the CPU's.
-@(private = "file")
-expect_cpu_pixels :: proc(t: ^testing.T, ui: ^sk.UI, s: ^sk.Gpu_Session, what: string) -> bool {
-	gpu, ok := sk.render_gpu(ui, session = s)
-	if !ok do return false
-	defer raster.destroy_canvas(&gpu)
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	if gpu.w != cpu.w || gpu.h != cpu.h {
-		testing.expectf(t, false, "%s: %dx%d on the GPU, %dx%d on the CPU", what, gpu.w, gpu.h, cpu.w, cpu.h)
-		return true
-	}
-	worst, at := 0, 0
-	for p, k in cpu.pixels {
-		q := gpu.pixels[k]
-		for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst do worst, at = d, k
-	}
-	testing.expectf(t, worst <= 2, "%s: pixel (%d,%d) differs by %d: cpu %v, gpu %v", what, at % cpu.w, at / cpu.w, worst, cpu.pixels[at], gpu.pixels[at])
-	return true
-}
-
 @(test)
 platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 	ui := new_ui(LOSS_CSS, {240, 120})
@@ -68,27 +47,24 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 	box := sk.find(ui, "box")
 	s: sk.Gpu_Session
 	defer sk.end_gpu_session(&s)
-	if !expect_cpu_pixels(t, ui, &s, "first frame") {
-		no_gpu(t, "platform_gpu_device_lost_draws_again")
-		return
-	}
+	if _, ok := gpu_matches_cpu(t, ui, "first frame", s = &s); !ok do return
 
 	// Only the box changes, so a frame drawn over the one before draws only
 	// it: after the loss the new device has no frame, glyphs or image yet.
 	sk.set_class(ui, box, "on", true)
 	sk.lose_gpu_device(&s)
-	testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after the loss"), "no frame after the device was lost")
+	gpu_matches_cpu(t, ui, "frame after the loss", s = &s)
 	testing.expect_value(t, s.losses, 1)
 
 	// The new device goes on as the old one did: partial frames over it.
 	sk.set_class(ui, box, "on", false)
-	testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after that"), "no frame on the new device")
+	gpu_matches_cpu(t, ui, "frame after that", s = &s)
 	testing.expect_value(t, s.losses, 1)
 
 	// Lost again: started again again.
 	sk.set_class(ui, box, "on", true)
 	sk.lose_gpu_device(&s)
-	testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after the second loss"), "no frame after the second loss")
+	gpu_matches_cpu(t, ui, "frame after the second loss", s = &s)
 	testing.expect_value(t, s.losses, 2)
 
 	// Lost when the encoded frame is submitted: found there (the library
@@ -96,7 +72,7 @@ platform_gpu_device_lost_draws_again :: proc(t: ^testing.T) {
 	when sk.SKALD_WGPU_REPORTS_LOSS {
 		sk.set_class(ui, box, "on", false)
 		sk.lose_gpu_device(&s, at_submit = true)
-		testing.expect(t, expect_cpu_pixels(t, ui, &s, "frame after a loss at the submit"), "no frame after a loss at the submit")
+		gpu_matches_cpu(t, ui, "frame after a loss at the submit", s = &s)
 		testing.expect_value(t, s.losses, 3)
 	} else {
 		log.warn("platform_gpu_device_lost_draws_again: this wgpu-native aborts on a loss at submit (not the flake's); that case did NOT run")
@@ -128,5 +104,5 @@ gpu_atlas_shrinks_after_a_reset :: proc(t: ^testing.T) {
 	testing.expect(t, ok)
 	testing.expectf(t, s.gpu.atlas_texture.rows < big / 2, "after the reset the atlas keeps %d rows (it had %d)", s.gpu.atlas_texture.rows, big)
 	// And still draws what the CPU draws.
-	testing.expect(t, expect_cpu_pixels(t, ui, &s, "after the shrink"))
+	gpu_matches_cpu(t, ui, "after the shrink", s = &s)
 }

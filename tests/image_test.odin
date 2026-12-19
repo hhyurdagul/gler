@@ -99,22 +99,8 @@ image_gpu_matches_cpu :: proc(t: ^testing.T) {
 		sk.image("halves", id = "contain", class = "box"),
 		sk.image("halves", id = "cover", class = "box"),
 	}))
-	cpu := sk.render(ui)
-	defer raster.destroy_canvas(&cpu)
-	gpu, ok := sk.render_gpu(ui)
-	if !ok {
-		no_gpu(t, "image_gpu_matches_cpu")
-		return
-	}
-	defer raster.destroy_canvas(&gpu)
-	worst, spot := 0, 0
-	for p, k in cpu.pixels {
-		for ch in 0 ..< 4 {
-			if d := abs(int(p[ch]) - int(gpu.pixels[k][ch])); d > worst do worst, spot = d, k
-		}
-	}
 	// Filtering hardware weighs texels with 8-bit fractions: a level or two of drift.
-	testing.expectf(t, worst <= 3, "pixel (%d,%d) differs by %d: cpu %v, gpu %v", spot % cpu.w, spot / cpu.w, worst, cpu.pixels[spot], gpu.pixels[spot])
+	gpu_matches_cpu(t, ui, tolerance = 3)
 }
 
 // Scaling down a skinny image by a whole factor averages the pixels that are
