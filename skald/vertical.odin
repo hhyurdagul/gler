@@ -6,14 +6,15 @@ import "core:math"
 //
 // Layout: a box whose writing mode is vertical while its parent's is not
 // (an orthogonal root; the window root may be one) lays out its subtree on
-// its own, in logical coordinates: its subtree's physical style fields
-// (sizes, edges, insets, overflow) are swapped into logical ones (x the
-// inline axis, y the block axis), the usual passes run, and the styles are
-// swapped back and the rects mapped to physical ones. Its parent sees
-// physical sizes: a pre-pass at the width pass lays it out at an inline size
-// of its definite height, else the window's (CSS: orthogonal flows), and the
-// final pass runs at the height pass, at the box's final size. A vertical
-// box's descendants share its writing mode.
+// its own, in logical coordinates (x the inline axis, y the block axis):
+// the usual passes run with it as their root (`ui.vertical_inner`), reading
+// its subtree's styles in its writing mode's axes and sides (layout.odin:
+// lay_mode and the accessors after it; no style is changed), and the rects
+// are then mapped to physical ones. Its parent sees physical sizes: a
+// pre-pass at the width pass lays it out at an inline size of its definite
+// height, else the window's (CSS: orthogonal flows), and the final pass runs
+// at the height pass, at the box's final size. A vertical box's descendants
+// share its writing mode.
 //
 // Text: a text-bearing node in a vertical mode keeps its text geometry in
 // a logical frame (input_content swaps its content box), so lines, carets,
@@ -61,6 +62,7 @@ logical_sides :: proc(m: Writing_Mode) -> [4]int {
 	return {0, 1, 2, 3}
 }
 
+// Permutes physical sides `a` to the logical ones `sides` gives, or back.
 @(private)
 permute_sides :: proc(a: ^[4]$T, sides: [4]int, to_logical: bool) {
 	src := a^
@@ -71,46 +73,6 @@ permute_sides :: proc(a: ^[4]$T, sides: [4]int, to_logical: bool) {
 			a[sides[j]] = src[j]
 		}
 	}
-}
-
-// Swaps a style's layout fields between physical and logical (for mode
-// `m`); swap_subtree inverts its aspect ratio.
-@(private)
-swap_style :: proc(s: ^Style, m: Writing_Mode, to_logical: bool) {
-	sides := logical_sides(m)
-	s.width, s.height = s.height, s.width
-	s.min_width, s.min_height = s.min_height, s.min_width
-	s.max_width, s.max_height = s.max_height, s.max_width
-	permute_sides(&s.padding, sides, to_logical)
-	permute_sides(&s.margin, sides, to_logical)
-	permute_sides(&s.padding_pct, sides, to_logical)
-	permute_sides(&s.margin_pct, sides, to_logical)
-	permute_sides(&s.margin_auto, sides, to_logical)
-	permute_sides(&s.border_width, sides, to_logical)
-	permute_sides(&s.inset, sides, to_logical)
-	s.overflow[0], s.overflow[1] = s.overflow[1], s.overflow[0]
-}
-
-// Swaps node `i`'s subtree's styles. Aspect ratios invert to logical; the
-// physical ones are kept in `ratios` (in tree order) and put back as they
-// were, since inverting twice need not give the same float.
-@(private)
-swap_subtree :: proc(ui: ^UI, i: u32, m: Writing_Mode, to_logical: bool, ratios: ^[dynamic]f32, next: ^int) {
-	s := &ui.nodes[i].style
-	swap_style(s, m, to_logical)
-	sides := logical_sides(m)
-	permute_sides(&ui.nodes[i].edges.padding, sides, to_logical)
-	permute_sides(&ui.nodes[i].edges.margin, sides, to_logical)
-	if s.aspect_ratio > 0 {
-		if to_logical {
-			append(ratios, s.aspect_ratio)
-			s.aspect_ratio = 1 / s.aspect_ratio
-		} else {
-			s.aspect_ratio = ratios[next^]
-			next^ += 1
-		}
-	}
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do swap_subtree(ui, c, m, to_logical, ratios, next)
 }
 
 // A logical rect (relative to the orthogonal root's logical origin) in
@@ -237,20 +199,14 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	if !final do room, size, lo, hi, definite = inline_space(ui, r)
 	// Its own paddings and margins as its parent resolved them (percentages
 	// of the parent's width): measure resets the percentages.
-	pad, margin := ui.nodes[r].edges.padding, ui.nodes[r].edges.margin
-	sides := logical_sides(m)
-	permute_sides(&pad, sides, true)
-	permute_sides(&margin, sides, true)
-	ratios := make([dynamic]f32, context.temp_allocator)
-	next := 0
-	swap_subtree(ui, r, m, true, &ratios, &next)
+	edges := ui.nodes[r].edges
 	outer := ui.vertical_inner
 	ui.vertical_inner = r
 	measure(ui, r, 0)
 	n := &ui.nodes[r]
 	inline := p.h
 	if final {
-		n.edges = {pad, margin}
+		n.edges = edges
 	} else {
 		inline = size if definite else min(n.fit[0], max(n.content_fit[0], room)) // fit-content
 		inline = max(min(inline, hi), lo, edge_sum(ui, r).x)
@@ -265,7 +221,6 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	ui.vertical_inner = outer
 	n = &ui.nodes[r]
 	fit, content_fit := n.fit, n.content_fit
-	swap_subtree(ui, r, m, false, &ratios, &next)
 	if final {
 		map_subtree(ui, r, p, m, true)
 	} else {

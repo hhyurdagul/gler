@@ -1209,11 +1209,13 @@ control characters are not interpreted).
 Vertical writing (`vertical.odin`): a box in a vertical writing mode under
 a horizontal parent (an orthogonal root) lays out its subtree on its own.
 `measure` and `arrange` hand it to `measure_vertical`/`layout_vertical`,
-which swap the subtree's physical style fields (sizes, edges, insets,
-overflow, aspect ratio) into logical ones (x inline, y block), run the
-usual passes with the box as the layout root (`ui.vertical_inner`), swap
-them back (aspect ratios restored, not inverted twice) and map the rects to
-the window (`to_physical`). The width pass lays it out once, for its sizes,
+which run the usual passes in logical coordinates (x inline, y block) with
+the box as the layout root (`ui.vertical_inner`) and map the rects to the
+window (`to_physical`). Layout reads every style through accessors
+(`size_prop`, `edge_sum`, `margins`, `insets`, `overflow_along`,
+`aspect_of`, ...) that take the node and give its sizes, edges, insets,
+overflow and aspect ratio in the axes and sides of the writing mode it is
+laid out in (`lay_mode`): styles are never changed during layout. The width pass lays it out once, for its sizes,
 at its definite height, else fitting its containing block's definite
 height or the window's, within its min-/max-height (`inline_space`,
 `definite_height`); the height pass lays it out at its final box, keeping

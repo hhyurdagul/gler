@@ -471,32 +471,66 @@ edges_of :: #force_inline proc(p, b: [4]f32) -> [2]f32 {
 	return {p[1] + p[3] + b[1] + b[3], p[0] + p[2] + b[0] + b[2]}
 }
 
-// Node `i`'s padding plus border, horizontal and vertical.
+// Layout reads a style through the accessors below, in the axes of the
+// frame it lays the node out in (vertical.odin): axis 0 is the inline axis
+// and 1 the block axis, the sides are block-start, inline-end, block-end
+// and inline-start, in the order of the physical top, right, bottom and
+// left. Outside a vertical box laying out its subtree they are the
+// physical ones: x and y, top, right, bottom and left.
+
+// The writing mode node `i`'s style is read in (see above): horizontal-tb
+// unless a vertical box is laying out its subtree (`ui.vertical_inner`);
+// then the node's own, or, for a box laying out its subtree in another
+// mode than its parent's (an orthogonal root) read as its parent's item,
+// its parent's.
 @(private)
-edge_sum :: proc(ui: ^UI, i: u32) -> [2]f32 {
-	return edges_of(ui.nodes[i].edges.padding, ui.nodes[i].style.border_width)
+lay_mode :: #force_inline proc(ui: ^UI, i: u32) -> Writing_Mode {
+	if ui.vertical_inner == 0 do return .Horizontal_Tb
+	if i != ui.vertical_inner && is_ortho_root(ui, i) do return ui.nodes[ui.nodes[i].parent].style.writing_mode
+	return ui.nodes[i].style.writing_mode
 }
 
-// Node `i`'s padding plus border before its content along `axis` (left or
-// top).
+// The physical axis of node `i`'s logical `axis`.
+@(private)
+phys_axis :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> int {
+	return 1 - axis if is_vertical(lay_mode(ui, i)) else axis
+}
+
+// Node `i`'s physical top, right, bottom and left `a` as its logical sides
+// (block-start, inline-end, block-end, inline-start).
+@(private)
+lay_sides :: #force_inline proc(ui: ^UI, i: u32, a: [4]$T) -> [4]T {
+	m := lay_mode(ui, i)
+	if m == .Horizontal_Tb do return a
+	sides := logical_sides(m)
+	return {a[sides[0]], a[sides[1]], a[sides[2]], a[sides[3]]}
+}
+
+// Node `i`'s padding plus border, along both axes.
+@(private)
+edge_sum :: proc(ui: ^UI, i: u32) -> [2]f32 {
+	return edges_of(lay_sides(ui, i, ui.nodes[i].edges.padding), lay_sides(ui, i, ui.nodes[i].style.border_width))
+}
+
+// Node `i`'s padding plus border before its content along `axis`.
 @(private)
 edge_before :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
-	p, b := &ui.nodes[i].edges.padding, &ui.nodes[i].style.border_width
+	p, b := lay_sides(ui, i, ui.nodes[i].edges.padding), lay_sides(ui, i, ui.nodes[i].style.border_width)
 	return p[3] + b[3] if axis == 0 else p[0] + b[0]
 }
 
 // Node `i`'s borders before and after along `axis`.
 @(private)
 borders :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: f32) {
-	b := &ui.nodes[i].style.border_width
+	b := lay_sides(ui, i, ui.nodes[i].style.border_width)
 	if axis == 0 do return b[3], b[1]
 	return b[0], b[2]
 }
 
-// Node `i`'s margins before and after along `axis` (0 = x, 1 = y).
+// Node `i`'s margins before and after along `axis`.
 @(private)
 margins :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: f32) {
-	m := &ui.nodes[i].edges.margin
+	m := lay_sides(ui, i, ui.nodes[i].edges.margin)
 	if axis == 0 do return m[3], m[1]
 	return m[0], m[2]
 }
@@ -504,7 +538,7 @@ margins :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: f32) {
 // Whether node `i`'s margins before and after along `axis` are auto.
 @(private)
 margin_autos :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: bool) {
-	m := &ui.nodes[i].style.margin_auto
+	m := lay_sides(ui, i, ui.nodes[i].style.margin_auto)
 	if axis == 0 do return m[3], m[1]
 	return m[0], m[2]
 }
@@ -512,21 +546,22 @@ margin_autos :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: bool) {
 // Node `i`'s insets before and after along `axis`.
 @(private)
 insets :: proc(ui: ^UI, i: u32, axis: int) -> (before, after: Length) {
-	s := &ui.nodes[i].style
-	if axis == 0 do return s.inset[3], s.inset[1]
-	return s.inset[0], s.inset[2]
+	s := lay_sides(ui, i, ui.nodes[i].style.inset)
+	if axis == 0 do return s[3], s[1]
+	return s[0], s[2]
 }
 
 // Node `i`'s overflow along `axis`.
 @(private)
 overflow_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> Overflow {
-	return ui.nodes[i].style.overflow[axis]
+	return ui.nodes[i].style.overflow[phys_axis(ui, i, axis)]
 }
 
-// Node `i`'s aspect ratio (width / height; 0 = auto).
+// Node `i`'s aspect ratio: its inline size over its block size (0 = auto).
 @(private)
 aspect_of :: #force_inline proc(ui: ^UI, i: u32) -> f32 {
-	return ui.nodes[i].style.aspect_ratio
+	r := ui.nodes[i].style.aspect_ratio
+	return 1 / r if r > 0 && is_vertical(lay_mode(ui, i)) else r
 }
 
 // A width/height/min-/max-/flex-basis of node `i` resolved to a border-box
@@ -596,23 +631,24 @@ main_axis :: proc(s: ^Style) -> int {
 	return 0 if s.direction == .Row else 1
 }
 
-// Node `i`'s width or height, min- and max-width or -height along `axis`.
+// Node `i`'s size, minimum and maximum size along `axis` (width or height
+// and their min- and max-).
 @(private)
 size_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
 	s := &ui.nodes[i].style
-	return s.width if axis == 0 else s.height
+	return s.width if phys_axis(ui, i, axis) == 0 else s.height
 }
 
 @(private)
 min_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
 	s := &ui.nodes[i].style
-	return s.min_width if axis == 0 else s.min_height
+	return s.min_width if phys_axis(ui, i, axis) == 0 else s.min_height
 }
 
 @(private)
 max_prop :: proc(ui: ^UI, i: u32, axis: int) -> Length {
 	s := &ui.nodes[i].style
-	return s.max_width if axis == 0 else s.max_height
+	return s.max_width if phys_axis(ui, i, axis) == 0 else s.max_height
 }
 
 @(private)
