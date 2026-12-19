@@ -533,8 +533,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		}
 		// A virtual list is as tall as all its rows, built or not.
 		if ui.nodes[i].kind == .List && axis == 1 {
-			st := ui.lists[i]
-			content = f32(st.count) * st.row_height
+			content = list_content_length(ui, i)
 			min_content = content
 		}
 	} else {

@@ -37,7 +37,8 @@ Desc :: struct {
 	min, max:    f64,      // sliders: the range
 	step:        f64,      // sliders: values are min + a multiple of step; 0 = any value
 	count:       int,      // lists: how many rows
-	row_height:  f32,      // lists: every row's height in px
+	row_height:  f32,      // lists: every row's height in px (the estimate with .Variable)
+	list_options: List_Options, // lists: row recycling, variable row heights
 	action:      Action,
 	children:    []Desc,
 	ref:         ^Node, // `mount`, `add` and `insert_*` store the built node's handle here
@@ -261,9 +262,12 @@ separator :: proc(id := "", class := "", ref: ^Node = nil) -> Desc {
 // empty `row` announced with a Fill event (`ev.node`, `ev.index`); add its
 // content then. Style it as a scroll container (it is `overflow: auto`).
 // `clickable(list(...), msg)` makes the rows clickable. `label` names it
-// for assistive technology.
-list :: proc(count: int, row_height: f32, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
+// for assistive technology. `options`: `.Recycle` reuses the rows that leave
+// the view (content included) for the ones that enter it, `.Variable` sizes
+// rows by their content, `row_height` being the estimate until they are
+// measured (list.odin).
+list :: proc(count: int, row_height: f32, id := "", class := "", tooltip := "", label := "", labelled_by := "", options := List_Options{}, ref: ^Node = nil) -> Desc {
+	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height, list_options = options, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
 // An image: `src` names one given to `add_image`, else a PNG or JPEG file

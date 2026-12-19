@@ -86,8 +86,7 @@ ancestor_scroll :: proc(ui: ^UI, i: u32) -> [2]f32 {
 		// Inside a list row: what the rows' placement left out (list_row_shift).
 		if .List_Row in ui.nodes[a].flags {
 			l := ui.nodes[a].parent
-			st := ui.lists[l]
-			s[list_axis(ui, l)] += scroll_sign(ui, l)[list_axis(ui, l)] * f32(f64(st.first) * f64(st.row_height))
+			s[list_axis(ui, l)] += scroll_sign(ui, l)[list_axis(ui, l)] * f32(list_offset(&ui.lists[l], ui.lists[l].first))
 			break
 		}
 	}
@@ -202,8 +201,7 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent) {
 			// Exactly its rows' length along its block axis: rows past a
 			// lowered count still exist until realized away and must not
 			// stretch it.
-			st := ui.lists[i]
-			rows := f32(st.count) * st.row_height
+			rows := f32(list_offset(&ui.lists[i], ui.lists[i].count))
 			switch {
 			case list_axis(ui, i) == 1: far.y = pb.y + pad[0] + rows
 			case sign.x < 0:            near.x = pb.x + pb.w - pad[1] - rows
@@ -734,6 +732,8 @@ Smooth_Scroll :: struct {
 	node:     Node,
 	from, to: [2]f32,
 	start:    i64, // clock ms
+	row:      int,      // scroll_to_row on a variable list: 1 + the row, whose edge `to` follows as rows are measured; 0 = none
+	edge:     Row_Edge, // ...which of its edges
 }
 
 // Scrolls the scroll container `node` to `offset`: px from the start of its
@@ -813,6 +813,9 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			unordered_remove(&ui.smooth, k)
 			continue
 		}
+		// A row asked for in a variable list: its edge as the rows measured now put it.
+		st, is_list := &ui.lists[m.node.index]
+		if m.row > 0 && is_list do ui.smooth[k].to[list_axis(ui, m.node.index)] = list_edge_scroll(ui, m.node.index, st, m.row - 1, m.edge)
 		// The content may have shrunk since it started: stay within it.
 		for axis in 0 ..< 2 {
 			ui.smooth[k].to[axis] = clamp(m.to[axis], 0, n.scroll_max[axis])
@@ -825,7 +828,13 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 			n.scroll = next
 			scroll_moved(ui, m.node.index)
 		}
-		if t >= 1 do unordered_remove(&ui.smooth, k)
+		if t >= 1 {
+			if m.row > 0 && is_list {
+				st.goto_row, st.goto_edge, st.goto_at = m.row, m.edge, f64(n.scroll[list_axis(ui, m.node.index)])
+				mark_layout(ui, m.node.index) // the rows around it settle it
+			}
+			unordered_remove(&ui.smooth, k)
+		}
 	}
 }
 

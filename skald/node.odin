@@ -1029,7 +1029,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 		delete(ui.nodes[i].text, ui.allocator)
 		ui.nodes[i].text = format_value(ui, i, ui.allocator)
 	}
-	if desc.kind == .List do ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1), action = desc.action}
+	if desc.kind == .List {
+		ui.lists[i] = List_State{count = max(desc.count, 0), row_height = max(desc.row_height, 1), action = desc.action, options = desc.list_options}
+		list_sync(ui, &ui.lists[i])
+	}
 	link_child(ui, parent, i, before)
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
@@ -1176,7 +1179,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	// Side tables keyed by the node's index.
 	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
-	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
+	if ui.nodes[i].kind == .List do list_forget(ui, i)
 	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
 	delete(ui.nodes[i].id, ui.allocator)

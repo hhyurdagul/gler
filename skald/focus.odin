@@ -71,7 +71,10 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i == live(ui, ui.focused) do return
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
-	if old != 0 do ui.nodes[old].flags -= {.Focus, .Focus_Visible}
+	if old != 0 {
+		ui.nodes[old].flags -= {.Focus, .Focus_Visible}
+		list_blurred(ui, old)
+	}
 	end_preedit(ui)
 	ui.compose_field = {} // a composition still going on commits nowhere
 	clear_undo(ui)

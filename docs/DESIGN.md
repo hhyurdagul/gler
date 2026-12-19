@@ -635,8 +635,38 @@ been run.
   so a reply (and the next screenshot) shows filled rows; a row removed
   before the app filled it takes its Fill event along, unless the app is
   already handling the batch that announced it (the event stays in the
-  batch; `valid(ui, ev.node)` tells). Rows are fixed height; focus inside a
-  row that scrolls away is lost with the row.
+  batch; `valid(ui, ev.node)` tells). Rows are fixed height unless the list
+  has `.Variable` (below). A row that holds keyboard focus is *pinned*: it
+  stays (kept after the rows in view, or before them, in index order; the
+  snapshot says `pinned=N`) when it scrolls out of the range, until focus
+  leaves it (`list_blurred`), so typing in a field of a row is not lost by
+  scrolling away.
+  `list(..., options = {...})` / `set_list_options`:
+  `.Recycle` makes rows that leave the view the rows that enter it, content
+  included: the Fill event's row may already hold the previous row's
+  children (the app updates them in place: `set_text`, `set_class` ...; the
+  row has no children when it is new). The list holds as many rows as the
+  view needed at most (`span`), so leaving rows match entering ones; events
+  not handled yet for the content that went are dropped, and what the UI
+  held of it (a press, the text selection, an open dropdown, the tooltip)
+  lets go (`recycle_row`). Nothing is styled again for a row whose content
+  keeps its shape (on a 100,000-row list with a label and a button per row, 3
+  wheel steps of about 2 rows: cascades per step 7 -> 1). `.Variable` makes
+  rows as tall as their content; `row_height` is the estimate for rows not
+  measured yet. A row is measured when it has content (`list_content_length`,
+  from the layout's measure pass), its height kept in a Fenwick tree over
+  (measured - estimate) in the list's state, so a row's offset and the row at
+  an offset are O(log n) (`list_offset`, `row_find`); memory is 12 bytes per
+  row, only for lists that use it. The first row in view is the anchor: as
+  rows above it are measured, the scroll offset moves by the difference so
+  what the user looks at stays put. An empty (not yet filled) row holds its
+  estimate's place. `scroll_to_row` on a variable list keeps the row's edge at
+  the view's edge (`goto_row`) while the rows around it get filled and
+  measured, until the user scrolls; with `scroll-behavior: smooth` the glide
+  follows the row's edge as it is measured. `list_row_span` reads what is
+  known of a row's top and height. Keep the estimate at most the smallest
+  row: a larger one leaves the view short of rows until they are measured
+  (the layout runs again, and the next update builds more).
 - **Actions**: Odin has no closures, so a button stores an enum value
   (`typeid` + integer + name) and an integer payload (`data`: an index, say,
   for many nodes sharing one message; `ev.action.data`).

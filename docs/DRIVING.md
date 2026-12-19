@@ -426,7 +426,8 @@ among the rows that exist, so they change as the list scrolls; find a row
 by its content or index instead. To reach any row, `scroll #log 5000`
 (the row shows whole; the reply comes once the app filled the new rows),
 then select inside it (`click "#log .list-row:last-child button"`). The
-wheel and `pageup`/`pagedown` scroll it like any scroll container.
+wheel and `pageup`/`pagedown` scroll it like any scroll container. A row
+that holds focus is kept when it scrolls out (`tree` shows `pinned=N`).
 
 ### Spans and links
 

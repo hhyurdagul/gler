@@ -10,7 +10,7 @@ Event_Kind :: enum u8 {
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input
 	Close,  // the user closed a dialog (Escape), or a popover or menu (Escape, a press outside it, focus leaving it); `node` is it
-	Fill,   // a virtual list built row `index`: `node` is the empty row, add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
+	Fill,   // a virtual list built row `index`: `node` is the empty row (a recycling list's may hold the content of the row it took over: update it), add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
 	Focus,  // `node` took keyboard focus (a press, Tab, `focus`, assistive technology)
 	Blur,   // `node` lost keyboard focus (before the Focus event of the node that took it, if any)
 	Double_Click, // the left button pressed twice in a row at one place and released on `node` (after the second click's own events); `pos`, `mods`

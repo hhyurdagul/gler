@@ -699,8 +699,10 @@ in a row; in a menu it has a `4px 0` margin.
 A `list` is a scroll container (`overflow: auto` in the UA sheet; give it
 a height or `flex: 1`). Its children are `row.list-row` nodes Skald
 places at their index times the row height: their height is that row
-height, whatever `height` says; they stretch across (`align-items:
-center` inside by default). Style them freely otherwise (`#log .list-row
+height, whatever `height` says (a list made with the `.Variable` option
+sizes its rows by their content instead: `height` and padding count, the row
+height is only the estimate for rows not built yet); they stretch across
+(`align-items: center` inside by default). Style them freely otherwise (`#log .list-row
 { padding: 0 12px }`); `:first-child`/`:last-child` match the first and
 last rows that exist, not rows 0 and N-1.
 
