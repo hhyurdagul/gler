@@ -2,6 +2,7 @@ package skald
 
 import "base:runtime"
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import "core:unicode/utf8"
@@ -11,6 +12,7 @@ Reply :: struct {
 	ok:    bool,
 	body:  string, // JSON fields, each starting with ','
 	error: string,
+	extra: string, // a failure's JSON fields too (`check`'s issues), each starting with ','
 }
 
 // A command whose reply waits until the app has handled the events it caused.
@@ -119,6 +121,7 @@ format_reply :: proc(reply: Reply) -> string {
 	} else {
 		strings.write_string(&b, `{"ok":false,"error":`)
 		write_json_string(&b, reply.error)
+		strings.write_string(&b, reply.extra)
 		strings.write_byte(&b, '}')
 	}
 	return strings.to_string(b)
@@ -206,6 +209,28 @@ write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
 			write_json_string(b, n.action)
 		}
 		strings.write_byte(b, '}')
+	}
+	strings.write_byte(b, ']')
+}
+
+// `[{"rule","node","selector","message","rect"}...]`: `rule` is the problem
+// (ISSUE_NAMES), `node` the node's tree line, `selector` its key (what
+// `click` and `expect` take), `rect` its box [x, y, w, h] in the window.
+@(private)
+write_issues :: proc(b: ^strings.Builder, ui: ^UI, issues: []Issue) {
+	strings.write_byte(b, '[')
+	for it, k in issues {
+		if k > 0 do strings.write_byte(b, ',')
+		strings.write_string(b, `{"rule":`)
+		write_json_string(b, ISSUE_NAMES[it.kind])
+		strings.write_string(b, `,"node":`)
+		write_json_string(b, node_line(ui, it.node.index))
+		strings.write_string(b, `,"selector":`)
+		write_json_string(b, node_key(ui, it.node.index))
+		strings.write_string(b, `,"message":`)
+		write_json_string(b, it.message)
+		r := ui.nodes[it.node.index].rect
+		fmt.sbprintf(b, `,"rect":[%v,%v,%v,%v]}`, math.round(r.x), math.round(r.y), math.round(r.w), math.round(r.h))
 	}
 	strings.write_byte(b, ']')
 }

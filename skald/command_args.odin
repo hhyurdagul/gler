@@ -90,20 +90,43 @@ first_word_end :: proc(line: string) -> int {
 	return i
 }
 
+// The first node SEL matches, if any: `found` is false when nothing does
+// (not an error); `err` is a bad selector or key.
+@(private)
+find_match :: proc(ui: ^UI, selector: string) -> (node: Node, found: bool, err: string) {
+	if selector == "" do return {}, false, "missing selector"
+	if is_key_path(selector) {
+		i, kerr := resolve_key(ui, selector)
+		if kerr != "" do return {}, false, kerr
+		return handle(ui, i), true, ""
+	}
+	nodes, serr := select(ui, selector, 1, context.temp_allocator)
+	if serr != "" do return {}, false, serr
+	if len(nodes) == 0 do return {}, false, ""
+	return nodes[0], true, ""
+}
+
 // The first node SEL matches. SEL is a CSS selector or a node key as `tree`,
 // diffs and labeled screenshots show it (`#list/row[2]`, `window`).
 @(private)
 first_match :: proc(ui: ^UI, selector: string) -> (Node, string) {
-	if selector == "" do return {}, "missing selector"
-	if is_key_path(selector) {
-		i, err := resolve_key(ui, selector)
-		if err != "" do return {}, err
-		return handle(ui, i), ""
-	}
-	nodes, err := select(ui, selector, 1, context.temp_allocator)
+	node, found, err := find_match(ui, selector)
 	if err != "" do return {}, err
-	if len(nodes) == 0 do return {}, fmt.tprintf("no node matches '%s'", selector)
-	return nodes[0], ""
+	if !found do return {}, fmt.tprintf("no node matches '%s'", selector)
+	return node, ""
+}
+
+// How many nodes SEL matches (a key names one, or none when it resolves to
+// nothing).
+@(private)
+count_matches :: proc(ui: ^UI, selector: string) -> (int, string) {
+	if selector == "" do return 0, "missing selector"
+	if is_key_path(selector) {
+		_, err := resolve_key(ui, selector)
+		return 0 if err != "" else 1, ""
+	}
+	nodes, err := select(ui, selector, 0, context.temp_allocator)
+	return len(nodes), err
 }
 
 // SEL's matches, or nil (meaning every node) for an empty selector.
@@ -150,4 +173,72 @@ absolute :: proc(path: string) -> string {
 	cwd := sys_cwd()
 	if cwd == "" do return path
 	return strings.concatenate({cwd, "/", path}, context.temp_allocator)
+}
+
+// The byte offset of character (rune) `k` of `text`; `k` counts from 0 up to
+// the number of characters (the end).
+@(private)
+byte_of_rune :: proc(text: string, k: int) -> int {
+	n := 0
+	for _, at in text {
+		if n == k do return at
+		n += 1
+	}
+	return len(text)
+}
+
+// A state's name as `expect --state` takes it: SNAP_STATE_NAMES' (`focus`,
+// `read-only`), also `focused` and `hovered`.
+@(private)
+parse_state :: proc(name: string) -> (Snap_State, bool) {
+	for n, s in SNAP_STATE_NAMES do if n == name do return s, true
+	switch name {
+	case "focused": return .Focus, true
+	case "hovered": return .Hover, true
+	case "readonly": return .Read_Only, true
+	}
+	return {}, false
+}
+
+@(private)
+states_text :: proc(states: Snap_States) -> string {
+	if states == {} do return "none"
+	b := strings.builder_make(context.temp_allocator)
+	for s in states {
+		if strings.builder_len(b) > 0 do strings.write_string(&b, ", ")
+		strings.write_string(&b, SNAP_STATE_NAMES[s])
+	}
+	return strings.to_string(b)
+}
+
+// The selection a read reports: the focused input's (a caret is an empty
+// selection), else the selected text node's; `from` is where it started
+// (the anchor) and `to` where it ends (the caret), in characters as `tree`
+// counts them. A password field's text is its mask.
+@(private)
+Selection_Read :: struct {
+	node:     u32, // 0: nothing is selected
+	from, to: int,
+	text:     string,
+}
+
+@(private)
+read_selection :: proc(ui: ^UI) -> (sel: Selection_Read) {
+	i := focused_input(ui)
+	value: string
+	switch {
+	case i != 0:
+		value = masked(ui, ui.nodes[i].text) if field_opts(ui, i).password else ui.nodes[i].text
+	case live(ui, ui.selected) != 0 && ui.nodes[live(ui, ui.selected)].caret != ui.nodes[live(ui, ui.selected)].anchor:
+		i = live(ui, ui.selected)
+		value = content_text(ui, i)
+	case:
+		return
+	}
+	at :: proc(ui: ^UI, i: u32, value: string, offset: i32) -> int {
+		o := shown_offset(ui, i, int(offset)) if is_field(ui.nodes[i].kind) else int(offset)
+		return min(o, len(value))
+	}
+	a, c := at(ui, i, value, ui.nodes[i].anchor), at(ui, i, value, ui.nodes[i].caret)
+	return Selection_Read{node = i, from = strings.rune_count(value[:a]), to = strings.rune_count(value[:c]), text = value[min(a, c):max(a, c)]}
 }

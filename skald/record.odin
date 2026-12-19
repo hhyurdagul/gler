@@ -8,9 +8,16 @@ import "core:strings"
 // Recording: what a person does in the window, and the input commands an
 // agent sends, written as a commands file that `APP run FILE` replays.
 // Buttons and inputs are recorded by key (`click #save`), so a replay
-// survives layout changes; other clicks and drags by position. Typed text
-// becomes `type`, other keys `key`; consecutive ones merge into one line, as
-// do wheel steps at one point and window resizes.
+// survives layout changes; other clicks and drags by position. Where the
+// recording can tell what a person meant it writes that instead of the raw
+// input: text typed into an empty input clicked on is `fill #name "Ana"`, an
+// option chosen from a dropdown, radio group or tabs is `choose #size Large`,
+// a slider moved by the pointer is `slide #vol 40`, a text range selected by
+// dragging in an input or text is `select #note 3 9`, a paste puts its text
+// on the clipboard first (`clipboard set "..."`, unless a copy or an earlier
+// set made it the same) and files dropped on the window are `drop`. Typed
+// text otherwise becomes `type`, other keys `key`; consecutive ones merge
+// into one line, as do wheel steps at one point and window resizes.
 
 @(private)
 Recording :: struct {
@@ -30,11 +37,22 @@ Recording :: struct {
 	press_at: [2]f32,
 	press_key: string, // key of the button or input pressed, "" for anything else
 	press_clicks: int,
+	press_empty: bool, // the press is on an empty input that can be typed in
 	press_mods: Mods,
 	dragged:  bool,
 	click:    string, // the click being merged (Click): its target (a quoted key, or "X Y"), owned
 	clicks:   int,    // ...presses in a row so far
 	click_mods: Mods,
+	click_fill: bool, // the click (Click) was on an empty input: typing next makes `fill`
+	fill:     string, // the input's quoted key while typed text is the value of a `fill` (Typed), owned
+	// What the press now down may be written as instead of raw input (owned
+	// strings, "" for none): a `choose`, the slider's key, the input or text
+	// whose selection a drag makes.
+	press_choose: string,
+	press_choose_target: string, // a dropdown's quoted key: its opening click (Click) is dropped for `choose`
+	press_slider: string,
+	press_select: Node,
+	clip_known: string, // what the clipboard holds as a replay would have it (owned)
 }
 
 @(private)
@@ -90,6 +108,11 @@ stop_recording :: proc(ui: ^UI) -> (path: string, commands: int, err: string) {
 	delete(r.path, ui.allocator)
 	delete(r.press_key, ui.allocator)
 	delete(r.click, ui.allocator)
+	delete(r.fill, ui.allocator)
+	delete(r.press_choose, ui.allocator)
+	delete(r.press_choose_target, ui.allocator)
+	delete(r.press_slider, ui.allocator)
+	delete(r.clip_known, ui.allocator)
 	strings.builder_destroy(&r.typed)
 	strings.builder_destroy(&r.keys)
 	free(r, ui.allocator)
@@ -128,7 +151,13 @@ record_flush :: proc(ui: ^UI) {
 	switch r.merging {
 	case .None:
 	case .Typed:
-		write_record_line(r, fmt.tprintf("type %s", quote_arg(strings.to_string(r.typed))))
+		if r.fill != "" {
+			write_record_line(r, fmt.tprintf("fill %s %s", r.fill, quote_arg(strings.to_string(r.typed))))
+			delete(r.fill, r.allocator)
+			r.fill = ""
+		} else {
+			write_record_line(r, fmt.tprintf("type %s", quote_arg(strings.to_string(r.typed))))
+		}
 		strings.builder_reset(&r.typed)
 	case .Keys:
 		write_record_line(r, fmt.tprintf("key%s", strings.to_string(r.keys)))
@@ -168,7 +197,7 @@ record_merge :: proc(ui: ^UI, kind: Record_Merge) {
 @(private)
 recorded_command :: proc(cmd: string) -> bool {
 	switch cmd {
-	case "click", "drag", "drop", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "size", "popover":
+	case "click", "drag", "drop", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "select", "wheel", "scroll", "size", "popover":
 		return true
 	}
 	return false
@@ -213,9 +242,13 @@ record_press :: proc(ui: ^UI, pos: [2]f32, clicks: int, mods: Mods) {
 		r.pressing, r.press_at, r.dragged = true, pos, false
 		r.press_clicks, r.press_mods = clicks, mods
 		delete(r.press_key, ui.allocator)
-		r.press_key = ""
+		delete(r.press_choose, ui.allocator)
+		delete(r.press_choose_target, ui.allocator)
+		delete(r.press_slider, ui.allocator)
+		r.press_key, r.press_choose, r.press_choose_target, r.press_slider, r.press_select = "", "", "", "", {}
 		_, _, _, on_bar := scrollbar_at(ui, pos)
 		if hit := hit_test(ui, pos); hit != 0 && !on_bar {
+			record_meaning(ui, r, hit)
 			// A control, or the clickable box the press is in, is recorded by
 			// its key (`click KEY` replays at its center) when that does the
 			// same: the press was at the center, or where it was does not
@@ -227,11 +260,56 @@ record_press :: proc(ui: ^UI, pos: [2]f32, clicks: int, mods: Mods) {
 				center, shown := aim_point(ui, target)
 				at_center := shown && abs(center.x - pos.x) <= 0.5 && abs(center.y - pos.y) <= 0.5
 				k := ui.nodes[target].kind
-				anywhere := k != .Slider && !is_field(k) && shown && actionable(ui, hit_test(ui, center)) == actionable(ui, hit) && is_ancestor_or_self(ui, target, hit_test(ui, center))
+				// Where in an empty input does not matter either: the caret is at 0.
+				anywhere := k != .Slider && (!is_field(k) || ui.nodes[target].text == "") && shown && actionable(ui, hit_test(ui, center)) == actionable(ui, hit) && is_ancestor_or_self(ui, target, hit_test(ui, center))
 				if at_center || anywhere do r.press_key = strings.clone(node_key(ui, target), ui.allocator)
+				r.press_empty = is_field(k) && !field_opts(ui, target).password && ui.nodes[target].text == "" && is_editable(ui, target)
 			}
 		}
 	}
+}
+
+// What the press on `hit` may be recorded as instead of raw input (see the
+// top of the file), noted in `r` for its release.
+@(private)
+record_meaning :: proc(ui: ^UI, r: ^Recording, hit: u32) {
+	kind := ui.nodes[hit].kind
+	owned :: proc(ui: ^UI, s: string) -> string {return strings.clone(s, ui.allocator)}
+	switch {
+	case kind == .Slider && focusable(ui, hit):
+		r.press_slider = owned(ui, node_key(ui, hit))
+	case kind == .Option:
+		// An option of an open dropdown's popup: choose it by its text.
+		popup := ui.nodes[hit].parent
+		dd := ui.nodes[popup].parent if popup != 0 else 0
+		if dd == 0 || ui.nodes[dd].kind != .Dropdown || dd != live(ui, ui.open_dropdown) || .Popup not_in ui.nodes[popup].flags do return
+		k := 0
+		for c := ui.nodes[popup].first_child; c != hit; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do k += 1
+		if !recordable_option(ui, dd, k) do return
+		r.press_choose = owned(ui, fmt.tprintf("choose %s %s", quote_arg(node_key(ui, dd)), quote_arg(node_ext(ui, dd).options[k])))
+		r.press_choose_target = owned(ui, quote_arg(node_key(ui, dd)))
+	case kind == .Radio || kind == .Tab:
+		g := choice_group(ui, hit)
+		if g == 0 || .Disabled in ui.nodes[g].flags || !focusable(ui, hit) do return
+		k := item_index(ui, hit)
+		if !recordable_option(ui, g, k) do return
+		r.press_choose = owned(ui, fmt.tprintf("choose %s %s", quote_arg(node_key(ui, g)), quote_arg(node_ext(ui, g).options[k])))
+	case:
+		// A drag in an input or selectable text selects a range.
+		owner := hit if is_field(kind) else text_owner(ui, hit)
+		if owner == 0 || !(is_field(ui.nodes[owner].kind) && focusable(ui, owner) && !field_opts(ui, owner).password || selectable(ui, owner)) do return
+		r.press_select = handle(ui, owner)
+	}
+}
+
+// Option `k` of dropdown or group `g` is what `choose` finds by its text
+// (the first option with that text).
+@(private)
+recordable_option :: proc(ui: ^UI, g: u32, k: int) -> bool {
+	options := node_ext(ui, g).options
+	if k < 0 || k >= len(options) do return false
+	found, _ := option_index(ui, g, options[k])
+	return found == k
 }
 
 @(private)
@@ -253,6 +331,7 @@ record_release :: proc(ui: ^UI, pos: [2]f32) {
 		r.pressing = false
 		top := record_top(ui)
 		p := [2]f32{math.round(r.press_at.x), math.round(r.press_at.y - top)}
+		if record_meant(ui, r, pos) do return
 		if r.dragged {
 			record_line(ui, fmt.tprintf("down %v %v", p.x, p.y))
 			record_line(ui, fmt.tprintf("up %v %v", math.round(pos.x), math.round(pos.y - top)))
@@ -269,7 +348,46 @@ record_release :: proc(ui: ^UI, pos: [2]f32) {
 		r.merging = .Click
 		r.click = strings.clone(target, r.allocator)
 		r.clicks, r.click_mods = 1, r.press_mods
+		r.click_fill = r.press_empty && r.press_key != "" && r.press_clicks == 1 && r.press_mods == {}
 	}
+}
+
+// Writes the release of the press now ending as what it meant (record_meaning)
+// when that does what the raw input did: returns true when it did.
+@(private)
+record_meant :: proc(ui: ^UI, r: ^Recording, pos: [2]f32) -> bool {
+	switch {
+	case r.press_slider != "":
+		node, found, _ := find_match(ui, r.press_slider)
+		if !found do return false
+		record_flush(ui)
+		write_record_line(r, fmt.tprintf("slide %s %v", quote_arg(r.press_slider), node_ext(ui, node.index).value))
+		return true
+	case r.press_choose != "":
+		// Released where it was pressed, once: a click that chooses.
+		if r.press_clicks != 1 || r.press_mods != {} || r.dragged || hit_test(ui, pos) != hit_test(ui, r.press_at) do return false
+		// The click that opened the dropdown is part of the choosing.
+		if r.merging == .Click && r.clicks == 1 && r.click_mods == {} && r.press_choose_target != "" && r.click == r.press_choose_target {
+			delete(r.click, r.allocator)
+			r.click, r.merging = "", .None
+		}
+		record_flush(ui)
+		write_record_line(r, r.press_choose)
+		return true
+	case r.dragged && live(ui, r.press_select) != 0:
+		// A release away from the press moves the pointer first (pointer_up
+		// does that next): the selection ends where it did.
+		pointer_move(ui, pos)
+		i := live(ui, r.press_select)
+		if i == 0 do return false
+		if ui.nodes[i].caret == ui.nodes[i].anchor do return false
+		text := ui.nodes[i].text if is_field(ui.nodes[i].kind) else content_text(ui, i)
+		a, c := min(int(ui.nodes[i].anchor), len(text)), min(int(ui.nodes[i].caret), len(text))
+		record_flush(ui)
+		write_record_line(r, fmt.tprintf("select %s %d %d", quote_arg(node_key(ui, i)), strings.rune_count(text[:a]), strings.rune_count(text[:c])))
+		return true
+	}
+	return false
 }
 
 // A press of a button other than the left one, recorded as a click of it
@@ -350,6 +468,11 @@ record_text :: proc(ui: ^UI, text: string) {
 	when SKALD_TOOLING {
 		r := live_recording(ui)
 		if r == nil || text == "" do return
+		// The first typing into an empty input just clicked on: the click and
+		// the text are one `fill`.
+		if r.merging == .Click && r.click_fill && r.clicks == 1 && r.click_mods == {} {
+			r.fill, r.click, r.merging = r.click, "", .Typed
+		}
 		record_merge(ui, .Typed)
 		strings.write_string(&r.typed, text)
 	}
@@ -379,4 +502,70 @@ quote_arg :: proc(s: string) -> string {
 	}
 	strings.write_byte(&b, '"')
 	return strings.to_string(b)
+}
+
+// A paste (Ctrl+V into an input, the key already recorded): a replay has the
+// clipboard its own copies and `clipboard set`s left, so the text pasted is
+// put there first unless the replay has it already.
+@(private)
+record_paste :: proc(ui: ^UI, text: string) {
+	when SKALD_TOOLING {
+		r := live_recording(ui)
+		if r == nil || text == "" || text == r.clip_known do return
+		// The key line in progress ends with the paste's key: it comes after.
+		last: string
+		if r.merging == .Keys {
+			keys := strings.to_string(r.keys)
+			if at := strings.last_index_byte(keys, ' '); at >= 0 {
+				last = strings.clone(keys[at:], context.temp_allocator)
+				resize(&r.keys.buf, at)
+				if at == 0 do r.merging = .None
+			}
+		}
+		record_flush(ui)
+		write_record_line(r, fmt.tprintf("clipboard set %s", quote_arg(text)))
+		if last != "" {
+			r.merging = .Keys
+			strings.write_string(&r.keys, last)
+		}
+	}
+}
+
+// What a copy or `clipboard set` put on the clipboard: a replay does the
+// same, so a paste of it needs no `clipboard set`.
+@(private)
+record_clipboard :: proc(ui: ^UI, text: string) {
+	when SKALD_TOOLING {
+		r := ui.recording
+		if r == nil do return
+		next := strings.clone(text, r.allocator) // `text` may be r.clip_known
+		delete(r.clip_known, r.allocator)
+		r.clip_known = next
+	}
+}
+
+// Files dropped on the window at `pos`: a `drop` on the node that gets them
+// when the center of that node leads to it, else at the point.
+@(private)
+record_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File) {
+	when SKALD_TOOLING {
+		if live_recording(ui) == nil || len(files) == 0 do return
+		update(ui)
+		hit := hit_test(ui, pos)
+		target := event_target(ui, hit) if hit != 0 else ui.root
+		if in_titlebar(ui, target) do target = ui.root
+		b := strings.builder_make(context.temp_allocator)
+		strings.write_string(&b, "drop ")
+		center, shown := aim_point(ui, target)
+		if ch := hit_test(ui, center); shown && ch != 0 && event_target(ui, ch) == target && !in_titlebar(ui, ch) {
+			strings.write_string(&b, quote_arg(node_key(ui, target)))
+		} else {
+			fmt.sbprintf(&b, "%v %v", math.round(pos.x), math.round(pos.y - record_top(ui)))
+		}
+		for f in files {
+			strings.write_byte(&b, ' ')
+			strings.write_string(&b, quote_arg(f.name))
+		}
+		record_line(ui, strings.to_string(b))
+	}
 }

@@ -1235,3 +1235,184 @@ fill #ro x
 	testing.expect_value(t, sk.slider_value(ui, sk.find(ui, "vol")), 100)
 	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")
 }
+
+// Sends `requests` over the control socket to an app built by `build` and
+// returns the replies (temp allocated); the app quits after the last.
+@(private = "file")
+ask :: proc(name: string, build: proc(ui: ^sk.UI), requests: []string) -> []string {
+	path := fmt.tprintf("/tmp/skald-test-%d-%s.sock", posix.getpid(), name)
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
+	defer sk.destroy(ui)
+	build(ui)
+	all := make([dynamic]string, context.temp_allocator)
+	append(&all, ..requests)
+	append(&all, "quit")
+	client := Socket_Client{path = path, requests = all[:], replies = make([dynamic]string, runtime.heap_allocator())}
+	defer {
+		for r in client.replies do delete(r, runtime.heap_allocator())
+		delete(client.replies)
+	}
+	th := thread.create_and_start_with_poly_data(&client, run_client)
+	for sk.wait(ui) do _ = sk.poll(ui)
+	thread.join(th)
+	thread.destroy(th)
+	out := make([]string, len(client.replies), context.temp_allocator)
+	for r, k in client.replies do out[k] = strings.clone(r, context.temp_allocator)
+	return out
+}
+
+@(private = "file")
+agent_ui :: proc(ui: ^sk.UI) {
+	sk.add_stylesheet(ui, "app.css", `#root { flex: 1; align-items: flex-start; gap: 6px; padding: 8px } #tiny { width: 10px; height: 10px; padding: 0; flex-shrink: 0 } #in { width: 160px }`)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.button("", Msg.Inc, id = "tiny"),
+		sk.button("Off", Msg.Dec, id = "off", disabled = true),
+		sk.text("one", class = "item"),
+		sk.text("two", class = "item"),
+		sk.text("three", class = "item"),
+		sk.input("héllo wörld", id = "in"),
+		sk.text("some text here", id = "para"),
+	}))
+}
+
+// `check` fails with the text for humans and lists the problems as data:
+// the rule, the node and its selector, the message and the box.
+@(test)
+check_failure_carries_structured_issues :: proc(t: ^testing.T) {
+	r := ask("issues", agent_ui, {"check #tiny", "check #off"})
+	testing.expect_value(t, len(r), 3)
+	if len(r) != 3 do return
+	value, err := json.parse_string(r[0], allocator = context.temp_allocator)
+	testing.expect_value(t, err, json.Error.None)
+	obj, _ := value.(json.Object)
+	testing.expect_value(t, obj["ok"].(json.Boolean) or_else true, false)
+	testing.expect(t, strings.contains(obj["error"].(json.String) or_else "", "1 usability problem:\n  small-target: #tiny is 10x10"), r[0])
+	issues, _ := obj["issues"].(json.Array)
+	testing.expect_value(t, len(issues), 1)
+	if len(issues) != 1 do return
+	issue, _ := issues[0].(json.Object)
+	testing.expect_value(t, issue["rule"].(json.String) or_else "", "small-target")
+	testing.expect_value(t, issue["selector"].(json.String) or_else "", "#tiny")
+	testing.expect(t, strings.has_prefix(issue["node"].(json.String) or_else "", "button #tiny"), r[0])
+	testing.expect_value(t, issue["message"].(json.String) or_else "", "#tiny is 10x10, smaller than 24x24")
+	rect, _ := issue["rect"].(json.Array)
+	testing.expect_value(t, len(rect), 4)
+	if len(rect) == 4 do testing.expect_value(t, rect[2].(json.Float) or_else 0, 10)
+	// A disabled control is exempt: no problems, an empty list.
+	testing.expect(t, strings.contains(r[1], `"issues":[]`), r[1])
+}
+
+// `expect` takes --not, --count and --state, and says what was found.
+@(test)
+expect_flags_assert_counts_states_and_negations :: proc(t: ^testing.T) {
+	requests := []string {
+		"expect --count 3 .item",          // 0 ok
+		"expect --count 2 .item",          // 1
+		"expect --not --count 2 .item",    // 2 ok
+		"expect --not --count 3 .item",    // 3
+		"expect --count 0 #missing",       // 4 ok
+		"expect --not #missing",           // 5 ok
+		"expect --not #off",               // 6
+		"expect --state disabled #off",    // 7 ok
+		"expect --state focused #off",     // 8
+		"expect --not --state focused #off", // 9 ok
+		"expect --not --state disabled #off", // 10
+		"focus #in",                       // 11
+		"expect --state focused #in",      // 12 ok
+		"expect --state focus #in \"héllo wörld\"", // 13 ok
+		"expect --state focus #in nope",   // 14
+		"expect --not #in nope",           // 15 ok
+		"expect --not #in \"héllo wörld\"", // 16
+		"expect --state bogus #in",        // 17
+		"expect --count 1 #in x",          // 18
+		"expect --count",                  // 19
+		"expect --state hover #tiny",      // 20
+		"expect #missing",                 // 21
+	}
+	r := ask("expect", agent_ui, requests)
+	testing.expect_value(t, len(r), len(requests) + 1)
+	if len(r) != len(requests) + 1 do return
+	ok :: proc(t: ^testing.T, reply: string, request: string) {
+		testing.expectf(t, strings.has_prefix(reply, `{"ok":true`), "%s: %s", request, reply)
+	}
+	failed_with :: proc(t: ^testing.T, reply: string, request: string, error: string) {
+		testing.expect_value(t, reply, fmt.tprintf(`{{"ok":false,"error":%q}}`, error))
+	}
+	for k in ([]int{0, 2, 4, 5, 7, 9, 11, 12, 13, 15}) do ok(t, r[k], requests[k])
+	failed_with(t, r[1], requests[1], "'.item' matches 3 nodes, expected 2")
+	failed_with(t, r[3], requests[3], "'.item' matches 3 nodes, expected anything else")
+	failed_with(t, r[6], requests[6], "#off matches '#off', expected no match")
+	failed_with(t, r[8], requests[8], "#off is not focus (states: disabled)")
+	failed_with(t, r[10], requests[10], "expected not: #off is disabled")
+	failed_with(t, r[14], requests[14], `#in shows "héllo wörld", expected "nope"`)
+	failed_with(t, r[16], requests[16], `expected not: #in shows "héllo wörld"`)
+	testing.expect(t, strings.contains(r[17], "unknown state 'bogus'"), r[17])
+	testing.expect(t, strings.contains(r[18], "--count takes the selector alone"), r[18])
+	testing.expect(t, strings.contains(r[19], "--count takes a number"), r[19])
+	failed_with(t, r[20], requests[20], "#tiny is not hover (states: none)")
+	failed_with(t, r[21], requests[21], "no node matches '#missing'")
+}
+
+// `select` takes characters (not bytes) of an input or of selectable text;
+// `selection` reads what is selected back; copying takes the selected text.
+@(test)
+select_and_selection_work_in_characters :: proc(t: ^testing.T) {
+	requests := []string {
+		"selection",                // 0: nothing yet
+		"select #in 1 3",           // 1: "él"
+		"selection",                // 2
+		"key primary+c",            // 3
+		"clipboard",                // 4
+		"select #in",               // 5: a bare SEL selects all
+		"selection",                // 6
+		"select #para 5 9",         // 7
+		"selection",                // 8
+		"select #in 3 99",          // 9: out of range
+		"select #tiny",             // 10: no text
+		"select #in 4 2",           // 11: backwards
+		"selection",                // 12
+	}
+	r := ask("select", agent_ui, requests)
+	testing.expect_value(t, len(r), len(requests) + 1)
+	if len(r) != len(requests) + 1 do return
+	testing.expect(t, strings.contains(r[0], `"selection":null`), r[0])
+	testing.expect(t, strings.contains(r[1], `"result":"selected"`), r[1])
+	testing.expect(t, strings.contains(r[2], `"selection":{"node":"#in","from":1,"to":3,"text":"él"}`), r[2])
+	testing.expect(t, strings.contains(r[4], `"clipboard":"él"`), r[4])
+	testing.expect(t, strings.contains(r[6], `"from":0,"to":11,"text":"héllo wörld"`), r[6])
+	testing.expect(t, strings.contains(r[8], `"selection":{"node":"#para","from":5,"to":9,"text":"text"}`), r[8])
+	testing.expect(t, strings.contains(r[9], "#in has 11 characters: FROM and TO go from 0 to 11"), r[9])
+	testing.expect(t, strings.contains(r[10], "no selectable text"), r[10])
+	testing.expect(t, strings.contains(r[12], `"selection":{"node":"#in","from":4,"to":2,"text":"ll"}`), r[12])
+}
+
+// `explain --json` gives the same facts as the text, as data.
+@(test)
+explain_json_lists_rules_declarations_and_box :: proc(t: ^testing.T) {
+	r := ask("explainjson", agent_ui, {"explain --json #in", "explain --json #missing"})
+	testing.expect_value(t, len(r), 3)
+	if len(r) != 3 do return
+	value, err := json.parse_string(r[0], allocator = context.temp_allocator)
+	testing.expect_value(t, err, json.Error.None)
+	obj, _ := value.(json.Object)
+	ex, _ := obj["explain"].(json.Object)
+	testing.expect(t, strings.has_prefix(ex["node"].(json.String) or_else "", "input #in"), r[0])
+	has_rule := false
+	for rule in ex["rules"].(json.Array) or_else nil {
+		o, _ := rule.(json.Object)
+		if (o["selector"].(json.String) or_else "") == "#in" && (o["sheet"].(json.String) or_else "") == "app.css" do has_rule = true
+	}
+	testing.expect(t, has_rule, r[0])
+	width := false
+	for d in ex["declarations"].(json.Array) or_else nil {
+		o, _ := d.(json.Object)
+		if (o["name"].(json.String) or_else "") == "width" && (o["value"].(json.String) or_else "") == "160px" && !(o["important"].(json.Boolean) or_else true) do width = true
+	}
+	testing.expect(t, width, r[0])
+	box, _ := ex["box"].(json.Object)
+	content, _ := box["content"].(json.Array)
+	testing.expect_value(t, len(content), 2)
+	computed, _ := ex["computed"].(json.Object)
+	testing.expect(t, "color" in computed && "font_size" in computed, r[0])
+	testing.expect_value(t, r[1], `{"ok":false,"error":"no node matches '#missing'"}`)
+}

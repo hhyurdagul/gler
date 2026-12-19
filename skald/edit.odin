@@ -469,6 +469,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		case .V:
 			if shift do break
 			if opts.read_only do return true
+			if !opts.password do record_paste(ui, clipboard_get(ui)) // as typed text is, a password stays out of the file
 			if pasted := field_value(ui, i, clipboard_get(ui)); pasted != "" do replace_selection(ui, i, pasted, .Other)
 			return true
 		case .Z:
@@ -1151,6 +1152,7 @@ clipboard_get :: proc(ui: ^UI) -> string {
 
 @(private)
 clipboard_set :: proc(ui: ^UI, text: string) {
+	record_clipboard(ui, text)
 	if window_is_open(ui) {
 		window_clipboard_set(text)
 		return

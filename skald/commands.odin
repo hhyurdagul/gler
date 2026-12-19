@@ -15,14 +15,15 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   tree [SEL]               the UI as indented text, or the subtrees of SEL's matches
   dump [SEL]               JSON: every node (or SEL's matches) with its box
   pick X Y                 the node at a window point
-  explain SEL              rules, declarations and box behind SEL's first match
+  explain [--json] SEL     rules, declarations and box behind SEL's first match (--json: as an object)
   click [FLAGS] X Y | click [FLAGS] SEL
                            press and release there; replies with what changed. FLAGS:
                            --button left|right|middle|back|forward, --mods ctrl+shift (any of
                            ctrl, shift, alt, super, primary), --clicks N (2: a double click)
   drag FROM TO             press at FROM, move to TO, release; FROM is SEL or X Y,
                            TO is SEL, X Y or --by DX DY
-  drop SEL FILE...         drop files on SEL as dragged from a file manager (a Drop event)
+  drop SEL FILE... | drop X Y FILE...
+                           drop files on SEL (or at a point) as dragged from a file manager (a Drop event)
   clipboard                the clipboard's text
   clipboard set TEXT       put TEXT on the clipboard
   hover SEL                move the pointer to the center of SEL's first match
@@ -42,13 +43,21 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   slide SEL VALUE          move the slider SEL to VALUE (snapped to its step), as a person would
   wheel X Y DX DY          mouse wheel at X Y: scroll by DX DY px (positive = right, down)
   scroll SEL [ROW]         scroll SEL's first match into view; with ROW, show row ROW of the list SEL
+  select SEL [FROM TO]     select characters FROM to TO of the input, textarea or selectable text SEL
+                           (all of it without a range); an input is focused
+  selection                what is selected: the focused input's or the selected text's node, from, to, text
   check [--target PX] [--contrast RATIO] [SEL]
                            usability problems (covered, small targets, cut-off text,
-                           off-window, low contrast); fails when there are any
+                           off-window, low contrast); fails when there are any, with
+                           an "issues" list (rule, node, selector, message, rect) in the reply
   screenshot NAME [SEL] [--labels]
                            write NAME.png (window or SEL's box) and NAME.json;
                            --labels tags each button and input with its key
-  expect SEL [TEXT]        fail unless SEL matches (and its first match shows TEXT)
+  expect [FLAGS] SEL [TEXT]
+                           fail unless SEL matches (and its first match shows TEXT). FLAGS:
+                           --not (fail when it holds instead), --count N (SEL matches exactly
+                           N nodes; no TEXT), --state STATE (the first match is focused, checked,
+                           disabled, open, hover, active, hidden, clipped, read-only, ...)
   record FILE              record input (window and commands) as a commands file
   record stop              stop recording; record alone tells whether it is on
   clock                    the UI clock (ms) and whether it is paused
@@ -149,10 +158,19 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		}
 
 	case "explain":
-		node, err := first_match(ui, rest)
+		sel, as_json := rest, false
+		if len(args) > 0 && args[0] == "--json" {
+			as_json = true
+			sel = strings.trim_space(rest[len("--json"):])
+		}
+		node, err := first_match(ui, sel)
 		if err != "" do return failed("%s", err), false
-		fmt.sbprintf(&b, `,"frame":%d,"text":`, ui.frame)
-		write_json_string(&b, explain(ui, node, context.temp_allocator))
+		if as_json {
+			fmt.sbprintf(&b, `,"frame":%d,"explain":%s`, ui.frame, explain_json(ui, node, context.temp_allocator))
+		} else {
+			fmt.sbprintf(&b, `,"frame":%d,"text":`, ui.frame)
+			write_json_string(&b, explain(ui, node, context.temp_allocator))
+		}
 
 	case "click":
 		usage :: "usage: click [--button left|right|middle|back|forward] [--mods MODS] [--clicks N] (X Y | SEL)"
@@ -240,15 +258,23 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		return {}, true
 
 	case "drop":
-		if len(args) < 2 do return failed("usage: drop SEL FILE..."), false
-		node, err := first_match(ui, args[0])
-		if err != "" do return failed("%s", err), false
-		at, res := click_point(ui, node)
+		usage :: "usage: drop SEL FILE... | drop X Y FILE..."
+		if len(args) < 2 do return failed(usage), false
+		at: [2]f32
+		names := args[1:]
+		res := Click_Result.Clicked
+		if pos, is_point := parse_point(args); is_point && len(args) >= 3 {
+			at, names = pos, args[2:]
+		} else {
+			node, err := first_match(ui, args[0])
+			if err != "" do return failed("%s", err), false
+			at, res = click_point(ui, node)
+		}
 		p := begin_pending(ui, origin, "")
 		p.result = CLICK_RESULT_NAMES[res] if res != .Clicked else "dropped"
 		if res != .Clicked do return {}, true
-		files := make([]Dropped_File, len(args) - 1, context.temp_allocator)
-		for path, k in args[1:] {
+		files := make([]Dropped_File, len(names), context.temp_allocator)
+		for path, k in names {
 			// As a file manager gives it: the whole path (a browser has the
 			// name alone, and no contents to give here).
 			name := absolute(path) if HAS_FILES else path
@@ -479,6 +505,53 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		p.result = "scrolled" if scroll_into_view(ui, node.index, programmatic = true) else "already in view"
 		return {}, true
 
+	case "select":
+		usage :: "usage: select SEL [FROM TO] (characters, FROM and TO from 0)"
+		if len(args) != 1 && len(args) != 3 do return failed(usage), false
+		node, err := first_match(ui, args[0])
+		if err != "" do return failed("%s", err), false
+		i := node.index
+		kind := ui.nodes[i].kind
+		field := is_field(kind)
+		if !field && !selectable(ui, i) do return failed("%s is a %s with no selectable text (inputs, textareas and text without user-select: none)", node_key(ui, i), KIND_NAMES[kind]), false
+		if field && field_opts(ui, i).password do return failed("%s is a password field", node_key(ui, i)), false
+		if hidden(ui, i) || (field && !focusable(ui, i)) do return failed("%s cannot be selected in (disabled or hidden)", node_key(ui, i)), false
+		text := ui.nodes[i].text if field else content_text(ui, i)
+		n := strings.rune_count(text)
+		from, to := 0, n
+		if len(args) == 3 {
+			ok1, ok2: bool
+			from, ok1 = strconv.parse_int(args[1])
+			to, ok2 = strconv.parse_int(args[2])
+			if !ok1 || !ok2 || from < 0 || to < 0 || from > n || to > n do return failed("%s has %d characters: FROM and TO go from 0 to %d", node_key(ui, i), n, n), false
+		}
+		begin_pending(ui, origin, "selected")
+		if field {
+			focus(ui, node)
+			set_selection(ui, node, byte_of_rune(text, from), byte_of_rune(text, to))
+		} else {
+			blur(ui)
+			if live(ui, ui.selected) != i do clear_text_selection(ui)
+			ui.selected = node
+			ui.nodes[i].anchor, ui.nodes[i].caret = i32(byte_of_rune(text, from)), i32(byte_of_rune(text, to))
+			ui.dirty += {.Paint}
+		}
+		return {}, true
+
+	case "selection":
+		if len(args) != 0 do return failed("usage: selection"), false
+		sel := read_selection(ui)
+		fmt.sbprintf(&b, `,"frame":%d,"selection":`, ui.frame)
+		if sel.node == 0 {
+			strings.write_string(&b, "null")
+		} else {
+			strings.write_string(&b, `{"node":`)
+			write_json_string(&b, node_key(ui, sel.node))
+			fmt.sbprintf(&b, `,"from":%d,"to":%d,"text":`, sel.from, sel.to)
+			write_json_string(&b, sel.text)
+			strings.write_byte(&b, '}')
+		}
+
 	case "check":
 		opts: Check_Options
 		rest_args := args
@@ -501,7 +574,10 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			eb := strings.builder_make(context.temp_allocator)
 			fmt.sbprintf(&eb, "%d usability problem%s:", len(issues), "" if len(issues) == 1 else "s")
 			for it in issues do fmt.sbprintf(&eb, "\n  %s: %s", ISSUE_NAMES[it.kind], it.message)
-			return failed("%s", strings.to_string(eb)), false
+			xb := strings.builder_make(context.temp_allocator)
+			fmt.sbprintf(&xb, `,"frame":%d,"issues":`, ui.frame)
+			write_issues(&xb, ui, issues[:])
+			return Reply{error = strings.to_string(eb), extra = strings.to_string(xb)}, false
 		}
 		fmt.sbprintf(&b, `,"frame":%d,"issues":[]`, ui.frame)
 
@@ -549,16 +625,81 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		ui.run.screenshots += 1
 
 	case "expect":
-		if len(args) < 1 || len(args) > 2 do return failed("usage: expect SEL [TEXT]"), false
-		node, err := first_match(ui, args[0])
-		if err != "" do return failed("%s", err), false
-		if len(args) == 2 {
-			got := ui.nodes[node.index].text
-			if field_opts(ui, node.index).password do got = masked(ui, got) // what it shows
-			if got != args[1] do return failed("%s shows %q, expected %q", node_key(ui, node.index), got, args[1]), false
+		usage :: "usage: expect [--not] [--count N] [--state STATE] SEL [TEXT]"
+		negate, count := false, -1
+		want_state: Maybe(Snap_State)
+		rest_args := args
+		flags: for len(rest_args) > 0 && strings.has_prefix(rest_args[0], "--") {
+			switch rest_args[0] {
+			case "--not":
+				negate, rest_args = true, rest_args[1:]
+			case "--count":
+				n: int
+				ok: bool
+				if len(rest_args) >= 2 do n, ok = strconv.parse_int(rest_args[1])
+				if len(rest_args) < 2 || !ok || n < 0 do return failed("--count takes a number of nodes, 0 or more; %s", usage), false
+				count, rest_args = n, rest_args[2:]
+			case "--state":
+				if len(rest_args) < 2 do return failed(usage), false
+				s, ok := parse_state(rest_args[1])
+				if !ok do return failed("unknown state '%s' (%s; also focused, hovered)", rest_args[1], states_text(~Snap_States{})), false
+				want_state, rest_args = s, rest_args[2:]
+			case:
+				return failed("unknown flag '%s'; %s", rest_args[0], usage), false
+			}
 		}
+		if len(rest_args) < 1 || len(rest_args) > 2 do return failed(usage), false
+		sel := rest_args[0]
+		if count >= 0 {
+			if len(rest_args) != 1 || want_state != nil do return failed("--count takes the selector alone; %s", usage), false
+			got, err := count_matches(ui, sel)
+			if err != "" do return failed("%s", err), false
+			if (got == count) == negate {
+				if negate do return failed("'%s' matches %d node%s, expected anything else", sel, got, "" if got == 1 else "s"), false
+				return failed("'%s' matches %d node%s, expected %d", sel, got, "" if got == 1 else "s", count), false
+			}
+			fmt.sbprintf(&b, `,"frame":%d,"count":%d`, ui.frame, got)
+			break
+		}
+		node, found, err := find_match(ui, sel)
+		if err != "" do return failed("%s", err), false
+		if !found {
+			if !negate do return failed("no node matches '%s'", sel), false
+			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+			break
+		}
+		i := node.index
+		// The assertion is every condition given; --not turns it around.
+		key := node_key(ui, i)
+		holds := true
+		failing := make([dynamic]string, context.temp_allocator) // conditions that do not hold
+		passing := make([dynamic]string, context.temp_allocator) // conditions that do
+		if st, has := want_state.?; has {
+			states := node_states(ui, i, hidden(ui, i) && ui.nodes[i].style.visibility != .Hidden)
+			if st in states {
+				append(&passing, fmt.tprintf("%s is %s", key, SNAP_STATE_NAMES[st]))
+			} else {
+				holds = false
+				append(&failing, fmt.tprintf("%s is not %s (states: %s)", key, SNAP_STATE_NAMES[st], states_text(states)))
+			}
+		}
+		if len(rest_args) == 2 {
+			got := ui.nodes[i].text
+			if field_opts(ui, i).password do got = masked(ui, got) // what it shows
+			if got == rest_args[1] {
+				append(&passing, fmt.tprintf("%s shows %q", key, got))
+			} else {
+				holds = false
+				append(&failing, fmt.tprintf("%s shows %q, expected %q", key, got, rest_args[1]))
+			}
+		}
+		if negate && holds {
+			if len(passing) == 0 do return failed("%s matches '%s', expected no match", key, sel), false
+			return failed("expected not: %s", strings.join(passing[:], " and ", context.temp_allocator)), false
+		}
+		if !negate && !holds do return failed("%s", strings.join(failing[:], " and ", context.temp_allocator)), false
 		fmt.sbprintf(&b, `,"frame":%d,"node":`, ui.frame)
-		write_json_string(&b, node_line(ui, node.index))
+		write_json_string(&b, node_line(ui, i))
 
 	case "css":
 		switch len(args) {

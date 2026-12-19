@@ -340,6 +340,7 @@ pointer_cancel :: proc(ui: ^UI) {
 // there (event_target; the root outside any). The files and text are copied:
 // the event holds them until the batch that holds it is handled.
 pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
+	record_drop(ui, pos, files)
 	pointer_move(ui, pos)
 	if len(files) == 0 && text == "" do return
 	hit := hit_test(ui, pos)

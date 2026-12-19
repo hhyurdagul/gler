@@ -89,10 +89,9 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 	}
 }
 
-// Node `i` alone; `is_hidden`: it does not show (display: none on it or an
-// ancestor).
+// The states of node `i` (`is_hidden`: it does not show, as `hidden` has it).
 @(private)
-snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator) -> Snap_Node {
+node_states :: proc(ui: ^UI, i: u32, is_hidden: bool) -> Snap_States {
 	flags := ui.nodes[i].flags
 	states: Snap_States
 	if is_hidden || ui.nodes[i].style.visibility == .Hidden do states += {.Hidden} // children of visibility:hidden may show
@@ -107,14 +106,24 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
 	if .Open in flags || live(ui, ui.open_dropdown) == i || (ui.nodes[i].kind == .Menu_Item && submenu_open(ui, i)) do states += {.Open}
-	opts := field_opts(ui, i)
-	if opts.read_only do states += {.Read_Only}
-	// A password field's value shows as its mask, here too.
-	value := masked(ui, ui.nodes[i].text) if opts.password else ui.nodes[i].text
+	if field_opts(ui, i).read_only do states += {.Read_Only}
 	r := ui.nodes[i].rect
 	if !is_hidden && r.w > 0 && r.h > 0 {
 		if _, shown := aim_point(ui, i); !shown do states += {.Clipped} // as click finds it (transforms too)
 	}
+	return states
+}
+
+// Node `i` alone; `is_hidden`: it does not show (display: none on it or an
+// ancestor).
+@(private)
+snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator) -> Snap_Node {
+	states := node_states(ui, i, is_hidden)
+	// A password field's value shows as its mask, here too.
+	opts := field_opts(ui, i)
+	flags := ui.nodes[i].flags
+	value := masked(ui, ui.nodes[i].text) if opts.password else ui.nodes[i].text
+	r := ui.nodes[i].rect
 	lr := r
 	lr.x += ancestor_scroll(ui, i).x
 	lr.y += ancestor_scroll(ui, i).y
@@ -341,11 +350,27 @@ same_strings :: proc(a, b: []string) -> bool {
 // The text is allocated with `allocator` (`context.allocator` by default: the
 // caller frees it).
 explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #caller_location) -> string {
+	return explain_as(ui, node, false, allocator, loc)
+}
+
+// `explain` as one JSON object: `node` (its tree line), `rules`
+// (`sheet`, `line`, `selector`), `declarations` (`name`, `value`,
+// `important`, `sheet`, `line`, `selector`), `computed` (colors, border,
+// font, flex and size values, as strings or numbers) and `box` (`margin`,
+// `border`, `padding` as top, right, bottom, left; `content`, `preferred`
+// and `content_based` as width, height). A node that left the tree in the
+// update gives `{"removed":true}`.
+explain_json :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #caller_location) -> string {
+	return explain_as(ui, node, true, allocator, loc)
+}
+
+@(private)
+explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Allocator, loc: runtime.Source_Code_Location) -> string {
 	i := index_of(ui, node, loc)
 	update(ui)
 	// The update can remove the node (a refreshed list's row) and give its
 	// slot to another: explain none.
-	if !valid(ui, node) do return strings.clone("removed: the node left the tree in the update before it could be explained\n", allocator)
+	if !valid(ui, node) do return strings.clone(`{"removed":true}` if as_json else "removed: the node left the tree in the update before it could be explained\n", allocator)
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	// Cascading the chain again is a look, not a restyle: the counters (and
 	// the units the cascade reads, such as the root's font size) stay as the
@@ -376,42 +401,119 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	matches := make([dynamic]Match, context.temp_allocator)
 	collect_matches(ui, i, &matches)
 
-	b := strings.builder_make(allocator)
-	strings.write_string(&b, node_line(ui, i))
-	strings.write_string(&b, "\n\nrules, lowest to highest priority:\n")
+	rules := make([dynamic]^Match, context.temp_allocator)
 	last_rule: ^css.Selector
-	for m in matches {
+	for &m in matches {
 		if m.selector == last_rule do continue
 		last_rule = m.selector
-		fmt.sbprintf(&b, "  %s:%d  %s\n", m.sheet.name, m.selector.compounds[0].line, m.selector.text)
+		append(&rules, &m)
 	}
-
-	strings.write_string(&b, "\ndeclarations in effect:\n")
+	decls := make([dynamic]Winner, context.temp_allocator)
 	shown := make(map[^css.Declaration]struct{}, context.temp_allocator)
 	for w in track {
 		if w.decl == nil || w.decl in shown do continue
 		shown[w.decl] = {}
+		append(&decls, w)
+	}
+
+	s := ui.nodes[i].style
+	families := make([dynamic]string, context.temp_allocator)
+	list := ui.fonts.lists[int(s.font) if int(s.font) < len(ui.fonts.lists) else 0]
+	for k in 0 ..< int(list.count) do append(&families, ui.fonts.families[list.ids[k]].name)
+	r := ui.nodes[i].rect
+	edges := laid_out_edges(ui, i)
+	used := ui.nodes[i].edges
+	fit := ui.nodes[i].fit
+	cfit := ui.nodes[i].content_fit
+
+	b := strings.builder_make(allocator)
+	if as_json {
+		quoted :: proc(b: ^strings.Builder, s: string) {write_json_string(b, s)}
+		four :: proc(b: ^strings.Builder, v: [4]f32) {fmt.sbprintf(b, "[%v,%v,%v,%v]", v[0], v[1], v[2], v[3])}
+		strings.write_string(&b, `{"node":`)
+		quoted(&b, node_line(ui, i))
+		strings.write_string(&b, `,"rules":[`)
+		for m, k in rules {
+			if k > 0 do strings.write_byte(&b, ',')
+			strings.write_string(&b, `{"sheet":`)
+			quoted(&b, m.sheet.name)
+			fmt.sbprintf(&b, `,"line":%d,"selector":`, m.selector.compounds[0].line)
+			quoted(&b, m.selector.text)
+			strings.write_byte(&b, '}')
+		}
+		strings.write_string(&b, `],"declarations":[`)
+		for w, k in decls {
+			if k > 0 do strings.write_byte(&b, ',')
+			strings.write_string(&b, `{"name":`)
+			quoted(&b, w.decl.name)
+			strings.write_string(&b, `,"value":`)
+			quoted(&b, w.decl.value_text)
+			fmt.sbprintf(&b, `,"important":%v,"sheet":`, w.decl.important)
+			quoted(&b, w.sheet)
+			fmt.sbprintf(&b, `,"line":%d,"selector":`, w.decl.line)
+			quoted(&b, w.selector)
+			strings.write_byte(&b, '}')
+		}
+		strings.write_string(&b, `],"computed":{"color":`)
+		quoted(&b, color_hex(s.color))
+		strings.write_string(&b, `,"background":`)
+		quoted(&b, color_hex(s.background))
+		strings.write_string(&b, `,"border_width":`)
+		four(&b, s.border_width)
+		strings.write_string(&b, `,"border_style":`)
+		quoted(&b, border_styles_string(s.border_styles))
+		strings.write_string(&b, `,"border_color":`)
+		quoted(&b, border_colors_string(s.border_colors))
+		fmt.sbprintf(&b, `,"opacity":%v,"font_family":[`, s.opacity)
+		for f, k in families {
+			if k > 0 do strings.write_byte(&b, ',')
+			quoted(&b, f)
+		}
+		fmt.sbprintf(&b, `],"font_weight":%v,"font_size":%v,"text_align":`, s.font_weight, s.font_size)
+		quoted(&b, fmt.tprintf("%v", s.text_align))
+		strings.write_string(&b, `,"direction":`)
+		quoted(&b, fmt.tprintf("%v", s.text_dir))
+		strings.write_string(&b, `,"flex_direction":`)
+		quoted(&b, fmt.tprintf("%v", s.direction))
+		fmt.sbprintf(&b, `,"flex_grow":%v,"flex_shrink":%v,"flex_basis":`, s.flex_grow, s.flex_shrink)
+		quoted(&b, length_string(s.flex_basis))
+		strings.write_string(&b, `,"align_self":`)
+		quoted(&b, fmt.tprintf("%v", s.align_self))
+		names := [?]string{"width", "height", "min_width", "min_height", "max_width", "max_height"}
+		for l, k in ([?]Length{s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height}) {
+			fmt.sbprintf(&b, `,"%s":`, names[k])
+			quoted(&b, length_string(l))
+		}
+		strings.write_string(&b, `},"box":{"margin":`)
+		four(&b, used[MARGIN])
+		strings.write_string(&b, `,"border":`)
+		four(&b, s.border_width)
+		strings.write_string(&b, `,"padding":`)
+		four(&b, used[PADDING])
+		fmt.sbprintf(&b, `,"content":[%v,%v],"preferred":[%v,%v],"content_based":[%v,%v]`, r.w - edges.x, r.h - edges.y, fit.x, fit.y, cfit.x, cfit.y)
+		strings.write_string(&b, "}}") // the box, and the whole
+		return strings.to_string(b)
+	}
+
+	strings.write_string(&b, node_line(ui, i))
+	strings.write_string(&b, "\n\nrules, lowest to highest priority:\n")
+	for m in rules do fmt.sbprintf(&b, "  %s:%d  %s\n", m.sheet.name, m.selector.compounds[0].line, m.selector.text)
+
+	strings.write_string(&b, "\ndeclarations in effect:\n")
+	for w in decls {
 		important := " !important" if w.decl.important else ""
 		fmt.sbprintf(&b, "  %s: %s%s  (%s:%d %s)\n", w.decl.name, w.decl.value_text, important, w.sheet, w.decl.line, w.selector)
 	}
 
-	s := ui.nodes[i].style
 	strings.write_string(&b, "\ncomputed:\n")
 	fmt.sbprintf(&b, "  color %s, background %s, border %s %s %s, opacity %v\n", color_hex(s.color), color_hex(s.background), sides(s.border_width), border_styles_string(s.border_styles), border_colors_string(s.border_colors), s.opacity)
-	families := make([dynamic]string, context.temp_allocator)
-	list := ui.fonts.lists[int(s.font) if int(s.font) < len(ui.fonts.lists) else 0]
-	for k in 0 ..< int(list.count) do append(&families, ui.fonts.families[list.ids[k]].name)
 	fmt.sbprintf(&b, "  font %s %v %vpx, text-align %v, direction %v\n", strings.join(families[:], ", ", context.temp_allocator), s.font_weight, s.font_size, s.text_align, s.text_dir)
 	fmt.sbprintf(&b, "  flex: direction %v, grow %v, shrink %v, basis %s, align-self %v\n", s.direction, s.flex_grow, s.flex_shrink, length_string(s.flex_basis), s.align_self)
 	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
 
-	r := ui.nodes[i].rect
-	edges := laid_out_edges(ui, i)
-	used := ui.nodes[i].edges
 	strings.write_string(&b, "\nbox:\n")
 	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(used[MARGIN]), sides(s.border_width), sides(used[PADDING]), r.w - edges.x, r.h - edges.y)
-	fit := ui.nodes[i].fit
-	fmt.sbprintf(&b, "  preferred %vx%v, content-based %vx%v\n", fit.x, fit.y, ui.nodes[i].content_fit.x, ui.nodes[i].content_fit.y)
+	fmt.sbprintf(&b, "  preferred %vx%v, content-based %vx%v\n", fit.x, fit.y, cfit.x, cfit.y)
 	return strings.to_string(b)
 }
 

@@ -55,6 +55,8 @@ recording_turns_input_into_a_replayable_commands_file :: proc(t: ^testing.T) {
 	note := sk.rect(ui, sk.find(ui, "note"))
 	sk.pointer_down(ui, {note.x + 2, note.y + 8})                     // drag-select the note
 	sk.pointer_up(ui, {note.x + 40, note.y + 8})
+	selected: string // "selection=A-B" in characters, as the tree shows it
+	for n in sk.take_snapshot(ui, context.temp_allocator) do if n.key == "#note" do selected = n.caret
 	sk.pointer_wheel(ui, {50, 50}, {0, 40})                          // nothing scrolls, still input
 	sk.pointer_wheel(ui, {50, 50}, {0, 40})
 	sk.click(ui, sk.children(ui, sk.children(ui, sk.find(ui, "root"))[3])[0]) // no id: a key path
@@ -65,20 +67,20 @@ recording_turns_input_into_a_replayable_commands_file :: proc(t: ^testing.T) {
 
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	testing.expect_value(t, err, nil)
+	sel_args, _ := strings.replace(strings.trim_prefix(selected, "selection="), "-", " ", 1, context.temp_allocator)
 	want := fmt.tprintf(`# Recorded by skald; replay with: APP run FILE
 size 300 200
-click "#name"
-type "Ada"
+fill "#name" "Ada"
 key backspace
 type "a"
 key tab enter
-down %v %v
-up %v %v
+select "#note" %s
 wheel 50 50 0 80
 click "#root/row[0]/button[0]"
-`, note.x + 2, math.round(note.y + 8), note.x + 40, math.round(note.y + 8))
+`, sel_args)
+	testing.expect(t, strings.has_prefix(selected, "selection="), "the drag selected the note's text")
 	testing.expect_value(t, string(data), want)
-	testing.expect_value(t, n, 10) // the first is the window size
+	testing.expect_value(t, n, 8) // the first is the window size
 
 	// Replaying the file does the same: same value, same two button presses.
 	replay := form_ui(string(data), "replay.txt")
@@ -433,4 +435,132 @@ click --button right %v %v
 click "#pw"
 `, math.round(r.x + r.w / 2), math.round(r.y + r.h / 2))
 	testing.expect_value(t, string(data), want)
+}
+
+@(private = "file")
+Meant_Msg :: enum {Change}
+
+@(private = "file")
+meant_ui :: proc(commands := "", name := "") -> ^sk.UI {
+	ui := sk.create({size = {300, 600}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = name})
+	sk.add_stylesheet(ui, "app.css", `
+#root { flex: 1; align-items: flex-start; gap: 6px; padding: 8px }
+#name, #other { width: 160px }
+#vol { width: 200px; flex-shrink: 0 }
+#drop { width: 100px; height: 30px; flex-shrink: 0 }
+`)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.input(id = "name"),
+		sk.input("", id = "other"),
+		sk.dropdown({"Small", "Medium", "Large"}, 0, id = "size"),
+		sk.radio_group({"Red", "Green", "Blue"}, 0, id = "color"),
+		sk.tabs({"One", "Two"}, {sk.text("first"), sk.text("second")}, id = "pages"),
+		sk.slider(0, 0, 100, 1, id = "vol"),
+		sk.text("Some note text", id = "note"),
+		sk.col(id = "drop"),
+	}))
+	sk.update(ui)
+	return ui
+}
+
+// What a person does with a form is recorded as what they meant: filling an
+// input, choosing an option, moving a slider, selecting text, pasting,
+// dropping files; replaying the file ends in the same state.
+@(test)
+recording_writes_meaning_and_replays_it :: proc(t: ^testing.T) {
+	path := fmt.tprintf("/tmp/skald-record-meant-%d.txt", posix.getpid())
+	defer os.remove(path)
+	dropped := fmt.tprintf("/tmp/skald-record-dropped-%d.txt", posix.getpid())
+	_ = os.write_entire_file(dropped, transmute([]byte)string("data"))
+	defer os.remove(dropped)
+
+	click_at :: proc(ui: ^sk.UI, id: string, dx: f32 = 0.5, dy: f32 = 0.5) {
+		r := sk.rect(ui, sk.find(ui, id))
+		sk.pointer_down(ui, {r.x + r.w * dx, r.y + r.h * dy})
+		sk.pointer_up(ui, {r.x + r.w * dx, r.y + r.h * dy})
+	}
+	ui := meant_ui()
+	testing.expect_value(t, sk.start_recording(ui, path), "")
+	// An empty input clicked off its center, then typed in: a fill.
+	click_at(ui, "name", 0.2)
+	keyboard_type(ui, "Ana")
+	// A dropdown opened and its third option clicked.
+	click_at(ui, "size")
+	sk.update(ui)
+	options := sk.children(ui, sk.children(ui, sk.find(ui, "size"))[0])
+	third := sk.rect(ui, options[2])
+	sk.pointer_down(ui, {third.x + 4, third.y + third.h / 2})
+	sk.pointer_up(ui, {third.x + 4, third.y + third.h / 2})
+	// A radio and a tab.
+	radios := sk.children(ui, sk.find(ui, "color"))
+	rb := sk.rect(ui, radios[2])
+	sk.pointer_down(ui, {rb.x + 3, rb.y + rb.h / 2})
+	sk.pointer_up(ui, {rb.x + 3, rb.y + rb.h / 2})
+	tabs := sk.children(ui, sk.children(ui, sk.find(ui, "pages"))[0])
+	tb := sk.rect(ui, tabs[1])
+	sk.pointer_down(ui, {tb.x + 3, tb.y + tb.h / 2})
+	sk.pointer_up(ui, {tb.x + 3, tb.y + tb.h / 2})
+	// A slider dragged.
+	v := sk.rect(ui, sk.find(ui, "vol"))
+	sk.pointer_down(ui, {v.x + 10, v.y + v.h / 2})
+	sk.pointer_move(ui, {v.x + 100, v.y + v.h / 2})
+	sk.pointer_up(ui, {v.x + 150, v.y + v.h / 2})
+	// A copy from the name, pasted into the other input; then a paste of
+	// text another program copied.
+	click_at(ui, "name")
+	sk.key_down(ui, .A, {.Ctrl})
+	sk.key_down(ui, .C, {.Ctrl})
+	click_at(ui, "other")
+	sk.key_down(ui, .V, {.Ctrl})
+	delete(ui.clipboard)
+	ui.clipboard = strings.clone("from elsewhere")
+	sk.key_down(ui, .V, {.Ctrl})
+	// Files dropped on a box.
+	d := sk.rect(ui, sk.find(ui, "drop"))
+	sk.pointer_drop(ui, {d.x + 20, d.y + 10}, {{name = dropped, size = 4}})
+	value, text, other := sk.slider_value(ui, sk.find(ui, "vol")), strings.clone(sk.get_text(ui, sk.find(ui, "name")), context.temp_allocator), strings.clone(sk.get_text(ui, sk.find(ui, "other")), context.temp_allocator)
+	size, color, page := sk.selected_index(ui, sk.find(ui, "size")), sk.selected_index(ui, sk.find(ui, "color")), sk.selected_index(ui, sk.find(ui, "pages"))
+	drops := 0
+	for ev in sk.poll(ui) do if ev.kind == .Drop do drops += 1
+	sk.stop_recording(ui)
+	sk.destroy(ui)
+	testing.expect_value(t, text, "Ana")
+	testing.expect_value(t, other, "Anafrom elsewhere")
+	testing.expect_value(t, size, 2)
+	testing.expect_value(t, color, 2)
+	testing.expect_value(t, page, 1)
+	testing.expect(t, value > 40, "the slider moved")
+	testing.expect_value(t, drops, 1)
+
+	data, err := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, err, nil)
+	want := fmt.tprintf(`# Recorded by skald; replay with: APP run FILE
+size 300 600
+fill "#name" "Ana"
+choose "#size" "Large"
+choose "#color" "Blue"
+choose "#pages" "Two"
+slide "#vol" %v
+click "#name"
+key ctrl+a ctrl+c
+click "#other"
+key ctrl+v
+clipboard set "from elsewhere"
+key ctrl+v
+drop "#drop" %q
+`, value, dropped)
+	testing.expect_value(t, string(data), want)
+
+	replay := meant_ui(string(data), "replay.txt")
+	defer sk.destroy(replay)
+	replayed_drops := 0
+	for sk.wait(replay) do for ev in sk.poll(replay) do if ev.kind == .Drop do replayed_drops += 1
+	testing.expectf(t, sk.run_failure(replay) == "", "%s\n%s", sk.run_failure(replay), string(data))
+	testing.expect_value(t, sk.get_text(replay, sk.find(replay, "name")), text)
+	testing.expect_value(t, sk.get_text(replay, sk.find(replay, "other")), other)
+	testing.expect_value(t, sk.selected_index(replay, sk.find(replay, "size")), size)
+	testing.expect_value(t, sk.selected_index(replay, sk.find(replay, "color")), color)
+	testing.expect_value(t, sk.selected_index(replay, sk.find(replay, "pages")), page)
+	testing.expect_value(t, sk.slider_value(replay, sk.find(replay, "vol")), value)
+	testing.expect_value(t, replayed_drops, 1)
 }
