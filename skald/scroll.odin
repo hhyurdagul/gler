@@ -272,9 +272,9 @@ RESCROLL_MAX :: 8
 scroll_moved :: proc(ui: ^UI, i: u32) {
 	ui.dirty += {.Scroll, .Paint}
 	if len(ui.rescrolled) > RESCROLL_MAX do return // the whole tree goes again
-	for n in ui.rescrolled do if n == i do return
-	if ui.rescrolled.allocator.procedure == nil do ui.rescrolled = make([dynamic]u32, ui.allocator)
-	append(&ui.rescrolled, i)
+	for n in ui.rescrolled do if live(ui, n) == i do return
+	if ui.rescrolled.allocator.procedure == nil do ui.rescrolled = make([dynamic]Node, ui.allocator)
+	append(&ui.rescrolled, handle(ui, i))
 }
 
 // Only scroll offsets moved (`.Scroll`): measure and arrange never read
@@ -286,11 +286,11 @@ scroll_moved :: proc(ui: ^UI, i: u32) {
 @(private)
 rescroll :: proc(ui: ^UI) {
 	whole := len(ui.rescrolled) == 0 || len(ui.rescrolled) > RESCROLL_MAX
-	for c in ui.rescrolled do whole ||= .Alive not_in ui.nodes[c].flags || !clips(ui, c)
+	for c in ui.rescrolled do whole ||= live(ui, c) == 0 || !clips(ui, c.index) // removed since: the whole pass
 	if whole {
 		rescroll_whole(ui)
 	} else {
-		for c in ui.rescrolled do rescroll_subtree(ui, c)
+		for c in ui.rescrolled do rescroll_subtree(ui, c.index)
 		// Ink a style moved without layout (rescroll_whole's pass did it).
 		if len(ui.ink_nodes) > 0 do ink_update(ui)
 		when CHECKED do rescroll_check(ui)
