@@ -533,17 +533,17 @@ axis_sides :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: int) 
 	return int(u32(b.sides) >> shift & 3), int(u32(b.sides) >> (shift + 8) & 3)
 }
 
-// Whether a box's logical `axis` runs along the physical x (the sides it
-// starts and ends at are right and left).
+// The physical axis (0 = x) a box's logical `axis` runs along: the sides it
+// starts and ends at are right and left, or top and bottom.
 @(private)
-along_x :: #force_inline proc(b: Lay_Box, axis: int) -> bool {
-	return u32(b.sides) >> (u32(axis) << 4) & 1 == 1
+phys_axis :: #force_inline proc(b: Lay_Box, axis: int) -> int {
+	return int(u32(b.sides) >> (u32(axis) << 4) & 1) ~ 1
 }
 
 // Whether the box's axes are the physical ones turned (a vertical mode).
 @(private)
 is_turned :: #force_inline proc(b: Lay_Box) -> bool {
-	return !along_x(b, 0)
+	return phys_axis(b, 0) != 0
 }
 
 // Padding plus border, along both axes.
@@ -556,7 +556,7 @@ edge_sum :: #force_inline proc(b: Lay_Box) -> [2]f32 {
 // Padding plus border along `axis`, the two sides together.
 @(private)
 edge_along :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
-	j := int(along_x(b, axis)) // sides 0 and 2, or 1 and 3
+	j := 1 ~ phys_axis(b, axis) // sides 0 and 2, or 1 and 3
 	p, w := &b.e.padding, &b.s.border_width
 	return p[j] + p[j + 2] + w[j] + w[j + 2]
 }
@@ -599,7 +599,7 @@ insets :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: Length) {
 // Overflow along `axis`.
 @(private)
 overflow_along :: #force_inline proc(b: Lay_Box, axis: int) -> Overflow {
-	return b.s.overflow[0 if along_x(b, axis) else 1]
+	return b.s.overflow[phys_axis(b, axis)]
 }
 
 // The aspect ratio: inline size over block size (0 = auto).
@@ -610,20 +610,25 @@ aspect_of :: #force_inline proc(b: Lay_Box) -> f32 {
 }
 
 // Size, minimum and maximum size along `axis` (width or height and their
-// min- and max-).
+// min- and max-): each pair is two neighbors in the style, picked by the
+// physical axis.
+#assert(offset_of(Style, height) == offset_of(Style, width) + size_of(Length))
+#assert(offset_of(Style, min_height) == offset_of(Style, min_width) + size_of(Length))
+#assert(offset_of(Style, max_height) == offset_of(Style, max_width) + size_of(Length))
+
 @(private)
 size_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.width if along_x(b, axis) else b.s.height
+	return (^[2]Length)(&b.s.width)[phys_axis(b, axis)]
 }
 
 @(private)
 min_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.min_width if along_x(b, axis) else b.s.min_height
+	return (^[2]Length)(&b.s.min_width)[phys_axis(b, axis)]
 }
 
 @(private)
 max_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.max_width if along_x(b, axis) else b.s.max_height
+	return (^[2]Length)(&b.s.max_width)[phys_axis(b, axis)]
 }
 
 // A width/height/min-/max-/flex-basis resolved to a border-box size
