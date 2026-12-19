@@ -13,8 +13,9 @@ Rect :: struct {
 
 // Pixels are premultiplied RGBA8, row-major, top-left origin. Drawing is
 // limited to the clip rectangle when one is set, and to the shaped clip (a
-// rounded rect in its own space) when one is set. Shapes are given in local
-// coordinates that `xf` maps to canvas pixels.
+// rounded rect in its own space, and the ones around it in `outer`) when
+// one is set. Shapes are given in local coordinates that `xf` maps to
+// canvas pixels.
 Canvas :: struct {
 	w, h:        int,
 	pixels:      [][4]u8,
@@ -29,6 +30,23 @@ Canvas :: struct {
 	shape_radii: Radii,
 	shape_inv:   Affine,
 	shape_k:     f32,
+	outer:       []Clip_Ready, // the shaped clips around the shape, which cut too
+}
+
+// A rounded rect in the space `xf` maps to canvas px: a shaped clip.
+Round_Clip :: struct {
+	rect:  Rect,
+	radii: Radii,
+	xf:    Affine,
+}
+
+// A shaped clip as clip_mask reads it: its rect, radii clamped, the
+// transform from canvas px into its space and the px one unit spans.
+Clip_Ready :: struct {
+	rect:  Rect,
+	radii: Radii,
+	inv:   Affine,
+	k:     f32,
 }
 
 // The largest pixel coordinate the rasterizer works with: far past any canvas,
@@ -63,15 +81,47 @@ set_transform :: proc(c: ^Canvas, m: Affine) {
 }
 
 // Also limits drawing to the rounded rect `r` in the space `xf` maps to
-// canvas pixels (anti-aliased like a box's edge).
-set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: Radii, xf: Affine) {
-	inv, ok := affine_invert(xf)
-	if !ok do inv = {}
-	c.shaped, c.shape, c.shape_radii, c.shape_inv, c.shape_k = true, r, clamp_radii(radii, r.w, r.h), inv, affine_scale(xf) if ok else 1
+// canvas pixels (anti-aliased like a box's edge), and to each of `outer`
+// (the shaped clips around it: what is drawn is their intersection).
+set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: Radii, xf: Affine, outer: []Round_Clip = nil) {
+	first := clip_ready({r, radii, xf})
+	c.shaped, c.shape, c.shape_radii, c.shape_inv, c.shape_k = true, first.rect, first.radii, first.inv, first.k
+	c.outer = nil
+	if len(outer) > 0 {
+		c.outer = make([]Clip_Ready, len(outer), context.temp_allocator)
+		for o, k in outer do c.outer[k] = clip_ready(o)
+	}
 }
 
 clear_clip_shape :: proc(c: ^Canvas) {
-	c.shaped = false
+	c.shaped, c.outer = false, nil
+}
+
+// `r` as clip_mask reads it (a singular transform maps every px to the
+// origin of a space with no px per unit: as the GPU's).
+@(private)
+clip_ready :: proc(r: Round_Clip) -> Clip_Ready {
+	inv, ok := affine_invert(r.xf)
+	if !ok do inv = {}
+	return {r.rect, clamp_radii(r.radii, r.rect.w, r.rect.h), inv, affine_scale(r.xf) if ok else 1}
+}
+
+// Whether shaped clip `outer` lets all of `inner` through (each of
+// `inner`'s rect's corners at least a canvas px inside `outer`: it is
+// convex, so the rect is, and the AA ramp is past it), so that `inner`
+// alone cuts as both do. False when either transform is singular.
+clip_holds :: proc(outer, inner: Round_Clip) -> bool {
+	_, inner_ok := affine_invert(inner.xf)
+	_, outer_ok := affine_invert(outer.xf)
+	if !inner_ok || !outer_ok do return false
+	o := clip_ready(outer)
+	r := inner.rect
+	for corner in ([4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
+		w := affine_apply(inner.xf, corner.x, corner.y)
+		p := affine_apply(o.inv, w.x, w.y)
+		if !(rounded_distance(o.rect, o.radii, p.x, p.y) * o.k <= -1) do return false
+	}
+	return true
 }
 
 // The local point drawn at canvas point (px, py).
@@ -81,12 +131,19 @@ local :: #force_inline proc(c: ^Canvas, px, py: f32) -> [2]f32 {
 	return affine_apply(c.inv, px, py)
 }
 
-// How much of canvas point (px, py) the shaped clip lets through.
+// How much of canvas point (px, py) the shaped clip lets through: the
+// product of its shapes' coverages, innermost first (the GPU's order).
 @(private)
 clip_mask :: #force_inline proc(c: ^Canvas, px, py: f32) -> f32 {
 	if !c.shaped do return 1
 	p := affine_apply(c.shape_inv, px, py)
-	return coverage_k(c.shape, c.shape_radii, p.x, p.y, c.shape_k)
+	m := coverage_k(c.shape, c.shape_radii, p.x, p.y, c.shape_k)
+	for &o in c.outer {
+		if m <= 0 do break
+		q := affine_apply(o.inv, px, py)
+		m *= coverage_k(o.rect, o.radii, q.x, q.y, o.k)
+	}
+	return m
 }
 
 // The canvas pixels local rect `r` may touch, within the drawable area. A
@@ -477,10 +534,16 @@ coverage :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
 }
 
 // The same where one local unit spans `k` canvas px (a transformed box).
-// An elliptical corner's distance is to first order (exact for circles); a
-// corner with a zero radius is square.
 @(private)
 coverage_k :: #force_inline proc(r: Rect, radii: Radii, px, py, k: f32) -> f32 {
+	return clamp(0.5 - rounded_distance(r, radii, px, py) * k, 0, 1)
+}
+
+// The signed distance from (px, py) to the rounded box's edge (negative
+// inside). An elliptical corner's distance is to first order (exact for
+// circles); a corner with a zero radius is square.
+@(private)
+rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
@@ -502,7 +565,7 @@ coverage_k :: #force_inline proc(r: Rect, radii: Radii, px, py, k: f32) -> f32 {
 		dx, dy := ax - hw, ay - hh
 		d = math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
 	}
-	return clamp(0.5 - d * k, 0, 1)
+	return d
 }
 
 // A box-shadow (see fill_shadow).

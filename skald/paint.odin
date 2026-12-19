@@ -4,9 +4,10 @@ import "core:math"
 import "core:mem"
 import raster "raster"
 
-// One clip in effect: the window bounds everything is cut to, and the
-// innermost rounded or rotated clip (an outer one of those clips by its
-// bounds only).
+// One clip in effect: the window bounds everything is cut to, the
+// innermost rounded or rotated clip, and the rounded or rotated clips
+// around it that do not hold it (`outer`, innermost first, in the paint
+// arena): what is drawn is cut by all of them.
 @(private)
 Clip_State :: struct {
 	rect:   Rect,
@@ -14,12 +15,14 @@ Clip_State :: struct {
 	shape:  Rect,
 	radii:  raster.Radii,
 	xf:     Affine,
+	outer:  []raster.Round_Clip,
 }
 
 @(private)
 Paint_State :: struct {
 	clips: [dynamic]Clip_State,
 	xf:    Affine, // local → window physical px for what paints now
+	arena: mem.Allocator, // the paint arena: what the draw list points into
 }
 
 // Builds the draw list for the laid-out tree at `scale` physical px per logical px.
@@ -29,7 +32,7 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	// Data the new draw list points into (gradient stops).
 	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
 	mem.dynamic_arena_reset(&ui.paint_arena)
-	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY}
+	ps := Paint_State{clips = make([dynamic]Clip_State, context.temp_allocator), xf = raster.IDENTITY, arena = mem.dynamic_arena_allocator(&ui.paint_arena)}
 	ui.paint_ps, ui.paint_window = &ps, {0, 0, ui.size.x * scale, ui.size.y * scale}
 	defer ui.paint_ps = nil
 	paint_context(ui, ui.root, scale, out, &ps)
@@ -136,16 +139,18 @@ fade :: proc(cmd: ^Draw_Cmd, o: f32) {
 }
 
 // A layer and its subtree in its own clip chain (window space, not the
-// clips around where it paints), with its ancestors' transforms. The
-// innermost rounded or rotated clipping ancestor cuts it by its shape, as
-// it cuts its flow.
+// clips around where it paints), with its ancestors' transforms. Its
+// rounded or rotated clipping ancestors cut it by their shapes, as they cut
+// their flow.
 @(private)
 paint_layer :: proc(ui: ^UI, l: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 	prev_xf, prev_clips := ps.xf, ps.clips
 	ps.clips = make([dynamic]Clip_State, context.temp_allocator)
 	set_xf(out, ps, raster.IDENTITY)
 	push_clip(out, ps, scaled(layer_clip(ui, l), scale))
-	if a := layer_clip_shape(ui, l); a != 0 do push_clip_shape(out, ps, ui, a, scale)
+	shaped := make([dynamic]u32, context.temp_allocator)
+	for a := layer_clip_shape(ui, l); a != 0; a = layer_clip_shape(ui, a) do append(&shaped, a)
+	#reverse for a in shaped do push_clip_shape(out, ps, ui, a, scale) // outermost first
 	if .Open in ui.nodes[l].flags {
 		// An open dialog's ::backdrop covers everything under it.
 		if bd, _ := pseudo_style(ui, l, .Backdrop); bd != nil do paint_backdrop(ui, bd, scale, out)
@@ -180,13 +185,30 @@ push_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, r: Rect, radii: ras
 	if len(ps.clips) > 0 {
 		top := ps.clips[len(ps.clips) - 1]
 		c.rect = intersect(c.rect, top.rect)
-		c.shaped, c.shape, c.radii, c.xf = top.shaped, top.shape, top.radii, top.xf
+		c.shaped, c.shape, c.radii, c.xf, c.outer = top.shaped, top.shape, top.radii, top.xf, top.outer
 	}
-	if radii != {} || !raster.affine_axis_aligned(ps.xf) {
-		c.shaped, c.shape, c.radii, c.xf = true, r, radii, ps.xf
-	}
+	if radii != {} || !raster.affine_axis_aligned(ps.xf) do add_clip_shape(ps, &c, r, radii, ps.xf)
 	append(&ps.clips, c)
 	append(out, clip_cmd(c))
+}
+
+// Cuts clip `c` to the rounded rect `r` (radii `radii`) in the space `xf`
+// maps to the window too: it becomes the innermost shape, and the shapes `c`
+// had stay in its chain unless they hold it (raster.clip_holds), as most
+// do (a rounded list inside a card with smaller radii): what is drawn is
+// cut by their intersection.
+@(private)
+add_clip_shape :: proc(ps: ^Paint_State, c: ^Clip_State, r: Rect, radii: raster.Radii, xf: Affine) {
+	inner := raster.Round_Clip{raster.Rect(r), radii, xf}
+	outer: []raster.Round_Clip
+	if c.shaped {
+		keep := make([dynamic]raster.Round_Clip, 0, 1 + len(c.outer), context.temp_allocator)
+		first := raster.Round_Clip{raster.Rect(c.shape), c.radii, c.xf}
+		if !raster.clip_holds(first, inner) do append(&keep, first)
+		for o in c.outer do if !raster.clip_holds(o, inner) do append(&keep, o)
+		if len(keep) > 0 do outer = clone_slice(keep[:], ps.arena)
+	}
+	c.shaped, c.shape, c.radii, c.xf, c.outer = true, r, radii, xf, outer
 }
 
 // Cuts the clip in effect to node `a`'s (rounded, maybe rotated) padding
@@ -197,8 +219,7 @@ push_clip_shape :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State, ui: ^UI, a: u
 	r := snap(scaled(ui.nodes[a].rect, scale))
 	b := device_borders(ui.nodes[a].style.border_width, scale)
 	c := ps.clips[len(ps.clips) - 1]
-	c.shaped, c.radii, c.xf = true, padding_radii(ui, a, scale), full_xf(ui, a, scale)
-	c.shape = Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}
+	add_clip_shape(ps, &c, Rect{r.x + b[3], r.y + b[0], r.w - b[1] - b[3], r.h - b[0] - b[2]}, padding_radii(ui, a, scale), full_xf(ui, a, scale))
 	append(&ps.clips, c)
 	append(out, clip_cmd(c))
 }
@@ -215,7 +236,7 @@ pop_clip :: proc(out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
 
 @(private)
 clip_cmd :: proc(c: Clip_State) -> Draw_Clip {
-	return Draw_Clip{rect = c.rect, on = true, shaped = c.shaped, shape = c.shape, radii = c.radii, xf = c.xf}
+	return Draw_Clip{rect = c.rect, on = true, shaped = c.shaped, shape = c.shape, radii = c.radii, xf = c.xf, outer = c.outer}
 }
 
 // Node `i` and its flow (layers paint on their own); a context's negative

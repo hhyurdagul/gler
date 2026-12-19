@@ -660,6 +660,64 @@ render_gpu_layers_in_shaped_clips_match_cpu :: proc(t: ^testing.T) {
 	gpu_matches_cpu(t, ui, tolerance = 3)
 }
 
+// Nested rounded and rotated clips cut by all their shapes (CSS: each
+// clipping ancestor clips its descendants), not by the innermost alone:
+// a box with small radii inside a circle shows nothing outside the circle
+// (its corner, inside its own small radius, was red), nor does a
+// positioned layer in it (painted in the root's stacking context, through
+// its clip chain); a turned box inside a rounded one, and a positioned
+// layer inside both, are cut by both; a clip-path inside a rounded clip
+// inside a clip-path too. The pointer goes through where they cut. The
+// same on the GPU.
+@(test)
+render_nested_shaped_clips_intersect :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+.clip { position: absolute; overflow: hidden }
+.fill { width: 100px; height: 100px; background: #ff0000 }
+#circle { left: 10px; top: 10px; width: 100px; height: 100px; border-radius: 50px }
+#square { width: 100px; height: 100px; border-radius: 10px; overflow: hidden; position: relative }
+#dot { position: absolute; left: 0; top: 50px; width: 100px; height: 50px; background: #00ff00 }
+#card { left: 130px; top: 10px; width: 100px; height: 100px; border-radius: 30px }
+#turn { margin: -20px; width: 140px; height: 140px; transform: rotate(10deg); position: relative; overflow: hidden }
+#layer { position: absolute; left: -20px; top: -20px; width: 140px; height: 140px; background: #0000ff }
+#path { left: 10px; top: 130px; width: 100px; height: 100px; clip-path: circle(50px) }
+#inside { width: 100px; height: 100px; border-radius: 0 40px 0 40px; overflow: hidden }
+#inside .fill { clip-path: inset(10px round 20px) }
+`, {250, 250})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "circle", class = "clip", children = {sk.col(id = "square", children = {sk.col(id = "red", class = "fill"), sk.col(id = "dot")})}),
+		sk.col(id = "card", class = "clip", children = {sk.col(id = "turn", children = {sk.col(class = "fill"), sk.col(id = "layer")})}),
+		sk.col(id = "path", class = "clip", children = {sk.col(id = "inside", children = {sk.col(class = "fill")})}),
+	}))
+	cpu := sk.render(ui)
+	defer raster.destroy_canvas(&cpu)
+	white :: [4]u8{255, 255, 255, 255}
+	// Inside the square's small corner radius, outside the circle.
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 8, 10 + 8), white)
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 8, 10 + 92), white) // the layer
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 50, 10 + 40), RED)
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 50, 10 + 60), [4]u8{0, 255, 0, 255})
+	// The card's rounded corner cuts the turned box and the layer in it.
+	testing.expect_value(t, raster.pixel(&cpu, 130 + 3, 10 + 3), white)
+	testing.expect_value(t, raster.pixel(&cpu, 130 + 50, 10 + 50).a, 255)
+	// Outside the circle clip-path, inside the inner one's inset.
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 85, 130 + 85), white)
+	testing.expect_value(t, raster.pixel(&cpu, 10 + 50, 130 + 50), RED)
+	hit, _ := sk.node_at(ui, {130 + 3, 10 + 3})
+	testing.expect(t, hit != sk.find(ui, "layer"), "the layer is not hit outside the card's rounded corner")
+	hit, _ = sk.node_at(ui, {130 + 50, 10 + 50})
+	testing.expect_value(t, hit, sk.find(ui, "layer"))
+	hit, _ = sk.node_at(ui, {10 + 8, 10 + 8})
+	testing.expect(t, hit != sk.find(ui, "red"), "the red box is not hit outside the circle")
+	hit, _ = sk.node_at(ui, {10 + 8, 10 + 92})
+	testing.expect(t, hit != sk.find(ui, "dot"), "the layer is not hit outside the circle")
+	hit, _ = sk.node_at(ui, {10 + 50, 10 + 60})
+	testing.expect_value(t, hit, sk.find(ui, "dot"))
+	gpu_matches_cpu(t, ui, tolerance = 3)
+}
+
 // More nested groups than a u8 surface index holds, each its own texture:
 // a 260-deep frame must render, and the same as the CPU.
 @(test)

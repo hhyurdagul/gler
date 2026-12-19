@@ -54,6 +54,10 @@ GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border
 // it.
 @(private)
 GPU_KIND_MOVED :: u32(256)
+// Above the mark, vs_main puts the texel of the instance's first outer
+// shaped clip (Gpu_State's link: 0 for none) on the kind.
+@(private)
+GPU_CLIP_LINK_SHIFT :: u32(9)
 
 // Flags in an instance's has_border, by its kind.
 @(private)
@@ -87,6 +91,7 @@ GPU_SIDE_STYLE_BITS :: u32(4)
 #assert(u32(max(Filter_Pass)) < GPU_FILTER_MIRROR)
 #assert(len(raster.Line_Style) <= 1 << GPU_SIDE_STYLE_BITS)
 #assert(u32(raster.Blend_Mode.Normal) == 0) // a layer's has_border 0: composited as it is
+#assert(GPU_KIND_MOVED << 1 == 1 << GPU_CLIP_LINK_SHIFT && GPU_DATA_MAX <= 1 << (32 - GPU_CLIP_LINK_SHIFT)) // a link fits above the kind
 
 // A polygon's edges take four texels each, laid over rows of this many texels
 // in the image atlas (the shader reads texel i at origin + (i % row, i / row)):
@@ -115,6 +120,7 @@ gpu_check_shader :: proc() {
 	want["KIND_MIX"] = i64(GPU_KIND_MIX)
 	want["KIND_POLYGON"] = i64(GPU_KIND_POLYGON)
 	want["KIND_MOVED"] = i64(GPU_KIND_MOVED)
+	want["CLIP_LINK_SHIFT"] = i64(GPU_CLIP_LINK_SHIFT)
 	want["BOX_BORDER"] = i64(GPU_BOX_BORDER)
 	want["REPEAT_X"] = i64(GPU_REPEAT_X)
 	want["REPEAT_Y"] = i64(GPU_REPEAT_Y)
@@ -277,9 +283,14 @@ GPU_DATA_MAX :: GPU_DATA_ROW * ATLAS_SIZE
 // spans and the same for the shaped clip, the transform's inverse (a, b, c,
 // d, then e, f and the shaped clip's e, f), the shaped clip's inverse (a, b,
 // c, d), its rounded rect in its space (w < 0: none) and radii (clamped,
-// packed). Inverted once here rather than for every vertex.
+// packed), and the texel of the first of the shaped clips around it (x; 0:
+// none). Each of those is GPU_OUTER_TEXELS: its inverse (a, b, c, d), its
+// e, f, px per unit and the next one's texel (0: none), its rect and its
+// radii. Inverted once here rather than for every vertex.
 @(private)
-GPU_STATE_TEXELS :: 8
+GPU_STATE_TEXELS :: 9
+@(private)
+GPU_OUTER_TEXELS :: 4
 
 // The states every frame starts with: none (window px, nothing clipped:
 // what group composites and filter passes are drawn under) and everything
@@ -298,6 +309,14 @@ Gpu_State_Key :: struct {
 	shape:  Rect,
 	radii:  raster.Radii,
 	cxf:    Affine,
+	outer:  []raster.Round_Clip,
+}
+
+@(private)
+same_state_key :: proc(a, b: ^Gpu_State_Key) -> bool {
+	if a.clip != b.clip || a.xf != b.xf || a.shaped != b.shaped || a.shape != b.shape || a.radii != b.radii || a.cxf != b.cxf || len(a.outer) != len(b.outer) do return false
+	for o, k in a.outer do if o != b.outer[k] do return false
+	return true
 }
 
 // Adds the state for `key` to `data`, returning its first texel.
@@ -316,11 +335,14 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 	cinv, ck := raster.IDENTITY, f32(1)
 	shape := [4]f32{0, 0, -1, -1}
 	radii: [4]u32
+	outer: []raster.Round_Clip
 	if key.shaped {
 		cinv, ck = invert(key.cxf)
 		shape = {key.shape.x, key.shape.y, key.shape.w, key.shape.h}
 		radii = pack_radii(raster.clamp_radii(key.radii, key.shape.w, key.shape.h))
+		outer = key.outer
 	}
+	link := at + GPU_STATE_TEXELS if len(outer) > 0 else 0
 	append(
 		data,
 		float_bits(key.clip),
@@ -331,7 +353,15 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 		float_bits({cinv.a, cinv.b, cinv.c, cinv.d}),
 		float_bits(shape),
 		radii,
+		{link, 0, 0, 0},
 	)
+	for o, n in outer {
+		oinv, ok_k := invert(o.xf)
+		next := u32(len(data)) + GPU_OUTER_TEXELS if n + 1 < len(outer) else 0
+		ob := float_bits({oinv.e, oinv.f, ok_k, 0})
+		ob.w = next
+		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(raster.clamp_radii(o.radii, o.rect.w, o.rect.h)))
+	}
 	return at
 }
 
@@ -355,9 +385,9 @@ Gpu_Recent_States :: struct {
 @(private)
 gpu_state_of :: proc(data: ^[dynamic][4]u32, recent: ^Gpu_Recent_States, clip: [4]f32, xf: Affine, c: ^Draw_Clip) -> u32 {
 	key := Gpu_State_Key{clip = clip, xf = xf}
-	if c.shaped do key.shaped, key.shape, key.radii, key.cxf = true, c.shape, c.radii, c.xf
-	for k in 0 ..< recent.count do if recent.keys[k] == key do return recent.states[k]
-	if len(data) + GPU_STATE_TEXELS > GPU_DATA_MAX do return GPU_STATE_HIDDEN
+	if c.shaped do key.shaped, key.shape, key.radii, key.cxf, key.outer = true, c.shape, c.radii, c.xf, c.outer
+	for k in 0 ..< recent.count do if same_state_key(&recent.keys[k], &key) do return recent.states[k]
+	if len(data) + GPU_STATE_TEXELS + GPU_OUTER_TEXELS * len(key.outer) > GPU_DATA_MAX do return GPU_STATE_HIDDEN
 	s := gpu_state(data, key)
 	recent.keys[recent.next], recent.states[recent.next] = key, s
 	recent.next = (recent.next + 1) % GPU_RECENT_STATES

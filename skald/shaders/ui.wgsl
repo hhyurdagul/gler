@@ -22,6 +22,7 @@ const KIND_FILTER: u32 = 9u;
 const KIND_MIX: u32 = 10u;
 const KIND_POLYGON: u32 = 11u;
 const KIND_MOVED: u32 = 256u; // set on the kind (vs_main → info.x) of a transformed instance; kinds are below it
+const CLIP_LINK_SHIFT: u32 = 9u; // above KIND_MOVED on info.x: the texel of the first shaped clip around the state's (0: none)
 const BOX_BORDER: u32 = 1u; // box: has a border (an inner edge of its own)
 const REPEAT_X: u32 = 1u; // image, gradient: its tile repeats along x
 const REPEAT_Y: u32 = 2u;
@@ -105,7 +106,7 @@ struct Out {
 	@location(3) @interpolate(flat) inner_radii: vec4u,
 	@location(4) @interpolate(flat) fill: vec4f,
 	@location(5) @interpolate(flat) stroke: vec4f,
-	@location(6) @interpolate(flat) info: vec4u, // kind (| KIND_MOVED: transformed), has_border, px per local unit and per shaped clip unit (bits)
+	@location(6) @interpolate(flat) info: vec4u, // kind (| KIND_MOVED: transformed | the outer clips' link << CLIP_LINK_SHIFT), has_border, px per local unit and per shaped clip unit (bits)
 	@location(7) @interpolate(flat) clip: vec4f, // x0, y0, x1, y1
 	@location(8) @interpolate(flat) params: vec4u,
 	@location(9) @interpolate(flat) inv: vec4f, // window → local: 2x2
@@ -127,7 +128,8 @@ fn vs_main(v: In) -> Out {
 		vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
 	);
 	// Its state: the clip, the transform (a, b, c, d; e, f, px per unit
-	// and the shaped clip's), their inverses, the shaped clip.
+	// and the shaped clip's), their inverses, the shaped clip and the link
+	// to the shaped clips around it.
 	let s = v.state;
 	let xf = bitcast<vec4f>(data_at(s + 1u));
 	let xt = bitcast<vec4f>(data_at(s + 2u));
@@ -154,7 +156,7 @@ fn vs_main(v: In) -> Out {
 	o.inner_radii = v.inner_radii;
 	o.fill = v.fill;
 	o.stroke = v.stroke;
-	o.info = vec4u(v.kind | select(0u, KIND_MOVED, moved), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
+	o.info = vec4u(v.kind | select(0u, KIND_MOVED, moved) | (data_at(s + 8u).x << CLIP_LINK_SHIFT), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
 	o.clip = bitcast<vec4f>(data_at(s));
 	o.params = v.params;
 	o.inv = bitcast<vec4f>(data_at(s + 3u));
@@ -637,13 +639,28 @@ fn tile_reach(k: f32) -> f32 {
 }
 
 // The shaped clip's cover of window px p (a rounded or rotated scroll
-// container), 1 without one.
+// container), 1 without one: the product of its coverage and those of the
+// shaped clips around it, from the frame's data (each: its inverse, its
+// e, f, px per unit and the next one's texel, its rect, its radii), in
+// raster.clip_mask's order.
 fn shaped_mask(f: Out, p: vec2f) -> f32 {
 	if (f.clip_shape.z < 0.0) {
 		return 1.0;
 	}
 	let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-	return coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, bitcast<f32>(f.info.w));
+	var m = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, bitcast<f32>(f.info.w));
+	var at = f.info.x >> CLIP_LINK_SHIFT;
+	loop {
+		if (at == 0u || m <= 0.0) {
+			break;
+		}
+		let inv = bitcast<vec4f>(data_at(at));
+		let b = data_at(at + 1u);
+		let q = mat2x2f(inv.xy, inv.zw) * p + bitcast<vec2f>(b.xy);
+		m *= coverage(bitcast<vec4f>(data_at(at + 2u)), data_at(at + 3u), q, bitcast<f32>(b.z));
+		at = b.w;
+	}
+	return m;
 }
 
 // A glyph (KIND_GLYPH) at window px p, local point lp: its color times its
@@ -754,7 +771,6 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	}
 	let kind = f.info.x & (KIND_MOVED - 1u);
 	let hb = f.info.y;
-	let clip_k = bitcast<f32>(f.info.w);
 	if (kind == KIND_LAYER) {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
@@ -764,8 +780,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let t = vec2i(floor(p));
 		var s = load_layer(t, vec2i(f.radii.xy)) * f.fill.x;
 		if (f.clip_shape.z >= 0.0) {
-			let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-			s *= coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, clip_k);
+			s *= shaped_mask(f, p);
 		}
 		if (hb == BLEND_NORMAL) {
 			return s;

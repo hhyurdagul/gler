@@ -35,7 +35,9 @@ Draw_Glyph :: struct {
 // Clips the commands after it until the next Draw_Clip: to `rect` (window
 // bounds, whole physical px), and with `shaped` also to the rounded rect
 // `shape` in the space `xf` maps to the window (a rounded or rotated scroll
-// container). `on = false` ends clipping.
+// container) and to each of `outer` (the shaped clips around it that do not
+// hold it: nested rounded or rotated containers cut by all their shapes;
+// in the paint arena). `on = false` ends clipping.
 Draw_Clip :: struct {
 	rect:   Rect,
 	on:     bool,
@@ -43,6 +45,15 @@ Draw_Clip :: struct {
 	shape:  Rect,
 	radii:  raster.Radii,
 	xf:     Affine,
+	outer:  []raster.Round_Clip,
+}
+
+// Whether two clips cut alike (their outer shapes compared by value).
+@(private)
+same_clip :: proc(a, b: Draw_Clip) -> bool {
+	if a.rect != b.rect || a.on != b.on || a.shaped != b.shaped || a.shape != b.shape || a.radii != b.radii || a.xf != b.xf || len(a.outer) != len(b.outer) do return false
+	for o, k in a.outer do if o != b.outer[k] do return false
+	return true
 }
 
 // Maps the commands after it from local coordinates to window physical px
@@ -202,7 +213,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 			if d.on {
 				raster.set_clip(canvas, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h})
 				if d.shaped {
-					raster.set_clip_shape(canvas, raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h}, d.radii, d.xf)
+					raster.set_clip_shape(canvas, raster.Rect{d.shape.x, d.shape.y, d.shape.w, d.shape.h}, d.radii, d.xf, d.outer)
 				} else {
 					raster.clear_clip_shape(canvas)
 				}

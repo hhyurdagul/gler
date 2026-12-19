@@ -274,8 +274,9 @@ layer_clip :: proc(ui: ^UI, i: u32) -> Rect {
 // The innermost clipping ancestor in layer `i`'s clip chain that cuts a
 // shape, not just a box: rounded corners (less its borders), or a transform
 // that turns its padding box. 0 when every clip is an axis-aligned rect, so
-// `layer_clip` is exact. As in the flow, an outer shaped clip cuts by its
-// bounds only.
+// `layer_clip` is exact. The next one out is `layer_clip_shape(ui, a)` for
+// the ancestor `a` this gives: as in the flow, each of them cuts by its
+// shape.
 @(private)
 layer_clip_shape :: proc(ui: ^UI, i: u32) -> u32 {
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {

@@ -826,11 +826,14 @@ been run.
   centered text both ways) and shifts
   descendants, so rects stay in window coordinates. Paint
   keeps a clip stack (nested clips intersect; renderers see the window
-  bounds of the current clip plus the innermost rounded or rotated clip
-  shape). A layer (own clip stack, `paint_layer`) starts from `layer_clip`,
-  the bounds of its clip chain, plus the innermost shaped clipping ancestor
-  (`layer_clip_shape`). Hit testing skips clipped content, rounded corners
-  too (layers as well), and boxes
+  bounds of the current clip plus its rounded or rotated clip shapes: the
+  innermost in `Draw_Clip.shape`, those around it in `outer`, unless one
+  holds it whole, `raster.clip_holds`, and both renderers multiply their
+  coverages, innermost first). A layer (own clip stack, `paint_layer`)
+  starts from `layer_clip`, the bounds of its clip chain, plus each shaped
+  clipping ancestor (`layer_clip_shape`, outermost first). Hit testing skips
+  clipped content, rounded corners too (layers as well, by each shaped
+  clip of their chain), and boxes
   with `pointer-events: none` (their descendants can still be hit). The wheel
   (`pointer_wheel`) scrolls the innermost container under the pointer that
   can move, at once; what it cannot take (it reached its end) goes on to
@@ -1525,7 +1528,11 @@ size. Outlines are border-only rects painted after the node's children.
   frame's data texture (`RGBA32Uint`, 2048 texels a row, as tall as the
   frame needs, written again each frame): its clip rect, its affine and the
   shaped clip's (rect, radii, affine), with their inverses and px per unit
-  computed once on the CPU, one state for each clip and transform in effect
+  computed once on the CPU, and the texel of the shaped clips around it,
+  each a record of 4 texels linked to the next (vs_main puts the link on
+  the kind above `KIND_MOVED`; `shaped_mask` multiplies their coverages,
+  so nested rounded and rotated clips cost no pass), one state for each
+  clip and transform in effect
   that instances are drawn under (`gpu_state_of`: the last eight made are
   looked up again, so the clip or transform of a box's parent coming back
   takes no new one). A texture, not a storage buffer: every backend reads

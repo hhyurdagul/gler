@@ -629,13 +629,15 @@ hit_stack :: proc(ui: ^UI, c: u32, pos, p: [2]f32) -> u32 {
 	return 0
 }
 
-// Layer `l` at window point `pos`: within its clip chain (the innermost
-// rounded or rotated clip by its shape, as `hit_children` cuts the flow),
-// through its ancestors' transforms.
+// Layer `l` at window point `pos`: within its clip chain (each rounded or
+// rotated clip by its shape, as `hit_children` cuts the flow), through its
+// ancestors' transforms.
 @(private = "file")
 hit_layer :: proc(ui: ^UI, l: u32, pos: [2]f32) -> u32 {
 	if !inside(layer_clip(ui, l), pos) || ui.nodes[l].kind == .Tooltip do return 0 // the pointer passes through tooltips
-	if a := layer_clip_shape(ui, l); a != 0 && !inside_rounded(padding_box(ui, a), padding_radii(ui, a), to_local(ui, a, pos)) do return 0
+	for a := layer_clip_shape(ui, l); a != 0; a = layer_clip_shape(ui, a) {
+		if !inside_rounded(padding_box(ui, a), padding_radii(ui, a), to_local(ui, a, pos)) do return 0
+	}
 	p := pos
 	if m := ancestor_xf(ui, l, 1); m != raster.IDENTITY {
 		inv, ok := raster.affine_invert(m)
