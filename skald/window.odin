@@ -87,14 +87,19 @@ window_open :: proc(ui: ^UI) -> string {
 		return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	}
 	title := strings.clone_to_cstring(ui.config.title if ui.config.title != "" else "Skald", context.temp_allocator)
-	flags: SDL.WindowFlags = {.RESIZABLE, .HIGH_PIXEL_DENSITY, .HIDDEN}
+	flags: SDL.WindowFlags = {.HIGH_PIXEL_DENSITY, .HIDDEN}
+	if !ui.config.fixed_size do flags += {.RESIZABLE}
+	if ui.config.maximized && !ui.config.fixed_size do flags += {.MAXIMIZED}
 	if ui.config.titlebar != .System do flags += {.BORDERLESS}
 	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
 	if w.os.handle == nil {
+		err := fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
 		gpu_release_instance(first)
-		return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+		SDL.Quit()
+		return err
 	}
 	w.open = true
+	window_min_size(ui, 1) // before it shows (Wayland); window_sync_size sets it again where coordinates are pixels
 	// Borderless: our bar moves the window, our edges resize it.
 	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
 	w.os.wake_event = SDL.RegisterEvents(1)
@@ -173,12 +178,14 @@ window_sync_size :: proc(ui: ^UI) {
 	SDL.GetWindowSizeInPixels(w.os.handle, &pw, &ph)
 	scale := SDL.GetWindowDisplayScale(w.os.handle)
 	if scale <= 0 do scale = 1 // (SDL could not tell)
+	units := w.os.units
 	w.os.units = 1
 	if pw == lw && ph == lh {
 		w.os.units = scale // coordinates are pixels
 	} else {
 		scale = SDL.GetWindowPixelDensity(w.os.handle)
 	}
+	if w.os.units != units do window_min_size(ui, w.os.units)
 	// Animate at the display's refresh rate (a 120 Hz panel gets 8 ms frames).
 	if mode := SDL.GetCurrentDisplayMode(SDL.GetDisplayForWindow(w.os.handle)); mode != nil && mode.refresh_rate > 0 {
 		ui.frame_ms = clamp(i64(1000 / mode.refresh_rate), 4, FRAME_MS)
@@ -194,6 +201,15 @@ window_sync_size :: proc(ui: ^UI) {
 	}
 	set_window_size(ui, {f32(lw), f32(lh)} / w.os.units)
 	media_sync(ui) // the scale may have changed alone
+}
+
+// Gives SDL `Config.min_size` in its window coordinates (`units` of them a
+// logical px).
+@(private)
+window_min_size :: proc(ui: ^UI, units: f32) {
+	m := ui.config.min_size
+	if m.x <= 0 && m.y <= 0 do return
+	_ = SDL.SetWindowMinimumSize(ui.window.os.handle, i32(math.round(f32(max(m.x, 0)) * units)), i32(math.round(f32(max(m.y, 0)) * units)))
 }
 
 // A point in SDL's window coordinates, in logical px.
@@ -640,7 +656,7 @@ window_minimize :: proc(ui: ^UI) {
 
 @(private)
 window_toggle_maximize :: proc(ui: ^UI) {
-	if !window_is_open(ui) do return
+	if !window_is_open(ui) || ui.config.fixed_size do return
 	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.os.handle) {
 		SDL.RestoreWindow(ui.window.os.handle)
 	} else {
@@ -657,7 +673,7 @@ window_hit_test :: proc "c" (win: ^SDL.Window, area: ^SDL.Point, data: rawptr) -
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // hit tests allocate; nobody frees this turn's temp memory but us
 	ui := (^UI)(data)
 	p := window_point(ui, f32(area.x), f32(area.y))
-	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} {
+	if SDL.GetWindowFlags(win) & {.MAXIMIZED, .FULLSCREEN} == {} && !ui.config.fixed_size {
 		e := f32(RESIZE_EDGE)
 		left, right := p.x < e, p.x >= ui.size.x - e
 		top, bottom := p.y < e, p.y >= ui.size.y - e

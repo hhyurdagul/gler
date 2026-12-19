@@ -6,19 +6,35 @@ import "base:runtime"
 @(private)
 App_Handler :: proc(ui: ^UI, app: rawptr, events: []Event)
 
+// The app's `on_quit`, as `loop` stores it.
+@(private)
+App_Quit :: proc(ui: ^UI, app: rawptr)
+
 // Runs the app on every platform: calls `handle` with the events of each
 // wake-up until the app quits, then destroys `ui`. `app` is copied into
 // memory the UI owns, so it outlives `main`: in a browser `main` returns at
 // once and the page calls back every frame (web.odin). The temp allocator is
 // freed after each call.
 //
+// `on_quit`, when given, is called once the app is ending (the window was
+// closed, the app called `request_quit`, a `quit` command, the end of a
+// commands file), before `ui` is destroyed: the nodes are all there to read,
+// so it is where an app saves its state and frees what it owns. In a
+// browser a page that goes away (`pagehide`: the tab closes, the page
+// navigates) calls it too, as the last chance to save; the page may come
+// back from the browser's back/forward cache, and the app then goes on
+// (and `on_quit` may run again later).
+//
 //	sk.loop(ui, App{count = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 //		for ev in events { ... }
+//	}, proc(ui: ^sk.UI, app: ^App) {
+//		save_settings(app)
 //	})
-loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event)) {
+loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event), on_quit: proc(ui: ^UI, app: ^T) = nil) {
 	ui.app = new_clone(app, ui.allocator)
 	ui.app_size = size_of(T)
 	ui.app_handle = transmute(App_Handler)handle
+	ui.app_quit = transmute(App_Quit)on_quit
 	when WINDOW_LOOP_HOSTED {
 		window_host_loop(ui)
 	} else {
@@ -26,8 +42,17 @@ loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event)) 
 			ui.app_handle(ui, ui.app, poll(ui))
 			free_all(context.temp_allocator)
 		}
+		app_quit(ui)
 		destroy(ui)
 	}
+}
+
+// Calls the app's `on_quit` (loop), if it has one.
+@(private)
+app_quit :: proc(ui: ^UI) {
+	if ui.app_quit == nil do return
+	ui.app_quit(ui, ui.app)
+	free_all(context.temp_allocator)
 }
 
 // `for sk.wait(ui)` drives a desktop app directly (tests, tools); `loop`

@@ -38,6 +38,9 @@ CHECKED :: ODIN_DEBUG || ODIN_TEST
 Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
+	min_size:      [2]int, // logical pixels the window cannot shrink below, by the user or the `size` command (an axis at 0: no minimum); `size` grows to it. Web: the canvas's CSS min-width and min-height
+	fixed_size:    bool,   // the user cannot resize the window (no resize edges, no maximize); the `size` command still does. Ignored on the web: the page sizes the canvas
+	maximized:     bool,   // the window opens maximized (not with fixed_size). Ignored on the web
 	headless:      bool,   // no window; driven through the control socket (cannot be combined with no_control)
 	control:       string, // accept commands on a control socket at this path; "" = no socket
 	commands:      string, // commands to run without a window; the app stops when they end
@@ -155,6 +158,7 @@ UI :: struct {
 	app:            rawptr, // `loop`'s copy of the app value
 	app_size:       int,
 	app_handle:     App_Handler,
+	app_quit:       App_Quit, // `loop`'s `on_quit`, nil for none
 	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
 	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
@@ -200,12 +204,49 @@ UI :: struct {
 	early_batch:     bool, // the last `wait` returned events `update` raised, before servicing the loop
 }
 
+// Makes a UI, with its window unless `config` (or Skald's command-line
+// options, unless `ignore_args`) says not to. When it cannot (no display, no
+// GPU, a socket `--control` asked for), it prints why and exits; use
+// `try_create` to handle that.
 create :: proc(config: Config, allocator := context.allocator) -> ^UI {
+	ui, err, status := create_ui(config, allocator)
+	if err != "" {
+		fmt.eprintfln("skald: %s", err)
+		sys_exit(status)
+	}
+	return ui
+}
+
+// `create` that returns what went wrong instead of exiting: the window
+// cannot open (no display, no GPU: "cannot open a window: ..."), `headless`
+// with `no_control`, or a control socket that `--control` or `--headless`
+// asked for cannot open. Then `ui` is nil and `err` (in the temp allocator)
+// says why, so the app can tell the user its own way or carry on without a
+// window (`no_window`). Skald's command-line modes that end the process
+// (`ctl`, `--help`, bad options) still exit as with `create`.
+//
+//	ui, err := sk.try_create({title = "Notes"})
+//	if err != "" {
+//		fmt.eprintln("notes needs a display:", err)
+//		os.exit(1)
+//	}
+try_create :: proc(config: Config, allocator := context.allocator) -> (ui: ^UI, err: string) {
+	ui, err, _ = create_ui(config, allocator)
+	return
+}
+
+// `create` and `try_create`: the UI, or what went wrong and the exit status
+// `create` exits with for it.
+@(private)
+create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, string, int) {
 	context.allocator = allocator
 	cfg := config
 	mode := Tool_Mode.None
 	when SKALD_TOOLING {
 		if !cfg.ignore_args do mode = apply_tool_args(&cfg)
+		if cfg.headless && cfg.no_control {
+			return nil, "headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)", 2
+		}
 	} else {
 		cfg.headless, cfg.control, cfg.commands = false, "", "" // nothing drives the app: these have no meaning
 	}
@@ -225,7 +266,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	w, h := cfg.size.x, cfg.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
-	ui.size = {f32(w), f32(h)}
+	ui.size = {f32(clamp(max(w, cfg.min_size.x), 1, MAX_WINDOW_SIDE)), f32(clamp(max(h, cfg.min_size.y), 1, MAX_WINDOW_SIDE))}
 	ui.media_system = DEFAULT_MEDIA_PREFS
 	ui.perf.since = time.tick_now()
 	ui.perf.startup.start = ui.perf.since
@@ -264,19 +305,14 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	ui.perf.startup.stylesheet = time.tick_since(mark)
 
 	ui.dirty = DIRTY_ALL
-	when SKALD_TOOLING {
-		if ui.config.headless && ui.config.no_control {
-			fmt.eprintln("skald: headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)")
-			sys_exit(2)
-		}
-	}
 	// `APP run` never opens a window, even when its commands are empty (an
 	// empty file or stdin: it ends at once).
 	if !ui.config.no_window && !ui.config.headless && mode != .Run && ui.config.commands == "" {
 		mark = time.tick_now()
 		if err := window_open(ui); err != "" {
-			fmt.eprintfln("skald: cannot open a window: %s", err)
-			sys_exit(1)
+			err = fmt.tprintf("cannot open a window: %s", err)
+			destroy(ui)
+			return nil, err, 1
 		}
 		ui.perf.startup.window = time.tick_since(mark)
 		if ui.config.titlebar == .Skald do titlebar_build(ui)
@@ -292,7 +328,11 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 				if control_open(ui, ui.config.control) {
 					if mode != .None && !ui.config.quiet do fmt.eprintfln("skald: control socket %s", ui.config.control)
 				} else if mode != .None {
-					sys_exit(1) // `--control PATH` / `--headless` asked for a socket it cannot have
+					// `--control PATH` / `--headless` asked for a socket it cannot have
+					// (control_open said why).
+					err := fmt.tprintf("cannot open the control socket %s", ui.config.control)
+					destroy(ui)
+					return nil, err, 1
 				}
 			}
 			if window_is_open(ui) do control_watch_start(ui, window_wake, ui)
@@ -308,7 +348,7 @@ create :: proc(config: Config, allocator := context.allocator) -> ^UI {
 	when SKALD_TOOLING {
 		if ui.config.commands != "" || mode == .Run do run_begin(ui)
 	}
-	return ui
+	return ui, "", 0
 }
 
 destroy :: proc(ui: ^UI) {

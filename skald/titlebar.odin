@@ -27,12 +27,15 @@ RESIZE_EDGE :: 6 // px at the window's edges that resize it (borderless windows)
 titlebar_build :: proc(ui: ^UI) {
 	title := ui.config.title if ui.config.title != "" else "Skald"
 	// The buttons show glyphs; assistive technology reads what they do.
-	ui.titlebar = build(ui, ui.root, row(id = "titlebar", children = {
+	bar := [?]Desc {
 		text(title, id = "window-title"),
 		button("\u2212", Window_Button.Minimize, id = "window-minimize", label = "Minimize"),
 		button("\u25a1", Window_Button.Maximize, id = "window-maximize", label = "Maximize"),
 		button("\u00d7", Window_Button.Close, id = "window-close", label = "Close"),
-	}))
+	}
+	// A window of fixed size cannot be maximized: no button for it.
+	if ui.config.fixed_size do bar[2] = bar[3]
+	ui.titlebar = build(ui, ui.root, row(id = "titlebar", children = bar[:3] if ui.config.fixed_size else bar[:]))
 }
 
 // Node `i` is the bar or inside it.

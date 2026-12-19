@@ -1,8 +1,11 @@
 package skald_tests
 
+import "core:fmt"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import sk "../skald"
+import SDL "vendor:sdl3"
 
 @(private = "file")
 Loop_Tick :: enum {A}
@@ -153,4 +156,55 @@ focus_dialog_close_restores_after_fixup :: proc(t: ^testing.T) {
 	sk.close_dialog(ui, sk.find(ui, "dlg"))
 	f, _ = sk.focused(ui)
 	testing.expect_value(t, f, name)
+}
+
+@(private = "file")
+Quit_Msg :: enum {Inc}
+
+@(private = "file")
+Quit_App :: struct {
+	count: sk.Node,
+	n:     int,
+	saved: ^string, // the test's: what on_quit read
+	quits: ^int,
+}
+
+// `on_quit` runs once when the loop ends (here: its commands did), before
+// the UI goes, so it reads the nodes and the app's state as they are last.
+@(test)
+loop_on_quit_runs_once_before_destroy :: proc(t: ^testing.T) {
+	ui := sk.create({quiet = true, ignore_args = true, no_window = true, commands_name = "quit.txt", commands = "click #inc\nclick #inc\n"})
+	app: Quit_App
+	sk.mount(ui, sk.col(children = {sk.button("+", Quit_Msg.Inc, id = "inc"), sk.text("0", ref = &app.count)}))
+	saved: string
+	quits: int
+	app.saved, app.quits = &saved, &quits
+	sk.loop(ui, app, proc(ui: ^sk.UI, app: ^Quit_App, events: []sk.Event) {
+		for ev in events {
+			if _, ok := sk.action(ev, Quit_Msg); ok {
+				app.n += 1
+				sk.set_text(ui, app.count, fmt.tprint(app.n))
+			}
+		}
+	}, proc(ui: ^sk.UI, app: ^Quit_App) {
+		app.quits^ += 1
+		app.saved^ = fmt.aprintf("%s/%d", sk.get_text(ui, app.count), app.n)
+	})
+	defer delete(saved)
+	testing.expect_value(t, quits, 1)
+	testing.expect_value(t, saved, "2/2")
+}
+
+// `try_create` reports what `create` would exit for, with no UI left over:
+// a headless app without its socket, a window that cannot open.
+@(test)
+try_create_reports_instead_of_exiting :: proc(t: ^testing.T) {
+	ui, err := sk.try_create({quiet = true, ignore_args = true, headless = true, no_control = true})
+	testing.expect(t, ui == nil && strings.contains(err, "headless needs the control socket"), err)
+
+	// No video driver SDL can start: the window cannot open.
+	_ = SDL.SetHintWithPriority(SDL.HINT_VIDEO_DRIVER, "skald-test-no-such-driver", .OVERRIDE)
+	defer _ = SDL.ResetHint(SDL.HINT_VIDEO_DRIVER)
+	ui, err = sk.try_create({quiet = true, ignore_args = true, no_system_fonts = true, titlebar = .System})
+	testing.expect(t, ui == nil && strings.has_prefix(err, "cannot open a window: "), err)
 }

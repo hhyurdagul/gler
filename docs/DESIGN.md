@@ -552,6 +552,15 @@ been run.
 - **Window**: opens by default (SDL3: Wayland and X11 on Linux; macOS and
   Windows through the same code, untested, see "Platforms"). No window
   with `Config.no_window`, `Config.headless` or commands (`run`).
+  `Config.min_size` is the smallest the user (or the `size` command) can
+  make it, and the opening size grows to it; `fixed_size` stops the user
+  resizing it (no resize edges, no maximize, no maximize button on
+  Skald's bar; the `size` command still does) and `maximized` opens it
+  maximized. `create` prints why a
+  window cannot open (no display, no GPU) and exits; `try_create` returns
+  that as an error string instead (also for `headless` with
+  `no_control`, and a socket `--control` asked for), with no UI left
+  over.
   SDL mouse events feed `pointer_move/down/up`; window size changes resize
   the layout (the `size` command resizes the window, and the window manager
   has the last word). The scale (device px per CSS px) is the pixel density
@@ -569,7 +578,8 @@ been run.
   none). UA rules give it the app's background and text color; app CSS can
   restyle it. Its buttons are handled by Skald (never Action events), take
   no focus and are skipped by Tab. SDL's hit test makes the bar drag the
-  window and the 6 px edges resize it, natively on every platform.
+  window and the 6 px edges resize it, natively on every platform (not a
+  `fixed_size` window, whose bar has no maximize button either).
   `Config.titlebar` / `--titlebar`: `skald` (default), `system` (platform
   decorations), `none`. On Linux SDL is asked for Wayland first: by itself
   it picks Xwayland on compositors without `wp_fifo_v1` (niri), which only
@@ -720,7 +730,11 @@ An app hands its state and a handler to `sk.loop`, which calls the handler
 with each round's events and destroys the UI when the app ends. It runs on
 the desktop (a blocking `for wait(ui)` loop) and in the browser (`main`
 returns; skald.js calls back in on input and on the animation frames the UI
-asks for):
+asks for). An optional `on_quit` runs once as the app ends (the window
+closed, `request_quit`, a `quit` command, the end of the commands), before
+the UI is destroyed, so it can read the nodes and save the app's state; in
+a browser also when the page goes away (`pagehide`), where the page may
+come back from the back/forward cache and go on:
 
 ```odin
 sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
@@ -728,6 +742,8 @@ sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, event
 		msg := sk.action(ev, Msg) or_continue
 		switch msg { /* ... */ }
 	}
+}, proc(ui: ^sk.UI, app: ^App) {
+	save_settings(ui, app) // on_quit
 })
 ```
 
@@ -1614,6 +1630,18 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   page). File commands fail with a reason; `screenshot` replies with the PNG
   as a data URL. Agents drive the page with `window.skald.run(command)`, the
   same commands and JSON replies as the socket (`docs/DRIVING.md`).
+- The window's `Config`: the page sizes the canvas, so `size` is only what
+  the UI lays out to before the canvas has a box, `min_size` becomes the
+  canvas's CSS `min-width`/`min-height` (the page scrolls past it rather
+  than squeezing the UI), and `fixed_size` and `maximized` are ignored: a
+  page has no window to resize or maximize. `try_create` never fails for
+  the window (a page without WebGPU draws on the CPU).
+- Ending: the app's `on_quit` (`sk.loop`) runs when the app quits (the
+  frame that finds `quit` set, before `destroy`) and on the window's
+  `pagehide` (the tab closing, a navigation away: the last moment a page
+  reliably runs code), registered through odin.js by name since
+  `core:sys/wasm/js` has no `pagehide` kind. A page that comes back from
+  the back/forward cache goes on running, and `on_quit` may run again.
 
 ## Accessibility
 

@@ -32,6 +32,18 @@ import "vendor:wgpu"
 
 foreign import skald_js "skald"
 
+// odin.js's window listeners by event name: core:sys/wasm/js names only the
+// events of its Event_Kind, and `pagehide` is not one (`web_page_hide`).
+foreign import odin_dom "odin_dom"
+
+@(default_calling_convention = "contextless")
+foreign odin_dom {
+	@(link_name = "add_window_event_listener")
+	web_add_window_listener :: proc(name: string, name_code: js.Event_Kind, user_data: rawptr, callback: proc "odin" (e: js.Event), use_capture: bool) -> bool ---
+	@(link_name = "remove_window_event_listener")
+	web_remove_window_listener :: proc(name: string, user_data: rawptr, callback: proc "odin" (e: js.Event), use_capture: bool) -> bool ---
+}
+
 @(default_calling_convention = "contextless")
 foreign skald_js {
 	// navigator.clipboard.writeText
@@ -150,6 +162,13 @@ window_open :: proc(ui: ^UI) -> string {
 	js.add_window_event_listener(.Key_Down, ui, web_key_down)
 	js.add_window_event_listener(.Resize, ui, web_resize)
 	js.add_window_event_listener(.Blur, ui, web_blur)
+	web_add_window_listener("pagehide", .Unload, ui, web_page_hide, false)
+	// The page sizes the canvas (CSS): Config.min_size keeps it from
+	// getting smaller (fixed_size and maximized are the page's to decide).
+	if m := ui.config.min_size; m.x > 0 || m.y > 0 {
+		if m.x > 0 do js.set_element_style(w.os.canvas, "min-width", fmt.tprintf("%dpx", m.x))
+		if m.y > 0 do js.set_element_style(w.os.canvas, "min-height", fmt.tprintf("%dpx", m.y))
+	}
 	window_sync_size(ui)
 	web_sync_media(ui)
 
@@ -308,6 +327,7 @@ window_close :: proc(ui: ^UI) {
 	js.remove_window_event_listener(.Key_Down, ui, web_key_down)
 	js.remove_window_event_listener(.Resize, ui, web_resize)
 	js.remove_window_event_listener(.Blur, ui, web_blur)
+	web_remove_window_listener("pagehide", ui, web_page_hide, false)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
 	if w.text_input_on do skald_ime(false, 0, 0, 0, 0, 0)
 	window_backend_destroy(ui)
@@ -525,6 +545,15 @@ skald_pointer_cancel :: proc "c" () {
 	if ui := web_pointer_ui(); ui != nil do web_cancel_press(ui)
 }
 
+// The page is going away (the tab closes, it navigates elsewhere), maybe
+// into the back/forward cache: the app's last chance to save (loop's
+// `on_quit`). A page that comes back goes on as it was.
+@(private)
+web_page_hide :: proc(e: js.Event) {
+	ui := (^UI)(e.user_data)
+	if web_ui == ui do app_quit(ui)
+}
+
 // The window lost the focus (another window or tab came to the front).
 @(private)
 web_blur :: proc(e: js.Event) {
@@ -722,6 +751,7 @@ skald_frame :: proc "c" () -> f64 {
 	defer free_all(context.temp_allocator)
 	web_dispatch(ui)
 	if ui.quit {
+		app_quit(ui)
 		destroy(ui)
 		web_ui = nil
 		return -2
