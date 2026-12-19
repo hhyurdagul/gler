@@ -348,6 +348,29 @@ variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "s")).w, 60)
 }
 
+// kb_text_shape normalizes coordinates for 32 axes at most: a font whose
+// 'fvar' gives more (here a damaged count, 49,152) shapes without its
+// variation tables instead of writing past the shaper's stack, and draws.
+@(test)
+variable_font_with_more_axes_than_the_shaper_takes :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	font := variable_font()
+	for k in 0 ..< int(font[4]) << 8 | int(font[5]) {
+		rec := font[12 + 16 * k:]
+		if string(rec[:4]) != "fvar" do continue
+		at := int(rec[8]) << 24 | int(rec[9]) << 16 | int(rec[10]) << 8 | int(rec[11])
+		font[at + 8], font[at + 9] = 0xC0, 0 // axisCount
+	}
+	testing.expect(t, sk.add_font(ui, "V", font))
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: V; font-size: 100px; line-height: 100px; color: #000000 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	k, _ := ink(ui, &c, "t")
+	testing.expectf(t, k.dark > 0, "no glyph drawn: %v", k)
+}
+
 // The width axis moves P2 and the advance; P3, left out of the tuple, is
 // inferred between its touched neighbours and moves with P2: a wider
 // rectangle, not a skewed quadrilateral.

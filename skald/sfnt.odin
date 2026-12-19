@@ -550,20 +550,39 @@ face_h_advance :: proc(face: ^Font_Face, g: int) -> f32 {
 // features. kb_text_shape trusts the offsets, counts and indices in these
 // tables; one that points outside its table or names a lookup or feature
 // that is not there makes it write past its buffers (found by `make fuzz`).
-// A copy is allocated with `allocator`; `copied` says so.
+// Likewise 'fvar' with more axes than it normalizes (SHAPER_MAX_AXES), and
+// 'avar' unless it maps as many axes as the 'fvar' it reads: it walks one
+// 'avar' segment map per 'fvar' axis. A copy is allocated with `allocator`;
+// `copied` says so.
 @(private)
 shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocator) -> (font: []byte, copied: bool) {
 	count, ok := sfnt_u16(data, start + 4)
 	if !ok do return data, false
+	axes := -1 // of the 'fvar' the shaper reads; -1: none
+	if fvar, has_fvar := sfnt_table(data, start, "fvar"); has_fvar {
+		if n, n_ok := sfnt_u16(fvar, 8); n_ok && n <= SHAPER_MAX_AXES do axes = n
+	}
 	for k in 0 ..< count {
 		rec, in_file := sfnt_slice(data, start + 12 + 16 * k, 16)
 		if !in_file do break
 		tag := string(rec[:4])
-		if tag != "GSUB" && tag != "GPOS" && tag != "GDEF" do continue
+		switch tag {
+		case "GSUB", "GPOS", "GDEF", "fvar", "avar":
+		case:
+			continue
+		}
 		at, at_ok := sfnt_offset(rec, 8)
 		size, size_ok := sfnt_offset(rec, 12)
 		table, table_ok := sfnt_slice(data, at, size)
-		good := at_ok && size_ok && table_ok && (sfnt_gdef_ok(table) if tag == "GDEF" else sfnt_layout_ok(table))
+		good := at_ok && size_ok && table_ok
+		switch tag {
+		case "GSUB", "GPOS": good &&= sfnt_layout_ok(table)
+		case "GDEF":         good &&= sfnt_gdef_ok(table)
+		case "fvar":         good &&= axes >= 0
+		case "avar":
+			n, n_ok := sfnt_u16(table, 6)
+			good &&= n_ok && n == axes
+		}
 		if good do continue
 		if !copied {
 			font = make([]byte, len(data), allocator)
@@ -575,6 +594,11 @@ shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocato
 	if !copied do font = data
 	return
 }
+
+// The most variation axes kb_text_shape normalizes coordinates for
+// (KBTS__MAX_VARIATION_AXIS_COUNT: a stack array of this many).
+@(private)
+SHAPER_MAX_AXES :: 32
 
 // Whether a 'GSUB' or 'GPOS' table holds together as far as the shaper
 // trusts it: its script, feature and lookup lists inside it, every offset in
