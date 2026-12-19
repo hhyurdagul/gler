@@ -174,7 +174,8 @@ the music example's scenarios.
   are reported as data, never panics. Programmer errors (stale handles) assert.
 - Rendering changes go into both renderers (`skald/raster` and
   `shaders/ui.wgsl`); `render_gpu_matches_cpu` in `tests/render_test.odin`
-  keeps them pixel-equal. Tests create UIs with `no_window = true`, and with
+  keeps them pixel-equal, and new parity scenes go through its
+  `gpu_matches_cpu` helper. Tests create UIs with `no_window = true`, and with
   `no_system_fonts = true` (`new_ui` in `tests/style_test.odin`) wherever text
   could contain characters Inter lacks, so measured widths do not depend on
   the machine's fonts. A test that cannot run on this machine (no GPU adapter,
