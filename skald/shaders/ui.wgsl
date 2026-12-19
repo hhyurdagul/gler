@@ -119,13 +119,32 @@ fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, k: f32) -> f32 {
 	return clamp(0.5 - d * k, 0.0, 1.0);
 }
 
+// Half float h (the low 16 bits), exactly: unpack2x16float by hand, which
+// OpenGL before 4.2 lacks (GLSL's unpackHalf2x16). A subnormal (exponent 0)
+// is its mantissa times 2^-24, which f32 holds exactly; the rest move their
+// exponent from bias 15 to 127, infinity and NaN (exponent 31) to 255.
+fn half_float(h: u32) -> f32 {
+	let sign = (h & 0x8000u) << 16u;
+	let e = (h >> 10u) & 31u;
+	let m = h & 1023u;
+	if (e == 0u) {
+		return bitcast<f32>(sign | bitcast<u32>(f32(m) * 5.9604645e-8));
+	}
+	return bitcast<f32>(sign | select((e + 112u) << 23u, 0x7f800000u, e == 31u) | (m << 13u));
+}
+
+// An (x, y) pair of half floats: x in the low 16 bits, y in the high.
+fn half_pair(v: u32) -> vec2f {
+	return vec2f(half_float(v & 0xffffu), half_float(v >> 16u));
+}
+
 // The packed radii (top-left, top-right, bottom-right, bottom-left) of the
 // corner whose quadrant offset q falls in.
 fn corner(radii: vec4u, q: vec2f) -> vec2f {
 	if (q.x < 0.0) {
-		return unpack2x16float(select(radii.w, radii.x, q.y < 0.0));
+		return half_pair(select(radii.w, radii.x, q.y < 0.0));
 	}
-	return unpack2x16float(select(radii.z, radii.y, q.y < 0.0));
+	return half_pair(select(radii.z, radii.y, q.y < 0.0));
 }
 
 fn coverage(r: vec4f, radii: vec4u, p: vec2f, k: f32) -> f32 {
@@ -187,9 +206,9 @@ fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, k: f32) -> f32 {
 	let q = p - (s.xy + s.zw * 0.5);
 	var rad: vec2f;
 	if (q.x < 0.0) {
-		rad = select(unpack2x16float(outer.w) - vec2f(d.w, d.z), unpack2x16float(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
+		rad = select(half_pair(outer.w) - vec2f(d.w, d.z), half_pair(outer.x) - vec2f(d.w, d.x), q.y < 0.0);
 	} else {
-		rad = select(unpack2x16float(outer.z) - vec2f(d.y, d.z), unpack2x16float(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
+		rad = select(half_pair(outer.z) - vec2f(d.y, d.z), half_pair(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
 	}
 	return coverage_at(s, max(rad, vec2f(0.0)), p, k);
 }
@@ -485,6 +504,20 @@ fn load_backdrop(t: vec2i, o: vec2i) -> vec4f {
 	return textureLoad(backdrop, q, 0);
 }
 
+// Texel x reflected back into lo..hi (once; the caller clamps). Per axis:
+// a select of integer vectors by a vector condition becomes GLSL's integer
+// mix, which OpenGL before 4.5 and OpenGL ES 3.0 lack.
+fn mirror(x: i32, lo: i32, hi: i32) -> i32 {
+	var m = x;
+	if (m < lo) {
+		m = 2 * lo - m - 1;
+	}
+	if (m > hi) {
+		m = 2 * hi - m + 1;
+	}
+	return m;
+}
+
 // A filter pass's source (`layer` with its corner at o) at window px q:
 // transparent outside the box (x0, y0, x1, y1), or with `mirror_edges` (a
 // backdrop) reflected back into it.
@@ -492,9 +525,7 @@ fn filter_src(q: vec2i, o: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 	let lo = vec2i(box.xy);
 	let hi = vec2i(box.zw) - vec2i(1);
 	if (mirror_edges) {
-		var m = q;
-		m = select(m, 2 * lo - m - vec2i(1), m < lo);
-		m = select(m, 2 * hi - m + vec2i(1), m > hi);
+		let m = vec2i(mirror(q.x, lo.x, hi.x), mirror(q.y, lo.y, hi.y));
 		return load_layer(clamp(m, lo, hi), o);
 	}
 	if (any(q < lo) || any(q > hi)) {

@@ -1421,7 +1421,15 @@ size. Outlines are border-only rects painted after the node's children.
   another thread could read the array setenv frees) and set back right
   after: the window makes the instance first, before SDL starts its threads.
   A GPU started later (after a lost device, `render_gpu` in tests) loads
-  every driver. On Wayland
+  every driver. A backend without an adapter (no driver for it) is passed
+  over before a surface is asked of it (wgpu-native aborts on that), and
+  one whose pipelines fail to build fails its start, so the next is tried;
+  when none starts, opening the window reports the error. The GL instance
+  gets the window's Wayland or X11 display (EGL needs it to make the
+  window's surface). The shader is written for GLSL 3.30 and OpenGL ES 3.0,
+  the oldest GL wgpu takes: half floats are decoded by hand
+  (`unpackHalf2x16` needs GLSL 4.20) and no select picks between integer
+  vectors (GLSL's integer `mix` needs 4.50). On Wayland
   the window asks to be shown before anything is drawn (nothing is on screen
   until its first frame), so the size and scale the compositor gives it are
   known before the app's first layout and one frame is drawn; elsewhere the
@@ -1459,7 +1467,14 @@ size. Outlines are border-only rects painted after the node's children.
   texture 12 MiB of it; the swapchain not counted).
   The prebuilt release (the route without Nix, and macOS) has every backend
   and shader language and keeps the 128 MiB blocks. The GL backend costs
-  about 0.4 MB of the binary.
+  about 0.4 MB of the binary. The flake also patches its GL backend to bind
+  textures itself whenever the shading language cannot (below GLSL 4.20 or
+  ES 3.10): it left that to the shaders on any driver with compute shaders,
+  so on GL 3.3 with `GL_ARB_compute_shader` (NVIDIA's driver, Mesa's
+  software GL) every texture read unit 0 and frames came out white
+  (gfx-rs/wgpu#11427; the prebuilt release still has it). Apps get
+  libglvnd's `libEGL` in their runpath with SDL3 and the Vulkan loader, so
+  the fallback starts on NixOS too.
 - Size: `make release` links with unused sections dropped and strips
   symbols and debug info. A release app is about 7.3 MB (`music` 8.1 MB):
   wgpu-native with Rust's runtime about 2 MB of code, Skald's own about
@@ -1472,7 +1487,9 @@ size. Outlines are border-only rects painted after the node's children.
   low|high`. Skald never wakes the discrete GPU unless asked.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel. With a `Gpu_Session` it keeps its
-  GPU between calls and draws partial frames, as a window does.
+  GPU between calls and draws partial frames, as a window does; `gl = true`
+  starts that GPU on OpenGL alone, the fallback (the tests pin Mesa to GL
+  3.3, `render_gpu_opengl_matches_cpu`).
 
 Native backends (Metal, D3D, Vulkan) can replace wgpu later behind the same
 draw list (`gpu.odin` is backend-independent).

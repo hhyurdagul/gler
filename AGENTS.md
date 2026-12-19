@@ -13,14 +13,16 @@ Builds run inside the Nix dev shell. With direnv it loads by itself when you
 nix develop            # odin (+ wgpu-native), ols, make, SDL3, Vulkan loader
 nix develop -c make check
 nix develop .#ci       # CI's shell: also Mesa's software Vulkan (Lavapipe,
-                       # SKALD_REQUIRE_GPU=1) and Chromium for make web-smoke
+                       # SKALD_REQUIRE_GPU=1) and GL (its EGL), and
+                       # Chromium for make web-smoke
 ```
 
 The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 `vendor:wgpu` bindings expect (linked statically), `LD_LIBRARY_PATH`, and
 `SKALD_RPATH`. The Makefile bakes `SKALD_RPATH` into built apps as their
-runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3
-and the Vulkan loader in the Nix store).
+runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3,
+the Vulkan loader and libglvnd's libEGL, for the OpenGL fallback, in the Nix
+store).
 
 On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
 the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
@@ -31,7 +33,10 @@ aborts on a panic, and creates devices with wgpu's `MemoryUsage` memory hint
 field for it, so the flake patches the one line); a device lost at a submit,
 a poll or a surface texture is reported instead of aborting (patched too;
 the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
-case run). It also builds Odin's vendored kb_text_shape again with
+case run); its GL backend binds textures itself where the GLSL version
+cannot (below 4.20: NVIDIA's GL 3.3 drew white frames, gfx-rs/wgpu#11427).
+The tests run GL on Mesa as version 3.3 (`MESA_GL_VERSION_OVERRIDE`, unless
+set). It also builds Odin's vendored kb_text_shape again with
 `nix/kbts-uid-memo.patch` (it ran its whole shape-config placement on every
 shaping call only to find the cached config: a large tree starts about 20%
 faster, a keystroke's relayout 10-15%) and `nix/kbts-config-script.patch`

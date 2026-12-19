@@ -11,9 +11,12 @@ import "vendor:wgpu"
 // reading frames back for tests (render_gpu). The web requests its device
 // asynchronously (web.odin).
 
+// `display`: the window system's connection (Wayland, X11) the GL backend
+// needs at the start (EGL is surfaceless without one, and cannot make a
+// window surface later); none for Vulkan and offscreen use.
 @(private)
-gpu_instance :: proc(backends: wgpu.InstanceBackendFlags) -> wgpu.Instance {
-	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = backends}
+gpu_instance :: proc(backends: wgpu.InstanceBackendFlags, display := wgpu.NativeDisplayHandle{}) -> wgpu.Instance {
+	extras := wgpu.InstanceExtras{chain = {sType = .InstanceExtras}, backends = backends, displayHandle = display}
 	return wgpu.CreateInstance(&{nextInChain = &extras})
 }
 
@@ -47,12 +50,13 @@ gpu_release_instance :: proc(first: Gpu_First) {
 //  1. `first` (gpu_first_instance; made here when it has no instance);
 //  2. the same with every driver (only if 1 was limited and failed);
 //  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s).
-// `make_surface` is nil for offscreen use.
+// `make_surface` is nil for offscreen use, and `display` (gpu_instance) is
+// then none; `gl_only` tries 3 alone (tests of the fallback, Gpu_Session.gl).
 @(private)
-gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator, first := Gpu_First{}) -> string {
+gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator, first := Gpu_First{}, gl_only := false, display := wgpu.NativeDisplayHandle{}) -> string {
 	err := "no GPU backend could start"
 	first := first
-	for attempt in 0 ..< 3 {
+	for attempt in (2 if gl_only else 0) ..< 3 {
 		instance: wgpu.Instance
 		switch attempt {
 		case 0:
@@ -62,9 +66,16 @@ gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: 
 			if !first.limited do continue
 			instance = gpu_instance(wgpu.InstanceBackendFlags_Primary)
 		case 2:
-			instance = gpu_instance({.GL})
+			instance = gpu_instance({.GL}, display)
 		}
 		if instance == nil do continue
+		// wgpu-native aborts when asked for a surface of an instance without
+		// adapters (no driver for its backends: a machine without Vulkan).
+		if make_surface != nil && wgpu.RawInstanceEnumerateAdapters(instance, nil, nil) == 0 {
+			wgpu.InstanceRelease(instance)
+			err = "no suitable GPU adapter"
+			continue
+		}
 		surface := make_surface(instance, data) if make_surface != nil else nil
 		err = gpu_init(g, instance, surface, prefer, allocator)
 		if err == "" do return ""
@@ -104,7 +115,10 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
 				context = runtime.default_context()
 				fmt.eprintfln("skald: wgpu %v error: %s", type, message)
+				g := (^Gpu)(userdata1)
+				if !g.ready do g.setup_failed = true
 			},
+			userdata1 = g,
 		},
 		// wgpu-native calls it from the call that found the device lost, on
 		// the thread that made that call, while `g` is in use (see Gpu.lost).
@@ -126,7 +140,12 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	})
 	if req.device == nil do return "cannot create a GPU device"
 	g.device = req.device
-	return gpu_setup(g)
+	// A backend that cannot build the pipelines (its shading language
+	// lacking something the shader uses) would draw nothing at all: it fails
+	// here instead, and gpu_start tries the next one.
+	err := gpu_setup(g)
+	if err == "" && g.setup_failed do return "the GPU cannot build Skald's pipelines"
+	return err
 }
 
 // Renders the frame painted into `draw` (with `arena`, both handed to the
@@ -208,10 +227,13 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 // `render_gpu` calls, which draws each frame over the one before, again
 // only where they differ, as a window does (`full`: the whole frame, the
 // reference a partial frame must equal). Free it with `end_gpu_session`.
-// `losses` counts the devices it found lost and started again.
+// `losses` counts the devices it found lost and started again. `gl` starts
+// it on OpenGL alone, the fallback a window takes when Vulkan (Metal, D3D12)
+// cannot start, so tests can check that backend too.
 Gpu_Session :: struct {
 	gpu:    Gpu,
 	full:   bool,
+	gl:     bool,
 	losses: int,
 }
 
@@ -262,7 +284,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 			gpu_destroy(g)
 			if session != nil do session.losses += 1
 		}
-		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator) != "" do return {}, false
+		if !g.ready && gpu_start(g, ui.config.gpu, nil, nil, context.allocator if session != nil else context.temp_allocator, gl_only = session != nil && session.gl) != "" do return {}, false
 		gpu_sync_atlas(g, &ui.fonts)
 		// Painted again each time, as a window repeating a frame does: the
 		// last one drawn went to the history.

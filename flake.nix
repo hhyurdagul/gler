@@ -49,7 +49,14 @@
           # report instead (nothing submitted: index 0; a poll: false; the
           # texture: Lost), and Skald starts the GPU again as it does for
           # every other loss (SKALD_WGPU_REPORTS_LOSS, gpu_wgpu.odin).
+          # The GL backend leaves texture bindings to the shaders whenever the
+          # driver has compute shaders, but naga writes them only for GLSL
+          # 4.20 or ES 3.10 up: on an older GLSL with GL_ARB_compute_shader
+          # (NVIDIA's and Mesa's software GL 3.3) every texture read texture
+          # unit 0 and the frame came out white (gfx-rs/wgpu#11427).
           postPatch = (old.postPatch or "") + ''
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/gles/adapter.rs \
+              --replace-fail 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT,' 'super::PrivateCapabilities::SHADER_BINDING_LAYOUT, (shading_language_version >= naga::back::glsl::Version::Desktop(420) || shading_language_version >= naga::back::glsl::Version::new_gles(310)) &&'
             substituteInPlace Cargo.toml \
               --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
             substituteInPlace src/conv.rs \
@@ -109,7 +116,8 @@
             chmod -R u+w $kb/src
             (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
           '');
-          runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optional stdenv.hostPlatform.isLinux vulkan-loader;
+          # libglvnd's libEGL: the OpenGL fallback (wgpu loads it by name).
+          runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-loader libglvnd ];
           default = pkgs.mkShell {
             packages = with pkgs; [
               odin
@@ -145,6 +153,7 @@
             packages = [ pkgs.chromium ];
             shellHook = default.shellHook + ''
               export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
+              export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
               export SKALD_REQUIRE_GPU=1
             '';
           };

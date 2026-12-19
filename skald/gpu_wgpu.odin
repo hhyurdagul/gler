@@ -123,6 +123,9 @@ Gpu :: struct {
 	// acquiring a surface texture finds; so each frame makes its encoder
 	// before anything else and nothing is submitted once this is set.
 	lost:          bool,
+	// An error came while the device was being set up (desktop: its
+	// uncaptured-error callback, synchronous): gpu_init fails the backend.
+	setup_failed:  bool,
 }
 
 // An atlas's texture: ATLAS_SIZE wide and `rows` tall (atlas_rows), 1x1
