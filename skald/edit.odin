@@ -48,7 +48,7 @@ set_password :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	if o.password == on do return
 	o.password = on
 	set_field_opts(ui, i, o)
-	if i == ui.focused do end_preedit(ui)
+	if i == live(ui, ui.focused) do end_preedit(ui)
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
 }
@@ -65,7 +65,7 @@ set_read_only :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	if o.read_only == on do return
 	o.read_only = on
 	set_field_opts(ui, i, o)
-	if i == ui.focused do end_preedit(ui)
+	if i == live(ui, ui.focused) do end_preedit(ui)
 	restyle_state(ui, i, {.Read_Only, .Read_Write})
 	ui.dirty += {.Paint} // the caret
 }
@@ -295,7 +295,7 @@ set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_lo
 
 @(private)
 focused_input :: proc(ui: ^UI) -> u32 {
-	i := ui.focused
+	i := live(ui, ui.focused)
 	if i == 0 || !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags do return 0
 	return i
 }
@@ -343,7 +343,7 @@ end_preedit :: proc(ui: ^UI) {
 	delete(ui.preedit, ui.allocator)
 	ui.preedit = ""
 	ui.preedit_cursor = 0
-	if ui.focused != 0 do mark_layout(ui, ui.focused) // its lines held the composition
+	if f := live(ui, ui.focused); f != 0 do mark_layout(ui, f) // its lines held the composition
 	else do ui.dirty += {.Layout}
 	ui.dirty += {.Paint}
 }
@@ -500,7 +500,7 @@ TYPING_BLOCKERS :: Mods{.Ctrl, .Super} when ODIN_OS == .Darwin else Mods{.Ctrl, 
 move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
 	// An IME composition shows at the caret: moving it moves the composition,
 	// so the field's lines change.
-	if i == ui.focused && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
+	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
 	ui.nodes[i].caret = i32(to)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
@@ -558,7 +558,7 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	if from == to && put == "" do return // it was full: nothing changes
 	// The history belongs to the focused field: an edit of another one (the
 	// accessibility API's) must not push its text onto it.
-	if i == ui.focused {
+	if i == live(ui, ui.focused) {
 		end_preedit(ui)
 		if kind != ui.last_edit || kind == .Other {
 			append(&ui.undo, Undo_Step{clone(old, ui.allocator), ui.nodes[i].caret, ui.nodes[i].anchor})
@@ -666,9 +666,9 @@ selectable :: proc(ui: ^UI, i: u32) -> bool {
 // Drops the text node selection, if any.
 @(private)
 clear_text_selection :: proc(ui: ^UI) {
-	i := ui.selected
+	i := live(ui, ui.selected)
 	if i == 0 do return
-	ui.selected = 0
+	ui.selected = {}
 	ui.nodes[i].caret = 0
 	ui.nodes[i].anchor = 0
 	ui.dirty += {.Paint}
@@ -678,7 +678,7 @@ clear_text_selection :: proc(ui: ^UI) {
 // paragraph's spans), or "".
 @(private)
 selected_text :: proc(ui: ^UI) -> string {
-	i := ui.selected
+	i := live(ui, ui.selected)
 	if i == 0 do return ""
 	text := content_text(ui, i)
 	// On character boundaries whatever happened to the text (never half
@@ -834,7 +834,7 @@ value_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	at := at
 	value := content_text(ui, i)
 	if is_field(ui.nodes[i].kind) && field_opts(ui, i).password do return unmask_offset(ui, value, at) // no IME composition in it
-	if i == ui.focused && ui.preedit != "" {
+	if i == live(ui, ui.focused) && ui.preedit != "" {
 		caret := int(ui.nodes[i].caret)
 		if at >= caret + len(ui.preedit) {
 			at -= len(ui.preedit)
@@ -852,7 +852,7 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 	value := ui.nodes[i].text
 	caret = int(ui.nodes[i].caret)
 	if field_opts(ui, i).password do return masked(ui, value), mask_offset(ui, value, caret)
-	if i != ui.focused || ui.preedit == "" do return value, caret
+	if i != live(ui, ui.focused) || ui.preedit == "" do return value, caret
 	return strings.concatenate({value[:caret], ui.preedit, value[caret:]}, context.temp_allocator), caret + int(ui.preedit_cursor)
 }
 
@@ -863,7 +863,7 @@ display_text :: proc(ui: ^UI, i: u32) -> (text: string, caret: int) {
 @(private)
 scroll_inputs :: proc(ui: ^UI, all := true) {
 	if !all {
-		if f := ui.focused; f != 0 && .Alive in ui.nodes[f].flags && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
+		if f := live(ui, ui.focused); f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
 		return
 	}
 	for i in 1 ..< u32(len(ui.nodes)) {
@@ -882,7 +882,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 		face := &ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
 		s := ui.nodes[i].text_scroll.x
-		if i == ui.focused {
+		if i == live(ui, ui.focused) {
 			cx := input_text_x(ui, i, text, caret)
 			if cx - s > content.w - 1 do s = cx - content.w + 1 // room for the 1px caret
 			if cx - s < 0 do s = cx
@@ -895,13 +895,13 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 	line_h := node_line_height(ui, i)
 	total := f32(max(ui.nodes[i].line_count, 1)) * line_h
 	s := ui.nodes[i].text_scroll.y
-	if i == ui.focused {
+	if i == live(ui, ui.focused) {
 		lines := node_lines(ui, i)
 		k := 0
 		for l, n in lines do if int(l.start) <= caret do k = n
 		// The line counts: replacing the text with as many bytes, or the
 		// lines wrapping anew, can move the caret to another line.
-		key := Caret_Key{i, ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
+		key := Caret_Key{handle(ui, i), ui.nodes[i].caret, ui.nodes[i].anchor, len(ui.nodes[i].text), len(ui.preedit), ui.preedit_cursor, i32(k)}
 		if key != ui.caret_followed {
 			ui.caret_followed = key
 			top := f32(k) * line_h
@@ -932,7 +932,7 @@ value_lines :: proc(ui: ^UI, i: u32) -> []Text_Line {
 		return one
 	}
 	lines, _ := text_lines(ui, i)
-	if i == ui.focused && ui.preedit != "" {
+	if i == live(ui, ui.focused) && ui.preedit != "" {
 		for &l in lines {
 			l.start = value_offset(ui, i, l.start)
 			l.end = value_offset(ui, i, l.end)

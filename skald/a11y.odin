@@ -264,7 +264,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	case .Dropdown:
 		a.value = n.text
 		a.states += {.Expandable}
-		if ui.open_dropdown == i do a.states += {.Expanded}
+		if live(ui, ui.open_dropdown) == i do a.states += {.Expanded}
 	case .Slider:
 		a.value = n.text
 		a.range = {n.value, n.range[0], n.range[1]}
@@ -275,11 +275,11 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 			// What an open popup's user is on is its keyboard highlight (Up and
 			// Down move it; the combo box has the choice until Enter makes it).
 			at := int(ui.nodes[dd].selected)
-			if ui.open_dropdown == dd do at = ui.dropdown_highlight
+			if live(ui, ui.open_dropdown) == dd do at = ui.dropdown_highlight
 			if int(n.action.value) == at do a.states += {.Selected}
 		}
 	case .Dialog:
-		for m in ui.modals do if m.dialog == i do a.states += {.Modal}
+		for m in ui.modals do if live(ui, m.dialog) == i do a.states += {.Modal}
 	case .Menu_Item:
 		if sub := submenu_of(ui, i); sub != 0 {
 			a.states += {.Expandable}
@@ -296,7 +296,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	}
 	if a11y_disabled(ui, i) do a.states += {.Disabled}
 	if focusable(ui, i) do a.states += {.Focusable}
-	if ui.focused == i do a.states += {.Focused}
+	if live(ui, ui.focused) == i do a.states += {.Focused}
 	// Behind an open dialog: everything but the dialog's ancestors (and
 	// window chrome).
 	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do a.states += {.Inert}
@@ -425,7 +425,7 @@ a11y_do :: proc(ui: ^UI, node: Node, action: A11y_Action, loc := #caller_locatio
 		key_down(ui, .Enter if ui.nodes[i].kind == .Link else .Space)
 		return true
 	case .Expand, .Collapse:
-		open := ui.open_dropdown == i
+		open := live(ui, ui.open_dropdown) == i
 		if (action == .Expand) == open do return true
 		if open {
 			close_dropdown(ui)

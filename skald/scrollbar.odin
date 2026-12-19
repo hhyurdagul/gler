@@ -18,7 +18,7 @@ SCROLLBAR_MIN_THUMB :: 24
 
 @(private)
 Scroll_Drag :: struct {
-	node: u32, // 0 = no thumb is being dragged
+	node: Node, // {} = no thumb is being dragged
 	axis: int,
 	grab: f32, // pointer offset from the thumb's start along the axis
 }
@@ -68,7 +68,7 @@ scrollbar_rects :: proc(ui: ^UI, i: u32, axis: int) -> (track, thumb: Rect, ok: 
 	if s.scrollbar_width == .None || s.display == .None do return
 	offset, limit, view, box, has := scroll_state(ui, i, axis)
 	if !has do return
-	dragging := ui.scroll_drag.node == i && ui.scroll_drag.axis == axis
+	dragging := live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis
 	if !(s.overflow[axis] == .Scroll || .Hover in ui.nodes[i].flags || dragging) do return
 
 	w := f32(SCROLLBAR_THIN if s.scrollbar_width == .Thin else SCROLLBAR_AUTO)
@@ -128,7 +128,7 @@ scrollbar_press :: proc(ui: ^UI, window_pos: [2]f32) -> bool {
 	_, thumb, _ := scrollbar_rects(ui, node, axis)
 	thumb_start := thumb.y if axis == 1 else thumb.x
 	if on_thumb {
-		ui.scroll_drag = {node, axis, pos[axis] - thumb_start}
+		ui.scroll_drag = {handle(ui, node), axis, pos[axis] - thumb_start}
 	} else {
 		offset, _, view, _, _ := scroll_state(ui, node, axis)
 		step := view * 0.9
@@ -143,15 +143,16 @@ scrollbar_press :: proc(ui: ^UI, window_pos: [2]f32) -> bool {
 @(private)
 scrollbar_drag :: proc(ui: ^UI, window_pos: [2]f32) {
 	d := ui.scroll_drag
-	pos := to_local(ui, d.node, window_pos)
-	track, thumb, ok := scrollbar_rects(ui, d.node, d.axis)
+	node := live(ui, d.node)
+	pos := to_local(ui, node, window_pos)
+	track, thumb, ok := scrollbar_rects(ui, node, d.axis)
 	if !ok do return
-	_, limit, _, _, _ := scroll_state(ui, d.node, d.axis)
+	_, limit, _, _, _ := scroll_state(ui, node, d.axis)
 	track_start, track_len := track.y if d.axis == 1 else track.x, track.h if d.axis == 1 else track.w
 	thumb_len := thumb.h if d.axis == 1 else thumb.w
 	if track_len <= thumb_len do return
 	at := (pos[d.axis] - d.grab - track_start) / (track_len - thumb_len) * limit
-	set_scroll_offset(ui, d.node, d.axis, limit - at if scroll_sign(ui, d.node)[d.axis] < 0 else at)
+	set_scroll_offset(ui, node, d.axis, limit - at if scroll_sign(ui, node)[d.axis] < 0 else at)
 }
 
 // Dragging a text selection past the edge of a textarea or a scroll
@@ -182,7 +183,7 @@ autoscroll_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	update(ui)
 	// The update can remove the node (a list recycles the row it is in when
 	// the scroll moves away from it): the selection ended with it.
-	if ui.selecting != i do return
+	if live(ui, ui.selecting) != i do return
 	select_drag(ui, i, pos)
 }
 
@@ -200,7 +201,7 @@ paint_scrollbars :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^[dynamic]Dr
 		color := s.scrollbar_thumb
 		if color == {} {
 			color = {128, 128, 128, 150}
-			if ui.scroll_drag.node == i && ui.scroll_drag.axis == axis do color[3] = 210
+			if live(ui, ui.scroll_drag.node) == i && ui.scroll_drag.axis == axis do color[3] = 210
 		}
 		append(out, Draw_Rect{rect = snap(scaled(thumb, scale)), radii = radius, fill = color, opacity = opacity})
 	}

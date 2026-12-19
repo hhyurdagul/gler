@@ -23,6 +23,7 @@ slider_value :: proc(ui: ^UI, node: Node, loc := #caller_location) -> f64 {
 // app did it).
 set_slider_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Slider, "skald: set_slider_value needs a slider", loc)
 	set_value(ui, i, snap_value(ui, i, value))
 }
 
@@ -159,7 +160,7 @@ slider_press :: proc(ui: ^UI, i: u32, x: f32) {
 	if .Disabled in ui.nodes[i].flags do return
 	cx := thumb_x(ui, i)
 	ui.slide_grab = x - cx if abs(x - cx) <= thumb_size(ui, i) / 2 else 0
-	ui.sliding = i
+	ui.sliding = handle(ui, i)
 	slide_to(ui, i, slider_value_at(ui, i, x - ui.slide_grab))
 }
 

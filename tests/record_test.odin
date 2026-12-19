@@ -294,7 +294,7 @@ recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
 	ui := sk.create({size = {300, 230}, quiet = true, ignore_args = true, no_window = true})
 	sk.add_stylesheet(ui, "app.css", CSS)
 	bar := sk.mount(ui, sk.row(id = "bar", children = {sk.button("x", Msg.Dec, id = "bar-close")}))
-	ui.titlebar = bar.index
+	ui.titlebar = bar
 	app(ui)
 	sk.update(ui)
 	testing.expect_value(t, sk.start_recording(ui, path), "")

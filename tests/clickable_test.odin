@@ -60,7 +60,7 @@ clickable_reports_clicks :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, track).background, sk.Color{255, 0, 0, 255})
 	focused, has_focus := sk.focused(ui)
 	testing.expect(t, has_focus && focused == track, "a press focuses the box")
-	testing.expect(t, ui.selected == 0, "no text selection inside a clickable box")
+	testing.expect(t, !sk.valid(ui, ui.selected), "no text selection inside a clickable box")
 	sk.pointer_up(ui, title)
 	evs = actions(ui)
 	testing.expect(t, len(evs) == 1 && evs[0].node == track, "a click on its content clicks the box")

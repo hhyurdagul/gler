@@ -41,10 +41,11 @@ titlebar_build :: proc(ui: ^UI) {
 	}
 	// The ids are reserved (reserved_id): build refuses them, so they are
 	// given once the bar is built.
-	ui.titlebar = build(ui, ui.root, row(children = bar[:3] if ui.config.fixed_size else bar[:]))
-	set_node_id(ui, ui.titlebar, "titlebar")
+	t := build(ui, ui.root, row(children = bar[:3] if ui.config.fixed_size else bar[:]))
+	ui.titlebar = handle(ui, t)
+	set_node_id(ui, t, "titlebar")
 	k := 0
-	for c := ui.nodes[ui.titlebar].first_child; c != 0; c = ui.nodes[c].next_sibling {
+	for c := ui.nodes[t].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		set_node_id(ui, c, ids[k])
 		k += 1
 	}
@@ -53,8 +54,9 @@ titlebar_build :: proc(ui: ^UI) {
 // Node `i` is the bar or inside it.
 @(private)
 in_titlebar :: proc(ui: ^UI, i: u32) -> bool {
-	if ui.titlebar == 0 do return false
-	for n := i; n != 0; n = ui.nodes[n].parent do if n == ui.titlebar do return true
+	t := live(ui, ui.titlebar)
+	if t == 0 do return false
+	for n := i; n != 0; n = ui.nodes[n].parent do if n == t do return true
 	return false
 }
 

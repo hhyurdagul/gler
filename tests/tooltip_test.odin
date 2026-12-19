@@ -153,7 +153,7 @@ tooltip_of_a_hidden_owner_stops_waiting_and_goes :: proc(t: ^testing.T) {
 		_, ok := tooltip_node(ui)
 		testing.expectf(t, !ok, "shown first %v: a tooltip shows for a hidden owner", shown_first)
 		// Nothing left to wake for (tooltip_next_ms is -1 on a running clock).
-		testing.expectf(t, ui.tip_owner == 0 || ui.tip_dismissed, "shown first %v: the tooltip still waits", shown_first)
+		testing.expectf(t, !sk.valid(ui, ui.tip_owner) || ui.tip_dismissed, "shown first %v: the tooltip still waits", shown_first)
 		// Shown again and hovered anew, it works.
 		sk.set_class(ui, save, "gone", false)
 		sk.update(ui)

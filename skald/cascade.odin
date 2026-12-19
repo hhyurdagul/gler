@@ -458,7 +458,9 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 		case .Active:            ok = .Active in flags
 		case .Focus:             ok = .Focus in flags
 		case .Focus_Visible:     ok = .Focus_Visible in flags
-		case .Focus_Within:      ok = ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused)
+		case .Focus_Within:
+			f := live(ui, ui.focused)
+			ok = f != 0 && is_ancestor_or_self(ui, i, f)
 		case .Disabled:          ok = .Disabled in flags
 		case .Enabled:           ok = is_operable(ui, i) && .Disabled not_in flags
 		case .Placeholder_Shown: ok = is_field(kind) && ui.nodes[i].text == "" && ui.nodes[i].placeholder != ""
@@ -476,7 +478,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound, note: bool) -> bool {
 			}
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
-		case .Open:              ok = .Open in flags || ui.open_dropdown == i || (kind == .Menu_Item && submenu_open(ui, i))
+		case .Open:              ok = .Open in flags || live(ui, ui.open_dropdown) == i || (kind == .Menu_Item && submenu_open(ui, i))
 		case .Read_Write:        ok = is_field(kind) && .Disabled not_in flags && is_editable(ui, i)
 		case .Read_Only:         ok = !(is_field(kind) && .Disabled not_in flags && is_editable(ui, i))
 		}
@@ -1264,8 +1266,8 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// A span shown or hidden adds its text to its paragraph's or takes
 		// it away: a selection's offsets in that text no longer point
 		// where they did (as when the text changes, set_text).
-		if (n.style.display == .None) != (style.display == .None) && .Styled in n.marks && n.parent == ui.selected && n.parent != 0 {
-			if ui.selecting == n.parent do ui.selecting = 0
+		if (n.style.display == .None) != (style.display == .None) && .Styled in n.marks && n.parent == live(ui, ui.selected) && n.parent != 0 {
+			if live(ui, ui.selecting) == n.parent do ui.selecting = {}
 			clear_text_selection(ui)
 		}
 	}

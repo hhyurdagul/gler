@@ -12,7 +12,7 @@ package skald
 
 @(private)
 Modal :: struct {
-	dialog:         u32,
+	dialog:         Node,
 	return_focus:   Node, // focused before it opened; may be stale by the time it closes
 	return_visible: bool, // ...and was matching :focus-visible
 }
@@ -27,18 +27,18 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	close_popovers_outside(ui, i, false) // what it does not hold is behind it now
 	back: Node
 	visible: bool
-	if ui.focused != 0 {
-		back = handle(ui, ui.focused)
-		visible = .Focus_Visible in ui.nodes[ui.focused].flags
+	if f := live(ui, ui.focused); f != 0 {
+		back = ui.focused
+		visible = .Focus_Visible in ui.nodes[f].flags
 	}
 	// A drag, press or selection begun behind the dialog ends (without a
 	// release: nothing acts): the pointer and the keys now act on the dialog.
-	ui.selecting, ui.sliding = 0, 0
+	ui.selecting, ui.sliding = {}, {}
 	ui.scroll_drag, ui.resizing = {}, {}
-	ui.pressed = 0
+	ui.pressed = {}
 	set_state_chain(ui, .Active, 0)
 	clear_text_selection(ui)
-	append(&ui.modals, Modal{dialog = i, return_focus = back, return_visible = visible})
+	append(&ui.modals, Modal{dialog = handle(ui, i), return_focus = back, return_visible = visible})
 	stacking_changed(ui) // open dialogs stack in the order they opened (modal_rank)
 	set_flag(ui, i, .Open, true)
 	ui.dirty += {.Layout, .Paint}
@@ -64,7 +64,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	back: Node
 	visible, top := false, false
 	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
-		if ui.modals[k].dialog != i do continue
+		if live(ui, ui.modals[k].dialog) != i do continue
 		back, visible, top = ui.modals[k].return_focus, ui.modals[k].return_visible, k == len(ui.modals) - 1
 		ordered_remove(&ui.modals, k)
 		stacking_changed(ui)
@@ -75,7 +75,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 		}
 		break
 	}
-	if ui.open_dropdown != 0 && is_ancestor_or_self(ui, i, ui.open_dropdown) do close_dropdown(ui)
+	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	for p, k in ui.popovers {
 		if !is_ancestor_or_self(ui, i, p.node) do continue
 		close_popovers(ui, k, false, false) // and those above it
@@ -84,7 +84,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	set_flag(ui, i, .Open, false)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
-	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
+	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
 	if top && valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
 	refresh_hover(ui)
 }
@@ -94,7 +94,7 @@ close_modal :: proc(ui: ^UI, i: u32) {
 @(private)
 forget_modal :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.modals) - 1; k >= 0; k -= 1 {
-		if ui.modals[k].dialog == i {
+		if live(ui, ui.modals[k].dialog) == i {
 			ordered_remove(&ui.modals, k)
 			stacking_changed(ui)
 		}
@@ -104,7 +104,7 @@ forget_modal :: proc(ui: ^UI, i: u32) {
 // The open dialog on top, 0 when none is open.
 @(private)
 top_modal :: proc(ui: ^UI) -> u32 {
-	if n := len(ui.modals); n > 0 do return ui.modals[n - 1].dialog
+	if n := len(ui.modals); n > 0 do return live(ui, ui.modals[n - 1].dialog)
 	return 0
 }
 

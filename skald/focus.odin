@@ -27,8 +27,8 @@ blur :: proc(ui: ^UI) {
 
 // The node with keyboard focus, if any.
 focused :: proc(ui: ^UI) -> (Node, bool) {
-	if ui.focused == 0 do return {}, false
-	return handle(ui, ui.focused), true
+	if live(ui, ui.focused) == 0 do return {}, false
+	return ui.focused, true
 }
 
 @(private)
@@ -47,7 +47,7 @@ focusable :: proc(ui: ^UI, i: u32) -> bool {
 // when it did. `update` calls it after the cascade and layout.
 @(private)
 focus_fixup :: proc(ui: ^UI) -> bool {
-	i := ui.focused
+	i := live(ui, ui.focused)
 	if i == 0 do return false
 	if .Disabled not_in ui.nodes[i].flags && !hidden(ui, i) && reachable(ui, i) do return false
 	set_focus(ui, 0, false)
@@ -56,7 +56,7 @@ focus_fixup :: proc(ui: ^UI) -> bool {
 
 @(private)
 set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
-	if i != 0 && i == ui.focused {
+	if i != 0 && i == live(ui, ui.focused) {
 		want := visible || is_field(ui.nodes[i].kind)
 		if want != (.Focus_Visible in ui.nodes[i].flags) {
 			if want {
@@ -68,15 +68,15 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		}
 		return
 	}
-	if i == ui.focused do return
-	if ui.open_dropdown != 0 && i != ui.open_dropdown do close_dropdown(ui) // focus left it
-	old := ui.focused
+	if i == live(ui, ui.focused) do return
+	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
+	old := live(ui, ui.focused)
 	if old != 0 do ui.nodes[old].flags -= {.Focus, .Focus_Visible}
 	end_preedit(ui)
 	ui.compose_field = {} // a composition still going on commits nowhere
 	clear_undo(ui)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
-	ui.focused = i
+	ui.focused = handle(ui, i)
 	if i != 0 {
 		ui.nodes[i].flags += {.Focus}
 		if visible || is_field(ui.nodes[i].kind) do ui.nodes[i].flags += {.Focus_Visible}
@@ -114,14 +114,15 @@ restyle_moved :: proc(ui: ^UI, old, new: u32) {
 focus_step :: proc(ui: ^UI, backwards: bool) {
 	update(ui)
 	order := make([dynamic]u32, context.temp_allocator)
-	collect :: proc(ui: ^UI, i: u32, out: ^[dynamic]u32) {
+	f := live(ui, ui.focused)
+	collect :: proc(ui: ^UI, i, f: u32, out: ^[dynamic]u32) {
 		if ui.nodes[i].style.display == .None do return
-		if focusable(ui, i) && (is_tab_stop(ui, i) || i == ui.focused) do append(out, i)
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, out)
+		if focusable(ui, i) && (is_tab_stop(ui, i) || i == f) do append(out, i)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do collect(ui, c, f, out)
 	}
-	collect(ui, ui.root, &order)
+	collect(ui, ui.root, f, &order)
 	if len(order) == 0 do return
-	if f := ui.focused; f != 0 && !is_tab_stop(ui, f) {
+	if f != 0 && !is_tab_stop(ui, f) {
 		// The group's own tab stop is not a step away from inside it.
 		if g := choice_group(ui, f); g != 0 {
 			kept := 0
@@ -135,7 +136,7 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 
 	at := -1
 	for n, k in order {
-		if n == ui.focused {
+		if n == f {
 			at = k
 			break
 		}

@@ -187,8 +187,8 @@ live_recording :: proc(ui: ^UI) -> ^Recording {
 // leaves it out, and presses on the bar are not recorded.
 @(private)
 record_top :: proc(ui: ^UI) -> f32 {
-	t := ui.titlebar
-	if t == 0 || .Alive not_in ui.nodes[t].flags || hidden(ui, t) do return 0
+	t := live(ui, ui.titlebar)
+	if t == 0 || hidden(ui, t) do return 0
 	r := ui.nodes[t].rect
 	return max(0, r.y + r.h + ui.nodes[t].style.margin[2])
 }

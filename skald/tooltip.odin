@@ -33,12 +33,12 @@ set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) 
 	// it after the next update that makes a frame (as set_label does).
 	ui.dirty += {.Paint}
 	if ui.has_generated do ui.dirty += {.Layout} // content: attr(title) reads it
-	if i != ui.tip_owner do return
+	if i != live(ui, ui.tip_owner) do return
 	if text == "" {
 		hide_tooltip(ui)
-		ui.tip_owner = 0
-	} else if ui.tooltip != 0 {
-		set_text(ui, handle(ui, ui.tooltip), next)
+		ui.tip_owner = {}
+	} else if t := live(ui, ui.tooltip); t != 0 {
+		set_node_text(ui, t, next)
 	}
 }
 
@@ -60,7 +60,7 @@ tooltip_hover :: proc(ui: ^UI, hit: u32) {
 			break
 		}
 	}
-	if owner == ui.tip_owner do return
+	if owner == live(ui, ui.tip_owner) do return
 	if owner == 0 && ui.tip_focus do return // the focused node's stays
 	tooltip_start(ui, owner, false)
 }
@@ -71,11 +71,11 @@ tooltip_hover :: proc(ui: ^UI, hit: u32) {
 tooltip_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if visible && i != 0 && ui.nodes[i].tooltip != "" {
 		// (Its tooltip shown for the pointer stays; one a key hid starts over.)
-		if i != ui.tip_owner || ui.tip_dismissed do tooltip_start(ui, i, true)
+		if i != live(ui, ui.tip_owner) || ui.tip_dismissed do tooltip_start(ui, i, true)
 		ui.tip_focus = true
 	} else if ui.tip_focus {
 		hide_tooltip(ui)
-		ui.tip_owner = 0
+		ui.tip_owner = {}
 		ui.tip_focus = false
 	}
 }
@@ -84,7 +84,7 @@ tooltip_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 @(private = "file")
 tooltip_start :: proc(ui: ^UI, owner: u32, by_focus: bool) {
 	hide_tooltip(ui)
-	ui.tip_owner = owner
+	ui.tip_owner = handle(ui, owner)
 	ui.tip_since = clock_ms(ui)
 	ui.tip_dismissed = false
 	ui.tip_focus = by_focus
@@ -100,20 +100,20 @@ dismiss_tooltip :: proc(ui: ^UI) {
 
 @(private)
 hide_tooltip :: proc(ui: ^UI) {
-	t := ui.tooltip
+	t := live(ui, ui.tooltip)
 	if t == 0 do return
-	ui.tooltip = 0
+	ui.tooltip = {}
 	remove_node(ui, t) // its siblings may become :last-child or change position
 }
 
 // Called by `update`: shows the owner's tooltip once the delay has passed.
 @(private)
 tooltip_tick :: proc(ui: ^UI) {
-	o := ui.tip_owner
-	if o == 0 || ui.tooltip != 0 || ui.tip_dismissed do return
+	o := live(ui, ui.tip_owner)
+	if o == 0 || live(ui, ui.tooltip) != 0 || ui.tip_dismissed do return
 	if clock_ms(ui) - ui.tip_since < TOOLTIP_DELAY_MS do return
 	if hidden(ui, o) || !reachable(ui, o) do return
-	ui.tooltip = build(ui, ui.root, Desc{kind = .Tooltip, text = ui.nodes[o].tooltip})
+	ui.tooltip = handle(ui, build(ui, ui.root, Desc{kind = .Tooltip, text = ui.nodes[o].tooltip}))
 }
 
 // After the stages: an owner that is hidden now (its style, an ancestor's)
@@ -123,9 +123,9 @@ tooltip_tick :: proc(ui: ^UI) {
 // removed the tooltip node (the stages run again).
 @(private)
 tooltip_fixup :: proc(ui: ^UI) -> bool {
-	o := ui.tip_owner
+	o := live(ui, ui.tip_owner)
 	if o == 0 || ui.tip_dismissed || (!hidden(ui, o) && reachable(ui, o)) do return false
-	shown := ui.tooltip != 0
+	shown := live(ui, ui.tooltip) != 0
 	dismiss_tooltip(ui)
 	return shown
 }
@@ -134,7 +134,7 @@ tooltip_fixup :: proc(ui: ^UI) -> bool {
 // clock is paused: then only `clock step` shows it).
 @(private)
 tooltip_next_ms :: proc(ui: ^UI) -> i64 {
-	if ui.tip_owner == 0 || ui.tooltip != 0 || ui.tip_dismissed || ui.clock.paused do return -1
+	if live(ui, ui.tip_owner) == 0 || live(ui, ui.tooltip) != 0 || ui.tip_dismissed || ui.clock.paused do return -1
 	return max(0, TOOLTIP_DELAY_MS - (clock_ms(ui) - ui.tip_since))
 }
 
@@ -143,8 +143,9 @@ tooltip_next_ms :: proc(ui: ^UI) -> i64 {
 // is still unscrolled here: the tooltip follows where scrolling puts it.
 @(private)
 place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
-	anchor := ui.nodes[ui.tip_owner].rect
-	sh := scroll_shift(ui, ui.tip_owner)
+	o := live(ui, ui.tip_owner)
+	anchor := ui.nodes[o].rect
+	sh := scroll_shift(ui, o)
 	anchor.x -= sh.x
 	anchor.y -= sh.y
 	pos, size := tooltip_span(ui, t, axis, anchor)

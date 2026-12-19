@@ -124,9 +124,9 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	close_popovers(ui, keep, false, false)
 	back: Node
 	visible: bool
-	if ui.focused != 0 {
-		back = handle(ui, ui.focused)
-		visible = .Focus_Visible in ui.nodes[ui.focused].flags
+	if f := live(ui, ui.focused); f != 0 {
+		back = ui.focused
+		visible = .Focus_Visible in ui.nodes[f].flags
 	}
 	append(&ui.popovers, Open_Popover{node = i, anchor = anchor, at = at, side = side, return_focus = back, return_visible = visible})
 	set_flag(ui, i, .Open, true)
@@ -153,8 +153,9 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 	inside := false
 	for len(ui.popovers) > k {
 		p := pop(&ui.popovers)
-		inside ||= ui.focused != 0 && is_ancestor_or_self(ui, p.node, ui.focused)
-		if ui.open_dropdown != 0 && is_ancestor_or_self(ui, p.node, ui.open_dropdown) do close_dropdown(ui)
+		f := live(ui, ui.focused)
+		inside ||= f != 0 && is_ancestor_or_self(ui, p.node, f)
+		if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, p.node, d) do close_dropdown(ui)
 		set_flag(ui, p.node, .Open, false)
 		if is_submenu(ui, p.node) do restyle_state(ui, ui.nodes[p.node].parent, {.Open})
 		if user && !is_submenu(ui, p.node) do append(&ui.events, Event{kind = .Close, node = handle(ui, p.node)})
@@ -307,7 +308,7 @@ menu_hover :: proc(ui: ^UI, target: u32) {
 		}
 	}
 	if item == 0 || open_menu_of(ui, item) == 0 || !focusable(ui, item) do return
-	if ui.focused != item do set_focus(ui, item, false)
+	if live(ui, ui.focused) != item do set_focus(ui, item, false)
 	open_submenu(ui, item, false)
 }
 
@@ -399,7 +400,7 @@ place_popovers :: proc(ui: ^UI, axis: int) {
 		arrange(ui, i, axis)
 	}
 	// The tooltip (placed with the window's children) may be a menu item's.
-	if t := ui.tooltip; t != 0 && ui.tip_owner != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
+	if t := live(ui, ui.tooltip); t != 0 && live(ui, ui.tip_owner) != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
 		place_tooltip(ui, t, axis)
 		arrange(ui, t, axis)
 	}

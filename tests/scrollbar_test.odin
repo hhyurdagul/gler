@@ -139,7 +139,7 @@ scrollbar_leaves_the_corner_to_the_resize_grip :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {r.x + 20, r.y + 20}) // hovering shows the bar
 	grip := [2]f32{r.x + r.w - 5, r.y + r.h - 5}
 	sk.pointer_down(ui, grip)
-	testing.expect_value(t, ui.resizing.node, ta.index)
+	testing.expect_value(t, ui.resizing.node, ta)
 	sk.pointer_up(ui, grip)
 }
 

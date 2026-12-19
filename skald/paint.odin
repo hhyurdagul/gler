@@ -423,9 +423,10 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		// With runs, paint_text puts the highlight over their boxes.
-		if i == ui.selected && !has_runs(ui, i) do paint_text_selection(ui, i, s, opacity, scale, out)
+		selected := i == live(ui, ui.selected)
+		if selected && !has_runs(ui, i) do paint_text_selection(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
-		if i == ui.selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
+		if selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	case .Input:
 		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
 	case .Textarea:
@@ -769,7 +770,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 	baseline := line_baseline(ui, face, ui.nodes[i].text_faces[:] if !vertical_text(ui, i) else nil, size, top, lh)
 
 	text, caret := display_text(ui, i)
-	focused := i == ui.focused
+	focused := i == live(ui, ui.focused)
 	x0 := content.x + (input_shift(ui, i, text) - ui.nodes[i].text_scroll.x) * scale
 	x_at :: proc(ui: ^UI, i: u32, text: string, offset: int, x0, scale: f32) -> f32 {
 		return x0 + input_text_x(ui, i, text, offset) * scale
@@ -833,7 +834,7 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	defer pop_clip(out, ps)
 
 	text, caret := display_text(ui, i)
-	focused := i == ui.focused
+	focused := i == live(ui, ui.focused)
 	anchor := int(ui.nodes[i].anchor)
 	selecting := focused && ui.preedit == "" && anchor != caret
 	if selecting do paint_text_selection(ui, i, s, opacity, scale, out)
@@ -1084,7 +1085,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
-			if i == ui.selected {
+			if i == live(ui, ui.selected) {
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
 				paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})

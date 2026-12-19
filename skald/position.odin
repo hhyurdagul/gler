@@ -247,7 +247,7 @@ collect_layers :: proc(ui: ^UI, c: u32, allocator := context.allocator) -> []u32
 @(private = "file")
 modal_rank :: proc(ui: ^UI, l: u32) -> int {
 	if .Open not_in ui.nodes[l].flags || ui.nodes[l].kind != .Dialog do return 0
-	for m, k in ui.modals do if m.dialog == l do return k + 1
+	for m, k in ui.modals do if live(ui, m.dialog) == l do return k + 1
 	return 0
 }
 

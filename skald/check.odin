@@ -149,7 +149,7 @@ check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach:
 	// While a dialog is open everything outside it is inert: a person cannot
 	// reach it, so it is neither covered nor a target. Its ancestors stay on
 	// the way to the dialog.
-	reach := parent_reach || i == w.modal || i == ui.titlebar
+	reach := parent_reach || i == w.modal || i == live(ui, ui.titlebar)
 	if w.modal != 0 && !reach && !w.leads_to_modal[i] do return
 	check_carry(ui, w, i, above)
 	opts, out, allocator := w.opts, w.out, w.allocator

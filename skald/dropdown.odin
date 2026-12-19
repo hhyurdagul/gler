@@ -36,6 +36,7 @@ selected_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
 set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	kind := ui.nodes[i].kind
+	assert(kind == .Dropdown || is_choice_group(kind), "skald: set_selected takes a dropdown, a radio group or tabs", loc)
 	lowest := -1 if kind == .Radio_Group else 0
 	if index < lowest || index >= len(ui.nodes[i].options) || int(ui.nodes[i].selected) == index do return
 	if is_choice_group(kind) {
@@ -69,7 +70,7 @@ choose_option :: proc(ui: ^UI, i: u32, index: int) {
 
 @(private)
 open_dropdown :: proc(ui: ^UI, i: u32) {
-	if ui.open_dropdown == i || .Disabled in ui.nodes[i].flags || len(ui.nodes[i].options) == 0 do return
+	if live(ui, ui.open_dropdown) == i || .Disabled in ui.nodes[i].flags || len(ui.nodes[i].options) == 0 do return
 	close_dropdown(ui)
 	options := ui.nodes[i].options
 	items := make([]Desc, len(options), context.temp_allocator)
@@ -80,16 +81,16 @@ open_dropdown :: proc(ui: ^UI, i: u32) {
 	}
 	popup := build(ui, i, Desc{kind = .Col, class = "options", children = items})
 	ui.nodes[popup].flags += {.Popup}
-	ui.open_dropdown = i
+	ui.open_dropdown = handle(ui, i)
 	ui.dropdown_highlight = sel
 	restyle_state(ui, i, {.Open})
 }
 
 @(private)
 close_dropdown :: proc(ui: ^UI) {
-	i := ui.open_dropdown
+	i := live(ui, ui.open_dropdown)
 	if i == 0 do return
-	ui.open_dropdown = 0
+	ui.open_dropdown = {}
 	restyle_state(ui, i, {.Open})
 	if popup := ui.nodes[i].first_child; popup != 0 {
 		drop_subtree(ui, popup)
@@ -101,7 +102,7 @@ close_dropdown :: proc(ui: ^UI) {
 // Moves the open popup's keyboard highlight to option `k`.
 @(private)
 highlight_option :: proc(ui: ^UI, to: int) {
-	i := ui.open_dropdown
+	i := live(ui, ui.open_dropdown)
 	n := len(ui.nodes[i].options)
 	if n == 0 do return
 	k := clamp(to, 0, n - 1)
@@ -128,7 +129,7 @@ in_popup :: proc(ui: ^UI, n: u32) -> bool {
 dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 	if .Disabled in ui.nodes[i].flags do return false
 	n := len(ui.nodes[i].options)
-	if ui.open_dropdown == i {
+	if live(ui, ui.open_dropdown) == i {
 		// Tab (with or without Shift) closes it and moves focus as usual; the
 		// other keys act without modifiers only (type-ahead letters also
 		// with Shift).

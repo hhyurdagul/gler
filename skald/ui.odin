@@ -104,17 +104,17 @@ UI :: struct {
 	window:       Window,
 
 	pointer:      [2]f32,
-	pressed:      u32, // node under the pointer when the button went down
+	pressed:      Node, // node under the pointer when the button went down
 	press_clicks: int, // ...and its count of clicks in a row (its release is a double click at 2)
-	aux_pressed:  u32,          // node another button went down on (event_target), 0 = none
+	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
 	aux_button:   Mouse_Button, // ...that button
 	fields:       map[u32]Field_Opts, // password, read-only and length-limited fields, by node (edit.odin); nil until one is
 	events:       [dynamic]Event, // raised, not handed to the app yet (loop.odin)
 	batch:        [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 
-	selecting:    u32, // input or text node whose text the held mouse button is selecting
-	selected:     u32, // text node holding the (non-input) text selection, 0 = none
-	focused:        u32,    // node with keyboard focus, 0 = none
+	selecting:    Node, // input or text node whose text the held mouse button is selecting
+	selected:     Node, // text node holding the (non-input) text selection, {} = none
+	focused:        Node,   // node with keyboard focus, {} = none
 	preedit:        string, // IME composition shown in the focused input, not yet in its value
 	preedit_cursor: i32,    // byte offset of the IME cursor in `preedit`
 	composing:      bool,   // a composition began (begin_composition) and has not been committed
@@ -131,7 +131,7 @@ UI :: struct {
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	scroll_drag:    Scroll_Drag, // scrollbar thumb being dragged
-	open_dropdown:  u32, // the dropdown whose popup is open, 0 = none
+	open_dropdown:  Node, // the dropdown whose popup is open, {} = none
 	images:         map[string]^raster.Image, // image.odin: by name or path
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
@@ -166,7 +166,7 @@ UI :: struct {
 	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
 	bridge_reply:   strings.Builder, // web: the reply to the JS bridge's command (web.odin)
 	dropdown_highlight: int, // the open popup's keyboard highlight
-	sliding:        u32, // slider whose thumb the held mouse button drags, 0 = none
+	sliding:        Node, // slider whose thumb the held mouse button drags, {} = none
 	resizing:       Resize_Drag, // box whose resizer the held mouse button drags
 	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS
@@ -174,8 +174,8 @@ UI :: struct {
 	modals:         [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
 	units:          Unit_Base, // what rem and vw/vh resolve against (style.odin)
-	tooltip:        u32,  // the shown tooltip node, 0 = none (tooltip.odin)
-	tip_owner:      u32,  // node under the pointer whose tooltip is pending or shown
+	tooltip:        Node, // the shown tooltip node, {} = none (tooltip.odin)
+	tip_owner:      Node, // node under the pointer whose tooltip is pending or shown
 	tip_since:      i64,  // clock ms when the pointer came to tip_owner
 	tip_dismissed:  bool, // a press, key or wheel hid it until the pointer moves on
 	tip_focus:      bool, // tip_owner has keyboard focus: its tooltip is the focus's (tooltip_focus)
@@ -185,7 +185,7 @@ UI :: struct {
 	reload_checked: time.Tick,
 	timers:         [dynamic]Running_Timer, // `every` / `after` timers, in start order (timer.odin)
 	last_timer:     Timer, // the id the last timer got
-	titlebar:       u32, // the window's title bar node (see titlebar.odin), 0 = none
+	titlebar:       Node, // the window's title bar node (see titlebar.odin), {} = none
 	lines:          [dynamic]Line, // laid-out text lines of every node (wrap.odin): a node wrapped again appends its new ones
 	lines_kept:     int,           // how many of them the last whole layout or compaction kept (lines_compact)
 	lay_epoch:      u32,   // the next layout: marks for it carry this (layout.odin, mark_layout)
@@ -199,7 +199,7 @@ UI :: struct {
 	positions:      Child_Positions,  // where children stand among their siblings, for :nth-child (cascade.odin)
 	rows:           Row_Indexes,      // long flows' children, culled by bisection (paint.odin)
 	rescrolled:     [dynamic]u32,     // scroll containers whose offset moved since the scroll pass (scroll_moved)
-	state_chains:   [2][dynamic]u32,  // the nodes holding :hover, :active (set_state_chain)
+	state_chains:   [2][dynamic]Node, // the nodes holding :hover, :active (set_state_chain)
 
 	control:         Control,
 	pending:         [dynamic]Pending,

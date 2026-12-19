@@ -319,6 +319,11 @@ been run.
 
 - **Node** (`skald.Node`): `{index, gen}` handle. A stale handle (node removed)
   fails an assertion with a clear message instead of touching another node.
+  What the UI itself keeps of a node across changes (focus, the pointer's
+  press, selection and drags, the `:hover`/`:active` chains, the open
+  dropdown, the dialog stack, the tooltip and its owner, the title bar) is a
+  handle too, read through `live` (0 once the node is gone), so a removed
+  node's index, reused, is never taken for it.
 - **Kinds**: `Root` (the window, matched by `:root`), `Col`, `Row`, `Text`,
   `Button`, `Input`, `Textarea`, `Checkbox`, `Toggle`, `Dropdown`, `Image`,
   `Option` (built by Skald inside an open dropdown), `Slider`,
@@ -381,7 +386,12 @@ been run.
   Nodes Skald builds and places (radios, tabs, a list's rows, popups, the
   title bar) are not the app's to move or insert beside, and a node whose
   children Skald builds (a dropdown, a group, a list) takes none from the
-  app: those assert.
+  app (`add`, `insert_*`): those assert. So do setters on a kind they do not
+  apply to: `set_checked` takes a checkbox or toggle, `set_selected` and
+  `set_options` a dropdown, radio group or tabs, `set_slider_value` and
+  `set_slider_range` a slider, and `set_text` refuses the kinds whose text
+  Skald keeps from their options or value (those, their options, radios
+  and tabs, a slider).
 - **Memory of results**: results an app keeps or frees itself (snapshots,
   screenshots, `render`, `explain`, `check_usability`) default to
   `context.allocator` and take an `allocator`; views for the handler at
@@ -667,10 +677,10 @@ been run.
   button inside a menu does nothing. Moving `:hover` or `:active` touches only the chain
   that holds it and the new one (`set_state_chain` keeps each chain), not
   every node. A `click` command calls the same `click`. A press, a
-  scrollbar drag or a resize drag in progress ends with the node it is on
-  (`remove_subtree` clears them, as it does selection, focus, the open
-  dropdown and the tooltip): the release acts on nothing, not on a node
-  that took the index.
+  scrollbar, slider or resize drag in progress ends with the node it is on
+  (the UI holds them, as selection, focus, the open dropdown and the
+  tooltip, by handle): the release acts on nothing, not on a node that took
+  the index.
 - **Events** (`poll`): `Action` (a button, a clickable box, a timer), `Key`
   (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
   `Change` (the user changed an input's value), `Submit` (Enter in an

@@ -166,7 +166,7 @@ events_selecting_text_in_a_recycled_row_ends_the_selection :: proc(t: ^testing.T
 	r := sk.rect(ui, text)
 	p := [2]f32{r.x + 2, r.y + 2}
 	sk.pointer_down(ui, p)
-	testing.expect_value(t, ui.selecting, text.index) // the press started a selection in row 0
+	testing.expect_value(t, ui.selecting, text) // the press started a selection in row 0
 
 	// Below the list, the pointer keeps scrolling it (a step per move). The
 	// first step builds the last two rows; the second takes row 0 away with
@@ -178,8 +178,8 @@ events_selecting_text_in_a_recycled_row_ends_the_selection :: proc(t: ^testing.T
 		moves += 1
 	}
 	testing.expect(t, !sk.valid(ui, text), "row 0 was recycled")
-	testing.expect_value(t, ui.selecting, 0)
-	testing.expect_value(t, ui.selected, 0)
+	testing.expect(t, !sk.valid(ui, ui.selecting))
+	testing.expect(t, !sk.valid(ui, ui.selected))
 	sk.pointer_move(ui, {p.x + 10, 260})
 	sk.pointer_up(ui, {p.x + 10, 260})
 	tree := sk.snapshot_text(ui, context.temp_allocator)
@@ -202,13 +202,13 @@ events_open_dropdown_in_a_recycled_row_is_closed :: proc(t: ^testing.T) {
 	row := sk.children(ui, l)[0]
 	dropdown := sk.children(ui, row)[0]
 	testing.expect_value(t, sk.click(ui, dropdown), sk.Click_Result.Clicked)
-	testing.expect_value(t, ui.open_dropdown, dropdown.index)
+	testing.expect_value(t, ui.open_dropdown, dropdown)
 
 	sk.pointer_wheel(ui, {100, 50}, {0, 600}) // row 0 is far out of view
 	sk.update(ui)
 	clear(&ui.events)
 	testing.expect(t, !sk.valid(ui, dropdown))
-	testing.expect_value(t, ui.open_dropdown, 0)
+	testing.expect(t, !sk.valid(ui, ui.open_dropdown))
 	_, focused := sk.focused(ui)
 	testing.expect(t, !focused)
 	seen := make(map[u32]bool, context.temp_allocator)
@@ -229,7 +229,7 @@ events_scrollbar_drag_ends_with_its_node :: proc(t: ^testing.T) {
 	r := sk.rect(ui, a)
 	grab := [2]f32{r.x + r.w - 6, r.y + 8} // on the thumb, at the top of the bar
 	sk.pointer_down(ui, grab)
-	testing.expect_value(t, ui.scroll_drag.node, a.index)
+	testing.expect_value(t, ui.scroll_drag.node, a)
 	sk.remove(ui, a)
 	b := sk.mount(ui, sk.col(id = "b", children = {sk.col(class = "tall")}))
 	sk.update(ui)
@@ -250,7 +250,7 @@ events_resize_drag_ends_with_its_node :: proc(t: ^testing.T) {
 	r := sk.rect(ui, a)
 	grip := [2]f32{r.x + r.w - 4, r.y + r.h - 4}
 	sk.pointer_down(ui, grip)
-	testing.expect_value(t, ui.resizing.node, a.index)
+	testing.expect_value(t, ui.resizing.node, a)
 	sk.remove(ui, a)
 	b := sk.mount(ui, sk.col(id = "b"))
 	sk.update(ui)
@@ -260,6 +260,36 @@ events_resize_drag_ends_with_its_node :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, b).w, r.w)
 	testing.expect_value(t, sk.rect(ui, b).h, r.h)
 	sk.pointer_up(ui, {grip.x + 40, grip.y + 40})
+}
+
+// The same for a slider's thumb and a middle-button press: what the UI holds
+// of a node is a handle, so the node built at its index is not the one
+// dragged or pressed.
+@(test)
+events_slider_drag_and_aux_press_end_with_their_node :: proc(t: ^testing.T) {
+	ui := new_ui(`#a, #b { width: 200px; height: 20px }`, {300, 300})
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.slider(50, id = "a"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	mid := [2]f32{r.x + r.w / 2, r.y + r.h / 2}
+	sk.pointer_down(ui, mid)
+	sk.remove(ui, a)
+	b := sk.mount(ui, sk.slider(50, id = "b"))
+	sk.update(ui)
+	testing.expect_value(t, b.index, a.index)
+	sk.pointer_move(ui, {r.x + r.w - 2, mid.y})
+	testing.expect_value(t, sk.slider_value(ui, b), 50)
+	sk.pointer_up(ui, {r.x + r.w - 2, mid.y})
+
+	sk.pointer_down(ui, mid, button = .Middle)
+	sk.remove(ui, b)
+	c := sk.mount(ui, sk.slider(50, id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, c.index, b.index)
+	clear(&ui.events)
+	sk.pointer_up(ui, mid, button = .Middle)
+	for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Aux_Click, "an Aux_Click on the node built at the pressed one's index: %v", ev)
 }
 
 // The lines a text node was laid out with can outlast its text (an IME
@@ -416,7 +446,7 @@ resize_drag_of_a_rotated_box_follows_the_pointer :: proc(t: ^testing.T) {
 	}
 	start := grip(sk.rect(ui, a))
 	sk.pointer_down(ui, start)
-	testing.expect_value(t, ui.resizing.node, a.index)
+	testing.expect_value(t, ui.resizing.node, a)
 	for step in 1 ..= 3 {
 		to := start + f32(step) * [2]f32{12, 7}
 		for _ in 0 ..< 2 { // the same point twice: no change the second time

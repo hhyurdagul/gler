@@ -12,7 +12,7 @@ import raster "raster"
 RESIZER :: 12 // the grip's side, logical px
 
 Resize_Drag :: struct {
-	node:  u32,
+	node:  Node,
 	grab:  [2]f32,    // the pointer at the press, window px
 	size:  [2]f32,    // the border-box size at the press
 	solve: [2][2]f32, // solve[k]: the change of the size along axis k per window px the pointer moved since the press (x, y)
@@ -80,7 +80,7 @@ resize_press :: proc(ui: ^UI, pos: [2]f32) -> bool {
 	n := resizer_at(ui, pos)
 	if n == 0 do return false
 	r := ui.nodes[n].rect
-	ui.resizing = {n, pos, {r.w, r.h}, resize_solve(ui, n)}
+	ui.resizing = {handle(ui, n), pos, {r.w, r.h}, resize_solve(ui, n)}
 	return true
 }
 
@@ -127,14 +127,15 @@ resize_solve :: proc(ui: ^UI, i: u32) -> (solve: [2][2]f32) {
 @(private)
 resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	d := ui.resizing
-	n := &ui.nodes[d.node]
+	i := live(ui, d.node)
+	n := &ui.nodes[i]
 	move := pos - d.grab
 	size := d.size + {d.solve[0].x * move.x + d.solve[0].y * move.y, d.solve[1].x * move.x + d.solve[1].y * move.y}
 	least := edge_sum(&n.style) + RESIZER
-	axes := resize_axes(ui, d.node)
+	axes := resize_axes(ui, i)
 	if axes.x do n.resized.x = max(size.x, least.x)
 	if axes.y do n.resized.y = max(size.y, least.y)
-	mark_self(ui, d.node) // its size, not what selectors match
+	mark_self(ui, i) // its size, not what selectors match
 }
 
 // The grip: a triangle of small squares in the text color, half opaque.

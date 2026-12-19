@@ -417,7 +417,7 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 		p, s := axis_span(ui.nodes[n].rect, axis)
 		return abs(p - pos) > 0.01 || abs(s - size) > 0.01
 	}
-	if d := ui.open_dropdown; d != 0 {
+	if d := live(ui, ui.open_dropdown); d != 0 {
 		p := ui.nodes[d].first_child
 		for p != 0 && (.Popup not_in ui.nodes[p].flags) do p = ui.nodes[p].next_sibling // generated boxes may come first
 		if p != 0 && ui.nodes[p].style.display != .None {
@@ -427,9 +427,9 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 			}
 		}
 	}
-	if t := ui.tooltip; t != 0 && ui.tip_owner != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
+	if t, o := live(ui, ui.tooltip), live(ui, ui.tip_owner); t != 0 && o != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
 		for axis in 0 ..< 2 {
-			pos, size := tooltip_span(ui, t, axis, ui.nodes[ui.tip_owner].rect)
+			pos, size := tooltip_span(ui, t, axis, ui.nodes[o].rect)
 			if off(ui, t, axis, pos, size) do return true
 		}
 	}
@@ -611,7 +611,8 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 // under the pointer, by most of its height. Returns true when it scrolled.
 @(private)
 scroll_page :: proc(ui: ^UI, down: bool) -> bool {
-	start := ui.focused if ui.focused != 0 else hit_test(ui, ui.pointer)
+	start := live(ui, ui.focused)
+	if start == 0 do start = hit_test(ui, ui.pointer)
 	for n := start; n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
 		if !clips(ui, n) || !user_scrollable(ui, n, 1) do continue
 		page := math.max(padding_box(ui, n).h * 0.9, WHEEL_STEP)

@@ -69,7 +69,7 @@ caret_tick :: proc(ui: ^UI) -> bool {
 	f := focused_input(ui)
 	if f != 0 && !is_editable(ui, f) do f = 0 // shows no caret
 	key := Caret_Key{}
-	if f != 0 do key = {f, ui.nodes[f].caret, ui.nodes[f].anchor, len(ui.nodes[f].text), len(ui.preedit), ui.preedit_cursor, 0}
+	if f != 0 do key = {handle(ui, f), ui.nodes[f].caret, ui.nodes[f].anchor, len(ui.nodes[f].text), len(ui.preedit), ui.preedit_cursor, 0}
 	if key != ui.caret_key {
 		ui.caret_key = key
 		ui.caret_since = now
@@ -83,7 +83,7 @@ caret_tick :: proc(ui: ^UI) -> bool {
 
 @(private)
 Caret_Key :: struct {
-	node:           u32,
+	node:           Node,
 	caret, anchor:  i32,
 	text_len:       int,
 	preedit_len:    int,

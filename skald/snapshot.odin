@@ -106,7 +106,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	if .Checked in flags do states += {.Checked}
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
-	if .Open in flags || ui.open_dropdown == i || (ui.nodes[i].kind == .Menu_Item && submenu_open(ui, i)) do states += {.Open}
+	if .Open in flags || live(ui, ui.open_dropdown) == i || (ui.nodes[i].kind == .Menu_Item && submenu_open(ui, i)) do states += {.Open}
 	opts := field_opts(ui, i)
 	if opts.read_only do states += {.Read_Only}
 	// A password field's value shows as its mask, here too.
@@ -121,11 +121,11 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	classes := make([]string, len(ui.nodes[i].classes), allocator)
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
 	caret: string
-	if i == ui.focused && is_field(ui.nodes[i].kind) {
+	if i == live(ui, ui.focused) && is_field(ui.nodes[i].kind) {
 		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
 		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
 		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
-	} else if i == ui.selected && ui.nodes[i].caret != ui.nodes[i].anchor {
+	} else if i == live(ui, ui.selected) && ui.nodes[i].caret != ui.nodes[i].anchor {
 		text := content_text(ui, i) // a paragraph's spans' too
 		c := strings.rune_count(text[:min(int(ui.nodes[i].caret), len(text))])
 		a := strings.rune_count(text[:min(int(ui.nodes[i].anchor), len(text))])
@@ -199,7 +199,7 @@ node_key :: proc(ui: ^UI, i: u32) -> string {
 // has no bar.
 @(private)
 counts_in_key :: proc(ui: ^UI, s: u32, kind: Kind) -> bool {
-	return ui.nodes[s].kind == kind && !is_generated(ui, s) && s != ui.titlebar
+	return ui.nodes[s].kind == kind && !is_generated(ui, s) && s != live(ui, ui.titlebar)
 }
 
 // A node key, not a CSS selector: CSS selectors never contain '/'.

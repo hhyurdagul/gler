@@ -116,16 +116,17 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	update(ui)
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
+	sliding, selecting := live(ui, ui.sliding), live(ui, ui.selecting)
 	switch {
-	case ui.resizing.node != 0:
+	case live(ui, ui.resizing.node) != 0:
 		resize_drag(ui, pos)
-	case ui.scroll_drag.node != 0:
+	case live(ui, ui.scroll_drag.node) != 0:
 		scrollbar_drag(ui, pos)
-	case ui.sliding != 0:
-		slide_to(ui, ui.sliding, slider_value_at(ui, ui.sliding, to_local(ui, ui.sliding, pos).x - ui.slide_grab))
-	case ui.selecting != 0:
-		select_drag(ui, ui.selecting, pos)
-		autoscroll_selection(ui, ui.selecting, pos)
+	case sliding != 0:
+		slide_to(ui, sliding, slider_value_at(ui, sliding, to_local(ui, sliding, pos).x - ui.slide_grab))
+	case selecting != 0:
+		select_drag(ui, selecting, pos)
+		autoscroll_selection(ui, selecting, pos)
 	}
 }
 
@@ -154,12 +155,12 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// So does a resizer.
 	if resize_press(ui, pos) do return
 	target := hit_test(ui, pos)
-	ui.pressed = target
+	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
 	// A press outside an open dropdown closes it; one in its popup keeps the
 	// focus on the dropdown (the option acts on release).
-	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, target) do close_dropdown(ui)
+	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, target) do close_dropdown(ui)
 	// So does one outside an open popover or menu, and outside its anchor
 	// (whose button may close it on release).
 	if len(ui.popovers) > 0 do close_popovers_outside(ui, target, true)
@@ -169,10 +170,10 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	if open_menu_of(ui, target) != 0 && !focusable(ui, target) do return
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	extend := .Shift in mods && clicks == 1
-	if owner != ui.selected do clear_text_selection(ui)
+	if owner != live(ui, ui.selected) do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
-		extend &&= target == ui.focused
+		extend &&= target == live(ui, ui.focused)
 		set_focus(ui, target, false)
 		if is_field(ui.nodes[target].kind) {
 			if extend {
@@ -180,7 +181,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 			} else {
 				select_at(ui, target, pos, clicks)
 			}
-			ui.selecting = target
+			ui.selecting = handle(ui, target)
 		}
 		if ui.nodes[target].kind == .Slider do slider_press(ui, target, to_local(ui, target, pos).x)
 	case box != 0:
@@ -193,13 +194,13 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 		}
 	case owner != 0 && selectable(ui, owner):
 		blur(ui)
-		if extend && owner == ui.selected {
+		if extend && owner == live(ui, ui.selected) {
 			select_drag(ui, owner, pos)
 		} else {
-			ui.selected = owner
+			ui.selected = handle(ui, owner)
 			select_at(ui, owner, pos, clicks)
 		}
-		ui.selecting = owner
+		ui.selecting = handle(ui, owner)
 	case:
 		blur(ui)
 	}
@@ -216,11 +217,11 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	if hit == 0 || in_titlebar(ui, hit) do return // window chrome
 	// Any button outside an open dropdown, popover or menu (and its anchor)
 	// closes it, as a left press does.
-	if ui.open_dropdown != 0 && !is_ancestor_or_self(ui, ui.open_dropdown, hit) do close_dropdown(ui)
+	if d := live(ui, ui.open_dropdown); d != 0 && !is_ancestor_or_self(ui, d, hit) do close_dropdown(ui)
 	if len(ui.popovers) > 0 do close_popovers_outside(ui, hit, true)
 	target := event_target(ui, hit)
 	if button != .Right {
-		ui.aux_pressed, ui.aux_button = target, button
+		ui.aux_pressed, ui.aux_button = handle(ui, target), button
 		return
 	}
 	// In a dropdown's popup or an open menu the right button does nothing.
@@ -229,7 +230,7 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	// a selection the press is on stays, for the menu to copy.
 	if focusable(ui, target) {
 		in_selection := false
-		if is_field(ui.nodes[target].kind) && target == ui.focused {
+		if is_field(ui.nodes[target].kind) && target == live(ui, ui.focused) {
 			c, a := ui.nodes[target].caret, ui.nodes[target].anchor
 			at := i32(offset_at(ui, target, pos))
 			in_selection = c != a && at >= min(c, a) && at <= max(c, a)
@@ -247,9 +248,9 @@ aux_down :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 @(private)
 aux_up :: proc(ui: ^UI, pos: [2]f32, button: Mouse_Button, mods: Mods) {
 	pointer_move(ui, pos)
-	pressed := ui.aux_pressed
+	pressed := live(ui, ui.aux_pressed)
 	if button != ui.aux_button || pressed == 0 do return
-	ui.aux_pressed = 0
+	ui.aux_pressed = {}
 	target := event_target(ui, hit_test(ui, pos))
 	if target != pressed || .Disabled in ui.nodes[target].flags do return
 	append(&ui.events, Event{kind = .Aux_Click, node = handle(ui, target), button = button, pos = pos, mods = mods})
@@ -264,26 +265,26 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 		return
 	}
 	record_release(ui, pos)
-	if ui.resizing.node != 0 {
+	if live(ui, ui.resizing.node) != 0 {
 		resize_drag(ui, pos)
 		ui.resizing = {}
 		pointer_move(ui, pos)
 		return
 	}
-	if ui.scroll_drag.node != 0 {
+	if live(ui, ui.scroll_drag.node) != 0 {
 		ui.scroll_drag = {}
 		ui.dirty += {.Paint}
 		pointer_move(ui, pos)
 		return
 	}
-	ui.selecting = 0 // the release itself does not move the caret (keeps double-click selections)
-	ui.sliding = 0
+	ui.selecting = {} // the release itself does not move the caret (keeps double-click selections)
+	ui.sliding = {}
 	pointer_move(ui, pos)
 	hit := hit_test(ui, pos)
-	press := ui.pressed
+	press := live(ui, ui.pressed)
 	target := actionable(ui, hit)
 	pressed := actionable(ui, press)
-	ui.pressed = 0
+	ui.pressed = {}
 	set_state_chain(ui, .Active, 0)
 	// A second click in a row on the same node is a double click, once
 	// what the click itself does is done (its node may be gone then).
@@ -306,7 +307,7 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	}
 	// A dropdown opens (or closes) when pressed and released on it.
 	if press != 0 && press == hit && ui.nodes[press].kind == .Dropdown {
-		if ui.open_dropdown == press {
+		if live(ui, ui.open_dropdown) == press {
 			close_dropdown(ui)
 		} else {
 			open_dropdown(ui, press)
@@ -324,14 +325,14 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 pointer_cancel :: proc(ui: ^UI) {
 	record_cancel(ui)
 	ui.resizing = {}
-	if ui.scroll_drag.node != 0 {
+	if live(ui, ui.scroll_drag.node) != 0 {
 		ui.scroll_drag = {}
 		ui.dirty += {.Paint}
 	}
-	ui.selecting = 0
-	ui.sliding = 0
-	ui.pressed = 0
-	ui.aux_pressed = 0
+	ui.selecting = {}
+	ui.sliding = {}
+	ui.pressed = {}
+	ui.aux_pressed = {}
 	set_state_chain(ui, .Active, 0)
 }
 
@@ -381,10 +382,10 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	ui.altgr = false
 	record_key(ui, key, mods)
-	shown := ui.tooltip != 0
+	shown := live(ui, ui.tooltip) != 0
 	dismiss_tooltip(ui)
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
-	f := ui.focused
+	f := live(ui, ui.focused)
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
 		clipboard_set(ui, selected_text(ui))
@@ -779,28 +780,28 @@ hidden :: proc(ui: ^UI, i: u32) -> bool {
 set_state_chain :: proc(ui: ^UI, flag: Node_Flag, target: u32) {
 	assert(flag == .Hover || flag == .Active)
 	chain := &ui.state_chains[0 if flag == .Hover else 1]
-	for n in chain {
-		// A node removed since holds no flags (another may have its index).
-		if flag in ui.nodes[n].flags && !is_ancestor_or_self(ui, n, target) {
+	for h in chain {
+		// A node removed since holds no flags (`live` is 0 for it).
+		if n := live(ui, h); n != 0 && flag in ui.nodes[n].flags && !is_ancestor_or_self(ui, n, target) {
 			ui.nodes[n].flags -= {flag}
 			restyle_flag(ui, n, flag)
 		}
 	}
 	clear(chain)
-	if chain.allocator.procedure == nil do chain^ = make([dynamic]u32, ui.allocator)
+	if chain.allocator.procedure == nil do chain^ = make([dynamic]Node, ui.allocator)
 	for n := target; n != 0; n = ui.nodes[n].parent {
 		if flag == .Active && .Disabled in ui.nodes[n].flags do continue
 		if flag not_in ui.nodes[n].flags {
 			ui.nodes[n].flags += {flag}
 			restyle_flag(ui, n, flag)
 		}
-		append(chain, n)
+		append(chain, handle(ui, n))
 	}
 	when CHECKED {
 		for i in 1 ..< len(ui.nodes) {
 			if flag not_in ui.nodes[i].flags do continue
 			held := false
-			for n in chain do held ||= n == u32(i)
+			for n in chain do held ||= live(ui, n) == u32(i)
 			assert(held, "skald: a node holds :hover or :active off the pointer's chain")
 		}
 	}

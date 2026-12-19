@@ -493,7 +493,7 @@ a11y_wanted :: proc(b: ^A11y_Backend, class, type: string) -> bool {
 @(private)
 a11y_refresh :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	if b.built && b.frame == ui.frame && b.focused == ui.focused do return
+	if b.built && b.frame == ui.frame && b.focused == live(ui, ui.focused) do return
 	cur := accessibility_tree(ui)
 	if b.built && len(b.listeners) > 0 && b.link == .Ready do a11y_events(ui, cur)
 	// Kept in an arena of its own: the tree's strings point into node data
@@ -513,7 +513,7 @@ a11y_refresh :: proc(ui: ^UI) {
 		kids = kids[len(a.children):]
 		b.tree[k] = t
 	}
-	b.built, b.frame, b.focused = true, ui.frame, ui.focused
+	b.built, b.frame, b.focused = true, ui.frame, live(ui, ui.focused)
 }
 
 // Events

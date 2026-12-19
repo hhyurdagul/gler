@@ -163,9 +163,11 @@ mount :: proc(ui: ^UI, desc: Desc, loc := #caller_location) -> Node {
 	return handle(ui, build_desc(ui, ui.root, desc, 0, loc))
 }
 
-// Builds `desc` as the last child of `parent`.
+// Builds `desc` as the last child of `parent`. Asserts on a node whose
+// children Skald builds (a dropdown, a radio group, tabs, a list).
 add :: proc(ui: ^UI, parent: Node, desc: Desc, loc := #caller_location) -> Node {
 	p := index_of(ui, parent, loc)
+	assert(holds_app_children(ui, p), "skald: add: Skald builds this node's children", loc)
 	return handle(ui, build_desc(ui, p, desc, 0, loc))
 }
 
@@ -243,8 +245,9 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	}
 	// A paragraph's text is its spans': a selection in it is in offsets of
 	// that text.
-	if ui.selected != 0 && is_span(ui.nodes[i].kind) && (old == ui.selected || p == ui.selected) do clear_text_selection(ui)
-	focus_inside := ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused)
+	if sel := live(ui, ui.selected); sel != 0 && is_span(ui.nodes[i].kind) && (old == sel || p == sel) do clear_text_selection(ui)
+	f := live(ui, ui.focused)
+	focus_inside := f != 0 && is_ancestor_or_self(ui, i, f)
 	if focus_inside do for a := old; a != 0; a = ui.nodes[a].parent do restyle_state(ui, a, {.Focus_Within})
 	mark_layout(ui, old)
 	detach(ui, i)
@@ -258,7 +261,8 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	// :hover and :active hold the chain from their node up: it is the new
 	// ancestors' now.
 	for chain, k in ui.state_chains {
-		if len(chain) > 0 && is_ancestor_or_self(ui, i, chain[0]) do set_state_chain(ui, .Hover if k == 0 else .Active, chain[0])
+		if len(chain) == 0 do continue
+		if target := live(ui, chain[0]); target != 0 && is_ancestor_or_self(ui, i, target) do set_state_chain(ui, .Hover if k == 0 else .Active, target)
 	}
 	ui.dirty += {.Paint}
 }
@@ -336,7 +340,7 @@ skald_built :: proc(ui: ^UI, i: u32) -> bool {
 	#partial switch ui.nodes[i].kind {
 	case .Radio, .Tab, .Tab_List, .Tab_Panel, .Option, .Tooltip: return true
 	}
-	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == ui.titlebar
+	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == live(ui, ui.titlebar)
 }
 
 // Detaches node `i` and frees its subtree, restyling what its going changes.
@@ -352,13 +356,15 @@ remove_node :: proc(ui: ^UI, i: u32) {
 // Detaches node `i` and frees its subtree; its parent is laid out again.
 // Keyboard focus inside it goes first, while the tree is whole: blurring
 // restyles the focused node's ancestors, and the ones that stay must lose
-// :focus-within.
+// :focus-within. So does an open dropdown in it (its popup is one of its
+// children; closing it restyles what :open reaches).
 @(private)
 drop_subtree :: proc(ui: ^UI, i: u32) {
-	if ui.focused != 0 && is_ancestor_or_self(ui, i, ui.focused) do blur(ui)
+	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
+	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
 		mark_layout(ui, p)
-		if p == ui.selected && is_span(ui.nodes[i].kind) do clear_text_selection(ui) // its offsets are in the paragraph's text
+		if p == live(ui, ui.selected) && is_span(ui.nodes[i].kind) do clear_text_selection(ui) // its offsets are in the paragraph's text
 	}
 	detach(ui, i)
 	remove_subtree(ui, i)
@@ -488,11 +494,25 @@ mark_above :: proc(ui: ^UI, i: u32) {
 	ui.dirty += {.Nodes, .Paint}
 }
 
+// Sets the node's text: a text's, button's, field's (its value), link's,
+// checkbox's ... content, an image's source. Asserts on a node whose text
+// Skald keeps from its options or value: a dropdown, a radio group, tabs,
+// their options, radios and tabs (`set_options`, `set_selected`), a slider
+// (`set_slider_value`).
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	#partial switch ui.nodes[i].kind {
+	case .Dropdown, .Radio_Group, .Tabs, .Option, .Radio, .Tab, .Slider:
+		fmt.panicf("skald: set_text: a %s's text comes from its options or value (set_options, set_selected, set_slider_value)", KIND_NAMES[ui.nodes[i].kind], loc = loc)
+	}
+	set_node_text(ui, i, text)
+}
+
+@(private)
+set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	if ui.nodes[i].text == text do return
 	// The selection's offsets are in its paragraph's text (a span's too).
-	if i == ui.selected || (is_span(ui.nodes[i].kind) && ui.nodes[i].parent == ui.selected) do clear_text_selection(ui)
+	if sel := live(ui, ui.selected); i == sel || (is_span(ui.nodes[i].kind) && ui.nodes[i].parent == sel) do clear_text_selection(ui)
 	was_empty := ui.nodes[i].text == ""
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
 	delete(ui.nodes[i].text, ui.allocator)
@@ -506,7 +526,7 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 		// over, and a composition in it ends.
 		ui.nodes[i].caret = i32(len(next))
 		ui.nodes[i].anchor = ui.nodes[i].caret
-		if i == ui.focused {
+		if i == live(ui, ui.focused) {
 			clear_undo(ui)
 			end_preedit(ui)
 		}
@@ -529,8 +549,11 @@ checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 }
 
 // Checks or unchecks a checkbox or toggle (no Change event: the app did it).
+// Asserts on other kinds (a radio or tab is chosen with `set_selected` on
+// its group).
 set_checked :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
+	assert(is_checkable(ui.nodes[i].kind), "skald: set_checked takes a checkbox or a toggle", loc)
 	if (.Checked in ui.nodes[i].flags) == on do return
 	if on {
 		ui.nodes[i].flags += {.Checked}
@@ -558,11 +581,11 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 	if disabled {
 		ui.nodes[i].flags += {.Disabled}
 		ui.nodes[i].flags -= {.Active}
-		if i == ui.focused do blur(ui)
+		if i == live(ui, ui.focused) do blur(ui)
 		// What it was doing with the pointer or its popup ends with it.
-		if i == ui.selecting do ui.selecting = 0
-		if i == ui.sliding do ui.sliding = 0
-		if i == ui.open_dropdown do close_dropdown(ui)
+		if i == live(ui, ui.selecting) do ui.selecting = {}
+		if i == live(ui, ui.sliding) do ui.sliding = {}
+		if i == live(ui, ui.open_dropdown) do close_dropdown(ui)
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
@@ -701,7 +724,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc :
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if ui.nodes[c].kind == .Tab_Panel do panels += 1
 		fmt.assertf(panels == 0 || panels == len(options), "skald: tabs need one label per panel (%d labels, %d panels)", len(options), panels, loc = loc)
 	}
-	if i == ui.open_dropdown do close_dropdown(ui)
+	if i == live(ui, ui.open_dropdown) do close_dropdown(ui)
 	next := make([]string, len(options), ui.allocator) // before the old ones go: `options` may hold them
 	for o, k in options do next[k] = clone(o, ui.allocator)
 	for o in ui.nodes[i].options do delete(o, ui.allocator)
@@ -717,7 +740,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc :
 			after := ui.nodes[c].next_sibling
 			if ui.nodes[c].kind == item_kind {
 				if k < len(next) {
-					set_text(ui, handle(ui, c), next[k])
+					set_node_text(ui, c, next[k])
 				} else {
 					drop_subtree(ui, c)
 				}
@@ -731,7 +754,7 @@ set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc :
 	if len(next) == 0 {
 		// Nothing to choose: as built without options.
 		ui.nodes[i].selected = i32(lowest)
-		if ui.nodes[i].text != "" do set_text(ui, node, "")
+		if ui.nodes[i].text != "" do set_node_text(ui, i, "")
 	} else if is_choice_group(kind) {
 		set_choice(ui, i, clamp(selected, lowest, len(next) - 1)) // the chosen item's flag, the group's text
 	} else {
@@ -778,6 +801,15 @@ children :: proc(ui: ^UI, node: Node, allocator := context.temp_allocator, loc :
 @(private)
 handle :: #force_inline proc(ui: ^UI, i: u32) -> Node {
 	return Node{i, ui.nodes[i].gen}
+}
+
+// The index of the node `n` holds, 0 when it holds none ({}) or its node
+// was removed since (`remove_subtree` bumps the slot's `gen`): what the UI
+// keeps of a node across changes (focus, the press, the open dropdown ...)
+// is a handle, so a removed node's slot, reused, is never taken for it.
+@(private)
+live :: #force_inline proc(ui: ^UI, n: Node) -> u32 {
+	return n.index if n.index != 0 && ui.nodes[n.index].gen == n.gen else 0
 }
 
 @(private)
@@ -861,7 +893,7 @@ Label_Ref :: struct {
 build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
-		if parent == ui.selected do clear_text_selection(ui) // its offsets are in the paragraph's text
+		if parent == live(ui, ui.selected) do clear_text_selection(ui) // its offsets are in the paragraph's text
 	}
 	i := alloc_node(ui, desc.kind)
 	if desc.id != "" {
@@ -1011,43 +1043,26 @@ detach :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].next_sibling = 0
 }
 
+// Frees node `i` and its subtree (detached by `drop_subtree`). What the UI
+// holds of a node by handle (focus, the selection, a press or drag, the
+// title bar, the tooltip ...) lets go by itself when its `gen` moves on
+// (`live`); only what its going does is done here: dropping its dialog,
+// popover and events, hiding the tooltip it owns, and freeing what it holds
+// (`free_node_data`, side tables).
 @(private)
 remove_subtree :: proc(ui: ^UI, i: u32) {
-	// An open dropdown's popup is one of its children: close it first, while
-	// the tree is whole, rather than when the focus leaves below.
-	if i == ui.open_dropdown do close_dropdown(ui)
-	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	c := ui.nodes[i].first_child
 	for c != 0 {
 		next := ui.nodes[c].next_sibling
 		remove_subtree(ui, c)
 		c = next
 	}
-	if i == ui.focused do blur(ui)
-	if i == ui.selected do ui.selected = 0
-	if i == ui.selecting do ui.selecting = 0
-	if i == ui.sliding do ui.sliding = 0
-	// A press, drag or resize in progress ends with its node: the index goes
-	// to the next node built, which the gesture must not act on.
-	if i == ui.pressed do ui.pressed = 0
-	if i == ui.aux_pressed do ui.aux_pressed = 0
-	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
-	if i == ui.scroll_drag.node do ui.scroll_drag = {}
-	if i == ui.resizing.node do ui.resizing = {}
-	if i == ui.titlebar do ui.titlebar = 0
-	if i == ui.caret_key.node do ui.caret_key = {}
-	if i == ui.caret_followed.node do ui.caret_followed = {}
+	if i == live(ui, ui.focused) do blur(ui)
 	if .Open in ui.nodes[i].flags do forget_modal(ui, i)
 	if len(ui.popovers) > 0 do forget_popover(ui, i)
 	drop_node_events(ui, i)
-	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
-	if i == ui.tooltip do ui.tooltip = 0
-	if i == ui.tip_owner {
-		ui.tip_owner = 0
-		hide_tooltip(ui)
-	}
+	if i == live(ui, ui.tip_owner) do hide_tooltip(ui)
 	free_node_data(ui, i)
-	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	ui.nodes[i].flags = {}
 	ui.nodes[i].gen += 1
 	append(&ui.free_list, i)
@@ -1068,6 +1083,11 @@ drop_node_events :: proc(ui: ^UI, i: u32) {
 
 @(private)
 free_node_data :: proc(ui: ^UI, i: u32) {
+	// Side tables keyed by the node's index.
+	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
+	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
+	if ui.nodes[i].kind == .List do delete_key(&ui.lists, i)
+	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
 	delete(ui.nodes[i].id, ui.allocator)
 	delete(ui.nodes[i].text, ui.allocator)
