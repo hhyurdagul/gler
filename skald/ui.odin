@@ -149,7 +149,7 @@ UI :: struct {
 	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS
 	lists:          map[u32]List_State, // virtual lists by node (list.odin)
-	units:          Unit_Base, // what rem and vw/vh resolve against (style.odin)
+	units:          Unit_Base, // what rem and vw/vh resolve against (compute_style.odin)
 	watched:        [dynamic]Watched_Sheet, // stylesheet files reloaded when saved (debug builds)
 	reload_checked: time.Tick,
 	titlebar:       Node, // the window's title bar node (see titlebar.odin), {} = none

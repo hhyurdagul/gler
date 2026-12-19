@@ -219,7 +219,7 @@ Each stage runs only when it is dirty (`UI.dirty`):
   (`tick_restyles`): an inherited property (`INHERITED`, the list
   `compute_style` copies), `display`, `position`, text decorations,
   counters and `content` (`PROP_INFO`'s `.Inherited` and `.Reaching`
-  flags, style.odin); a child or pseudo-element that takes a property
+  flags, prop.odin); a child or pseudo-element that takes a property
   from it with `inherit` (in rules or keyframes, noted by the cascade); a
   node in a `display: none` subtree, or any frame where a whole-tree
   restyle is due. That restyle is not widened by `:has()` or sibling

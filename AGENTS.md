@@ -154,6 +154,11 @@ the music example's scenarios.
   `skald/raster/` CPU rasterizer. Files, process and args go through `sys_*`
   procs (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core
   builds for `js_wasm32`.
+- The larger stages span files by role: styles in `prop.odin` (the `Prop`
+  and `Shorthand` tables), `style.odin` (declaration values),
+  `parse_style.odin` (parsing declarations) and `compute_style.odin`
+  (computing; initial styles); named colors and `parse_color` in
+  `color.odin`.
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
@@ -184,14 +189,16 @@ the music example's scenarios.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
 - New CSS properties: a longhand is a `Prop` value with its row in
-  `PROP_INFO` (`skald/style.odin`): name, effect (what a change makes Skald
+  `PROP_INFO` (`skald/prop.odin`): name, effect (what a change makes Skald
   redo: `.Layout`, `.Ink` or `.Paint`), flags (`.Inherited`, `.Animated`,
   `.Reaching`) and parser (keywords, a length, a color... or `.Custom`, then
-  a case in `parse_longhand`); a shorthand is a `Shorthand` value with its
-  longhands in `SHORTHAND_INFO` and a case in `parse_shorthand`. Every list
+  a case in `parse_longhand`, `parse_style.odin`); a shorthand is a
+  `Shorthand` value with its longhands in `SHORTHAND_INFO` and a case in
+  `parse_shorthand`. Every list
   the stages read (inherited, animatable, the tick's reach) is made from the
   table. The compiler then names what else the property needs: its
-  computing (`apply_value`), copying (`copy_prop`) and two sample values
+  computing (`apply_value`) and copying (`copy_prop`), both in
+  `compute_style.odin`, and two sample values
   (`PROP_SAMPLES`, `tests/style_test.odin`). Then compare its field in
   `same_layout` or `same_ink` (cascade.odin) as its effect says, and give
   an `.Animated` one its `anim_get`/`anim_set` cases (transition.odin):
