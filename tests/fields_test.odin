@@ -144,3 +144,39 @@ max_length_cuts_what_the_user_puts_in :: proc(t: ^testing.T) {
 	sk.text_input(ui, "yz")
 	testing.expect_value(t, sk.get_text(ui, f), "1234xyz")
 }
+
+// An emoji ZWJ sequence is one grapheme (UAX #29 GB11), however many
+// pictographs it joins: the caret steps over it whole, Backspace takes it
+// whole, a max length counts it once, and a word move passes it whole.
+@(test)
+zwj_emoji_sequences_are_one_grapheme :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	f := sk.mount(ui, sk.input(id = "f"))
+	sk.focus(ui, f)
+	for seq in ([]string{"👩‍👩‍👧", "👩‍👩‍👧‍👦", "🏳️‍🌈", "👨🏽‍💻", "🧑‍🤝‍🧑", "❤️‍🔥"}) {
+		text := strings.concatenate({"a", seq, "b"}, context.temp_allocator)
+		sk.set_text(ui, f, text)
+		sk.key_down(ui, .Home)
+		sk.key_down(ui, .Right)
+		sk.key_down(ui, .Right)
+		caret, _ := sk.selection(ui, f)
+		testing.expectf(t, caret == 1 + len(seq), "%s: one Right went to %d, not past it (%d)", seq, caret, 1 + len(seq))
+		sk.key_down(ui, .Backspace)
+		testing.expectf(t, sk.get_text(ui, f) == "ab", "%s: Backspace left %q", seq, sk.get_text(ui, f))
+
+		// Four graphemes fit a max length of 4; a fifth does not.
+		sk.set_text(ui, f, "")
+		sk.set_max_length(ui, f, 4)
+		sk.text_input(ui, strings.concatenate({"x", seq, "yz!"}, context.temp_allocator))
+		testing.expectf(t, sk.get_text(ui, f) == strings.concatenate({"x", seq, "yz"}, context.temp_allocator), "%s: max length 4 kept %q", seq, sk.get_text(ui, f))
+		sk.set_max_length(ui, f, 0)
+
+		// A word move back from after it stops at the word before it.
+		sk.set_text(ui, f, strings.concatenate({"go ", seq}, context.temp_allocator))
+		sk.key_down(ui, .End)
+		sk.key_down(ui, .Left, FD_WORD)
+		caret, _ = sk.selection(ui, f)
+		testing.expectf(t, caret == 0, "%s: a word move back stopped at %d", seq, caret)
+	}
+}

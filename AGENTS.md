@@ -45,7 +45,9 @@ whose tables are the same for two scripts shaped both with the first one's
 shaper: digits after Hebrew came out right to left) and
 `nix/kbts-start-direction.patch` (text whose direction is the paragraph's
 got no direction break, so a piece of neutrals alone came out left to right
-in a right-to-left paragraph); `make web` compiles
+in a right-to-left paragraph) and `nix/kbts-grapheme-zwj.patch` (an emoji
+ZWJ sequence broke after its first joined pictograph: "👩‍👩‍👧" was two
+graphemes); `make web` compiles
 the same patched header. A release app
 (`make release`) is about 7.3 MB. macOS uses the prebuilt release.
 
