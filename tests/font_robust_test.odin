@@ -624,6 +624,53 @@ font_with_broken_layout_tables_shapes_without_them :: proc(t: ^testing.T) {
 	testing.expect(t, sk.rect(ui, sk.find(ui, "t")).w > 50)
 }
 
+// A font whose 'GDEF' mark glyph sets are not format 1 (kb_text_shape
+// byte-swaps the format 1 ones and reads the others' coverage offsets as
+// they lie: 240 << 24, a pointer 4 GB out of the font) shapes without that
+// table: glyph 1, a mark by that 'GDEF', goes through a 'GPOS' lookup that
+// filters by mark glyph set 0, and is drawn. The process segfaults
+// without the check.
+@(test)
+font_with_damaged_gdef_shapes_without_it :: proc(t: ^testing.T) {
+	put :: proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	gdef := synthetic_buf(30)
+	put(&gdef, 1, 2, 14, 0, 0, 0, 22) // version 1.2: glyph classes at 14, mark glyph sets at 22
+	put(&gdef, 1, 1, 1, 3) // ClassDef format 1 from glyph 1: a mark
+	put(&gdef, 2, 1) // mark glyph sets of format 2 (the shaper knows 1), one set
+	synthetic_put32(&gdef, 240) // its coverage
+	gpos := synthetic_buf(70)
+	put(&gpos, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	put(&gpos, 1)
+	append(&gpos, 'D', 'F', 'L', 'T')
+	put(&gpos, 8, 4, 0) // Script: default LangSys 4 on
+	put(&gpos, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	put(&gpos, 1)
+	append(&gpos, 'm', 'a', 'r', 'k')
+	put(&gpos, 8, 0, 1, 0) // Feature: lookup 0
+	put(&gpos, 1, 4) // LookupList: lookup at 4
+	put(&gpos, 1, 0x10, 1, 10, 0) // Lookup: single adjustment, mark filtering set 0 (after the subtable offsets), subtable at 10
+	put(&gpos, 1, 6, 0) // SinglePos format 1: coverage at 6, no values
+	put(&gpos, 1, 1, 1) // coverage: glyph 1
+	assert(len(gpos) == 70)
+	font := synthetic_glyf_font_with(0x41, {"GDEF", "GPOS"}, {gdef[:], gpos[:]})
+
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "G", font))
+	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: G; font-size: 100px; line-height: 100px; color: #000000 }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	r := sk.rect(ui, sk.find(ui, "t"))
+	dark := 0
+	for y in int(r.y) ..< int(r.y + r.h) do for x in int(r.x) ..< int(r.x + r.w) {
+		if raster.pixel(&c, x, y).rgb == BLACK3 do dark += 1
+	}
+	testing.expect(t, dark > 0, "no glyph drawn")
+}
+
 // A steep edge that ends inside a scanline just right of a pixel's edge:
 // stb_truetype's rasterizer rounded its last crossing past the edge's end
 // and failed an assertion, aborting the app (nix/stb-truetype-steep-edge.patch).

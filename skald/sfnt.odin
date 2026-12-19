@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:slice"
 import "core:strings"
 import "core:unicode/utf8"
 
@@ -667,14 +668,120 @@ sfnt_layout_ok :: proc(t: []byte) -> bool {
 	return true
 }
 
-// Whether a 'GDEF' table's subtables lie inside it.
+// Whether a 'GDEF' table's subtables lie inside it, and the ones
+// kb_text_shape byte-swaps in place (glyph and mark attachment class
+// definitions, mark glyph sets and their coverages, the ItemVariationStore)
+// each in bytes of its own: it marks what it has swapped and skips a
+// structure that starts there again, so one that begins inside another
+// (a damaged offset) is read unswapped and unchecked, its counts and
+// offsets sending it outside the font (found by `make fuzz`). The store's
+// region indices must name its regions, its regions span at most
+// SHAPER_MAX_AXES axes, and its deltas be 8 or 16 bits, as the shaper reads
+// them.
 @(private)
 sfnt_gdef_ok :: proc(t: []byte) -> bool {
 	major, m_ok := sfnt_u16(t, 0)
+	minor, _ := sfnt_u16(t, 2)
 	if !m_ok || major != 1 || len(t) < 12 do return false
 	for pos := 4; pos < 12; pos += 2 {
 		off, _ := sfnt_u16(t, pos)
 		if off != 0 && off + 4 > len(t) do return false
 	}
+	header := 18 if minor >= 3 else 14 if minor >= 2 else 12
+	spans := make([dynamic]Span, 0, 16, context.temp_allocator)
+	datas := make([dynamic]int, context.temp_allocator) // ItemVariationData tables
+	append(&spans, Span{0, header})
+	for pos in ([2]int{4, 10}) {
+		at, _ := sfnt_u16(t, pos)
+		if at != 0 do append(&spans, sfnt_class_def_span(t, at) or_return)
+	}
+	if minor >= 2 {
+		sets := sfnt_u16(t, 12) or_return
+		if sets != 0 {
+			// Format 1 only: the shaper swaps no other, and reads its offsets.
+			if (sfnt_u16(t, sets) or_return) != 1 do return false
+			count := sfnt_u16(t, sets + 2) or_return
+			append(&spans, Span{sets, sets + 4 + 4 * count})
+			for k in 0 ..< count {
+				off := sfnt_offset(t, sets + 4 + 4 * k) or_return
+				append(&spans, sfnt_coverage_span(t, sets + off) or_return)
+			}
+		}
+	}
+	regions := 0 // in the ItemVariationStore
+	if minor >= 3 {
+		store := sfnt_offset(t, 14) or_return
+		if store != 0 do regions = sfnt_var_store_spans(t, store, &spans, &datas) or_return
+	}
+	// Inside the table, and disjoint but for the same structure named twice
+	// (a shared coverage).
+	slice.sort_by(spans[:], proc(a, b: Span) -> bool { return a.start < b.start || a.start == b.start && a.end < b.end })
+	for s, k in spans {
+		if s.end > len(t) do return false
+		if k > 0 && s != spans[k - 1] && s.start < spans[k - 1].end do return false
+	}
+	// The data tables' region indices, each table once: they do not overlap,
+	// so the work is bounded by the table's size.
+	slice.sort(datas[:])
+	for data, k in datas {
+		if k > 0 && data == datas[k - 1] do continue
+		indices := sfnt_u16(t, data + 4) or_return
+		for j in 0 ..< indices do if (sfnt_u16(t, data + 6 + 2 * j) or_return) >= regions do return false
+	}
 	return true
+}
+
+// A range of bytes of a table, `end` exclusive.
+@(private)
+Span :: struct {
+	start, end: int,
+}
+
+// The bytes of the ClassDef table at `at` of `t`.
+@(private)
+sfnt_class_def_span :: proc(t: []byte, at: int) -> (span: Span, ok: bool) {
+	switch sfnt_u16(t, at) or_return {
+	case 1: return {at, at + 6 + 2 * (sfnt_u16(t, at + 4) or_return)}, true
+	case 2: return {at, at + 4 + 6 * (sfnt_u16(t, at + 2) or_return)}, true
+	}
+	return
+}
+
+// The bytes of the Coverage table at `at` of `t`.
+@(private)
+sfnt_coverage_span :: proc(t: []byte, at: int) -> (span: Span, ok: bool) {
+	switch sfnt_u16(t, at) or_return {
+	case 1: return {at, at + 4 + 2 * (sfnt_u16(t, at + 2) or_return)}, true
+	case 2: return {at, at + 4 + 6 * (sfnt_u16(t, at + 2) or_return)}, true
+	}
+	return
+}
+
+// Appends the bytes of the ItemVariationStore at `store` of `t` (its header,
+// region list and data) to `spans`, and where its data tables start to
+// `datas`; not ok when it does not hold together as the shaper reads it (see
+// sfnt_gdef_ok). `regions` is the number of regions it has.
+@(private)
+sfnt_var_store_spans :: proc(t: []byte, store: int, spans: ^[dynamic]Span, datas: ^[dynamic]int) -> (regions: int, ok: bool) {
+	list := store + (sfnt_offset(t, store + 2) or_return)
+	count := sfnt_u16(t, store + 6) or_return
+	append(spans, Span{store, store + 8 + 4 * count})
+	axes := sfnt_u16(t, list) or_return
+	regions = sfnt_u16(t, list + 2) or_return
+	if axes > SHAPER_MAX_AXES do return 0, false
+	append(spans, Span{list, list + 4 + 6 * axes * regions})
+	for k in 0 ..< count {
+		off := sfnt_offset(t, store + 8 + 4 * k) or_return
+		if off == 0 do continue
+		data := store + off
+		items := sfnt_u16(t, data) or_return
+		words := sfnt_u16(t, data + 2) or_return
+		indices := sfnt_u16(t, data + 4) or_return
+		// 32-bit deltas are COLR's, the shaper reads the flag as a count; more
+		// 16-bit deltas than regions make its rows overlap.
+		if words & 0x8000 != 0 || words > indices do return 0, false
+		append(spans, Span{data, data + 6 + 2 * indices + items * (words + indices)})
+		append(datas, data)
+	}
+	return regions, true
 }
