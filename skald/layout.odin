@@ -491,45 +491,72 @@ lay_mode :: proc(ui: ^UI, i: u32) -> Writing_Mode {
 	return ui.nodes[i].style.writing_mode
 }
 
-// A node's style and used edges, read in writing mode `mode` (lay_mode):
-// what the accessors below take, found once per node they ask about.
+// A node's style and used edges, and the sides of its writing mode (lay_mode)
+// packed as AXIS_SIDES has them: what the accessors below take, found once
+// per node they ask about.
 @(private)
 Lay_Box :: struct {
-	s:    ^Style,
-	e:    ^Box_Edges,
-	mode: Writing_Mode,
+	s:     ^Style,
+	e:     ^Box_Edges,
+	sides: Packed_Sides,
+}
+
+// AXIS_SIDES[mode] as a word: byte 0 and 1 the physical sides the inline
+// axis starts and ends at, byte 2 and 3 the block axis'. (A constant for
+// layout outside vertical boxes: its accessors need no table.)
+@(private)
+Packed_Sides :: distinct u32
+
+@(private)
+pack_sides :: #force_inline proc(m: [2][2]u8) -> Packed_Sides {
+	return Packed_Sides(u32(m[0][0]) | u32(m[0][1]) << 8 | u32(m[1][0]) << 16 | u32(m[1][1]) << 24)
 }
 
 @(private)
 lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
-	return {&ui.nodes[i].style, &ui.nodes[i].edges, .Horizontal_Tb if ui.vertical_inner == 0 else lay_mode(ui, i)}
+	sides := pack_sides(AXIS_SIDES[.Horizontal_Tb]) if ui.vertical_inner == 0 else turned_sides(ui, i)
+	return {&ui.nodes[i].style, &ui.nodes[i].edges, sides}
 }
 
-// The physical axis of logical `axis` in mode `m`.
+// lay_box's sides in a vertical box, out of line: layout outside vertical
+// boxes pays one compare for them.
 @(private)
-phys_axis :: #force_inline proc(m: Writing_Mode, axis: int) -> int {
-	return axis ~ int(m != .Horizontal_Tb)
+turned_sides :: #force_no_inline proc(ui: ^UI, i: u32) -> Packed_Sides {
+	return pack_sides(axis_sides_of[lay_mode(ui, i)])
 }
 
 // The physical sides (0 to 3: top, right, bottom, left) a box's logical
 // `axis` starts and ends at.
 @(private)
 axis_sides :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: int) {
-	s := AXIS_SIDES[b.mode][axis]
-	return int(s[0] & 3), int(s[1] & 3)
+	shift := u32(axis) << 4
+	return int(u32(b.sides) >> shift & 3), int(u32(b.sides) >> (shift + 8) & 3)
+}
+
+// Whether a box's logical `axis` runs along the physical x (the sides it
+// starts and ends at are right and left).
+@(private)
+along_x :: #force_inline proc(b: Lay_Box, axis: int) -> bool {
+	return u32(b.sides) >> (u32(axis) << 4) & 1 == 1
+}
+
+// Whether the box's axes are the physical ones turned (a vertical mode).
+@(private)
+is_turned :: #force_inline proc(b: Lay_Box) -> bool {
+	return !along_x(b, 0)
 }
 
 // Padding plus border, along both axes.
 @(private)
 edge_sum :: #force_inline proc(b: Lay_Box) -> [2]f32 {
 	sum := edges_of(b.e.padding, b.s.border_width)
-	return sum if b.mode == .Horizontal_Tb else sum.yx
+	return sum.yx if is_turned(b) else sum
 }
 
 // Padding plus border along `axis`, the two sides together.
 @(private)
 edge_along :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
-	j := (1 ~ phys_axis(b.mode, axis)) & 1 // sides 0 and 2, or 1 and 3
+	j := int(along_x(b, axis)) // sides 0 and 2, or 1 and 3
 	p, w := &b.e.padding, &b.s.border_width
 	return p[j] + p[j + 2] + w[j] + w[j + 2]
 }
@@ -572,31 +599,31 @@ insets :: #force_inline proc(b: Lay_Box, axis: int) -> (before, after: Length) {
 // Overflow along `axis`.
 @(private)
 overflow_along :: #force_inline proc(b: Lay_Box, axis: int) -> Overflow {
-	return b.s.overflow[phys_axis(b.mode, axis)]
+	return b.s.overflow[0 if along_x(b, axis) else 1]
 }
 
 // The aspect ratio: inline size over block size (0 = auto).
 @(private)
 aspect_of :: #force_inline proc(b: Lay_Box) -> f32 {
 	r := b.s.aspect_ratio
-	return 1 / r if r > 0 && b.mode != .Horizontal_Tb else r
+	return 1 / r if r > 0 && is_turned(b) else r
 }
 
 // Size, minimum and maximum size along `axis` (width or height and their
 // min- and max-).
 @(private)
 size_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.width if phys_axis(b.mode, axis) == 0 else b.s.height
+	return b.s.width if along_x(b, axis) else b.s.height
 }
 
 @(private)
 min_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.min_width if phys_axis(b.mode, axis) == 0 else b.s.min_height
+	return b.s.min_width if along_x(b, axis) else b.s.min_height
 }
 
 @(private)
 max_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
-	return b.s.max_width if phys_axis(b.mode, axis) == 0 else b.s.max_height
+	return b.s.max_width if along_x(b, axis) else b.s.max_height
 }
 
 // A width/height/min-/max-/flex-basis resolved to a border-box size

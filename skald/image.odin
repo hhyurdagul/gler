@@ -95,7 +95,7 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	b := lay_box(ui, i)
 	edges := edge_sum(b)
 	nat := [2]f32{f32(p.w), f32(p.h)}
-	if b.mode != .Horizontal_Tb do nat = nat.yx // laid out in a vertical box's logical axes
+	if is_turned(b) do nat = nat.yx // laid out in a vertical box's logical axes
 	explicit := aspect_of(b) > 0 && !s.aspect_auto
 	if axis == 0 {
 		if _, has_w := resolve(size_prop(b, 0), -1); !has_w {
