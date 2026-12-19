@@ -427,7 +427,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		// Alignment may push overflowing text either way.
 		// A checkbox's label starts after its indicator; a negative
 		// text-indent pulls the first line out the start side.
-		edges := edge_sum(lay_box(ui, i))
+		edges := laid_out_edges(ui, i)
 		over := n.text_size + {label_offset(ui, i), 0} - (([2]f32{r.w, r.h}) - edges)
 		if over.x > 0 do x0, x1 = x0 - over.x, x1 + over.x
 		if over.y > 0 do y0, y1 = y0 - over.y, y1 + over.y
@@ -559,6 +559,14 @@ edge_along :: #force_inline proc(b: Lay_Box, axis: int) -> f32 {
 	j := 1 ~ phys_axis(b, axis) // sides 0 and 2, or 1 and 3
 	p, w := &b.e.padding, &b.s.border_width
 	return p[j] + p[j + 2] + w[j] + w[j + 2]
+}
+
+// Node `i`'s padding plus border along x and y, as laid out in window
+// coordinates (for what reads a finished layout: no vertical box is laying
+// out, so no logical axes).
+@(private)
+laid_out_edges :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
+	return edges_of(ui.nodes[i].edges.padding, ui.nodes[i].style.border_width)
 }
 
 // Padding plus border before the content along `axis`.

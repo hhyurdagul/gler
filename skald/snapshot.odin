@@ -406,7 +406,7 @@ explain :: proc(ui: ^UI, node: Node, allocator := context.allocator, loc := #cal
 	fmt.sbprintf(&b, "  size %s x %s, min %s x %s, max %s x %s\n", length_string(s.width), length_string(s.height), length_string(s.min_width), length_string(s.min_height), length_string(s.max_width), length_string(s.max_height))
 
 	r := ui.nodes[i].rect
-	edges := edge_sum(lay_box(ui, i))
+	edges := laid_out_edges(ui, i)
 	used := ui.nodes[i].edges
 	strings.write_string(&b, "\nbox:\n")
 	fmt.sbprintf(&b, "  margin %s | border %s | padding %s | content %vx%v\n", sides(used.margin), sides(s.border_width), sides(used.padding), r.w - edges.x, r.h - edges.y)
