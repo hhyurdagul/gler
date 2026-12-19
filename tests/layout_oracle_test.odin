@@ -6,7 +6,7 @@ import sk "../skald"
 
 // Layout checked against Chromium: each case's expected boxes are what
 // headless Chromium lays out for the same tree and CSS, every element a
-// border-box flex column (Skald's defaults), text in Inter 16px, the root
+// border-box flex column (Skald's defaults), text in Inter 14px, the root
 // 780 × 600 px.
 
 @(private = "file")
@@ -114,6 +114,27 @@ percent_gap_matches_chromium :: proc(t: ^testing.T) {
 		{"grid_gap", "#b{display:grid;width:400px;height:300px;grid-template-columns:1fr 1fr;grid-auto-rows:20px;gap:10% 5%}", "b(a1 a2 a3)", {{"b", {0, 0, 400, 300}}, {"a1", {0, 0, 190, 20}}, {"a2", {210, 0, 190, 20}}, {"a3", {0, 50, 190, 20}}}},
 		{"grid_gap_auto_height", "#b{display:grid;width:400px;grid-template-columns:1fr 1fr;grid-auto-rows:20px;gap:10% 5%}", "b(a1 a2 a3)", {{"b", {0, 0, 400, 40}}, {"a1", {0, 0, 190, 20}}, {"a2", {210, 0, 190, 20}}, {"a3", {0, 24, 190, 20}}}},
 		{"grid_auto_fill_gap", "#b{display:grid;width:400px;grid-template-columns:repeat(auto-fill,90px);grid-auto-rows:20px;column-gap:5%}", "b(a1 a2 a3 a4 a5)", {{"b", {0, 0, 400, 40}}, {"a1", {0, 0, 90, 20}}, {"a2", {110, 0, 90, 20}}, {"a3", {220, 0, 90, 20}}, {"a4", {0, 20, 90, 20}}, {"a5", {110, 20, 90, 20}}}},
+	})
+}
+
+// min-content, max-content and fit-content for width, height and flex-basis.
+@(test)
+intrinsic_sizes_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"row_max_content_overflows", "#b{flex-direction:row;width:100px} #a1{width:max-content}", "b(a1(x\"Hello world again\"))", {{"b", {0, 0, 100, 34}}, {"a1", {0, 0, 100, 34}}, {"x", {0, 0, 100, 34}}}},
+		{"row_max_content_text", "#b{flex-direction:row;width:100px} #a1{width:max-content}", "b(a1\"Hello world again\")", {{"b", {0, 0, 100, 34}}, {"a1", {0, 0, 100, 34}}}},
+		{"col_max_content", "#b{width:300px} #a1{width:max-content}", "b(a1\"Hello world\" a2\"x\")", {{"b", {0, 0, 300, 34}}, {"a1", {0, 0, 74.734, 17}}, {"a2", {0, 17, 300, 17}}}},
+		{"col_min_content", "#b{width:300px} #a1{width:min-content}", "b(a1\"Hello world\")", {{"b", {0, 0, 300, 34}}, {"a1", {0, 0, 37.047, 34}}}},
+		{"col_fit_content", "#b{width:100px} #a1{width:fit-content} #a2{width:fit-content}", "b(a1\"Hello world again\" a2\"Hi\")", {{"b", {0, 0, 100, 51}}, {"a1", {0, 0, 100, 34}}, {"a2", {0, 34, 13.797, 17}}}},
+		{"row_basis_min", "#b{flex-direction:row;width:300px} #a1{flex-basis:min-content}", "b(a1\"Hello world\" a2\"x\")", {{"b", {0, 0, 300, 34}}, {"a1", {0, 0, 37.047, 34}}, {"a2", {37.047, 0, 7.656, 34}}}},
+		{"row_basis_max_width", "#b{flex-direction:row;width:300px} #a1{flex-basis:max-content;width:20px} #a2{flex-basis:min-content;width:200px}", "b(a1\"Hello world\" a2\"Hello world\")", {{"b", {0, 0, 300, 34}}, {"a1", {0, 0, 74.734, 34}}, {"a2", {74.734, 0, 37.047, 34}}}},
+		{"row_fit_content", "#b{flex-direction:row;width:150px} #a1{width:fit-content;flex-shrink:0}", "b(a1\"Hello world again and again\")", {{"b", {0, 0, 150, 34}}, {"a1", {0, 0, 150, 34}}}},
+		{"row_height_max", "#b{flex-direction:row;height:100px} #a1{height:max-content} #a2{height:fit-content} #a3{height:min-content}", "b(a1\"A\" a2\"B\" a3\"C\")", {{"b", {0, 0, 780, 100}}, {"a1", {0, 0, 9.672, 17}}, {"a2", {9.672, 0, 9.172, 17}}, {"a3", {18.844, 0, 10.234, 17}}}},
+		{"abs_max_content", "#b{position:relative;width:300px;height:100px} #a1{position:absolute;inset:0;width:max-content;height:min-content}", "b(a1\"Hello\")", {{"b", {0, 0, 300, 100}}, {"a1", {0, 0, 33.75, 17}}}},
+		{"grid_max_content", "#b{display:grid;width:300px;grid-template-columns:1fr 1fr} #a1{width:max-content} #a2{width:min-content}", "b(a1\"Hi there\" a2\"Hi there\")", {{"b", {0, 0, 300, 34}}, {"a1", {0, 0, 51.953, 34}}, {"a2", {150, 0, 34.219, 34}}}},
+		{"min_width_auto_max", "#b{flex-direction:row;width:50px} #a1{width:min-content}", "b(a1\"Hello world\")", {{"b", {0, 0, 50, 34}}, {"a1", {0, 0, 37.047, 34}}}},
+		{"flex_shorthand", "#b{flex-direction:row;width:300px} #a1{flex:0 0 max-content} #a2{flex:1}", "b(a1\"Hello world\" a2\"x\")", {{"b", {0, 0, 300, 17}}, {"a1", {0, 0, 74.734, 17}}, {"a2", {74.734, 0, 225.266, 17}}}},
+		{"basis_content", "#b{flex-direction:row;width:300px} #a1{flex-basis:content;width:10px}", "b(a1\"Hello world\" a2\"x\")", {{"b", {0, 0, 300, 17}}, {"a1", {0, 0, 74.734, 17}}, {"a2", {74.734, 0, 7.656, 17}}}},
 	})
 }
 

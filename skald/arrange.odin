@@ -202,12 +202,15 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		}
 
 		explicit, has_explicit := definite_size(b, axis, avail)
+		basis_k := intrinsic(cs.flex_basis)
 		if basis, ok := box_size(b, cs.flex_basis, axis, avail); ok {
 			it.base = basis
-		} else if has_explicit {
+		} else if has_explicit && basis_k == 0 {
 			it.base = explicit
+		} else if axis == 0 && (basis_k == INTRINSIC_FIT || (basis_k == 0 && intrinsic(size_prop(b, axis)) == INTRINSIC_FIT)) {
+			it.base = fit_content(ui, c, axis, avail - it.before - it.after)
 		} else {
-			it.base = fit
+			it.base = fit // auto, and the other keywords: measured
 		}
 		it.base = max(it.base, edges)
 		max_v, has_max := box_size(b, max_prop(b, axis), axis, avail)

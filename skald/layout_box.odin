@@ -227,11 +227,41 @@ fit_content :: #force_inline proc(ui: ^UI, i: u32, axis: int, room: f32) -> f32 
 
 // Node `i`'s size along `axis` in `room`: its definite size, else the room
 // when it `stretch`es, else its fit-content size; within its min- and max-
-// size (percentages of `ref`).
+// size (percentages of `ref`). An intrinsic size keyword never stretches.
 @(private)
 used_size :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int, room, ref: f32, stretch: bool) -> f32 {
 	if v, ok := definite_size(b, axis, ref); ok do return clamp_size(b, axis, ref, v)
+	if k := intrinsic(size_prop(b, axis)); k != 0 do return clamp_size(b, axis, ref, intrinsic_size(ui, i, axis, k, room))
 	return clamp_size(b, axis, ref, room if stretch else fit_content(ui, i, axis, room))
+}
+
+// The intrinsic size keywords of width, height and flex-basis, held as an
+// auto length's value (0: auto). Along the inline axis min-content and
+// max-content are the content's minimum and preferred size, fit-content the
+// preferred size within the room down to the minimum; along the block axis
+// each is the content's size (CSS Sizing 3).
+@(private)
+INTRINSIC_MIN :: 1
+@(private)
+INTRINSIC_MAX :: 2 // also flex-basis: content
+@(private)
+INTRINSIC_FIT :: 3
+
+@(private, rodata)
+INTRINSIC_NAMES := [4]string{"auto", "min-content", "max-content", "fit-content"}
+
+// The intrinsic size keyword `l` holds, 0 for none.
+@(private)
+intrinsic :: #force_inline proc(l: Length) -> int {
+	return int(l.value) if l.unit == .Auto else 0
+}
+
+// Node `i`'s border-box size along `axis` for intrinsic keyword `k` in
+// `room` (measure made its `fit` the min-content size for min-content).
+@(private, optimization_mode = "favor_size")
+intrinsic_size :: proc(ui: ^UI, i: u32, axis, k: int, room: f32) -> f32 {
+	if k == INTRINSIC_FIT && axis == 0 do return fit_content(ui, i, axis, room)
+	return ui.nodes[i].fit[axis]
 }
 
 // Where a content size along an axis comes from when a box's own style

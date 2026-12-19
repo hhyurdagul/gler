@@ -43,6 +43,7 @@ Length_Allow :: enum u8 {
 	None,
 	Percent,
 	Negative,
+	Intrinsic, // min-content, max-content, fit-content (and `content`, flex-basis's): INTRINSIC_*
 }
 @(private)
 Length_Allows :: bit_set[Length_Allow; u8]
@@ -508,7 +509,7 @@ parse_flex :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> string {
 				continue
 			}
 			if have_basis do return "'flex' takes a single basis"
-			l, err := parse_length(c, "flex", {.Auto, .Percent})
+			l, err := parse_length(c, "flex", {.Auto, .Percent, .Intrinsic})
 			if err != "" do return err
 			basis = l
 			have_basis = true
@@ -833,6 +834,14 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 	case .Ident:
 		if t.text == "auto" && .Auto in allow do return {}, ""
 		if t.text == "none" && .None in allow do return {}, ""
+		if .Intrinsic in allow {
+			switch t.text {
+			case "min-content": return {INTRINSIC_MIN, .Auto}, ""
+			case "max-content": return {INTRINSIC_MAX, .Auto}, ""
+			case "fit-content": return {INTRINSIC_FIT, .Auto}, ""
+			case "content":     if name == "flex-basis" || name == "flex" do return {INTRINSIC_MAX, .Auto}, ""
+			}
+		}
 		return {}, fmt.tprintf("invalid value '%s' for '%s'", t.text, name)
 	case:
 		return {}, fmt.tprintf("invalid value %s for '%s' (expected a length)", css.token_string(t), name)

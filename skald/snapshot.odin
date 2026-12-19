@@ -549,7 +549,7 @@ border_styles_string :: proc(st: [4]Border_Style) -> string {
 @(private)
 length_string :: proc(l: Length) -> string {
 	switch l.unit {
-	case .Auto:    return "auto"
+	case .Auto:    return INTRINSIC_NAMES[clamp(intrinsic(l), 0, len(INTRINSIC_NAMES) - 1)]
 	case .Px:      return fmt.tprintf("%vpx", l.value)
 	case .Percent: return fmt.tprintf("%v%%", l.value)
 	case .Em:      return fmt.tprintf("%vem", l.value)

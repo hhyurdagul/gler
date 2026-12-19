@@ -308,14 +308,14 @@ is_container :: #force_inline proc(k: Kind) -> bool {
 }
 
 // Whether item `i` stretches along `axis` across its line or area:
-// align-self (else its container's align-items) stretch, and no auto margin
-// on that axis.
+// align-self (else its container's align-items) stretch, no auto margin on
+// that axis, and no intrinsic size keyword.
 @(private)
 stretches :: #force_inline proc(ui: ^UI, i: u32, b: Lay_Box, axis: int) -> bool {
 	s, ps := b.s, &ui.nodes[ui.nodes[i].parent].style
 	align := s.align_self if s.align_self != .Auto else ps.align_items
 	before, after := margin_autos(b, axis)
-	return align == .Stretch && !before && !after
+	return align == .Stretch && !before && !after && intrinsic(size_prop(b, axis)) == 0
 }
 
 // Content distribution (justify-content, align-content) of `free` space
@@ -541,6 +541,8 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	ui.nodes[i].content_fit[axis] = min_content + edges
 	if v, ok := definite_size(b, axis, -1); ok {
 		size = max(v, edges)
+	} else if axis == 0 && intrinsic(size_prop(b, 0)) == INTRINSIC_MIN {
+		size = ui.nodes[i].content_fit[0] // min-content: its minimum
 	} else if aspect_of(b) > 0 && ui.nodes[i].kind != .Image {
 		// The size the ratio gives from the other axis; visible content can
 		// make the box bigger, and it is the box's automatic minimum.
@@ -555,7 +557,12 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	// A flex item's flex-basis stands in for its size along the container's
 	// main axis (percentages need the container: they resolve in arrange).
 	if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
-		if v, ok := box_size(b, s.flex_basis, axis, -1); ok do size = max(v, edges)
+		if v, ok := box_size(b, s.flex_basis, axis, -1); ok {
+			size = max(v, edges)
+		} else if k := intrinsic(s.flex_basis); k != 0 {
+			// The content's size (fit-content's room is the line's: arrange_main).
+			size = min_content + edges if k == INTRINSIC_MIN && axis == 0 else content + edges
+		}
 	}
 	if v, ok := box_size(b, max_prop(b, axis), axis, -1); ok {
 		size = min(size, v)
@@ -640,6 +647,8 @@ min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool
 	out = min(ui.nodes[c].content_fit[axis], size)
 	b := lay_box(ui, c)
 	_, definite := definite_size(b, axis, -1)
+	// min-content and max-content sizes contribute themselves (CSS Sizing 3).
+	if k := intrinsic(size_prop(b, axis)); k == INTRINSIC_MIN || k == INTRINSIC_MAX do definite = true
 	if !definite && aspect_of(b) > 0 && ui.nodes[c].kind != .Image {
 		_, definite = ratio_basis(ui, c, axis)
 	}
