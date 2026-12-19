@@ -1212,8 +1212,8 @@ a horizontal parent (an orthogonal root) lays out its subtree on its own.
 which run the usual passes in logical coordinates (x inline, y block) with
 the box as the layout root (`ui.vertical_inner`) and map the rects to the
 window (`to_physical`). Layout reads every style through a `Lay_Box`
-(the node's style, used edges and the writing mode it is laid out in,
-`lay_mode`, found once per node) and accessors on it (`size_prop`,
+(the node's style, used edges and the sides of the writing mode it is
+laid out in, `lay_mode`, packed in a word and found once per node) and accessors on it (`size_prop`,
 `edge_sum`, `margins`, `insets`, `overflow_along`, `aspect_of`, ...) that
 give its sizes, edges, insets, overflow and aspect ratio in that mode's
 axes and sides: styles are never changed during layout. The width pass lays it out once, for its sizes,

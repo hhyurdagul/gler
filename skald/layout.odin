@@ -1,7 +1,6 @@
 package skald
 
 import "base:intrinsics"
-
 import "base:runtime"
 import "core:fmt"
 import css "css"
@@ -154,7 +153,7 @@ layout_passes :: proc(ui: ^UI) {
 	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 	measure(ui, r, 0)
 	ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
-	resolve_pct_edges(ui, r, ui.size.x)
+	if has_pct_edges(&ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
 	arrange(ui, r, 0, force)
 	if len(ui.popovers) > 0 do place_popovers(ui, 0) // against anchors arranged by now
 	measure(ui, r, 1) // text wraps at the widths just arranged
@@ -776,13 +775,12 @@ lay_reset_edges :: #force_inline proc(ui: ^UI, i: u32) {
 	if has_pct_edges(s) do ui.nodes[i].edges = {s.padding, s.margin}
 }
 
-// Node `i`'s percentage paddings and margins, of its containing block's
-// width `cb` (CSS: on every side). Intrinsic sizes leave them out: measure
-// resets them.
+// Node `i`'s percentage paddings and margins (it has some: has_pct_edges),
+// of its containing block's width `cb` (CSS: on every side). Intrinsic sizes
+// leave them out: measure resets them.
 @(private)
 resolve_pct_edges :: proc(ui: ^UI, i: u32, cb: f32) {
 	s := &ui.nodes[i].style
-	if !has_pct_edges(s) do return
 	e := &ui.nodes[i].edges
 	for k in 0 ..< 4 {
 		e.padding[k] = clamp_length(s.padding[k] + s.padding_pct[k] * cb / 100)
@@ -1166,10 +1164,12 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	}
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			if !has_pct_edges(cs) do continue
 			// An absolute or fixed box's percentages are of its containing
 			// block's padding box, not of its parent.
 			cb := avail
-			if out_of_flow(&ui.nodes[c].style) do cb = containing_block_width(ui, c)
+			if out_of_flow(cs) do cb = containing_block_width(ui, c)
 			resolve_pct_edges(ui, c, cb)
 		}
 	}
