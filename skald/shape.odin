@@ -329,6 +329,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 			f.break_bytes -= len(text)
 			delete(text, ui.allocator)
 			free(raw_data(tb.grapheme), ui.allocator) // `line` shares the allocation
+			delete(tb.hyphens, ui.allocator)
 		}
 	}
 }
@@ -731,14 +732,21 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 @(private)
 Text_Breaks :: struct {
 	grapheme, line: []bool, // one allocation, `grapheme` first
+	hyphens:        []bool, // hyphens: auto's points (hyphen_points), once asked for; else nil
 	used:           u64, // the frame that last asked for it (cache eviction)
 }
 
 @(private)
 text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
+	return text_breaks_entry(ui, text)^
+}
+
+// text_breaks' cache entry, valid until another text is segmented.
+@(private)
+text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 	if tb, ok := &ui.fonts.breaks[text]; ok {
 		tb.used = ui.frame
-		return tb^
+		return tb
 	}
 	n := len(text) + 1
 	both := make([]bool, 2 * n, ui.allocator)
@@ -771,9 +779,8 @@ text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
 			tb.line[p] = true
 		}
 	}
-	ui.fonts.breaks[clone(text, ui.allocator)] = tb
 	ui.fonts.break_bytes += len(text)
-	return tb
+	return map_insert(&ui.fonts.breaks, clone(text, ui.allocator), tb)
 }
 
 @(private)
@@ -781,6 +788,7 @@ breaks_clear :: proc(ui: ^UI) {
 	for k, tb in ui.fonts.breaks {
 		delete(k, ui.allocator)
 		free(raw_data(tb.grapheme), ui.allocator) // `line` shares the allocation
+		delete(tb.hyphens, ui.allocator)
 	}
 	clear(&ui.fonts.breaks)
 	ui.fonts.break_bytes = 0

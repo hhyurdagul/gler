@@ -202,17 +202,45 @@ hyph_exception :: proc(word: string, out: []bool) -> bool {
 }
 
 // Byte offsets of `text` where a hyphenating break may go (`len(text) + 1`
-// values): after each soft hyphen, and with `auto` inside words.
+// values; read-only, valid until the next update), or nil where there is
+// none: after each soft hyphen, and with `auto` inside words. `auto`'s are
+// computed once per text (Text_Breaks.hyphens: rewrapping a paragraph
+// takes them again), the soft hyphens alone found by a byte scan.
 @(private)
-hyphen_points :: proc(text: string, mode: Hyphens) -> []bool {
-	out := make([]bool, len(text) + 1, context.temp_allocator)
-	if mode == .None do return out
-	for p := strings.index(text, SOFT_HYPHEN); p >= 0; {
-		out[p + len(SOFT_HYPHEN)] = true
-		next := strings.index(text[p + len(SOFT_HYPHEN):], SOFT_HYPHEN)
-		p = -1 if next < 0 else p + len(SOFT_HYPHEN) + next
+hyphen_points :: proc(ui: ^UI, text: string, mode: Hyphens) -> []bool {
+	switch mode {
+	case .None:   return nil
+	case .Manual: return soft_hyphen_points(text, nil)
+	case .Auto:
 	}
-	if mode != .Auto do return out
+	tb := text_breaks_entry(ui, text)
+	if tb.hyphens == nil do tb.hyphens = auto_hyphen_points(text, make([]bool, len(text) + 1, ui.allocator))
+	return tb.hyphens
+}
+
+// Marks the offset after each soft hyphen of `text` in `out` (made in the
+// temp allocator at the first one when nil); returns it.
+@(private = "file")
+soft_hyphen_points :: proc(text: string, out: []bool) -> []bool {
+	out := out
+	#assert(SOFT_HYPHEN == "\xC2\xAD")
+	p := 0
+	for {
+		k := strings.index_byte(text[p:], 0xC2)
+		if k < 0 do break
+		p += k + 1
+		if p == len(text) || text[p] != 0xAD do continue
+		p += 1
+		if out == nil do out = make([]bool, len(text) + 1, context.temp_allocator)
+		out[p] = true
+	}
+	return out
+}
+
+// hyphens: auto's points of `text` in `out` (len(text) + 1 values).
+@(private = "file")
+auto_hyphen_points :: proc(text: string, out: []bool) -> []bool {
+	soft_hyphen_points(text, out)
 	is_letter :: proc(ch: u8) -> bool {return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')}
 	k := 0
 	for k < len(text) {
