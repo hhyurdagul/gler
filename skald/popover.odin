@@ -130,6 +130,7 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	}
 	append(&ui.popovers, Open_Popover{node = i, anchor = anchor, at = at, side = side, return_focus = back, return_visible = visible})
 	set_flag(ui, i, .Open, true)
+	if is_submenu(ui, i) do restyle_state(ui, ui.nodes[i].parent, {.Open}) // its item matches :open
 	ui.dirty += {.Layout, .Paint}
 	if !take_focus do return
 	update(ui) // laid out: what can take focus is known
@@ -155,6 +156,7 @@ close_popovers :: proc(ui: ^UI, k: int, restore, user: bool) {
 		inside ||= ui.focused != 0 && is_ancestor_or_self(ui, p.node, ui.focused)
 		if ui.open_dropdown != 0 && is_ancestor_or_self(ui, p.node, ui.open_dropdown) do close_dropdown(ui)
 		set_flag(ui, p.node, .Open, false)
+		if is_submenu(ui, p.node) do restyle_state(ui, ui.nodes[p.node].parent, {.Open})
 		if user && !is_submenu(ui, p.node) do append(&ui.events, Event{kind = .Close, node = handle(ui, p.node)})
 	}
 	ui.dirty += {.Layout, .Paint}
@@ -212,6 +214,14 @@ forget_popover :: proc(ui: ^UI, i: u32) {
 is_submenu :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
 	return ui.nodes[i].kind == .Menu && p != 0 && ui.nodes[p].kind == .Menu_Item
+}
+
+// Menu item `i` has a submenu and it is open (the item matches :open, as
+// an expanded <details> does).
+@(private)
+submenu_open :: proc(ui: ^UI, i: u32) -> bool {
+	sub := submenu_of(ui, i)
+	return sub != 0 && .Open in ui.nodes[sub].flags
 }
 
 // The submenu of menu item `i`, 0 for none.

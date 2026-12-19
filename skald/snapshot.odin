@@ -106,7 +106,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	if .Checked in flags do states += {.Checked}
 	if ui.nodes[i].kind == .Image && (ui.nodes[i].image == nil || ui.nodes[i].image.w == 0) do states += {.Broken}
 	if ui.nodes[i].transitions > 0 || ui.nodes[i].animating > 0 do states += {.Animating}
-	if .Open in flags || ui.open_dropdown == i do states += {.Open}
+	if .Open in flags || ui.open_dropdown == i || (ui.nodes[i].kind == .Menu_Item && submenu_open(ui, i)) do states += {.Open}
 	opts := field_opts(ui, i)
 	if opts.read_only do states += {.Read_Only}
 	// A password field's value shows as its mask, here too.

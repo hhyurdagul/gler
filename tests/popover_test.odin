@@ -343,6 +343,11 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	sk.update(ui)
 	m, s = sk.rect(ui, more), sk.rect(ui, sub)
 	testing.expect_value(t, s.x + s.w, m.x - 4)
+	// Its item stays highlighted (:open) while focus is in the submenu and
+	// the pointer is elsewhere; another item is not.
+	sk.pointer_move(ui, {5, 295})
+	testing.expect_value(t, sk.computed_style(ui, more).background, sk.Color{0xe9, 0xeb, 0xef, 0xff})
+	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "copy")).background, sk.Color{})
 	sk.key_down(ui, .Left)
 	testing.expect_value(t, focused_id(ui), "more")
 	testing.expect(t, !sk.popover_open(ui, sub) && sk.popover_open(ui, ctx))

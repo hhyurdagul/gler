@@ -106,7 +106,7 @@ menu:open { min-width: 160px; padding: 4px; }
 /* The end padding holds a submenu's arrow (the right one, the left in
    right-to-left text). */
 menu-item { padding: 6px 24px; border-radius: 4px; }
-menu-item:hover, menu-item:focus, menu-item:focus-within { background-color: #e9ebef; }
+menu-item:hover, menu-item:focus, menu-item:open { background-color: #e9ebef; }
 menu-item:disabled { opacity: 0.5; background-color: transparent; }
 separator { flex-shrink: 0; min-width: 1px; min-height: 1px; background-color: #e2e4e9; }
 menu separator { margin: 4px 0; }
@@ -476,7 +476,7 @@ match_compound :: proc(ui: ^UI, i: u32, c: ^css.Compound) -> bool {
 			}
 		case .Empty:             ok = first_element_child(ui, i) == 0 && (ui.nodes[i].text == "" || is_field(kind) || kind == .Image)
 		case .Root:              ok = kind == .Root
-		case .Open:              ok = .Open in flags || ui.open_dropdown == i
+		case .Open:              ok = .Open in flags || ui.open_dropdown == i || (kind == .Menu_Item && submenu_open(ui, i))
 		case .Read_Write:        ok = is_field(kind) && .Disabled not_in flags && is_editable(ui, i)
 		case .Read_Only:         ok = !(is_field(kind) && .Disabled not_in flags && is_editable(ui, i))
 		}

@@ -56,7 +56,7 @@ names are not.
 | `:nth-child(An+B [of S])`, `:nth-last-child(An+B [of S])` | The n-th sibling (from the end), counting only those matching `S` when given; `odd`, `even`, `3`, `-n+3` |
 | `:nth-of-type(An+B)`, `:nth-last-of-type(An+B)` | The n-th sibling of the same kind |
 | `:empty` | No children, and no text (inputs, textareas and images always count as empty) |
-| `:open` | An open dialog, dropdown, popover or menu |
+| `:open` | An open dialog, dropdown, popover or menu, and a menu item whose submenu is open |
 | `:not(S)`, `:is(S)`, `:where(S)` | Matches none / any of the selector list `S`. Specificity: the most specific selector in `S`; `:where()` adds none |
 | `:has(R)` | Some node reached by the relative selectors `R` matches: `:has(.x)` a descendant, `:has(> .x)` a child, `:has(+ .x)` the next sibling, `:has(~ .x)` a later one |
 | `a b`, `a > b`, `a + b`, `a ~ b` | Descendant, child, next sibling, later sibling |
@@ -635,10 +635,12 @@ than the room, scrolling; at a point (a context menu) right from the point,
 back from it in right-to-left text. Its `width`, `height` and min/max sizes
 apply (percentages of the window); insets are not used.
 
-A `menu-item` is a control (`:hover`, `:focus`, `:disabled`) with `padding:
-6px 24px` and a 4px radius; the UA sheet highlights it in `#e9ebef` on
-`:hover`, `:focus` and `:focus-within` (an item whose submenu has focus)
-and shows a disabled one at 50% opacity. An item with a submenu holds it
+A `menu-item` is a control (`:hover`, `:focus`, `:disabled`, and `:open`
+while its submenu is open) with `padding: 6px 24px` and a 4px radius; the
+UA sheet highlights it in `#e9ebef` on `:hover`, `:focus` and `:open` and
+shows a disabled one at 50% opacity. (The UA sheet uses no `:focus-within`:
+a sheet that does restyles the focused node's ancestors at every focus
+change.) An item with a submenu holds it
 as its `menu` child (`#more > menu`) and paints an arrow (▶, ◀ in
 right-to-left text) in its end padding, in the text color at 60% alpha.
 
