@@ -1,7 +1,8 @@
 // Fuzzing: `make fuzz` (FUZZ_SECONDS per worker, FUZZ_SEED). Every worker
 // builds a UI holding each kind of widget, gives it generated stylesheets or
 // commands files, and drives it (pointer, wheel, keys, typing, clock steps,
-// CPU renders, snapshots). A crash or hang leaves the input that caused it in
+// CPU renders, snapshots); the font workers mutate Inter, or the fonts
+// FUZZ_FONTS lists. A crash or hang leaves the input that caused it in
 // $TMPDIR/skald-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
@@ -350,6 +351,34 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 
 FONT_SEED := #load("../../assets/fonts/Inter-Regular.ttf")
 
+// The fonts the font workers mutate: the files FUZZ_FONTS lists (paths
+// separated by ':'), to reach the parsers Inter does not (CFF, CFF2, gvar,
+// CBDT, collections), else Inter. `ok` is false when a file cannot be read.
+font_seeds :: proc(t: ^testing.T) -> (seeds: [][]u8, ok: bool) {
+	list := os.get_env("FUZZ_FONTS", context.temp_allocator)
+	if list == "" {
+		seeds = make([][]u8, 1)
+		seeds[0] = FONT_SEED
+		return seeds, true
+	}
+	paths := strings.split(list, ":", context.temp_allocator)
+	seeds = make([][]u8, len(paths))
+	for path, k in paths {
+		data, err := os.read_entire_file(path, context.allocator)
+		if !testing.expectf(t, err == nil, "FUZZ_FONTS: cannot read %s: %v", path, err) {
+			delete_font_seeds(seeds)
+			return nil, false
+		}
+		seeds[k] = data
+	}
+	return seeds, true
+}
+
+delete_font_seeds :: proc(seeds: [][]u8) {
+	for s in seeds do if raw_data(s) != raw_data(FONT_SEED) do delete(s)
+	delete(seeds)
+}
+
 // Binary mutations: bytes flipped, zeroed or set to extremes (most in the
 // first 4 KiB: the table directory and the small tables), spans cut or
 // duplicated, the end cut.
@@ -431,13 +460,24 @@ run_files :: proc(t: ^testing.T, k: int) {
 	if !enter_work_dir(t) do return
 	r := seeded(k, 99)
 	fonts := k % 2 == 0
+	seeds: [][]u8
+	if fonts {
+		ok: bool
+		seeds, ok = font_seeds(t)
+		if !ok do return
+	}
+	defer if fonts do delete_font_seeds(seeds)
 	path := work_path(fmt.tprintf("file%d.%s", k, "ttf" if fonts else "png"))
 	defer delete(path)
 	start := time.tick_now()
 	n := 0
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := make([dynamic]u8)
-		append(&buf, ..(FONT_SEED if fonts else png_seed(&r)))
+		switch {
+		case !fonts:         append(&buf, ..png_seed(&r))
+		case len(seeds) > 1: append(&buf, ..seeds[pick(&r, len(seeds))])
+		case:                append(&buf, ..seeds[0])
+		}
 		if !fonts && pick(&r, 5) == 0 do inject_at(&buf, 0, ..[]u8{0xff, 0xd8, 0xff, 0xe0}) // a JPEG's start, garbage after
 		for _ in 0 ..< 1 + pick(&r, 6) do mutate_binary(&r, &buf)
 		_ = os.write_entire_file(path, buf[:])
