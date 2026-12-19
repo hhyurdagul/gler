@@ -390,7 +390,8 @@ wrap_tabs_in_bidi_text_paint_where_they_measure :: proc(t: ^testing.T) {
 }
 
 // Runs without spaces (an identifier, CJK) and right-to-left runs cut too,
-// still to the glyphs of the whole; 16 KB without a space shapes quickly.
+// still to the glyphs of the whole; 48 KB without a space shapes in pieces
+// shorter than two segments.
 @(test)
 long_runs_without_spaces_or_right_to_left_shape_in_pieces :: proc(t: ^testing.T) {
 	nospace := strings.repeat("AVAWAToTyfiffl12345WAVEkerningAVoid_x", 60, context.temp_allocator)
@@ -406,14 +407,15 @@ long_runs_without_spaces_or_right_to_left_shape_in_pieces :: proc(t: ^testing.T)
 		}
 	}
 	// 48 KB without a space: shaped whole it takes over half a second
-	// (quadratic), in pieces about a tenth of that; the bound leaves room
-	// for a slow machine.
+	// (quadratic in a piece's length), in pieces about a tenth of that.
+	// Every piece but the last is at least a segment long, so with n cuts
+	// none is longer than the text less n - 1 segments: that under two
+	// segments bounds each shaping call, whatever the machine's load.
+	SEGMENT :: 1024
 	long := strings.repeat("abcdefghijklmnopqrstuvwxyz0123456789", 1350, context.temp_allocator)
-	start := time.tick_now()
-	got := shape_paragraph(long, 1024)
-	elapsed := time.duration_milliseconds(time.tick_since(start))
-	testing.expectf(t, got.cuts > 20, "%d cuts", got.cuts)
-	testing.expectf(t, elapsed < 300, "48 KB without a space took %.1f ms to lay out", elapsed)
+	got := shape_paragraph(long, SEGMENT)
+	longest := len(long) - (got.cuts - 1) * SEGMENT
+	testing.expectf(t, longest < 2 * SEGMENT, "48 KB without a space: %d cuts, pieces of up to %d bytes", got.cuts, longest)
 }
 
 // A space a mark combines with is one grapheme, a symbol showing the mark
