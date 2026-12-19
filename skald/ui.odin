@@ -247,7 +247,7 @@ Loop_State :: struct {
 
 // What drives the app from outside: the control socket, commands files and
 // their pending replies, recording, the web bridge (tooling.odin,
-// commands.odin, record.odin, web.odin).
+// commands.odin, command_reply.odin, record.odin, web.odin).
 @(private)
 Tooling_State :: struct {
 	control:         Control,

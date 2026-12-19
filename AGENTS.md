@@ -167,7 +167,9 @@ the music example's scenarios.
   `a11y_atspi_events.odin` (signals) and `a11y_atspi_defs.odin` (names,
   roles, states, introspection data). Grid in `grid_parse.odin` (its
   values, their storage and parsing), `grid_place.odin` (placing items)
-  and `grid.odin` (sizing tracks, measuring, arranging).
+  and `grid.odin` (sizing tracks, measuring, arranging). Commands in
+  `commands.odin` (`execute`), `command_args.odin` (words, numbers,
+  selectors, paths) and `command_reply.odin` (pending replies, JSON).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.
