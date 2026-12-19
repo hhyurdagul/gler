@@ -287,11 +287,12 @@ PROP_INFO := [Prop]Prop_Info {
 	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Align_Items = {name = "align-items", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Start)}, {"start", u8(Align.Start)},
-		{"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
+		{"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)}, {"baseline", u8(Align.Baseline)},
 	}},
 	.Align_Self = {name = "align-self", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Start)},
 		{"start", u8(Align.Start)}, {"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
+		{"baseline", u8(Align.Baseline)},
 	}},
 	.Justify_Content = {name = "justify-content", effect = .Layout, parse = .Keyword, options = {
 		{"normal", u8(Justify.Normal)}, {"stretch", u8(Justify.Stretch)}, {"left", u8(Justify.Start)}, {"right", u8(Justify.End)},

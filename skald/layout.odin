@@ -489,6 +489,8 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		main := main_axis(s)
 		count := 0
 		widest: f32 = 0 // the largest item's minimum along the main axis
+		group: [2]f32 // baseline-aligned items: what reaches above and below their baseline
+		baselines := baseline_axis(ui, i, axis)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
 			if cs.display == .None do continue
@@ -496,6 +498,12 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			if out_of_flow(cs) do continue // placed on its own: adds nothing here
 			min_size, _ := min_contribution(ui, c, axis)
 			b, a := margins(lay_box(ui, c), axis)
+			if baselines && aligns_baseline(cs, s) {
+				above, below := item_baseline(ui, c, size)
+				group = {max(group[0], above), max(group[1], below)}
+				count += 1
+				continue
+			}
 			if axis == main {
 				content += size + b + a
 				min_content += min_size + b + a
@@ -506,6 +514,8 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			}
 			count += 1
 		}
+		content = max(content, group[0] + group[1])
+		min_content = max(min_content, group[0] + group[1])
 		if axis == main && count > 1 {
 			g := main_gap(s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
 			content += g

@@ -187,6 +187,7 @@ Align :: enum u8 {
 	Center,
 	End,
 	Stretch,
+	Baseline, // first baseline (baseline.odin); start alignment along an inline axis
 }
 
 Justify :: enum u8 {

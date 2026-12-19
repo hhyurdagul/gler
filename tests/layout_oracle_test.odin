@@ -219,6 +219,61 @@ sticky_follows_scrolling :: proc(t: ^testing.T) {
 	testing.expectf(t, abs(popup.y - (dr.y + dr.h)) < 8, "popup at %v, dropdown at %v", popup, dr)
 }
 
+// Baseline alignment (first baseline) across flex rows and along grid rows.
+// Texts have explicit line heights: Skald's normal line height is the
+// font's unrounded one, Chromium's its rounded ascent plus descent.
+@(test)
+baseline_matches_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"two_sizes", "#b{flex-direction:row;align-items:baseline;line-height:20px} #t2{font-size:28px;line-height:40px}", "b(t1\"Small\" t2\"Big\")", {{"b", {0, 0, 780, 40}}, {"t1", {0, 15, 35.891, 20}}, {"t2", {35.891, 0, 42.281, 40}}}},
+		{"padded_box", "#b{flex-direction:row;align-items:baseline;line-height:20px} #p{padding-top:13px;border-top:2px solid} #t2{font-size:28px;line-height:40px}", "b(t1\"Small\" p(t3\"Inner\" t4\"Second\") t2\"Big\")", {{"b", {0, 0, 780, 55}}, {"t1", {0, 15, 35.891, 20}}, {"p", {35.891, 0, 50.391, 55}}, {"t3", {35.891, 15, 50.391, 20}}, {"t4", {35.891, 35, 50.391, 20}}, {"t2", {86.281, 0, 42.281, 40}}}},
+		{"no_baseline", "#b{flex-direction:row;align-items:baseline;line-height:20px} #e{height:30px;width:10px}", "b(t1\"Small\" e)", {{"b", {0, 0, 780, 35}}, {"t1", {0, 15, 35.891, 20}}, {"e", {35.891, 0, 10, 30}}}},
+		{"self_baseline", "#b{flex-direction:row;height:100px;align-items:center;line-height:20px} #t1,#t2{align-self:baseline} #t2{font-size:28px;line-height:40px;margin-top:7px}", "b(t1\"Small\" t2\"Big\" t3\"Mid\")", {{"b", {0, 0, 780, 100}}, {"t1", {0, 22, 35.891, 20}}, {"t2", {35.891, 7, 42.281, 40}}, {"t3", {78.172, 40, 24.609, 20}}}},
+		{"below_grows", "#b{flex-direction:row;align-items:baseline;line-height:20px} #t1{padding-bottom:30px} #t2{font-size:28px;line-height:40px}", "b(t1\"Small\" t2\"Big\")", {{"b", {0, 0, 780, 65}}, {"t1", {0, 15, 35.891, 50}}, {"t2", {35.891, 0, 42.281, 40}}}},
+		{"wrapped", "#b{flex-direction:row;flex-wrap:wrap;width:120px;align-items:baseline;line-height:20px} #t2,#t3{font-size:28px;line-height:40px}", "b(t1\"Aa\" t2\"Bb\" t3\"Cc\" t4\"Dd\")", {{"b", {0, 0, 120, 40}}, {"t1", {0, 15, 17.531, 20}}, {"t2", {17.531, 0, 35.469, 40}}, {"t3", {53, 0, 36.453, 40}}, {"t4", {89.453, 15, 18.688, 20}}}},
+		{"column_falls_back", "#b{align-items:baseline;line-height:20px} #t2{font-size:28px;line-height:40px}", "b(t1\"Small\" t2\"Big\")", {{"b", {0, 0, 780, 60}}, {"t1", {0, 0, 35.891, 20}}, {"t2", {0, 20, 42.281, 40}}}},
+		{"nested_row", "#b{flex-direction:row;align-items:baseline;line-height:20px} #r{flex-direction:row;align-items:baseline;padding-top:5px} #t2,#t5{font-size:28px;line-height:40px}", "b(t1\"Aa\" r(t4\"Cc\" t5\"Dd\") t2\"Bb\")", {{"b", {0, 0, 780, 45}}, {"t1", {0, 20, 17.531, 20}}, {"r", {17.531, 0, 55.594, 45}}, {"t4", {17.531, 20, 18.234, 20}}, {"t5", {35.766, 5, 37.359, 40}}, {"t2", {73.125, 5, 35.469, 40}}}},
+		{"row_first_item_centered", "#b{flex-direction:row;align-items:baseline;line-height:20px} #r{flex-direction:row;height:60px;align-items:center} #t2{font-size:28px;line-height:40px}", "b(t1\"Aa\" r(t4\"Cc\") t2\"Bb\")", {{"b", {0, 0, 780, 60}}, {"t1", {0, 20, 17.531, 20}}, {"r", {17.531, 0, 18.234, 60}}, {"t4", {17.531, 20, 18.234, 20}}, {"t2", {35.766, 5, 35.469, 40}}}},
+		{"column_justify_end", "#b{flex-direction:row;align-items:baseline;line-height:20px} #c{height:70px;justify-content:flex-end} #t2{font-size:28px;line-height:40px}", "b(t1\"Aa\" c(t4\"Cc\" t6\"Ee\") t2\"Bb\")", {{"b", {0, 0, 780, 70}}, {"t1", {0, 30, 17.531, 20}}, {"c", {17.531, 0, 18.234, 70}}, {"t4", {17.531, 30, 18.234, 20}}, {"t6", {17.531, 50, 18.234, 20}}, {"t2", {35.766, 15, 35.469, 40}}}},
+		{"grid", "#b{display:grid;grid-template-columns:100px 100px 100px;align-items:baseline;line-height:20px} #t2{font-size:28px;line-height:40px} #t3{margin-top:4px}", "b(t1\"Aa\" t2\"Bb\" t3\"Cc\" t4\"Dd\" t5\"Ee\")", {{"b", {0, 0, 780, 60}}, {"t1", {0, 15, 100, 20}}, {"t2", {100, 0, 100, 40}}, {"t3", {200, 15, 100, 20}}, {"t4", {0, 40, 100, 20}}, {"t5", {100, 40, 100, 20}}}},
+		{"grid_self", "#b{display:grid;grid-template-columns:100px 100px;grid-template-rows:80px;line-height:20px} #t1,#t2{align-self:baseline} #t2{font-size:28px;line-height:40px;padding-bottom:15px}", "b(t1\"Aa\" t2\"Bb\")", {{"b", {0, 0, 780, 80}}, {"t1", {0, 15, 100, 20}}, {"t2", {100, 0, 100, 55}}}},
+	})
+}
+
+// Controls align by their text: a label beside an input and a button (the
+// UA sheet's 1px border and 6px padding above a line of the same font) sits
+// 7px below their tops.
+@(test)
+baseline_aligns_controls_by_their_text :: proc(t: ^testing.T) {
+	ui := new_ui("#r { flex-direction: row; align-items: baseline }", {600, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.row(id = "r", children = {sk.text("Name", id = "l"), sk.input(id = "f"), sk.button("Go", Msg.Inc, id = "b")})}))
+	sk.update(ui)
+	l, f, b := sk.rect(ui, sk.find(ui, "l")), sk.rect(ui, sk.find(ui, "f")), sk.rect(ui, sk.find(ui, "b"))
+	testing.expect_value(t, f.y, 0)
+	testing.expect_value(t, b.y, 0)
+	testing.expect_value(t, l.y, 7)
+}
+
+// A change deep in a baseline-aligned item moves its siblings: the
+// incremental layout (compared with a whole one in tests) re-places the row.
+@(test)
+baseline_follows_incremental_changes :: proc(t: ^testing.T) {
+	ui := new_ui("#r { flex-direction: row; align-items: baseline; line-height: 20px } .big { font-size: 28px; line-height: 40px }", {600, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.row(id = "r", children = {sk.text("Aa", id = "a"), sk.col(id = "c", children = {sk.col(children = {sk.text("Bb", id = "b")})})})}))
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 0)
+	sk.set_classes(ui, sk.find(ui, "b"), "big")
+	sk.update(ui)
+	// The big line's baseline is 30px down (1.5px half-leading floored, 27px ascent).
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 15)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "r")).h, 40)
+	sk.set_classes(ui, sk.find(ui, "b"), "")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).y, 0)
+}
+
 // A reversed container's content starts at its main end: a scroll offset
 // counts from there, and the overflow lies before its start.
 @(test)

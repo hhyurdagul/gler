@@ -295,28 +295,48 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		arrange_lines_cross(ui, i, axis, origin, avail)
 		return
 	}
+	shared := line_baseline_of(ui, i, axis, avail, -1)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
-		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail)
+		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail, shared)
 	}
 }
 
-// Item `c` across its line (`origin`, `avail`) of a container styled `s`.
+// The baseline flex container `i`'s baseline-aligned items share across
+// line `line` (-1: all its items; the line `avail` tall): from the line's
+// start, -1 when none takes part (baseline.odin).
 @(private)
-place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32) {
+line_baseline_of :: proc(ui: ^UI, i: u32, axis: int, avail: f32, line: int) -> f32 {
+	if !baseline_axis(ui, i, axis) do return -1
+	s := &ui.nodes[i].style
+	shared: f32 = -1
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) || (line >= 0 && int(ui.nodes[c].flex_line) != line) do continue
+		above, _ := item_baseline(ui, c, cross_size(ui, i, c, avail))
+		shared = max(shared, above)
+	}
+	return shared
+}
+
+// Item `c` across its line (`origin`, `avail`) of a container styled `s`;
+// `shared`: the line's shared baseline (line_baseline_of).
+@(private)
+place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32, shared: f32 = -1) {
 	cs := &ui.nodes[c].style
-	place_aligned(ui, c, axis, origin, avail, cs.align_self if cs.align_self != .Auto else s.align_items, ref)
+	place_aligned(ui, c, axis, origin, avail, cs.align_self if cs.align_self != .Auto else s.align_items, ref, shared)
 }
 
 // Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`;
 // percentage sizes are of `ref`. Items that are not stretched get their
-// fit-content size (used_size).
+// fit-content size (used_size). A baseline-aligned one puts its baseline
+// `shared` px from the span's start (-1: none; start alignment).
 @(private)
-place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32) {
+place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32, shared: f32 = -1) {
 	cb := lay_box(ui, c)
 	b, a := margins(cb, axis)
 	room := avail - b - a
@@ -333,6 +353,12 @@ place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align
 	case .Auto, .Start, .Stretch: pos = origin + b
 	case .Center:                 pos = origin + b + (room - size) / 2
 	case .End:                    pos = origin + avail - a - size
+	case .Baseline:
+		pos = origin + b
+		if shared >= 0 {
+			above, _ := item_baseline(ui, c, size)
+			pos += shared - above
+		}
 	}
 	if (auto_b || auto_a) && size > room do pos = origin + b // no negative free space for auto margins
 	set_span(&ui.nodes[c].rect, axis, pos, size)

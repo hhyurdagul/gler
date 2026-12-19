@@ -305,7 +305,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `order` | integer | Flex items and grid auto-placement go by `order`, then tree order. Painting, hit testing, focus order and the snapshot stay in tree order (CSS paints in `order` order) |
 | `aspect-ratio` | `auto` \| ratio (`w [/ h]`) \| `auto` and a ratio | A box with one size definite gets the other through the ratio: the width from a definite height (its own, or a row's definite height it stretches to), the height from the width layout gave it. Visible content can make it bigger, and that size is its automatic minimum (with `overflow` other than visible the ratio holds). Stretching across a flex line wins over the ratio; `box-sizing` picks the boxes it relates. On images, a ratio without `auto` replaces the natural one |
 | `justify-content` | `normal` `stretch` `flex-start` `start` `left` `center` `flex-end` `end` `right` `space-between` `space-around` `space-evenly` | Flex: `normal` and `stretch` are `flex-start`; `flex-start`/`flex-end` follow a reversed direction, `start`/`end` do not. Grid: distributes the columns (`normal`/`stretch` grow `auto` columns) |
-| `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` | Default `stretch` (`normal`) |
+| `align-items` | `normal` `flex-start` `start` `self-start` `center` `flex-end` `end` `self-end` `stretch` `baseline` | Default `stretch` (`normal`). `baseline` (first baseline): across a flex row, or along a grid's rows (items starting in the same row), items sit so their first baselines line up, and the line or row grows to hold what reaches above and below it. A box's first baseline is its first line of text's (a button's, an input's or a checkbox label's where its text paints), a flex row's baseline-aligned items' (else its first item's), a column's or a grid's first item's; a box without text takes its bottom edge. Along a column's items, and in vertical writing, `baseline` is `start`. `first`/`last baseline` are not supported |
 | `align-self` | `auto` or an `align-items` value | |
 | `justify-items`, `justify-self` | as `align-items` (`justify-self`: also `auto`), plus `left`, `right`, `legacy` | Grid items along the row; default `stretch` |
 | `place-items`, `place-self`, `place-content` | align [justify] | Shorthands: the align-*, then the justify-* value (the same when one) |
@@ -491,7 +491,7 @@ they need. Tracks that `grid-template-areas` makes explicit but the template
 does not define, and implicit tracks after the grid, take `grid-auto-*` in
 turn from the end of the template; implicit tracks before line 1 take them
 backwards from the last one.
-Differences from CSS: baseline alignment is start alignment; absolutely
+Differences from CSS: baseline alignment is along rows only (`justify-*: baseline` is not supported), and a grid's own baseline ignores its rows' alignment; absolutely
 positioned children use the container's padding box, not a grid area;
 `subgrid` and `masonry` are not supported; grid properties do not animate.
 

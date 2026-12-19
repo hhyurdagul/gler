@@ -251,6 +251,21 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		}
 	}
 
+	// Baseline-aligned items (rows only) share a baseline with those
+	// starting in the same row: each adds the shim that aligns it to its
+	// contributions (CSS Grid 11.5).
+	shared: []f32
+	if baseline_axis(ui, i, axis) {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			k := int(ui.nodes[c].grid_area[axis][0])
+			if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) || k < 0 || k >= n do continue
+			if shared == nil do shared = make([]f32, n, context.temp_allocator)
+			above, _ := item_baseline(ui, c, ui.nodes[c].fit[axis])
+			shared[k] = max(shared[k], above)
+		}
+	}
+
 	// Item contributions (CSS Grid 11.5, with Skald's scrolling rule:
 	// layout.odin, min_contribution), by span, those spanning flexible
 	// tracks last.
@@ -288,6 +303,11 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 			}
 		}
 		mx := max(ui.nodes[c].fit[axis], mc)
+		if shared != nil && aligns_baseline(cs, s) {
+			above, _ := item_baseline(ui, c, ui.nodes[c].fit[axis])
+			shim := shared[lo] - above
+			mn, mc, mx = mn + shim, mc + shim, mx + shim
+		}
 		append(&contribs, Contrib{lo, hi, mn + b + af, mc + b + af, mx + b + af, flex})
 	}
 	sort_by(contribs[:], proc(x, y: Contrib) -> bool {
@@ -533,6 +553,24 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		p += sizes[k]
 		if !collapsed[k] && k < n - 1 do p += between
 	}
+	// Items in a row's baseline group share the farthest baseline from its start.
+	shared: []f32
+	if baseline_axis(ui, i, axis) {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) do continue
+			k0, k1, room := grid_area_span(ui, c, axis, pos, sizes)
+			if k1 <= k0 do continue
+			if shared == nil {
+				shared = make([]f32, n, context.temp_allocator)
+				for &v in shared do v = -1
+			}
+			cb := lay_box(ui, c)
+			b, a := margins(cb, axis)
+			above, _ := item_baseline(ui, c, used_size(ui, c, cb, axis, room - b - a, room, false))
+			shared[k0] = max(shared[k0], above)
+		}
+	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None {
@@ -540,16 +578,25 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 			continue
 		}
 		if out_of_flow(cs) do continue
-		ga := ui.nodes[c].grid_area[axis]
-		k0, k1 := clamp(int(ga[0]), 0, n), clamp(int(ga[1]), 0, n)
-		area_start, area_end := origin, origin
-		if k1 > k0 do area_start, area_end = pos[k0], pos[k1 - 1] + sizes[k1 - 1]
+		k0, k1, room := grid_area_span(ui, c, axis, pos, sizes)
+		area_start := pos[k0] if k1 > k0 else origin
 		align: Align
 		if axis == 0 {
 			align = cs.justify_self if cs.justify_self != .Auto else s.justify_items
 		} else {
 			align = cs.align_self if cs.align_self != .Auto else s.align_items
 		}
-		place_aligned(ui, c, axis, area_start, max(0, area_end - area_start), align, max(0, area_end - area_start))
+		place_aligned(ui, c, axis, area_start, room, align, room, shared[k0] if shared != nil && k1 > k0 else -1)
 	}
+}
+
+// Grid item `c`'s tracks along `axis`, clamped to the `n` there are, and
+// its area's size (0 when it spans none).
+@(private)
+grid_area_span :: proc(ui: ^UI, c: u32, axis: int, pos, sizes: []f32) -> (k0, k1: int, room: f32) {
+	n := len(sizes)
+	ga := ui.nodes[c].grid_area[axis]
+	k0, k1 = clamp(int(ga[0]), 0, n), clamp(int(ga[1]), 0, n)
+	if k1 > k0 do room = max(0, pos[k1 - 1] + sizes[k1 - 1] - pos[k0])
+	return
 }

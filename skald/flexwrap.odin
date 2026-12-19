@@ -146,13 +146,26 @@ line_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (sizes, mins: []f32) {
 	}
 	sizes = make([]f32, count, context.temp_allocator)
 	mins = make([]f32, count, context.temp_allocator)
+	// A line's baseline group: what reaches above and below its baseline.
+	groups: [][2]f32
+	s := &ui.nodes[i].style
+	if baseline_axis(ui, i, axis) do groups = make([][2]f32, count, context.temp_allocator)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		b, a := margins(lay_box(ui, c), axis)
 		k := ui.nodes[c].flex_line
+		if groups != nil && aligns_baseline(cs, s) {
+			above, below := item_baseline(ui, c, ui.nodes[c].fit[axis])
+			groups[k] = {max(groups[k][0], above), max(groups[k][1], below)}
+			continue
+		}
 		sizes[k] = max(sizes[k], ui.nodes[c].fit[axis] + b + a)
 		mins[k] = max(mins[k], ui.nodes[c].content_fit[axis] + b + a)
+	}
+	for g, k in groups {
+		sizes[k] = max(sizes[k], g[0] + g[1])
+		mins[k] = max(mins[k], g[0] + g[1])
 	}
 	return
 }
@@ -181,10 +194,12 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		p += sizes[k] + between
 	}
 	if s.wrap == .Wrap_Reverse do for k in 0 ..< n do pos[k] = origin + avail - (pos[k] - origin) - sizes[k]
+	shared := make([]f32, n, context.temp_allocator)
+	for k in 0 ..< n do shared[k] = line_baseline_of(ui, i, axis, sizes[k], k)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		k := ui.nodes[c].flex_line
-		place_cross(ui, c, s, axis, pos[k], sizes[k], avail) // % sizes are of the container, not the line
+		place_cross(ui, c, s, axis, pos[k], sizes[k], avail, shared[k]) // % sizes are of the container, not the line
 	}
 }
