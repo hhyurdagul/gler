@@ -225,6 +225,12 @@ Each stage runs only when it is dirty (`UI.dirty`):
   restyle is due. That restyle is not widened by `:has()` or sibling
   selectors (`mark_restyle`). Stylesheets and fonts restyle everything; a
   mounted or added subtree is styled whole.
+  Logical properties (`margin-inline-start`, `inline-size`...) have no
+  fields of their own: `compute_style` turns each into the physical
+  property its element's writing mode and direction map it to
+  (`map_logical`, logical.odin), where it was declared after that physical
+  one (the cascade notes when each winning value was declared), so
+  everything after the style pass sees physical properties only.
 - **Layout** runs when content or sizes changed, or when a new style changed
   something layout reads (`same_layout`, cascade.odin: the properties
   whose `PROP_INFO` effect is `.Layout`); a hover that only recolors does
