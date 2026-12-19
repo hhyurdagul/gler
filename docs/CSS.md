@@ -208,13 +208,27 @@ too.
   `.otc`) the font whose `name` table gives the rule's `font-family` as its
   family (ignoring case; the nearest in style, then weight, when several
   do), else its first. WOFF files are not. `font-weight`
-  takes a weight or a range of two (`100 900`; `normal`, `bold` or 1 to
-  1000 each, in either order), `font-style` `normal`, `italic` or
-  `oblique`, `font-stretch` a keyword or percentage, or a range of two. A
-  face matches every weight and stretch in its ranges; a variable font is
-  instanced at the asked ones (clamped to the ranges; a weight rounded to a
-  multiple of 10, a stretch to a whole percent, so a transition instances
-  it some dozen times), a static one draws as it is. `unicode-range` takes
+  takes `auto`, a weight or a range of two (`100 900`; `normal`, `bold` or 1 to
+  1000 each, in either order), `font-style` `auto`, `normal`, `italic` or
+  `oblique` with no angle (14deg), one or a range of two (`oblique 10deg
+  20deg`, -90deg to 90deg each), `font-stretch` `auto`, a keyword or
+  percentage, or a range of two. `auto` (the initial value of all three) is
+  the font's own: a variable font's range of its `wght`, `wdth` or `slnt`
+  axis (oblique angles are `slnt` values negated), else normal (400, 100%,
+  upright). A face matches every weight, stretch and oblique angle in its
+  ranges (an upright face is oblique 0deg); among a family's faces the
+  style is matched as CSS Fonts 4 does: for `oblique` 11deg or more the
+  angles from the asked one up, then those below it down to 0, then italic
+  faces, then upright ones and negative angles; under 11deg the angles below
+  it down to 0 first, then those above; `italic` takes italic faces, then
+  angles from 11deg up; `normal` is `oblique 0deg`; a negative angle mirrors
+  the order. A variable font is instanced at the asked weight, stretch and
+  matched angle (its `slnt` axis; clamped to the ranges; a weight rounded to
+  a multiple of 10, a stretch to a whole percent, an angle to a whole
+  degree, so a transition instances it some dozen times), a static one
+  draws as it is. Only an upright face (no italic or oblique one matched,
+  or a variable one at 0deg) is slanted by `font-style` (`font-style`
+  below). `unicode-range` takes
   comma-separated `U+26`, `U+0-7F` or
   `U+4??` (`?`: any hex digit), at most `U+10FFFF`: the face draws only
   those characters; the others fall through to the next family of the
@@ -337,7 +351,7 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `font-size` | length \| % | At most 10000px (see Limits under Values) |
 | `font-weight` | `normal` \| `bold` \| 1–1000 | Picks the family's face as CSS Fonts 4 does: one registered for the weight (or a range holding it), else for 400 to 500 the heavier faces up to 500 (nearest first), then the lighter ones, then those over 500; below 400 the lighter ones first, over 500 the heavier ones first. A variable font registered for a range is instanced at the weight |
 | `font-stretch` | `normal` \| `ultra-condensed` … `ultra-expanded` \| % | Inherited. Picks the family's face registered for that width (`sk.add_font(..., stretch = 75)`, `@font-face { font-stretch }`, or a range holding it), else for 100% or less the narrower faces first (nearest first), over 100% the wider ones first; before matching style and weight. A variable font registered with a stretch is instanced at that `wdth`. Nothing is synthesized |
-| `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)`; without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
+| `font-style` | `normal` \| `italic` \| `oblique [angle]` | Inherited. Uses a face registered with `sk.add_font(..., italic = true)` or an `@font-face` italic or oblique face (matched by angle: `@font-face` above); without one (the bundled Inter has none) the upright glyphs are slanted, 14deg for `italic` and bare `oblique` (as browsers synthesize), the given angle (-90deg to 90deg) for `oblique <angle>`. Advances do not change |
 | `font-variant` | `normal` \| `none` \| values of the longhands below and `font-variant-numeric`, any order | Shorthand for `font-variant-ligatures`, `-caps`, `-numeric`, `-east-asian` and `-position`; `none` turns ligatures off. `font-variant-alternates` is not supported |
 | `font-variant-ligatures` | `normal` \| `none` \| `[no-]common-ligatures` `[no-]discretionary-ligatures` `[no-]historical-ligatures` `[no-]contextual` | Inherited. OpenType `liga`/`clig`, `dlig`, `hlig`, `calt`; letter-spacing turns common ligatures off anyway |
 | `font-variant-caps` | `normal` \| `small-caps` `all-small-caps` `petite-caps` `all-petite-caps` `unicase` `titling-caps` | Inherited. OpenType `smcp`, `c2sc`, `pcap`, `c2pc`, `unic`, `titl`: only from a font that has them (Inter does not; browsers synthesize small caps, Skald does not) |

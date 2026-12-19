@@ -1178,7 +1178,7 @@ ellipsize :: proc(ui: ^UI, face: ^Font_Face, font_size: f32, line: string, room:
 
 // How a style's glyphs are shaped and drawn: its shaping options and the
 // slant synthesized when it asks for italic or oblique but the face is
-// upright.
+// upright (neither italic nor oblique: at an angle of 0).
 @(private)
 Glyph_Run :: struct {
 	opts:  Shape_Opts,
@@ -1189,7 +1189,7 @@ Glyph_Run :: struct {
 style_run :: proc(ui: ^UI, face_index: int, s: ^Style) -> Glyph_Run {
 	face := &ui.fonts.faces[face_index]
 	run := Glyph_Run{opts = shape_opts(ui, face, s)}
-	if s.font_style != .Normal && !face.italic do run.slant = i8(math.round(s.oblique_angle))
+	if s.font_style != .Normal && !face.italic && face.slant == 0 do run.slant = i8(math.round(s.oblique_angle))
 	return run
 }
 

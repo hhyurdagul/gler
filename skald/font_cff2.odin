@@ -260,11 +260,27 @@ cff2_avar_map :: proc(avar: []byte, pos: int, v: f32) -> (mapped: f32, next: int
 	return v + to0 - from0, next, true
 }
 
-// Normalized coordinates of the instance with 'wght' at `wght` and 'wdth'
-// at `wdth` (percent; each clamped to its axis range), every other axis at
-// its default; nil without 'fvar'. Any variable font's (gvar or CFF2).
+// The range of 'fvar' axis `tag` (its minimum and maximum); false when the
+// font has no such axis.
 @(private)
-variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 100, allocator := context.allocator) -> []f32 {
+fvar_axis :: proc(font: []byte, fontstart: int, tag: string) -> (lo, hi: f32, ok: bool) {
+	axes, count, size := cff2_fvar_axes(font, fontstart) or_return
+	for a in 0 ..< count {
+		rec := axes[a * size:]
+		if string(rec[:4]) != tag do continue
+		lo, hi = cff2_fixed(rec, 4), cff2_fixed(rec, 12)
+		return min(lo, hi), max(lo, hi), true
+	}
+	return
+}
+
+// Normalized coordinates of the instance with 'wght' at `wght`, 'wdth' at
+// `wdth` (percent) and, when given, 'slnt' at the oblique angle `slnt`
+// (degrees clockwise: the axis value negated), each clamped to its axis
+// range, every other axis at its default; nil without 'fvar'. Any variable
+// font's (gvar or CFF2).
+@(private)
+variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 100, slnt: Maybe(f32) = nil, allocator := context.allocator) -> []f32 {
 	axes, count, size, ok := cff2_fvar_axes(font, fontstart)
 	if !ok || count == 0 {
 		return nil
@@ -283,6 +299,9 @@ variation_coords :: proc(font: []byte, fontstart: int, wght: f32, wdth: f32 = 10
 		switch string(rec[:4]) {
 		case "wght":
 		case "wdth": want = wdth
+		case "slnt":
+			angle, has := slnt.?
+			want, moves = -angle, has
 		case:        moves = false
 		}
 		if moves {

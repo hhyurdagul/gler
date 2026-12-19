@@ -448,3 +448,104 @@ text { font-size: 100px; line-height: 100px; writing-mode: vertical-rl; text-ori
 		testing.expectf(t, abs(got - want.h) < 0.01, "%s: %v px tall, want %v", want.id, got, want.h)
 	}
 }
+
+// A variable font with a 'slnt' axis (-20 to 0, default 0) over the square
+// of variable_font: at slnt -20 (the tuple's peak) its top points (P1, P2)
+// are 255 units right of the upright ones, so at slnt -a (a CSS oblique
+// angle of a degrees) the square's top edge is 255 a / 20 units right of
+// its bottom: 12.75 px at 100px for 10deg.
+@(private = "file")
+slant_font :: proc() -> []byte {
+	glyf := synthetic_buf(36)
+	put16s(&glyf, 1, 50, 0, 550, 700, 3, 0)
+	append(&glyf, 1, 1, 1, 1)
+	put16s(&glyf, 50, 0, 500, 0)
+	put16s(&glyf, 0, 700, 0, -700)
+	for len(glyf) % 4 != 0 do append(&glyf, 0)
+	loca := synthetic_buf(6)
+	put16s(&loca, 0, 0, len(glyf) / 2)
+	fvar := synthetic_buf(40)
+	put16s(&fvar, 1, 0, 16, 2, 1, 20, 0, 0)
+	append(&fvar, 's', 'l', 'n', 't')
+	for v in ([3]int{-20, 0, 0}) do synthetic_put32(&fvar, v << 16)
+	put16s(&fvar, 0, 256)
+	data := synthetic_buf(32)
+	put16s(&data, 1, 4 + 6) // one tuple, its data after the header
+	put16s(&data, 1 + 17 + 1, 0xA000, 0xC000) // every point, embedded peak slnt -1
+	append(&data, 0, 0x47) // every point; x: 8 words
+	put16s(&data, 0, 255, 255, 0, 0, 0, 0, 0)
+	append(&data, 0x87, 0) // y: 8 zeros; padding
+	gvar := synthetic_buf(64)
+	put16s(&gvar, 1, 0, 1, 0)
+	synthetic_put32(&gvar, 26)
+	put16s(&gvar, 2, 0)
+	synthetic_put32(&gvar, 26)
+	put16s(&gvar, 0, 0, len(data) / 2)
+	append(&gvar, ..data[:])
+	return synthetic_truetype_with(CP, {"glyf", "loca", "fvar", "gvar"}, {glyf[:], loca[:], fvar[:], gvar[:]})
+}
+
+// How far right of the bottom row's leftmost dark pixel the top row's is
+// in text node `id` (black on white): the square's slant in px.
+@(private = "file")
+lean :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
+	r := sk.rect(ui, sk.find(ui, id))
+	left :: proc(c: ^raster.Canvas, y, x0, x1: int) -> int {
+		for x in x0 ..< x1 do if raster.pixel(c, x, y).r < 128 do return x
+		return -1
+	}
+	x0, x1 := max(int(r.x) - 30, 0), min(int(r.x + r.w) + 30, c.w) // the 80 px between the nodes hold no other ink
+	top, bottom := -1, -1
+	for y in int(r.y) ..< int(r.y + r.h) do if left(c, y, x0, x1) >= 0 {
+		if top < 0 do top = y
+		bottom = y
+	}
+	if top < 0 do return -1000
+	return left(c, top, x0, x1) - left(c, bottom, x0, x1)
+}
+
+// A variable font's 'slnt' axis serves oblique styles (CSS Fonts 4 font
+// matching, §5.2): `font-style: auto` (the initial value) registers it for
+// the oblique angles of its own axis, 0deg to 20deg, and an explicit range
+// limits them. The face is instanced at the angle matched: the asked one
+// in the range, the range's end past it (30deg: 20), 11deg for italic (the
+// smallest angle from 11deg up) and, for an upright style, the smallest
+// angle (an explicit 5deg to 15deg: 5) - none slanted again by synthesis.
+// Asked for -10deg it has no angle on that side: it draws upright (0deg),
+// and paint slants it as it slants upright faces. Slants at 100px: 255
+// units at 20deg, so 12.75 px for 10deg, 25.5 for 20, 14.0 for 11, 19.1 for
+// 15, 6.4 for 5; synthesized -10deg over the 69 px between the top and
+// bottom rows, -12.2.
+@(test)
+variable_font_slnt_axis_serves_oblique_angles :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-slnt.ttf", tmp, posix.getpid())
+	testing.expect_value(t, os.write_entire_file(path, slant_font()), nil)
+	defer os.remove(path)
+	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: A; src: url(%s) }}
+@font-face {{ font-family: E; src: url(%s); font-style: oblique 5deg 15deg }}
+#root {{ background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }}
+text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
+#o10 {{ font-style: oblique 10deg }}
+#o30 {{ font-style: oblique 30deg }}
+#it {{ font-style: italic }}
+#neg {{ font-style: oblique -10deg }}
+#e30 {{ font-family: E; font-style: oblique 30deg }}
+#enormal {{ font-family: E }}
+`, path, path))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	ids := [?]string{"normal", "o10", "o30", "it", "neg", "e30", "enormal"}
+	want := [?]f32{0, 12.75, 25.5, 14.025, -12.2, 19.125, 6.375}
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for id in ids do append(&kids, sk.text("\uE070", id = id))
+	sk.mount(ui, sk.row(id = "root", children = kids[:]))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for id, k in ids {
+		got := lean(ui, &c, id)
+		testing.expectf(t, abs(f32(got) - want[k]) <= 1.5, "%s: leans %d px, want %v", id, got, want[k])
+	}
+}

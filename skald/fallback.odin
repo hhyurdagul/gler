@@ -74,7 +74,7 @@ font_list_ref :: proc(ui: ^UI, list: Font_List) -> Font_Id {
 list_fallbacks :: proc(ui: ^UI, s: ^Style) -> (out: [MAX_FONT_LIST - 1]u16) {
 	if int(s.font) >= len(ui.fonts.lists) do return
 	l := ui.fonts.lists[s.font]
-	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, s.font_style != .Normal, s.font_stretch) + 1)
+	for k in 1 ..< int(l.count) do out[k - 1] = u16(family_face(ui, int(l.ids[k]), s.font_weight, style_slant(s), s.font_stretch) + 1)
 	return
 }
 
@@ -205,7 +205,7 @@ system_fallback :: proc(ui: ^UI, cp: rune, emoji, bold: bool, sequence := "") ->
 			if sf.face == -1 do sf.face = load_system_face(ui, sf.path, sf.index)
 			if sf.face < 0 do continue
 			if face_covers(&f.faces[sf.face], cp) || (sequence != "" && face_covers_cluster(&f.faces[sf.face], sequence)) {
-				found = face_instance(ui, sf.face, 700, f.faces[sf.face].stretch) if bold else sf.face
+				found = face_instance(ui, sf.face, 700, f.faces[sf.face].stretch, f.faces[sf.face].slant) if bold else sf.face
 				break search
 			}
 		}

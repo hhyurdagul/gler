@@ -1161,10 +1161,13 @@ the run's text starts from the line's start, through the boxes before it;
 `run_pieces` for paint, carets and hit testing, `run_edges` for measuring),
 and `wrap_paragraph` shapes a paragraph once and adds each line's stops over
 its own span. `font-stretch` is face matching (`family_face`: CSS Fonts 4's
-order, stretch, then style, then weight, a face matching every value of
-its descriptor ranges; a variable face is instanced at the asked values,
-`face_instance`, once per weight and stretch). Faces of one family with
-the same descriptors are a composite (`@font-face` unicode-range pieces):
+order, stretch, then style (`style_distance`: italic, or an oblique
+angle, upright being 0deg), then weight, a face matching every value of
+its descriptor ranges; `auto` descriptors take a variable font's own axis
+ranges, `face_auto`; a variable face is instanced at the asked values and
+the matched angle on its `slnt` axis, `face_instance`, once per weight,
+stretch and angle). Faces of one family with the same descriptors (`auto`
+alike) are a composite (`@font-face` unicode-range pieces):
 a character is drawn by its last registered face whose range and cmap have
 it (`face_for_cluster`, the pieces instanced at the style's weight, which
 `Shape_Opts` then carries), else by the next family. A justified line (`Text_Line.justify`, from
@@ -1182,8 +1185,8 @@ several threads, and only read after; a node's children are consecutive
 and found by a bit mask; the 14 exceptions are matched in their text);
 `wrap_paragraph` takes one only when no plain break fits and the line
 with its hyphen does, marking the line (`Line.hyphen`) so paint appends
-the hyphen. Italic
-uses a registered italic face, else each glyph's mask is sheared at
+the hyphen. Italic and oblique
+use a matched italic or oblique face, else (an upright one) each glyph's mask is sheared at
 rasterization (`slant_glyph`, cached per slant), the same for the CPU and
 GPU renderers. Decorations (`decoration.odin`) are rects from the font's
 `post`/`OS/2` metrics; a style carries the list in effect, its in-flow

@@ -6,15 +6,15 @@ import css "css"
 
 // `@font-face { font-family; src; font-weight; font-style; font-stretch;
 // unicode-range }`: adds the first `src` that loads (a font file path, read
-// like an image's) as `add_font` would, as a face of the weights and
-// stretches it gives (one value, or a range of two that a variable font is
-// instanced in as styles ask) used for the characters of its unicode-range.
+// like an image's) as `add_font` would, as a face of the weights, stretches
+// and oblique angles it gives (one value, or a range of two that a variable
+// font is instanced in as styles ask; `auto`, the initial value: the
+// font's own, face_auto) used for the characters of its unicode-range.
 @(private)
 load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 	family: string
 	desc := Face_Desc {
-		weights   = {400, 400},
-		stretches = {100, 100},
+		auto = {.Weight, .Stretch, .Style},
 	}
 	srcs := make([dynamic]string, context.temp_allocator)
 	for d in ff.decls {
@@ -45,7 +45,12 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 				append(&srcs, src) // format()/tech() hints after it are ignored
 			}
 		case "font-weight":
-			if len(comps) > 2 do return "@font-face font-weight takes a weight or a range of two"
+			if len(comps) == 0 || len(comps) > 2 do return "@font-face font-weight takes auto, a weight or a range of two"
+			desc.auto -= {.Weight}
+			if len(comps) == 1 && comps[0].tok.kind == .Ident && strings.equal_fold(comps[0].tok.text, "auto") {
+				desc.auto += {.Weight}
+				continue
+			}
 			for c, k in comps {
 				w: u16
 				switch {
@@ -60,14 +65,36 @@ load_font_face :: proc(ui: ^UI, ff: ^css.Font_Face) -> string {
 			// A range given high to low is the same range.
 			if desc.weights[0] > desc.weights[1] do desc.weights[0], desc.weights[1] = desc.weights[1], desc.weights[0]
 		case "font-style":
-			if comps[0].tok.kind != .Ident do return "invalid @font-face font-style"
-			switch strings.to_lower(comps[0].tok.text, context.temp_allocator) {
-			case "normal":            desc.italic = false
-			case "italic", "oblique": desc.italic = true
-			case:                     return fmt.tprintf("invalid @font-face font-style '%s'", comps[0].tok.text)
+			if len(comps) == 0 || comps[0].tok.kind != .Ident do return "invalid @font-face font-style"
+			keyword := strings.to_lower(comps[0].tok.text, context.temp_allocator)
+			if keyword != "oblique" && len(comps) > 1 do return "@font-face font-style takes angles only after oblique"
+			desc.auto -= {.Style}
+			desc.italic, desc.slants = false, {}
+			switch keyword {
+			case "auto":    desc.auto += {.Style}
+			case "normal":
+			case "italic":  desc.italic = true
+			case "oblique":
+				// No angle: 14deg; one, or a range of two.
+				if len(comps) > 3 do return "@font-face font-style: oblique takes an angle or a range of two"
+				desc.slants = {DEFAULT_OBLIQUE, DEFAULT_OBLIQUE}
+				for c, k in comps[1:] {
+					angle, aerr := parse_angle(c, "@font-face font-style")
+					if aerr != "" do return aerr
+					if angle < -90 || angle > 90 do return "@font-face font-style: oblique angles must be between -90deg and 90deg"
+					desc.slants[k] = angle
+					if len(comps) == 2 do desc.slants[1] = angle
+				}
+				if desc.slants[0] > desc.slants[1] do desc.slants[0], desc.slants[1] = desc.slants[1], desc.slants[0]
+			case:           return fmt.tprintf("invalid @font-face font-style '%s'", comps[0].tok.text)
 			}
 		case "font-stretch":
-			if len(comps) > 2 do return "@font-face font-stretch takes a width or a range of two"
+			if len(comps) == 0 || len(comps) > 2 do return "@font-face font-stretch takes auto, a width or a range of two"
+			desc.auto -= {.Stretch}
+			if len(comps) == 1 && comps[0].tok.kind == .Ident && strings.equal_fold(comps[0].tok.text, "auto") {
+				desc.auto += {.Stretch}
+				continue
+			}
 			for c, k in comps {
 				v, serr := parse_font_stretch(c, "@font-face font-stretch")
 				if serr != "" do return serr

@@ -32,10 +32,14 @@ Font_Face :: struct {
 	cff:       Cff2,
 	start:     int, // the font's table directory in `data`
 	index_in_file: int, // which font of a collection `data` is (0 for a single font)
-	// What the face is registered for (Face_Desc); its instance's `weight`
-	// and `stretch` lie in these ranges.
+	// What the face is registered for (Face_Desc); its instance's `weight`,
+	// `stretch` and `slant` lie in these ranges.
 	weights:   [2]u16,
 	stretches: [2]f32,
+	slants:    [2]f32, // oblique angles, degrees clockwise; {0, 0}: upright (or italic)
+	slant:     f32, // the instance's oblique angle (a variable font with a 'slnt' axis is instanced at it)
+	slnt:      bool, // the font has a 'slnt' axis
+	auto:      bit_set[Face_Auto], // the ranges the font gave (Face_Desc)
 	ranges:    [][2]rune, // unicode-range, sorted and merged; nil: every character (owned by the face with `base` -1)
 	family:    int, // in ui.fonts.families; -1: none (system faces)
 	composite: bool, // its family has other faces of the same weights, stretches and style (unicode-range pieces: face_for_cluster)
@@ -108,17 +112,47 @@ Instance_Key :: struct {
 	base:    i32,
 	weight:  u16,
 	stretch: f32,
+	slant:   f32,
 }
 
 // What a face serves in font matching (`add_font`'s arguments, an
-// `@font-face`'s descriptors): ranges of weight and stretch (a single value
-// is a range of one), italic or upright, and the characters it is used for.
+// `@font-face`'s descriptors): ranges of weight, stretch and oblique angle
+// (a single value is a range of one; an upright face is oblique 0deg),
+// italic, and the characters it is used for. `auto`: descriptors the font
+// itself gives (CSS Fonts 4's `auto`, filled in when it loads: face_auto).
 @(private)
 Face_Desc :: struct {
 	weights:   [2]u16,
 	stretches: [2]f32, // percent
+	slants:    [2]f32, // degrees clockwise
 	italic:    bool,
+	auto:      bit_set[Face_Auto],
 	ranges:    [][2]rune, // sorted and merged; nil: every character
+}
+
+@(private)
+Face_Auto :: enum u8 {
+	Weight,
+	Stretch,
+	Style,
+}
+
+// A style's font-style as font matching asks for it: italic, else an
+// oblique angle (degrees clockwise; normal is 0).
+@(private)
+Style_Slant :: struct {
+	italic: bool,
+	angle:  f32,
+}
+
+@(private)
+style_slant :: proc(s: ^Style) -> Style_Slant {
+	switch s.font_style {
+	case .Normal:  return {}
+	case .Italic:  return {italic = true}
+	case .Oblique: return {angle = s.oblique_angle}
+	}
+	return {}
 }
 
 // Rasterized glyph alpha mask, cached per face, glyph, size, subpixel offset
@@ -264,11 +298,13 @@ add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, itali
 // font did not load ("" when it did).
 @(private)
 add_font_checked :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc) -> string {
-	index := collection_font(data, family, desc.weights, desc.italic)
-	if family_has_face(ui, family, data, index, desc) do return ""
+	weights := desc.weights
+	if .Weight in desc.auto do weights = {400, 400}
+	index := collection_font(data, family, weights, desc.italic || desc.slants != {})
+	d := face_auto(data, index, desc)
+	if family_has_face(ui, family, data, index, d) do return ""
 	owned := make([]byte, len(data), ui.allocator)
 	copy(owned, data)
-	d := desc
 	if d.ranges != nil do d.ranges = slice.clone(d.ranges, ui.allocator)
 	if err := add_face(ui, family, owned, d, true, index = index); err != "" {
 		delete(owned, ui.allocator)
@@ -295,13 +331,42 @@ family_has_face :: proc(ui: ^UI, family: string, data: []byte, index: int, desc:
 // A face's descriptors, its unicode-range left out.
 @(private)
 face_desc :: proc(f: ^Font_Face) -> Face_Desc {
-	return {weights = f.weights, stretches = f.stretches, italic = f.italic}
+	return {weights = f.weights, stretches = f.stretches, slants = f.slants, italic = f.italic, auto = f.auto}
 }
 
-// Whether two descriptors match the same styles (their unicode-ranges aside).
+// Whether two descriptors are written alike (their unicode-ranges aside):
+// the same values, or `auto` for the same ones (unicode-range pieces of one
+// font may be files whose own ranges differ).
 @(private)
 same_style :: proc(a, b: Face_Desc) -> bool {
-	return a.weights == b.weights && a.stretches == b.stretches && a.italic == b.italic
+	if a.auto != b.auto do return false
+	if .Weight not_in a.auto && a.weights != b.weights do return false
+	if .Stretch not_in a.auto && a.stretches != b.stretches do return false
+	return .Style in a.auto || (a.slants == b.slants && a.italic == b.italic)
+}
+
+// `desc` with the values of its `auto` descriptors (CSS Fonts 4) read from
+// font `index` of `data`: a variable font's own range of its 'wght', 'wdth'
+// or 'slnt' axis (oblique angles the negated 'slnt' values), else normal
+// (400, 100%, upright). It stays `auto` for same_style.
+@(private)
+face_auto :: proc(data: []byte, index: int, desc: Face_Desc) -> Face_Desc {
+	d := desc
+	if d.auto == {} do return d
+	start, _ := sfnt_font_start(data, index)
+	if .Weight in d.auto {
+		d.weights = {400, 400}
+		if lo, hi, ok := fvar_axis(data, start, "wght"); ok do d.weights = {u16(clamp(math.round(lo), 1, 1000)), u16(clamp(math.round(hi), 1, 1000))}
+	}
+	if .Stretch in d.auto {
+		d.stretches = {100, 100}
+		if lo, hi, ok := fvar_axis(data, start, "wdth"); ok && lo > 0 do d.stretches = {lo, hi}
+	}
+	if .Style in d.auto {
+		d.slants, d.italic = {}, false
+		if lo, hi, ok := fvar_axis(data, start, "slnt"); ok do d.slants = {clamp(-hi, -90, 90), clamp(-lo, -90, 90)}
+	}
+	return d
 }
 
 @(private)
@@ -371,14 +436,17 @@ fonts_destroy :: proc(ui: ^UI) {
 
 // Registers font `index` of `data` under `family` as a face of `desc` (its
 // ranges then belong to the face), instanced (a variable font) at the
-// weight and stretch of its ranges nearest 400 and 100%.
+// weight, stretch and oblique angle of its ranges nearest 400, 100% and 0.
 @(private)
 add_face :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc, owned: bool, lazy_shaper := false, index := 0) -> (err: string) {
 	weight := clamp(400, desc.weights[0], desc.weights[1])
 	stretch := clamp(100, desc.stretches[0], desc.stretches[1])
-	face, load_err := load_face(data, weight, desc.italic, owned, stretch, ui.allocator, lazy_shaper, index)
+	slant := clamp(0, desc.slants[0], desc.slants[1])
+	slnt: Maybe(f32)
+	if desc.slants != {} do slnt = slant
+	face, load_err := load_face(data, weight, desc.italic, owned, stretch, ui.allocator, lazy_shaper, index, slnt)
 	if load_err != "" do return load_err
-	face.weights, face.stretches, face.ranges = desc.weights, desc.stretches, desc.ranges
+	face.weights, face.stretches, face.slants, face.slant, face.auto, face.ranges = desc.weights, desc.stretches, desc.slants, slant, desc.auto, desc.ranges
 	face_index := register_face(ui, face)
 	if face_index < 0 {
 		delete(face.coords, ui.allocator)
@@ -416,39 +484,44 @@ add_face :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc, owned: 
 @(private)
 FACES_FOR_FONTS :: 64
 
-// Face `base` instanced at `weight` and `stretch` (a variable font's
-// instance, sharing its data, made once and kept), or `base` itself for a
-// static font or its own instance. Instances are made at weights rounded
-// to a multiple of 10 and whole percents of stretch (within the face's
-// ranges when the asked values are), so a transition makes some dozens;
-// past the instances' share of faces (FACES_FOR_FONTS) the nearest instance
-// made already (or `base`) serves.
+// Face `base` instanced at `weight`, `stretch` and oblique angle `slant` (a
+// variable font's instance, sharing its data, made once and kept), or
+// `base` itself for a static font or its own instance. Instances are made
+// at weights rounded to a multiple of 10, whole percents of stretch and
+// whole degrees (within the face's ranges when the asked values are; the
+// angle only for a face registered oblique whose font has a 'slnt' axis),
+// so a transition makes some dozens; past the instances' share of faces
+// (FACES_FOR_FONTS) the nearest instance made already (or `base`) serves.
 @(private)
-face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32) -> int {
+face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32, asked_slant: f32) -> int {
 	b := &ui.fonts.faces[base]
 	if b.coords == nil do return base
 	weight := u16(clamp((int(asked_weight) + 5) / 10 * 10, 1, 1000))
 	stretch := math.round(asked_stretch)
+	slant := b.slant
+	if b.slnt && b.slants != {} do slant = clamp(math.round(asked_slant), b.slants[0], b.slants[1])
 	if asked_weight >= b.weights[0] && asked_weight <= b.weights[1] do weight = clamp(weight, b.weights[0], b.weights[1])
 	if asked_stretch >= b.stretches[0] && asked_stretch <= b.stretches[1] do stretch = clamp(stretch, b.stretches[0], b.stretches[1])
-	if b.weight == weight && b.stretch == stretch do return base
-	key := Instance_Key{i32(base), weight, stretch}
+	if b.weight == weight && b.stretch == stretch && b.slant == slant do return base
+	key := Instance_Key{i32(base), weight, stretch, slant}
 	if hit, ok := ui.fonts.instances[key]; ok do return int(hit)
 	if len(ui.fonts.faces) >= MAX_FACES - FACES_FOR_FONTS {
-		distance :: proc(f: ^Font_Face, weight: u16, stretch: f32) -> f32 {return abs(f32(f.weight) - f32(weight)) + abs(f.stretch - stretch)}
-		nearest, nearest_d := base, distance(b, weight, stretch)
+		distance :: proc(f: ^Font_Face, weight: u16, stretch, slant: f32) -> f32 {return abs(f32(f.weight) - f32(weight)) + abs(f.stretch - stretch) + abs(f.slant - slant)}
+		nearest, nearest_d := base, distance(b, weight, stretch, slant)
 		for k, v in ui.fonts.instances do if k.base == i32(base) {
 			// Ties go to the face made first: map order is not an order.
-			d := distance(&ui.fonts.faces[v], weight, stretch)
+			d := distance(&ui.fonts.faces[v], weight, stretch, slant)
 			if d < nearest_d || (d == nearest_d && int(v) < nearest) do nearest, nearest_d = int(v), d
 		}
 		ui.fonts.instances[key] = i32(nearest)
 		return nearest
 	}
 	v := b^
-	v.owned, v.weight, v.stretch, v.base = false, weight, stretch, base
+	v.owned, v.weight, v.stretch, v.slant, v.base = false, weight, stretch, slant, base
 	v.shaper, v.shaper_data = nil, nil // made at first use
-	v.coords = variation_coords(b.data, b.start, f32(weight), stretch, ui.allocator)
+	slnt: Maybe(f32)
+	if b.slants != {} do slnt = slant
+	v.coords = variation_coords(b.data, b.start, f32(weight), stretch, slnt, ui.allocator)
 	v.space = int(math.round(face_h_advance(&v, face_glyph(&v, ' '))))
 	index := register_face(ui, v)
 	if index < 0 {
@@ -460,12 +533,12 @@ face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32)
 }
 
 // A face from font `index` of font data (a collection's, else 0), after `sfnt_parse`
-// has checked it: TrueType outlines (variable fonts at `weight`), CFF
-// outlines, CFF2 outlines (variable fonts at `weight`), or CBDT color
-// bitmaps. A font that does not load gives `err` (temp-allocated), the face
-// owning nothing.
+// has checked it: TrueType outlines (variable fonts at `weight`, `stretch`
+// and, when given, the oblique angle `slant`), CFF outlines, CFF2 outlines
+// (variable fonts likewise), or CBDT color bitmaps. A font that does not
+// load gives `err` (temp-allocated), the face owning nothing.
 @(private)
-load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false, index := 0) -> (face: Font_Face, err: string) {
+load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 = 100, allocator := context.allocator, lazy_shaper := false, index := 0, slant: Maybe(f32) = nil) -> (face: Font_Face, err: string) {
 	s, parse_err := sfnt_parse(data, index)
 	if parse_err != "" do return face, parse_err
 	face = Font_Face {
@@ -498,7 +571,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		face.kind = .Glyf
 		face.gvar = Gvar{glyf = s.tables[.Glyf], loca = s.tables[.Loca], long_loca = s.long_loca, glyphs = s.glyphs}
 		if gv, has := gvar_init(data, s.start); has {
-			if coords := variation_coords(data, s.start, f32(weight), stretch, allocator); coords != nil {
+			if coords := variation_coords(data, s.start, f32(weight), stretch, slant, allocator); coords != nil {
 				face.gvar, face.coords, face.kind = gv, coords, .Variable
 				face.vvar, _ = cff2_table(data, s.start, "VVAR")
 			}
@@ -512,7 +585,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		ok: bool
 		face.cff, ok = cff2_init(s.tables[.Cff2])
 		if !ok do return face, "table 'CFF2' is damaged"
-		face.coords = variation_coords(data, s.start, f32(weight), stretch, allocator)
+		face.coords = variation_coords(data, s.start, f32(weight), stretch, slant, allocator)
 		if face.coords != nil {
 			face.hvar, _ = cff2_table(data, s.start, "HVAR")
 			face.vvar, _ = cff2_table(data, s.start, "VVAR")
@@ -524,6 +597,7 @@ load_face :: proc(data: []byte, weight: u16, italic, owned: bool, stretch: f32 =
 		if !ok do return face, "tables 'CBLC' and 'CBDT' are damaged"
 		face.kind = .Color_Bitmap
 	}
+	if face.coords != nil do _, _, face.slnt = fvar_axis(data, s.start, "slnt")
 	line_metrics(&face, s.start)
 	face.space = int(math.round(face_h_advance(&face, face_glyph(&face, ' '))))
 	if !lazy_shaper && !shaper_init(&face) {
@@ -596,22 +670,23 @@ font_family_list :: proc(ui: ^UI) -> string {
 // Face of font list `font`'s first family closest to `weight` (see
 // family_face).
 @(private)
-face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, italic := false, stretch: f32 = 100) -> int {
+face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, style := Style_Slant{}, stretch: f32 = 100) -> int {
 	list := ui.fonts.lists[int(font) if int(font) < len(ui.fonts.lists) else 0]
-	return family_face(ui, int(list.ids[0]), weight, italic, stretch)
+	return family_face(ui, int(list.ids[0]), weight, style, stretch)
 }
 
 // Face of family `family` for a style, by CSS Fonts 4 font matching (§5.2):
-// the faces nearest in stretch, then italic or upright as asked (an italic
-// request falls back to upright faces, which paint then slants), then in
-// weight, a face registered for a range of weights or stretches matching
-// every value in it. Among faces that match alike (unicode-range pieces of
-// one font: a composite) the last registered whose range has the space
-// (the first available font, which sets the line's metrics). A variable
-// face is instanced at the asked weight and stretch, each clamped to its
-// range (face_instance).
+// the faces nearest in stretch, then in style (italic, oblique angle; an
+// italic or oblique request falls back to upright faces, which paint then
+// slants: style_distance), then in weight, a face registered for a range
+// of weights, stretches or angles matching every value in it. Among faces
+// that match alike (unicode-range pieces of one font: a composite) the
+// last registered whose range has the space (the first available font,
+// which sets the line's metrics). A variable face is instanced at the
+// asked weight and stretch, each clamped to its range, and at the angle
+// matched in its range (face_instance).
 @(private)
-family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false, stretch: f32 = 100) -> int {
+family_face :: proc(ui: ^UI, family: int, weight: u16, style := Style_Slant{}, stretch: f32 = 100) -> int {
 	fam := ui.fonts.families[family if family < len(ui.fonts.families) else 0]
 	has_space :: proc(f: ^Font_Face) -> bool {return f.ranges == nil || ranges_have(f.ranges, ' ')}
 	nearer :: proc(a, b: [3]f32) -> bool {
@@ -619,25 +694,27 @@ family_face :: proc(ui: ^UI, family: int, weight: u16, italic := false, stretch:
 		return false
 	}
 	best := fam.faces[0]
-	best_key := match_key(&ui.fonts.faces[best], weight, italic, stretch)
+	best_key, best_angle := match_key(&ui.fonts.faces[best], weight, style, stretch)
 	for fi in fam.faces[1:] {
 		f := &ui.fonts.faces[fi]
-		key := match_key(f, weight, italic, stretch)
-		if nearer(key, best_key) || (key == best_key && (has_space(f) || !has_space(&ui.fonts.faces[best]))) do best, best_key = fi, key
+		key, angle := match_key(f, weight, style, stretch)
+		if nearer(key, best_key) || (key == best_key && (has_space(f) || !has_space(&ui.fonts.faces[best]))) do best, best_key, best_angle = fi, key, angle
 	}
 	b := &ui.fonts.faces[best]
-	return face_instance(ui, best, clamp(weight, b.weights[0], b.weights[1]), clamp(stretch, b.stretches[0], b.stretches[1]))
+	return face_instance(ui, best, clamp(weight, b.weights[0], b.weights[1]), clamp(stretch, b.stretches[0], b.stretches[1]), best_angle)
 }
 
 // How far face `f` is from a style, for font matching, compared in order:
 // stretch, style, weight; 0 where it matches. Each distance ranks the
 // values CSS Fonts 4 tries first lowest: for a stretch of 100% or less the
 // narrower ones (nearest first) before the wider ones, else the wider ones
-// first; for a weight from 400 to 500 the heavier ones up to 500, then the
-// lighter ones, then those over 500; below 400 the lighter ones first, over
-// 500 the heavier ones first. A range's value nearest the asked one counts.
+// first; styles as style_distance; for a weight from 400 to 500 the
+// heavier ones up to 500, then the lighter ones, then those over 500;
+// below 400 the lighter ones first, over 500 the heavier ones first. A
+// range's value nearest the asked one counts. `angle`: the oblique angle
+// in `f`'s range the style matched.
 @(private)
-match_key :: proc(f: ^Font_Face, weight: u16, italic: bool, stretch: f32) -> (key: [3]f32) {
+match_key :: proc(f: ^Font_Face, weight: u16, style: Style_Slant, stretch: f32) -> (key: [3]f32, angle: f32) {
 	FAR :: 1e6 // past any distance of the first kind
 	s := clamp(stretch, f.stretches[0], f.stretches[1])
 	narrower := s < stretch
@@ -646,7 +723,7 @@ match_key :: proc(f: ^Font_Face, weight: u16, italic: bool, stretch: f32) -> (ke
 	case (stretch <= 100) == narrower:        key[0] = abs(s - stretch)
 	case:                                     key[0] = FAR + abs(s - stretch)
 	}
-	key[1] = 0 if f.italic == italic else 1
+	key[1], angle = style_distance(f.italic, f.slants, style)
 	w, want := f32(clamp(weight, f.weights[0], f.weights[1])), f32(weight)
 	switch {
 	case w == want:                         key[2] = 0
@@ -658,6 +735,44 @@ match_key :: proc(f: ^Font_Face, weight: u16, italic: bool, stretch: f32) -> (ke
 		}
 	case want < 400: key[2] = want - w if w < want else FAR + w - want
 	case:            key[2] = w - want if w > want else FAR + want - w
+	}
+	return
+}
+
+// How far a face (`italic`, else oblique at the angles `slants`; an upright
+// face is oblique 0deg) is from a style's font-style, ranked as CSS Fonts 4
+// tries them (§5.2), and the angle of `slants` that ranks best. Asked for
+// oblique at an angle of 11deg or more: the angles from it up, then those
+// below it down to 0 (excluded), then italic faces, then the angles from 0
+// down; under 11deg: the angles below it down to 0 (excluded), then those
+// above it up, then italic faces, then the angles from 0 down. Normal is
+// oblique 0deg. A negative angle mirrors the order. Asked for italic:
+// italic faces, then the angles from 11deg up, then those below it down to
+// 0 (excluded), then the angles from 0 down.
+@(private)
+style_distance :: proc(italic: bool, slants: [2]f32, style: Style_Slant) -> (d, angle: f32) {
+	FAR :: 1e6
+	if italic do return (0 if style.italic else FAR), 0
+	// Mirrored for a negative angle: the order then runs over -v.
+	sign: f32 = -1 if !style.italic && style.angle < 0 else 1
+	want := style.angle * sign
+	lo, hi := min(slants[0] * sign, slants[1] * sign), max(slants[0] * sign, slants[1] * sign)
+	rank :: proc(v, want: f32, italic: bool) -> f32 {
+		switch {
+		case v <= 0 && !(v == want && !italic): return 2 * FAR - v
+		case italic && v >= 11:                 return FAR + v - 11
+		case italic:                            return FAR + 200 + 11 - v
+		case v == want:                         return 0
+		case want >= 11 && v > want:            return v - want
+		case want >= 11:                        return 200 + want - v
+		case v < want:                          return want - v
+		}
+		return 200 + v - want
+	}
+	d = max(f32)
+	for v in ([5]f32{lo, hi, clamp(want, lo, hi), clamp(11, lo, hi), clamp(0, lo, hi)}) {
+		r := rank(v, want, style.italic)
+		if r < d do d, angle = r, v * sign
 	}
 	return
 }
@@ -681,7 +796,7 @@ face_for_cluster :: proc(ui: ^UI, face: int, cluster: string, color: bool, weigh
 	w, s := weight if weight != 0 else f.weight, stretch if weight != 0 else f.stretch
 	#reverse for fi in ui.fonts.families[f.family].faces {
 		g := &ui.fonts.faces[fi]
-		if same_style(face_desc(g), desc) && covers(g, cluster, color) do return face_instance(ui, fi, clamp(w, g.weights[0], g.weights[1]), clamp(s, g.stretches[0], g.stretches[1]))
+		if same_style(face_desc(g), desc) && covers(g, cluster, color) do return face_instance(ui, fi, clamp(w, g.weights[0], g.weights[1]), clamp(s, g.stretches[0], g.stretches[1]), f.slant)
 	}
 	return -1
 }
@@ -689,7 +804,7 @@ face_for_cluster :: proc(ui: ^UI, face: int, cluster: string, color: bool, weigh
 // The face a style's text uses.
 @(private)
 style_face :: proc(ui: ^UI, s: ^Style) -> int {
-	return face_for(ui, s.font, s.font_weight, s.font_style != .Normal, s.font_stretch)
+	return face_for(ui, s.font, s.font_weight, style_slant(s), s.font_stretch)
 }
 
 // Line height in px: the style's, or with line-height: normal the face's

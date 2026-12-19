@@ -148,3 +148,131 @@ text { font-size: 30px }
 	testing.expect_value(t, w(ui, "s100"), regular)
 	testing.expect_value(t, w(ui, "s110"), bold)
 }
+
+// `font-weight: auto` and `font-stretch: auto` (CSS Fonts 4; the initial
+// values): a static font serves as normal (Inter Bold, whatever its own
+// weight, is the family's face for 400, not for 900, which another face
+// gives), a variable font the ranges of its own 'wght' and 'wdth' axes,
+// instanced at the asked values (variable_font_test.odin's font: 60 px at
+// 100px, 62.5 at weight 650, 70 at 900, 80 at 125%).
+@(test)
+font_face_auto_descriptors :: proc(t: ^testing.T) {
+	bold := temp_font("auto-bold.ttf", INTER_BOLD)
+	defer os.remove(bold)
+	regular := temp_font("auto-regular.ttf", INTER_REGULAR)
+	defer os.remove(regular)
+	ui := face_ui(t, fmt.tprintf(`
+@font-face {{ font-family: A; src: url(%s) }}
+@font-face {{ font-family: A; src: url(%s); font-weight: 900 }}
+@font-face {{ font-family: B; src: url(%s); font-weight: auto; font-stretch: auto; font-style: auto }}
+#root {{ align-items: start }}
+text {{ font-size: 30px }}
+.a {{ font-family: A }}
+.ref {{ font-family: Inter }}
+#a900 {{ font-weight: 900 }}
+#bold {{ font-weight: 700 }}
+`, bold, regular, bold))
+	defer sk.destroy(ui)
+	TEXT :: "Matching weights"
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text(TEXT, id = "a400", class = "a"),
+		sk.text(TEXT, id = "a900", class = "a"),
+		sk.text(TEXT, id = "regular", class = "ref"),
+		sk.text(TEXT, id = "bold", class = "ref"),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	testing.expect(t, w(ui, "bold") > w(ui, "regular") + 10)
+	testing.expect_value(t, w(ui, "a400"), w(ui, "bold"))
+	testing.expect_value(t, w(ui, "a900"), w(ui, "regular"))
+}
+
+// Oblique faces with angle ranges are matched by CSS Fonts 4's order
+// (§5.2): for an angle of 11deg or more the angles from it up, then those
+// below it down to 0, then italic faces, then upright ones and negative
+// angles; under 11deg the angles below it down to 0, then those above;
+// for italic, italic faces, then the angles from 11deg up, then those
+// below; for a negative angle the same order mirrored. Faces: Inter
+// Regular (R) and Bold (B), which differ in width.
+@(test)
+font_face_oblique_ranges_match_by_angle :: proc(t: ^testing.T) {
+	bold := temp_font("oblique-bold.ttf", INTER_BOLD)
+	defer os.remove(bold)
+	regular := temp_font("oblique-regular.ttf", INTER_REGULAR)
+	defer os.remove(regular)
+	ui := face_ui(t, fmt.tprintf(`
+@font-face {{ font-family: O; src: url(%s); font-style: normal }}
+@font-face {{ font-family: O; src: url(%s); font-style: oblique 20deg 10deg }}
+@font-face {{ font-family: P; src: url(%s); font-style: oblique 30deg }}
+@font-face {{ font-family: P; src: url(%s); font-style: oblique 12deg 14deg }}
+@font-face {{ font-family: I; src: url(%s); font-style: italic }}
+@font-face {{ font-family: I; src: url(%s); font-style: oblique }}
+#root {{ align-items: start }}
+text {{ font-size: 30px }}
+`, regular, bold, regular, bold, regular, bold))
+	defer sk.destroy(ui)
+	TEXT :: "Matching angles"
+	Case :: struct {
+		family, style: string,
+		bold:          bool,
+	}
+	cases := [?]Case {
+		{"O", "normal", false}, // oblique 0deg: the upright face
+		{"O", "oblique 15deg", true}, // in 10..20
+		{"O", "oblique 30deg", true}, // below it: 20
+		{"O", "oblique 5deg", true}, // nothing in 0..5; above it: 10
+		{"O", "oblique -10deg", false}, // mirrored: the upright face before positive angles
+		{"O", "italic", true}, // no italic face: 11 in 10..20
+		{"P", "oblique 20deg", false}, // above it (30) before below it (14)
+		{"P", "oblique 8deg", true}, // nothing below it: above it, nearest first (12)
+		{"P", "italic", true}, // from 11 up: 12 before 30
+		{"I", "oblique 20deg", true}, // the oblique (14deg) face before the italic one
+		{"I", "italic", false},
+		{"I", "normal", true}, // oblique 0deg: positive angles before italic
+	}
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	sheet := strings.builder_make(context.temp_allocator)
+	for c, k in cases {
+		id := fmt.tprintf("c%d", k)
+		append(&kids, sk.text(TEXT, id = id))
+		fmt.sbprintf(&sheet, "#%s {{ font-family: %s; font-style: %s }}\n", id, c.family, c.style)
+	}
+	append(&kids, sk.text(TEXT, id = "regular"), sk.text(TEXT, id = "bold"))
+	strings.write_string(&sheet, "#regular { font-family: Inter } #bold { font-family: Inter; font-weight: 700 }")
+	sk.add_stylesheet(ui, "cases.css", strings.to_string(sheet))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	regular_w, bold_w := w(ui, "regular"), w(ui, "bold")
+	testing.expectf(t, bold_w > regular_w + 5, "Inter: %v and %v px wide", regular_w, bold_w)
+	for c, k in cases {
+		got := w(ui, fmt.tprintf("c%d", k))
+		want := bold_w if c.bold else regular_w
+		testing.expectf(t, got == want, "%s, font-style: %s: the %s face", c.family, c.style, "regular" if c.bold else "bold")
+	}
+}
+
+// Bad @font-face font-style, font-weight and font-stretch values are style
+// errors that say why.
+@(test)
+font_face_style_descriptor_errors :: proc(t: ^testing.T) {
+	path := temp_font("bad-style.ttf", INTER_REGULAR)
+	defer os.remove(path)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	for c in ([?]struct {
+		decl, error: string,
+	} {
+		{"font-style: oblique 100deg", "between -90deg and 90deg"},
+		{"font-style: oblique 1deg 2deg 3deg", "an angle or a range of two"},
+		{"font-style: oblique 10px", "font-style"},
+		{"font-style: italic 10deg", "only after oblique"},
+		{"font-style: slanted", "invalid @font-face font-style 'slanted'"},
+		{"font-weight: auto 400", "invalid @font-face font-weight 'auto'"},
+		{"font-stretch: auto 50%", "@font-face font-stretch"},
+	}) {
+		errs := sk.add_stylesheet(ui, "bad.css", fmt.tprintf("@font-face {{ font-family: X; src: url(%s); %s }}", path, c.decl))
+		testing.expectf(t, len(errs) == 1 && strings.contains(errs[0].message, c.error), "%s: %v", c.decl, errs)
+	}
+}
