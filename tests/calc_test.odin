@@ -131,9 +131,11 @@ calc_edges_and_offsets_match_chromium :: proc(t: ^testing.T) {
 #m2 { margin-left: calc(-5% + 2px) }
 #l1 { left: calc(100% - 20px) }
 #g1 { padding-top: calc(1em + 4px) }
+#p4 { padding-left: calc(10px - 20%) }
+#p5 { padding-left: calc(100px - 20%) }
 `, {400, 300})
 	defer sk.destroy(ui)
-	ids := []string{"p1", "p2", "p3", "m1", "m2", "l1", "g1"}
+	ids := []string{"p1", "p2", "p3", "m1", "m2", "l1", "g1", "p4", "p5"}
 	kids := make([]sk.Desc, len(ids), context.temp_allocator)
 	for id, k in ids do kids[k] = sk.col(id = id, class = "a", children = {sk.col(id = fmt.tprintf("%sk", id))})
 	sk.mount(ui, sk.col(children = kids))
@@ -153,6 +155,8 @@ calc_edges_and_offsets_match_chromium :: proc(t: ^testing.T) {
 	testing.expect_value(t, inner(ui, "p1"), 22)
 	testing.expect_value(t, inner(ui, "p2"), 10)
 	testing.expect_value(t, inner(ui, "p3"), 0)
+	testing.expect_value(t, inner(ui, "p4"), 0) // 10px - 80px: a padding is not negative (Chromium: 0)
+	testing.expect_value(t, inner(ui, "p5"), 20)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "m1")).x, 10)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "m2")).x, -18)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "l1")).x, 380)

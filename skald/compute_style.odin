@@ -187,14 +187,15 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	}
 	// A padding or margin: px, or a percentage (of the containing block's
 	// width, resolved at layout), or auto (margins), or a calc() that is
-	// not `px + %` (an expression, resolved at layout).
-	edge :: proc(ui: ^UI, v: Value, font_size: f32) -> (px_value, pct: f32, auto: bool, calc: u32) {
+	// not `px + %` with both parts positive in a padding (an expression,
+	// resolved at layout, where a negative result is 0).
+	edge :: proc(ui: ^UI, v: Value, font_size: f32, padding: bool) -> (px_value, pct: f32, auto: bool, calc: u32) {
 		l := v.(Length)
 		#partial switch l.unit {
 		case .Percent: return 0, l.value, false, 0
 		case .Auto:    return 0, 0, true, 0
 		case .Calc:
-			if lpx, lpct, ok := calc_linear(ui, l); ok do return lpx, lpct, false, 0
+			if lpx, lpct, ok := calc_linear(ui, l); ok && (!padding || (lpx >= 0 && lpct >= 0)) do return lpx, lpct, false, 0
 			return 0, 0, false, u32(l.value)
 		}
 		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false, 0
@@ -232,14 +233,14 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Flex_Grow:                  s.flex_grow = v.(f32)
 	case .Flex_Shrink:                s.flex_shrink = v.(f32)
 	case .Flex_Basis:                 s.flex_basis = len_value(v, fs)
-	case .Padding_Top:                s.padding[0], s.padding_pct[0], _, s.edge_calc[0] = edge(ui, v, fs)
-	case .Padding_Right:              s.padding[1], s.padding_pct[1], _, s.edge_calc[1] = edge(ui, v, fs)
-	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _, s.edge_calc[2] = edge(ui, v, fs)
-	case .Padding_Left:               s.padding[3], s.padding_pct[3], _, s.edge_calc[3] = edge(ui, v, fs)
-	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0], s.edge_calc[4] = edge(ui, v, fs)
-	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1], s.edge_calc[5] = edge(ui, v, fs)
-	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2], s.edge_calc[6] = edge(ui, v, fs)
-	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3], s.edge_calc[7] = edge(ui, v, fs)
+	case .Padding_Top:                s.padding[0], s.padding_pct[0], _, s.edge_calc[0] = edge(ui, v, fs, true)
+	case .Padding_Right:              s.padding[1], s.padding_pct[1], _, s.edge_calc[1] = edge(ui, v, fs, true)
+	case .Padding_Bottom:             s.padding[2], s.padding_pct[2], _, s.edge_calc[2] = edge(ui, v, fs, true)
+	case .Padding_Left:               s.padding[3], s.padding_pct[3], _, s.edge_calc[3] = edge(ui, v, fs, true)
+	case .Margin_Top:                 s.margin[0], s.margin_pct[0], s.margin_auto[0], s.edge_calc[4] = edge(ui, v, fs, false)
+	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1], s.edge_calc[5] = edge(ui, v, fs, false)
+	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2], s.edge_calc[6] = edge(ui, v, fs, false)
+	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3], s.edge_calc[7] = edge(ui, v, fs, false)
 	case .Row_Gap:                    s.gap[0] = gap_value(v, fs)
 	case .Column_Gap:                 s.gap[1] = gap_value(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
