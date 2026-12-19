@@ -27,7 +27,9 @@ Shaped_Glyph :: struct {
 
 @(private)
 Shaped :: struct {
-	glyphs: []Shaped_Glyph, // x: visual position
+	// x: visual position. nil once wrapping found the text too long for one
+	// line (`lean`, shape_drop_glyphs): only its lines paint.
+	glyphs: []Shaped_Glyph,
 	// Logical advance before every byte offset (len(text) + 1 values), font
 	// units: widths and wrapping. Grapheme boundaries inside a ligature
 	// split its advance evenly; a byte inside a grapheme has the grapheme's
@@ -40,6 +42,45 @@ Shaped :: struct {
 	width:  f32, // font units
 	used:   u64, // the frame that last asked for it (cache eviction)
 	masks:  [2]Line_Masks, // what paint_line last drew it with, two ways (a line and its shadow; one label twice) (paint.odin)
+	// The faces its glyphs come from other than the shaped one (face index
+	// + 1; 0 ends), in the order the glyphs first show them, as many as fit
+	// (add_faces): what a node's line height takes from its text.
+	faces:  [MAX_FONT_LIST - 1]u16,
+	lean:   bool, // its glyphs were dropped (shape_drop_glyphs)
+}
+
+// Adds the faces of `from` (a list as Shaped.faces) that `to` lacks, in
+// order, while it has room.
+@(private)
+add_faces :: proc(to: ^[MAX_FONT_LIST - 1]u16, from: [MAX_FONT_LIST - 1]u16) {
+	next: for f in from {
+		if f == 0 do return
+		for &t in to {
+			if t == f do continue next
+			if t == 0 {
+				t = f
+				continue next
+			}
+		}
+		return
+	}
+}
+
+// Frees the glyphs of a cached shape (and the masks paint kept for them)
+// whose text wrapping broke into several lines: it is only measured (its
+// edges, width, carets and faces stay), each of its lines is shaped and
+// painted on its own. A long document's paragraphs then keep no glyphs
+// but those of the lines painted. paint_line shapes a lean entry again.
+@(private)
+shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
+	if s.lean do return
+	delete(s.glyphs, ui.allocator)
+	s.glyphs = nil
+	for &m in s.masks {
+		delete(m.glyphs, ui.allocator)
+		m = {}
+	}
+	s.lean = true
 }
 
 @(private)
@@ -287,7 +328,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 			text, tb := delete_key(&f.breaks, e.text)
 			f.break_bytes -= len(text)
 			delete(text, ui.allocator)
-			free(raw_data(tb.grapheme), ui.allocator) // `soft` shares the allocation
+			free(raw_data(tb.grapheme), ui.allocator) // `line` shares the allocation
 		}
 	}
 }
@@ -301,9 +342,11 @@ shape :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> 
 }
 
 // shape's cache entry, valid until the next line is shaped (a static empty
-// one for "", which is never changed).
+// one for "", which is never changed). With `painted`, a lean entry
+// (shape_drop_glyphs) is shaped again for its glyphs; without, its
+// `glyphs` may be nil.
 @(private)
-shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}) -> ^Shaped {
+shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts{}, painted := false) -> ^Shaped {
 	@(static) empty_edges := [1]f32{0}
 	@(static) empty: Shaped
 	if text == "" {
@@ -312,8 +355,12 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	}
 	key := Shape_Key{face.index, text, opts}
 	if s, ok := &ui.fonts.shaped[key]; ok {
-		s.used = ui.frame
-		return s
+		if !s.lean || !painted {
+			s.used = ui.frame
+			return s
+		}
+		old_key, old := delete_key(&ui.fonts.shaped, key)
+		shaped_free(ui, old_key, old)
 	}
 
 	// Pieces: runs of graphemes of one face and bidi level, each shaped in
@@ -507,6 +554,14 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		}
 	}
 	s := Shaped{glyphs = glyphs[:], edges = edges, carets = carets, rtl = rtl_bytes, width = pen, used = ui.frame}
+	used := 0
+	faces: for g in glyphs {
+		if int(g.face) == face.index do continue
+		for f in s.faces[:used] do if int(f) == int(g.face) + 1 do continue faces
+		s.faces[used] = g.face + 1
+		used += 1
+		if used == len(s.faces) do break
+	}
 	return map_insert(&ui.fonts.shaped, Shape_Key{face.index, clone(text, ui.allocator), opts}, s)
 }
 
@@ -668,13 +723,14 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 
 // The segmentation of one text, from one kb_text_shape pass: grapheme
 // cluster boundaries (grapheme[p] for byte offsets 0..len; 0 and len always)
-// and UAX #14 soft line breaks (soft[p], never at 0; only between
-// graphemes). Cached per UI by text (layout re-segments every paragraph
-// otherwise) and trimmed with the shape cache; read-only, valid until the
-// next update.
+// and line break opportunities (line[p]: line_breaks with word-break
+// normal; UAX #14's soft breaks, only between graphemes, never at 0,
+// always at len). Cached per UI by text (layout re-segments every
+// paragraph otherwise) and trimmed with the shape cache; read-only, valid
+// until the next update.
 @(private)
 Text_Breaks :: struct {
-	grapheme, soft: []bool, // one allocation, `grapheme` first
+	grapheme, line: []bool, // one allocation, `grapheme` first
 	used:           u64, // the frame that last asked for it (cache eviction)
 }
 
@@ -686,9 +742,10 @@ text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
 	}
 	n := len(text) + 1
 	both := make([]bool, 2 * n, ui.allocator)
-	tb := Text_Breaks{grapheme = both[:n], soft = both[n:], used = ui.frame}
+	tb := Text_Breaks{grapheme = both[:n], line = both[n:], used = ui.frame}
 	tb.grapheme[0] = true
 	tb.grapheme[len(text)] = true
+	tb.line[len(text)] = true
 	if text != "" {
 		found := kb_breaks(text)
 		for b in found do if .GRAPHEME in b.Flags do tb.grapheme[int(b.Position)] = true
@@ -705,7 +762,13 @@ text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
 		if lb_text != nil do found = kb_breaks(string(lb_text))
 		for b in found {
 			p := int(b.Position)
-			if .LINE_SOFT in b.Flags && p > 0 && tb.grapheme[p] do tb.soft[p] = true
+			if .LINE_SOFT not_in b.Flags || p <= 0 || p >= len(text) || !tb.grapheme[p] do continue
+			before, _ := utf8.decode_last_rune_in_string(text[:p])
+			next, _ := utf8.decode_rune_in_string(text[p:])
+			if before == '/' && alnum(next) do continue
+			// After a soft hyphen: a hyphenation point (hyphen_points), not a plain break.
+			if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
+			tb.line[p] = true
 		}
 	}
 	ui.fonts.breaks[clone(text, ui.allocator)] = tb
@@ -717,7 +780,7 @@ text_breaks :: proc(ui: ^UI, text: string) -> Text_Breaks {
 breaks_clear :: proc(ui: ^UI) {
 	for k, tb in ui.fonts.breaks {
 		delete(k, ui.allocator)
-		free(raw_data(tb.grapheme), ui.allocator) // `soft` shares the allocation
+		free(raw_data(tb.grapheme), ui.allocator) // `line` shares the allocation
 	}
 	clear(&ui.fonts.breaks)
 	ui.fonts.break_bytes = 0
@@ -731,22 +794,23 @@ grapheme_bounds :: proc(ui: ^UI, text: string) -> []bool {
 }
 
 // Line break opportunities of `text` (Unicode line breaking, UAX #14):
-// breaks[p] when a line may start at byte offset p (temp-allocated; never
-// at 0, always at len(text)). As Chromium (ICU), a slash does not break
-// before a letter or digit (paths and URLs stay whole). word-break
-// break-all adds every grapheme boundary between two letters or digits
-// (they break as ideographs do; no-break spaces, punctuation and soft
-// hyphens keep their rules); keep-all drops the ones between two letters or
-// digits (CJK words stay whole).
+// breaks[p] when a line may start at byte offset p (never at 0, always at
+// len(text); read-only: word-break normal's are the cached
+// Text_Breaks.line, the other modes' temp-allocated). As Chromium (ICU),
+// a slash does not break before a letter or digit (paths and URLs stay
+// whole). word-break break-all adds every grapheme boundary between two
+// letters or digits (they break as ideographs do; no-break spaces,
+// punctuation and soft hyphens keep their rules); keep-all drops the ones
+// between two letters or digits (CJK words stay whole). `bounds`:
+// grapheme_bounds(text), from the same lookup.
 @(private)
-line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> []bool {
-	out := make([]bool, len(text) + 1, context.temp_allocator)
-	out[len(text)] = true
-	if text == "" do return out
-	alnum :: proc(r: rune) -> bool {return unicode.is_letter(r) || unicode.is_digit(r)}
+line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> (out, bounds: []bool) {
 	tb := text_breaks(ui, text)
-	for p in 1 ..= len(text) {
-		if mode == .Break_All && p < len(text) && tb.grapheme[p] {
+	bounds = tb.grapheme
+	if mode == .Normal do return tb.line, bounds
+	out = clone_slice(tb.line, context.temp_allocator)
+	for p in 1 ..< len(text) {
+		if mode == .Break_All && tb.grapheme[p] {
 			// The grapheme before: its base letter, past combining marks.
 			q := p
 			before, size := utf8.decode_last_rune_in_string(text[:q])
@@ -756,19 +820,19 @@ line_breaks :: proc(ui: ^UI, text: string, mode := Word_Break.Normal) -> []bool 
 			}
 			next, _ := utf8.decode_rune_in_string(text[p:])
 			if alnum(before) && alnum(next) do out[p] = true
-		}
-		if !tb.soft[p] do continue
-		if p < len(text) {
+		} else if mode == .Keep_All && out[p] {
 			before, _ := utf8.decode_last_rune_in_string(text[:p])
 			next, _ := utf8.decode_rune_in_string(text[p:])
-			if before == '/' && alnum(next) do continue
-			if mode == .Keep_All && alnum(before) && alnum(next) do continue
+			if alnum(before) && alnum(next) do out[p] = false
 		}
-		// After a soft hyphen: a hyphenation point (hyphen_points), not a plain break.
-		if p >= len(SOFT_HYPHEN) && text[p - len(SOFT_HYPHEN):p] == SOFT_HYPHEN do continue
-		out[p] = true
 	}
-	return out
+	return
+}
+
+// A letter or digit: what word-break and slashes look at around a break.
+@(private = "file")
+alnum :: proc(r: rune) -> bool {
+	return unicode.is_letter(r) || unicode.is_digit(r)
 }
 
 // The grapheme boundary before (or after) byte offset `at`.

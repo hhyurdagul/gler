@@ -1266,7 +1266,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	face := &ui.fonts.faces[face_index]
 	font_scale := face.em_scale * size
 	f := ui.vframe
-	sh := shaped_entry(ui, face, line, run.opts)
+	sh := shaped_entry(ui, face, line, run.opts, painted = true)
 	// Horizontal text drawn as it was last time takes the masks it took
 	// then; drawn otherwise, it keeps the ones it takes now.
 	memo: ^Line_Masks

@@ -297,7 +297,8 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
 }
 
-// What a paragraph's shape came to, copied out of a UI that is gone.
+// What a paragraph's shape came to, copied out of a UI that is gone (laid
+// out unwrapped: a paragraph that wraps keeps no glyphs, its lines do).
 @(private = "file")
 Shaped_Copy :: struct {
 	glyphs: [][5]f32, // id, x, offset x, offset y, cluster
@@ -307,7 +308,7 @@ Shaped_Copy :: struct {
 
 @(private = "file")
 shape_paragraph :: proc(text: string, segment_bytes: int) -> (out: Shaped_Copy) {
-	ui := new_ui(`#root { width: 300px }`)
+	ui := new_ui(`#root { width: 300px } #t { white-space: pre }`)
 	defer sk.destroy(ui)
 	ui.fonts.segment_bytes = segment_bytes
 	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
@@ -486,4 +487,56 @@ wrap_clamped_justified_line_keeps_its_words :: proc(t: ^testing.T) {
 	sn, sx1 := line2(&c, s)
 	testing.expectf(t, abs(jn - sn) * 20 <= sn, "the same words and …: %d vs %d dark pixels", jn, sn)
 	testing.expectf(t, jx1 >= int(j.x + j.w) - 4 && sx1 < jx1 - 2, "justified to the edge: ink to %d (unjustified %d) of %v", jx1, sx1, j.x + j.w)
+}
+
+// A wrapped paragraph keeps only its measurements (its lines paint): when
+// it fits one line again it paints whole, as it would have from the start;
+// one wider than the window in a box wider still paints as the same text
+// that never wraps.
+@(test)
+wrap_paragraph_paints_whole_once_it_fits :: proc(t: ^testing.T) {
+	CSS :: `
+:root { background: #ffffff }
+#root { align-items: start }
+#p { width: 60px; color: #000000 }
+#p.wide { width: 380px }
+`
+	TEXT :: "Wrapped first, then whole"
+	ink :: proc(c: ^raster.Canvas) -> int {
+		n := 0
+		for p in c.pixels do if p != {255, 255, 255, 255} do n += 1
+		return n
+	}
+	ui := new_ui(CSS, {400, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "p")}))
+	narrow := sk.render(ui)
+	raster.destroy_canvas(&narrow)
+	sk.set_class(ui, sk.find(ui, "p"), "wide", true)
+	widened := sk.render(ui)
+	defer raster.destroy_canvas(&widened)
+	fresh_ui := new_ui(CSS, {400, 100})
+	defer sk.destroy(fresh_ui)
+	sk.mount(fresh_ui, sk.col(id = "root", children = {sk.text(TEXT, id = "p", class = "wide")}))
+	fresh := sk.render(fresh_ui)
+	defer raster.destroy_canvas(&fresh)
+	testing.expect(t, ink(&fresh) > 0)
+	testing.expect(t, slice.equal(widened.pixels, fresh.pixels), "a paragraph widened to one line paints as one laid out so")
+
+	// Wider than the 200px window, in a 600px box: one line, as `pre`.
+	LONG :: "A paragraph wider than the window, in a box wider still"
+	wide_css :: proc(ws: string) -> string {
+		return fmt.tprintf(`:root {{ background: #ffffff }} #root {{ align-items: start }} #q {{ width: 600px; color: #000000; white-space: %s }}`, ws)
+	}
+	render_long :: proc(ws: string) -> raster.Canvas {
+		u := new_ui(wide_css(ws), {200, 60})
+		defer sk.destroy(u)
+		sk.mount(u, sk.col(id = "root", children = {sk.text(LONG, id = "q")}))
+		return sk.render(u)
+	}
+	wrapping, pre := render_long("pre-wrap"), render_long("pre")
+	defer raster.destroy_canvas(&wrapping)
+	defer raster.destroy_canvas(&pre)
+	testing.expect(t, ink(&pre) > 0)
+	testing.expect(t, slice.equal(wrapping.pixels, pre.pixels), "a one-line paragraph wider than the window paints as unwrapped text")
 }

@@ -1091,6 +1091,28 @@ alternates and joining forms rule a cut out); shorter text is shaped whole.
 16 KB without a space lays out in under 40 ms (73 ms whole). Its streaming break API replaces
 `BreakEntireString`, which searches every earlier break for each new one.
 
+What the shape cache keeps (`Shaped`): the glyphs (id, face, pen x,
+offset, cluster), the per-byte `edges` (and `carets` and directions for
+bidi text), the width and the fallback faces the glyphs use (`faces`, the
+first ones they show; a node's `text_faces` merge its paragraphs'). Its
+key is the face, the text and `Shape_Opts`, whose `font-feature-settings`
+is the interned list's ref (`Feature_Ref`: equal lists, equal refs), not
+the list. Wrapping shapes each paragraph once, whole, and reads its edges;
+painting shapes each line on its own. The lines are never cut out of the
+paragraph's glyphs: shaping across a break can differ from shaping the
+line alone (kerning, ligatures and contextual alternates at the break, a
+hyphen added, a line's own bidi reordering and tab stops), and the glyphs
+a line paints are always those of its text shaped alone. So a paragraph
+that wraps onto several lines (or, measured for its widths, is wider than
+the window while it may wrap) keeps only its measurements
+(`shape_drop_glyphs`: edges, carets, width, faces); should it show as one
+line again (a wider box), `paint_line` shapes it again. A long document
+then keeps the glyphs of the lines it painted, not of every paragraph
+(tools/doc: the cache's glyphs 8.3 -> 1.1 MB). Rewrapping (a resize) looks
+each paragraph up once in each cache: its shape (edges and faces) and its
+segmentation (`Text_Breaks`: grapheme boundaries and word-break normal's
+line breaks, both computed once per text).
+
 Bidi: `shape` resolves embedding levels with UAX #9 (`bidi.odin`): the
 Unicode 16 bidi classes and paired brackets (`bidi_tables.odin`, written
 by `tools/bidi_tables.py` from the UCD), the weak and neutral rules

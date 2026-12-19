@@ -224,14 +224,15 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 }
 
 // The px edges of text[p0:p1] from its start: shaped at one face and
-// `opts`, or by its runs (`tabs`: see run_edges).
+// `opts` (`sh`: the cache entry, valid until the next text is shaped), or
+// by its runs (`tabs`: see run_edges; `sh` nil).
 @(private)
-para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text: string, p0, p1: int, runs: []Text_Run, tabs := true) -> []f32 {
-	if runs != nil do return run_edges(ui, text, p0, p1, runs, tabs = tabs)
-	sh := shape(ui, face, text[p0:p1], opts)
-	out := make([]f32, p1 - p0 + 1, context.temp_allocator)
+para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text: string, p0, p1: int, runs: []Text_Run, tabs := true) -> (out: []f32, sh: ^Shaped) {
+	if runs != nil do return run_edges(ui, text, p0, p1, runs, tabs = tabs), nil
+	sh = shaped_entry(ui, face, text[p0:p1], opts)
+	out = make([]f32, p1 - p0 + 1, context.temp_allocator)
 	for e, k in sh.edges do out[k] = e * scale
-	return out
+	return
 }
 
 // The line box of node `i`'s runs (logical px): its height and the
@@ -561,16 +562,7 @@ span_at :: proc(ui: ^UI, i: u32, p: [2]f32) -> u32 {
 add_run_faces :: proc(ui: ^UI, text: string, runs: []Text_Run, faces: ^[MAX_FONT_LIST - 1]u16) {
 	for r in runs {
 		face := &ui.fonts.faces[r.face]
-		glyphs: for g in shape(ui, face, text[r.start:r.end], shape_opts(ui, face, r.style)).glyphs {
-			if int(g.face) == r.face do continue
-			for k in 0 ..< len(faces) {
-				if faces[k] == g.face + 1 do continue glyphs
-				if faces[k] == 0 {
-					faces[k] = g.face + 1
-					continue glyphs
-				}
-			}
-		}
+		add_faces(faces, shaped_entry(ui, face, text[r.start:r.end], shape_opts(ui, face, r.style)).faces)
 	}
 }
 
