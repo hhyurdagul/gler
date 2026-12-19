@@ -348,7 +348,8 @@ been run.
   for `_` (`radio-group`, `tab-panel`).
 - **Desc**: plain values describing a subtree, built by `col`, `row`, `text`,
   `button`, `input`, `textarea`, `checkbox`, `toggle`, `dropdown`, `image`,
-  `slider`, `radio_group`, `tabs`, `dialog`, `popover`, `menu`, `menu_item`,
+  `canvas` (an `image` node showing a canvas), `slider`, `radio_group`,
+  `tabs`, `dialog`, `popover`, `menu`, `menu_item`,
   `submenu`, `separator`, `list`, `para`, `span`, `link`;
   `mount`/`add` turn them into nodes and copy everything they need, so a
   Desc retains nothing. Until then it points at nothing in its maker's stack
@@ -469,6 +470,22 @@ been run.
   full). The GPU keeps the version each slot or texture holds and writes
   what changed since (the rect, and each mip level's part of it), or the
   whole image when its version is older than the record.
+- **Canvases** (`canvas.odin`): images the app draws into, as an HTML
+  `<canvas>`: `add_canvas(ui, name, w, h)` makes a transparent w × h image
+  and returns a `Canvas` (the UI and the image: valid while the UI lives),
+  `canvas(name)` is a node showing it (an `image` node: CSS sizes it,
+  object-fit places it, it is sampled from its mip chain when smaller). The
+  drawing procedures rasterize at once on the CPU into its pixels with
+  `skald/raster` (`canvas_clear`, `canvas_rect` with radius and border,
+  `canvas_line`, `canvas_path` with SVG path data flattened as clip-path's,
+  `canvas_image` of another image, mip chain and all), or the app writes
+  them itself (`canvas_pixels`, premultiplied, then `canvas_changed`). Each
+  is an in-place change as above: the frames after draw again only the boxes
+  showing the canvas and upload only the rect it touched, and a canvas
+  that does not change costs nothing per frame. Pixels rather than a list of
+  draw commands replayed each frame: they keep what was drawn (a sketch, a
+  plot drawn point by point), cost nothing to show again, and both
+  renderers draw the same image by construction.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
   (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label (in its reading order: at the

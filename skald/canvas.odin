@@ -1,0 +1,157 @@
+package skald
+
+import "core:math"
+import raster "raster"
+
+// Canvases: images the app draws into. A canvas is a w × h image of pixels
+// of its own (add_rgba_image), shown by `canvas(name)` nodes, or by any
+// image node, background or border image naming it: CSS sizes it
+// (object-fit, as an <img> or an HTML <canvas>), it is sampled from its mip
+// chain when drawn smaller, and both renderers draw it alike. The app draws
+// into it with the procedures below, on the CPU, at once (the same
+// rasterizer as everything else), or writes its pixels itself
+// (`canvas_pixels`, then `canvas_changed`). Each change is in place: the
+// canvas shows it from the next frame on, which draws again only the boxes
+// showing it, and the GPU uploads only the rect that changed (as
+// update_rgba_image's). While it does not change, nothing of it is drawn
+// again or uploaded. Coordinates are canvas px from its top left; colors
+// straight alpha.
+
+// A canvas to draw into: from `add_canvas` or `canvas_of`. It stays valid
+// while its UI lives (add_image or add_rgba_image on its name puts other
+// pixels in it); the zero value draws nothing.
+Canvas :: struct {
+	ui:    ^UI,
+	image: ^raster.Image,
+}
+
+// A node showing the canvas `name` (an image node, as `image(name)`): make
+// the canvas with `add_canvas` before mounting it.
+canvas :: proc(name: string, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
+	return image(name, id, class, tooltip, label, labelled_by, ref)
+}
+
+// Makes the canvas `name`, w × h px, transparent (again, when there is
+// one: what shows it shows the new one). Returns an error message for a
+// size that cannot be (add_rgba_image), "" when made.
+add_canvas :: proc(ui: ^UI, name: string, w, h: int) -> (Canvas, string) {
+	if err := add_rgba_image(ui, name, w, h, nil); err != "" do return {}, err
+	return {ui, ui.images[name]}, ""
+}
+
+// The canvas named `name`: any image registered under it (add_canvas,
+// add_rgba_image, add_image). False when there is none.
+canvas_of :: proc(ui: ^UI, name: string) -> (Canvas, bool) {
+	p, ok := ui.images[name]
+	if !ok || p.w == 0 do return {}, false
+	return {ui, p}, true
+}
+
+// Fills the whole canvas with `color` (transparent by default).
+canvas_clear :: proc(c: Canvas, color := Color{}) {
+	if !canvas_ok(c) do return
+	p := raster.premultiply(color, 1)
+	px := [4]u8{u8(p[0] * 255 + 0.5), u8(p[1] * 255 + 0.5), u8(p[2] * 255 + 0.5), u8(p[3] * 255 + 0.5)}
+	for &dst in c.image.pixels[:c.image.w * c.image.h] do dst = px
+	image_touched(c.ui, c.image, {0, 0, c.image.w, c.image.h})
+}
+
+// Draws the rect `r` in `color` over what is there, its corners rounded by
+// `radius`, with a border `border` px wide inside it in `border_color`;
+// edges anti-aliased as a box's.
+canvas_rect :: proc(c: Canvas, r: Rect, color: Color, radius: f32 = 0, border: f32 = 0, border_color := Color{}) {
+	t, ok := canvas_target(c)
+	if !ok do return
+	rad := [2]f32{radius, radius}
+	raster.fill_box(&t, raster.Box {
+		rect = raster.Rect(r),
+		radii = {rad, rad, rad, rad},
+		border = {border, border, border, border},
+		fill = color,
+		border_colors = {border_color, border_color, border_color, border_color},
+		opacity = 1,
+	})
+	canvas_touched(c, raster.Rect(r))
+}
+
+// Draws a line `width` px wide from `from` to `to` (square ends at the two
+// points) in `color`.
+canvas_line :: proc(c: Canvas, from, to: [2]f32, width: f32, color: Color) {
+	t, ok := canvas_target(c)
+	if !ok || from == to || !(width > 0) do return
+	d := to - from
+	n := [2]f32{-d.y, d.x} * (width / 2 / math.sqrt(d.x * d.x + d.y * d.y))
+	q := [4][2]f32{from + n, to + n, to - n, from - n}
+	edges: [4][4]f32
+	for k in 0 ..< 4 do edges[k] = {q[k].x, q[k].y, q[(k + 1) % 4].x, q[(k + 1) % 4].y}
+	raster.fill_polygon(&t, edges[:], false, color, 1)
+	canvas_touched(c, raster.edges_bounds(edges[:]))
+}
+
+// Fills the SVG path data `path` (as CSS's path(): every command, each
+// subpath closed) in `color`, by the nonzero rule or `evenodd`, its
+// coordinates times `scale` from `at`; curves are flattened within 1/8 px
+// at that scale. Returns an error message for path data that does not
+// parse (nothing is drawn then), "" when drawn.
+canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale: f32 = 1, evenodd := false) -> string {
+	t, ok := canvas_target(c)
+	if !ok do return ""
+	segs, err := parse_path(path)
+	if err != "" do return err
+	edges := flatten_path(segs, {}, PATH_TOLERANCE / scale if scale > 0 else PATH_TOLERANCE)
+	for &e in edges do e = e * scale + {at.x, at.y, at.x, at.y}
+	raster.fill_polygon(&t, edges, evenodd, color, 1)
+	canvas_touched(c, raster.edges_bounds(edges))
+	return ""
+}
+
+// Draws the image `src` (a name given to add_image, add_rgba_image or
+// add_canvas, else a file, as `image(src)` takes) stretched over `dest`, at
+// `opacity`: sampled from its mip chain when it is drawn smaller. Returns an
+// error message when there is no such image, or it is this canvas.
+canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> string {
+	t, ok := canvas_target(c)
+	if !ok do return ""
+	img := lookup_image(c.ui, src)
+	if img.w == 0 do return "no image to draw"
+	if img == c.image do return "a canvas cannot draw itself"
+	raster.draw_image(&t, img, raster.Rect(dest), raster.Rect(dest), {}, opacity)
+	canvas_touched(c, raster.Rect(dest))
+	return ""
+}
+
+// The canvas's pixels to write directly: w × h, row-major from the top
+// left, premultiplied RGBA8 (a color's channels times its alpha). Report
+// what was written with `canvas_changed`. Valid until the canvas is made
+// again (add_canvas, add_rgba_image, add_image on its name).
+canvas_pixels :: proc(c: Canvas) -> (pixels: [][4]u8, w, h: int) {
+	if !canvas_ok(c) do return nil, 0, 0
+	return c.image.pixels[:c.image.w * c.image.h], c.image.w, c.image.h
+}
+
+// The pixels in `r` (canvas px) were written through `canvas_pixels`: the
+// canvas shows them from the next frame on.
+canvas_changed :: proc(c: Canvas, r: Rect) {
+	if !canvas_ok(c) do return
+	canvas_touched(c, raster.Rect(r))
+}
+
+@(private)
+canvas_ok :: proc(c: Canvas) -> bool {
+	return c.ui != nil && c.image != nil && c.image.w > 0 && len(c.image.pixels) >= c.image.w * c.image.h
+}
+
+// The rasterizer's canvas over `c`'s pixels.
+@(private)
+canvas_target :: proc(c: Canvas) -> (raster.Canvas, bool) {
+	if !canvas_ok(c) do return {}, false
+	return raster.Canvas{w = c.image.w, h = c.image.h, pixels = c.image.pixels, xf = raster.IDENTITY, inv = raster.IDENTITY, k = 1}, true
+}
+
+// `r` (and its anti-aliased edge px) of `c` changed.
+@(private)
+canvas_touched :: proc(c: Canvas, r: raster.Rect) {
+	x0, y0 := raster.px_floor(r.x) - 1, raster.px_floor(r.y) - 1
+	x1, y1 := raster.px_ceil(r.x + r.w) + 1, raster.px_ceil(r.y + r.h) + 1
+	image_touched(c.ui, c.image, {x0, y0, x1, y1})
+}

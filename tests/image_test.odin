@@ -219,6 +219,75 @@ image_rgba_pixels_register_and_update_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "px")), [2]int{4, 2})
 }
 
+// A canvas is pixels the app draws into: a rect, a line, a path, another
+// image and pixels written directly land where their coordinates say, over
+// what is there, and its node shows them; a canvas made again is cleared.
+// Path data that does not parse, an unknown image and the canvas itself as
+// its own source are errors that draw nothing.
+@(test)
+canvas_draws_shapes_paths_images_and_pixels :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: flex-start }`, {80, 60})
+	defer sk.destroy(ui)
+	c, err := sk.add_canvas(ui, "c", 40, 30)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, sk.add_rgba_image(ui, "blue", 2, 2, []u8{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}), "")
+	sk.canvas_clear(c, {255, 255, 255, 255})
+	sk.canvas_rect(c, {0, 0, 20, 10}, {255, 0, 0, 255})
+	sk.canvas_line(c, {0, 20}, {40, 20}, 2, {0, 0, 0, 255})
+	testing.expect_value(t, sk.canvas_path(c, "M0 0 H10 V10 H0 Z", {0, 160, 0, 255}, at = {30, 0}), "")
+	testing.expect_value(t, sk.canvas_image(c, "blue", {20, 10, 4, 4}), "")
+	px, w, h := sk.canvas_pixels(c)
+	testing.expect_value(t, [2]int{w, h}, [2]int{40, 30})
+	px[29 * w + 39] = {255, 0, 255, 255}
+	sk.canvas_changed(c, {39, 29, 1, 1})
+	testing.expect(t, sk.canvas_path(c, "M0 0 X", {0, 0, 0, 255}) != "")
+	testing.expect(t, sk.canvas_image(c, "c", {0, 0, 4, 4}) != "")
+	testing.expect(t, sk.canvas_image(c, "no such image", {0, 0, 4, 4}) != "")
+	sk.mount(ui, sk.col(id = "root", children = {sk.canvas("c", id = "c")}))
+	r := sk.render(ui)
+	defer raster.destroy_canvas(&r)
+	testing.expect_value(t, raster.pixel(&r, 5, 5), RED)
+	testing.expect_value(t, raster.pixel(&r, 25, 5), WHITE)
+	testing.expect_value(t, raster.pixel(&r, 5, 19), [4]u8{0, 0, 0, 255}) // the line's two rows
+	testing.expect_value(t, raster.pixel(&r, 5, 20), [4]u8{0, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&r, 5, 21), WHITE)
+	testing.expect_value(t, raster.pixel(&r, 35, 5), [4]u8{0, 160, 0, 255})
+	testing.expect_value(t, raster.pixel(&r, 21, 11), BLUE)
+	testing.expect_value(t, raster.pixel(&r, 39, 29), [4]u8{255, 0, 255, 255})
+	testing.expect_value(t, raster.pixel(&r, 45, 5), WHITE) // past the canvas
+
+	again, _ := sk.add_canvas(ui, "c", 40, 30)
+	testing.expect(t, again.image == c.image, "the same canvas, made again")
+	s := sk.render(ui)
+	defer raster.destroy_canvas(&s)
+	testing.expect_value(t, raster.pixel(&s, 5, 5), WHITE) // transparent over the white window
+}
+
+// A canvas is drawn again only when the app changes it: a frame with no
+// change draws and uploads nothing; a small rect drawn into it draws the
+// canvas's box again (not the window) and uploads the rect alone; the GPU's
+// frames are the CPU's.
+@(test)
+canvas_is_drawn_again_only_when_changed :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #f0f0f0 } #root { padding: 10px; align-items: flex-start } #c { width: 120px; height: 90px }`, {300, 200})
+	defer sk.destroy(ui)
+	c, _ := sk.add_canvas(ui, "c", 120, 90)
+	sk.canvas_clear(c, {255, 255, 255, 255})
+	sk.mount(ui, sk.col(id = "root", children = {sk.canvas("c", id = "c")}))
+	s: sk.Gpu_Session
+	defer sk.end_gpu_session(&s)
+	if _, ok := gpu_matches_cpu(t, ui, "first", s = &s); !ok do return
+	stats: sk.Gpu_Stats
+	if _, ok := gpu_matches_cpu(t, ui, "unchanged", s = &s, stats = &stats); !ok do return
+	testing.expect_value(t, stats.drawn_px, 0)
+	testing.expect_value(t, stats.bytes, 0)
+	sk.canvas_rect(c, {30, 20, 6, 4}, {200, 30, 30, 255}, radius = 2)
+	stats = {}
+	if _, ok := gpu_matches_cpu(t, ui, "a rect drawn", s = &s, stats = &stats); !ok do return
+	testing.expectf(t, stats.drawn_px > 0 && stats.drawn_px <= 124 * 94, "%d px drawn", stats.drawn_px)
+	testing.expectf(t, stats.bytes > 0 && stats.bytes <= 8 * 6 * 4, "%d bytes uploaded", stats.bytes)
+}
+
 // Scaling down by a whole factor covers the whole image: a last column and
 // a last row the factor does not divide still show (as partial cells).
 @(test)

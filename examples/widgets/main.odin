@@ -7,7 +7,8 @@ import sk "../../skald"
 // group of widgets, and the app reacts to their events. The "…" button opens
 // a menu of actions (with a submenu), the "Share" button a popover; a right
 // click, the Menu key or Shift+F10 opens the same menu as a context menu
-// (the Context_Menu event says where).
+// (the Context_Menu event says where). The About tab shows a canvas the app
+// draws the volume into whenever it changes.
 
 STYLE :: #load("widgets.css", string)
 
@@ -40,7 +41,15 @@ App :: struct {
 	actions:      sk.Node,
 	share:        sk.Node,
 	share_pop:    sk.Node,
+	meter:        sk.Canvas,
 }
+
+// The volume meter's canvas: twice the px of its 240 × 60 box, so it stays
+// sharp on a 2x screen (and is drawn smoothly smaller on a 1x one).
+METER_SIZE :: [2]int{480, 120}
+
+// A speaker with its sound waves, in a 16-unit box (SVG path data).
+SPEAKER :: "M1 5.5h3l4-3.5v12l-4-3.5H1z M10 5.6A3.2 3.2 0 0 1 10 10.4L9.1 9.5A2 2 0 0 0 9.1 6.5Z M11.6 3.4A6 6 0 0 1 11.6 12.6L10.7 11.7A4.7 4.7 0 0 0 10.7 4.3Z"
 
 main :: proc() {
 	ui := sk.create({title = "Widgets", size = {520, 420}})
@@ -50,6 +59,8 @@ main :: proc() {
 	// radio group, the name field and the dialogs are named by the text
 	// beside them (`labelled_by`), for assistive technology.
 	app: App
+	app.meter, _ = sk.add_canvas(ui, "meter", METER_SIZE.x, METER_SIZE.y)
+	draw_meter(app.meter, 40)
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.tabs({"Controls", "List", "About"}, {
 			sk.col(id = "controls", children = {
@@ -79,6 +90,7 @@ main :: proc() {
 			sk.list(10_000, 32, id = "rows"),
 			sk.col(id = "about", children = {
 				sk.text("Every control here is a node: agents see it in `tree` and drive it with commands.", class = "note"),
+				sk.canvas("meter", id = "meter", label = "Volume"),
 			}),
 		}, id = "tabs"),
 	}))
@@ -123,7 +135,10 @@ main :: proc() {
 		for ev in events {
 			#partial switch ev.kind {
 			case .Change:
-				if ev.node == app.volume do sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
+				if ev.node == app.volume {
+					sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
+					draw_meter(app.meter, sk.slider_value(ui, app.volume))
+				}
 			case .Submit:
 				if ev.node == app.preset do save_preset(ui, app)
 			case .Context_Menu:
@@ -143,6 +158,7 @@ main :: proc() {
 				case .Reset:
 					sk.set_slider_value(ui, app.volume, 40)
 					sk.set_text(ui, app.volume_value, "40")
+					draw_meter(app.meter, 40)
 					sk.set_selected(ui, app.size, 1)
 					sk.close_dialog(ui, app.confirm)
 				case .Ask_Save:
@@ -171,6 +187,22 @@ main :: proc() {
 			sk.set_text(ui, app.summary, summary(ui, app))
 		}
 	})
+}
+
+// Draws the volume (0 to 100) into the meter's canvas: a speaker, and a
+// track filled to the volume with a tick every 10.
+draw_meter :: proc(c: sk.Canvas, volume: f64) {
+	blue :: sk.Color{0x2f, 0x6f, 0xed, 255}
+	sk.canvas_clear(c)
+	sk.canvas_rect(c, {0, 0, f32(METER_SIZE.x), f32(METER_SIZE.y)}, {0xee, 0xf1, 0xf6, 255}, radius = 24)
+	_ = sk.canvas_path(c, SPEAKER, blue, at = {20, 12}, scale = 6)
+	track := sk.Rect{140, 52, 310, 16}
+	for k in 0 ..= 10 {
+		x := track.x + track.w * f32(k) / 10
+		sk.canvas_line(c, {x, 28}, {x, 40}, 3, {0x9a, 0xa0, 0xab, 255})
+	}
+	sk.canvas_rect(c, track, {0xc9, 0xcc, 0xd3, 255}, radius = 8)
+	sk.canvas_rect(c, {track.x, track.y, track.w * f32(volume) / 100, track.h}, blue, radius = 8)
 }
 
 // "Medium, volume 40", after the name when one is typed.

@@ -20,3 +20,4 @@ dialog .actions { justify-content: flex-end; margin-top: 8px; }
 #share-pop { width: 240px; }
 popover .title { font-weight: 600; }
 popover .actions { justify-content: flex-end; }
+#meter { width: 240px; height: 60px; }
