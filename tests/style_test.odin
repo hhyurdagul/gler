@@ -245,12 +245,16 @@ style_value_grammar_edges :: proc(t: ^testing.T) {
 		"flex: 1 2 10px",
 		"box-shadow: 1px 2px red",
 		"box-shadow: red 1px 2px 3px",
+		"width: fit-content",
+		"flex: 1 1 content",
+		"flex-basis: min-content",
 	}
 	bad := []string {
 		"font: oblique 200deg 12px sans-serif",
 		"flex: 1 10px 2",
 		"box-shadow: 1px red 2px",
 		"z-index: 1.5",
+		"width: content",
 	}
 	for decl in good {
 		ui := new_ui(fmt.tprintf("#x {{ %s }}", decl))
