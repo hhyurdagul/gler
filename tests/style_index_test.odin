@@ -34,6 +34,11 @@ pick :: proc(r: ^Rng, items: []string) -> string {
 @(private = "file")
 CLASSES := []string{"a", "b", "c", "d"}
 
+// Classes the relational generator tests in one position only (.e in
+// :nth-*(of S), .f nested in a :has() argument) and its changes toggle.
+@(private = "file")
+RARE_CLASSES := []string{"e", "f"}
+
 // The extra pseudo-classes of the rich generator (the cascade reviewer's,
 // REVIEW.md Appendix B): negations and :is()/:where() of complex selectors,
 // :nth-*(of S), states inside them.
@@ -177,6 +182,7 @@ random_desc :: proc(r: ^Rng, id: ^int, depth: int, rich := false) -> sk.Desc {
 desc_of :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
 	classes := make([dynamic]string, context.temp_allocator)
 	for c in CLASSES do if sk.has_class(ui, n, c) do append(&classes, c)
+	for c in RARE_CLASSES do if sk.has_class(ui, n, c) do append(&classes, c)
 	class := strings.join(classes[:], " ", context.temp_allocator)
 	id := sk.node_id(ui, n)
 	disabled := sk.is_disabled(ui, n)
@@ -217,6 +223,7 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	for s in sc.sheets do sk.add_stylesheet(twin, s.name, s.source)
 	if sc.dark do sk.emulate_media(twin, "prefers-color-scheme", "dark")
 	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
+	for c in RARE_CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
 	for c in sk.children(sc.ui, sk.root(sc.ui)) do sk.mount(twin, desc_of(sc.ui, c))
 	sk.update(twin)
 	for d in sc.opened do sk.open_dialog(twin, sk.find(twin, d))
@@ -512,6 +519,9 @@ restyles_with_has_match_a_fresh_ui :: proc(t: ^testing.T) {
 // states and kinds the changes below toggle: :has() in each relative form
 // (descendant, `>`, `+`, `~`, chains of them, two arguments), in a compound
 // left of the subject and under :not(); sibling combinators; :nth-child(of S).
+// Last, a rule testing .e in :nth-*(of S) and one testing .f in a selector
+// nested in a :has() argument: no other rule tests them, so nothing else
+// restyles what their changes reach.
 @(private = "file")
 relational_sheet :: proc(r: ^Rng) -> string {
 	SUBJECTS := []string{".a", ".b", ".c", ".d", "row", "col", "*", "text", "checkbox", "button"}
@@ -527,6 +537,16 @@ relational_sheet :: proc(r: ^Rng) -> string {
 	DECLS := []string {
 		"color: %s", "background-color: %s", "--v: %s", "opacity: 0.5", "border: 1px solid %s", "padding: 2px",
 		"font-size: 18px", "letter-spacing: 1px",
+	}
+	decls :: proc(r: ^Rng, b: ^strings.Builder, DECLS, COLORS: []string) {
+		strings.write_string(b, " { ")
+		for _ in 0 ..< 1 + next(r, 2) {
+			d := pick(r, DECLS)
+			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
+			strings.write_string(b, d)
+			strings.write_string(b, "; ")
+		}
+		strings.write_string(b, "}\n")
 	}
 	has :: proc(r: ^Rng, b: ^strings.Builder, RELATIVE, TESTS: []string) {
 		strings.write_string(b, ":has(")
@@ -573,16 +593,16 @@ relational_sheet :: proc(r: ^Rng) -> string {
 			strings.write_string(&b, " ")
 			strings.write_string(&b, subject)
 		}
-		decls := DECLS[:4] if strings.contains(string(b.buf[start:]), ":hover") else DECLS
-		strings.write_string(&b, " { ")
-		for _ in 0 ..< 1 + next(r, 2) {
-			d := pick(r, decls)
-			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
-			strings.write_string(&b, d)
-			strings.write_string(&b, "; ")
-		}
-		strings.write_string(&b, "}\n")
+		decls(r, &b, DECLS[:4] if strings.contains(string(b.buf[start:]), ":hover") else DECLS, COLORS)
 	}
+	strings.write_string(&b, pick(r, SUBJECTS))
+	strings.write_string(&b, pick(r, []string{":nth-child(odd of .e)", ":nth-child(2 of .e)", ":nth-last-child(odd of .e)", ":nth-last-child(1 of .e)"}))
+	decls(r, &b, DECLS, COLORS)
+	strings.write_string(&b, pick(r, SUBJECTS))
+	strings.write_string(&b, ":has(")
+	strings.write_string(&b, fmt.tprintf(pick(r, RELATIVE), pick(r, []string{":is(.f)", ":not(:not(.f))", ":is(.f, .d.c)", ":where(.f)"})))
+	strings.write_string(&b, ")")
+	decls(r, &b, DECLS, COLORS)
 	return strings.to_string(b)
 }
 
@@ -602,9 +622,8 @@ relational_change :: proc(r: ^Rng, sc: ^Scene, id: ^int) -> string {
 	}
 	switch next(r, 12) {
 	case 0 ..= 5:
-		c := pick(r, CLASSES)
-		on := !sk.has_class(ui, n, c)
-		sk.set_class(ui, n, c, on)
+		c := pick(r, RARE_CLASSES) if next(r, 3) == 0 else pick(r, CLASSES)
+		on := sk.toggle_class(ui, n, c)
 		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
 	case 6:
 		if box, ok := of_kind(r, ui, nodes[:], {.Checkbox}); ok {
@@ -662,6 +681,10 @@ run_relational :: proc(t: ^testing.T, seed: u64, steps: int) -> bool {
 	if errors := sk.style_errors(sc.ui); !testing.expectf(t, len(errors) == 0, "seed %d: the generated sheets have errors: %v", seed, errors) do return false
 	id := 0
 	for _ in 0 ..< 3 do sk.mount(sc.ui, random_desc(&r, &id, 0))
+	// :nth-*(of .e) counts siblings of .e: a third of the nodes start with it.
+	nodes := make([dynamic]sk.Node, context.temp_allocator)
+	all_nodes(sc.ui, sk.root(sc.ui), &nodes)
+	for n in nodes[1:] do if next(&r, 3) == 0 do sk.set_class(sc.ui, n, "e", true)
 	sk.update(sc.ui)
 	for step in 0 ..< steps {
 		what := relational_change(&r, &sc, &id)
@@ -687,7 +710,9 @@ run_relational :: proc(t: ^testing.T, seed: u64, steps: int) -> bool {
 // change a :has() argument tests: the whole tree). The generators above
 // missed a restyle that ignored :has() arguments (their :has() rules seldom
 // match what a change toggles, and each hover step comes and goes, which
-// restyles the whole tree); here about half the seeds fail on it.
+// restyles the whole tree); here 30 of the 40 seeds fail on it, and 12 when
+// :nth-*(of S) arguments are not noted as read from siblings, 17 when the
+// selectors nested in a :has() argument are not noted as in it.
 @(test)
 relational_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(1) ..= 40 do if !run_relational(t, seed, 40) do return
