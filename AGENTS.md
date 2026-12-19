@@ -154,26 +154,32 @@ the music example's scenarios.
   `skald/raster/` CPU rasterizer. Files, process and args go through `sys_*`
   procs (`sys_desktop.odin`, `sys_web.odin`), never `core:os`, so the core
   builds for `js_wasm32`.
-- The larger stages span files by role: styles in `prop.odin` (the `Prop`
-  and `Shorthand` tables), `style.odin` (declaration values),
-  `parse_style.odin` (parsing declarations) and `compute_style.odin`
-  (computing; initial styles); named colors and `parse_color` in
-  `color.odin`. Painting in `draw.odin` (the draw list's commands; drawing
-  it on the CPU: `render`, `screenshot`), `paint.odin` (the tree walk:
-  boxes, clips, layers), `paint_text.odin` (text, fields, selection) and
-  `glyph_raster.odin` (glyph masks: slant, blur, color glyphs, huge
-  glyphs' tiles). The AT-SPI backend in `a11y_atspi.odin` (connecting,
-  listeners, publishing), `a11y_atspi_iface.odin` (requests, replies),
-  `a11y_atspi_events.odin` (signals) and `a11y_atspi_defs.odin` (names,
-  roles, states, introspection data). Grid in `grid_parse.odin` (its
-  values, their storage and parsing), `grid_place.odin` (placing items)
-  and `grid.odin` (sizing tracks, measuring, arranging). Commands in
-  `commands.odin` (`execute`), `command_args.odin` (words, numbers,
-  selectors, paths) and `command_reply.odin` (pending replies, JSON). The
-  control socket in `control_posix.odin` (listening, clients),
-  `control_path_posix.odin` (socket directory, discovery, locks, peer
-  checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
-  connection).
+- The larger stages span files by role:
+  - styles: `prop.odin` (the `Prop` and `Shorthand` tables), `style.odin`
+    (declaration values), `parse_style.odin` (parsing declarations),
+    `compute_style.odin` (computing; initial styles); named colors and
+    `parse_color` in `color.odin`;
+  - layout: `layout.odin` (marks, passes, measuring), `layout_box.odin`
+    (`Lay_Box` and the accessors that read a style in a box's axes),
+    `arrange.odin` (placing children: flex, alignment), `ink.odin` (how far
+    nodes paint); grid in `grid_parse.odin` (its values, their storage and
+    parsing), `grid_place.odin` (placing items) and `grid.odin` (sizing
+    tracks, measuring, arranging);
+  - painting: `draw.odin` (the draw list's commands; drawing it on the CPU:
+    `render`, `screenshot`), `paint.odin` (the tree walk: boxes, clips,
+    layers), `paint_text.odin` (text, fields, selection),
+    `glyph_raster.odin` (glyph masks: slant, blur, color glyphs, huge
+    glyphs' tiles);
+  - the AT-SPI backend: `a11y_atspi.odin` (connecting, listeners,
+    publishing), `a11y_atspi_iface.odin` (requests, replies),
+    `a11y_atspi_events.odin` (signals), `a11y_atspi_defs.odin` (names,
+    roles, states, introspection data);
+  - commands: `commands.odin` (`execute`), `command_args.odin` (words,
+    numbers, selectors, paths), `command_reply.odin` (pending replies,
+    JSON); the control socket in `control_posix.odin` (listening, clients),
+    `control_path_posix.odin` (socket directory, discovery, locks, peer
+    checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
+    connection).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.

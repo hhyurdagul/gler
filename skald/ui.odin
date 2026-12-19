@@ -144,7 +144,7 @@ UI :: struct {
 	cascades:       u64, // diagnostics: cascade runs so far (cascade_matches: nodes, pseudo-elements some rule matches; ancestors' own custom properties); tests read it
 	perf:           Perf, // the frame profiler (perf.odin), read with the `perf` command
 	style_moved_layout: bool, // a style pass changed something layout reads
-	ink_nodes:          [dynamic]u32, // ...or only how far these nodes paint (shadows, outlines, transforms: ink_moved, layout.odin)
+	ink_nodes:          [dynamic]u32, // ...or only how far these nodes paint (shadows, outlines, transforms: ink_moved, ink.odin)
 	label_refs:     [dynamic]Label_Ref, // `labelled_by` ids of the subtree being built (build_desc)
 	smooth:         [dynamic]Smooth_Scroll, // programmatic scrolls in motion (scroll-behavior: smooth)
 	frame_ms:       i64,                    // the display's refresh interval (window.odin); 0 = FRAME_MS

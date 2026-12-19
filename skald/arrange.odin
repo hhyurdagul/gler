@@ -1,0 +1,392 @@
+package skald
+
+@(private)
+Flex_Item :: struct {
+	node:       u32,
+	base:       f32,
+	hyp:        f32,
+	size:       f32,
+	lo, hi:     f32,
+	grow:       f32,
+	shrink:     f32,
+	before:     f32,
+	after:      f32,
+	auto_before, auto_after: bool,
+	frozen:     bool,
+}
+
+// Top-down along `axis`: places the children of `i` inside its (already set)
+// span, then theirs. In an incremental layout it goes down only into the
+// children that need it; `force` says a box above moved or changed, so boxes
+// placed against a containing block are placed again.
+@(private)
+arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
+	// Its spans are placed once its lines and box are (layout_passes).
+	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
+	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+		ui.lay_ortho = true
+		// Its box is set; it lays out its subtree once its height is.
+		if axis == 1 do layout_vertical(ui, i, true)
+		return
+	}
+	s := &ui.nodes[i].style
+	pos, size := axis_span(ui.nodes[i].rect, axis)
+	b := lay_box(ui, i)
+	origin := pos + edge_before(b, axis)
+	avail := max(0, size - edge_along(b, axis))
+	// Whether its height turned definite or not: what reads its children's
+	// (a grid's repeated rows) is laid out again below.
+	turned := false
+	if axis == 1 {
+		d := laid_out_definite(ui, i)
+		turned = d != (.Height_Definite in ui.nodes[i].bits)
+		set_bit(ui, i, .Height_Definite, d)
+	}
+	// The children's spans as the last layout left them, to tell which
+	// this one moves.
+	base := len(ui.lay_spans)
+	if !ui.lay_all {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			p, z := axis_span(ui.nodes[c].rect, axis)
+			append(&ui.lay_spans, [2]f32{p, z})
+		}
+	}
+	if axis == 0 {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			if !has_pct_edges(cs) do continue
+			// An absolute or fixed box's percentages are of its containing
+			// block's padding box, not of its parent.
+			cb := avail
+			if out_of_flow(cs) do cb = containing_block_width(ui, c)
+			resolve_pct_edges(ui, c, cb)
+		}
+	}
+	if ui.nodes[i].kind == .List {
+		// Rows at their index along y, stretched (or aligned) across.
+		if axis == 1 {
+			arrange_list(ui, i, origin)
+		} else {
+			arrange_cross(ui, i, axis, origin, avail)
+		}
+	} else if is_grid(ui, i) {
+		arrange_grid(ui, i, axis, origin, avail)
+		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
+	} else if is_container(ui.nodes[i].kind) {
+		if axis == main_axis(s) {
+			arrange_main(ui, i, axis, origin, avail)
+		} else {
+			arrange_cross(ui, i, axis, origin, avail)
+		}
+		// direction: rtl: a row runs from the right, a column's items start there.
+		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
+	} else {
+		// A leaf's out-of-flow children (a menu item's closed submenu) that
+		// are not displayed collapse as a container's do: no box, no lines
+		// left from when they showed. One an app sheet shows that nothing
+		// else places (not a popup, nor absolute or fixed: a closed
+		// submenu with `display` set) sits at the leaf's content start at
+		// its own size, as an absolute box without insets does, so its box
+		// does not depend on the layouts before it (a relative offset
+		// is added to it below). (A paragraph's spans are its text.)
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			if is_span(ui.nodes[c].kind) do continue
+			if cs.display == .None {
+				hide_subtree(ui, c, axis, origin)
+			} else if .Popup not_in ui.nodes[c].flags && !out_of_flow(cs) {
+				mb, _ := margins(lay_box(ui, c), axis)
+				set_span(&ui.nodes[c].rect, axis, origin + mb, ui.nodes[c].fit[axis])
+			}
+		}
+	}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None do continue
+		if .Popup in ui.nodes[c].flags {
+			place_popup(ui, c, axis)
+			continue
+		}
+		if placed_popover(ui, c) do continue // placed last (layout_passes)
+		if .Open in ui.nodes[c].flags && out_of_flow(cs) {
+			place_dialog(ui, c, axis)
+			continue
+		}
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // placed below, once its owner is arranged
+		#partial switch cs.position {
+		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
+		case .Relative:         offset_relative(ui, c, axis, avail)
+		}
+	}
+	if ui.lay_all {
+		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+			if ui.nodes[c].style.display == .None do continue
+			// The tooltip is the window's last child: its owner's box is set
+			// by now, and a tooltip goes where the owner is.
+			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+			if placed_popover(ui, c) do continue
+			arrange(ui, c, axis)
+		}
+		return
+	}
+	restyled := .Style in lay_flags(ui, i)
+	k := base
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		was := ui.lay_spans[k]
+		k += 1
+		if ui.nodes[c].style.display == .None || placed_popover(ui, c) do continue
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
+		p, z := axis_span(ui.nodes[c].rect, axis)
+		moved := p != was[0] || z != was[1]
+		// A new width rewraps its text: its height is measured again (also
+		// when percentage paddings, resolved again, may change its content
+		// box).
+		if axis == 0 && (z != was[1] || has_pct_edges(&ui.nodes[c].style)) do lay_add(ui, c, {.Width})
+		f := lay_flags(ui, c)
+		cforce := force || moved || f & {.Self, .Style} != {}
+		if moved || f != {} || restyled || turned || (cforce && .Out_Below in ui.nodes[c].bits) || has_pct_edges(&ui.nodes[c].style) {
+			arrange(ui, c, axis, cforce)
+		}
+	}
+	resize(&ui.lay_spans, base)
+}
+
+// Whether a style has percentage paddings or margins (resolved when its
+// parent arranges it: its content box follows its parent's width).
+@(private)
+has_pct_edges :: #force_inline proc(s: ^Style) -> bool {
+	return s.padding_pct != {} || s.margin_pct != {}
+}
+
+// Mirrors node `i`'s in-flow children horizontally within its content box
+// (`origin`, `avail` px wide): right-to-left placement.
+@(private, optimization_mode = "favor_size")
+mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		n := &ui.nodes[c]
+		if n.style.display == .None || out_of_flow(&n.style) do continue
+		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
+		// The margins stay on their physical sides: mirroring moved the gap
+		// laid out for the left one to the right.
+		cb := lay_box(ui, c)
+		auto_b, auto_a := margin_autos(cb, 0)
+		b, a := margins(cb, 0)
+		if !auto_b && !auto_a do n.rect.x += b - a
+	}
+}
+
+// The main axis: flexible lengths, then justify-content.
+@(private)
+arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
+	s := &ui.nodes[i].style
+	items := make([dynamic]Flex_Item, context.temp_allocator)
+	for c in ordered_children(ui, i) {
+		cs := &ui.nodes[c].style
+		if cs.display == .None {
+			hide_subtree(ui, c, axis, origin)
+			continue
+		}
+		if out_of_flow(cs) do continue
+		fit := ui.nodes[c].fit[axis]
+		content_fit := ui.nodes[c].content_fit[axis]
+		b := lay_box(ui, c)
+		edges := edge_along(b, axis)
+		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
+		it.before, it.after = margins(b, axis)
+		it.auto_before, it.auto_after = margin_autos(b, axis)
+
+		explicit, has_explicit := definite_size(b, axis, avail)
+		if basis, ok := box_size(b, cs.flex_basis, axis, avail); ok {
+			it.base = basis
+		} else if has_explicit {
+			it.base = explicit
+		} else {
+			it.base = fit
+		}
+		it.base = max(it.base, edges)
+		max_v, has_max := box_size(b, max_prop(b, axis), axis, avail)
+		if v, ok := box_size(b, min_prop(b, axis), axis, avail); ok {
+			it.lo = v
+		} else if overflow_along(b, axis) != .Visible {
+			it.lo = 0 // a scroll container's automatic minimum (CSS)
+		} else {
+			it.lo = min(content_fit, explicit) if has_explicit else content_fit
+			// A maximum caps the automatic minimum (percentages resolve here,
+			// not at measure time).
+			if has_max do it.lo = min(it.lo, max_v)
+		}
+		it.lo = max(it.lo, edges)
+		it.hi = max(f32)
+		if has_max do it.hi = max(max_v, it.lo)
+		it.hyp = clamp(it.base, it.lo, it.hi)
+		append(&items, it)
+	}
+
+	if !wraps(s) {
+		place_main(ui, s, items[:], axis, origin, avail)
+	} else if axis == 0 {
+		// A row breaks into lines here, by its items' hypothetical widths.
+		for r in break_flex_lines(ui, items[:], main_gap(s), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail)
+	} else {
+		// A column's lines were broken at measure time (column_lines).
+		start := 0
+		for k in 1 ..= len(items) {
+			if k == len(items) || ui.nodes[items[k].node].flex_line != ui.nodes[items[start].node].flex_line {
+				place_main(ui, s, items[start:k], axis, origin, avail)
+				start = k
+			}
+		}
+	}
+}
+
+// One line of flex items along the main axis: flexible lengths, then
+// justify-content.
+@(private)
+place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail: f32) {
+	n := len(items)
+	gap := main_gap(s)
+	fixed := gap * f32(max(n - 1, 0))
+	for it in items do fixed += it.before + it.after
+	resolve_flexible(items, avail - fixed)
+
+	used := fixed
+	for it in items do used += it.size
+	left := avail - used
+	// Auto margins take positive free space first (CSS), leaving none to
+	// justify.
+	autos := 0
+	for it in items do autos += int(it.auto_before) + int(it.auto_after)
+	if autos > 0 && left > 0 {
+		share := left / f32(autos)
+		for &it in items {
+			if it.auto_before do it.before += share
+			if it.auto_after do it.after += share
+		}
+		left = 0
+	}
+	start, between := distribute(justify_distribution(s.justify), left, n, gap)
+
+	pos := origin + start
+	for it in items {
+		pos += it.before
+		set_span(&ui.nodes[it.node].rect, axis, pos, it.size)
+		pos += it.size + it.after + between
+	}
+}
+
+// The cross axis: align-items / align-self (a wrapping container's lines:
+// flexwrap.odin).
+@(private)
+arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
+	s := &ui.nodes[i].style
+	if wraps(s) && ui.nodes[i].kind != .List {
+		arrange_lines_cross(ui, i, axis, origin, avail)
+		return
+	}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None {
+			hide_subtree(ui, c, axis, origin)
+			continue
+		}
+		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail)
+	}
+}
+
+// Item `c` across its line (`origin`, `avail`) of a container styled `s`.
+@(private)
+place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32) {
+	cs := &ui.nodes[c].style
+	place_aligned(ui, c, axis, origin, avail, cs.align_self if cs.align_self != .Auto else s.align_items, ref)
+}
+
+// Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`;
+// percentage sizes are of `ref`. Items that are not stretched get their
+// fit-content size (used_size).
+@(private)
+place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32) {
+	cb := lay_box(ui, c)
+	b, a := margins(cb, axis)
+	room := avail - b - a
+	// Auto margins take the free space (CSS): they override the alignment
+	// and keep the item from stretching.
+	align := self_align
+	auto_b, auto_a := margin_autos(cb, axis)
+	if auto_b || auto_a do align = .Center if auto_b && auto_a else .End if auto_b else .Start
+
+	size := used_size(ui, c, cb, axis, room, ref, align == .Stretch)
+
+	pos: f32
+	switch align {
+	case .Auto, .Start, .Stretch: pos = origin + b
+	case .Center:                 pos = origin + b + (room - size) / 2
+	case .End:                    pos = origin + avail - a - size
+	}
+	if (auto_b || auto_a) && size > room do pos = origin + b // no negative free space for auto margins
+	set_span(&ui.nodes[c].rect, axis, pos, size)
+}
+
+// CSS flexible length resolution (flex-grow / flex-shrink with min/max freezing).
+@(private)
+resolve_flexible :: proc(items: []Flex_Item, space: f32) {
+	hyp_sum: f32
+	for it in items do hyp_sum += it.hyp
+	growing := hyp_sum < space
+
+	for &it in items {
+		it.size = it.hyp
+		factor := it.grow if growing else it.shrink
+		it.frozen = factor == 0 || (growing && it.base > it.hyp) || (!growing && it.base < it.hyp)
+	}
+	if hyp_sum == space do return
+
+	initial_free: f32
+	for pass in 0 ..= len(items) {
+		used: f32
+		active := false
+		factor_sum: f32
+		for it in items {
+			used += it.size if it.frozen else it.base
+			if !it.frozen {
+				active = true
+				factor_sum += it.grow if growing else it.shrink
+			}
+		}
+		if !active do break
+		free := space - used
+		if pass == 0 do initial_free = free
+		// Flexbox 9.7 step 4b: factors that sum to less than 1 hand out only
+		// that fraction of the initial free space.
+		if factor_sum < 1 && abs(initial_free * factor_sum) < abs(free) do free = initial_free * factor_sum
+
+		weight_sum: f32
+		for it in items do if !it.frozen do weight_sum += it.grow if growing else it.shrink * it.base
+		for &it in items {
+			if it.frozen do continue
+			w := it.grow if growing else it.shrink * it.base
+			it.size = it.base + (free * w / weight_sum if weight_sum > 0 else 0)
+		}
+
+		violation: f32
+		for it in items {
+			if it.frozen do continue
+			violation += clamp(it.size, it.lo, it.hi) - it.size
+		}
+		for &it in items {
+			if it.frozen do continue
+			clamped := clamp(it.size, it.lo, it.hi)
+			if violation == 0 || (violation > 0 && clamped > it.size) || (violation < 0 && clamped < it.size) {
+				it.size = clamped
+				it.frozen = true
+			}
+		}
+	}
+}
+
+// display: none: the subtree collapses to a point (along `axis`).
+@(private)
+hide_subtree :: proc(ui: ^UI, i: u32, axis: int, at: f32) {
+	set_span(&ui.nodes[i].rect, axis, at, 0)
+	if axis == 1 do ui.nodes[i].line_count = 0 // not laid out: no lines
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do hide_subtree(ui, c, axis, at)
+}

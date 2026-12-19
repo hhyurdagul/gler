@@ -95,7 +95,7 @@ Node_Data :: struct {
 	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
 	marks:        Style_Marks, // the style pass's notes on it (Style_Mark)
 	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
-	ink:           Rect, // what it and its descendants may paint (layout.odin), for culling
+	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling
 }
 
 // What layout and generated content note on a node, one bit each

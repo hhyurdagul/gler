@@ -8,7 +8,7 @@ import "core:math"
 // (an orthogonal root; the window root may be one) lays out its subtree on
 // its own, in logical coordinates (x the inline axis, y the block axis):
 // the usual passes run with it as their root (`ui.vertical_inner`), reading
-// its subtree's styles in its writing mode's axes and sides (layout.odin:
+// its subtree's styles in its writing mode's axes and sides (layout_box.odin:
 // lay_mode and the accessors after it; no style is changed), and the rects
 // are then mapped to physical ones. Its parent sees physical sizes: a
 // pre-pass at the width pass lays it out at an inline size of its definite
