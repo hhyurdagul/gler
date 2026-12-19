@@ -7,8 +7,11 @@ import "core:strings"
 import css "css"
 import raster "raster"
 
-// Longhand properties. Shorthands expand into these at parse time.
-Prop :: enum u8 {
+// Longhand properties (PROP_INFO). Shorthands expand into these at parse
+// time. 16 bits: past 256 longhands (the logical ones) nothing changes size;
+// a Prop sits in padding wherever it is stored (Prop_Value, keyframe
+// tracks, running transitions), and a Prop_Set grows a word per 64.
+Prop :: enum u16 {
 	Display,
 	Flex_Direction,
 	Width,
