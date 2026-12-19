@@ -425,7 +425,7 @@ Style :: struct {
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)
 	radius:           Radius_Ref, // (x, y) per corner: top-left, top-right, bottom-right, bottom-left; px or %
 	gap:              [2]f32, // row, column
-	grid_template:    [2]Grid_Ref,  // columns, rows (grid.odin)
+	grid_template:    [2]Grid_Ref,  // columns, rows (grid_parse.odin)
 	grid_auto:        [2]Grid_Ref,  // grid-auto-columns, grid-auto-rows
 	grid_areas:       Grid_Ref,
 	opacity:          f32,

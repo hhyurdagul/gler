@@ -165,7 +165,9 @@ the music example's scenarios.
   glyphs' tiles). The AT-SPI backend in `a11y_atspi.odin` (connecting,
   listeners, publishing), `a11y_atspi_iface.odin` (requests, replies),
   `a11y_atspi_events.odin` (signals) and `a11y_atspi_defs.odin` (names,
-  roles, states, introspection data).
+  roles, states, introspection data). Grid in `grid_parse.odin` (its
+  values, their storage and parsing), `grid_place.odin` (placing items)
+  and `grid.odin` (sizing tracks, measuring, arranging).
 - `web/` the page, `skald.js` (loader, `window.skald.run` bridge, IME
   textarea, accessibility mirror DOM) and the kb_text_shape wasm build.
 - `examples/` apps (each with a commands file). `tests/` black-box tests.

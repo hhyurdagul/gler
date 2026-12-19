@@ -1045,7 +1045,8 @@ it breaks them while measuring x, from its items' heights at their
 preferred widths, against a definite height; the y pass then flexes each
 line.
 
-Grid (`grid.odin`) fits the same passes. Placement (lines, names, areas,
+Grid (`grid.odin`; values in `grid_parse.odin`) fits the same passes.
+Placement (`grid_place.odin`: lines, names, areas,
 auto-flow into an occupancy map) runs while measuring x and again when x is
 arranged (auto-fill needs the width); each item keeps its tracks
 (`grid_area`) and the container its track counts. Rows that repeat to fill a

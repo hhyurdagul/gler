@@ -220,7 +220,7 @@ Prop_Parse :: enum u8 {
 	Length,     // a length (px, em, rem, viewport units, `0`), and what `allows` adds
 	Color,      // a color or currentcolor
 	Line_Width, // a border or outline width: a length, thin, medium or thick
-	Grid,       // parse_grid (grid.odin), on the raw tokens (line names use brackets)
+	Grid,       // parse_grid (grid_parse.odin), on the raw tokens (line names use brackets)
 }
 
 Prop_Info :: struct {
