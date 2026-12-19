@@ -47,7 +47,7 @@ break_flex_lines :: proc(ui: ^UI, items: []Flex_Item, gap, avail: f32) -> [][2]i
 @(private)
 column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	s := &ui.nodes[i].style
-	avail, from := own_content_size(ui, i, 1)
+	avail, from := own_content_size(lay_box(ui, i), 1)
 	definite := from == .Size || from == .Max
 	widths := make([dynamic]f32, context.temp_allocator)
 	line: u16 = 0
@@ -66,13 +66,14 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		// A flex-basis or a percentage height resolves against the
 		// container's definite height.
 		ref := avail if definite else -1
-		basis, has_basis := box_size(ui, c, cs.flex_basis, 1, ref)
-		height := size_prop(ui, c, 1)
-		if !has_basis && height.unit == .Percent do basis, has_basis = box_size(ui, c, height, 1, ref)
-		if has_basis do h = max(basis, edge_sum(ui, c)[1])
-		if lo, ok := box_size(ui, c, min_prop(ui, c, 1), 1, ref); ok do h = max(h, lo)
-		if hi, ok := box_size(ui, c, max_prop(ui, c, 1), 1, ref); ok do h = min(h, max(hi, edge_sum(ui, c)[1]))
-		b, a := margins(ui, c, 1)
+		cb := lay_box(ui, c)
+		basis, has_basis := box_size(cb, cs.flex_basis, 1, ref)
+		height := size_prop(cb, 1)
+		if !has_basis && height.unit == .Percent do basis, has_basis = box_size(cb, height, 1, ref)
+		if has_basis do h = max(basis, edge_sum(cb)[1])
+		if lo, ok := box_size(cb, min_prop(cb, 1), 1, ref); ok do h = max(h, lo)
+		if hi, ok := box_size(cb, max_prop(cb, 1), 1, ref); ok do h = min(h, max(hi, edge_sum(cb)[1]))
+		b, a := margins(cb, 1)
 		need := h + b + a
 		if !first && definite && used + s.gap[0] + need > avail + 0.01 {
 			line += 1
@@ -82,7 +83,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		used += need if first else s.gap[0] + need
 		first = false
 		ui.nodes[c].flex_line = line
-		bx, ax := margins(ui, c, 0)
+		bx, ax := margins(cb, 0)
 		w := ui.nodes[c].fit[0] + bx + ax
 		for len(widths) <= int(line) do append(&widths, 0)
 		widths[line] = max(widths[line], w)
@@ -108,7 +109,7 @@ column_length :: proc(ui: ^UI, i: u32) -> f32 {
 			append(&sums, 0)
 			append(&counts, 0)
 		}
-		b, a := margins(ui, c, 1)
+		b, a := margins(lay_box(ui, c), 1)
 		sums[line] += ui.nodes[c].fit[1] + b + a
 		counts[line] += 1
 	}
@@ -147,7 +148,7 @@ line_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (sizes, mins: []f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
-		b, a := margins(ui, c, axis)
+		b, a := margins(lay_box(ui, c), axis)
 		k := ui.nodes[c].flex_line
 		sizes[k] = max(sizes[k], ui.nodes[c].fit[axis] + b + a)
 		mins[k] = max(mins[k], ui.nodes[c].content_fit[axis] + b + a)

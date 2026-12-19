@@ -47,7 +47,7 @@ containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 containing_block_width :: proc(ui: ^UI, i: u32) -> f32 {
 	cb := containing_block(ui, i)
 	if cb == 0 do return ui.size.x
-	before, after := borders(ui, cb, 0)
+	before, after := borders(lay_box(ui, cb), 0)
 	return max(0, ui.nodes[cb].rect.w - after - before)
 }
 
@@ -294,14 +294,15 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 	cb_pos, cb_size := f32(0), ui.size[axis]
 	if cb != 0 {
 		// The containing block's padding box along `axis`.
-		before, after := borders(ui, cb, axis)
+		before, after := borders(lay_box(ui, cb), axis)
 		pos, size := axis_span(ui.nodes[cb].rect, axis)
 		cb_pos, cb_size = pos + before, max(0, size - before - after)
 	}
-	inset_b, inset_a := insets(ui, i, axis)
+	b := lay_box(ui, i)
+	inset_b, inset_a := insets(b, axis)
 	start, has_start := resolve(inset_b, cb_size)
 	end, has_end := resolve(inset_a, cb_size)
-	mb, ma := margins(ui, i, axis)
+	mb, ma := margins(b, axis)
 
 	// Between both insets it stretches; else it takes its fit-content size.
 	stretch := has_start && has_end
@@ -321,7 +322,7 @@ place_positioned :: proc(ui: ^UI, i: u32, axis: int, parent_origin: f32) {
 // percentages of the parent's content size.
 @(private)
 offset_relative :: proc(ui: ^UI, i: u32, axis: int, ref: f32) {
-	inset_b, inset_a := insets(ui, i, axis)
+	inset_b, inset_a := insets(lay_box(ui, i), axis)
 	start, has_start := resolve(inset_b, ref)
 	end, has_end := resolve(inset_a, ref)
 	d := start if has_start else (-end if has_end else 0)

@@ -1092,7 +1092,7 @@ auto_repeats :: proc(ui: ^UI, i: u32, axis: int, avail: f32) -> int {
 	fill := false
 	if room < 0 {
 		from: Size_From
-		room, from = own_content_size(ui, i, axis)
+		room, from = own_content_size(lay_box(ui, i), axis)
 		if from == .None do return 1
 		fill = from == .Min
 	}
@@ -1383,7 +1383,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		ga := ui.nodes[c].grid_area[axis]
 		lo, hi := int(ga[0]), min(int(ga[1]), n)
 		if hi <= lo do continue
-		b, af := margins(ui, c, axis)
+		b, af := margins(lay_box(ui, c), axis)
 		mc, content_min := min_contribution(ui, c, axis)
 		mn := mc
 		flex, auto_min, fixed_max := false, false, true
@@ -1402,7 +1402,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 			// The automatic minimum (CSS Grid 6.6): none for an item that
 			// spans no auto minimum, or flexible tracks and others; within
 			// what tracks of fixed maximums leave it.
-			edges := edge_sum(ui, c)[axis]
+			edges := edge_sum(lay_box(ui, c))[axis]
 			if !auto_min || (flex && hi - lo > 1) {
 				mn = edges
 			} else if fixed_max {

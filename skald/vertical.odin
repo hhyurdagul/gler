@@ -123,13 +123,13 @@ cb_height :: proc(ui: ^UI, i: u32) -> (f32, bool) {
 		cb := containing_block(ui, i)
 		if cb == 0 do return ui.size.y, true
 		h, ok := definite_height(ui, cb)
-		before, after := borders(ui, cb, 1)
+		before, after := borders(lay_box(ui, cb), 1)
 		return max(0, h - before - after), ok
 	}
 	p := ui.nodes[i].parent
 	if p == 0 do return ui.size.y, true
 	h, ok := definite_height(ui, p)
-	return max(0, h - edge_sum(ui, p).y), ok
+	return max(0, h - edge_sum(lay_box(ui, p)).y), ok
 }
 
 // Node `i`'s border-box height when known before layout (CSS: definite):
@@ -142,11 +142,12 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 	s := &ui.nodes[i].style
 	cb, has_cb := cb_height(ui, i)
 	ref: f32 = cb if has_cb else -1
-	h, ok = definite_size(ui, i, 1, ref)
+	b := lay_box(ui, i)
+	h, ok = definite_size(b, 1, ref)
 	if !ok && has_cb {
-		mb, ma := margins(ui, i, 1)
+		mb, ma := margins(b, 1)
 		if out_of_flow(s) {
-			inset_b, inset_a := insets(ui, i, 1)
+			inset_b, inset_a := insets(b, 1)
 			top, has_top := resolve(inset_b, cb)
 			bottom, has_bottom := resolve(inset_a, cb)
 			if has_top && has_bottom do h, ok = cb - top - bottom - mb - ma, true
@@ -156,7 +157,7 @@ definite_height :: proc(ui: ^UI, i: u32) -> (h: f32, ok: bool) {
 		}
 	}
 	if !ok do return
-	return clamp_size(ui, i, 1, ref, h), true
+	return clamp_size(b, 1, ref, h), true
 }
 
 // The inline space (physical height) orthogonal root `r` is laid out in to
@@ -173,10 +174,11 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, size, ref: f32, definite: bool) 
 	size, definite = definite_height(ui, r)
 	cb, has_cb := cb_height(ui, r)
 	if !has_cb do cb = ui.size.y
-	mb, ma := margins(ui, r, 1)
+	b := lay_box(ui, r)
+	mb, ma := margins(b, 1)
 	room = cb - mb - ma
 	if out_of_flow(s) {
-		inset_b, inset_a := insets(ui, r, 1)
+		inset_b, inset_a := insets(b, 1)
 		if top, ok := resolve(inset_b, cb); ok do room -= top
 		if bottom, ok := resolve(inset_a, cb); ok do room -= bottom
 	}
@@ -205,7 +207,7 @@ layout_vertical :: proc(ui: ^UI, r: u32, final: bool) {
 	if final {
 		n.edges = edges
 	} else {
-		inline = clamp_size(ui, r, 0, ref, size if definite else fit_content(ui, r, 0, room))
+		inline = clamp_size(lay_box(ui, r), 0, ref, size if definite else fit_content(ui, r, 0, room))
 	}
 	n.rect = {0, 0, inline, p.w}
 	arrange(ui, r, 0)

@@ -92,20 +92,21 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	p := ui.nodes[i].image
 	if p == nil || p.w == 0 do return 0
 	s := &ui.nodes[i].style
-	edges := edge_sum(ui, i)
+	b := lay_box(ui, i)
+	edges := edge_sum(b)
 	nat := [2]f32{f32(p.w), f32(p.h)}
-	if is_vertical(lay_mode(ui, i)) do nat = nat.yx // laid out in a vertical box's logical axes
-	explicit := aspect_of(ui, i) > 0 && !s.aspect_auto
+	if b.mode != .Horizontal_Tb do nat = nat.yx // laid out in a vertical box's logical axes
+	explicit := aspect_of(b) > 0 && !s.aspect_auto
 	if axis == 0 {
-		if _, has_w := resolve(size_prop(ui, i, 0), -1); !has_w {
-			if h, ok := box_size(ui, i, size_prop(ui, i, 1), 1, -1); ok {
-				if explicit do return max(ratio_size(ui, i, 0, h) - edges.x, 0)
+		if _, has_w := resolve(size_prop(b, 0), -1); !has_w {
+			if h, ok := definite_size(b, 1, -1); ok {
+				if explicit do return max(ratio_size(b, 0, h) - edges.x, 0)
 				return max(h - edges.y, 0) * nat.x / nat.y
 			}
 		}
 		return nat.x
 	}
-	if explicit do return max(ratio_size(ui, i, 1, ui.nodes[i].rect.w) - edges.y, 0)
+	if explicit do return max(ratio_size(b, 1, ui.nodes[i].rect.w) - edges.y, 0)
 	return max(ui.nodes[i].rect.w - edges.x, 0) * nat.y / nat.x
 }
 

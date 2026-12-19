@@ -447,8 +447,9 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	s := &ui.nodes[i].style
 	win := layout_window(ui)
 	size = ui.nodes[i].fit[axis]
-	if v, ok := definite_size(ui, i, axis, win[axis]); ok do size = v
-	size = max(min(clamp_size(ui, i, axis, win[axis], size), win[axis]), edge_sum(ui, i)[axis])
+	b := lay_box(ui, i)
+	if v, ok := definite_size(b, axis, win[axis]); ok do size = v
+	size = max(min(clamp_size(b, axis, win[axis], size), win[axis]), edge_sum(b)[axis])
 	rtl := s.text_dir == .Rtl
 	lo, length := axis_span(anchor, axis)
 	across := (axis == 0) == (p.side == .Below || p.side == .Above)
@@ -459,7 +460,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	}
 	at := lo
 	if axis == 0 && rtl do at = lo + length - size
-	if axis == 1 do at -= edge_before(ui, i, 1) // beside it: its content level with the anchor
+	if axis == 1 do at -= edge_before(b, 1) // beside it: its content level with the anchor
 	return anchor_align(at, size, win[axis], 0), size
 }
 
