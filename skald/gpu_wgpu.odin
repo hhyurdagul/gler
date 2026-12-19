@@ -227,6 +227,7 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 // (gpu_setup) and windowless frames' (perf_frames_on) alike.
 @(private)
 gpu_cpu_init :: proc(g: ^Gpu) {
+	when CHECKED do gpu_check_shader()
 	g.atlas.slots = make(map[u64][2]i32, g.allocator)
 	g.images.slots = make(map[u64][2]i32, g.allocator)
 	g.frame.instances = make([dynamic]Gpu_Instance, g.allocator)

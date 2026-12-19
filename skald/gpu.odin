@@ -1,8 +1,11 @@
 package skald
 
+import "core:fmt"
 import "core:hash"
 import "core:math"
 import "core:mem"
+import "core:strconv"
+import "core:strings"
 import raster "raster"
 
 // Backend-independent GPU preparation: the draw list becomes one array of
@@ -46,7 +49,44 @@ GPU_KIND_FILTER :: u32(9) // one filter pass over a region (Filter_Pass in has_b
 @(private)
 GPU_KIND_MIX :: u32(10) // a filtered backdrop drawn inside the rounded box `inner`
 @(private)
-GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border: count << 1 | even-odd)
+GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border: count << GPU_POLYGON_COUNT_SHIFT | GPU_POLYGON_EVENODD)
+// The shader's mark of a transformed instance, on its kind: kinds stay below
+// it.
+@(private)
+GPU_KIND_MOVED :: u32(256)
+
+// Flags in an instance's has_border, by its kind.
+@(private)
+GPU_BOX_BORDER :: u32(1) // box: it has a border (an inner edge of its own)
+@(private)
+GPU_REPEAT_X :: u32(1) // image, gradient: its tile repeats along x
+@(private)
+GPU_REPEAT_Y :: u32(2)
+@(private)
+GPU_REPEATING :: u32(4) // gradient: a repeating one
+@(private)
+GPU_SHADOW_INSET :: u32(1)
+@(private)
+GPU_POLYGON_EVENODD :: u32(1) // polygon: the even-odd rule; its edge count above
+@(private)
+GPU_POLYGON_COUNT_SHIFT :: u32(1)
+@(private)
+GPU_FILTER_MIRROR :: u32(256) // filter: mirror at the box's edges; the Filter_Pass below it
+// Border (GPU_KIND_BORDER): side k's raster.Line_Style in stroke.x times
+// 2^(GPU_SIDE_STYLE_BITS * k).
+@(private)
+GPU_SIDE_STYLE_BITS :: u32(4)
+
+// shaders/ui.wgsl reads the kinds and flags by the same names (less GPU_)
+// and the enums below as numbers: the encodings must fit how it takes them
+// apart (gpu_check_shader holds its constants to these values).
+#assert(GPU_KIND_BOX < GPU_KIND_IMAGE && GPU_KIND_GLYPH < GPU_KIND_IMAGE) // Gpu_Op.simple: kinds up to GPU_KIND_IMAGE, fs_simple's
+#assert(GPU_KIND_IMAGE < GPU_KIND_SHADOW && GPU_KIND_IMAGE < GPU_KIND_GRADIENT && GPU_KIND_IMAGE < GPU_KIND_BORDER)
+#assert(GPU_KIND_GRADIENT + u32(max(raster.Gradient_Kind)) < GPU_KIND_BORDER)
+#assert(GPU_KIND_POLYGON < GPU_KIND_MOVED && GPU_KIND_LAYER < GPU_KIND_MOVED && GPU_KIND_FILTER < GPU_KIND_MOVED && GPU_KIND_MIX < GPU_KIND_MOVED)
+#assert(u32(max(Filter_Pass)) < GPU_FILTER_MIRROR)
+#assert(len(raster.Line_Style) <= 1 << GPU_SIDE_STYLE_BITS)
+#assert(u32(raster.Blend_Mode.Normal) == 0) // a layer's has_border 0: composited as it is
 
 // A polygon's edges take four texels each, laid over rows of this many texels
 // in the image atlas (the shader reads texel i at origin + (i % row, i / row)):
@@ -54,6 +94,64 @@ GPU_KIND_POLYGON :: u32(11) // edges in the image atlas at stroke.xy (has_border
 // is shorter than a row takes one row.
 @(private)
 POLYGON_ROW :: 512
+
+// Panics unless every constant shaders/ui.wgsl declares (`const NAME: T =
+// V;`) is one the Odin side writes, with the same value: the GPU_ constants
+// above less their prefix, DATA_ROW and POLYGON_ROW, the gradient kinds
+// (KIND_LINEAR...), FILTER_ for each Filter_Pass, STYLE_ for each
+// raster.Line_Style and BLEND_ for each raster.Blend_Mode; and unless each
+// of those is there. Run where the CPU side of a renderer starts
+// (gpu_cpu_init) in CHECKED builds.
+@(private)
+gpu_check_shader :: proc() {
+	want := make(map[string]i64, context.temp_allocator)
+	want["KIND_BOX"] = i64(GPU_KIND_BOX)
+	want["KIND_GLYPH"] = i64(GPU_KIND_GLYPH)
+	want["KIND_IMAGE"] = i64(GPU_KIND_IMAGE)
+	want["KIND_SHADOW"] = i64(GPU_KIND_SHADOW)
+	want["KIND_BORDER"] = i64(GPU_KIND_BORDER)
+	want["KIND_LAYER"] = i64(GPU_KIND_LAYER)
+	want["KIND_FILTER"] = i64(GPU_KIND_FILTER)
+	want["KIND_MIX"] = i64(GPU_KIND_MIX)
+	want["KIND_POLYGON"] = i64(GPU_KIND_POLYGON)
+	want["KIND_MOVED"] = i64(GPU_KIND_MOVED)
+	want["BOX_BORDER"] = i64(GPU_BOX_BORDER)
+	want["REPEAT_X"] = i64(GPU_REPEAT_X)
+	want["REPEAT_Y"] = i64(GPU_REPEAT_Y)
+	want["REPEATING"] = i64(GPU_REPEATING)
+	want["SHADOW_INSET"] = i64(GPU_SHADOW_INSET)
+	want["POLYGON_EVENODD"] = i64(GPU_POLYGON_EVENODD)
+	want["POLYGON_COUNT_SHIFT"] = i64(GPU_POLYGON_COUNT_SHIFT)
+	want["POLYGON_ROW"] = POLYGON_ROW
+	want["FILTER_MIRROR"] = i64(GPU_FILTER_MIRROR)
+	want["SIDE_STYLE_BITS"] = i64(GPU_SIDE_STYLE_BITS)
+	want["DATA_ROW"] = GPU_DATA_ROW
+	name :: proc(prefix: string, value: any) -> string {
+		return strings.to_upper(fmt.tprintf("%s%v", prefix, value), context.temp_allocator)
+	}
+	for k in raster.Gradient_Kind do want[name("KIND_", k)] = i64(GPU_KIND_GRADIENT + u32(k))
+	for p in Filter_Pass do want[name("FILTER_", p)] = i64(p)
+	for s in raster.Line_Style do want[name("STYLE_", s)] = i64(s)
+	for m in raster.Blend_Mode do want[name("BLEND_", m)] = i64(m)
+	text := UI_SHADER
+	for line in strings.split_lines_iterator(&text) {
+		decl := strings.trim_prefix(line, "const ")
+		if len(decl) == len(line) do continue
+		colon := strings.index_byte(decl, ':')
+		eq := strings.index_byte(decl, '=')
+		semi := strings.index_byte(decl, ';')
+		fmt.assertf(0 < colon && colon < eq && eq < semi, "skald: ui.wgsl: a constant not as `const NAME: T = V;`: %q", line)
+		key := decl[:colon]
+		digits := strings.trim_right(strings.trim_space(decl[eq + 1:semi]), "ui")
+		value, ok := strconv.parse_i64(digits)
+		fmt.assertf(ok, "skald: ui.wgsl: %s is not a number: %q", key, digits)
+		expected, known := want[key]
+		fmt.assertf(known, "skald: ui.wgsl: %s is no value gpu.odin writes (or declared twice)", key)
+		fmt.assertf(value == expected, "skald: ui.wgsl: %s is %d, gpu.odin's %d", key, value, expected)
+		delete_key(&want, key)
+	}
+	for key in want do fmt.panicf("skald: ui.wgsl does not declare %s", key)
+}
 
 // A filter pass's work: a color matrix, a Gaussian along x or y (of the
 // image, or of its alpha for a drop shadow, moved by the shadow's offset and
@@ -574,7 +672,7 @@ filter_pass :: proc(fr: ^Gpu_Frame, box: [4]u32, mirror_edges: bool, p: Filter_P
 	i.state = GPU_STATE_NONE
 	so, ao := origin_of(fr.regions[:], src), origin_of(fr.regions[:], aux)
 	i.radii = {so.x, so.y, ao.x, ao.y}
-	i.has_border = u32(p) | (256 if mirror_edges else 0)
+	i.has_border = u32(p) | (GPU_FILTER_MIRROR if mirror_edges else 0)
 	i.params = float_bits({f32(box[0]), f32(box[1]), f32(box[2]), f32(box[3])})
 	append(&fr.ops, Gpu_Op{kind = .Filter, first = len(fr.instances), src = src, aux = aux, dst = dst})
 	append(&fr.instances, i)
@@ -803,7 +901,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {f32(slot.x), f32(slot.y), b.x, b.y},
 				kind = GPU_KIND_POLYGON,
-				has_border = u32(n) << 1 | (1 if d.evenodd else 0),
+				has_border = u32(n) << GPU_POLYGON_COUNT_SHIFT | (GPU_POLYGON_EVENODD if d.evenodd else 0),
 			})
 		case Draw_Transform:
 			xf = d.m
@@ -833,12 +931,12 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				fill = raster.premultiply(d.fill, d.opacity),
 				stroke = raster.premultiply(d.border_colors[0], d.opacity),
 				kind = GPU_KIND_BOX,
-				has_border = 1 if has_border else 0,
+				has_border = GPU_BOX_BORDER if has_border else 0,
 			}
 			if has_border && !raster.uniform_border(box) {
 				inst.kind = GPU_KIND_BORDER
 				styles: f32
-				for st, k in d.border_styles do styles += f32(u8(st)) * f32(u32(1) << (4 * u32(k)))
+				for st, k in d.border_styles do styles += f32(u8(st)) * f32(u32(1) << (GPU_SIDE_STYLE_BITS * u32(k)))
 				inst.stroke = {styles, clamp(d.opacity, 0, 1), 0, 0}
 				for c, k in d.border_colors do inst.params[k] = u32(c[0]) | u32(c[1]) << 8 | u32(c[2]) << 16 | u32(c[3]) << 24
 			}
@@ -907,7 +1005,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				fill = {o, o, o, o},
 				stroke = {f32(slot.x), f32(slot.y), f32(img.w), f32(img.h)},
 				kind = GPU_KIND_IMAGE,
-				has_border = (1 if d.repeat.x else 0) | (2 if d.repeat.y else 0),
+				has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0),
 				params = float_bits({sub.x, sub.y, sub.w, sub.h}),
 			})
 			if big != 0 do flush(ops, out, &run, big)
@@ -931,7 +1029,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 				fill = {d.opacity, 0, 0, 0},
 				kind = GPU_KIND_GRADIENT + u32(d.kind),
-				has_border = (u32(1) if d.repeat.x else 0) | (2 if d.repeat.y else 0) | (4 if repeating else 0),
+				has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0) | (GPU_REPEATING if repeating else 0),
 				params = {u32(at), u32(n), transmute(u32)first, transmute(u32)period},
 			})
 		case Draw_Shadow:
@@ -954,7 +1052,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {d.sigma, 0, 0, 0},
 				kind = GPU_KIND_SHADOW,
-				has_border = 1 if d.inset else 0,
+				has_border = GPU_SHADOW_INSET if d.inset else 0,
 				params = pack_radii(raster.clamp_radii(d.box_radii, d.box.w, d.box.h)),
 			})
 		}

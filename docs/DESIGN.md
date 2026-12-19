@@ -1421,7 +1421,12 @@ size. Outlines are border-only rects painted after the node's children.
   takes no new one). A texture, not a storage buffer: every backend reads
   one in the vertex stage, OpenGL ES (the fallback) included. Radii travel
   as f16 (x, y) pairs in `Uint32x4` slots; slots some kinds use for floats
-  carry their bits, so no packed value passes a float fetch. The vertex
+  carry their bits, so no packed value passes a float fetch. An instance's
+  kind and its flags (`has_border`) are `GPU_*` constants in `gpu.odin`;
+  `ui.wgsl` declares each under the same name (and the filter passes,
+  border styles and blend modes it reads as numbers), and CHECKED builds
+  hold every one of its constants to the Odin value (`gpu_check_shader`,
+  where a renderer's CPU side starts). The vertex
   stage transforms the quad (one pixel larger for the edge ramp) and hands
   the inverses to the fragment stage (two entry points: `fs_simple` for a
   draw holding only boxes with a uniform border, glyphs and images, the

@@ -4,6 +4,72 @@
 // in local coordinates: the affine of an instance's state maps them to the
 // window (CSS transforms), and the fragment stage maps each pixel back.
 
+// What gpu.odin writes, by its names (less their GPU_ prefix): the
+// instance kinds, the flags in has_border, the filter passes (Filter_Pass),
+// border styles (raster.Line_Style) and blend modes (raster.Blend_Mode).
+// gpu_check_shader (gpu.odin) holds each to the Odin value in CHECKED
+// builds.
+const KIND_BOX: u32 = 0u;
+const KIND_GLYPH: u32 = 1u;
+const KIND_IMAGE: u32 = 2u;
+const KIND_SHADOW: u32 = 3u;
+const KIND_LINEAR: u32 = 4u; // gradients: GPU_KIND_GRADIENT + raster.Gradient_Kind
+const KIND_RADIAL: u32 = 5u;
+const KIND_CONIC: u32 = 6u;
+const KIND_BORDER: u32 = 7u;
+const KIND_LAYER: u32 = 8u;
+const KIND_FILTER: u32 = 9u;
+const KIND_MIX: u32 = 10u;
+const KIND_POLYGON: u32 = 11u;
+const KIND_MOVED: u32 = 256u; // set on the kind (vs_main → info.x) of a transformed instance; kinds are below it
+const BOX_BORDER: u32 = 1u; // box: has a border (an inner edge of its own)
+const REPEAT_X: u32 = 1u; // image, gradient: its tile repeats along x
+const REPEAT_Y: u32 = 2u;
+const REPEATING: u32 = 4u; // gradient: a repeating one
+const SHADOW_INSET: u32 = 1u;
+const POLYGON_EVENODD: u32 = 1u; // polygon: the even-odd rule; its edge count above, from bit POLYGON_COUNT_SHIFT
+const POLYGON_COUNT_SHIFT: u32 = 1u;
+const POLYGON_ROW: i32 = 512; // a polygon's edge texels to a row of the image atlas
+const FILTER_MIRROR: u32 = 256u; // filter: mirror at the box's edges; the pass below it
+const FILTER_COLOR: u32 = 0u;
+const FILTER_BLUR_X: u32 = 1u;
+const FILTER_BLUR_Y: u32 = 2u;
+const FILTER_SHADOW_X: u32 = 3u;
+const FILTER_SHADOW_Y: u32 = 4u;
+const FILTER_OVER: u32 = 5u;
+const FILTER_LUMINANCE: u32 = 6u;
+const FILTER_MASK: u32 = 7u;
+const SIDE_STYLE_BITS: u32 = 4u; // border: each side's style in stroke.x, side i at bit SIDE_STYLE_BITS * i
+const STYLE_SOLID: u32 = 0u;
+const STYLE_DOTTED: u32 = 1u;
+const STYLE_DASHED: u32 = 2u;
+const STYLE_DOUBLE: u32 = 3u;
+const STYLE_GROOVE: u32 = 4u;
+const STYLE_RIDGE: u32 = 5u;
+const STYLE_INSET: u32 = 6u;
+const STYLE_OUTSET: u32 = 7u;
+const BLEND_NORMAL: u32 = 0u;
+const BLEND_MULTIPLY: u32 = 1u;
+const BLEND_SCREEN: u32 = 2u;
+const BLEND_OVERLAY: u32 = 3u;
+const BLEND_DARKEN: u32 = 4u;
+const BLEND_LIGHTEN: u32 = 5u;
+const BLEND_COLOR_DODGE: u32 = 6u;
+const BLEND_COLOR_BURN: u32 = 7u;
+const BLEND_HARD_LIGHT: u32 = 8u;
+const BLEND_SOFT_LIGHT: u32 = 9u;
+const BLEND_DIFFERENCE: u32 = 10u;
+const BLEND_EXCLUSION: u32 = 11u;
+const BLEND_HUE: u32 = 12u;
+const BLEND_SATURATION: u32 = 13u;
+const BLEND_COLOR: u32 = 14u;
+const BLEND_LUMINOSITY: u32 = 15u;
+const BLEND_PLUS_LIGHTER: u32 = 16u;
+const BLEND_MASK_SUBTRACT: u32 = 17u;
+const BLEND_MASK_INTERSECT: u32 = 18u;
+const BLEND_MASK_EXCLUDE: u32 = 19u;
+const DATA_ROW: u32 = 2048u; // texels to a row of the data texture
+
 struct Globals {
 	viewport: vec2f, // target texture's size in physical px
 	origin: vec2f, // the window px of its top-left texel (group textures cover part of the window)
@@ -14,7 +80,7 @@ struct Globals {
 @group(0) @binding(2) var images: texture_2d<f32>; // premultiplied RGBA
 @group(0) @binding(3) var image_sampler: sampler;
 @group(0) @binding(4) var data: texture_2d<u32>; // the frame's data: states, gradient stops (gpu.odin Gpu_Frame.data)
-@group(1) @binding(0) var layer: texture_2d<f32>; // a group's pixels (kind 8), premultiplied
+@group(1) @binding(0) var layer: texture_2d<f32>; // a group's pixels (KIND_LAYER), premultiplied
 @group(1) @binding(1) var backdrop: texture_2d<f32>; // a copy of what is under it
 
 struct In {
@@ -25,7 +91,7 @@ struct In {
 	@location(3) inner_radii: vec4u, // or a rect's float bits
 	@location(4) fill: vec4f,
 	@location(5) stroke: vec4f,
-	@location(6) params: vec4u, // kind 7: side colors; gradient: its stops; shadow: box radii
+	@location(6) params: vec4u, // KIND_BORDER: side colors; gradient: its stops; shadow: box radii
 	@location(7) kind: u32,
 	@location(8) has_border: u32,
 	@location(9) state: u32, // the first texel of its state in `data` (gpu.odin gpu_state)
@@ -39,7 +105,7 @@ struct Out {
 	@location(3) @interpolate(flat) inner_radii: vec4u,
 	@location(4) @interpolate(flat) fill: vec4f,
 	@location(5) @interpolate(flat) stroke: vec4f,
-	@location(6) @interpolate(flat) info: vec4u, // kind (bit 8: transformed), has_border, px per local unit and per shaped clip unit (bits)
+	@location(6) @interpolate(flat) info: vec4u, // kind (| KIND_MOVED: transformed), has_border, px per local unit and per shaped clip unit (bits)
 	@location(7) @interpolate(flat) clip: vec4f, // x0, y0, x1, y1
 	@location(8) @interpolate(flat) params: vec4u,
 	@location(9) @interpolate(flat) inv: vec4f, // window → local: 2x2
@@ -49,9 +115,9 @@ struct Out {
 	@location(13) @interpolate(flat) clip_radii: vec4u,
 };
 
-// Texel i of the frame's data (2048, gpu.odin's GPU_DATA_ROW, to a row).
+// Texel i of the frame's data (DATA_ROW to a row).
 fn data_at(i: u32) -> vec4u {
-	return textureLoad(data, vec2u(i % 2048u, i / 2048u), 0);
+	return textureLoad(data, vec2u(i % DATA_ROW, i / DATA_ROW), 0);
 }
 
 @vertex
@@ -68,14 +134,14 @@ fn vs_main(v: In) -> Out {
 	let m = mat2x2f(xf.xy, xf.zw);
 	let moved = any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0));
 	// A transformed quad grows by a pixel for its edges' anti-aliasing ramp;
-	// so does a box's (a fill or border, kinds 0 and 7) whose edges fall
+	// so does a box's (a fill or border, KIND_BOX and KIND_BORDER) whose edges fall
 	// between pixel centers: the half-covered pixel past a fractional edge
 	// (a decoration starting mid-pixel) is drawn, as on the CPU.
 	var margin = 0.0;
 	let k = xt.z;
 	if (moved && k > 0.0) {
 		margin = 1.0 / k;
-	} else if (v.kind == 0u || v.kind == 7u) {
+	} else if (v.kind == KIND_BOX || v.kind == KIND_BORDER) {
 		margin = 1.0;
 	}
 	let local = v.rect.xy - vec2f(margin) + corners[v.vi] * (v.rect.zw + vec2f(2.0 * margin));
@@ -88,7 +154,7 @@ fn vs_main(v: In) -> Out {
 	o.inner_radii = v.inner_radii;
 	o.fill = v.fill;
 	o.stroke = v.stroke;
-	o.info = vec4u(v.kind | select(0u, 256u, moved), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
+	o.info = vec4u(v.kind | select(0u, KIND_MOVED, moved), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
 	o.clip = bitcast<vec4f>(data_at(s));
 	o.params = v.params;
 	o.inv = bitcast<vec4f>(data_at(s + 3u));
@@ -252,19 +318,19 @@ fn premul(c: vec4f, o: f32) -> vec4f {
 	return vec4f(c.rgb * a, a);
 }
 
-// A side's dashes (style 2) or dots (1) fitted to its length: dash, period,
-// count (0: solid), round dots (raster.dash_pattern).
+// A side's dashes (STYLE_DASHED) or dots (STYLE_DOTTED) fitted to its
+// length: dash, period, count (0: solid), round dots (raster.dash_pattern).
 fn dash_pattern(style: u32, w: f32, len: f32) -> vec4f {
 	var dash = w;
 	var gap = w;
-	if (style == 2u) {
+	if (style == STYLE_DASHED) {
 		if (w < 3.0) {
 			dash = 3.0 * w;
 			gap = 2.0 * w;
 		} else {
 			dash = 2.0 * w;
 		}
-	} else if (style != 1u) {
+	} else if (style != STYLE_DOTTED) {
 		return vec4f(0.0);
 	}
 	if (w <= 0.0) {
@@ -280,35 +346,35 @@ fn dash_pattern(style: u32, w: f32, len: f32) -> vec4f {
 	if (n < 2.0) {
 		return vec4f(0.0);
 	}
-	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, select(0.0, 1.0, style == 1u && w > 3.0));
+	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, select(0.0, 1.0, style == STYLE_DOTTED && w > 3.0));
 }
 
 // Side i's premultiplied color at p, `depth` px in from its outer edge,
 // times its coverage (raster.side_paint).
 fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, k: f32, cov_out: f32, cov_in: f32, ws: vec4f) -> vec4f {
-	let style = (u32(f.stroke.x) >> (4u * i)) & 15u;
+	let style = (u32(f.stroke.x) >> (SIDE_STYLE_BITS * i)) & ((1u << SIDE_STYLE_BITS) - 1u);
 	let op = f.stroke.y;
 	let c = unpack4x8unorm(f.params[i]);
 	let w = ws[i];
 	let ring = max(cov_out - cov_in, 0.0);
 	let top_left = i == 0u || i == 3u;
-	if (style == 6u || style == 7u) {
+	if (style == STYLE_INSET || style == STYLE_OUTSET) {
 		let b = bevel(c);
-		return premul(select(b[1], b[0], top_left == (style == 6u)), op) * ring;
+		return premul(select(b[1], b[0], top_left == (style == STYLE_INSET)), op) * ring;
 	}
-	if (style == 3u && w >= 3.0) {
+	if (style == STYLE_DOUBLE && w >= 3.0) {
 		let thirds = floor(ws / 3.0 + 0.5);
 		let c1 = min(inset_coverage(f.rect, f.radii, thirds, p, k), cov_out);
 		let c2 = min(inset_coverage(f.rect, f.radii, ws - thirds, p, k), cov_out);
 		return premul(c, op) * (cov_out - c1 + max(c2 - cov_in, 0.0));
 	}
-	if (style == 4u || style == 5u) {
+	if (style == STYLE_GROOVE || style == STYLE_RIDGE) {
 		let b = bevel(c);
-		let outer_dark = top_left == (style == 4u);
+		let outer_dark = top_left == (style == STYLE_GROOVE);
 		let m = clamp(inset_coverage(f.rect, f.radii, ws * 0.5, p, k), cov_in, cov_out);
 		return premul(select(b[1], b[0], outer_dark), op) * (cov_out - m) + premul(select(b[0], b[1], outer_dark), op) * (m - cov_in);
 	}
-	if (style == 1u || style == 2u) {
+	if (style == STYLE_DOTTED || style == STYLE_DASHED) {
 		let r = f.rect;
 		let pt = dash_pattern(style, w, select(r.w, r.z, i % 2u == 0u));
 		if (pt.z > 0.0) {
@@ -398,30 +464,30 @@ fn hard_light(cb: f32, cs: f32) -> f32 {
 }
 
 fn blend_channel(m: u32, cb: f32, cs: f32) -> f32 {
-	if (m == 1u) { return cb * cs; }
-	if (m == 2u) { return cb + cs - cb * cs; }
-	if (m == 3u) { return hard_light(cs, cb); }
-	if (m == 4u) { return min(cb, cs); }
-	if (m == 5u) { return max(cb, cs); }
-	if (m == 6u) {
+	if (m == BLEND_MULTIPLY) { return cb * cs; }
+	if (m == BLEND_SCREEN) { return cb + cs - cb * cs; }
+	if (m == BLEND_OVERLAY) { return hard_light(cs, cb); }
+	if (m == BLEND_DARKEN) { return min(cb, cs); }
+	if (m == BLEND_LIGHTEN) { return max(cb, cs); }
+	if (m == BLEND_COLOR_DODGE) {
 		if (cb <= 0.0) { return 0.0; }
 		if (cs >= 1.0) { return 1.0; }
 		return min(1.0, cb / (1.0 - cs));
 	}
-	if (m == 7u) {
+	if (m == BLEND_COLOR_BURN) {
 		if (cb >= 1.0) { return 1.0; }
 		if (cs <= 0.0) { return 0.0; }
 		return 1.0 - min(1.0, (1.0 - cb) / cs);
 	}
-	if (m == 8u) { return hard_light(cb, cs); }
-	if (m == 9u) {
+	if (m == BLEND_HARD_LIGHT) { return hard_light(cb, cs); }
+	if (m == BLEND_SOFT_LIGHT) {
 		if (cs <= 0.5) { return cb - (1.0 - 2.0 * cs) * cb * (1.0 - cb); }
 		var d = sqrt(cb);
 		if (cb <= 0.25) { d = ((16.0 * cb - 12.0) * cb + 4.0) * cb; }
 		return cb + (2.0 * cs - 1.0) * (d - cb);
 	}
-	if (m == 10u) { return abs(cb - cs); }
-	if (m == 11u) { return cb + cs - 2.0 * cb * cs; }
+	if (m == BLEND_DIFFERENCE) { return abs(cb - cs); }
+	if (m == BLEND_EXCLUSION) { return cb + cs - 2.0 * cb * cs; }
 	return cs;
 }
 
@@ -451,26 +517,26 @@ fn set_sat(c: vec3f, s: f32) -> vec3f {
 }
 
 fn blend_rgb(m: u32, cb: vec3f, cs: vec3f) -> vec3f {
-	if (m == 12u) { return set_lum(set_sat(cs, sat(cb)), lum(cb)); }
-	if (m == 13u) { return set_lum(set_sat(cb, sat(cs)), lum(cb)); }
-	if (m == 14u) { return set_lum(cs, lum(cb)); }
-	if (m == 15u) { return set_lum(cb, lum(cs)); }
+	if (m == BLEND_HUE) { return set_lum(set_sat(cs, sat(cb)), lum(cb)); }
+	if (m == BLEND_SATURATION) { return set_lum(set_sat(cb, sat(cs)), lum(cb)); }
+	if (m == BLEND_COLOR) { return set_lum(cs, lum(cb)); }
+	if (m == BLEND_LUMINOSITY) { return set_lum(cb, lum(cs)); }
 	return vec3f(blend_channel(m, cb.r, cs.r), blend_channel(m, cb.g, cs.g), blend_channel(m, cb.b, cs.b));
 }
 
 // Source s over backdrop b (premultiplied) with blend mode m (not normal).
 fn blend_pixel(m: u32, s: vec4f, b: vec4f) -> vec4f {
 	// mask-composite: subtract (source-out), intersect (source-in), exclude (xor).
-	if (m == 17u) {
+	if (m == BLEND_MASK_SUBTRACT) {
 		return s * (1.0 - b.a);
 	}
-	if (m == 18u) {
+	if (m == BLEND_MASK_INTERSECT) {
 		return s * b.a;
 	}
-	if (m == 19u) {
+	if (m == BLEND_MASK_EXCLUDE) {
 		return s * (1.0 - b.a) + b * (1.0 - s.a);
 	}
-	if (m == 16u) {
+	if (m == BLEND_PLUS_LIGHTER) {
 		return min(s + b, vec4f(1.0));
 	}
 	if (s.a <= 0.0) {
@@ -538,7 +604,7 @@ fn filter_src(q: vec2i, o: vec2i, box: vec4f, mirror_edges: bool) -> vec4f {
 // its four bytes in an RGBA8 texel of the image atlas, 512 texels (gpu.odin's
 // POLYGON_ROW) to a row starting at `origin`.
 fn edge_float(origin: vec2i, i: i32) -> f32 {
-	let c = vec4u(round(textureLoad(images, origin + vec2i(i % 512, i / 512), 0) * 255.0));
+	let c = vec4u(round(textureLoad(images, origin + vec2i(i % POLYGON_ROW, i / POLYGON_ROW), 0) * 255.0));
 	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
@@ -580,11 +646,11 @@ fn shaped_mask(f: Out, p: vec2f) -> f32 {
 	return coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, bitcast<f32>(f.info.w));
 }
 
-// A glyph (kind 1) at window px p, local point lp: its color times its
+// A glyph (KIND_GLYPH) at window px p, local point lp: its color times its
 // mask's texel (bilinear between texel centers when transformed).
 fn glyph_paint(f: Out, p: vec2f, lp: vec2f) -> vec4f {
 	var a: f32;
-	if ((f.info.x & 256u) == 0u) {
+	if ((f.info.x & KIND_MOVED) == 0u) {
 		let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
 		a = textureLoad(atlas, texel, 0).r;
 	} else {
@@ -600,21 +666,21 @@ fn glyph_paint(f: Out, p: vec2f, lp: vec2f) -> vec4f {
 	return f.fill * a;
 }
 
-// An image (kind 2) at local point lp: inner = mask box (radii),
-// inner_radii = destination rect (one tile on axes repeated by has_border
-// bits 1, 2), stroke = atlas x, y and image size. Bilinear between pixel
+// An image (KIND_IMAGE) at local point lp: inner = mask box (radii),
+// inner_radii = destination rect (one tile on axes repeated by has_border's
+// REPEAT_X, REPEAT_Y), stroke = atlas x, y and image size. Bilinear between pixel
 // centers, clamped to the image's own texels (like raster.draw_image).
 fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
 	var db = bitcast<vec4f>(f.inner_radii);
 	let dest = db;
 	var q = lp - dest.xy;
 	let e = tile_reach(k);
-	if ((f.info.y & 1u) != 0u) {
+	if ((f.info.y & REPEAT_X) != 0u) {
 		db.x = f.inner.x - e;
 		db.z = f.inner.z + 2.0 * e;
 		q.x = q.x - floor(q.x / dest.z) * dest.z;
 	}
-	if ((f.info.y & 2u) != 0u) {
+	if ((f.info.y & REPEAT_Y) != 0u) {
 		db.y = f.inner.y - e;
 		db.w = f.inner.w + 2.0 * e;
 		q.y = q.y - floor(q.y / dest.w) * dest.w;
@@ -634,7 +700,7 @@ fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
 fn box_cover(f: Out, lp: vec2f, k: f32) -> vec2f {
 	let cov_out = coverage(f.rect, f.radii, lp, k);
 	var cov_in = cov_out;
-	if (f.info.y == 1u) {
+	if (f.info.y == BOX_BORDER) {
 		cov_in = 0.0;
 		if (f.inner.z > 0.0 && f.inner.w > 0.0) {
 			cov_in = min(coverage(f.inner, f.inner_radii, lp, k), cov_out);
@@ -649,10 +715,10 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
 	}
-	let kind = f.info.x & 255u;
+	let kind = f.info.x & (KIND_MOVED - 1u);
 	let hb = f.info.y;
 	let clip_k = bitcast<f32>(f.info.w);
-	if (kind == 8u) {
+	if (kind == KIND_LAYER) {
 		// A group's texture at this pixel (its corner at radii.xy), at fill.x
 		// opacity; a blend mode (has_border) mixes it with the backdrop copy
 		// (its corner at radii.zw) and writes the result.
@@ -664,24 +730,24 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
 			s *= coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, clip_k);
 		}
-		if (hb == 0u) {
+		if (hb == BLEND_NORMAL) {
 			return s;
 		}
 		return blend_pixel(hb, s, load_backdrop(t, vec2i(f.radii.zw)));
 	}
-	if (kind == 9u) {
-		// A filter pass (gpu.odin Filter_Pass in has_border's low byte; bit 8:
-		// mirror at the box in params): a color matrix (rows in fill, stroke,
+	if (kind == KIND_FILTER) {
+		// A filter pass (gpu.odin Filter_Pass in has_border below
+		// FILTER_MIRROR: mirror at the box in params): a color matrix (rows in fill, stroke,
 		// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
 		// along x or y (of the alpha moved by stroke.yz for a shadow, then
 		// colored fill), or the image over its shadow.
 		let t = vec2i(floor(p));
 		let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
 		let ao = vec2i(f.radii.zw);
-		let which = hb & 255u;
+		let which = hb & (FILTER_MIRROR - 1u);
 		let box = bitcast<vec4f>(f.params);
-		let clamp_edges = (hb & 256u) != 0u;
-		if (which == 0u) {
+		let clamp_edges = (hb & FILTER_MIRROR) != 0u;
+		if (which == FILTER_COLOR) {
 			let c = filter_src(t, so, box, clamp_edges);
 			if (c.a <= 0.0) {
 				return vec4f(0.0);
@@ -691,26 +757,26 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let a = c.a * bitcast<vec4f>(f.inner_radii).x;
 			return vec4f(rgb * a, a);
 		}
-		if (which == 6u) {
+		if (which == FILTER_LUMINANCE) {
 			// luminanceToAlpha (mask-mode: luminance), premultiplied.
 			let c = filter_src(t, so, box, clamp_edges);
 			return vec4f(dot(c.rgb, vec3f(0.2125, 0.7154, 0.0721)));
 		}
-		if (which == 7u) {
+		if (which == FILTER_MASK) {
 			// The image times the mask's alpha (binding 1).
 			return load_layer(t, so) * load_backdrop(t, ao).a;
 		}
-		if (which == 5u) {
+		if (which == FILTER_OVER) {
 			let s = load_layer(t, so);
 			return s + load_backdrop(t, ao) * (1.0 - s.a);
 		}
 		let sigma = f.stroke.x;
 		var dir = vec2i(0, 1);
-		if (which == 1u || which == 3u) {
+		if (which == FILTER_BLUR_X || which == FILTER_SHADOW_X) {
 			dir = vec2i(1, 0);
 		}
 		var shift = vec2i(0);
-		if (which == 3u) {
+		if (which == FILTER_SHADOW_X) {
 			shift = vec2i(f.stroke.yz);
 		}
 		var acc = vec4f(0.0);
@@ -754,26 +820,26 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			}
 			acc /= sum;
 		}
-		if (which == 3u) {
+		if (which == FILTER_SHADOW_X) {
 			return vec4f(0.0, 0.0, 0.0, acc.a);
 		}
-		if (which == 4u) {
+		if (which == FILTER_SHADOW_Y) {
 			return f.fill * acc.a;
 		}
 		return acc;
 	}
 	let mask = shaped_mask(f, p);
 	let m = mat2x2f(f.inv.xy, f.inv.zw);
-	let moved = (f.info.x & 256u) != 0u;
+	let moved = (f.info.x & KIND_MOVED) != 0u;
 	let lp = m * p + f.inv_t.xy;
 	let k = bitcast<f32>(f.info.z);
-	if (kind == 11u) {
+	if (kind == KIND_POLYGON) {
 		// A polygon: its edges are float bits in the image atlas, one float
-		// per texel from stroke.xy over rows of 512, relative to its origin stroke.zw (so a
-		// scrolled shape keeps its atlas entry); has_border = count << 1 |
-		// even-odd. As raster.polygon_coverage: winding, then a ramp by edge
-		// distance.
-		let n = i32(hb >> 1u);
+		// per texel from stroke.xy over rows of POLYGON_ROW, relative to its origin stroke.zw (so a
+		// scrolled shape keeps its atlas entry); has_border = count <<
+		// POLYGON_COUNT_SHIFT | POLYGON_EVENODD. As raster.polygon_coverage:
+		// winding, then a ramp by edge distance.
+		let n = i32(hb >> POLYGON_COUNT_SHIFT);
 		let origin = vec2i(f.stroke.xy);
 		let q = lp - f.stroke.zw;
 		var winding = 0;
@@ -798,7 +864,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			}
 		}
 		var inside = winding != 0;
-		if ((hb & 1u) != 0u) {
+		if ((hb & POLYGON_EVENODD) != 0u) {
 			inside = (winding & 1) != 0;
 		}
 		var kk = k;
@@ -812,44 +878,44 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return f.fill * cov * mask;
 	}
-	if (kind == 10u) {
+	if (kind == KIND_MIX) {
 		// backdrop-filter: the filtered backdrop (its corner at
 		// inner_radii.xy) inside the rounded box `inner`, drawn first into the
 		// box's (clear) group.
 		let t = vec2i(floor(p));
 		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, k) * mask;
 	}
-	if (kind == 1u) {
+	if (kind == KIND_GLYPH) {
 		return glyph_paint(f, p, lp) * mask;
 	}
-	if (kind == 2u) {
+	if (kind == KIND_IMAGE) {
 		return image_paint(f, lp, k) * mask;
 	}
-	if (kind >= 4u && kind <= 6u) {
+	if (kind >= KIND_LINEAR && kind <= KIND_CONIC) {
 		// Gradient (see raster.fill_gradient): rect/radii = painting area,
 		// inner = geometry, inner_radii = tile, fill.x = opacity, params =
 		// where its stops are in the data and how many, the first stop's
-		// position and the stops' span; has_border bits: repeat x, repeat y,
-		// repeating.
+		// position and the stops' span; has_border bits: REPEAT_X, REPEAT_Y,
+		// REPEATING.
 		let tile = bitcast<vec4f>(f.inner_radii);
 		var tb = tile;
 		var q = lp - tile.xy;
 		let e = tile_reach(k);
-		if ((hb & 1u) != 0u) {
+		if ((hb & REPEAT_X) != 0u) {
 			tb.x = f.rect.x - e;
 			tb.z = f.rect.z + 2.0 * e;
 			q.x = q.x - floor(q.x / tile.z) * tile.z;
 		}
-		if ((hb & 2u) != 0u) {
+		if ((hb & REPEAT_Y) != 0u) {
 			tb.y = f.rect.y - e;
 			tb.w = f.rect.w + 2.0 * e;
 			q.y = q.y - floor(q.y / tile.w) * tile.w;
 		}
 		let d = q - f.inner.xy;
 		var t: f32;
-		if (kind == 4u) {
+		if (kind == KIND_LINEAR) {
 			t = d.x * f.inner.z + d.y * f.inner.w + 0.5;
-		} else if (kind == 5u) {
+		} else if (kind == KIND_RADIAL) {
 			t = length(d * f.inner.zw);
 		} else {
 			// At the center there is no angle: the start's (raster.gradient_t).
@@ -859,7 +925,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			}
 			t = turn - floor(turn);
 		}
-		if ((hb & 4u) != 0u) {
+		if ((hb & REPEATING) != 0u) {
 			let first = bitcast<f32>(f.params.z);
 			let period = bitcast<f32>(f.params.w);
 			t = first + (t - first) - floor((t - first) / period) * period;
@@ -867,13 +933,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4u(0u), lp, k);
 		return gradient_color(f.params.x, f.params.y, t) * f.fill.x * cov * mask;
 	}
-	if (kind == 3u) {
+	if (kind == KIND_SHADOW) {
 		// Shadow: inner = the shape (radii), inner_radii = the box's bits (its
 		// radii in params), stroke.x = sigma; outer shadows are cut out under
 		// the box, inset ones fill it.
 		var a = blurred_box(f.inner, f.radii, f.stroke.x, lp, k);
 		let in_box = coverage(bitcast<vec4f>(f.inner_radii), f.params, lp, k);
-		if (hb == 1u) {
+		if (hb == SHADOW_INSET) {
 			a = (1.0 - a) * in_box;
 		} else {
 			a = a * (1.0 - in_box);
@@ -881,13 +947,13 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		return f.fill * a * mask;
 	}
 	let c = box_cover(f, lp, k);
-	if (kind == 7u) {
+	if (kind == KIND_BORDER) {
 		return (f.fill * c.y + border_at(f, lp, k, c.x, c.y)) * mask;
 	}
 	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
 }
 
-// The common primitives alone (kinds 0, 1 and 2: boxes with a uniform
+// The common primitives alone (KIND_BOX, KIND_GLYPH, KIND_IMAGE: boxes with a uniform
 // border, glyphs, images), for draws that hold nothing else (gpu.odin
 // Gpu_Op.simple): what fs_main does for them, in a smaller shader.
 @fragment
@@ -896,14 +962,14 @@ fn fs_simple(f: Out) -> @location(0) vec4f {
 	if (p.x < f.clip.x || p.y < f.clip.y || p.x >= f.clip.z || p.y >= f.clip.w) {
 		discard;
 	}
-	let kind = f.info.x & 255u;
+	let kind = f.info.x & (KIND_MOVED - 1u);
 	let mask = shaped_mask(f, p);
 	let lp = mat2x2f(f.inv.xy, f.inv.zw) * p + f.inv_t.xy;
 	let k = bitcast<f32>(f.info.z);
-	if (kind == 1u) {
+	if (kind == KIND_GLYPH) {
 		return glyph_paint(f, p, lp) * mask;
 	}
-	if (kind == 2u) {
+	if (kind == KIND_IMAGE) {
 		return image_paint(f, lp, k) * mask;
 	}
 	let c = box_cover(f, lp, k);
