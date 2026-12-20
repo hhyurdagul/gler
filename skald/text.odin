@@ -66,7 +66,7 @@ Font_Face :: struct {
 	sbix:      Sbix, // 'sbix' bitmaps (font_sbix.odin)
 	colors:    bit_set[Color_Source], // the color glyph sources the face has
 	data:      []byte, // owned when `owned` is set
-	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table (shaper_font_data); heap-allocated
+	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table or the font is a collection's with shared tables (shaper_font_data); heap-allocated
 	owned:     bool,
 	weight:    u16,
 	stretch:   f32, // percent (font-stretch); 100 = normal

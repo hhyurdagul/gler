@@ -552,18 +552,30 @@ face_h_advance :: proc(face: ^Font_Face, g: int) -> f32 {
 // that is not there makes it write past its buffers (found by `make fuzz`).
 // Likewise 'fvar' with more axes than it normalizes (SHAPER_MAX_AXES), and
 // 'avar' unless it maps as many axes as the 'fvar' it reads: it walks one
-// 'avar' segment map per 'fvar' axis. A copy is allocated with `allocator`;
-// `copied` says so.
+// 'avar' segment map per 'fvar' axis.
+// A font of a collection (`index`, its directory at `start`) one of whose
+// tables the shaper reads lies before the end of its table directory (a
+// table it shares with an earlier font, as collection writers lay them out)
+// is given to the shaper as a font of its own, made of those tables:
+// kb_text_shape drops every table it finds before the font's directory, and
+// shaped such a font without its 'cmap' or 'hmtx' (each glyph the missing
+// one, half an em wide). A copy is allocated with `allocator`; `copied`
+// says so; `font_index` is the font's index in `font`.
 @(private)
-shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocator) -> (font: []byte, copied: bool) {
-	count, ok := sfnt_u16(data, start + 4)
-	if !ok do return data, false
+shaper_font_data :: proc(data: []byte, start, index: int, allocator := context.allocator) -> (font: []byte, font_index: int, copied: bool) {
+	font, font_index = data, index
+	at := start
+	if own, made := shaper_standalone_font(data, start, allocator); made {
+		font, font_index, copied, at = own, 0, true, 0
+	}
+	count, ok := sfnt_u16(font, at + 4)
+	if !ok do return
 	axes := -1 // of the 'fvar' the shaper reads; -1: none
-	if fvar, has_fvar := sfnt_table(data, start, "fvar"); has_fvar {
+	if fvar, has_fvar := sfnt_table(font, at, "fvar"); has_fvar {
 		if n, n_ok := sfnt_u16(fvar, 8); n_ok && n <= SHAPER_MAX_AXES do axes = n
 	}
 	for k in 0 ..< count {
-		rec, in_file := sfnt_slice(data, start + 12 + 16 * k, 16)
+		rec, in_file := sfnt_slice(font, at + 12 + 16 * k, 16)
 		if !in_file do break
 		tag := string(rec[:4])
 		switch tag {
@@ -571,10 +583,10 @@ shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocato
 		case:
 			continue
 		}
-		at, at_ok := sfnt_offset(rec, 8)
+		offset, offset_ok := sfnt_offset(rec, 8)
 		size, size_ok := sfnt_offset(rec, 12)
-		table, table_ok := sfnt_slice(data, at, size)
-		good := at_ok && size_ok && table_ok
+		table, table_ok := sfnt_slice(font, offset, size)
+		good := offset_ok && size_ok && table_ok
 		switch tag {
 		case "GSUB", "GPOS": good &&= sfnt_layout_ok(table)
 		case "GDEF":         good &&= sfnt_gdef_ok(table)
@@ -589,10 +601,62 @@ shaper_font_data :: proc(data: []byte, start: int, allocator := context.allocato
 			copy(font, data)
 			copied = true
 		}
-		copy(font[start + 12 + 16 * k:][:4], "xxxx") // no table the shaper knows
+		copy(font[at + 12 + 16 * k:][:4], "xxxx") // no table the shaper knows
 	}
-	if !copied do font = data
 	return
+}
+
+// The tables kb_text_shape reads (kbts_LoadFont).
+@(private)
+SHAPER_TABLES := [?]string{"head", "cmap", "GDEF", "GSUB", "GPOS", "hhea", "vhea", "hmtx", "vmtx", "maxp", "OS/2", "name", "fvar", "avar", "MVAR", "HVAR", "VVAR"}
+
+// When a table the shaper reads of the font whose directory is at `start`
+// lies before that directory's end (only in a collection), a single font
+// of those tables, each after its directory (allocated with `allocator`).
+@(private)
+shaper_standalone_font :: proc(data: []byte, start: int, allocator := context.allocator) -> (font: []byte, made: bool) {
+	count, ok := sfnt_u16(data, start + 4)
+	if !ok || start == 0 do return // a single font's tables all follow its directory
+	dir_end := start + 12 + 16 * count
+	Kept :: struct {
+		tag:   string,
+		table: []byte,
+	}
+	kept := make([dynamic]Kept, context.temp_allocator)
+	before := false
+	size := 0
+	for k in 0 ..< count {
+		rec, in_file := sfnt_slice(data, start + 12 + 16 * k, 16)
+		if !in_file do return
+		tag := string(rec[:4])
+		shaper_reads := false
+		for t in SHAPER_TABLES do if t == tag do shaper_reads = true
+		if !shaper_reads do continue
+		offset, offset_ok := sfnt_offset(rec, 8)
+		length, length_ok := sfnt_offset(rec, 12)
+		table, table_ok := sfnt_slice(data, offset, length)
+		if !offset_ok || !length_ok || !table_ok do continue // the shaper drops it too
+		if offset < dir_end do before = true
+		append(&kept, Kept{tag, table})
+		size += (length + 3) &~ 3
+	}
+	if !before do return
+	n := len(kept)
+	head := 12 + 16 * n
+	font = make([]byte, head + size, allocator)
+	copy(font[:4], data[start:][:4]) // its sfnt version
+	font[4], font[5] = u8(n >> 8), u8(n)
+	at := head
+	for t, k in kept {
+		rec := font[12 + 16 * k:][:16]
+		copy(rec[:4], t.tag)
+		rec[8], rec[9], rec[10], rec[11] = u8(at >> 24), u8(at >> 16), u8(at >> 8), u8(at)
+		l := len(t.table)
+		rec[12], rec[13], rec[14], rec[15] = u8(l >> 24), u8(l >> 16), u8(l >> 8), u8(l)
+		copy(font[at:], t.table)
+		at += (l + 3) &~ 3
+	}
+	return font, true
 }
 
 // The most variation axes kb_text_shape normalizes coordinates for

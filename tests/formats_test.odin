@@ -206,6 +206,45 @@ woff_decodes_to_the_original :: proc(t: ^testing.T) {
 	}
 }
 
+// Every font of a collection whose fonts share tables shapes as the font
+// it is, as fontTools wrote it (the twin's and the bold font's tables it
+// shares with the first lie before their own directories, which the shaper
+// once ignored: each glyph came out the missing one, half an em wide), and
+// as its WOFF2 decodes: the twin as the Regular subset, the bold one as
+// Inter Bold.
+@(test)
+collection_fonts_share_tables :: proc(t: ^testing.T) {
+	for file in ([2][]u8{#load(DATA + "collection.ttc"), #load(DATA + "collection.woff2")}) {
+		ui := new_ui()
+		defer sk.destroy(ui)
+		testing.expect(t, sk.add_font(ui, "Regular", #load(DATA + "inter.ttf")))
+		testing.expect(t, sk.add_font(ui, "Bold", #load("../assets/fonts/Inter-Bold.ttf"), 700))
+		testing.expect(t, sk.add_font(ui, "Skald Twin", file))
+		testing.expect(t, sk.add_font(ui, "Inter", file, 700))
+		sk.add_stylesheet(ui, "t.css", `
+#root { align-items: flex-start }
+text { font-size: 30px }
+#regular { font-family: Regular }
+#twin { font-family: "Skald Twin" }
+#bold { font-family: Bold; font-weight: 700 }
+#inter-bold { font-family: Inter; font-weight: 700 }
+`)
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+		sk.mount(ui, sk.col(id = "root", children = {
+			sk.text("Skald fi", id = "regular"),
+			sk.text("Skald fi", id = "twin"),
+			sk.text("Skald fi", id = "bold"),
+			sk.text("Skald fi", id = "inter-bold"),
+		}))
+		sk.update(ui)
+		for pair in ([2][2]string{{"twin", "regular"}, {"inter-bold", "bold"}}) {
+			got, want := sk.rect(ui, sk.find(ui, pair[0])), sk.rect(ui, sk.find(ui, pair[1]))
+			testing.expectf(t, got.w == want.w && got.h == want.h, "%s: %v, as %s: %v", pair[0], got, pair[1], want)
+		}
+		testing.expect(t, sk.rect(ui, sk.find(ui, "bold")).w > sk.rect(ui, sk.find(ui, "regular")).w)
+	}
+}
+
 // Brotli streams (with static dictionary words, small and large windows)
 // decompress to their text.
 @(test)

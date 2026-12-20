@@ -1464,7 +1464,16 @@ start of text was to force was dropped, so text whose direction is the
 paragraph's got no direction break and its run the shaper's default, left
 to right but for Arabic and Hebrew (a piece of neutrals alone, or Thaana,
 in a right-to-left paragraph came out left to right, brackets unmirrored;
-the prebuilt library still does). The web build compiles the same patched header (`make web`). kb_text_shape takes time quadratic in the
+the prebuilt library still does). The web build compiles the same patched header (`make web`).
+kb_text_shape drops any table of a font that lies before the end of that
+font's table directory, which a collection that shares tables between
+its fonts does for every font after the first when each font's directory
+precedes its own tables (fontTools writes collections so): such a font is
+handed to it as a font of its own made of the tables it reads (layout,
+metrics, 'cmap'; `shaper_font_data`), else it shaped without 'cmap' or
+'hmtx' and each glyph came out the missing one, half an em wide.
+Collections whose directories all come first (Noto CJK's) are handed as
+they are. kb_text_shape takes time quadratic in the
 length of a run (an insertion sort in its lookups), so a run over 1 KB, in
 either direction, is shaped in pieces cut after a space (`shape_split.odin`),
 or where none gives one (text without spaces: CJK, an identifier) before any
