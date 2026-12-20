@@ -82,20 +82,22 @@ test:
 
 # Random stylesheets and commands files against a UI with every widget, and
 # mutated font, image and SVG files, 22 workers for FUZZ_SECONDS each
-# (tests/fuzz). A crash leaves its input in
-# $$TMPDIR/skald-fuzz/; replay it with `make fuzz-repro FUZZ_REPRO=FILE`.
+# (tests/fuzz). A crash leaves its input in FUZZ_DIR (build/fuzz/, which
+# outlives the dev shell and its TMPDIR); replay it with
+# `make fuzz-repro FUZZ_REPRO=FILE`.
 FUZZ_SECONDS ?= 30
 FUZZ_SEED    ?= 1
+FUZZ_DIR     ?= $(CURDIR)/$(BUILD)/fuzz
 fuzz:
-	$(ODIN) test tests/fuzz $(TEST_FLAGS) -o:speed -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
+	FUZZ_DIR=$(FUZZ_DIR) $(ODIN) test tests/fuzz $(TEST_FLAGS) -o:speed -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
 
 # The same under AddressSanitizer: a write past a buffer (C code included)
 # stops at the write, not at a heap check much later.
 fuzz-asan:
-	$(ODIN) test tests/fuzz $(VET) -define:ODIN_TEST_FANCY=false -define:SKALD_HOT_RELOAD=true -sanitize:address -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
+	FUZZ_DIR=$(FUZZ_DIR) $(ODIN) test tests/fuzz $(VET) -define:ODIN_TEST_FANCY=false -define:SKALD_HOT_RELOAD=true -sanitize:address -define:FUZZ_SECONDS=$(FUZZ_SECONDS) -define:FUZZ_SEED=$(FUZZ_SEED)
 
 fuzz-repro:
-	FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
+	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
 
 counter:
 	@mkdir -p $(BUILD)

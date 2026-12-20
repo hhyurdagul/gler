@@ -4,8 +4,8 @@
 // CPU renders, snapshots); the font workers mutate Inter and WOFF and
 // WOFF2 files, or the fonts FUZZ_FONTS lists; the image workers PNG, WebP
 // and JPEG files; the SVG workers the SVG fixtures of tests/data/svg. A
-// crash or hang leaves the input that caused it in
-// $TMPDIR/skald-fuzz/; replay one with
+// crash or hang leaves the input that caused it in $FUZZ_DIR (the
+// Makefile's: build/fuzz/), else $TMPDIR/skald-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
 package skald_fuzz
@@ -295,15 +295,19 @@ exercise :: proc(css: string, rich: bool, gpu := false) {
 	if gpu do gpu_frames(ui)
 }
 
-// $TMPDIR/skald-fuzz: the workers' current directory, so commands that write
-// files at relative paths (`record FILE`, `screenshot NAME` past --out) write
-// there and never into the checkout. Every worker enters it (the same
-// directory, so the process-wide change is harmless).
+// $FUZZ_DIR (the Makefile sets build/fuzz, which outlives the dev shell's
+// own TMPDIR), else $TMPDIR/skald-fuzz: the workers' current directory, so
+// commands that write files at relative paths (`record FILE`, `screenshot
+// NAME` past --out) write there and never among the sources. Every worker
+// enters it (the same directory, so the process-wide change is harmless).
 work_dir :: proc() -> string {
-	dir := os.get_env("TMPDIR", context.temp_allocator)
-	if dir == "" do dir = "/tmp"
-	dir = fmt.tprintf("%s/skald-fuzz", strings.trim_right(dir, "/"))
-	_ = os.make_directory(dir)
+	dir := os.get_env("FUZZ_DIR", context.temp_allocator)
+	if dir == "" {
+		tmp := os.get_env("TMPDIR", context.temp_allocator)
+		if tmp == "" do tmp = "/tmp"
+		dir = fmt.tprintf("%s/skald-fuzz", strings.trim_right(tmp, "/"))
+	}
+	_ = os.make_directory_all(dir)
 	return dir
 }
 

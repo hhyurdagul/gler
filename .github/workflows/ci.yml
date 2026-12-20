@@ -43,3 +43,12 @@ jobs:
       # CFF2 and a gvar variable font and a CBDT emoji font (from nixpkgs).
       - name: fuzz
         run: nix develop .#ci -c tools/ci_step.sh fuzz make fuzz FUZZ_SECONDS=20
+      # The input a crashing or hanging fuzz worker was on (build/fuzz/), to
+      # replay with `make fuzz-repro FUZZ_REPRO=FILE`.
+      - name: fuzz inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-inputs
+          path: build/fuzz/
+          if-no-files-found: ignore
