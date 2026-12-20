@@ -28,9 +28,14 @@ On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
 the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
 so (on 6 cores). It keeps only what Skald uses: WGSL shaders in, the Vulkan
 backend and the OpenGL ES fallback; it is link-time optimized for size,
-aborts on a panic, and creates devices with wgpu's `MemoryUsage` memory hint
-(GPU memory taken in blocks from 8 MiB rather than 128 MiB; the C API has no
-field for it, so the flake patches the one line); a device lost at a submit,
+aborts on a panic, and creates devices with wgpu's `Manual` memory hint
+(GPU memory taken in blocks that start at 256 KiB, double with each block of
+a memory type and stop at 64 MiB, rather than starting at 128 MiB; the C API
+has no field for the hint, so the flake patches the one line, and the 4 MiB
+floor of block sizes in wgpu-hal and gpu-allocator, and keeps empty blocks
+of up to 2 MiB, where freeing them made every frame of a large tree allocate
+and free its upload's memory: a 1920x34 window holds 2-18 MiB less GPU
+memory, a usual one 6 MiB less); a device lost at a submit,
 a poll or a surface texture is reported instead of aborting (patched too;
 the shell exports `SKALD_WGPU_REPORTS_LOSS=1`, which lets the test of that
 case run); its GL backend binds textures itself where the GLSL version
@@ -112,7 +117,7 @@ stylesheet hot reload (`build/release/`).
 |---|---|
 |`make check`|Reject `core:slice` sorts in `skald/` (each element type instantiates its own ~40 KB sort; use `sort_by`/`sort_by_ctx` from `skald/sort.odin`), then type-check every package with `-vet -strict-style` (the core, the examples, `tests`, `tests/fuzz`, `tools/scale`, `tools/doc`), the core also for `windows_amd64`, the core, the examples and `tests` also for `darwin_arm64` (`make check-darwin` alone: against a copy of Odin's root made of links, with an empty stand-in for wgpu-native's macOS library when the root has none, since a check links nothing), the core and every example also for `js_wasm32`, and `examples/counter` (the core also for `js_wasm32`) with `-define:SKALD_TOOLING=false` (no way to drive the app: `docs/DRIVING.md`, "Building without tooling") |
 | `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
-| `make fuzz` | Random stylesheets and commands files against a UI holding every widget, and mutated font and image files, 20 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; the font workers mutate Inter, or the fonts `FUZZ_FONTS` lists (`FUZZ_FONTS=a.otf:b.ttc:c.ttf`: CFF, CFF2, gvar and CBDT fonts reach parsers Inter does not); a crash leaves its input in `$TMPDIR/skald-fuzz/` (the dev shell's `TMPDIR` goes with the shell: set one, `TMPDIR=/tmp/x make fuzz`), replay it with `make fuzz-repro FUZZ_REPRO=FILE`; `make fuzz-asan` runs them under AddressSanitizer |
+| `make fuzz` | Random stylesheets and commands files against a UI holding every widget, and mutated font and image files, 20 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; the font workers mutate Inter, or the fonts `FUZZ_FONTS` lists (`FUZZ_FONTS=a.otf:b.ttc:c.ttf`: CFF, CFF2, gvar and CBDT fonts reach parsers Inter does not); the `ci` shell sets it to Inter, a CFF font (Source Code Pro), CFF2 and gvar variable fonts (Source Sans 3 VF, OpenType and TrueType) and a CBDT emoji font (Noto Color Emoji), all from nixpkgs; a crash leaves its input in `$TMPDIR/skald-fuzz/` (the dev shell's `TMPDIR` goes with the shell: set one, `TMPDIR=/tmp/x make fuzz`), replay it with `make fuzz-repro FUZZ_REPRO=FILE`; `make fuzz-asan` runs them under AddressSanitizer |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio, and in a browser through Web Audio) |
 | `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections dropped and symbols and debug info stripped, in `build/release/` |
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |

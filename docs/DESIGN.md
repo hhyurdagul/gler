@@ -1946,18 +1946,29 @@ size. Outlines are border-only rects painted after the node's children.
 - wgpu-native: on Linux the flake builds it from source with only what Skald
   uses (WGSL shaders in; Vulkan, and OpenGL ES for the fallback above; no
   SPIR-V or GLSL input, no other backends), link-time optimized at
-  opt-level "z", aborting on a panic, and with wgpu's `MemoryUsage` memory
-  hint patched in (the C API cannot pass one; it reaches a device requested
-  with a descriptor, as Skald's are, not one requested with none): the
-  Vulkan allocator takes GPU memory in blocks from 8 MiB instead of 128 MiB
-  (4 instead of 64 for memory the CPU can map, which is all of it on an
-  integrated GPU; on an Intel GPU 53 MiB less for an offscreen `render_gpu`
-  session, 4 MiB less for a window, where the driver's own pools and the
-  swapchain are most of the 170 MiB). As the driver reports it (Intel, Mesa;
+  opt-level "z", aborting on a panic, and with wgpu's `Manual` memory hint
+  patched in (the C API cannot pass one; it reaches a device requested with
+  a descriptor, as Skald's are, not one requested with none): the Vulkan
+  allocator takes GPU memory in blocks that start at 256 KiB and double with
+  each block of a memory type, up to 64 MiB (half that, from 128 KiB, for
+  memory the CPU can map, which is all of it on an integrated GPU), instead
+  of from 128 MiB. wgpu-hal and gpu-allocator clamp block sizes to 4 MiB and
+  up: the flake patches both. Two more patches keep a frame's upload from
+  allocating: a request larger than the current block size gets a general
+  block of the next power of two (up to the maximum) instead of one of its
+  own, and an empty block of up to 2 MiB is kept; with a block per frame
+  freed again, a large tree's encoding stage cost 60% more. On an Intel GPU
+  (`memory.gpu_kib` of the music example, counter, tools/scale and tools/doc
+  as release apps in a window): 6 MiB less than with 8 MiB blocks at a
+  usual size (63.9 -> 57.7 MiB), and at 1920x34 px 2 to 18 MiB less (counter
+  57.6 -> 47.3, music 65.8 -> 47.3, tools/scale 65.8 -> 51.4, tools/doc 57.6 ->
+  55.5), frame times unchanged. The driver's own pools and the swapchain
+  are most of a window's memory. As the driver reports it (Intel, Mesa;
   what `memory.gpu_kib` reads): a bare Vulkan device takes 24 MiB (the
   driver's state pools), a wgpu device 30 MiB, with Skald's pipelines 36
   MiB, and the music player drawing 1676×1804 px frames 60 MiB (the frame
-  texture 12 MiB of it; the swapchain not counted).
+  texture 12 MiB of it; the swapchain not counted; measured with 8 MiB
+  blocks).
   The prebuilt release (the route without Nix, and macOS) has every backend
   and shader language and keeps the 128 MiB blocks. The GL backend costs
   about 0.4 MB of the binary. The flake also patches its GL backend to bind

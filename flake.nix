@@ -40,10 +40,27 @@
           outputs = [ "out" ];
           # wgpu-native creates every device with wgpu's default memory hint,
           # Performance, whose Vulkan allocator takes memory in blocks
-          # starting at 128 MiB; MemoryUsage starts them at 8 MiB (measured
-          # on an Intel GPU: 53 MiB less for an offscreen session, 4 MiB less
-          # for a window). The C API has no field for the hint, so the line
-          # is patched (and the build fails if a new release changes it).
+          # starting at 128 MiB. The C API has no field for the hint, so the
+          # line is patched (and the build fails if a new release changes
+          # it) to Manual: device memory blocks start at 256 KiB and double
+          # with each block of a memory type, to 64 MiB (CPU-mappable memory,
+          # all of it on an integrated GPU, at half: the hint's rule). The
+          # allocator behind it, gpu-allocator, clamps block sizes to 4 MiB
+          # and up (so does wgpu-hal in front of it): both are patched to
+          # allow 256 KiB. Then a block cannot hold the upload of a frame
+          # of a large tree (tools/scale, 10,000 nodes), and the allocator
+          # gave such a request a block of its own and freed it after the
+          # frame: a vkAllocateMemory and a free per frame (its encoding
+          # stage 140 -> 225 us). Two more patches: a request larger than the block size
+          # gets a general block of the next power of two, up to the maximum
+          # (only above it a block of its own), and an empty block of up to
+          # 2 MiB is kept instead of freed (as the last block of a memory
+          # type always was). Measured on an Intel GPU (`memory.gpu_kib`):
+          # 1920x34 windows of counter and music 57.6 -> 47.3 and 65.8 ->
+          # 47.3 MiB, the 10,000-node tree's 65.8 -> 51.4, the others at
+          # their usual size 63.9 -> 57.7; frame times unchanged. (MemoryUsage,
+          # 8 MiB blocks with a 4 MiB first block for mappable memory, which
+          # this replaced, took 4 MiB less than Performance for a window.)
           # A device lost when the queue is submitted, polled or a surface
           # texture asked for panics (aborting the app) in wgpu-native: those
           # report instead (nothing submitted: index 0; a poll: false; the
@@ -61,7 +78,20 @@
             substituteInPlace Cargo.toml \
               --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
             substituteInPlace src/conv.rs \
-              --replace-fail 'memory_hints: Default::default(),' 'memory_hints: wgt::MemoryHints::MemoryUsage,'
+              --replace-fail 'memory_hints: Default::default(),' 'memory_hints: wgt::MemoryHints::Manual { suballocated_device_memory_block_size: 256 * 1024..64 * 1024 * 1024 },'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/wgpu-hal-29.0.3/src/lib.rs \
+              --replace-fail 'device_size.start.clamp(4 * MB, 256 * MB)' 'device_size.start.clamp(MB / 4, 256 * MB)' \
+              --replace-fail 'device_size.end.clamp(4 * MB, 256 * MB)' 'device_size.end.clamp(MB / 4, 256 * MB)' \
+              --replace-fail 'host_size.start.clamp(4 * MB, 256 * MB)' 'host_size.start.clamp(MB / 4, 256 * MB)' \
+              --replace-fail 'host_size.end.clamp(4 * MB, 256 * MB)' 'host_size.end.clamp(MB / 4, 256 * MB)'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/gpu-allocator-0.28.0/src/lib.rs \
+              --replace-fail 'size.clamp(4 * MB, 256 * MB)' 'size.clamp(MB / 4, 256 * MB)' \
+              --replace-fail 'if size % (4 * MB) == 0' 'if size % (MB / 4) == 0' \
+              --replace-fail 'size / (4 * MB) + 1' 'size / (MB / 4) + 1' \
+              --replace-fail 'val * 4 * MB' 'val * (MB / 4)'
+            substituteInPlace "$cargoDepsCopy"/source-registry-0/gpu-allocator-0.28.0/src/vulkan/mod.rs \
+              --replace-fail 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks);' 'let memblock_size = allocation_sizes.get_memblock_size(is_host, self.active_general_blocks).max(desc.requirements.size.next_power_of_two()).min(if is_host { allocation_sizes.max_host_memblock_size } else { allocation_sizes.max_device_memblock_size });' \
+              --replace-fail '|| self.active_general_blocks > 1;' '|| (self.active_general_blocks > 1 && mem_block.size > 2 * 1024 * 1024);'
             substituteInPlace src/lib.rs \
               --replace-fail 'handle_error_fatal(cause.1, "wgpuQueueSubmit");' 'let _ = cause;' \
               --replace-fail 'Err(cause) => handle_error_fatal(cause.1, "wgpuQueueSubmitForIndex"),' 'Err(_) => 0,' \
@@ -168,6 +198,12 @@
           # CI on a machine without a GPU (`nix develop .#ci`): Mesa's software
           # Vulkan driver (Lavapipe), so the GPU tests run and must pass
           # (SKALD_REQUIRE_GPU=1), and Chromium for `make web-smoke`.
+          # FUZZ_FONTS lists the fonts `make fuzz` mutates besides the
+          # bundled Inter, one of each kind of outline or bitmap Skald reads:
+          # CFF (Source Code Pro), CFF2 and gvar variable fonts (Source Sans
+          # 3 VF, as OpenType and as TrueType) and CBDT color bitmaps (Noto
+          # Color Emoji, 10 MB), all OFL and from nixpkgs, so no font
+          # is committed.
           ci = pkgs.mkShell {
             inputsFrom = [ default ];
             packages = [ pkgs.chromium ];
@@ -175,6 +211,7 @@
               export VK_ICD_FILENAMES=${pkgs.mesa}/share/vulkan/icd.d/lvp_icd.${pkgs.stdenv.hostPlatform.uname.processor}.json
               export __EGL_VENDOR_LIBRARY_FILENAMES=${pkgs.mesa}/share/glvnd/egl_vendor.d/50_mesa.json
               export SKALD_REQUIRE_GPU=1
+              export FUZZ_FONTS=${./assets/fonts/Inter-Regular.ttf}:${pkgs.source-code-pro}/share/fonts/opentype/SourceCodePro-Regular.otf:${pkgs.source-sans}/share/fonts/opentype/SourceSans3VF-Italic.otf:${pkgs.source-sans}/share/fonts/truetype/SourceSans3VF-Italic.ttf:${pkgs.noto-fonts-color-emoji}/share/fonts/noto/NotoColorEmoji.ttf
             '';
           };
         });
