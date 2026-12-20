@@ -31,6 +31,7 @@ Draw_Glyph :: struct {
 	color:   Color,
 	opacity: f32,
 	blurred: bool, // a text shadow's blurred mask: blended linearly, without the text contrast (raster.text_table)
+	device:  bool, // rasterized through the transform in effect (get_device_glyph): x, y in window px, drawn as they are
 }
 
 // Clips the commands after it until the next Draw_Clip: to `rect` (window
@@ -205,7 +206,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 				opacity = d.opacity,
 			})
 		case Draw_Glyph:
-			raster.blend_mask(canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity, d.blurred)
+			raster.blend_mask(canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity, d.blurred, d.device)
 		case Draw_Image:
 			raster.draw_image(canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat, raster.Rect(d.src))
 		case Draw_Gradient:
@@ -296,9 +297,12 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 @(private)
 cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 	r: Rect
+	xf := xf
 	switch d in cmd {
 	case Draw_Rect:     r = d.rect
-	case Draw_Glyph:    r = Rect{f32(d.x), f32(d.y), f32(d.w), f32(d.h)}
+	case Draw_Glyph:
+		r = Rect{f32(d.x), f32(d.y), f32(d.w), f32(d.h)}
+		if d.device do xf = raster.IDENTITY
 	case Draw_Image:    r = d.mask
 	case Draw_Gradient: r = Rect(d.area)
 	case Draw_Backdrop: r = d.rect

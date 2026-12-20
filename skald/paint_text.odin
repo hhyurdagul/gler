@@ -516,10 +516,14 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	f := ui.vframe
 	sh := shaped_entry(ui, face, line, run.opts, painted = true)
 	// Horizontal text drawn as it was last time takes the masks it took
-	// then; drawn otherwise, it keeps the ones it takes now.
+	// then; drawn otherwise, it keeps the ones it takes now. Text drawn
+	// through a transform rasterizes its glyphs through it (unless they are
+	// blurred), at pen positions the line's x does not tell: the long way.
 	memo: ^Line_Masks
 	reuse := false
-	if f == nil && len(sh.glyphs) > 0 {
+	xf, through := glyph_transform(ui)
+	through &&= glyph_blur_step(blur) == 0
+	if f == nil && len(sh.glyphs) > 0 && !through {
 		key := Line_Masks_Key{x = x, size = size, blur = glyph_blur_step(blur), slant = run.slant, shadow = shadow, epoch = ui.fonts.atlas_epoch}
 		for &m in sh.masks do if m.glyphs != nil && m.key == key {
 			memo, reuse = &m, true
@@ -608,6 +612,24 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			// (too large for a canvas) draw as theirs.
 			if gf.kind == .Color_Bitmap do continue
 		}
+		// Under a transform (but for a whole px move), the outline is
+		// rasterized through it, at the pen in the window to a quarter px
+		// (a blurred shadow's mask is drawn through it as it is).
+		if through {
+			pen := [2]f32{pen_x, math.round(pen_y)} if turn == 0 else [2]f32{math.round(pen_x), pen_y}
+			at := raster.affine_apply(xf, pen.x, pen.y)
+			fx, fy := math.floor(at.x), math.floor(at.y)
+			sx, sy := u8(math.round((at.x - fx) * 4)), u8(math.round((at.y - fy) * 4))
+			if sx == 4 do fx, sx = fx + 1, 0
+			if sy == 4 do fy, sy = fy + 1, 0
+			dg, fits := get_device_glyph(ui, int(g.face), i32(g.id), size, {sx, sy}, run.slant, turn, {xf.a, xf.b, xf.c, xf.d})
+			if fits {
+				if dg.w > 0 && dg.h > 0 {
+					append(out, Draw_Glyph{x = i32(raster.px_floor(fx)) + dg.x0, y = i32(raster.px_floor(fy)) + dg.y0, w = dg.w, h = dg.h, alpha = dg.alpha, color = color, opacity = opacity, device = true})
+				}
+				continue
+			}
+		}
 		gx, gy: i32
 		glyph: Glyph
 		sub: u8
@@ -650,6 +672,19 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			kept = Line_Mask{sub = sub, kind = .Empty}
 		}
 	}
+}
+
+// The transform text paints through when its glyphs are rasterized
+// through it (get_device_glyph): one that does more than move by whole px,
+// invertible and finite.
+@(private)
+glyph_transform :: proc(ui: ^UI) -> (Affine, bool) {
+	if ui.paint_ps == nil do return {}, false
+	m := ui.paint_ps.xf
+	if m.a == 1 && m.b == 0 && m.c == 0 && m.d == 1 && m.e == math.floor(m.e) && m.f == math.floor(m.f) do return {}, false
+	for v in ([6]f32{m.a, m.b, m.c, m.d, m.e, m.f}) do if !(abs(v) < 1e7) do return {}, false
+	_, ok := raster.affine_invert(m)
+	return m, ok
 }
 
 // The caret of the focused editable paragraph `i` and the underline of an

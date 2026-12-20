@@ -187,6 +187,7 @@ style_slant :: proc(s: ^Style) -> Style_Slant {
 Glyph_Key :: struct {
 	face:  u16,
 	sub_x: u8, // horizontal subpixel offset in quarters of a pixel
+	sub_y: u8, // drawn through a transform (xf): the vertical one
 	slant: i8, // synthesized oblique, degrees (0 = upright)
 	turn:  u8, // vertical text: 1 a clockwise quarter turn, 3 counterclockwise
 	tiled: bool,
@@ -195,6 +196,7 @@ Glyph_Key :: struct {
 	size:  u32, // font size in 1/64 px
 	blur:  u32, // Gaussian sigma in 1/8 px (text-shadow; 0 = sharp)
 	fg:    u32, // a COLR glyph that paints with the text color: that color (packed RGBA), else 0
+	xf:    [4]f32, // rasterized in window px through this linear map (get_device_glyph), else 0
 }
 
 @(private)

@@ -40,6 +40,7 @@ const SPACE_OKLCH: u32 = 8u;
 const SPACE_HSL: u32 = 9u;
 const SPACE_HWB: u32 = 10u;
 const GLYPH_CONTRAST: u32 = 1u; // glyph: through the text contrast in stroke (raster.Text_Gamma)
+const GLYPH_DEVICE: u32 = 2u; // glyph: in window px already (rasterized through the transform), drawn without it
 const SHADOW_INSET: u32 = 1u;
 const POLYGON_EVENODD: u32 = 1u; // polygon: the even-odd rule; its edge count above, from bit POLYGON_COUNT_SHIFT
 const POLYGON_COUNT_SHIFT: u32 = 1u;
@@ -151,8 +152,10 @@ fn vs_main(v: In) -> Out {
 	let s = v.state;
 	let xf = bitcast<vec4f>(data_at(s + 1u));
 	let xt = bitcast<vec4f>(data_at(s + 2u));
+	// A glyph rasterized through the transform is drawn without it.
+	let device = v.kind == KIND_GLYPH && (v.has_border & GLYPH_DEVICE) != 0u;
 	let m = mat2x2f(xf.xy, xf.zw);
-	let moved = any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0));
+	let moved = !device && (any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0)));
 	// A transformed quad grows by a pixel across each edge for its
 	// anti-aliasing ramp (the local units a px spans across an edge of
 	// normal x, and of normal y: raster.ramp_reach); so does a box's (a
@@ -167,7 +170,7 @@ fn vs_main(v: In) -> Out {
 		margin = vec2f(1.0);
 	}
 	let local = v.rect.xy - margin + corners[v.vi] * (v.rect.zw + 2.0 * margin);
-	let p = m * local + xt.xy;
+	let p = select(m * local + xt.xy, local, device);
 	var o: Out;
 	o.pos = vec4f((p.x - globals.origin.x) / globals.viewport.x * 2.0 - 1.0, 1.0 - (p.y - globals.origin.y) / globals.viewport.y * 2.0, 0.0, 1.0);
 	o.rect = v.rect;

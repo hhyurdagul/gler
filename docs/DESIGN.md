@@ -1661,7 +1661,15 @@ and End, Up and Down, selections and hit testing agree with what paints.
 ## Rendering
 
 Rasterized glyph masks (`get_glyph`, keyed by face, glyph, size, subpixel
-offset, slant, turn and blur step) and emoji bitmaps are cached with the frame
+offset, slant, turn and blur step; text painted through a transform that
+does more than move by whole px has its outlines mapped through the
+transform and rasterized in window px, `get_device_glyph`, keyed by the
+transform's linear part and the pen's quarter px on both axes, so a
+scaled, rotated or skewed glyph's coverage is that of each window px, as a
+browser rasterizes it, not an upright mask resampled: 20px text scaled 2x
+had 3.4 times the partly covered px of 40px text, now as many; a blurred
+shadow's mask, a color glyph's image and a mask too large for the atlas
+are still drawn through the transform) and emoji bitmaps are cached with the frame
 that last drew them; when a cache outgrows its budget (`GLYPH_CACHE_BYTES`,
 `COLOR_GLYPH_CACHE_BYTES`) the start of the next `update` frees the least
 recently drawn down to half of it (`glyph_cache_trim`, beside `shape_cache_trim`),
@@ -1671,7 +1679,8 @@ A shaped line also keeps the masks paint last drew it with (`Line_Masks`):
 drawn again at the same pen x, size, slant and blur (an unchanged label in a
 repainted frame) its glyphs fall on the same subpixel offsets, so it takes
 them from there instead of looking each up. They are valid while the cache
-freed nothing since (`atlas_epoch`); horizontal text only. Before a trim
+freed nothing since (`atlas_epoch`); horizontal text not drawn through a
+transform only. Before a trim
 the masks count as drawn when their line last was (`line_masks_mark`), as
 the lookups would have marked them.
 
@@ -1784,7 +1793,8 @@ size. Outlines are border-only rects painted after the node's children.
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
   Under a transform each primitive walks its transformed bounds and samples
-  at the pixel center mapped back to local space (glyph masks bilinearly);
+  at the pixel center mapped back to local space (glyph masks that were not
+  rasterized through it, `Draw_Glyph.device`, bilinearly);
   the anti-aliasing ramp stays one window px wide across every edge,
   whatever the transform's scale on each axis, skew or turn (`raster.Ramp`,
   the inverse's linear part M: a local distance d across an edge of normal

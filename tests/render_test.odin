@@ -1176,3 +1176,48 @@ transformed_edges_ramp_over_one_px :: proc(t: ^testing.T) {
 	}
 	gpu_matches_cpu(t, ui)
 }
+
+// Text under a transform is rasterized through it (get_device_glyph): as
+// sharp as text that size. 20px text scaled 2x has about as many partly
+// covered px as 40px text (resampling the 20px masks doubled them), and
+// the same ink; rotated, skewed, flattened and vertical text draw the same
+// on the GPU.
+@(test)
+transformed_text_is_rasterized_through_its_transform :: proc(t: ^testing.T) {
+	TEXT :: "Hamburgefonstiv 0123"
+	edge_and_ink :: proc(css: string) -> (edge, ink: int) {
+		ui := new_ui(fmt.tprintf(":root {{ background: #ffffff; color: #000000 }} #root {{ padding: 10px; align-items: flex-start }} %s", css), {520, 120})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "root", children = {sk.text(TEXT, id = "t")}))
+		c := sk.render(ui, context.temp_allocator)
+		for p in c.pixels {
+			v := 255 - int(p.r)
+			ink += v
+			if v > 25 && v < 230 do edge += 1
+		}
+		return
+	}
+	big_edge, big_ink := edge_and_ink("#t { font-size: 40px }")
+	edge, ink := edge_and_ink("#t { font-size: 20px; transform-origin: 0 0; transform: scale(2) }")
+	testing.expectf(t, abs(edge - big_edge) * 100 <= 15 * big_edge, "scaled text has %d partly covered px, 40px text %d", edge, big_edge)
+	testing.expectf(t, abs(ink - big_ink) * 100 <= 3 * big_ink, "scaled text has %d ink, 40px text %d", ink, big_ink)
+
+	ui := new_ui(`
+:root { background: #ffffff; color: #1b1d22 }
+#root { padding: 30px; gap: 30px; align-items: flex-start }
+#rot { font-size: 15px; transform: rotate(17deg) }
+#skew { font-size: 13px; transform: skewX(-20deg) scale(1.3) }
+#flat { font-size: 24px; transform: scale(1.5, 0.4); text-shadow: 2px 2px 0 #c33, 1px 1px 3px #36c }
+#vert { font-size: 14px; writing-mode: vertical-rl; height: 120px; transform: rotate(-8deg) scale(1.2) }
+#move { font-size: 14px; transform: translate(0.3px, 0.6px) }
+`, {420, 360})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.text("Rotated text, AVA 0123", id = "rot"),
+		sk.text("Skewed and scaled text", id = "skew"),
+		sk.text("Flattened, shadowed", id = "flat"),
+		sk.text("縦書き vertical", id = "vert"),
+		sk.text("Moved by a fraction", id = "move"),
+	}))
+	gpu_matches_cpu(t, ui)
+}

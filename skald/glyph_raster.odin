@@ -131,14 +131,74 @@ get_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: u8, slant: i
 	}
 	if !colored do switch face.kind {
 	case .Glyf, .Variable:
-		glyph = rasterize_shape(gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
+		glyph = rasterize_shape(gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator), scale, {shift, 0}, ui.allocator)
 	case .Cff:
-		glyph = rasterize_shape(cff2_glyph_shape(&face.cff, int(g), face.coords, context.temp_allocator), scale, shift, ui.allocator)
+		glyph = rasterize_shape(cff2_glyph_shape(&face.cff, int(g), face.coords, context.temp_allocator), scale, {shift, 0}, ui.allocator)
 	case .Color_Bitmap:
 		if cg, ok := color_glyph(ui, face_index, g, size, {0, 0, 0, 255}); ok do glyph = color_glyph_mask(cg, size, ui.allocator)
 	}
 	if slant != 0 && glyph.w > 0 && glyph.h > 0 do glyph = slant_glyph(glyph, math.tan(f32(slant) * f32(math.PI) / 180), ui.allocator)
 	return glyph_cache_put(ui, key, glyph)
+}
+
+// Glyph `g` as a transformed text draws it (paint_line under a transform):
+// its outline mapped through `xf` (the transform's linear part: a, b, c, d;
+// window px per local px) after the slant and the quarter `turn`, and
+// rasterized in window px, so its coverage is the true coverage of each
+// window px (a mask drawn upright and resampled through the transform is
+// blurred where it is stretched and aliased where it is squeezed). `sub`
+// is the pen's quarter px offset (x, y) in the window. Empty when the mask
+// would not fit MAX_GLYPH_SIDE (the caller draws it the upright way) or
+// has no ink. Cached by all of these (Glyph_Key.xf).
+@(private)
+get_device_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32, sub: [2]u8, slant: i8, turn: u8, xf: [4]f32) -> (glyph: Glyph, fits: bool) {
+	key := Glyph_Key{face = u16(face_index), sub_x = sub.x, sub_y = sub.y, slant = slant, turn = turn, glyph = g, size = glyph_size_key(size), xf = xf}
+	if cached, ok := glyph_cache_get(ui, key); ok do return cached, cached.w >= 0
+	face := ui.fonts.faces[face_index]
+	verts: []stbtt.vertex
+	switch face.kind {
+	case .Glyf, .Variable: verts = gvar_glyph_shape(&face.gvar, int(g), face.coords, context.temp_allocator)
+	case .Cff:             verts = cff2_glyph_shape(&face.cff, int(g), face.coords, context.temp_allocator)
+	case .Color_Bitmap:
+	}
+	// Font units (y up) to window px (y down) over s: the slant (x moves
+	// right by y tan), local y down, the turn, then xf.
+	t := glyph_slant_tan(slant)
+	r := [4]f32{1, 0, 0, 1} // the turn (a, b, c, d)
+	switch turn {
+	case 1: r = {0, 1, -1, 0} // (x, y) to (-y, x)
+	case 3: r = {0, -1, 1, 0} // (x, y) to (y, -x)
+	}
+	mul :: proc(m, n: [4]f32) -> [4]f32 {
+		return {m[0] * n[0] + m[2] * n[1], m[1] * n[0] + m[3] * n[1], m[0] * n[2] + m[2] * n[3], m[1] * n[2] + m[3] * n[3]}
+	}
+	b := mul(mul(xf, r), [4]f32{1, 0, t, -1})
+	// The points scaled up by k (as far as they fit 16 bits, at most 64),
+	// y negated for stb_truetype's flip: rounding them costs at most 1/(2k)
+	// of a unit.
+	reach: f32 = 1
+	for v in verts {
+		for q in ([3][2]f32{{f32(v.x), f32(v.y)}, {f32(v.cx), f32(v.cy)}, {f32(v.cx1), f32(v.cy1)}}) {
+			reach = max(reach, abs(b[0] * q.x + b[2] * q.y), abs(b[1] * q.x + b[3] * q.y))
+		}
+	}
+	k := min(32000 / reach, 64)
+	shape := make([]stbtt.vertex, len(verts), context.temp_allocator)
+	conv :: proc(x, y: stbtt.vertex_type, b: [4]f32, k: f32) -> (stbtt.vertex_type, stbtt.vertex_type) {
+		px, py := f32(x), f32(y)
+		return stbtt.vertex_type(clamp(math.round((b[0] * px + b[2] * py) * k), -32767, 32767)), stbtt.vertex_type(clamp(math.round(-(b[1] * px + b[3] * py) * k), -32767, 32767))
+	}
+	for v, j in verts {
+		shape[j] = v
+		shape[j].x, shape[j].y = conv(v.x, v.y, b, k)
+		shape[j].cx, shape[j].cy = conv(v.cx, v.cy, b, k)
+		shape[j].cx1, shape[j].cy1 = conv(v.cx1, v.cy1, b, k)
+	}
+	s := face.em_scale * size / k
+	glyph = rasterize_shape(shape, s, {f32(sub.x) / 4, f32(sub.y) / 4}, ui.allocator)
+	fits = glyph.alpha != nil || len(shape) == 0 || !rasterize_too_large(shape, s, {f32(sub.x) / 4, f32(sub.y) / 4})
+	if !fits do glyph = Glyph{w = -1}
+	return glyph_cache_put(ui, key, glyph), fits
 }
 
 // The bounds of an outline's points (font units, y up).
@@ -394,17 +454,32 @@ box_blur_alpha :: proc(alpha: []u8, w, h: int, radii: [3]int) -> []u8 {
 // An outline (font units, y up) rasterized at `scale` px per unit, shifted
 // right by `shift` px, as stb_truetype does its own glyphs.
 @(private)
-rasterize_shape :: proc(verts: []stbtt.vertex, scale, shift: f32, allocator := context.allocator) -> Glyph {
+rasterize_shape :: proc(verts: []stbtt.vertex, scale: f32, shift: [2]f32, allocator := context.allocator) -> Glyph {
 	if len(verts) == 0 do return {}
-	lo, hi := shape_bounds(verts)
-	x0, x1 := i32(raster.px_floor(lo.x * scale + shift)), i32(raster.px_ceil(hi.x * scale + shift))
-	y0, y1 := i32(raster.px_floor(-hi.y * scale)), i32(raster.px_ceil(-lo.y * scale))
+	x0, y0, x1, y1 := shape_px(verts, scale, shift)
 	glyph := Glyph{w = x1 - x0, h = y1 - y0, x0 = x0, y0 = y0}
 	if !glyph_fits(int(glyph.w), int(glyph.h)) do return {}
 	glyph.alpha = make([]u8, int(glyph.w) * int(glyph.h), allocator)
 	bm := stbtt._bitmap{w = glyph.w, h = glyph.h, stride = glyph.w, pixels = raw_data(glyph.alpha)}
-	stbtt.Rasterize(&bm, 0.35, raw_data(verts), i32(len(verts)), scale, scale, shift, 0, x0, y0, true, nil)
+	stbtt.Rasterize(&bm, 0.35, raw_data(verts), i32(len(verts)), scale, scale, shift.x, shift.y, x0, y0, true, nil)
 	return glyph
+}
+
+// The px an outline covers scaled by `scale` and moved by `shift` (y
+// flipped: x0, y0, x1, y1).
+@(private)
+shape_px :: proc(verts: []stbtt.vertex, scale: f32, shift: [2]f32) -> (x0, y0, x1, y1: i32) {
+	lo, hi := shape_bounds(verts)
+	x0, x1 = i32(raster.px_floor(lo.x * scale + shift.x)), i32(raster.px_ceil(hi.x * scale + shift.x))
+	y0, y1 = i32(raster.px_floor(-hi.y * scale + shift.y)), i32(raster.px_ceil(-lo.y * scale + shift.y))
+	return
+}
+
+// Whether rasterize_shape left the outline out for its size.
+@(private)
+rasterize_too_large :: proc(verts: []stbtt.vertex, scale: f32, shift: [2]f32) -> bool {
+	x0, y0, x1, y1 := shape_px(verts, scale, shift)
+	return int(x1 - x0) > MAX_GLYPH_SIDE || int(y1 - y0) > MAX_GLYPH_SIDE
 }
 
 // A color glyph's alpha (at its size) as a mask, for text shadows.

@@ -73,6 +73,8 @@ GPU_SPACE_SHIFT :: u32(3) // gradient: its raster.Gradient_Space from this bit
 @(private)
 GPU_GLYPH_CONTRAST :: u32(1) // glyph: through the text contrast in stroke (raster.Text_Gamma)
 @(private)
+GPU_GLYPH_DEVICE :: u32(2) // glyph: in window px already (Draw_Glyph.device), drawn without the transform
+@(private)
 GPU_SHADOW_INSET :: u32(1)
 @(private)
 GPU_POLYGON_EVENODD :: u32(1) // polygon: the even-odd rule; its edge count above
@@ -132,6 +134,7 @@ gpu_check_shader :: proc() {
 	want["REPEATING"] = i64(GPU_REPEATING)
 	want["SPACE_SHIFT"] = i64(GPU_SPACE_SHIFT)
 	want["GLYPH_CONTRAST"] = i64(GPU_GLYPH_CONTRAST)
+	want["GLYPH_DEVICE"] = i64(GPU_GLYPH_DEVICE)
 	want["SHADOW_INSET"] = i64(GPU_SHADOW_INSET)
 	want["POLYGON_EVENODD"] = i64(GPU_POLYGON_EVENODD)
 	want["POLYGON_COUNT_SHIFT"] = i64(GPU_POLYGON_COUNT_SHIFT)
@@ -1133,7 +1136,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				fill = raster.premultiply(d.color, d.opacity),
 				stroke = {g.src, g.lin_src, g.lin_dst, g.contrast},
 				kind = GPU_KIND_GLYPH,
-				has_border = 0 if d.blurred else GPU_GLYPH_CONTRAST,
+				has_border = (0 if d.blurred else GPU_GLYPH_CONTRAST) | (GPU_GLYPH_DEVICE if d.device else 0),
 			})
 		case Draw_Image:
 			img := d.image

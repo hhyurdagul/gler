@@ -444,12 +444,13 @@ text_table :: proc(level: int) -> ^[256]u8 {
 // Composites an 8-bit alpha mask tinted with `color` at integer local
 // position (x, y), through the text contrast of `color` (text_table)
 // unless `linear` (a blurred mask); a transformed mask is sampled
-// bilinearly, after the contrast.
-blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32, linear := false) {
-	if c.singular do return
+// bilinearly, after the contrast, unless it is in canvas px already
+// (`device`: rasterized through the transform).
+blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32, linear := false, device := false) {
+	if c.singular && !device do return
 	col := premultiply(color, opacity)
 	lut := text_table(text_level(color)) if !linear else nil
-	if c.moved {
+	if c.moved && !device {
 		x0, y0, x1, y1 := span(c, Rect{f32(x), f32(y), f32(w), f32(h)})
 		at :: proc(mask: []u8, w, h, mx, my: int, lut: ^[256]u8) -> f32 {
 			if mx < 0 || my < 0 || mx >= w || my >= h do return 0
