@@ -40,6 +40,11 @@ const FILTER_SHADOW_Y: u32 = 4u;
 const FILTER_OVER: u32 = 5u;
 const FILTER_LUMINANCE: u32 = 6u;
 const FILTER_MASK: u32 = 7u;
+const FILTER_DOWN_FIRST: u32 = 8u;
+const FILTER_SHADOW_DOWN: u32 = 9u;
+const FILTER_DOWN: u32 = 10u;
+const FILTER_UP: u32 = 11u;
+const FILTER_SHADOW_UP: u32 = 12u;
 const SIDE_STYLE_BITS: u32 = 4u; // border: each side's style in stroke.x, side i at bit SIDE_STYLE_BITS * i
 const STYLE_SOLID: u32 = 0u;
 const STYLE_DOTTED: u32 = 1u;
@@ -821,6 +826,66 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		if (which == FILTER_OVER) {
 			let s = load_layer(t, so);
 			return s + load_backdrop(t, ao) * (1.0 - s.a);
+		}
+		// A large blur's pyramid (raster.blur_pyramid, gpu.odin blur_pyramid).
+		if (which == FILTER_DOWN) {
+			// A level from the one below: texel t over its texels 2t ..< 2t+4
+			// on each axis, weighted 1 3 3 1 (/8): four bilinear samples, each
+			// between two of them, placed by their weights. The levels cover
+			// what the next one reads.
+			let dims = vec2f(textureDimensions(layer));
+			let b = vec2f(t * 2 - so);
+			let s = textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / dims, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / dims, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / dims, 0.0)
+				+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / dims, 0.0);
+			return s * 0.25;
+		}
+		if (which == FILTER_DOWN_FIRST || which == FILTER_SHADOW_DOWN) {
+			// Level 1 from the image: as FILTER_DOWN, from the window px
+			// inner.xy on (past the box transparent, or mirrored; a
+			// shadow's: the alpha, moved), reading the px one by one near
+			// the box's edges.
+			let a = vec2i(f.inner.xy) + t * 2;
+			let dims = textureDimensions(layer);
+			var s = vec4f(0.0);
+			if (all(a >= max(vec2i(box.xy), so)) && all(a + vec2i(3) < min(vec2i(box.zw), so + vec2i(dims)))) {
+				let b = vec2f(a - so);
+				let d = vec2f(dims);
+				s = (textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 1.25)) / d, 0.0)
+					+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 1.25)) / d, 0.0)
+					+ textureSampleLevel(layer, image_sampler, (b + vec2f(1.25, 2.75)) / d, 0.0)
+					+ textureSampleLevel(layer, image_sampler, (b + vec2f(2.75, 2.75)) / d, 0.0)) * 0.25;
+			} else {
+				let w = vec4f(0.125, 0.375, 0.375, 0.125);
+				for (var y = 0; y < 4; y++) {
+					var row = vec4f(0.0);
+					for (var x = 0; x < 4; x++) {
+						row += filter_src(a + vec2i(x, y), so, box, clamp_edges) * w[x];
+					}
+					s += row * w[y];
+				}
+			}
+			if (which == FILTER_SHADOW_DOWN) {
+				return vec4f(0.0, 0.0, 0.0, s.a);
+			}
+			return s;
+		}
+		if (which == FILTER_UP || which == FILTER_SHADOW_UP) {
+			// The top level back at window px t: bilinear, at
+			// (px from the box + 0.5 + inner.w) / inner.z - 0.5 of its
+			// texels; a shadow's colored.
+			let u = (vec2f(t - vec2i(box.xy)) + vec2f(0.5) + vec2f(f.inner.w)) / f.inner.z - vec2f(0.5);
+			let i = floor(u);
+			let w = u - i;
+			let q = vec2i(i) + so;
+			let top = mix(load_layer(q, so), load_layer(q + vec2i(1, 0), so), w.x);
+			let bottom = mix(load_layer(q + vec2i(0, 1), so), load_layer(q + vec2i(1, 1), so), w.x);
+			let s = mix(top, bottom, w.y);
+			if (which == FILTER_SHADOW_UP) {
+				return f.fill * s.a;
+			}
+			return s;
 		}
 		let sigma = f.stroke.x;
 		var dir = vec2i(0, 1);

@@ -1696,7 +1696,21 @@ composites, over its drawn bounds grown by their reach
 (`raster.filter_region`), on the GPU as passes between four scratch
 textures that cover the box the filters work in (kind 9: a color matrix, a Gaussian along x or y, a shadow's
 alpha, image over shadow, luminance to alpha, content times a mask's
-alpha). `backdrop-filter` makes the box a group whose first command
+alpha). A blur from about sigma 6.1 px (`raster.blur_plan`) goes through
+a pyramid instead, the same steps in both renderers: the image halved
+`levels` times by a (1 3 3 1)/8 filter on each axis (four bilinear
+samples a texel on the GPU), a Gaussian of at least 3 texels at the top
+(`BLUR_TOP_SIGMA`), and the top brought back to the px bilinearly; the
+variances of the steps add up to the blur's. Each level covers what the
+next one reads, so the image is read past the box as the blur reads it
+(transparent or mirrored). The CPU rounds each step to 8 bits as the GPU's
+textures store it, so the two stay pixel-equal; the result is within
+2/255 of the Gaussian on every channel (1.3/255 measured on edges, thin
+lines, dots and fine stripes, sigma 6.2 to 532:
+`blur_pyramid_stays_near_the_gaussian`). Its cost hardly grows with
+sigma: a 1000x600 `backdrop-filter: blur(60px)` at 1080p took 17.9 ms of
+GPU time on an Intel Arc iGPU (Meteor Lake) and now takes about 1 ms
+(`blur(20px)` 3.6 ms, now under 1 ms); on the CPU 1,020 ms, now 36 ms. `backdrop-filter` makes the box a group whose first command
 (`Draw_Backdrop`) filters a copy of what is under the group (edges
 mirrored) and draws it inside the box (kind 10). `clip-path` and masks
 make the box a group with a mask: after its content, `Draw_Mask` starts

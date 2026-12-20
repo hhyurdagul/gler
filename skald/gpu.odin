@@ -162,7 +162,10 @@ gpu_check_shader :: proc() {
 // A filter pass's work: a color matrix, a Gaussian along x or y (of the
 // image, or of its alpha for a drop shadow, moved by the shadow's offset and
 // then colored), the image over its shadow, luminance to alpha, or the
-// image times a mask's alpha.
+// image times a mask's alpha; for a large blur (raster.Blur_Plan) the first
+// level of its pyramid from the image (or a shadow's, from the alpha moved),
+// a level from the one below and the top brought back to the px (or a
+// shadow's, colored).
 @(private)
 Filter_Pass :: enum u32 {
 	Color,
@@ -173,6 +176,11 @@ Filter_Pass :: enum u32 {
 	Over,
 	Luminance,
 	Mask,
+	Down_First,
+	Shadow_Down,
+	Down,
+	Up,
+	Shadow_Up,
 }
 
 // A texture a step reads or draws into: the frame, the group (or mask)
@@ -704,6 +712,11 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 		taken := scratch_taken(cur)
 		switch op.kind {
 		case .Blur:
+			plan := raster.blur_plan(op.amount, int(box[2] - box[0]), int(box[3] - box[1]))
+			if plan.levels > 0 {
+				cur, _ = blur_pyramid(fr, box, region, mirror_edges, plan, cur, {}, &taken)
+				break
+			}
 			tmp, dst := pick_scratch(&taken, region), pick_scratch(&taken, region)
 			filter_pass(fr, box, mirror_edges, .Blur_X, cur, cur, tmp, {stroke = {op.amount, 0, 0, 0}})
 			filter_pass(fr, box, mirror_edges, .Blur_Y, tmp, tmp, dst, {stroke = {op.amount, 0, 0, 0}})
@@ -712,9 +725,18 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 			// The shadow of the image's alpha moved and blurred, with
 			// transparency past the box (raster.filter_buffer), also in a
 			// backdrop: only blurs mirror its edges.
+			shift := [2]f32{math.round(op.offset.x), math.round(op.offset.y)}
+			color := raster.premultiply(op.color, 1)
+			plan := raster.blur_plan(op.amount, int(box[2] - box[0]), int(box[3] - box[1]))
+			if plan.levels > 0 {
+				shadow, spare := blur_pyramid(fr, box, region, false, plan, cur, {on = true, shift = shift, color = color}, &taken)
+				filter_pass(fr, box, mirror_edges, .Over, cur, shadow, spare, {})
+				cur = spare
+				break
+			}
 			t1, t2, dst := pick_scratch(&taken, region), pick_scratch(&taken, region), pick_scratch(&taken, region)
-			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, math.round(op.offset.x), math.round(op.offset.y), 0}})
-			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = raster.premultiply(op.color, 1)})
+			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, shift.x, shift.y, 0}})
+			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = color})
 			filter_pass(fr, box, mirror_edges, .Over, cur, t2, dst, {})
 			cur = dst
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
@@ -729,6 +751,50 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 		}
 	}
 	return cur
+}
+
+// A drop shadow's blur: the alpha moved by `shift` (whole px) and colored.
+@(private)
+Pyramid_Shadow :: struct {
+	on:    bool,
+	shift: [2]f32,
+	color: [4]f32,
+}
+
+// A large blur of `cur` over `box` (`region`'s) by plan `p`, as
+// raster.blur_pyramid: level 1 from the image (read past the box as the
+// blur reads it), each level from the one below in a texture of its own
+// size (a region from 0, 0 in its texels), the top's Gaussian along x and
+// y, then the top bilinearly back to the box's px; with `shadow.on`, a drop
+// shadow's. Returns the result and a scratch texture that
+// was used and is free again (for the shadow's composite). Takes three
+// scratch textures besides `cur`.
+@(private)
+blur_pyramid :: proc(fr: ^Gpu_Frame, box: [4]u32, region: u32, mirror_edges: bool, p: raster.Blur_Plan, cur: Gpu_Ref, shadow: Pyramid_Shadow, taken: ^bit_set[0 ..< 4]) -> (result, spare: Gpu_Ref) {
+	is_shadow := shadow.on
+	a, b := pick_scratch(taken, region), pick_scratch(taken, region)
+	level := box_region(fr, {0, 0, u32(p.size[1].x), u32(p.size[1].y)})
+	a.region = level
+	// inner.xy: the window px of the first one level 1 reads.
+	first := [2]f32{f32(box[0]) + f32(p.first.x) - shadow.shift.x, f32(box[1]) + f32(p.first.y) - shadow.shift.y}
+	filter_pass(fr, box, mirror_edges, .Shadow_Down if is_shadow else .Down_First, cur, cur, a, {inner = {first.x, first.y, 0, 0}}, area = fr.regions[level])
+	for l in 2 ..= p.levels {
+		level = box_region(fr, {0, 0, u32(p.size[l].x), u32(p.size[l].y)})
+		b.region = level
+		filter_pass(fr, fr.regions[level], false, .Down, a, a, b, {})
+		a, b = b, a
+	}
+	top := fr.regions[level]
+	b.region = level
+	filter_pass(fr, top, false, .Blur_X, a, a, b, {stroke = {p.sigma, 0, 0, 0}})
+	filter_pass(fr, top, false, .Blur_Y, b, b, a, {stroke = {p.sigma, 0, 0, 0}})
+	// inner.zw: 2^levels and the offset of a px's position in the top's
+	// texels (raster.blur_pyramid's `step` and `off`).
+	step := f32(int(1) << uint(p.levels))
+	result = pick_scratch(taken, region)
+	filter_pass(fr, box, false, .Shadow_Up if is_shadow else .Up, a, a, result, {inner = {0, 0, step, step * (math.ceil(3 * p.sigma) + 1)}, fill = shadow.color})
+	b.region = region
+	return result, b
 }
 
 // The scratch textures `cur` occupies (none when it is not one).
@@ -749,12 +815,15 @@ pick_scratch :: proc(taken: ^bit_set[0 ..< 4], region: u32) -> Gpu_Ref {
 	return {kind = .Scratch, region = region}
 }
 
-// One filter pass over `box`: instance `inst` (its pass and box filled in,
-// drawn in window px) draws `src` and `aux` into `dst`.
+// One filter pass over `box` (or over `area` where it differs: a pyramid's
+// first level, drawn in its own texels while it reads the box): instance
+// `inst` (its pass and box filled in, drawn in window px) draws `src` and
+// `aux` into `dst`.
 @(private)
-filter_pass :: proc(fr: ^Gpu_Frame, box: [4]u32, mirror_edges: bool, p: Filter_Pass, src, aux, dst: Gpu_Ref, inst: Gpu_Instance) {
+filter_pass :: proc(fr: ^Gpu_Frame, box: [4]u32, mirror_edges: bool, p: Filter_Pass, src, aux, dst: Gpu_Ref, inst: Gpu_Instance, area: Maybe([4]u32) = nil) {
 	i := inst
-	i.rect = {f32(box[0]), f32(box[1]), f32(box[2] - box[0]), f32(box[3] - box[1])}
+	r := area.? or_else box
+	i.rect = {f32(r[0]), f32(r[1]), f32(r[2] - r[0]), f32(r[3] - r[1])}
 	i.kind = GPU_KIND_FILTER
 	i.state = GPU_STATE_NONE
 	so, ao := origin_of(fr.regions[:], src), origin_of(fr.regions[:], aux)

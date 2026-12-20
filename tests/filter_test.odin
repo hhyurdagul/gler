@@ -1,5 +1,7 @@
 package skald_tests
 
+import "core:fmt"
+import "core:math"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -243,6 +245,113 @@ filtered_content_stays_in_its_ancestors_clip :: proc(t: ^testing.T) {
 			if part, part_ok := gpu_matches_cpu(t, ui, "rounded, partial frame" if rounded else "square, partial frame", s = &s); part_ok do check(t, &part, "gpu partial", rounded)
 		}
 		sk.end_gpu_session(&s)
+		sk.destroy(ui)
+	}
+}
+
+// A large blur goes through a pyramid (raster.blur_plan): it stays within
+// 2/255 of the Gaussian (3 sigma wide, normalized) on every channel, with
+// transparent and mirrored edges, from the first sigma that takes a level
+// to the largest. The image holds a step, thin lines, dots and fine
+// stripes, one per channel, and reaches the box's edges.
+@(test)
+blur_pyramid_stays_near_the_gaussian :: proc(t: ^testing.T) {
+	Case :: struct {
+		sigma: f32,
+		w, h:  int,
+	}
+	for c in ([]Case{{6.2, 60, 44}, {9, 70, 50}, {20, 120, 90}, {45, 160, 130}, {130, 48, 30}, {532, 40, 24}}) {
+		testing.expectf(t, raster.blur_plan(c.sigma, c.w, c.h).levels > 0, "sigma %v takes no level", c.sigma)
+		src := make([][4]f32, c.w * c.h, context.temp_allocator)
+		seed := u32(7)
+		for y in 0 ..< c.h do for x in 0 ..< c.w {
+			seed = seed * 1103515245 + 12345
+			src[y * c.w + x] = {
+				1 if x < c.w / 2 && y > c.h / 3 else 0, // a step's corner
+				1 if x % 9 == 4 || y % 11 == 5 else 0, // thin lines
+				1 if (seed >> 16) % 23 == 0 else 0, // dots
+				1 if (x / 2 + y / 3) % 2 == 0 else 0, // fine stripes
+			}
+		}
+		for mirror in ([]bool{false, true}) {
+			got := make([][4]f32, len(src), context.temp_allocator)
+			copy(got, src)
+			f := raster.Filters{count = 1}
+			f.ops[0] = {kind = .Blur, amount = c.sigma}
+			raster.filter_buffer(got, c.w, c.h, &f, mirror)
+			want := gaussian_reference(src, c.w, c.h, c.sigma, mirror)
+			worst: f32
+			at: int
+			for v, k in got {
+				for ch in 0 ..< 4 do if d := abs(v[ch] - want[k][ch]); d > worst do worst, at = d, k
+			}
+			testing.expectf(t, worst <= 2.0 / 255, "sigma %v (mirrored %v): px (%d,%d) is %v off the Gaussian (%v, want %v)", c.sigma, mirror, at % c.w, at / c.w, worst * 255, got[at], want[at])
+		}
+	}
+}
+
+// `src` (w x h) blurred by a Gaussian of `sigma` as blur_pass defines it:
+// 2 ceil(3 sigma) + 1 taps, normalized, read past the edges as transparent
+// or (`mirror`) as the GPU's filter_src reflects; along x, then y, in f64.
+@(private = "file")
+gaussian_reference :: proc(src: [][4]f32, w, h: int, sigma: f32, mirror: bool) -> [][4]f32 {
+	r := int(f64(3 * sigma) + 0.999999)
+	k := make([]f64, 2 * r + 1, context.temp_allocator)
+	sum: f64
+	for &v, j in k {
+		d := f64(j - r)
+		v = math.exp(-d * d / (2 * f64(sigma) * f64(sigma)))
+		sum += v
+	}
+	for &v in k do v /= sum
+	source :: proc(x, n: int, mirror: bool) -> int {
+		if !mirror do return x if x >= 0 && x < n else -1
+		m := x
+		if m < 0 do m = -m - 1
+		if m > n - 1 do m = 2 * n - 1 - m
+		return clamp(m, 0, n - 1)
+	}
+	mid := make([][4]f64, w * h, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w {
+		acc: [4]f64
+		for v, j in k do if sx := source(x + j - r, w, mirror); sx >= 0 {
+			p := src[y * w + sx]
+			acc += [4]f64{f64(p[0]), f64(p[1]), f64(p[2]), f64(p[3])} * v
+		}
+		mid[y * w + x] = acc
+	}
+	out := make([][4]f32, w * h, context.temp_allocator)
+	for y in 0 ..< h do for x in 0 ..< w {
+		acc: [4]f64
+		for v, j in k do if sy := source(y + j - r, h, mirror); sy >= 0 do acc += mid[sy * w + x] * v
+		out[y * w + x] = {f32(acc[0]), f32(acc[1]), f32(acc[2]), f32(acc[3])}
+	}
+	return out
+}
+
+
+// Large blurs (the pyramid) draw the same on the GPU: blurs of one level
+// and more, drop shadows, a chain, backdrop blurs whose edges mirror (one
+// cut by the window), each over stripes.
+@(test)
+blur_pyramid_gpu_matches_cpu :: proc(t: ^testing.T) {
+	for css in ([]string{
+		"filter: blur(7px)",
+		"filter: blur(20px)",
+		"filter: blur(60px)",
+		"filter: drop-shadow(10px 6px 14px rgba(0, 0, 0, 0.8))",
+		"filter: grayscale(0.5) blur(9px) drop-shadow(-6px 4px 40px #ff00ff)",
+		"background: rgba(255, 255, 255, 0.15); backdrop-filter: blur(30px)",
+		"position: absolute; right: -20px; bottom: -10px; backdrop-filter: blur(60px)",
+	}) {
+		ui := new_ui(fmt.tprintf(`
+:root {{ background: repeating-linear-gradient(60deg, #202020 0 7px, #f0e0a0 7px 15px, #3060c0 15px 22px) }}
+#root {{ padding: 100px }}
+#a {{ width: 90px; height: 70px; flex-shrink: 0; background: linear-gradient(to right, #e03020, #30c060, #2050e0); border-radius: 12px; %s }}
+`, css), {300, 280})
+		testing.expect_value(t, len(sk.style_errors(ui)), 0)
+		sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "a")}))
+		gpu_matches_cpu(t, ui, css)
 		sk.destroy(ui)
 	}
 }

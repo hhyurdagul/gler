@@ -264,7 +264,8 @@ limits_backdrop_blur_is_clamped :: proc(t: ^testing.T) {
 
 // The blur's output does not depend on how it walks the kernel: taps outside
 // the buffer count as transparent, or reflect (with mirrored edges), also
-// when the kernel is wider than the buffer.
+// when the kernel is wider than the buffer; a blur large enough for the
+// pyramid (raster.blur_plan) stays within its 2/255 of the convolution.
 @(test)
 limits_blur_matches_a_plain_convolution :: proc(t: ^testing.T) {
 	// Reference: every tap of every pixel, edges as the GPU's filter_src does.
@@ -317,7 +318,8 @@ limits_blur_matches_a_plain_convolution :: proc(t: ^testing.T) {
 			raster.filter_buffer(buf, w, h, &f, mirror_edges)
 			worst: f32
 			for p, k in buf do for c in 0 ..< 4 do worst = max(worst, abs(p[c] - want[k][c]))
-			testing.expectf(t, worst < 1e-4, "sigma %v, mirror %v: off by %v", sigma, mirror_edges, worst)
+			bound: f32 = 1e-4 if raster.blur_plan(sigma, w, h).levels == 0 else 2.0 / 255
+			testing.expectf(t, worst < bound, "sigma %v, mirror %v: off by %v", sigma, mirror_edges, worst)
 		}
 	}
 }
