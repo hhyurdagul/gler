@@ -480,8 +480,15 @@ been run.
   recomputed), so a font fontTools converted comes back byte for byte (the
   tests check it, and it held for twenty-one system fonts, TrueType and
   CFF, while writing it). Brotli is written in Odin too (with its 122,784
-  byte static dictionary, which only WOFF2 apps embed); WOFF2 font
-  collections are refused. Decoded fonts are at most 256 MiB.
+  byte static dictionary, which only WOFF2 apps embed). A WOFF2 font
+  collection (its collection directory naming each font's tables, glyf
+  and loca pairs transformed per font, shared tables once) decodes to the
+  collection fontTools writes of the same fonts (`TTCollection.save`: the
+  TTC header, then each font's directory and the tables it does not share
+  with an earlier font, written in fontTools' order, dependencies first;
+  a table of the same tag and bytes as an earlier one is shared; each
+  font's checkSumAdjustment over its own directory). Decoded fonts are at
+  most 256 MiB.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied

@@ -365,6 +365,7 @@ WOFF_SEEDS := [?][]u8 {
 	#load("../data/formats/inter-hmtx.woff2"),
 	#load("../data/formats/inter-null.woff2"),
 	#load("../data/formats/cff.woff2"),
+	#load("../data/formats/collection-hmtx.woff2"),
 }
 
 // The fonts the font workers mutate: the files FUZZ_FONTS lists (paths

@@ -51,14 +51,7 @@ assemble :: proc(flavor: u32, tables: []Table, adjust: bool, allocator: runtime.
 	}
 	out, err := make([]u8, size, allocator)
 	if err != nil do return nil, false
-	selector := 0
-	for 2 << uint(selector) <= n do selector += 1
-	search := 16 << uint(selector)
-	put32(out, 0, flavor)
-	put16(out, 4, u16(n))
-	put16(out, 6, u16(search))
-	put16(out, 8, u16(selector))
-	put16(out, 10, u16(n * 16 - search))
+	put_offset_table(out, flavor, n)
 	// Each table's offset, in layout order.
 	offsets := make([]int, n, context.temp_allocator)
 	at := 12 + 16 * n
@@ -90,6 +83,19 @@ assemble :: proc(flavor: u32, tables: []Table, adjust: bool, allocator: runtime.
 	}
 	if adjust && head >= 0 do put32(out, head + 8, 0xb1b0afba - checksum(out))
 	return out, true
+}
+
+// A font's offset table at the start of `out`: its sfnt version, its `n`
+// tables and the binary search fields made from them.
+put_offset_table :: proc(out: []u8, flavor: u32, n: int) {
+	selector := 0
+	for 2 << uint(selector) <= n do selector += 1
+	search := 16 << uint(selector)
+	put32(out, 0, flavor)
+	put16(out, 4, u16(n))
+	put16(out, 6, u16(search))
+	put16(out, 8, u16(selector))
+	put16(out, 10, u16(n * 16 - search))
 }
 
 // An index with the key it sorts by.

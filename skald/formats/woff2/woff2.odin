@@ -5,9 +5,11 @@
 // tables rebuilt. The rebuilt font is laid out as fontTools lays out the
 // fonts it decompresses (tables in the order OpenType recommends, glyphs
 // encoded as its compiler encodes them), so a font converted by fontTools
-// comes back byte for byte. Font collections in WOFF2 are refused. An app
-// that does not import it carries no WOFF2 decoder, and its WOFF2 fonts do
-// not load ("format not enabled: import skald/formats/woff2").
+// comes back byte for byte. A WOFF2 collection decodes to the TrueType or
+// OpenType collection fontTools writes of its fonts (TTCollection.save:
+// tables of the same bytes shared). An app that does not import it carries
+// no WOFF2 decoder, and its WOFF2 fonts do not load ("format not enabled:
+// import skald/formats/woff2").
 //
 //	import _ "skald/formats/woff2"
 package skald_woff2
@@ -120,12 +122,23 @@ Entry :: struct {
 	data:        []u8,
 }
 
-// The sfnt in WOFF2 file `data`, made with `allocator`. Returns an error
-// message (static), "" when decoded.
+// A font of the file: its sfnt version and its tables (entries' indices).
+@(private)
+Font :: struct {
+	flavor: u32,
+	tables: []int,
+}
+
+@(private)
+TTCF :: 0x74746366 // 'ttcf': a collection
+
+// The sfnt in WOFF2 file `data` (a TrueType or OpenType collection for a
+// collection), made with `allocator`. Returns an error message (static),
+// "" when decoded.
 decode :: proc(data: []u8, allocator: runtime.Allocator) -> ([]u8, string) {
 	if len(data) < 48 || !sniff(data) do return nil, DAMAGED
 	flavor := sfnt.u32be(data, 4)
-	if flavor == 0x74746366 do return nil, "WOFF2 font collections are not supported" // 'ttcf'
+	collection := flavor == TTCF
 	n := int(sfnt.u16be(data, 12))
 	compressed := sfnt.u32be(data, 20)
 	r := Reader{data = data, pos = 48}
@@ -159,62 +172,271 @@ decode :: proc(data: []u8, allocator: runtime.Allocator) -> ([]u8, string) {
 		if total > sfnt.MAX_SIZE do return nil, "WOFF2 font too large"
 		e.size = size
 	}
+	// The fonts: a collection's from its directory (section 4.2), else the
+	// one font of every table.
+	fonts: []Font
+	if collection {
+		_ = read32(&r) // the TTC version: written as 1.0, without DSIG fields
+		nf := read255(&r)
+		if nf == 0 || 7 * nf > len(data) - r.pos do return nil, DAMAGED // each font takes 7 bytes or more
+		fonts = make([]Font, nf, context.temp_allocator)
+		for &f in fonts {
+			nt := read255(&r)
+			if r.bad || nt > len(data) - r.pos do return nil, DAMAGED // and each table 1
+			f.tables = make([]int, nt, context.temp_allocator)
+			f.flavor = read32(&r)
+			for &t in f.tables {
+				t = read255(&r)
+				if t >= n do return nil, DAMAGED
+			}
+		}
+	} else {
+		all := make([]int, n, context.temp_allocator)
+		for &t, k in all do t = k
+		fonts = {{flavor, all}}
+	}
 	if r.bad || u64(compressed) > u64(len(data) - r.pos) do return nil, DAMAGED
 	block, ok := brotli_decompress(data[r.pos:][:int(compressed)], total, context.temp_allocator)
 	if !ok do return nil, DAMAGED
 	at := 0
-	glyf, loca, hmtx, hhea, maxp, head := -1, -1, -1, -1, -1, -1
-	for &e, k in entries {
+	for &e in entries {
 		e.data = block[at:][:e.size]
 		at += e.size
-		switch e.tag {
-		case "glyf": glyf = k
-		case "loca": loca = k
-		case "hmtx": hmtx = k
-		case "hhea": hhea = k
-		case "maxp": maxp = k
-		case "head": head = k
-		}
 	}
-	// glyf and loca are transformed together or not at all.
-	if (glyf >= 0 && entries[glyf].transformed) != (loca >= 0 && entries[loca].transformed) do return nil, DAMAGED
-	xmins: []i16
-	if glyf >= 0 && entries[glyf].transformed {
-		g := &entries[glyf]
-		glyf_data, loca_data, mins, err := reconstruct_glyf(g.data, entries[loca].orig)
+	// Each font's glyf and loca: transformed together or not at all, and
+	// (in a collection) a pair, loca right after its glyf, used together.
+	xmins := make([][]i16, n, context.temp_allocator) // of each rebuilt glyf
+	pair := make([]int, n, context.temp_allocator) // each rebuilt glyf's loca and loca's glyf
+	for &p in pair do p = -1
+	for f in fonts {
+		ix := font_tables(entries, f)
+		g, l := ix.glyf, ix.loca
+		if (g >= 0 && entries[g].transformed) != (l >= 0 && entries[l].transformed) do return nil, DAMAGED
+		if g < 0 || !entries[g].transformed do continue
+		if collection && l != g + 1 do return nil, DAMAGED
+		if pair[g] >= 0 || pair[l] >= 0 {
+			if pair[g] != l || pair[l] != g do return nil, DAMAGED
+			continue
+		}
+		glyf_data, loca_data, mins, err := reconstruct_glyf(entries[g].data, entries[l].orig)
 		if err != "" do return nil, err
-		g.data, entries[loca].data, xmins = glyf_data, loca_data, mins
+		entries[g].data, entries[l].data, xmins[g] = glyf_data, loca_data, mins
+		pair[g], pair[l] = l, g
 	}
-	if hmtx >= 0 && entries[hmtx].transformed {
-		if glyf < 0 || hhea < 0 || len(entries[hhea].data) < 36 do return nil, DAMAGED
-		if xmins == nil {
-			if loca < 0 || maxp < 0 || head < 0 do return nil, DAMAGED
-			mins, mok := glyph_xmins(entries[glyf].data, entries[loca].data, entries[maxp].data, entries[head].data)
+	// Each transformed hmtx, from the glyphs of the first font that has it.
+	for f in fonts {
+		ix := font_tables(entries, f)
+		h := ix.hmtx
+		if h < 0 || !entries[h].transformed || pair[h] == h do continue
+		if ix.glyf < 0 || ix.hhea < 0 || len(entries[ix.hhea].data) < 36 do return nil, DAMAGED
+		mins := xmins[ix.glyf]
+		if mins == nil {
+			if ix.loca < 0 || ix.maxp < 0 || ix.head < 0 do return nil, DAMAGED
+			mok: bool
+			mins, mok = glyph_xmins(entries[ix.glyf].data, entries[ix.loca].data, entries[ix.maxp].data, entries[ix.head].data)
 			if !mok do return nil, DAMAGED
-			xmins = mins
 		}
-		h, hok := reconstruct_hmtx(entries[hmtx].data, int(sfnt.u16be(entries[hhea].data, 34)), xmins)
+		hm, hok := reconstruct_hmtx(entries[h].data, int(sfnt.u16be(entries[ix.hhea].data, 34)), mins)
 		if !hok do return nil, DAMAGED
-		entries[hmtx].data = h
+		entries[h].data = hm
+		pair[h] = h // rebuilt
 	}
+	if collection do return write_collection(fonts, entries, allocator)
 	// Laid out as fontTools lays out a font it writes.
-	cff := false
-	for e in entries do if e.tag == "CFF " do cff = true
-	order := make([]sfnt.Keyed, n, context.temp_allocator)
-	for e, k in entries {
-		group := u64(len(TRUETYPE_ORDER)) + 1
-		list := CFF_ORDER[:] if cff else TRUETYPE_ORDER[:]
-		for t, i in list do if t == e.tag do group = u64(i)
-		if e.tag == "DSIG" do group += 1
-		key := u64(sfnt.u32be(transmute([]u8)e.tag, 0)) if len(e.tag) == 4 else 0
-		order[k] = {group << 32 | key, k}
-	}
-	sfnt.sort_keyed(order)
+	order := table_order(entries, fonts[0].tables)
 	tables := make([]sfnt.Table, n, context.temp_allocator)
-	for o, k in order do tables[k] = {entries[o.index].tag, entries[o.index].data}
+	for k, i in order do tables[i] = {entries[k].tag, entries[k].data}
 	out, aok := sfnt.assemble(flavor, tables, true, allocator)
 	if !aok do return nil, "WOFF2 font too large"
 	return out, ""
+}
+
+// The tables of a font that its glyphs and metrics are rebuilt from
+// (entries' indices, -1 when it has none).
+@(private)
+Font_Tables :: struct {
+	glyf, loca, hmtx, hhea, maxp, head: int,
+}
+
+@(private)
+font_tables :: proc(entries: []Entry, f: Font) -> Font_Tables {
+	ix := Font_Tables{-1, -1, -1, -1, -1, -1}
+	for k in f.tables {
+		at: ^int
+		switch entries[k].tag {
+		case "glyf": at = &ix.glyf
+		case "loca": at = &ix.loca
+		case "hmtx": at = &ix.hmtx
+		case "hhea": at = &ix.hhea
+		case "maxp": at = &ix.maxp
+		case "head": at = &ix.head
+		}
+		if at != nil && at^ < 0 do at^ = k
+	}
+	return ix
+}
+
+// A font's tables (entries' indices) in the order fontTools sorts them
+// (sortedTagList): OpenType's recommended order (TrueType's, or with a CFF
+// table OpenType's), then the rest by tag, DSIG last.
+@(private)
+table_order :: proc(entries: []Entry, tables: []int) -> []int {
+	cff := false
+	for k in tables do if entries[k].tag == "CFF " do cff = true
+	list := CFF_ORDER[:] if cff else TRUETYPE_ORDER[:]
+	keyed := make([]sfnt.Keyed, len(tables), context.temp_allocator)
+	for k, i in tables {
+		tag := entries[k].tag
+		group := u64(len(TRUETYPE_ORDER)) + 1
+		for t, j in list do if t == tag do group = u64(j)
+		if tag == "DSIG" do group += 1
+		keyed[i] = {group << 32 | tag_key(tag), k}
+	}
+	sfnt.sort_keyed(keyed)
+	out := make([]int, len(tables), context.temp_allocator)
+	for o, i in keyed do out[i] = o.index
+	return out
+}
+
+@(private)
+tag_key :: proc(tag: string) -> u64 {
+	return u64(sfnt.u32be(transmute([]u8)tag, 0)) if len(tag) == 4 else 0
+}
+
+// The tables fontTools writes before a table (its table classes'
+// dependencies).
+@(private)
+DEPENDENCIES := [?]struct {
+	tag:  string,
+	deps: []string,
+}{
+	{"CBLC", {"CBDT"}}, {"EBLC", {"EBDT"}}, {"Gloc", {"Glat"}}, {"OS/2", {"head"}}, {"TSI0", {"TSI1"}}, {"TSI2", {"TSI3"}},
+	{"avar", {"fvar"}}, {"cvar", {"cvt ", "fvar"}}, {"fvar", {"name"}}, {"glyf", {"fvar"}}, {"gvar", {"fvar", "glyf"}},
+	{"head", {"maxp", "loca", "CFF ", "CFF2"}}, {"hhea", {"hmtx", "glyf", "CFF ", "CFF2"}}, {"loca", {"glyf"}},
+	{"maxp", {"glyf"}}, {"name", {"ltag"}}, {"trak", {"name"}}, {"vhea", {"vmtx", "glyf", "CFF ", "CFF2"}},
+}
+
+@(private)
+table_dependencies :: proc(tag: string) -> []string {
+	for d in DEPENDENCIES do if d.tag == tag do return d.deps
+	return nil
+}
+
+// The order fontTools writes a font's tables in when it saves a
+// collection: table_order, each table's dependencies first.
+@(private)
+write_order :: proc(entries: []Entry, tables: []int) -> []int {
+	Walk :: struct {
+		entries: []Entry,
+		by_tag:  map[string]int, // the font's first table of each tag
+		done:    map[string]bool,
+		out:     [dynamic]int,
+	}
+	emit :: proc(w: ^Walk, k: int) {
+		tag := w.entries[k].tag
+		if tag in w.done do return
+		for dep in table_dependencies(tag) {
+			if dep in w.done do continue
+			if j, ok := w.by_tag[dep]; ok do emit(w, j)
+			else do w.done[dep] = true
+		}
+		w.done[tag] = true
+		append(&w.out, k)
+	}
+	w := Walk{entries, make(map[string]int, context.temp_allocator), make(map[string]bool, context.temp_allocator), make([dynamic]int, context.temp_allocator)}
+	for k in tables do if entries[k].tag not_in w.by_tag do w.by_tag[entries[k].tag] = k
+	for k in table_order(entries, tables) do emit(&w, k)
+	return w.out[:]
+}
+
+// A TrueType/OpenType collection of `fonts`, written as fontTools writes
+// one (TTCollection.save): the header, then each font's directory and the
+// tables it does not share with an earlier font (a table of the same tag
+// and bytes is shared), its checkSumAdjustment for its own directory.
+@(private)
+write_collection :: proc(fonts: []Font, entries: []Entry, allocator: runtime.Allocator) -> ([]u8, string) {
+	out := make([dynamic]u8, 12 + 4 * len(fonts), context.temp_allocator)
+	sfnt.put32(out[:], 0, TTCF)
+	sfnt.put32(out[:], 4, 0x00010000)
+	sfnt.put32(out[:], 8, u32(len(fonts)))
+	Written :: struct {
+		tag:    string,
+		data:   []u8,
+		offset: int,
+		sum:    u32,
+	}
+	// Tables of the same tag and bytes are one: each entry's first equal.
+	same := make([]int, len(entries), context.temp_allocator)
+	{
+		keyed := make([]sfnt.Keyed, len(entries), context.temp_allocator)
+		for e, k in entries {
+			h := u64(14695981039346656037) // FNV-1a over the tag and the bytes
+			for b in transmute([]u8)e.tag do h = (h ~ u64(b)) * 1099511628211
+			for b in e.data do h = (h ~ u64(b)) * 1099511628211
+			keyed[k] = {h, k}
+		}
+		sfnt.sort_keyed(keyed)
+		// Within each run of one hash, each entry joins the first earlier
+		// one of its bytes (one comparison per distinct table in the run).
+		reps := make([dynamic]int, context.temp_allocator)
+		for o, i in keyed {
+			if i == 0 || keyed[i - 1].key != o.key do clear(&reps)
+			e := &entries[o.index]
+			same[o.index] = -1
+			for r in reps do if entries[r].tag == e.tag && string(entries[r].data) == string(e.data) {
+				same[o.index] = r
+				break
+			}
+			if same[o.index] < 0 {
+				same[o.index] = o.index
+				append(&reps, o.index)
+			}
+		}
+	}
+	written := make([]Written, len(entries), context.temp_allocator)
+	for &wr in written do wr.offset = -1
+	for f, fi in fonts {
+		start := len(out)
+		sfnt.put32(out[:], 12 + 4 * fi, u32(start))
+		nt := len(f.tables)
+		for _ in 0 ..< 12 + 16 * nt do append(&out, 0)
+		dir := make([]Written, nt, context.temp_allocator)
+		head := -1
+		for k, i in write_order(entries, f.tables) {
+			e := &entries[k]
+			wr := &written[same[k]]
+			if wr.offset < 0 {
+				sum := sfnt.checksum(e.data)
+				if e.tag == "head" && len(e.data) >= 12 do sum = sfnt.checksum(e.data[:8]) + sfnt.checksum(e.data[12:])
+				wr^ = {e.tag, e.data, len(out), sum}
+				append(&out, ..e.data)
+				for len(out) % 4 != 0 do append(&out, 0)
+				if len(out) > sfnt.MAX_SIZE do return nil, "WOFF2 font too large"
+			}
+			dir[i] = wr^
+			if e.tag == "head" && len(e.data) >= 12 do head = wr.offset
+		}
+		// The directory, by tag.
+		keyed := make([]sfnt.Keyed, nt, context.temp_allocator)
+		for d, i in dir do keyed[i] = {tag_key(d.tag), i}
+		sfnt.sort_keyed(keyed)
+		sfnt.put_offset_table(out[start:], f.flavor, nt)
+		total := u32(0)
+		for o, i in keyed {
+			d := dir[o.index]
+			e := start + 12 + 16 * i
+			copy(out[e:][:4], d.tag)
+			sfnt.put32(out[:], e + 4, d.sum)
+			sfnt.put32(out[:], e + 8, u32(d.offset))
+			sfnt.put32(out[:], e + 12, u32(len(d.data)))
+			total += d.sum
+		}
+		if head >= 0 do sfnt.put32(out[:], head + 8, 0xb1b0afba - (total + sfnt.checksum(out[start:][:12 + 16 * nt])))
+	}
+	result, err := make([]u8, len(out), allocator)
+	if err != nil do return nil, "WOFF2 font too large"
+	copy(result, out[:])
+	return result, ""
 }
 
 // Glyph flags (TrueType's 'glyf').

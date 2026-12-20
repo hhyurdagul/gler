@@ -23,8 +23,11 @@ import raster "../skald/raster"
 // a subset of Inter (inter.ttf) and a small CFF font (cff.otf) made
 // canonical by fontTools (`woff2.decompress(woff2.compress(font))`), with
 // fontTools' WOFF2 (glyf and loca transformed; hmtx too; none) and WOFF
-// conversions; and Inter's license compressed by Brotli (Python's brotli:
-// quality 11, window 22, text mode; quality 5, window 10).
+// conversions; a collection of three Inter subsets (two sharing most
+// tables) as fontTools writes it, and its WOFF2 encodings
+// (woff2_collection.py says how they were made); and Inter's license
+// compressed by Brotli (Python's brotli: quality 11, window 22, text mode;
+// quality 5, window 10).
 
 @(private = "file")
 DATA :: "data/formats/"
@@ -182,6 +185,8 @@ FONT_CASES := [?]struct {
 	{"inter-null.woff2 (nothing transformed)", #load(DATA + "inter-null.woff2"), #load(DATA + "inter.ttf")},
 	{"cff.woff", #load(DATA + "cff.woff"), #load(DATA + "cff.otf")},
 	{"cff.woff2", #load(DATA + "cff.woff2"), #load(DATA + "cff.otf")},
+	{"collection.woff2 (glyf, loca transformed)", #load(DATA + "collection.woff2"), #load(DATA + "collection.ttc")},
+	{"collection-hmtx.woff2 (glyf, loca, hmtx transformed)", #load(DATA + "collection-hmtx.woff2"), #load(DATA + "collection.ttc")},
 }
 
 // WOFF and WOFF2 files converted by fontTools decode to the font they were
@@ -227,6 +232,8 @@ woff_fonts_load :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect(t, sk.add_font(ui, "Ttf", #load(DATA + "inter.ttf")))
 	testing.expect(t, sk.add_font(ui, "Web1", #load(DATA + "inter.woff")))
+	// A collection: its first font, as no font of it names this family.
+	testing.expect(t, sk.add_font(ui, "Web Collection", #load(DATA + "collection.woff2")))
 	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: Web2; src: url(%s) format("woff2") }}
 #root {{ align-items: flex-start }}
@@ -234,13 +241,14 @@ text {{ font-size: 30px }}
 #ttf {{ font-family: Ttf }}
 #w1 {{ font-family: Web1 }}
 #w2 {{ font-family: Web2 }}
+#coll {{ font-family: "Web Collection" }}
 `, path))
 	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
-	sk.mount(ui, sk.col(id = "root", children = {sk.text("Skald fi", id = "ttf"), sk.text("Skald fi", id = "w1"), sk.text("Skald fi", id = "w2")}))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Skald fi", id = "ttf"), sk.text("Skald fi", id = "w1"), sk.text("Skald fi", id = "w2"), sk.text("Skald fi", id = "coll")}))
 	sk.update(ui)
 	want := sk.rect(ui, sk.find(ui, "ttf"))
 	testing.expect(t, want.w > 50)
-	for id in ([2]string{"w1", "w2"}) {
+	for id in ([3]string{"w1", "w2", "coll"}) {
 		r := sk.rect(ui, sk.find(ui, id))
 		testing.expectf(t, r.w == want.w && r.h == want.h, "%s: %v, %v expected", id, r, want)
 	}
