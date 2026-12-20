@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 
@@ -478,6 +479,8 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 // for wrapping text (its longest word) and around scroll containers (whose
 // content scrolls, so they add only their edges to the minimum). In an
 // incremental layout a node nothing reached keeps the last layout's sizes.
+// What reads most boxes, a container's items and the node's own box, is
+// built for layout outside vertical boxes and for any (lay_box_in).
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if axis == 0 do lay_reset_edges(ui, i)
@@ -491,43 +494,14 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if is_grid(ui, i) {
 		content, min_content = measure_grid(ui, i, axis)
 	} else if is_container(ui.nodes[i].kind) {
-		main := main_axis(s)
-		count := 0
-		widest: f32 = 0 // the largest item's minimum along the main axis
-		group: [2]f32 // baseline-aligned items: what reaches above and below their baseline
-		baselines := baseline_axis(ui, i, axis)
-		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
-			if cs.display == .None do continue
-			size := measure(ui, c, axis)
-			if out_of_flow(cs) do continue // placed on its own: adds nothing here
-			min_size, _ := min_contribution(ui, c, axis)
-			b, a := margins(lay_box(ui, c), axis)
-			if baselines && aligns_baseline(cs, s) {
-				above, below := item_baseline(ui, c, size)
-				group = {max(group[0], above), max(group[1], below)}
-				count += 1
-				continue
-			}
-			if axis == main {
-				content += size + b + a
-				min_content += min_size + b + a
-				widest = max(widest, min_size + b + a)
-			} else {
-				content = max(content, size + b + a)
-				min_content = max(min_content, min_size + b + a)
-			}
-			count += 1
-		}
-		content = max(content, group[0] + group[1])
-		min_content = max(min_content, group[0] + group[1])
-		if axis == main && count > 1 {
-			g := main_gap(ui, s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
-			content += g
-			min_content += g
+		widest: f32 // the largest item's minimum along the main axis
+		if intrinsics.expect(ui.vertical_inner == 0, true) {
+			content, min_content, widest = measure_items(ui, i, axis, true)
+		} else {
+			content, min_content, widest = measure_items(ui, i, axis, false)
 		}
 		if wraps(s) && ui.nodes[i].kind != .List {
-			if axis == main {
+			if axis == main_axis(s) {
 				min_content = widest // each item may take a line of its own
 				if axis == 1 do content = column_length(ui, i)
 			} else if axis == 1 {
@@ -542,14 +516,86 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 			min_content = content
 		}
 	} else {
-		content, min_content = measure_leaf(ui, i, axis)
+		// (Out of line: inlined, the text wrapping it reaches shared its
+		// registers with measure's, and a long document's relayout ran some
+		// percent slower.)
+		content, min_content = #force_no_inline measure_leaf(ui, i, axis)
 		// A leaf's children are out of the flow (a dropdown's popup); a
 		// paragraph's spans are part of its text.
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if ui.nodes[c].style.display != .None && !is_span(ui.nodes[c].kind) do measure(ui, c, axis)
 		}
 	}
-	b := lay_box(ui, i)
+	size: f32
+	if intrinsics.expect(ui.vertical_inner == 0, true) {
+		size = measure_box(ui, i, axis, content, min_content, true)
+	} else {
+		size = measure_box(ui, i, axis, content, min_content, false)
+	}
+	ui.nodes[i].fit[axis] = size
+	if axis == 0 {
+		// Whether boxes below are placed against something outside it (an
+		// incremental arrange goes down to them when a box above moves).
+		out := false
+		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
+			cs := &ui.nodes[c].style
+			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
+		}
+		set_bit(ui, i, .Out_Below, out)
+	}
+	return size
+}
+
+// Measures flex container `i`'s items along `axis` and sums them: along
+// the main axis end to end with the gaps, across it the largest; the
+// largest item's minimum along the main axis is `widest`.
+@(private)
+measure_items :: #force_inline proc(ui: ^UI, i: u32, axis: int, $H: bool) -> (content, min_content, widest: f32) {
+	s := &ui.nodes[i].style
+	main := main_axis(s)
+	count := 0
+	group: [2]f32 // baseline-aligned items: what reaches above and below their baseline
+	baselines := baseline_axis(ui, i, axis)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		cs := &ui.nodes[c].style
+		if cs.display == .None do continue
+		size := measure(ui, c, axis)
+		if out_of_flow(cs) do continue // placed on its own: adds nothing here
+		min_size, _ := min_contribution_in(ui, c, axis, H)
+		b, a := margins(lay_box_in(ui, c, H), axis)
+		if baselines && aligns_baseline(cs, s) {
+			above, below := item_baseline(ui, c, size)
+			group = {max(group[0], above), max(group[1], below)}
+			count += 1
+			continue
+		}
+		if axis == main {
+			content += size + b + a
+			min_content += min_size + b + a
+			widest = max(widest, min_size + b + a)
+		} else {
+			content = max(content, size + b + a)
+			min_content = max(min_content, min_size + b + a)
+		}
+		count += 1
+	}
+	content = max(content, group[0] + group[1])
+	min_content = max(min_content, group[0] + group[1])
+	if axis == main && count > 1 {
+		g := main_gap(ui, s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
+		content += g
+		min_content += g
+	}
+	return
+}
+
+// Node `i`'s border-box size along `axis` from its content's (`content`,
+// `min_content`) and its style; sets its content_fit.
+@(private)
+measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_content: f32, $H: bool) -> f32 {
+	content, min_content := content, min_content
+	s := &ui.nodes[i].style
+	b := lay_box_in(ui, i, H)
 	// A size container's content adds nothing along the axes it contains
 	// (container-type: container.odin).
 	if size_contained(b, axis) do content, min_content = 0, 0
@@ -587,17 +633,6 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		ui.nodes[i].content_fit[axis] = min(ui.nodes[i].content_fit[axis], v)
 	}
 	if v, ok := box_size(b, min_prop(b, axis), axis, -1); ok do size = max(size, v)
-	ui.nodes[i].fit[axis] = size
-	if axis == 0 {
-		// Whether boxes below are placed against something outside it (an
-		// incremental arrange goes down to them when a box above moves).
-		out := false
-		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
-			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
-		}
-		set_bit(ui, i, .Out_Below, out)
-	}
 	return size
 }
 
@@ -660,9 +695,17 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 // the content's minimum (CSS: the content-based automatic minimum).
 @(private)
 min_contribution :: proc(ui: ^UI, c: u32, axis: int) -> (out: f32, content: bool) {
+	if intrinsics.expect(ui.vertical_inner == 0, true) do return min_contribution_in(ui, c, axis, true)
+	return min_contribution_in(ui, c, axis, false)
+}
+
+// min_contribution in a pass known to be outside vertical boxes (`H`) or
+// any pass (lay_box_in).
+@(private)
+min_contribution_in :: proc(ui: ^UI, c: u32, axis: int, $H: bool) -> (out: f32, content: bool) {
 	size := ui.nodes[c].fit[axis]
 	out = min(ui.nodes[c].content_fit[axis], size)
-	b := lay_box(ui, c)
+	b := lay_box_in(ui, c, H)
 	_, definite := definite_size(b, axis, -1)
 	// min-content and max-content sizes contribute themselves (CSS Sizing 3).
 	if k := intrinsic(size_prop(b, axis)); k == INTRINSIC_MIN || k == INTRINSIC_MAX do definite = true

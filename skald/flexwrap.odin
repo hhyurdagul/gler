@@ -1,5 +1,7 @@
 package skald
 
+import "base:intrinsics"
+
 // Multi-line flex containers (`flex-wrap: wrap | wrap-reverse`). Items break
 // into lines where the next one would overflow the main size; each line
 // flexes and justifies on its own; lines stack along the cross axis, sized
@@ -136,8 +138,18 @@ measure_lines_cross :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content
 	return
 }
 
+// Each line's size along `axis`, as large as its largest item (preferred
+// size plus margins, or what its baseline group reaches), and its minimum.
 @(private)
 line_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (sizes, mins: []f32) {
+	if intrinsics.expect(ui.vertical_inner == 0, true) do return line_sizes_in(ui, i, axis, true)
+	return line_sizes_in(ui, i, axis, false)
+}
+
+// line_sizes in a pass known to be outside vertical boxes (`H`) or any
+// pass (lay_box_in).
+@(private)
+line_sizes_in :: proc(ui: ^UI, i: u32, axis: int, $H: bool) -> (sizes, mins: []f32) {
 	count := 0
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
@@ -153,7 +165,7 @@ line_sizes :: proc(ui: ^UI, i: u32, axis: int) -> (sizes, mins: []f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
-		b, a := margins(lay_box(ui, c), axis)
+		b, a := margins(lay_box_in(ui, c, H), axis)
 		k := ui.nodes[c].flex_line
 		if groups != nil && aligns_baseline(cs, s) {
 			above, below := item_baseline(ui, c, ui.nodes[c].fit[axis])

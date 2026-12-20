@@ -1469,7 +1469,13 @@ window (`to_physical`). Layout reads every style through a `Lay_Box`
 laid out in, `lay_mode`, packed in a word and found once per node) and accessors on it (`size_prop`,
 `edge_sum`, `margins`, `insets`, `overflow_along`, `aspect_of`, ...) that
 give its sizes, edges, insets, overflow and aspect ratio in that mode's
-axes and sides: styles are never changed during layout. The width pass lays it out once, for its sizes,
+axes and sides: styles are never changed during layout. Outside vertical
+boxes those sides are a constant, so what reads the most boxes (measure's
+items and own box, `min_contribution`, `line_sizes`) is built twice,
+polymorphic over a compile-time `$H` (`lay_box_in`): its horizontal
+instance reads the constant, so what the accessors compute from it folds
+away, the other finds the sides per box; callers pick one by
+`ui.vertical_inner`, once per node or container. The width pass lays it out once, for its sizes,
 at its definite height, else fitting its containing block's definite
 height or the window's, within its min-/max-height (`inline_space`,
 `definite_height`); the height pass lays it out at its final box, keeping

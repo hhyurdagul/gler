@@ -65,10 +65,35 @@ pack_sides :: #force_inline proc(m: [2][2]u8) -> Packed_Sides {
 	return Packed_Sides(u32(m[0][0]) | u32(m[0][1]) << 8 | u32(m[1][0]) << 16 | u32(m[1][1]) << 24)
 }
 
+// The sides outside vertical boxes (horizontal-tb), packed as pack_sides
+// packs them.
+@(private)
+HORIZONTAL_SIDES :: Packed_Sides(
+	u32(AXIS_SIDES[.Horizontal_Tb][0][0]) | u32(AXIS_SIDES[.Horizontal_Tb][0][1]) << 8 |
+	u32(AXIS_SIDES[.Horizontal_Tb][1][0]) << 16 | u32(AXIS_SIDES[.Horizontal_Tb][1][1]) << 24,
+)
+
 @(private)
 lay_box :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Box {
-	sides := pack_sides(AXIS_SIDES[.Horizontal_Tb]) if intrinsics.expect(ui.vertical_inner == 0, true) else turned_sides(ui, i)
+	sides := HORIZONTAL_SIDES if intrinsics.expect(ui.vertical_inner == 0, true) else turned_sides(ui, i)
 	return {ui, &ui.nodes[i].style, &ui.nodes[i].edges, sides}
+}
+
+// lay_box in a pass whose kind is known at compile time. What reads the
+// most boxes in a layout (measure's items and own box, min_contribution,
+// line_sizes) is built twice, polymorphic over `H`: with `H` for layout
+// outside vertical boxes (`ui.vertical_inner == 0`), where the sides are
+// a constant and what the accessors compute from them folds away; without
+// it for any pass, finding them per box as lay_box does. Their callers
+// pick the instance by `ui.vertical_inner`, once per node or container.
+@(private)
+lay_box_in :: #force_inline proc(ui: ^UI, i: u32, $H: bool) -> Lay_Box {
+	when H {
+		when CHECKED do assert(ui.vertical_inner == 0)
+		return {ui, &ui.nodes[i].style, &ui.nodes[i].edges, HORIZONTAL_SIDES}
+	} else {
+		return lay_box(ui, i)
+	}
 }
 
 // lay_box's sides in a vertical box, out of line: layout outside vertical
