@@ -1,8 +1,74 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import css "css"
+
+// Font file formats. TrueType and OpenType fonts and collections (sfnt) are
+// read as they are; a font in another file format (WOFF, WOFF2) is read
+// once a package registers it (Font_Format): the app imports
+// `skald/formats/<name>` (`import _ "skald/formats/woff2"`), whose
+// `@(init)` registers it, and its fonts load as the sfnt they hold, by
+// add_font and @font-face alike. A file of a format Skald knows but nothing
+// registered fails to load with "format not enabled: import
+// skald/formats/woff2".
+
+// A font file format: `name` ("woff2"; its package is
+// skald/formats/<name>), whether bytes are of it (`sniff`), and its decoder:
+// the sfnt (TrueType, OpenType or a collection of them) the file holds, made
+// with `allocator`, or an error message (temp-allocated).
+Font_Format :: struct {
+	name:   string,
+	sniff:  proc(data: []byte) -> bool,
+	decode: proc(data: []byte, allocator: runtime.Allocator) -> ([]byte, string),
+}
+
+// The font formats Skald knows besides sfnt, each read once its package is
+// imported, by their signatures.
+@(private)
+KNOWN_FONT_FORMATS := [?]struct {
+	name, tag: string,
+}{{"woff", "wOFF"}, {"woff2", "wOF2"}}
+
+@(private)
+font_formats: struct {
+	count: int,
+	items: [8]Font_Format,
+}
+
+// Registers font format `f` (a format's package does, from its `@(init)`);
+// a format of the same name is replaced.
+register_font_format :: proc "contextless" (f: Font_Format) {
+	r := &font_formats
+	for &g in r.items[:r.count] do if g.name == f.name {
+		g = f
+		return
+	}
+	assert_contextless(r.count < len(r.items), "too many font formats")
+	r.items[r.count] = f
+	r.count += 1
+}
+
+// The font formats registered so far.
+registered_font_formats :: proc() -> []Font_Format {
+	return font_formats.items[:font_formats.count]
+}
+
+// The sfnt in font file `data`: `data` itself unless it is of a registered
+// format, then the sfnt decoded from it (made with `allocator`). Returns an
+// error message, "" when `sfnt` is the font.
+decode_font_file :: proc(data: []byte, allocator := context.allocator) -> (sfnt: []byte, err: string) {
+	return decode_font_file_with(data, registered_font_formats(), allocator)
+}
+
+// decode_font_file reading the formats in `formats` only (a file of another
+// one is "not enabled").
+decode_font_file_with :: proc(data: []byte, formats: []Font_Format, allocator := context.allocator) -> (sfnt: []byte, err: string) {
+	for f in formats do if f.sniff(data) do return f.decode(data, allocator)
+	if len(data) >= 4 do for f in KNOWN_FONT_FORMATS do if string(data[:4]) == f.tag do return nil, fmt.tprintf("format not enabled: import skald/formats/%s", f.name)
+	return data, ""
+}
 
 // `@font-face { font-family; src; font-weight; font-style; font-stretch;
 // unicode-range }`: adds the first `src` that loads (a font file path, read

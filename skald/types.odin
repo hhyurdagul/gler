@@ -20,7 +20,7 @@ Kind :: enum u8 {
 	Checkbox, // a box that is checked or not, with its label
 	Toggle,   // an on/off switch, with its label
 	Dropdown, // shows its current option; opens a popup of options (a select)
-	Image,    // a PNG or JPEG
+	Image,    // a PNG (or JPEG, WebP: skald/formats)
 	Option,   // an option in an open dropdown's popup
 	Slider,   // a value in a range, set by dragging its thumb or with arrow keys
 	Radio_Group, // a column of radios, one of which is checked

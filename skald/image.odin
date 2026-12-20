@@ -3,7 +3,8 @@ package skald
 import "core:fmt"
 import raster "raster"
 
-// Images: `image(src)` shows a PNG or JPEG. `src` is a name given to
+// Images: `image(src)` shows a PNG, or an image of a format an imported
+// skald/formats package registers (raster.Image_Format). `src` is a name given to
 // `add_image` (bytes the app has, e.g. `#load`ed) or `add_rgba_image` (its
 // pixels), else a file path, loaded once. Pixels are kept premultiplied, the
 // way both renderers draw them; one image pixel is one logical px. An image
@@ -16,7 +17,8 @@ import raster "raster"
 // memory).
 MAX_IMAGE_SIDE :: ATLAS_SIZE
 
-// Registers an image under `name` from encoded PNG or JPEG bytes, for
+// Registers an image under `name` from encoded PNG bytes (or a registered
+// format's), for
 // `image(name)`; replaces an earlier one of that name (its nodes show the
 // new one). Returns an error message, "" when loaded.
 add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {

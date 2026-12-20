@@ -294,7 +294,8 @@ list :: proc(count: int, row_height: f32, id := "", class := "", tooltip := "", 
 	return Desc{kind = .List, id = id, class = class, count = count, row_height = row_height, list_options = options, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }
 
-// An image: `src` names one given to `add_image`, else a PNG or JPEG file
+// An image: `src` names one given to `add_image`, else a PNG file (or one of
+// a format a skald/formats package the app imports reads: JPEG, WebP)
 // (loaded once). Its natural size is its pixel size; set `width` or
 // `height` in CSS to scale it (the other follows the aspect ratio).
 image :: proc(src: string, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {

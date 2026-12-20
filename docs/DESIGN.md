@@ -326,7 +326,8 @@ been run.
 | `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG/JPEG decoding, downscaling); `box_geometry` shared with the GPU |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG decoding, the image format registry, downscaling); `box_geometry` shared with the GPU |
+| `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
 | `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
@@ -428,8 +429,29 @@ been run.
   `prop_has`/`prop_incl`, `initial_style`, `is_known_property`, `a11y_diff`,
   tuning constants such as `SCROLLBAR_AUTO` or `GPU_KIND_*`) are
   `@(private)`: a test of one observes it through those public procedures.
+- **File formats**: the core reads PNG images and sfnt fonts (TrueType,
+  OpenType, their collections); every other format is an opt-in package
+  under `skald/formats/` that registers itself from an `@(init)` procedure
+  when the app imports it (`import _ "skald/formats/jpeg"`), so an app
+  that reads no JPEG carries no JPEG decoder (about 130 KB of a release
+  binary). An image format is a `raster.Image_Format` (a name, a `sniff`
+  of the file's signature, a decoder to `raster.Image_Samples`: 1 to 4
+  channels of 8 or 16 bits, straight alpha) given to
+  `raster.register_image_format`; `raster.decode_image` sniffs PNG, then
+  the registered formats in order, and premultiplies and scales what the
+  decoder gives as it does PNG's. A font format is a `Font_Format` (a
+  name, a `sniff`, a decoder to the sfnt the file holds) given to
+  `register_font_format`; `add_font` and `@font-face` pass every file
+  through `decode_font_file`, which returns an sfnt as it is (no copy) and
+  a registered format's file decoded. Bytes of a format Skald knows whose
+  package is not imported (JPEG, WebP, WOFF, WOFF2, by signature) are
+  refused as data: "format not enabled: import skald/formats/jpeg";
+  `raster.decode_image_with` and `decode_font_file_with` read only the
+  formats they are given (an app taking untrusted files can narrow them).
+  The registries are fixed arrays written only by `@(init)` procedures, so
+  decoding reads them without locks.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
-  `add_image(ui, name, bytes)` (PNG or JPEG bytes, e.g. `#load`ed), else a
+  `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
   RGBA8, decoded by `skald/raster/image.odin`, which also area-averages
   color glyph bitmaps down to their size; images over 2048 px a side are

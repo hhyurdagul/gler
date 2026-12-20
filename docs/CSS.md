@@ -214,11 +214,15 @@ to 128 levels too.
   16 to 16384, a bad `loca`, no usable `cmap`...) does not load: the next
   `src` is tried, and when none does the rule is a style error that says why
   for each. Supported: TrueType (`glyf`, variable with `gvar`), CFF and CFF2
-  outlines and CBDT or `sbix` (PNG, JPEG, `dupe`) color bitmaps in an sfnt
+  outlines and CBDT or `sbix` (PNG, `dupe`, and JPEG in an app that imports
+  `skald/formats/jpeg`) color bitmaps in an sfnt
   file, and `COLR`/`CPAL` color glyphs beside outlines (below); of a collection (`.ttc`,
   `.otc`) the font whose `name` table gives the rule's `font-family` as its
   family (ignoring case; the nearest in style, then weight, when several
-  do), else its first. WOFF files are not. `font-weight`
+  do), else its first. WOFF and WOFF2 files load in an app that imports
+  `skald/formats/woff` or `skald/formats/woff2` (`import _
+  "skald/formats/woff2"`), as the sfnt they hold; without it the rule's
+  error says "format not enabled: import skald/formats/woff2". `font-weight`
   takes `auto`, a weight or a range of two (`100 900`; `normal`, `bold` or 1 to
   1000 each, in either order), `font-style` `auto`, `normal`, `italic`,
   `left` or `right` (an italic face that leans clockwise or counter-clockwise;

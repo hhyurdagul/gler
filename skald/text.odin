@@ -307,7 +307,8 @@ glyph_cache_trim :: proc(ui: ^UI) {
 	}
 }
 
-// Registers a TrueType/OpenType face under `family`. The data is copied.
+// Registers a TrueType/OpenType face under `family` (or a WOFF or WOFF2 one
+// once its package is imported: decode_font_file). The data is copied.
 // Of a collection (.ttc, .otc) the font whose 'name' table gives `family`
 // as its family is read (the nearest in italic, then weight, when several
 // do), else its first. Adding a face the family already has (same font,
@@ -324,14 +325,23 @@ add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, itali
 // `add_font` for a face of `desc` (its ranges are copied), returning why the
 // font did not load ("" when it did).
 @(private)
-add_font_checked :: proc(ui: ^UI, family: string, data: []byte, desc: Face_Desc) -> string {
+add_font_checked :: proc(ui: ^UI, family: string, file: []byte, desc: Face_Desc) -> string {
+	data, derr := decode_font_file(file, ui.allocator)
+	if derr != "" do return derr
+	decoded := raw_data(data) != raw_data(file) // then `data` is ours (ui.allocator)
 	weights := desc.weights
 	if .Weight in desc.auto do weights = {400, 400}
 	index := collection_font(data, family, weights, desc.italic || desc.slants != {})
 	d := face_auto(data, index, desc)
-	if family_has_face(ui, family, data, index, d) do return ""
-	owned := make([]byte, len(data), ui.allocator)
-	copy(owned, data)
+	if family_has_face(ui, family, data, index, d) {
+		if decoded do delete(data, ui.allocator)
+		return ""
+	}
+	owned := data
+	if !decoded {
+		owned = make([]byte, len(data), ui.allocator)
+		copy(owned, data)
+	}
 	if d.ranges != nil do d.ranges = slice.clone(d.ranges, ui.allocator)
 	if err := add_face(ui, family, owned, d, true, index = index); err != "" {
 		delete(owned, ui.allocator)

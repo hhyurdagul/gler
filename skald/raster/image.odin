@@ -3,14 +3,14 @@ package skald_raster
 import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
-import "core:image"
-import _ "core:image/jpeg"
+import "core:image/png"
 import "core:math"
 import "core:mem"
 
 // Images as both renderers draw them: premultiplied RGBA8 pixels, decoded
-// from PNG or JPEG bytes or scaled down from another image, each set of
-// pixels made with a version of its own.
+// from PNG bytes (or a format an imported package registers: Image_Format)
+// or scaled down from another image, each set of pixels made with a version
+// of its own.
 
 // Pixels are premultiplied RGBA8, row-major, top-left origin.
 Image :: struct {
@@ -53,18 +53,120 @@ next_image_version :: proc "contextless" () -> u32 {
 	return intrinsics.atomic_add(&versions, 1) + 1
 }
 
-// PNG or JPEG bytes to premultiplied RGBA8, box-filtered down by a whole
-// factor until its longest side is at most `max_side`. Returns an error
-// message (temp-allocated), "" when decoded.
+// Image file formats. PNG is built in; any other is read once a package
+// registers it (Image_Format): the app imports `skald/formats/<name>`
+// (`import _ "skald/formats/jpeg"`), whose `@(init)` registers it, so an app
+// that reads no JPEG or WebP carries no decoder for them. Bytes of a format
+// Skald knows but nothing registered are reported as such ("format not
+// enabled: import skald/formats/webp"), as any other decoding error.
+
+// A decoded image as a format's decoder gives it: w × h pixels of
+// `channels` samples each (1 gray, 2 gray and alpha, 3 RGB, 4 RGBA; alpha
+// straight) of `depth` bits (8, or 16 native-endian), row-major from the top
+// left, in `pixels`.
+Image_Samples :: struct {
+	w, h, channels, depth: int,
+	pixels:                []u8,
+}
+
+// An image file format: `name` ("jpeg"; its package is
+// skald/formats/<name>), whether bytes are of it (`sniff`, from their
+// signature), and its decoder: samples made with `allocator`, or an error
+// message (temp-allocated) for bytes it cannot read.
+Image_Format :: struct {
+	name:   string,
+	sniff:  proc(data: []byte) -> bool,
+	decode: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples, string),
+}
+
+// PNG, the format every app reads.
+PNG_FORMAT :: Image_Format{"png", png_sniff, png_decode}
+
+@(private)
+png_sniff :: proc(data: []byte) -> bool {
+	return len(data) >= 8 && string(data[:8]) == "\x89PNG\r\n\x1a\n"
+}
+
+@(private)
+png_decode :: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples, string) {
+	im, err := png.load_from_bytes(data, {.alpha_add_if_missing}, allocator)
+	if err != nil do return {}, fmt.tprintf("damaged PNG image (%v)", err)
+	s := Image_Samples{im.width, im.height, im.channels, im.depth, im.pixels[:]}
+	im.pixels = {} // they stay; the rest goes
+	context.allocator = allocator
+	png.destroy(im)
+	return s, ""
+}
+
+// The formats Skald knows besides PNG, each read once its package is
+// imported, and how to tell their bytes: the names that "format not
+// enabled" points to.
+@(private)
+KNOWN_FORMATS := [?]struct {
+	name:  string,
+	sniff: proc(data: []byte) -> bool,
+}{{"jpeg", jpeg_sniff}, {"webp", webp_sniff}}
+
+// A JPEG's start of image marker and a marker after it.
+jpeg_sniff :: proc(data: []byte) -> bool {
+	return len(data) >= 3 && data[0] == 0xff && data[1] == 0xd8 && data[2] == 0xff
+}
+
+// A RIFF container of WebP.
+webp_sniff :: proc(data: []byte) -> bool {
+	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
+
+@(private)
+image_formats: struct {
+	count: int,
+	items: [16]Image_Format,
+}
+
+// Registers image format `f` (a format's package does, from its
+// `@(init)`): decode_image reads its bytes from then on. A format of the
+// same name is replaced.
+register_image_format :: proc "contextless" (f: Image_Format) {
+	r := &image_formats
+	for &g in r.items[:r.count] do if g.name == f.name {
+		g = f
+		return
+	}
+	assert_contextless(r.count < len(r.items), "too many image formats")
+	r.items[r.count] = f
+	r.count += 1
+}
+
+// The formats registered so far, PNG not among them.
+registered_image_formats :: proc() -> []Image_Format {
+	return image_formats.items[:image_formats.count]
+}
+
+// Image bytes of a registered format (or PNG) to premultiplied RGBA8,
+// box-filtered down by a whole factor until its longest side is at most
+// `max_side`. Returns an error message (temp-allocated), "" when decoded.
 decode_image :: proc(data: []byte, max_side: int, allocator := context.allocator) -> (Image, string) {
-	im, err := image.load_from_bytes(data, {.alpha_add_if_missing}, context.temp_allocator)
-	if err != nil do return {}, fmt.tprintf("not a PNG or JPEG image (%v)", err)
-	defer image.destroy(im, context.temp_allocator)
-	w, h, ch := im.width, im.height, im.channels
+	return decode_image_with(data, registered_image_formats(), max_side, allocator)
+}
+
+// decode_image reading PNG and the formats in `formats` only (bytes of
+// another one are "not enabled").
+decode_image_with :: proc(data: []byte, formats: []Image_Format, max_side: int, allocator := context.allocator) -> (Image, string) {
+	decode: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples, string)
+	if png_sniff(data) do decode = png_decode
+	for f in formats do if decode == nil && f.sniff(data) do decode = f.decode
+	if decode == nil {
+		for f in KNOWN_FORMATS do if f.sniff(data) do return {}, fmt.tprintf("format not enabled: import skald/formats/%s", f.name)
+		return {}, "not an image of a format Skald reads (PNG; JPEG and WebP once skald/formats/jpeg or skald/formats/webp is imported)"
+	}
+	im, err := decode(data, context.temp_allocator)
+	if err != "" do return {}, err
+	defer delete(im.pixels, context.temp_allocator)
+	w, h, ch := im.w, im.h, im.channels
 	if w <= 0 || h <= 0 || ch < 1 || ch > 4 || (im.depth != 8 && im.depth != 16) {
 		return {}, fmt.tprintf("unsupported image (%dx%d, %d channels, %d bits)", w, h, ch, im.depth)
 	}
-	bytes := im.pixels[:]
+	bytes := im.pixels
 	if len(bytes) < w * h * ch * (im.depth / 8) {
 		return {}, fmt.tprintf("damaged image (%d bytes of pixels for %dx%d, %d channels, %d bits)", len(bytes), w, h, ch, im.depth)
 	}
