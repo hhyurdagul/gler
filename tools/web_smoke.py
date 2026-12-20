@@ -76,6 +76,17 @@ PRESS = {'counter': '#inc'}
 # Variants: the query each load adds.
 VARIANTS = {'gpu': '', 'cpu': '&gpu=off', 'lost': ''}
 
+# Chromium's renderer sometimes stops answering altogether (not even
+# Debugger.pause reaches it: it is blocked inside the browser, not in the
+# page's script), about once in fifty loads on a busy machine, in the variant
+# that destroys WebGPU devices; the build under test is not what hangs (main
+# without this repository's scroll changes did the same). A load that hung is
+# made again with a new browser, up to this many times.
+HANG_TRIES = 3
+
+def hung(replies):
+    return len(replies) == 1 and replies[0].startswith(('TIMEOUT', 'NO PROBE'))
+
 # How many lost devices make the window draw on the CPU (web.odin,
 # WEB_GPU_LOSSES_MAX).
 GPU_LOSSES_MAX = 3
@@ -97,17 +108,28 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function compare() {
 	window.skald.run("clock step 0");
 	await sleep(200);
-	const canvas = document.getElementById("skald");
-	const shown = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
-	const shot = window.skald.run("screenshot probe");
-	const bitmap = await createImageBitmap(await (await fetch(shot.png)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
-	if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) return `canvas ${canvas.width}x${canvas.height}, screenshot ${bitmap.width}x${bitmap.height}`;
-	const scratch = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
-	scratch.drawImage(bitmap, 0, 0);
-	const rendered = scratch.getImageData(0, 0, bitmap.width, bitmap.height).data;
-	let worst = 0;
-	for (let i = 0; i < shown.length; i++) worst = Math.max(worst, Math.abs(shown[i] - rendered[i]));
-	return worst === 0 ? "equal" : `differs by up to ${worst}`;
+	// On a loaded machine the frame may take longer than that to reach the
+	// canvas: the comparison is made again for up to 5 s.
+	let result;
+	for (let tries = 0; tries < 25; tries++) {
+		const canvas = document.getElementById("skald");
+		const shown = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height).data;
+		const shot = window.skald.run("screenshot probe");
+		const bitmap = await createImageBitmap(await (await fetch(shot.png)).blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+		if (bitmap.width !== canvas.width || bitmap.height !== canvas.height) {
+			result = `canvas ${canvas.width}x${canvas.height}, screenshot ${bitmap.width}x${bitmap.height}`;
+		} else {
+			const scratch = new OffscreenCanvas(bitmap.width, bitmap.height).getContext("2d");
+			scratch.drawImage(bitmap, 0, 0);
+			const rendered = scratch.getImageData(0, 0, bitmap.width, bitmap.height).data;
+			let worst = 0;
+			for (let i = 0; i < shown.length; i++) worst = Math.max(worst, Math.abs(shown[i] - rendered[i]));
+			result = worst === 0 ? "equal" : `differs by up to ${worst}`;
+		}
+		if (result === "equal") break;
+		await sleep(200);
+	}
+	return result;
 }
 // Takes the WebGPU device away up to `lose` times, each once the window
 // draws with one, until it draws on the CPU; after each the canvas must
@@ -196,7 +218,11 @@ def main():
                     lose = GPU_LOSSES_MAX if variant == 'lost' else 0
                     f.write(index.replace('</body>', PROBE % (json.dumps(commands), json.dumps(variant == 'cpu'), lose)))
                 try:
-                    replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app))
+                    for attempt in range(HANG_TRIES):
+                        replies = run(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}{query}', PRESS.get(app))
+                        if not hung(replies):
+                            break
+                        print(f'{app:<8} {variant}  the browser hung ({replies[0]}): again with a new one ({attempt + 1} of {HANG_TRIES})', flush=True)
                 finally:
                     os.remove(os.path.join(web, probe))
                 problem, stats = check(app, variant, replies)
