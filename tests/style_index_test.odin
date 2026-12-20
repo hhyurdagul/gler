@@ -476,6 +476,11 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 	return "nothing"
 }
 
+// Past an auto scrollbar's linger and fade (0.95s) and the caret's
+// blinking (10s, then it stays on).
+@(private = "file")
+SETTLE_MS :: 10_001
+
 @(private = "file")
 run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := false, cq := false) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
@@ -506,6 +511,17 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := fals
 		// Styles are compared after every step; the two renders (the cost
 		// of this test) after every fifth and the last.
 		if ok && (step % 5 == 4 || step == steps - 1) {
+			// What shows for a while depends on how each UI got here, not
+			// on its styles: an auto scrollbar shows for 0.7s after its box
+			// scrolled or the pointer left it (a focus scrolled a box in one
+			// UI only; a resize moved a hovered dialog off the pointer in the
+			// live one, which the fresh one never hovered), and a caret blinks
+			// from its last move. Both clocks step past the bars' fade and
+			// the caret's blinking first.
+			for u in ([]^sk.UI{sc.ui, twin}) {
+				sk.step_clock(u, SETTLE_MS)
+				sk.update(u)
+			}
 			a := sk.render(sc.ui)
 			b := sk.render(twin)
 			ok = testing.expectf(t, slice.equal(a.pixels, b.pixels), "%s: the render differs from a UI built fresh%s", at, first_rect_difference(sc.ui, twin))
@@ -534,15 +550,15 @@ restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 // ...with cascade layers and container queries (size and style queries)
 // and container units in the sheets, and the window resized now and then
 // (containers change size, their queries flip and their subtrees are
-// styled and laid out again); then with the richer
-// generator. (Seeds 7000-7600 and 8000-8175 passed when they were written,
-// but for 8063, 8123 and 8151, and 8176: a box scrolled (by focus, or its
-// offset clamped by a resize) in one UI and not the other shows its overlay
-// scrollbar in that one only; styles and boxes match.)
+// styled and laid out again); then with the richer generator. Seeds
+// 7000-7600 and 8000-8200 pass (too slow to run every time); 8063, 8123,
+// 8151 and 8176 rendered differently until both clocks stepped past the
+// scrollbars' fade and the caret's blinking (SETTLE_MS).
 @(test)
 layered_container_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(7000) ..= 7040 do if !run_random(t, seed, 25, false, cq = true) do return
 	for seed in u64(8000) ..= 8030 do if !run_random(t, seed, 25, false, rich = true, cq = true) do return
+	for seed in ([]u64{8063, 8123, 8151, 8176}) do if !run_random(t, seed, 25, false, rich = true, cq = true) do return
 }
 
 // The cascade reviewer's richer generator (REVIEW.md Appendix B): more
