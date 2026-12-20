@@ -795,7 +795,8 @@ been run.
   dropped at `pos`; text dropped on an editable input or textarea goes in
   where it fell instead, focused and selected, with a Change event:
   `drop_text`) and `Transition_End` (`prop`: a transition of the node
-  ran to its end; see `docs/CSS.md`, "Transitions"). Pointer events name the node under the pointer, or
+  ran to its end; see `docs/CSS.md`, "Transitions"), `Animation_Iteration`
+  and `Animation_End` (`text`: the animation's name; "Animations"). Pointer events name the node under the pointer, or
   the control or clickable box it is in (`event_target`), and carry `pos`
   and `mods`. A `Drop` event's files and text belong to the UI until the
   batch holding it is handled (`clear_events` lets them go, from `wait`,
@@ -2347,6 +2348,14 @@ separate CLI. Reference: `docs/DRIVING.md`.
   negative delay). One that runs to its end (`end_transition`) appends a
   `Transition_End` event; cancelling (`drop_transition`: retargeted, an
   animation took the property, hidden, removed) raises none.
+- A color function that reads `currentcolor` (`color-mix()`, `rgb(from
+  currentcolor ...)`) cannot resolve when its sheet is parsed: parse_color
+  keeps it as CSS text (`Deferred_Color`, a Value variant held by pointer,
+  checked against black) in the color properties that read their value
+  through `color_value`, and compute_style parses it again against the
+  element's color (`eval_deferred_color`, with the color in
+  `context.user_index`). `Exact_Color.wide` keeps the out-of-range hsl and hwb
+  values of a relative color's origin.
 - Animations (`animation.odin`) run in the same pass, after transitions:
   `@keyframes` blocks are compiled with their sheet (declarations through
   the same `parse_declaration`) into one track of points per property

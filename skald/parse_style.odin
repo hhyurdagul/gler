@@ -42,7 +42,24 @@ parse_aspect_ratio :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> str
 // pools, and parse_length has no UI of its own.
 @(private)
 parsing_ui :: #force_inline proc() -> ^UI {
-	return (^UI)(context.user_ptr)
+	return (^Parse_Ctx)(context.user_ptr).ui
+}
+
+// What parsing a declaration carries in the context: the UI, and, while a
+// deferred color is evaluated, the color `currentcolor` stands for.
+@(private)
+Parse_Ctx :: struct {
+	ui:      ^UI,
+	current: Color,
+	bound:   bool,
+}
+
+// The color a deferred color's `currentcolor` is bound to, when it is.
+@(private)
+bound_current :: #force_inline proc() -> (Color, bool) {
+	pc := (^Parse_Ctx)(context.user_ptr)
+	if pc == nil do return {}, false
+	return pc.current, pc.bound
 }
 
 @(private)
@@ -60,7 +77,8 @@ Length_Allows :: bit_set[Length_Allow; u8]
 // message (temp-allocated) or "" on success. `ui` resolves font families.
 @(private, optimization_mode = "favor_size")
 parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynamic]Prop_Value) -> string {
-	context.user_ptr = ui // parse_length stores calc() expressions in it (parsing_ui)
+	pc := Parse_Ctx{ui = ui}
+	context.user_ptr = &pc // parse_length stores calc() expressions in its UI (parsing_ui)
 	sh, shorthand := find_shorthand(name)
 	p, longhand := Prop{}, false
 	if !shorthand do p, longhand = find_longhand(name)
@@ -90,7 +108,7 @@ parse_declaration :: proc(ui: ^UI, name: string, toks: []css.Token, out: ^[dynam
 	switch info.parse {
 	case .Keyword:       v, err = parse_keyword(comps[0], name, info.options)
 	case .Length:        v, err = parse_length(comps[0], name, info.allows)
-	case .Color:         v, err = parse_color(comps[0])
+	case .Color:         v, err = parse_color(comps[0], true)
 	case .Line_Width:    v, err = parse_line_width(comps[0], name)
 	case .Custom, .Grid: unreachable()
 	}
@@ -118,7 +136,7 @@ parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token,
 		if len(comps) > 4 do return "'border-color' takes one to four colors"
 		vals: [4]Value
 		for c, k in comps {
-			v, err := parse_color(c)
+			v, err := parse_color(c, true)
 			if err != "" do return err
 			vals[k] = v
 		}
@@ -201,10 +219,10 @@ parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token,
 			return ""
 		}
 		if len(comps) != 2 do return "'scrollbar-color' takes auto or two colors (thumb, then track)"
-		thumb, err := parse_color(comps[0])
+		thumb, err := parse_color(comps[0], true)
 		if err != "" do return err
 		track: Value
-		track, err = parse_color(comps[1])
+		track, err = parse_color(comps[1], true)
 		if err != "" do return err
 		append(out, Prop_Value{.Scrollbar_Thumb, thumb}, Prop_Value{.Scrollbar_Track, track})
 		return ""
@@ -255,7 +273,7 @@ parse_start_end :: proc(comps: []Component, name: string, longhands: []Prop, out
 		case .Length:     v, err = parse_length(c, name, info.allows)
 		case .Line_Width: v, err = parse_line_width(c, name)
 		case .Keyword:    v, err = parse_keyword(c, name, info.options)
-		case .Color:      v, err = parse_color(c)
+		case .Color:      v, err = parse_color(c, true)
 		case:             unreachable()
 		}
 		if err != "" do return err
@@ -404,7 +422,7 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 		if c.tok.kind == .Ident && c.tok.text == "auto" {
 			v = CURRENT_COLOR
 		} else {
-			v, err = parse_color(c)
+			v, err = parse_color(c, true)
 		}
 	case .Font_Weight:
 		if c.tok.kind == .Ident {
@@ -712,7 +730,7 @@ parse_border :: proc(comps: []Component, name: string, width_props, style_props,
 			continue
 		}
 		if have_color do return fmt.tprintf("'%s' takes a single color", name)
-		col, err := parse_color(c)
+		col, err := parse_color(c, true)
 		if err != "" do return err
 		color = col
 		have_color = true

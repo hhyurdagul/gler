@@ -70,6 +70,15 @@ Value :: union {
 	Counter_Ref,        // counter-reset, counter-increment, counter-set
 	Quotes_Ref,         // quotes
 	Container_Name_Ref, // container-name
+	^Deferred_Color,    // a color function that reads currentcolor (color.odin)
+}
+
+// A color function with `currentcolor` inside (`color-mix(in srgb,
+// currentcolor, red)`, `rgb(from currentcolor r g b / 50%)`), as CSS text:
+// it is parsed again against the element's color when the style is computed.
+Deferred_Color :: struct {
+	len:  u8,
+	text: [255]u8,
 }
 
 Object_Position :: distinct [2]Bg_Offset
@@ -96,6 +105,7 @@ clone_values :: proc(values: []Prop_Value, allocator: mem.Allocator) -> []Prop_V
 		case ^Object_Position:    v^ = new_clone(x^, allocator)
 		case ^Border_Image_Sides: v^ = new_clone(x^, allocator)
 		case ^Filter_Specs:       v^ = new_clone(x^, allocator)
+		case ^Deferred_Color:     v^ = new_clone(x^, allocator)
 		}
 	}
 	return out
@@ -110,6 +120,7 @@ free_values :: proc(values: []Prop_Value, allocator: mem.Allocator) {
 		case ^Object_Position:    free(x, allocator)
 		case ^Border_Image_Sides: free(x, allocator)
 		case ^Filter_Specs:       free(x, allocator)
+		case ^Deferred_Color:     free(x, allocator)
 		}
 	}
 	delete(values, allocator)

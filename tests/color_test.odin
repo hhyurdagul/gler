@@ -66,11 +66,11 @@ color_functions_match_chromium :: proc(t: ^testing.T) {
 		"lab(50 40)",
 		"oklch(0.5 0.1 30 0.5)",
 		"oklch(0.5 0.1 10%)",
-		"hsl(from currentcolor h s l)",
+		"hsl(from red h s)",
 		"color(rec2100 0 0 0)",
 		"color-mix(red, blue)",
 		"color-mix(in srgb, red)",
-		"color-mix(in srgb, currentcolor, blue)",
+		"color-mix(in srgb, currentcolor, nocolor)",
 		"color-mix(in srgb, red 0%, blue 0%)",
 		"color-mix(in cmyk, red, blue)",
 		"device-cmyk(0 0 0 1)",
@@ -280,6 +280,19 @@ relative_colors_match_chromium :: proc(t: ^testing.T) {
 		{"hsl(from #336699 h s l / 10%)", {51, 102, 153, 26}}, // (its canvas reads 49 98 157: premultiplied storage)
 		{"rgb(from hsl(120 100% 25%) r g b)", {0, 128, 0, 255}},
 		{"oklch(from color(display-p3 1 0 0) l c h)", {255, 0, 0, 255}},
+		// An out-of-gamut origin keeps its out-of-range hsl and hwb values (no clipping
+		// before the components are read), as Chromium does.
+		{"hsl(from lch(40 50 250) h s l)", {0, 105, 171, 255}},
+		{"hsl(from lch(40 50 250) calc(h + 40) s l)", {0, 0, 171, 255}},
+		{"hsl(from oklch(0.7 0.3 150) h s l)", {0, 203, 0, 255}},
+		{"hsl(from oklch(0.7 0.3 150) h s calc(l - 10))", {0, 85, 0, 255}},
+		{"hwb(from oklch(0.7 0.3 150) h w b)", {0, 203, 0, 255}},
+		{"hwb(from color(display-p3 0 1 0) h w b)", {0, 255, 0, 255}},
+		{"hsl(from color(display-p3 0 1 0) calc(h + 20) s l)", {0, 255, 51, 255}},
+		{"hwb(from lch(40 50 250) h w b)", {0, 105, 171, 255}},
+		{"hwb(from lch(40 50 250) 294.813 w b)", {151, 0, 171, 255}},
+		{"hwb(from lch(40 50 250) h calc(w + 2.384) b)", {0, 106, 171, 255}},
+		{"hwb(from lch(40 50 250) h w calc(b * 2))", {0, 44, 88, 255}},
 	}
 	for c in cases {
 		ui := new_ui(fmt.tprintf("#x {{ color: %s }}", c.css))
@@ -308,7 +321,6 @@ relative_colors_report_errors :: proc(t: ^testing.T) {
 		"rgb(from #336699)",
 		"rgb(from #336699 calc(r * 1px) g b)",
 		"rgb(from #336699 calc(r + 1px + 1%) g b)",
-		"rgb(from currentcolor r g b)", // Chromium takes it; here colors resolve when the sheet is parsed
 		"color-mix(from red, red, blue)",
 		"rgb(from notacolor r g b)",
 	}
@@ -348,4 +360,64 @@ relative_colors_derive_from_variables :: proc(t: ^testing.T) {
 	testing.expect(t, near(get(ui, "b").background, {255, 0, 0, 128}), fmt.tprint(get(ui, "b").background))
 	// hsl(210 50% 40%) with the lightness raised by 10: hsl(210 50% 50%).
 	testing.expect(t, near(get(ui, "c").color, {64, 128, 191, 255}), fmt.tprint(get(ui, "c").color))
+}
+
+// currentcolor inside color-mix() or as the origin of a relative color is
+// the element's own `color` (Chromium resolves it when it computes the
+// value): the color a child inherits changes what a derived border or
+// background comes to.
+@(test)
+currentcolor_inside_color_functions :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { color: #000000 }
+#a { color: #ff0000; background-color: color-mix(in srgb, currentcolor, blue); border: 1px solid oklch(from currentcolor calc(l + 0.2) c h) }
+#b { background-color: rgb(from currentcolor r g b / 50%); outline: 2px solid color-mix(in srgb, currentcolor 25%, #ffffff) }
+#c { color: #336699; caret-color: oklch(from currentcolor calc(l + 0.2) c h); accent-color: rgb(from currentcolor 255 g b) }
+#d { color: color-mix(in srgb, currentcolor, #00ff00) }
+#e { color: #336699; --c: rgb(from currentcolor b g r); background: var(--c); text-decoration: underline color-mix(in srgb, currentcolor, white) }
+#in { background-color: color-mix(in srgb, currentcolor, #ffffff) }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "a"), sk.col(id = "b", class = "x"), sk.col(id = "c"), sk.col(id = "d"), sk.col(id = "e", children = {sk.col(id = "in")})}))
+	sk.update(ui)
+	for e in sk.style_errors(ui) do fmt.println(e)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	near :: proc(t: ^testing.T, got, want: sk.Color, what: string) {
+		for k in 0 ..< 4 do if abs(int(got[k]) - int(want[k])) > 2 {
+			testing.expectf(t, false, "%s: got %v, want %v", what, got, want)
+			return
+		}
+	}
+	get := proc(ui: ^sk.UI, id: string) -> sk.Style {
+		return sk.computed_style(ui, sk.find(ui, id))
+	}
+	a := get(ui, "a")
+	near(t, a.background, {128, 0, 128, 255}, "color-mix(currentcolor, blue) of red") // Chromium: rgb(128 0 128)
+	near(t, a.border_colors[0], {255, 111, 89, 255}, "oklch(from currentcolor) of red")
+	b := get(ui, "b")
+	near(t, b.background, {0, 0, 0, 128}, "rgb(from currentcolor ...) of black")
+	near(t, b.outline_color, {191, 191, 191, 255}, "mix 25% of black with white")
+	c := get(ui, "c")
+	near(t, c.caret_color, {110, 163, 218, 255}, "oklch(from currentcolor calc(l + 0.2) c h)")
+	near(t, c.accent_color, {255, 102, 153, 255}, "rgb(from currentcolor 255 g b)")
+	near(t, get(ui, "d").color, {0, 128, 0, 255}, "color: color-mix(currentcolor, lime) takes the inherited color") // black and lime
+	e := get(ui, "e")
+	near(t, e.background, {153, 102, 51, 255}, "a variable holding a relative color")
+	near(t, e.decoration.color, {153, 178, 204, 255}, "text-decoration color")
+	near(t, get(ui, "in").background, {153, 178, 204, 255}, "a child inherits #336699: its own currentcolor")
+}
+
+@(test)
+currentcolor_color_functions_report_errors :: proc(t: ^testing.T) {
+	bad := []string {
+		"#x { box-shadow: 0 0 2px color-mix(in srgb, currentcolor, red) }",
+		"#x { background: linear-gradient(color-mix(in srgb, currentcolor, red), blue) }",
+		"#x { color: color-mix(in nope, currentcolor, red) }",
+		"#x { color: rgb(from currentcolor r g) }",
+	}
+	for css in bad {
+		ui := new_ui(css)
+		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s: %v", css, sk.style_errors(ui))
+		sk.destroy(ui)
+	}
 }

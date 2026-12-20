@@ -220,8 +220,9 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		for &l in p do if l.unit == .Em do l = {em_px(l.value, font_size), .Px}
 		return p
 	}
-	color_value :: proc(v: Value, current: Color) -> Color {
+	color_value :: proc(ui: ^UI, v: Value, current: Color) -> Color {
 		if k, ok := v.(Keyword); ok && k == CURRENT_COLOR do return current
+		if d, ok := v.(^Deferred_Color); ok do return eval_deferred_color(ui, d, current)
 		return v.(Color)
 	}
 	fs := s.font_size
@@ -303,12 +304,12 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Grid_Row_End:               s.grid_lines[1][1] = v.(Grid_Line)
 	case .Align_Self:                 s.align_self = Align(v.(Keyword))
 	case .Justify_Content:            s.justify = Justify(v.(Keyword))
-	case .Background_Color:           s.background = color_value(v, s.color)
-	case .Color:                      s.color = color_value(v, parent.color if parent != nil else initial.color)
-	case .Border_Top_Color:           s.border_colors[0] = color_value(v, s.color)
-	case .Border_Right_Color:         s.border_colors[1] = color_value(v, s.color)
-	case .Border_Bottom_Color:        s.border_colors[2] = color_value(v, s.color)
-	case .Border_Left_Color:          s.border_colors[3] = color_value(v, s.color)
+	case .Background_Color:           s.background = color_value(ui, v, s.color)
+	case .Color:                      s.color = color_value(ui, v, parent.color if parent != nil else initial.color)
+	case .Border_Top_Color:           s.border_colors[0] = color_value(ui, v, s.color)
+	case .Border_Right_Color:         s.border_colors[1] = color_value(ui, v, s.color)
+	case .Border_Bottom_Color:        s.border_colors[2] = color_value(ui, v, s.color)
+	case .Border_Left_Color:          s.border_colors[3] = color_value(ui, v, s.color)
 	case .Border_Top_Style:           s.border_styles[0] = Border_Style(v.(Keyword))
 	case .Border_Right_Style:         s.border_styles[1] = Border_Style(v.(Keyword))
 	case .Border_Bottom_Style:        s.border_styles[2] = Border_Style(v.(Keyword))
@@ -326,11 +327,11 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Font_Weight:                s.font_weight = u16(v.(f32))
 	case .Text_Align:                 s.text_align = Text_Align(v.(Keyword))
 	case .Direction:                  s.text_dir = Text_Direction(v.(Keyword))
-	case .Caret_Color:                s.caret_color = color_value(v, s.color)
-	case .Accent_Color:               s.accent_color = color_value(v, s.color)
+	case .Caret_Color:                s.caret_color = color_value(ui, v, s.color)
+	case .Accent_Color:               s.accent_color = color_value(ui, v, s.color)
 	case .Outline_Width:              s.outline_width = px(v, fs)
 	case .Outline_Style:              s.outline_style = Border_Style(v.(Keyword))
-	case .Outline_Color:              s.outline_color = color_value(v, s.color)
+	case .Outline_Color:              s.outline_color = color_value(ui, v, s.color)
 	case .Outline_Offset:             s.outline_offset = px(v, fs)
 	case .User_Select:                s.user_select = User_Select(v.(Keyword))
 	case .Overflow_X:                 s.overflow[0] = Overflow(v.(Keyword))
@@ -340,7 +341,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref, ^Deferred_Color:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -373,7 +374,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 			if s.font_style == .Right do s.oblique_angle = -DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
+		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref, ^Deferred_Color:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Font_Stretch:               s.font_stretch = v.(f32)
@@ -407,7 +408,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
 	case .Text_Decoration_Style:      s.decoration.style = Decoration_Style(v.(Keyword))
-	case .Text_Decoration_Color:      s.decoration.color = color_value(v, s.color)
+	case .Text_Decoration_Color:      s.decoration.color = color_value(ui, v, s.color)
 	case .Text_Decoration_Thickness:  s.decoration.thickness = len_value(v, fs)
 	case .Transform, .Translate, .Rotate, .Scale, .Transform_Origin:
 		t := style_transform(ui, s)^
@@ -454,8 +455,8 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		}
 		shadow_ref(s, prop)^ = intern_shadows(ui, list)
 	case .Scrollbar_Width:            s.scrollbar_width = Scrollbar_Width(v.(Keyword))
-	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(v, s.color)
-	case .Scrollbar_Track:            s.scrollbar_track = color_value(v, s.color)
+	case .Scrollbar_Thumb:            s.scrollbar_thumb = color_value(ui, v, s.color)
+	case .Scrollbar_Track:            s.scrollbar_track = color_value(ui, v, s.color)
 	case .Position:                   s.position = Position(v.(Keyword))
 	case .Top:                        s.inset[0] = len_value(v, fs)
 	case .Right:                      s.inset[1] = len_value(v, fs)
@@ -494,7 +495,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			case .Calc:    s.line_height = {calc_px(ui, x, fs), .Px}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
+		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref, ^Deferred_Color:
 		}
 	}
 }

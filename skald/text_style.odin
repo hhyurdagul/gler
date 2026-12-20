@@ -303,7 +303,7 @@ parse_text_decoration :: proc(comps: []Component, out: ^[dynamic]Prop_Value) -> 
 			continue
 		}
 		if !is_thickness && !have_color {
-			if v, err := parse_color(c); err == "" {
+			if v, err := parse_color(c, true); err == "" {
 				color, have_color = v, true
 				continue
 			}

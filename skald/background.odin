@@ -468,7 +468,7 @@ parse_bg_layer :: proc(item: []Component, last: bool, mask := false) -> (layer: 
 			continue
 		}
 		if t.kind == .Delim && t.text == "/" do return {}, nil, "a size in 'background' goes after a position: 'center / cover'"
-		if v, cerr := parse_color(c); cerr == "" {
+		if v, cerr := parse_color(c, true); cerr == "" {
 			if !last do return {}, nil, "only the last layer of 'background' may have a color"
 			if .Color in have do return {}, nil, "'background' takes one color"
 			color = v

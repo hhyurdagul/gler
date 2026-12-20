@@ -402,9 +402,17 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   accent), and `alpha` as 0 to 1. A component is a keyword, a number, a
   percentage, an angle, `none` or a `calc()`, `min()`, `max()` or `clamp()`
   over the keywords; an omitted alpha is the origin's. The origin is any
-  color, also a variable. Not supported: `currentcolor` as an origin or
-  inside `color-mix()` (colors resolve when the sheet is parsed; a
-  `currentcolor` there is a style error).
+  color, also a variable. An out-of-gamut origin converts to `hsl()` and
+  `hwb()` keeping the values past their range (no clipping before the
+  components are read, as in CSS Color 4's conversions and Chromium), so
+  `hsl(from lch(40 50 250) h s l)` is the origin back, clipped only at the
+  end. `currentcolor` may be the origin or inside `color-mix()` and
+  relative colors anywhere in `color`, `background-color`, the border,
+  outline, caret, accent, scrollbar and text-decoration colors: it is the
+  element's own `color` (the parent's for `color` itself), found when the
+  style is computed (a derived color follows the `color` it was computed
+  with, not one that is mid-transition). Elsewhere (shadows, gradients,
+  filters) it is a style error.
 
 ## Properties
 
@@ -855,9 +863,16 @@ premultiplied; numbers and lengths interpolate when the units match
 interpolate apart (`20px` to `10%` passes through a mix of both, as `calc()`
 would); a `calc()` of one px part and one % part (`calc(100% - 20px)`)
 interpolates its parts apart too, with another such expression (an
-expression with `min()`, `max()` or `clamp()` of both changes at once); `box-shadow` lists interpolate shadow by shadow when
-they have the same count and the same `inset` ones (CSS pads the shorter
-list; Skald changes at once); other properties change at once. Children inherit the
+expression with `min()`, `max()` or `clamp()` of both changes at once); `box-shadow` and `text-shadow` lists interpolate shadow by shadow, the
+shorter one padded with transparent zero shadows that have the longer
+one's `inset` (lists whose shared shadows differ in `inset` change at once);
+`filter` and `backdrop-filter` lists interpolate function by function when
+the functions match, the shorter one padded with neutral ones (`blur(0)`,
+`brightness(1)`...); other properties change at once. Besides the lengths,
+colors and numbers above, `letter-spacing`, `word-spacing`, `text-indent`,
+`tab-size`, `font-stretch`, `text-decoration-color`,
+`text-decoration-thickness`, `z-index` (not `auto`) and `order` transition
+(integers round). Children inherit the
 animated values. A node's first style, and `display: none` on the node or
 any ancestor on either side of the change, never animate: a node inside a
 `display: none` subtree has no before-change style, so showing the subtree
@@ -904,7 +919,13 @@ relayouts). In keyframes, `!important` declarations are ignored and
 `animation-*`/`transition-*` properties, custom properties and `var()` are
 errors. Like transitions, animations run on the UI clock (`clock step`;
 `clock settle` goes to the end of finite ones); an animation in its delay
-draws no frames until it starts. No animation events reach the app.
+draws no frames until it starts. An `Animation_Iteration` event (`node`, `text`: the
+keyframes' name, `index`: the iteration begun, 1 for the second) reaches the
+app as each iteration after the first begins (one event with the latest
+when several went by in one update), and an `Animation_End` event when a
+finite animation has run through its last iteration; neither for a paused
+animation, nor `Animation_End` for an endless one or one cut short by
+removing it, renaming it or `display: none`.
 
 ## Not yet supported
 

@@ -44,6 +44,7 @@ Exact_Color :: struct {
 	alpha:   f64,
 	space:   Color_Space,
 	missing: bit_set[0 ..< 4; u8],
+	wide:    bool, // an hsl or hwb color of a relative color keeps the values past their range an out-of-gamut origin has
 }
 
 // The kinds of components a missing one is carried forward between when a
@@ -211,7 +212,8 @@ color_function :: proc(c: Component) -> (col: Exact_Color, err: string) {
 	fn := strings.to_lower(c.tok.text, context.temp_allocator)
 	comps: []Component
 	serr: string
-	if is_relative_color(c.args) && fn != "color-mix" {
+	relative := is_relative_color(c.args) && fn != "color-mix"
+	if relative {
 		comps, serr = relative_components(c, fn)
 	} else {
 		comps, serr = split_components(c.args)
@@ -249,6 +251,10 @@ color_function :: proc(c: Component) -> (col: Exact_Color, err: string) {
 			y, e3 := num(ch[2], 100, fn)
 			if e := first_error(e1, e2, e3); e != "" do return {}, e
 			col.v = {h, clamp(x / 100, 0, 1), clamp(y / 100, 0, 1)}
+			if relative {
+				col.v = {h, x / 100, y / 100}
+				col.wide = true
+			}
 		case "lab", "lch", "oklab", "oklch":
 			ok_space := fn == "oklab" || fn == "oklch"
 			col.space = .Lab if fn == "lab" else .Lch if fn == "lch" else .Oklab if fn == "oklab" else .Oklch
@@ -338,7 +344,7 @@ relative_components :: proc(c: Component, fn: string) -> ([]Component, string) {
 	case:
 		return nil, fmt.tprintf("'%s()' has no relative form", fn)
 	}
-	o := convert_for_mix(origin, space)
+	o := convert_for_mix(origin, space, true)
 	consts: [4]Calc_Const
 	for k in 0 ..< 3 do consts[k] = {names[k], o.v[k] * scale[k]}
 	consts[3] = {"alpha", 0 if 3 in o.missing else o.alpha}
@@ -380,7 +386,11 @@ parse_exact_color :: proc(c: Component) -> (Exact_Color, string) {
 	v, err := parse_color(c)
 	if err != "" do return {}, err
 	col, ok := v.(Color)
-	if !ok do return {}, "currentcolor inside 'color-mix()' or as the origin of a relative color is not supported"
+	if !ok {
+		bound: bool
+		col, bound = bound_current()
+		if !bound do return {}, "currentcolor is not bound here"
+	}
 	return {v = {f64(col[0]) / 255, f64(col[1]) / 255, f64(col[2]) / 255}, alpha = f64(col[3]) / 255, space = .Srgb}, ""
 }
 
@@ -501,10 +511,10 @@ color_mix :: proc(comps: []Component) -> (Exact_Color, string) {
 // white's, black's or `transparent`'s) made missing so the mix takes the
 // other color's instead of sweeping around the wheel.
 @(private)
-convert_for_mix :: proc(c: Exact_Color, space: Color_Space) -> Exact_Color {
-	out := Exact_Color{v = c.v, alpha = c.alpha, space = space, missing = c.missing}
+convert_for_mix :: proc(c: Exact_Color, space: Color_Space, wide := false) -> Exact_Color {
+	out := Exact_Color{v = c.v, alpha = c.alpha, space = space, missing = c.missing, wide = wide || c.wide}
 	if c.space != space {
-		out.v = srgb_to_space(exact_to_srgb(c), space)
+		out.v = srgb_to_space(exact_to_srgb(c), space, wide)
 		out.missing = c.missing & {3}
 		analogs := ANALOGS
 		for k in 0 ..< 3 do if k in c.missing && analogs[c.space][k] != .None {
@@ -547,8 +557,8 @@ exact_to_srgb :: proc(c: Exact_Color) -> (rgb: [3]f64) {
 	case .Lch:         rgb = gamma(xyz_to_linear(d50_to_d65(lab_to_xyz_d50(from_polar(v)))))
 	case .Oklab:       rgb = gamma(oklab_to_linear(v))
 	case .Oklch:       rgb = gamma(oklab_to_linear(from_polar(v)))
-	case .Hsl:         rgb = hsl_to_rgb(v[0], v[1], v[2])
-	case .Hwb:         rgb = hwb_to_rgb(v[0], v[1], v[2])
+	case .Hsl:         rgb = hsl_to_rgb(v[0], v[1], v[2], c.wide)
+	case .Hwb:         rgb = hwb_to_rgb(v[0], v[1], v[2], c.wide)
 	}
 	return
 }
@@ -556,7 +566,7 @@ exact_to_srgb :: proc(c: Exact_Color) -> (rgb: [3]f64) {
 // Gamma-encoded sRGB in `space`; hsl and hwb hold only sRGB's gamut, so the
 // color is clipped to it first.
 @(private)
-srgb_to_space :: proc(rgb: [3]f64, space: Color_Space) -> (v: [3]f64) {
+srgb_to_space :: proc(rgb: [3]f64, space: Color_Space, wide := false) -> (v: [3]f64) {
 	switch space {
 	case .Srgb:        v = rgb
 	case .Srgb_Linear: v = linear(rgb)
@@ -569,7 +579,7 @@ srgb_to_space :: proc(rgb: [3]f64, space: Color_Space) -> (v: [3]f64) {
 	case .Oklch:       v = to_polar(linear_to_oklab(linear(rgb)))
 	case .Hsl, .Hwb:
 		c := rgb
-		for &x in c do x = clamp(x, 0, 1)
+		if !wide do for &x in c do x = clamp(x, 0, 1)
 		v = rgb_to_hsl(c) if space == .Hsl else rgb_to_hwb(c)
 	}
 	return
@@ -706,7 +716,7 @@ from_polar :: proc(v: [3]f64) -> [3]f64 {
 }
 
 @(private)
-hsl_to_rgb :: proc(hue, sat, light: f64) -> [3]f64 {
+hsl_to_rgb :: proc(hue, sat, light: f64, wide := false) -> [3]f64 {
 	h := math.mod(hue, 360)
 	if h < 0 do h += 360
 	f :: proc(n, h, s, l: f64) -> f64 {
@@ -714,13 +724,15 @@ hsl_to_rgb :: proc(hue, sat, light: f64) -> [3]f64 {
 		a := s * min(l, 1 - l)
 		return l - a * max(-1, min(k - 3, 9 - k, 1))
 	}
-	s, l := clamp(sat, 0, 1), clamp(light, 0, 1)
+	s, l := sat, light
+	if !wide do s, l = clamp(sat, 0, 1), clamp(light, 0, 1)
 	return {f(0, h, s, l), f(8, h, s, l), f(4, h, s, l)}
 }
 
 @(private)
-hwb_to_rgb :: proc(h, white, black: f64) -> [3]f64 {
-	w, b := clamp(white, 0, 1), clamp(black, 0, 1)
+hwb_to_rgb :: proc(h, white, black: f64, wide := false) -> [3]f64 {
+	w, b := white, black
+	if !wide do w, b = clamp(white, 0, 1), clamp(black, 0, 1)
 	if w + b >= 1 {
 		g := w / (w + b)
 		return {g, g, g}
@@ -925,7 +937,78 @@ NAMED_COLORS := []Named_Color {
 }
 
 @(private)
-parse_color :: proc(c: Component) -> (Value, string) {
+has_currentcolor :: proc(toks: []css.Token) -> bool {
+	for t in toks do if t.kind == .Ident && strings.equal_fold(t.text, "currentcolor") do return true
+	return false
+}
+
+// `toks` as CSS text.
+@(private)
+tokens_css :: proc(toks: []css.Token, b: ^strings.Builder) {
+	for t in toks {
+		#partial switch t.kind {
+		case .Whitespace:  strings.write_byte(b, ' ')
+		case .Ident:       strings.write_string(b, t.text)
+		case .Function:    fmt.sbprintf(b, "%s(", t.text)
+		case .Close_Paren: strings.write_byte(b, ')')
+		case .Open_Paren:  strings.write_byte(b, '(')
+		case .Number:      fmt.sbprintf(b, "%v", t.num)
+		case .Percentage:  fmt.sbprintf(b, "%v%%", t.num)
+		case .Dimension:   fmt.sbprintf(b, "%v%s", t.num, t.unit)
+		case .Hash:        fmt.sbprintf(b, "#%s", t.text)
+		case .Comma:       strings.write_byte(b, ',')
+		case .Delim:       strings.write_string(b, t.text)
+		}
+	}
+}
+
+// A color function that reads currentcolor, checked (against black) and kept
+// as text for the compute stage (`eval_deferred_color`).
+@(private)
+defer_color :: proc(c: Component) -> (^Deferred_Color, string) {
+	b := strings.builder_make(context.temp_allocator)
+	fmt.sbprintf(&b, "%s(", c.tok.text)
+	tokens_css(c.args, &b)
+	strings.write_byte(&b, ')')
+	src := strings.to_string(b)
+	if len(src) > 255 do return nil, "a color function with currentcolor takes at most 255 characters"
+	if probe := eval_deferred_text(parsing_ui(), src, {0, 0, 0, 255}); probe.err != "" do return nil, probe.err
+	d := new(Deferred_Color, context.temp_allocator)
+	d.len = u8(len(src))
+	copy(d.text[:], src)
+	return d, "" // (the caller moves it into the values list)
+}
+
+@(private)
+Color_Eval :: struct {
+	color: Color,
+	err:   string,
+}
+
+@(private)
+eval_deferred_text :: proc(ui: ^UI, src: string, current: Color) -> Color_Eval {
+	errs := make([dynamic]css.Error, context.temp_allocator)
+	toks := css.tokenize(src, &errs, context.temp_allocator)
+	if len(toks) < 2 do return {err = "empty color"}
+	pc := Parse_Ctx{ui = ui, current = current, bound = true}
+	context.user_ptr = &pc
+	comps, serr := split_components(toks[:len(toks) - 1])
+	if serr != "" do return {err = serr}
+	if len(comps) != 1 do return {err = "a color function"}
+	v, err := parse_color_function(comps[0])
+	if err != "" do return {err = err}
+	return {color = v.(Color)}
+}
+
+// The color of deferred color `d` where `currentcolor` is `current`.
+@(private)
+eval_deferred_color :: proc(ui: ^UI, d: ^Deferred_Color, current: Color) -> Color {
+	r := eval_deferred_text(ui, string(d.text[:d.len]), current)
+	return current if r.err != "" else r.color
+}
+
+@(private)
+parse_color :: proc(c: Component, deferred := false) -> (Value, string) {
 	t := c.tok
 	#partial switch t.kind {
 	case .Hash:
@@ -955,6 +1038,12 @@ parse_color :: proc(c: Component) -> (Value, string) {
 		for n in NAMED_COLORS do if strings.equal_fold(n.name, t.text) do return n.color, ""
 		return nil, fmt.tprintf("unknown color '%s'", t.text)
 	case .Function:
+		if _, bound := bound_current(); !bound && is_color_function(t.text) && has_currentcolor(c.args) {
+			if !deferred do return nil, fmt.tprintf("currentcolor inside '%s()' is not supported in this property (it is in color, border-color, background-color, outline-color, caret-color, accent-color, text-decoration-color and scrollbar-color)", t.text)
+			d, derr := defer_color(c)
+			if derr != "" do return nil, derr
+			return d, ""
+		}
 		return parse_color_function(c)
 	}
 	return nil, fmt.tprintf("invalid color %s", css.token_string(t))
