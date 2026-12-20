@@ -2178,7 +2178,9 @@ descendants' text names it. `display: none` and `visibility: hidden` boxes
 are left out (their visible descendants hang from the nearest box that
 shows); generated boxes are labels. A descendant's own `label` stands for it
 in such a name (a labelled control that is typed or slid in gives its value
-instead). Actions (`a11y_do`, `a11y_set_value`,
+instead). A group with no children, name or state (a spacer, a bar of an
+animated chart) is left out of the tree: it says nothing, and its bounds'
+changes would be events for nobody. Actions (`a11y_do`, `a11y_set_value`,
 `a11y_set_text`) go through the paths user input takes (a click, keys, the
 slider and editing procedures), so the app gets its usual events; a node
 that is hidden or behind an open dialog takes none (`a11y_actions` is empty

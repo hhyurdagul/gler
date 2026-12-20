@@ -342,9 +342,11 @@ a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, above: Affine, out: ^[dynamic]Ac
 	xf := raster.affine_mul(above, node_matrix(ui, i, 1))
 	xfs[i] = xf
 	at := parent
+	added := false
 	if n.style.visibility == .Visible || i == ui.root {
 		at = i32(len(out))
 		append(out, a11y_node(ui, i, parent, xf, xfs))
+		added = true
 	}
 	// What ancestor_xf gives the children: only transformed boxes count.
 	below := xf if is_transformed(ui, &n.style) else above
@@ -356,6 +358,17 @@ a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, above: Affine, out: ^[dynamic]Ac
 		if ui.nodes[c].kind == .Span do continue
 		a11y_walk(ui, c, at, below, out, xfs)
 	}
+	// A group with nothing in it, no name and nothing to say is nothing to
+	// assistive technology (a spacer, a bar of a chart that animates): left
+	// out, so that its bounds' changes are none of its business.
+	if added && i != ui.root && int(at) == len(out) - 1 && a11y_empty_group(&out[at]) do pop(out)
+}
+
+// A group that has no content (the tree's last node, with no children) to
+// speak of.
+@(private)
+a11y_empty_group :: proc(a: ^Accessible) -> bool {
+	return a.role == .Group && a.name == "" && a.description == "" && a.value == "" && a.states - {.Inert, .Disabled} == {} && a.live == .Off && a.labelled_by == {}
 }
 
 // Node `i`'s role: its kind's, or the structure the app gave a node that

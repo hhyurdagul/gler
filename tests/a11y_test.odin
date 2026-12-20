@@ -591,3 +591,26 @@ a11y_announcements_queue :: proc(t: ^testing.T) {
 		testing.expect_value(t, ui.a11y_announcements[15].text, "n29")
 	}
 }
+
+// A group with nothing in it, no name and nothing to say (a spacer, a bar of
+// an animated chart) is not in the tree; one that holds only such groups is
+// not either; one with a name or a live region is.
+@(test)
+a11y_leaves_out_empty_groups :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page", children = {
+		sk.col(id = "spacer"),
+		sk.col(id = "holder", children = {sk.row(id = "inner")}),
+		sk.col(id = "named", label = "Divider"),
+		sk.col(id = "region", live = .Polite),
+		sk.col(id = "full", children = {sk.text("a", id = "a")}),
+		sk.col(id = "busy"),
+	}))
+	sk.set_busy(ui, sk.find(ui, "busy"), true)
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	for id in ([]string{"spacer", "holder", "inner"}) do testing.expectf(t, acc(tree, sk.find(ui, id)) == nil, "%s is left out", id)
+	for id in ([]string{"named", "region", "full", "a", "busy"}) do testing.expectf(t, acc(tree, sk.find(ui, id)) != nil, "%s stays", id)
+	testing.expect_value(t, len(acc(tree, sk.find(ui, "page")).children), 4)
+}
