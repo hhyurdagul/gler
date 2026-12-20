@@ -196,6 +196,7 @@ max_prop :: #force_inline proc(b: Lay_Box, axis: int) -> Length {
 // (box-sizing: content-box adds the padding and border).
 @(private)
 box_size :: proc(b: Lay_Box, l: Length, axis: int, ref: f32) -> (f32, bool) {
+	if l.unit == .Auto do return 0, false // most sizes layout reads: no call
 	v, ok := resolve(b.ui, l, ref)
 	if ok && b.s.box_sizing == .Content_Box do v += edge_along(b, axis)
 	return v, ok
