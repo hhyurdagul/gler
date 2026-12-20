@@ -614,3 +614,42 @@ a11y_leaves_out_empty_groups :: proc(t: ^testing.T) {
 	for id in ([]string{"named", "region", "full", "a", "busy"}) do testing.expectf(t, acc(tree, sk.find(ui, id)) != nil, "%s stays", id)
 	testing.expect_value(t, len(acc(tree, sk.find(ui, "page")).children), 4)
 }
+
+// A recycling list's rows keep their nodes and take other content: the tree
+// names each row's content as it is now, one list item per row in view.
+@(test)
+a11y_recycled_rows_are_named_by_their_content :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(100_000, 30, id = "log", options = {.Recycle}))
+	fill :: proc(ui: ^sk.UI) {
+		for ev in sk.poll(ui) {
+			if ev.kind != .Fill do continue
+			kids := sk.children(ui, ev.node)
+			if len(kids) > 0 {
+				sk.set_text(ui, kids[0], fmt.tprintf("Item %d", ev.index))
+			} else {
+				sk.add(ui, ev.node, sk.text(fmt.tprintf("Item %d", ev.index)))
+			}
+		}
+		clear(&ui.events)
+	}
+	sk.update(ui)
+	fill(ui)
+	sk.update(ui)
+	for turn in 0 ..< 40 {
+		tree := sk.accessibility_tree(ui)
+		rows := 0
+		for row in sk.children(ui, log) {
+			idx, _ := sk.list_row(ui, row)
+			a := acc(tree, row)
+			if !testing.expectf(t, a != nil && a.role == .List_Item, "turn %d: row %d is a list item", turn, idx) do continue
+			rows += 1
+			if testing.expect_value(t, len(a.children), 1) do testing.expect_value(t, tree[a.children[0]].name, fmt.tprintf("Item %d", idx))
+		}
+		testing.expect(t, rows >= 9, "the rows in view")
+		sk.pointer_wheel(ui, {150, 150}, {0, 70})
+		fill(ui)
+		sk.update(ui)
+	}
+}
