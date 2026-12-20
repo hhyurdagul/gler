@@ -277,6 +277,10 @@ svg_image_node :: proc(t: ^testing.T) {
 	r := sk.rect(ui, sk.find(ui, "small"))
 	p := raster.pixel(&c, int(r.x) + 12, int(r.y) + 3)
 	testing.expect_value(t, p, [4]u8{255 - want[3 * 24 + 12][3], 255 - want[3 * 24 + 12][3], 255 - want[3 * 24 + 12][3], 255})
+	// Its pixels cannot be changed in place: it is drawn from its file.
+	px := make([]u8, 4 * 4, context.temp_allocator)
+	err := sk.update_rgba_image(ui, "icon", 0, 0, 2, 2, px)
+	testing.expect(t, strings.has_prefix(err, `the image "icon" is a vector image (SVG)`), err)
 }
 
 // Rasters per size: the same size and color give the same raster, a raster

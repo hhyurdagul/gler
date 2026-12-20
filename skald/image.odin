@@ -48,10 +48,13 @@ add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string
 // Replaces the pixels of the `w` × `h` rect at x, y of the image `name`
 // with `pixels` (RGBA8, straight alpha, as add_rgba_image takes them), in
 // place: what shows it is drawn again, and the GPU uploads that rect alone.
-// Returns an error message, "" when updated.
+// A vector image (SVG) is refused: it is drawn from its file at each size
+// it shows at, which the pixels would not change (add_rgba_image replaces
+// it with pixels). Returns an error message, "" when updated.
 update_rgba_image :: proc(ui: ^UI, name: string, x, y, w, h: int, pixels: []u8) -> string {
 	p, ok := ui.images[name]
 	if !ok || p.w == 0 do return fmt.tprintf("no image %q", name)
+	if p.vector != nil do return fmt.tprintf("the image %q is a vector image (SVG), drawn from its file at each size: its pixels cannot be changed in place (add_rgba_image replaces it with pixels)", name)
 	if x < 0 || y < 0 || w <= 0 || h <= 0 || x + w > p.w || y + h > p.h do return fmt.tprintf("the rect %dx%d at %d,%d is not within the %dx%d image %q", w, h, x, y, p.w, p.h, name)
 	if len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d rect (%d expected)", len(pixels), w, h, w * h * 4)
 	for row in 0 ..< h do premultiply_rgba(p.pixels[(y + row) * p.w + x:][:w], pixels[row * w * 4:][:w * 4])

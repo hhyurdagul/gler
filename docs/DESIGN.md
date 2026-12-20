@@ -582,7 +582,8 @@ been run.
   `add_rgba_image(ui, name, w, h, pixels)` registers straight-alpha RGBA8
   pixels as they are (no PNG round trip; nil: transparent);
   `update_rgba_image(ui, name, x, y, w, h, pixels)` changes a rect of them
-  in place. A change in place (`raster.image_changed`) gives the image a
+  in place (not an SVG's: it is drawn from its file at each size, so it is
+  refused with an error that says so). A change in place (`raster.image_changed`) gives the image a
   new `version` (the frame comparison draws what shows it again) but keeps
   its `serial`, which the GPU keys its atlas slot and texture by, makes its
   mip chain again over the rect, and goes into the image's record of its
