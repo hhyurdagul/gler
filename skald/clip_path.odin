@@ -621,5 +621,5 @@ clip_allows :: proc(ui: ^UI, i: u32, p: [2]f32) -> bool {
 	if ui.nodes[i].style.clip_path == 0 do return true
 	r, radii, edges, evenodd := clip_geometry(ui, i, PATH_TOLERANCE)
 	if edges == nil do return inside_rounded(r, radii, p)
-	return raster.polygon_coverage(edges, evenodd, p, 1) >= 0.5
+	return raster.polygon_coverage(edges, evenodd, p, raster.RAMP_NONE) >= 0.5
 }

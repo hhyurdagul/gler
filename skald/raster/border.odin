@@ -88,8 +88,9 @@ border_sides :: proc(b: Box, g: Box_Geometry) -> Border_Sides {
 	return s
 }
 
-// The border's premultiplied color at local point p, times its coverage.
-border_at :: proc(s: ^Border_Sides, p: [2]f32, k, cov_out, cov_in: f32) -> [4]f32 {
+// The border's premultiplied color at local point p, times its coverage
+// (edges ramped under `m`).
+border_at :: proc(s: ^Border_Sides, p: [2]f32, m: Ramp, cov_out, cov_in: f32) -> [4]f32 {
 	r := s.rect
 	edge := [4]f32{p.y - r.y, r.x + r.w - p.x, r.y + r.h - p.y, p.x - r.x}
 	// The side p is deepest in (relative to its width) wins; the runner-up
@@ -107,31 +108,39 @@ border_at :: proc(s: ^Border_Sides, p: [2]f32, k, cov_out, cov_in: f32) -> [4]f3
 		}
 	}
 	if a < 0 do return {}
-	col := side_paint(s, a, p, edge[a], k, cov_out, cov_in)
+	col := side_paint(s, a, p, edge[a], m, cov_out, cov_in)
 	if b >= 0 {
-		normals := [4][2]f32{{0, 1}, {-1, 0}, {0, -1}, {1, 0}}
-		g := normals[b] / s.w[b] - normals[a] / s.w[a]
-		t := clamp(0.5 + (db - da) / math.sqrt(g.x * g.x + g.y * g.y) * k, 0, 1)
-		if t < 1 do col = col * t + side_paint(s, b, p, edge[b], k, cov_out, cov_in) * (1 - t)
+		// Across the corner line: (db - da) grows along g.
+		g := side_depth[b] / s.w[b] - side_depth[a] / s.w[a]
+		l := math.sqrt(g.x * g.x + g.y * g.y)
+		t := 1 - ramp((db - da) / l, g / l, m) if l > 0 else 1
+		if t < 1 do col = col * t + side_paint(s, b, p, edge[b], m, cov_out, cov_in) * (1 - t)
 	}
 	return col
 }
 
+// Each side's directions (local): inward (its depth grows) and along it,
+// clockwise.
+@(private, rodata)
+side_depth := [4][2]f32{{0, 1}, {-1, 0}, {0, -1}, {1, 0}}
+@(private, rodata)
+side_along := [4][2]f32{{1, 0}, {0, 1}, {-1, 0}, {0, -1}}
+
 // Side i's color at p, `depth` px in from its outer edge.
 @(private)
-side_paint :: proc(s: ^Border_Sides, i: int, p: [2]f32, depth, k, cov_out, cov_in: f32) -> [4]f32 {
+side_paint :: proc(s: ^Border_Sides, i: int, p: [2]f32, depth: f32, m: Ramp, cov_out, cov_in: f32) -> [4]f32 {
 	ring := max(cov_out - cov_in, 0)
 	c := s.colors[i]
 	switch s.styles[i] {
 	case .Solid, .Inset, .Outset:
 		return c[0] * ring
 	case .Double:
-		c1 := min(coverage_k(s.shapes[0], s.radii[0], p.x, p.y, k), cov_out)
-		c2 := min(coverage_k(s.shapes[1], s.radii[1], p.x, p.y, k), cov_out)
+		c1 := min(coverage_m(s.shapes[0], s.radii[0], p.x, p.y, m), cov_out)
+		c2 := min(coverage_m(s.shapes[1], s.radii[1], p.x, p.y, m), cov_out)
 		return c[0] * (cov_out - c1 + max(c2 - cov_in, 0))
 	case .Groove, .Ridge:
-		m := clamp(coverage_k(s.shapes[2], s.radii[2], p.x, p.y, k), cov_in, cov_out)
-		return c[0] * (cov_out - m) + c[1] * (m - cov_in)
+		mid := clamp(coverage_m(s.shapes[2], s.radii[2], p.x, p.y, m), cov_in, cov_out)
+		return c[0] * (cov_out - mid) + c[1] * (mid - cov_in)
 	case .Dashed, .Dotted:
 		pt := s.pattern[i]
 		if pt.count == 0 do return c[0] * ring
@@ -145,12 +154,14 @@ side_paint :: proc(s: ^Border_Sides, i: int, p: [2]f32, depth, k, cov_out, cov_i
 		}
 		if pt.round {
 			j := clamp(math.round((u - pt.dash / 2) / pt.period), 0, pt.count - 1)
-			dx, dy := u - pt.dash / 2 - j * pt.period, depth - s.w[i] / 2
-			return c[0] * (clamp(0.5 - (math.sqrt(dx * dx + dy * dy) - pt.dash / 2) * k, 0, 1) * cov_out)
+			du, dd := u - pt.dash / 2 - j * pt.period, depth - s.w[i] / 2
+			v := side_along[i] * du + side_depth[i] * dd // from the dot's center
+			l := math.sqrt(v.x * v.x + v.y * v.y)
+			return c[0] * (ramp(l - pt.dash / 2, v / l if l > 0 else side_along[i], m) * cov_out)
 		}
-		m := u - math.floor(u / pt.period) * pt.period
-		sd := -min(m, pt.dash - m) if m < pt.dash else min(m - pt.dash, pt.period - m)
-		return c[0] * (ring * clamp(0.5 - sd * k, 0, 1))
+		at := u - math.floor(u / pt.period) * pt.period
+		sd := -min(at, pt.dash - at) if at < pt.dash else min(at - pt.dash, pt.period - at)
+		return c[0] * (ring * ramp(sd, side_along[i], m))
 	}
 	return {}
 }

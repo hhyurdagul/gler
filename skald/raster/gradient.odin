@@ -196,16 +196,17 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	radii := clamp_radii(g.radii, g.area.w, g.area.h)
 	// The tile clips on axes that do not repeat.
 	tb := g.tile
-	e := tile_reach(c.k)
-	if g.repeat.x do tb.x, tb.w = g.area.x - e, g.area.w + 2 * e
-	if g.repeat.y do tb.y, tb.h = g.area.y - e, g.area.h + 2 * e
+	m := ramp_of(c.inv)
+	e := tile_reach(m)
+	if g.repeat.x do tb.x, tb.w = g.area.x - e.x, g.area.w + 2 * e.x
+	if g.repeat.y do tb.y, tb.h = g.area.y - e.y, g.area.h + 2 * e.y
 	x0, y0, x1, y1 := span(c, g.area)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov := coverage_k(g.area, radii, p.x, p.y, c.k) * coverage_k(tb, {}, p.x, p.y, c.k)
+			cov := coverage_m(g.area, radii, p.x, p.y, m) * coverage_m(tb, {}, p.x, p.y, m)
 			if cov <= 0 do continue
 			q := p - [2]f32{g.tile.x, g.tile.y}
 			if g.repeat.x do q.x -= math.floor(q.x / g.tile.w) * g.tile.w

@@ -124,7 +124,7 @@ struct Out {
 	@location(3) @interpolate(flat) inner_radii: vec4u,
 	@location(4) @interpolate(flat) fill: vec4f,
 	@location(5) @interpolate(flat) stroke: vec4f,
-	@location(6) @interpolate(flat) info: vec4u, // kind (| KIND_MOVED: transformed | the outer clips' link << CLIP_LINK_SHIFT), has_border, px per local unit and per shaped clip unit (bits)
+	@location(6) @interpolate(flat) info: vec4u, // kind (| KIND_MOVED: transformed | the outer clips' link << CLIP_LINK_SHIFT), has_border
 	@location(7) @interpolate(flat) clip: vec4f, // x0, y0, x1, y1
 	@location(8) @interpolate(flat) params: vec4u,
 	@location(9) @interpolate(flat) inv: vec4f, // window → local: 2x2
@@ -153,18 +153,20 @@ fn vs_main(v: In) -> Out {
 	let xt = bitcast<vec4f>(data_at(s + 2u));
 	let m = mat2x2f(xf.xy, xf.zw);
 	let moved = any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0));
-	// A transformed quad grows by a pixel for its edges' anti-aliasing ramp;
-	// so does a box's (a fill or border, KIND_BOX and KIND_BORDER) whose edges fall
-	// between pixel centers: the half-covered pixel past a fractional edge
-	// (a decoration starting mid-pixel) is drawn, as on the CPU.
-	var margin = 0.0;
-	let k = xt.z;
-	if (moved && k > 0.0) {
-		margin = 1.0 / k;
+	// A transformed quad grows by a pixel across each edge for its
+	// anti-aliasing ramp (the local units a px spans across an edge of
+	// normal x, and of normal y: raster.ramp_reach); so does a box's (a
+	// fill or border, KIND_BOX and KIND_BORDER) whose edges fall between
+	// pixel centers: the half-covered pixel past a fractional edge (a
+	// decoration starting mid-pixel) is drawn, as on the CPU.
+	var margin = vec2f(0.0);
+	if (moved) {
+		let inv = bitcast<vec4f>(data_at(s + 3u));
+		margin = vec2f(length(inv.xz), length(inv.yw));
 	} else if (v.kind == KIND_BOX || v.kind == KIND_BORDER) {
-		margin = 1.0;
+		margin = vec2f(1.0);
 	}
-	let local = v.rect.xy - vec2f(margin) + corners[v.vi] * (v.rect.zw + vec2f(2.0 * margin));
+	let local = v.rect.xy - margin + corners[v.vi] * (v.rect.zw + 2.0 * margin);
 	let p = m * local + xt.xy;
 	var o: Out;
 	o.pos = vec4f((p.x - globals.origin.x) / globals.viewport.x * 2.0 - 1.0, 1.0 - (p.y - globals.origin.y) / globals.viewport.y * 2.0, 0.0, 1.0);
@@ -174,7 +176,7 @@ fn vs_main(v: In) -> Out {
 	o.inner_radii = v.inner_radii;
 	o.fill = v.fill;
 	o.stroke = v.stroke;
-	o.info = vec4u(v.kind | select(0u, KIND_MOVED, moved) | (data_at(s + 8u).x << CLIP_LINK_SHIFT), v.has_border, bitcast<u32>(xt.z), bitcast<u32>(xt.w));
+	o.info = vec4u(v.kind | select(0u, KIND_MOVED, moved) | (data_at(s + 8u).x << CLIP_LINK_SHIFT), v.has_border, 0u, 0u);
 	o.clip = bitcast<vec4f>(data_at(s));
 	o.params = v.params;
 	o.inv = bitcast<vec4f>(data_at(s + 3u));
@@ -185,24 +187,57 @@ fn vs_main(v: In) -> Out {
 	return o;
 }
 
+// Coverage of a pixel whose center is local distance d (negative inside)
+// from an edge of local unit normal n, under m (the window → local linear
+// map): a ramp a window px wide across the edge, d / |mᵀn| px
+// (raster.ramp); nothing under a singular map.
+fn ramp(d: f32, n: vec2f, m: mat2x2f) -> f32 {
+	let l = length(transpose(m) * n);
+	if (!(l > 0.0)) {
+		return 0.0;
+	}
+	return clamp(0.5 - d / l, 0.0, 1.0);
+}
+
 // Coverage of a rounded box at sample point p with corner radii `rad` (x,
-// y) for p's quadrant: signed distance mapped to a 1px anti-aliasing ramp,
-// where one local unit spans k pixels. An elliptical corner's distance is to
-// first order (exact for circles), as raster.coverage_k.
-fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, k: f32) -> f32 {
+// y) for p's quadrant: the signed distance in window px (raster.rounded_px:
+// across a side, the local distance over the px its normal spans under m,
+// the window → local linear map; past a square corner, to the corner or the
+// line of the side it faces in px; on an elliptical corner, to first order
+// but no nearer than the sides' lines) mapped to a 1px anti-aliasing ramp.
+fn coverage_at(r: vec4f, rad: vec2f, p: vec2f, m: mat2x2f) -> f32 {
 	let half = r.zw * 0.5;
-	let a = abs(p - (r.xy + half));
-	let e = a - half + rad;
+	let q = p - (r.xy + half);
+	let sg = select(vec2f(1.0), vec2f(-1.0), q < vec2f(0.0));
+	let dd = abs(q) - half;
+	let t = transpose(m);
+	let nn = vec2f(length(t[0]), length(t[1])); // the local units a px spans across normal x, y
+	if (!(nn.x > 0.0 && nn.y > 0.0)) {
+		return 0.0;
+	}
+	let h = dd / nn;
+	let e = dd + rad;
 	var d: f32;
 	if (e.x > 0.0 && e.y > 0.0 && rad.x > 0.0 && rad.y > 0.0) {
 		let u = e / rad;
 		let l = length(u);
-		d = (l - 1.0) * l / length(u / rad);
+		d = max((l - 1.0) * l / length(t * (sg * u / rad)), max(h.x, h.y));
+	} else if (dd.x > 0.0 && dd.y > 0.0) {
+		// From the corner to p and along its sides, in px (times det m).
+		let mv = vec4f(m[0], m[1]); // a, b, c, d
+		let w = sg * dd;
+		let v = vec2f(mv.w * w.x - mv.z * w.y, mv.x * w.y - mv.y * w.x);
+		if (dot(v, vec2f(-sg.x * mv.w, sg.x * mv.y)) > 0.0) {
+			d = h.y;
+		} else if (dot(v, vec2f(sg.y * mv.z, -sg.y * mv.x)) > 0.0) {
+			d = h.x;
+		} else {
+			d = length(v) / abs(mv.x * mv.w - mv.y * mv.z);
+		}
 	} else {
-		let dd = a - half;
-		d = length(max(dd, vec2f(0.0))) + min(max(dd.x, dd.y), 0.0);
+		d = max(h.x, h.y);
 	}
-	return clamp(0.5 - d * k, 0.0, 1.0);
+	return clamp(0.5 - d, 0.0, 1.0);
 }
 
 // Half float h (the low 16 bits), exactly: unpack2x16float by hand, which
@@ -233,8 +268,8 @@ fn corner(radii: vec4u, q: vec2f) -> vec2f {
 	return half_pair(select(radii.z, radii.y, q.y < 0.0));
 }
 
-fn coverage(r: vec4f, radii: vec4u, p: vec2f, k: f32) -> f32 {
-	return coverage_at(r, corner(radii, p - (r.xy + r.zw * 0.5)), p, k);
+fn coverage(r: vec4f, radii: vec4u, p: vec2f, m: mat2x2f) -> f32 {
+	return coverage_at(r, corner(radii, p - (r.xy + r.zw * 0.5)), p, m);
 }
 
 // erf to about 5e-4 (the CPU rasterizer uses the same approximation).
@@ -260,12 +295,12 @@ fn shadow_x(x: f32, y: f32, sigma: f32, corner: f32, half: vec2f) -> f32 {
 // Coverage of rounded box r blurred by a Gaussian of sigma: exact along x,
 // 4 samples within 3 sigma along y, the corner radius of the point's
 // quadrant (as raster.blurred_box).
-fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, k: f32) -> f32 {
+fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, m: mat2x2f) -> f32 {
 	if (r.z <= 0.0 || r.w <= 0.0) {
 		return 0.0;
 	}
 	if (sigma < 0.01) {
-		return coverage(r, radii, p, k);
+		return coverage(r, radii, p, m);
 	}
 	let half = r.zw * 0.5;
 	let q = p - (r.xy + half);
@@ -287,7 +322,7 @@ fn blurred_box(r: vec4f, radii: vec4u, sigma: f32, p: vec2f, k: f32) -> f32 {
 
 // Box r inset by d (top, right, bottom, left), and its coverage with the
 // outer radii inset to match, unclamped (raster.inset_radii).
-fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, k: f32) -> f32 {
+fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, m: mat2x2f) -> f32 {
 	let s = vec4f(r.x + d.w, r.y + d.x, r.z - d.y - d.w, r.w - d.x - d.z);
 	let q = p - (s.xy + s.zw * 0.5);
 	var rad: vec2f;
@@ -296,7 +331,7 @@ fn inset_coverage(r: vec4f, outer: vec4u, d: vec4f, p: vec2f, k: f32) -> f32 {
 	} else {
 		rad = select(half_pair(outer.z) - vec2f(d.y, d.z), half_pair(outer.y) - vec2f(d.y, d.x), q.y < 0.0);
 	}
-	return coverage_at(s, max(rad, vec2f(0.0)), p, k);
+	return coverage_at(s, max(rad, vec2f(0.0)), p, m);
 }
 
 fn luminance(c: vec3f) -> f32 {
@@ -371,7 +406,7 @@ fn dash_pattern(style: u32, w: f32, len: f32) -> vec4f {
 
 // Side i's premultiplied color at p, `depth` px in from its outer edge,
 // times its coverage (raster.side_paint).
-fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, k: f32, cov_out: f32, cov_in: f32, ws: vec4f) -> vec4f {
+fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, m: mat2x2f, cov_out: f32, cov_in: f32, ws: vec4f) -> vec4f {
 	let style = (u32(f.stroke.x) >> (SIDE_STYLE_BITS * i)) & ((1u << SIDE_STYLE_BITS) - 1u);
 	let op = f.stroke.y;
 	let c = unpack4x8unorm(f.params[i]);
@@ -384,15 +419,15 @@ fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, k: f32, cov_out: f32, cov_in
 	}
 	if (style == STYLE_DOUBLE && w >= 3.0) {
 		let thirds = floor(ws / 3.0 + 0.5);
-		let c1 = min(inset_coverage(f.rect, f.radii, thirds, p, k), cov_out);
-		let c2 = min(inset_coverage(f.rect, f.radii, ws - thirds, p, k), cov_out);
+		let c1 = min(inset_coverage(f.rect, f.radii, thirds, p, m), cov_out);
+		let c2 = min(inset_coverage(f.rect, f.radii, ws - thirds, p, m), cov_out);
 		return premul(c, op) * (cov_out - c1 + max(c2 - cov_in, 0.0));
 	}
 	if (style == STYLE_GROOVE || style == STYLE_RIDGE) {
 		let b = bevel(c);
 		let outer_dark = top_left == (style == STYLE_GROOVE);
-		let m = clamp(inset_coverage(f.rect, f.radii, ws * 0.5, p, k), cov_in, cov_out);
-		return premul(select(b[1], b[0], outer_dark), op) * (cov_out - m) + premul(select(b[0], b[1], outer_dark), op) * (m - cov_in);
+		let mid = clamp(inset_coverage(f.rect, f.radii, ws * 0.5, p, m), cov_in, cov_out);
+		return premul(select(b[1], b[0], outer_dark), op) * (cov_out - mid) + premul(select(b[0], b[1], outer_dark), op) * (mid - cov_in);
 	}
 	if (style == STYLE_DOTTED || style == STYLE_DASHED) {
 		let r = f.rect;
@@ -408,19 +443,28 @@ fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, k: f32, cov_out: f32, cov_in
 			} else {
 				u = r.y + r.w - p.y;
 			}
+			// The side's directions: along it (clockwise) and inward
+			// (raster side_along, side_depth).
+			var along = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0));
+			var inward = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0), vec2f(1.0, 0.0));
 			if (pt.w > 0.0) {
 				let j = clamp(floor((u - pt.x * 0.5) / pt.y + 0.5), 0.0, pt.z - 1.0);
-				let dd = vec2f(u - pt.x * 0.5 - j * pt.y, depth - w * 0.5);
-				return premul(c, op) * (clamp(0.5 - (length(dd) - pt.x * 0.5) * k, 0.0, 1.0) * cov_out);
+				let v = along[i] * (u - pt.x * 0.5 - j * pt.y) + inward[i] * (depth - w * 0.5); // from the dot's center
+				let l = length(v);
+				var n = along[i];
+				if (l > 0.0) {
+					n = v / l;
+				}
+				return premul(c, op) * (ramp(l - pt.x * 0.5, n, m) * cov_out);
 			}
-			let m = u - floor(u / pt.y) * pt.y;
+			let at = u - floor(u / pt.y) * pt.y;
 			var sd: f32;
-			if (m < pt.x) {
-				sd = -min(m, pt.x - m);
+			if (at < pt.x) {
+				sd = -min(at, pt.x - at);
 			} else {
-				sd = min(m - pt.x, pt.y - m);
+				sd = min(at - pt.x, pt.y - at);
 			}
-			return premul(c, op) * (ring * clamp(0.5 - sd * k, 0.0, 1.0));
+			return premul(c, op) * (ring * ramp(sd, along[i], m));
 		}
 	}
 	return premul(c, op) * ring;
@@ -428,7 +472,7 @@ fn side_paint(f: Out, i: u32, p: vec2f, depth: f32, k: f32, cov_out: f32, cov_in
 
 // The border at p: the side p is deepest in (relative to its width), the
 // runner-up blended in across the corner line (raster.border_at).
-fn border_at(f: Out, p: vec2f, k: f32, cov_out: f32, cov_in: f32) -> vec4f {
+fn border_at(f: Out, p: vec2f, m: mat2x2f, cov_out: f32, cov_in: f32) -> vec4f {
 	let r = f.rect;
 	let ws = vec4f(f.inner.y - r.y, r.x + r.z - f.inner.x - f.inner.z, r.y + r.w - f.inner.y - f.inner.w, f.inner.x - r.x);
 	let edge = vec4f(p.y - r.y, r.x + r.z - p.x, r.y + r.w - p.y, p.x - r.x);
@@ -454,13 +498,18 @@ fn border_at(f: Out, p: vec2f, k: f32, cov_out: f32, cov_in: f32) -> vec4f {
 	if (a == 4u) {
 		return vec4f(0.0);
 	}
-	var col = side_paint(f, a, p, edge[a], k, cov_out, cov_in, ws);
+	var col = side_paint(f, a, p, edge[a], m, cov_out, cov_in, ws);
 	if (b < 4u) {
+		// Across the corner line: db - da grows along g.
 		var normals = array<vec2f, 4>(vec2f(0.0, 1.0), vec2f(-1.0, 0.0), vec2f(0.0, -1.0), vec2f(1.0, 0.0));
 		let g = normals[b] / ws[b] - normals[a] / ws[a];
-		let t = clamp(0.5 + (db - da) / length(g) * k, 0.0, 1.0);
+		let l = length(g);
+		var t = 1.0;
+		if (l > 0.0) {
+			t = 1.0 - ramp((db - da) / l, g / l, m);
+		}
 		if (t < 1.0) {
-			col = col * t + side_paint(f, b, p, edge[b], k, cov_out, cov_in, ws) * (1.0 - t);
+			col = col * t + side_paint(f, b, p, edge[b], m, cov_out, cov_in, ws) * (1.0 - t);
 		}
 	}
 	return col;
@@ -716,26 +765,25 @@ fn hsl_rgb(hue: f32, s: f32, l: f32) -> vec3f {
 	return vec3f(l) - s * min(l, 1.0 - l) * max(vec3f(-1.0), min(min(k - vec3f(3.0), vec3f(9.0) - k), vec3f(1.0)));
 }
 
-// How far past a repeating pattern's mask its tile box reaches, in local
-// units (one px where k px span a unit; raster.tile_reach).
-fn tile_reach(k: f32) -> f32 {
-	if (k > 0.0) {
-		return max(1.0, 1.0 / k);
-	}
-	return 1.0;
+// How far past a repeating pattern's mask its tile box reaches on each
+// axis, in local units (a window px across an edge, at least one unit;
+// raster.tile_reach).
+fn tile_reach(m: mat2x2f) -> vec2f {
+	let t = transpose(m);
+	return max(vec2f(1.0), vec2f(length(t[0]), length(t[1])));
 }
 
 // The shaped clip's cover of window px p (a rounded or rotated scroll
 // container), 1 without one: the product of its coverage and those of the
 // shaped clips around it, from the frame's data (each: its inverse, its
-// e, f, px per unit and the next one's texel, its rect, its radii), in
+// e, f and the next one's texel, its rect, its radii), in
 // raster.clip_mask's order.
 fn shaped_mask(f: Out, p: vec2f) -> f32 {
 	if (f.clip_shape.z < 0.0) {
 		return 1.0;
 	}
 	let cm = mat2x2f(f.clip_inv.xy, f.clip_inv.zw);
-	var m = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, bitcast<f32>(f.info.w));
+	var m = coverage(f.clip_shape, f.clip_radii, cm * p + f.inv_t.zw, cm);
 	var at = f.info.x >> CLIP_LINK_SHIFT;
 	loop {
 		if (at == 0u || m <= 0.0) {
@@ -743,8 +791,8 @@ fn shaped_mask(f: Out, p: vec2f) -> f32 {
 		}
 		let inv = bitcast<vec4f>(data_at(at));
 		let b = data_at(at + 1u);
-		let q = mat2x2f(inv.xy, inv.zw) * p + bitcast<vec2f>(b.xy);
-		m *= coverage(bitcast<vec4f>(data_at(at + 2u)), data_at(at + 3u), q, bitcast<f32>(b.z));
+		let om = mat2x2f(inv.xy, inv.zw);
+		m *= coverage(bitcast<vec4f>(data_at(at + 2u)), data_at(at + 3u), om * p + bitcast<vec2f>(b.xy), om);
 		at = b.w;
 	}
 	return m;
@@ -823,22 +871,22 @@ fn image_level(f: Out, t: vec2f, sub: vec4f, l: u32) -> vec4f {
 // level (raster.image_lod: the two levels around it are mixed), fill.w =
 // opacity. Bilinear between pixel centers, clamped to the image's own
 // texels (like raster.draw_image).
-fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
+fn image_paint(f: Out, lp: vec2f, m: mat2x2f) -> vec4f {
 	var db = bitcast<vec4f>(f.inner_radii);
 	let dest = db;
 	var q = lp - dest.xy;
-	let e = tile_reach(k);
+	let e = tile_reach(m);
 	if ((f.info.y & REPEAT_X) != 0u) {
-		db.x = f.inner.x - e;
-		db.z = f.inner.z + 2.0 * e;
+		db.x = f.inner.x - e.x;
+		db.z = f.inner.z + 2.0 * e.x;
 		q.x = q.x - floor(q.x / dest.z) * dest.z;
 	}
 	if ((f.info.y & REPEAT_Y) != 0u) {
-		db.y = f.inner.y - e;
-		db.w = f.inner.w + 2.0 * e;
+		db.y = f.inner.y - e.y;
+		db.w = f.inner.w + 2.0 * e.y;
 		q.y = q.y - floor(q.y / dest.w) * dest.w;
 	}
-	let cov = coverage(f.inner, f.radii, lp, k) * coverage(db, vec4u(0u), lp, k);
+	let cov = coverage(f.inner, f.radii, lp, m) * coverage(db, vec4u(0u), lp, m);
 	let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
 	let t = q / dest.zw * sub.zw;
 	let level = floor(f.fill.x);
@@ -852,13 +900,13 @@ fn image_paint(f: Out, lp: vec2f, k: f32) -> vec4f {
 
 // A box's coverage at local point lp: by its outer edge (x) and by its
 // inner (padding) edge (y; the same without a border).
-fn box_cover(f: Out, lp: vec2f, k: f32) -> vec2f {
-	let cov_out = coverage(f.rect, f.radii, lp, k);
+fn box_cover(f: Out, lp: vec2f, m: mat2x2f) -> vec2f {
+	let cov_out = coverage(f.rect, f.radii, lp, m);
 	var cov_in = cov_out;
 	if (f.info.y == BOX_BORDER) {
 		cov_in = 0.0;
 		if (f.inner.z > 0.0 && f.inner.w > 0.0) {
-			cov_in = min(coverage(f.inner, f.inner_radii, lp, k), cov_out);
+			cov_in = min(coverage(f.inner, f.inner_radii, lp, m), cov_out);
 		}
 	}
 	return vec2f(cov_out, cov_in);
@@ -1043,30 +1091,39 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 	}
 	let mask = shaped_mask(f, p);
 	let m = mat2x2f(f.inv.xy, f.inv.zw);
-	let moved = (f.info.x & KIND_MOVED) != 0u;
 	let lp = m * p + f.inv_t.xy;
-	let k = bitcast<f32>(f.info.z);
 	if (kind == KIND_POLYGON) {
 		// A polygon: its edges are float bits in the image atlas, one float
 		// per texel from stroke.xy over rows of POLYGON_ROW, relative to its origin stroke.zw (so a
 		// scrolled shape keeps its atlas entry); has_border = count <<
 		// POLYGON_COUNT_SHIFT | POLYGON_EVENODD. As raster.polygon_coverage:
-		// winding, then a ramp by edge distance.
+		// winding, then a ramp across the nearest edge.
 		let n = i32(hb >> POLYGON_COUNT_SHIFT);
 		let origin = vec2i(f.stroke.xy);
 		let q = lp - f.stroke.zw;
+		// Distances in window px: the edges and q mapped by m's inverse.
+		let mv = vec4f(m[0], m[1]);
+		let det = mv.x * mv.w - mv.y * mv.z;
+		if (det == 0.0) {
+			return vec4f(0.0);
+		}
+		let a_px = mat2x2f(vec2f(mv.w, -mv.y) / det, vec2f(-mv.z, mv.x) / det);
+		let qp = a_px * q;
 		var winding = 0;
-		var dmin = 1e9;
+		var dmin = 3.4e38; // squared
 		for (var e = 0; e < n; e++) {
 			let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
 			let b = vec2f(edge_float(origin, 4 * e + 2), edge_float(origin, 4 * e + 3));
-			let ab = b - a;
-			let l = dot(ab, ab);
+			let pa = a_px * a;
+			let pab = a_px * b - pa;
+			let l = dot(pab, pab);
 			var tt = 0.0;
 			if (l > 0.0) {
-				tt = clamp(dot(q - a, ab) / l, 0.0, 1.0);
+				tt = clamp(dot(qp - pa, pab) / l, 0.0, 1.0);
 			}
-			dmin = min(dmin, length(q - (a + ab * tt)));
+			let v = qp - (pa + pab * tt);
+			dmin = min(dmin, dot(v, v));
+			let ab = b - a;
 			let cr = ab.x * (q.y - a.y) - ab.y * (q.x - a.x);
 			if (a.y <= q.y) {
 				if (b.y > q.y && cr > 0.0) {
@@ -1080,29 +1137,21 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		if ((hb & POLYGON_EVENODD) != 0u) {
 			inside = (winding & 1) != 0;
 		}
-		var kk = k;
-		if (!moved) {
-			kk = 1.0;
-		}
-		let d = dmin * kk;
-		var cov = clamp(0.5 - d, 0.0, 1.0);
-		if (inside) {
-			cov = clamp(0.5 + d, 0.0, 1.0);
-		}
-		return f.fill * cov * mask;
+		let d = sqrt(dmin);
+		return f.fill * clamp(0.5 + select(-d, d, inside), 0.0, 1.0) * mask;
 	}
 	if (kind == KIND_MIX) {
 		// backdrop-filter: the filtered backdrop (its corner at
 		// inner_radii.xy) inside the rounded box `inner`, drawn first into the
 		// box's (clear) group.
 		let t = vec2i(floor(p));
-		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, k) * mask;
+		return load_layer(t, vec2i(f.inner_radii.xy)) * coverage(f.inner, f.radii, lp, m) * mask;
 	}
 	if (kind == KIND_GLYPH) {
 		return glyph_paint(f, p, lp) * mask;
 	}
 	if (kind == KIND_IMAGE) {
-		return image_paint(f, lp, k) * mask;
+		return image_paint(f, lp, m) * mask;
 	}
 	if (kind >= KIND_LINEAR && kind <= KIND_CONIC) {
 		// Gradient (see raster.fill_gradient): rect/radii = painting area,
@@ -1113,15 +1162,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		let tile = bitcast<vec4f>(f.inner_radii);
 		var tb = tile;
 		var q = lp - tile.xy;
-		let e = tile_reach(k);
+		let e = tile_reach(m);
 		if ((hb & REPEAT_X) != 0u) {
-			tb.x = f.rect.x - e;
-			tb.z = f.rect.z + 2.0 * e;
+			tb.x = f.rect.x - e.x;
+			tb.z = f.rect.z + 2.0 * e.x;
 			q.x = q.x - floor(q.x / tile.z) * tile.z;
 		}
 		if ((hb & REPEAT_Y) != 0u) {
-			tb.y = f.rect.y - e;
-			tb.w = f.rect.w + 2.0 * e;
+			tb.y = f.rect.y - e.y;
+			tb.w = f.rect.w + 2.0 * e.y;
 			q.y = q.y - floor(q.y / tile.w) * tile.w;
 		}
 		let d = q - f.inner.xy;
@@ -1143,15 +1192,15 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			let period = bitcast<f32>(f.params.w);
 			t = first + (t - first) - floor((t - first) / period) * period;
 		}
-		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4u(0u), lp, k);
+		let cov = coverage(f.rect, f.radii, lp, m) * coverage(tb, vec4u(0u), lp, m);
 		return gradient_srgb(hb >> SPACE_SHIFT, gradient_color(f.params.x, f.params.y, t)) * f.fill.x * cov * mask;
 	}
 	if (kind == KIND_SHADOW) {
 		// Shadow: inner = the shape (radii), inner_radii = the box's bits (its
 		// radii in params), stroke.x = sigma; outer shadows are cut out under
 		// the box, inset ones fill it.
-		var a = blurred_box(f.inner, f.radii, f.stroke.x, lp, k);
-		let in_box = coverage(bitcast<vec4f>(f.inner_radii), f.params, lp, k);
+		var a = blurred_box(f.inner, f.radii, f.stroke.x, lp, m);
+		let in_box = coverage(bitcast<vec4f>(f.inner_radii), f.params, lp, m);
 		if (hb == SHADOW_INSET) {
 			a = (1.0 - a) * in_box;
 		} else {
@@ -1159,9 +1208,9 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		return f.fill * a * mask;
 	}
-	let c = box_cover(f, lp, k);
+	let c = box_cover(f, lp, m);
 	if (kind == KIND_BORDER) {
-		return (f.fill * c.y + border_at(f, lp, k, c.x, c.y)) * mask;
+		return (f.fill * c.y + border_at(f, lp, m, c.x, c.y)) * mask;
 	}
 	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
 }
@@ -1177,14 +1226,14 @@ fn fs_simple(f: Out) -> @location(0) vec4f {
 	}
 	let kind = f.info.x & (KIND_MOVED - 1u);
 	let mask = shaped_mask(f, p);
-	let lp = mat2x2f(f.inv.xy, f.inv.zw) * p + f.inv_t.xy;
-	let k = bitcast<f32>(f.info.z);
+	let m = mat2x2f(f.inv.xy, f.inv.zw);
+	let lp = m * p + f.inv_t.xy;
 	if (kind == KIND_GLYPH) {
 		return glyph_paint(f, p, lp) * mask;
 	}
 	if (kind == KIND_IMAGE) {
-		return image_paint(f, lp, k) * mask;
+		return image_paint(f, lp, m) * mask;
 	}
-	let c = box_cover(f, lp, k);
+	let c = box_cover(f, lp, m);
 	return (f.fill * c.y + f.stroke * (c.x - c.y)) * mask;
 }

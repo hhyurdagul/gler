@@ -315,18 +315,17 @@ cmd_bounds :: proc(cmd: Draw_Cmd, xf: Affine, clip: Rect) -> Rect {
 		return {}
 	}
 	if xf != raster.IDENTITY {
-		// A transformed primitive is drawn as its box grown by a pixel of
-		// the transform's mean scale (1/sqrt|det| local units, ui.wgsl
-		// vs_main), and its anti-aliasing ramp runs over half of that.
-		// Under a lopsided scale that is several window px along the
-		// stretched axis (scaleX(0.015): the quad reaches 8 px above and
-		// below the box, the ramp 4), so the box grows before it is mapped;
-		// a window px around the mapped box as well, as before.
+		// A transformed primitive is drawn as its box grown by a window px
+		// across each edge (raster.ramp_reach, ui.wgsl vs_main), where its
+		// anti-aliasing ramp runs; mapped, that reaches past a window px
+		// around the mapped box at a sharp corner of a skewed box, so the
+		// box grows before it is mapped; a window px around the mapped box
+		// as well, as before.
 		plain := xf_bounds(xf, r)
 		plain = Rect{plain.x - 1, plain.y - 1, plain.w + 2, plain.h + 2}
-		if k := raster.affine_scale(xf); k > 0 {
-			m := 1 / k
-			r = union_rect(plain, xf_bounds(xf, Rect{r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m}))
+		if inv, ok := raster.affine_invert(xf); ok {
+			m := raster.ramp_reach(raster.ramp_of(inv))
+			r = union_rect(plain, xf_bounds(xf, Rect{r.x - m.x, r.y - m.y, r.w + 2 * m.x, r.h + 2 * m.y}))
 		} else {
 			r = plain
 		}

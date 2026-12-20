@@ -145,7 +145,7 @@ canvas_ok :: proc(c: Canvas) -> bool {
 @(private)
 canvas_target :: proc(c: Canvas) -> (raster.Canvas, bool) {
 	if !canvas_ok(c) do return {}, false
-	return raster.Canvas{w = c.image.w, h = c.image.h, pixels = c.image.pixels, xf = raster.IDENTITY, inv = raster.IDENTITY, k = 1}, true
+	return raster.Canvas{w = c.image.w, h = c.image.h, pixels = c.image.pixels, xf = raster.IDENTITY, inv = raster.IDENTITY}, true
 }
 
 // `r` (and its anti-aliased edge px) of `c` changed.

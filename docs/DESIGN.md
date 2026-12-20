@@ -1784,16 +1784,25 @@ size. Outlines are border-only rects painted after the node's children.
 - **CPU** (`skald/raster`): evaluates rounded-rect coverage analytically at
   pixel centers. Deterministic, needs no GPU; used for every screenshot.
   Under a transform each primitive walks its transformed bounds and samples
-  at the pixel center mapped back to local space (glyph masks bilinearly),
-  the anti-aliasing ramp scaled by the transform; the untransformed path is
-  unchanged.
+  at the pixel center mapped back to local space (glyph masks bilinearly);
+  the anti-aliasing ramp stays one window px wide across every edge,
+  whatever the transform's scale on each axis, skew or turn (`raster.Ramp`,
+  the inverse's linear part M: a local distance d across an edge of normal
+  n is d / |Mᵀn| px; `rounded_px`): exact across a box's sides and at a
+  square corner (to the corner, or to the line of the side the point faces
+  in px), to first order on an elliptical corner but never nearer than the
+  sides' lines, and exact for polygons (their edges mapped to px). One
+  isotropic px per unit (sqrt |det|), as before, blurred edges along a
+  squeezed axis and stepped them along a stretched one; a box drawn 4x wide
+  and 4x flat had 4-px ramps on its sides and quarter-px ones on its top
+  and bottom. The untransformed path is unchanged.
 - **GPU** (`wgpu`, one backend for Vulkan/Metal/D3D12/GL, and WebGPU in browsers):
   the whole frame is one instanced draw. Each box, glyph, image or shadow is
   a 124-byte instance (10 vertex attributes) whose `state` is a place in the
   frame's data texture (`RGBA32Uint`, 2048 texels a row, as tall as the
   frame needs, written again each frame): its clip rect, its affine and the
-  shaped clip's (rect, radii, affine), with their inverses and px per unit
-  computed once on the CPU, and the texel of the shaped clips around it,
+  shaped clip's (rect, radii, affine), with their inverses computed once on
+  the CPU, and the texel of the shaped clips around it,
   each a record of 4 texels linked to the next (vs_main puts the link on
   the kind above `KIND_MOVED`; `shaped_mask` multiplies their coverages,
   so nested rounded and rotated clips cost no pass), one state for each
@@ -1809,7 +1818,8 @@ size. Outlines are border-only rects painted after the node's children.
   border styles and blend modes it reads as numbers), and CHECKED builds
   hold every one of its constants to the Odin value (`gpu_check_shader`,
   where a renderer's CPU side starts). The vertex
-  stage transforms the quad (one pixel larger for the edge ramp) and hands
+  stage transforms the quad (grown by a window px across each edge for the
+  edge ramp, `raster.ramp_reach`) and hands
   the inverses to the fragment stage (two entry points: `fs_simple` for a
   draw holding only boxes with a uniform border, glyphs and images, the
   common frame, `fs_main` for everything; the smaller shader runs a frame
@@ -1846,8 +1856,8 @@ size. Outlines are border-only rects painted after the node's children.
   they replace for the next frame, so two of each take turns and nothing is
   copied; image versions) and, per command, `Draw_Info`: the window px it can
   change (after its transform and clip, a pixel more for anti-aliasing and,
-  under a transform, the whole quad the GPU draws for it, which a lopsided
-  scale stretches by several px; spread by the filter reach of every group
+  under a transform, the whole quad the GPU draws for it, which reaches
+  past that at a sharp corner of a skewed box; spread by the filter reach of every group
   it is in), the clip and transform it is drawn through, and for a group the
   box it composites (what it draws plus its filters' reach) on its start,
   end and mask. A new

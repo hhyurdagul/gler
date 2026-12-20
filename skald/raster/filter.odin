@@ -439,7 +439,7 @@ filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^F
 	for y in 0 ..< rh do for x in 0 ..< rw {
 		px, py := f32(x0 + x) + 0.5, f32(y0 + y) + 0.5
 		l := local(c, px, py)
-		cov := coverage_k(r, cr, l.x, l.y, c.k) * clip_mask(c, px, py)
+		cov := coverage_m(r, cr, l.x, l.y, ramp_of(c.inv)) * clip_mask(c, px, py)
 		if cov <= 0 do continue
 		k := (y0 + y) * c.w + x0 + x
 		p := c.pixels[k]

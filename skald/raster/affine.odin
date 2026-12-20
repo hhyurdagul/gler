@@ -61,11 +61,6 @@ affine_axis_aligned :: proc(m: Affine) -> bool {
 	return m.b == 0 && m.c == 0
 }
 
-// Canvas px per local unit (the anti-aliasing ramp is one canvas px wide).
-affine_scale :: proc(m: Affine) -> f32 {
-	return math.sqrt(abs(m.a * m.d - m.b * m.c))
-}
-
 // The most canvas px a local unit spans in any direction (the larger
 // singular value of `m`'s linear part).
 affine_stretch :: proc(m: Affine) -> f32 {

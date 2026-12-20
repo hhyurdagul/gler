@@ -23,14 +23,12 @@ Canvas :: struct {
 	clip:        [4]int, // x0, y0, x1, y1 (exclusive)
 	clipped:     bool,
 	xf, inv:     Affine, // local → canvas px, and back
-	k:           f32,    // canvas px per local unit
 	moved:       bool,   // xf is not the identity
 	singular:    bool,   // xf flattens everything: nothing draws
 	shaped:      bool,
 	shape:       Rect,
 	shape_radii: Radii,
 	shape_inv:   Affine,
-	shape_k:     f32,
 	outer:       []Clip_Ready, // the shaped clips around the shape, which cut too
 }
 
@@ -41,13 +39,49 @@ Round_Clip :: struct {
 	xf:    Affine,
 }
 
-// A shaped clip as clip_mask reads it: its rect, radii clamped, the
-// transform from canvas px into its space and the px one unit spans.
+// A shaped clip as clip_mask reads it: its rect, radii clamped and the
+// transform from canvas px into its space.
 Clip_Ready :: struct {
 	rect:  Rect,
 	radii: Radii,
 	inv:   Affine,
-	k:     f32,
+}
+
+// Anti-aliasing under a transform: the linear part (a, b, c, d) of the map
+// from canvas px to local units (the transform's inverse). A local distance
+// d along the unit normal n spans d / |Mᵀn| px, Mᵀn = (a nx + b ny,
+// c nx + d ny): the ramp is a px wide across every edge, whatever the
+// transform's scale on each axis, skew or turn (one isotropic px per unit,
+// sqrt |det|, would blur edges along a squeezed axis and step them along
+// a stretched one). The identity measures in px.
+Ramp :: distinct [4]f32
+
+RAMP_NONE :: Ramp{1, 0, 0, 1}
+
+ramp_of :: #force_inline proc(inv: Affine) -> Ramp {
+	return {inv.a, inv.b, inv.c, inv.d}
+}
+
+// The local units one px spans across normal n (|Mᵀn|; 0: singular).
+@(private)
+across :: #force_inline proc(m: Ramp, n: [2]f32) -> f32 {
+	x, y := m[0] * n.x + m[1] * n.y, m[2] * n.x + m[3] * n.y
+	return math.sqrt(x * x + y * y)
+}
+
+// The local units one px spans across an edge of normal x and of normal y:
+// how far a box grows (on each axis) to hold its anti-aliasing ramp.
+ramp_reach :: proc(m: Ramp) -> [2]f32 {
+	return {math.sqrt(m[0] * m[0] + m[2] * m[2]), math.sqrt(m[1] * m[1] + m[3] * m[3])}
+}
+
+// The coverage of a pixel whose center is local distance d (negative
+// inside) from an edge of local unit normal n: a ramp one px wide.
+ramp :: #force_inline proc(d: f32, n: [2]f32, m: Ramp) -> f32 {
+	if m == RAMP_NONE do return clamp(0.5 - d, 0, 1)
+	l := across(m, n)
+	if !(l > 0) do return 0
+	return clamp(0.5 - d / l, 0, 1)
 }
 
 // The largest pixel coordinate the rasterizer works with: far past any canvas,
@@ -78,7 +112,6 @@ set_transform :: proc(c: ^Canvas, m: Affine) {
 	inv, ok := affine_invert(m)
 	c.xf, c.inv, c.singular = m, inv, !ok
 	c.moved = m != IDENTITY
-	c.k = affine_scale(m) if ok else 1
 }
 
 // Also limits drawing to the rounded rect `r` in the space `xf` maps to
@@ -86,7 +119,7 @@ set_transform :: proc(c: ^Canvas, m: Affine) {
 // (the shaped clips around it: what is drawn is their intersection).
 set_clip_shape :: proc(c: ^Canvas, r: Rect, radii: Radii, xf: Affine, outer: []Round_Clip = nil) {
 	first := clip_ready({r, radii, xf})
-	c.shaped, c.shape, c.shape_radii, c.shape_inv, c.shape_k = true, first.rect, first.radii, first.inv, first.k
+	c.shaped, c.shape, c.shape_radii, c.shape_inv = true, first.rect, first.radii, first.inv
 	c.outer = nil
 	if len(outer) > 0 {
 		c.outer = make([]Clip_Ready, len(outer), context.temp_allocator)
@@ -98,14 +131,18 @@ clear_clip_shape :: proc(c: ^Canvas) {
 	c.shaped, c.outer = false, nil
 }
 
-// `r` as clip_mask reads it (a singular transform maps every px to the
-// origin of a space with no px per unit: as the GPU's).
+// `r` as clip_mask reads it (a singular transform maps every px far
+// away in a space with no px per unit, where nothing is covered: as the
+// GPU's).
 @(private)
 clip_ready :: proc(r: Round_Clip) -> Clip_Ready {
 	inv, ok := affine_invert(r.xf)
-	if !ok do inv = {}
-	return {r.rect, clamp_radii(r.radii, r.rect.w, r.rect.h), inv, affine_scale(r.xf) if ok else 1}
+	if !ok do inv = SINGULAR_INVERSE
+	return {r.rect, clamp_radii(r.radii, r.rect.w, r.rect.h), inv}
 }
+
+// What a singular transform's inverse is taken as (gpu.odin's too).
+SINGULAR_INVERSE :: Affine{0, 0, 0, 0, -1e9, -1e9}
 
 // Whether shaped clip `outer` lets all of `inner` through (each of
 // `inner`'s rect's corners at least a canvas px inside `outer`: it is
@@ -120,7 +157,7 @@ clip_holds :: proc(outer, inner: Round_Clip) -> bool {
 	for corner in ([4][2]f32{{r.x, r.y}, {r.x + r.w, r.y}, {r.x, r.y + r.h}, {r.x + r.w, r.y + r.h}}) {
 		w := affine_apply(inner.xf, corner.x, corner.y)
 		p := affine_apply(o.inv, w.x, w.y)
-		if !(rounded_distance(o.rect, o.radii, p.x, p.y) * o.k <= -1) do return false
+		if !(rounded_px(o.rect, o.radii, p.x, p.y, ramp_of(o.inv)) <= -1) do return false
 	}
 	return true
 }
@@ -138,26 +175,25 @@ local :: #force_inline proc(c: ^Canvas, px, py: f32) -> [2]f32 {
 clip_mask :: #force_inline proc(c: ^Canvas, px, py: f32) -> f32 {
 	if !c.shaped do return 1
 	p := affine_apply(c.shape_inv, px, py)
-	m := coverage_k(c.shape, c.shape_radii, p.x, p.y, c.shape_k)
+	m := coverage_m(c.shape, c.shape_radii, p.x, p.y, ramp_of(c.shape_inv))
 	for &o in c.outer {
 		if m <= 0 do break
 		q := affine_apply(o.inv, px, py)
-		m *= coverage_k(o.rect, o.radii, q.x, q.y, o.k)
+		m *= coverage_m(o.rect, o.radii, q.x, q.y, ramp_of(o.inv))
 	}
 	return m
 }
 
 // The canvas pixels local rect `r` may touch, within the drawable area. A
-// transformed rect grows by what the GPU's quad does (one canvas px of the
-// transform's mean scale, 1/k local units, and one px more for rounding),
-// where its anti-aliasing ramp can still be seen: under a lopsided scale the
-// ramp is several px wide along the stretched axis.
+// transformed rect grows by what the GPU's quad does (a canvas px across
+// each edge, ramp_reach, and one px more for rounding), where its
+// anti-aliasing ramp can still be seen.
 @(private)
 span :: proc(c: ^Canvas, r: Rect) -> (x0, y0, x1, y1: int) {
 	b := r
 	if c.moved {
-		m := 1 / c.k
-		b = affine_bounds(c.xf, Rect{r.x - m, r.y - m, r.w + 2 * m, r.h + 2 * m})
+		m := ramp_reach(ramp_of(c.inv))
+		b = affine_bounds(c.xf, Rect{r.x - m.x, r.y - m.y, r.w + 2 * m.x, r.h + 2 * m.y})
 		b = Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2}
 	}
 	cx0, cy0, cx1, cy1 := drawable(c)
@@ -212,8 +248,8 @@ make_canvas :: proc(w, h: int, clear: [4]u8 = {0, 0, 0, 0}, allocator := context
 	// Memory that cannot be had (a size past what the machine holds) makes an
 	// empty canvas, not one whose pixels are not there.
 	pixels, err := make([][4]u8, max(w, 0) * max(h, 0), allocator)
-	if err != nil do return Canvas{xf = IDENTITY, inv = IDENTITY, k = 1}
-	c := Canvas{w = w, h = h, pixels = pixels, xf = IDENTITY, inv = IDENTITY, k = 1}
+	if err != nil do return Canvas{xf = IDENTITY, inv = IDENTITY}
+	c := Canvas{w = w, h = h, pixels = pixels, xf = IDENTITY, inv = IDENTITY}
 	p := premultiply(clear, 1)
 	px := [4]u8{u8(p[0] * 255 + 0.5), u8(p[1] * 255 + 0.5), u8(p[2] * 255 + 0.5), u8(p[3] * 255 + 0.5)}
 	for &dst in c.pixels do dst = px
@@ -275,6 +311,7 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 	border := premultiply(b.border_colors[0], b.opacity)
 
 	x0, y0, x1, y1 := span(c, r)
+	m := ramp_of(c.inv)
 	// The pixels well inside the fill (past its corners and its edges' ramp,
 	// and those of the border's inner edge) take the fill as is: the same as
 	// the coverage math gives there, without it.
@@ -299,18 +336,18 @@ fill_box :: proc(c: ^Canvas, b: Box) {
 			}
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov_out := coverage_k(r, outer_r, p.x, p.y, c.k)
+			cov_out := coverage_m(r, outer_r, p.x, p.y, m)
 			if cov_out <= 0 do continue
 			cov_in := cov_out
 			if has_border {
 				cov_in = 0
-				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage_k(inner, inner_r, p.x, p.y, c.k), cov_out)
+				if inner.w > 0 && inner.h > 0 do cov_in = min(coverage_m(inner, inner_r, p.x, p.y, m), cov_out)
 			}
 			// Fill and border meet without a seam: composite them first, then
 			// blend once (the GPU shader does the same).
 			src := fill * cov_in
 			if complex {
-				src += border_at(&sides, p, c.k, cov_out, cov_in)
+				src += border_at(&sides, p, m, cov_out, cov_in)
 			} else {
 				src += border * (cov_out - cov_in)
 			}
@@ -459,9 +496,10 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 	// pixel past the mask on the others, where a pixel can be more than one
 	// local unit: a shrunk box).
 	db := dest
-	e := tile_reach(c.k)
-	if repeat.x do db.x, db.w = mask.x - e, mask.w + 2 * e
-	if repeat.y do db.y, db.h = mask.y - e, mask.h + 2 * e
+	m := ramp_of(c.inv)
+	e := tile_reach(m)
+	if repeat.x do db.x, db.w = mask.x - e.x, mask.w + 2 * e.x
+	if repeat.y do db.y, db.h = mask.y - e.y, mask.h + 2 * e.y
 	lx, ly := max(db.x, mask.x), max(db.y, mask.y)
 	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	sub := src if src.w > 0 && src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
@@ -476,7 +514,7 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			cov := coverage_k(mask, rad, p.x, p.y, c.k) * coverage_k(db, {}, p.x, p.y, c.k)
+			cov := coverage_m(mask, rad, p.x, p.y, m) * coverage_m(db, {}, p.x, p.y, m)
 			if cov <= 0 do continue
 			q := p - [2]f32{dest.x, dest.y}
 			if repeat.x do q.x -= math.floor(q.x / dest.w) * dest.w
@@ -503,12 +541,14 @@ sample_level :: #force_inline proc(m: ^Mip, l: int, t: [2]f32, sub: Rect) -> [4]
 	return sample(m, u, v)
 }
 
-// How far past a repeating pattern's mask its tile box is taken to reach, in
-// local units (one canvas px): the box's own anti-aliasing ramp must not
-// reach pixels the mask covers. The GPU shader computes the same.
+// How far past a repeating pattern's mask its tile box is taken to reach on
+// each axis, in local units (a canvas px, at least one unit): the box's own
+// anti-aliasing ramp must not reach pixels the mask covers. The GPU shader
+// computes the same.
 @(private)
-tile_reach :: #force_inline proc(k: f32) -> f32 {
-	return max(1, 1 / k) if k > 0 else 1
+tile_reach :: #force_inline proc(m: Ramp) -> [2]f32 {
+	r := ramp_reach(m)
+	return {max(1, r.x), max(1, r.y)}
 }
 
 // Bilinear sample of mip level `m` at its coordinates (u, v), pixel centers
@@ -603,20 +643,27 @@ clamp_radii :: proc(r: Radii, w, h: f32) -> Radii {
 // mapped to a 1px anti-aliasing ramp.
 @(private)
 coverage :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
-	return coverage_k(r, radii, px, py, 1)
+	return clamp(0.5 - rounded_px(r, radii, px, py, RAMP_NONE), 0, 1)
 }
 
-// The same where one local unit spans `k` canvas px (a transformed box).
+// The same at local point (px, py) under a transform (`m`).
 @(private)
-coverage_k :: #force_inline proc(r: Rect, radii: Radii, px, py, k: f32) -> f32 {
-	return clamp(0.5 - rounded_distance(r, radii, px, py) * k, 0, 1)
+coverage_m :: #force_inline proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
+	return clamp(0.5 - rounded_px(r, radii, px, py, m), 0, 1)
 }
 
-// The signed distance from (px, py) to the rounded box's edge (negative
-// inside). An elliptical corner's distance is to first order (exact for
-// circles); a corner with a zero radius is square.
+// The signed distance in canvas px (negative inside) from local point
+// (px, py) to the rounded box's edge, under `m` (Ramp). Across a side,
+// exact under any transform: the local distance over the px that side's
+// normal spans. Past a square corner, exact too: to the corner, unless the
+// point (in px, where a skew turns the corner's angle) faces one of its two
+// sides, then to that side's line. On an elliptical corner, the distance
+// to first order (by the gradient of the ellipse's equation, exact for
+// circles in px), but never nearer than the sides' lines, which the box
+// lies within (a first-order distance can be far off where the corner is
+// squeezed flat). A singular transform puts everything far outside.
 @(private)
-rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
+rounded_px :: proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)
@@ -626,19 +673,34 @@ rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f3
 	} else {
 		rad = radii[1] if qy < 0 else radii[2]
 	}
-	ax, ay := abs(qx), abs(qy)
-	ex, ey := ax - hw + rad.x, ay - hh + rad.y
-	d: f32
+	sx: f32 = -1 if qx < 0 else 1
+	sy: f32 = -1 if qy < 0 else 1
+	dx, dy := abs(qx) - hw, abs(qy) - hh
+	nx, ny: f32 = 1, 1
+	if m != RAMP_NONE {
+		nx, ny = across(m, {1, 0}), across(m, {0, 1})
+		if !(nx > 0 && ny > 0) do return max(f32)
+	}
+	hx, hy := dx / nx, dy / ny // to the sides' lines, px
+	ex, ey := dx + rad.x, dy + rad.y
 	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
 		ux, uy := ex / rad.x, ey / rad.y
 		l := math.sqrt(ux * ux + uy * uy)
-		gx, gy := ux / rad.x, uy / rad.y
-		d = (l - 1) * l / math.sqrt(gx * gx + gy * gy)
-	} else {
-		dx, dy := ax - hw, ay - hh
-		d = math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
+		g := across(m, {sx * ux / rad.x, sy * uy / rad.y})
+		return max((l - 1) * l / g, hx, hy)
 	}
-	return d
+	if dx > 0 && dy > 0 {
+		// v: from the corner to the point, the sides from the corner along
+		// -x and -y: all in px (times det m, which keeps the signs of their
+		// products and scales v's length).
+		det := m[0] * m[3] - m[1] * m[2]
+		vx, vy := sx * dx, sy * dy
+		v := [2]f32{m[3] * vx - m[2] * vy, m[0] * vy - m[1] * vx}
+		if v.x * (-sx * m[3]) + v.y * (sx * m[1]) > 0 do return hy
+		if v.x * (sy * m[2]) + v.y * (-sy * m[0]) > 0 do return hx
+		return math.sqrt(v.x * v.x + v.y * v.y) / abs(det)
+	}
+	return max(hx, hy)
 }
 
 // A box-shadow (see fill_shadow).
@@ -667,16 +729,17 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 	shape_r := clamp_radii(s.radii, max(s.shape.w, 0), max(s.shape.h, 0))
 	box_r := clamp_radii(s.box_radii, s.box.w, s.box.h)
 	x0, y0, x1, y1 := span(c, area)
+	m := ramp_of(c.inv)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
 		for x in x0 ..< x1 {
 			px := f32(x) + 0.5
 			p := local(c, px, py)
-			a := blurred_box(s.shape, shape_r, s.sigma, p.x, p.y, c.k)
+			a := blurred_box(s.shape, shape_r, s.sigma, p.x, p.y, m)
 			if s.inset {
-				a = (1 - a) * coverage_k(s.box, box_r, p.x, p.y, c.k)
+				a = (1 - a) * coverage_m(s.box, box_r, p.x, p.y, m)
 			} else {
-				a *= 1 - coverage_k(s.box, box_r, p.x, p.y, c.k)
+				a *= 1 - coverage_m(s.box, box_r, p.x, p.y, m)
 			}
 			if a > 0 do blend(&c.pixels[y * c.w + x], col, a * clip_mask(c, px, py))
 		}
@@ -687,10 +750,10 @@ fill_shadow :: proc(c: ^Canvas, s: Shadow_Box) {
 // exact along x (erf), 4 samples within 3 sigma along y, the corner radius
 // of the quadrant the point is in (Evan Wallace's rounded-box shadow; an
 // elliptical corner as the circle of its mean radius). A sharp one has a
-// box's edge ramp, `k` canvas px per unit.
-blurred_box :: proc(r: Rect, radii: Radii, sigma, px, py: f32, k: f32 = 1) -> f32 {
+// box's edge ramp under `m`.
+blurred_box :: proc(r: Rect, radii: Radii, sigma, px, py: f32, m := RAMP_NONE) -> f32 {
 	if r.w <= 0 || r.h <= 0 do return 0
-	if sigma < 0.01 do return coverage_k(r, radii, px, py, k)
+	if sigma < 0.01 do return coverage_m(r, radii, px, py, m)
 	hw, hh := r.w / 2, r.h / 2
 	qx := px - (r.x + hw)
 	qy := py - (r.y + hh)

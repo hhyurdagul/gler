@@ -295,14 +295,14 @@ GPU_DATA_MAX :: GPU_DATA_ROW * ATLAS_SIZE
 
 // What an instance is drawn under, as the shader reads it from the frame's
 // data (GPU_STATE_TEXELS texels): the clip (x0, y0, x1, y1 window px), the
-// transform (local → window: a, b, c, d, then e, f), the px one local unit
-// spans and the same for the shaped clip, the transform's inverse (a, b, c,
-// d, then e, f and the shaped clip's e, f), the shaped clip's inverse (a, b,
-// c, d), its rounded rect in its space (w < 0: none) and radii (clamped,
-// packed), and the texel of the first of the shaped clips around it (x; 0:
-// none). Each of those is GPU_OUTER_TEXELS: its inverse (a, b, c, d), its
-// e, f, px per unit and the next one's texel (0: none), its rect and its
-// radii. Inverted once here rather than for every vertex.
+// transform (local → window: a, b, c, d, then e, f), the transform's
+// inverse (a, b, c, d, then e, f and the shaped clip's e, f; its linear
+// part also measures the anti-aliasing ramp, raster.Ramp), the shaped
+// clip's inverse (a, b, c, d), its rounded rect in its space (w < 0: none)
+// and radii (clamped, packed), and the texel of the first of the shaped
+// clips around it (x; 0: none). Each of those is GPU_OUTER_TEXELS: its
+// inverse (a, b, c, d), its e, f and the next one's texel (w; 0: none), its
+// rect and its radii. Inverted once here rather than for every vertex.
 @(private)
 GPU_STATE_TEXELS :: 9
 @(private)
@@ -338,22 +338,21 @@ same_state_key :: proc(a, b: ^Gpu_State_Key) -> bool {
 // Adds the state for `key` to `data`, returning its first texel.
 @(private)
 gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
-	// As the shader inverted them: a singular transform maps every pixel
-	// far away (nothing is covered) with no px per unit.
-	invert :: proc(m: Affine) -> (Affine, f32) {
+	// A singular transform maps every pixel far away (nothing is covered)
+	// with no px per unit, as on the CPU.
+	invert :: proc(m: Affine) -> Affine {
 		inv, ok := raster.affine_invert(m)
-		if !ok do return {0, 0, 0, 0, -1e9, -1e9}, 0
-		return inv, raster.affine_scale(m)
+		return inv if ok else raster.SINGULAR_INVERSE
 	}
 	at := u32(len(data))
 	xf := key.xf
-	inv, k := invert(xf)
-	cinv, ck := raster.IDENTITY, f32(1)
+	inv := invert(xf)
+	cinv := raster.IDENTITY
 	shape := [4]f32{0, 0, -1, -1}
 	radii: [4]u32
 	outer: []raster.Round_Clip
 	if key.shaped {
-		cinv, ck = invert(key.cxf)
+		cinv = invert(key.cxf)
 		shape = {key.shape.x, key.shape.y, key.shape.w, key.shape.h}
 		radii = pack_radii(raster.clamp_radii(key.radii, key.shape.w, key.shape.h))
 		outer = key.outer
@@ -363,7 +362,7 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 		data,
 		float_bits(key.clip),
 		float_bits({xf.a, xf.b, xf.c, xf.d}),
-		float_bits({xf.e, xf.f, k, ck}),
+		float_bits({xf.e, xf.f, 0, 0}),
 		float_bits({inv.a, inv.b, inv.c, inv.d}),
 		float_bits({inv.e, inv.f, cinv.e, cinv.f}),
 		float_bits({cinv.a, cinv.b, cinv.c, cinv.d}),
@@ -372,9 +371,9 @@ gpu_state :: proc(data: ^[dynamic][4]u32, key: Gpu_State_Key) -> u32 {
 		{link, 0, 0, 0},
 	)
 	for o, n in outer {
-		oinv, ok_k := invert(o.xf)
+		oinv := invert(o.xf)
 		next := u32(len(data)) + GPU_OUTER_TEXELS if n + 1 < len(outer) else 0
-		ob := float_bits({oinv.e, oinv.f, ok_k, 0})
+		ob := float_bits({oinv.e, oinv.f, 0, 0})
 		ob.w = next
 		append(data, float_bits({oinv.a, oinv.b, oinv.c, oinv.d}), ob, float_bits({o.rect.x, o.rect.y, o.rect.w, o.rect.h}), pack_radii(raster.clamp_radii(o.radii, o.rect.w, o.rect.h)))
 	}

@@ -1132,3 +1132,47 @@ present_failure_retries_soon :: proc(t: ^testing.T) {
 	w.presented_frame, w.needs_redraw = ui.frame, true // exposed or resized, not drawn yet
 	testing.expect_value(t, sk.present_retry_ms(ui), sk.PRESENT_RETRY_MS)
 }
+
+// Edges under a transform ramp over one window px across themselves,
+// whatever the scale on each axis or the skew (raster.Ramp): a box scaled
+// 4x wide and 4x flat (its determinant 1) with edges a quarter px into a
+// pixel, and a box skewed 45deg, whose slanted edge's ramp runs across
+// its normal (half a px from the edge along a row is 0.354 px across).
+// Black on white: a pixel is 255 times what it leaves uncovered.
+@(test)
+transformed_edges_ramp_over_one_px :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+.b { position: absolute; width: 40px; height: 40px; background: #000000; transform-origin: 0 0 }
+#wide { left: 20px; top: 20px; transform: translate(0.25px, 0.25px) scale(4, 0.25) }
+#skew { left: 40px; top: 60px; transform: translate(0.5px, 0) skewX(45deg) }
+`, {220, 120})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "wide", class = "b"), sk.col(id = "skew", class = "b")}))
+	c := sk.render(ui, context.temp_allocator)
+	Probe :: struct {
+		at:   [2]int,
+		want: u8,
+	}
+	// Covered c: 255 (1 - c), c = clamp(0.5 - d) for d px from the edge.
+	probes := []Probe {
+		{{19, 25}, 255}, // the left edge (x 20.25): 1.25 px out
+		{{20, 25}, 64}, //  0.25 px in: 0.75 covered
+		{{21, 25}, 0},
+		{{100, 19}, 255}, // the top edge (y 20.25)
+		{{100, 20}, 64},
+		{{100, 21}, 0},
+		// The skewed box's left edge runs through (40.5 + (y - 60), y): at
+		// row 80's centers through x 61; px 60's center is half a px out
+		// along the row, px 61's half a px in.
+		{{60, 80}, 218},
+		{{61, 80}, 37},
+		{{59, 80}, 255},
+		{{62, 80}, 0},
+	}
+	for p in probes {
+		got := raster.pixel(&c, p.at.x, p.at.y).r
+		testing.expectf(t, abs(int(got) - int(p.want)) <= 1, "px %v: %d, want %d", p.at, got, p.want)
+	}
+	gpu_matches_cpu(t, ui)
+}
