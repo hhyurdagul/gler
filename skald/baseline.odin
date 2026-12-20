@@ -116,7 +116,7 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 	}
 	// A column: its first item, after justify-content (fit sizes: items
 	// that grow or auto margins take the free space, leaving it at the start).
-	gap := gap_along(s, 1, content)
+	gap := gap_along(ui, s, 1, content)
 	used := gap * f32(len(kids) - 1)
 	grows := false
 	for c in kids {

@@ -306,11 +306,11 @@ sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rec
 		bs, bz := axis_span(at, axis)
 		cs, cz := axis_span(cb, axis)
 		before, after := s.inset[3 - 3 * axis], s.inset[1 + axis] // left/right, top/bottom
-		if v, ok := resolve(after, pz); ok {
+		if v, ok := resolve(ui, after, pz); ok {
 			e := min(0, ps + pz - v - (bs + bz))
 			d[axis] += max(e, min(0, cs - bs))
 		}
-		if v, ok := resolve(before, pz); ok {
+		if v, ok := resolve(ui, before, pz); ok {
 			e := max(0, ps + v - bs)
 			d[axis] += min(e, max(0, cs + cz - (bs + bz)))
 		}

@@ -201,10 +201,14 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0, false, 0
 	}
 	// A gap: px, or a percentage stored negated (gap_along).
-	gap_value :: proc(v: Value, font_size: f32) -> f32 {
+	// A calc() is an expression, resolved at layout (edge_calc).
+	gap_value :: proc(v: Value, font_size: f32) -> (g: f32, calc: u32) {
 		l := v.(Length)
-		if l.unit == .Percent do return -l.value
-		return em_px(l.value, font_size) if l.unit == .Em else l.value
+		#partial switch l.unit {
+		case .Percent: return -l.value, 0
+		case .Calc:    return 0, u32(l.value)
+		}
+		return em_px(l.value, font_size) if l.unit == .Em else l.value, 0
 	}
 	len_value :: proc(v: Value, font_size: f32) -> Length {
 		l := v.(Length)
@@ -241,8 +245,8 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Margin_Right:               s.margin[1], s.margin_pct[1], s.margin_auto[1], s.edge_calc[5] = edge(ui, v, fs, false)
 	case .Margin_Bottom:              s.margin[2], s.margin_pct[2], s.margin_auto[2], s.edge_calc[6] = edge(ui, v, fs, false)
 	case .Margin_Left:                s.margin[3], s.margin_pct[3], s.margin_auto[3], s.edge_calc[7] = edge(ui, v, fs, false)
-	case .Row_Gap:                    s.gap[0] = gap_value(v, fs)
-	case .Column_Gap:                 s.gap[1] = gap_value(v, fs)
+	case .Row_Gap:                    s.gap[0], s.edge_calc[8] = gap_value(v, fs)
+	case .Column_Gap:                 s.gap[1], s.edge_calc[9] = gap_value(v, fs)
 	case .Align_Items:                s.align_items = Align(v.(Keyword))
 	case .Justify_Items:              s.justify_items = Align(v.(Keyword))
 	case .Justify_Self:               s.justify_self = Align(v.(Keyword))
@@ -529,8 +533,8 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Margin_Right:               dst.margin[1], dst.margin_pct[1], dst.margin_auto[1], dst.edge_calc[5] = src.margin[1], src.margin_pct[1], src.margin_auto[1], src.edge_calc[5]
 	case .Margin_Bottom:              dst.margin[2], dst.margin_pct[2], dst.margin_auto[2], dst.edge_calc[6] = src.margin[2], src.margin_pct[2], src.margin_auto[2], src.edge_calc[6]
 	case .Margin_Left:                dst.margin[3], dst.margin_pct[3], dst.margin_auto[3], dst.edge_calc[7] = src.margin[3], src.margin_pct[3], src.margin_auto[3], src.edge_calc[7]
-	case .Row_Gap:                    dst.gap[0] = src.gap[0]
-	case .Column_Gap:                 dst.gap[1] = src.gap[1]
+	case .Row_Gap:                    dst.gap[0], dst.edge_calc[8] = src.gap[0], src.edge_calc[8]
+	case .Column_Gap:                 dst.gap[1], dst.edge_calc[9] = src.gap[1], src.edge_calc[9]
 	case .Align_Items:                dst.align_items = src.align_items
 	case .Justify_Items:              dst.justify_items = src.justify_items
 	case .Justify_Self:               dst.justify_self = src.justify_self

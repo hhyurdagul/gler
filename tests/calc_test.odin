@@ -370,3 +370,47 @@ calc_in_keyframes :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")).w, 140)
 }
+
+// A gap may be a calc(): without a percentage it is px, with one it
+// resolves at layout against the content box (a percentage gap's basis).
+@(test)
+calc_in_gap :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.r { flex-direction: row; width: 200px; font-size: 10px }
+.r > * { width: 10px; height: 10px }
+#a { column-gap: calc(1em + 4px) }
+#b { column-gap: calc(10% + 4px) }
+#c { column-gap: min(10%, 5px) }
+#d { column-gap: calc(50% - 300px) }
+#e { gap: 5px calc(10% + 10px); transition: column-gap 100ms linear }
+#e.wide { column-gap: calc(30% + 10px) }
+#f { flex-direction: column; height: 100px; row-gap: calc(10% + 1em) }
+#bad { column-gap: calc(1px + 2) }
+`)
+	defer sk.destroy(ui)
+	rows := []string{"a", "b", "c", "d", "e"}
+	kids := make([]sk.Desc, len(rows) + 1, context.temp_allocator)
+	for id, k in rows do kids[k] = sk.col(id = id, class = "r", children = {sk.col(id = fmt.tprintf("%s1", id)), sk.col(id = fmt.tprintf("%s2", id))})
+	kids[len(rows)] = sk.col(id = "f", class = "r", children = {sk.col(id = "f1"), sk.col(id = "f2")})
+	sk.mount(ui, sk.col(children = kids))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 1) // #bad matches nothing, but is still a type error
+	gap :: proc(ui: ^sk.UI, id: string) -> f32 {
+		return sk.rect(ui, sk.find(ui, fmt.tprintf("%s2", id))).x - sk.rect(ui, sk.find(ui, fmt.tprintf("%s1", id))).x - 10
+	}
+	testing.expect_value(t, gap(ui, "a"), 14)
+	testing.expect_value(t, gap(ui, "b"), 24) // 10% of 200 + 4
+	testing.expect_value(t, gap(ui, "c"), 5)
+	testing.expect_value(t, gap(ui, "d"), 0) // negative: 0
+	testing.expect_value(t, gap(ui, "e"), 30)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "f2")).y - sk.rect(ui, sk.find(ui, "f1")).y - 10, 20) // 10% of 100 + 1em of 10
+	// Linear expressions interpolate their parts apart: (10% + 10px) to (30% + 10px).
+	sk.set_class(ui, sk.find(ui, "e"), "wide", true)
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	testing.expect_value(t, gap(ui, "e"), 50) // 20% of 200 + 10
+	sk.settle_clock(ui)
+	sk.update(ui)
+	testing.expect_value(t, gap(ui, "e"), 70)
+}

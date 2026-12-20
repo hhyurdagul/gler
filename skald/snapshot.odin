@@ -476,13 +476,13 @@ explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Alloca
 		strings.write_string(&b, `,"flex_direction":`)
 		quoted(&b, fmt.tprintf("%v", s.direction))
 		fmt.sbprintf(&b, `,"flex_grow":%v,"flex_shrink":%v,"flex_basis":`, s.flex_grow, s.flex_shrink)
-		quoted(&b, length_string(s.flex_basis))
+		quoted(&b, length_string(ui, s.flex_basis))
 		strings.write_string(&b, `,"align_self":`)
 		quoted(&b, fmt.tprintf("%v", s.align_self))
 		names := [?]string{"width", "height", "min_width", "min_height", "max_width", "max_height"}
 		for l, k in ([?]Length{s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height}) {
 			fmt.sbprintf(&b, `,"%s":`, names[k])
-			quoted(&b, length_string(l))
+			quoted(&b, length_string(ui, l))
 		}
 		strings.write_string(&b, `},"box":{"margin":`)
 		four(&b, used[MARGIN])

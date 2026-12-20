@@ -437,7 +437,7 @@ Style :: struct {
 	margin:           [4]f32, // top, right, bottom, left: the px part (auto: 0)
 	padding_pct:      [4]f32, // % of the containing block's width, on top of the px part
 	margin_pct:       [4]f32,
-	edge_calc:        [8]u32, // padding then margin: a calc() expression (calc.odin) that is not `px + %`, replacing both parts; 0 = none
+	edge_calc:        [10]u32, // padding, margin, then row-gap and column-gap: a calc() expression (calc.odin) that is not `px + %` (a gap: any), replacing the other parts; 0 = none
 	order:            i32,
 	aspect_ratio:     f32, // width / height; 0 = auto
 	border_width:     [4]f32, // top, right, bottom, left (0 where the style is none or hidden)

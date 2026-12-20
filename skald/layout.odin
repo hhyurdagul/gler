@@ -417,15 +417,18 @@ ordered_children :: proc(ui: ^UI, i: u32) -> []u32 {
 // row-gap along y) in px: a percentage of `ref`, the content box's size
 // along it; with -1 (an intrinsic size) a percentage is 0, as in CSS.
 @(private)
-gap_along :: #force_inline proc(s: ^Style, axis: int, ref: f32) -> f32 {
+gap_along :: #force_inline proc(ui: ^UI, s: ^Style, axis: int, ref: f32) -> f32 {
 	g := s.gap[1 - axis]
-	if g >= 0 do return g
+	if g >= 0 {
+		if c := s.edge_calc[9 - axis]; c != 0 do return calc_px(ui, {f32(c), .Calc}, max(ref, 0)) // a calc() resolves its percentage as 0 when indefinite
+		return g
+	}
 	return clamp_length(-g * ref / 100) if ref >= 0 else 0
 }
 
 @(private)
-main_gap :: proc(s: ^Style, ref: f32) -> f32 {
-	return gap_along(s, main_axis(s), ref)
+main_gap :: proc(ui: ^UI, s: ^Style, ref: f32) -> f32 {
+	return gap_along(ui, s, main_axis(s), ref)
 }
 
 @(private)
@@ -519,7 +522,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		content = max(content, group[0] + group[1])
 		min_content = max(min_content, group[0] + group[1])
 		if axis == main && count > 1 {
-			g := main_gap(s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
+			g := main_gap(ui, s, -1) * f32(count - 1) // a percentage counts as 0 here (CSS)
 			content += g
 			min_content += g
 		}

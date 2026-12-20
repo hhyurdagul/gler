@@ -686,8 +686,9 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Margin_Bottom:     return {s.margin[2], s.margin_pct[2], 0, 0}, .Px, s.edge_calc[6] == 0
 	case .Margin_Left:       return {s.margin[3], s.margin_pct[3], 0, 0}, .Px, s.edge_calc[7] == 0
 	// A percentage gap (stored negated) interpolates only with another.
-	case .Row_Gap:           return {abs(s.gap[0]), 0, 0, 0}, .Percent if s.gap[0] < 0 else .Px, true
-	case .Column_Gap:        return {abs(s.gap[1]), 0, 0, 0}, .Percent if s.gap[1] < 0 else .Px, true
+	// (A calc() gap interpolates when it is one `px + %` term, with another.)
+	case .Row_Gap:           return gap_anim(ui, s, 0)
+	case .Column_Gap:        return gap_anim(ui, s, 1)
 	case .Border_Top_Width:  return num(s.border_width[0])
 	case .Border_Right_Width: return num(s.border_width[1])
 	case .Border_Bottom_Width: return num(s.border_width[2])
@@ -705,6 +706,31 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	}
 	when CHECKED do panic(fmt.tprintf("skald: '%s' is .Animated (PROP_INFO) but anim_get has no value for it", PROP_INFO[p].name))
 	return {}, .Auto, false
+}
+
+// A gap's animatable value (`k`: 0 row, 1 column): its px, or its percentage
+// (kind Percent), or the px and % parts of a one-term calc().
+@(private)
+gap_anim :: proc(ui: ^UI, s: ^Style, k: int) -> ([4]f32, Length_Unit, bool) {
+	if c := s.edge_calc[8 + k]; c != 0 {
+		px, pct, linear := calc_linear(ui, {f32(c), .Calc})
+		return {px, pct, 0, 0}, .Calc, linear
+	}
+	g := s.gap[k]
+	return {abs(g), 0, 0, 0}, .Percent if g < 0 else .Px, true
+}
+
+// Sets gap `k` to the animated value `v` (`nn`: its first float, not negative).
+@(private)
+set_gap :: proc(ui: ^UI, s: ^Style, k: int, v: [4]f32, nn: f32, unit: Length_Unit) {
+	s.gap[k], s.edge_calc[8 + k] = -nn if unit == .Percent else nn, 0
+	if unit != .Calc do return
+	l := calc_from_linear(ui, v[0], v[1], true)
+	switch l.unit {
+	case .Percent: s.gap[k] = -l.value
+	case .Calc:    s.gap[k], s.edge_calc[8 + k] = 0, u32(l.value)
+	case .Px, .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: s.gap[k] = l.value
+	}
 }
 
 // The length an animated value `v` of `unit` makes: `x` of the unit, or a
@@ -760,8 +786,8 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Margin_Right:      s.margin[1], s.margin_pct[1], s.edge_calc[5] = x, v[1], 0
 	case .Margin_Bottom:     s.margin[2], s.margin_pct[2], s.edge_calc[6] = x, v[1], 0
 	case .Margin_Left:       s.margin[3], s.margin_pct[3], s.edge_calc[7] = x, v[1], 0
-	case .Row_Gap:           s.gap[0] = -nn if unit == .Percent else nn
-	case .Column_Gap:        s.gap[1] = -nn if unit == .Percent else nn
+	case .Row_Gap:           set_gap(ui, s, 0, v, nn, unit)
+	case .Column_Gap:        set_gap(ui, s, 1, v, nn, unit)
 	case .Border_Top_Width:  s.border_width[0] = nn
 	case .Border_Right_Width: s.border_width[1] = nn
 	case .Border_Bottom_Width: s.border_width[2] = nn

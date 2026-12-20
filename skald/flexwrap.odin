@@ -15,8 +15,8 @@ wraps :: #force_inline proc(s: ^Style) -> bool {
 }
 
 @(private)
-cross_gap :: proc(s: ^Style, ref: f32) -> f32 {
-	return gap_along(s, 1 - main_axis(s), ref)
+cross_gap :: proc(ui: ^UI, s: ^Style, ref: f32) -> f32 {
+	return gap_along(ui, s, 1 - main_axis(s), ref)
 }
 
 // Splits flex items (in order) into lines that fit `avail` along the main
@@ -50,7 +50,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 	avail, from := own_content_size(lay_box(ui, i), 1)
 	definite := from == SIZE_OWN || from == SIZE_MAX
 	widths := make([dynamic]f32, context.temp_allocator)
-	gap := gap_along(s, 1, avail if definite else -1)
+	gap := gap_along(ui, s, 1, avail if definite else -1)
 	line: u16 = 0
 	used: f32 = 0
 	first := true
@@ -91,7 +91,7 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		min_content = max(min_content, ui.nodes[c].content_fit[0] + bx + ax)
 	}
 	for w in widths do content += w
-	if len(widths) > 1 do content += gap_along(s, 0, -1) * f32(len(widths) - 1)
+	if len(widths) > 1 do content += gap_along(ui, s, 0, -1) * f32(len(widths) - 1)
 	return
 }
 
@@ -115,7 +115,7 @@ column_length :: proc(ui: ^UI, i: u32) -> f32 {
 		counts[line] += 1
 	}
 	longest: f32
-	for sum, line in sums do longest = max(longest, sum + gap_along(s, 1, -1) * f32(max(counts[line] - 1, 0)))
+	for sum, line in sums do longest = max(longest, sum + gap_along(ui, s, 1, -1) * f32(max(counts[line] - 1, 0)))
 	return longest
 }
 
@@ -129,7 +129,7 @@ measure_lines_cross :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content
 		min_content += mins[k]
 	}
 	if len(sizes) > 1 {
-		g := cross_gap(&ui.nodes[i].style, -1) * f32(len(sizes) - 1)
+		g := cross_gap(ui, &ui.nodes[i].style, -1) * f32(len(sizes) - 1)
 		content += g
 		min_content += g
 	}
@@ -181,7 +181,7 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	sizes, _ := line_sizes(ui, i, axis)
 	n := len(sizes)
 	if n == 0 do return
-	gap := cross_gap(s, avail)
+	gap := cross_gap(ui, s, avail)
 	total := gap * f32(n - 1)
 	for sz in sizes do total += sz
 	free := avail - total
