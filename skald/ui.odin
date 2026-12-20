@@ -199,7 +199,8 @@ Edit_State :: struct {
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
 	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
 	clipboard:      string,    // used when no window is open (deterministic runs)
-	undo:           [dynamic]Undo_Step, // focused input only; cleared when focus moves
+	undo:           [dynamic]Undo_Step, // the last focused field's (undo_node); cleared when another one takes focus
+	undo_node:      Node,      // ...that field
 	redo:           [dynamic]Undo_Step,
 	last_edit:      Edit_Kind,
 	altgr:          bool,      // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
@@ -208,7 +209,9 @@ Edit_State :: struct {
 	caret_on:       bool,      // the caret is in its visible phase
 	caret_goal:     f32,       // textarea: x the caret keeps on Up/Down, -1 = none
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
-	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, by node (edit.odin); nil until one is
+	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, editable paragraphs, by node (edit.odin); nil until one is
+	typing:         Typing_Style, // the style typing at an editable paragraph's caret takes next (rich_set_class)
+	rich_clip:      Rich_Clip,    // the styled text the last copy from a paragraph with spans put on the clipboard
 }
 
 // What opens over the tree: the dropdown's popup, dialogs, popovers and
@@ -441,6 +444,8 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.redo)
 	delete(ui.preedit)
 	delete(ui.clipboard)
+	typing_clear(ui)
+	rich_clip_clear(ui)
 	for &s in ui.sheets do sheet_destroy(&s)
 	style_index_destroy(ui)
 	clear_var_errors(ui)

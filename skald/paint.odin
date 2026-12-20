@@ -314,10 +314,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 	if seen do switch ui.nodes[i].kind {
 	case .Text, .Button, .Option, .Tab, .Tooltip:
 		// With runs, paint_text puts the highlight over their boxes.
-		selected := i == live(ui, ui.selected)
+		selected := text_selection_shown(ui, i)
 		if selected && !has_runs(ui, i) do paint_text_selection(ui, i, s, opacity, scale, out)
 		if shows_own_text(ui, i) do paint_text(ui, i, s, opacity, scale, out)
 		if selected do paint_selected_text(ui, i, s, opacity, scale, out, ps)
+		if i == live(ui, ui.focused) && ui.nodes[i].kind == .Text do paint_rich_caret(ui, i, s, opacity, scale, out)
 	case .Input:
 		paint_input(ui, i, s, r, border, opacity, scale, out, ps)
 	case .Textarea:

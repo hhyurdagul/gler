@@ -724,11 +724,12 @@ textarea_axis :: proc(ui: ^UI, i: u32) -> int {
 }
 
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
-// that brings `i` into view, as browsers do for focus and scrollIntoView.
+// that brings `i` into view, as browsers do for focus and scrollIntoView
+// (`caret`: its caret, an editable paragraph's, as typing does).
 // `programmatic` (scrollIntoView, not focus) follows each container's
 // scroll-behavior. Returns true when anything scrolled (or started to).
 @(private)
-scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
+scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) -> bool {
 	changed := false
 	pending: [2]f32 // how far smooth scrolls of inner containers will still move `i`
 	target_node := handle(ui, i) // an update can remove `i` (a refreshed list's row)
@@ -736,7 +737,7 @@ scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false) -> bool {
 		if !clips(ui, a) do continue
 		update(ui)
 		if !valid(ui, target_node) do return changed
-		r := ui.nodes[i].rect
+		r := caret_rect(ui, i) if caret else ui.nodes[i].rect
 		pb := padding_box(ui, a)
 		node := [2][2]f32{{r.x - pending.x, r.x + r.w - pending.x}, {r.y - pending.y, r.y + r.h - pending.y}}
 		box := [2][2]f32{{pb.x, pb.x + pb.w}, {pb.y, pb.y + pb.h}}

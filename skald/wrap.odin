@@ -261,7 +261,11 @@ field_text :: proc(ui: ^UI, i: u32) -> string {
 		return text
 	}
 	own := transform_text(ui.nodes[i].text, ui.nodes[i].style.text_transform)
-	return run_text(ui, i, own) if has_runs(ui, i) else own
+	if has_runs(ui, i) do return run_text(ui, i, own)
+	// An editable paragraph without spans shows an IME composition as its
+	// own text (its own text is "": rich_edit.odin).
+	if host, _ := preedit_host(ui, i); host == i do return transform_text(ui.preedit, ui.nodes[i].style.text_transform)
+	return own
 }
 
 @(private)

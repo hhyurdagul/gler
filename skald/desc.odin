@@ -27,6 +27,7 @@ Desc :: struct {
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
 	lang:        string, // its language and its subtree's, a BCP 47 tag (set_lang)
+	editable:    bool,   // paras: edited as rich text (set_editable)
 	disabled:    bool,
 	password:    bool, // inputs: masked (set_password)
 	read_only:   bool, // inputs, textareas: not editable (set_read_only)
@@ -80,11 +81,12 @@ text :: proc(text: string, id := "", class := "", tooltip := "", lang := "", ref
 
 // A paragraph of spans: a text node whose text is its spans' (`span`,
 // `link`) in order, laid out and wrapped as one inline text (lines break
-// across them, on one baseline), each span in its own style.
+// across them, on one baseline), each span in its own style. `editable`
+// makes it a rich text field (set_editable, rich_edit.odin).
 //
 //	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, ref = ref}
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, editable = editable, ref = ref}
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own

@@ -202,7 +202,7 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	case .Col, .Row:
 		if .Popup in n.flags && n.parent != 0 && ui.nodes[n.parent].kind == .Dropdown do return .List_Box
 		return .Button if n.action.type != nil else .Group // clickable boxes act as buttons
-	case .Text:        return .Label
+	case .Text:        return .Text_Area if is_rich(ui, i) else .Label // an editable paragraph: multi-line text
 	case .Button:      return .Button
 	case .Input:       return .Password_Text if field_opts(ui, i).password else .Text_Field
 	case .Textarea:    return .Text_Area
@@ -260,6 +260,12 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 			a.caret, a.anchor = i32(mask_offset(ui, n.text, int(n.caret))), i32(mask_offset(ui, n.text, int(n.anchor)))
 		} else if o.read_only {
 			a.states += {.Read_Only}
+		}
+	case .Text:
+		if is_rich(ui, i) {
+			a.value = content_text(ui, i)
+			a.caret, a.anchor = n.caret, n.anchor
+			a.states += {.Editable, .Multiline}
 		}
 	case .Dropdown:
 		a.value = n.text
@@ -464,9 +470,9 @@ a11y_set_value :: proc(ui: ^UI, node: Node, value: f64, loc := #caller_location)
 // none.
 a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
-	if !is_field(ui.nodes[i].kind) || .Disabled in ui.nodes[i].flags || !is_editable(ui, i) || !a11y_operable(ui, i) do return false
+	if !is_editor(ui, i) || .Disabled in ui.nodes[i].flags || !is_editable(ui, i) || !a11y_operable(ui, i) do return false
 	next := field_value(ui, i, text)
-	value := ui.nodes[i].text
+	value := edit_value(ui, i)
 	password := field_opts(ui, i).password
 	old := masked(ui, value) if password else value
 	pre, suf := common_ends(old, next)
@@ -493,7 +499,7 @@ a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #ca
 		return true
 	}
 	replace_range(ui, i, pre, len(old) - suf, next[pre:len(next) - suf], .Other)
-	if at >= 0 && len(ui.nodes[i].text) == len(next) { // (a max length cut nothing)
+	if at >= 0 && len(edit_value(ui, i)) == len(next) { // (a max length cut nothing)
 		ui.nodes[i].caret = i32(at)
 		ui.nodes[i].anchor = ui.nodes[i].caret
 	}

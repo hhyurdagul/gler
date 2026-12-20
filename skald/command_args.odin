@@ -228,7 +228,7 @@ read_selection :: proc(ui: ^UI) -> (sel: Selection_Read) {
 	value: string
 	switch {
 	case i != 0:
-		value = masked(ui, ui.nodes[i].text) if field_opts(ui, i).password else ui.nodes[i].text
+		value = masked(ui, ui.nodes[i].text) if field_opts(ui, i).password else edit_value(ui, i) // an editable paragraph's: its spans'
 	case live(ui, ui.selected) != 0 && ui.nodes[live(ui, ui.selected)].caret != ui.nodes[live(ui, ui.selected)].anchor:
 		i = live(ui, ui.selected)
 		value = content_text(ui, i)

@@ -117,6 +117,10 @@ is_clickable_box :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 // Node `i` is operated as a control: a control kind, or a clickable box.
 @(private)
 is_operable :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	#partial switch ui.nodes[i].kind {
+	case .Text: return is_rich(ui, i) // an editable paragraph
+	case .Link: if is_rich(ui, ui.nodes[i].parent) do return false // its text
+	}
 	return is_control(ui.nodes[i].kind) || is_clickable_box(ui, i)
 }
 

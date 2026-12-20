@@ -1420,3 +1420,42 @@ explain_json_lists_rules_declarations_and_box :: proc(t: ^testing.T) {
 	testing.expect(t, "color" in computed && "font_size" in computed, r[0])
 	testing.expect_value(t, r[1], `{"ok":false,"error":"no node matches '#missing'"}`)
 }
+
+// The editing commands drive an editable paragraph as a field: `type`
+// takes the style at the caret, `key` moves, selects, copies and pastes
+// across spans, `fill` replaces its text, `expect` reads its spans' text,
+// and `tree` shows it with its caret or selection.
+@(test)
+commands_edit_an_editable_paragraph :: proc(t: ^testing.T) {
+	commands := `focus #ed
+key end
+type "er"
+expect #ed "plain bolder"
+key shift+left shift+left shift+left
+key primary+c
+key home
+key primary+v
+expect #ed "derplain bolder"
+expect #ed/span[0] "der"
+key primary+z
+expect #ed "plain bolder"
+select #ed 1 3
+type X
+expect #ed "pXin bolder"
+fill #ed "all new"
+expect #ed "all new"
+key shift+home
+tree
+`
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "ed.txt", commands = commands})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "e.css", `.b { font-weight: 700 }`)
+	sk.mount(ui, sk.col(children = {sk.para(id = "ed", editable = true, children = {sk.span("plain "), sk.span("bold", class = "b")})}))
+	for sk.wait(ui) do sk.poll(ui)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	p := sk.find(ui, "ed")
+	spans := sk.rich_spans(ui, p)
+	testing.expect(t, len(spans) == 1 && spans[0].text == "all new" && spans[0].class == "", "fill makes it plain")
+	tree := sk.snapshot_text(ui, context.temp_allocator)
+	testing.expectf(t, strings.contains(tree, `text #ed "all new" focus selection=0-7`), "the tree shows its text and selection:\n%s", tree)
+}

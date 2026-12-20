@@ -1,0 +1,694 @@
+package skald
+
+import "base:intrinsics"
+import "core:strings"
+
+// Editable paragraphs (rich text). A `para` made editable (`editable =
+// true`, set_editable) is edited as a field is: it takes focus, a caret and
+// a selection in its content (its spans' text in order, `rich_text`), the
+// editing keys, typing, the IME, undo and redo, the clipboard and drops,
+// and the `type`, `key` and `fill` commands. Its text is all in its spans
+// (making it editable moves its own text into a first span without
+// classes), each a style: a `span` with classes, or a `link`. Edits keep
+// that structure minimal:
+//
+// - Typed text takes the style of the character before the caret, as in
+//   browsers' contenteditable and word processors; at the paragraph's
+//   start, the one after it. A link is not extended: typing at its edge
+//   goes into the neighbouring span, or a new one with the link's classes.
+//   Typing over a selection takes its first character's style. A style
+//   set at a collapsed caret (`rich_set_class`) is what typing there takes
+//   next, until the caret moves.
+// - Deleting across spans cuts each; a span left empty is removed, and
+//   neighbours of one style (classes, kind, a link's action, tooltip and
+//   label; neither with an id) merge into the first of them.
+// - Styling a range splits the spans at its ends: the part before keeps the
+//   span's node (and its handle), the parts after are new spans.
+//
+// Spans with `display: none` hold no offsets and stay where they are.
+// Edits by the user report Change events and are undo steps; the app's
+// (`rich_replace`, `rich_set_class`, `rich_set_link`) report none, and are
+// undo steps while the paragraph has focus or was the last field to (a
+// toolbar's button took it); `set_text` starts the history over. Enter reports
+// Submit, Shift+Enter breaks the line; Backspace at the start, Delete at
+// the end, and Up and Down past the first and last line reach the app as
+// Key events (to join, split or leave paragraphs). Links in an editable
+// paragraph are its text: no tab stops, and a click places the caret.
+
+// A run of an editable paragraph's text in one style: what `rich_spans`
+// gives and `rich_replace` takes.
+Rich_Span :: struct {
+	text:  string,
+	class: string, // its classes, space-separated
+	link:  Action, // a link's action (`button`'s kind: an enum value and data); none (`type` nil) for a plain span
+}
+
+// A span of an editable paragraph as the editing sees it: its text and
+// style, the span it is (its node, kept; {} for a new one).
+@(private)
+Rich_Seg :: struct {
+	text:    string,
+	class:   string,
+	kind:    Kind, // .Span or .Link
+	action:  Action,
+	tooltip: string,
+	label:   string,
+	node:    Node,
+	shown:   bool, // displayed: display: none holds no offsets
+}
+
+// The style typing at a collapsed caret takes next (rich_set_class there):
+// until the caret moves or an edit happens.
+@(private)
+Typing_Style :: struct {
+	para:  Node,
+	at:    i32,
+	class: string, // owned
+}
+
+// What the last copy from a paragraph with spans put on the clipboard: its
+// text, and its spans to paste with their styles while the clipboard still
+// holds that text.
+@(private)
+Rich_Clip :: struct {
+	text: string,
+	segs: []Rich_Seg, // owned, as Undo_Step.spans
+}
+
+// Whether node `i` is an editable paragraph (set_editable).
+@(private)
+is_rich :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return len(ui.fields) > 0 && ui.nodes[i].kind == .Text && ui.fields[i].rich
+}
+
+// Whether node `i` edits as text when focused: an input, a textarea, an
+// editable paragraph.
+@(private)
+is_editor :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	return is_field(ui.nodes[i].kind) || is_rich(ui, i)
+}
+
+// Makes text node (para) `node` editable, or static again; see the top of
+// rich_edit.odin. Its own text moves into a first span without classes.
+// CSS matches an editable one as :read-write. A paragraph made static
+// while focused loses focus.
+set_editable :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind == .Text, "skald: set_editable takes a text node (para)", loc)
+	o := field_opts(ui, i)
+	if o.rich == on do return
+	if on && ui.nodes[i].text != "" {
+		segs := rich_segs(ui, i)
+		inject_at(&segs, 0, Rich_Seg{text = ui.nodes[i].text, kind = .Span, shown = true})
+		rich_apply(ui, i, segs[:])
+		delete(ui.nodes[i].text, ui.allocator)
+		ui.nodes[i].text = ""
+		ui.nodes[i].caret, ui.nodes[i].anchor = 0, 0
+	}
+	o.rich = on
+	set_field_opts(ui, i, o)
+	if !on && i == live(ui, ui.focused) do blur(ui)
+	restyle_state(ui, i, {.Read_Only, .Read_Write})
+	mark_layout(ui, i)
+	ui.dirty += {.Paint}
+}
+
+// A text node's content: its own text, then its displayed spans' (an
+// editable paragraph's text), allocated with `allocator`.
+rich_text :: proc(ui: ^UI, node: Node, allocator := context.temp_allocator, loc := #caller_location) -> string {
+	i := index_of(ui, node, loc)
+	return strings.clone(content_text(ui, i), allocator)
+}
+
+// The runs of text node `node`'s content[from:to] (to -1: its end), each in
+// its style: its spans' parts (its own text, if any, as a plain span),
+// copied with `allocator`. What an app saves an editable paragraph as.
+rich_spans :: proc(ui: ^UI, node: Node, from := 0, to := -1, allocator := context.temp_allocator, loc := #caller_location) -> []Rich_Span {
+	i := index_of(ui, node, loc)
+	segs := rich_segs(ui, i)
+	if own := ui.nodes[i].text; own != "" do inject_at(&segs, 0, Rich_Seg{text = own, kind = .Span, shown = true})
+	total := 0
+	for s in segs do if s.shown do total += len(s.text)
+	lo := clamp(from, 0, total)
+	hi := total if to < 0 else clamp(to, lo, total)
+	out := make([dynamic]Rich_Span, allocator)
+	at := 0
+	for s in segs {
+		if !s.shown do continue
+		a, b := max(lo, at), min(hi, at + len(s.text))
+		if a < b do append(&out, Rich_Span{text = strings.clone(s.text[a - at:b - at], allocator), class = strings.clone(s.class, allocator), link = s.action if s.kind == .Link else {}})
+		at += len(s.text)
+	}
+	return out[:]
+}
+
+// Replaces content[from:to] of editable paragraph `node` with `spans`, each
+// in its style (no Change event: the app did it; an undo step while it has
+// focus). The caret goes after them. With no spans it deletes the range.
+rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc := #caller_location) {
+	i := rich_index(ui, node, loc)
+	lo, hi := rich_range(ui, i, from, to)
+	rich_edit(ui, i, lo, hi, "", spans, true, .Other, false)
+}
+
+// Adds class `class` to content[from:to] of editable paragraph `node`, or
+// removes it, splitting spans at the range's ends (no Change event; an undo
+// step while it has focus). At a collapsed range, sets what typing there
+// takes next instead (until the caret moves). A toolbar's bold button:
+//
+//	caret, anchor := sk.selection(ui, para)
+//	lo, hi := min(caret, anchor), max(caret, anchor)
+//	sk.rich_set_class(ui, para, lo, hi, "b", !sk.rich_has_class(ui, para, lo, hi, "b"))
+rich_set_class :: proc(ui: ^UI, node: Node, from, to: int, class: string, on: bool, loc := #caller_location) {
+	i := rich_index(ui, node, loc)
+	lo, hi := rich_range(ui, i, from, to)
+	if lo == hi {
+		segs := rich_segs(ui, i)
+		style := rich_caret_style(ui, i, segs[:], lo)
+		next := with_class(style.class, class, on)
+		typing_clear(ui)
+		ui.typing = {handle(ui, i), i32(lo), strings.clone(next, ui.allocator)}
+		return
+	}
+	change := Class_Change{class, on}
+	rich_restyle(ui, i, lo, hi, proc(s: ^Rich_Seg, data: rawptr) {
+		c := (^Class_Change)(data)
+		s.class = with_class(s.class, c.class, c.on)
+	}, &change)
+}
+
+@(private = "file")
+Class_Change :: struct {
+	class: string,
+	on:    bool,
+}
+
+// Whether all of content[from:to] of editable paragraph `node` has class
+// `class` (a span's text there, a link's too); at a collapsed range,
+// whether what typing there takes has it.
+rich_has_class :: proc(ui: ^UI, node: Node, from, to: int, class: string, loc := #caller_location) -> bool {
+	i := rich_index(ui, node, loc)
+	lo, hi := rich_range(ui, i, from, to)
+	segs := rich_segs(ui, i)
+	if lo == hi do return has_class_in(rich_caret_style(ui, i, segs[:], lo).class, class)
+	at := 0
+	for s in segs {
+		if !s.shown do continue
+		if at < hi && at + len(s.text) > lo && !has_class_in(s.class, class) do return false
+		at += len(s.text)
+	}
+	return true
+}
+
+// Makes content[from:to] of editable paragraph `node` a link reporting
+// `on_click` with `data` (as `link`), keeping its classes; an empty range
+// does nothing. No Change event; an undo step while it has focus.
+rich_set_link :: proc(ui: ^UI, node: Node, from, to: int, on_click: $T, data := 0, loc := #caller_location) where intrinsics.type_is_enum(T) {
+	i := rich_index(ui, node, loc)
+	lo, hi := rich_range(ui, i, from, to)
+	if lo == hi do return
+	a := make_action(on_click, data)
+	rich_restyle(ui, i, lo, hi, proc(s: ^Rich_Seg, data: rawptr) {
+		s.kind, s.action = .Link, (^Action)(data)^
+	}, &a)
+}
+
+// Makes the links in content[from:to] of editable paragraph `node` plain
+// spans there, keeping their classes. No Change event; an undo step while
+// it has focus.
+rich_clear_link :: proc(ui: ^UI, node: Node, from, to: int, loc := #caller_location) {
+	i := rich_index(ui, node, loc)
+	lo, hi := rich_range(ui, i, from, to)
+	if lo == hi do return
+	rich_restyle(ui, i, lo, hi, proc(s: ^Rich_Seg, _: rawptr) {
+		s.kind, s.action = .Span, {}
+	}, nil)
+}
+
+@(private = "file")
+rich_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> u32 {
+	i := index_of(ui, node, loc)
+	assert(is_rich(ui, i), "skald: an editable paragraph (para with editable = true) only", loc)
+	update(ui) // its spans' display: which hold offsets
+	return i
+}
+
+// `from`, `to` as a range of node `i`'s content, ordered, clamped and on
+// rune boundaries.
+@(private = "file")
+rich_range :: proc(ui: ^UI, i: u32, from, to: int) -> (lo, hi: int) {
+	text := content_text(ui, i)
+	a := rune_start(text, clamp(from, 0, len(text)))
+	b := rune_start(text, clamp(to, 0, len(text)))
+	return min(a, b), max(a, b)
+}
+
+// Classes `classes` with `class` added or removed (temp-allocated).
+@(private = "file")
+with_class :: proc(classes, class: string, on: bool) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	rest := classes
+	for c in strings.fields_iterator(&rest) {
+		if c == class do continue
+		if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
+		strings.write_string(&b, c)
+	}
+	if on && class != "" {
+		if strings.builder_len(b) > 0 do strings.write_byte(&b, ' ')
+		strings.write_string(&b, class)
+	}
+	return strings.to_string(b)
+}
+
+@(private = "file")
+has_class_in :: proc(classes, class: string) -> bool {
+	rest := classes
+	for c in strings.fields_iterator(&rest) do if c == class do return true
+	return false
+}
+
+// Whether two class lists hold the same classes.
+@(private = "file")
+same_classes :: proc(a, b: string) -> bool {
+	if a == b do return true
+	n := 0
+	rest := a
+	for c in strings.fields_iterator(&rest) {
+		if !has_class_in(b, c) do return false
+		n += 1
+	}
+	rest = b
+	for _ in strings.fields_iterator(&rest) do n -= 1
+	return n == 0
+}
+
+// Whether text in style `b` reads as in style `a`: kind, classes, a link's
+// action, tooltip and label.
+@(private = "file")
+same_style :: proc(a, b: Rich_Seg) -> bool {
+	if a.kind != b.kind || !same_classes(a.class, b.class) || a.tooltip != b.tooltip || a.label != b.label do return false
+	return a.kind != .Link || (a.action.type == b.action.type && a.action.value == b.action.value && a.action.data == b.action.data)
+}
+
+// Node `i`'s spans in order (temp memory; their strings borrowed).
+@(private)
+rich_segs :: proc(ui: ^UI, i: u32) -> [dynamic]Rich_Seg {
+	out := make([dynamic]Rich_Seg, 0, 8, context.temp_allocator)
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !is_span(ui.nodes[c].kind) do continue
+		n := &ui.nodes[c]
+		append(&out, Rich_Seg{text = n.text, class = strings.join(n.classes, " ", context.temp_allocator), kind = n.kind, action = n.action if n.kind == .Link else {}, tooltip = n.tooltip, label = n.label, node = handle(ui, c), shown = span_shown(ui, c)})
+	}
+	return out
+}
+
+// The style typing at content offset `at` takes (see the top of the file;
+// the pending Typing_Style first).
+@(private)
+rich_caret_style :: proc(ui: ^UI, i: u32, segs: []Rich_Seg, at: int) -> Rich_Seg {
+	if t := ui.typing; live(ui, t.para) == i && int(t.at) == at do return {kind = .Span, class = t.class}
+	before, after := -1, -1 // the spans ending and starting at `at`, with text
+	start := 0
+	for s, k in segs {
+		if !s.shown || s.text == "" do continue
+		end := start + len(s.text)
+		if start < at && at < end do return style_of(s)
+		if end == at do before = k
+		if start == at && after < 0 do after = k
+		start = end
+	}
+	if before >= 0 && segs[before].kind != .Link do return style_of(segs[before])
+	if after >= 0 && segs[after].kind != .Link && (before < 0 || segs[before].kind == .Link) do return style_of(segs[after])
+	// Beside a link: plain text in its classes.
+	if before >= 0 do return {kind = .Span, class = segs[before].class}
+	if after >= 0 do return {kind = .Span, class = segs[after].class}
+	return {kind = .Span}
+}
+
+// Seg `s`'s style alone.
+@(private = "file")
+style_of :: proc(s: Rich_Seg) -> Rich_Seg {
+	return {class = s.class, kind = s.kind, action = s.action, tooltip = s.tooltip, label = s.label, shown = true}
+}
+
+// The index in `segs` of the first span at or after content offset `at`,
+// splitting the shown one that holds it inside: its first part keeps its
+// node, the second is a new span.
+@(private = "file")
+seg_split :: proc(segs: ^[dynamic]Rich_Seg, at: int) -> int {
+	start := 0
+	for k := 0; k < len(segs); k += 1 {
+		s := segs[k]
+		if !s.shown {
+			if start >= at do return k
+			continue
+		}
+		end := start + len(s.text)
+		if start >= at do return k
+		if at < end {
+			second := s
+			second.text = s.text[at - start:]
+			second.node = {}
+			segs[k].text = s.text[:at - start]
+			inject_at(segs, k + 1, second)
+			return k + 1
+		}
+		start = end
+	}
+	return len(segs)
+}
+
+// Inserts `text` at content offset `at` in style `style`: into the span
+// holding `at` or ending or starting there when it has that style, else as
+// a new span.
+@(private = "file")
+seg_insert :: proc(segs: ^[dynamic]Rich_Seg, at: int, text: string, style: Rich_Seg) {
+	if text == "" do return
+	start := 0
+	before, after := -1, -1
+	for &s, k in segs {
+		if !s.shown do continue
+		end := start + len(s.text)
+		if start < at && at < end && same_style(s, style) {
+			s.text = strings.concatenate({s.text[:at - start], text, s.text[at - start:]}, context.temp_allocator)
+			return
+		}
+		if end == at && s.text != "" do before = k
+		if start == at && after < 0 do after = k
+		start = end
+	}
+	if before >= 0 && same_style(segs[before], style) {
+		segs[before].text = strings.concatenate({segs[before].text, text}, context.temp_allocator)
+		return
+	}
+	if after >= 0 && same_style(segs[after], style) {
+		segs[after].text = strings.concatenate({text, segs[after].text}, context.temp_allocator)
+		return
+	}
+	s := style
+	s.text, s.node, s.shown = text, {}, true
+	inject_at(segs, seg_split(segs, at), s)
+}
+
+// Removes content[from:to] from `segs`: the spans inside go, those at its
+// ends are cut.
+@(private = "file")
+seg_delete :: proc(segs: ^[dynamic]Rich_Seg, from, to: int) {
+	if from >= to do return
+	a := seg_split(segs, from)
+	b := seg_split(segs, to)
+	kept := a
+	for k in a ..< b do if !segs[k].shown {
+		segs[kept] = segs[k]
+		kept += 1
+	}
+	remove_range(segs, kept, b)
+}
+
+// Drops the shown spans left empty and merges neighbours of one style
+// (neither with an id: the app named it) into the first.
+@(private = "file")
+seg_normalize :: proc(ui: ^UI, segs: ^[dynamic]Rich_Seg) {
+	has_id :: proc(ui: ^UI, n: Node) -> bool {
+		i := live(ui, n)
+		return i != 0 && ui.nodes[i].id != ""
+	}
+	out := 0
+	for s in segs {
+		if s.shown && s.text == "" do continue
+		if out > 0 {
+			p := &segs[out - 1]
+			if p.shown && s.shown && same_style(p^, s) && !has_id(ui, p.node) && !has_id(ui, s.node) {
+				p.text = strings.concatenate({p.text, s.text}, context.temp_allocator)
+				if live(ui, p.node) == 0 do p.node = s.node
+				continue
+			}
+		}
+		segs[out] = s
+		out += 1
+	}
+	resize(segs, out)
+}
+
+// Restyles content[lo:hi] of node `i` with `change` (on each span's part
+// there), then normalizes: an app edit (an undo step while focused).
+@(private = "file")
+rich_restyle :: proc(ui: ^UI, i: u32, lo, hi: int, change: proc(s: ^Rich_Seg, data: rawptr), data: rawptr) {
+	segs := rich_segs(ui, i)
+	a := seg_split(&segs, lo)
+	b := seg_split(&segs, hi)
+	for k in a ..< b {
+		s := &segs[k]
+		if !s.shown do continue
+		before := s^
+		change(s, data)
+		if s.kind != before.kind do s.node = {} // another kind of node
+	}
+	caret, anchor := ui.nodes[i].caret, ui.nodes[i].anchor
+	rich_commit(ui, i, &segs, .Other, false)
+	ui.nodes[i].caret, ui.nodes[i].anchor = caret, anchor
+}
+
+// Replaces content[from:to] of editable paragraph `i` with `insert` (plain
+// text in the style typing takes there; over a range, its first
+// character's) or, when `rich`, with `spans` in their own styles; records
+// undo (when it is the focused field), puts the caret after the insertion,
+// and reports a Change event when the user did it.
+@(private)
+rich_edit :: proc(ui: ^UI, i: u32, from, to: int, insert: string, spans: []Rich_Span, rich: bool, kind: Edit_Kind, user: bool) {
+	segs := rich_segs(ui, i)
+	style: Rich_Seg
+	if from == to {
+		style = rich_caret_style(ui, i, segs[:], from)
+	} else {
+		start := 0
+		for s in segs {
+			if !s.shown do continue
+			if start <= from && from < start + len(s.text) {
+				style = style_of(s)
+				break
+			}
+			start += len(s.text)
+		}
+	}
+	seg_delete(&segs, from, to)
+	at := from
+	if rich {
+		for sp in spans {
+			text := clean_text(sp.text, true)
+			seg_insert(&segs, at, text, {kind = .Link if sp.link.type != nil else .Span, class = sp.class, action = sp.link, shown = true})
+			at += len(text)
+		}
+	} else {
+		seg_insert(&segs, at, insert, style)
+		at += len(insert)
+	}
+	rich_commit(ui, i, &segs, kind, user)
+	ui.nodes[i].caret, ui.nodes[i].anchor = i32(at), i32(at)
+}
+
+// Puts `segs` (normalized) into paragraph `i` as one edit: the undo step
+// before it (when focused), the spans, a Change event when `user`. The
+// pending typing style is spent.
+@(private = "file")
+rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, user: bool) {
+	seg_normalize(ui, segs)
+	if i == live(ui, ui.focused) || i == live(ui, ui.undo_node) { // its history: also while a toolbar button has focus
+		if i == live(ui, ui.focused) do end_preedit(ui)
+		if kind != ui.last_edit || kind == .Other {
+			append(&ui.undo, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, rich_segs(ui, i)[:])})
+			trim_undo(ui)
+		}
+		for s in ui.redo do free_undo_step(ui, s)
+		clear(&ui.redo)
+		ui.last_edit = kind
+		ui.caret_goal = -1
+	}
+	typing_clear(ui)
+	rich_apply(ui, i, segs[:])
+	ui.dirty += {.Paint}
+	if user do append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+}
+
+// `segs` copied into the UI's memory (an undo step, the clipboard).
+@(private)
+rich_snapshot :: proc(ui: ^UI, segs: []Rich_Seg) -> []Rich_Seg {
+	out := make([]Rich_Seg, len(segs), ui.allocator)
+	for s, k in segs {
+		out[k] = s
+		out[k].text = clone(s.text, ui.allocator)
+		out[k].class = clone(s.class, ui.allocator)
+		out[k].tooltip = clone(s.tooltip, ui.allocator)
+		out[k].label = clone(s.label, ui.allocator)
+	}
+	return out
+}
+
+@(private)
+rich_snapshot_free :: proc(ui: ^UI, segs: []Rich_Seg) {
+	for s in segs {
+		delete(s.text, ui.allocator)
+		delete(s.class, ui.allocator)
+		delete(s.tooltip, ui.allocator)
+		delete(s.label, ui.allocator)
+	}
+	delete(segs, ui.allocator)
+}
+
+// Makes paragraph `i`'s spans `segs`, in order: a seg's node, while it is
+// still one of them, is kept (its text and classes set when they differ);
+// spans no seg keeps go, and segs without one become new spans. Handles to
+// the spans kept stay valid.
+@(private)
+rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
+	if live(ui, ui.selected) == i do clear_text_selection(ui)
+	// Their strings may be slices of the spans' own, which setting a span's
+	// text or dropping one frees: copies first.
+	segs := make([]Rich_Seg, len(segs_in), context.temp_allocator)
+	for s, k in segs_in {
+		segs[k] = s
+		segs[k].text = strings.clone(s.text, context.temp_allocator)
+		segs[k].class = strings.clone(s.class, context.temp_allocator)
+		segs[k].tooltip = strings.clone(s.tooltip, context.temp_allocator)
+		segs[k].label = strings.clone(s.label, context.temp_allocator)
+	}
+	next_span :: proc(ui: ^UI, c: u32) -> u32 {
+		c := c
+		for c != 0 && !is_span(ui.nodes[c].kind) do c = ui.nodes[c].next_sibling
+		return c
+	}
+	c := next_span(ui, ui.nodes[i].first_child)
+	for s in segs {
+		n := live(ui, s.node)
+		if n != 0 && ui.nodes[n].parent == i && ui.nodes[n].kind == s.kind {
+			ahead := false // it is still to come: what is before it goes
+			for k := c; k != 0; k = ui.nodes[k].next_sibling do if k == n {
+				ahead = true
+				break
+			}
+			if ahead {
+				for c != n {
+					next := next_span(ui, ui.nodes[c].next_sibling)
+					drop_subtree(ui, c)
+					c = next
+				}
+				if ui.nodes[n].text != s.text do set_node_text(ui, n, s.text)
+				if old := strings.join(ui.nodes[n].classes, " ", context.temp_allocator); old != s.class do set_classes(ui, handle(ui, n), s.class)
+				if s.kind == .Link do ui.nodes[n].action = s.action
+				c = next_span(ui, ui.nodes[n].next_sibling)
+				continue
+			}
+		}
+		build(ui, i, Desc{kind = s.kind, class = s.class, text = s.text, action = s.action, tooltip = s.tooltip, label = s.label}, c)
+	}
+	for c != 0 {
+		next := next_span(ui, ui.nodes[c].next_sibling)
+		drop_subtree(ui, c)
+		c = next
+	}
+	restyle_children(ui, i)
+	mark_layout(ui, i)
+}
+
+// Puts undo step `step`'s spans back into paragraph `i` (undo, redo).
+@(private)
+rich_restore :: proc(ui: ^UI, i: u32, segs: []Rich_Seg) {
+	typing_clear(ui)
+	rich_apply(ui, i, segs)
+}
+
+// Sets paragraph `i`'s content to plain `text` (the app's set_text): one
+// span without classes, the caret at its end; undo starts over.
+@(private)
+rich_set_plain :: proc(ui: ^UI, i: u32, text: string) {
+	segs := make([dynamic]Rich_Seg, context.temp_allocator)
+	for s in rich_segs(ui, i) do if !s.shown do append(&segs, s)
+	if text != "" do inject_at(&segs, 0, Rich_Seg{text = text, kind = .Span, shown = true})
+	typing_clear(ui)
+	rich_apply(ui, i, segs[:])
+	ui.nodes[i].caret = i32(len(text))
+	ui.nodes[i].anchor = ui.nodes[i].caret
+	if i == live(ui, ui.focused) {
+		clear_undo(ui)
+		end_preedit(ui)
+	}
+	ui.dirty += {.Paint}
+}
+
+// Spends the pending typing style.
+@(private)
+typing_clear :: proc(ui: ^UI) {
+	if ui.typing.para == {} do return
+	delete(ui.typing.class, ui.allocator)
+	ui.typing = {}
+}
+
+// Copies content[lo:hi] of text node `i` to the clipboard: its text, and
+// when it has spans, them for a paste in this UI (Rich_Clip).
+@(private)
+copy_range :: proc(ui: ^UI, i: u32, lo, hi: int) {
+	text := content_text(ui, i)
+	clipboard_set(ui, text[lo:hi])
+	if !has_spans(ui, i) do return
+	segs := make([dynamic]Rich_Seg, context.temp_allocator)
+	for sp in rich_spans(ui, handle(ui, i), lo, hi) {
+		append(&segs, Rich_Seg{text = sp.text, class = sp.class, kind = .Link if sp.link.type != nil else .Span, action = sp.link, shown = true})
+	}
+	ui.rich_clip = {clone(text[lo:hi], ui.allocator), rich_snapshot(ui, segs[:])} // clipboard_set let the last one go
+}
+
+// Forgets what copy_range kept (the clipboard took other text).
+@(private)
+rich_clip_clear :: proc(ui: ^UI) {
+	delete(ui.rich_clip.text, ui.allocator)
+	if ui.rich_clip.segs != nil do rich_snapshot_free(ui, ui.rich_clip.segs)
+	ui.rich_clip = {}
+}
+
+// Pastes the clipboard into editable paragraph `i` over its selection: with
+// the styles it was copied with when it still holds what copy_range put
+// there, else as typed text.
+@(private)
+rich_paste :: proc(ui: ^UI, i: u32) {
+	text := clipboard_get(ui)
+	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
+	lo, hi := min(caret, anchor), max(caret, anchor)
+	if text != "" && text == ui.rich_clip.text && ui.rich_clip.segs != nil {
+		spans := make([]Rich_Span, len(ui.rich_clip.segs), context.temp_allocator)
+		for s, k in ui.rich_clip.segs do spans[k] = {text = s.text, class = s.class, link = s.action}
+		rich_edit(ui, i, lo, hi, "", spans, true, .Other, true)
+		return
+	}
+	if pasted := field_value(ui, i, text); pasted != "" do rich_edit(ui, i, lo, hi, pasted, nil, false, .Other, true)
+}
+
+// Where the IME composition shows in editable paragraph `i` (focused, with
+// a preedit): in the span typing at the caret goes into (or the one beside
+// it), at byte `at` of its text; the paragraph itself (its own text, "")
+// when it has no span; 0 for none.
+@(private)
+preedit_host :: proc(ui: ^UI, i: u32) -> (host: u32, at: int) {
+	if ui.preedit == "" || i != live(ui, ui.focused) || !is_rich(ui, i) do return 0, 0
+	caret := int(ui.nodes[i].caret)
+	start := 0
+	before, after: u32
+	before_at := 0
+	any := false
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !span_shown(ui, c) do continue
+		any = true
+		end := start + len(ui.nodes[c].text)
+		if start < caret && caret < end do return c, caret - start
+		if end == caret && ui.nodes[c].text != "" do before, before_at = c, len(ui.nodes[c].text)
+		if start == caret && after == 0 do after = c
+		start = end
+	}
+	switch {
+	case before != 0 && ui.nodes[before].kind != .Link: return before, before_at
+	case after != 0 && ui.nodes[after].kind != .Link:   return after, 0
+	case before != 0:                                   return before, before_at
+	case after != 0:                                    return after, 0
+	case !any:                                          return i, 0
+	}
+	return 0, 0
+}

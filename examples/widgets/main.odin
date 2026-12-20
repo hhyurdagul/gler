@@ -7,8 +7,10 @@ import sk "../../skald"
 // group of widgets, and the app reacts to their events. The "…" button opens
 // a menu of actions (with a submenu), the "Share" button a popover; a right
 // click, the Menu key or Shift+F10 opens the same menu as a context menu
-// (the Context_Menu event says where). The About tab shows a canvas the app
-// draws the volume into whenever it changes.
+// (the Context_Menu event says where). The Editor tab holds an editable
+// paragraph of styled spans: the B, I and Link buttons (or Ctrl+B, Ctrl+I)
+// style its selection, and the text under it follows its edits. The About
+// tab shows a canvas the app draws the volume into whenever it changes.
 
 STYLE :: #load("widgets.css", string)
 
@@ -25,6 +27,10 @@ Msg :: enum {
 	Pick_Size, // a size from the menu's submenu (data: its index)
 	Share,     // opens the share popover
 	Share_Done,
+	Bold,      // the editor's toolbar: style its selection
+	Italic,
+	Link,
+	Open_Link, // a link in the editor (its data: which)
 }
 
 App :: struct {
@@ -42,6 +48,8 @@ App :: struct {
 	share:        sk.Node,
 	share_pop:    sk.Node,
 	meter:        sk.Canvas,
+	doc:          sk.Node,
+	doc_text:     sk.Node,
 }
 
 // The volume meter's canvas: twice the px of its 240 × 60 box, so it stays
@@ -62,7 +70,7 @@ main :: proc() {
 	app.meter, _ = sk.add_canvas(ui, "meter", METER_SIZE.x, METER_SIZE.y)
 	draw_meter(app.meter, 40)
 	sk.mount(ui, sk.col(id = "root", children = {
-		sk.tabs({"Controls", "List", "About"}, {
+		sk.tabs({"Controls", "List", "Editor", "About"}, {
 			sk.col(id = "controls", children = {
 				sk.row(class = "field", children = {
 					sk.text("Volume", id = "volume-label", class = "label"),
@@ -88,6 +96,23 @@ main :: proc() {
 			}),
 			// 10,000 rows; only those in view exist as nodes (Fill events).
 			sk.list(10_000, 32, id = "rows"),
+			sk.col(id = "editor", children = {
+				sk.row(class = "actions", children = {
+					sk.button("B", Msg.Bold, id = "bold", label = "Bold", tooltip = "Bold (Ctrl+B)"),
+					sk.button("I", Msg.Italic, id = "italic", label = "Italic", tooltip = "Italic (Ctrl+I)"),
+					sk.button("Link", Msg.Link, id = "link", tooltip = "Make the selection a link"),
+				}),
+				sk.para(id = "doc", editable = true, ref = &app.doc, children = {
+					sk.span("Rich text: "),
+					sk.span("bold", class = "b"),
+					sk.span(", "),
+					sk.span("italic", class = "i"),
+					sk.span(" and "),
+					sk.link("links", Msg.Open_Link),
+					sk.span(", edited in place."),
+				}),
+				sk.text("", id = "doc-text", ref = &app.doc_text),
+			}),
 			sk.col(id = "about", children = {
 				sk.text("Every control here is a node: agents see it in `tree` and drive it with commands.", class = "note"),
 				sk.canvas("meter", id = "meter", label = "Volume"),
@@ -139,6 +164,15 @@ main :: proc() {
 					sk.set_text(ui, app.volume_value, sk.get_text(ui, app.volume))
 					draw_meter(app.meter, sk.slider_value(ui, app.volume))
 				}
+				if ev.node == app.doc do sk.set_text(ui, app.doc_text, fmt.tprintf("%d characters", len(sk.rich_text(ui, app.doc))))
+			case .Key:
+				// The editor's shortcuts (keys it does not use reach the app).
+				if ev.node == app.doc && ev.mods == {sk.PRIMARY_MOD} {
+					#partial switch ev.key {
+					case .B: toggle_class(ui, app.doc, "b")
+					case .I: toggle_class(ui, app.doc, "i")
+					}
+				}
 			case .Submit:
 				if ev.node == app.preset do save_preset(ui, app)
 			case .Context_Menu:
@@ -182,6 +216,19 @@ main :: proc() {
 						sk.open_popover(ui, app.share_pop, app.share)
 					}
 				case .Share_Done: sk.close_popover(ui, app.share_pop)
+				// The toolbar took focus from the paragraph, whose selection
+				// stays: style it, and give focus back.
+				case .Bold:
+					toggle_class(ui, app.doc, "b")
+					sk.focus(ui, app.doc)
+				case .Italic:
+					toggle_class(ui, app.doc, "i")
+					sk.focus(ui, app.doc)
+				case .Link:
+					caret, anchor := sk.selection(ui, app.doc)
+					sk.rich_set_link(ui, app.doc, min(caret, anchor), max(caret, anchor), Msg.Open_Link)
+					sk.focus(ui, app.doc)
+				case .Open_Link:
 				}
 			}
 			sk.set_text(ui, app.summary, summary(ui, app))
@@ -203,6 +250,14 @@ draw_meter :: proc(c: sk.Canvas, volume: f64) {
 	}
 	sk.canvas_rect(c, track, {0xc9, 0xcc, 0xd3, 255}, radius = 8)
 	sk.canvas_rect(c, {track.x, track.y, track.w * f32(volume) / 100, track.h}, blue, radius = 8)
+}
+
+// Bold or italic on the editor's selection, or off when all of it has it (at
+// a caret: what typing there takes next).
+toggle_class :: proc(ui: ^sk.UI, doc: sk.Node, class: string) {
+	caret, anchor := sk.selection(ui, doc)
+	lo, hi := min(caret, anchor), max(caret, anchor)
+	sk.rich_set_class(ui, doc, lo, hi, class, !sk.rich_has_class(ui, doc, lo, hi, class))
 }
 
 // "Medium, volume 40", after the name when one is typed.

@@ -158,6 +158,9 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// So does a resizer.
 	if resize_press(ui, pos) do return
 	target := hit_test(ui, pos)
+	// An editable paragraph's span or link is its text: the press is the
+	// paragraph's.
+	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
@@ -178,7 +181,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	case target != 0 && focusable(ui, target):
 		extend &&= target == live(ui, ui.focused)
 		set_focus(ui, target, false)
-		if is_field(ui.nodes[target].kind) {
+		if is_editor(ui, target) {
 			if extend {
 				select_drag(ui, target, pos)
 			} else {
@@ -397,9 +400,12 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	dismiss_tooltip(ui)
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
-	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) do return
+	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) {
+		if is_rich(ui, f) do scroll_into_view(ui, f, caret = true) // a paragraph scrolls in its container
+		return
+	}
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
-		clipboard_set(ui, selected_text(ui))
+		copy_selection(ui)
 		return
 	}
 	if f != 0 && ui.nodes[f].kind == .Dropdown && dropdown_key(ui, f, key, mods) do return

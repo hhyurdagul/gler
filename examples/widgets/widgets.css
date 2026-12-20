@@ -10,6 +10,13 @@
 #rows { flex: 1; border: 1px solid #c9ccd3; border-radius: 8px; }
 #rows .list-row { padding: 0 12px; justify-content: space-between; border-bottom-width: 1px; border-style: solid; border-color: #eceef2; }
 #rows .size { color: #5b616e; }
+#editor { gap: 12px; }
+#doc { padding: 8px 10px; border: 1px solid #c9ccd3; border-radius: 6px; line-height: 1.5; }
+#doc:focus-visible { border-color: #2f6fed; }
+#doc .b { font-weight: 700; }
+#doc .i { font-style: italic; }
+#doc link { color: #2f6fed; text-decoration: underline; }
+#doc-text { color: #5b616e; }
 
 #confirm, #save { width: 320px; }
 dialog .title { font-size: 16px; font-weight: 600; }

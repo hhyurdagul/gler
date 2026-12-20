@@ -332,7 +332,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
-			if i == live(ui, ui.selected) {
+			if text_selection_shown(ui, i) {
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
 				paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
 				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})
@@ -648,5 +648,35 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 		} else {
 			kept = Line_Mask{sub = sub, kind = .Empty}
 		}
+	}
+}
+
+// The caret of the focused editable paragraph `i` and the underline of an
+// IME composition in it, on its lines (as a textarea's: paint_textarea).
+@(private)
+paint_rich_caret :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+	if !is_rich(ui, i) do return
+	text := field_text(ui, i)
+	lines, line_h := text_lines(ui, i)
+	gen := gen_shift(ui, i)
+	caret := int(ui.nodes[i].caret) + gen
+	anchor := int(ui.nodes[i].anchor) + gen
+	thin := max(1, math.floor(scale))
+	if ui.preedit != "" {
+		_, face, _, _ := text_face(ui, s)
+		from, to := caret, caret + len(ui.preedit)
+		for l in lines {
+			a, b := max(from, l.start), min(to, l.end)
+			if a >= b do continue
+			x0, x1 := shown_caret_x(ui, i, text, l, a), shown_caret_x(ui, i, text, l, b)
+			y := baseline_of(ui, i, face, s, l.y, line_h, scale) + thin
+			append(out, Draw_Rect{rect = snap(Rect{min(x0, x1) * scale, y, abs(x1 - x0) * scale, thin}), fill = s.color, opacity = opacity})
+		}
+	}
+	if (anchor == caret || ui.preedit != "") && s.caret_color[3] > 0 && ui.caret_on && is_editable(ui, i) {
+		at := caret + int(ui.preedit_cursor)
+		l := lines[line_of(lines, at)]
+		cx := math.round(shown_caret_x(ui, i, text, l, at) * scale)
+		append(out, Draw_Rect{rect = Rect{cx, math.round(l.y * scale), thin, math.round(line_h * scale)}, fill = s.caret_color, opacity = opacity})
 	}
 }

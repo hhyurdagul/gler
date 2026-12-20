@@ -119,10 +119,11 @@ node_states :: proc(ui: ^UI, i: u32, is_hidden: bool) -> Snap_States {
 @(private)
 snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allocator: runtime.Allocator) -> Snap_Node {
 	states := node_states(ui, i, is_hidden)
-	// A password field's value shows as its mask, here too.
+	// A password field's value shows as its mask, here too; an editable
+	// paragraph's is its spans'.
 	opts := field_opts(ui, i)
 	flags := ui.nodes[i].flags
-	value := masked(ui, ui.nodes[i].text) if opts.password else ui.nodes[i].text
+	value := masked(ui, ui.nodes[i].text) if opts.password else content_text(ui, i) if opts.rich else ui.nodes[i].text
 	r := ui.nodes[i].rect
 	lr := r
 	lr.x += ancestor_scroll(ui, i).x
@@ -130,7 +131,7 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 	classes := make([]string, len(ui.nodes[i].classes), allocator)
 	for c, k in ui.nodes[i].classes do classes[k] = strings.clone(c, allocator)
 	caret: string
-	if i == live(ui, ui.focused) && is_field(ui.nodes[i].kind) {
+	if i == live(ui, ui.focused) && is_editor(ui, i) {
 		c := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].caret))])
 		a := strings.rune_count(value[:shown_offset(ui, i, int(ui.nodes[i].anchor))])
 		caret = fmt.aprintf("caret=%d", c, allocator = allocator) if c == a else fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)

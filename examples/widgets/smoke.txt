@@ -98,6 +98,27 @@ scroll #rows 5000
 expect "#rows .list-row:first-child text" "Row 4988"
 screenshot list
 
+# The editor: an editable paragraph of spans. Typing takes the style at
+# the caret; the toolbar and Ctrl+B style the selection; undo takes it back.
+choose #tabs Editor
+click #doc
+key primary+end
+type " More"
+expect #doc "Rich text: bold, italic and links, edited in place. More"
+expect #doc-text "56 characters"
+key shift+left shift+left shift+left shift+left
+key primary+b
+expect "#doc span:last-child" "More"
+expect "#doc span.b:last-child"
+key primary+home shift+right shift+right shift+right shift+right
+click #italic
+expect #doc:focus
+expect "#doc span.i:first-child" "Rich"
+screenshot editor
+key primary+z
+expect "#doc span:first-child" "Rich text: "
+check
+
 choose #tabs About
 expect #tabs About
 screenshot about

@@ -80,10 +80,12 @@ span_shown :: #force_inline proc(ui: ^UI, c: u32) -> bool {
 }
 
 // The text node a press on node `i` selects in: a span's paragraph (a link
-// takes presses itself), else `i`.
+// takes presses itself, but in an editable paragraph), else `i`.
 @(private)
 text_owner :: proc(ui: ^UI, i: u32) -> u32 {
-	return ui.nodes[i].parent if i != 0 && ui.nodes[i].kind == .Span else i
+	if i == 0 do return 0
+	k := ui.nodes[i].kind
+	return ui.nodes[i].parent if k == .Span || (k == .Link && is_rich(ui, ui.nodes[i].parent)) else i
 }
 
 // Where the node's content starts in its displayed text.
@@ -118,16 +120,21 @@ content_text :: proc(ui: ^UI, i: u32) -> string {
 }
 
 // The node's displayed text: its runs around `own` (temp-allocated), each
-// in its text-transform.
+// in its text-transform; an editable paragraph's IME composition in the
+// span it shows in (preedit_host).
 @(private)
 run_text :: proc(ui: ^UI, i: u32, own: string) -> string {
 	n := &ui.nodes[i]
 	gen := node_ext(ui, i).gen_text
 	b := strings.builder_make(context.temp_allocator)
 	if gen_inline(ui, i, 0) do strings.write_string(&b, transform_text(gen[0], pseudo_entry(ui, i, .Before).style.text_transform))
-	strings.write_string(&b, own)
+	host, at := preedit_host(ui, i)
+	strings.write_string(&b, transform_text(ui.preedit, n.style.text_transform) if host == i else own)
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if span_shown(ui, c) do strings.write_string(&b, transform_text(ui.nodes[c].text, ui.nodes[c].style.text_transform))
+		if !span_shown(ui, c) do continue
+		text := ui.nodes[c].text
+		if c == host do text = strings.concatenate({text[:at], ui.preedit, text[at:]}, context.temp_allocator)
+		strings.write_string(&b, transform_text(text, ui.nodes[c].style.text_transform))
 	}
 	if gen_inline(ui, i, 1) do strings.write_string(&b, transform_text(gen[1], pseudo_entry(ui, i, .After).style.text_transform))
 	return strings.to_string(b)
@@ -156,14 +163,17 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	at := len(gen[0]) if gen_inline(ui, i, 0) else 0
 	if gen_inline(ui, i, 0) do append(&out, box(ui, 0, at, i, .Before, start, end))
 	spans := has_spans(ui, i)
+	host, _ := preedit_host(ui, i) // its composition shows in it
 	if !spans || n.text != "" {
-		append(&out, Text_Run{start = at, end = at + len(n.text), face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own})
-		at += len(n.text)
+		own := len(ui.preedit) if host == i else len(n.text)
+		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own})
+		at += own
 	}
 	if spans do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if !span_shown(ui, c) do continue
-		append(&out, box(ui, at, at + len(ui.nodes[c].text), c, .Span, start, end))
-		at += len(ui.nodes[c].text)
+		size := len(ui.nodes[c].text) + (len(ui.preedit) if c == host else 0)
+		append(&out, box(ui, at, at + size, c, .Span, start, end))
+		at += size
 	}
 	if gen_inline(ui, i, 1) do append(&out, box(ui, at, at + len(gen[1]), i, .After, start, end))
 	return out[:]

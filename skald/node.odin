@@ -594,6 +594,10 @@ set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 
 @(private)
 set_node_text :: proc(ui: ^UI, i: u32, text: string) {
+	if is_rich(ui, i) {
+		rich_set_plain(ui, i, text) // an editable paragraph's text is its spans'
+		return
+	}
 	if ui.nodes[i].text == text do return
 	// The selection's offsets are in its paragraph's text (a span's too).
 	if sel := live(ui, ui.selected); i == sel || (is_span(ui.nodes[i].kind) && ui.nodes[i].parent == sel) do clear_text_selection(ui)
@@ -1041,6 +1045,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	case .Radio_Group: build_radios(ui, i, desc)
 	case .Tabs:        build_tabs(ui, i, desc)
 	case:              for child in desc.children do build(ui, i, child)
+	}
+	if desc.editable {
+		assert(desc.kind == .Text, "skald: only a para (text node) is editable")
+		set_editable(ui, handle(ui, i), true)
 	}
 	mark_restyle(ui, i) // a new subtree: styled whole
 	// It may change what its siblings match (:last-child, `+` ...), and its

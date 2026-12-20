@@ -803,7 +803,8 @@ been run.
   module). Events carry the node
   (none for timers); the app reads values with `get_text`. Removing a node
   drops the events about it the app was not handed yet (not `Key` events).
-- **Focus**: enabled, visible buttons, clickable boxes and inputs.
+- **Focus**: enabled, visible buttons, clickable boxes, inputs and
+  editable paragraphs.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses
   (or the clickable box around it) and blurs otherwise;
   `focus`/`blur`/`focused`. Keyboard focus matches `:focus-visible` (clicked
@@ -824,9 +825,11 @@ been run.
 - **Inputs**: the value is the node's text; caret and anchor are byte
   offsets at rune boundaries (`selection`, `set_selection`). Editing: word
   moves, select all, double/triple click, drag selection, undo/redo
-  (consecutive typing or deleting is one step; history is per focus and
-  holds the latest 256 steps within 8 MiB of text; an edit of a field that
-  is not focused, the accessibility API's, is not a step), copy,
+  (consecutive typing or deleting is one step; history is the last focused
+  field's, `UI.undo_node`: focus going to a button and back keeps it,
+  another field starts its own; it holds the latest 256 steps within 8 MiB
+  of text; an edit of a field that is not focused, the accessibility
+  API's, is not a step), copy,
   cut, paste (system clipboard with a window, an in-memory one without).
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed (it ends when the value changes
@@ -848,6 +851,39 @@ been run.
   length counts graphemes: what the user types, pastes, commits from an
   IME or sets through `fill` and assistive technology is cut to fit
   (`fit_max_length`, in `replace_range`); the app's `set_text` is not.
+- **Editable paragraphs** (rich text, `rich_edit.odin`): a `para` built
+  with `editable = true` (or `set_editable`) is a field whose value is its
+  spans' text (`rich_text`, `rich_spans`; its own text moves into a first
+  span without classes). Everything above applies (focus, caret and
+  selection in its content's offsets, the keys, typing, IME, undo, the
+  clipboard, drops, `type`, `key`, `fill`, `expect`, the tree's caret and
+  selection, a text-area role with its value for assistive technology,
+  `:read-write`), across span boundaries; `Field_Opts.rich` marks it, so a
+  static paragraph pays only a kind check and an empty map lookup.
+  Edits work on its spans as a list (`Rich_Seg`: text, classes, kind, a
+  link's action, tooltip, label, the node), then put the list back
+  (`rich_apply`: spans still in it keep their nodes and handles, the
+  others go, new ones are built). Typing takes the style of the character
+  before the caret (at the start, after it; a link is not extended: its
+  neighbour, or a span with its classes), over a selection its first
+  character's; deleting cuts spans, drops the empty ones and merges
+  neighbours of one style (no ids); the app styles ranges
+  (`rich_set_class`, `rich_has_class`, `rich_set_link`,
+  `rich_clear_link`) and replaces them with styled runs (`rich_replace`,
+  for splitting and joining paragraphs); a class set at a collapsed caret
+  is what typing there takes next (`UI.typing`, until the caret moves).
+  An undo step holds the spans (`Undo_Step.spans`). Copying from a
+  paragraph with spans keeps the styled runs beside the clipboard's text
+  (`UI.rich_clip`): a paste brings them while the clipboard still holds
+  that text, else pastes plain text in the caret's style. The IME
+  composition shows inside the span typing goes into (`preedit_host`:
+  `run_text` and `node_runs` add it). Enter is Submit, Shift+Enter a line
+  break; Backspace at the start, Delete at the end, and Up and Down past
+  the first and last line are the app's Key events (to join, split or
+  leave paragraphs). Links in it are its text (no tab stop, a press edits).
+  The caret paints on its line (`paint_rich_caret`), and keys and typing
+  scroll its clipping ancestors to keep it in view (`scroll_into_view`
+  with `caret`).
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
   focus; `primary+c` copies it when no input takes the key. One selection at
@@ -1593,6 +1629,13 @@ rasterization (`slant_glyph`, cached per slant), the same for the CPU and
 GPU renderers. Decorations (`decoration.odin`) are rects from the font's
 `post`/`OS/2` metrics; a style carries the list in effect, its in-flow
 ancestors' plus its own, computed in `compute_style`.
+
+Rich text (`runs.odin`, `rich_edit.odin`): a paragraph's spans are runs of
+its text, each shaped in its style, one inline formatting context; an
+editable one ("Editable paragraphs" above) is edited as one value across
+them, its caret's x found in the piece of the line holding it
+(`shown_caret_x`, `runs_offset_at_x` for the way back), so arrow keys, Home
+and End, Up and Down, selections and hit testing agree with what paints.
 
 ## Rendering
 

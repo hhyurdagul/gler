@@ -57,7 +57,7 @@ focus_fixup :: proc(ui: ^UI) -> bool {
 @(private)
 set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && i == live(ui, ui.focused) {
-		want := visible || is_field(ui.nodes[i].kind)
+		want := visible || is_editor(ui, i)
 		if want != (.Focus_Visible in ui.nodes[i].flags) {
 			if want {
 				ui.nodes[i].flags += {.Focus_Visible}
@@ -76,13 +76,21 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		list_blurred(ui, old)
 	}
 	end_preedit(ui)
+	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
-	clear_undo(ui)
+	// The undo history is the last focused field's: focus leaving it for a
+	// button (a toolbar's) and coming back keeps it; another field starts
+	// its own.
+	ui.last_edit = .None
+	if i != 0 && is_editor(ui, i) && live(ui, ui.undo_node) != i {
+		clear_undo(ui)
+		ui.undo_node = handle(ui, i)
+	}
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	ui.focused = handle(ui, i)
 	if i != 0 {
 		ui.nodes[i].flags += {.Focus}
-		if visible || is_field(ui.nodes[i].kind) do ui.nodes[i].flags += {.Focus_Visible}
+		if visible || is_editor(ui, i) do ui.nodes[i].flags += {.Focus_Visible}
 	}
 	restyle_moved(ui, old, i)
 	tooltip_focus(ui, i, visible)

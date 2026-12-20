@@ -35,9 +35,9 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
   up [X Y]                 release the button (moving there first)
   focus SEL                give SEL's first match keyboard focus (buttons, inputs)
   blur                     remove keyboard focus
-  type TEXT                type TEXT into the focused input or textarea
+  type TEXT                type TEXT into the focused input, textarea or editable para
   key KEY...               press keys in order: enter, tab, shift+tab, ctrl+a, primary+c, ...
-  fill SEL TEXT            focus the input or textarea SEL and replace its value with TEXT, as typed
+  fill SEL TEXT            focus the input, textarea or editable para SEL and replace its value with TEXT, as typed
   choose SEL TEXT          choose the option TEXT of the dropdown, radio group or tabs SEL, or the item TEXT
                            of the open menu SEL, as a person would
   popover SEL X Y | popover SEL ANCHOR [below|above|start|end]
@@ -367,7 +367,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 
 	case "type":
 		if len(args) != 1 do return failed(`usage: type TEXT (quote text with spaces: type "hello world")`), false
-		if focused_input(ui) == 0 do return failed("no input or textarea has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
+		if focused_input(ui) == 0 do return failed("no input, textarea or editable para has focus (use 'focus SEL', 'click SEL' or 'fill SEL TEXT')"), false
 		if !is_editable(ui, focused_input(ui)) do return failed("%s is read-only", node_key(ui, focused_input(ui))), false
 		begin_pending(ui, origin, "typed")
 		text_input(ui, args[0])
@@ -391,17 +391,18 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if len(args) != 2 do return failed(`usage: fill SEL TEXT (quote text with spaces)`), false
 		node, err := first_match(ui, args[0])
 		if err != "" do return failed("%s", err), false
-		if !is_field(ui.nodes[node.index].kind) do return failed("%s is a %s, not an input or textarea", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
+		if !is_editor(ui, node.index) do return failed("%s is a %s, not an input, a textarea or an editable para", node_key(ui, node.index), KIND_NAMES[ui.nodes[node.index].kind]), false
 		if !focusable(ui, node.index) do return failed("%s cannot take focus (disabled or hidden)", node_key(ui, node.index)), false
 		if !is_editable(ui, node.index) do return failed("%s is read-only", node_key(ui, node.index)), false
 		begin_pending(ui, origin, "filled")
 		focus(ui, node)
 		i := node.index
+		value := edit_value(ui, i)
 		ui.nodes[i].anchor = 0
-		ui.nodes[i].caret = i32(len(ui.nodes[i].text))
+		ui.nodes[i].caret = i32(len(value))
 		if text := field_value(ui, i, args[1]); text != "" {
 			replace_selection(ui, i, text, .Other)
-		} else if ui.nodes[i].text != "" {
+		} else if value != "" {
 			replace_selection(ui, i, "", .Other)
 		}
 		return {}, true
@@ -521,11 +522,11 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if err != "" do return failed("%s", err), false
 		i := node.index
 		kind := ui.nodes[i].kind
-		field := is_field(kind)
+		field := is_editor(ui, i) // an editable paragraph too: focused
 		if !field && !selectable(ui, i) do return failed("%s is a %s with no selectable text (inputs, textareas and text without user-select: none)", node_key(ui, i), KIND_NAMES[kind]), false
 		if field && field_opts(ui, i).password do return failed("%s is a password field", node_key(ui, i)), false
 		if hidden(ui, i) || (field && !focusable(ui, i)) do return failed("%s cannot be selected in (disabled or hidden)", node_key(ui, i)), false
-		text := ui.nodes[i].text if field else content_text(ui, i)
+		text := edit_value(ui, i)
 		n := strings.rune_count(text)
 		from, to := 0, n
 		if len(args) == 3 {
@@ -695,6 +696,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if len(rest_args) == 2 {
 			got := ui.nodes[i].text
 			if field_opts(ui, i).password do got = masked(ui, got) // what it shows
+			if is_rich(ui, i) do got = content_text(ui, i) // an editable paragraph's: its spans'
 			if got == rest_args[1] {
 				append(&passing, fmt.tprintf("%s shows %q", key, got))
 			} else {

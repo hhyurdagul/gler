@@ -53,7 +53,7 @@ names are not.
 | `:focus-within` | The focused node and its ancestors |
 | `:disabled`, `:enabled` | Disabled nodes; enabled buttons, inputs and clickable boxes (`sk.clickable`) |
 | `:placeholder-shown` | An empty input showing its placeholder (style the placeholder text with `::placeholder`) |
-| `:read-write`, `:read-only` | An enabled input or textarea the user can edit (not built `read_only`, `sk.set_read_only`); every other node, read-only and disabled fields included |
+| `:read-write`, `:read-only` | An enabled input, textarea or editable paragraph (`para(editable = true)`) the user can edit (not built `read_only`, `sk.set_read_only`); every other node, read-only and disabled fields included |
 | `:checked` | A checked checkbox or toggle; the chosen radio, tab and tab panel |
 | `:first-child`, `:last-child`, `:only-child` | Position among siblings |
 | `:first-of-type`, `:last-of-type`, `:only-of-type` | Position among siblings of the same kind |
