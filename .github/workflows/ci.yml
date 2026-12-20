@@ -39,5 +39,7 @@ jobs:
         run: nix develop .#ci -c tools/ci_step.sh web-smoke make web-smoke
       # Random stylesheets and commands files against every widget, briefly
       # (the incremental layout and scroll checks run under it, CHECKED).
+      # The `ci` shell's FUZZ_FONTS also has the font workers mutate a CFF, a
+      # CFF2 and a gvar variable font and a CBDT emoji font (from nixpkgs).
       - name: fuzz
         run: nix develop .#ci -c tools/ci_step.sh fuzz make fuzz FUZZ_SECONDS=20
