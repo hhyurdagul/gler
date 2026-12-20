@@ -322,3 +322,47 @@ text_caches_trim_only_stale_entries :: proc(t: ^testing.T) {
 	kept = "small text" in ui.fonts.breaks
 	testing.expect(t, kept)
 }
+
+// Glyph masks blend through Skia's text contrast and gamma (raster.text_table),
+// as Chromium on Linux draws text: the same text in white on black, black
+// on white, grey and red on white and blue on black. Where white text
+// blends to w, the others blend to what Chromium 158 draws there (its
+// masks, whatever their coverage, take the same tables).
+@(test)
+text_blends_through_the_text_contrast :: proc(t: ^testing.T) {
+	Case :: struct {
+		color, background: string,
+		channel:           int,
+		want:              [7]u8, // where white text blends to 32, 64 ... 224
+	}
+	cases := []Case {
+		{"#000000", "#ffffff", 0, {233, 206, 176, 145, 112, 78, 42}},
+		{"#808080", "#ffffff", 0, {243, 229, 212, 196, 179, 162, 144}},
+		{"#ff0000", "#ffffff", 1, {232, 205, 173, 142, 107, 73, 36}},
+		{"#4080ff", "#000000", 2, {24, 53, 86, 118, 153, 187, 222}},
+	}
+	draw :: proc(color, background: string) -> raster.Canvas {
+		ui := new_ui(fmt.tprintf(":root {{ background: %s; color: %s }} #root {{ padding: 4px; align-items: flex-start }} .s {{ font-size: 9px }} .m {{ font-size: 12px }} .l {{ font-size: 16px }}", background, color), {720, 80})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "root", children = {
+			sk.text("The quick brown fox jumps over the lazy dog 0123456789 ABCDEFGHIJKLMNOPQRSTUVWXYZ", class = "s"),
+			sk.text("The quick brown fox jumps over the lazy dog 0123456789 abcdefghijklmnopqrstuvwxyz", class = "m"),
+			sk.text("The quick brown fox jumps over the lazy dog 0123456789", class = "l"),
+		}))
+		return sk.render(ui, context.temp_allocator)
+	}
+	white := draw("#ffffff", "#000000")
+	for c in cases {
+		other := draw(c.color, c.background)
+		seen: [7]int
+		for p, k in white.pixels {
+			level := int(p.r)
+			if level % 32 != 0 || level == 0 do continue
+			i := level / 32 - 1
+			seen[i] += 1
+			got := other.pixels[k][c.channel]
+			testing.expectf(t, abs(int(got) - int(c.want[i])) <= 2, "%s on %s: where white text is %d, got %d, want %d", c.color, c.background, level, got, c.want[i])
+		}
+		for n, i in seen do testing.expectf(t, n > 0, "no pixel of white text blends to %d", (i + 1) * 32)
+	}
+}

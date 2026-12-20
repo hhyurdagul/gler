@@ -309,7 +309,7 @@ same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
 same_values :: proc(a, b: ^Draw_Cmd) -> bool {
 	switch x in a^ {
 	case Draw_Rect:      y := b.(Draw_Rect) or_return; return x == y
-	case Draw_Glyph:     y := b.(Draw_Glyph) or_return; return x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h && raw_data(x.alpha) == raw_data(y.alpha) && len(x.alpha) == len(y.alpha) && x.color == y.color && x.opacity == y.opacity
+	case Draw_Glyph:     y := b.(Draw_Glyph) or_return; return x.x == y.x && x.y == y.y && x.w == y.w && x.h == y.h && raw_data(x.alpha) == raw_data(y.alpha) && len(x.alpha) == len(y.alpha) && x.color == y.color && x.opacity == y.opacity && x.blurred == y.blurred
 	case Draw_Clip:      y := b.(Draw_Clip) or_return; return same_clip(x, y)
 	case Draw_Image:     y := b.(Draw_Image) or_return; return x == y
 	case Draw_Shadow:    y := b.(Draw_Shadow) or_return; return x == y

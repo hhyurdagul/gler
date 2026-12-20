@@ -39,6 +39,7 @@ const SPACE_OKLAB: u32 = 7u;
 const SPACE_OKLCH: u32 = 8u;
 const SPACE_HSL: u32 = 9u;
 const SPACE_HWB: u32 = 10u;
+const GLYPH_CONTRAST: u32 = 1u; // glyph: through the text contrast in stroke (raster.Text_Gamma)
 const SHADOW_INSET: u32 = 1u;
 const POLYGON_EVENODD: u32 = 1u; // polygon: the even-odd rule; its edge count above, from bit POLYGON_COUNT_SHIFT
 const POLYGON_COUNT_SHIFT: u32 = 1u;
@@ -755,18 +756,32 @@ fn glyph_paint(f: Out, p: vec2f, lp: vec2f) -> vec4f {
 	var a: f32;
 	if ((f.info.x & KIND_MOVED) == 0u) {
 		let texel = vec2i(f.inner.xy + floor(p - f.rect.xy));
-		a = textureLoad(atlas, texel, 0).r;
+		a = glyph_contrast(f, textureLoad(atlas, texel, 0).r);
 	} else {
 		let uv = lp - f.rect.xy - vec2f(0.5);
 		let t0 = vec2i(floor(uv));
 		let fr = uv - floor(uv);
 		let origin = vec2i(f.inner.xy);
 		let size = vec2i(f.rect.zw);
-		let top = mix(mask_at(origin, size, t0), mask_at(origin, size, t0 + vec2i(1, 0)), fr.x);
-		let bottom = mix(mask_at(origin, size, t0 + vec2i(0, 1)), mask_at(origin, size, t0 + vec2i(1, 1)), fr.x);
+		let top = mix(glyph_contrast(f, mask_at(origin, size, t0)), glyph_contrast(f, mask_at(origin, size, t0 + vec2i(1, 0))), fr.x);
+		let bottom = mix(glyph_contrast(f, mask_at(origin, size, t0 + vec2i(0, 1))), glyph_contrast(f, mask_at(origin, size, t0 + vec2i(1, 1))), fr.x);
 		a = mix(top, bottom, fr.y);
 	}
 	return f.fill * a;
+}
+
+// Mask value `a` (a texel's: n/255) through the text contrast of the
+// glyph's color (stroke: raster.Text_Gamma, unless it is blurred), rounded
+// to 8 bits as raster.text_table holds it; 76/64 is raster.TEXT_GAMMA.
+fn glyph_contrast(f: Out, a: f32) -> f32 {
+	if ((f.info.y & GLYPH_CONTRAST) == 0u) {
+		return a;
+	}
+	let g = f.stroke;
+	let srca = a + (1.0 - a) * g.w * a;
+	let o = pow(g.y * srca + (1.0 - srca) * g.z, 64.0 / 76.0);
+	let dst = 1.0 - g.x;
+	return round(clamp((o - dst) / (g.x - dst), 0.0, 1.0) * 255.0) / 255.0;
 }
 
 // Mip level l of an image of `size` px (raster.mip_level): where its texels

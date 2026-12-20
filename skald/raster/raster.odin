@@ -6,6 +6,7 @@ package skald_raster
 import "core:image"
 import "core:image/png"
 import "core:math"
+import "core:sync"
 
 Rect :: struct {
 	x, y, w, h: f32,
@@ -336,16 +337,87 @@ solid_span :: proc(c: ^Canvas, r: Rect, radii: Radii, x0, y0, x1, y1: int) -> (s
 	return
 }
 
+// Text contrast and gamma, as Skia (and so Chromium on Linux) applies them
+// to a glyph mask before blending it: the coverage is raised by a contrast
+// that fades as the text gets lighter, then corrected for blending in a
+// space of gamma TEXT_GAMMA against a background guessed as the text's
+// luminance inverted; dark text on light comes out heavier than linear
+// blending would make it, light text on dark less thin. Skia's tables:
+// the text color's channels cut to 3 bits, its luminance (Rec. 709
+// weights, 8-bit) cut to 3 bits again (`text_level`), one table of 256 per
+// level (SkMaskGamma, SK_GAMMA_CONTRAST 0.2 and SK_GAMMA_EXPONENT 1.2 as
+// Skia stores them: 51/255 and 76/64). Blurred masks (text shadows) stay
+// linear, as Skia leaves filtered text. The shader applies the same
+// function (glyph_contrast) from `text_gamma`'s values.
+TEXT_CONTRAST :: f32(51) / 255
+TEXT_GAMMA :: f32(76) / 64
+
+// A level's luminance and what its table is made from: the text's
+// luminance (0..1) and its gamma-space value, the background's (1 - src),
+// and the contrast there.
+Text_Gamma :: struct {
+	src, lin_src, lin_dst, contrast: f32,
+}
+
+// A level (0..7) of 3 bits as 8 (Skia's sk_t_scale255<3>).
+@(private)
+level_255 :: #force_inline proc(l: int) -> int {
+	b := l << 5
+	return b | b >> 3 | b >> 6
+}
+
+// The table level of text in `color` (its alpha aside).
+text_level :: proc(color: [4]u8) -> int {
+	r, g, b := level_255(int(color.r) >> 5), level_255(int(color.g) >> 5), level_255(int(color.b) >> 5)
+	return ((r * 54 + g * 183 + b * 19) >> 8) >> 5
+}
+
+text_gamma :: proc(level: int) -> Text_Gamma {
+	src := f32(level_255(level)) / 255
+	lin_src, lin_dst := math.pow(src, TEXT_GAMMA), math.pow(1 - src, TEXT_GAMMA)
+	return {src, lin_src, lin_dst, TEXT_CONTRAST * lin_dst}
+}
+
+// Coverage `raw` (0..1) of text at level `g` as it blends (0..1, before
+// rounding to the table's 8 bits). No level is within 1/256 of half
+// luminance, where Skia's formula has a special case.
+text_coverage :: #force_inline proc(g: Text_Gamma, raw: f32) -> f32 {
+	srca := raw + (1 - raw) * g.contrast * raw
+	out := math.pow(g.lin_src * srca + (1 - srca) * g.lin_dst, 1 / TEXT_GAMMA)
+	dst := 1 - g.src
+	return (out - dst) / (g.src - dst)
+}
+
+@(private)
+text_tables: [8][256]u8
+@(private)
+text_tables_made: sync.Once
+
+// The table of `level`: the coverage each mask value blends with.
+text_table :: proc(level: int) -> ^[256]u8 {
+	sync.once_do(&text_tables_made, proc() {
+		for &t, l in text_tables {
+			g := text_gamma(l)
+			for &v, i in t do v = u8(clamp(math.round(255 * text_coverage(g, f32(i) / 255)), 0, 255))
+		}
+	})
+	return &text_tables[level]
+}
+
 // Composites an 8-bit alpha mask tinted with `color` at integer local
-// position (x, y); a transformed mask is sampled bilinearly.
-blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32) {
+// position (x, y), through the text contrast of `color` (text_table)
+// unless `linear` (a blurred mask); a transformed mask is sampled
+// bilinearly, after the contrast.
+blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, opacity: f32, linear := false) {
 	if c.singular do return
 	col := premultiply(color, opacity)
+	lut := text_table(text_level(color)) if !linear else nil
 	if c.moved {
 		x0, y0, x1, y1 := span(c, Rect{f32(x), f32(y), f32(w), f32(h)})
-		at :: proc(mask: []u8, w, h, mx, my: int) -> f32 {
+		at :: proc(mask: []u8, w, h, mx, my: int, lut: ^[256]u8) -> f32 {
 			if mx < 0 || my < 0 || mx >= w || my >= h do return 0
-			return f32(mask[my * w + mx])
+			v := mask[my * w + mx]
+			return f32(lut[v] if lut != nil else v)
 		}
 		for cy in y0 ..< y1 {
 			for cx in x0 ..< x1 {
@@ -354,8 +426,8 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 				ux, vy := math.floor(u), math.floor(v)
 				fx, fy := u - ux, v - vy
 				mx, my := int(ux), int(vy)
-				top := at(mask, w, h, mx, my) * (1 - fx) + at(mask, w, h, mx + 1, my) * fx
-				bottom := at(mask, w, h, mx, my + 1) * (1 - fx) + at(mask, w, h, mx + 1, my + 1) * fx
+				top := at(mask, w, h, mx, my, lut) * (1 - fx) + at(mask, w, h, mx + 1, my, lut) * fx
+				bottom := at(mask, w, h, mx, my + 1, lut) * (1 - fx) + at(mask, w, h, mx + 1, my + 1, lut) * fx
 				a := (top * (1 - fy) + bottom * fy) / 255
 				if a > 0 do blend(&c.pixels[cy * c.w + cx], col, a * clip_mask(c, f32(cx) + 0.5, f32(cy) + 0.5))
 			}
@@ -367,6 +439,7 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 		row := (y + my) * c.w
 		for mx in max(0, cx0 - x) ..< min(w, cx1 - x) {
 			a := mask[my * w + mx]
+			if lut != nil do a = lut[a]
 			if a == 0 do continue
 			blend(&c.pixels[row + x + mx], col, f32(a) / 255 * clip_mask(c, f32(x + mx) + 0.5, f32(y + my) + 0.5))
 		}

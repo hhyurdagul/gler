@@ -71,6 +71,8 @@ GPU_REPEATING :: u32(4) // gradient: a repeating one
 @(private)
 GPU_SPACE_SHIFT :: u32(3) // gradient: its raster.Gradient_Space from this bit
 @(private)
+GPU_GLYPH_CONTRAST :: u32(1) // glyph: through the text contrast in stroke (raster.Text_Gamma)
+@(private)
 GPU_SHADOW_INSET :: u32(1)
 @(private)
 GPU_POLYGON_EVENODD :: u32(1) // polygon: the even-odd rule; its edge count above
@@ -129,6 +131,7 @@ gpu_check_shader :: proc() {
 	want["REPEAT_Y"] = i64(GPU_REPEAT_Y)
 	want["REPEATING"] = i64(GPU_REPEATING)
 	want["SPACE_SHIFT"] = i64(GPU_SPACE_SHIFT)
+	want["GLYPH_CONTRAST"] = i64(GPU_GLYPH_CONTRAST)
 	want["SHADOW_INSET"] = i64(GPU_SHADOW_INSET)
 	want["POLYGON_EVENODD"] = i64(GPU_POLYGON_EVENODD)
 	want["POLYGON_COUNT_SHIFT"] = i64(GPU_POLYGON_COUNT_SHIFT)
@@ -275,7 +278,7 @@ Gpu_Instance :: struct {
 	inner:       [4]f32, // box: inner (padding) edge; glyph: atlas x, y
 	inner_radii: [4]u32, // box: inner radii; image, gradient, shadow: a rect's bits; kind 10 (mix): the window px of the corner of the texture read (x, y)
 	fill:        [4]f32, // premultiplied; glyph: text color; gradient: opacity (x)
-	stroke:      [4]f32, // premultiplied border color; kind 7: side styles (base 16), opacity
+	stroke:      [4]f32, // premultiplied border color; kind 7: side styles (base 16), opacity; glyph: its raster.Text_Gamma
 	params:      [4]u32, // kind 7: side colors (RGBA8); gradient: its stops in the data, their count, the first one's position and their span (bits); shadow: box radii
 	kind:        u32,
 	has_border:  u32,
@@ -1123,11 +1126,15 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				slot = pos
 				append(uploads, Atlas_Upload{pos.x, pos.y, d.w, d.h, d.alpha})
 			}
+			g: raster.Text_Gamma
+			if !d.blurred do g = raster.text_gamma(raster.text_level(d.color))
 			append(out, Gpu_Instance {
 				rect = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)},
 				inner = {f32(slot.x), f32(slot.y), 0, 0},
 				fill = raster.premultiply(d.color, d.opacity),
+				stroke = {g.src, g.lin_src, g.lin_dst, g.contrast},
 				kind = GPU_KIND_GLYPH,
+				has_border = 0 if d.blurred else GPU_GLYPH_CONTRAST,
 			})
 		case Draw_Image:
 			img := d.image

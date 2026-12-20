@@ -30,6 +30,7 @@ Draw_Glyph :: struct {
 	alpha:   []u8, // owned by the glyph cache; stable while the UI lives
 	color:   Color,
 	opacity: f32,
+	blurred: bool, // a text shadow's blurred mask: blended linearly, without the text contrast (raster.text_table)
 }
 
 // Clips the commands after it until the next Draw_Clip: to `rect` (window
@@ -204,7 +205,7 @@ raster_draw :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd) {
 				opacity = d.opacity,
 			})
 		case Draw_Glyph:
-			raster.blend_mask(canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity)
+			raster.blend_mask(canvas, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity, d.blurred)
 		case Draw_Image:
 			raster.draw_image(canvas, d.image, raster.Rect{d.dest.x, d.dest.y, d.dest.w, d.dest.h}, raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, d.radii, d.opacity, d.repeat, raster.Rect(d.src))
 		case Draw_Gradient:

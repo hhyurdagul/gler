@@ -270,7 +270,7 @@ paint_glyph_tiles :: proc(ui: ^UI, face_index: int, verts: []stbtt.vertex, g: i3
 				}
 				mask = ui.fonts.solid
 			}
-			append(out, Draw_Glyph{x = pen.x + tile.x0, y = pen.y + tile.y0, w = tile.w, h = tile.h, alpha = mask, color = color, opacity = opacity})
+			append(out, Draw_Glyph{x = pen.x + tile.x0, y = pen.y + tile.y0, w = tile.w, h = tile.h, alpha = mask, color = color, opacity = opacity, blurred = key.blur > 0})
 		}
 	}
 }

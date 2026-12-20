@@ -555,7 +555,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				continue
 			case .Mask:
 				if f32(m.x + m.w) < vis[0] || f32(m.x) > vis[1] do continue
-				append(out, Draw_Glyph{x = m.x, y = i32(raster.px_round(baseline - g.offset.y * font_scale)) + m.y0, w = m.w, h = m.h, alpha = m.alpha, color = color, opacity = opacity})
+				append(out, Draw_Glyph{x = m.x, y = i32(raster.px_round(baseline - g.offset.y * font_scale)) + m.y0, w = m.w, h = m.h, alpha = m.alpha, color = color, opacity = opacity, blurred = glyph_blur_step(blur) > 0})
 				continue
 			case .Other: // drawn the long way below
 			}
@@ -641,6 +641,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				alpha = glyph.alpha,
 				color = color,
 				opacity = opacity,
+				blurred = glyph_blur_step(blur) > 0,
 			})
 			kept = Line_Mask{alpha = glyph.alpha, x = gx + glyph.x0, y0 = glyph.y0, w = glyph.w, h = glyph.h, sub = sub, kind = .Mask}
 		} else if verts := huge_glyph_outline(gf, i32(g.id), gf.em_scale * size, run.slant); len(verts) > 0 {

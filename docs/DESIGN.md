@@ -1675,6 +1675,25 @@ freed nothing since (`atlas_epoch`); horizontal text only. Before a trim
 the masks count as drawn when their line last was (`line_masks_mark`), as
 the lookups would have marked them.
 
+Glyph masks are linear coverage; they blend through Skia's text contrast
+and gamma, as Chromium on Linux draws text (`raster.text_table`, the
+shader's `glyph_contrast`): of the ways to keep small text from looking
+thin, this one, a per-luminance correction of the mask, is what browsers
+apply, and blending in linear light (thin dark text, heavy light text) or
+FreeType's stem darkening (CFF outlines only, off in Chromium) would not
+look like them. The text color's channels are cut to 3 bits and its
+luminance to 3 bits again (8 levels); each level has a table of 256 that
+raises coverage by a contrast fading with the luminance (0.2 for black,
+0 for white) and corrects it for blending in a gamma-1.1875 space against
+a background guessed as the inverse luminance (Skia's SkMaskGamma with
+SK_GAMMA_CONTRAST 0.2 and SK_GAMMA_EXPONENT 1.2, as Skia stores them:
+51/255 and 76/64; measured against Chromium 158's text in five colors, a
+mean difference under 0.4/255 per pixel). Blurred masks (text shadows)
+blend linearly, as Skia leaves filtered text. On the same Inter text at
+9 to 16px, light text on dark had 3 to 12% less ink than Chromium's and
+dark on light about the same; both are now within 5% of Chromium, by the
+same amount per size (the rasterizers differ: FreeType hints).
+
 Paint produces a draw list in physical pixels (`Draw_Rect` with
 per-corner elliptical radii (`raster.Radii`: x, y per corner), a fill, and
 per-side border widths, colors and line styles; `Draw_Glyph` alpha masks; `Draw_Clip`
