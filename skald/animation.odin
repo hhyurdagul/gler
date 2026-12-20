@@ -94,6 +94,8 @@ Running_Animation :: struct {
 	paused_at:    i64,    // clock ms it was paused, -1 while running
 	paused_total: i64,
 	settled:      bool, // paused or past its end: no frames needed
+	ended:        bool, // its Animation_End was raised (rearmed when it runs again)
+	iteration:    int,  // the iteration its last Animation_Iteration told of (0: the first)
 }
 
 // --- Lists ---
@@ -503,6 +505,19 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		count := list_at(anim_counts(ui, s.animation_count), slot)
 		if duration <= 0 && count == INFINITE do count = 1 // an endless zero-length animation is over at once, at its end state
 		progress, active, ended := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
+		// The app hears of each iteration after the first, and of the end.
+		if !paused && !ended && elapsed >= i64(delay) && duration > 0 {
+			if iter := int((f64(elapsed) - f64(delay)) / f64(duration)); iter > a.iteration {
+				a.iteration = iter
+				append(&ui.events, Event{kind = .Animation_Iteration, node = a.node, text = a.name, index = iter})
+			}
+		}
+		if ended && !a.ended && !paused {
+			a.ended = true
+			append(&ui.events, Event{kind = .Animation_End, node = a.node, text = a.name})
+		} else if !ended {
+			a.ended = false
+		}
 		settled := paused || ended
 		if settled != a.settled {
 			a.settled = settled
@@ -545,6 +560,7 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 					ka.ops, kb.ops = ops, ops
 				}
 			}
+			if oka && okb && ka != kb do pad_lists(p, &va, &ka, &vb, &kb)
 			if oka && okb && ka == kb {
 				copy_prop(ui, s, &sa, p) // shapes (shadow counts, insets) come along
 				anim_set(ui, s, p, va + (vb - va) * eased, ka)

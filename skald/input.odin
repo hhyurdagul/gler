@@ -18,6 +18,8 @@ Event_Kind :: enum u8 {
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
+	Animation_Iteration, // a CSS animation of `node` (`text`: its @keyframes name) began another iteration after the first, `index` (1 for the second); one event per update, with the latest, when several passed at once
+	Animation_End, // a CSS animation of `node` (`text`: its @keyframes name) ran through its last iteration: not for an endless one, a paused one, one that was removed or hidden (`display: none`), and not again while it stays ended
 }
 
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
@@ -64,12 +66,12 @@ Event :: struct {
 	action: Action, // Action events
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
 	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click: the modifiers held
-	index:  int,    // Fill events: the row's index
+	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop: the window point (logical px)
 	files:  []Dropped_File, // Drop: the files dropped
-	text:   string,         // Drop: the text dropped ("" for files)
+	text:   string,         // Drop: the text dropped ("" for files); Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
 	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)
 }
 

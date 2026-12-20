@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -400,4 +401,50 @@ long_running_animation_keeps_its_phase :: proc(t: ^testing.T) {
 	sk.step_clock(ui, 1000)
 	sk.update(ui)
 	testing.expectf(t, abs(sk.computed_style(ui, sk.find(ui, "a")).opacity - 0.7) < 0.002, "alternate, odd iteration: %v", sk.computed_style(ui, sk.find(ui, "a")).opacity)
+}
+
+// Animation_Iteration and Animation_End events (`text`: the keyframes' name):
+// one per iteration after the first, one at the end of a finite run; none
+// for an endless one's end, a paused animation, or one that was cut short.
+@(test)
+animation_events_report_iterations_and_the_end :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes slide { from { margin-left: 0px } to { margin-left: 10px } }
+.a { height: 10px; width: 10px; animation: slide 100ms linear 50ms 3 }
+.inf { animation-iteration-count: infinite }
+.p { animation-play-state: paused }
+.gone { display: none }
+`)
+	defer sk.destroy(ui)
+	ids := []string{"a", "inf", "p", "gone"}
+	kids := make([]sk.Desc, len(ids), context.temp_allocator)
+	for id, k in ids do kids[k] = sk.col(id = id, class = "a" if id == "a" else fmt.tprintf("a %s", id))
+	sk.mount(ui, sk.col(children = kids))
+	sk.update(ui)
+	clear(&ui.events)
+	log: [4][dynamic]string
+	for &l in log do l = make([dynamic]string, context.temp_allocator)
+	step :: proc(ui: ^sk.UI, ms: i64, log: ^[4][dynamic]string) {
+		sk.step_clock(ui, ms)
+		sk.update(ui)
+		for ev in sk.poll(ui) {
+			for id, k in ([]string{"a", "inf", "p", "gone"}) do if sk.find(ui, id) == ev.node {
+				#partial switch ev.kind {
+				case .Animation_Iteration: append(&log[k], fmt.tprintf("iteration %d %s", ev.index, ev.text))
+				case .Animation_End:       append(&log[k], fmt.tprintf("end %s", ev.text))
+				}
+			}
+		}
+		clear(&ui.events)
+	}
+	step(ui, 40, &log) // inside the delay
+	step(ui, 10, &log) // 50: the first iteration begins: no event
+	step(ui, 100, &log) // 150: the second
+	step(ui, 100, &log) // 250: the third
+	step(ui, 100, &log) // 350: over (50 + 3 * 100)
+	step(ui, 500, &log) // 850: the endless one is at its eighth, the finished one silent
+	testing.expect_value(t, strings.join(log[0][:], "|", context.temp_allocator), "iteration 1 slide|iteration 2 slide|end slide")
+	testing.expect_value(t, strings.join(log[1][:], "|", context.temp_allocator), "iteration 1 slide|iteration 2 slide|iteration 3 slide|iteration 8 slide")
+	testing.expect_value(t, len(log[2]), 0)
+	testing.expect_value(t, len(log[3]), 0)
 }
