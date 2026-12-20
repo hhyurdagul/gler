@@ -64,9 +64,11 @@ foreign skald_js {
 	// the mirror DOM or the IME textarea (or nothing, while Skald is what the
 	// user last engaged), not the hosting page's own input.
 	skald_key_ours :: proc() -> bool ---
-	// The id of the canvas the window opens on (see window_open); the page
-	// must have it.
-	skald_canvas :: proc(id: string) ---
+	// Opens the window on the canvas with this id, or the one the page chose
+	// for this app (a page with several): the page must have it. Writes the
+	// id of the canvas in use into `out` and returns its length (see
+	// window_open).
+	skald_canvas :: proc(id: string, out: []byte) -> i32 ---
 	// Whether the page runs on a Mac (Option and Command are its modifiers).
 	skald_is_mac :: proc() -> bool ---
 	// Something changed that the screen must show, or that needs the app's
@@ -159,12 +161,13 @@ web_webgpu: Window_Backend
 @(private)
 window_open :: proc(ui: ^UI) -> string {
 	w := &ui.window
+	name: [128]byte
 	w.os.canvas = ui.config.canvas if ui.config.canvas != "" else "skald"
 	w.open = true
 	w.scale = 1
 	w.os.mac = skald_is_mac()
 	ui.config.titlebar = .None // the browser frames the page
-	skald_canvas(w.os.canvas)
+	w.os.canvas = strings.clone(string(name[:skald_canvas(w.os.canvas, name[:])]), ui.allocator) // the page's choice
 
 	// Every listener is removed again by window_close (same procedures,
 	// same `ui`), so none outlives the UI it holds. Pointer input (mouse,
@@ -352,6 +355,7 @@ window_close :: proc(ui: ^UI) {
 	delete(w.os.cursor_urls)
 	web_drop_reset(ui)
 	delete(w.os.drop_files)
+	delete(w.os.canvas, ui.allocator)
 	w^ = {}
 }
 

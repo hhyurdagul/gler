@@ -10,6 +10,11 @@
 // `options.gpu` false) on the CPU (web.odin, Window_Backend). Frames run only
 // when something changed (`wake`): an idle page does nothing.
 //
+// `options.canvas` (an element or an id) is the canvas to draw on instead of the
+// one the app names (several apps can run in one page, each in its canvas: the
+// ids of what each adds to the page do not clash, and destroying one leaves
+// the others running). `window.skald` is the latest controller still running.
+//
 // Resolves, once the app has started, to its controller (also
 // `window.skald`): `{ run(command), destroy(), frames, gpu(lose), audio() }`.
 // `destroy()` ends the app (its `on_quit` runs, the window closes, the WebGPU
@@ -28,6 +33,15 @@ async function runSkald(wasm, options = {}) {
 	const signal = abort.signal;
 	let destroyed = false;
 	let controller = null; // what the page gets (window.skald)
+	// Apps may run side by side in one page, each in its own canvas
+	// (`options.canvas`): everything of this one that has an id (its mirror,
+	// the options in it, its announcer) gets one made from `scope`, which no
+	// other app's has, and its style sheet names only those. `runSkald.live`
+	// has the controllers of the apps running.
+	runSkald.started = (runSkald.started ?? 0) + 1;
+	runSkald.live ??= [];
+	const scope = `skald-a11y-${runSkald.started}`;
+	const first = runSkald.live.length === 0; // see `engaged`
 	// The module downloads (and compiles, as it arrives) while the browser
 	// looks for a WebGPU adapter, which can take a while (a GPU process to
 	// start; SwiftShader's takes 300 ms), and while the app starts: the module
@@ -106,10 +120,11 @@ async function runSkald(wasm, options = {}) {
 	let canvas = null; // the app's canvas (skald_canvas)
 	let exports = null; // the module's exports, once it has loaded
 	const mirror = document.createElement("div");
-	mirror.id = "skald-a11y";
+	mirror.id = scope;
+	mirror.dataset.skaldA11y = "";
 	const sheet = document.createElement("style");
-	sheet.textContent = "#skald-a11y { position: fixed; transform-origin: 0 0; opacity: 0; pointer-events: none; }\n"
-		+ "#skald-a11y * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }";
+	sheet.textContent = `#${scope} { position: fixed; transform-origin: 0 0; opacity: 0; pointer-events: none; }\n`
+		+ `#${scope} * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }`;
 	document.head.appendChild(sheet);
 	mirror.appendChild(ime);
 	// ARIA roles by Skald's Role (a11y.odin, same order).
@@ -162,9 +177,11 @@ async function runSkald(wasm, options = {}) {
 	// would lose Backspace, Tab, arrows and paste there. Input is Skald's
 	// when it targets the canvas, the mirror DOM (with the IME textarea) or,
 	// with focus nowhere (the target is <body>), while Skald is the last
-	// thing the user engaged: true at load, false once focus or a press went
-	// to something else on the page, true again when it comes back.
-	let engaged = true;
+	// thing the user engaged: true at load (for the first of several apps in
+	// the page: the others wait for a press or focus on theirs, or a key
+	// would go to all of them), false once focus or a press went to something
+	// else on the page, true again when it comes back.
+	let engaged = first;
 	const inside = (t) => t === canvas || (t instanceof Node && mirror.contains(t));
 	const ours = (t) => inside(t) || ((t === document.body || t === document.documentElement) && engaged);
 	// A press on the canvas is Skald's, so DOM focus must follow: the canvas's
@@ -426,9 +443,10 @@ async function runSkald(wasm, options = {}) {
 		return region;
 	});
 	const announcer = document.createElement("div");
-	announcer.id = "skald-a11y-announcer";
+	announcer.id = `${scope}-announcer`;
+	announcer.dataset.skaldAnnouncer = "";
 	announcer.append(...announcers.filter(Boolean));
-	sheet.textContent += "\n#skald-a11y-announcer { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }";
+	sheet.textContent += `\n#${scope}-announcer { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }`;
 	function announce(live, text) {
 		const region = announcers[live];
 		if (!region) return;
@@ -554,10 +572,10 @@ async function runSkald(wasm, options = {}) {
 		if (e.states & EXPANDED) for (const c of e.el.children) if (c.skald?.role === LIST_BOX) box = c;
 		let current = null;
 		if (box) {
-			box.id = `skald-a11y-${box.skald.i}`;
+			box.id = `${scope}-${box.skald.i}`;
 			for (const c of box.children) {
 				if (c.skald?.role !== OPTION) continue;
-				c.id = `skald-a11y-${c.skald.i}`;
+				c.id = `${scope}-${c.skald.i}`;
 				if (c.skald.states & SELECTED) current = c;
 			}
 		}
@@ -854,13 +872,22 @@ async function runSkald(wasm, options = {}) {
 				if (engaged && document.activeElement !== ime) ime.focus({ preventScroll: true });
 			},
 			skald_a11y: apply,
-			// The app opens its window on the canvas with this id: the mirror
-			// goes after it, pointer input is taken from it, and it is watched
-			// for CSS size changes (below). A page without it fails the load.
-			skald_canvas: (ptr, len) => {
+			// The app opens its window on the canvas with this id, or on
+			// `options.canvas` (an element or an id) when the page chose one:
+			// the mirror goes after it, pointer input is taken from it, and
+			// it is watched for CSS size changes (below). A page without it
+			// fails the load. The canvas's id (made when it has none) is
+			// written at `out` (`cap` bytes at most) and its length returned:
+			// the module addresses its canvas by id.
+			skald_canvas: (ptr, len, out, cap) => {
 				const id = mem.loadString(ptr, len);
-				canvas = document.getElementById(id);
-				if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`skald: the page has no <canvas id="${id}">`);
+				const want = options.canvas ?? id;
+				canvas = typeof want === "string" ? document.getElementById(want) : want;
+				if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`skald: the page has no <canvas id="${typeof want === "string" ? want : id}">`);
+				if (!canvas.id) canvas.id = `${scope}-canvas`;
+				const name = encoder.encode(canvas.id);
+				if (name.length > cap) throw new Error(`skald: the canvas's id is longer than ${cap} bytes`);
+				new Uint8Array(memory.buffer, out, name.length).set(name);
 				canvas.after(mirror);
 				mirror.after(announcer);
 				place();
@@ -870,6 +897,7 @@ async function runSkald(wasm, options = {}) {
 					exports?.skald_resized();
 				});
 				resized.observe(canvas);
+				return name.length;
 			},
 			skald_key_ours: () => keyOurs,
 			skald_is_mac: () => mac,
@@ -945,6 +973,7 @@ async function runSkald(wasm, options = {}) {
 		destroy,
 	};
 	window.skald = controller;
+	runSkald.live.push(controller);
 
 	// Ends the app and takes everything the script added off the page (the
 	// header has the list). A second call does nothing; one after the app
@@ -976,7 +1005,13 @@ async function runSkald(wasm, options = {}) {
 			for (const name of ["touch-action", "cursor", "min-width", "min-height"]) canvas.style.removeProperty(name);
 			canvas.replaceWith(canvas.cloneNode(false));
 		}
-		if (window.skald === controller) delete window.skald;
+		const at = runSkald.live.indexOf(controller);
+		if (at >= 0) runSkald.live.splice(at, 1);
+		// window.skald is the latest of the apps still running.
+		if (window.skald === controller) {
+			if (runSkald.live.length) window.skald = runSkald.live.at(-1);
+			else delete window.skald;
+		}
 	}
 
 	// The system clipboard reaches the page through paste events (what the

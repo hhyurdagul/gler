@@ -174,7 +174,7 @@ lags behind the UI. Differences from the socket:
   `make web-smoke` does).
 
 The page also keeps a mirror of the app for screen readers over the canvas
-(`#skald-a11y`, `docs/DESIGN.md` "Web"), so a client can read the UI as
+(`[data-skald-a11y]`, `docs/DESIGN.md` "Web"), so a client can read the UI as
 assistive technology does, through the browser's accessibility tree (CDP
 `Accessibility.getFullAXTree`), and act on it as a screen reader would (a
 `click` event on an element activates its node). It is up to date when a

@@ -39,7 +39,10 @@ asked for, the WebGPU device was destroyed and its context unconfigured,
 and no error or console error came); the page's copy and cut events
 (`clipboard`: the widgets app's field gives its selection to the event's
 clipboardData, the cut removes it, and Ctrl+C itself is left to the browser);
-and the music example's Web Audio output (`audio`: no audio context before
+two apps in one page at once (`pair`: counter and todo, each in its
+canvas: their mirrors and ids do not clash, commands, real presses and keys
+reach only their own, and destroying one leaves the other working, and a
+new app starts in the canvas it left); and the music example's Web Audio output (`audio`: no audio context before
 the page's first gesture; after a real press, a running context whose
 callbacks render the synthesized track, not silence; a pause stops it and
 a play starts it again).
@@ -256,10 +259,10 @@ def main():
                 failed += bool(problem)
         finally:
             os.remove(os.path.join(web, probe))
-        for name, test, query in (('lifecycle', run_lifecycle, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
+        for name, test, query in (('lifecycle', run_lifecycle, ''), ('pair', run_pair, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
             probe = f'probe-{name}.html'
             with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
-                f.write(manual_page(index) if name == 'lifecycle' else index.replace('</body>', READY))
+                f.write(manual_page(index, TWO_CANVASES if name == 'pair' else '') if name in ('lifecycle', 'pair') else index.replace('</body>', READY))
             try:
                 problem = test(chromium, profile, f'http://127.0.0.1:{port}/{probe}{query}')
             finally:
@@ -268,18 +271,18 @@ def main():
             failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 7} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 8} runs failed')
 
 
 # What the mirror DOM says of the structure an app gave its tree: the
 # heading with its level, the landmark, the live regions (a status that is
 # a node of the app, the two the page keeps for `announce`).
 MIRROR_QUERY = '''(() => {
-	const m = document.querySelector("#skald-a11y");
+	const m = document.querySelector("[data-skald-a11y]");
 	const text = (e) => e && e.textContent;
 	const heading = [...m.querySelectorAll("[role=heading]")].map((e) => ({ text: text(e), level: e.getAttribute("aria-level") }));
 	const status = [...m.querySelectorAll("[role=status]")].map((e) => ({ text: text(e), live: e.getAttribute("aria-live") }));
-	const a = document.querySelector("#skald-a11y-announcer");
+	const a = document.querySelector("[data-skald-announcer]");
 	const said = (role) => text(a.querySelector(`[role=${role}]`));
 	return { headings: heading, main: m.querySelectorAll("[role=main]").length, status,
 		polite: said("status"), assertive: said("alert"),
@@ -393,10 +396,17 @@ if (window.GPUDevice) {
 </script>'''
 
 
-def manual_page(index):
+# A second canvas beside the first (`pair`).
+TWO_CANVASES = '''<style>#skald, #second { display: block; position: fixed; top: 0; width: 50vw; height: 100vh }
+#skald { left: 0 } #second { left: 50vw }</style><canvas id="second"></canvas>'''
+
+
+def manual_page(index, canvases=''):
     """index.html without its own start: the test starts and destroys."""
     assert START in index, 'index.html no longer starts the app as web_smoke expects'
-    return index.replace('<script src="odin.js">', SPY + '<script src="odin.js">', 1).replace(START, 'Promise.resolve()', 1)
+    assert '<canvas id="skald"></canvas>' in index
+    return index.replace('<canvas id="skald"></canvas>', '<canvas id="skald"></canvas>' + canvases, 1).replace(
+        '<script src="odin.js">', SPY + '<script src="odin.js">', 1).replace(START, 'Promise.resolve()', 1)
 
 
 def run_lifecycle(chromium, profile, url):
@@ -453,7 +463,7 @@ def run_lifecycle(chromium, profile, url):
             clicked = evaluate('window.skald.run("click #inc") && window.skald.run("tree").tree')
             if '#count "1"' not in (clicked or ''):
                 return f'start {n}: a click on #inc did not make #count "1" (a fresh app): {clicked}'
-            if evaluate('document.querySelectorAll("#skald-a11y").length') != 1:
+            if evaluate('document.querySelectorAll("[data-skald-a11y]").length') != 1:
                 return f'start {n}: the page has no accessibility mirror'
             destroyed_before, unconfigured_before = evaluate('window.__destroyed'), evaluate('window.__unconfigured')
             evaluate('window.__c.destroy()')
@@ -474,6 +484,113 @@ def run_lifecycle(chromium, profile, url):
             got = evaluate(f'window.{key}')
             if got:
                 return f'{key[2:]}: {got}'
+        return ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_pair(chromium, profile, url):
+    """Two apps in one page at once, each in its canvas (`canvas` option):
+    the counter and the todo app. Their mirrors and ids must not clash, each
+    takes its own input (commands, real presses, real keys), and destroying
+    one leaves the other working. Returns what went wrong, "" when nothing
+    did."""
+    page = Page(chromium, profile, url)
+    try:
+        evaluate = page.evaluate
+        for _ in range(100):
+            if evaluate('typeof runSkald') == 'function':
+                break
+            time.sleep(0.1)
+        start = lambda name, app, canvas: evaluate(
+            f'(async () => {{ window.{name} = await runSkald("{app}.wasm", {{ gpu: false{canvas} }}); '
+            f'for (let i = 0; i < 400 && window.{name}.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); return "ok"; }})()')
+        if start('a', 'counter', '') != 'ok' or start('b', 'todo', ', canvas: "second"') != 'ok':
+            return 'an app did not start: ' + str(evaluate('window.__errors'))
+        sleep = time.sleep
+
+        def sound(how):
+            got = evaluate('(() => { const ids = [...document.querySelectorAll("[id]")].map((e) => e.id); '
+                           'return { dup: ids.filter((id, i) => ids.indexOf(id) !== i), mirrors: document.querySelectorAll("[data-skald-a11y]").length, '
+                           'announcers: document.querySelectorAll("[data-skald-announcer]").length, '
+                           'after: [...document.querySelectorAll("canvas")].map((c) => c.nextElementSibling && c.nextElementSibling.hasAttribute("data-skald-a11y")) }; })()')
+            return got
+
+        got = sound('both')
+        if got['dup'] or got['mirrors'] != 2 or got['announcers'] != 2 or got['after'] != [True, True]:
+            return f'two apps in one page: {got}'
+        if evaluate('window.skald === window.b') is not True:
+            return 'window.skald is not the latest app'
+        # Each has its own tree, and commands reach only its own app.
+        tree = lambda name: evaluate(f'window.{name}.run("tree").tree') or ''
+        if '#inc' not in tree('a') or '#entry' in tree('a') or '#entry' not in tree('b') or '#inc' in tree('b'):
+            return 'the apps do not have their own trees'
+        evaluate('window.a.run("click #inc")')
+        if '#count "1"' not in tree('a'):
+            return 'a command on the counter did not reach it'
+
+        def rect(name, key):
+            at = re.search(re.escape(key) + r'\b[^\n\[]*\[(\d+),(\d+) (\d+)x(\d+)\]', tree(name))
+            return tuple(map(int, at.groups())) if at else None
+
+        # Real presses: the counter's button in the left canvas, then the
+        # todo field in the right one (50vw = 512 px of the 1024 px window),
+        # whose keys must go to it and not to the counter.
+        x, y, w, h = rect('a', '#inc')
+        page.click(x + w / 2, y + h / 2)
+        sleep(0.3)
+        if '#count "2"' not in tree('a'):
+            return 'a real press on the counter did not reach it: ' + str(tree('a'))
+        x, y, w, h = rect('b', '#entry')
+        page.click(512 + x + w / 2, y + h / 2)
+        sleep(0.2)
+        page.type_keys('Zed')
+        sleep(0.3)
+        value = re.search(r'#entry "((?:[^"\\]|\\.)*)"', tree('b'))
+        if not value or value.group(1) != 'Zed':
+            return f'keys typed into the todo field: {value and value.group(1)!r}'
+        if '#count "2"' not in tree('a'):
+            return 'keys typed into the todo app reached the counter'
+        # Destroying the counter leaves the todo app working, with its mirror.
+        evaluate('window.a.destroy()')
+        sleep(0.3)
+        got = sound('after')
+        if got['dup'] or got['mirrors'] != 1 or got['announcers'] != 1:
+            return f'after destroying one app: {got}'
+        threw = evaluate('(() => { try { window.a.run("tree"); return "ran"; } catch (e) { return e.message; } })()')
+        if threw != 'skald: no app is running':
+            return f'the destroyed app answered: {threw}'
+        evaluate('window.b.run("fill #entry Milk")')
+        evaluate('window.b.run("key enter")')
+        sleep(0.3)
+        if 'Milk' not in tree('b'):
+            return 'the todo app stopped working after the counter was destroyed: ' + tree('b')[:300]
+        x, y, w, h = rect('b', '#entry')
+        page.click(512 + x + w / 2, y + h / 2)
+        page.type_keys('Q')
+        sleep(0.3)
+        if '"Q"' not in tree('b'):
+            return 'a real press and key on the todo app after the counter was destroyed: ' + tree('b')[:300]
+        # The counter's canvas takes an app again; the latest controller is window.skald.
+        if start('c', 'counter', '') != 'ok' or evaluate('window.skald === window.c') is not True:
+            return 'a new app did not start in the canvas the destroyed one left'
+        evaluate('window.c.run("click #inc")')
+        if '#count "1"' not in tree('c'):
+            return 'the restarted counter did not count from 1'
+        evaluate('window.c.destroy()')
+        if evaluate('window.skald === window.b') is not True:
+            return 'window.skald is not the app still running after the latest was destroyed'
+        evaluate('window.b.destroy()')
+        sleep(0.3)
+        got = sound('end')
+        if got['mirrors'] or got['announcers'] or evaluate('window.skald instanceof HTMLElement ? false : "skald" in window'):
+            return f'after destroying every app: {got}'
+        for key in ('__errors', '__console'):
+            found = evaluate(f'window.{key}')
+            if found:
+                return f'{key[2:]}: {found}'
         return ''
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'
@@ -652,7 +769,7 @@ def run_host(chromium, profile, url):
             return 'ArrowLeft in the field was left to the browser'
         # The open dropdown's combo box controls a list box; the option the
         # keyboard is on is its active descendant; Escape takes both away.
-        popup = '(() => { const c = document.querySelector("#skald-a11y [role=combobox]"); if (!c) return {error: "no combobox"}; ' \
+        popup = '(() => { const c = document.querySelector("[data-skald-a11y] [role=combobox]"); if (!c) return {error: "no combobox"}; ' \
                 'const box = c.getAttribute("aria-controls") && document.getElementById(c.getAttribute("aria-controls")); ' \
                 'const act = c.getAttribute("aria-activedescendant"); const opt = act && document.getElementById(act); ' \
                 'return {box: box ? box.getAttribute("role") : null, act, opt: opt ? opt.getAttribute("role") : null, selected: opt ? opt.getAttribute("aria-selected") : null}; })()'
@@ -821,7 +938,7 @@ def run_dialog(chromium, profile, url):
         # items (Size opens a submenu); a real ArrowDown puts DOM focus on an
         # item; Escape closes it.
         press_on('#more')
-        menu = page.evaluate('(() => { const m = document.querySelector("#skald-a11y [role=menu]"); if (!m) return null; '
+        menu = page.evaluate('(() => { const m = document.querySelector("[data-skald-a11y] [role=menu]"); if (!m) return null; '
                              'const items = [...m.querySelectorAll("[role=menuitem]")]; '
                              'return {items: items.length, submenus: items.filter(e => e.getAttribute("aria-haspopup") === "menu").length}; })()')
         if not menu or menu.get('items') != 4 or menu.get('submenus') != 1:

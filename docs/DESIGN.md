@@ -2081,6 +2081,18 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   box on screen (a CSS transform on the canvas scales them), and a window
   that loses focus (or the browser cancelling the pointer) with the button
   down releases it where the pointer was.
+- Several apps can run in one page at once (`runSkald(wasm, {canvas})` names
+  the canvas an app draws on, an element or an id, instead of the one it
+  names itself; `skald_canvas` hands the id in use back to the module, which
+  addresses its canvas by id). Everything an app adds to the page that has an
+  id (mirror, the options in it, announcer) takes it from a number of its
+  own, each has its own listeners, IME textarea and clipboard events, and
+  `destroy()` of one leaves the others running. A key or paste that targets
+  `<body>` goes to the app the user last engaged; at load, only the first
+  app of a page counts as engaged, the others wait for a press or focus on
+  theirs. `window.skald` is the latest app still running; use the
+  controllers `runSkald` resolved to for the others (`make web-smoke`:
+  counter and todo side by side).
 - `runSkald` resolves to a controller (also `window.skald`): `{ run, destroy,
   frames, gpu, audio }`. `destroy()` ends the app as `quit` does (`skald_shutdown`:
   `on_quit`, then the UI is destroyed: its window's listeners, the IME
@@ -2153,7 +2165,9 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   outside an event still write through `navigator.clipboard`, which needs
   a secure context and the page's permission, and fails silently without.
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
-  `skald.js` keeps over the canvas (`#skald-a11y`). After each frame, input
+  `skald.js` keeps over the canvas (the element with a `data-skald-a11y`
+  attribute; its id, like the options' in it, the announcer's and the style sheet's selectors,
+  is made from a number per app, so apps in one page do not clash). After each frame, input
   event and `skald.run` command that recomputed the UI, the tree is diffed
   against the one last published and the changes go to the page as one
   binary batch (`skald_a11y`: removals, then whole records of the new and
@@ -2172,7 +2186,7 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   element (labels, headings, statuses: a browser announces a live region's
   changes). `announce` puts its message, as a new element, in one of two
   live regions (`role=status`, `role=alert`) the page keeps beside the
-  mirror (`#skald-a11y-announcer`, outside it so that an inert subtree
+  mirror (`data-skald-announcer`, outside it so that an inert subtree
   cannot silence it), which clear after ten seconds; it travels in the
   same batch (record 3). An open dropdown's popup is a
   `listbox` of `option`s: its combo box has `aria-controls` on it and
