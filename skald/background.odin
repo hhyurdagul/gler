@@ -15,9 +15,14 @@ import raster "raster"
 // other lists cycle; the first layer paints on top; the background color
 // paints under all of them, clipped like the last layer. Lengths keep their
 // units until paint (they depend on the box). A url() names an image given
-// to `add_image`, else a file (image.odin). Gradients interpolate in
-// premultiplied sRGB; color hints are approximated with extra stops, which
-// CSS allows. Positions and sizes transition (transition_lists.odin); the rest change at once.
+// to `add_image`, else a file (image.odin). Gradients interpolate in the
+// color space their `in <space> [<method> hue]` names (CSS Images 4: every
+// space color-mix() takes), else in Oklab when a stop is not a legacy sRGB
+// color (lab(), oklch(), color(), color-mix(), a relative color), else in
+// sRGB; premultiplied, a powerless hue (a gray's, transparent's) taking the
+// other stop's, as color-mix() mixes. Color hints are approximated with
+// extra stops, which CSS allows. Positions and sizes transition
+// (transition_lists.odin); the rest change at once.
 
 @(private)
 MAX_BG_LAYERS :: 8
@@ -33,6 +38,14 @@ Bg_Image_Kind :: enum u8 {
 	Linear,
 	Radial,
 	Conic,
+}
+
+// How a gradient in a polar space interpolates hues (CSS Color 4 §12.4).
+Hue_Method :: enum u8 {
+	Shorter,
+	Longer,
+	Increasing,
+	Decreasing,
 }
 
 Radial_Extent :: enum u8 {
@@ -70,6 +83,8 @@ Bg_Image :: struct {
 	radii:     [2]Length, // explicit radial size (a circle uses [0])
 	at:        [2]Bg_Offset,
 	stops:     []Gradient_Stop,
+	space:     raster.Gradient_Space, // what the stops interpolate in (resolved when parsed)
+	hue:       Hue_Method,
 }
 
 Bg_Size_Kind :: enum u8 {
@@ -174,6 +189,7 @@ same_images :: proc(a, b: []Bg_Image) -> bool {
 		y := b[k]
 		if x.kind != y.kind || x.repeating != y.repeating || x.url != y.url || x.angle != y.angle || x.corner != y.corner do return false
 		if x.circle != y.circle || x.extent != y.extent || x.radii != y.radii || x.at != y.at || !same_slice(x.stops, y.stops) do return false
+		if x.space != y.space || x.hue != y.hue do return false
 	}
 	return true
 }
@@ -530,14 +546,29 @@ parse_gradient :: proc(c: Component, kind: Bg_Image_Kind, repeating: bool) -> (i
 	items, ierr := comma_items(args, fn)
 	if ierr != "" do return {}, ierr
 	first := 0
-	// The first item configures the gradient unless it is a color stop.
+	// The first item configures the gradient unless it is a color stop: its
+	// interpolation method goes first or last, the shape, size, angle or
+	// position in the rest.
+	asked := false
 	if len(items) > 0 {
 		if _, cerr := parse_color(items[0][0]); cerr != "" {
-			switch kind {
-			case .Linear: err = parse_linear_config(items[0], &im)
-			case .Radial: err = parse_radial_config(items[0], &im)
-			case .Conic:  err = parse_conic_config(items[0], &im)
-			case .None, .Url:
+			config := items[0]
+			for word, k in config do if word.tok.kind == .Ident && word.tok.text == "in" {
+				n: int
+				im.space, im.hue, n, err = parse_interpolation(config[k:])
+				if err == "" && k != 0 && k + n != len(config) do err = "the color interpolation method goes before or after the rest"
+				if err != "" do return {}, fmt.tprintf("%s in '%s()'", err, fn)
+				config = config[:k] if k > 0 else config[n:]
+				asked = true
+				break
+			}
+			if len(config) > 0 {
+				switch kind {
+				case .Linear: err = parse_linear_config(config, &im)
+				case .Radial: err = parse_radial_config(config, &im)
+				case .Conic:  err = parse_conic_config(config, &im)
+				case .None, .Url:
+				}
 			}
 			if err != "" do return {}, fmt.tprintf("%s in '%s()'", err, fn)
 			first = 1
@@ -555,6 +586,7 @@ parse_gradient :: proc(c: Component, kind: Bg_Image_Kind, repeating: bool) -> (i
 		}
 		col, cerr := parse_color(item[0])
 		if cerr != "" do return {}, fmt.tprintf("%s in '%s()'", cerr, fn)
+		if !asked && !legacy_color(item[0]) do im.space = .Oklab
 		stop := Gradient_Stop{}
 		if k, is_kw := col.(Keyword); is_kw && k == CURRENT_COLOR {
 			stop.current = true
@@ -580,6 +612,56 @@ parse_gradient :: proc(c: Component, kind: Bg_Image_Kind, repeating: bool) -> (i
 	if len(stops) > MAX_STOPS / 2 do return {}, fmt.tprintf("'%s()' takes at most %d stops", fn, MAX_STOPS / 2)
 	im.stops = stops[:]
 	return
+}
+
+// `in <space> [<method> hue]` at the start of `item`: the space, the hue
+// method and how many components it took.
+@(private)
+parse_interpolation :: proc(item: []Component) -> (space: raster.Gradient_Space, hue: Hue_Method, n: int, err: string) {
+	if len(item) < 2 || item[1].tok.kind != .Ident do return {}, {}, 0, "expected a color space after 'in'"
+	name := strings.to_lower(item[1].tok.text, context.temp_allocator)
+	switch name {
+	case "srgb":           space = .Srgb
+	case "srgb-linear":    space = .Srgb_Linear
+	case "display-p3":     space = .Display_P3
+	case "xyz", "xyz-d65": space = .Xyz_D65
+	case "xyz-d50":        space = .Xyz_D50
+	case "lab":            space = .Lab
+	case "lch":            space = .Lch
+	case "oklab":          space = .Oklab
+	case "oklch":          space = .Oklch
+	case "hsl":            space = .Hsl
+	case "hwb":            space = .Hwb
+	case:                  return {}, {}, 0, fmt.tprintf("unsupported color space '%s' (srgb, srgb-linear, display-p3, xyz, xyz-d50, xyz-d65, lab, lch, oklab, oklch, hsl, hwb)", item[1].tok.text)
+	}
+	n = 2
+	if len(item) >= 4 && item[2].tok.kind == .Ident && item[3].tok.kind == .Ident && strings.to_lower(item[3].tok.text, context.temp_allocator) == "hue" {
+		switch strings.to_lower(item[2].tok.text, context.temp_allocator) {
+		case "shorter":    hue = .Shorter
+		case "longer":     hue = .Longer
+		case "increasing": hue = .Increasing
+		case "decreasing": hue = .Decreasing
+		case:              return {}, {}, 0, fmt.tprintf("invalid hue method '%s'", item[2].tok.text)
+		}
+		#partial switch space {
+		case .Lch, .Oklch, .Hsl, .Hwb:
+		case: return {}, {}, 0, fmt.tprintf("'%s hue' needs a polar color space (hsl, hwb, lch, oklch), not '%s'", item[2].tok.text, item[1].tok.text)
+		}
+		n = 4
+	}
+	return
+}
+
+// Whether a color is a legacy sRGB one (CSS Color 4 §12.1): a hex color, a
+// name, transparent, currentcolor, rgb(), rgba(), hsl(), hsla() or hwb()
+// (not a relative color, as Chromium counts them).
+@(private)
+legacy_color :: proc(c: Component) -> bool {
+	if c.tok.kind != .Function do return true
+	switch strings.to_lower(c.tok.text, context.temp_allocator) {
+	case "rgb", "rgba", "hsl", "hsla", "hwb": return !is_relative_color(c.args)
+	}
+	return false
 }
 
 // A stop or hint position: a length or percentage (an angle or percentage
@@ -1078,7 +1160,23 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	stops := resolve_stops(ui, s, im, length, scale)
 	if len(stops) < 2 do return
 	kinds := [Bg_Image_Kind]raster.Gradient_Kind{.None = .Linear, .Url = .Linear, .Linear = .Linear, .Radial = .Radial, .Conic = .Conic}
-	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = im.repeating, opacity = opacity})
+	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = im.repeating, opacity = opacity, space = im.space})
+}
+
+// The color spaces (color.odin) of raster.Gradient_Space.
+@(private)
+GRADIENT_SPACES :: [raster.Gradient_Space]Color_Space {
+	.Srgb        = .Srgb,
+	.Srgb_Linear = .Srgb_Linear,
+	.Display_P3  = .Display_P3,
+	.Xyz_D65     = .Xyz_D65,
+	.Xyz_D50     = .Xyz_D50,
+	.Lab         = .Lab,
+	.Lch         = .Lch,
+	.Oklab       = .Oklab,
+	.Oklch       = .Oklch,
+	.Hsl         = .Hsl,
+	.Hwb         = .Hwb,
 }
 
 // CSS's color stop fix-up: missing first/last positions are 0 and 100%,
@@ -1113,28 +1211,82 @@ resolve_stops :: proc(ui: ^UI, s: ^Style, im: Bg_Image, length, scale: f32) -> [
 		for m in k ..< j do pos[m] = a + (b - a) * f32(m - k + 1) / f32(j - k + 1)
 		k = j
 	}
-	color_of :: proc(st: Gradient_Stop, current: Color) -> [4]f32 {
-		c := current if st.current else st.color
-		return raster.premultiply(c, 1)
+	// Each color stop in the space: its components, alpha and whether its
+	// hue is powerless (as color-mix() takes them: convert_for_mix).
+	Coded :: struct {
+		v:       [3]f64,
+		alpha:   f64,
+		missing: bool,
 	}
+	spaces := GRADIENT_SPACES
+	space := spaces[im.space]
+	h := hue_index(space)
+	coded := make([]Coded, n, context.temp_allocator)
+	for st, k in im.stops do if !st.hint {
+		c := s.color if st.current else st.color
+		v := [3]f64{f64(c.r) / 255, f64(c.g) / 255, f64(c.b) / 255}
+		if space != .Srgb do v = srgb_to_space(v, space)
+		missing := h >= 0 && hue_powerless(v, space)
+		if missing {
+			v[h] = 0
+			if h == 2 do v[1] = 0 // lch, oklch: no chroma either
+		}
+		coded[k] = {v, f64(c.a) / 255, missing}
+	}
+	// The colors at the ends of the part from color stop a to b, as the
+	// stops hold them (premultiplied but for the hue): a powerless hue takes
+	// the other's, the hue method picks the way around (as color_mix).
+	ends :: proc(a, b: Coded, h: int, method: Hue_Method) -> (x, y: [4]f32) {
+		a, b := a, b
+		if h >= 0 {
+			if a.missing && !b.missing do a.v[h] = b.v[h]
+			if b.missing && !a.missing do b.v[h] = a.v[h]
+			h0, h1 := a.v[h], b.v[h]
+			d := h1 - h0
+			switch method {
+			case .Shorter:
+				if d > 180 do h0 += 360
+				else if d < -180 do h1 += 360
+			case .Longer:
+				if d > 0 && d < 180 do h0 += 360
+				else if d > -180 && d <= 0 do h1 += 360
+			case .Increasing:
+				if d < 0 do h1 += 360
+			case .Decreasing:
+				if d > 0 do h0 += 360
+			}
+			a.v[h], b.v[h] = h0, h1
+		}
+		held :: proc(c: Coded, h: int) -> (o: [4]f32) {
+			for k in 0 ..< 3 do o[k] = f32(c.v[k] if k == h else c.v[k] * c.alpha)
+			o[3] = f32(c.alpha)
+			return
+		}
+		return held(a, h), held(b, h)
+	}
+	// Each part between two color stops from its start to its end: where a
+	// part starts with another color than the last one ended with (a hue
+	// taken from another stop, or moved by a turn), both are at the stop's
+	// position, so nothing is drawn between them.
 	out := make([dynamic]raster.Gradient_Stop, 0, MAX_STOPS, mem.dynamic_arena_allocator(&ui.paint_arena))
-	for st, k in im.stops {
-		if !st.hint {
-			append(&out, raster.Gradient_Stop{color_of(st, s.color), pos[k]})
-			continue
+	prev := 0
+	for k in 1 ..< n {
+		if im.stops[k].hint do continue
+		x, y := ends(coded[prev], coded[k], h, im.hue)
+		p0, p1 := pos[prev], pos[k]
+		if len(out) == 0 || out[len(out) - 1] != {x, p0} do append(&out, raster.Gradient_Stop{x, p0})
+		if k - prev == 2 && p1 > p0 {
+			// A hint at hh between them: the color is halfway at hh, on the
+			// curve t^(log 0.5 / log hh), approximated by 7 inner stops.
+			hh := clamp((pos[k - 1] - p0) / (p1 - p0), 0.001, 0.999)
+			e := math.ln(f32(0.5)) / math.ln(hh)
+			for m in 1 ..= 7 {
+				t := f32(m) / 8
+				append(&out, raster.Gradient_Stop{x + (y - x) * math.pow(t, e), p0 + (p1 - p0) * t})
+			}
 		}
-		// A hint at h between stops a and b: the color is halfway at h, on
-		// the curve t^(log 0.5 / log h'), approximated by 7 inner stops.
-		a, b := im.stops[k - 1], im.stops[k + 1]
-		p0, p1 := pos[k - 1], pos[k + 1]
-		if p1 <= p0 do continue
-		hh := clamp((pos[k] - p0) / (p1 - p0), 0.001, 0.999)
-		e := math.ln(f32(0.5)) / math.ln(hh)
-		ca, cb := color_of(a, s.color), color_of(b, s.color)
-		for m in 1 ..= 7 {
-			x := f32(m) / 8
-			append(&out, raster.Gradient_Stop{ca + (cb - ca) * math.pow(x, e), p0 + (p1 - p0) * x})
-		}
+		append(&out, raster.Gradient_Stop{y, p1})
+		prev = k
 	}
 	return out[:]
 }

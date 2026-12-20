@@ -27,6 +27,18 @@ const BOX_BORDER: u32 = 1u; // box: has a border (an inner edge of its own)
 const REPEAT_X: u32 = 1u; // image, gradient: its tile repeats along x
 const REPEAT_Y: u32 = 2u;
 const REPEATING: u32 = 4u; // gradient: a repeating one
+const SPACE_SHIFT: u32 = 3u; // gradient: its color space (raster.Gradient_Space) from this bit
+const SPACE_SRGB: u32 = 0u;
+const SPACE_SRGB_LINEAR: u32 = 1u;
+const SPACE_DISPLAY_P3: u32 = 2u;
+const SPACE_XYZ_D65: u32 = 3u;
+const SPACE_XYZ_D50: u32 = 4u;
+const SPACE_LAB: u32 = 5u;
+const SPACE_LCH: u32 = 6u;
+const SPACE_OKLAB: u32 = 7u;
+const SPACE_OKLCH: u32 = 8u;
+const SPACE_HSL: u32 = 9u;
+const SPACE_HWB: u32 = 10u;
 const SHADOW_INSET: u32 = 1u;
 const POLYGON_EVENODD: u32 = 1u; // polygon: the even-odd rule; its edge count above, from bit POLYGON_COUNT_SHIFT
 const POLYGON_COUNT_SHIFT: u32 = 1u;
@@ -634,6 +646,75 @@ fn gradient_color(at: u32, n: u32, t: f32) -> vec4f {
 	return bitcast<vec4f>(data_at(at + n - 1u));
 }
 
+// A color interpolated in color space `space` (gradient_color's) as
+// premultiplied sRGB: unpremultiplied but for the hue, converted, clipped
+// per channel, premultiplied again; as raster.gradient_srgb.
+fn gradient_srgb(space: u32, c: vec4f) -> vec4f {
+	if (space == SPACE_SRGB) {
+		return c;
+	}
+	let a = c.a;
+	if (a <= 0.0) {
+		return vec4f(0.0);
+	}
+	var v = c.rgb / a;
+	if (space == SPACE_LCH || space == SPACE_OKLCH) {
+		v.z = c.z;
+		let r = v.z * (3.14159265 / 180.0);
+		v = vec3f(v.x, v.y * cos(r), v.y * sin(r));
+	} else if (space == SPACE_HSL || space == SPACE_HWB) {
+		v.x = c.x;
+	}
+	var rgb: vec3f;
+	var linear = true;
+	if (space == SPACE_SRGB_LINEAR) {
+		rgb = v;
+	} else if (space == SPACE_DISPLAY_P3) {
+		let d = select(pow((max(v, vec3f(0.0)) + vec3f(0.055)) / 1.055, vec3f(2.4)), v / 12.92, v <= vec3f(0.04045));
+		rgb = vec3f(dot(vec3f(1.22494018, -0.224940176, 0.0), d), dot(vec3f(-0.0420569547, 1.04205695, 0.0), d), dot(vec3f(-0.0196375546, -0.0786360456, 1.0982736), d));
+	} else if (space == SPACE_XYZ_D65) {
+		rgb = vec3f(dot(vec3f(3.24096994, -1.53738318, -0.49861076), v), dot(vec3f(-0.969243636, 1.8759675, 0.0415550574), v), dot(vec3f(0.0556300797, -0.203976959, 1.05697151), v));
+	} else if (space == SPACE_XYZ_D50 || space == SPACE_LAB || space == SPACE_LCH) {
+		var x = v;
+		if (space != SPACE_XYZ_D50) {
+			// Lab to XYZ (D50).
+			let f1 = (v.x + 16.0) / 116.0;
+			let f = vec3f(v.y / 500.0 + f1, f1, f1 - v.z / 200.0);
+			let lin = (116.0 * f - vec3f(16.0)) * (27.0 / 24389.0);
+			x = select(lin, f * f * f, f * f * f > vec3f(216.0 / 24389.0));
+			x.y = select(v.x * (27.0 / 24389.0), f1 * f1 * f1, v.x > 8.0);
+			x *= vec3f(0.964295676, 1.0, 0.825104603);
+		}
+		rgb = vec3f(dot(vec3f(3.13413585, -1.617386, -0.490662218), x), dot(vec3f(-0.978795477, 1.91625438, 0.0334428734), x), dot(vec3f(0.0719553926, -0.22897676, 1.40538604), x));
+	} else if (space == SPACE_OKLAB || space == SPACE_OKLCH) {
+		let l = vec3f(dot(vec3f(1.0, 0.396337777, 0.215803757), v), dot(vec3f(1.0, -0.105561346, -0.0638541728), v), dot(vec3f(1.0, -0.0894841775, -1.29148555), v));
+		let lms = l * l * l;
+		rgb = vec3f(dot(vec3f(4.07674164, -3.30771154, 0.230969903), lms), dot(vec3f(-1.26843797, 2.60975735, -0.341319376), lms), dot(vec3f(-0.00419607614, -0.703418618, 1.70761469), lms));
+	} else {
+		linear = false;
+		if (space == SPACE_HSL) {
+			rgb = hsl_rgb(v.x, v.y, v.z);
+		} else if (v.y + v.z >= 1.0) {
+			rgb = vec3f(v.y / (v.y + v.z));
+		} else {
+			rgb = hsl_rgb(v.x, 1.0, 0.5) * (1.0 - v.y - v.z) + vec3f(v.y);
+		}
+	}
+	var x = clamp(rgb, vec3f(0.0), vec3f(1.0));
+	if (linear) {
+		x = select(1.055 * pow(x, vec3f(1.0 / 2.4)) - vec3f(0.055), 12.92 * x, x <= vec3f(0.0031308));
+	}
+	return vec4f(x * a, a);
+}
+
+// CSS Color 4's hsl to rgb, any hue (raster.hsl_rgb).
+fn hsl_rgb(hue: f32, s: f32, l: f32) -> vec3f {
+	let h = hue - 360.0 * floor(hue / 360.0);
+	var k = vec3f(0.0, 8.0, 4.0) + vec3f(h / 30.0);
+	k -= 12.0 * floor(k / 12.0);
+	return vec3f(l) - s * min(l, 1.0 - l) * max(vec3f(-1.0), min(min(k - vec3f(3.0), vec3f(9.0) - k), vec3f(1.0)));
+}
+
 // How far past a repeating pattern's mask its tile box reaches, in local
 // units (one px where k px span a unit; raster.tile_reach).
 fn tile_reach(k: f32) -> f32 {
@@ -1048,7 +1129,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			t = first + (t - first) - floor((t - first) / period) * period;
 		}
 		let cov = coverage(f.rect, f.radii, lp, k) * coverage(tb, vec4u(0u), lp, k);
-		return gradient_color(f.params.x, f.params.y, t) * f.fill.x * cov * mask;
+		return gradient_srgb(hb >> SPACE_SHIFT, gradient_color(f.params.x, f.params.y, t)) * f.fill.x * cov * mask;
 	}
 	if (kind == KIND_SHADOW) {
 		// Shadow: inner = the shape (radii), inner_radii = the box's bits (its

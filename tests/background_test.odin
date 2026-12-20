@@ -104,6 +104,8 @@ background_values_are_validated :: proc(t: ^testing.T) {
 		"background: url(\"a b.png\") left 10px top 5% / 20px auto repeat-x fixed",
 		"background-image: radial-gradient(ellipse 40% 20% at right bottom, red, transparent), conic-gradient(from 45deg at 10px 20px, red, blue 90deg, red)",
 		"background-image: repeating-radial-gradient(circle 10px, red, blue 2px 4px)",
+		"background-image: linear-gradient(in oklch longer hue, red, blue), linear-gradient(45deg in srgb-linear, red, blue), linear-gradient(in hwb to left, red, blue)",
+		"background-image: radial-gradient(circle at 10px 20px in lab, red, blue), conic-gradient(in xyz-d50 from 30deg, red, blue), radial-gradient(in display-p3, red, blue)",
 		"background-position: right 10px bottom 20px, center",
 		"background-position: center left 10px",
 		"background-position: top 5px center",
@@ -119,6 +121,11 @@ background_values_are_validated :: proc(t: ^testing.T) {
 		"background-image: linear-gradient(to middle, red, blue)",
 		"background-image: radial-gradient(circle 10% , red, blue)",
 		"background-image: image-set(\"a.png\" 1x)",
+		"background-image: linear-gradient(in rec2020, red, blue)",
+		"background-image: linear-gradient(in oklab longer hue, red, blue)",
+		"background-image: linear-gradient(in oklch sideways hue, red, blue)",
+		"background-image: linear-gradient(to in oklch right, red, blue)",
+		"background-image: linear-gradient(in, red, blue)",
 		"background-position: 10px left",
 		"background-position: center center left",
 		"background-size: 10px 20px 30px",
@@ -137,4 +144,112 @@ background_values_are_validated :: proc(t: ^testing.T) {
 		testing.expectf(t, len(sk.style_errors(ui)) == 1, "%s should fail once, got %v", decl, sk.style_errors(ui))
 		sk.destroy(ui)
 	}
+}
+
+// Gradients interpolate in the color space `in` names, with its hue
+// method, premultiplied, also in radial and conic ones; without `in`, in
+// Oklab when a stop is not a legacy color, else in sRGB. Colors over white
+// at seven points of a 400px line, from Chromium 158; the last two have an
+// achromatic stop, whose powerless hue takes the other stop's (CSS Color 4
+// §12.4, as Skald's color-mix()): from the spec's formulas, as Chromium
+// keeps a gray's computed hue there.
+@(test)
+gradients_interpolate_in_their_color_space :: proc(t: ^testing.T) {
+	Case :: struct {
+		gradient: string,
+		want:     [7][3]u8,
+	}
+	cases := []Case {
+		{"to right, red, blue", {{223, 0, 32}, {190, 0, 64}, {159, 0, 96}, {127, 0, 127}, {95, 0, 159}, {63, 0, 191}, {31, 0, 223}}},
+		{"to right in oklab, red, blue", {{226, 56, 75}, {197, 73, 109}, {169, 81, 137}, {140, 83, 162}, {110, 80, 186}, {80, 71, 209}, {47, 53, 232}}},
+		{"to right in oklch, red, blue", {{247, 0, 81}, {232, 0, 123}, {211, 0, 160}, {185, 0, 194}, {156, 0, 222}, {122, 0, 243}, {82, 0, 255}}},
+		{"to right in oklch longer hue, red, blue", {{234, 56, 0}, {187, 99, 0}, {109, 130, 0}, {0, 146, 0}, {0, 148, 98}, {0, 130, 178}, {0, 91, 234}}},
+		{"to right in oklch increasing hue, red, blue", {{234, 56, 0}, {187, 99, 0}, {109, 130, 0}, {0, 146, 0}, {0, 148, 98}, {0, 130, 178}, {0, 91, 234}}},
+		{"to right in oklch decreasing hue, red, blue", {{247, 0, 81}, {232, 0, 123}, {211, 0, 160}, {185, 0, 194}, {156, 0, 222}, {122, 0, 243}, {82, 0, 255}}},
+		{"to right in lab, red, blue", {{241, 0, 49}, {226, 0, 79}, {211, 0, 108}, {192, 0, 136}, {171, 0, 165}, {144, 0, 194}, {106, 0, 224}}},
+		{"to right in lch, red, blue", {{255, 0, 44}, {255, 0, 72}, {255, 0, 102}, {244, 0, 134}, {221, 0, 167}, {187, 0, 200}, {135, 0, 230}}},
+		{"to right in srgb-linear, red, blue", {{240, 0, 99}, {224, 0, 137}, {207, 0, 165}, {187, 0, 187}, {164, 0, 207}, {136, 0, 224}, {98, 0, 240}}},
+		{"to right in display-p3, red, blue", {{223, 4, 55}, {191, 7, 87}, {159, 9, 117}, {127, 9, 145}, {96, 9, 173}, {64, 7, 200}, {32, 5, 228}}},
+		{"to right in xyz, red, blue", {{240, 0, 99}, {224, 0, 137}, {207, 0, 165}, {187, 0, 187}, {164, 0, 207}, {136, 0, 224}, {98, 0, 240}}},
+		{"to right in xyz-d50, red, blue", {{240, 0, 99}, {224, 0, 137}, {207, 0, 165}, {187, 0, 187}, {164, 0, 207}, {136, 0, 224}, {98, 0, 240}}},
+		{"to right in hsl, red, blue", {{255, 0, 64}, {255, 0, 128}, {255, 0, 192}, {254, 0, 255}, {190, 0, 255}, {126, 0, 255}, {63, 0, 255}}},
+		{"to right in hwb, red, blue", {{255, 0, 64}, {255, 0, 128}, {255, 0, 192}, {254, 0, 255}, {190, 0, 255}, {126, 0, 255}, {63, 0, 255}}},
+		{"to right in hsl longer hue, red, blue", {{255, 129, 0}, {253, 255, 0}, {126, 255, 0}, {0, 255, 1}, {0, 255, 129}, {0, 253, 255}, {0, 126, 255}}},
+		{"to right in oklab, red, transparent", {{255, 32, 32}, {255, 64, 64}, {255, 96, 96}, {255, 128, 128}, {255, 160, 160}, {255, 192, 192}, {255, 223, 223}}},
+		{"to right, red, oklch(0.5 0.2 260)", {{230, 56, 64}, {206, 75, 93}, {181, 86, 116}, {156, 92, 137}, {130, 96, 156}, {101, 96, 174}, {68, 94, 192}}},
+		{"in oklch to right, #ff8000, #0080ff 80%, #80ff00", {{255, 105, 91}, {249, 93, 143}, {225, 92, 190}, {190, 98, 228}, {143, 109, 253}, {73, 122, 255}, {0, 197, 243}}},
+		{"to right in oklch, red, 30%, blue", {{225, 0, 138}, {197, 0, 180}, {170, 0, 210}, {144, 0, 231}, {118, 0, 245}, {93, 0, 253}, {63, 0, 255}}},
+		{"to right in hsl, rgba(255,0,0,0.5), rgba(0,0,255,1)", {{255, 111, 147}, {255, 95, 175}, {255, 79, 211}, {254, 63, 255}, {202, 47, 255}, {142, 32, 255}, {75, 16, 255}}},
+		{"to right, lab(50 60 40), lab(70 -40 30)", {{206, 85, 63}, {198, 104, 70}, {188, 121, 77}, {177, 136, 84}, {164, 150, 92}, {148, 164, 99}, {128, 177, 106}}},
+		{"to right in oklch, transparent, blue", {{223, 223, 255}, {191, 191, 255}, {159, 159, 255}, {127, 127, 255}, {95, 95, 255}, {63, 63, 255}, {32, 32, 255}}},
+		{"to right in oklch, white, blue", {{219, 233, 255}, {184, 210, 255}, {149, 187, 255}, {115, 162, 255}, {82, 137, 255}, {48, 108, 255}, {12, 74, 255}}},
+		{"to right in oklch, red, gray, blue", {{227, 73, 58}, {197, 99, 86}, {165, 116, 108}, {128, 128, 128}, {93, 117, 164}, {58, 100, 196}, {20, 74, 226}}},
+	}
+	xs := [7]int{50, 100, 150, 200, 250, 300, 350}
+	for c in cases {
+		ui := scene(fmt.tprintf("#b {{ width: 400px; height: 8px; background: linear-gradient(%s) }}", c.gradient), {400, 8})
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", c.gradient, sk.style_errors(ui))
+		canvas := sk.render(ui)
+		for x, k in xs {
+			got := raster.pixel(&canvas, x, 4)
+			w := c.want[k]
+			testing.expectf(t, close(got, {w.r, w.g, w.b, 255}), "%s at x %d: got %v, want %v", c.gradient, x, got, w)
+		}
+		raster.destroy_canvas(&canvas)
+		sk.destroy(ui)
+	}
+	// Radial and conic gradients interpolate the same way (Chromium 158).
+	Point :: struct {
+		css:  string,
+		at:   [2]int,
+		want: [3]u8,
+	}
+	points := []Point {
+		{"radial-gradient(circle in oklch longer hue, red, blue)", {60, 50}, {227, 65, 0}},
+		{"radial-gradient(circle in oklch longer hue, red, blue)", {80, 50}, {43, 139, 0}},
+		{"radial-gradient(circle in oklch longer hue, red, blue)", {90, 50}, {0, 149, 52}},
+		{"conic-gradient(from 90deg in hsl, red, blue)", {50, 10}, {126, 0, 255}},
+		{"conic-gradient(from 90deg in hsl, red, blue)", {80, 20}, {62, 0, 255}},
+		{"conic-gradient(from 90deg in hsl, red, blue)", {50, 70}, {255, 0, 125}},
+		{"conic-gradient(from 90deg in hsl, red, blue)", {10, 50}, {255, 0, 254}},
+	}
+	for p in points {
+		ui := scene(fmt.tprintf("#b {{ width: 100px; height: 100px; background: %s }}", p.css), {100, 100})
+		testing.expectf(t, len(sk.style_errors(ui)) == 0, "%s: %v", p.css, sk.style_errors(ui))
+		canvas := sk.render(ui)
+		got := raster.pixel(&canvas, p.at.x, p.at.y)
+		testing.expectf(t, close(got, {p.want.r, p.want.g, p.want.b, 255}), "%s at %v: got %v, want %v", p.css, p.at, got, p.want)
+		raster.destroy_canvas(&canvas)
+		sk.destroy(ui)
+	}
+}
+
+// Gradients in every color space draw the same on the GPU: linear, radial,
+// conic and repeating ones, hue methods, translucent and achromatic stops,
+// a hint, under a transform.
+@(test)
+gradients_in_color_spaces_match_on_the_gpu :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#root { padding: 6px; gap: 4px; flex-direction: row; flex-wrap: wrap; align-content: flex-start }
+.g { width: 90px; height: 40px; flex-shrink: 0 }
+#g0 { background: linear-gradient(to right in oklab, red, blue) }
+#g1 { background: linear-gradient(to right in oklch longer hue, red, 30%, blue) }
+#g2 { background: linear-gradient(in lab, #ff8000, rgba(0, 128, 255, 0.4), #80ff00) }
+#g3 { background: linear-gradient(to right in lch decreasing hue, gray, lime) }
+#g4 { background: linear-gradient(to right in srgb-linear, red, blue) }
+#g5 { background: linear-gradient(to right in display-p3, transparent, blue) }
+#g6 { background: linear-gradient(to right in xyz, red, blue) }
+#g7 { background: linear-gradient(to right in xyz-d50, white, black) }
+#g8 { background: radial-gradient(circle in hsl longer hue, red, blue) }
+#g9 { background: conic-gradient(from 30deg in hwb increasing hue, red, blue, red) }
+#g10 { background: repeating-linear-gradient(45deg in oklch, red 0 10px, blue 20px) }
+#g11 { background: linear-gradient(to right, red, oklch(0.5 0.2 260)); transform: rotate(10deg) scale(0.9) }
+`, {300, 200})
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	kids := make([dynamic]sk.Desc, context.temp_allocator)
+	for k in 0 ..< 12 do append(&kids, sk.col(id = fmt.tprintf("g%d", k), class = "g"))
+	sk.mount(ui, sk.col(id = "root", children = kids[:]))
+	gpu_matches_cpu(t, ui)
 }

@@ -1897,7 +1897,14 @@ size. Outlines are border-only rects painted after the node's children.
   (`raster.fill_gradient`); so does the GPU (kinds 4–6), one instance
   per gradient whose stops are in the frame's data texture (their colors,
   then their positions four to a texel), looked up as `raster.gradient_color`
-  does. `Draw_Image.src` draws part
+  does. Stops hold their colors in the gradient's interpolation space
+  (`raster.Gradient_Space`, `resolve_stops`), premultiplied but for a hue
+  whose hue method is applied there (a part whose ends differ from the
+  neighbor part's, a powerless hue taken from the other stop or a hue moved
+  by a turn, starts with a stop of its own at the same position); both
+  renderers interpolate them linearly and convert the result to sRGB per
+  pixel (`raster.gradient_srgb`, the shader's `gradient_srgb`; the space in
+  the instance's has_border), sRGB costing nothing extra. `Draw_Image.src` draws part
   of an image, sampled within it (GPU: in `params`).
 - Border images (`border_image.odin`): each of the nine slices becomes, per
   tile, a `Draw_Image` of that `src` over the tile, or a `Draw_Gradient`

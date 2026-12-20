@@ -314,7 +314,7 @@ same_values :: proc(a, b: ^Draw_Cmd) -> bool {
 	case Draw_Image:     y := b.(Draw_Image) or_return; return x == y
 	case Draw_Shadow:    y := b.(Draw_Shadow) or_return; return x == y
 	case Draw_Transform: y := b.(Draw_Transform) or_return; return x == y
-	case Draw_Gradient:  y := b.(Draw_Gradient) or_return; return x.area == y.area && x.radii == y.radii && x.tile == y.tile && x.repeat == y.repeat && x.kind == y.kind && x.geom == y.geom && x.repeating == y.repeating && x.opacity == y.opacity
+	case Draw_Gradient:  y := b.(Draw_Gradient) or_return; return x.area == y.area && x.radii == y.radii && x.tile == y.tile && x.repeat == y.repeat && x.kind == y.kind && x.geom == y.geom && x.repeating == y.repeating && x.opacity == y.opacity && x.space == y.space
 	case Draw_Group:     y := b.(Draw_Group) or_return; return x.opacity == y.opacity && x.blend == y.blend && same_filters(x.filters, y.filters)
 	case Draw_Group_End: _ = b.(Draw_Group_End) or_return; return true
 	case Draw_Backdrop:  y := b.(Draw_Backdrop) or_return; return x.rect == y.rect && x.radii == y.radii && same_filters(x.filters, y.filters)

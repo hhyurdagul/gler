@@ -69,6 +69,8 @@ GPU_REPEAT_Y :: u32(2)
 @(private)
 GPU_REPEATING :: u32(4) // gradient: a repeating one
 @(private)
+GPU_SPACE_SHIFT :: u32(3) // gradient: its raster.Gradient_Space from this bit
+@(private)
 GPU_SHADOW_INSET :: u32(1)
 @(private)
 GPU_POLYGON_EVENODD :: u32(1) // polygon: the even-odd rule; its edge count above
@@ -87,6 +89,7 @@ GPU_SIDE_STYLE_BITS :: u32(4)
 #assert(GPU_KIND_BOX < GPU_KIND_IMAGE && GPU_KIND_GLYPH < GPU_KIND_IMAGE) // Gpu_Op.simple: kinds up to GPU_KIND_IMAGE, fs_simple's
 #assert(GPU_KIND_IMAGE < GPU_KIND_SHADOW && GPU_KIND_IMAGE < GPU_KIND_GRADIENT && GPU_KIND_IMAGE < GPU_KIND_BORDER)
 #assert(GPU_KIND_GRADIENT + u32(max(raster.Gradient_Kind)) < GPU_KIND_BORDER)
+#assert(GPU_REPEATING < 1 << GPU_SPACE_SHIFT)
 #assert(GPU_KIND_POLYGON < GPU_KIND_MOVED && GPU_KIND_LAYER < GPU_KIND_MOVED && GPU_KIND_FILTER < GPU_KIND_MOVED && GPU_KIND_MIX < GPU_KIND_MOVED)
 #assert(u32(max(Filter_Pass)) < GPU_FILTER_MIRROR)
 #assert(len(raster.Line_Style) <= 1 << GPU_SIDE_STYLE_BITS)
@@ -125,6 +128,7 @@ gpu_check_shader :: proc() {
 	want["REPEAT_X"] = i64(GPU_REPEAT_X)
 	want["REPEAT_Y"] = i64(GPU_REPEAT_Y)
 	want["REPEATING"] = i64(GPU_REPEATING)
+	want["SPACE_SHIFT"] = i64(GPU_SPACE_SHIFT)
 	want["SHADOW_INSET"] = i64(GPU_SHADOW_INSET)
 	want["POLYGON_EVENODD"] = i64(GPU_POLYGON_EVENODD)
 	want["POLYGON_COUNT_SHIFT"] = i64(GPU_POLYGON_COUNT_SHIFT)
@@ -137,6 +141,7 @@ gpu_check_shader :: proc() {
 	}
 	for k in raster.Gradient_Kind do want[name("KIND_", k)] = i64(GPU_KIND_GRADIENT + u32(k))
 	for p in Filter_Pass do want[name("FILTER_", p)] = i64(p)
+	for c in raster.Gradient_Space do want[name("SPACE_", c)] = i64(c)
 	for s in raster.Line_Style do want[name("STYLE_", s)] = i64(s)
 	for m in raster.Blend_Mode do want[name("BLEND_", m)] = i64(m)
 	text := UI_SHADER
@@ -1205,7 +1210,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				inner_radii = float_bits({d.tile.x, d.tile.y, d.tile.w, d.tile.h}),
 				fill = {d.opacity, 0, 0, 0},
 				kind = GPU_KIND_GRADIENT + u32(d.kind),
-				has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0) | (GPU_REPEATING if repeating else 0),
+				has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0) | (GPU_REPEATING if repeating else 0) | u32(d.space) << GPU_SPACE_SHIFT,
 				params = {u32(at), u32(n), transmute(u32)first, transmute(u32)period},
 			})
 		case Draw_Shadow:
