@@ -478,3 +478,32 @@ rich_ime_takes_a_pending_style :: proc(t: ^testing.T) {
 	testing.expect_value(t, spans_of(ui, p), "ab")
 	testing.expect_value(t, sk.child_count(ui, p), 1)
 }
+
+// In vertical writing the caret is kept in view along the block axis too:
+// a vertical-rl box's lines run right to left, so typing on the last line
+// scrolls the box to its left end, and going back to the start scrolls it
+// back. The IME is told the caret's own line.
+@(test)
+rich_caret_scrolls_into_view_in_vertical_text :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } #box { writing-mode: vertical-rl; height: 200px; width: 60px; overflow: auto } #ed { font-size: 16px; line-height: 20px }`)
+	defer sk.destroy(ui)
+	p: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "box", children = {sk.para(id = "ed", editable = true, children = {sk.span("one\ntwo\nthree\nfour\nfive\nsix")}, ref = &p)})}))
+	sk.update(ui)
+	sk.focus(ui, p)
+	box := sk.find(ui, "box")
+	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
+	area0, _ := sk.ime_area(ui)
+	sk.key_down(ui, .End, {sk.PRIMARY_MOD})
+	sk.text_input(ui, "!")
+	sk.update(ui)
+	testing.expectf(t, abs(sk.scroll_offset(ui, box).x) >= 60, "scrolled to the last line: %v", sk.scroll_offset(ui, box))
+	// The caret's line shows inside the box.
+	area, _ := sk.ime_area(ui)
+	b := sk.rect(ui, box)
+	testing.expectf(t, f32(area[0]) >= b.x && f32(area[0] + area[2]) <= b.x + b.w, "the caret's line %v inside the box %v", area, b)
+	testing.expect(t, area[0] != area0[0], "the IME has the caret's line")
+	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, box), [2]f32{0, 0})
+}

@@ -236,16 +236,19 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	return true
 }
 
-// The caret of editable paragraph `i` (window logical px: a 1px wide line
-// box), its rect else.
+// The caret of editable paragraph `i` (window logical px: 1px across its
+// line box; vertical text's mapped from its frame to the window), its rect
+// else.
 @(private)
 caret_rect :: proc(ui: ^UI, i: u32) -> Rect {
-	if !is_rich(ui, i) || vertical_text(ui, i) do return ui.nodes[i].rect
+	if !is_rich(ui, i) do return ui.nodes[i].rect
 	_, caret := display_text(ui, i)
 	at := caret + gen_shift(ui, i)
 	lines, line_h := text_lines(ui, i)
 	l := lines[line_of(lines, at)]
-	return {shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, line_h}
+	r := Rect{shown_caret_x(ui, i, field_text(ui, i), l, at), l.y, 1, line_h}
+	if f, vertical := frame_of(ui, i, 1); vertical do r = vmap_rect(&f, r)
+	return r
 }
 
 // The value field `i` edits: an input's or textarea's text, an editable
@@ -384,7 +387,7 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 	}
 	m := full_xf(ui, i, 1)
 	if f, vertical := frame_of(ui, i, 1); vertical {
-		top := line.y if ui.nodes[i].kind == .Textarea else f.band0
+		top := line.y if ui.nodes[i].kind == .Textarea || ui.nodes[i].kind == .Text else f.band0 // a paragraph's line too
 		r := vmap_rect(&f, {x, top, 1, f.lh})
 		if m != raster.IDENTITY do r = xf_bounds(m, r)
 		return {i32(r.x), i32(r.y), i32(r.w), i32(r.h), 0}, true

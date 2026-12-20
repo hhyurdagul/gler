@@ -888,7 +888,8 @@ been run.
   leave paragraphs). Links in it are its text (no tab stop, a press edits).
   The caret paints on its line (`paint_rich_caret`), and keys and typing
   scroll its clipping ancestors to keep it in view (`scroll_into_view`
-  with `caret`).
+  with `caret`; `caret_rect`, vertical text's mapped from its frame to the
+  window, which the IME is told too).
 - **Text selection**: pressing a text node (unless `user-select: none`)
   selects within it (drag, double click word, triple click all) and removes
   focus; `primary+c` copies it when no input takes the key. One selection at
