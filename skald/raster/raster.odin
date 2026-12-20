@@ -644,13 +644,37 @@ clamp_radii :: proc(r: Radii, w, h: f32) -> Radii {
 // mapped to a 1px anti-aliasing ramp.
 @(private)
 coverage :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
-	return clamp(0.5 - rounded_px(r, radii, px, py, RAMP_NONE), 0, 1)
+	return clamp(0.5 - rounded_distance(r, radii, px, py), 0, 1)
 }
 
 // The same at local point (px, py) under a transform (`m`).
 @(private)
 coverage_m :: #force_inline proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
+	if m == RAMP_NONE do return coverage(r, radii, px, py)
 	return clamp(0.5 - rounded_px(r, radii, px, py, m), 0, 1)
+}
+
+// rounded_px without a transform, the common case, in fewer steps.
+@(private)
+rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f32 {
+	hw, hh := r.w / 2, r.h / 2
+	qx := px - (r.x + hw)
+	qy := py - (r.y + hh)
+	rad: [2]f32
+	if qx < 0 {
+		rad = radii[0] if qy < 0 else radii[3]
+	} else {
+		rad = radii[1] if qy < 0 else radii[2]
+	}
+	dx, dy := abs(qx) - hw, abs(qy) - hh
+	ex, ey := dx + rad.x, dy + rad.y
+	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
+		ux, uy := ex / rad.x, ey / rad.y
+		l := math.sqrt(ux * ux + uy * uy)
+		gx, gy := ux / rad.x, uy / rad.y
+		return max((l - 1) * l / math.sqrt(gx * gx + gy * gy), dx, dy)
+	}
+	return math.sqrt(max(dx, 0) * max(dx, 0) + max(dy, 0) * max(dy, 0)) + min(max(dx, dy), 0)
 }
 
 // The signed distance in canvas px (negative inside) from local point
@@ -677,11 +701,8 @@ rounded_px :: proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
 	sx: f32 = -1 if qx < 0 else 1
 	sy: f32 = -1 if qy < 0 else 1
 	dx, dy := abs(qx) - hw, abs(qy) - hh
-	nx, ny: f32 = 1, 1
-	if m != RAMP_NONE {
-		nx, ny = across(m, {1, 0}), across(m, {0, 1})
-		if !(nx > 0 && ny > 0) do return max(f32)
-	}
+	nx, ny := across(m, {1, 0}), across(m, {0, 1})
+	if !(nx > 0 && ny > 0) do return max(f32)
 	hx, hy := dx / nx, dy / ny // to the sides' lines, px
 	ex, ey := dx + rad.x, dy + rad.y
 	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
