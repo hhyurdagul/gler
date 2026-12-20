@@ -107,9 +107,10 @@ para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang 
 }
 
 // A run of a paragraph's text (a child of a `para` or `text`) in its own
-// style: CSS selects it as `span`, its id and classes.
-span :: proc(text: string, id := "", class := "", tooltip := "", ref: ^Node = nil) -> Desc {
-	return Desc{kind = .Span, id = id, class = class, text = text, tooltip = tooltip, ref = ref}
+// style: CSS selects it as `span`, its id and classes. `lang` gives its
+// words their own language's hyphenation (set_lang).
+span :: proc(text: string, id := "", class := "", tooltip := "", lang := "", ref: ^Node = nil) -> Desc {
+	return Desc{kind = .Span, id = id, class = class, text = text, tooltip = tooltip, lang = lang, ref = ref}
 }
 
 // A span that reports `on_click` (an enum value, as for `button`, with the

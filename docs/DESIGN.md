@@ -1602,7 +1602,9 @@ maps a text node's string rune for rune (`field_text`), keeping byte
 offsets. Hyphenation (`hyphen.odin`) adds break points: after soft hyphens,
 and with `hyphens: auto` Liang's algorithm over the TeX patterns of the
 text's language (`hyph_lang`: the text node's `lang`, else its nearest
-ancestor's, the root's being the document's; `set_lang`, `Desc.lang`).
+ancestor's, the root's being the document's; `set_lang`, `Desc.lang`; a
+span with a `lang` of its own hyphenates its text by that one,
+`Text_Run.lang`, `run_hyphen_points`).
 US English is bundled and taken where no language is set or it is
 English (one trie for the process, about 145 KB, built once on the first
 `hyphens: auto` in English under a `sync.Once`, since UIs may run on
@@ -2385,7 +2387,7 @@ optimized build: a text change 4 to 5 ms, a wheel step 0.8 ms; a hover
 is not culled). Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns bundled for US English, German, French, Spanish and
-Turkish, one language per paragraph: a span takes its paragraph's), smooth scrolling
+Turkish), smooth scrolling
 (`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`
 command, `scroll_to`, `scroll_to_row`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no

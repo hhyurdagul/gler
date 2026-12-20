@@ -83,6 +83,8 @@ Hyph :: struct {
 HYPH_EN_US :: 0
 @(private)
 HYPH_NO_LANG :: -1
+@(private)
+HYPH_INHERIT :: -2 // a run in its paragraph's language (Text_Run.lang)
 
 // The US English trie, which every UI shares: built from HYPH_PATTERNS on
 // the first `hyphens: auto` in English of the process, once (UIs run on
@@ -170,8 +172,9 @@ hyph_free :: proc(t: ^Hyph_Trie, allocator: runtime.Allocator) {
 // language's patterns (add_hyphenation). The root's language is the
 // document's. Text whose language (its own, or its nearest ancestor's) is
 // unset or English uses the bundled US English patterns; one in a language
-// without patterns is not hyphenated, as in browsers. A span takes its
-// paragraph's.
+// without patterns is not hyphenated, as in browsers. A span with a
+// language of its own hyphenates its words by it (its paragraph's
+// `hyphens` holds), else takes its paragraph's.
 set_lang :: proc(ui: ^UI, node: Node, lang: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	if node_ext(ui, i).lang == lang do return
@@ -212,7 +215,7 @@ hyph_lang :: proc(ui: ^UI, i: u32) -> i32 {
 }
 
 // hyph_lang for language tag `lang`.
-@(private = "file")
+@(private)
 lang_index :: proc(ui: ^UI, lang: string) -> i32 {
 	if lang == "" do return HYPH_EN_US
 	primary := lang[:strings.index_byte(lang, '-')] if strings.index_byte(lang, '-') >= 0 else lang
@@ -444,6 +447,40 @@ hyphen_points :: proc(ui: ^UI, text: string, hy: Hyph) -> []bool {
 		tb.hyph_lang = hy.lang
 	}
 	return tb.hyphens
+}
+
+// hyphen_points of text[p0:p1], a paragraph of a node's displayed text
+// with `runs`: a span with a language of its own (Text_Run.lang)
+// hyphenates its words by that language's patterns, as CSS takes each
+// element's language (a word across spans of two languages is two
+// words); without one, the paragraph's (`hy`) for all of it.
+@(private)
+run_hyphen_points :: proc(ui: ^UI, text: string, p0, p1: int, runs: []Text_Run, hy: Hyph) -> []bool {
+	para := text[p0:p1]
+	if hy.mode != .Auto || runs == nil do return hyphen_points(ui, para, hy)
+	lang_of :: #force_inline proc(r: Text_Run, hy: Hyph) -> i32 {return hy.lang if r.lang == HYPH_INHERIT else r.lang}
+	mixed := false
+	for r in runs do if r.start < p1 && r.end > p0 && lang_of(r, hy) != hy.lang do mixed = true
+	if !mixed do return hyphen_points(ui, para, hy)
+	out := make([]bool, len(para) + 1, context.temp_allocator)
+	at := p0
+	for at < p1 {
+		// The stretch from `at` in one language.
+		lang, end := hy.lang, p1
+		for r, k in runs {
+			if r.end <= at || r.start > at do continue
+			lang = lang_of(r, hy)
+			end = min(r.end, p1)
+			for q := k + 1; q < len(runs) && runs[q].start < p1 && lang_of(runs[q], hy) == lang; q += 1 do end = min(runs[q].end, p1)
+			break
+		}
+		if end <= at do end = p1
+		if seg := hyphen_points(ui, text[at:end], {.Auto, lang}); seg != nil {
+			for v, k in seg do if v do out[at - p0 + k] = true
+		}
+		at = end
+	}
+	return out
 }
 
 // Marks the offset after each soft hyphen of `text` in `out` (made in the

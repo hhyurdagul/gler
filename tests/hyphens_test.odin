@@ -224,3 +224,34 @@ hyphens_auto_follows_lang :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, w(ui, "own"), whole) // its column's: ja
 }
+
+// A span with a language of its own hyphenates its words by that
+// language's patterns, as CSS takes each element's; the rest of its
+// paragraph keeps the paragraph's.
+@(test)
+hyphens_auto_follows_a_spans_lang :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#root { align-items: start; font-size: 16px; line-height: 20px; hyphens: auto }
+.min { display: grid; grid-template-columns: min-content }
+`, {500, 400})
+	defer sk.destroy(ui)
+	hyphen.german(ui)
+	WORD :: "Donaudampfschifffahrt"
+	sk.mount(ui, sk.col(id = "root", lang = "ja", children = {
+		sk.col(class = "min", children = {sk.para(id = "de", children = {sk.span("x "), sk.span(WORD, lang = "de")})}),
+		sk.col(class = "min", children = {sk.para(id = "ja", children = {sk.span("x "), sk.span(WORD)})}),
+		sk.col(class = "min", children = {sk.text("Do\u2010nau\u2010dampf\u2010schiff\u2010fahrt", id = "pieces")}),
+		sk.col(class = "min", lang = "de", children = {sk.para(id = "mixed", children = {sk.span(WORD, lang = "ja"), sk.span(" Silbentrennung")})}),
+	}))
+	sk.update(ui)
+	w :: proc(ui: ^sk.UI, id: string) -> f32 {return sk.rect(ui, sk.find(ui, id)).w}
+	testing.expectf(t, abs(w(ui, "de") - w(ui, "pieces")) < 1, "the span's German: %v, written out %v", w(ui, "de"), w(ui, "pieces"))
+	testing.expectf(t, w(ui, "ja") > w(ui, "pieces") * 2, "the paragraph's Japanese: no hyphens (%v)", w(ui, "ja"))
+	// The Japanese span is whole, wider than the German word's pieces.
+	testing.expectf(t, abs(w(ui, "mixed") - w(ui, "ja")) < 1, "a Japanese span in German text stays whole: %v of %v", w(ui, "mixed"), w(ui, "ja"))
+	// Its lang changed: laid out again.
+	span, _ := sk.last_child(ui, sk.find(ui, "de"))
+	sk.set_lang(ui, span, "")
+	sk.update(ui)
+	testing.expect_value(t, w(ui, "de"), w(ui, "ja"))
+}

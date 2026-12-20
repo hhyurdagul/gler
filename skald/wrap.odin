@@ -98,7 +98,7 @@ text_widths :: proc(ui: ^UI, text: string, s: ^Style, runs: []Text_Run = nil, la
 				// opportunities (its trailing spaces hanging, box edges
 				// after them not) or hyphenation points (a hyphen added).
 				breaks, _ := line_breaks(ui, para, s.word_break)
-				hyph := hyphen_points(ui, para, {s.hyphens, lang})
+				hyph := run_hyphen_points(ui, text, p0, p1, runs, {s.hyphens, lang})
 				hw := line_width(ui, face, scale, hyphen_text(face), opts) if s.hyphens != .None else 0
 				start := 0
 				for p in 1 ..= len(para) {
@@ -336,7 +336,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 	ex, sh := para_edges(ui, face, scale, tab_opts, text, p0, p1, runs, tabs = !line_tabs)
 	if sh != nil && faces != nil do add_faces(faces, sh.faces)
 	breaks, bounds := line_breaks(ui, para, mode)
-	hyph := hyphen_points(ui, para, hyphens) // nil: none
+	hyph := run_hyphen_points(ui, text, p0, p1, runs, hyphens) // nil: none
 	// A line's width: its ink's, and the box edges after its hanging spaces.
 	with_edges :: proc(text: string, runs: []Text_Run, ink: f32, ink_end, end: int) -> f32 {
 		return ink + box_edges_from(text, runs, ink_end, end) if runs != nil else ink

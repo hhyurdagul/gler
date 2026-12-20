@@ -45,6 +45,7 @@ Text_Run :: struct {
 	lead, trail: f32, // inline-start and inline-end margin, border and padding, px
 	node:        u32, // the node whose text it is (the text node; a span's own), or the text node of its ::before/::after
 	kind:        Run_Kind,
+	lang:        i32, // a span's own language's hyphenation (hyph_lang), HYPH_INHERIT for its paragraph's
 }
 
 // The style run `r` shows its text in.
@@ -151,7 +152,10 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	start, end := sides[3], sides[1]
 	if n.style.text_dir == .Rtl do start, end = end, start
 	box :: proc(ui: ^UI, a, b: int, node: u32, kind: Run_Kind, start, end: int) -> Text_Run {
-		r := Text_Run{start = a, end = b, node = node, kind = kind}
+		r := Text_Run{start = a, end = b, node = node, kind = kind, lang = HYPH_INHERIT}
+		if kind == .Span {
+			if l := node_ext(ui, node).lang; l != "" do r.lang = lang_index(ui, l)
+		}
 		s := run_style(ui, r)
 		r.face = style_face(ui, s)
 		r.lead = s.margin[start] + s.border_width[start] + s.padding[start]
@@ -166,7 +170,7 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	host, _ := preedit_host(ui, i) // its composition shows in it
 	if !spans || n.text != "" {
 		own := len(ui.preedit) if host == i else len(n.text)
-		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own})
+		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own, lang = HYPH_INHERIT})
 		at += own
 	}
 	if spans do for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
