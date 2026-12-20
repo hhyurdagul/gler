@@ -28,3 +28,6 @@ dialog .actions { justify-content: flex-end; margin-top: 8px; }
 popover .title { font-weight: 600; }
 popover .actions { justify-content: flex-end; }
 #meter { width: 240px; height: 60px; }
+#icons { gap: 12px; align-items: flex-end; }
+#quill { width: 64px; color: #2f6fed; }
+#quill-small { width: 24px; color: #5b616e; }

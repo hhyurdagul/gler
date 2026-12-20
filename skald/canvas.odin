@@ -98,7 +98,7 @@ canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale
 	if !ok do return ""
 	segs, err := parse_path(path)
 	if err != "" do return err
-	edges := flatten_path(segs, {}, PATH_TOLERANCE / scale if scale > 0 else PATH_TOLERANCE)
+	edges := raster.flatten_path(segs, {}, raster.PATH_TOLERANCE / scale if scale > 0 else raster.PATH_TOLERANCE)
 	for &e in edges do e = e * scale + {at.x, at.y, at.x, at.y}
 	raster.fill_polygon(&t, edges, evenodd, color, 1)
 	canvas_touched(c, raster.edges_bounds(edges))

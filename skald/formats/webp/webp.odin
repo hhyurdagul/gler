@@ -16,7 +16,7 @@ import raster "../../raster"
 
 @(init, private)
 register :: proc "contextless" () {
-	raster.register_image_format({"webp", raster.webp_sniff, decode})
+	raster.register_image_format({"webp", raster.webp_sniff, decode, nil})
 }
 
 // The most pixels an image (or an animation's canvas) may have: VP8L's

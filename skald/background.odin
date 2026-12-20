@@ -1074,7 +1074,7 @@ paint_bg_layer :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, k: int, r: Re
 	for ty in 0 ..< counts[1] do for tx in 0 ..< counts[0] {
 		t := scaled(Rect{origin.x + f32(tx) * step.x, origin.y + f32(ty) * step.y, tile.x, tile.y}, scale)
 		if im.kind == .Url {
-			append(out, Draw_Image{image = img, dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
+			append(out, Draw_Image{image = drawn_image(ui, img, t, s), dest = t, mask = clip, radii = clip_radii, opacity = opacity, repeat = repeats})
 		} else {
 			paint_gradient(ui, s, im, t, clip, clip_radii, repeats, opacity, scale, out)
 		}

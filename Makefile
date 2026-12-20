@@ -79,8 +79,9 @@ TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FA
 test:
 	$(ODIN) test tests $(TEST_FLAGS)
 
-# Random stylesheets and commands files against a UI with every widget, 16
-# workers for FUZZ_SECONDS each (tests/fuzz). A crash leaves its input in
+# Random stylesheets and commands files against a UI with every widget, and
+# mutated font, image and SVG files, 22 workers for FUZZ_SECONDS each
+# (tests/fuzz). A crash leaves its input in
 # $$TMPDIR/skald-fuzz/; replay it with `make fuzz-repro FUZZ_REPRO=FILE`.
 FUZZ_SECONDS ?= 30
 FUZZ_SEED    ?= 1

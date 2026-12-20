@@ -14,7 +14,7 @@ import raster "../../raster"
 
 @(init, private)
 register :: proc "contextless" () {
-	raster.register_image_format({"jpeg", raster.jpeg_sniff, decode})
+	raster.register_image_format({"jpeg", raster.jpeg_sniff, decode, nil})
 }
 
 // JPEG bytes to their samples (gray or RGB, 8 bits), made with `allocator`.

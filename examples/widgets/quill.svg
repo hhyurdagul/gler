@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="glow" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="currentColor" stop-opacity="0.3"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity="0.04"/>
+    </linearGradient>
+  </defs>
+  <rect x="3" y="3" width="42" height="42" rx="10" fill="url(#glow)" stroke="currentColor" stroke-width="2"/>
+  <path d="M15 33C19 22 27 14 35 11C33 20 27 29 15 33Z" fill="currentColor"/>
+  <path d="M19 29L27 19" stroke="#fff" stroke-opacity="0.7" stroke-width="1.2" stroke-linecap="round"/>
+  <path d="M15 33L11 37" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"/>
+</svg>

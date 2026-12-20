@@ -10,7 +10,8 @@ import raster "raster"
 // way both renderers draw them; one image pixel is one logical px. An image
 // that cannot be loaded stays empty and shows as `broken` in the tree. An
 // image drawn smaller than its size is sampled from its mip chain (made the
-// first time it is: raster.image_mips), so it does not alias.
+// first time it is: raster.image_mips), so it does not alias. A vector
+// image (SVG) is drawn again at the size it shows at (drawn_image).
 
 // Longest side kept: larger images are scaled down when loaded, so any image
 // fits a texture of its own on the GPU (and a few photos cannot take all its
@@ -182,6 +183,15 @@ paint_image :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dyna
 	box := Rect{r.x + inset[3], r.y + inset[0], r.w - inset[1] - inset[3], r.h - inset[0] - inset[2]}
 	if box.w <= 0 || box.h <= 0 do return
 	radii := raster.inset_radii(box_radii(ui, s, r.w, r.h), inset)
-	dest := fit_image(ui, s, box, {f32(p.w), f32(p.h)})
-	append(out, Draw_Image{image = p, dest = scaled(dest, scale), mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
+	dest := scaled(fit_image(ui, s, box, {f32(p.w), f32(p.h)}), scale)
+	append(out, Draw_Image{image = drawn_image(ui, p, dest, s), dest = dest, mask = scaled(box, scale), radii = radii * scale, opacity = opacity})
+}
+
+// The image `p` as drawn over `dest` (device px) by a node of style `s`:
+// itself, or for a vector image (SVG) its raster at that size, with the
+// node's `color` as its currentColor (raster.vector_raster).
+@(private)
+drawn_image :: proc(ui: ^UI, p: ^raster.Image, dest: Rect, s: ^Style) -> ^raster.Image {
+	if p.vector == nil do return p
+	return raster.vector_raster(p, {dest.w, dest.h}, s.color, ui.paints, MAX_IMAGE_SIDE)
 }

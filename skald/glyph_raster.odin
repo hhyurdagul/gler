@@ -71,7 +71,9 @@ bitmap_color_glyph :: proc(ui: ^UI, face_index: int, g: i32, size: f32) -> (Colo
 	cg: Color_Glyph
 	if key.size == 0 {
 		if strike, ok := bitmap_strike(ui.fonts.faces[face_index], g, max(f32)); ok {
-			if decoded, err := raster.decode_image(strike.png, MAX_IMAGE_SIDE, ui.allocator); err == "" {
+			if decoded, err := raster.decode_image(strike.png, MAX_IMAGE_SIDE, ui.allocator); err == "" && decoded.vector != nil {
+				raster.delete_image(&decoded, ui.allocator) // a bitmap glyph is pixels: an SVG there is not read
+			} else if err == "" {
 				// sbix gives the bitmap's bottom edge: the top is its height more.
 				if strike.sbix do strike.bearing_y += i32(decoded.h)
 				cg = Color_Glyph{image = new_clone(decoded, ui.allocator), strike = strike}

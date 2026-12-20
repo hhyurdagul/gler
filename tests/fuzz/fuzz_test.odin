@@ -3,7 +3,8 @@
 // commands files, and drives it (pointer, wheel, keys, typing, clock steps,
 // CPU renders, snapshots); the font workers mutate Inter and WOFF and
 // WOFF2 files, or the fonts FUZZ_FONTS lists; the image workers PNG, WebP
-// and JPEG files. A crash or hang leaves the input that caused it in
+// and JPEG files; the SVG workers the SVG fixtures of tests/data/svg. A
+// crash or hang leaves the input that caused it in
 // $TMPDIR/skald-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
@@ -18,6 +19,7 @@ import "core:testing"
 import "core:time"
 import sk "../../skald"
 import _ "../../skald/formats/jpeg"
+import svg "../../skald/formats/svg"
 import _ "../../skald/formats/webp"
 import _ "../../skald/formats/woff"
 import _ "../../skald/formats/woff2"
@@ -368,6 +370,9 @@ WOFF_SEEDS := [?][]u8 {
 	#load("../data/formats/collection-hmtx.woff2"),
 }
 
+// The SVG files the SVG workers mutate: the tests' fixtures.
+SVG_SEEDS := #load_directory("../data/svg")
+
 // The fonts the font workers mutate: the files FUZZ_FONTS lists (paths
 // separated by ':'), to reach the parsers Inter does not (CFF, CFF2, gvar,
 // CBDT, collections), else Inter and WOFF_SEEDS. `ok` is false when a file
@@ -528,6 +533,66 @@ run_files :: proc(t: ^testing.T, k: int) {
 @(test) fuzz_files_2 :: proc(t: ^testing.T) {run_files(t, 2)}
 @(test) fuzz_files_3 :: proc(t: ^testing.T) {run_files(t, 3)}
 
+// Pieces of SVG the SVG workers put into files: elements (unclosed,
+// nested, referencing each other), attributes with extreme or broken
+// values, path data, XML's own syntax.
+SVG_TOKENS := [?]string{"<g>", "</g>", "<g opacity=\".5\">", "<g transform=\"rotate(30) scale(1e9)\">", "<defs>", "</defs>", "<use href=\"#a\"/>", "<use href=\"#b\" x=\"3\"/>", "<use xlink:href=\"#a\" width=\"50%\"/>", " id=\"a\"", " id=\"b\"", "<symbol id=\"a\" viewBox=\"0 0 1 1\">", "</symbol>", "<svg viewBox=\"0 0 0 1\">", "<svg x=\"1\" width=\"-5\">", "</svg>", "<path d=\"M0 0", "\"/>", "<rect width=\"10\" height=\"1e30\" rx=\"-1\"/>", "<circle r=\"5\"/>", "<ellipse rx=\"0\" ry=\"3\"/>", "<line x2=\"NaN\"/>", "<polyline points=\"1 2 3\"/>", "<polygon points=\"0,0 1e38,1e38 -1e38,5\"/>", " fill=\"url(#a) red\"", " fill=\"url(#g)\"", " stroke=\"currentColor\"", " stroke-width=\"1e9\"", " stroke-width=\"0.0001\"", " stroke-dasharray=\"0 0.0001\"", " stroke-dasharray=\"1e-30,1\"", " stroke-dashoffset=\"-1e30\"", " stroke-linejoin=\"round\"", " stroke-linecap=\"square\"", " stroke-miterlimit=\"1e30\"", " fill-rule=\"evenodd\"", " transform=\"matrix(0 0 0 0 0 0)\"", " transform=\"skewX(90)\"", " transform=\"translate(", " style=\"fill:none;stroke:red;;\"", " style=\"color: inherit; opacity: 200%\"", " display=\"none\"", " preserveAspectRatio=\"xMaxYMin slice\"", "<linearGradient id=\"g\" href=\"#g\" spreadMethod=\"repeat\" x2=\"0.001\">", "<radialGradient id=\"g\" fr=\"2\" fx=\"5\" r=\"0.0001\" spreadMethod=\"reflect\">", "<stop offset=\"2\" stop-color=\"currentColor\"/>", "<stop offset=\"-1%\" style=\"stop-opacity: .3\"/>", "</linearGradient>", "</radialGradient>", " A1 1 0 1 1", " a0 0 0 0 0 5 5", " C1e30 0 0 1e30", " Z", " z m", " Q", " T", " S", " H", " v", "e+", "e-99", "1e40", "&amp;", "&#0;", "&#x10ffff;", "&nope;", "<!--", "-->", "<![CDATA[", "]]>", "<?x ?>", "<!DOCTYPE svg [<!ENTITY a \"b\">]>", "\"", "'", "<", ">", "/>", "=", "\x00", "\xff"}
+
+// One random edit of SVG text: an edit `mutate` makes (cut, delete, a
+// span duplicated, a number replaced, a byte), or an SVG piece put in.
+mutate_svg :: proc(r: ^Rng, b: ^[dynamic]u8) {
+	if pick(r, 2) == 0 {
+		inject_at(b, pick(r, len(b) + 1), SVG_TOKENS[pick(r, len(SVG_TOKENS))])
+		return
+	}
+	for {
+		before := len(b)
+		mutate(r, b)
+		if len(b) != before || pick(r, 2) == 0 do return // `mutate`'s CSS tokens mean little here: one in two kept
+	}
+}
+
+// An SVG that may be broken: drawn by the image paths (exercise_image:
+// node, scaled, background, cursor) and on its own at a random size.
+// Whether it was well-formed (drawn, not refused).
+exercise_svg :: proc(r: ^Rng, data: []u8) -> bool {
+	exercise_image(data)
+	w, h := 1 + pick(r, 300), 1 + pick(r, 300)
+	px, _, err := svg.render(data, w, h, {200, 0, 0, 255}, context.temp_allocator)
+	if err == "" do delete(px, context.temp_allocator)
+	return err == ""
+}
+
+// Mutated SVG files (the tests' fixtures); the input is left in the work
+// directory while it runs (`.svg` for fuzz-repro).
+run_svg :: proc(t: ^testing.T, k: int) {
+	testing.set_fail_timeout(t, time.Duration(FUZZ_SECONDS + 60) * time.Second)
+	if !enter_work_dir(t) do return
+	r := seeded(k, 55)
+	seeds := make([dynamic][]u8, context.allocator)
+	defer delete(seeds)
+	for f in SVG_SEEDS do if strings.has_suffix(f.name, ".svg") do append(&seeds, f.data)
+	path := work_path(fmt.tprintf("svg%d.svg", k))
+	defer delete(path)
+	start := time.tick_now()
+	n, drawn := 0, 0
+	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
+		buf := make([dynamic]u8)
+		append(&buf, ..seeds[pick(&r, len(seeds))])
+		for _ in 0 ..< 1 + pick(&r, 4) do mutate_svg(&r, &buf)
+		_ = os.write_entire_file(path, buf[:])
+		if exercise_svg(&r, buf[:]) do drawn += 1
+		delete(buf)
+		free_all(context.temp_allocator)
+		n += 1
+	}
+	_ = os.remove(path)
+	log.infof("%d SVG files, %d well-formed", n, drawn)
+}
+
+@(test) fuzz_svg_0 :: proc(t: ^testing.T) {run_svg(t, 0)}
+@(test) fuzz_svg_1 :: proc(t: ^testing.T) {run_svg(t, 1)}
+
 CMDS := [?]string{"help", "tree", "dump", "pick", "explain", "click", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "wheel", "scroll", "check", "screenshot", "expect", "record", "clock", "css", "errors", "media", "matches", "popover", "quit", "bogus", ""}
 
 ARGS := [?]string{"#b1", ".row", "nosuch", "#", ".", "*", ">", "#b1 >", "::before", "-1", "0", "1e9", "99999999999", "NaN", "inf", "abc", "\"unterminated", "'q'", "50", "20", "-0", "3.5", "tab", "shift+tab", "ctrl+", "+", "primary+a", "--labels", "--target", "--contrast", "--pid", "#list", "#s1", "#d1", "two", "#i1", "#ta", "#rg", "#tabs", "#ck", "dark", "prefers-color-scheme", "(min-width: 100px)", "(", "step", "settle", "pause", "stop", "#root", "#t1", "text", "{", "}", "\\", "%d", "%s", "{}", "\xff", "y", "x", "#img", "#c1", "#tg", "#box::before", ":root", "enter", "space", "escape", "left", "f99", "a+b+c", "1 2", ","}
@@ -593,7 +658,7 @@ run_cmd :: proc(t: ^testing.T, k: int) {
 @(test) fuzz_cmd_3 :: proc(t: ^testing.T) {run_cmd(t, 3)}
 
 // Replays one input a worker left behind: FUZZ_REPRO=FILE (a .css file is a
-// stylesheet, a .ttf a font, a .png an image, anything else a commands file); FUZZ_RICH=1 for the mixed-script
+// stylesheet, a .ttf a font, a .png an image, a .svg an SVG image, anything else a commands file); FUZZ_RICH=1 for the mixed-script
 // tree. Does nothing without FUZZ_REPRO.
 @(test)
 fuzz_repro :: proc(t: ^testing.T) {
@@ -609,6 +674,9 @@ fuzz_repro :: proc(t: ^testing.T) {
 		exercise_font(data)
 	} else if strings.has_suffix(path, ".png") {
 		exercise_image(data)
+	} else if strings.has_suffix(path, ".svg") {
+		r := seeded(0, 55)
+		_ = exercise_svg(&r, data)
 	} else {
 		out_dir := work_path("repro-out")
 		defer delete(out_dir)

@@ -295,9 +295,11 @@ list :: proc(count: int, row_height: f32, id := "", class := "", tooltip := "", 
 }
 
 // An image: `src` names one given to `add_image`, else a PNG file (or one of
-// a format a skald/formats package the app imports reads: JPEG, WebP)
-// (loaded once). Its natural size is its pixel size; set `width` or
-// `height` in CSS to scale it (the other follows the aspect ratio).
+// a format a skald/formats package the app imports reads: JPEG, WebP, SVG)
+// (loaded once). Its natural size is its pixel size (an SVG's: its width
+// and height); set `width` or `height` in CSS to scale it (the other
+// follows the aspect ratio). An SVG is drawn again at the size it shows
+// at, `currentColor` the node's CSS `color`.
 image :: proc(src: string, id := "", class := "", tooltip := "", label := "", labelled_by := "", ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Image, id = id, class = class, text = src, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref}
 }

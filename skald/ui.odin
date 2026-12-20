@@ -121,6 +121,7 @@ UI :: struct {
 	using tooling:  Tooling_State,
 
 	images:         map[string]^raster.Image, // image.odin: by name or path
+	paints:         u64, // draw lists built (paint_tree): when a vector image's raster was last drawn (raster.vector_raster)
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	animations:     [dynamic]Running_Animation, // animation.odin

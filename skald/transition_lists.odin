@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import raster "raster"
 
 // Transitions and animations of the values that are lists or records:
 // aspect-ratio (by the logarithm of the ratio), object-position, the
@@ -329,7 +330,7 @@ clip_anim_set :: proc(ui: ^UI, v: Anim_Vec, kind: Anim_Kind) -> Clip_Ref {
 	switch sh.kind {
 	case .Box:
 	case .Path:
-		segs := make([]Path_Seg, count, context.temp_allocator)
+		segs := make([]raster.Path_Seg, count, context.temp_allocator)
 		for k in 0 ..< count {
 			segs[k].kind = .Cubic if (kind.ops >> u64(2 * k)) & 1 != 0 else .Line
 			for j in 0 ..< 4 do for a in 0 ..< 2 do segs[k].p[j][a] = v[8 * k + 2 * j + a]

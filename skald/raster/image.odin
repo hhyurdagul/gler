@@ -8,9 +8,10 @@ import "core:math"
 import "core:mem"
 
 // Images as both renderers draw them: premultiplied RGBA8 pixels, decoded
-// from PNG bytes (or a format an imported package registers: Image_Format)
-// or scaled down from another image, each set of pixels made with a version
-// of its own.
+// from PNG bytes (or a format an imported package registers: Image_Format;
+// a vector one drawn at each size it shows at: vector_raster) or scaled
+// down from another image, each set of pixels made with a version of its
+// own.
 
 // Pixels are premultiplied RGBA8, row-major, top-left origin.
 Image :: struct {
@@ -25,6 +26,7 @@ Image :: struct {
 	mips:          [][4]u8,
 	mip_allocator: runtime.Allocator,
 	changes:       ^Image_Changes, // what changed in place (image_changed), made with `mip_allocator`; nil until something did
+	vector:        ^Vector_Image, // a vector format's image: its file, to draw it again at the size it shows at (vector_raster); nil for pixels
 }
 
 // What changed in an image's pixels lately, as up to IMAGE_CHANGES
@@ -56,7 +58,7 @@ next_image_version :: proc "contextless" () -> u32 {
 // Image file formats. PNG is built in; any other is read once a package
 // registers it (Image_Format): the app imports `skald/formats/<name>`
 // (`import _ "skald/formats/jpeg"`), whose `@(init)` registers it, so an app
-// that reads no JPEG or WebP carries no decoder for them. Bytes of a format
+// that reads no JPEG, WebP or SVG carries no decoder for them. Bytes of a format
 // Skald knows but nothing registered are reported as such ("format not
 // enabled: import skald/formats/webp"), as any other decoding error.
 
@@ -73,14 +75,24 @@ Image_Samples :: struct {
 // skald/formats/<name>), whether bytes are of it (`sniff`, from their
 // signature), and its decoder: samples made with `allocator`, or an error
 // message (temp-allocated) for bytes it cannot read.
+//
+// A vector format (SVG) also has `render`: the image drawn at w × h px as
+// premultiplied RGBA8 made with `allocator`, with `color` as the color it
+// may paint with (SVG's currentColor), and whether it did; its `decode`
+// gives only the natural size (`w`, `h`, no pixels). Such an image is drawn
+// at that size when loaded and again at each size it shows at
+// (vector_raster), so it stays sharp at any.
 Image_Format :: struct {
 	name:   string,
 	sniff:  proc(data: []byte) -> bool,
 	decode: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples, string),
+	render: Vector_Render,
 }
 
+Vector_Render :: #type proc(data: []byte, w, h: int, color: [4]u8, allocator: runtime.Allocator) -> (pixels: [][4]u8, uses_color: bool, err: string)
+
 // PNG, the format every app reads.
-PNG_FORMAT :: Image_Format{"png", png_sniff, png_decode}
+PNG_FORMAT :: Image_Format{"png", png_sniff, png_decode, nil}
 
 @(private)
 png_sniff :: proc(data: []byte) -> bool {
@@ -105,7 +117,7 @@ png_decode :: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples
 KNOWN_FORMATS := [?]struct {
 	name:  string,
 	sniff: proc(data: []byte) -> bool,
-}{{"jpeg", jpeg_sniff}, {"webp", webp_sniff}}
+}{{"jpeg", jpeg_sniff}, {"webp", webp_sniff}, {"svg", svg_sniff}}
 
 // A JPEG's start of image marker and a marker after it.
 jpeg_sniff :: proc(data: []byte) -> bool {
@@ -115,6 +127,23 @@ jpeg_sniff :: proc(data: []byte) -> bool {
 // A RIFF container of WebP.
 webp_sniff :: proc(data: []byte) -> bool {
 	return len(data) >= 12 && string(data[:4]) == "RIFF" && string(data[8:12]) == "WEBP"
+}
+
+// XML text (after a byte order mark and white space) with an `<svg`
+// element in its first 4 KB: an SVG file (its prolog, comments or a
+// DOCTYPE may come first).
+svg_sniff :: proc(data: []byte) -> bool {
+	s := string(data)
+	if len(s) >= 3 && s[:3] == "\xef\xbb\xbf" do s = s[3:]
+	for len(s) > 0 && (s[0] == ' ' || s[0] == '\t' || s[0] == '\n' || s[0] == '\r') do s = s[1:]
+	if len(s) == 0 || s[0] != '<' do return false
+	s = s[:min(len(s), 4096)]
+	for i in 0 ..< len(s) - 4 {
+		if s[i:i + 4] != "<svg" do continue
+		c := s[i + 4]
+		if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' || c == '/' do return true
+	}
+	return false
 }
 
 @(private)
@@ -152,13 +181,15 @@ decode_image :: proc(data: []byte, max_side: int, allocator := context.allocator
 // decode_image reading PNG and the formats in `formats` only (bytes of
 // another one are "not enabled").
 decode_image_with :: proc(data: []byte, formats: []Image_Format, max_side: int, allocator := context.allocator) -> (Image, string) {
-	decode: proc(data: []byte, allocator: runtime.Allocator) -> (Image_Samples, string)
-	if png_sniff(data) do decode = png_decode
-	for f in formats do if decode == nil && f.sniff(data) do decode = f.decode
+	format: Image_Format
+	if png_sniff(data) do format = PNG_FORMAT
+	for f in formats do if format.decode == nil && f.sniff(data) do format = f
+	decode := format.decode
 	if decode == nil {
 		for f in KNOWN_FORMATS do if f.sniff(data) do return {}, fmt.tprintf("format not enabled: import skald/formats/%s", f.name)
-		return {}, "not an image of a format Skald reads (PNG; JPEG and WebP once skald/formats/jpeg or skald/formats/webp is imported)"
+		return {}, "not an image of a format Skald reads (PNG; JPEG, WebP and SVG once skald/formats/jpeg, skald/formats/webp or skald/formats/svg is imported)"
 	}
+	if format.render != nil do return decode_vector(data, format, max_side, allocator)
 	im, err := decode(data, context.temp_allocator)
 	if err != "" do return {}, err
 	defer delete(im.pixels, context.temp_allocator)
@@ -228,6 +259,100 @@ decode_image_with :: proc(data: []byte, formats: []Image_Format, max_side: int, 
 	return Image{w = ow, h = oh, pixels = out, version = v, serial = v}, ""
 }
 
+// A vector image (Image_Format.render): drawn at its natural size, or
+// scaled down (keeping its aspect ratio) to `max_side`, with the color it
+// paints with black (CSS's initial `color`), and kept with its file.
+@(private)
+decode_vector :: proc(data: []byte, format: Image_Format, max_side: int, allocator: runtime.Allocator) -> (Image, string) {
+	s, err := format.decode(data, context.temp_allocator)
+	if err != "" do return {}, err
+	if s.w <= 0 || s.h <= 0 do return {}, fmt.tprintf("unsupported image (%dx%d)", s.w, s.h)
+	w, h := vector_fit(s.w, s.h, max_side)
+	pixels, uses_color, rerr := format.render(data, w, h, BLACK, allocator)
+	if rerr != "" do return {}, rerr
+	vec := new(Vector_Image, allocator)
+	vec^ = {data = make([]u8, len(data), allocator), render = format.render, uses_color = uses_color, allocator = allocator}
+	copy(vec.data, data)
+	v := next_image_version()
+	return Image{w = w, h = h, pixels = pixels, version = v, serial = v, vector = vec}, ""
+}
+
+@(private)
+BLACK :: [4]u8{0, 0, 0, 255}
+
+// w × h scaled down to fit `max_side` a side, its aspect ratio kept.
+@(private)
+vector_fit :: proc(w, h, max_side: int) -> (int, int) {
+	if w <= max_side && h <= max_side do return w, h
+	k := f64(max_side) / f64(max(w, h))
+	return clamp(int(math.round(f64(w) * k)), 1, max_side), clamp(int(math.round(f64(h) * k)), 1, max_side)
+}
+
+// A vector image's file and what it was drawn at besides its natural size:
+// up to VECTOR_RASTERS sizes (and colors, for an image that paints with
+// the color it is given), each kept while a paint draws it.
+Vector_Image :: struct {
+	data:       []u8, // the file
+	render:     Vector_Render,
+	uses_color: bool, // it paints with the color it is given: drawn per color too
+	allocator:  runtime.Allocator, // what the file and the rasters are made with
+	rasters:    [VECTOR_RASTERS]struct {
+		image: Image,
+		color: [4]u8,
+		used:  u64, // the paint that last drew it
+	},
+}
+
+VECTOR_RASTERS :: 4
+
+// The image `img` as drawn over `size` device px in paint number `paint`
+// (counting up), with `color` its currentColor: itself for an image of
+// pixels, else a raster of its vector image at that size (made the first
+// time, kept while paints draw it), so a vector image stays sharp at any
+// size. Sizes are taken in buckets: exact up to 64 px, past that rounded
+// up to 16 steps per doubling (at most 1/16 larger, sampled down to the
+// size; a size that animates draws again every 1/16), at most `max_side`
+// (an image drawn larger is scaled up from that). A raster is dropped for
+// another only when neither this paint nor the one before drew it (a draw
+// list holds it until the next one is made); with none free the image
+// shows its natural raster, scaled.
+vector_raster :: proc(img: ^Image, size: [2]f32, color: [4]u8, paint: u64, max_side: int) -> ^Image {
+	vec := img.vector
+	if vec == nil || !(size.x > 0) || !(size.y > 0) do return img
+	bucket :: proc(x: f32) -> int {
+		n := max(px_ceil(x - 0.01), 1)
+		if n <= 64 do return n
+		step := 1
+		for m := n; m >= 32; m >>= 1 do step <<= 1
+		return (n + step - 1) / step * step
+	}
+	w, h := bucket(size.x), bucket(size.y)
+	if w > max_side || h > max_side do w, h = vector_fit(w, h, max_side)
+	key := color if vec.uses_color else BLACK
+	if w == img.w && h == img.h && key == BLACK do return img
+	slot := -1 // an empty one, else the one drawn longest ago that may go
+	for &r, k in vec.rasters {
+		if r.image.w == w && r.image.h == h && r.color == key {
+			r.used = paint
+			return &r.image
+		}
+		if r.image.w == 0 {
+			if slot < 0 || vec.rasters[slot].image.w != 0 do slot = k
+		} else if r.used + 1 < paint && (slot < 0 || (vec.rasters[slot].image.w != 0 && r.used < vec.rasters[slot].used)) {
+			slot = k
+		}
+	}
+	if slot < 0 do return img
+	pixels, _, err := vec.render(vec.data, w, h, key, vec.allocator)
+	if err != "" do return img
+	r := &vec.rasters[slot]
+	delete_image(&r.image, vec.allocator)
+	v := next_image_version()
+	r.image = Image{w = w, h = h, pixels = pixels, version = v, serial = v, mip_allocator = vec.allocator}
+	r.color, r.used = key, paint
+	return &r.image
+}
+
 // `src` averaged down to w×h (each pixel the mean of the source area it
 // covers).
 downscale_image :: proc(src: ^Image, w, h: int, allocator := context.allocator) -> Image {
@@ -254,13 +379,18 @@ downscale_image :: proc(src: ^Image, w, h: int, allocator := context.allocator) 
 	return out
 }
 
-// Frees what `img` holds: its pixels (made with `allocator`), its mip chain
-// and its record of changes.
+// Frees what `img` holds: its pixels (made with `allocator`), its mip
+// chain, its record of changes and a vector image's file and rasters.
 delete_image :: proc(img: ^Image, allocator := context.allocator) {
 	delete(img.pixels, allocator)
 	if img.mips != nil do delete(img.mips, img.mip_allocator)
 	if img.changes != nil do free(img.changes, img.mip_allocator)
-	img.pixels, img.mips, img.changes = nil, nil, nil
+	if vec := img.vector; vec != nil {
+		for &r in vec.rasters do delete_image(&r.image, vec.allocator)
+		delete(vec.data, vec.allocator)
+		free(vec, vec.allocator)
+	}
+	img.pixels, img.mips, img.changes, img.vector = nil, nil, nil, nil
 }
 
 // Mip chains. Level 0 is the image; level l + 1 is level l halved, rounding

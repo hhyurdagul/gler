@@ -326,9 +326,10 @@ been run.
 | `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG decoding, the image format registry, downscaling); `box_geometry` shared with the GPU |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path and canvases fill with, and `region_mask` for regions whose contours overlap); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
 | `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
 | `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
+| `skald/formats/svg/` | `skald_svg` | Opt-in SVG images: an XML reader, a static subset of SVG drawn on the CPU with `skald/raster` at the size each image shows at; `import _ "skald/formats/svg"` |
 | `skald/formats/woff/` | `skald_woff` | Opt-in WOFF 1.0 fonts: zlib-inflated tables (`core:compress`), laid out in the file's order (the original font back) |
 | `skald/formats/woff2/` | `skald_woff2` | Opt-in WOFF2 fonts: a Brotli decoder (RFC 7932, with its static dictionary, `assets/brotli/`), the glyf/loca and hmtx transforms rebuilt |
 | `skald/formats/sfnt/` | `skald_sfnt` | What the WOFF decoders share: big-endian reads, checksums, writing an sfnt from its tables |
@@ -444,12 +445,16 @@ been run.
   channels of 8 or 16 bits, straight alpha) given to
   `raster.register_image_format`; `raster.decode_image` sniffs PNG, then
   the registered formats in order, and premultiplies and scales what the
-  decoder gives as it does PNG's. A font format is a `Font_Format` (a
+  decoder gives as it does PNG's. A vector format (SVG) also gives a
+  `render` (its image drawn at any w × h, premultiplied, with the color it
+  paints `currentColor` in): its `decode` gives the natural size only, and
+  the image keeps its file (`Image.vector`) to be drawn again at the size it
+  shows at (below). A font format is a `Font_Format` (a
   name, a `sniff`, a decoder to the sfnt the file holds) given to
   `register_font_format`; `add_font` and `@font-face` pass every file
   through `decode_font_file`, which returns an sfnt as it is (no copy) and
   a registered format's file decoded. Bytes of a format Skald knows whose
-  package is not imported (JPEG, WebP, WOFF, WOFF2, by signature) are
+  package is not imported (JPEG, WebP, SVG, WOFF, WOFF2, by signature) are
   refused as data: "format not enabled: import skald/formats/jpeg";
   `raster.decode_image_with` and `decode_font_file_with` read only the
   formats they are given (an app taking untrusted files can narrow them).
@@ -527,6 +532,55 @@ been run.
   its own at its natural size, drawn as a run of its own with that texture
   bound as the images. Those textures are uploaded once and kept while frames
   draw them, so no image is left out and a steady frame uploads nothing.
+  **SVG images** (`skald/formats/svg`, opt-in) are drawn on the CPU, so
+  both renderers draw their pixels like any image's and stay equal by
+  construction. When loaded, an SVG is drawn at its natural size (the root's
+  width and height, one of them from the viewBox's ratio, else the
+  viewBox's size, else 300 × 150; scaled down to fit 2048 px), which is
+  what layout, cursors, `border-image` and `canvas_image` use. Where an
+  image node, a background or a mask layer shows it at another size (its
+  device px: the box's size times the window's scale, CSS transforms not
+  counted), `paint_image` and the background painter take
+  `raster.vector_raster`: the SVG drawn again at that size, its viewBox
+  mapped by preserveAspectRatio, with the node's CSS `color` as
+  `currentColor` (Chromium's `<img>` paints it black; the natural raster
+  is drawn black too). Sizes go in buckets, exact up to 64 px and past
+  that rounded up to 16 steps per doubling (drawn at most 1/16 smaller,
+  bilinearly, below the mip bias: no mip chain), so a size that animates
+  draws the SVG again every 1/16. Each image keeps up to 4 rasters
+  (`VECTOR_RASTERS`, by size and, for an SVG that paints with
+  `currentColor`, color), each a `raster.Image` of its own (its own
+  version and GPU slot or texture) made with the UI's allocator; one is
+  replaced only when neither this paint nor the one before drew it (the
+  last draw list may point to it; `UI.paints` counts paints), and with
+  none free the image shows its natural raster, scaled. Under a CSS
+  transform that shrinks it, a raster is sampled from its own mip chain.
+  The drawing: an XML reader (elements and attributes; malformed XML is an
+  error, as in a browser; entities other than the predefined ones are not
+  expanded), properties from presentation attributes and the `style`
+  attribute, each shape flattened in user space within
+  `raster.PATH_TOLERANCE` device px (`raster.flatten_segment`, clip-path's
+  flattening) and filled by `raster.region_mask` with its paint (a color,
+  or a linear or radial gradient evaluated per px), source-over in
+  premultiplied RGBA8; a stroke is the union of a quad per line, a join
+  per vertex (round inside a curve), caps and dashes, filled by the
+  nonzero rule. `region_mask` is Skald's polygon coverage (a one-px ramp
+  by the distance to the outline, as clip-path's `polygon_coverage`) with
+  the distance measured to the region's outline only: an edge counts
+  where the winding past it, from the pixel through the edge's nearest
+  point, is on the other side of the fill rule, so contours that overlap
+  (a stroke's pieces, a nonzero path's subpaths) leave no seam inside;
+  each row takes its winding numbers from where edges cross its center
+  line and each pixel only the edges within half a px of it, so the
+  work grows with the pixels and the edges near them. A group with
+  opacity is drawn into a layer and composited. Damaged or hostile files
+  are bounded: elements (65,536) and nesting (128) when read; elements
+  drawn (65,536, `use` included), `use` depth (16, self-references not
+  drawn), open layers (8), edges (4M), px filled and edge work when
+  drawn; past a limit the rest is not drawn. Not read: text, raster
+  images, clipPath, mask, filter, pattern, marker, `<style>` sheets,
+  scripts, animation and other files (`skald/formats/svg/svg.odin` lists
+  what is).
   `add_rgba_image(ui, name, w, h, pixels)` registers straight-alpha RGBA8
   pixels as they are (no PNG round trip; nil: transparent);
   `update_rgba_image(ui, name, x, y, w, h, pixels)` changes a rect of them

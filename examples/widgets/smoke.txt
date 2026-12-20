@@ -121,5 +121,8 @@ check
 
 choose #tabs About
 expect #tabs About
+# The SVG icon loaded (not broken), drawn at 64 and 24 px.
+expect --not --state broken #quill
+expect --not --state broken #quill-small
 screenshot about
 check

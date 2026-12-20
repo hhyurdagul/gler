@@ -29,6 +29,7 @@ Paint_State :: struct {
 @(private)
 paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	clear(out)
+	ui.paints += 1
 	// Data the new draw list points into (gradient stops).
 	if ui.paint_arena.block_allocator.procedure == nil do mem.dynamic_arena_init(&ui.paint_arena, ui.allocator, ui.allocator)
 	mem.dynamic_arena_reset(&ui.paint_arena)

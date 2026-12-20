@@ -2,6 +2,7 @@ package widgets
 
 import "core:fmt"
 import sk "../../skald"
+import _ "../../skald/formats/svg"
 
 // A gallery of Skald's controls on the built-in (UA) look: each tab shows a
 // group of widgets, and the app reacts to their events. The "…" button opens
@@ -10,9 +11,14 @@ import sk "../../skald"
 // (the Context_Menu event says where). The Editor tab holds an editable
 // paragraph of styled spans: the B, I and Link buttons (or Ctrl+B, Ctrl+I)
 // style its selection, and the text under it follows its edits. The About
-// tab shows a canvas the app draws the volume into whenever it changes.
+// tab shows a canvas the app draws the volume into whenever it changes, and
+// an SVG icon (skald/formats/svg, imported for it) at two sizes, drawn
+// sharp at each in its node's CSS color.
 
 STYLE :: #load("widgets.css", string)
+
+// The About tab's icon: a quill in currentColor.
+QUILL :: #load("quill.svg")
 
 SIZES := []string{"Small", "Medium", "Large"}
 
@@ -67,6 +73,7 @@ main :: proc() {
 	// radio group, the name field and the dialogs are named by the text
 	// beside them (`labelled_by`), for assistive technology.
 	app: App
+	if err := sk.add_image(ui, "quill", QUILL); err != "" do fmt.eprintln("widgets: quill.svg:", err)
 	app.meter, _ = sk.add_canvas(ui, "meter", METER_SIZE.x, METER_SIZE.y)
 	draw_meter(app.meter, 40)
 	sk.mount(ui, sk.col(id = "root", role = .Main, children = {
@@ -114,6 +121,10 @@ main :: proc() {
 				sk.text("", id = "doc-text", ref = &app.doc_text),
 			}),
 			sk.col(id = "about", children = {
+				sk.row(id = "icons", children = {
+					sk.image("quill", id = "quill", label = "Skald"),
+					sk.image("quill", id = "quill-small", label = "Skald, small"),
+				}),
 				sk.text("Every control here is a node: agents see it in `tree` and drive it with commands.", class = "note"),
 				sk.canvas("meter", id = "meter", label = "Volume"),
 			}),

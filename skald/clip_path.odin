@@ -34,32 +34,9 @@ Clip_Shape :: struct {
 	at:      [2]Bg_Offset, // circle and ellipse centers
 	evenodd: bool,
 	points:  [][2]Length, // polygon
-	path:    []Path_Seg, // path (px in the reference box), flattened at the size it is drawn at
+	path:    []raster.Path_Seg, // path (px in the reference box), flattened at the size it is drawn at
 	transient: bool, // made by a transition or animation: swept when no style holds it
 }
-
-// A segment of a path as parsed (parse_path): a line, a cubic curve
-// (quadratic ones raised to cubic) or an elliptical arc (by its center),
-// flattened into lines where it is drawn, by the size it shows at
-// (flatten_path). Each subpath ends with the line that closes it.
-Path_Seg :: struct {
-	kind: enum u8 {
-		Line,
-		Cubic,
-		Arc,
-	},
-	p:    [4][2]f32, // line: from, to; cubic: its points; arc: from, to, its center, its radii
-	arc:  [3]f32, // arc: its rotation, the angle it starts at and the angle it turns (radians)
-}
-
-// How far (device px) a flattened curve may stray from the curve: an arc
-// of radius r takes a line per 2·acos(1 − PATH_TOLERANCE / r) of turn, a
-// cubic the lines Wang's formula gives (its second differences); a curve
-// takes at most PATH_MAX_LINES.
-@(private)
-PATH_TOLERANCE :: 0.125
-@(private)
-PATH_MAX_LINES :: 256
 
 @(private)
 CLIP_BOX_OPTIONS := []Keyword_Option {
@@ -259,11 +236,12 @@ split_commas :: proc(comps: []Component) -> [][]Component {
 	return out[:]
 }
 
-// SVG path data as the segments of its subpaths, each closed
+// SVG path data as the segments of its subpaths, each closed (it ends with
+// the line back to its start), flattened where drawn (raster.flatten_path)
 // (temp-allocated).
 @(private)
-parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
-	out := make([dynamic]Path_Seg, context.temp_allocator)
+parse_path :: proc(d: string) -> (path: []raster.Path_Seg, err: string) {
+	out := make([dynamic]raster.Path_Seg, context.temp_allocator)
 	i := 0
 	skip :: proc(d: string, i: ^int) {
 		for i^ < len(d) && (d[i^] == ' ' || d[i^] == ',' || d[i^] == '\t' || d[i^] == '\n' || d[i^] == '\r') do i^ += 1
@@ -302,8 +280,8 @@ parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
 		}
 		return false, false
 	}
-	line :: proc(out: ^[dynamic]Path_Seg, a, b: [2]f32) {
-		if a != b do append(out, Path_Seg{kind = .Line, p = {a, b, {}, {}}})
+	line :: proc(out: ^[dynamic]raster.Path_Seg, a, b: [2]f32) {
+		if a != b do append(out, raster.Path_Seg{kind = .Line, p = {a, b, {}, {}}})
 	}
 	cur, start, ctrl: [2]f32
 	cmd: u8
@@ -387,7 +365,7 @@ parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
 				ctrl = q
 			}
 			if upper == 'C' || upper == 'S' do ctrl = p2
-			append(&out, Path_Seg{kind = .Cubic, p = {p0, p1, p2, p3}})
+			append(&out, raster.Path_Seg{kind = .Cubic, p = {p0, p1, p2, p3}})
 			cur = p3
 		case 'A':
 			v: [7]f32
@@ -404,7 +382,7 @@ parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
 				if !ok do return nil, "'A' takes rx ry rotation large-arc sweep x y"
 			}
 			p := base + [2]f32{v[5], v[6]}
-			arc(&out, cur, p, abs(v[0]), abs(v[1]), v[2], large, sweep)
+			raster.path_arc(&out, cur, p, abs(v[0]), abs(v[1]), v[2], large, sweep)
 			cur = p
 		case:
 			return nil, fmt.tprintf("unknown path command '%c'", cmd)
@@ -413,110 +391,6 @@ parse_path :: proc(d: string) -> (path: []Path_Seg, err: string) {
 	}
 	line(&out, cur, start)
 	return out[:], ""
-}
-
-// An SVG elliptical arc from `a` to `b` as a segment by its center (the SVG
-// implementation notes' endpoint to center conversion), a line when a
-// radius is 0.
-@(private)
-arc :: proc(out: ^[dynamic]Path_Seg, a, b: [2]f32, rx_in, ry_in, rotation: f32, large, sweep: bool) {
-	if a == b do return
-	if rx_in == 0 || ry_in == 0 {
-		append(out, Path_Seg{kind = .Line, p = {a, b, {}, {}}})
-		return
-	}
-	// In f64: the squares and products of coordinates up to MAX_LENGTH
-	// overflow f32.
-	phi := f64(rotation) * math.PI / 180
-	cs, sn := math.cos(phi), math.sin(phi)
-	h := [2]f64{f64(a.x - b.x) / 2, f64(a.y - b.y) / 2}
-	x1 := cs * h.x + sn * h.y
-	y1 := -sn * h.x + cs * h.y
-	rx, ry := f64(rx_in), f64(ry_in)
-	lambda := (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry)
-	if lambda > 1 {
-		rx *= math.sqrt(lambda)
-		ry *= math.sqrt(lambda)
-	}
-	// The center offset's scale: sqrt(1 / lambda - 1) for the radii as scaled
-	// (0 when they were just grown to fit).
-	k := 0.0
-	if lam := (x1 * x1) / (rx * rx) + (y1 * y1) / (ry * ry); lam > 0 do k = math.sqrt(max(0, 1 / lam - 1))
-	if large == sweep do k = -k
-	cx1, cy1 := k * rx * y1 / ry, -k * ry * x1 / rx
-	m := [2]f64{f64(a.x + b.x) / 2, f64(a.y + b.y) / 2}
-	c := [2]f64{cs * cx1 - sn * cy1 + m.x, sn * cx1 + cs * cy1 + m.y}
-	angle :: proc(u, v: [2]f64) -> f64 {
-		return math.atan2(u.x * v.y - u.y * v.x, u.x * v.x + u.y * v.y)
-	}
-	u := [2]f64{(x1 - cx1) / rx, (y1 - cy1) / ry}
-	w := [2]f64{(-x1 - cx1) / rx, (-y1 - cy1) / ry}
-	t0 := angle({1, 0}, u)
-	dt := angle(u, w)
-	if !sweep && dt > 0 do dt -= 2 * math.PI
-	if sweep && dt < 0 do dt += 2 * math.PI
-	append(out, Path_Seg{kind = .Arc, p = {a, b, {f32(c.x), f32(c.y)}, {f32(rx), f32(ry)}}, arc = {f32(phi), f32(t0), f32(dt)}})
-}
-
-// The edges (x0, y0, x1, y1) of `path` moved by `at`, its curves as lines
-// straying at most `tol` from them (in the path's units: PATH_TOLERANCE
-// over the device px a unit spans where it is drawn), temp-allocated. The
-// same edges go to both renderers.
-@(private)
-flatten_path :: proc(path: []Path_Seg, at: [2]f32, tolerance: f32) -> [][4]f32 {
-	out := make([dynamic][4]f32, 0, len(path), context.temp_allocator)
-	line :: proc(out: ^[dynamic][4]f32, a, b: [2]f32) {
-		if a != b do append(out, [4]f32{a.x, a.y, b.x, b.y})
-	}
-	tol := tolerance if tolerance > 0 else PATH_TOLERANCE
-	for s in path {
-		a := s.p[0]
-		switch s.kind {
-		case .Line:
-			line(&out, a + at, s.p[1] + at)
-		case .Cubic:
-			// Wang's formula: n lines keep within tol of a cubic whose
-			// second differences are at most d long when n² >= 3d / (4 tol).
-			p0, p1, p2, p3 := s.p[0], s.p[1], s.p[2], s.p[3]
-			d1, d2 := p0 - 2 * p1 + p2, p1 - 2 * p2 + p3
-			d := math.sqrt(max(d1.x * d1.x + d1.y * d1.y, d2.x * d2.x + d2.y * d2.y))
-			n := lines_for(math.sqrt(0.75 * d / tol))
-			prev := p0
-			for k in 1 ..= n {
-				t := f32(k) / f32(n)
-				u := 1 - t
-				p := u * u * u * p0 + 3 * u * u * t * p1 + 3 * u * t * t * p2 + t * t * t * p3 if k < n else p3
-				line(&out, prev + at, p + at)
-				prev = p
-			}
-		case .Arc:
-			// A chord of a turn of h strays r·(1 − cos(h / 2)) from a circle
-			// of radius r: the larger radius bounds an ellipse's.
-			b, c, rad := s.p[1], s.p[2], s.p[3]
-			r := max(rad.x, rad.y)
-			dt := f64(s.arc[2])
-			step := 2 * math.acos(f64(max(1 - tol / r, -1)))
-			n := lines_for(f32(abs(dt) / step) if step > 0 else 1)
-			cs, sn := math.cos(f64(s.arc[0])), math.sin(f64(s.arc[0]))
-			prev := a
-			for k in 1 ..= n {
-				t := f64(s.arc[1]) + dt * f64(k) / f64(n)
-				ex, ey := f64(rad.x) * math.cos(t), f64(rad.y) * math.sin(t)
-				p := [2]f32{f32(cs * ex - sn * ey + f64(c.x)), f32(sn * ex + cs * ey + f64(c.y))} if k < n else b
-				line(&out, prev + at, p + at)
-				prev = p
-			}
-		}
-	}
-	return out[:]
-}
-
-// The lines for a curve that needs `x` of them: at least 1, at most
-// PATH_MAX_LINES (NaN: the most).
-@(private)
-lines_for :: proc(x: f32) -> int {
-	if !(x < PATH_MAX_LINES) do return PATH_MAX_LINES
-	return max(1, int(math.ceil(x)))
 }
 
 // Node `i`'s clip shape in its layout space (logical px): a rounded rect,
@@ -592,7 +466,7 @@ clip_geometry :: proc(ui: ^UI, i: u32, tol: f32) -> (r: Rect, radii: raster.Radi
 		}
 		return {}, {}, out, sh.evenodd
 	case .Path:
-		return {}, {}, flatten_path(sh.path, {box.x, box.y}, tol), sh.evenodd
+		return {}, {}, raster.flatten_path(sh.path, {box.x, box.y}, tol), sh.evenodd
 	}
 	return
 }
@@ -604,7 +478,7 @@ clip_geometry :: proc(ui: ^UI, i: u32, tol: f32) -> (r: Rect, radii: raster.Radi
 paint_clip_path :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	k := scale
 	if ui.paint_ps != nil do k *= raster.affine_stretch(ui.paint_ps.xf)
-	r, radii, edges, evenodd := clip_geometry(ui, i, PATH_TOLERANCE / k if k > 0 else PATH_TOLERANCE)
+	r, radii, edges, evenodd := clip_geometry(ui, i, raster.PATH_TOLERANCE / k if k > 0 else raster.PATH_TOLERANCE)
 	white := Color{255, 255, 255, 255}
 	if edges == nil {
 		append(out, Draw_Rect{rect = scaled(r, scale), radii = radii * scale, fill = white, opacity = 1})
@@ -619,7 +493,7 @@ paint_clip_path :: proc(ui: ^UI, i: u32, s: ^Style, scale: f32, out: ^[dynamic]D
 @(private)
 clip_allows :: proc(ui: ^UI, i: u32, p: [2]f32) -> bool {
 	if ui.nodes[i].style.clip_path == 0 do return true
-	r, radii, edges, evenodd := clip_geometry(ui, i, PATH_TOLERANCE)
+	r, radii, edges, evenodd := clip_geometry(ui, i, raster.PATH_TOLERANCE)
 	if edges == nil do return inside_rounded(r, radii, p)
 	return raster.polygon_coverage(edges, evenodd, p, raster.RAMP_NONE) >= 0.5
 }
