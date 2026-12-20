@@ -496,7 +496,9 @@ rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, 
 	if i == live(ui, ui.focused) || i == live(ui, ui.undo_node) { // its history: also while a toolbar button has focus
 		if i == live(ui, ui.focused) do end_preedit(ui)
 		if kind != ui.last_edit || kind == .Other {
-			append(&ui.undo, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, rich_segs(ui, i)[:])})
+			before := rich_segs(ui, i)
+			seg_normalize(ui, &before) // without a composition's empty span
+			append(&ui.undo, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, before[:])})
 			trim_undo(ui)
 		}
 		for s in ui.redo do free_undo_step(ui, s)
@@ -618,6 +620,7 @@ rich_set_plain :: proc(ui: ^UI, i: u32, text: string) {
 // Spends the pending typing style.
 @(private)
 typing_clear :: proc(ui: ^UI) {
+	preedit_span_drop(ui)
 	if ui.typing.para == {} do return
 	delete(ui.typing.class, ui.allocator)
 	ui.typing = {}
@@ -662,6 +665,49 @@ rich_paste :: proc(ui: ^UI, i: u32) {
 	if pasted := field_value(ui, i, text); pasted != "" do rich_edit(ui, i, lo, hi, pasted, nil, false, .Other, true)
 }
 
+// A composition at a caret with a pending typing style (rich_set_class)
+// shows in that style: an empty span of it at the caret holds it while it
+// goes on (UI.preedit_span; the commit types into it, as into any span of
+// its style); without a composition, or once it ends, the span goes.
+@(private)
+preedit_span_sync :: proc(ui: ^UI) {
+	if ui.preedit == "" {
+		preedit_span_drop(ui)
+		return
+	}
+	i := live(ui, ui.focused)
+	if live(ui, ui.preedit_span) != 0 || i == 0 || !is_rich(ui, i) do return
+	t := ui.typing
+	caret := ui.nodes[i].caret
+	if live(ui, t.para) != i || t.at != caret || ui.nodes[i].anchor != caret do return
+	segs := rich_segs(ui, i)
+	k := seg_split(&segs, int(caret))
+	inject_at(&segs, k, Rich_Seg{kind = .Span, class = t.class, shown = true})
+	rich_apply(ui, i, segs[:])
+	n := 0
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !is_span(ui.nodes[c].kind) do continue
+		if n == k {
+			ui.preedit_span = handle(ui, c)
+			break
+		}
+		n += 1
+	}
+}
+
+// Removes the span preedit_span_sync made, while it is empty (its
+// neighbours, cut for it, join again).
+@(private)
+preedit_span_drop :: proc(ui: ^UI) {
+	s := live(ui, ui.preedit_span)
+	ui.preedit_span = {}
+	if s == 0 || ui.nodes[s].text != "" do return
+	p := ui.nodes[s].parent
+	segs := rich_segs(ui, p)
+	seg_normalize(ui, &segs)
+	rich_apply(ui, p, segs[:])
+}
+
 // Where the IME composition shows in editable paragraph `i` (focused, with
 // a preedit): in the span typing at the caret goes into (or the one beside
 // it), at byte `at` of its text; the paragraph itself (its own text, "")
@@ -669,6 +715,7 @@ rich_paste :: proc(ui: ^UI, i: u32) {
 @(private)
 preedit_host :: proc(ui: ^UI, i: u32) -> (host: u32, at: int) {
 	if ui.preedit == "" || i != live(ui, ui.focused) || !is_rich(ui, i) do return 0, 0
+	if s := live(ui, ui.preedit_span); s != 0 && ui.nodes[s].parent == i do return s, 0 // a pending style's
 	caret := int(ui.nodes[i].caret)
 	start := 0
 	before, after: u32

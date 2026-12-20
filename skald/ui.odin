@@ -212,6 +212,7 @@ Edit_State :: struct {
 	caret_followed: Caret_Key, // textarea caret the scroll last followed
 	fields:         map[u32]Field_Opts, // password, read-only and length-limited fields, editable paragraphs, by node (edit.odin); nil until one is
 	typing:         Typing_Style, // the style typing at an editable paragraph's caret takes next (rich_set_class)
+	preedit_span:   Node,         // ...an empty span in that style, made for an IME composition to show in (preedit_span_sync)
 	rich_clip:      Rich_Clip,    // the styled text the last copy from a paragraph with spans put on the clipboard
 }
 
@@ -447,6 +448,7 @@ destroy :: proc(ui: ^UI) {
 	for a in ui.a11y_announcements do delete(a.text)
 	delete(ui.a11y_announcements)
 	delete(ui.clipboard)
+	ui.preedit_span = {} // its nodes are gone
 	typing_clear(ui)
 	rich_clip_clear(ui)
 	for &s in ui.sheets do sheet_destroy(&s)

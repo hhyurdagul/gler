@@ -880,7 +880,9 @@ been run.
   (`UI.rich_clip`): a paste brings them while the clipboard still holds
   that text, else pastes plain text in the caret's style. The IME
   composition shows inside the span typing goes into (`preedit_host`:
-  `run_text` and `node_runs` add it). Enter is Submit, Shift+Enter a line
+  `run_text` and `node_runs` add it); at a caret with a pending style, in
+  an empty span of that style made for it (`UI.preedit_span`, gone when
+  the composition ends empty or the caret moves). Enter is Submit, Shift+Enter a line
   break; Backspace at the start, Delete at the end, and Up and Down past
   the first and last line are the app's Key events (to join, split or
   leave paragraphs). Links in it are its text (no tab stop, a press edits).

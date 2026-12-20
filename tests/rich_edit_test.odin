@@ -441,3 +441,40 @@ rich_toolbar_keeps_history_and_style :: proc(t: ^testing.T) {
 	sk.text_input(ui, "!")
 	testing.expect_value(t, spans_of(ui, p), "one two{i|!}")
 }
+
+// A composition at a caret with a pending style shows in that style (a
+// bold composition is wider than a regular one) and commits in it; one
+// that is cancelled leaves the spans as they were.
+@(test)
+rich_ime_takes_a_pending_style :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { align-items: start } .b { font-weight: 700; letter-spacing: 6px }`)
+	defer sk.destroy(ui)
+	p: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.row(children = {sk.para(id = "ed", editable = true, children = {sk.span("ab")}, ref = &p)})}))
+	sk.update(ui)
+	sk.focus(ui, p)
+	caret_at(ui, p, 1)
+	w0 := sk.rect(ui, p).w
+	sk.set_preedit(ui, "xyz")
+	sk.update(ui)
+	plain := sk.rect(ui, p).w - w0
+	sk.set_preedit(ui, "")
+	sk.update(ui)
+	testing.expect_value(t, spans_of(ui, p), "ab")
+	sk.rich_set_class(ui, p, 1, 1, "b", true)
+	sk.set_preedit(ui, "xyz")
+	sk.update(ui)
+	bold := sk.rect(ui, p).w - w0
+	testing.expectf(t, bold > plain + 12, "the composition in the pending bold style: %v, plain %v", bold, plain)
+	testing.expect_value(t, sk.child_count(ui, p), 3) // "a", the empty span it shows in, "b"
+	sk.set_preedit(ui, "")
+	sk.update(ui)
+	testing.expect_value(t, spans_of(ui, p), "ab")
+	testing.expect_value(t, sk.child_count(ui, p), 1)
+	sk.set_preedit(ui, "xyz")
+	sk.commit_composition(ui, "xyz")
+	testing.expect_value(t, spans_of(ui, p), "a{b|xyz}b")
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, spans_of(ui, p), "ab")
+	testing.expect_value(t, sk.child_count(ui, p), 1)
+}

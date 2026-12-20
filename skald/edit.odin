@@ -293,6 +293,7 @@ set_preedit :: proc(ui: ^UI, text: string, cursor := -1) {
 		delete(ui.preedit, ui.allocator)
 		ui.preedit = next
 		mark_layout(ui, focused_input(ui)) // the field's lines hold the composition (display_text)
+		preedit_span_sync(ui) // in an editable paragraph, a pending style's span shows it
 	}
 	// The IME cursor sits on a rune boundary of the composition.
 	ui.preedit_cursor = i32(len(text)) if cursor < 0 || cursor > len(text) else i32(rune_start(text, cursor))
@@ -398,6 +399,7 @@ ime_area :: proc(ui: ^UI) -> (area: [5]i32, active: bool) {
 
 @(private)
 end_preedit :: proc(ui: ^UI) {
+	preedit_span_drop(ui)
 	if ui.preedit == "" do return
 	delete(ui.preedit, ui.allocator)
 	ui.preedit = ""
