@@ -431,3 +431,62 @@ vertical_inline_box_radii_turn_with_the_text :: proc(t: ^testing.T) {
 	testing.expect(t, !reddish(raster.pixel(&c, x1, y0)), "top-right corner rounded")
 	testing.expect(t, reddish(raster.pixel(&c, x1, y1)), "bottom-right corner square")
 }
+
+// A variable list in vertical-rl: rows are as wide as their content, stack
+// leftward, and the scroll stays on the first row in view as they are measured.
+@(test)
+vertical_variable_list_sizes_rows_along_x :: proc(t: ^testing.T) {
+	ui := new_ui(`#root { writing-mode: vertical-rl; height: 100% } #log { flex: 1 } .w { width: 40px }`, {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.list(1000, 20, id = "log", options = {.Variable})}))
+	log := sk.find(ui, "log")
+	fill :: proc(ui: ^sk.UI) {
+		for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.col(class = "w"))
+		clear(&ui.events)
+	}
+	for _ in 0 ..< 6 {
+		sk.update(ui)
+		fill(ui)
+	}
+	sk.update(ui)
+	rows := sk.children(ui, log)
+	testing.expect(t, len(rows) > 6)
+	// Row k's right edge is 40 * k px left of the first row's (the content starts at the right edge).
+	first := sk.rect(ui, rows[0])
+	testing.expect_value(t, first.w, 40)
+	for row, k in rows {
+		testing.expect_value(t, sk.rect(ui, row).w, 40)
+		testing.expect_value(t, sk.rect(ui, row).x, first.x - 40 * f32(k))
+	}
+	// Scrolled left, rows farther along come: the first row in view keeps its place.
+	testing.expect(t, sk.pointer_wheel(ui, {150, 150}, {-2000, 0}))
+	view := sk.rect(ui, log)
+	at := func_first_visible_x(ui, log, view)
+	for _ in 0 ..< 6 {
+		sk.update(ui)
+		fill(ui)
+	}
+	sk.update(ui)
+	after := func_first_visible_x(ui, log, view)
+	testing.expect_value(t, after.index, at.index)
+	testing.expect(t, abs(after.x - at.x) < 0.01, "the row moved")
+}
+
+@(private = "file")
+First_Visible_X :: struct {
+	index: int,
+	x:     f32,
+}
+
+// The row whose right edge is first at or left of the view's right edge.
+@(private = "file")
+func_first_visible_x :: proc(ui: ^sk.UI, log: sk.Node, view: sk.Rect) -> First_Visible_X {
+	for row in sk.children(ui, log) {
+		r := sk.rect(ui, row)
+		if r.x + r.w <= view.x + view.w + 0.01 && r.x + r.w > view.x {
+			idx, _ := sk.list_row(ui, row)
+			return {idx, r.x + r.w - (view.x + view.w)}
+		}
+	}
+	return {-1, 0}
+}
