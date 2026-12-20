@@ -30,8 +30,9 @@ import "core:fmt"
 // lays out the field, a new label in a fixed-width card the card. Under
 // CHECKED every such layout is compared with a whole one (layout_check).
 // Layouts are whole when asked (`.Layout`: stylesheets, fonts, an image),
-// for generated content, and while the tree holds vertical boxes laying out
-// their subtrees alone (they size against their ancestors' heights).
+// for generated content, and while the tree holds boxes laying out their
+// subtrees alone in another writing mode's axes (they size against their
+// ancestors' sizes).
 
 @(private)
 Lay_Flag :: enum u8 {
@@ -485,9 +486,9 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if axis == 0 do lay_reset_edges(ui, i)
 	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
-	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+	if starts_frame(ui, i) {
 		ui.lay_ortho = true
-		return measure_vertical(ui, i, axis)
+		return measure_ortho(ui, i, axis)
 	}
 	s := &ui.nodes[i].style
 	content, min_content: f32
@@ -619,7 +620,8 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 	}
 	// A flex item's flex-basis stands in for its size along the container's
 	// main axis (percentages need the container: they resolve in arrange).
-	if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
+	// (The root of a frame is its parent's item in another frame's axes.)
+	if p := ui.nodes[i].parent; p != 0 && i != ui.lay_frame && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
 		if v, ok := box_size(b, s.flex_basis, axis, -1); ok {
 			size = max(v, edges)
 		} else if k := intrinsic(s.flex_basis); k != 0 {
@@ -646,7 +648,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	b := lay_box(ui, i)
 	if h, ok := definite_size(b, 1, -1); ok do return h, true
 	p := ui.nodes[i].parent
-	if p == 0 || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
+	if p == 0 || i == ui.lay_frame || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
 	ps := &ui.nodes[p].style
 	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) || !stretches(ui, i, b, 1) do return 0, false
 	pb := lay_box(ui, p)
@@ -665,7 +667,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 @(private)
 laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
-	if p == 0 || i == ui.vertical_inner do return true
+	if p == 0 || i == ui.lay_frame do return true
 	s := &ui.nodes[i].style
 	b := lay_box(ui, i)
 	height := size_prop(b, 1)

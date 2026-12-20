@@ -31,16 +31,15 @@ edges_of :: #force_inline proc(p, b: [4]f32) -> [2]f32 {
 // bottom and left. Outside a vertical box laying out its subtree they are
 // the physical ones: x and y, top, right, bottom and left.
 
-// The writing mode node `i`'s style is read in (see above): horizontal-tb
-// unless a vertical box is laying out its subtree (`ui.vertical_inner`);
-// then the node's own, or, for a box laying out its subtree in another
-// mode than its parent's (an orthogonal root) read as its parent's item,
-// its parent's.
+// The writing mode node `i`'s style is read in (see above): its frame's
+// (vertical.odin), horizontal-tb unless a vertical box is laying out its
+// subtree (`ui.vertical_inner`); then that box's, which its descendants
+// share (a box laying out its subtree in another mode than its parent's,
+// an orthogonal root, is read as its parent's item, in its parent's).
 @(private)
-lay_mode :: proc(ui: ^UI, i: u32) -> Writing_Mode {
+lay_mode :: #force_inline proc(ui: ^UI, i: u32) -> Writing_Mode {
 	if ui.vertical_inner == 0 do return .Horizontal_Tb
-	if i != ui.vertical_inner && is_ortho_root(ui, i) do return ui.nodes[ui.nodes[i].parent].style.writing_mode
-	return ui.nodes[i].style.writing_mode
+	return ui.nodes[ui.vertical_inner].style.writing_mode
 }
 
 // A node's style and used edges, and the sides of its writing mode (lay_mode)

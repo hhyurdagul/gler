@@ -1471,8 +1471,8 @@ it; the scroll pass then runs over the whole tree, and ink is computed
 again for the boxes that moved or changed and their ancestors. Layouts are
 whole when asked (`.Layout`: stylesheets, fonts, images, dialogs and
 dropdowns opening), for generated content, and while the tree holds a
-vertical box laying out its subtree alone (it sizes against its
-ancestors' heights). A node displayed again is laid out whole: what
+box laying out its subtree alone in another writing mode's axes (it sizes
+against its ancestors' sizes). A node displayed again is laid out whole: what
 changed in it while it was not displayed was never laid out. Under
 `CHECKED` every incremental layout is followed by a whole one and every
 node's sizes, boxes, scroll, lines and ink are compared bit for bit
@@ -1586,11 +1586,16 @@ a flex or grid container's children (`mirror_children`) and right-aligns
 an input's text when it fits.
 
 Vertical writing (`vertical.odin`): a box in a vertical writing mode under
-a horizontal parent (an orthogonal root) lays out its subtree on its own.
-`measure` and `arrange` hand it to `measure_vertical`/`layout_vertical`,
+a horizontal parent, or a `horizontal-tb` one under a vertical parent (an
+orthogonal root), lays out its subtree on its own, in a frame of its own.
+`measure` and `arrange` hand it to `measure_ortho`/`layout_ortho`
+(`starts_frame`: in horizontal layout one compare for a horizontal node),
 which run the usual passes in logical coordinates (x inline, y block) with
-the box as the layout root (`ui.vertical_inner`) and map the rects to the
-window (`to_physical`). Layout reads every style through a `Lay_Box`
+the box as the layout root (`ui.lay_frame`, and `ui.vertical_inner` when
+its mode is vertical, else 0) and map the rects into the frame it sits in
+(`map_subtree`, `to_outer`: to physical px from the box's corner, then
+that frame's logical axes; text sizes swap with each frame), which maps
+them on when its own layout ends; the window's frame is physical. Layout reads every style through a `Lay_Box`
 (the node's style, used edges and the sides of the writing mode it is
 laid out in, `lay_mode`, packed in a word and found once per node) and accessors on it (`size_prop`,
 `edge_sum`, `margins`, `insets`, `overflow_along`, `aspect_of`, ...) that
@@ -1601,21 +1606,27 @@ items and own box, `min_contribution`, `line_sizes`) is built twice,
 polymorphic over a compile-time `$H` (`lay_box_in`): its horizontal
 instance reads the constant, so what the accessors compute from it folds
 away, the other finds the sides per box; callers pick one by
-`ui.vertical_inner`, once per node or container. The width pass lays it out once, for its sizes,
-at its definite height, else fitting its containing block's definite
-height or the window's, within its min-/max-height (`inline_space`,
-`definite_height`); the height pass lays it out at its final box, keeping
-the percentage paddings and margins its parent resolved. Images there swap
-their natural sizes. Descendants share its writing mode (compute_style), so
-there is never a frame inside a frame. The accessors already read a box
-that lays out its subtree in another mode as an item of its parent's
-frame (`lay_mode`), and `is_ortho_root` and `containing_block` would only
-need to see a `horizontal-tb` box under a vertical one; what a nested
-frame still lacks is a definite block size for the frame it sits in while
-that frame is only being sized (`definite_height` walks up to the window),
-mapping its rects into that frame rather than to the window
-(`map_subtree`, `to_physical`), and an explicit `writing-mode` surviving
-the inheritance. Scroll containers whose content
+`ui.vertical_inner`, once per node or container; a horizontal frame
+inside a vertical one reads the constant too (every box in it, and an
+orthogonal root as its item, is read in horizontal-tb), so it takes the
+horizontal instance. In a vertical frame every box is read in the frame
+root's mode (its descendants share it; an orthogonal root is its parent's
+item). The width pass lays it out once, for its sizes,
+at its definite size along its parent's block axis, else fitting its
+containing block's definite size there; as a flex column's item without
+one, at its max-content size (its flex base size); else fitting the
+window's size along its inline axis (Chromium's fallback), within its
+min-/max-size (`inline_space`, `definite_along`); its block size so laid
+out is its minimum there. `definite_along` walks up the frame it reads
+in to the frame's root: one laid out at its final box (`.Frame_Final`)
+gives that box, one only being sized what the frame it sits in knows of
+it, along the other axis (`set_frame` to `outer_frame` for the walk). The height pass lays it out at its final box, keeping
+the percentage paddings and margins its parent resolved (of its parent's
+inline size). Images there swap
+their natural sizes. A vertical box's descendants share its writing mode
+unless they declare `horizontal-tb` (compute_style; `map_logical` maps
+their logical properties by the same mode), so frames nest only
+orthogonally, each in its parent's opposite axes. Scroll containers whose content
 starts at the right (`vertical-rl`, `sideways-rl`) or the bottom
 (`sideways-lr`) count their offset from there (`scroll_sign`): content
 shifts the other way, wheel and scrollbar follow; a virtual list's rows

@@ -109,6 +109,7 @@ Node_Bit :: enum u8 {
 	// text is Node_Ext.gen_text).
 	Gen_Inline_Before,
 	Gen_Inline_After,
+	Frame_Final, // an orthogonal root laying out its subtree at its box (vertical.odin: layout_ortho)
 }
 @(private)
 Node_Bits :: bit_set[Node_Bit; u8]

@@ -23,10 +23,10 @@ Flex_Item :: struct {
 arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	// Its spans are placed once its lines and box are (layout_passes).
 	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
-	if i != ui.vertical_inner && is_ortho_root(ui, i) {
+	if starts_frame(ui, i) {
 		ui.lay_ortho = true
 		// Its box is set; it lays out its subtree once its height is.
-		if axis == 1 do layout_vertical(ui, i, true)
+		if axis == 1 do layout_ortho(ui, i, true)
 		return
 	}
 	s := &ui.nodes[i].style

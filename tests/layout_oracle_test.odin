@@ -330,3 +330,40 @@ flex_reverse_scrolls_from_main_end :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a3")).y, 0)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a1")).y, 80)
 }
+
+@(private = "file")
+LONG_TEXT :: "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua Ut enim ad minim veniam quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore"
+
+// Orthogonal flows (CSS Writing Modes 4 §7): a horizontal-tb box inside a
+// vertical one and a vertical box inside a horizontal one size in their
+// own writing mode, at an inline size of the containing block's block
+// size, a flex column item's max-content size, or the window's (the
+// fallback); nested two and three levels deep; percentages of the
+// containing block's physical sizes (paddings of its inline size).
+@(test)
+orthogonal_flows_match_chromium :: proc(t: ^testing.T) {
+	SOME :: "Some words that wrap into a few lines when the box is narrow enough here and there"
+	check_cases(t, {
+		{"h_in_vrl_auto", "#v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "v(h(t\"" + SOME + "\") s\"Next\")", {{"v", {0, 0, 780, 30.906}}, {"h", {215.969, 0, 564.031, 30.906}}, {"t", {215.969, 0, 564.031, 17}}, {"s", {198.969, 0, 17, 30.906}}}},
+		{"h_in_vrl_width", "#v{writing-mode:vertical-rl;width:300px} #h{writing-mode:horizontal-tb}", "v(h(t\"" + SOME + "\") s\"Next\")", {{"v", {0, 0, 300, 34}}, {"h", {17, 0, 283, 34}}, {"t", {17, 0, 283, 51}}, {"s", {0, 0, 17, 34}}}},
+		{"h_in_vrl_pct", "#v{writing-mode:vertical-rl;width:50%} #h{writing-mode:horizontal-tb;width:50%}", "v(h(t\"" + SOME + "\") s\"Next\")", {{"v", {0, 0, 390, 68}}, {"h", {195, 0, 195, 68}}, {"t", {195, 0, 195, 68}}, {"s", {178, 0, 17, 68}}}},
+		{"h_in_vrl_row", "#r{flex-direction:row;align-items:flex-start} #v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "r(v(h(t\"" + SOME + "\") s\"Next\"))", {{"r", {0, 0, 780, 30.906}}, {"v", {0, 0, 581.031, 30.906}}, {"h", {17, 0, 564.031, 30.906}}, {"t", {17, 0, 564.031, 17}}, {"s", {0, 0, 17, 30.906}}}},
+		{"h_in_vrl_start", "#root{align-items:flex-start} #v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "v(h(t\"" + SOME + "\") s\"Next\")", {{"v", {0, 0, 581.031, 30.906}}, {"h", {17, 0, 564.031, 30.906}}, {"t", {17, 0, 564.031, 17}}, {"s", {0, 0, 17, 30.906}}}},
+		{"h_in_vrl_row_long", "#r{flex-direction:row;align-items:flex-start} #v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "r(v(h(t\"" + LONG_TEXT + "\") s\"Next\"))", {{"r", {0, 0, 780, 30.906}}, {"v", {0, 0, 2017.97, 30.906}}, {"h", {17, 0, 2000.97, 30.906}}, {"t", {17, 0, 2000.97, 17}}, {"s", {0, 0, 17, 30.906}}}},
+		{"h_in_vrl_edges", "#v{writing-mode:vertical-rl;height:300px;padding:5px} #h{writing-mode:horizontal-tb;width:200px;margin:3px 7px}", "v(h(t\"Some words that wrap\") s\"Next\")", {{"v", {0, 0, 780, 300}}, {"h", {568, 8, 200, 284}}, {"t", {568, 8, 200, 17}}, {"s", {544, 5, 17, 290}}}},
+		{"h_in_vrl_percent", "#v{writing-mode:vertical-rl;height:300px;width:500px} #h{writing-mode:horizontal-tb;height:50%;width:40%;padding:10%}", "v(h(t\"Words\") s\"Next\")", {{"v", {0, 0, 500, 300}}, {"h", {300, 0, 200, 150}}, {"t", {330, 30, 140, 17}}, {"s", {283, 0, 17, 300}}}},
+		{"h_in_vrl_cross", "#v{writing-mode:vertical-rl;flex-direction:row;width:400px} #h{writing-mode:horizontal-tb}", "v(h(t\"" + LONG_TEXT + "\") s\"Next\")", {{"v", {0, 0, 400, 132.906}}, {"h", {0, 0, 400, 102}}, {"t", {0, 0, 400, 102}}, {"s", {0, 102, 400, 30.906}}}},
+		{"h_in_vrl_fallback", "#root{align-items:flex-start} #v{writing-mode:vertical-rl;flex-direction:row} #h{writing-mode:horizontal-tb}", "v(h(t\"" + LONG_TEXT + "\") s\"Next\")", {{"v", {0, 0, 780, 81.906}}, {"h", {0, 0, 780, 51}}, {"t", {0, 0, 780, 51}}, {"s", {0, 51, 780, 30.906}}}},
+		{"h_in_vlr", "#v{writing-mode:vertical-lr;width:400px} #h{writing-mode:horizontal-tb;margin-left:6px;padding:4px 9px}", "v(s\"Next\" h(t\"Some words that wrap into a few lines here\") s2\"After\")", {{"v", {0, 0, 400, 32.25}}, {"s", {0, 0, 17, 32.25}}, {"h", {23, 0, 303.109, 32.25}}, {"t", {32, 4, 285.109, 17}}, {"s2", {326.109, 0, 17, 32.25}}}},
+		{"h_in_slr", "#v{writing-mode:sideways-lr;width:400px;height:200px} #h{writing-mode:horizontal-tb;width:100px;margin-top:10px}", "v(s\"Next\" h(t\"Some words that wrap\") s2\"After\")", {{"v", {0, 0, 400, 200}}, {"s", {0, 0, 17, 200}}, {"h", {17, 10, 100, 190}}, {"t", {17, 10, 100, 34}}, {"s2", {117, 0, 17, 200}}}},
+		{"h_leaf_pct_margin", "#v{writing-mode:vertical-rl;width:300px;height:200px} #t{writing-mode:horizontal-tb;margin:5%}", "v(t\"Some words that wrap into lines here\" s\"Next\")", {{"v", {0, 0, 300, 200}}, {"t", {44.766, 10, 245.234, 180}}, {"s", {17.766, 0, 17, 200}}}},
+		{"vlr_percent", "#b{width:600px;height:400px} #v{writing-mode:vertical-lr;width:25%;height:50%;padding:5%}", "b(v(t\"Some words that wrap into lines\"))", {{"b", {0, 0, 600, 400}}, {"v", {0, 0, 150, 200}}, {"t", {30, 30, 34, 140}}}},
+		{"h_absolute", "#v{writing-mode:vertical-rl;width:400px;height:200px;position:relative} #h{writing-mode:horizontal-tb;position:absolute;top:10px;left:20px;width:120px}", "v(s\"Next\" h(t\"Some words that wrap\"))", {{"v", {0, 0, 400, 200}}, {"s", {383, 0, 17, 200}}, {"h", {20, 10, 120, 34}}, {"t", {20, 10, 120, 34}}}},
+		{"vlr_in_row", "#r{flex-direction:row;align-items:flex-start;height:200px} #v{writing-mode:vertical-lr}", "r(v(t\"Some words that wrap into a few vertical lines here\") s\"Next\")", {{"r", {0, 0, 780, 200}}, {"v", {0, 0, 34, 200}}, {"t", {0, 0, 34, 200}}, {"s", {34, 0, 30.906, 17}}}},
+		{"root_vrl", "#root{writing-mode:vertical-rl;height:600px} #h{writing-mode:horizontal-tb}", "h(t\"" + SOME + "\") s\"Next\"", {{"h", {215.969, 0, 564.031, 600}}, {"t", {215.969, 0, 564.031, 17}}, {"s", {198.969, 0, 17, 600}}}},
+		{"nest2", "#v{writing-mode:vertical-rl;width:500px} #h{writing-mode:horizontal-tb;width:300px} #w{writing-mode:vertical-lr;height:100px}", "v(h(w(t\"Some words that wrap into lines\") u\"Under\") s\"Next\")", {{"v", {0, 0, 500, 117}}, {"h", {200, 0, 300, 117}}, {"w", {200, 0, 300, 100}}, {"t", {200, 0, 51, 100}}, {"u", {200, 100, 300, 17}}, {"s", {183, 0, 17, 117}}}},
+		{"nest2_auto", "#v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb} #w{writing-mode:vertical-lr}", "v(h(w(t\"Some words that wrap into lines\") u\"Under\") s\"Next\")", {{"v", {0, 0, 780, 228.656}}, {"h", {739.297, 0, 40.703, 228.656}}, {"w", {739.297, 0, 40.703, 211.656}}, {"t", {739.297, 0, 17, 211.656}}, {"u", {739.297, 211.656, 40.703, 17}}, {"s", {722.297, 0, 17, 228.656}}}},
+		{"nest2_long", "#v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb} #w{writing-mode:vertical-lr}", "v(h(w(t\"" + LONG_TEXT + "\") u\"Under\") s\"Next\")", {{"v", {0, 0, 780, 2017.97}}, {"h", {739.297, 0, 40.703, 2017.97}}, {"w", {739.297, 0, 40.703, 2000.97}}, {"t", {739.297, 0, 17, 2000.97}}, {"u", {739.297, 2000.97, 40.703, 17}}, {"s", {722.297, 0, 17, 2017.97}}}},
+		{"nest3", "#v{writing-mode:vertical-rl;width:500px;height:300px} #h{writing-mode:horizontal-tb;padding:5px} #w{writing-mode:vertical-lr;width:120px} #x{writing-mode:horizontal-tb;width:70px}", "v(h(a\"Top\" w(b\"Left\" x(t\"Deep words wrap\") c\"Right\")) s\"Next\")", {{"v", {0, 0, 500, 300}}, {"h", {370, 0, 130, 300}}, {"a", {375, 5, 120, 17}}, {"w", {375, 22, 120, 51}}, {"b", {375, 22, 17, 51}}, {"x", {392, 22, 70, 51}}, {"t", {392, 22, 70, 51}}, {"c", {462, 22, 17, 51}}, {"s", {353, 0, 17, 300}}}},
+	})
+}

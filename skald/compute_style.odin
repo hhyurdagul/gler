@@ -117,8 +117,9 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 	for axis in 0 ..< 2 {
 		if s.overflow[axis] == .Visible && s.overflow[1 - axis] != .Visible do s.overflow[axis] = .Auto
 	}
-	// A vertical box's descendants share its writing mode (vertical.odin).
-	if parent != nil && is_vertical(parent.writing_mode) do s.writing_mode = parent.writing_mode
+	// A vertical box's descendants share its writing mode, but for
+	// horizontal-tb (declared: an inherited one is the parent's) (vertical.odin).
+	if parent != nil && is_vertical(parent.writing_mode) && is_vertical(s.writing_mode) do s.writing_mode = parent.writing_mode
 	return s
 }
 

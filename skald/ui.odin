@@ -101,7 +101,8 @@ UI :: struct {
 
 	fonts:        Fonts,
 	hyph_langs:   [dynamic]Hyph_Lang, // hyphenation patterns the app added (add_hyphenation)
-	vertical_inner: u32,      // the orthogonal root laying out its subtree (vertical.odin)
+	lay_frame:    u32,        // the orthogonal root laying out its subtree, 0 for the window's frame (vertical.odin)
+	vertical_inner: u32,      // the same when its frame is vertical, else 0 (vertical.odin)
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
 	has_generated: bool,           // some node has generated content

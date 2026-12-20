@@ -490,3 +490,107 @@ func_first_visible_x :: proc(ui: ^sk.UI, log: sk.Node, view: sk.Rect) -> First_V
 	}
 	return {-1, 0}
 }
+
+// A horizontal-tb box inside a vertical-rl one (an orthogonal flow) is laid
+// out, painted, hit tested, scrolled and edited as horizontal writing, at
+// its place in the vertical box: its text runs across, a click in its field
+// puts the caret where it shows, typing goes in, its scroll container
+// scrolls down; the vertical text beside it stays vertical.
+@(test)
+horizontal_box_inside_a_vertical_one :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#v { writing-mode: vertical-rl; width: 400px; height: 300px; font-size: 15px; line-height: 20px; color: #000000 }
+#h { writing-mode: horizontal-tb; width: 200px }
+#in { width: 150px; height: 24px; padding: 2px; border: 0; color: #000000 }
+#s { height: 60px; overflow: auto; scrollbar-width: none }
+#s > * { flex-shrink: 0; height: 40px }
+`, {500, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "v", children = {
+			sk.col(id = "h", children = {
+				sk.text("Words that run across", id = "label"),
+				sk.input("Hello", id = "in"),
+				sk.col(id = "s", children = {sk.col(id = "a"), sk.col(id = "b"), sk.col(id = "c")}),
+			}),
+			sk.text("Down", id = "down"),
+		}),
+	}))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	r :: proc(ui: ^sk.UI, id: string) -> sk.Rect {return sk.rect(ui, sk.find(ui, id))}
+	// Blocks run right to left: the horizontal box first, at the right.
+	testing.expect_value(t, r(ui, "h"), sk.Rect{200, 0, 200, 300})
+	testing.expect_value(t, r(ui, "label"), sk.Rect{200, 0, 200, 20})
+	testing.expect_value(t, r(ui, "in"), sk.Rect{200, 20, 150, 24})
+	testing.expect_value(t, r(ui, "s"), sk.Rect{200, 44, 200, 60})
+	testing.expect_value(t, r(ui, "a"), sk.Rect{200, 44, 200, 40})
+	down := r(ui, "down")
+	testing.expectf(t, down.x == 180 && down.w == 20 && down.y == 0 && down.h > 20, "down %v", down)
+
+	c := sk.render(ui)
+	lx0, ly0, lx1, ly1 := ink_bounds(&c, r(ui, "label"), dark)
+	testing.expectf(t, lx1 - lx0 > 100 && ly1 - ly0 < 16, "label ink %d,%d..%d,%d runs across", lx0, ly0, lx1, ly1)
+	dx0, dy0, dx1, dy1 := ink_bounds(&c, down, dark)
+	testing.expectf(t, dy1 - dy0 > 25 && dx1 - dx0 < 16, "vertical text ink %d,%d..%d,%d runs down", dx0, dy0, dx1, dy1)
+	raster.destroy_canvas(&c)
+
+	label := sk.find(ui, "label")
+	at, ok := sk.node_at(ui, {250, 10})
+	testing.expect(t, ok && at == label, "the label is under its text")
+	in_ := sk.find(ui, "in")
+	box := r(ui, "in")
+	sk.pointer_down(ui, {box.x + box.w - 3, box.y + box.h / 2})
+	sk.pointer_up(ui, {box.x + box.w - 3, box.y + box.h / 2})
+	sk.update(ui)
+	caret, _ := sk.selection(ui, in_)
+	testing.expect_value(t, caret, 5)
+	testing.expect(t, sk.text_input(ui, "!"))
+	sk.update(ui)
+	testing.expect_value(t, sk.get_text(ui, in_), "Hello!")
+	area, active := sk.ime_area(ui)
+	testing.expect(t, active)
+	// A horizontal field's area: its content box, the caret's x in it.
+	testing.expectf(t, area[0] == 202 && area[1] == 22 && area[2] == 146 && area[4] > 30 && area[4] < 60, "ime area %v", area)
+
+	s := sk.find(ui, "s")
+	testing.expect(t, sk.pointer_wheel(ui, {300, 70}, {0, 50}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, s), [2]f32{0, 50})
+	testing.expect_value(t, r(ui, "a").y, 44 - 50)
+	testing.expect_value(t, r(ui, "c").y, 44 + 80 - 50)
+}
+
+// A vertical-lr box inside a horizontal-tb box inside a vertical-rl one: its
+// text runs down again and selects where it shows.
+@(test)
+vertical_box_inside_a_horizontal_one_inside_a_vertical_one :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#v { writing-mode: vertical-rl; width: 400px; height: 300px; font-size: 15px; line-height: 20px; color: #000000 }
+#h { writing-mode: horizontal-tb; width: 200px; padding: 10px }
+#w { writing-mode: vertical-lr; height: 150px }
+`, {500, 400})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "v", children = {sk.col(id = "h", children = {sk.text("Top", id = "top"), sk.col(id = "w", children = {sk.text("Down words wrap here", id = "deep")})})}),
+	}))
+	sk.update(ui)
+	h, top, w, deep := sk.rect(ui, sk.find(ui, "h")), sk.rect(ui, sk.find(ui, "top")), sk.rect(ui, sk.find(ui, "w")), sk.rect(ui, sk.find(ui, "deep"))
+	testing.expect_value(t, h, sk.Rect{200, 0, 200, 300})
+	testing.expect_value(t, top, sk.Rect{210, 10, 180, 20})
+	testing.expect_value(t, w, sk.Rect{210, 30, 180, 150})
+	// Two lines stacked left to right, from the left edge.
+	testing.expectf(t, deep.x == 210 && deep.y == 30 && deep.w == 40 && deep.h == 150, "deep %v", deep)
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	x0, y0, x1, y1 := ink_bounds(&c, deep, dark)
+	testing.expectf(t, x1 >= 0 && y1 - y0 > 60 && x1 < 250, "deep ink %d,%d..%d,%d", x0, y0, x1, y1)
+	// Dragging down its first (left) line selects its start.
+	sk.pointer_down(ui, {deep.x + 10, deep.y + 2})
+	sk.pointer_move(ui, {deep.x + 10, deep.y + 40})
+	sk.pointer_up(ui, {deep.x + 10, deep.y + 40})
+	caret, anchor := sk.selection(ui, sk.find(ui, "deep"))
+	testing.expectf(t, anchor == 0 && caret > 1 && caret < 8, "selection %d..%d", anchor, caret)
+}

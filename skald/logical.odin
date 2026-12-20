@@ -114,7 +114,7 @@ map_logical :: proc(ui: ^UI, s: ^Style, specified: ^[Prop]^Value, order: ^[Prop]
 	if v := specified[.Writing_Mode]; v != nil do apply_specified(ui, s, .Writing_Mode, v, parent, initial)
 	if v := specified[.Direction]; v != nil do apply_specified(ui, s, .Direction, v, parent, initial)
 	m := s.writing_mode
-	if parent != nil && is_vertical(parent.writing_mode) do m = parent.writing_mode // a vertical box's descendants share its mode
+	if parent != nil && is_vertical(parent.writing_mode) && is_vertical(m) do m = parent.writing_mode // a vertical box's descendants share its mode, but for horizontal-tb
 	for k in int(FIRST_LOGICAL) ..= int(LAST_LOGICAL) {
 		l := Prop(k)
 		v := specified[l]
