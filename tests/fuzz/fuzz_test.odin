@@ -2,8 +2,8 @@
 // builds a UI holding each kind of widget, gives it generated stylesheets or
 // commands files, and drives it (pointer, wheel, keys, typing, clock steps,
 // CPU renders, snapshots); the font workers mutate Inter, or the fonts
-// FUZZ_FONTS lists. A crash or hang leaves the input that caused it in
-// $TMPDIR/skald-fuzz/; replay one with
+// FUZZ_FONTS lists; the image workers PNG, WebP and JPEG files. A crash or
+// hang leaves the input that caused it in $TMPDIR/skald-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
 package skald_fuzz
@@ -16,6 +16,8 @@ import "core:strings"
 import "core:testing"
 import "core:time"
 import sk "../../skald"
+import _ "../../skald/formats/jpeg"
+import _ "../../skald/formats/webp"
 import raster "../../skald/raster"
 
 FUZZ_SEED :: #config(FUZZ_SEED, 1)
@@ -375,7 +377,7 @@ font_seeds :: proc(t: ^testing.T) -> (seeds: [][]u8, ok: bool) {
 }
 
 delete_font_seeds :: proc(seeds: [][]u8) {
-	for s in seeds do if raw_data(s) != raw_data(FONT_SEED) do delete(s)
+	if os.get_env("FUZZ_FONTS", context.temp_allocator) != "" do for s in seeds do delete(s)
 	delete(seeds)
 }
 
@@ -444,7 +446,20 @@ exercise_image :: proc(data: []u8) {
 	render(ui)
 }
 
-// A PNG of a few pixels made here (the seed for the image worker).
+// WebP (lossy and lossless, alpha raw and compressed, animated) and JPEG
+// files the image workers mutate besides PNGs.
+IMAGE_SEEDS := [?][]u8 {
+	#load("../data/formats/lossy.webp"),
+	#load("../data/formats/lossy-simple.webp"),
+	#load("../data/formats/lossy-alpha.webp"),
+	#load("../data/formats/lossy-alpha-raw.webp"),
+	#load("../data/formats/lossless.webp"),
+	#load("../data/formats/animated.webp"),
+	#load("../data/formats/halves.jpg"),
+	#load("../data/formats/halves-progressive.jpg"),
+}
+
+// A PNG of a few pixels made here (a seed for the image worker).
 png_seed :: proc(r: ^Rng) -> []u8 {
 	w, h := 1 + pick(r, 40), 1 + pick(r, 40)
 	c := raster.make_canvas(w, h, {u8(rnd(r)), u8(rnd(r)), u8(rnd(r)), u8(rnd(r))}, context.temp_allocator)
@@ -474,7 +489,7 @@ run_files :: proc(t: ^testing.T, k: int) {
 	for time.tick_since(start) < time.Duration(FUZZ_SECONDS) * time.Second {
 		buf := make([dynamic]u8)
 		switch {
-		case !fonts:         append(&buf, ..png_seed(&r))
+		case !fonts:         append(&buf, ..(png_seed(&r) if pick(&r, 2) == 0 else IMAGE_SEEDS[pick(&r, len(IMAGE_SEEDS))]))
 		case len(seeds) > 1: append(&buf, ..seeds[pick(&r, len(seeds))])
 		case:                append(&buf, ..seeds[0])
 		}

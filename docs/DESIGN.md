@@ -328,6 +328,8 @@ been run.
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG decoding, the image format registry, downscaling); `box_geometry` shared with the GPU |
 | `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
+| `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
+| `skald/formats/prefix/` | `skald_prefix` | What VP8L and Brotli share: an LSB-first bit reader and canonical prefix codes |
 | `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
 | `tests/` | `skald_tests` | Black-box tests against the public API |
@@ -433,8 +435,8 @@ been run.
   OpenType, their collections); every other format is an opt-in package
   under `skald/formats/` that registers itself from an `@(init)` procedure
   when the app imports it (`import _ "skald/formats/jpeg"`), so an app
-  that reads no JPEG carries no JPEG decoder (about 130 KB of a release
-  binary). An image format is a `raster.Image_Format` (a name, a `sniff`
+  that reads no JPEG carries no JPEG decoder (about 180 KB of a release
+  binary, measured on `counter` at `-o:speed`). An image format is a `raster.Image_Format` (a name, a `sniff`
   of the file's signature, a decoder to `raster.Image_Samples`: 1 to 4
   channels of 8 or 16 bits, straight alpha) given to
   `raster.register_image_format`; `raster.decode_image` sniffs PNG, then
@@ -449,7 +451,21 @@ been run.
   `raster.decode_image_with` and `decode_font_file_with` read only the
   formats they are given (an app taking untrusted files can narrow them).
   The registries are fixed arrays written only by `@(init)` procedures, so
-  decoding reads them without locks.
+  decoding reads them without locks. The decoders written in Odin
+  (`skald/formats/webp`, `woff`, `woff2`) check every length and offset
+  against their data (32-bit `int`s on the web included) and fail with a
+  message, never a bounds-check panic: `make fuzz` mutates WebP, JPEG,
+  WOFF and WOFF2 files. **WebP** decodes in Odin rather than through
+  libwebp's C decoder: libwebp's decoder library is about 395 KB of x86-64
+  code (with its SIMD variants) and would need a wasm32 build of its own;
+  the Odin decoder adds about 105 KB to a release binary and builds for
+  every target. Its lossy path follows libwebp to the bit (the boolean decoder's
+  arithmetic, the loop filter, "fancy" chroma upsampling, the 14-bit
+  YUV-to-RGB constants), so a WebP shows the pixels a browser shows.
+  Images are at most 2^28 pixels (VP8L's own limit; an animation's
+  canvas too). Of an animated WebP the first frame shows, placed at its
+  offset on a transparent canvas of the animation's size (Skald images
+  are still; playing frames would need a timeline per image).
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
