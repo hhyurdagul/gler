@@ -108,7 +108,7 @@ Running_Transition :: struct {
 // function (transform.odin); filter lists 8 per function;
 // font-variation-settings lists 3 per axis.
 @(private)
-ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTERS, 3 * MAX_VARIATIONS)
+ANIM_FLOATS :: max(8 * MAX_SHADOWS, 6 * MAX_TRANSFORM_OPS, 8 * raster.MAX_FILTERS, 3 * MAX_VARIATIONS, 8 * ANIM_MAX_POINTS)
 @(private)
 Anim_Vec :: [ANIM_FLOATS]f32
 
@@ -502,6 +502,7 @@ anim_get :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: Anim_Vec, kind: Anim_Kind, 
 		kind.unit, kind.shape = .Px, u16(l[0].unit) | u16(l[1].unit) << 8
 		return v, kind, l[0].unit != .Calc && l[1].unit != .Calc // an expression does not interpolate
 	}
+	if more, more_kind, more_ok, handled := anim_get_more(ui, s, p); handled do return more, more_kind, more_ok
 	#partial switch p {
 	case .Filter, .Backdrop_Filter:
 		// Per function: its amount, offset, then its color premultiplied.
@@ -568,6 +569,7 @@ anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 	unit :: proc(kind: Anim_Kind, axis: uint) -> Length_Unit {
 		return Length_Unit((kind.shape >> (8 * axis)) & 0xff)
 	}
+	if anim_set_more(ui, s, p, v, kind) do return
 	#partial switch p {
 	case .Filter, .Backdrop_Filter:
 		f := raster.Filters{count = u8(kind.shape)}
@@ -680,6 +682,7 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Word_Spacing:      return num(s.word_spacing)
 	case .Font_Stretch:      return num(s.font_stretch)
 	case .Order:             return num(f32(s.order))
+	case .Visibility:        return num(1 if s.visibility == .Visible else 0) // visible wins between (CSS)
 	case .Z_Index:           return {f32(s.z_index), 0, 0, 0}, .Px, s.has_z // auto does not interpolate
 	case .Text_Decoration_Color:     return color(s.decoration.color), .Px, true
 	case .Text_Decoration_Thickness: return length(ui, s.decoration.thickness)
@@ -791,6 +794,7 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Letter_Spacing:    s.letter_spacing = x
 	case .Word_Spacing:      s.word_spacing = x
 	case .Font_Stretch:      s.font_stretch = nn
+	case .Visibility:        s.visibility = .Visible if x > 0 else .Hidden
 	case .Order:             s.order = i32(math.round(clamp(x, -1e6, 1e6)))
 	case .Z_Index:           s.z_index, s.has_z = i32(math.round(clamp(x, -2147483520, 2147483520))), true
 	case .Text_Decoration_Color:     s.decoration.color = color(v)
@@ -999,6 +1003,14 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 // else they stay unlike. Pads `a` and `b` in place.
 @(private)
 pad_lists :: proc(p: Prop, a: ^Anim_Vec, ak: ^Anim_Kind, b: ^Anim_Vec, bk: ^Anim_Kind) {
+	if anim_lists_prop(p) {
+		repeat_lists(p, a, ak, b, bk)
+		return
+	}
+	if p == .Clip_Path {
+		unify_clip_units(ak, a, bk, b)
+		return
+	}
 	shadows := p == .Box_Shadow || p == .Text_Shadow
 	if !shadows && p != .Filter && p != .Backdrop_Filter do return
 	na, nb := int(ak.shape & 0xff), int(bk.shape & 0xff)

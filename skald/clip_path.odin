@@ -35,6 +35,7 @@ Clip_Shape :: struct {
 	evenodd: bool,
 	points:  [][2]Length, // polygon
 	path:    []Path_Seg, // path (px in the reference box), flattened at the size it is drawn at
+	transient: bool, // made by a transition or animation: swept when no style holds it
 }
 
 // A segment of a path as parsed (parse_path): a line, a cubic curve
@@ -105,27 +106,38 @@ parse_clip_path :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) 
 		if err := parse_basic_shape(c, &sh); err != "" do return err
 		have_shape = true
 	}
+	append(out, Prop_Value{.Clip_Path, intern_clip_shape(ui, sh)})
+	return ""
+}
+
+// The reference of shape `sh` (copied when it is new).
+@(private)
+intern_clip_shape :: proc(ui: ^UI, sh: Clip_Shape) -> Clip_Ref {
 	// A value that uses var() is parsed again on every restyle: reuse an
 	// equal shape instead of growing the UI's storage each time.
+	sh := sh
 	h := content_hash(&sh)
-	if k, found := list_find(&ui.pools.lists.clip, h, ui.clip_shapes[:], sh, same_clip_shape); found {
-		append(out, Prop_Value{.Clip_Path, Clip_Ref(k + 1)})
-		return ""
-	}
+	if k, found := list_find(&ui.pools.lists.clip, h, ui.clip_shapes[:], sh, same_clip_shape); found do return Clip_Ref(k + 1)
 	owned := sh
 	owned.points = clone_slice(sh.points, ui.allocator)
 	owned.path = clone_slice(sh.path, ui.allocator)
 	if ui.clip_shapes == nil do ui.clip_shapes = make([dynamic]Clip_Shape, ui.allocator)
-	append(&ui.clip_shapes, owned)
-	list_note(&ui.pools.lists.clip, h, len(ui.clip_shapes) - 1, ui.allocator)
-	append(out, Prop_Value{.Clip_Path, Clip_Ref(len(ui.clip_shapes))})
-	return ""
+	idx := len(ui.clip_shapes)
+	if t := &ui.pools.clip_transient; owned.transient {
+		t.live += 1
+		if n := len(t.free); n > 0 {
+			idx = int(pop(&t.free))
+			ui.clip_shapes[idx] = owned
+		} else do append(&ui.clip_shapes, owned)
+	} else do append(&ui.clip_shapes, owned)
+	list_note(&ui.pools.lists.clip, h, idx, ui.allocator)
+	return Clip_Ref(idx + 1)
 }
 
 @(private)
 same_clip_shape :: proc(a, b: Clip_Shape) -> bool {
 	return(
-		a.kind == b.kind && a.box == b.box && a.v == b.v && a.radius == b.radius && a.at == b.at && a.evenodd == b.evenodd &&
+		a.kind == b.kind && a.box == b.box && a.v == b.v && a.radius == b.radius && a.at == b.at && a.evenodd == b.evenodd && a.transient == b.transient &&
 		same_slice(a.points, b.points) && same_slice(a.path, b.path)
 	)
 }

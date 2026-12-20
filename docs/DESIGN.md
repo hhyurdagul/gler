@@ -2355,6 +2355,17 @@ separate CLI. Reference: `docs/DRIVING.md`.
   negative delay). One that runs to its end (`end_transition`) appends a
   `Transition_End` event; cancelling (`drop_transition`: retargeted, an
   animation took the property, hidden, removed) raises none.
+- Transitions of lists and records (`transition_lists.odin`): the background
+  and mask position and size lists, clip-path shapes, object-position, the
+  border-image sizes and aspect-ratio are written into `Anim_Vec`s with
+  unit codes in `Anim_Kind.ops` (equal kinds interpolate), layer lists
+  repeated to their least common multiple (`pad_lists`). What a frame
+  makes of a list or a shape is a record flagged `transient` in `bg_lists`
+  or `clip_shapes` (found again by their content, like parsed ones); after
+  `update`, once there are twice as many as the last sweep left (at least
+  64), `transient_sweep` frees those no style, stored cascaded style or
+  pseudo-element style holds (they go on a free list) and rebuilds the
+  indexes, so a running transition keeps both bounded.
 - A color function that reads `currentcolor` (`color-mix()`, `rgb(from
   currentcolor ...)`) cannot resolve when its sheet is parsed: parse_color
   keeps it as CSS text (`Deferred_Color`, a Value variant held by pointer,

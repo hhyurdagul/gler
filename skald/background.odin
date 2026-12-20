@@ -17,7 +17,7 @@ import raster "raster"
 // units until paint (they depend on the box). A url() names an image given
 // to `add_image`, else a file (image.odin). Gradients interpolate in
 // premultiplied sRGB; color hints are approximated with extra stops, which
-// CSS allows. Background properties do not animate (they change at once).
+// CSS allows. Positions and sizes transition (transition_lists.odin); the rest change at once.
 
 @(private)
 MAX_BG_LAYERS :: 8
@@ -113,6 +113,7 @@ Bg_List :: struct {
 	boxes:       []Bg_Box,
 	attachments: []Bg_Attachment,
 	modes:       []u8, // mask-mode, mask-composite
+	transient:   bool, // made by a transition or animation (position and size lists only): swept when no style holds it
 }
 
 // --- Lists ---
@@ -144,7 +145,7 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List, initial_box := Bg_Box.Border_Box) ->
 		return(
 			same_slice(l.sizes, list.sizes) && same_slice(l.positions, list.positions) && same_slice(l.repeats, list.repeats) &&
 			same_slice(l.boxes, list.boxes) && same_slice(l.attachments, list.attachments) && same_slice(l.modes, list.modes) &&
-			same_images(l.images, list.images) \
+			same_images(l.images, list.images) && l.transient == list.transient \
 		)
 	}
 	if k, found := list_find(&ui.pools.lists.bg, h, ui.bg_lists[:], list, same); found do return Bg_Ref(k + 1)
@@ -156,14 +157,22 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List, initial_box := Bg_Box.Border_Box) ->
 		boxes       = clone_slice(list.boxes, ui.allocator),
 		attachments = clone_slice(list.attachments, ui.allocator),
 		modes       = clone_slice(list.modes, ui.allocator),
+		transient   = list.transient,
 	}
 	for &im in l.images {
 		im.url = clone(im.url, ui.allocator)
 		im.stops = clone_slice(im.stops, ui.allocator)
 	}
-	append(&ui.bg_lists, l)
-	list_note(&ui.pools.lists.bg, h, len(ui.bg_lists) - 1, ui.allocator)
-	return Bg_Ref(len(ui.bg_lists))
+	idx := len(ui.bg_lists)
+	if t := &ui.pools.bg_transient; l.transient {
+		t.live += 1
+		if n := len(t.free); n > 0 {
+			idx = int(pop(&t.free))
+			ui.bg_lists[idx] = l
+		} else do append(&ui.bg_lists, l)
+	} else do append(&ui.bg_lists, l)
+	list_note(&ui.pools.lists.bg, h, idx, ui.allocator)
+	return Bg_Ref(idx + 1)
 }
 
 @(private)

@@ -116,6 +116,8 @@ Style_Pools :: struct {
 	radii:         Pool([4]Length_Pair),
 	positions:     Pool([2]Bg_Offset),
 	calcs:         Calc_Store, // calc() expressions (calc.odin)
+	bg_transient:   Transient_Lists, // the background and mask position and size lists a transition made (transition_lists.odin)
+	clip_transient: Transient_Lists, // the clip-path shapes a transition made
 	lists:         List_Indexes,
 }
 
@@ -164,6 +166,8 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
 	calc_destroy(ui)
+	delete(p.bg_transient.free)
+	delete(p.clip_transient.free)
 	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do delete(x^)
 	p.lists = {}
 }
@@ -339,7 +343,8 @@ pools_collect :: proc(ui: ^UI) {
 	if pool_live(&p.filters) < p.filters.sweep_at && pool_live(&p.transforms) < p.transforms.sweep_at &&
 	   pool_live(&p.shadows) < p.shadows.sweep_at && pool_live(&p.border_images) < p.border_images.sweep_at &&
 	   pool_live(&p.decorations) < p.decorations.sweep_at && pool_live(&p.radii) < p.radii.sweep_at &&
-	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at {
+	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at &&
+	   p.bg_transient.live < max(p.bg_transient.sweep_at, TRANSIENT_SWEEP_MIN) && p.clip_transient.live < max(p.clip_transient.sweep_at, TRANSIENT_SWEEP_MIN) {
 		return
 	}
 	pools_sweep(ui)
@@ -362,7 +367,11 @@ pools_sweep :: proc(ui: ^UI) {
 		positions     = make([]bool, len(p.positions.items), context.temp_allocator),
 	}
 	calcs := make([]bool, len(p.calcs.exprs), context.temp_allocator)
-	mark :: #force_inline proc(m: ^Marks, s: ^Style, calcs: []bool) {
+	bg_marks := make([]bool, len(ui.bg_lists) + 1, context.temp_allocator)
+	clip_marks := make([]bool, len(ui.clip_shapes) + 1, context.temp_allocator)
+	mark :: #force_inline proc(m: ^Marks, s: ^Style, calcs, bg_marks, clip_marks: []bool) {
+		bg_marks[s.bg_size], bg_marks[s.bg_position], bg_marks[s.mask_size], bg_marks[s.mask_position] = true, true, true, true
+		clip_marks[s.clip_path] = true
 		for l in ([]Length{s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height, s.flex_basis, s.text_indent, s.inset[0], s.inset[1], s.inset[2], s.inset[3]}) do calc_mark(calcs, l)
 		for e in s.edge_calc do calcs[e] = true
 		m.filters[s.filter] = true
@@ -377,10 +386,10 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
-		mark(&m, &ui.nodes[i].style, calcs)
-		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs)
+		mark(&m, &ui.nodes[i].style, calcs, bg_marks, clip_marks)
+		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs, bg_marks, clip_marks)
 	}
-	for _, &s in ui.anim_base do mark(&m, &s, calcs)
+	for _, &s in ui.anim_base do mark(&m, &s, calcs, bg_marks, clip_marks)
 	// The expressions inside the records that stay.
 	for r, k in p.radii.items do if m.radii[k] do for pair in r do for l in pair do calc_mark(calcs, l)
 	for &t, k in p.transforms.items do if m.transforms[k] {
@@ -397,6 +406,7 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for o, k in p.positions.items do if m.positions[k] do for off in o do calc_mark(calcs, off.len)
 	calc_sweep(ui, calcs)
+	transient_sweep(ui, bg_marks, clip_marks)
 	pool_sweep(&p.filters, m.filters, ui.allocator)
 	pool_sweep(&p.transforms, m.transforms, ui.allocator)
 	pool_sweep(&p.shadows, m.shadows, ui.allocator)

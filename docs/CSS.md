@@ -844,7 +844,12 @@ the border over them.
 | `background-clip` | `border-box` `padding-box` `content-box` | The painting area, rounded like that box. Default `border-box`; `text` is rejected |
 | `background-attachment` | `scroll` \| `fixed` | `fixed` positions the layer in the window (it does not scroll). `local` is rejected |
 
-Background properties do not transition or animate (they change at once).
+`background-position`, `background-size` and the same of `mask-*` transition and animate: the
+layer lists repeat to their least common multiple of layers (at most 8) and
+interpolate layer by layer, a position by its % and px parts apart, a size when each
+axis is a px length, a % or `auto` in both (`auto` against a length, `cover` and `contain`
+change at once, and so do a px size against a % one). The other background properties,
+and gradients and images, change at once (as in Chromium: gradients do not interpolate).
 
 ## Transitions
 
@@ -868,7 +873,19 @@ shorter one padded with transparent zero shadows that have the longer
 one's `inset` (lists whose shared shadows differ in `inset` change at once);
 `filter` and `backdrop-filter` lists interpolate function by function when
 the functions match, the shorter one padded with neutral ones (`blur(0)`,
-`brightness(1)`...); other properties change at once. Besides the lengths,
+`brightness(1)`...); other properties change at once. `aspect-ratio`
+interpolates by the logarithm of the ratio (`auto` must match; `auto` alone
+does not); `object-position` by its % and px parts apart; `visibility` is
+visible between two values when either is visible (CSS), so a box fades out
+visible and hides at the end; `clip-path` basic shapes of one function and
+reference box interpolate (`inset()`, `rect()`, `xywh()`, `circle()`,
+`ellipse()` of lengths, `polygon()` of the same number of points, at most 16,
+and the same fill rule, and `path()` of lines and curves with the same
+commands, at most 16 segments; a `0` takes the unit of the length it meets,
+other mixes of px and % change at once, and `closest-side` and the other
+keywords, arcs and `none` change at once); `border-image-slice`, `-width` and
+`-outset` interpolate when each side is of the same kind in both (a number, a
+length, a % or `auto`; `fill` must match). Besides the lengths,
 colors and numbers above, `letter-spacing`, `word-spacing`, `text-indent`,
 `tab-size`, `font-stretch`, `text-decoration-color`,
 `text-decoration-thickness`, `z-index` (not `auto`) and `order` transition
