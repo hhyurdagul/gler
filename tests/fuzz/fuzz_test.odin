@@ -1,9 +1,10 @@
 // Fuzzing: `make fuzz` (FUZZ_SECONDS per worker, FUZZ_SEED). Every worker
 // builds a UI holding each kind of widget, gives it generated stylesheets or
 // commands files, and drives it (pointer, wheel, keys, typing, clock steps,
-// CPU renders, snapshots); the font workers mutate Inter, or the fonts
-// FUZZ_FONTS lists; the image workers PNG, WebP and JPEG files. A crash or
-// hang leaves the input that caused it in $TMPDIR/skald-fuzz/; replay one with
+// CPU renders, snapshots); the font workers mutate Inter and WOFF and
+// WOFF2 files, or the fonts FUZZ_FONTS lists; the image workers PNG, WebP
+// and JPEG files. A crash or hang leaves the input that caused it in
+// $TMPDIR/skald-fuzz/; replay one with
 // `FUZZ_REPRO=FILE make fuzz-repro` (FUZZ_RICH=1 for the workers whose tree
 // has mixed-script text: those with an index ending in 3, 7 or 11).
 package skald_fuzz
@@ -18,6 +19,8 @@ import "core:time"
 import sk "../../skald"
 import _ "../../skald/formats/jpeg"
 import _ "../../skald/formats/webp"
+import _ "../../skald/formats/woff"
+import _ "../../skald/formats/woff2"
 import raster "../../skald/raster"
 
 FUZZ_SEED :: #config(FUZZ_SEED, 1)
@@ -353,14 +356,27 @@ run_css :: proc(t: ^testing.T, k: int, mode: int) {
 
 FONT_SEED := #load("../../assets/fonts/Inter-Regular.ttf")
 
+// WOFF and WOFF2 files (of a subset of Inter, and a CFF font): their
+// decoders (zlib; Brotli and the glyf, loca and hmtx transforms) are
+// fuzzed with the fonts.
+WOFF_SEEDS := [?][]u8 {
+	#load("../data/formats/inter.woff"),
+	#load("../data/formats/inter.woff2"),
+	#load("../data/formats/inter-hmtx.woff2"),
+	#load("../data/formats/inter-null.woff2"),
+	#load("../data/formats/cff.woff2"),
+}
+
 // The fonts the font workers mutate: the files FUZZ_FONTS lists (paths
 // separated by ':'), to reach the parsers Inter does not (CFF, CFF2, gvar,
-// CBDT, collections), else Inter. `ok` is false when a file cannot be read.
+// CBDT, collections), else Inter and WOFF_SEEDS. `ok` is false when a file
+// cannot be read.
 font_seeds :: proc(t: ^testing.T) -> (seeds: [][]u8, ok: bool) {
 	list := os.get_env("FUZZ_FONTS", context.temp_allocator)
 	if list == "" {
-		seeds = make([][]u8, 1)
+		seeds = make([][]u8, 1 + len(WOFF_SEEDS))
 		seeds[0] = FONT_SEED
+		copy(seeds[1:], WOFF_SEEDS[:])
 		return seeds, true
 	}
 	paths := strings.split(list, ":", context.temp_allocator)

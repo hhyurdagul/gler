@@ -329,6 +329,9 @@ been run.
 | `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; images (PNG decoding, the image format registry, downscaling); `box_geometry` shared with the GPU |
 | `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
 | `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
+| `skald/formats/woff/` | `skald_woff` | Opt-in WOFF 1.0 fonts: zlib-inflated tables (`core:compress`), laid out in the file's order (the original font back) |
+| `skald/formats/woff2/` | `skald_woff2` | Opt-in WOFF2 fonts: a Brotli decoder (RFC 7932, with its static dictionary, `assets/brotli/`), the glyf/loca and hmtx transforms rebuilt |
+| `skald/formats/sfnt/` | `skald_sfnt` | What the WOFF decoders share: big-endian reads, checksums, writing an sfnt from its tables |
 | `skald/formats/prefix/` | `skald_prefix` | What VP8L and Brotli share: an LSB-first bit reader and canonical prefix codes |
 | `web/` | | `skald.js` (loader and `window.skald.run` bridge), `index.html`, `kb_text_shape_wasm.c` (the shaper compiled to wasm32 by clang) |
 | `examples/` | | Example apps |
@@ -465,7 +468,20 @@ been run.
   Images are at most 2^28 pixels (VP8L's own limit; an animation's
   canvas too). Of an animated WebP the first frame shows, placed at its
   offset on a transparent canvas of the animation's size (Skald images
-  are still; playing frames would need a timeline per image).
+  are still; playing frames would need a timeline per image). **WOFF**
+  keeps each table zlib-compressed in the original font's order, so the
+  decoded font is the original, byte for byte. **WOFF2** compresses all
+  tables as one Brotli stream and may transform glyf, loca and hmtx, which
+  loses their encoding (WOFF2 requires only that the glyphs be the same):
+  the decoder rebuilds them as fontTools does (glyph flags packed as its
+  compiler packs them, odd glyphs padded to even lengths while the table
+  stays under 128 KiB, loca in the transformed table's format, tables in
+  OpenType's recommended order, checksums and checkSumAdjustment
+  recomputed), so a font fontTools converted comes back byte for byte (the
+  tests check it, and it held for twenty-one system fonts, TrueType and
+  CFF, while writing it). Brotli is written in Odin too (with its 122,784
+  byte static dictionary, which only WOFF2 apps embed); WOFF2 font
+  collections are refused. Decoded fonts are at most 256 MiB.
 - **Images** (`image.odin`): `image(src)` takes a name registered with
   `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied

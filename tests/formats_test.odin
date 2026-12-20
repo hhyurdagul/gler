@@ -1,21 +1,30 @@
 package skald_tests
 
+import "core:fmt"
+import "core:os"
 import "core:strings"
+import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import jpeg "../skald/formats/jpeg"
 import webp "../skald/formats/webp"
+import _ "../skald/formats/woff"
+import woff2 "../skald/formats/woff2"
 import raster "../skald/raster"
 
-// The opt-in file formats (skald/formats): JPEG and WebP images, each
-// registered by importing its package (as this one does), and what an app
-// that did not import one is told.
+// The opt-in file formats (skald/formats): JPEG and WebP images, WOFF and
+// WOFF2 fonts, each registered by importing its package (as this one
+// does), and what an app that did not import one is told.
 //
 // The fixtures in tests/data/formats: WebP files made by cwebp (libwebp
 // 1.6) from small generated images, each with the pixels dwebp decodes
 // from it (`dwebp -nodither -pam`, the header cut: what Chromium shows,
-// libwebp being its decoder); halves.jpg, 16 × 16, red then blue (cjpeg,
-// baseline and progressive).
+// libwebp being its decoder); halves.jpg, 16 × 16, red then blue (cjpeg);
+// a subset of Inter (inter.ttf) and a small CFF font (cff.otf) made
+// canonical by fontTools (`woff2.decompress(woff2.compress(font))`), with
+// fontTools' WOFF2 (glyf and loca transformed; hmtx too; none) and WOFF
+// conversions; and Inter's license compressed by Brotli (Python's brotli:
+// quality 11, window 22, text mode; quality 5, window 10).
 
 @(private = "file")
 DATA :: "data/formats/"
@@ -151,12 +160,116 @@ format_not_enabled :: proc(t: ^testing.T) {
 	// Registered formats are read.
 	_, err = raster.decode_image_with(#load(DATA + "lossless.webp"), raster.registered_image_formats(), 64, context.temp_allocator)
 	testing.expect_value(t, err, "")
-	_, ferr := sk.decode_font_file_with(transmute([]u8)string("wOF2\x00\x01\x00\x00"), nil, context.temp_allocator)
+	_, ferr := sk.decode_font_file_with(#load(DATA + "inter.woff2"), nil, context.temp_allocator)
 	testing.expect_value(t, ferr, "format not enabled: import skald/formats/woff2")
-	_, ferr = sk.decode_font_file_with(transmute([]u8)string("wOFF\x00\x01\x00\x00"), nil, context.temp_allocator)
+	_, ferr = sk.decode_font_file_with(#load(DATA + "inter.woff"), nil, context.temp_allocator)
 	testing.expect_value(t, ferr, "format not enabled: import skald/formats/woff")
 	// An sfnt is itself, not copied.
-	ttf := #load("../assets/fonts/Inter-Regular.ttf")
+	ttf := #load(DATA + "inter.ttf")
 	same, serr := sk.decode_font_file(ttf, context.temp_allocator)
 	testing.expect(t, serr == "" && raw_data(same) == raw_data(ttf))
+}
+
+@(private = "file")
+FONT_CASES := [?]struct {
+	name: string,
+	file: []u8,
+	sfnt: []u8,
+}{
+	{"inter.woff", #load(DATA + "inter.woff"), #load(DATA + "inter.ttf")},
+	{"inter.woff2 (glyf, loca transformed)", #load(DATA + "inter.woff2"), #load(DATA + "inter.ttf")},
+	{"inter-hmtx.woff2 (glyf, loca, hmtx transformed)", #load(DATA + "inter-hmtx.woff2"), #load(DATA + "inter.ttf")},
+	{"inter-null.woff2 (nothing transformed)", #load(DATA + "inter-null.woff2"), #load(DATA + "inter.ttf")},
+	{"cff.woff", #load(DATA + "cff.woff"), #load(DATA + "cff.otf")},
+	{"cff.woff2", #load(DATA + "cff.woff2"), #load(DATA + "cff.otf")},
+}
+
+// WOFF and WOFF2 files converted by fontTools decode to the font they were
+// made from, byte for byte.
+@(test)
+woff_decodes_to_the_original :: proc(t: ^testing.T) {
+	for c in FONT_CASES {
+		out, err := sk.decode_font_file(c.file, context.temp_allocator)
+		if !testing.expectf(t, err == "", "%s: %s", c.name, err) do continue
+		if len(out) != len(c.sfnt) {
+			testing.expectf(t, false, "%s: %d bytes, %d expected", c.name, len(out), len(c.sfnt))
+			continue
+		}
+		first := -1
+		for b, k in out do if b != c.sfnt[k] && first < 0 do first = k
+		testing.expectf(t, first < 0, "%s: differs from the original from byte %d", c.name, first)
+	}
+}
+
+// Brotli streams (with static dictionary words, small and large windows)
+// decompress to their text.
+@(test)
+brotli_decompresses :: proc(t: ^testing.T) {
+	text := #load("../assets/fonts/LICENSE-Inter.txt")
+	for stream in ([2][]u8{#load(DATA + "license-inter.txt.br"), #load(DATA + "license-inter-q5w10.txt.br")}) {
+		out, ok := woff2.brotli_decompress(stream, len(text), context.temp_allocator)
+		testing.expect(t, ok && string(out) == string(text))
+		// Asked for another size, it fails.
+		_, ok = woff2.brotli_decompress(stream, len(text) - 1, context.temp_allocator)
+		testing.expect(t, !ok)
+	}
+}
+
+// A WOFF2 font from @font-face and a WOFF one from add_font lay text out as
+// the TrueType font they hold does.
+@(test)
+woff_fonts_load :: proc(t: ^testing.T) {
+	tmp, _ := os.temp_directory(context.temp_allocator)
+	path := fmt.tprintf("%s/skald-%d-inter.woff2", tmp, posix.getpid())
+	testing.expect(t, os.write_entire_file(path, #load(DATA + "inter.woff2")) == nil)
+	defer os.remove(path)
+	ui := new_ui()
+	defer sk.destroy(ui)
+	testing.expect(t, sk.add_font(ui, "Ttf", #load(DATA + "inter.ttf")))
+	testing.expect(t, sk.add_font(ui, "Web1", #load(DATA + "inter.woff")))
+	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
+@font-face {{ font-family: Web2; src: url(%s) format("woff2") }}
+#root {{ align-items: flex-start }}
+text {{ font-size: 30px }}
+#ttf {{ font-family: Ttf }}
+#w1 {{ font-family: Web1 }}
+#w2 {{ font-family: Web2 }}
+`, path))
+	testing.expectf(t, len(sk.style_errors(ui)) == 0, "%v", sk.style_errors(ui))
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("Skald fi", id = "ttf"), sk.text("Skald fi", id = "w1"), sk.text("Skald fi", id = "w2")}))
+	sk.update(ui)
+	want := sk.rect(ui, sk.find(ui, "ttf"))
+	testing.expect(t, want.w > 50)
+	for id in ([2]string{"w1", "w2"}) {
+		r := sk.rect(ui, sk.find(ui, id))
+		testing.expectf(t, r.w == want.w && r.h == want.h, "%s: %v, %v expected", id, r, want)
+	}
+}
+
+// Damaged WOFF and WOFF2 files (cut short, bytes changed) are refused with
+// a message or decode to something add_font checks; they never crash.
+@(test)
+woff_damaged :: proc(t: ^testing.T) {
+	for c in FONT_CASES {
+		// Cut short of the last table (past the padding after it): refused.
+		for n in 4 ..< len(c.file) - 3 {
+			_, err := sk.decode_font_file(c.file[:n], context.temp_allocator)
+			testing.expectf(t, err != "", "%s cut to %d bytes decoded", c.name, n)
+			free_all(context.temp_allocator)
+		}
+		// Each byte changed: refused, or a font that add_font loads or
+		// refuses.
+		buf := make([]u8, len(c.file))
+		defer delete(buf)
+		ui := new_ui()
+		defer sk.destroy(ui)
+		for k in 0 ..< len(c.file) {
+			copy(buf, c.file)
+			buf[k] ~= 0x5a
+			out, err := sk.decode_font_file(buf, context.temp_allocator)
+			if k < 4 do testing.expectf(t, err == "" && raw_data(out) == raw_data(buf), "%s: its signature changed, still read as WOFF", c.name)
+			if err == "" && k % 16 == 0 do _ = sk.add_font(ui, "Damaged", out)
+			free_all(context.temp_allocator)
+		}
+	}
 }
