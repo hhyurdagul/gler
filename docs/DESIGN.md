@@ -1600,8 +1600,12 @@ an input's text when it fits.
 
 Vertical writing (`vertical.odin`): a box in a vertical writing mode under
 a horizontal parent, or a `horizontal-tb` one under a vertical parent (an
-orthogonal root), lays out its subtree on its own, in a frame of its own.
-`measure` and `arrange` hand it to `measure_ortho`/`layout_ortho`
+orthogonal root), or a vertical one whose sides are not its vertical
+parent's (a parallel root: `vertical-lr` in `vertical-rl`; `frame_key`
+counts `sideways-rl` as `vertical-rl`), lays out its subtree on its own,
+in a frame of its own (`is_frame_root`). `measure` and `arrange` hand an
+orthogonal root to `measure_ortho`/`layout_ortho` and a parallel one (in
+its parent's axes) to `measure_parallel`/`arrange_parallel`
 (`starts_frame`: in horizontal layout one compare for a horizontal node),
 which run the usual passes in logical coordinates (x inline, y block) with
 the box as the layout root (`ui.lay_frame`, and `ui.vertical_inner` when
@@ -1630,16 +1634,24 @@ containing block's definite size there; as a flex column's item without
 one, at its max-content size (its flex base size); else fitting the
 window's size along its inline axis (Chromium's fallback), within its
 min-/max-size (`inline_space`, `definite_along`); its block size so laid
-out is its minimum there. `definite_along` walks up the frame it reads
+out is its minimum there, and laid out again in the available space (when
+that is another size) its contribution to its parent's size along its
+parent's inline axis. A whole layout (`layout_tree`) runs the passes up to
+`ORTHO_RUNS` times: an `Ortho_Record` per orthogonal root keeps the inline
+size its parent gave it and the block size a flex row gave it, and a root
+laid out at other sizes than its pre-pass took asks for another run
+(`ui.lay_redo`), whose pre-pass lays it out at those sizes, so a flex
+container's final size wraps its lines (Chromium relays out the same);
+as a flex column's item its automatic minimum is its min-content inline
+size (`flex_minimum`). `definite_along` walks up the frame it reads
 in to the frame's root: one laid out at its final box (`.Frame_Final`)
 gives that box, one only being sized what the frame it sits in knows of
 it, along the other axis (`set_frame` to `outer_frame` for the walk). The height pass lays it out at its final box, keeping
 the percentage paddings and margins its parent resolved (of its parent's
 inline size). Images there swap
-their natural sizes. A vertical box's descendants share its writing mode
-unless they declare `horizontal-tb` (compute_style; `map_logical` maps
-their logical properties by the same mode), so frames nest only
-orthogonally, each in its parent's opposite axes. Scroll containers whose content
+their natural sizes. Frames nest to any depth: an orthogonal one in its
+parent's opposite axes, a parallel one in its parent's axes (its rects
+mapped by `to_outer` without swapping text sizes). Scroll containers whose content
 starts at the right (`vertical-rl`, `sideways-rl`) or the bottom
 (`sideways-lr`) count their offset from there (`scroll_sign`): content
 shifts the other way, wheel and scrollbar follow; a virtual list's rows

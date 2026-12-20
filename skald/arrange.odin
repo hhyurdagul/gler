@@ -25,8 +25,12 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	if ui.nodes[i].kind == .Text && has_spans(ui, i) do append(&ui.lay_paras, i)
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true
-		// Its box is set; it lays out its subtree once its height is.
-		if axis == 1 do layout_ortho(ui, i, true)
+		if !is_ortho_root(ui, i) {
+			arrange_parallel(ui, i, axis, force)
+		} else if axis == 1 {
+			// Its box is set; it lays out its subtree once its height is.
+			layout_ortho(ui, i, true)
+		}
 		return
 	}
 	s := &ui.nodes[i].style
@@ -189,7 +193,7 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		}
 		if out_of_flow(cs) do continue
 		fit := ui.nodes[c].fit[axis]
-		content_fit := ui.nodes[c].content_fit[axis]
+		content_fit := flex_minimum(ui, c, axis, ui.nodes[c].content_fit[axis])
 		b := lay_box(ui, c)
 		edges := edge_along(b, axis)
 		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}

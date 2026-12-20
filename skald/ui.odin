@@ -101,8 +101,11 @@ UI :: struct {
 
 	fonts:        Fonts,
 	hyph_langs:   [dynamic]Hyph_Lang, // hyphenation patterns the app added (add_hyphenation)
-	lay_frame:    u32,        // the orthogonal root laying out its subtree, 0 for the window's frame (vertical.odin)
+	lay_frame:    u32,        // the frame root laying out its subtree, 0 for the window's frame (vertical.odin)
 	vertical_inner: u32,      // the same when its frame is vertical, else 0 (vertical.odin)
+	lay_records:  ^map[u32]Ortho_Record, // orthogonal roots' sizes between the runs of a whole layout (layout_tree)
+	lay_frames:   int,        // orthogonal roots laid out so far in this run (layout_ortho)
+	lay_redo:     bool,       // the run's orthogonal roots ask for another run (layout_ortho)
 	vframe:       ^V_Frame,   // the vertical text frame content paints in (paint_node)
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
 	has_generated: bool,           // some node has generated content

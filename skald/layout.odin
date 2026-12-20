@@ -125,13 +125,25 @@ layout_update :: proc(ui: ^UI) {
 	when CHECKED do if !overlays_stale(ui) do layout_check(ui)
 }
 
-// Lays out every node.
+// Lays out every node: again, up to ORTHO_RUNS times, while orthogonal
+// roots were laid out at other sizes than their parents gave them (the run
+// before tells the next: layout_ortho). (Lines are cleared once: what reads
+// a node's lines before a run wraps it again reads the run before's.)
 @(private)
 layout_tree :: proc(ui: ^UI) {
+	records: map[u32]Ortho_Record
+	records.allocator = ui.allocator
+	ui.lay_records = &records
 	clear(&ui.lines)
-	ui.lay_all = true
-	ui.lay_ortho = false
-	layout_passes(ui)
+	for _ in 0 ..< ORTHO_RUNS {
+		ui.lay_all = true
+		ui.lay_ortho = false
+		ui.lay_redo = false
+		layout_passes(ui)
+		if !ui.lay_redo do break
+	}
+	ui.lay_records = nil
+	delete(records)
 	ui.lay_all = false
 	ui.lines_kept = len(ui.lines)
 }
@@ -488,7 +500,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true
-		return measure_ortho(ui, i, axis)
+		return measure_ortho(ui, i, axis) if is_ortho_root(ui, i) else measure_parallel(ui, i, axis)
 	}
 	s := &ui.nodes[i].style
 	content, min_content: f32
@@ -620,8 +632,8 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 	}
 	// A flex item's flex-basis stands in for its size along the container's
 	// main axis (percentages need the container: they resolve in arrange).
-	// (The root of a frame is its parent's item in another frame's axes.)
-	if p := ui.nodes[i].parent; p != 0 && i != ui.lay_frame && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
+	// (An orthogonal root is its parent's item in another frame's axes.)
+	if p := ui.nodes[i].parent; p != 0 && (i != ui.lay_frame || !is_ortho_root(ui, i)) && is_container(ui.nodes[p].kind) && ui.nodes[p].kind != .List && !is_grid(ui, p) && main_axis(&ui.nodes[p].style) == axis && !out_of_flow(s) {
 		if v, ok := box_size(b, s.flex_basis, axis, -1); ok {
 			size = max(v, edges)
 		} else if k := intrinsic(s.flex_basis); k != 0 {
@@ -648,7 +660,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 	b := lay_box(ui, i)
 	if h, ok := definite_size(b, 1, -1); ok do return h, true
 	p := ui.nodes[i].parent
-	if p == 0 || i == ui.lay_frame || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
+	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) || !is_container(ui.nodes[p].kind) || is_grid(ui, p) do return 0, false
 	ps := &ui.nodes[p].style
 	if main_axis(ps) != 0 || wraps(ps) || out_of_flow(s) || !stretches(ui, i, b, 1) do return 0, false
 	pb := lay_box(ui, p)
@@ -667,7 +679,7 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 @(private)
 laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
-	if p == 0 || i == ui.lay_frame do return true
+	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) do return true
 	s := &ui.nodes[i].style
 	b := lay_box(ui, i)
 	height := size_prop(b, 1)

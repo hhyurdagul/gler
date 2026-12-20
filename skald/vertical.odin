@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "core:math"
 
 // Vertical writing modes (writing-mode, text-orientation).
@@ -47,7 +48,8 @@ is_vertical :: #force_inline proc(m: Writing_Mode) -> bool {
 	return m != .Horizontal_Tb
 }
 
-// Whether node `i` lays out its subtree on its own (see above).
+// Whether node `i` lays out its subtree in another writing mode's axes than
+// its parent's (see above; the window's root: a vertical one).
 @(private)
 is_ortho_root :: proc(ui: ^UI, i: u32) -> bool {
 	v := is_vertical(ui.nodes[i].style.writing_mode)
@@ -56,25 +58,44 @@ is_ortho_root :: proc(ui: ^UI, i: u32) -> bool {
 	return v != is_vertical(ui.nodes[p].style.writing_mode)
 }
 
-// Whether node `i`, which the layout of the frame running reaches, lays
-// out its subtree in a frame of its own: an orthogonal root whose axes are
-// not the frame's (in horizontal layout, one compare for a horizontal node).
-// (A popover or tooltip placed after the passes, from the window's frame,
-// is no frame of its own unless it is an orthogonal root.)
+// The sides a frame of mode `m` lays out by: sideways-rl lays out as
+// vertical-rl (only its glyphs turn).
 @(private)
-starts_frame :: #force_inline proc(ui: ^UI, i: u32) -> bool {
-	return is_vertical(ui.nodes[i].style.writing_mode) != (ui.vertical_inner != 0) && is_ortho_root(ui, i)
+frame_key :: #force_inline proc(m: Writing_Mode) -> Writing_Mode {
+	return .Vertical_Rl if m == .Sideways_Rl else m
 }
 
-// The orthogonal root whose frame orthogonal root `f` sits in, 0 for the
-// window's.
+// Whether node `i` lays out its subtree in a frame of its own: an
+// orthogonal root, or a vertical box whose sides are not its vertical
+// parent's (a parallel root: vertical-lr in vertical-rl, sideways-lr...).
+@(private)
+is_frame_root :: proc(ui: ^UI, i: u32) -> bool {
+	m := ui.nodes[i].style.writing_mode
+	p := ui.nodes[i].parent
+	if i == ui.root || p == 0 do return is_vertical(m)
+	return frame_key(m) != frame_key(ui.nodes[p].style.writing_mode)
+}
+
+// Whether node `i`, which the layout of the frame running reaches, lays
+// out its subtree in a frame of its own: a frame root whose sides are not
+// the frame's (in horizontal layout, one compare for a horizontal node).
+// (A popover or tooltip placed after the passes, from the window's frame,
+// is no frame of its own unless it is a frame root.)
+@(private)
+starts_frame :: #force_inline proc(ui: ^UI, i: u32) -> bool {
+	m := ui.nodes[i].style.writing_mode
+	if intrinsics.expect(ui.vertical_inner == 0, true) do return m != .Horizontal_Tb && is_frame_root(ui, i)
+	return frame_key(m) != frame_key(ui.nodes[ui.vertical_inner].style.writing_mode) && is_frame_root(ui, i)
+}
+
+// The frame root whose frame frame root `f` sits in, 0 for the window's.
 @(private)
 outer_frame :: proc(ui: ^UI, f: u32) -> u32 {
-	for a := ui.nodes[f].parent; a != 0; a = ui.nodes[a].parent do if is_ortho_root(ui, a) do return a
+	for a := ui.nodes[f].parent; a != 0; a = ui.nodes[a].parent do if is_frame_root(ui, a) do return a
 	return 0
 }
 
-// Makes layout read styles in the frame of orthogonal root `f` (0: the
+// Makes layout read styles in the frame of frame root `f` (0: the
 // window's); returns the frame it read them in, for restore_frame.
 @(private)
 set_frame :: proc(ui: ^UI, f: u32) -> (was: [2]u32) {
@@ -164,25 +185,82 @@ to_outer :: proc(r, p: Rect, m, outer: Writing_Mode) -> Rect {
 	return {p.x + l.x, p.y + l.y, l.w, l.h}
 }
 
-// Maps orthogonal root `r`'s subtree, laid out in its frame (mode `m`),
-// into the frame it sits in (to_outer); text sizes turn with the axes
-// (those of nodes not displayed, not laid out, stay).
+// Maps frame root `r`'s subtree, laid out in its frame (mode `m`), into
+// the frame it sits in (to_outer); text sizes turn with the axes when the
+// frames are orthogonal (those of nodes not displayed, not laid out, stay).
 @(private)
 map_subtree :: proc(ui: ^UI, i: u32, p: Rect, m, outer: Writing_Mode, root: bool, shown := true) {
 	n := &ui.nodes[i]
 	if !root do n.rect = to_outer(n.rect, p, m, outer)
-	laid := shown && n.style.display != .None
+	laid := shown && n.style.display != .None && is_vertical(m) != is_vertical(outer)
 	if laid do n.text_size = {n.text_size.y, n.text_size.x}
-	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do map_subtree(ui, c, p, m, outer, false, laid)
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do map_subtree(ui, c, p, m, outer, false, shown && n.style.display != .None)
 }
 
 // The width pass's (axis 0) and the height pass's (axis 1) bottom-up size
-// of orthogonal root `r` (see layout.odin: measure).
+// of orthogonal root `r` (see layout.odin: measure): along its parent's
+// inline axis, its contribution to its parent's size (layout_ortho).
 @(private)
 measure_ortho :: proc(ui: ^UI, r: u32, axis: int) -> f32 {
 	if axis == 1 do return ui.nodes[r].fit[1] // from the width pass
-	layout_ortho(ui, r, false)
-	return ui.nodes[r].fit[0]
+	return layout_ortho(ui, r, false)
+}
+
+// Along `axis`, measures parallel root `r` (a vertical box whose sides are
+// not its parent's: see is_frame_root) in its own frame: its axes are its
+// parent's, so its sizes are too.
+@(private)
+measure_parallel :: proc(ui: ^UI, r: u32, axis: int) -> f32 {
+	was := set_frame(ui, r)
+	size := measure(ui, r, axis)
+	restore_frame(ui, was)
+	return size
+}
+
+// Along `axis`, places parallel root `r`'s subtree in its own frame, from
+// its border box's corner; once its box is whole (the height pass), maps
+// the subtree into the frame it sits in.
+@(private)
+arrange_parallel :: proc(ui: ^UI, r: u32, axis: int, force: bool) {
+	p := ui.nodes[r].rect
+	outer := lay_mode(ui, r)
+	was := set_frame(ui, r)
+	ui.nodes[r].rect = {0, 0, p.w, p.h}
+	arrange(ui, r, axis, force)
+	restore_frame(ui, was)
+	ui.nodes[r].rect = p
+	if axis == 1 do map_subtree(ui, r, p, ui.nodes[r].style.writing_mode, outer, true)
+}
+
+// What the runs of a whole layout (layout_tree) learn of an orthogonal
+// root for the next: the inline size it fitted and its own block size was
+// laid out at, the block size its pre-pass took as definite, and its box
+// as the run left it.
+@(private)
+Ortho_Record :: struct {
+	fit, used, block_used: f32,
+	inline, block:         f32,
+	inline_min:            f32,  // its min-content inline size (its automatic minimum in a flex column: flex_minimum)
+	known:                 bool, // inline and block are a run's
+	main_block:            bool, // its block axis is its parent's flex main axis (flexed, it is definite)
+}
+
+@(private)
+ORTHO_RUNS :: 3
+
+// The automatic minimum of item `c` along its container's main `axis`, from
+// its content (`content_fit`): an orthogonal root's along its inline axis
+// is its min-content inline size.
+@(private)
+flex_minimum :: #force_inline proc(ui: ^UI, c: u32, axis: int, content_fit: f32) -> f32 {
+	if axis == 0 || ui.lay_records == nil || len(ui.lay_records^) == 0 || !starts_frame(ui, c) || !is_ortho_root(ui, c) do return content_fit
+	rec := ui.lay_records^[c]
+	return rec.inline_min
+}
+
+@(private)
+same_size :: #force_inline proc(a, b: f32) -> bool {
+	return abs(a - b) < 0.01
 }
 
 // The window's size in the axes layout works in: swapped while the window's
@@ -222,12 +300,21 @@ cb_along :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 @(private, optimization_mode = "favor_size")
 definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 	if i == ui.lay_frame {
-		if .Frame_Final in ui.nodes[i].bits {
-			_, size = axis_span(ui.nodes[i].rect, axis)
-			return size, true
+		// A parallel root's axes are the frame's it sits in.
+		other := axis
+		if is_ortho_root(ui, i) {
+			if .Frame_Final in ui.nodes[i].bits {
+				_, size = axis_span(ui.nodes[i].rect, axis)
+				return size, true
+			}
+			// Flexed along its parent's main axis by the run before.
+			if axis == 1 && ui.lay_records != nil {
+				if rec, has := ui.lay_records^[i]; has && rec.known && rec.main_block do return rec.block, true
+			}
+			other = 1 - axis
 		}
 		was := set_frame(ui, outer_frame(ui, i))
-		size, ok = definite_along(ui, i, 1 - axis)
+		size, ok = definite_along(ui, i, other)
 		restore_frame(ui, was)
 		return
 	}
@@ -256,54 +343,75 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 // The inline space orthogonal root `r` is laid out in to size it, before
 // its parent sets its box (CSS orthogonal flows), read in the frame it sits
 // in (where its inline axis is the block axis): its definite size there;
-// else (`room`) its containing block's definite size, less its margins and
-// insets there (it takes its fit-content size in that room, within its
-// min- and max-size: the percentages of `ref`); else, as a flex column's
-// item, its max-content size (its flex base size); else the window's size
-// along its inline axis (Chromium's fallback, the initial containing
-// block's). Its margins are their px parts here: measure left their
+// else (`avail`) its containing block's definite size, less its margins
+// and insets there (it takes its fit-content size in that room, within its
+// min- and max-size: the percentages of `ref`); else the fallback (CSS
+// Writing Modes 4 §7.3.1, as Chromium): the window's size along its inline
+// axis, capped by its parent's px max-size there (floored by its px
+// min-size). `room` is `avail` but for a flex column's item without a
+// definite containing block size: its max-content size (its flex base
+// size). Its margins are their px parts here: measure left their
 // percentages out, as of every box it sizes (its parent resolves them
 // later), so the size does not hang on the layout before.
 @(private)
-inline_space :: proc(ui: ^UI, r: u32) -> (room, size, ref: f32, definite: bool) {
+inline_space :: proc(ui: ^UI, r: u32) -> (room, avail, size, ref: f32, definite: bool) {
 	s := &ui.nodes[r].style
 	size, definite = definite_along(ui, r, 1)
 	cb, has_cb := cb_along(ui, r, 1)
 	ref = cb if has_cb else -1
+	p := ui.nodes[r].parent
+	column := false
 	if !has_cb {
-		p := ui.nodes[r].parent
-		if !out_of_flow(s) && p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List && main_axis(&ui.nodes[p].style) == 1 {
-			room = max(f32)
-			return
-		}
+		column = !out_of_flow(s) && p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List && main_axis(&ui.nodes[p].style) == 1
 		cb = ui.size.y if is_vertical(s.writing_mode) else ui.size.x
+		if p != 0 {
+			pb := lay_box(ui, p)
+			cap := max(f32)
+			if v, ok := box_size(pb, max_prop(pb, 1), 1, -1); ok do cap = v
+			if v, ok := box_size(pb, min_prop(pb, 1), 1, -1); ok && cap < max(f32) do cap = max(cap, v)
+			if cap < max(f32) do cb = min(cb, max(0, cap - edge_along(pb, 1)))
+		}
 	}
 	b := lay_box(ui, r)
 	mb, ma := margins(b, 1)
-	room = cb - mb - ma
+	avail = cb - mb - ma
 	if out_of_flow(s) {
 		inset_b, inset_a := insets(b, 1)
-		if before, ok := resolve(ui, inset_b, cb); ok do room -= before
-		if after, ok := resolve(ui, inset_a, cb); ok do room -= after
+		if before, ok := resolve(ui, inset_b, cb); ok do avail -= before
+		if after, ok := resolve(ui, inset_a, cb); ok do avail -= after
 	}
+	room = max(f32) if column else avail
 	return
 }
 
 // Lays out orthogonal root `r`'s subtree in its frame: with `final`, at its
 // border box (set by its parent) and mapped into the frame it sits in;
-// otherwise at the inline size inline_space gives, for its sizes only.
+// otherwise, for its sizes only, at the inline size it fits in the room
+// inline_space gives (or that its parent gave it in the run before, when
+// that was another: layout_tree), for its own block size, and, when that
+// is another, at the one it fits in the available space, for the block
+// size it contributes to its parent's size along its parent's inline axis
+// (CSS: an intrinsic contribution lays it out in the available space), which
+// it returns.
 @(private)
-layout_ortho :: proc(ui: ^UI, r: u32, final: bool) {
+layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 	p := ui.nodes[r].rect
 	m := ui.nodes[r].style.writing_mode
 	outer := lay_mode(ui, r)
-	room, size, ref: f32
+	rec: Ortho_Record
+	if ui.lay_records != nil do rec = ui.lay_records^[r]
+	room, avail, size, ref: f32
 	definite: bool
-	if !final do room, size, ref, definite = inline_space(ui, r)
+	if !final {
+		room, avail, size, ref, definite = inline_space(ui, r)
+		rec.block_used = rec.block if rec.known && rec.main_block else -1
+	}
 	// Its own paddings and margins as its parent resolved them (percentages
 	// of the parent's inline size): measure resets the percentages.
 	edges := ui.nodes[r].edges
+	frames := ui.lay_frames
 	was := set_frame(ui, r)
+	ui.lay_frames += 1
 	if final {
 		// Its block size is definite in its frame (definite_along).
 		ui.nodes[r].bits += {.Frame_Final}
@@ -312,31 +420,60 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) {
 	measure(ui, r, 0)
 	n := &ui.nodes[r]
 	inline := p.h
+	block := p.w
 	if final {
 		n.edges = edges
 	} else {
-		inline = clamp_size(lay_box(ui, r), 0, ref, size if definite else fit_content(ui, r, 0, room))
+		b := lay_box(ui, r)
+		inline = clamp_size(b, 0, ref, size if definite else fit_content(ui, r, 0, room))
+		own := inline
+		// Its parent sized it otherwise in the run before.
+		if rec.known && !same_size(rec.inline, rec.fit) do own = rec.inline
+		rec.fit, rec.used = inline, own
+		at := clamp_size(b, 0, ref, size if definite else fit_content(ui, r, 0, avail))
+		if !same_size(at, own) {
+			ui.nodes[r].rect = {0, 0, at, p.w}
+			arrange(ui, r, 0)
+			contribution = measure(ui, r, 1)
+		}
+		ui.nodes[r].rect = {0, 0, own, p.w}
+		arrange(ui, r, 0)
+		block = measure(ui, r, 1)
+		if same_size(at, own) do contribution = block
 	}
-	n.rect = {0, 0, inline, p.w}
-	arrange(ui, r, 0)
-	measure(ui, r, 1)
 	if final {
+		ui.nodes[r].rect = {0, 0, inline, p.w}
+		arrange(ui, r, 0)
+		measure(ui, r, 1)
 		ui.nodes[r].rect.h = p.w
 		arrange(ui, r, 1)
 		ui.nodes[r].bits -= {.Frame_Final}
 	}
 	restore_frame(ui, was)
 	n = &ui.nodes[r]
-	fit, content_fit := n.fit, n.content_fit
 	if final {
 		map_subtree(ui, r, p, m, outer, true)
+		if ui.lay_records != nil {
+			// Laid out at another inline size than its own block size was,
+			// or, flexed along its block axis to another size than its
+			// pre-pass took, with frames inside: the next run does better.
+			pr := ui.nodes[r].parent
+			rec.main_block = pr != 0 && !out_of_flow(&ui.nodes[r].style) && is_container(ui.nodes[pr].kind) && !is_grid(ui, pr) && ui.nodes[pr].kind != .List && main_axis(&ui.nodes[pr].style) == 0
+			if !same_size(rec.used, p.h) || (rec.main_block && ui.lay_frames > frames + 1 && !same_size(rec.block_used, p.w)) do ui.lay_redo = true
+			rec.inline, rec.block, rec.known = p.h, p.w, true
+		}
 	} else {
-		// Along its block axis its minimum is its block size, as laid out
-		// (CSS: a block size has no other min-content size).
-		n.fit = {fit[1], inline}
-		n.content_fit = {fit[1], content_fit[0]}
+		// Its minimum along both axes is its size as its parent's content
+		// (CSS: a block size has no other min-content size, nor has its
+		// parent's block size); as a flex column's item it shrinks to its
+		// min-content inline size (flex_minimum).
+		rec.inline_min = n.content_fit[0]
+		n.fit = {block, inline}
+		n.content_fit = {contribution, inline}
 	}
+	if ui.lay_records != nil do ui.lay_records^[r] = rec
 	ui.nodes[r].rect = p
+	return
 }
 
 // --- Text in a vertical frame ---

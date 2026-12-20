@@ -594,3 +594,34 @@ vertical_box_inside_a_horizontal_one_inside_a_vertical_one :: proc(t: ^testing.T
 	caret, anchor := sk.selection(ui, sk.find(ui, "deep"))
 	testing.expectf(t, anchor == 0 && caret > 1 && caret < 8, "selection %d..%d", anchor, caret)
 }
+
+// A vertical-lr text inside a vertical-rl box stacks its lines left to
+// right, from its own left edge, and selects where they show; the box's
+// other blocks still run right to left.
+@(test)
+vertical_lr_text_inside_a_vertical_rl_box :: proc(t: ^testing.T) {
+	ui := new_ui(`
+:root { background: #ffffff }
+#v { writing-mode: vertical-rl; width: 300px; height: 150px; font-size: 15px; line-height: 20px; color: #000000 }
+#lr { writing-mode: vertical-lr }
+`, {400, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {
+		sk.col(id = "v", children = {sk.text("First", id = "first"), sk.text("Down words wrap here", id = "lr"), sk.text("Last", id = "last")}),
+	}))
+	sk.update(ui)
+	first, lr, last := sk.rect(ui, sk.find(ui, "first")), sk.rect(ui, sk.find(ui, "lr")), sk.rect(ui, sk.find(ui, "last"))
+	testing.expect_value(t, first, sk.Rect{280, 0, 20, 150})
+	testing.expect_value(t, lr, sk.Rect{240, 0, 40, 150})
+	testing.expect_value(t, last, sk.Rect{220, 0, 20, 150})
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	// Its first line is its left one: dragging down it selects the start.
+	sk.pointer_down(ui, {lr.x + 10, lr.y + 2})
+	sk.pointer_move(ui, {lr.x + 10, lr.y + 40})
+	sk.pointer_up(ui, {lr.x + 10, lr.y + 40})
+	caret, anchor := sk.selection(ui, sk.find(ui, "lr"))
+	testing.expectf(t, anchor == 0 && caret > 1 && caret < 8, "selection %d..%d", anchor, caret)
+	x0, _, x1, _ := ink_bounds(&c, {lr.x, lr.y, lr.w, lr.h}, dark)
+	testing.expectf(t, x0 >= 240 && x1 < 280 && x1 - x0 > 20, "two lines of ink %d..%d", x0, x1)
+}

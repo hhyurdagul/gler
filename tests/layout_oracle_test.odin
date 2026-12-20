@@ -365,5 +365,40 @@ orthogonal_flows_match_chromium :: proc(t: ^testing.T) {
 		{"nest2_auto", "#v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb} #w{writing-mode:vertical-lr}", "v(h(w(t\"Some words that wrap into lines\") u\"Under\") s\"Next\")", {{"v", {0, 0, 780, 228.656}}, {"h", {739.297, 0, 40.703, 228.656}}, {"w", {739.297, 0, 40.703, 211.656}}, {"t", {739.297, 0, 17, 211.656}}, {"u", {739.297, 211.656, 40.703, 17}}, {"s", {722.297, 0, 17, 228.656}}}},
 		{"nest2_long", "#v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb} #w{writing-mode:vertical-lr}", "v(h(w(t\"" + LONG_TEXT + "\") u\"Under\") s\"Next\")", {{"v", {0, 0, 780, 2017.97}}, {"h", {739.297, 0, 40.703, 2017.97}}, {"w", {739.297, 0, 40.703, 2000.97}}, {"t", {739.297, 0, 17, 2000.97}}, {"u", {739.297, 2000.97, 40.703, 17}}, {"s", {722.297, 0, 17, 2017.97}}}},
 		{"nest3", "#v{writing-mode:vertical-rl;width:500px;height:300px} #h{writing-mode:horizontal-tb;padding:5px} #w{writing-mode:vertical-lr;width:120px} #x{writing-mode:horizontal-tb;width:70px}", "v(h(a\"Top\" w(b\"Left\" x(t\"Deep words wrap\") c\"Right\")) s\"Next\")", {{"v", {0, 0, 500, 300}}, {"h", {370, 0, 130, 300}}, {"a", {375, 5, 120, 17}}, {"w", {375, 22, 120, 51}}, {"b", {375, 22, 17, 51}}, {"x", {392, 22, 70, 51}}, {"t", {392, 22, 70, 51}}, {"c", {462, 22, 17, 51}}, {"s", {353, 0, 17, 300}}}},
+		// A flex container resizes an orthogonal box after its block size was
+		// measured: it is laid out again at its final size, its lines wrap
+		// within its width.
+		{"shrunk", "#c{height:250px;align-items:flex-start} #v{writing-mode:vertical-rl;line-height:17px}", "c(v(t\"" + LONG_TEXT + "\") x\"x\")", {{"c", {0, 0, 780, 250}}, {"v", {0, 0, 170, 233}}, {"t", {0, 0, 170, 233}}, {"x", {0, 233, 7.656, 17}}}},
+		{"shrunk_stretched", "#c{height:250px} #v{writing-mode:vertical-rl;line-height:17px}", "c(v(t\"" + LONG_TEXT + "\") x\"x\")", {{"c", {0, 0, 780, 250}}, {"v", {0, 0, 780, 233}}, {"t", {610, 0, 170, 233}}, {"x", {0, 233, 780, 17}}}},
+		{"grown", "#c{height:400px;align-items:flex-start} #v{writing-mode:vertical-rl;flex-grow:1;line-height:17px}", "c(v(t\"" + LONG_TEXT + "\") x\"x\")", {{"c", {0, 0, 780, 400}}, {"v", {0, 0, 102, 383}}, {"t", {0, 0, 102, 383}}, {"x", {0, 383, 7.656, 17}}}},
+		// An auto-height column in a row: the column's width is the
+		// orthogonal box's block size laid out in the available space (the
+		// window's height: an intrinsic contribution), the box itself takes
+		// its max-content height and is laid out at it.
+		{"column_in_row", "#r{flex-direction:row;align-items:flex-start} #c{align-items:flex-start} #v{writing-mode:vertical-rl}", "r(c(v(t\"" + LONG_TEXT + "\")))", {{"r", {0, 0, 780, 2000.97}}, {"c", {0, 0, 68, 2000.97}}, {"v", {0, 0, 17, 2000.97}}, {"t", {0, 0, 17, 2000.97}}}},
+		{"column_in_row_stretched", "#r{flex-direction:row;align-items:flex-start} #v{writing-mode:vertical-rl}", "r(c(v(t\"" + LONG_TEXT + "\") x\"x\"))", {{"r", {0, 0, 780, 2017.97}}, {"c", {0, 0, 68, 2017.97}}, {"v", {0, 0, 68, 2000.97}}, {"t", {51, 0, 17, 2000.97}}, {"x", {0, 2000.97, 68, 17}}}},
+		// The same inside a vertical box: its height sized from the
+		// horizontal box's block size in the fallback (the window's width),
+		// that box laid out at its max-content width; in a row, laid out
+		// again at its flexed width, the box's height follows.
+		{"h_contribution", "#root{align-items:flex-start} #v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "v(h(t\"" + LONG_TEXT + "\"))", {{"v", {0, 0, 2000.97, 51}}, {"h", {0, 0, 2000.97, 51}}, {"t", {0, 0, 2000.97, 17}}}},
+		{"h_contribution_row", "#r{flex-direction:row;align-items:flex-start} #v{writing-mode:vertical-rl} #h{writing-mode:horizontal-tb}", "r(v(h(t\"" + LONG_TEXT + "\")))", {{"r", {0, 0, 780, 17}}, {"v", {0, 0, 2000.97, 17}}, {"h", {0, 0, 2000.97, 17}}, {"t", {0, 0, 2000.97, 17}}}},
+	})
+}
+
+// Flows of another direction inside a vertical box (vertical-lr or
+// sideways-lr in vertical-rl, vertical-rl in vertical-lr) lay out their
+// subtrees in their own direction; sideways-rl in vertical-rl lays out as
+// vertical-rl.
+@(test)
+parallel_flows_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"vlr_in_vrl", "#v{writing-mode:vertical-rl;width:400px;height:200px} #p{writing-mode:vertical-lr;padding:3px 5px 7px 9px;margin-right:4px}", "v(a\"First\" p(b\"One\" c\"Two words here wrap\") d\"Last\")", {{"v", {0, 0, 400, 200}}, {"a", {383, 0, 17, 200}}, {"p", {331, 0, 48, 200}}, {"b", {340, 3, 17, 190}}, {"c", {357, 3, 17, 190}}, {"d", {314, 0, 17, 200}}}},
+		{"slr_in_vrl", "#v{writing-mode:vertical-rl;width:400px;height:200px} #p{writing-mode:sideways-lr;padding:3px 5px 7px 9px}", "v(a\"First\" p(b\"One\" c\"Two words here wrap\") d\"Last\")", {{"v", {0, 0, 400, 200}}, {"a", {383, 0, 17, 200}}, {"p", {335, 0, 48, 200}}, {"b", {344, 3, 17, 190}}, {"c", {361, 3, 17, 190}}, {"d", {318, 0, 17, 200}}}},
+		{"vrl_in_vlr", "#v{writing-mode:vertical-lr;width:400px;height:200px} #p{writing-mode:vertical-rl;margin-left:6px}", "v(a\"First\" p(b\"One\" c\"Two\") d\"Last\")", {{"v", {0, 0, 400, 200}}, {"a", {0, 0, 17, 200}}, {"p", {23, 0, 34, 200}}, {"b", {40, 0, 17, 200}}, {"c", {23, 0, 17, 200}}, {"d", {57, 0, 17, 200}}}},
+		{"srl_in_vrl", "#v{writing-mode:vertical-rl;width:400px;height:200px} #p{writing-mode:sideways-rl}", "v(a\"First\" p(b\"One\" c\"Two\") d\"Last\")", {{"v", {0, 0, 400, 200}}, {"a", {383, 0, 17, 200}}, {"p", {349, 0, 34, 200}}, {"b", {366, 0, 17, 200}}, {"c", {349, 0, 17, 200}}, {"d", {332, 0, 17, 200}}}},
+		{"vlr_auto", "#root{align-items:flex-start} #v{writing-mode:vertical-rl} #p{writing-mode:vertical-lr}", "v(a\"First\" p(b\"One\" c\"Two words\") d\"Last\")", {{"v", {0, 0, 68, 72.297}}, {"a", {51, 0, 17, 72.297}}, {"p", {17, 0, 34, 72.297}}, {"b", {17, 0, 17, 72.297}}, {"c", {34, 0, 17, 72.297}}, {"d", {0, 0, 17, 72.297}}}},
+		{"parallel_nest", "#v{writing-mode:vertical-rl;width:400px;height:300px} #p{writing-mode:vertical-lr} #h{writing-mode:horizontal-tb;width:120px}", "v(a\"First\" p(b\"One\" h(t\"Some words that wrap here\") c\"Two\") d\"Last\")", {{"v", {0, 0, 400, 300}}, {"a", {383, 0, 17, 300}}, {"p", {229, 0, 154, 300}}, {"b", {229, 0, 17, 300}}, {"h", {246, 0, 120, 300}}, {"t", {246, 0, 120, 34}}, {"c", {366, 0, 17, 300}}, {"d", {212, 0, 17, 300}}}},
+		{"parallel_row", "#v{writing-mode:vertical-rl;width:400px;height:200px} #p{writing-mode:vertical-lr;flex-direction:row;justify-content:flex-end}", "v(a\"First\" p(b\"One\" c\"Two\") d\"Last\")", {{"v", {0, 0, 400, 200}}, {"a", {383, 0, 17, 200}}, {"p", {366, 0, 17, 200}}, {"b", {366, 145.094, 17, 27.141}}, {"c", {366, 172.234, 17, 27.766}}, {"d", {349, 0, 17, 200}}}},
 	})
 }
