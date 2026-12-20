@@ -295,36 +295,39 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		arrange_lines_cross(ui, i, axis, origin, avail)
 		return
 	}
-	shared := line_baseline_of(ui, i, axis, avail, -1)
+	line, shared := [1]f32{avail}, [1]f32{}
+	line_baselines(ui, i, axis, line[:], shared[:])
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
-		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail, shared)
+		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail, shared[0])
 	}
 }
 
-// The baseline flex container `i`'s baseline-aligned items share across
-// line `line` (-1: all its items; the line `avail` tall): from the line's
-// start, -1 when none takes part (baseline.odin).
+// The baselines flex container `i`'s baseline-aligned items share across
+// its lines, `sizes` tall, into `shared`: from each line's start, -1 for a
+// line none takes part in (baseline.odin). One line holds all its items;
+// several, each item its flex_line's. One walk over the items, whatever
+// the number of lines.
 @(private)
-line_baseline_of :: proc(ui: ^UI, i: u32, axis: int, avail: f32, line: int) -> f32 {
-	if !baseline_axis(ui, i, axis) do return -1
+line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32) {
+	for &v in shared do v = -1
+	if !baseline_axis(ui, i, axis) do return
 	s := &ui.nodes[i].style
-	shared: f32 = -1
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
-		if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) || (line >= 0 && int(ui.nodes[c].flex_line) != line) do continue
-		above, _ := item_baseline(ui, c, cross_size(ui, i, c, avail))
-		shared = max(shared, above)
+		if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) do continue
+		k := int(ui.nodes[c].flex_line) if len(sizes) > 1 else 0
+		above, _ := item_baseline(ui, c, cross_size(ui, i, c, sizes[k]))
+		shared[k] = max(shared[k], above)
 	}
-	return shared
 }
 
 // Item `c` across its line (`origin`, `avail`) of a container styled `s`;
-// `shared`: the line's shared baseline (line_baseline_of).
+// `shared`: the line's shared baseline (line_baselines).
 @(private)
 place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32, shared: f32 = -1) {
 	cs := &ui.nodes[c].style

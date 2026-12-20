@@ -195,7 +195,7 @@ arrange_lines_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	}
 	if s.wrap == .Wrap_Reverse do for k in 0 ..< n do pos[k] = origin + avail - (pos[k] - origin) - sizes[k]
 	shared := make([]f32, n, context.temp_allocator)
-	for k in 0 ..< n do shared[k] = line_baseline_of(ui, i, axis, sizes[k], k)
+	line_baselines(ui, i, axis, sizes, shared)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue

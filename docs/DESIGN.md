@@ -1287,7 +1287,8 @@ row) must know its items' baselines to size itself before they are
 arranged, so a box's first baseline is computed from what measuring left
 (its first text line under its padding, or its first item's, recursively,
 at the item's measured size and alignment), and arrange places each
-baseline-aligned item from the same function.
+baseline-aligned item from the same function (a wrapping container's
+lines' shared baselines in one walk over its items, `line_baselines`).
 
 Grid (`grid.odin`; values in `grid_parse.odin`) fits the same passes.
 Placement (`grid_place.odin`: lines, names, areas,
