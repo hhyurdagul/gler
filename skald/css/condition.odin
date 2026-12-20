@@ -75,13 +75,45 @@ Cond :: struct {
 	line, col: i32,
 }
 
-// The condition of one `@media` or `@supports` block.
+Condition_Kind :: enum u8 {
+	Media,
+	Supports,
+	Container,
+}
+
+// The condition of one `@media`, `@supports` or `@container` block.
 Condition :: struct {
-	media:     bool,
-	root:      ^Cond, // @media: Or of its queries
+	kind:      Condition_Kind,
+	root:      ^Cond,  // @media: Or of its queries; @container: nil when it gives only a name
+	name:      string, // @container: the container name it asks for ("": the nearest container)
+	holds:     bool,   // @media, @supports: whether it holds now (set by Skald)
 	text:      string,
 	line, col: i32,
 	errors:    [2]int, // the errors the block's contents gave: [from, to) in Stylesheet.errors
+}
+
+// `@container` prelude: `[name] [query]`, at least one of them. The query
+// is a condition of size features in parentheses, with `not`, `and`, `or`
+// (Skald checks the features).
+@(private)
+parse_container :: proc(p: ^Parser, toks: []Token, at: Token) -> (name: string, root: ^Cond, ok: bool) {
+	if len(toks) == 0 {
+		error_at(p, at, "@container needs a container name or a query")
+		return "", nil, false
+	}
+	rest := toks
+	if t := toks[0]; t.kind == .Ident && ascii_lower(t.text) != "not" {
+		switch ascii_lower(t.text) {
+		case "none", "and", "or", "initial", "inherit", "unset", "revert", "revert-layer", "default":
+			error_at(p, t, "'%s' cannot be a container name", t.text)
+			return "", nil, false
+		}
+		name = t.text
+		rest = trim_ws(toks[1:])
+	}
+	if len(rest) == 0 do return name, nil, true
+	root, ok = parse_condition(p, rest, true)
+	return
 }
 
 // `@media` prelude: a comma-separated list of queries.

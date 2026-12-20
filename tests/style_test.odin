@@ -632,6 +632,9 @@ PROP_SAMPLES := [sk.Prop][2]string {
 	// imp/fontfeat
 	.Font_Variation_Settings    = {`"wght" 400`, `"wght" 700`},
 	.Font_Optical_Sizing        = {"auto", "none"},
+	// imp/csslayers
+	.Container_Type             = {"normal", "inline-size"},
+	.Container_Name             = {"none", "card side"},
 }
 
 // The physical property logical property `name` sets in horizontal-tb,

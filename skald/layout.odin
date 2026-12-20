@@ -545,6 +545,9 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		}
 	}
 	b := lay_box(ui, i)
+	// A size container's content adds nothing along the axes it contains
+	// (container-type: container.odin).
+	if size_contained(b, axis) do content, min_content = 0, 0
 	edges := edge_along(b, axis)
 	size := content + edges
 	ui.nodes[i].content_fit[axis] = min_content + edges

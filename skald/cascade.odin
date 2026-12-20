@@ -10,8 +10,11 @@ import css "css"
 @(private)
 UA_SHEET_NAME :: "skald:ua"
 
-// Built-in defaults, applied before every other sheet.
+// Built-in defaults, applied before every other sheet. All but the title
+// bar's rules are in an anonymous layer, the first of all (cascade_layer.odin):
+// any app rule overrides them, whatever its specificity or layer.
 UA_STYLESHEET :: `
+@layer {
 :root {
   background-color: #ffffff;
   color: #1b1d22;
@@ -153,8 +156,11 @@ tab:checked { border-color: #2f6fed; font-weight: 600; }
 tab:focus-visible { outline: 2px solid #2f6fed; outline-offset: 2px; }
 tab-panel { display: none; flex-grow: 1; padding-top: 12px; }
 tab-panel:checked { display: flex; }
+}
 /* The window's title bar (titlebar.odin): on the app's own background, in
-   its text color, so it matches any theme without app CSS. */
+   its text color, so it matches any theme without app CSS. Outside the
+   layer, so app rules for 'button' and the like (in no layer) compete with
+   these by specificity: the ids below outrank them. */
 #titlebar {
   flex-shrink: 0;
   height: 34px;
@@ -201,6 +207,7 @@ Sheet :: struct {
 	rules:  []Compiled_Rule,
 	keyframes: []Compiled_Keyframes, // animation.odin
 	errors: []Style_Error,
+	layer_rank: []u8, // each of its layers' rank among all sheets' (layer_order, cascade_layer.odin)
 }
 
 @(private)
@@ -211,6 +218,8 @@ Compiled_Rule :: struct {
 	media:     []^css.Condition,    // the @media blocks around it
 	active:    bool,                // they all match now (media_sync)
 	order:     u32,                 // its first declaration's position among its sheet's declarations (cascade order)
+	containers: []^css.Condition,   // the @container blocks around it: each node tests them (container_rule_holds)
+	layer:     i32,                 // its cascade layer, an index into its sheet's `parsed.layers`; -1: none
 }
 
 @(private)
@@ -299,13 +308,14 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	for &ff in parsed.font_faces do if err := load_font_face(ui, &ff); err != "" {
 		append(&font_errors, Style_Error{sheet.name, ff.line, ff.col, strings.clone(err, alloc)})
 	}
-	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media validated / @supports result
-	for c in parsed.conditions do if !c.media do checked[c] = supports_eval(ui, c.root)
+	checked := make(map[^css.Condition]bool, context.temp_allocator) // @media / @container validated, @supports result
+	for c in parsed.conditions do if c.kind == .Supports do c.holds = supports_eval(ui, c.root)
 	// What a false @supports block holds is skipped whole: its syntax errors are not reported.
 	error_loop: for e, k in parsed.errors {
-		for c in parsed.conditions do if !c.media && !checked[c] && k >= c.errors[0] && k < c.errors[1] do continue error_loop
+		for c in parsed.conditions do if c.kind == .Supports && !c.holds && k >= c.errors[0] && k < c.errors[1] do continue error_loop
 		append(&errors, Style_Error{sheet.name, e.line, e.col, e.message})
 	}
+	sheet.layer_rank = make([]u8, len(parsed.layers), alloc)
 	append(&errors, ..font_errors[:])
 
 	// Lists grow on the temp allocator; the sheet keeps them at their length.
@@ -313,16 +323,24 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	decl_order: u32
 	rule_loop: for &r in parsed.rules {
 		media := make([dynamic]^css.Condition, context.temp_allocator)
+		containers := make([dynamic]^css.Condition, context.temp_allocator)
 		for c in r.conditions {
-			if c.media {
+			switch c.kind {
+			case .Media:
 				if c not_in checked {
 					checked[c] = true
 					if err := media_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@media %s: %s", c.text, err, allocator = alloc)})
 				}
 				append(&media, c)
-				continue
+			case .Container:
+				if c not_in checked {
+					checked[c] = true
+					if err := container_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@container %s: %s", c.text, err, allocator = alloc)})
+				}
+				append(&containers, c)
+			case .Supports:
+				if !c.holds do continue rule_loop
 			}
-			if !checked[c] do continue rule_loop
 		}
 		sels := make([dynamic]css.Selector, context.temp_allocator)
 		elements: css.Pseudo_Elements
@@ -359,9 +377,16 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			}
 			append(&decls, cd)
 		}
-		append(&rules, Compiled_Rule{selectors = slice.clone(sels[:], alloc), decls = slice.clone(decls[:], alloc), elements = elements, media = slice.clone(media[:], alloc), active = len(media) == 0, order = decl_order})
+		append(&rules, Compiled_Rule{
+			selectors = slice.clone(sels[:], alloc), decls = slice.clone(decls[:], alloc), elements = elements,
+			media = slice.clone(media[:], alloc), active = len(media) == 0, order = decl_order,
+			containers = slice.clone(containers[:], alloc), layer = r.layer,
+		})
 		decl_order += u32(len(decls))
 	}
+	// Conditions no rule kept are still read after layouts (container_sync):
+	// checked too, their errors unreported, as nothing they hold applies.
+	for c in parsed.conditions do if c.kind == .Container && c not_in checked do container_validate(c.root)
 	sheet.rules = slice.clone(rules[:], alloc)
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
 	sheet.errors = errors[:]
@@ -409,6 +434,7 @@ remove_stylesheet :: proc(ui: ^UI, name: string) -> bool {
 style_errors :: proc(ui: ^UI, allocator := context.temp_allocator) -> []Style_Error {
 	out := make([dynamic]Style_Error, allocator)
 	for s in ui.sheets do append(&out, ..s.errors)
+	if e := ui.style_index.layer_error; e.message != "" do append(&out, e)
 	append(&out, ..ui.var_errors[:])
 	return out[:]
 }
@@ -685,7 +711,7 @@ relates :: proc(ui: ^UI, x, anchor: u32, comb: css.Combinator) -> bool {
 
 @(private)
 Match :: struct {
-	key:      u64, // important | specificity | sheet | order; ascending = increasing priority
+	key:      u64, // important | layer (layer_key) | specificity | sheet | order; ascending = increasing priority
 	decl:     ^Compiled_Decl,
 	sheet:    ^Sheet,
 	selector: ^css.Selector,
@@ -809,19 +835,20 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Pseudo_Element.None) {
 	ri := &ui.style_index.rules[element]
 	hits := make([dynamic]^Indexed_Selector, context.temp_allocator)
-	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector) {
-		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) do append(hits, &e)
+	pseudo := element != .None
+	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector, pseudo: bool) {
+		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo)) do append(hits, &e)
 	}
 	if id := ui.nodes[i].id; id != "" {
-		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits)
+		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits, pseudo)
 	}
 	classes := ui.nodes[i].classes
 	class_loop: for c, k in classes {
 		for d in classes[:k] do if d == c do continue class_loop
-		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits)
+		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits, pseudo)
 	}
-	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits)
-	test(ui, i, ri.any[:], &hits)
+	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits, pseudo)
+	test(ui, i, ri.any[:], &hits, pseudo)
 	if len(hits) == 0 do return
 	sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
 	for k := 0; k < len(hits); {
@@ -834,7 +861,7 @@ collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Ps
 		sheet := &ui.sheets[best.sheet]
 		for &d, n in best.rule.decls {
 			order := u64(best.rule.order) + u64(n)
-			key := u64(d.decl.important) << 63 | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(best.sheet & 0xFF) << 24 | (order & 0xFFFFFF)
+			key := u64(d.decl.important) << 63 | layer_key(sheet, best.rule, d.decl.important) | u64(best.sel.specificity & 0xFFFFFF) << 32 | u64(best.sheet & 0xFF) << 24 | (order & 0xFFFFFF)
 			append(out, Match{key = key, decl = &d, sheet = sheet, selector = best.sel})
 		}
 	}
@@ -1371,8 +1398,9 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
 	pseudo_styles(ui, i, &env)
-	// Other variables, or another root font size (rem), reach anywhere below.
-	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font
+	// Other variables, or another root font size (rem), reach anywhere below,
+	// and so does another container type or name (@container rules).
+	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font || container_changed(ui, &old, &style)
 	change := Style_Change{inherited = !same_inherited(ui, &old, &style)}
 	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
 	if !whole && !below && !change.any && hidden.now == hidden.was do return
@@ -1436,6 +1464,7 @@ same_layout :: proc(ui: ^UI, a, b: ^Style) -> bool {
 		a.box_sizing == b.box_sizing && a.order == b.order && a.margin_auto == b.margin_auto &&
 		a.padding_pct == b.padding_pct && a.margin_pct == b.margin_pct &&
 		a.aspect_ratio == b.aspect_ratio && a.aspect_auto == b.aspect_auto &&
+		a.container_type == b.container_type && // size containment
 		same_containing_block_role(ui, a, b)
 }
 

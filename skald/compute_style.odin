@@ -325,7 +325,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Cursor:
 		switch x in v {
 		case Cursor_Value: s.cursor, s.cursor_image = x.keyword, x.images
-		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, f32, Color, Keyword, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
 			s.cursor, s.cursor_image = Cursor(v.(Keyword)), 0
 		}
 	case .Object_Fit:                 s.object_fit = Object_Fit(v.(Keyword))
@@ -358,7 +358,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			s.font_style, s.oblique_angle = Font_Style(x), DEFAULT_OBLIQUE
 			if s.font_style == .Right do s.oblique_angle = -DEFAULT_OBLIQUE
 		case f32:     s.font_style, s.oblique_angle = .Oblique, x
-		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Length, Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
 		}
 	case .Font_Variant_Numeric:       s.font_numeric = transmute(Numeric_Variants)u8(v.(Keyword))
 	case .Font_Stretch:               s.font_stretch = v.(f32)
@@ -386,6 +386,8 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Counter_Increment:          s.counter_increment = v.(Counter_Ref)
 	case .Counter_Set:                s.counter_set = v.(Counter_Ref)
 	case FIRST_LOGICAL ..= LAST_LOGICAL: // set the physical ones (map_logical)
+	case .Container_Type:             s.container_type = Container_Type(v.(Keyword))
+	case .Container_Name:             s.container_name = v.(Container_Name_Ref)
 	case .Line_Clamp:                 s.line_clamp = i32(v.(f32))
 	case .Text_Align_Last:            s.text_align_last = Text_Align_Last(v.(Keyword))
 	case .Text_Decoration_Line:       s.decoration.lines = transmute(Decoration_Lines)u8(v.(Keyword))
@@ -475,7 +477,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			case .Auto:    s.line_height = {}
 			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
 			}
-		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref:
+		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref:
 		}
 	}
 }
@@ -645,6 +647,8 @@ copy_prop :: proc(ui: ^UI, dst, src: ^Style, prop: Prop) {
 	case .Counter_Increment:          dst.counter_increment = src.counter_increment
 	case .Counter_Set:                dst.counter_set = src.counter_set
 	case FIRST_LOGICAL ..= LAST_LOGICAL: // computed as the physical ones (map_logical)
+	case .Container_Type:             dst.container_type = src.container_type
+	case .Container_Name:             dst.container_name = src.container_name
 	case .Line_Clamp:                 dst.line_clamp = src.line_clamp
 	case .Text_Align_Last:            dst.text_align_last = src.text_align_last
 	case .Text_Decoration_Line:       dst.decoration.lines = src.decoration.lines

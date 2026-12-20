@@ -226,6 +226,8 @@ parse_shorthand :: proc(ui: ^UI, sh: Shorthand, name: string, toks: []css.Token,
 		return parse_border(comps, name, longhands[:2], longhands[2:4], longhands[4:6], out)
 	case .Border_Block_Start, .Border_Block_End, .Border_Inline_Start, .Border_Inline_End:
 		return parse_border(comps, name, longhands[:1], longhands[1:2], longhands[2:3], out)
+	case .Container:
+		return parse_container_shorthand(ui, comps, out)
 	}
 	return ""
 }
@@ -322,6 +324,8 @@ parse_longhand :: proc(ui: ^UI, p: Prop, name: string, toks: []css.Token, comps:
 		return parse_filters(name, comps, out)
 	case .Font_Family: // a comma-separated list: several components
 		return parse_font_family(ui, toks, out)
+	case .Container_Name:
+		return parse_container_name(ui, comps, out)
 	}
 
 	// The others take a single value.

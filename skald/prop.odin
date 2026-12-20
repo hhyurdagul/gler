@@ -212,6 +212,9 @@ Prop :: enum u16 {
 	// imp/fontfeat
 	Font_Variation_Settings,
 	Font_Optical_Sizing,
+	// imp/csslayers: container queries (container.odin)
+	Container_Type,
+	Container_Name,
 }
 
 // --- Property table ---------------------------------------------------------
@@ -579,6 +582,12 @@ PROP_INFO := [Prop]Prop_Info {
 	// imp/fontfeat
 	.Font_Variation_Settings = {name = "font-variation-settings", effect = .Layout, flags = {.Inherited, .Animated}},
 	.Font_Optical_Sizing     = {name = "font-optical-sizing", effect = .Layout, flags = {.Inherited}, parse = .Keyword, options = {{"auto", u8(Font_Optical.Auto)}, {"none", u8(Font_Optical.None)}}},
+	// imp/csslayers: container queries (container.odin). Descendants'
+	// @container rules read both.
+	.Container_Type = {name = "container-type", effect = .Layout, flags = {.Reaching}, parse = .Keyword, options = {
+		{"normal", u8(Container_Type.Normal)}, {"size", u8(Container_Type.Size)}, {"inline-size", u8(Container_Type.Inline_Size)},
+	}},
+	.Container_Name = {name = "container-name", flags = {.Reaching}},
 }
 
 // Shorthands: each expands into its longhands at parse time (parse_shorthand).
@@ -636,6 +645,8 @@ Shorthand :: enum u8 {
 	Border_Inline_Style,
 	Border_Block_Color,
 	Border_Inline_Color,
+	// imp/csslayers
+	Container,
 }
 
 Shorthand_Info :: struct {
@@ -717,6 +728,8 @@ SHORTHAND_INFO := [Shorthand]Shorthand_Info {
 	.Border_Inline_Style = {name = "border-inline-style", longhands = {.Border_Inline_Start_Style, .Border_Inline_End_Style}},
 	.Border_Block_Color  = {name = "border-block-color", longhands = {.Border_Block_Start_Color, .Border_Block_End_Color}},
 	.Border_Inline_Color = {name = "border-inline-color", longhands = {.Border_Inline_Start_Color, .Border_Inline_End_Color}},
+	// imp/csslayers: a name (or none), then `/` and a type.
+	.Container       = {name = "container", longhands = {.Container_Name, .Container_Type}},
 }
 
 // Made from PROP_INFO once, before any UI runs (UIs on several threads read

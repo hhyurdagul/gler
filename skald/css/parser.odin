@@ -10,10 +10,31 @@ Stylesheet :: struct {
 	rules:      []Rule, // flattened: nested rules follow their parent, in cascade order
 	keyframes:  []Keyframes,
 	font_faces: []Font_Face,
-	conditions: []^Condition, // every @media / @supports block, outermost first
+	conditions: []^Condition, // every @media / @supports / @container block, outermost first
+	layers:     []Layer,      // every cascade layer the sheet names, in order of first mention
+	layer_uses: []Layer_Use,  // where it names them, in document order
 	errors:     []Error,
 	tokens:     []Token, // the token stream declarations' values point into, until `release_tokens`
 	arena:      ^mem.Dynamic_Arena,
+}
+
+// A cascade layer (`@layer a.b`): `name` is its own part, `b` ("" for an
+// anonymous `@layer { ... }`, which no other mention reaches), `parent` the
+// layer it is in (an index into Stylesheet.layers, -1: none).
+Layer :: struct {
+	name:   string,
+	parent: i32,
+	path:   string, // the full dotted name, for messages ("a.b"; an anonymous part is "(anonymous)")
+}
+
+// A place the sheet names a layer, in an `@layer a, b;` statement or as an
+// `@layer a { ... }` block: layers are ordered by where they are first
+// named, in a block that applies (the @media and @supports blocks around
+// it: `conditions`), all sheets in order.
+Layer_Use :: struct {
+	layer:      i32,
+	conditions: []^Condition,
+	line, col:  i32,
 }
 
 // An `@font-face { ... }` block.
@@ -40,7 +61,8 @@ Rule :: struct {
 	selectors:  []Selector,
 	decls:      []Declaration,
 	line:       i32,
-	conditions: []^Condition, // the @media / @supports blocks around it, outermost first
+	conditions: []^Condition, // the @media / @supports / @container blocks around it, outermost first
+	layer:      i32,          // its cascade layer (an index into Stylesheet.layers), -1: none
 }
 
 Declaration :: struct {
@@ -217,6 +239,10 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 	p.font_faces = make([dynamic]Font_Face, p.scratch)
 	p.conds = make([dynamic]^Condition, p.scratch)
 	p.all_conds = make([dynamic]^Condition, p.scratch)
+	p.layer = -1
+	p.layers = make([dynamic]Layer, p.scratch)
+	p.layer_uses = make([dynamic]Layer_Use, p.scratch)
+	p.layer_ids = make(map[string]i32, p.scratch)
 	parse_items(&p, nil, 0, 0)
 	return Stylesheet {
 		source     = p.src,
@@ -224,6 +250,8 @@ parse :: proc(source: string, allocator := context.allocator) -> Stylesheet {
 		keyframes  = slice.clone(p.keyframes[:]),
 		font_faces = slice.clone(p.font_faces[:]),
 		conditions = slice.clone(p.all_conds[:]),
+		layers     = slice.clone(p.layers[:]),
+		layer_uses = slice.clone(p.layer_uses[:]),
 		errors     = slice.clone(p.errors[:]),
 		tokens     = p.toks[:],
 		arena      = arena,
@@ -265,7 +293,7 @@ parse_items :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		copy(d, decls[:])
 		conds := make([]^Condition, len(p.conds))
 		copy(conds, p.conds[:])
-		append(&p.rules, Rule{selectors = parent, decls = d, line = line, conditions = conds})
+		append(&p.rules, Rule{selectors = parent, decls = d, line = line, conditions = conds, layer = p.layer})
 		clear(decls)
 	}
 	for {
@@ -398,7 +426,7 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		}
 		p.i += 1
 		append(&p.font_faces, Font_Face{decls = parse_declarations(p), line = t.line, col = t.col})
-	case "media", "supports":
+	case "media", "supports", "container":
 		p.i += 1
 		start := p.i
 		for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
@@ -409,8 +437,11 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		}
 		prelude := trim_ws(p.toks[start:p.i])
 		root: ^Cond
+		container_name: string
 		ok := true
 		switch {
+		case name == "container":
+			container_name, root, ok = parse_container(p, prelude, t)
 		case name == "supports":
 			if len(prelude) == 0 {
 				error_at(p, t, "@supports needs a condition")
@@ -436,7 +467,10 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 			return
 		}
 		c := new(Condition)
-		c^ = Condition{media = name == "media", root = root, line = t.line, col = t.col}
+		kind := Condition_Kind.Media
+		if name == "supports" do kind = .Supports
+		if name == "container" do kind = .Container
+		c^ = Condition{kind = kind, root = root, name = container_name, line = t.line, col = t.col}
 		if len(prelude) > 0 do c.text = p.src[prelude[0].pos:prelude[len(prelude) - 1].end]
 		append(&p.conds, c)
 		append(&p.all_conds, c)
@@ -445,10 +479,133 @@ parse_at_rule :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
 		parse_items(p, parent, depth + 1, line)
 		c.errors[1] = len(p.errors)
 		pop(&p.conds)
+	case "layer":
+		parse_layer(p, parent, depth, line)
 	case:
 		error_at(p, t, "at-rule '@%s' is not supported", t.text)
 		skip_statement(p)
 	}
+}
+
+// `@layer a, b.c;` (declares the layers' order) or `@layer name { ... }` /
+// `@layer { ... }` (an anonymous layer), the at-keyword current, in a block
+// at `depth` (in the style rule `parent` when set). Layer names are
+// relative to the layer open around them: `@layer a { @layer b {} }` is
+// `a.b`.
+@(private)
+parse_layer :: proc(p: ^Parser, parent: []Selector, depth: int, line: i32) {
+	at := cur(p)
+	p.i += 1
+	start := p.i
+	for cur(p).kind != .Open_Brace && cur(p).kind != .EOF && cur(p).kind != .Semicolon && cur(p).kind != .Close_Brace do p.i += 1
+	prelude := trim_ws(p.toks[start:p.i])
+	if cur(p).kind != .Open_Brace {
+		// A statement: one or more names, comma-separated.
+		if cur(p).kind == .Semicolon do p.i += 1
+		if len(prelude) == 0 {
+			error_at(p, at, "'@layer;' needs a layer name (or a block: '@layer {{ ... }}')")
+			return
+		}
+		names := make([dynamic][]Token, p.scratch)
+		from := 0
+		for k := 0; k <= len(prelude); k += 1 {
+			if k < len(prelude) && prelude[k].kind != .Comma do continue
+			name := trim_ws(prelude[from:k])
+			if !layer_name_valid(p, name, prelude[min(from, len(prelude) - 1)]) do return // the whole statement is invalid
+			append(&names, name)
+			from = k + 1
+		}
+		for name in names do layer_use(p, layer_name(p, name), name[0])
+		return
+	}
+	if depth >= MAX_RULE_DEPTH {
+		error_at(p, at, "rules are nested too deeply (at most %d levels)", MAX_RULE_DEPTH)
+		skip_block(p)
+		return
+	}
+	id: i32
+	if len(prelude) == 0 {
+		id = layer_add(p, "", p.layer)
+	} else {
+		if !layer_name_valid(p, prelude, prelude[0]) {
+			skip_block(p)
+			return
+		}
+		id = layer_name(p, prelude)
+	}
+	layer_use(p, id, at)
+	saved := p.layer
+	p.layer = id
+	p.i += 1 // '{'
+	parse_items(p, parent, depth + 1, line)
+	p.layer = saved
+}
+
+// Whether `toks` are a layer name, `a` or `a.b.c` (no space around the
+// dots; not a CSS-wide keyword); reports why not. `at` is where to report
+// an empty name.
+@(private)
+layer_name_valid :: proc(p: ^Parser, toks: []Token, at: Token) -> bool {
+	if len(toks) == 0 {
+		error_at(p, at, "expected a layer name")
+		return false
+	}
+	for t, k in toks {
+		if k % 2 == 1 {
+			if t.kind != .Delim || t.text != "." {
+				error_at(p, t, "expected a layer name like 'base' or 'base.reset', got %s", token_string(t))
+				return false
+			}
+			continue
+		}
+		if t.kind != .Ident {
+			error_at(p, t, "expected a layer name like 'base' or 'base.reset', got %s", token_string(t))
+			return false
+		}
+		switch ascii_lower(t.text) {
+		case "initial", "inherit", "unset", "revert", "revert-layer", "default":
+			error_at(p, t, "'%s' cannot be a layer name", t.text)
+			return false
+		}
+	}
+	if len(toks) % 2 == 0 {
+		error_at(p, toks[len(toks) - 1], "a layer name cannot end with '.'")
+		return false
+	}
+	return true
+}
+
+// The layer a valid name stands for, relative to the layer open now; its
+// layers are added as they are first met.
+@(private)
+layer_name :: proc(p: ^Parser, toks: []Token) -> i32 {
+	id := p.layer
+	for k := 0; k < len(toks); k += 2 do id = layer_add(p, toks[k].text, id)
+	return id
+}
+
+// The layer `name` in `parent` (-1: at the top), added when new; an
+// anonymous one ("") is new each time.
+@(private)
+layer_add :: proc(p: ^Parser, name: string, parent: i32) -> i32 {
+	key := ""
+	if name != "" {
+		key = fmt.aprintf("%d/%s", parent, name, allocator = p.scratch)
+		if id, ok := p.layer_ids[key]; ok do return id
+	}
+	part := name if name != "" else "(anonymous)"
+	path := part if parent < 0 else fmt.aprintf("%s.%s", p.layers[parent].path, part)
+	append(&p.layers, Layer{name = name, parent = parent, path = path})
+	id := i32(len(p.layers) - 1)
+	if key != "" do p.layer_ids[key] = id
+	return id
+}
+
+@(private)
+layer_use :: proc(p: ^Parser, id: i32, at: Token) {
+	conds := make([]^Condition, len(p.conds))
+	copy(conds, p.conds[:])
+	append(&p.layer_uses, Layer_Use{layer = id, conditions = conds, line = at.line, col = at.col})
 }
 
 // Parses a selector list on its own, such as `#save` or `row > button:last-child`.
@@ -471,7 +628,7 @@ parse_selectors :: proc(source: string, allocator := context.allocator) -> Style
 		sels, ok := parse_selector_list(&p, toks)
 		if ok {
 			rules := make([]Rule, 1)
-			rules[0] = Rule{selectors = sels, line = 1}
+			rules[0] = Rule{selectors = sels, line = 1, layer = -1}
 			sheet.rules = rules
 		}
 	}
@@ -498,8 +655,12 @@ Parser :: struct {
 	rules:      [dynamic]Rule,
 	keyframes:  [dynamic]Keyframes,
 	font_faces: [dynamic]Font_Face,
-	conds:      [dynamic]^Condition, // the @media / @supports blocks open now
+	conds:      [dynamic]^Condition, // the @media / @supports / @container blocks open now
 	all_conds:  [dynamic]^Condition, // every one, in order of appearance
+	layer:      i32,                 // the cascade layer open now (an index into `layers`), -1: none
+	layers:     [dynamic]Layer,
+	layer_uses: [dynamic]Layer_Use,
+	layer_ids:  map[string]i32,      // named layers by parent index and name ("3/b")
 	nest:       []Selector,          // the parent rule's selectors while parsing a nested one (`&`)
 	amp_seen:   bool,                // `&` came up in the selector being parsed, directly or inside :is() and the like
 	depth:      int,                 // selector / condition nesting being parsed now (MAX_NESTING_DEPTH)

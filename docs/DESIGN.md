@@ -1018,7 +1018,9 @@ property: `docs/CSS.md`.
   of several selectors is one) when each has one, else with those any node
   can match, per pseudo-element, rebuilt when a sheet is added, replaced or
   removed;
-  `@media` rules stay filed and matching reads their `active` flag.
+  `@media` rules stay filed and matching reads their `active` flag;
+  `@container` rules stay filed too and are tested per node after their
+  selector matches.
   `collect_matches` tests the node's buckets and keeps cascade order (a rule
   counts once, with its most specific matching selector). Each selector
   records what it reads beyond the node and its ancestors
@@ -1119,15 +1121,38 @@ property: `docs/CSS.md`.
   paint is only its outline around each box. A box's edge next to a `\n` is on the line the `\n`
   ends (`run_on_line`); an edge after a line's hanging spaces takes room
   in its width (`box_edges_from`).
-- Cascade: `!important`, then specificity, then sheet order, then rule order.
-  The built-in user-agent sheet (`skald:ua`) comes first.
+- Cascade: `!important`, then cascade layer, then specificity, then sheet
+  order, then rule order (`Match.key`: the layer's rank sits in the 7 bits
+  above specificity, reversed for `!important`, `layer_key`). Layer names
+  are shared by all sheets; `layer_order` (cascade_layer.odin) ranks them
+  by first mention in an applying block, sublayers before their parent's
+  own rules, rules in no layer above all (at most 127 ranks; past them the
+  rest share the last, reported). It runs when sheets change and when an
+  `@media` condition flips (a layer named only inside it moves). The
+  built-in user-agent sheet (`skald:ua`) comes first, its rules (but the
+  title bar's) in an anonymous layer, so any app rule beats them.
 - The parser flattens nested rules (`&` becomes an `:is()` of the parent's
   selectors) and conditional blocks into one rule list in CSS order; each
-  rule keeps the `@media`/`@supports` blocks around it. `@supports` is
-  decided when the sheet compiles. `@media` rules carry an `active` flag
-  that `media_sync` re-evaluates when the environment (window size, pixel
+  rule keeps the `@media`/`@supports`/`@container` blocks around it and its
+  layer. `@supports` is decided when the sheet compiles. `@media`
+  conditions carry a `holds` flag and rules an `active` flag, which
+  `media_sync` re-evaluates when the environment (window size, pixel
   density, preferences, emulation) changes; a flag that flips restyles the
   tree. `@font-face` blocks load before the sheet's rules compile.
+- `@container` conditions are tested per node while matching
+  (`container_rule_holds`, container.odin): the nearest ancestor container
+  with the name, contained along what the query reads, measured as the
+  last layout left it. The cascade notes what it measured each container at
+  (`Container_Queries.sizes`); after a layout, `container_sync` compares
+  each noted container with its new content box (and font size, window)
+  and restyles its subtree when some `@container` condition reads
+  otherwise, then `update_stages` restyles and lays out again, at most
+  `CONTAINER_ROUNDS` (8) times. A container is size-contained along those
+  axes (`size_contained` in `measure`), so its queries cannot change its
+  own size there; a cycle through something else (a wrapping column, an
+  aspect ratio) stops at the bound. A change of a node's `container-type`
+  or `container-name` restyles its subtree. Sheets without `@container`
+  rules note nothing and pay nothing.
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
   An element substitutes the `var()` references of its own custom properties
   (`resolve_var`, `cascade.odin`) and children inherit the result. A

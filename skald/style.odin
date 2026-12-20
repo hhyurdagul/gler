@@ -69,6 +69,7 @@ Value :: union {
 	Content_Ref,        // content
 	Counter_Ref,        // counter-reset, counter-increment, counter-set
 	Quotes_Ref,         // quotes
+	Container_Name_Ref, // container-name
 }
 
 Object_Position :: distinct [2]Bg_Offset

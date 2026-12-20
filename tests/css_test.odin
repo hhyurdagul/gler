@@ -54,7 +54,7 @@ button.ghost:hover, #root > row .x {
 
 @(test)
 css_reports_errors_and_keeps_going :: proc(t: ^testing.T) {
-	sheet := css.parse(`@layer base { a { color: red } }
+	sheet := css.parse(`@scope (.x) { a { color: red } }
 a:dir(ltr) { color: red }
 b { color red; width: 10px }
 c { @import "x.css"; height: 4px }
@@ -66,7 +66,7 @@ ok { opacity: 0.5 }
 	defer css.destroy(&sheet)
 
 	want := []string {
-		"1:1:at-rule '@layer'",
+		"1:1:at-rule '@scope'",
 		"2:3:unsupported pseudo-class ':dir()'",
 		"3:5:expected ':' after 'color'",
 		"4:5:at-rule '@import'",

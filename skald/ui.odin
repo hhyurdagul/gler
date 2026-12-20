@@ -139,6 +139,7 @@ UI :: struct {
 	media_override:  Media_Prefs, // emulate_media, for the features in media_overridden
 	media_overridden: bit_set[Media_Pref],
 	media_env:       Media_Env, // what @media rules were last evaluated against
+	container_queries: Container_Queries, // container-name lists, containers measured for @container rules (container.odin)
 	anim_ms:        i64, // clock ms transitions and animations were last advanced at (transition_tick)
 	nodes_styled:   u64, // diagnostics: node styles computed so far, what the style stage cost (style_subtree); tests read it
 	cascades:       u64, // diagnostics: cascade runs so far (cascade_matches: nodes, pseudo-elements some rule matches; ancestors' own custom properties); tests read it
@@ -444,6 +445,7 @@ destroy :: proc(ui: ^UI) {
 	clear_var_errors(ui)
 	fonts_destroy(ui)
 	generated_destroy(ui)
+	container_destroy(ui)
 	images_destroy(ui)
 	anim_destroy(ui)
 	bg_destroy(ui)
@@ -558,6 +560,15 @@ update_stages :: proc(ui: ^UI) {
 		// lay them out too (again if that moved the view, a few times at most).
 		for _ in 0 ..< 4 {
 			if !realize_lists(ui) do break
+			restyle_nodes(ui)
+			generate_content(ui)
+			relayout(ui)
+			stage = .Layout
+		}
+		// @container rules read the sizes layout gave: what reads them
+		// otherwise now is styled and laid out again (container.odin).
+		for _ in 0 ..< CONTAINER_ROUNDS {
+			if !container_sync(ui) do break
 			restyle_nodes(ui)
 			generate_content(ui)
 			relayout(ui)

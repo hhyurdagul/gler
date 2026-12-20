@@ -71,6 +71,7 @@ Style_Index :: struct {
 	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
 	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
 	node_vars:  map[u32]Node_Vars,  // by node index, on ui.allocator (`node_vars_store`)
+	layer_error: Style_Error,       // more layers than ranks (layer_order), on ui.allocator; message "" for none
 }
 
 // The custom properties node `i` declares, as its cascade resolved them
@@ -149,12 +150,17 @@ selector_keys :: proc(c: ^css.Compound, out: ^[dynamic]Selector_Key) {
 index_sheets :: proc(ui: ^UI) {
 	ui.pseudo_elements = {}
 	ui.selector_reach = {}
+	ui.container_queries.rules = false
 	for s in ui.sheets do for r in s.rules {
 		if len(r.decls) == 0 do continue // nothing left after compiling: it styles nothing
 		ui.pseudo_elements += r.elements
 		for sel in r.selectors do ui.selector_reach += sel.reach
+		if len(r.containers) > 0 do ui.container_queries.rules = true
 	}
 	ui.pseudo_elements -= {.None}
+	layer_order(ui)
+	// The whole tree is styled again: containers are measured anew.
+	clear(&ui.container_queries.sizes)
 
 	x := &ui.style_index
 	var_parse_clear(ui)
@@ -272,6 +278,7 @@ style_index_destroy :: proc(ui: ^UI) {
 	delete(x.node_vars)
 	delete(x.var_parses)
 	delete(x.var_retired)
+	layer_error_clear(ui)
 	if x.arena != nil {
 		mem.dynamic_arena_destroy(x.arena)
 		free(x.arena, ui.allocator)

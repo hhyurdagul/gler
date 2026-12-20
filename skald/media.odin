@@ -104,9 +104,16 @@ media_sync :: proc(ui: ^UI, force := false) {
 	env := media_env(ui)
 	if !force && env == ui.media_env do return
 	ui.media_env = env
+	flipped := false
+	for &s in ui.sheets do for c in s.parsed.conditions do if c.kind == .Media {
+		holds := media_eval(c.root, &env)
+		if holds != c.holds do flipped = true
+		c.holds = holds
+	}
+	if !flipped && !force do return
 	for &s in ui.sheets do for &r in s.rules {
 		active := true
-		for c in r.media do if !media_eval(c.root, &env) {
+		for c in r.media do if !c.holds {
 			active = false
 			break
 		}
@@ -115,6 +122,8 @@ media_sync :: proc(ui: ^UI, force := false) {
 			ui.dirty += {.Style}
 		}
 	}
+	// Layers named in an @media block are ordered while it holds.
+	layer_order(ui)
 }
 
 // Sets an emulated preference, like a browser's devtools: `feature` is a

@@ -15,8 +15,12 @@ semantics. Anything not listed here is reported as an error with its
   look, a blue focus ring for buttons focused from the keyboard, and the
   window's title bar (`#titlebar`, `#window-title`, `#window-minimize`,
   `#window-maximize`, `#window-close`; transparent, in the inherited text
-  color). Restyle the bar with id selectors: `#titlebar { background: … }`,
-  `#titlebar button:hover { … }`.
+  color). Its rules, but the title bar's, are in an anonymous cascade layer
+  of their own, the first one, so any app rule overrides them, whatever its
+  specificity or layer (as author styles override a browser's): a `button
+  { background: … }` also replaces the built-in `button:hover` look. The
+  title bar's rules are in no layer: restyle the bar with id selectors in no
+  layer, `#titlebar { background: … }`, `#titlebar button:hover { … }`.
 - Fonts must be added (`sk.add_font`) before sheets that name them.
 - **Hot reload** (debug builds, `-define:SKALD_HOT_RELOAD=true|false` to
   override): when the file `name` sits next to the source file that calls
@@ -101,8 +105,12 @@ and the driving commands that take a selector refuse selectors with one.
 
 ## Cascade
 
-`!important` first, then specificity (ids, classes + pseudo-classes, types),
-then sheet order, then rule order. Inherited properties: `color`,
+`!important` first, then cascade layer (`@layer`, below), then specificity
+(ids, classes + pseudo-classes, types), then sheet order, then rule order.
+Normal declarations in no layer beat every layer's, and of two layers the
+later one in layer order wins; `!important` declarations take the reverse:
+an important declaration in the first layer beats one in a later layer or
+in no layer. Inherited properties: `color`,
 `font-family`, `font-size`, `font-weight`, `font-style`, `font-stretch`,
 `font-variant-ligatures`, `font-variant-caps`, `font-variant-east-asian`,
 `font-variant-position`, `font-variant-numeric`, `font-feature-settings`,
@@ -144,14 +152,15 @@ a nested selector without `&` is relative to the parent (`> text` is
 always relative, even with `&` after it: `> &` is `& > &`). An `&` anywhere in
 the selector, inside `:is()`, `:not()`, `:where()` or `:has()` too, makes it
 a plain selector. Declarations after nested rules apply
-to the parent, in order. `@media` and `@supports` nest too; declarations
-directly inside them apply to the parent rule. Rules cannot nest inside a
+to the parent, in order. `@media`, `@supports`, `@container` and `@layer`
+nest too; declarations directly inside them apply to the parent rule (in
+that layer, under that condition). Rules cannot nest inside a
 pseudo-element rule (`input::placeholder { &:hover {} }`).
 
-Style rules and `@media` / `@supports` blocks nest at most 128 levels deep
+Style rules and `@media` / `@supports` / `@container` / `@layer` blocks nest at most 128 levels deep
 (the limit browsers use); a block past it is an error and is skipped.
-Parenthesized `@media` / `@supports` conditions are limited to 128 levels
-too.
+Parenthesized `@media` / `@supports` / `@container` conditions are limited
+to 128 levels too.
 
 ```css
 .card {
@@ -270,9 +279,53 @@ too.
   bitmap's lower left corner from the pen. A `text-shadow` of a color glyph is
   its silhouette. Color glyphs are not slanted by synthesized `font-style`.
 - `@keyframes`: see Animations. Top level only.
+- `@layer name { rules }`, `@layer { rules }` (an anonymous layer, which no
+  other mention reaches) and `@layer a, b.c;` (declares the order): cascade
+  layers, as in CSS Cascade 5 and Chromium.
+  Layers are ordered where they are first named, in a block that applies
+  now: an `@layer` inside an `@media` block that does not match (or a false
+  `@supports`) names nothing until it does. Names are shared by all sheets,
+  which are read in order: a sheet added first can fix the order with
+  `@layer reset, base, theme;` for the sheets after it. A name may be
+  dotted, `a.b` (no spaces), and inside `@layer a { ... }` a nested `@layer
+  b` is `a.b`: a sublayer, ordered among `a`'s sublayers, all of which come
+  before `a`'s own rules. Layer names are case-sensitive; a CSS-wide keyword
+  (`initial`, `inherit`, `unset`, `revert`, `revert-layer`, `default`) is not
+  a name (Chromium takes them). `@layer` blocks nest in style rules too.
+  At most 127 layers have an order of their own (with the built-in sheet's);
+  past that, the later ones share the last one's and it is reported.
+  `@keyframes` and `@font-face` inside a layer are as at the top level (a
+  later `@keyframes` of the same name wins, whatever its layer).
+- `@container [name] [query] { rules }`: the rules apply to a node when its
+  nearest query container (an ancestor with `container-type`, see
+  Properties, whose `container-name` has `name` when one is given, and that
+  is contained along the axes the query reads: an `inline-size` container
+  answers `width` but not `height` in horizontal text) satisfies the query.
+  A `::before`, `::after` or other pseudo-element may take its own node as
+  the container. With only a name, any container with that name (whatever
+  its type) is enough; with no container to answer, the rules do not apply.
+  Queries: size features in parentheses with `not`, `and`, `or` and nested
+  parentheses, as in `@media`: `width`, `height`, `inline-size`,
+  `block-size` (logical, the container's writing mode), `aspect-ratio`,
+  `orientation`, with `:` and `min-`/`max-`, or as ranges (`(400px <= width
+  < 800px)`), measured on the container's content box. Lengths: `px`, `em`
+  (the container's font size), `rem` (the root's), `vw`, `vh`, `vmin`,
+  `vmax`, `pt`, `cm`, `mm`, `in`. An unknown feature or an unreadable value
+  is reported and is neither true nor false, as in `@media`. Not supported
+  (reported): `style()` and `scroll-state()` queries, and container units
+  (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`) anywhere.
+  Layout decides a container's size and its queries decide styles, so after
+  each layout Skald compares every container a query measured with its new
+  size, restyles the subtrees of those where some query reads otherwise and
+  lays out again, at most 8 times in one update; size containment
+  (`container-type`) keeps a container's own queries from changing its
+  size, so this settles in as many rounds as containers nest. A size that
+  still moves after that (a container whose queries change what sizes it
+  from outside, through a wrapping column or an aspect ratio) keeps the
+  styles of the last round until the next layout.
 
-Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
-`@scope`, `@page`, `@namespace`, `@counter-style`, `@starting-style`.
+Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
+`@namespace`, `@counter-style`, `@starting-style`.
 
 ## Values
 
@@ -409,6 +462,9 @@ Not supported (errors): `@import`, `@layer`, `@container`, `@property`,
 | `counter-reset` | `none` \| names, each with an optional integer (0) | Starts a new counter for the box, its descendants and later siblings (CSS 2.1 scoping; a reset on a sibling replaces the counter). Counters run in document order: a box, its `::before`, its children, its `::after`; `display: none` boxes take no part |
 | `counter-increment` | `none` \| names, each with an optional integer (1) | Adds to the innermost counter of that name (one starts at 0 when there is none). Applied after `counter-reset`, before `counter-set` |
 | `counter-set` | `none` \| names, each with an optional integer (0) | Sets the innermost counter of that name |
+| `container-type` | `normal` \| `size` \| `inline-size` | Makes the box a query container for `@container` rules (see At-rules), and size-contained along those axes (`size`: both; `inline-size`: its inline axis, the width in horizontal text): its content adds nothing to its size there, so without a `width`/`height` or a flex or grid size it is as big as its padding and border. Its block size still follows its content with `inline-size`. Style containment is not applied: counters and quotes inside it continue those outside. Not inherited |
+| `container-name` | `none` \| names | The names `@container name (...)` finds it by. Not inherited |
+| `container` | `name [/ type]` \| `none [/ type]` | Shorthand for `container-name`, then `container-type` (`normal` when left out) |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
 | `text-decoration-style` | `solid` `double` `dotted` `dashed` `wavy` | Dots are round, a thickness apart; dashes 3 thicknesses long, 2 apart; waves 6 thicknesses + 2px long |
@@ -484,6 +540,12 @@ tall), and `overflow: hidden` alone (an ellipsized label, rounded
 clipping) counts its content. An explicit `min-width`/`min-height` replaces
 the automatic minimum altogether, as in CSS (`min-width: 0` lets a clipped
 item shrink below its content, in a flex row and in an `auto` grid track).
+
+A query container (`container-type: size` or `inline-size`) is sized as if
+it were empty along the axes it contains, as CSS size containment has it:
+its preferred and minimum sizes there are its padding and border (or its
+`width`/`height`, flex basis and min/max sizes), and its content overflows
+it when larger.
 
 ## Grid
 

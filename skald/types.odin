@@ -509,6 +509,7 @@ Style :: struct {
 	counter_reset:    Counter_Ref, // 0 = none
 	counter_increment: Counter_Ref,
 	counter_set:      Counter_Ref,
+	container_name:   Container_Name_Ref, // 0 = none
 	// 1-byte aligned
 	display:          Display,
 	direction:        Direction,
@@ -568,6 +569,7 @@ Style :: struct {
 	text_orientation: Text_Orientation,
 	text_align_last:  Text_Align_Last,
 	current_colors:   Current_Colors, // colors that are `currentcolor` (follow `color` as it animates)
+	container_type:   Container_Type,
 }
 
 // The colors that can be `currentcolor` (their initial value): they take the

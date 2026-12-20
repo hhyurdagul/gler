@@ -83,7 +83,7 @@ random_selector :: proc(r: ^Rng, b: ^strings.Builder, rich := false) {
 }
 
 @(private = "file")
-random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
+random_sheet :: proc(r: ^Rng, has: bool, rich := false, cq := false) -> string {
 	COLORS := []string{"#ff0000", "#00ff00", "#0000ff", "#123456", "#abcdef"}
 	DECLS := []string {
 		"color: %s", "background-color: %s", "--v: %s", "color: var(--v)", "background-color: var(--v, %s)",
@@ -110,11 +110,30 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
 			strings.write_string(b, "; ")
 		}
 	}
+	// Cascade layers and container queries: layer order statements (one
+	// under @media), rules in named, nested and anonymous layers and in
+	// @container blocks, and what makes and sizes containers.
+	CQ_DECLS := []string {
+		"container-type: inline-size", "container-type: size", "container: card / inline-size", "container-name: card",
+		"container-type: normal", "width: 120px", "width: 60%", "height: 30px", "padding: 7px", "font-size: 30px",
+		"color: %s !important", "padding: 2px !important", "height: 70px",
+	}
+	LAYERS := []string{"x", "y", "x.z", "", "y.z"}
+	QUERIES := []string {
+		"(width > 100px)", "(width <= 150px)", "card (width > 80px)", "(height > 20px)", "(inline-size > 3em)",
+		"not (width > 200px)", "(width > 50px) and (height < 100px)", "card", "(width < 90px) or (height > 60px)",
+	}
 	b := strings.builder_make(context.temp_allocator)
 	if rich && next(r, 4) == 0 do strings.write_string(&b, ":root { font-size: 18px }\n")
+	if cq && next(r, 3) == 0 do strings.write_string(&b, "@layer y, x;\n")
+	if cq && next(r, 4) == 0 do strings.write_string(&b, "@media (prefers-color-scheme: dark) { @layer x; }\n")
+	if cq && next(r, 3) == 0 do strings.write_string(&b, "col { container-type: inline-size }\n")
 	for _ in 0 ..< 3 + next(r, 6) {
 		media := next(r, 6) == 0
 		if media do strings.write_string(&b, "@media (prefers-color-scheme: dark) { ")
+		layer, container := cq && next(r, 2) == 0, cq && next(r, 3) == 0
+		if layer do fmt.sbprintf(&b, "@layer %s {{ ", pick(r, LAYERS))
+		if container do fmt.sbprintf(&b, "@container %s {{ ", pick(r, QUERIES))
 		random_selector(r, &b, rich)
 		if next(r, 3) == 0 {
 			strings.write_string(&b, ", ")
@@ -124,6 +143,11 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
 		if has && next(r, 4) == 0 do strings.write_string(&b, pick(r, HAS))
 		strings.write_string(&b, " { ")
 		decls(r, &b, rich, DECLS, RICH_DECLS, COLORS)
+		if cq do for _ in 0 ..< 1 + next(r, 2) {
+			d := pick(r, CQ_DECLS)
+			if strings.contains(d, "%s") do d = fmt.tprintf(d, pick(r, COLORS))
+			fmt.sbprintf(&b, "%s; ", d)
+		}
 		if rich {
 			// Up to two nested rules: `& X`, `&X`, `& + X`, `& ~ X`, one in
 			// three going on with ` Y &`.
@@ -147,6 +171,8 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false) -> string {
 			}
 		}
 		strings.write_string(&b, "}\n")
+		if container do strings.write_string(&b, "}\n")
+		if layer do strings.write_string(&b, "}\n")
 		if media do strings.write_string(&b, "}\n")
 	}
 	if next(r, 3) == 0 do strings.write_string(&b, "input::placeholder { color: var(--v, #00ff00) }\nrow::before { content: \"*\"; color: var(--v) }\n")
@@ -213,13 +239,24 @@ Scene :: struct {
 	dark:    bool,
 	pointer: [2]f32,
 	hover:   bool,
+	size:    [2]f32, // the window's
 	opened:  [dynamic]string, // ids of the open dialogs, in the order they opened
+}
+
+// The live UI keeps focus on a node that since shrank to nothing (an
+// inline-size container without a width is as wide as its edges), which
+// the fresh UI cannot focus: the live one lets it go too.
+@(private = "file")
+lost_focus :: proc(sc: ^Scene) {
+	sk.blur(sc.ui)
+	sk.update(sc.ui)
 }
 
 // A UI built fresh from `sc`'s tree, sheets and states.
 @(private = "file")
 fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	twin := new_ui("", {240, 360})
+	sk.set_window_size(twin, sc.size)
 	for s in sc.sheets do sk.add_stylesheet(twin, s.name, s.source)
 	if sc.dark do sk.emulate_media(twin, "prefers-color-scheme", "dark")
 	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
@@ -233,9 +270,9 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 			g, _ := sk.parent(sc.ui, f)
 			k := 0
 			for c, j in sk.children(sc.ui, g) do if c == f do k = j
-			if group, found := sk.try_find(twin, sk.node_id(sc.ui, g)); found do sk.focus(twin, sk.children(twin, group)[k])
-		} else if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found {
-			sk.focus(twin, node)
+			if group, found := sk.try_find(twin, sk.node_id(sc.ui, g)); found && !sk.focus(twin, sk.children(twin, group)[k]) do lost_focus(sc)
+		} else if node, found := sk.try_find(twin, sk.node_id(sc.ui, f)); found && !sk.focus(twin, node) {
+			lost_focus(sc)
 		}
 	} else {
 		sk.blur(twin) // opening a dialog focused its first control; the live UI's focus has gone since
@@ -313,7 +350,7 @@ SHEET_NAMES := []string{"one.css", "two.css", "three.css"}
 
 // One random change through the API.
 @(private = "file")
-random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false) -> string {
+random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, cq := false) -> string {
 	ui := sc.ui
 	nodes := make([dynamic]sk.Node, context.temp_allocator)
 	all_nodes(ui, sk.root(ui), &nodes)
@@ -347,6 +384,12 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false) -
 			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
 			return fmt.tprintf("disabled %v on #%s", sk.is_disabled(ui, n), sk.node_id(ui, n))
 		}
+	}
+	if cq && next(r, 8) == 0 {
+		SIZES := [][2]f32{{240, 360}, {400, 300}, {150, 500}, {320, 200}}
+		sc.size = SIZES[next(r, len(SIZES))]
+		sk.set_window_size(ui, sc.size)
+		return fmt.tprintf("window %v", sc.size)
 	}
 	switch next(r, 12) {
 	case 0, 1, 2:
@@ -403,7 +446,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false) -
 		}
 	case 9:
 		name := pick(r, SHEET_NAMES)
-		source := random_sheet(r, has, rich)
+		source := random_sheet(r, has, rich, cq)
 		sk.add_stylesheet(ui, name, source)
 		replaced := false
 		for &s in sc.sheets do if s.name == name {
@@ -428,12 +471,12 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false) -
 }
 
 @(private = "file")
-run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := false) -> bool {
+run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := false, cq := false) -> bool {
 	r := Rng{seed * 0x9e3779b97f4a7c15 | 1}
-	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator)}
+	sc := Scene{ui = new_ui("", {240, 360}), sheets = make([dynamic]Sheet_Copy, context.temp_allocator), opened = make([dynamic]string, context.temp_allocator), size = {240, 360}}
 	defer sk.destroy(sc.ui)
 	for k in 0 ..< 2 {
-		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has, rich)}
+		s := Sheet_Copy{SHEET_NAMES[k], random_sheet(&r, has, rich, cq)}
 		append(&sc.sheets, s)
 		sk.add_stylesheet(sc.ui, s.name, s.source)
 	}
@@ -442,7 +485,7 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := fals
 	sk.update(sc.ui)
 	for step in 0 ..< steps {
 		what := ""
-		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has, rich))
+		for _ in 0 ..< 1 + next(&r, 3) do what = fmt.tprintf("%s; %s", what, random_change(&r, &sc, &id, has, rich, cq))
 		sk.update(sc.ui)
 		if sc.hover {
 			// The pointer rests: hover follows what is under it now.
@@ -480,6 +523,16 @@ run_random :: proc(t: ^testing.T, seed: u64, steps: int, has: bool, rich := fals
 @(test)
 restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(1) ..= 40 do if !run_random(t, seed, 25, false) do return
+}
+
+// ...with cascade layers and container queries in the sheets, and the
+// window resized now and then (containers change size, their queries flip
+// and their subtrees are styled and laid out again); then with the richer
+// generator. (Seeds 7000-7400 and 8000-8150 passed when they were written.)
+@(test)
+layered_container_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
+	for seed in u64(7000) ..= 7040 do if !run_random(t, seed, 25, false, cq = true) do return
+	for seed in u64(8000) ..= 8030 do if !run_random(t, seed, 25, false, rich = true, cq = true) do return
 }
 
 // The cascade reviewer's richer generator (REVIEW.md Appendix B): more
