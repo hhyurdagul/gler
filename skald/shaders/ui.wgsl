@@ -45,6 +45,8 @@ const SHADOW_INSET: u32 = 1u;
 const POLYGON_EVENODD: u32 = 1u; // polygon: the even-odd rule; its edge count above, from bit POLYGON_COUNT_SHIFT
 const POLYGON_COUNT_SHIFT: u32 = 1u;
 const POLYGON_ROW: i32 = 512; // a polygon's edge texels to a row of the image atlas
+const POLYGON_PROBE_ALONG: i32 = 32; // whether a polygon's edge separates inside from outside is read 1/32 px from its ends at most
+const POLYGON_PROBE_ACROSS: i32 = 256; // ...and 1/256 px to its sides
 const FILTER_MIRROR: u32 = 256u; // filter: mirror at the box's edges; the pass below it
 const FILTER_COLOR: u32 = 0u;
 const FILTER_BLUR_X: u32 = 1u;
@@ -680,6 +682,30 @@ fn edge_float(origin: vec2i, i: i32) -> f32 {
 	return bitcast<f32>(c.x | (c.y << 8u) | (c.z << 16u) | (c.w << 24u));
 }
 
+// A polygon's winding number at q (local units, relative to its origin),
+// as raster.winding_at counts it.
+fn polygon_winding(origin: vec2i, n: i32, q: vec2f) -> i32 {
+	var winding = 0;
+	for (var e = 0; e < n; e++) {
+		let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
+		let b = vec2f(edge_float(origin, 4 * e + 2), edge_float(origin, 4 * e + 3));
+		let ab = b - a;
+		let cr = ab.x * (q.y - a.y) - ab.y * (q.x - a.x);
+		if (a.y <= q.y) {
+			if (b.y > q.y && cr > 0.0) {
+				winding += 1;
+			}
+		} else if (b.y <= q.y && cr < 0.0) {
+			winding -= 1;
+		}
+	}
+	return winding;
+}
+
+fn polygon_inside(w: i32, evenodd: bool) -> bool {
+	return select(w != 0, (w & 1) != 0, evenodd);
+}
+
 // The color at t of the `n` gradient stops at texel `at` of the data (their
 // colors, then their positions four to a texel), as raster.gradient_color
 // (t already wrapped): clamped at the ends, interpolated between.
@@ -1100,10 +1126,12 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// per texel from stroke.xy over rows of POLYGON_ROW, relative to its origin stroke.zw (so a
 		// scrolled shape keeps its atlas entry); has_border = count <<
 		// POLYGON_COUNT_SHIFT | POLYGON_EVENODD. As raster.polygon_coverage:
-		// winding, then a ramp across the nearest edge.
+		// winding, then a ramp across the nearest edge that separates the
+		// inside from the outside (its probes' windings differ in the rule).
 		let n = i32(hb >> POLYGON_COUNT_SHIFT);
 		let origin = vec2i(f.stroke.xy);
 		let q = lp - f.stroke.zw;
+		let evenodd = (hb & POLYGON_EVENODD) != 0u;
 		// Distances in window px: the edges and q mapped by m's inverse.
 		let mv = vec4f(m[0], m[1]);
 		let det = mv.x * mv.w - mv.y * mv.z;
@@ -1112,7 +1140,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		}
 		let a_px = mat2x2f(vec2f(mv.w, -mv.y) / det, vec2f(-mv.z, mv.x) / det);
 		let qp = a_px * q;
-		var winding = 0;
+		let inside = polygon_inside(polygon_winding(origin, n, q), evenodd);
 		var dmin = 3.4e38; // squared
 		for (var e = 0; e < n; e++) {
 			let a = vec2f(edge_float(origin, 4 * e), edge_float(origin, 4 * e + 1));
@@ -1125,20 +1153,22 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 				tt = clamp(dot(qp - pa, pab) / l, 0.0, 1.0);
 			}
 			let v = qp - (pa + pab * tt);
-			dmin = min(dmin, dot(v, v));
-			let ab = b - a;
-			let cr = ab.x * (q.y - a.y) - ab.y * (q.x - a.x);
-			if (a.y <= q.y) {
-				if (b.y > q.y && cr > 0.0) {
-					winding += 1;
-				}
-			} else if (b.y <= q.y && cr < 0.0) {
-				winding -= 1;
+			let d2 = dot(v, v);
+			if (d2 >= dmin || d2 >= 0.25 || l <= 0.0) {
+				continue;
 			}
-		}
-		var inside = winding != 0;
-		if ((hb & POLYGON_EVENODD) != 0u) {
-			inside = (winding & 1) != 0;
+			// The probes: the edge's point there (kept 1/POLYGON_PROBE_ALONG
+			// px from its ends), 1/POLYGON_PROBE_ACROSS px to either side, in
+			// local units.
+			let k = sqrt(l);
+			let s = min(1.0 / (f32(POLYGON_PROBE_ALONG) * k), 0.5);
+			let x = a + (b - a) * clamp(tt, s, 1.0 - s);
+			let nn = vec2f(-pab.y, pab.x) / (f32(POLYGON_PROBE_ACROSS) * k);
+			let off = vec2f(mv.x * nn.x + mv.z * nn.y, mv.y * nn.x + mv.w * nn.y);
+			if (polygon_inside(polygon_winding(origin, n, x - off), evenodd) == polygon_inside(polygon_winding(origin, n, x + off), evenodd)) {
+				continue;
+			}
+			dmin = d2;
 		}
 		let d = sqrt(dmin);
 		return f.fill * clamp(0.5 + select(-d, d, inside), 0.0, 1.0) * mask;

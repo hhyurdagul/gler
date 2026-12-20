@@ -4,9 +4,15 @@ import "core:math"
 
 // Coverage of the region bounded by `edges` (x0, y0, x1, y1 each, closed
 // contours) at point `p` (local units, under ramp `m`): inside by the
-// nonzero or even-odd rule, ramped over one pixel by the distance to the
-// nearest edge in canvas px (the edges and the point mapped there, so the
-// distance is exact under any transform).
+// nonzero or even-odd rule, ramped over one pixel by the distance in canvas
+// px (the edges and the point mapped there, so the distance is exact under
+// any transform) to the region's outline: the nearest edge that has the
+// inside on one side and the outside on the other where it comes nearest
+// (`separates`). An edge with the region on both its sides (where contours
+// overlap: a path's subpaths by the nonzero rule, a polygon crossing
+// itself, a stroke's pieces) leaves no seam; for contours that do not
+// overlap every edge is on the outline, so the ramp is by the nearest
+// edge. ui.wgsl computes the same.
 polygon_coverage :: proc(edges: [][4]f32, evenodd: bool, p: [2]f32, m: Ramp) -> f32 {
 	// The local → px linear map: m's inverse.
 	det := m[0] * m[3] - m[1] * m[2]
@@ -15,29 +21,68 @@ polygon_coverage :: proc(edges: [][4]f32, evenodd: bool, p: [2]f32, m: Ramp) -> 
 	to_px :: #force_inline proc(a: Ramp, v: [2]f32) -> [2]f32 {
 		return {a[0] * v.x + a[2] * v.y, a[1] * v.x + a[3] * v.y}
 	}
-	winding := 0
+	inside := inside_rule(winding_at(edges, p), evenodd)
 	dmin := max(f32)
 	pp := to_px(a, p)
 	for e in edges {
-		ea, eb := [2]f32{e[0], e[1]}, [2]f32{e[2], e[3]}
-		pa := to_px(a, ea)
-		ab := to_px(a, eb) - pa
+		pa := to_px(a, {e[0], e[1]})
+		ab := to_px(a, {e[2], e[3]}) - pa
 		l := ab.x * ab.x + ab.y * ab.y
 		t: f32 = 0
 		if l > 0 do t = clamp(((pp.x - pa.x) * ab.x + (pp.y - pa.y) * ab.y) / l, 0, 1)
 		q := pp - (pa + ab * t)
-		dmin = min(dmin, q.x * q.x + q.y * q.y)
-		e_ab := eb - ea
-		cross := e_ab.x * (p.y - ea.y) - e_ab.y * (p.x - ea.x)
-		if ea.y <= p.y {
-			if eb.y > p.y && cross > 0 do winding += 1
-		} else if eb.y <= p.y && cross < 0 {
-			winding -= 1
-		}
+		d2 := q.x * q.x + q.y * q.y
+		// Past half a px the ramp is flat; a nearer edge was found already.
+		if d2 >= dmin || d2 >= 0.25 do continue
+		lo, hi := probes(e, t, ab, l, m)
+		if inside_rule(winding_at(edges, lo), evenodd) == inside_rule(winding_at(edges, hi), evenodd) do continue
+		dmin = d2
 	}
-	inside := winding & 1 != 0 if evenodd else winding != 0
 	d := math.sqrt(dmin)
 	return clamp(0.5 + d, 0, 1) if inside else clamp(0.5 - d, 0, 1)
+}
+
+// Whether an edge separates inside from outside where it comes nearest a
+// point is read at two probes (local units): its point there (parameter
+// `t`, kept 1/POLYGON_PROBE_ALONG px from its ends, where another edge
+// meets it), 1/POLYGON_PROBE_ACROSS px to either side. `ab` is the edge in
+// px, `l` its squared length, `m` the ramp (px → local). ui.wgsl takes the
+// same.
+POLYGON_PROBE_ALONG :: 32
+POLYGON_PROBE_ACROSS :: 256
+
+@(private)
+probes :: #force_inline proc(e: [4]f32, t: f32, ab: [2]f32, l: f32, m: Ramp) -> (lo, hi: [2]f32) {
+	if !(l > 0) do return {e[0], e[1]}, {e[0], e[1]} // a point: on no outline of its own
+	k := math.sqrt(l)
+	s := min(1 / (POLYGON_PROBE_ALONG * k), 0.5)
+	ts := clamp(t, s, 1 - s)
+	x := [2]f32{e[0] + (e[2] - e[0]) * ts, e[1] + (e[3] - e[1]) * ts}
+	n := [2]f32{-ab.y, ab.x} / (POLYGON_PROBE_ACROSS * k)
+	off := [2]f32{m[0] * n.x + m[2] * n.y, m[1] * n.x + m[3] * n.y}
+	return x - off, x + off
+}
+
+@(private)
+inside_rule :: #force_inline proc(w: int, evenodd: bool) -> bool {
+	return w & 1 != 0 if evenodd else w != 0
+}
+
+// The winding number of `edges` at `p`: an edge crossing the horizontal
+// through p (its lower end in, its upper out) right of p counts +1 going
+// down the page, -1 going up.
+@(private)
+winding_at :: proc(edges: [][4]f32, p: [2]f32) -> int {
+	w := 0
+	for e in edges {
+		cross := (e[2] - e[0]) * (p.y - e[1]) - (e[3] - e[1]) * (p.x - e[0])
+		if e[1] <= p.y {
+			if e[3] > p.y && cross > 0 do w += 1
+		} else if e[3] <= p.y && cross < 0 {
+			w -= 1
+		}
+	}
+	return w
 }
 
 // The bounds of `edges` (an empty rect for none).
@@ -64,98 +109,32 @@ fill_polygon :: proc(c: ^Canvas, edges: [][4]f32, evenodd: bool, color: [4]u8, o
 	}
 }
 
-// Regions bounded by edges that may overlap (an SVG path whose subpaths
-// overlap, a stroke made of pieces): coverage as polygon_coverage gives it
-// (a one-px ramp by the distance to the nearest edge), but measured to the
-// region's outline only: the parts of edges with the inside on one side
-// and the outside on the other. An edge inside the region (where contours
-// overlap, by the nonzero rule) leaves no seam. For contours that do not
-// overlap it is polygon_coverage itself.
-
-// How far past an edge (px) the far side is looked at.
-@(private)
-REGION_EPS :: 1e-3
-
-// Where a point is measured from, off the point by a fraction of a px:
-// edges that pass through pixel centers (x.5 coordinates, common) would
-// leave the side the center is on undecided.
-@(private)
-REGION_NUDGE :: [2]f32{1.0 / 4093, 1.0 / 6421}
-
 // The most edges within half a px of a pixel that region_mask crosses one
-// by one; past it (a pixel's worth of tangled edges) each edge's side
-// alone says whether the region is on both its sides.
+// by one; past it (a pixel's worth of tangled edges) the side of each
+// edge's line the pixel is on says what is past it.
 @(private)
 REGION_NEAR_MAX :: 32
 
+// Where region_mask measures a pixel from: its center, off by a fraction of
+// a px, so that no edge's end (x.5 coordinates are common) lies on the way
+// to a probe.
 @(private)
-inside_rule :: #force_inline proc(w: int, evenodd: bool) -> bool {
-	return w & 1 != 0 if evenodd else w != 0
-}
+REGION_NUDGE :: [2]f32{1.0 / 4093, 1.0 / 6421}
 
-// The winding number of `edges` at `p` (as polygon_coverage counts it).
-@(private)
-winding_at :: proc(edges: [][4]f32, p: [2]f32) -> int {
-	w := 0
-	for e in edges {
-		cross := (e[2] - e[0]) * (p.y - e[1]) - (e[3] - e[1]) * (p.x - e[0])
-		if e[1] <= p.y {
-			if e[3] > p.y && cross > 0 do w += 1
-		} else if e[3] <= p.y && cross < 0 {
-			w -= 1
-		}
-	}
-	return w
-}
-
-// The point of edge `e` nearest `p`, and its squared distance.
-@(private)
-nearest_on :: #force_inline proc(e: [4]f32, p: [2]f32) -> (x: [2]f32, d2: f32) {
-	ab := [2]f32{e[2] - e[0], e[3] - e[1]}
-	l := ab.x * ab.x + ab.y * ab.y
-	t: f32 = 0
-	if l > 0 do t = clamp(((p.x - e[0]) * ab.x + (p.y - e[1]) * ab.y) / l, 0, 1)
-	x = [2]f32{e[0], e[1]} + ab * t
-	q := p - x
-	return x, q.x * q.x + q.y * q.y
-}
-
-// Just past `x` (an edge's point nearest `p`), away from `p`: where the
-// other side of the edge is looked at.
-@(private)
-far_side :: #force_inline proc(p, x: [2]f32, d2: f32) -> [2]f32 {
-	return x + (x - p) * (REGION_EPS / math.sqrt(d2))
-}
-
-// Coverage of the region bounded by `edges` (closed contours, canvas px) at
-// point `p`: inside by the nonzero or even-odd rule, ramped over one px by
-// the distance to the region's outline (above).
-region_coverage :: proc(edges: [][4]f32, evenodd: bool, point: [2]f32) -> f32 {
-	p := point + REGION_NUDGE
-	in_p := inside_rule(winding_at(edges, p), evenodd)
-	dmin := max(f32)
-	for e in edges {
-		x, d2 := nearest_on(e, p)
-		if d2 >= dmin || d2 >= 0.25 do continue // past half a px the ramp is flat
-		if d2 > 0 && inside_rule(winding_at(edges, far_side(p, x, d2)), evenodd) == in_p do continue
-		dmin = d2
-	}
-	d := math.sqrt(dmin)
-	return clamp(0.5 + d, 0, 1) if in_p else clamp(0.5 - d, 0, 1)
-}
-
-// region_coverage at each pixel center of `bounds` (x0, y0, x1, y1) into
-// `out` (`stride` to a row: out[y * stride + x] is pixel x, y), in time
-// that grows with the pixels and the edges near each, not their product: a
-// row takes its winding numbers from where the edges cross its center line
-// (a running sum, no sort); a pixel looks only at the edges within half a
-// px of it, and finds the winding past one from those it crosses on the
-// way there.
+// polygon_coverage (canvas px, no transform) at each pixel center of
+// `bounds` (x0, y0, x1, y1) into `out` (`stride` to a row: out[y * stride +
+// x] is pixel x, y), in time that grows with the pixels and the edges near
+// each, not their product: a row takes its winding numbers from where the
+// edges cross its center line (a running sum, no sort); a pixel looks only
+// at the edges within half a px of it, and finds the winding at an edge's
+// probes from those it crosses on the way there. The same coverage (to
+// within REGION_NUDGE) but where more than REGION_NEAR_MAX edges come
+// within half a px of a pixel.
 region_mask :: proc(edges: [][4]f32, evenodd: bool, out: []f32, stride: int, bounds: [4]int) {
 	x0, y0, x1, y1 := bounds[0], bounds[1], bounds[2], bounds[3]
 	if x1 <= x0 || y1 <= y0 do return
 	n := x1 - x0
-	EPS :: 2 * REGION_EPS // a margin past what a pixel's far sides reach
+	EPS :: 1.0 / 16 // a margin past what a pixel's probes reach (half a px, and the probes' offsets)
 	winding := make([]int, n + 1, context.temp_allocator)
 	// Edges by the first row they reach (counting, no sort), then a list
 	// of those that reach the row at hand.
@@ -247,21 +226,29 @@ region_mask :: proc(edges: [][4]f32, evenodd: bool, out: []f32, stride: int, bou
 			p := [2]f32{f32(x) + 0.5 + REGION_NUDGE.x, py}
 			dmin := max(f32)
 			for k in list {
-				xp, d2 := nearest_on(edges[k], p)
+				e := edges[k]
+				ab := [2]f32{e[2] - e[0], e[3] - e[1]}
+				l := ab.x * ab.x + ab.y * ab.y
+				t: f32 = 0
+				if l > 0 do t = clamp(((p.x - e[0]) * ab.x + (p.y - e[1]) * ab.y) / l, 0, 1)
+				q := p - ([2]f32{e[0], e[1]} + ab * t)
+				d2 := q.x * q.x + q.y * q.y
 				if d2 >= dmin || d2 >= 0.25 do continue
 				if len(list) > REGION_NEAR_MAX {
 					// Too many edges this near to cross each: the side of the
 					// edge's line p is on says which way the winding goes.
-					e := edges[k]
-					cross := (e[2] - e[0]) * (p.y - e[1]) - (e[3] - e[1]) * (p.x - e[0])
+					cross := ab.x * (p.y - e[1]) - ab.y * (p.x - e[0])
 					if cross != 0 && inside_rule(w - 1 if cross > 0 else w + 1, evenodd) == in_p do continue
-				} else if d2 > 0 {
-					// The winding past the edge: p's, and the edges crossed
-					// on the way (all near p).
-					q := far_side(p, xp, d2)
-					wq := w
-					for f in list do wq += crossing(edges[f], p, q)
-					if inside_rule(wq, evenodd) == in_p do continue
+				} else {
+					// The winding at each probe: p's, and the edges crossed
+					// on the way there (all near p).
+					lo, hi := probes(e, t, ab, l, RAMP_NONE)
+					wl, wh := w, w
+					for f in list {
+						wl += crossing(edges[f], p, lo)
+						wh += crossing(edges[f], p, hi)
+					}
+					if inside_rule(wl, evenodd) == inside_rule(wh, evenodd) do continue
 				}
 				dmin = d2
 			}
@@ -274,7 +261,8 @@ region_mask :: proc(edges: [][4]f32, evenodd: bool, out: []f32, stride: int, bou
 // How the winding number changes from `p` to `q` across edge `e`: +1 into
 // its left (where cross > 0), -1 out of it, 0 when the segment does not
 // cross it (an end on the segment counts on one side only, so a contour
-// through it counts once).
+// through it counts once). A point on the edge's line is where winding_at
+// puts it: just right of it, and below a level edge.
 @(private)
 crossing :: #force_inline proc(e: [4]f32, p, q: [2]f32) -> int {
 	pq := q - p
@@ -282,8 +270,12 @@ crossing :: #force_inline proc(e: [4]f32, p, q: [2]f32) -> int {
 	sb := pq.x * (e[3] - p.y) - pq.y * (e[2] - p.x)
 	if (sa >= 0) == (sb >= 0) do return 0
 	ab := [2]f32{e[2] - e[0], e[3] - e[1]}
-	cp := ab.x * (p.y - e[1]) - ab.y * (p.x - e[0])
-	cq := ab.x * (q.y - e[1]) - ab.y * (q.x - e[0])
+	side :: #force_inline proc(c: f32, ab: [2]f32) -> f32 {
+		if c != 0 do return c
+		return -ab.y if ab.y != 0 else ab.x // nudged right, then down
+	}
+	cp := side(ab.x * (p.y - e[1]) - ab.y * (p.x - e[0]), ab)
+	cq := side(ab.x * (q.y - e[1]) - ab.y * (q.x - e[0]), ab)
 	if cp < 0 && cq > 0 do return 1
 	if cp > 0 && cq < 0 do return -1
 	return 0

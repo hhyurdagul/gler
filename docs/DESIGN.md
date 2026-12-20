@@ -326,7 +326,7 @@ been run.
 | `skald/` | `skald` | Public API, node store, style, layout, text, paint, input, snapshot, commands, command files, control socket, command-line options, app loop (`loop.odin`), the platform contract (`platform.odin`) and its platforms (`window.odin` SDL3 + `gpu_native.odin` for the desktop, `web.odin` for browsers; `sys_desktop.odin`/`sys_web.odin` for files and process), GPU (`gpu.odin` batching + atlas, `gpu_wgpu.odin` backend, `present.odin` frames, the CPU backend and GPU recovery) |
 | `skald/shaders/` | | `ui.wgsl`, the single UI shader (embedded with `#load`) |
 | `skald/css/` | `skald_css` | CSS tokenizer and parser (syntax only, no property knowledge) |
-| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path and canvases fill with, and `region_mask` for regions whose contours overlap); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
+| `skald/raster/` | `skald_raster` | CPU rasterizer: rounded rects with borders, alpha masks, PNG output; paths (`path.odin`: segments, flattening) and polygons (`polygon.odin`: the coverage clip-path, canvases and SVG images fill with, `region_mask` that coverage over a rect at once); images (PNG decoding, the image format registry, vector images' rasters per size, downscaling); `box_geometry` shared with the GPU |
 | `skald/formats/jpeg/` | `skald_jpeg` | Opt-in JPEG images (`core:image/jpeg`), registered by importing it: `import _ "skald/formats/jpeg"` |
 | `skald/formats/webp/` | `skald_webp` | Opt-in WebP images: lossless (VP8L, RFC 9649), lossy (VP8, ported from libwebp: the same pixels as dwebp and browsers), alpha (ALPH: raw or lossless, filtered), an animation's first frame |
 | `skald/formats/svg/` | `skald_svg` | Opt-in SVG images: an XML reader, a static subset of SVG drawn on the CPU with `skald/raster` at the size each image shows at; `import _ "skald/formats/svg"` |
@@ -564,15 +564,13 @@ been run.
   or a linear or radial gradient evaluated per px), source-over in
   premultiplied RGBA8; a stroke is the union of a quad per line, a join
   per vertex (round inside a curve), caps and dashes, filled by the
-  nonzero rule. `region_mask` is Skald's polygon coverage (a one-px ramp
-  by the distance to the outline, as clip-path's `polygon_coverage`) with
-  the distance measured to the region's outline only: an edge counts
-  where the winding past it, from the pixel through the edge's nearest
-  point, is on the other side of the fill rule, so contours that overlap
-  (a stroke's pieces, a nonzero path's subpaths) leave no seam inside;
-  each row takes its winding numbers from where edges cross its center
-  line and each pixel only the edges within half a px of it, so the
-  work grows with the pixels and the edges near them. A group with
+  nonzero rule. `region_mask` is clip-path's `polygon_coverage` (a one-px
+  ramp by the distance to the region's outline, so a stroke's pieces and
+  overlapping subpaths leave no seam) at each pixel of a rect, in time
+  that grows with the pixels and the edges near them: each row takes its
+  winding numbers from where edges cross its center line, and each pixel
+  only the edges within half a px of it, the probes' winding numbers from
+  those it crosses on the way. A group with
   opacity is drawn into a layer and composited. Damaged or hostile files
   are bounded: elements (65,536) and nesting (128) when read; elements
   drawn (65,536, `use` included), `use` depth (16, self-references not
@@ -1888,7 +1886,18 @@ it spans (the scale and the transform's larger stretch,
 1/8 px (`PATH_TOLERANCE`; Wang's formula for a cubic, 2·acos(1 − tol/r)
 of turn a line for an arc), at least one and at most 256, so a small icon
 draws with few edges and a large or magnified shape stays round; both
-renderers fill the same edges. GPU kind
+renderers fill the same edges, the same way (`raster.polygon_coverage`):
+inside by the winding number, ramped over a px by the distance to the
+nearest edge that separates the inside from the outside there, so
+contours that overlap (a path's subpaths by the nonzero rule, a polygon
+crossing itself) leave no seam where one runs inside another. Whether an
+edge separates them is read at two probes 1/256 px to either side of its
+point nearest the pixel (moved 1/32 px in from its ends, where the next
+edge meets it): their winding numbers are on either side of the rule
+only on the outline. A pixel more than half a px from every edge costs
+what it did; one nearer pays a winding number (a pass over the edges)
+per probe of each edge nearer than the best so far. Shapes whose
+contours do not overlap draw as before, to the bit. GPU kind
 11 reads its edges as float texels from the image atlas, rounded to 1/64 of
 a window px through the transform), intersected
 with the layers when both exist. When the group ends its content is

@@ -166,10 +166,10 @@ svg_opacity_and_current_color :: proc(t: ^testing.T) {
 
 // Overlapping contours and stroke pieces leave no seam: a nonzero path of
 // two overlapping squares is solid where they overlap, the joins of a
-// stroke along a curve are solid, and region_mask is region_coverage at
-// every pixel (and polygon_coverage where nothing overlaps).
+// stroke along a curve are solid, and region_mask is polygon_coverage at
+// every pixel.
 @(test)
-svg_region_coverage :: proc(t: ^testing.T) {
+svg_region_mask :: proc(t: ^testing.T) {
 	px, _ := draw(t, `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><path d="M5 5H25V25H5z M15.5 15.5H35V35H15.5z"/></svg>`, 40, 40)
 	// Square 2's top and left edges (y = 15.5, x = 15.5) run inside square 1.
 	for x in 5 ..< 25 do testing.expectf(t, px[15 * 40 + x] == BLACK, "seam at %d,15: %v", x, px[15 * 40 + x])
@@ -181,7 +181,8 @@ svg_region_coverage :: proc(t: ^testing.T) {
 		x, y := int(32 + 20 * math.cos(a)), int(32 + 20 * math.sin(a))
 		testing.expectf(t, px[y * 64 + x] == BLACK, "arc at %d,%d: %v", x, y, px[y * 64 + x])
 	}
-	// region_mask against region_coverage on random overlapping triangles.
+	// region_mask against polygon_coverage on random overlapping triangles,
+	// and on squares whose edges run through pixel centers.
 	r := rand.create(7)
 	context.random_generator = rand.default_random_generator(&r)
 	edges := make([dynamic][4]f32, context.temp_allocator)
@@ -190,21 +191,16 @@ svg_region_coverage :: proc(t: ^testing.T) {
 		for &q in p do q = {rand.float32() * 24, rand.float32() * 24}
 		for k in 0 ..< 3 do append(&edges, [4]f32{p[k].x, p[k].y, p[(k + 1) % 3].x, p[(k + 1) % 3].y})
 	}
-	for evenodd in ([2]bool{false, true}) {
+	squares := [][4]f32{{2.5, 2.5, 14.5, 2.5}, {14.5, 2.5, 14.5, 14.5}, {14.5, 14.5, 2.5, 14.5}, {2.5, 14.5, 2.5, 2.5}, {8.5, 8.5, 20.5, 8.5}, {20.5, 8.5, 20.5, 20.5}, {20.5, 20.5, 8.5, 20.5}, {8.5, 20.5, 8.5, 8.5}}
+	for shape in ([2][][4]f32{edges[:], squares}) do for evenodd in ([2]bool{false, true}) {
 		mask := make([]f32, 24 * 24, context.temp_allocator)
-		raster.region_mask(edges[:], evenodd, mask, 24, {0, 0, 24, 24})
+		raster.region_mask(shape, evenodd, mask, 24, {0, 0, 24, 24})
 		worst: f32
+		at: [2]int
 		for y in 0 ..< 24 do for x in 0 ..< 24 {
-			worst = max(worst, abs(mask[y * 24 + x] - raster.region_coverage(edges[:], evenodd, {f32(x) + 0.5, f32(y) + 0.5})))
+			if d := abs(mask[y * 24 + x] - raster.polygon_coverage(shape, evenodd, {f32(x) + 0.5, f32(y) + 0.5}, raster.RAMP_NONE)); d > worst do worst, at = d, {x, y}
 		}
-		testing.expectf(t, worst < 1e-4, "evenodd %v: region_mask off by %f", evenodd, worst)
-	}
-	// One triangle: the outline is every edge.
-	tri := [][4]f32{{2, 3, 20, 5}, {20, 5, 9, 21}, {9, 21, 2, 3}}
-	for y in 0 ..< 24 do for x in 0 ..< 24 {
-		p := [2]f32{f32(x) + 0.5, f32(y) + 0.5}
-		a, b := raster.region_coverage(tri, false, p), raster.polygon_coverage(tri, false, p, raster.RAMP_NONE)
-		if abs(a - b) > 1e-3 do testing.expectf(t, false, "%d,%d: region %f, polygon %f", x, y, a, b)
+		testing.expectf(t, worst < 1e-3, "evenodd %v: region_mask off by %f at %v", evenodd, worst, at)
 	}
 }
 

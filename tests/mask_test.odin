@@ -381,3 +381,38 @@ clip_path_closest_side_with_the_center_outside :: proc(t: ^testing.T) {
 		sk.destroy(ui)
 	}
 }
+
+// A clip-path whose contours overlap leaves no seam inside: two squares in
+// one nonzero path, and a polygon crossing itself (a five-pointed star,
+// nonzero: its middle is inside twice), are the fill at every pixel more
+// than a px from their outline, on the CPU and the GPU alike.
+@(test)
+clip_path_overlapping_contours_have_no_seams :: proc(t: ^testing.T) {
+	ui := new_ui(`
+		:root { background: #ffffff }
+		#root { padding: 0; flex-direction: row }
+		#squares { width: 100px; height: 100px; background: #203080; clip-path: path('M10 10 H60 V60 H10 Z M35.5 35.5 H90 V90 H35.5 Z') }
+		#star { width: 100px; height: 100px; background: #203080; clip-path: polygon(nonzero, 50% 2%, 79% 90%, 3% 35%, 97% 35%, 21% 90%) }
+	`, {200, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "root", children = {sk.col(id = "squares"), sk.col(id = "star")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	FILL :: [4]u8{0x20, 0x30, 0x80, 255}
+	// The squares' union, a px in from its outline.
+	in_squares :: proc(x, y: int) -> bool {
+		a := x >= 11 && x < 59 && y >= 11 && y < 59
+		b := x >= 37 && x < 89 && y >= 37 && y < 89
+		return a || b || (x >= 11 && x < 89 && y >= 37 && y < 59 && x < 59) || (y >= 11 && y < 89 && x >= 37 && x < 59 && y < 59)
+	}
+	for y in 0 ..< 100 do for x in 0 ..< 100 do if in_squares(x, y) {
+		p := raster.pixel(&c, x, y)
+		if p != FILL do testing.expectf(t, false, "squares: seam at %d,%d: %v", x, y, p)
+	}
+	// The star's pentagon (inside twice) and around its center.
+	for y in 42 ..< 62 do for x in 135 ..< 165 {
+		p := raster.pixel(&c, x, y)
+		if p != FILL do testing.expectf(t, false, "star: seam at %d,%d: %v", x, y, p)
+	}
+	gpu_matches_cpu(t, ui)
+}
