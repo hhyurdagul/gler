@@ -202,9 +202,7 @@ new_anim_list :: proc(ui: ^UI, list: Anim_List) -> Anim_Ref {
 		states     = clone_slice(list.states, ui.allocator),
 	}
 	for &n in l.names do n = clone(n, ui.allocator) // names outlive their sheet
-	append(&ui.anim_lists, l)
-	list_note(&ui.pools.lists.anim, h, len(ui.anim_lists) - 1, ui.allocator)
-	return Anim_Ref(len(ui.anim_lists))
+	return Anim_Ref(list_put(&ui.pools.lists.anim, h, &ui.anim_lists, l, ui.allocator) + 1)
 }
 
 // Whether `a` and `b` hold equal items.
@@ -224,18 +222,21 @@ clone_slice :: proc(s: []$T, allocator := context.allocator) -> []T {
 }
 
 @(private)
+anim_list_free :: proc(ui: ^UI, l: ^Anim_List) {
+	delete(l.props, ui.allocator)
+	delete(l.times, ui.allocator)
+	delete(l.timings, ui.allocator)
+	for n in l.names do delete(n, ui.allocator)
+	delete(l.names, ui.allocator)
+	delete(l.counts, ui.allocator)
+	delete(l.directions, ui.allocator)
+	delete(l.fills, ui.allocator)
+	delete(l.states, ui.allocator)
+}
+
+@(private)
 anim_destroy :: proc(ui: ^UI) {
-	for l in ui.anim_lists {
-		delete(l.props, ui.allocator)
-		delete(l.times, ui.allocator)
-		delete(l.timings, ui.allocator)
-		for n in l.names do delete(n, ui.allocator)
-		delete(l.names, ui.allocator)
-		delete(l.counts, ui.allocator)
-		delete(l.directions, ui.allocator)
-		delete(l.fills, ui.allocator)
-		delete(l.states, ui.allocator)
-	}
+	for &l in ui.anim_lists do anim_list_free(ui, &l)
 	delete(ui.anim_lists)
 	delete(ui.transitions)
 	delete(ui.smooth)

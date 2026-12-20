@@ -526,9 +526,7 @@ parse_font_feature_settings :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]
 	same :: proc(a, b: Feature_List) -> bool {return a == b}
 	k, found := list_find(&ui.pools.lists.features, h, ui.fonts.feature_lists[:], list, same)
 	if !found && len(ui.fonts.feature_lists) < 65536 {
-		append(&ui.fonts.feature_lists, list)
-		k, found = len(ui.fonts.feature_lists) - 1, true
-		list_note(&ui.pools.lists.features, h, k, ui.allocator)
+		k, found = list_put(&ui.pools.lists.features, h, &ui.fonts.feature_lists, list, ui.allocator), true
 	}
 	ref := Feature_Ref(k if found else 0)
 	append(out, Prop_Value{.Font_Feature_Settings, ref})
@@ -596,9 +594,7 @@ intern_variations :: proc(ui: ^UI, list: Variation_List) -> Variation_Ref {
 	same :: proc(a, b: Variation_List) -> bool {return a == b}
 	k, found := list_find(&ui.pools.lists.variations, h, ui.fonts.variation_lists[:], list, same)
 	if !found && len(ui.fonts.variation_lists) < 65536 {
-		append(&ui.fonts.variation_lists, list)
-		k, found = len(ui.fonts.variation_lists) - 1, true
-		list_note(&ui.pools.lists.variations, h, k, ui.allocator)
+		k, found = list_put(&ui.pools.lists.variations, h, &ui.fonts.variation_lists, list, ui.allocator), true
 	}
 	return Variation_Ref(k if found else 0)
 }

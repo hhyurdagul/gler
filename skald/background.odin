@@ -163,16 +163,8 @@ new_bg_list :: proc(ui: ^UI, list: Bg_List, initial_box := Bg_Box.Border_Box) ->
 		im.url = clone(im.url, ui.allocator)
 		im.stops = clone_slice(im.stops, ui.allocator)
 	}
-	idx := len(ui.bg_lists)
-	if t := &ui.pools.bg_transient; l.transient {
-		t.live += 1
-		if n := len(t.free); n > 0 {
-			idx = int(pop(&t.free))
-			ui.bg_lists[idx] = l
-		} else do append(&ui.bg_lists, l)
-	} else do append(&ui.bg_lists, l)
-	list_note(&ui.pools.lists.bg, h, idx, ui.allocator)
-	return Bg_Ref(idx + 1)
+	if l.transient do ui.pools.bg_transient.live += 1
+	return Bg_Ref(list_put(&ui.pools.lists.bg, h, &ui.bg_lists, l, ui.allocator) + 1)
 }
 
 @(private)
@@ -188,20 +180,23 @@ same_images :: proc(a, b: []Bg_Image) -> bool {
 
 @(private)
 bg_destroy :: proc(ui: ^UI) {
-	for l in ui.bg_lists {
-		for im in l.images {
-			delete(im.url, ui.allocator)
-			delete(im.stops, ui.allocator)
-		}
-		delete(l.images, ui.allocator)
-		delete(l.sizes, ui.allocator)
-		delete(l.positions, ui.allocator)
-		delete(l.repeats, ui.allocator)
-		delete(l.boxes, ui.allocator)
-		delete(l.attachments, ui.allocator)
-		delete(l.modes, ui.allocator)
-	}
+	for &l in ui.bg_lists do bg_list_free(ui, &l)
 	delete(ui.bg_lists)
+}
+
+@(private)
+bg_list_free :: proc(ui: ^UI, l: ^Bg_List) {
+	for im in l.images {
+		delete(im.url, ui.allocator)
+		delete(im.stops, ui.allocator)
+	}
+	delete(l.images, ui.allocator)
+	delete(l.sizes, ui.allocator)
+	delete(l.positions, ui.allocator)
+	delete(l.repeats, ui.allocator)
+	delete(l.boxes, ui.allocator)
+	delete(l.attachments, ui.allocator)
+	delete(l.modes, ui.allocator)
 }
 
 @(private)

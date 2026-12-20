@@ -13,12 +13,13 @@ import "core:math"
 //
 // What a transition makes of a list or a shape is a new record in the UI's
 // lists, flagged `transient`: after `update`, those no style holds are
-// swept (`transient_sweep`), so a running transition keeps them bounded.
+// swept with the other lists (`lists_collect`, once they have grown past
+// TRANSIENT_SWEEP_MIN or twice what stayed at the last sweep), so a running
+// transition keeps them bounded.
 
 @(private)
 Transient_Lists :: struct {
-	free:     [dynamic]u32, // swept slots, reused before the list grows
-	live:     int,          // transient records in use (garbage not swept yet included)
+	live:     int, // transient records in use (garbage not swept yet included)
 	sweep_at: int,
 }
 
@@ -31,53 +32,6 @@ TRANSIENT_SWEEP_MIN :: 64
 ANIM_MAX_LAYERS :: 8
 @(private)
 ANIM_MAX_POINTS :: 16
-
-// Frees the transient lists and shapes `bg_marks` and `clip_marks` (indexed
-// by reference) leave unmarked, and rebuilds the indexes that find equal ones.
-@(private)
-transient_sweep :: proc(ui: ^UI, bg_marks, clip_marks: []bool) {
-	t := &ui.pools.bg_transient
-	clear(&t.free)
-	t.live = 0
-	for &l, k in ui.bg_lists do if l.transient {
-		if l.sizes != nil || l.positions != nil {
-			if bg_marks[k + 1] {
-				t.live += 1
-				continue
-			}
-			delete(l.sizes, ui.allocator)
-			delete(l.positions, ui.allocator)
-			l = Bg_List{transient = true}
-		}
-		append(&t.free, u32(k))
-	}
-	if len(t.free) > 0 || len(ui.bg_lists) > 0 {
-		clear(&ui.pools.lists.bg)
-		for &l, k in ui.bg_lists do if !(l.transient && l.sizes == nil && l.positions == nil) do list_note(&ui.pools.lists.bg, content_hash(&l), k, ui.allocator)
-	}
-	t.sweep_at = max(TRANSIENT_SWEEP_MIN, 2 * t.live)
-
-	c := &ui.pools.clip_transient
-	clear(&c.free)
-	c.live = 0
-	for &sh, k in ui.clip_shapes do if sh.transient {
-		if sh.points != nil || sh.path != nil {
-			if clip_marks[k + 1] {
-				c.live += 1
-				continue
-			}
-			delete(sh.points, ui.allocator)
-			delete(sh.path, ui.allocator)
-			sh = Clip_Shape{transient = true}
-		}
-		append(&c.free, u32(k))
-	}
-	if len(ui.clip_shapes) > 0 {
-		clear(&ui.pools.lists.clip)
-		for &sh, k in ui.clip_shapes do if !(sh.transient && sh.points == nil && sh.path == nil) do list_note(&ui.pools.lists.clip, content_hash(&sh), k, ui.allocator)
-	}
-	c.sweep_at = max(TRANSIENT_SWEEP_MIN, 2 * c.live)
-}
 
 // A transient list holding `list`'s slices (copied).
 @(private)

@@ -108,9 +108,7 @@ new_grid_list :: proc(ui: ^UI, l: Grid_List) -> Grid_Ref {
 	c.auto_names = clone_names(ui, l.auto_names)
 	c.areas = clone_slice(l.areas, ui.allocator)
 	for &a in c.areas do a.name = clone(a.name, ui.allocator)
-	append(&ui.grid_lists, c)
-	list_note(&ui.pools.lists.grid, h, len(ui.grid_lists) - 1, ui.allocator)
-	return Grid_Ref(len(ui.grid_lists))
+	return Grid_Ref(list_put(&ui.pools.lists.grid, h, &ui.grid_lists, c, ui.allocator) + 1)
 }
 
 @(private)
@@ -128,7 +126,7 @@ same_grid_list :: proc(a, b: Grid_List) -> bool {
 }
 
 @(private)
-grid_destroy :: proc(ui: ^UI) {
+grid_list_free :: proc(ui: ^UI, l: ^Grid_List) {
 	free_names :: proc(ui: ^UI, n: [][]string) {
 		for names in n {
 			for s in names do delete(s, ui.allocator)
@@ -136,14 +134,17 @@ grid_destroy :: proc(ui: ^UI) {
 		}
 		delete(n, ui.allocator)
 	}
-	for l in ui.grid_lists {
-		delete(l.tracks, ui.allocator)
-		free_names(ui, l.names)
-		delete(l.auto_tracks, ui.allocator)
-		free_names(ui, l.auto_names)
-		for a in l.areas do delete(a.name, ui.allocator)
-		delete(l.areas, ui.allocator)
-	}
+	delete(l.tracks, ui.allocator)
+	free_names(ui, l.names)
+	delete(l.auto_tracks, ui.allocator)
+	free_names(ui, l.auto_names)
+	for a in l.areas do delete(a.name, ui.allocator)
+	delete(l.areas, ui.allocator)
+}
+
+@(private)
+grid_destroy :: proc(ui: ^UI) {
+	for &l in ui.grid_lists do grid_list_free(ui, &l)
 	delete(ui.grid_lists)
 	for s in ui.grid_names do delete(s, ui.allocator)
 	delete(ui.grid_names)

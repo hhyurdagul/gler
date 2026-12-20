@@ -89,7 +89,7 @@ Compiled_Frame :: struct {
 Running_Animation :: struct {
 	node:         Node,
 	slot:         int,    // its place in the node's animation-name list
-	name:         string, // owned by the anim list it came from
+	name:         string, // owned by the anim list the node's style holds (animation_apply keeps it so)
 	start:        i64,    // clock ms it began
 	paused_at:    i64,    // clock ms it was paused, -1 while running
 	paused_total: i64,
@@ -493,6 +493,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 			k = len(ui.animations) - 1
 		}
 		a := &ui.animations[k]
+		a.name = name // the list it was in may be swept (lists_sweep) while one with this name stays
 		paused := list_at(anim_states(ui, s.animation_state), slot) == .Paused
 		if paused && a.paused_at < 0 do a.paused_at = now
 		if !paused && a.paused_at >= 0 {

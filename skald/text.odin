@@ -103,6 +103,7 @@ Fonts :: struct {
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds
+	shapes_stale:  bool, // a feature list was freed: `shaped` holds shapes made with its ref (lists_sweep); shape_cache_trim drops them all
 	shape_limit:   int, // entries `shaped` may hold before the next update trims it (SHAPE_CACHE_MAX)
 	break_limit:   int, // text bytes `breaks` may hold before the next update trims it (BREAK_CACHE_BYTES)
 	segment_bytes: int, // a left-to-right run longer than this is shaped in pieces (SHAPE_SEGMENT_BYTES, shape_split.odin)

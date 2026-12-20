@@ -161,6 +161,7 @@ index_sheets :: proc(ui: ^UI) {
 	layer_order(ui)
 	// The whole tree is styled again: containers are measured anew.
 	clear(&ui.container_queries.sizes)
+	ui.pools.lists.stale = true // the old sheets' lists may be garbage (lists_collect)
 
 	x := &ui.style_index
 	var_parse_clear(ui)

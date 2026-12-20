@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:slice"
 import "core:testing"
 import sk "../skald"
 
@@ -136,4 +137,154 @@ style_records_equal_values_share_an_index :: proc(t: ^testing.T) {
 	// An inherited value is the parent's record.
 	testing.expect(t, sk.computed_style(ui, p).text_shadows != 0)
 	testing.expect_value(t, sk.computed_style(ui, child).text_shadows, sk.computed_style(ui, p).text_shadows)
+}
+
+// A sheet that is reloaded leaves the lists of its values (backgrounds,
+// masks, transitions, animations, grid templates, clip paths, cursor images,
+// generated content, counters, quotes, container names, font features and
+// variations) behind; the sweep after the update that follows frees them.
+@(private = "file")
+lists_sheet :: proc(k: int) -> string {
+	return fmt.tprintf(`
+@keyframes spin%d {{ from {{ opacity: 0.5 }} to {{ opacity: 1 }} }}
+#a {{
+	width: 120px; height: 40px;
+	background: linear-gradient(#ff0000 %d%%, #0000ff);
+	mask-image: linear-gradient(#000000, transparent %d%%);
+	clip-path: polygon(0 0, %d%% 0, 100%% 100%%);
+	transition: opacity %dms, width %dms;
+	animation: spin%d %dms linear infinite;
+	grid-template-columns: %dpx 1fr; display: grid;
+	cursor: url(c%d.png) 1 2, pointer;
+	font-feature-settings: "ss01" %d;
+	font-variation-settings: "wght" %d;
+	container-name: box%d;
+	quotes: "<%d" ">";
+	counter-reset: n%d %d;
+}}
+#a::before {{ content: open-quote counter(n%d) "x%d" }}
+#b {{ --x: %dpx; --y: %d; width: 60px; height: 20px; background-position: var(--x) 0; grid-template-rows: var(--x) 1fr; display: grid; font-feature-settings: "ss02" var(--y) }}
+`, k, k % 100, k % 100, k % 100, 100 + k, 200 + k, k, 1000 + k, 10 + k, k, k % 65000, 100 + k % 800, k, k, k, k, k, k, k, k)
+}
+
+@(private = "file")
+lists_ui :: proc(k: int) -> ^sk.UI {
+	ui := new_ui(lists_sheet(k), {160, 80})
+	root := sk.mount(ui, sk.col())
+	sk.add(ui, root, sk.col(id = "a", children = {sk.text("Hi")}))
+	sk.add(ui, root, sk.col(id = "b"))
+	sk.update(ui)
+	return ui
+}
+
+@(test)
+list_pools_stay_bounded_across_reloads :: proc(t: ^testing.T) {
+	RELOADS :: 1000
+	ui := lists_ui(0)
+	defer sk.destroy(ui)
+	a, b := sk.find(ui, "a"), sk.find(ui, "b")
+	base := sk.list_records(ui)
+	most := base
+	for k in 1 ..< RELOADS {
+		sk.add_stylesheet(ui, "test.css", lists_sheet(k))
+		sk.update(ui)
+		most = max(most, sk.list_records(ui))
+	}
+	// Each reload's lists were unreachable by the next: what a sheet
+	// holds is all that stays.
+	testing.expectf(t, most <= base + 8, "the list pools grew from %d to %d over %d reloads", base, most, RELOADS)
+	// The styles are what a UI that loaded the last sheet at once shows.
+	twin := lists_ui(RELOADS - 1)
+	defer sk.destroy(twin)
+	ta, tb := sk.find(twin, "a"), sk.find(twin, "b")
+	for pair in ([][2]sk.Node{{a, ta}, {b, tb}}) {
+		sa, sb := sk.computed_style(ui, pair[0]), sk.computed_style(twin, pair[1])
+		testing.expect(t, without_records(without_refs(sa)) == without_records(without_refs(sb)), "a style differs from a UI that loaded the last sheet at once")
+		testing.expect_value(t, sk.rect(ui, pair[0]), sk.rect(twin, pair[1]))
+	}
+	testing.expect_value(t, sk.rect(ui, a).w, 120)
+	testing.expect_value(t, sk.rect(ui, b).h, 20)
+	canvas, twin_canvas := sk.render(ui), sk.render(twin)
+	defer delete(canvas.pixels)
+	defer delete(twin_canvas.pixels)
+	testing.expect(t, len(canvas.pixels) > 0 && slice.equal(canvas.pixels, twin_canvas.pixels), "the render differs from a UI that loaded the last sheet at once")
+
+	// The same sheet again finds its lists where they were: the same refs.
+	before := sk.computed_style(ui, a)
+	sk.add_stylesheet(ui, "test.css", lists_sheet(RELOADS - 1))
+	sk.update(ui)
+	testing.expect(t, sk.computed_style(ui, a) == before, "a reload of the same sheet changed a style")
+	testing.expectf(t, sk.list_records(ui) <= most, "a reload of the same sheet grew the lists from %d to %d", most, sk.list_records(ui))
+
+	// The sheet's lists went with it.
+	sk.remove_stylesheet(ui, "test.css")
+	sk.update(ui)
+	testing.expectf(t, sk.list_records(ui) < base, "%d lists stay without a sheet (%d with one)", sk.list_records(ui), base)
+}
+
+// A transition over font-variation-settings makes a list for every value it
+// passes: the lists grown past a limit are swept without a reload.
+@(test)
+list_pools_stay_bounded_under_a_transition :: proc(t: ^testing.T) {
+	CSS :: `
+#v { font-variation-settings: "wght" 100; transition: font-variation-settings 1000ms linear }
+#v.on { font-variation-settings: "wght" 900 }
+`
+	build :: proc() -> ^sk.UI {
+		ui := new_ui(CSS)
+		root := sk.mount(ui, sk.col())
+		sk.add(ui, root, sk.text("Hamburg", id = "v"))
+		sk.update(ui)
+		return ui
+	}
+	ui := build()
+	defer sk.destroy(ui)
+	v := sk.find(ui, "v")
+	sk.set_class(ui, v, "on", true)
+	most := 0
+	for _ in 0 ..< 1000 {
+		sk.step_clock(ui, 1)
+		sk.update(ui)
+		most = max(most, sk.list_records(ui))
+	}
+	// 800 distinct values (more, at 1/32) were passed over: without
+	// sweeping, every one stays.
+	testing.expectf(t, most <= 2 * 256 + 64, "the lists grew to %d", most)
+	twin := build()
+	defer sk.destroy(twin)
+	sk.set_class(twin, sk.find(twin, "v"), "on", true)
+	sk.step_clock(twin, 1000)
+	sk.update(twin)
+	sa, sb := sk.computed_style(ui, v), sk.computed_style(twin, sk.find(twin, "v"))
+	testing.expect(t, without_records(without_refs(sa)) == without_records(without_refs(sb)))
+	canvas, twin_canvas := sk.render(ui), sk.render(twin)
+	defer delete(canvas.pixels)
+	defer delete(twin_canvas.pixels)
+	testing.expect(t, slice.equal(canvas.pixels, twin_canvas.pixels), "the render differs from a UI that jumped to the end")
+}
+
+// A running animation keeps running through reloads that swap the lists of
+// its node's style (its name list is freed and made again each time).
+@(test)
+animation_survives_the_sweep_of_its_lists :: proc(t: ^testing.T) {
+	sheet :: proc(k: int) -> string {
+		return fmt.tprintf(`
+@keyframes pulse {{ from {{ opacity: 0 }} to {{ opacity: 1 }} }}
+#a {{ animation: pulse 1000ms linear infinite; background: linear-gradient(#ff0000 %d%%, #0000ff); grid-template-columns: %dpx 1fr }}
+`, k % 100, 10 + k)
+	}
+	ui := new_ui(sheet(0))
+	defer sk.destroy(ui)
+	root := sk.mount(ui, sk.col())
+	a := sk.add(ui, root, sk.col(id = "a"))
+	sk.update(ui)
+	for k in 1 ..< 60 {
+		sk.step_clock(ui, 10)
+		sk.add_stylesheet(ui, "test.css", sheet(k))
+		sk.update(ui)
+	}
+	sk.step_clock(ui, 10)
+	sk.update(ui)
+	// 600 of its 1000 ms: still the one animation it started, at 0.6.
+	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.6)
 }

@@ -63,12 +63,9 @@ Container_Size :: struct {
 @(private)
 container_destroy :: proc(ui: ^UI) {
 	q := &ui.container_queries
-	for l in q.names {
-		for s in l do delete(s, ui.allocator)
-		delete(l, ui.allocator)
-	}
+	for &l in q.names do strings_free(ui, &l)
 	delete(q.names)
-	delete(q.name_index)
+	list_index_destroy(&q.name_index)
 	delete(q.sizes)
 	q^ = {}
 }
@@ -92,15 +89,12 @@ parse_container_name :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Va
 	q := &ui.container_queries
 	if len(q.names) == 0 do append(&q.names, nil)
 	h := content_hash(&items)
-	ref, found := list_find(&q.name_index, h, q.names[1:], items, same_slice) // [0]: none
-	ref += 1
+	ref, found := list_find(&q.name_index, h, q.names[:], items, same_slice, 1) // [0]: none
 	if !found {
 		if len(q.names) >= 65536 do return "too many 'container-name' values"
 		owned := make([]string, len(items), ui.allocator)
 		for &s, k in owned do s = strings.clone(items[k], ui.allocator)
-		append(&q.names, owned)
-		ref = len(q.names) - 1
-		list_note(&q.name_index, h, ref - 1, ui.allocator)
+		ref = list_put(&q.name_index, h, &q.names, owned, ui.allocator)
 	}
 	append(out, Prop_Value{.Container_Name, Container_Name_Ref(ref)})
 	return ""

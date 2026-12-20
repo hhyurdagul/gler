@@ -98,23 +98,32 @@ Generated_Lists :: struct {
 }
 
 @(private)
+content_free :: proc(ui: ^UI, items: ^[]Content_Item) {
+	for it in items {
+		delete(it.text, ui.allocator)
+		delete(it.sep, ui.allocator)
+	}
+	delete(items^, ui.allocator)
+}
+
+@(private)
+counters_free :: proc(ui: ^UI, entries: ^[]Counter_Entry) {
+	for e in entries do delete(e.name, ui.allocator)
+	delete(entries^, ui.allocator)
+}
+
+@(private)
+strings_free :: proc(ui: ^UI, q: ^[]string) {
+	for s in q do delete(s, ui.allocator)
+	delete(q^, ui.allocator)
+}
+
+@(private)
 generated_destroy :: proc(ui: ^UI) {
 	g := &ui.generated
-	for items in g.contents {
-		for it in items {
-			delete(it.text, ui.allocator)
-			delete(it.sep, ui.allocator)
-		}
-		delete(items, ui.allocator)
-	}
-	for entries in g.counters {
-		for e in entries do delete(e.name, ui.allocator)
-		delete(entries, ui.allocator)
-	}
-	for q in g.quotes {
-		for s in q do delete(s, ui.allocator)
-		delete(q, ui.allocator)
-	}
+	for &items in g.contents do content_free(ui, &items)
+	for &entries in g.counters do counters_free(ui, &entries)
+	for &q in g.quotes do strings_free(ui, &q)
 	delete(g.contents)
 	delete(g.counters)
 	delete(g.quotes)
@@ -194,8 +203,7 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 	if len(g.contents) == 0 do append(&g.contents, nil)
 	list := items[:]
 	h := content_hash(&list)
-	ref, found := list_find(&ui.pools.lists.contents, h, g.contents[1:], list, same_slice) // [0]: the initial value
-	ref += 1
+	ref, found := list_find(&ui.pools.lists.contents, h, g.contents[:], list, same_slice, 1) // [0]: the initial value
 	if !found {
 		if len(g.contents) >= 65536 do return "too many 'content' values"
 		owned := make([]Content_Item, len(items), ui.allocator)
@@ -204,9 +212,7 @@ parse_content :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) ->
 			g.ordered ||= it.kind != .String && it.kind != .Url && it.kind != .Attr
 			g.attrs ||= it.kind == .Attr
 		}
-		append(&g.contents, owned)
-		ref = len(g.contents) - 1
-		list_note(&ui.pools.lists.contents, h, ref - 1, ui.allocator)
+		ref = list_put(&ui.pools.lists.contents, h, &g.contents, owned, ui.allocator)
 	}
 	append(out, Prop_Value{.Content, Content_Ref(ref)})
 	return ""
@@ -237,15 +243,12 @@ parse_counters :: proc(ui: ^UI, prop: Prop, name: string, comps: []Component, de
 	if len(g.counters) == 0 do append(&g.counters, nil)
 	list := entries[:]
 	h := content_hash(&list)
-	ref, found := list_find(&ui.pools.lists.counters, h, g.counters[1:], list, same_slice) // [0]: the initial value
-	ref += 1
+	ref, found := list_find(&ui.pools.lists.counters, h, g.counters[:], list, same_slice, 1) // [0]: the initial value
 	if !found {
 		if len(g.counters) >= 65536 do return "too many counter values"
 		owned := make([]Counter_Entry, len(entries), ui.allocator)
 		for e, k in entries do owned[k] = {strings.clone(e.name, ui.allocator), e.value}
-		append(&g.counters, owned)
-		ref = len(g.counters) - 1
-		list_note(&ui.pools.lists.counters, h, ref - 1, ui.allocator)
+		ref = list_put(&ui.pools.lists.counters, h, &g.counters, owned, ui.allocator)
 	}
 	append(out, Prop_Value{prop, Counter_Ref(ref)})
 	return ""
@@ -268,15 +271,12 @@ parse_quotes :: proc(ui: ^UI, comps: []Component, out: ^[dynamic]Prop_Value) -> 
 	g := &ui.generated
 	if len(g.quotes) == 0 do append(&g.quotes, nil)
 	h := content_hash(&items)
-	ref, found := list_find(&ui.pools.lists.quotes, h, g.quotes[1:], items, same_slice) // [0]: the initial value
-	ref += 1
+	ref, found := list_find(&ui.pools.lists.quotes, h, g.quotes[:], items, same_slice, 1) // [0]: the initial value
 	if !found {
 		if len(g.quotes) >= 65536 do return "too many 'quotes' values"
 		owned := make([]string, len(items), ui.allocator)
 		for &s, k in owned do s = strings.clone(items[k], ui.allocator)
-		append(&g.quotes, owned)
-		ref = len(g.quotes) - 1
-		list_note(&ui.pools.lists.quotes, h, ref - 1, ui.allocator)
+		ref = list_put(&ui.pools.lists.quotes, h, &g.quotes, owned, ui.allocator)
 	}
 	append(out, Prop_Value{.Quotes, Quotes_Ref(ref)})
 	return ""

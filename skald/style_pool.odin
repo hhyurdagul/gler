@@ -123,18 +123,25 @@ Style_Pools :: struct {
 
 // Where the value lists parsing interns are (backgrounds and masks,
 // transitions and animations, grid templates, clip-path shapes, cursor
-// images, generated content, font features): `List_Index`.
+// images, generated content, font features and variations): `List_Index`.
+// `lists_collect` (list_sweep.odin) frees the ones nothing refers to.
 @(private)
 List_Indexes :: struct {
 	bg, anim, grid, clip, cursor, contents, counters, quotes, features, variations: List_Index,
+	stale:    bool, // a stylesheet was added, replaced or removed: its lists may be garbage now
+	sweep_at: int,  // lists in use (all kinds) that start a sweep
 }
 
 // The interned lists of one kind by a hash of their contents
 // (`content_hash`), so a list is compared only with those that hash alike:
 // a hash maps to the first list that had it. Another one with a hash
-// already taken (a collision) is found by comparing every list.
+// already taken (a collision) is found by comparing every list. The slots
+// a sweep freed are reused (`list_put`).
 @(private)
-List_Index :: map[u64]u32
+List_Index :: struct {
+	hashes: map[u64]u32,
+	free:   [dynamic]u32, // swept slots of the kind's lists, reused before it grows
+}
 
 @(private)
 TRANSFORM_INITIAL :: Transform {
@@ -166,27 +173,46 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
 	calc_destroy(ui)
-	delete(p.bg_transient.free)
-	delete(p.clip_transient.free)
-	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do delete(x^)
+	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do list_index_destroy(x)
 	p.lists = {}
 }
 
-// The index in `lists` of one `same` as `v`, whose `content_hash` is `h`.
+// The index in `lists` (from `first`: the ones before are initial values)
+// of one `same` as `v`, whose `content_hash` is `h`.
 @(private)
-list_find :: proc(x: ^List_Index, h: u64, lists: []$T, v: T, same: proc(a, b: T) -> bool) -> (int, bool) {
-	k, hit := x[h]
+list_find :: proc(x: ^List_Index, h: u64, lists: []$T, v: T, same: proc(a, b: T) -> bool, first := 0) -> (int, bool) {
+	k, hit := x.hashes[h]
 	if !hit do return 0, false // equal lists hash alike
 	if same(lists[k], v) do return int(k), true
-	for l, j in lists do if same(l, v) do return j, true
+	next: for l, j in lists[first:] {
+		for f in x.free do if int(f) == j + first do continue next // swept: holds nothing
+		if same(l, v) do return j + first, true
+	}
 	return 0, false
 }
 
-// Notes that list `k`'s contents hash to `h`.
+// Stores `v`, whose `content_hash` is `h`, in a swept slot of `lists` or
+// at its end; returns its index.
 @(private)
-list_note :: proc(x: ^List_Index, h: u64, k: int, allocator: mem.Allocator) {
-	if x^ == nil do x^ = make(List_Index, allocator)
-	if h not_in x do x[h] = u32(k)
+list_put :: proc(x: ^List_Index, h: u64, lists: ^[dynamic]$T, v: T, allocator: mem.Allocator) -> int {
+	k: int
+	if n := len(x.free); n > 0 {
+		k = int(pop(&x.free))
+		lists[k] = v
+	} else {
+		k = len(lists)
+		append(lists, v)
+	}
+	if x.hashes == nil do x.hashes = make(map[u64]u32, allocator)
+	if h not_in x.hashes do x.hashes[h] = u32(k)
+	return k
+}
+
+@(private)
+list_index_destroy :: proc(x: ^List_Index) {
+	delete(x.hashes)
+	delete(x.free)
+	x^ = {}
 }
 
 // A hash of `v`'s contents: what its slices and strings hold, not where;
@@ -339,12 +365,12 @@ pool_sweep :: proc(p: ^Pool($T), marks: []bool, allocator: mem.Allocator) {
 // to records is stored by then.
 @(private)
 pools_collect :: proc(ui: ^UI) {
+	lists_collect(ui)
 	p := &ui.pools
 	if pool_live(&p.filters) < p.filters.sweep_at && pool_live(&p.transforms) < p.transforms.sweep_at &&
 	   pool_live(&p.shadows) < p.shadows.sweep_at && pool_live(&p.border_images) < p.border_images.sweep_at &&
 	   pool_live(&p.decorations) < p.decorations.sweep_at && pool_live(&p.radii) < p.radii.sweep_at &&
-	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at &&
-	   p.bg_transient.live < max(p.bg_transient.sweep_at, TRANSIENT_SWEEP_MIN) && p.clip_transient.live < max(p.clip_transient.sweep_at, TRANSIENT_SWEEP_MIN) {
+	   pool_live(&p.positions) < p.positions.sweep_at && p.calcs.computed < p.calcs.sweep_at {
 		return
 	}
 	pools_sweep(ui)
@@ -367,11 +393,7 @@ pools_sweep :: proc(ui: ^UI) {
 		positions     = make([]bool, len(p.positions.items), context.temp_allocator),
 	}
 	calcs := make([]bool, len(p.calcs.exprs), context.temp_allocator)
-	bg_marks := make([]bool, len(ui.bg_lists) + 1, context.temp_allocator)
-	clip_marks := make([]bool, len(ui.clip_shapes) + 1, context.temp_allocator)
-	mark :: #force_inline proc(m: ^Marks, s: ^Style, calcs, bg_marks, clip_marks: []bool) {
-		bg_marks[s.bg_size], bg_marks[s.bg_position], bg_marks[s.mask_size], bg_marks[s.mask_position] = true, true, true, true
-		clip_marks[s.clip_path] = true
+	mark :: #force_inline proc(m: ^Marks, s: ^Style, calcs: []bool) {
 		for l in ([]Length{s.width, s.height, s.min_width, s.min_height, s.max_width, s.max_height, s.flex_basis, s.text_indent, s.inset[0], s.inset[1], s.inset[2], s.inset[3]}) do calc_mark(calcs, l)
 		for e in s.edge_calc do calcs[e] = true
 		m.filters[s.filter] = true
@@ -386,10 +408,10 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
-		mark(&m, &ui.nodes[i].style, calcs, bg_marks, clip_marks)
-		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs, bg_marks, clip_marks)
+		mark(&m, &ui.nodes[i].style, calcs)
+		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs)
 	}
-	for _, &s in ui.anim_base do mark(&m, &s, calcs, bg_marks, clip_marks)
+	for _, &s in ui.anim_base do mark(&m, &s, calcs)
 	// The expressions inside the records that stay.
 	for r, k in p.radii.items do if m.radii[k] do for pair in r do for l in pair do calc_mark(calcs, l)
 	for &t, k in p.transforms.items do if m.transforms[k] {
@@ -406,7 +428,6 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for o, k in p.positions.items do if m.positions[k] do for off in o do calc_mark(calcs, off.len)
 	calc_sweep(ui, calcs)
-	transient_sweep(ui, bg_marks, clip_marks)
 	pool_sweep(&p.filters, m.filters, ui.allocator)
 	pool_sweep(&p.transforms, m.transforms, ui.allocator)
 	pool_sweep(&p.shadows, m.shadows, ui.allocator)

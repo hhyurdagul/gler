@@ -74,11 +74,14 @@ CLIP_BOX_OPTIONS := []Keyword_Option {
 
 @(private)
 clip_destroy :: proc(ui: ^UI) {
-	for sh in ui.clip_shapes {
-		delete(sh.points, ui.allocator)
-		delete(sh.path, ui.allocator)
-	}
+	for &sh in ui.clip_shapes do clip_shape_free(ui, &sh)
 	delete(ui.clip_shapes)
+}
+
+@(private)
+clip_shape_free :: proc(ui: ^UI, sh: ^Clip_Shape) {
+	delete(sh.points, ui.allocator)
+	delete(sh.path, ui.allocator)
 }
 
 // `none`, or a basic shape and/or a reference box.
@@ -122,16 +125,8 @@ intern_clip_shape :: proc(ui: ^UI, sh: Clip_Shape) -> Clip_Ref {
 	owned.points = clone_slice(sh.points, ui.allocator)
 	owned.path = clone_slice(sh.path, ui.allocator)
 	if ui.clip_shapes == nil do ui.clip_shapes = make([dynamic]Clip_Shape, ui.allocator)
-	idx := len(ui.clip_shapes)
-	if t := &ui.pools.clip_transient; owned.transient {
-		t.live += 1
-		if n := len(t.free); n > 0 {
-			idx = int(pop(&t.free))
-			ui.clip_shapes[idx] = owned
-		} else do append(&ui.clip_shapes, owned)
-	} else do append(&ui.clip_shapes, owned)
-	list_note(&ui.pools.lists.clip, h, idx, ui.allocator)
-	return Clip_Ref(idx + 1)
+	if owned.transient do ui.pools.clip_transient.live += 1
+	return Clip_Ref(list_put(&ui.pools.lists.clip, h, &ui.clip_shapes, owned, ui.allocator) + 1)
 }
 
 @(private)

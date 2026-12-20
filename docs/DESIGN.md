@@ -1117,6 +1117,17 @@ property: `docs/CSS.md`.
   hold their large variants (shadow, transform and filter lists,
   border-image sides, object-position) by pointer into the sheet's arena,
   or into the var() parse store, which copies and frees them with the parse.
+  The lists a style refers to by ref (backgrounds and masks, transitions and
+  animations, grid templates, clip-path shapes, cursor images, content,
+  counters, quotes, container names, font features and variations) are
+  interned the same way, each kind in its own store with a hash index
+  (`list_find`, `list_put`). They are swept (`lists_collect`, list_sweep.odin)
+  after the update that follows a change of the sheets, and when they have
+  grown to twice what was in use at the last sweep: the lists no style,
+  `anim_base` entry, pseudo-element style, sheet value, keyframe, parsed
+  `var()` value or variable-font instance refers to are freed and their slots
+  reused. A sweep that frees a font-feature list drops the shape cache at
+  the next update (its keys hold the ref).
 - Math functions (`calc.odin`): `calc()`, `min()`, `max()` and `clamp()` are
   folded and type-checked before a property parses its value:
   `split_components` (and `parse_grid`, on the raw tokens) replaces each

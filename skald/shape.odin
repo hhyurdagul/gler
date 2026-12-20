@@ -304,6 +304,10 @@ cache_stale :: proc(ui: ^UI, used: u64) -> bool {
 shape_cache_trim :: proc(ui: ^UI) {
 	glyph_cache_trim(ui)
 	f := &ui.fonts
+	if f.shapes_stale {
+		shape_cache_clear(ui)
+		f.shapes_stale = false
+	}
 	Stale :: struct {
 		used: u64,
 		key:  Shape_Key,
