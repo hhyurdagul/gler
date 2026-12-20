@@ -17,13 +17,15 @@ import "core:mem"
 //
 //	op u8 = 1, a node, new or changed:
 //		index u32, gen u32, role u8 (Role), states u16 (A11y_States),
+//		level u8, live u8 (Live), flags u8 (bit 0: its name is its own text),
 //		bounds 4 × f32, range 3 × f64, step f64, caret i32, anchor i32,
 //		name, description, value (each u32 length + UTF-8),
 //		children i32 (-1: unchanged), then index u32 + gen u32 each
 //	op u8 = 2, a node gone: index u32, gen u32
+//	op u8 = 3, an announcement (`announce`): live u8 (Live), text (u32 length + UTF-8)
 //
-// Removals come first; nodes come in tree order. An empty batch takes the
-// mirror down (the UI is destroyed).
+// Removals come first, then nodes in tree order, then announcements. An
+// empty batch takes the mirror down (the UI is destroyed).
 
 @(private)
 A11y_Backend :: struct {
@@ -43,9 +45,10 @@ a11y_backend_sync :: proc(ui: ^UI) {
 	b.frame = ui.frame
 	tree := accessibility_tree(ui)
 	changes := a11y_diff(b.tree, tree)
-	if len(changes) == 0 do return
+	announcements := a11y_take_announcements(ui)
+	if len(changes) == 0 && len(announcements) == 0 do return
 
-	if b.tree == nil {
+	if b.batch == nil {
 		for &a in b.arenas do mem.dynamic_arena_init(&a, ui.allocator, ui.allocator)
 		b.batch = make([dynamic]byte, ui.allocator)
 	}
@@ -69,6 +72,9 @@ a11y_backend_sync :: proc(ui: ^UI) {
 		a11y_put(&b.batch, a.node.gen)
 		a11y_put(&b.batch, u8(a.role))
 		a11y_put(&b.batch, transmute(u16)a.states)
+		a11y_put(&b.batch, a.level)
+		a11y_put(&b.batch, u8(a.live))
+		a11y_put(&b.batch, u8(a.text_name))
 		a11y_put(&b.batch, a.bounds)
 		a11y_put(&b.batch, a.range)
 		a11y_put(&b.batch, a.step)
@@ -87,7 +93,13 @@ a11y_backend_sync :: proc(ui: ^UI) {
 			a11y_put(&b.batch, tree[k].node.gen)
 		}
 	}
+	for a in announcements {
+		a11y_put(&b.batch, u8(3))
+		a11y_put(&b.batch, u8(a.live))
+		a11y_put_string(&b.batch, a.text)
+	}
 	skald_a11y(b.batch[:])
+	if len(changes) == 0 do return // (the tree published is still the tree)
 
 	// Keep the tree for the next diff: its strings point into node data
 	// and temp memory.
@@ -130,7 +142,7 @@ a11y_backend_poll :: proc(ui: ^UI) -> bool {
 @(private)
 a11y_backend_destroy :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	if b.tree == nil do return
+	if b.batch == nil do return
 	skald_a11y(nil)
 	for &a in b.arenas do mem.dynamic_arena_destroy(&a)
 	delete(b.batch)

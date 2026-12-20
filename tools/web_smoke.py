@@ -206,9 +206,114 @@ def main():
             os.remove(os.path.join(web, probe))
         print(f'{"widgets":<8} dialog  {"ok" if not problem else "FAILED: " + problem}')
         failed += bool(problem)
+        probe = 'probe-mirror.html'
+        with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
+            f.write(index.replace('</body>', READY))
+        try:
+            for app, check_mirror in (('todo', run_mirror_todo), ('widgets', run_mirror_widgets)):
+                problem = check_mirror(chromium, profile, f'http://127.0.0.1:{port}/{probe}?app={app}&gpu=off')
+                print(f'{app:<8} mirror  {"ok" if not problem else "FAILED: " + problem}')
+                failed += bool(problem)
+        finally:
+            os.remove(os.path.join(web, probe))
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 2} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 4} runs failed')
+
+
+# What the mirror DOM says of the structure an app gave its tree: the
+# heading with its level, the landmark, the live regions (a status that is
+# a node of the app, the two the page keeps for `announce`).
+MIRROR_QUERY = '''(() => {
+	const m = document.querySelector("#skald-a11y");
+	const text = (e) => e && e.textContent;
+	const heading = [...m.querySelectorAll("[role=heading]")].map((e) => ({ text: text(e), level: e.getAttribute("aria-level") }));
+	const status = [...m.querySelectorAll("[role=status]")].map((e) => ({ text: text(e), live: e.getAttribute("aria-live") }));
+	const a = document.querySelector("#skald-a11y-announcer");
+	const said = (role) => text(a.querySelector(`[role=${role}]`));
+	return { headings: heading, main: m.querySelectorAll("[role=main]").length, status,
+		polite: said("status"), assertive: said("alert"),
+		field: document.activeElement && { tag: document.activeElement.tagName, invalid: document.activeElement.getAttribute("aria-invalid"), required: document.activeElement.getAttribute("aria-required") } };
+})()'''
+
+
+def run_mirror_todo(chromium, profile, url):
+    """The todo app's accessibility mirror: a heading with its level, the
+    main landmark, the item count as a polite live region; a required field
+    that an empty Enter marks invalid (cleared by typing) and announces."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        info = page.evaluate(MIRROR_QUERY)
+        if info['headings'] != [{'text': 'Todo', 'level': '1'}]:
+            return f'the heading in the mirror: {info["headings"]}'
+        if info['main'] != 1:
+            return f'{info["main"]} main landmarks in the mirror'
+        counts = [x for x in info['status'] if x['text'] == '0 items']
+        if len(counts) != 1 or counts[0]['live'] != 'polite':
+            return f'the count is not a polite live region in the mirror: {info["status"]}'
+        if info['field'] != {'tag': 'TEXTAREA', 'invalid': None, 'required': 'true'}:
+            return f'the focused field at load: {info["field"]}'
+        page.evaluate('window.skald.run("key enter")')
+        time.sleep(0.3)
+        info = page.evaluate(MIRROR_QUERY)
+        if info['field']['invalid'] != 'true':
+            return f'an empty Enter did not mark the field invalid: {info["field"]}'
+        if info['assertive'] != 'Type what needs doing first':
+            return f'the assertive announcement: {info["assertive"]!r}'
+        # Typing makes it valid again; an item added changes the count.
+        page.evaluate('window.skald.run("type \\"Buy milk\\"")')
+        time.sleep(0.2)
+        info = page.evaluate(MIRROR_QUERY)
+        if info['field']['invalid'] is not None:
+            return f'typing left the field invalid: {info["field"]}'
+        page.evaluate('window.skald.run("key enter")')
+        time.sleep(0.3)
+        info = page.evaluate(MIRROR_QUERY)
+        if not any(x['text'] == '1 item' and x['live'] == 'polite' for x in info['status']):
+            return f'the count after adding an item: {info["status"]}'
+        errors = page.evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_mirror_widgets(chromium, profile, url):
+    """The widgets app's mirror: the main landmark, the heading of an open
+    dialog with its level, and a polite announcement (the reset's) that goes
+    to the page's live region."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        info = page.evaluate(MIRROR_QUERY)
+        if info['main'] != 1 or info['headings']:
+            return f'at load: {info["main"]} main landmarks, headings {info["headings"]}'
+        if info['polite'] not in ('', None):
+            return f'the polite region at load: {info["polite"]!r}'
+        page.evaluate('window.skald.run("click #reset")')
+        time.sleep(0.3)
+        info = page.evaluate(MIRROR_QUERY)
+        if info['headings'] != [{'text': 'Reset the controls?', 'level': '2'}]:
+            return f'the open dialog\'s heading in the mirror: {info["headings"]}'
+        page.evaluate('window.skald.run("click #confirm-reset")')
+        time.sleep(0.3)
+        info = page.evaluate(MIRROR_QUERY)
+        if info['polite'] != 'Controls reset':
+            return f'the polite announcement: {info["polite"]!r}'
+        if info['assertive'] not in ('', None):
+            return f'the assertive region said {info["assertive"]!r}'
+        errors = page.evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
 
 
 def run_host(chromium, profile, url):

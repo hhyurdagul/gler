@@ -74,6 +74,12 @@ ATSPI_ROOT :: "/org/a11y/atspi/accessible/root"
 ATSPI_PATH :: "/org/a11y/atspi/accessible/"
 @(private)
 ATSPI_NULL :: "/org/a11y/atspi/null"
+// The cache of every object, which clients read once and keep up to date
+// from its signals.
+@(private)
+ATSPI_CACHE :: "/org/a11y/atspi/cache"
+@(private)
+ATSPI_CACHE_IFACE :: "org.a11y.atspi.Cache"
 @(private)
 ATSPI_EVENT :: "org.a11y.atspi.Event.Object"
 @(private)
@@ -90,15 +96,20 @@ a11y_backend_sync :: proc(ui: ^UI) {
 	case .Off:
 		a11y_start(ui)
 	case .Ready:
-		if len(b.listeners) == 0 do return
+		if len(b.listeners) == 0 {
+			_ = a11y_take_announcements(ui) // nobody hears them
+			return
+		}
 		a11y_refresh(ui)
 		a11y_window_events(ui)
+		a11y_announce_events(ui)
 		if !dbus_flush(&b.bus) {
 			a11y_stop(ui)
 			return
 		}
 		watcher_sync(ui) // output left waits for the socket
 	case .Session, .Bus, .Embedding, .Disabled:
+		_ = a11y_take_announcements(ui)
 	}
 }
 
@@ -486,19 +497,31 @@ a11y_wanted :: proc(b: ^A11y_Backend, class, type: string) -> bool {
 }
 
 // Publishes the tree when the UI changed since it was built, raising the
-// events for the difference while someone listens.
+// events for the difference while someone listens. A tree that differs in
+// nothing stays as it is.
 @(private)
 a11y_refresh :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
 	if b.built && b.frame == ui.frame && b.focused == live(ui, ui.focused) do return
 	cur := accessibility_tree(ui)
-	if b.built && len(b.listeners) > 0 && b.link == .Ready do a11y_events(ui, cur)
+	cur_at := a11y_indices(cur, context.temp_allocator)
+	if b.built {
+		changes := a11y_diff(b.tree, cur, b.at)
+		if len(b.listeners) > 0 && b.link == .Ready do a11y_events(ui, cur, cur_at, changes)
+		if len(changes) == 0 {
+			// (Most frames: an animation, a caret that blinks, bounds that
+			// no one sees.)
+			b.frame, b.focused = ui.frame, live(ui, ui.focused)
+			return
+		}
+	}
 	// Kept in an arena of its own: the tree's strings point into node data
 	// and temp memory.
 	virtual.arena_free_all(&b.arena)
 	al := virtual.arena_allocator(&b.arena)
 	b.tree = make([]Accessible, len(cur), al)
-	b.at = a11y_indices(cur, al)
+	b.at = make([]i32, len(cur_at), al)
+	copy(b.at, cur_at)
 	kids := make([]i32, max(len(cur) - 1, 0), al) // every node but the window is a child once
 	for a, k in cur {
 		t := a

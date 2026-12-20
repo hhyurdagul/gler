@@ -66,6 +66,33 @@ ATSPI_ROLES := [Role]u32 {
 	.Menu_Item    = 35,
 	.Separator    = 50,
 	.Password_Text = 40,
+	.Heading       = 83,
+	.Navigation    = 110, // landmark: its ARIA role is the object attribute xml-roles
+	.Main          = 110,
+	.Banner        = 110,
+	.Content_Info  = 110,
+	.Complementary = 110,
+	.Region        = 110,
+	.Search        = 110,
+	.Form          = 87,
+	.Alert         = 2,
+	.Status        = 54, // status bar
+}
+
+// The ARIA role of a landmark, as its xml-roles attribute says.
+@(private)
+ATSPI_XML_ROLES := #partial [Role]string {
+	.Navigation    = "navigation",
+	.Main          = "main",
+	.Banner        = "banner",
+	.Content_Info  = "contentinfo",
+	.Complementary = "complementary",
+	.Region        = "region",
+	.Search        = "search",
+	.Form          = "form",
+	.Alert         = "alert",
+	.Status        = "status",
+	.Heading       = "heading",
 }
 
 @(private)
@@ -97,6 +124,17 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Menu_Item    = "menu item",
 	.Separator    = "separator",
 	.Password_Text = "password text",
+	.Heading       = "heading",
+	.Navigation    = "landmark",
+	.Main          = "landmark",
+	.Banner        = "landmark",
+	.Content_Info  = "landmark",
+	.Complementary = "landmark",
+	.Region        = "landmark",
+	.Search        = "landmark",
+	.Form          = "form",
+	.Alert         = "alert",
+	.Status        = "status bar",
 }
 
 @(private)
@@ -106,6 +144,7 @@ ATSPI_APPLICATION_ROLE :: 75
 @(private)
 Atspi_State :: enum u8 {
 	Active      = 1,
+	Busy        = 3,
 	Checked     = 4,
 	Collapsed   = 5,
 	Editable    = 7,
@@ -124,6 +163,8 @@ Atspi_State :: enum u8 {
 	Showing     = 25,
 	Single_Line = 26,
 	Visible     = 30,
+	Required    = 33,
+	Invalid_Entry = 36,
 	Checkable   = 41,
 	Read_Only   = 43,
 }
@@ -132,6 +173,7 @@ Atspi_State :: enum u8 {
 @(private)
 ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
 	.Active      = "active",
+	.Busy        = "busy",
 	.Checked     = "checked",
 	.Collapsed   = "collapsed",
 	.Editable    = "editable",
@@ -150,8 +192,19 @@ ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
 	.Showing     = "showing",
 	.Single_Line = "single-line",
 	.Visible     = "visible",
+	.Required    = "required",
+	.Invalid_Entry = "invalid-entry",
 	.Checkable   = "checkable",
 	.Read_Only   = "read-only",
+}
+
+// How a live region's politeness is said in the `live` attributes (ARIA's
+// words).
+@(private)
+ATSPI_LIVE_NAMES := [Live]string {
+	.Off       = "off",
+	.Polite    = "polite",
+	.Assertive = "assertive",
 }
 
 // AtspiRelationType values.
@@ -238,6 +291,8 @@ INTROSPECT := [A11y_Iface]string {
 <method name="GetMDIZOrder"><arg direction="out" type="n"/></method>
 <method name="GrabFocus"><arg direction="out" type="b"/></method>
 <method name="GetAlpha"><arg direction="out" type="d"/></method>
+<method name="ScrollTo"><arg direction="in" type="u"/><arg direction="out" type="b"/></method>
+<method name="ScrollToPoint"><arg direction="in" type="u"/><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 </interface>
 `,
 	.Action = `<interface name="org.a11y.atspi.Action">
@@ -260,7 +315,12 @@ INTROSPECT := [A11y_Iface]string {
 <property name="CharacterCount" type="i" access="read"/><property name="CaretOffset" type="i" access="read"/>
 <method name="GetText"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="s"/></method>
 <method name="GetCharacterAtOffset"><arg direction="in" type="i"/><arg direction="out" type="i"/></method>
+<method name="GetCaretOffset"><arg direction="out" type="i"/></method>
+<method name="SetCaretOffset"><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 <method name="GetNSelections"><arg direction="out" type="i"/></method>
+<method name="AddSelection"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
+<method name="RemoveSelection"><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
+<method name="SetSelection"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 <method name="GetSelection"><arg direction="in" type="i"/><arg direction="out" type="i"/><arg direction="out" type="i"/></method>
 <method name="GetStringAtOffset"><arg direction="in" type="i"/><arg direction="in" type="u"/><arg direction="out" type="s"/><arg direction="out" type="i"/><arg direction="out" type="i"/></method>
 <method name="GetTextAtOffset"><arg direction="in" type="i"/><arg direction="in" type="u"/><arg direction="out" type="s"/><arg direction="out" type="i"/><arg direction="out" type="i"/></method>
@@ -276,6 +336,9 @@ INTROSPECT := [A11y_Iface]string {
 <method name="SetTextContents"><arg direction="in" type="s"/><arg direction="out" type="b"/></method>
 <method name="InsertText"><arg direction="in" type="i"/><arg direction="in" type="s"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 <method name="DeleteText"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
+<method name="CopyText"><arg direction="in" type="i"/><arg direction="in" type="i"/></method>
+<method name="CutText"><arg direction="in" type="i"/><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
+<method name="PasteText"><arg direction="in" type="i"/><arg direction="out" type="b"/></method>
 </interface>
 `,
 }

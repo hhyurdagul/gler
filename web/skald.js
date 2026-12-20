@@ -99,17 +99,20 @@ async function runSkald(wasm, options = {}) {
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 		"listbox", "menu", "menuitem", "separator", "textbox",
+		"heading", "navigation", "main", "banner", "contentinfo", "complementary", "region", "search", "form", "alert", "status",
 	];
-	const WINDOW = 0, LABEL = 2, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
-		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26;
+	const WINDOW = 0, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
+		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27;
 	const isField = (role) => role === TEXT_FIELD || role === TEXT_AREA || role === PASSWORD;
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
-		INERT = 1024, READ_ONLY = 2048;
+		INERT = 1024, READ_ONLY = 2048, INVALID = 4096, REQUIRED = 8192, BUSY = 16384;
+	const TEXT_NAME = 1; // a record's flags: its name is its own text
+	const LIVE_NAMES = [null, "polite", "assertive"];
 	const ACTIVATE = 0, FOCUS = 1;
 	// The mirror's nodes by node index: {i, g (the node's gen), el, text (its
-	// text node), role, states, name, description, value, bounds, now, min,
-	// max, step, caret, anchor (UTF-16 offsets in value)}.
+	// text node), role, states, level, live, flags, name, description, value,
+	// bounds, now, min, max, step, caret, anchor (UTF-16 offsets in value)}.
 	const nodes = new Map();
 	let size = [0, 0]; // Skald's window, in its px
 	let applying = false; // the mirror is being written: focus moving in it is Skald's own doing
@@ -391,6 +394,32 @@ async function runSkald(wasm, options = {}) {
 	}
 	const MAX_DROP_BYTES = 64 << 20; // as input.odin's
 
+	// What `announce` says: a polite and an assertive live region beside the
+	// mirror (never inside it: a dialog's inert subtree would silence them),
+	// each message a new element in it, which is what makes a screen reader
+	// say it, again when it is the same as before. It stays long enough to
+	// be read; removals are not announced.
+	const announcers = [null, "polite", "assertive"].map((live) => {
+		if (!live) return null;
+		const region = document.createElement("div");
+		region.setAttribute("role", live === "polite" ? "status" : "alert");
+		region.setAttribute("aria-live", live);
+		region.setAttribute("aria-atomic", "true");
+		return region;
+	});
+	const announcer = document.createElement("div");
+	announcer.id = "skald-a11y-announcer";
+	announcer.append(...announcers.filter(Boolean));
+	sheet.textContent += "\n#skald-a11y-announcer { position: fixed; left: 0; top: 0; width: 1px; height: 1px; overflow: hidden; opacity: 0; pointer-events: none; }";
+	function announce(live, text) {
+		const region = announcers[live];
+		if (!region) return;
+		const message = document.createElement("div");
+		message.textContent = text;
+		region.replaceChildren(message);
+		setTimeout(() => { if (region.firstChild === message) region.replaceChildren(); }, 10000);
+	}
+
 	function attr(el, name, value) {
 		if (value === null) {
 			if (el.hasAttribute(name)) el.removeAttribute(name);
@@ -405,6 +434,7 @@ async function runSkald(wasm, options = {}) {
 		if (len === 0) {
 			mirror.replaceChildren(ime);
 			for (const name of ["role", "aria-label", "aria-description"]) mirror.removeAttribute(name);
+			for (const region of announcers) region?.replaceChildren();
 			nodes.clear();
 			focused = field = null;
 			return;
@@ -425,6 +455,11 @@ async function runSkald(wasm, options = {}) {
 		try {
 			while (o < len) {
 				const op = view.getUint8(o++);
+				if (op === 3) {
+					const live = view.getUint8(o++);
+					announce(live, decoder.decode(utf8()));
+					continue;
+				}
 				const i = u32(), g = u32();
 				let e = nodes.get(i);
 				if (e && (op === 2 || e.g !== g)) {
@@ -442,7 +477,10 @@ async function runSkald(wasm, options = {}) {
 				if (!e) nodes.set(i, (e = { i, g, el: null, text: null, role: -1 }));
 				const role = view.getUint8(o);
 				e.states = view.getUint16(o + 1, true);
-				o += 3;
+				e.level = view.getUint8(o + 3);
+				e.live = view.getUint8(o + 4);
+				e.flags = view.getUint8(o + 5);
+				o += 6;
 				e.bounds = [f32(), f32(), f32(), f32()];
 				e.now = f64(); e.min = f64(); e.max = f64(); e.step = f64();
 				const caret = i32(), anchor = i32();
@@ -531,7 +569,8 @@ async function runSkald(wasm, options = {}) {
 	function show(e) {
 		const el = e.el, role = e.role, s = e.states;
 		attr(el, "role", ROLES[role]);
-		attr(el, "aria-label", role !== LABEL && e.name ? e.name : null);
+		// A text's name is its content (below); another node's is a label.
+		attr(el, "aria-label", !(e.flags & TEXT_NAME) && e.name ? e.name : null);
 		attr(el, "aria-description", e.description || null);
 		attr(el, "aria-disabled", s & DISABLED ? "true" : null);
 		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? String(!!(s & CHECKED)) : null);
@@ -541,6 +580,11 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-modal", s & MODAL ? "true" : null);
 		attr(el, "aria-multiline", role === TEXT_AREA ? "true" : null);
 		attr(el, "aria-readonly", s & READ_ONLY ? "true" : null);
+		attr(el, "aria-invalid", s & INVALID ? "true" : null);
+		attr(el, "aria-required", s & REQUIRED ? "true" : null);
+		attr(el, "aria-busy", s & BUSY ? "true" : null);
+		attr(el, "aria-level", role === HEADING ? String(e.level) : null);
+		attr(el, "aria-live", LIVE_NAMES[e.live] ?? null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];
 			return;
@@ -559,9 +603,9 @@ async function runSkald(wasm, options = {}) {
 			el.value = e.now;
 			attr(el, "aria-valuetext", e.value || null);
 		} else {
-			// A label's text, a field's or a combo box's value: the content
-			// screen readers read.
-			const text = role === LABEL ? e.name : isField(role) || role === COMBO_BOX ? e.value : "";
+			// A text's own text (a label, a heading), a field's or a combo box's
+			// value: the content screen readers read.
+			const text = e.flags & TEXT_NAME ? e.name : isField(role) || role === COMBO_BOX ? e.value : "";
 			if (e.text) {
 				if (e.text.data !== text) e.text.data = text;
 			} else if (text) {
@@ -595,7 +639,7 @@ async function runSkald(wasm, options = {}) {
 		focused = e;
 		if (field && field !== e) {
 			attr(field.el, "aria-hidden", null);
-			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly"]) attr(ime, name, null);
+			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly", "aria-invalid", "aria-required", "aria-busy"]) attr(ime, name, null);
 			attr(ime, "aria-hidden", "true");
 			// Back to the container, which is never inert: left beside the
 			// field, it could end up behind an open dialog and refuse focus.
@@ -629,6 +673,9 @@ async function runSkald(wasm, options = {}) {
 		attr(ime, "aria-description", e.description || null);
 		attr(ime, "aria-multiline", ime === secret ? null : String(e.role === TEXT_AREA));
 		attr(ime, "aria-readonly", e.states & READ_ONLY ? "true" : null);
+		attr(ime, "aria-invalid", e.states & INVALID ? "true" : null);
+		attr(ime, "aria-required", e.states & REQUIRED ? "true" : null);
+		attr(ime, "aria-busy", e.states & BUSY ? "true" : null);
 		if (composing) return; // moving or rewriting the textarea would end it
 		if (e.el.nextSibling !== ime) e.el.after(ime); // which blurs it
 		// The textarea has the focus whenever Skald wants it to (skald_ime said
@@ -701,6 +748,7 @@ async function runSkald(wasm, options = {}) {
 				canvas = document.getElementById(id);
 				if (!(canvas instanceof HTMLCanvasElement)) throw new Error(`skald: the page has no <canvas id="${id}">`);
 				canvas.after(mirror);
+				mirror.after(announcer);
 				place();
 				listen(canvas);
 				resized = new ResizeObserver(() => {

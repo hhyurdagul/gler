@@ -663,18 +663,6 @@ sdl_button :: proc(b: u8) -> (Mouse_Button, bool) {
 	return .Left, false
 }
 
-// Byte offset of the `n`th rune of `s` (-1 and out of range: the end).
-@(private)
-rune_offset :: proc(s: string, n: int) -> int {
-	if n < 0 do return len(s)
-	k := 0
-	for _, off in s {
-		if k == n do return off
-		k += 1
-	}
-	return len(s)
-}
-
 @(private)
 sdl_mods :: proc(m: SDL.Keymod) -> Mods {
 	mods: Mods

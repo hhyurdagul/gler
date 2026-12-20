@@ -106,6 +106,7 @@ UI :: struct {
 	generated:    Generated_Lists, // content, counter and quotes values (generated.odin)
 	has_generated: bool,           // some node has generated content
 	a11y_backend: A11y_Backend,    // the platform's accessibility bridge (a11y_*.odin)
+	a11y_announcements: [dynamic]A11y_Announcement, // announce()d and not yet taken by the backend
 
 	dirty:        Dirty_Set,
 	frame:        u64,
@@ -443,6 +444,8 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.undo)
 	delete(ui.redo)
 	delete(ui.preedit)
+	for a in ui.a11y_announcements do delete(a.text)
+	delete(ui.a11y_announcements)
 	delete(ui.clipboard)
 	typing_clear(ui)
 	rich_clip_clear(ui)

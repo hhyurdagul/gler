@@ -69,7 +69,7 @@ main :: proc() {
 	app: App
 	app.meter, _ = sk.add_canvas(ui, "meter", METER_SIZE.x, METER_SIZE.y)
 	draw_meter(app.meter, 40)
-	sk.mount(ui, sk.col(id = "root", children = {
+	sk.mount(ui, sk.col(id = "root", role = .Main, children = {
 		sk.tabs({"Controls", "List", "Editor", "About"}, {
 			sk.col(id = "controls", children = {
 				sk.row(class = "field", children = {
@@ -120,7 +120,7 @@ main :: proc() {
 		}, id = "tabs"),
 	}))
 	sk.mount(ui, sk.dialog(id = "confirm", labelled_by = "confirm-title", ref = &app.confirm, children = {
-		sk.text("Reset the controls?", id = "confirm-title", class = "title"),
+		sk.heading("Reset the controls?", 2, id = "confirm-title", class = "title"),
 		sk.text("Volume goes back to 40 and size to Medium."),
 		sk.row(class = "actions", children = {
 			sk.button("Cancel", Msg.Cancel, id = "cancel"),
@@ -143,13 +143,13 @@ main :: proc() {
 	}))
 	// A popover: content anchored under the Share button, not modal.
 	sk.mount(ui, sk.popover(id = "share-pop", labelled_by = "share-title", ref = &app.share_pop, children = {
-		sk.text("Share these settings", id = "share-title", class = "title"),
+		sk.heading("Share these settings", 2, id = "share-title", class = "title"),
 		sk.checkbox("Include my name", true, id = "share-name"),
 		sk.row(class = "actions", children = {sk.button("Done", Msg.Share_Done, id = "share-done", class = "primary")}),
 	}))
 	// Enter in the preset's name saves it, as the Save button does.
 	sk.mount(ui, sk.dialog(id = "save", labelled_by = "save-title", ref = &app.save, children = {
-		sk.text("Save these settings", id = "save-title", class = "title"),
+		sk.heading("Save these settings", 2, id = "save-title", class = "title"),
 		sk.input(placeholder = "Preset name", id = "preset", label = "Preset name", ref = &app.preset),
 		sk.row(class = "actions", children = {
 			sk.button("Cancel", Msg.Cancel_Save, id = "save-cancel"),
@@ -195,6 +195,7 @@ main :: proc() {
 					draw_meter(app.meter, 40)
 					sk.set_selected(ui, app.size, 1)
 					sk.close_dialog(ui, app.confirm)
+					sk.announce(ui, "Controls reset") // nothing on the screen says it
 				case .Ask_Save:
 					sk.set_text(ui, app.preset, "")
 					sk.open_dialog(ui, app.save)

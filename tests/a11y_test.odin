@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:testing"
 import sk "../skald"
 
@@ -472,4 +473,121 @@ a11y_open_dropdown_is_a_list_box :: proc(t: ^testing.T) {
 	sk.key_down(ui, .Down)
 	sk.update(ui)
 	testing.expect_value(t, selected(ui, sk.accessibility_tree(ui), popup), 1)
+}
+
+// Headings, landmarks and status messages are roles an app gives a col, row
+// or text; a node of any other kind keeps its own.
+@(test)
+a11y_structure_roles :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "page", children = {
+		sk.col(id = "nav", role = .Navigation, label = "Main menu", children = {sk.button("Home", Act.Save, id = "home")}),
+		sk.heading("Title", id = "h1"),
+		sk.heading("Odd", 0, id = "h0"),
+		sk.text("Sub", id = "sub"),
+		sk.row(id = "hrow", role = .Heading, children = {sk.text("Part "), sk.text("two")}),
+		sk.col(id = "main", role = .Main, children = {sk.text("body", id = "body")}),
+		sk.text("Saved", id = "saved", role = .Status),
+		sk.text("Failed", id = "failed", role = .Alert),
+		sk.col(id = "box", live = .Polite, children = {sk.text("count: 3", id = "count")}),
+		sk.button("Go", Act.Save, id = "go"),
+	}))
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	at :: proc(ui: ^sk.UI, tree: []sk.Accessible, id: string) -> ^sk.Accessible {return acc(tree, sk.find(ui, id))}
+
+	nav := at(ui, tree, "nav")
+	testing.expect(t, nav.role == .Navigation && nav.name == "Main menu", "a landmark is named by its label")
+	testing.expect_value(t, at(ui, tree, "home").role, sk.Role.Button)
+	h1 := at(ui, tree, "h1")
+	testing.expect(t, h1.role == .Heading && h1.level == 1 && h1.name == "Title" && h1.text_name, "a heading's text names it")
+	testing.expect_value(t, at(ui, tree, "h0").level, 2) // ARIA's default
+	testing.expect_value(t, at(ui, tree, "sub").role, sk.Role.Label)
+	hrow := at(ui, tree, "hrow")
+	testing.expect(t, hrow.role == .Heading && hrow.name == "Part two" && !hrow.text_name, "a heading that holds texts is named by what they show")
+	testing.expect_value(t, at(ui, tree, "main").role, sk.Role.Main)
+	saved, failed := at(ui, tree, "saved"), at(ui, tree, "failed")
+	testing.expect(t, saved.role == .Status && saved.live == .Polite && saved.name == "Saved", "a status is polite")
+	testing.expect(t, failed.role == .Alert && failed.live == .Assertive, "an alert is assertive")
+	testing.expect_value(t, at(ui, tree, "box").live, sk.Live.Polite)
+	testing.expect_value(t, at(ui, tree, "count").live, sk.Live.Off)
+
+	// After the fact.
+	sub, go := sk.find(ui, "sub"), sk.find(ui, "go")
+	sk.set_role(ui, sub, .Heading, 3)
+	sk.set_role(ui, go, .Heading) // a button stays one
+	sk.set_live(ui, sub, .Assertive)
+	sk.update(ui)
+	tree = sk.accessibility_tree(ui)
+	testing.expect(t, acc(tree, sub).role == .Heading && acc(tree, sub).level == 3 && acc(tree, sub).live == .Assertive, "set_role and set_live")
+	testing.expect_value(t, acc(tree, go).role, sk.Role.Button)
+	sk.set_role(ui, sub, .Window)
+	sk.set_live(ui, sub, .Off)
+	sk.update(ui)
+	tree = sk.accessibility_tree(ui)
+	testing.expect(t, acc(tree, sub).role == .Label && acc(tree, sub).level == 0 && acc(tree, sub).live == .Off, ".Window takes the kind's role back")
+
+	// A clickable box is a button, not a heading.
+	sk.mount(ui, sk.clickable(sk.row(id = "card", role = .Heading, children = {sk.text("Card")}), Act.Save))
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), sk.find(ui, "card")).role, sk.Role.Button)
+}
+
+// Invalid, required and busy are states an app sets on any node, with the
+// constructor or after.
+@(test)
+a11y_validation_states :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input("", id = "email", label = "Email", required = true, invalid = true),
+		sk.textarea(id = "notes", label = "Notes", required = true),
+		sk.dropdown({"a", "b"}, id = "kind", label = "Kind", invalid = true),
+		sk.col(id = "results", children = {sk.text("x")}),
+	}))
+	sk.update(ui)
+	email, notes, kind, results := sk.find(ui, "email"), sk.find(ui, "notes"), sk.find(ui, "kind"), sk.find(ui, "results")
+	states :: proc(ui: ^sk.UI, n: sk.Node) -> sk.A11y_States {return acc(sk.accessibility_tree(ui), n).states & {.Invalid, .Required, .Busy}}
+	testing.expect_value(t, states(ui, email), sk.A11y_States{.Invalid, .Required})
+	testing.expect_value(t, states(ui, notes), sk.A11y_States{.Required})
+	testing.expect_value(t, states(ui, kind), sk.A11y_States{.Invalid})
+	testing.expect_value(t, states(ui, results), sk.A11y_States{})
+
+	sk.set_invalid(ui, email, false)
+	sk.set_required(ui, notes, false)
+	sk.set_invalid(ui, notes, true)
+	sk.set_busy(ui, results, true)
+	sk.update(ui)
+	testing.expect_value(t, states(ui, email), sk.A11y_States{.Required})
+	testing.expect_value(t, states(ui, notes), sk.A11y_States{.Invalid})
+	testing.expect_value(t, states(ui, results), sk.A11y_States{.Busy})
+	sk.set_busy(ui, results, false)
+	sk.update(ui)
+	testing.expect_value(t, states(ui, results), sk.A11y_States{})
+}
+
+// An announcement is a frame for the backends to publish, and keeps its
+// order; with nobody taking them the queue keeps the newest.
+@(test)
+a11y_announcements_queue :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.text("x"))
+	sk.update(ui)
+	frame := ui.frame
+	sk.announce(ui, "Saved")
+	sk.announce(ui, "Disk full", .Assertive)
+	sk.announce(ui, "")
+	sk.update(ui)
+	testing.expect(t, ui.frame > frame, "an announcement makes a frame")
+	if testing.expect_value(t, len(ui.a11y_announcements), 2) {
+		testing.expect(t, ui.a11y_announcements[0].text == "Saved" && ui.a11y_announcements[0].live == .Polite, "polite by default")
+		testing.expect(t, ui.a11y_announcements[1].text == "Disk full" && ui.a11y_announcements[1].live == .Assertive, "assertive on request")
+	}
+	for k in 0 ..< 30 do sk.announce(ui, fmt.tprintf("n%d", k))
+	if testing.expect_value(t, len(ui.a11y_announcements), 16) {
+		testing.expect_value(t, ui.a11y_announcements[0].text, "n14")
+		testing.expect_value(t, ui.a11y_announcements[15].text, "n29")
+	}
 }

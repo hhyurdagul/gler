@@ -140,6 +140,8 @@ Node_Ext :: struct {
 	// Dropdowns, radio groups, tabs.
 	options:      []string,
 	selected:     i32,      // index of the current option
+	// What the app says about its accessibility (a11y.odin).
+	a11y:         A11y_Props,
 	// Fields (inputs, textareas).
 	placeholder:  string,
 	text_scroll:  [2]f32,   // logical px the text is scrolled by (inputs: x, textareas: y)
@@ -1014,6 +1016,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	if desc.kind != .List do ui.nodes[i].action = desc.action // a list's belongs to its rows
 	if desc.disabled do ui.nodes[i].flags += {.Disabled}
 	field_opts_init(ui, i, desc)
+	a11y_init(ui, i, desc)
 	if desc.checked && (has_indicator(desc.kind) || desc.kind == .Tab || desc.kind == .Tab_Panel) do ui.nodes[i].flags += {.Checked}
 	if desc.kind == .Image do ui.nodes[i].image = lookup_image(ui, desc.text)
 	if (desc.kind == .Dropdown || is_choice_group(desc.kind)) && len(desc.options) > 0 {

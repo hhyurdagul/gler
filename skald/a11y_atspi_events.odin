@@ -5,8 +5,10 @@ import "core:unicode/utf8"
 
 // Events
 
+// The events for what `changes` (a11y_diff of the published tree against
+// `cur`, whose node indices are `cur_at`) say.
 @(private)
-a11y_events :: proc(ui: ^UI, cur: []Accessible) {
+a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_Change) {
 	b := &ui.a11y_backend
 	prev := b.tree
 	gained := i32(-1) // the newly focused node: announced last, after the old one lost focus
@@ -14,7 +16,11 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 	// client's cache: sent only to a listener that asked for them (as
 	// at-spi2-core's bridge does; screen readers do not).
 	bounds := a11y_wanted(b, "Object", "BoundsChanged")
-	for ch in a11y_diff(prev, cur, b.at) {
+	// New objects enter the clients' caches before their parents' children
+	// events name them (clients that read the cache hold what they need;
+	// the others ask).
+	a11y_cache_added(ui, cur, changes)
+	for ch in changes {
 		a := &cur[ch.index]
 		path := a11y_path(a.node)
 		if .Added in ch.kinds {
@@ -30,9 +36,12 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 		}
 		if .Name in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-name", a.name)
 		if .Description in ch.kinds do a11y_event_str(b, path, "PropertyChange", "accessible-description", a.description)
+		// A label's text is its name: a change of it is an edit of its text
+		// (how a screen reader hears a live region change).
+		if .Name in ch.kinds && a.text_name && .Value not_in ch.kinds do a11y_text_events(b, p, a, path)
 		if .Value in ch.kinds {
 			switch {
-			case .Editable in a.states || a.role == .Combo_Box: // a combo box's text is its choice
+			case .Editable in a.states || a.role == .Combo_Box || a.text_name: // a combo box's text is its choice
 				a11y_text_events(b, p, a, path)
 			case a.role == .Slider:
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
@@ -65,6 +74,51 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible) {
 		a11y_event_int(b, path, ATSPI_EVENT, "StateChanged", "focused", 1)
 		a11y_event_int(b, path, "org.a11y.atspi.Event.Focus", "Focus", "", 0)
 	}
+	a11y_cache_removed(ui, cur, cur_at, changes)
+}
+
+// The cache's AddAccessible for every node `changes` say is new.
+@(private)
+a11y_cache_added :: proc(ui: ^UI, cur: []Accessible, changes: []A11y_Change) {
+	b := &ui.a11y_backend
+	// Where each is among its parent's children: counted as the tree goes
+	// (the children are in tree order), only when something was added.
+	index_in_parent: []i32
+	for ch in changes do if .Added in ch.kinds {
+		seen := make([]i32, len(cur), context.temp_allocator)
+		at := make([]i32, len(cur), context.temp_allocator)
+		for a, k in cur do if a.parent >= 0 {
+			at[k] = seen[a.parent]
+			seen[a.parent] += 1
+		}
+		index_in_parent = at
+		break
+	}
+	for ch in changes do if .Added in ch.kinds {
+		w, _ := dbus_begin(&b.bus, .Signal, {path = ATSPI_CACHE, interface = ATSPI_CACHE_IFACE, member = "AddAccessible", signature = "((so)(so)(so)iiassusau)"})
+		a11y_w_item(ui, &w, cur, ch.index, index_in_parent[ch.index])
+		dbus_end(&w)
+	}
+}
+
+// The cache's RemoveAccessible for every node of the published tree that is
+// not in `cur` any more (`cur_at`: where each of its nodes is).
+@(private)
+a11y_cache_removed :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_Change) {
+	b := &ui.a11y_backend
+	// A node that left shows as a Children change of its parent.
+	left := false
+	for ch in changes do if .Children in ch.kinds {
+		left = true
+		break
+	}
+	if !left do return
+	for a in b.tree {
+		if _, there := a11y_index_of(cur, cur_at, a.node); there do continue
+		w, _ := dbus_begin(&b.bus, .Signal, {path = ATSPI_CACHE, interface = ATSPI_CACHE_IFACE, member = "RemoveAccessible", signature = "(so)"})
+		a11y_w_ref(&w, b.bus.name, a11y_path(a.node))
+		dbus_end(&w)
+	}
 }
 
 // ChildrenChanged for the children `a` lost (by their old index) and gained.
@@ -90,11 +144,11 @@ a11y_children_events :: proc(b: ^A11y_Backend, prev, cur: []Accessible, p, a: ^A
 	}
 }
 
-// A field's edit as the text removed and inserted where they differ (in
+// A text's edit as the text removed and inserted where they differ (in
 // characters), then the caret and the selection.
 @(private)
 a11y_text_events :: proc(b: ^A11y_Backend, p, a: ^Accessible, path: string) {
-	old, now := p.value, a.value
+	old, now := a11y_text_of(p), a11y_text_of(a)
 	if old != now {
 		pre, suf := common_ends(old, now)
 		at := a11y_chars(old, pre)
@@ -115,6 +169,19 @@ a11y_text_events :: proc(b: ^A11y_Backend, p, a: ^Accessible, path: string) {
 	}
 	if (a.caret != a.anchor || p.caret != p.anchor) && (a.caret != p.caret || a.anchor != p.anchor) {
 		a11y_event_int(b, path, ATSPI_EVENT, "TextSelectionChanged", "", 0)
+	}
+}
+
+// Announcement events (what `announce` says) for the window.
+@(private)
+a11y_announce_events :: proc(ui: ^UI) {
+	b := &ui.a11y_backend
+	for a in a11y_take_announcements(ui) {
+		path := a11y_path(b.tree[0].node) if len(b.tree) > 0 else ATSPI_ROOT
+		// The politeness is detail1 (AtspiLive: polite 1, assertive 2).
+		w := a11y_event(b, path, ATSPI_EVENT, "Announcement", "", i32(a.live), 0, "s")
+		dbus_w_str(&w, a.text)
+		a11y_event_end(&w)
 	}
 }
 

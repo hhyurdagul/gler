@@ -34,15 +34,18 @@ main :: proc() {
 	sk.add_stylesheet(ui, "todo.css", STYLE)
 
 	app := App{ui = ui}
-	sk.mount(ui, sk.col(id = "root", children = {
-		sk.text("Todo", id = "title"),
+	// For assistive technology: the page's main part, a heading, and the
+	// count as a status that is read when it changes; an empty Enter marks
+	// the field invalid and says so at once (`announce`).
+	sk.mount(ui, sk.col(id = "root", role = .Main, children = {
+		sk.heading("Todo", 1, id = "title"),
 		sk.row(id = "new", children = {
-			sk.input(id = "entry", placeholder = "What needs doing?", label = "New todo", ref = &app.entry),
+			sk.input(id = "entry", placeholder = "What needs doing?", label = "New todo", required = true, ref = &app.entry),
 			sk.button("Add", Msg.Add, id = "add", disabled = true, ref = &app.add),
 		}),
 		sk.col(id = "items", ref = &app.items),
 		sk.row(id = "footer", children = {
-			sk.text("0 items", id = "count", ref = &app.count),
+			sk.text("0 items", id = "count", role = .Status, ref = &app.count),
 			sk.dropdown(FILTERS, id = "filter", label = "Show", ref = &app.filter),
 		}),
 	}))
@@ -58,6 +61,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 		#partial switch ev.kind {
 		case .Change:
 			if ev.node == app.entry {
+				sk.set_invalid(ui, app.entry, false)
 				sk.set_disabled(ui, app.add, strings.trim_space(sk.get_text(ui, app.entry)) == "")
 			} else if ev.node == app.filter {
 				apply_filter(app)
@@ -80,6 +84,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 		case .Key:
 			if f, ok := sk.focused(ui); ok && f == app.entry && sk.is_key(ev, .Escape) {
 				sk.set_text(ui, app.entry, "")
+				sk.set_invalid(ui, app.entry, false)
 				sk.set_disabled(ui, app.add, true)
 			}
 		case .Close, .Fill: // no dialogs or lists here
@@ -91,7 +96,11 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 
 add_item :: proc(app: ^App) {
 	text := strings.trim_space(sk.get_text(app.ui, app.entry))
-	if text == "" do return
+	if text == "" {
+		sk.set_invalid(app.ui, app.entry, true)
+		sk.announce(app.ui, "Type what needs doing first", .Assertive)
+		return
+	}
 	app.next_id += 1
 	// Names for assistive technology: the checkbox's is the item's text.
 	id := fmt.tprintf("item-%d", app.next_id)

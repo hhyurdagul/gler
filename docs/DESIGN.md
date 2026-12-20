@@ -370,7 +370,9 @@ been run.
   that report an action take the content first and the enum value second
   (`button(text, msg)`, `clickable(desc, msg)`). Whatever the node API sets
   on a node a constructor takes too: `label` names a button, link,
-  checkbox, toggle, col, row, dialog or list for assistive technology,
+  checkbox, toggle, col, row, dialog or list for assistive technology (`col`,
+  `row`, `text` and `para` also take `role` and `live`, inputs, textareas and
+  dropdowns `required` and `invalid`: Accessibility, below),
   `labelled_by` (an id) names a control by another node's text as
   `set_labelled_by` does, resolved once the whole Desc is built (so it may
   name a node built after it, in the same `mount`, or one already in the
@@ -2099,7 +2101,15 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   which are CSS px, to the canvas's CSS box), with its ARIA role (the window
   an `application`, labels `role=none` text, sliders an `<input
   type=range>`, whose value assistive technology can set), `aria-label`,
-  `aria-description` and state attributes. An open dropdown's popup is a
+  `aria-description` and state attributes (`aria-invalid`, `aria-required`,
+  `aria-busy`, `aria-level` on headings, `aria-live`; landmarks, alerts and
+  statuses are their ARIA roles). A text's own text is the content of its
+  element (labels, headings, statuses: a browser announces a live region's
+  changes). `announce` puts its message, as a new element, in one of two
+  live regions (`role=status`, `role=alert`) the page keeps beside the
+  mirror (`#skald-a11y-announcer`, outside it so that an inert subtree
+  cannot silence it), which clear after ten seconds; it travels in the
+  same batch (record 3). An open dropdown's popup is a
   `listbox` of `option`s: its combo box has `aria-controls` on it and
   `aria-activedescendant` on the option the keyboard is on, while focus
   stays on the combo box. It is transparent and lets the
@@ -2155,8 +2165,8 @@ text with generated runs; a field's placeholder as a fallback), a
 description (its tooltip), a value (a field's text, a combo box's choice, a
 slider's value and range), states (focusable, focused, disabled, checked,
 selected, expandable/expanded, modal, editable, multiline, inert,
-read-only; a password field has its own role and its mask for a value) and its
-visible bounds. Bounds are where the node paints and hits: its box through
+read-only, invalid, required, busy; a password field has its own role and its
+mask for a value) and its visible bounds. Bounds are where the node paints and hits: its box through
 its and its ancestors' CSS transforms, cut by its clip chain as hit testing
 cuts it (`layer_clip`). The items of a disabled radio group or tabs are
 disabled (they cannot be chosen). Inert: behind an open modal dialog
@@ -2175,6 +2185,26 @@ that is hidden or behind an open dialog takes none (`a11y_actions` is empty
 for it, and the three refuse); Activate
 on a clickable box reports that box's own action (not a click at its
 centre, which a control inside it could take).
+Structure and semantics an app gives its nodes (all of them in a Desc's
+constructors, with a `set_*` for each; nodes of another kind keep what their
+kind gives them): `set_role(ui, node, role, level)` makes a col, row, text
+or paragraph a `.Heading` (with a `level`, 2 when 0), a landmark
+(`.Navigation`, `.Main`, `.Banner`, `.Content_Info`, `.Complementary`,
+`.Region`, `.Search`, `.Form`: named by `label`) or an `.Alert` or `.Status`
+(live regions), and `.Window`, the zero value, takes the kind's role back:
+`heading(text, level)` is a text that is one, and `col`, `row`, `text` and
+`para` take `role =`. A text's own text names a heading; a col or row heading
+is named by what it shows. `set_live(ui, node, .Polite | .Assertive)` (a
+`live =` parameter) makes a node a live region whose changes (its text, or
+that of what is in it) assistive technology announces; an alert is
+assertive and a status polite without it. `announce(ui, message, live)` says
+something with no node to hold it (a toast that goes, a count of results, a
+finished upload): the backends take what was announced after the update
+that follows, and without assistive technology listening it goes nowhere
+(at most 16 wait for a backend that has not taken them).
+`set_invalid`, `set_required` and `set_busy` (`invalid =` and `required =`
+for inputs, textareas and dropdowns) are the states `aria-invalid`,
+`aria-required` and `aria-busy` give; they change nothing else.
 `a11y_set_text` cleans the text as typing does (`field_value`) and
 replaces only the part that differs from the field's text, so the caret
 stays where the edit was (or goes where the caller's editor has it, its
@@ -2202,8 +2232,31 @@ the application root, the window (a frame) as its only child, and one
 object per Accessible at `/org/a11y/atspi/accessible/INDEX_GEN` (its node
 handle), with Component, Action, Value, Text and EditableText as its role
 takes them (a combo box's Text is its choice; an open one's selected option
-is the highlighted one, which Up and Down move), and its LABELLED_BY /
-LABEL_FOR relations. Nodes behind an open dialog are neither enabled nor
+is the highlighted one, which Up and Down move; a label's, heading's or
+status's is its name), and its LABELLED_BY / LABEL_FOR relations. Headings
+are AT-SPI headings with the object attribute `level`; the landmarks are
+landmarks with the ARIA role in `xml-roles` (browsers' way), forms forms,
+alerts alerts, statuses status bars; a live region has `live` and, with
+what is in it, `container-live`; invalid and required are the states
+invalid-entry and required, busy busy. Text takes characters: the caret,
+the selection (one; `AddSelection`, `SetSelection` and `RemoveSelection` set
+and collapse it, the caret going to its end) and `SetCaretOffset` work in
+fields (a password field's offsets are its mask's) and in paragraphs the
+mouse could select (`user-select`; one selected in the window at a time),
+`GetOffsetAtPoint` finds a point in either, and `GetText` and the string,
+word, line and paragraph queries go by the unit asked for. EditableText's
+`CopyText`, `CutText` and `PasteText` use the clipboard (a password field's
+text never goes to it). `Component.ScrollTo` (to a corner, an edge, or the
+least that shows it) and `ScrollToPoint` scroll the containers around an
+object at once, not as `scroll-behavior` says. The cache at
+`/org/a11y/atspi/cache` lists every object (`GetItems`: reference,
+application, parent, index, child count, interfaces, name, role,
+description, states), and `AddAccessible` and `RemoveAccessible` keep
+clients' copies right: a node entering the tree is added (before its
+parent's ChildrenChanged names it), one leaving is removed (each of its
+descendants too). `announce` is the `Announcement` event (politeness in
+detail1: 1 polite, 2 assertive; the text the value); a change of a live
+region's text is the TextChanged events any label's change is. Nodes behind an open dialog are neither enabled nor
 sensitive. Requests are
 answered from the published tree, rebuilt when the UI frame or the focus
 moved; actions run `a11y_do` and friends, then update the UI, so the reply
@@ -2227,8 +2280,13 @@ caches, goes only when a listener registered for it (`Object:BoundsChanged`,
 do not. The tree is built in one walk that carries the transforms down
 (the clip chain reads its ancestors' from it) and its children share one
 slice; the published tree indexes its nodes by node index, which the diff
-reuses.
-Clients get an empty `Cache.GetItems` and ask for each object. While a
+reuses. A tree that differs from the published one in nothing (most
+frames: an animation, a blinking caret) is not copied again. Rebuilding it
+whole is about 55 ns a node (13 µs for 250 nodes, a screen of music's size)
+and nothing in the UI says which nodes' names, states or bounds a change
+reached (a name reads other nodes through `labelled_by`; focus, dialogs and
+popovers move states of nodes far from them), so it is rebuilt whole and
+diffed, not patched. While a
 window sleeps in SDL_WaitEvent the window's watcher waits on the bus socket
 too, beside the control socket's (one thread); a headless app polls the bus
 in `control_io`. The watcher only ever polls a descriptor that is open: it

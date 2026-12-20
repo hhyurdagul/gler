@@ -126,6 +126,11 @@ that leaves the bus is forgotten. A control whose label is a separate
 text node gets its name from it with `sk.set_labelled_by(ui, control,
 label)` (clients see the LABELLED_BY / LABEL_FOR relations too), or from
 `set_label` / a `label =` argument.
+Headings (`sk.heading`), landmarks (`role = .Navigation`, `.Main`, ...), live
+regions (`live =`, `sk.announce`) and the invalid and required states reach
+the bus as AT-SPI roles, object attributes (`level`, `xml-roles`,
+`container-live`), states and `Announcement` events; the same app on the web
+has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
 
 ## In the browser: `skald.run`
 

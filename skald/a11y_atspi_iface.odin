@@ -13,11 +13,28 @@ import "core:unicode/utf8"
 @(private)
 a11y_call :: proc(ui: ^UI, m: ^Dbus_Message) {
 	b := &ui.a11y_backend
-	// Clients ask for a cache of the whole tree first; the app keeps none
-	// (an empty one), so they ask for each object as they go.
-	if m.path == "/org/a11y/atspi/cache" && m.member == "GetItems" {
+	// Clients ask for a cache of the whole tree first.
+	if m.path == ATSPI_CACHE {
+		if m.member != "GetItems" {
+			a11y_error(b, m, "org.freedesktop.DBus.Error.UnknownMethod", fmt.tprintf("no method %s.%s(%s) on %s", m.interface, m.member, m.signature, m.path))
+			return
+		}
+		a11y_refresh(ui)
 		w := a11y_ret(b, m, "a((so)(so)(so)iiassusau)")
-		dbus_w_array_end(&w, dbus_w_array_begin(&w, 8))
+		mark := dbus_w_array_begin(&w, 8)
+		a11y_w_item(ui, &w, b.tree, -1, -1)
+		// Each node's place among its parent's children: counted as the
+		// tree goes, which lists them in order.
+		seen := make([]i32, len(b.tree), context.temp_allocator)
+		for a, k in b.tree {
+			at := i32(0)
+			if a.parent >= 0 {
+				at = seen[a.parent]
+				seen[a.parent] += 1
+			}
+			a11y_w_item(ui, &w, b.tree, i32(k), at)
+		}
+		dbus_w_array_end(&w, mark)
 		a11y_ret_end(&w, m)
 		return
 	}
@@ -61,22 +78,63 @@ a11y_path :: proc(node: Node) -> string {
 	return fmt.tprintf("%s%d_%d", ATSPI_PATH, node.index, node.gen)
 }
 
+// What node `a` of the tree takes besides the root's own (k < 0).
 @(private)
-a11y_ifaces :: proc(ui: ^UI, k: i32) -> bit_set[A11y_Iface] {
-	if k < 0 do return {.Accessible, .Application}
-	a := &ui.a11y_backend.tree[k]
+a11y_ifaces :: proc(ui: ^UI, a: ^Accessible) -> bit_set[A11y_Iface] {
 	out: bit_set[A11y_Iface] = {.Accessible, .Component}
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
 	if a.role == .Slider do out += {.Value}
-	if a.role == .Label || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
+	if a.text_name || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
 	if .Editable in a.states && .Read_Only not_in a.states do out += {.Editable_Text}
 	return out
+}
+
+// An object of the tree as the cache lists it (`tree[k]`, -1: the
+// application root): (its reference, the application's, its parent's, its
+// index in its parent, its child count, interfaces, name, role,
+// description, states).
+@(private)
+a11y_w_item :: proc(ui: ^UI, w: ^Dbus_Writer, tree: []Accessible, k: i32, index: i32) {
+	b := &ui.a11y_backend
+	dbus_w_struct(w)
+	a11y_w_obj_in(b, tree, w, k)
+	a11y_w_obj_in(b, tree, w, -1)
+	name, description := "", ""
+	role: u32 = ATSPI_APPLICATION_ROLE
+	ifaces: bit_set[A11y_Iface] = {.Accessible, .Application}
+	children: i32 = 1
+	states: u64
+	if k >= 0 {
+		a := &tree[k]
+		a11y_w_obj_in(b, tree, w, a.parent)
+		name, description, role = a.name, a.description, ATSPI_ROLES[a.role]
+		ifaces, children, states = a11y_ifaces(ui, a), i32(len(a.children)), transmute(u64)a11y_state_set(ui, a)
+	} else {
+		if b.desktop[0] != "" {
+			a11y_w_ref(w, b.desktop[0], b.desktop[1])
+		} else {
+			a11y_w_ref(w, "", ATSPI_NULL)
+		}
+		name = ui.config.title if ui.config.title != "" else program_name()
+	}
+	dbus_w_i32(w, index)
+	dbus_w_i32(w, children)
+	mark := dbus_w_array_begin(w, 4)
+	for f in ifaces do dbus_w_str(w, ATSPI_IFACES[f])
+	dbus_w_array_end(w, mark)
+	dbus_w_str(w, name)
+	dbus_w_u32(w, role)
+	dbus_w_str(w, description)
+	mark = dbus_w_array_begin(w, 4)
+	dbus_w_u32(w, u32(states))
+	dbus_w_u32(w, u32(states >> 32))
+	dbus_w_array_end(w, mark)
 }
 
 @(private)
 a11y_dispatch :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	b := &ui.a11y_backend
-	ifaces := a11y_ifaces(ui, k)
+	ifaces: bit_set[A11y_Iface] = {.Accessible, .Application} if k < 0 else a11y_ifaces(ui, &b.tree[k])
 	switch m.interface {
 	case "org.freedesktop.DBus.Properties":
 		return a11y_properties(ui, k, m, ifaces)
@@ -184,13 +242,30 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetAttributes":
 		w := a11y_ret(b, m, "a{ss}")
 		mark := dbus_w_array_begin(&w, 8)
-		dbus_w_struct(&w)
-		dbus_w_str(&w, "toolkit")
-		dbus_w_str(&w, "Skald")
-		if id := a11y_id(ui, k); id != "" {
-			dbus_w_struct(&w)
-			dbus_w_str(&w, "id")
-			dbus_w_str(&w, id)
+		attribute :: proc(w: ^Dbus_Writer, key, value: string) {
+			dbus_w_struct(w)
+			dbus_w_str(w, key)
+			dbus_w_str(w, value)
+		}
+		attribute(&w, "toolkit", "Skald")
+		if id := a11y_id(ui, k); id != "" do attribute(&w, "id", id)
+		if k >= 0 {
+			a := &b.tree[k]
+			if a.role == .Heading do attribute(&w, "level", fmt.tprintf("%d", a.level))
+			// A landmark is a landmark with its ARIA role in this attribute,
+			// as browsers give it.
+			if xml := ATSPI_XML_ROLES[a.role]; xml != "" && a.role != .Heading do attribute(&w, "xml-roles", xml)
+			if .Invalid in a.states do attribute(&w, "invalid", "true")
+			// Live regions: `live` on the region, `container-live` on it and
+			// what is in it (what a screen reader looks for in a changed
+			// object).
+			if a.live != .Off do attribute(&w, "live", ATSPI_LIVE_NAMES[a.live])
+			for p := k; p >= 0; p = b.tree[p].parent do if live := b.tree[p].live; live != .Off {
+				attribute(&w, "container-live", ATSPI_LIVE_NAMES[live])
+				attribute(&w, "container-atomic", "false")
+				attribute(&w, "container-relevant", "additions text")
+				break
+			}
 		}
 		dbus_w_array_end(&w, mark)
 		a11y_ret_end(&w, m)
@@ -201,7 +276,7 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "GetInterfaces":
 		w := a11y_ret(b, m, "as")
 		mark := dbus_w_array_begin(&w, 4)
-		for f in a11y_ifaces(ui, k) do dbus_w_str(&w, ATSPI_IFACES[f])
+		for f in ({.Accessible, .Application} if k < 0 else a11y_ifaces(ui, &b.tree[k])) do dbus_w_str(&w, ATSPI_IFACES[f])
 		dbus_w_array_end(&w, mark)
 		a11y_ret_end(&w, m)
 	case:
@@ -286,8 +361,26 @@ a11y_component :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		a11y_ret_end(&w, m)
 	case "GrabFocus":
 		a11y_ret_bool(b, m, a11y_act(ui, a.node, .Focus))
-	case "SetExtents", "SetPosition", "SetSize", "ScrollTo", "ScrollToPoint":
+	case "SetExtents", "SetPosition", "SetSize":
 		a11y_ret_bool(b, m, false)
+	case "ScrollTo", "ScrollToPoint":
+		// Where it goes: how (AtspiScrollType), or a point.
+		how: u32
+		point: Maybe([2]f32)
+		if m.member == "ScrollTo" {
+			if m.signature != "u" do return .Invalid_Args
+			how = dbus_r_u32(r)
+			if how > u32(max(A11y_Scroll)) do return .Invalid_Args
+		} else {
+			if m.signature != "uii" do return .Invalid_Args
+			shift := a11y_shift(ui, k, dbus_r_u32(r))
+			x, y := f32(dbus_r_i32(r)), f32(dbus_r_i32(r))
+			point = [2]f32{x - shift.x, y - shift.y}
+		}
+		if !r.ok do return .Invalid_Args
+		done := a11y_scroll(ui, a.node, A11y_Scroll(how), point)
+		if done do a11y_after(ui)
+		a11y_ret_bool(b, m, done)
 	case:
 		return .Unknown_Method
 	}
@@ -491,9 +584,41 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		dbus_w_i32(&w, i32(math.round(a.bounds.h)))
 		a11y_ret_end(&w, m)
 	case "GetOffsetAtPoint":
-		a11y_ret_i32(b, m, -1)
+		if m.signature != "iiu" do return .Invalid_Args
+		x, y := f32(dbus_r_i32(r)), f32(dbus_r_i32(r))
+		shift := a11y_shift(ui, k, dbus_r_u32(r))
+		if !r.ok do return .Invalid_Args
+		a11y_ret_i32(b, m, i32(a11y_offset_at(ui, a.node, text, {x - shift.x, y - shift.y})))
 	case "SetCaretOffset", "AddSelection", "RemoveSelection", "SetSelection":
-		a11y_ret_bool(b, m, false)
+		// One selection, which a caret is the empty one of; offsets are
+		// characters, the caret goes to the selection's end.
+		anchor, caret := -1, -1
+		selection := a.caret != a.anchor
+		switch m.member {
+		case "SetCaretOffset":
+			if m.signature != "i" do return .Invalid_Args
+			anchor = int(dbus_r_i32(r))
+			caret = anchor
+		case "AddSelection":
+			if m.signature != "ii" do return .Invalid_Args
+			anchor, caret = int(dbus_r_i32(r)), int(dbus_r_i32(r))
+			if selection || anchor == caret do anchor = -1
+		case "SetSelection":
+			if m.signature != "iii" do return .Invalid_Args
+			index := dbus_r_i32(r)
+			anchor, caret = int(dbus_r_i32(r)), int(dbus_r_i32(r))
+			if index != 0 do anchor = -1
+		case "RemoveSelection":
+			if m.signature != "i" do return .Invalid_Args
+			if dbus_r_i32(r) == 0 && selection {
+				anchor = int(a11y_chars(text, int(a.caret)))
+				caret = anchor
+			}
+		}
+		if !r.ok do return .Invalid_Args
+		done := anchor >= 0 && anchor <= int(count) && caret <= int(count) && a11y_select(ui, a.node, text, anchor, caret)
+		if done do a11y_after(ui)
+		a11y_ret_bool(b, m, done)
 	case:
 		return .Unknown_Method
 	}
@@ -572,6 +697,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	count := i32(utf8.rune_count_in_string(text))
 	next: string
 	caret := -1 // where the caret goes, in `next`
+	taken: string // what CutText took out
 	switch m.member {
 	case "SetTextContents":
 		if m.signature != "s" do return .Invalid_Args
@@ -594,14 +720,43 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		start = clamp(start, 0, end)
 		caret = rune_offset(text, int(start))
 		next = strings.concatenate({text[:caret], text[rune_offset(text, int(end)):]}, context.temp_allocator)
-	case "CopyText", "CutText", "PasteText":
-		a11y_ret_bool(b, m, false)
-		return .Done
+	case "CopyText", "CutText":
+		if m.signature != "ii" do return .Invalid_Args
+		start, end := dbus_r_i32(r), dbus_r_i32(r)
+		if !r.ok do return .Invalid_Args
+		end = clamp(end, 0, count)
+		start = clamp(start, 0, end)
+		taken = text[rune_offset(text, int(start)):rune_offset(text, int(end))]
+		if a.role == .Password_Text do taken = "" // its text never leaves it
+		if m.member == "CopyText" {
+			if taken != "" do clipboard_set(ui, taken)
+			w := a11y_ret(b, m, "")
+			a11y_ret_end(&w, m)
+			return .Done
+		}
+		if taken == "" {
+			a11y_ret_bool(b, m, false)
+			return .Done
+		}
+		caret = rune_offset(text, int(start))
+		next = strings.concatenate({text[:caret], text[rune_offset(text, int(end)):]}, context.temp_allocator)
+	case "PasteText":
+		if m.signature != "i" do return .Invalid_Args
+		at := clamp(dbus_r_i32(r), 0, count)
+		added := clipboard_get(ui)
+		if !r.ok || added == "" {
+			a11y_ret_bool(b, m, false)
+			return .Done
+		}
+		cut := rune_offset(text, int(at))
+		next = strings.concatenate({text[:cut], added, text[cut:]}, context.temp_allocator)
+		caret = cut + len(added)
 	case:
 		return .Unknown_Method
 	}
 	if !r.ok do return .Invalid_Args
 	done := a11y_set_text(ui, a.node, next, caret)
+	if done && taken != "" do clipboard_set(ui, taken)
 	if done do a11y_after(ui)
 	a11y_ret_bool(b, m, done)
 	return .Done
@@ -771,6 +926,9 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	if .Expandable in a.states do out += {.Expandable, .Expanded if .Expanded in a.states else .Collapsed}
 	if .Modal in a.states do out += {.Modal}
 	if .Editable in a.states do out += {.Editable if .Read_Only not_in a.states else .Read_Only, .Multi_Line if .Multiline in a.states else .Single_Line}
+	if .Invalid in a.states do out += {.Invalid_Entry}
+	if .Required in a.states do out += {.Required}
+	if .Busy in a.states do out += {.Busy}
 	if a.description != "" do out += {.Has_Tooltip}
 	#partial switch a.role {
 	case .Window:                               if a11y_active(ui) do out += {.Active}
@@ -819,12 +977,6 @@ a11y_window_pos :: proc(ui: ^UI) -> [2]f32 {
 @(private)
 a11y_inside :: proc(r: Rect, p: [2]f32) -> bool {
 	return p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h
-}
-
-// Characters in `s` before byte offset `at`.
-@(private)
-a11y_chars :: proc(s: string, at: int) -> i32 {
-	return i32(utf8.rune_count_in_string(s[:clamp(at, 0, len(s))]))
 }
 
 // Replies
@@ -891,7 +1043,13 @@ a11y_w_ref :: proc(w: ^Dbus_Writer, name, path: string) {
 // A reference to one of ours: tree index, -1 for the root.
 @(private)
 a11y_w_obj :: proc(b: ^A11y_Backend, w: ^Dbus_Writer, k: i32) {
-	a11y_w_ref(w, b.bus.name, ATSPI_ROOT if k < 0 else a11y_path(b.tree[k].node))
+	a11y_w_obj_in(b, b.tree, w, k)
+}
+
+// ...in `tree`, which need not be the published one.
+@(private)
+a11y_w_obj_in :: proc(b: ^A11y_Backend, tree: []Accessible, w: ^Dbus_Writer, k: i32) {
+	a11y_w_ref(w, b.bus.name, ATSPI_ROOT if k < 0 else a11y_path(tree[k].node))
 }
 
 @(private)

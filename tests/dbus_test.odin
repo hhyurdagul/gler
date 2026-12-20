@@ -237,6 +237,16 @@ fb_refs :: proc(body: []u8, allocator := context.temp_allocator) -> [][2]string 
 	return out[:]
 }
 
+// A signal the app sent, kept (on the heap) for the test to read.
+@(private = "file")
+Fb_Signal :: struct {
+	path:      string,
+	interface: string,
+	member:    string,
+	signature: string,
+	body:      []u8,
+}
+
 // What the app answered a call with; the strings and body are on the heap.
 @(private = "file")
 Fb_Reply :: struct {
@@ -290,6 +300,9 @@ Fake :: struct {
 	closed:   bool, // the app dropped the connection
 	answered: int,
 	removed:  [dynamic]i32, // the index of each ChildrenChanged "remove" event after `go`, in order
+	record:   bool,           // keep every signal the app sends after `go` in `seen`
+	seen:     [dynamic]Fb_Signal,
+	join:     Fb_Msg,         // fb_open's listener registration
 
 	inbuf:    [dynamic]u8,
 	taken:    int,
@@ -344,6 +357,10 @@ fb_recv :: proc(f: ^Fake, timeout_ms: int) -> (g: Fb_Got, st: Fb_Recv) {
 				if got.type == 4 && strings.has_prefix(got.interface, "org.a11y.atspi.Event.") && sync.atomic_load(&f.go) {
 					f.events += 1
 					if got.member == "BoundsChanged" do f.bounds += 1
+				}
+				if got.type == 4 && f.record && sync.atomic_load(&f.go) {
+					h := runtime.heap_allocator()
+					append(&f.seen, Fb_Signal{strings.clone(got.path, h), strings.clone(got.interface, h), strings.clone(got.member, h), strings.clone(got.signature, h), fb_clone(got.body, h)})
 				}
 				if got.type == 4 && got.member == "ChildrenChanged" && sync.atomic_load(&f.go) {
 					rd := Fb_Rd{b = got.body}
@@ -507,6 +524,15 @@ fb_finish :: proc(f: ^Fake) {
 	posix.unlink(strings.clone_to_cstring(f.path, context.temp_allocator))
 	for r in f.replies do fb_reply_free(r)
 	for r in f.rules do delete(r, runtime.heap_allocator())
+	h := runtime.heap_allocator()
+	for s in f.seen {
+		delete(s.path, h)
+		delete(s.interface, h)
+		delete(s.member, h)
+		delete(s.signature, h)
+		delete(s.body, h)
+	}
+	delete(f.seen)
 	delete(f.replies)
 	delete(f.rules)
 	delete(f.removed)
@@ -1308,5 +1334,779 @@ dbus_random_messages_do_not_crash :: proc(t: ^testing.T) {
 		delete(bad)
 		testing.expectf(t, finished && f.failure == "", "round %d: the scenario did not end (%s)", round, f.failure)
 		testing.expectf(t, alive, "round %d: the UI is not intact", round)
+	}
+}
+
+// --- sessions: a UI that changes, then calls, and what the app sent ---
+
+// Makes the calls of `f.script` after the UI changed (`go`), keeping the
+// replies; the signals the app sends meanwhile are kept in `f.seen`.
+@(private = "file")
+fb_scenario_session :: proc(f: ^Fake) {
+	for s in f.signals do fb_send_msg(f, s)
+	r, ok := fb_call(f, {path = FB_ROOT, interface = "org.a11y.atspi.Accessible", member = "GetChildren"})
+	fb_reply_free(r)
+	if !ok {
+		f.failure = "no reply"
+		return
+	}
+	sync.atomic_store(&f.stage, 1)
+	start := time.now()
+	for !sync.atomic_load(&f.go) {
+		if time.since(start) > 5 * time.Second {
+			f.failure = "the app did not change"
+			return
+		}
+		time.sleep(100 * time.Microsecond)
+	}
+	for m in f.script {
+		r, ok = fb_call(f, m)
+		if !ok {
+			f.failure = "no reply"
+			return
+		}
+		append(&f.replies, r)
+	}
+	// Answered after everything the script made: its events went out before.
+	r, ok = fb_call(f, {path = FB_ROOT, interface = "org.a11y.atspi.Accessible", member = "GetChildren"})
+	fb_reply_free(r)
+	if !ok do f.failure = "no reply"
+}
+
+// Starts a fake bus and a UI of `root` (with stylesheet `css`) on it, up to
+// the first stage; an event listener has registered (`listen`) or none.
+@(private = "file")
+fb_open :: proc(f: ^Fake, name: string, root: sk.Desc, css := "", listen := true) -> ^sk.UI {
+	if listen {
+		f.join = fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:"})
+		f.signals = ([^]Fb_Msg)(&f.join)[:1]
+	}
+	f.record = true
+	addr := fb_start(f, name, fb_scenario_session)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
+	if css != "" do sk.add_stylesheet(ui, "t.css", css)
+	sk.mount(ui, root)
+	sk.update(ui)
+	if !fb_pump(ui, f, 1) do f.failure = "the app did not come up"
+	return ui
+}
+
+// Lets the script play against the UI as it is now.
+@(private = "file")
+fb_run :: proc(t: ^testing.T, f: ^Fake, ui: ^sk.UI, script: []Fb_Msg) -> bool {
+	f.script = script
+	sync.atomic_store(&f.go, true)
+	ok := testing.expect(t, fb_pump(ui, f, FB_STAGE_DONE), "the scenario ended")
+	testing.expect_value(t, f.failure, "")
+	return ok && f.failure == "" && len(f.replies) == len(script)
+}
+
+@(private = "file")
+fb_close :: proc(f: ^Fake, ui: ^sk.UI) {
+	sk.destroy(ui)
+	fb_finish(f)
+	delete(f.join.body)
+}
+
+// A call's arguments: numbers (as i32 or u32), strings of the call.
+@(private = "file")
+fb_nums :: proc(vals: ..i32) -> []u8 {
+	b := fb_body()
+	for v in vals do fb_u32(&b, u32(v))
+	return b[:]
+}
+
+@(private = "file")
+fb_reply_bool :: proc(r: Fb_Reply) -> bool {
+	rd := Fb_Rd{b = r.body}
+	return r.type == 2 && r.signature == "b" && fb_r_u32(&rd) != 0
+}
+
+@(private = "file")
+fb_reply_i32 :: proc(r: Fb_Reply) -> i32 {
+	rd := Fb_Rd{b = r.body}
+	return i32(fb_r_u32(&rd))
+}
+
+// The entries of an a{ss} reply.
+@(private = "file")
+fb_attrs :: proc(r: Fb_Reply) -> map[string]string {
+	out := make(map[string]string, context.temp_allocator)
+	rd := Fb_Rd{b = r.body}
+	n := int(fb_r_u32(&rd))
+	fb_r_align(&rd, 8)
+	end := rd.pos + n
+	for rd.pos < end {
+		fb_r_align(&rd, 8)
+		key := fb_r_str(&rd)
+		out[key] = fb_r_str(&rd)
+	}
+	return out
+}
+
+// The two words of an au reply's states.
+@(private = "file")
+fb_reply_states :: proc(r: Fb_Reply) -> [2]u32 {
+	rd := Fb_Rd{b = r.body}
+	fb_r_u32(&rd)
+	return {fb_r_u32(&rd), fb_r_u32(&rd)}
+}
+
+// An object as the cache lists it.
+@(private = "file")
+Fb_Item :: struct {
+	path:     string,
+	parent:   string,
+	index:    i32,
+	children: i32,
+	ifaces:   []string,
+	name:     string,
+	role:     u32,
+	desc:     string,
+	states:   [2]u32,
+}
+
+// Reads one cache item (the struct at the reader).
+@(private = "file")
+fb_r_item :: proc(r: ^Fb_Rd) -> (item: Fb_Item) {
+	fb_r_align(r, 8)
+	ref :: proc(r: ^Fb_Rd) -> (name, path: string) {
+		fb_r_align(r, 8)
+		return fb_r_str(r), fb_r_str(r)
+	}
+	_, item.path = ref(r)
+	ref(r) // the application
+	_, item.parent = ref(r)
+	item.index = i32(fb_r_u32(r))
+	item.children = i32(fb_r_u32(r))
+	n := int(fb_r_u32(r))
+	end := r.pos + n
+	ifaces := make([dynamic]string, context.temp_allocator)
+	for r.pos < end do append(&ifaces, fb_r_str(r))
+	item.ifaces = ifaces[:]
+	item.name = fb_r_str(r)
+	item.role = fb_r_u32(r)
+	item.desc = fb_r_str(r)
+	fb_r_u32(r)
+	item.states = {fb_r_u32(r), fb_r_u32(r)}
+	return
+}
+
+@(private = "file")
+fb_items :: proc(r: Fb_Reply) -> []Fb_Item {
+	rd := Fb_Rd{b = r.body}
+	n := int(fb_r_u32(&rd))
+	fb_r_align(&rd, 8)
+	end := rd.pos + n
+	out := make([dynamic]Fb_Item, context.temp_allocator)
+	for rd.pos < end do append(&out, fb_r_item(&rd))
+	return out[:]
+}
+
+// An Object event's kind, its two details and its text (when the value is a
+// string).
+@(private = "file")
+fb_event :: proc(s: Fb_Signal) -> (kind: string, d1, d2: i32, text: string) {
+	rd := Fb_Rd{b = s.body}
+	kind = fb_r_str(&rd)
+	d1, d2 = i32(fb_r_u32(&rd)), i32(fb_r_u32(&rd))
+	sig := int(rd.b[rd.pos])
+	if sig == 1 && rd.b[rd.pos + 1] == 's' {
+		rd.pos += 3
+		text = fb_r_str(&rd)
+	}
+	return
+}
+
+@(private = "file")
+CACHE_PATH :: "/org/a11y/atspi/cache"
+
+// The cache holds every object: the application root, the window and each
+// node of the tree, with the parent, the index in it, the child count, the
+// interfaces, name, role, description and states a client would ask for one
+// by one.
+@(test)
+dbus_cache_lists_every_object :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "cache", sk.col(id = "form", children = {
+		sk.text("Hello", id = "hello"),
+		sk.button("Save", Msg.Inc, id = "save", tooltip = "Saves it"),
+		sk.input("x", id = "query", label = "Query", required = true),
+		sk.heading("Title", 2, id = "title"),
+	}))
+	defer fb_close(&f, ui)
+	if !fb_run(t, &f, ui, {{path = CACHE_PATH, interface = "org.a11y.atspi.Cache", member = "GetItems"}}) do return
+	r := f.replies[0]
+	testing.expect_value(t, r.signature, "a((so)(so)(so)iiassusau)")
+	items := fb_items(r)
+	tree := sk.accessibility_tree(ui)
+	if !testing.expect_value(t, len(items), len(tree) + 1) do return
+	root := items[0]
+	testing.expect(t, root.path == FB_ROOT && root.role == 75 && root.children == 1 && root.index == -1, "the application root first")
+	for a, k in tree {
+		it := items[k + 1]
+		testing.expect_value(t, it.path, fb_obj_path(a.node))
+		testing.expect_value(t, it.name, a.name)
+		testing.expect_value(t, it.desc, a.description)
+		testing.expect_value(t, it.children, i32(len(a.children)))
+		parent := FB_ROOT if a.parent < 0 else fb_obj_path(tree[a.parent].node)
+		testing.expectf(t, it.parent == parent, "%s's parent", a.name)
+		want_index := i32(0)
+		if a.parent >= 0 do for kid, j in tree[a.parent].children do if int(kid) == k do want_index = i32(j)
+		testing.expectf(t, it.index == want_index, "%s is child %d, the cache says %d", a.name, want_index, it.index)
+	}
+	byid :: proc(ui: ^sk.UI, items: []Fb_Item, id: string) -> Fb_Item {
+		for it in items do if it.path == fb_obj_path(sk.find(ui, id)) do return it
+		return {}
+	}
+	testing.expect_value(t, byid(ui, items, "hello").role, 29) // label
+	testing.expect_value(t, byid(ui, items, "save").role, 43) // push button
+	testing.expect_value(t, byid(ui, items, "save").desc, "Saves it")
+	testing.expect_value(t, byid(ui, items, "title").role, 83) // heading
+	query := byid(ui, items, "query")
+	testing.expect_value(t, query.role, 79) // entry
+	testing.expect_value(t, query.name, "Query")
+	testing.expect(t, query.states[1] & (1 << (33 - 32)) != 0, "required, in the second word")
+	has :: proc(ifaces: []string, name: string) -> bool {
+		for i in ifaces do if i == name do return true
+		return false
+	}
+	testing.expect(t, has(query.ifaces, "org.a11y.atspi.Text") && has(query.ifaces, "org.a11y.atspi.EditableText"), "a field's interfaces")
+	testing.expect(t, has(byid(ui, items, "save").ifaces, "org.a11y.atspi.Action") && !has(byid(ui, items, "hello").ifaces, "org.a11y.atspi.Action"), "actions only where there are some")
+}
+
+// Objects that enter the tree reach the clients' caches before their parent
+// names them, and those that leave (with everything under them) are removed
+// from them.
+@(test)
+dbus_cache_follows_the_tree :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "cacheevents", sk.col(id = "list", children = {
+		sk.text("a", id = "a"),
+		sk.col(id = "group", children = {sk.text("inner", id = "inner")}),
+		sk.text("c", id = "c"),
+	}))
+	defer fb_close(&f, ui)
+	gone := [?]string{fb_obj_path(sk.find(ui, "group")), fb_obj_path(sk.find(ui, "inner"))}
+	sk.remove(ui, sk.find(ui, "group"))
+	fresh := sk.add(ui, sk.find(ui, "list"), sk.col(id = "fresh", children = {sk.text("new text", id = "fresh_text")}))
+	fresh_text := sk.find(ui, "fresh_text")
+	sk.update(ui)
+	if !fb_run(t, &f, ui, nil) do return
+	added := make([dynamic]Fb_Item, context.temp_allocator)
+	removed := make([dynamic]string, context.temp_allocator)
+	add_at, child_at := -1, -1 // positions among the signals: the first AddAccessible, the ChildrenChanged that names `fresh`
+	for s, k in f.seen {
+		switch s.member {
+		case "AddAccessible":
+			rd := Fb_Rd{b = s.body}
+			append(&added, fb_r_item(&rd))
+			if add_at < 0 do add_at = k
+		case "RemoveAccessible":
+			rd := Fb_Rd{b = s.body}
+			fb_r_align(&rd, 8)
+			fb_r_str(&rd)
+			append(&removed, fb_r_str(&rd))
+		case "ChildrenChanged":
+			kind, _, _, _ := fb_event(s)
+			if kind == "add" && child_at < 0 do child_at = k
+		}
+	}
+	if testing.expect_value(t, len(added), 2) {
+		testing.expect(t, added[0].path == fb_obj_path(fresh) && added[0].parent == fb_obj_path(sk.find(ui, "list")) && added[0].children == 1, "the new group, with its parent and child count")
+		testing.expect(t, added[1].path == fb_obj_path(fresh_text) && added[1].parent == added[0].path && added[1].name == "new text" && added[1].index == 0, "and its text")
+		testing.expect_value(t, added[0].index, 2) // after a and c
+	}
+	testing.expect(t, add_at >= 0 && child_at > add_at, "added to the cache before the parent names it")
+	if testing.expect_value(t, len(removed), 2) {
+		for g in gone do testing.expectf(t, removed[0] == g || removed[1] == g, "%s removed", g)
+	}
+}
+
+// Setting a caret or a selection takes characters, in fields (password
+// fields count their mask's characters) and in paragraphs; there is one
+// selection, which a caret is the empty one of.
+@(test)
+dbus_text_selection_methods :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "selection", sk.col(children = {
+		sk.input("aé€b hello", id = "q", label = "Q"),
+		sk.input("secret", id = "pw", label = "PW", password = true),
+		sk.text("Hello paragraph", id = "para"),
+		sk.text("Other", id = "other"),
+		sk.text("Fixed", id = "fixed", class = "ns"),
+		sk.input("ro", id = "ro", label = "RO", read_only = true),
+		sk.textarea("one\ntwo", id = "notes", label = "Notes"),
+	}), ".ns { user-select: none }")
+	defer fb_close(&f, ui)
+	notes := fb_obj_path(sk.find(ui, "notes"))
+	q, pw, para, other, fixed, ro := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "pw")), fb_obj_path(sk.find(ui, "para")), fb_obj_path(sk.find(ui, "other")), fb_obj_path(sk.find(ui, "fixed")), fb_obj_path(sk.find(ui, "ro"))
+	TEXT :: "org.a11y.atspi.Text"
+	call :: proc(path, member, sig: string, args: ..i32) -> Fb_Msg {
+		return {path = path, interface = TEXT, member = member, signature = sig, body = fb_nums(..args)}
+	}
+	script := []Fb_Msg {
+		call(q, "SetCaretOffset", "i", 3),       // 0 -> true: after a, é and €
+		call(q, "SetSelection", "iii", 0, 1, 5), // 1 -> true
+		call(q, "AddSelection", "ii", 0, 2),     // 2 -> false: it has one
+		call(q, "GetNSelections", ""),           // 3 -> 1
+		call(q, "GetSelection", "i", 0),         // 4 -> 1, 5
+		call(q, "SetSelection", "iii", 1, 0, 2), // 5 -> false: there is no second
+		call(q, "RemoveSelection", "i", 0),      // 6 -> true: a caret at 5
+		call(q, "GetNSelections", ""),           // 7 -> 0
+		call(q, "AddSelection", "ii", 0, 99),    // 8 -> false: past the end
+		call(q, "SetCaretOffset", "i", -1),      // 9 -> false
+		call(q, "SetCaretOffset", "i", 99),      // 10 -> false
+		call(q, "AddSelection", "ii", 2, 4),     // 11 -> true: € and b
+		call(pw, "SetSelection", "iii", 0, 1, 4),    // 12 -> true: characters of the mask
+		call(para, "SetSelection", "iii", 0, 6, 15), // 13 -> true
+		call(para, "GetSelection", "i", 0),          // 14 -> 6, 15
+		call(fixed, "SetSelection", "iii", 0, 0, 3), // 15 -> false: user-select: none
+		call(ro, "SetSelection", "iii", 0, 0, 2),    // 16 -> true: a read-only field's text can be selected
+		call(other, "SetCaretOffset", "i", 2),       // 17 -> true, and it takes the paragraph's selection
+		call(notes, "SetSelection", "iii", 0, 2, 6), // 18 -> true: across the line break
+	}
+	if !fb_run(t, &f, ui, script) do return
+	want_bool := [19]bool{true, true, false, false, false, false, true, false, false, false, false, true, true, true, false, false, true, true, true}
+	for k in ([]int{0, 1, 2, 5, 6, 8, 9, 10, 11, 12, 13, 15, 16, 17, 18}) do testing.expectf(t, fb_reply_bool(f.replies[k]) == want_bool[k], "call %d answered %v", k, !want_bool[k])
+	testing.expect_value(t, fb_reply_i32(f.replies[3]), 1)
+	testing.expect_value(t, fb_reply_i32(f.replies[7]), 0)
+	for c in ([2][3]i32{{4, 1, 5}, {14, 6, 15}}) { // call, start, end
+		rd := Fb_Rd{b = f.replies[c[0]].body}
+		start, end := i32(fb_r_u32(&rd)), i32(fb_r_u32(&rd))
+		testing.expectf(t, start == c[1] && end == c[2], "call %d's selection is [%d, %d)", c[0], start, end)
+	}
+	caret, anchor := sk.selection(ui, sk.find(ui, "q"))
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{3, 7}) // bytes: a é | € b
+	caret, anchor = sk.selection(ui, sk.find(ui, "pw"))
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{1, 4}) // in the real text
+	caret, anchor = sk.selection(ui, sk.find(ui, "ro"))
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{0, 2})
+	caret, anchor = sk.selection(ui, sk.find(ui, "notes"))
+	testing.expect_value(t, [2]int{anchor, caret}, [2]int{2, 6}) // "e\ntw"
+	// The paragraph's selection moved to the other one, which holds a caret.
+	testing.expect_value(t, ui.selected, sk.find(ui, "other"))
+	testing.expect_value(t, ui.nodes[sk.find(ui, "other").index].caret, 2)
+	testing.expect_value(t, ui.nodes[sk.find(ui, "para").index].anchor, 0)
+}
+
+// A paragraph's selection shows in the tree as offsets in its text, and its
+// changes are the events a screen reader follows.
+@(test)
+dbus_paragraph_selection_is_in_the_tree :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "paraselect", sk.col(children = {sk.text("  Hello paragraph", id = "para")}))
+	defer fb_close(&f, ui)
+	para := sk.find(ui, "para")
+	script := []Fb_Msg{{path = fb_obj_path(para), interface = "org.a11y.atspi.Text", member = "SetSelection", signature = "iii", body = fb_nums(0, 0, 5)}}
+	if !fb_run(t, &f, ui, script) do return
+	testing.expect(t, fb_reply_bool(f.replies[0]), "a selection in a paragraph")
+	a: sk.Accessible
+	for x in sk.accessibility_tree(ui) do if x.node == para do a = x
+	// The name is the text trimmed ("Hello paragraph"): characters 0 to 5
+	// of it are "Hello".
+	testing.expect_value(t, a.name, "Hello paragraph")
+	testing.expect_value(t, [2]i32{a.anchor, a.caret}, [2]i32{0, 5})
+	caret_moved, selection_changed := false, false
+	for s in f.seen {
+		kind, d1, _, _ := fb_event(s)
+		if s.member == "TextCaretMoved" && s.path == fb_obj_path(para) {
+			caret_moved = d1 == 5
+		}
+		if s.member == "TextSelectionChanged" && s.path == fb_obj_path(para) do selection_changed = true
+		_ = kind
+	}
+	testing.expect(t, caret_moved, "the caret moved to 5")
+	testing.expect(t, selection_changed, "the selection changed")
+}
+
+// A point in a field or a paragraph is an offset in its text; a point
+// outside it is none.
+@(test)
+dbus_offset_at_point :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "offset", sk.col(children = {
+		sk.input("a€c", id = "q", label = "Q"),
+		sk.text("Hello", id = "para"),
+		sk.button("Go", Msg.Inc, id = "go"),
+	}), "#q { width: 300px }")
+	defer fb_close(&f, ui)
+	rq, rp := sk.rect(ui, sk.find(ui, "q")), sk.rect(ui, sk.find(ui, "para"))
+	point :: proc(path: string, x, y: f32) -> Fb_Msg {
+		return {path = path, interface = "org.a11y.atspi.Text", member = "GetOffsetAtPoint", signature = "iiu", body = fb_nums(i32(x), i32(y), 1)} // window coordinates
+	}
+	q, para := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "para"))
+	script := []Fb_Msg {
+		point(q, rq.x + 1, rq.y + rq.h / 2),           // 0: before the text
+		point(q, rq.x + rq.w - 2, rq.y + rq.h / 2),    // 1: past its end: after the last character
+		point(q, rq.x - 10, rq.y + rq.h / 2),          // 2: outside the field
+		point(para, rp.x, rp.y + rp.h / 2),            // 3: the start
+		point(para, rp.x + rp.w - 0.5, rp.y + rp.h / 2), // 4: its end
+		point(para, rp.x + rp.w + 20, rp.y + rp.h / 2), // 5: outside
+	}
+	if !fb_run(t, &f, ui, script) do return
+	got := [6]i32{}
+	for r, k in f.replies do got[k] = fb_reply_i32(r)
+	testing.expect_value(t, got, [6]i32{0, 3, -1, 0, 5, -1})
+}
+
+// The page of a scroller moves to bring an object into view (as little as
+// it can, or to an edge), or to put it where a point is, as far as the
+// scroller goes; nothing moves when it is already there.
+@(test)
+dbus_scroll_to :: proc(t: ^testing.T) {
+	css := "#box { width: 200px; height: 100px; overflow: auto; padding: 0; border: none } button { height: 30px; flex-shrink: 0; margin: 0; border: none }"
+	buttons := make([]sk.Desc, 12, context.temp_allocator)
+	for &b, k in buttons do b = sk.button(fmt.tprintf("b%d", k), Msg.Inc, id = fmt.tprintf("b%d", k))
+	f: Fake
+	ui := fb_open(&f, "scroll", sk.col(children = {sk.col(id = "box", children = buttons)}), css)
+	defer fb_close(&f, ui)
+	box := sk.find(ui, "box")
+	rb := sk.rect(ui, box)
+	b := proc(ui: ^sk.UI, k: int) -> string {return fb_obj_path(sk.find(ui, fmt.tprintf("b%d", k)))}
+	to :: proc(path: string, how: i32) -> Fb_Msg {
+		return {path = path, interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(how)}
+	}
+	to_point :: proc(path: string, x, y: f32) -> Fb_Msg {
+		return {path = path, interface = "org.a11y.atspi.Component", member = "ScrollToPoint", signature = "uii", body = fb_nums(1, i32(x), i32(y))}
+	}
+	ANYWHERE, TOP_LEFT, BOTTOM_RIGHT, TOP_EDGE :: 6, 0, 1, 2
+	// The buttons are 30px tall in a 100px box: b10 spans 300 to 330 of the
+	// content.
+	script := []Fb_Msg {
+		to(b(ui, 10), ANYWHERE),       // 0: scrolls until its bottom is the box's: 230
+		to(b(ui, 10), ANYWHERE),       // 1: in view already
+		to(b(ui, 4), TOP_LEFT),        // 2: its top at the box's top: 120
+		to(b(ui, 6), BOTTOM_RIGHT),    // 3: its bottom at the box's bottom: 180 + 30 - 100 = 110
+		to(b(ui, 3), TOP_EDGE),        // 4: 90
+		to_point(b(ui, 7), rb.x + 5, rb.y + 10), // 5: its top 10px below the box's top: 200
+	}
+	if !fb_run(t, &f, ui, script) do return
+	want_bool := [6]bool{true, false, true, true, true, true}
+	for r, k in f.replies do testing.expectf(t, fb_reply_bool(r) == want_bool[k], "call %d", k)
+	testing.expect_value(t, sk.scroll_offset(ui, box).y, 200)
+	r5 := sk.rect(ui, sk.find(ui, "b7"))
+	testing.expect_value(t, r5.y, rb.y + 10)
+}
+
+// Each way of ScrollTo, one at a time, against a fresh scroller.
+@(test)
+dbus_scroll_to_each_way :: proc(t: ^testing.T) {
+	css := "#box { width: 200px; height: 100px; overflow: auto; padding: 0; border: none } button { height: 30px; flex-shrink: 0; margin: 0; border: none }"
+	Case :: struct {
+		id:     string,
+		how:    i32,
+		offset: f32,
+	}
+	// b_k spans 30k to 30k + 30 of the content; the box shows 100 of its
+	// 360. Left and right edges leave the vertical offset alone.
+	cases := []Case {
+		{"b10", 6, 230}, // anywhere: the least that shows it
+		{"b4", 0, 120},  // top left
+		{"b6", 1, 110},  // bottom right: 210 - 100
+		{"b3", 2, 90},   // top edge
+		{"b9", 3, 200},  // bottom edge: 300 - 100
+		{"b4", 4, 0},    // left edge: no horizontal overflow, nothing moves
+		{"b2", 6, 0},    // visible at the top already
+	}
+	for c, k in cases {
+		buttons := make([]sk.Desc, 12, context.temp_allocator)
+		for &b, j in buttons do b = sk.button(fmt.tprintf("b%d", j), Msg.Inc, id = fmt.tprintf("b%d", j))
+		f: Fake
+		ui := fb_open(&f, fmt.tprintf("scroll%d", k), sk.col(children = {sk.col(id = "box", children = buttons)}), css)
+		script := []Fb_Msg{{path = fb_obj_path(sk.find(ui, c.id)), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(c.how)}}
+		if fb_run(t, &f, ui, script) do testing.expectf(t, sk.scroll_offset(ui, sk.find(ui, "box")).y == c.offset, "%s, way %d: %v", c.id, c.how, sk.scroll_offset(ui, sk.find(ui, "box")))
+		fb_close(&f, ui)
+	}
+	// A way that does not exist is an error for the caller.
+	f: Fake
+	ui := fb_open(&f, "scrollbad", sk.col(children = {sk.button("b", Msg.Inc, id = "b")}))
+	defer fb_close(&f, ui)
+	if fb_run(t, &f, ui, {{path = fb_obj_path(sk.find(ui, "b")), interface = "org.a11y.atspi.Component", member = "ScrollTo", signature = "u", body = fb_nums(9)}}) {
+		testing.expect(t, f.replies[0].type == 3 && f.replies[0].error_name == "org.freedesktop.DBus.Error.InvalidArgs", "an unknown way")
+	}
+}
+
+// CopyText, CutText and PasteText go through the clipboard (the UI's own,
+// without a window); a password field's text never goes to it.
+@(test)
+dbus_editable_text_uses_the_clipboard :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "clipboard", sk.col(children = {
+		sk.input("hello", id = "q", label = "Q"),
+		sk.input("secret", id = "pw", label = "PW", password = true),
+	}))
+	defer fb_close(&f, ui)
+	q, pw := fb_obj_path(sk.find(ui, "q")), fb_obj_path(sk.find(ui, "pw"))
+	EDIT :: "org.a11y.atspi.EditableText"
+	call :: proc(path, member, sig: string, args: ..i32) -> Fb_Msg {
+		return {path = path, interface = EDIT, member = member, signature = sig, body = fb_nums(..args)}
+	}
+	script := []Fb_Msg {
+		call(q, "CopyText", "ii", 0, 2),  // 0: "he" to the clipboard, nothing in the reply
+		call(q, "CutText", "ii", 0, 2),   // 1: true; "llo"
+		call(q, "PasteText", "i", 3),     // 2: true; "llohe"
+		call(pw, "CopyText", "ii", 0, 3), // 3: the clipboard keeps "he"
+		call(pw, "CutText", "ii", 0, 3),  // 4: false
+		call(q, "CutText", "ii", 2, 2),   // 5: an empty range cuts nothing: false
+	}
+	if !fb_run(t, &f, ui, script) do return
+	testing.expect_value(t, f.replies[0].signature, "")
+	testing.expect_value(t, f.replies[0].type, u8(2))
+	testing.expect(t, fb_reply_bool(f.replies[1]) && fb_reply_bool(f.replies[2]), "cut and paste")
+	testing.expect(t, !fb_reply_bool(f.replies[4]) && !fb_reply_bool(f.replies[5]), "a password field's text stays, so does nothing")
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "q")), "llohe")
+	testing.expect_value(t, sk.get_text(ui, sk.find(ui, "pw")), "secret")
+	testing.expect_value(t, ui.clipboard, "he")
+}
+
+// Roles, attributes and states a screen reader reads: a heading with its
+// level, a landmark with its ARIA role, live regions (the region and what is
+// in it), a field that is invalid and required.
+@(test)
+dbus_exposes_structure_and_validation :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "structure", sk.col(children = {
+		sk.heading("Title", 3, id = "title"),
+		sk.col(id = "nav", role = .Navigation, label = "Menu"),
+		sk.col(id = "box", live = .Assertive, children = {sk.text("count: 3", id = "count")}),
+		sk.text("Done", id = "alert", role = .Alert),
+		sk.input("", id = "email", label = "Email", required = true, invalid = true),
+		sk.text("plain", id = "plain"),
+		sk.col(id = "work", label = "Work"),
+	}))
+	defer fb_close(&f, ui)
+	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	ACC :: "org.a11y.atspi.Accessible"
+	script := []Fb_Msg {
+		{path = path(ui, "title"), interface = ACC, member = "GetAttributes"},   // 0
+		{path = path(ui, "title"), interface = ACC, member = "GetRole"},         // 1
+		{path = path(ui, "nav"), interface = ACC, member = "GetAttributes"},     // 2
+		{path = path(ui, "nav"), interface = ACC, member = "GetRole"},           // 3
+		{path = path(ui, "box"), interface = ACC, member = "GetAttributes"},     // 4
+		{path = path(ui, "count"), interface = ACC, member = "GetAttributes"},   // 5: inside the region
+		{path = path(ui, "alert"), interface = ACC, member = "GetAttributes"},   // 6: an alert is a live region
+		{path = path(ui, "email"), interface = ACC, member = "GetState"},        // 7
+		{path = path(ui, "email"), interface = ACC, member = "GetAttributes"},   // 8
+		{path = path(ui, "plain"), interface = ACC, member = "GetAttributes"},   // 9: neither
+		{path = path(ui, "alert"), interface = ACC, member = "GetRole"},         // 10
+	}
+	if !fb_run(t, &f, ui, script) do return
+	r := f.replies
+	title := fb_attrs(r[0])
+	testing.expect_value(t, title["level"], "3")
+	testing.expect_value(t, fb_reply_i32(r[1]), 83) // heading
+	nav := fb_attrs(r[2])
+	testing.expect_value(t, nav["xml-roles"], "navigation")
+	testing.expect_value(t, fb_reply_i32(r[3]), 110) // landmark
+	box, count := fb_attrs(r[4]), fb_attrs(r[5])
+	testing.expect_value(t, box["live"], "assertive")
+	testing.expect_value(t, box["container-live"], "assertive")
+	testing.expect_value(t, count["container-live"], "assertive")
+	testing.expect_value(t, count["live"], "")
+	alert := fb_attrs(r[6])
+	testing.expect(t, alert["live"] == "assertive" && alert["xml-roles"] == "alert", "an alert is assertive")
+	testing.expect_value(t, fb_reply_i32(r[10]), 2) // alert
+	state := fb_reply_states(r[7])
+	testing.expect(t, state[1] & (1 << (33 - 32)) != 0, "required")
+	testing.expect(t, state[1] & (1 << (36 - 32)) != 0, "invalid entry")
+	testing.expect_value(t, fb_attrs(r[8])["invalid"], "true")
+	plain := fb_attrs(r[9])
+	testing.expect(t, plain["live"] == "" && plain["container-live"] == "" && plain["level"] == "" && plain["xml-roles"] == "", "a plain text says none of it")
+}
+
+// Announcements go out as Announcement events with their politeness in
+// detail1 and the text as the value, in order, while someone listens; a
+// change of the text in a live region is a text change, as for any label.
+// Nobody listening: nothing is kept for later.
+@(test)
+dbus_announces :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "announce", sk.col(children = {sk.col(id = "box", live = .Polite, children = {sk.text("count: 3", id = "count")})}))
+	defer fb_close(&f, ui)
+	sk.announce(ui, "Saved")
+	sk.announce(ui, "Disk full", .Assertive)
+	sk.set_text(ui, sk.find(ui, "count"), "count: 4")
+	sk.update(ui)
+	if !fb_run(t, &f, ui, nil) do return
+	said := make([dynamic]string, context.temp_allocator)
+	text_events := make([dynamic]string, context.temp_allocator)
+	for s in f.seen {
+		kind, d1, _, text := fb_event(s)
+		switch s.member {
+		case "Announcement":
+			testing.expect_value(t, kind, "")
+			append(&said, fmt.tprintf("%d:%s", d1, text))
+		case "TextChanged":
+			if s.path == fb_obj_path(sk.find(ui, "count")) do append(&text_events, fmt.tprintf("%s:%s", kind, text))
+		}
+	}
+	if testing.expect_value(t, len(said), 2) {
+		testing.expect_value(t, said[0], "1:Saved")
+		testing.expect_value(t, said[1], "2:Disk full")
+	}
+	if testing.expect_value(t, len(text_events), 2) {
+		testing.expect_value(t, text_events[0], "delete:3")
+		testing.expect_value(t, text_events[1], "insert:4")
+	}
+	testing.expect_value(t, len(ui.a11y_announcements), 0)
+
+	// Without a listener the announcement is dropped, not queued.
+	g: Fake
+	quiet := fb_open(&g, "announce_quiet", sk.text("x"), listen = false)
+	defer fb_close(&g, quiet)
+	sk.announce(quiet, "Hello")
+	sk.update(quiet)
+	if !fb_run(t, &g, quiet, nil) do return
+	testing.expect_value(t, len(quiet.a11y_announcements), 0)
+	for s in g.seen do testing.expect(t, s.member != "Announcement", "nobody listens")
+}
+
+// Plays the cache's GetItems after each of the steps the test makes (one
+// per `f.step` it raises), keeping the replies.
+@(private = "file")
+fb_scenario_steps :: proc(f: ^Fake) {
+	for s in f.signals do fb_send_msg(f, s)
+	r, ok := fb_call(f, {path = FB_ROOT, interface = "org.a11y.atspi.Accessible", member = "GetChildren"})
+	fb_reply_free(r)
+	if !ok {
+		f.failure = "no reply"
+		return
+	}
+	sync.atomic_store(&f.stage, 1)
+	for step in 1 ..= f.burst {
+		start := time.now()
+		for sync.atomic_load(&f.answered) < step {
+			if time.since(start) > 5 * time.Second {
+				f.failure = "the app did not change"
+				return
+			}
+			time.sleep(100 * time.Microsecond)
+		}
+		r, ok = fb_call(f, {path = CACHE_PATH, interface = "org.a11y.atspi.Cache", member = "GetItems"})
+		if !ok {
+			f.failure = "no reply"
+			return
+		}
+		append(&f.replies, r)
+		// Where each object is, as a client would ask for it.
+		sync.atomic_store(&f.stage, 1 + step)
+	}
+}
+
+// The tree a client reads (the cache, which is what the backend published)
+// is the one a fresh build gives, whatever the UI went through: edits of
+// texts, labels, states, classes that resize, rows added and removed, the
+// scroll, the window, focus, a dialog. (The backend does not copy a tree
+// that the diff says is the same: this is what keeps that honest.)
+@(test)
+dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
+	STEPS :: 60
+	rows := make([]sk.Desc, 8, context.temp_allocator)
+	for &r, k in rows do r = sk.row(id = fmt.tprintf("row%d", k), class = "row", children = {sk.text(fmt.tprintf("item %d", k), id = fmt.tprintf("t%d", k)), sk.button("x", Msg.Inc, id = fmt.tprintf("b%d", k)), sk.col(class = "bar")})
+	f: Fake
+	f.burst = STEPS
+	f.join = fb_listener_signal(FB_REGISTRY, "EventListenerRegistered", {":1.77", "object:"})
+	f.signals = ([^]Fb_Msg)(&f.join)[:1]
+	addr := fb_start(&f, "random", fb_scenario_steps)
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, a11y_bus = addr})
+	defer fb_close(&f, ui)
+	sk.add_stylesheet(ui, "t.css", ".row { height: 30px } .wide { width: 350px } .tall { height: 70px } .bar { width: 20px; height: 10px } #list { height: 120px; overflow: auto } .gone { display: none } .hidden { visibility: hidden }")
+	sk.mount(ui, sk.col(id = "page", children = {
+		sk.heading("Title", 1, id = "title"),
+		sk.input("abc", id = "q", label = "Query"),
+		sk.checkbox("Agree", id = "agree"),
+		sk.slider(5, 0, 10, 1, id = "volume", label = "Volume"),
+		sk.dropdown({"a", "b", "c"}, id = "pick", label = "Pick"),
+		sk.col(id = "list", children = rows),
+		sk.text("status", id = "status", role = .Status),
+	}))
+	sk.mount(ui, sk.dialog(id = "dialog", children = {sk.text("sure?", id = "sure"), sk.button("OK", Msg.Inc, id = "ok")}))
+	sk.update(ui)
+	if !fb_pump(ui, &f, 1) {
+		testing.expect(t, false, "the app did not come up")
+		return
+	}
+	seed := u64(0x2545f4914f6cdd1d)
+	next :: proc(seed: ^u64, n: int) -> int {
+		seed^ ~= seed^ << 13
+		seed^ ~= seed^ >> 7
+		seed^ ~= seed^ << 17
+		return int(seed^ % u64(max(n, 1)))
+	}
+	snapshots := make([dynamic][]sk.Accessible, context.temp_allocator)
+	spare := 0
+	for step in 1 ..= STEPS {
+		for _ in 0 ..< 1 + next(&seed, 3) {
+			k := next(&seed, 8)
+			row, _ := sk.try_find(ui, fmt.tprintf("row%d", k))
+			text, _ := sk.try_find(ui, fmt.tprintf("t%d", k))
+			switch next(&seed, 18) {
+			case 0:  if text != {} do sk.set_text(ui, text, fmt.tprintf("changed %d", next(&seed, 100)))
+			case 1:  sk.set_text(ui, sk.find(ui, "q"), fmt.tprintf("query %d", next(&seed, 100)))
+			case 2:  if text != {} do sk.set_label(ui, text, fmt.tprintf("name %d", next(&seed, 5)) if next(&seed, 2) == 0 else "")
+			case 3:  sk.set_disabled(ui, sk.find(ui, "agree"), next(&seed, 2) == 0)
+			case 4:  _ = sk.a11y_do(ui, sk.find(ui, "agree"), .Activate)
+			case 5:  _ = sk.a11y_do(ui, sk.find(ui, "volume"), .Increment)
+			case 6:  if row != {} do sk.set_class(ui, row, "wide", next(&seed, 2) == 0)
+			case 7:  if row != {} do sk.set_class(ui, row, "tall", next(&seed, 2) == 0)
+			case 8:  if row != {} do sk.set_class(ui, row, "gone", next(&seed, 3) == 0)
+			case 9:  if row != {} do sk.set_class(ui, row, "hidden", next(&seed, 3) == 0)
+			case 10: if row != {} do sk.remove(ui, row)
+			case 11:
+				spare += 1
+				sk.add(ui, sk.find(ui, "list"), sk.row(id = fmt.tprintf("spare%d", spare), class = "row", children = {sk.text("spare"), sk.col(class = "bar")}))
+			case 12: _ = sk.scroll_to(ui, sk.find(ui, "list"), {0, f32(next(&seed, 200))})
+			case 13: sk.set_window_size(ui, {f32(300 + next(&seed, 200)), f32(200 + next(&seed, 200))})
+			case 14:
+				ids := [4]string{"q", "agree", "volume", "pick"}
+				_ = sk.focus(ui, sk.find(ui, ids[next(&seed, 4)]))
+			case 15:
+				if next(&seed, 2) == 0 {
+					sk.open_dialog(ui, sk.find(ui, "dialog"))
+				} else {
+					sk.close_dialog(ui, sk.find(ui, "dialog"))
+				}
+			case 16: sk.set_invalid(ui, sk.find(ui, "q"), next(&seed, 2) == 0)
+			case 17: sk.set_tooltip(ui, sk.find(ui, "title"), "tip" if next(&seed, 2) == 0 else "")
+			}
+		}
+		sk.update(ui)
+		// What a fresh build says now, kept (its strings are the nodes').
+		fresh := sk.accessibility_tree(ui)
+		copied := make([]sk.Accessible, len(fresh), context.temp_allocator)
+		for a, k in fresh {
+			copied[k] = a
+			copied[k].name = strings.clone(a.name, context.temp_allocator)
+			copied[k].description = strings.clone(a.description, context.temp_allocator)
+		}
+		append(&snapshots, copied)
+		sync.atomic_store(&f.answered, step)
+		if !fb_pump(ui, &f, 1 + step) {
+			testing.expectf(t, false, "step %d: no answer", step)
+			return
+		}
+	}
+	testing.expect_value(t, f.failure, "")
+	if !testing.expect_value(t, len(f.replies), STEPS) do return
+	for step in 0 ..< STEPS {
+		items, tree := fb_items(f.replies[step]), snapshots[step]
+		if !testing.expectf(t, len(items) == len(tree) + 1, "step %d: %d objects in the cache, %d in a fresh tree", step + 1, len(items), len(tree) + 1) do continue
+		seen := make([]i32, len(tree), context.temp_allocator)
+		for a, k in tree {
+			it := items[k + 1]
+			at := i32(0)
+			if a.parent >= 0 {
+				at = seen[a.parent]
+				seen[a.parent] += 1
+			}
+			parent := FB_ROOT if a.parent < 0 else fb_obj_path(tree[a.parent].node)
+			// Focused, checked, enabled (not disabled, not behind the dialog) and
+			// showing (its bounds hold something) as the bits say.
+			bit :: proc(it: Fb_Item, n: u32) -> bool {return it.states[n / 32] & (1 << (n % 32)) != 0}
+			bits := bit(it, 12) == (.Focused in a.states) && bit(it, 4) == (.Checked in a.states) && bit(it, 8) == (.Disabled not_in a.states && .Inert not_in a.states) && bit(it, 25) == (a.bounds.w > 0 && a.bounds.h > 0)
+			ok := bits && it.path == fb_obj_path(a.node) && it.name == a.name && it.desc == a.description && it.children == i32(len(a.children)) && it.parent == parent && it.index == at
+			testing.expectf(t, ok, "step %d, object %d: the cache has %v, a fresh tree %s %q %q with %d children", step + 1, k, it, fb_obj_path(a.node), a.name, a.description, len(a.children))
+		}
 	}
 }

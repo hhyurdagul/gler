@@ -45,6 +45,29 @@ Role :: enum u8 {
 	Menu_Item, // expandable when it opens a submenu
 	Separator,
 	Password_Text, // a password input (its value is its mask)
+	// Structure an app gives a col, row, text or paragraph (set_role; the
+	// zero value of a `role` parameter leaves the node's own).
+	Heading,       // a heading (its level: set_role's `level`)
+	Navigation,    // landmarks: the regions of a page a user jumps between
+	Main,
+	Banner,
+	Content_Info,
+	Complementary,
+	Region,        // a landmark that needs a name (label)
+	Search,
+	Form,
+	Alert,         // a live region that interrupts: assertive
+	Status,        // a live region that waits for a pause: polite
+}
+
+// What an app may give a node with `set_role` (and a `role` parameter).
+SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status}
+
+// How a change of a live region is announced to the user.
+Live :: enum u8 {
+	Off,       // not a live region
+	Polite,    // after what the user is doing
+	Assertive, // at once
 }
 
 ROLE_NAMES := [Role]string {
@@ -75,6 +98,17 @@ ROLE_NAMES := [Role]string {
 	.Menu_Item    = "menu item",
 	.Separator    = "separator",
 	.Password_Text = "password text",
+	.Heading       = "heading",
+	.Navigation    = "navigation",
+	.Main          = "main",
+	.Banner        = "banner",
+	.Content_Info  = "content info",
+	.Complementary = "complementary",
+	.Region        = "region",
+	.Search        = "search",
+	.Form          = "form",
+	.Alert         = "alert",
+	.Status        = "status",
 }
 
 A11y_State :: enum u8 {
@@ -90,6 +124,9 @@ A11y_State :: enum u8 {
 	Multiline,  // text areas
 	Inert,      // behind an open modal dialog: out of reach until it closes
 	Read_Only,  // a read-only text field (set_read_only)
+	Invalid,    // its value is not acceptable (set_invalid)
+	Required,   // it must be filled in or chosen (set_required)
+	Busy,       // its content is being updated (set_busy)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -109,6 +146,21 @@ Accessible :: struct {
 	caret:       i32,  // text fields: byte offsets in `value`
 	anchor:      i32,
 	labelled_by: Node, // the node that names it (set_labelled_by), {} for none
+	level:       u8,   // headings: 1 and up
+	live:        Live, // a live region (set_live; an alert or a status is one by its role)
+	text_name:   bool, // its name is its own text: what the Text interface of a label or heading reads
+}
+
+// What an app says about a node's accessibility beyond what its kind gives
+// (`Node_Ext.a11y`).
+@(private)
+A11y_Props :: struct {
+	role:     Role, // .Window: by kind
+	level:    u8,
+	live:     Live,
+	invalid:  bool,
+	required: bool,
+	busy:     bool,
 }
 
 // Sets `node`'s accessible name, which replaces the one its text gives ("":
@@ -141,6 +193,119 @@ set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_locatio
 	if ui.nodes[i].labelled_by == label do return
 	ui.nodes[i].labelled_by = label
 	ui.dirty += {.Paint} // the backends sync after the next update
+}
+
+// Gives `node` a structural role for assistive technology: a heading (of
+// `level` 1 and up; 2 when 0, as ARIA has it), a landmark (navigation, main,
+// banner, content info, complementary, region, search, form) or an alert or
+// status (live regions: `set_live`). It applies to a col, row, text or
+// paragraph (any other node keeps the role its kind gives it). A text's own
+// text names it as a heading; a col or row heading is named by what it shows.
+// `.Window` (no role of its own) takes the kind's role back. A landmark is
+// named by its `label`.
+set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_location) {
+	assert(role == .Window || role in SEMANTIC_ROLES, "skald: set_role takes a heading, a landmark, an alert or a status (or .Window for none)", loc)
+	i := index_of(ui, node, loc)
+	props := node_ext(ui, i).a11y
+	next := props
+	next.role = role
+	next.level = u8(clamp(level, 0, int(max(u8)))) if role == .Heading else 0
+	a11y_props_set(ui, i, next)
+}
+
+// Makes `node` a live region, or not (`.Off`): when its text, or that of a
+// node inside it, changes, assistive technology announces the change, at
+// once (`.Assertive`) or after what the user is doing (`.Polite`).
+// An alert is assertive and a status polite without it.
+set_live :: proc(ui: ^UI, node: Node, live: Live, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.live = live
+	a11y_props_set(ui, i, next)
+}
+
+// Says that the value of `node` is not acceptable (a field that failed its
+// validation), or that it is again (aria-invalid).
+set_invalid :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.invalid = on
+	a11y_props_set(ui, i, next)
+}
+
+// Says that `node` must be filled in or chosen before its form is done
+// (aria-required), or no longer.
+set_required :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.required = on
+	a11y_props_set(ui, i, next)
+}
+
+// Says that the content of `node` is being updated and will change again
+// (aria-busy: a screen reader waits for it to end before reading it).
+set_busy :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.busy = on
+	a11y_props_set(ui, i, next)
+}
+
+@(private)
+a11y_props_set :: proc(ui: ^UI, i: u32, props: A11y_Props) {
+	if node_ext(ui, i).a11y == props do return
+	make_ext(ui, i).a11y = props
+	ui.dirty += {.Paint} // the backends sync after the next update
+}
+
+// A new node's, from its Desc.
+@(private)
+a11y_init :: proc(ui: ^UI, i: u32, desc: Desc) {
+	assert(desc.role == .Window || desc.role in SEMANTIC_ROLES, "skald: a node's role is a heading, a landmark, an alert or a status")
+	props := A11y_Props{role = desc.role, live = desc.live, invalid = desc.invalid, required = desc.required}
+	if desc.role == .Heading do props.level = u8(clamp(desc.level, 0, int(max(u8))))
+	if props != {} do make_ext(ui, i).a11y = props
+}
+
+// What an announcement says and how urgently.
+@(private)
+A11y_Announcement :: struct {
+	text: string, // ui.allocator
+	live: Live,
+}
+
+// The most announcements kept for a backend that has not taken them.
+@(private)
+MAX_ANNOUNCEMENTS :: 16
+
+// Tells the user `message`, as a screen reader's own speech and not as a
+// change to the UI: a toast that shows for a second, a search's result
+// count, a finished upload. `.Polite` waits for what the user is doing,
+// `.Assertive` interrupts it (not `.Off`). Without assistive technology
+// listening it goes nowhere.
+announce :: proc(ui: ^UI, message: string, live := Live.Polite) {
+	assert(live != .Off, "skald: an announcement is polite or assertive")
+	if message == "" do return
+	if ui.a11y_announcements == nil do ui.a11y_announcements = make([dynamic]A11y_Announcement, ui.allocator)
+	// Past the limit the oldest go: nobody is taking them.
+	for len(ui.a11y_announcements) >= MAX_ANNOUNCEMENTS {
+		delete(ui.a11y_announcements[0].text, ui.allocator)
+		ordered_remove(&ui.a11y_announcements, 0)
+	}
+	append(&ui.a11y_announcements, A11y_Announcement{clone(message, ui.allocator), live})
+	ui.dirty += {.Paint} // the backends sync after the next update
+}
+
+// The announcements made since the last call, oldest first, in temp memory;
+// the queue is emptied.
+@(private)
+a11y_take_announcements :: proc(ui: ^UI) -> []A11y_Announcement {
+	if len(ui.a11y_announcements) == 0 do return nil
+	out := make([]A11y_Announcement, len(ui.a11y_announcements), context.temp_allocator)
+	for a, k in ui.a11y_announcements do out[k] = A11y_Announcement{clone(a.text, context.temp_allocator), a.live}
+	for a in ui.a11y_announcements do delete(a.text, ui.allocator)
+	clear(&ui.a11y_announcements)
+	return out
 }
 
 // The accessibility tree of the UI as of its last update: the window at
@@ -193,8 +358,17 @@ a11y_walk :: proc(ui: ^UI, i: u32, parent: i32, above: Affine, out: ^[dynamic]Ac
 	}
 }
 
+// Node `i`'s role: its kind's, or the structure the app gave a node that
+// is only a container or a text (set_role).
 @(private)
 a11y_role :: proc(ui: ^UI, i: u32) -> Role {
+	role := a11y_kind_role(ui, i)
+	if given := node_ext(ui, i).a11y.role; given != .Window && (role == .Group || role == .Label) do return given
+	return role
+}
+
+@(private)
+a11y_kind_role :: proc(ui: ^UI, i: u32) -> Role {
 	n := &ui.nodes[i]
 	if .List_Row in n.flags do return .List_Item
 	switch n.kind {
@@ -236,7 +410,8 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 @(private)
 a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Accessible {
 	n := &ui.nodes[i]
-	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), description = n.tooltip}
+	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), description = n.tooltip, text_name = n.kind == .Text}
+	props := node_ext(ui, i).a11y
 	switch {
 	case n.label != "":            a.name = n.label
 	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
@@ -246,6 +421,8 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	// The tab list is what assistive technology moves through: the tabs'
 	// label (`tabs(label = ...)`, set_label on the tabs) names it.
 	case n.kind == .Tab_List && n.parent != 0 && ui.nodes[n.parent].kind == .Tabs: a.name = ui.nodes[n.parent].label
+	// A heading that holds other nodes is named by what they show.
+	case a.role == .Heading && (n.kind == .Col || n.kind == .Row): a.name = a11y_shown_text(ui, i)
 	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
 	case:                          a.name = strings.trim_space(field_text(ui, i))
 	}
@@ -308,6 +485,24 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	// window chrome).
 	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do a.states += {.Inert}
 	if valid(ui, n.labelled_by) do a.labelled_by = n.labelled_by
+	if props.invalid do a.states += {.Invalid}
+	if props.required do a.states += {.Required}
+	if props.busy do a.states += {.Busy}
+	a.live = props.live
+	if a.live == .Off {
+		#partial switch a.role {
+		case .Alert:  a.live = .Assertive
+		case .Status: a.live = .Polite
+		}
+	}
+	if a.role == .Heading do a.level = props.level if props.level > 0 else 2
+	// A paragraph's selection (the one the mouse made, or assistive
+	// technology): offsets in its name, which is its text trimmed.
+	if n.kind == .Text && n.label == "" && !valid(ui, n.labelled_by) && i == live(ui, ui.selected) {
+		full := field_text(ui, i)
+		shift := gen_shift(ui, i) - (len(full) - len(strings.trim_left_space(full)))
+		a.caret, a.anchor = i32(clamp(int(n.caret) + shift, 0, len(a.name))), i32(clamp(int(n.anchor) + shift, 0, len(a.name)))
+	}
 	if i == ui.root {
 		a.bounds = Rect{0, 0, ui.size.x, ui.size.y}
 	} else {
@@ -506,6 +701,163 @@ a11y_set_text :: proc(ui: ^UI, node: Node, text: string, caret := -1, loc := #ca
 	return true
 }
 
+// Byte offset of the `n`th rune of `s` (-1 and out of range: the end).
+@(private)
+rune_offset :: proc(s: string, n: int) -> int {
+	if n < 0 do return len(s)
+	k := 0
+	for _, off in s {
+		if k == n do return off
+		k += 1
+	}
+	return len(s)
+}
+
+// Characters in `s` before byte offset `at`.
+@(private)
+a11y_chars :: proc(s: string, at: int) -> i32 {
+	return i32(utf8.rune_count_in_string(s[:clamp(at, 0, len(s))]))
+}
+
+// Where text offsets of a node of the tree (`a11y_text_of`: bytes of a
+// field's value, as published; of a label's name) are in the node's own
+// text, for selecting in it and asking where a point is. A password
+// field's text is its mask. A paragraph's name is its displayed text
+// trimmed, which its content (what the selection counts in) sits in
+// after the generated run before it.
+@(private)
+a11y_content_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
+	n := &ui.nodes[i]
+	switch {
+	case is_field(n.kind):
+		if field_opts(ui, i).password do return unmask_offset(ui, n.text, at)
+		return at
+	case n.kind == .Text:
+		full := field_text(ui, i)
+		return at + (len(full) - len(strings.trim_left_space(full))) - gen_shift(ui, i)
+	}
+	return at
+}
+
+// The inverse: where byte `at` of node `i`'s own text (`offset_at`'s
+// answer) is in the text the tree publishes.
+@(private)
+a11y_published_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
+	n := &ui.nodes[i]
+	switch {
+	case is_field(n.kind):
+		if field_opts(ui, i).password do return mask_offset(ui, n.text, at)
+		return at
+	case n.kind == .Text:
+		full := field_text(ui, i)
+		return at - (len(full) - len(strings.trim_left_space(full))) + gen_shift(ui, i)
+	}
+	return at
+}
+
+// Selects from character `anchor` to character `caret` of `text` (the text
+// the tree publishes for `node`; a caret alone when they are equal) in a
+// field or in a text the user could select (`user-select`), as the user
+// would with the mouse and keys: the app gets no event, the selection is
+// where a copy and the next keys take it from. A text has one selection in
+// the window, which this one replaces. False for what takes none.
+@(private)
+a11y_select :: proc(ui: ^UI, node: Node, text: string, anchor, caret: int, loc := #caller_location) -> bool {
+	i := index_of(ui, node, loc)
+	n := &ui.nodes[i]
+	if !a11y_operable(ui, i) || .Disabled in n.flags || anchor < 0 || caret < 0 do return false
+	count := utf8.rune_count_in_string(text)
+	a, c := rune_offset(text, min(anchor, count)), rune_offset(text, min(caret, count))
+	switch {
+	case is_field(n.kind):
+		set_selection(ui, node, a11y_content_offset(ui, i, a), a11y_content_offset(ui, i, c))
+	case selectable(ui, i):
+		content := content_text(ui, i)
+		from, to := rune_start(content, clamp(a11y_content_offset(ui, i, a), 0, len(content))), rune_start(content, clamp(a11y_content_offset(ui, i, c), 0, len(content)))
+		if live(ui, ui.selected) != i do clear_text_selection(ui)
+		ui.selected = node
+		n.anchor, n.caret = i32(from), i32(to)
+		ui.last_edit = .None
+		ui.dirty += {.Paint}
+	case:
+		return false
+	}
+	return true
+}
+
+// Where in node `i`'s text the window point `p` is, in characters of the
+// text the tree publishes (`text`); -1 for a point outside it, or a node
+// that shows no text it can place a point in.
+@(private)
+a11y_offset_at :: proc(ui: ^UI, node: Node, text: string, p: [2]f32) -> int {
+	i := index_of(ui, node)
+	n := &ui.nodes[i]
+	if !(is_field(n.kind) || n.kind == .Text) || !a11y_operable(ui, i) do return -1
+	r := n.rect
+	if p.x < r.x || p.y < r.y || p.x >= r.x + r.w || p.y >= r.y + r.h do return -1
+	at := a11y_published_offset(ui, i, offset_at(ui, i, p))
+	return int(a11y_chars(text, at))
+}
+
+// How `ScrollTo` of AT-SPI wants a node placed in what scrolls it
+// (AtspiScrollType, in its order).
+@(private)
+A11y_Scroll :: enum u8 {
+	Top_Left,
+	Bottom_Right,
+	Top_Edge,
+	Bottom_Edge,
+	Left_Edge,
+	Right_Edge,
+	Anywhere, // the least scrolling that shows it
+}
+
+// Scrolls the containers around `node`, innermost first, to bring it into
+// view as `how` says (aligning its edge with the container's, or the least
+// that shows it), or with `to` given to where its top left lands, as far as
+// their ranges let it (window px). It moves at once, not as `scroll-behavior`
+// says: whoever asks reads the node's bounds next. True when anything
+// scrolled.
+@(private)
+a11y_scroll :: proc(ui: ^UI, node: Node, how: A11y_Scroll, to: Maybe([2]f32) = nil, loc := #caller_location) -> bool {
+	i := index_of(ui, node, loc)
+	if !a11y_operable(ui, i) do return false
+	if how == .Anywhere && to == nil do return scroll_into_view(ui, i)
+	changed := false
+	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
+		if !clips(ui, a) do continue
+		update(ui)
+		if !valid(ui, node) do return changed
+		r := ui.nodes[i].rect
+		pb := padding_box(ui, a)
+		node_at := [2][2]f32{{r.x, r.x + r.w}, {r.y, r.y + r.h}} // [axis][start, end]
+		box := [2][2]f32{{pb.x, pb.x + pb.w}, {pb.y, pb.y + pb.h}}
+		sign := scroll_sign(ui, a)
+		target := ui.nodes[a].scroll
+		for axis in 0 ..< 2 {
+			// How far the node must move on screen along this axis.
+			move: f32
+			switch point, point_given := to.?; {
+			case point_given:
+				move = point[axis] - node_at[axis][0]
+			case how == .Top_Left || (how == .Top_Edge && axis == 1) || (how == .Left_Edge && axis == 0):
+				move = box[axis][0] - node_at[axis][0]
+			case how == .Bottom_Right || (how == .Bottom_Edge && axis == 1) || (how == .Right_Edge && axis == 0):
+				move = box[axis][1] - node_at[axis][1]
+			}
+			target[axis] = clamp(target[axis] - move * sign[axis], 0, ui.nodes[a].scroll_max[axis])
+		}
+		if target != ui.nodes[a].scroll {
+			cancel_smooth(ui, a)
+			ui.nodes[a].scroll = target
+			scroll_moved(ui, a)
+			changed = true
+		}
+	}
+	update(ui)
+	return changed
+}
+
 // How many bytes `a` and `b` share at their start and their end, cut to
 // character boundaries; the two do not overlap in either string.
 @(private)
@@ -529,6 +881,7 @@ A11y_Change_Kind :: enum u8 {
 	States,
 	Bounds,
 	Relations, // the node that names it
+	Attributes, // heading level, live region
 }
 
 @(private)
@@ -566,6 +919,7 @@ a11y_diff :: proc(prev, cur: []Accessible, prev_at: []i32 = nil, allocator := co
 			if a.states != b.states do kinds += {.States}
 			if a.bounds != b.bounds do kinds += {.Bounds}
 			if a.labelled_by != b.labelled_by do kinds += {.Relations}
+			if a.level != b.level || a.live != b.live do kinds += {.Attributes}
 		}
 		if kinds != {} do append(&out, A11y_Change{a.node, i32(k), kinds})
 	}
