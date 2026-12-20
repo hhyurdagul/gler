@@ -540,6 +540,10 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 	interpolates := INTERPOLATES
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
+	// Keyframe values compute as the element's own: container units find
+	// their containers from its parent up.
+	cq_begin(ui, ui.nodes[i].parent)
+	ui.units.cq_vertical = is_vertical(s.writing_mode)
 	for &tr in kf.tracks {
 		p, pts := tr.prop, tr.points
 		j := 0

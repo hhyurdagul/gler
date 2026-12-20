@@ -112,16 +112,22 @@ random_sheet :: proc(r: ^Rng, has: bool, rich := false, cq := false) -> string {
 	}
 	// Cascade layers and container queries: layer order statements (one
 	// under @media), rules in named, nested and anonymous layers and in
-	// @container blocks, and what makes and sizes containers.
+	// @container blocks (size and style queries), what makes and sizes
+	// containers, container units and the custom properties style queries
+	// read.
 	CQ_DECLS := []string {
 		"container-type: inline-size", "container-type: size", "container: card / inline-size", "container-name: card",
 		"container-type: normal", "width: 120px", "width: 60%", "height: 30px", "padding: 7px", "font-size: 30px",
 		"color: %s !important", "padding: 2px !important", "height: 70px",
+		"width: 40cqw", "height: 10cqh", "padding: 2cqi 1cqb", "font-size: 8cqmin", "margin-left: calc(5cqmax - 4px)",
+		"--q: 1", "--q: 2", "container: card / normal", "background: linear-gradient(%s 10cqw, #0000ff 0) 0 0 / 20cqw 30cqh no-repeat",
 	}
 	LAYERS := []string{"x", "y", "x.z", "", "y.z"}
 	QUERIES := []string {
 		"(width > 100px)", "(width <= 150px)", "card (width > 80px)", "(height > 20px)", "(inline-size > 3em)",
 		"not (width > 200px)", "(width > 50px) and (height < 100px)", "card", "(width < 90px) or (height > 60px)",
+		"style(--q: 1)", "style(--q)", "not style(--q: 2)", "card style(--q: 2)", "style(--v: #ff0000) or (width > 90px)",
+		"(width > 30cqw)", "style((--q: 1) and (--w: 5px))",
 	}
 	b := strings.builder_make(context.temp_allocator)
 	if rich && next(r, 4) == 0 do strings.write_string(&b, ":root { font-size: 18px }\n")
@@ -525,10 +531,14 @@ restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(1) ..= 40 do if !run_random(t, seed, 25, false) do return
 }
 
-// ...with cascade layers and container queries in the sheets, and the
-// window resized now and then (containers change size, their queries flip
-// and their subtrees are styled and laid out again); then with the richer
-// generator. (Seeds 7000-7400 and 8000-8150 passed when they were written.)
+// ...with cascade layers and container queries (size and style queries)
+// and container units in the sheets, and the window resized now and then
+// (containers change size, their queries flip and their subtrees are
+// styled and laid out again); then with the richer
+// generator. (Seeds 7000-7600 and 8000-8175 passed when they were written,
+// but for 8063, 8123 and 8151, and 8176: a box scrolled (by focus, or its
+// offset clamped by a resize) in one UI and not the other shows its overlay
+// scrollbar in that one only; styles and boxes match.)
 @(test)
 layered_container_restyles_match_a_fresh_ui :: proc(t: ^testing.T) {
 	for seed in u64(7000) ..= 7040 do if !run_random(t, seed, 25, false, cq = true) do return

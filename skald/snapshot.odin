@@ -400,7 +400,7 @@ explain_as :: proc(ui: ^UI, node: Node, as_json: bool, allocator: runtime.Alloca
 	cascade_node(ui, i, &parent_style if p != 0 else nil, env, &own_env, &track)
 
 	matches := make([dynamic]Match, context.temp_allocator)
-	collect_matches(ui, i, &matches)
+	collect_matches(ui, i, &matches, env)
 
 	rules := make([dynamic]^Match, context.temp_allocator)
 	last_rule: ^css.Selector
@@ -559,6 +559,7 @@ length_string :: proc(ui: ^UI, l: Length) -> string {
 	case .Vh:      return fmt.tprintf("%vvh", l.value)
 	case .Vmin:    return fmt.tprintf("%vvmin", l.value)
 	case .Vmax:    return fmt.tprintf("%vvmax", l.value)
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: return fmt.tprintf("%v%s", l.value, CQ_UNIT_NAMES[l.unit])
 	case .Calc:    return calc_string(ui, int(l.value))
 	}
 	return "?"

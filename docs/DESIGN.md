@@ -1355,7 +1355,20 @@ property: `docs/CSS.md`.
   own size there; a cycle through something else (a wrapping column, an
   aspect ratio) stops at the bound. A change of a node's `container-type`
   or `container-name` restyles its subtree. Sheets without `@container`
-  rules note nothing and pay nothing.
+  rules note nothing and pay nothing. Style queries (`style(--x: 1)`) read
+  the container's custom properties from the `Var_Env` chain the cascade
+  passes down (each environment knows its node; `container_vars`), so
+  `collect_matches` takes the parent's environment; a change of a node's
+  custom properties already restyles its subtree. Container units
+  (`cqw`...) resolve to px in `compute_style` (`cq_px`): `cascade_matches`
+  says where their containers are searched from (`cq_begin`), the cascade
+  measures them as for queries and notes that units read them
+  (`Container_Size.units`), and `container_sync` restyles a container's
+  subtree when its size changes along an axis it contains. Values kept
+  with their units until layout or paint (background and mask lists, grid
+  tracks, clip-path shapes, object-position) get a copy with their
+  container units resolved (`cq_bg_list` and kin), only in a UI whose
+  sheets hold some (`Container_Queries.units`).
 - Custom properties (`--x`) inherit and are read with `var(--x, fallback)`.
   An element substitutes the `var()` references of its own custom properties
   (`resolve_var`, `cascade.odin`) and children inherit the result. A

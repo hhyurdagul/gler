@@ -335,7 +335,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			case .Container:
 				if c not_in checked {
 					checked[c] = true
-					if err := container_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@container %s: %s", c.text, err, allocator = alloc)})
+					if err := container_check(ui, c); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@container %s: %s", c.text, err, allocator = alloc)})
 				}
 				append(&containers, c)
 			case .Supports:
@@ -386,7 +386,7 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 	}
 	// Conditions no rule kept are still read after layouts (container_sync):
 	// checked too, their errors unreported, as nothing they hold applies.
-	for c in parsed.conditions do if c.kind == .Container && c not_in checked do container_validate(c.root)
+	for c in parsed.conditions do if c.kind == .Container && c not_in checked do container_check(ui, c)
 	sheet.rules = slice.clone(rules[:], alloc)
 	sheet.keyframes = compile_keyframes(ui, &sheet, &errors, alloc)
 	sheet.errors = errors[:]
@@ -755,10 +755,12 @@ Var_Entry :: struct {
 	match:  ^Match, // the declaration (errors)
 }
 
-// The custom properties of one element: its own declarations, resolved
-// against the inherited ones (`parent`), which are already final.
+// The custom properties of one element (`node`; 0 for none above the
+// root): its own declarations, resolved against the inherited ones
+// (`parent`), which are already final.
 @(private)
 Var_Env :: struct {
+	node:   u32,
 	parent: ^Var_Env,
 	vars:   [dynamic]Var_Entry,
 	stack:  [dynamic]int, // the entries being resolved (cycle detection)
@@ -830,25 +832,26 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 // `element`), in cascade order. Only the selectors whose rightmost compound
 // the node can match are tested (`Style_Index`); a rule several of whose
 // selectors match counts once, with the most specific (the first of
-// those).
+// those). `vars` holds the custom properties `i`'s parent passes down
+// (`i`'s own for a pseudo-element): @container style() queries read them.
 @(private)
-collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, element := css.Pseudo_Element.None) {
+collect_matches :: proc(ui: ^UI, i: u32, out: ^[dynamic]Match, vars: ^Var_Env, element := css.Pseudo_Element.None) {
 	ri := &ui.style_index.rules[element]
 	hits := make([dynamic]^Indexed_Selector, context.temp_allocator)
 	pseudo := element != .None
-	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector, pseudo: bool) {
-		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo)) do append(hits, &e)
+	test :: proc(ui: ^UI, i: u32, bucket: []Indexed_Selector, hits: ^[dynamic]^Indexed_Selector, pseudo: bool, vars: ^Var_Env) {
+		for &e in bucket do if e.rule.active && match_selector(ui, i, e.sel.compounds, true) && (len(e.rule.containers) == 0 || container_rule_holds(ui, i, e.rule, pseudo, vars)) do append(hits, &e)
 	}
 	if id := ui.nodes[i].id; id != "" {
-		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits, pseudo)
+		if bucket, ok := ri.ids[id]; ok do test(ui, i, bucket[:], &hits, pseudo, vars)
 	}
 	classes := ui.nodes[i].classes
 	class_loop: for c, k in classes {
 		for d in classes[:k] do if d == c do continue class_loop
-		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits, pseudo)
+		if bucket, ok := ri.classes[c]; ok do test(ui, i, bucket[:], &hits, pseudo, vars)
 	}
-	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits, pseudo)
-	test(ui, i, ri.any[:], &hits, pseudo)
+	test(ui, i, ri.kinds[ui.nodes[i].kind][:], &hits, pseudo, vars)
+	test(ui, i, ri.any[:], &hits, pseudo, vars)
 	if len(hits) == 0 do return
 	sort_by(hits[:], proc(a, b: ^Indexed_Selector) -> bool { return a.seq < b.seq })
 	for k := 0; k < len(hits); {
@@ -888,7 +891,7 @@ pseudo_styles :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	defer n.marks = n.marks + {.Pseudo_Inherits} if inherits else n.marks - {.Pseudo_Inherits}
 	for e in can {
 		matches := make([dynamic]Match, context.temp_allocator)
-		collect_matches(ui, i, &matches, e)
+		collect_matches(ui, i, &matches, env, e)
 		if len(matches) == 0 do continue // no rule styles it on this node
 		pe_env: Var_Env
 		set: Prop_Set
@@ -975,15 +978,16 @@ pseudo_entry :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, add := false) -> ^P
 @(private)
 cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
 	matches := make([dynamic]Match, context.temp_allocator)
-	collect_matches(ui, i, &matches, element)
+	collect_matches(ui, i, &matches, parent_env, element)
 	return cascade_matches(ui, i, matches[:], parent_style, parent_env, env, track, element, set, inherits)
 }
 
-// Fills `env` with the custom properties `matches` declare, chained to
-// `parent_env`, their var() references substituted: one entry per name,
-// the last declared (it wins the cascade; the others never show).
+// Fills `env` with the custom properties `matches` declare on node `i`,
+// chained to `parent_env`, their var() references substituted: one entry
+// per name, the last declared (it wins the cascade; the others never show).
 @(private)
-custom_properties :: proc(ui: ^UI, matches: []Match, parent_env, env: ^Var_Env) {
+custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^Var_Env) {
+	env.node = i
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
 	env.stack = nil
@@ -1078,8 +1082,11 @@ custom_properties_hash :: proc(env: ^Var_Env) -> u64 {
 @(private)
 cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
 	ui.cascades += 1
-	custom_properties(ui, matches, parent_env, env)
+	custom_properties(ui, i, matches, parent_env, env)
 	defer var_parse_free_retired(ui)
+	// Container units find their containers from the parent up (from the
+	// node itself for its pseudo-elements).
+	cq_begin(ui, i if element != .None else ui.nodes[i].parent)
 
 	// The winning value of each property, in the compiled sheets or the
 	// var() parses (none of which change before compute_style returns).
@@ -1361,9 +1368,9 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 		// them, kept from the last walk past it while they stay.
 		if !node_vars_env(ui, i, parent_env, &own) {
 			matches := make([dynamic]Match, context.temp_allocator)
-			collect_matches(ui, i, &matches)
+			collect_matches(ui, i, &matches, parent_env)
 			ui.cascades += 1
-			custom_properties(ui, matches[:], parent_env, &own)
+			custom_properties(ui, i, matches[:], parent_env, &own)
 			node_vars_store(ui, i, &own)
 		}
 		env = &own

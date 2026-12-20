@@ -304,7 +304,8 @@ to 128 levels too.
   nearest query container (an ancestor with `container-type`, see
   Properties, whose `container-name` has `name` when one is given, and that
   is contained along the axes the query reads: an `inline-size` container
-  answers `width` but not `height` in horizontal text) satisfies the query.
+  answers `width` but not `height` in horizontal text; any ancestor for a
+  query of custom properties alone) satisfies the query.
   A `::before`, `::after` or other pseudo-element may take its own node as
   the container. With only a name, any container with that name (whatever
   its type) is enough; with no container to answer, the rules do not apply.
@@ -314,19 +315,40 @@ to 128 levels too.
   `orientation`, with `:` and `min-`/`max-`, or as ranges (`(400px <= width
   < 800px)`), measured on the container's content box. Lengths: `px`, `em`
   (the container's font size), `rem` (the root's), `vw`, `vh`, `vmin`,
-  `vmax`, `pt`, `cm`, `mm`, `in`. An unknown feature or an unreadable value
-  is reported and is neither true nor false, as in `@media`. Not supported
-  (reported): `style()` and `scroll-state()` queries, and container units
-  (`cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax`) anywhere.
+  `vmax`, the container units (of the size containers around the
+  container, not of the container itself: `(width > 50cqw)` holds when the
+  container is wider than half its own container), `pt`, `cm`, `mm`, `in`.
+  An unknown feature or an unreadable value is reported and is neither true
+  nor false, as in `@media`.
+  Style queries, `style(--name: value)`, test a custom property of the
+  container, and `style(--name)` whether it has a value; inside `style()`
+  they combine with `not`, `and`, `or` and parentheses
+  (`style((--a: 1) or (--b: 2))`), and `style()` combines with size features
+  in a query (`style(--theme: dark) and (width > 400px)`). Every element is
+  a container for style queries: a query that reads only custom properties
+  is answered by the nearest ancestor (the nearest with the name, if it
+  gives one: `container: card / normal` names one that is no size
+  container), one that also reads a size by the nearest size container.
+  The value computes on the container (its `var()` references are
+  substituted with the container's custom properties, `initial` is no
+  value, `inherit` and `unset` the container's parent's) and matches when
+  its tokens are the property's, whitespace around them left out; no value
+  matches no value (`--x: initial`, or a `var()` cycle). Skald compares
+  tokens where Chromium compares text: `1` and `1.0`, or `a b` and `a  b`,
+  match in Skald and not in Chromium. Not supported (reported): style
+  queries of other properties (`style(color: red)`: neither true nor false,
+  as in Chromium) and `scroll-state()` queries.
   Layout decides a container's size and its queries decide styles, so after
-  each layout Skald compares every container a query measured with its new
-  size, restyles the subtrees of those where some query reads otherwise and
-  lays out again, at most 8 times in one update; size containment
-  (`container-type`) keeps a container's own queries from changing its
-  size, so this settles in as many rounds as containers nest. A size that
-  still moves after that (a container whose queries change what sizes it
-  from outside, through a wrapping column or an aspect ratio) keeps the
-  styles of the last round until the next layout.
+  each layout Skald compares every container a query or a container unit
+  measured with its new size, restyles the subtrees of those where some
+  query reads otherwise or whose units read a size that changed, and lays
+  out again, at most 8 times in one update; size containment
+  (`container-type`) keeps a container's own queries and units from
+  changing its size, so this settles in as many rounds as containers nest.
+  A size that still moves after that (a container whose queries or units
+  change what sizes it from outside, through a wrapping column or an aspect
+  ratio) keeps the styles of the last round until the next layout. A
+  change of a container's custom properties restyles its whole subtree.
 
 Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 `@namespace`, `@counter-style`, `@starting-style`.
@@ -336,12 +358,23 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 - Lengths: `px`, `em` (relative to the node's font size; for `font-size`, the
   parent's), `rem` (the root's font size; the root's own `font-size` takes the initial 16px, its other properties its computed font size), `vw`, `vh`, `vmin`, `vmax` (1% of
   the window's width, height, smaller or larger side; a resize recomputes
-  them), `%` where noted, unitless `0`.
+  them), `cqw`, `cqh`, `cqi`, `cqb`, `cqmin`, `cqmax` (container units: 1%
+  of the content box of the nearest ancestor size container that contains
+  the axis, `container-type: size` both, `inline-size` its inline one;
+  `cqw` and `cqh` along x and y, `cqi` and `cqb` along the element's own
+  inline and block axes, `cqmin` and `cqmax` the smaller and the larger of
+  the two; a pseudo-element's own element counts; without such a container,
+  the window's along that axis; see `@container` for how they follow
+  layout), `%` where noted, unitless `0`. Container units resolve to px
+  when the style is computed, in every property that takes a length, in
+  backgrounds, masks, gradients, `clip-path`, `object-position` and grid
+  tracks too; an inherited value is the parent's px.
 - Math functions: `calc()`, `min()`, `max()` and `clamp()` (`clamp(MIN, VAL,
   MAX)`, where `MIN` or `MAX` may be `none`), nested and mixed, wherever a
   number, a length, a percentage, an angle or a time goes (also in
   `var()` values, which can hold a whole expression or part of one): `px`,
-  `em`, `rem`, `vw`, `vh`, `vmin`, `vmax` and `%` in one length (`height:
+  `em`, `rem`, `vw`, `vh`, `vmin`, `vmax`, the container units and `%` in
+  one length (`height:
   calc(100vh - 34px)`, `width: min(100%, 40em)`, `padding: clamp(8px, 2vw,
   24px)`), numbers, `deg`/`rad`/`grad`/`turn` and `s`/`ms`, and the constants
   `pi` and `e`. The types are checked as CSS Values 4 does and an invalid
@@ -352,7 +385,8 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   (`gap: calc(100% - 1px)` is invalid). What ends in one unit folds when the
   stylesheet is compiled (`calc(2 * (3px + 1px))` is `8px`, `calc(100% / 4)`
   is `25%`), so every property that takes the value takes the expression,
-  and `em`, `rem` and the viewport units resolve when styles are computed.
+  and `em`, `rem`, the viewport and the container units resolve when styles
+  are computed.
   An expression that still mixes a percentage with other units (`calc(100% -
   20px)`, `min(50%, 300px)`) resolves at layout against the percentage's
   basis, as the plain percentage would: in `width`, `height` and their
@@ -514,8 +548,8 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
 | `counter-reset` | `none` \| names, each with an optional integer (0) | Starts a new counter for the box, its descendants and later siblings (CSS 2.1 scoping; a reset on a sibling replaces the counter). Counters run in document order: a box, its `::before`, its children, its `::after`; `display: none` boxes take no part |
 | `counter-increment` | `none` \| names, each with an optional integer (1) | Adds to the innermost counter of that name (one starts at 0 when there is none). Applied after `counter-reset`, before `counter-set` |
 | `counter-set` | `none` \| names, each with an optional integer (0) | Sets the innermost counter of that name |
-| `container-type` | `normal` \| `size` \| `inline-size` | Makes the box a query container for `@container` rules (see At-rules), and size-contained along those axes (`size`: both; `inline-size`: its inline axis, the width in horizontal text): its content adds nothing to its size there, so without a `width`/`height` or a flex or grid size it is as big as its padding and border. Its block size still follows its content with `inline-size`. Style containment is not applied: counters and quotes inside it continue those outside. Not inherited |
-| `container-name` | `none` \| names | The names `@container name (...)` finds it by. Not inherited |
+| `container-type` | `normal` \| `size` \| `inline-size` | `size` and `inline-size` make the box a size container for `@container` size queries and container units (see At-rules); `normal` (every element) is a container for style queries only, found by name with a `container-name`. A size container is size-contained along those axes (`size`: both; `inline-size`: its inline axis, the width in horizontal text): its content adds nothing to its size there, so without a `width`/`height` or a flex or grid size it is as big as its padding and border. Its block size still follows its content with `inline-size`. Style containment is not applied: counters and quotes inside it continue those outside. Not inherited |
+| `container-name` | `none` \| names | The names `@container name (...)` finds it by (also with `container-type: normal`, for style queries and queries giving only a name). Not inherited |
 | `container` | `name [/ type]` \| `none [/ type]` | Shorthand for `container-name`, then `container-type` (`normal` when left out) |
 | `text-decoration` | lines, style, color and thickness, any order | Shorthand for the four below |
 | `text-decoration-line` | `none` \| `underline` `overline` `line-through`, combined | Not inherited, but propagated as in CSS: in-flow descendants draw their ancestors' decorations, each in its own color and style (up to 4), under their own; absolute and fixed boxes do not get them, and a field's value shows only the field's own. Underlines and overlines paint under the glyphs, line-through over them, from the trailing edge of hanging spaces. `blink` is rejected |
@@ -603,7 +637,7 @@ it when larger.
 
 `display: grid` on a container lays its children out on a grid (CSS Grid
 Level 1). Tracks: lengths (`em` of the grid container's font size, `rem` of
-the root's, viewport units of the window, also in `calc()`), `%` (of the content box; as `auto` while that is
+the root's, viewport units of the window, container units of the grid's containers, also in `calc()`), `%` (of the content box; as `auto` while that is
 indefinite), `fr`, `auto`, `min-content`, `max-content`, `minmax(min,
 max)`, `fit-content(limit)`, `repeat(n, ...)` and one `repeat(auto-fill |
 auto-fit, ...)` of fixed sizes (as many as fit the definite size, else the
@@ -932,7 +966,7 @@ Keyframes without a 0% or 100% use the property's underlying value there;
 the last keyframe at the same offset wins per property, and the last
 `@keyframes` with a name wins; when the last one with a name goes (its
 sheet is removed or reloaded without it), the animations naming it end, and
-start over if it comes back. `rem` and viewport units in keyframes resolve as in rules. Properties that transition interpolate the
+start over if it comes back. `rem`, viewport and container units in keyframes resolve as in rules. Properties that transition interpolate the
 same way (transform lists included); the others flip half way between two
 keyframes. Later animations in the list override earlier ones; animated
 values are inherited and lay out like any other (an animated width

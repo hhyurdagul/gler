@@ -428,7 +428,7 @@ media_eval :: proc(c: ^css.Cond, env: ^Media_Env) -> bool {
 @(private)
 media_truth :: proc(c: ^css.Cond, env: ^Media_Env) -> Truth {
 	switch c.kind {
-	case .Never, .Supports_Decl, .Supports_Selector:
+	case .Never, .Supports_Decl, .Supports_Selector, .Style_Feature:
 		return .False
 	case .Unknown:
 		return .Unknown
@@ -513,7 +513,7 @@ supports_eval :: proc(ui: ^UI, c: ^css.Cond) -> bool {
 		return false
 	case .Not:
 		return !supports_eval(ui, c.children[0])
-	case .Never, .Unknown, .Media_Type, .Feature:
+	case .Never, .Unknown, .Media_Type, .Feature, .Style_Feature:
 	}
 	return false
 }

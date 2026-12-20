@@ -664,6 +664,8 @@ Parser :: struct {
 	nest:       []Selector,          // the parent rule's selectors while parsing a nested one (`&`)
 	amp_seen:   bool,                // `&` came up in the selector being parsed, directly or inside :is() and the like
 	depth:      int,                 // selector / condition nesting being parsed now (MAX_NESTING_DEPTH)
+	container:  bool,                // parsing an @container query: style() is a style query
+	style_query: bool,               // parsing inside style(): parentheses hold declarations
 }
 
 // `s` lowercased: `s` itself when it has no capitals, otherwise a copy on

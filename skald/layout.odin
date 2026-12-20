@@ -470,7 +470,7 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 		if ref >= 0 do return clamp_length(l.value * ref / 100), true
 	case .Calc:
 		if ref >= 0 do return calc_px(ui, l, ref), true
-	case .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: // relative units are px after styling
+	case .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // relative units are px after styling
 	}
 	return 0, false
 }
@@ -679,7 +679,7 @@ laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	case .Auto:
 	case .Percent, .Calc:
 		return .Height_Definite in ui.nodes[p].bits
-	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax:
+	case .Px, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
 		return true
 	}
 	if !is_container(ui.nodes[p].kind) || ui.nodes[p].kind == .List do return false

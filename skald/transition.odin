@@ -743,7 +743,7 @@ set_gap :: proc(ui: ^UI, s: ^Style, k: int, v: [4]f32, nn: f32, unit: Length_Uni
 	switch l.unit {
 	case .Percent: s.gap[k] = -l.value
 	case .Calc:    s.gap[k], s.edge_calc[8 + k] = 0, u32(l.value)
-	case .Px, .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax: s.gap[k] = l.value
+	case .Px, .Auto, .Em, .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: s.gap[k] = l.value
 	}
 }
 

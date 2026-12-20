@@ -389,6 +389,7 @@ node_vars_store :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 node_vars_env :: proc(ui: ^UI, i: u32, parent: ^Var_Env, env: ^Var_Env) -> bool {
 	e, found := ui.style_index.node_vars[i]
 	if !found || e.gen != ui.nodes[i].gen || e.hash != ui.nodes[i].vars_hash do return false
+	env.node = i
 	env.parent = parent
 	env.vars = make([dynamic]Var_Entry, len(e.vars), context.temp_allocator)
 	copy(env.vars[:], e.vars)

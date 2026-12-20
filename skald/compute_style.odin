@@ -24,17 +24,26 @@ initial_style :: proc(kind: Kind) -> Style {
 	}
 }
 
-// What `rem` and viewport units resolve against while styles are computed.
+// What `rem`, viewport and container units resolve against while styles
+// are computed.
 @(private)
 Unit_Base :: struct {
 	root_font:     f32,    // rem: the root's font size (the initial 16px for its own font-size)
 	viewport:      [2]f32, // vw, vh: the window
 	used_viewport: bool,   // some value used vw/vh/vmin/vmax: a resize restyles
+	// Container units (cq_px, container.odin) of the element being computed:
+	// the first node that can be their container (its parent; its own node
+	// for a pseudo-element), whether its writing mode is vertical (cqi,
+	// cqb), and the sizes found along x and y, once asked.
+	cq_from:       u32,
+	cq_vertical:   bool,
+	cq_found:      [2]bool,
+	cq_size:       [2]f32,
 }
 
-// `l` with rem and viewport units turned into px; em and % stay. A calc()
-// expression resolves whole (`fs` is its em): to px, or to a computed one
-// that still depends on a percentage.
+// `l` with rem, viewport and container units turned into px; em and %
+// stay. A calc() expression resolves whole (`fs` is its em): to px, or to a
+// computed one that still depends on a percentage.
 @(private)
 resolve_units :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 	u := &ui.units
@@ -43,6 +52,8 @@ resolve_units :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 		return calc_compute(ui, l, fs)
 	case .Rem:
 		return {em_px(l.value, u.root_font), .Px}
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
+		return {cq_px(ui, l.value, l.unit), .Px}
 	case .Vw, .Vh, .Vmin, .Vmax:
 		u.used_viewport = true
 		v := u.viewport
@@ -71,6 +82,9 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 	if parent != nil do for p in INHERITED do copy_prop(ui, &s, parent, p)
 	initial := initial_style(kind)
 	if has_logical(specified) do map_logical(ui, &s, specified, order, parent, &initial)
+	// Container units read the writing mode (cqi, cqb): it goes first.
+	if v := specified[.Writing_Mode]; v != nil do apply_specified(ui, &s, .Writing_Mode, v, parent, &initial)
+	ui.units.cq_vertical = is_vertical(s.writing_mode)
 
 	// font-size first (em units depend on it), then color (currentcolor depends on it).
 	if v := specified[.Font_Size]; v != nil do apply_specified(ui, &s, .Font_Size, v, parent, &initial)
@@ -257,7 +271,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Aspect_Ratio:
 		r := v.(f32)
 		s.aspect_ratio, s.aspect_auto = abs(r), r < 0
-	case .Object_Position:            s.object_position = intern_position(ui, ([2]Bg_Offset)(v.(^Object_Position)^))
+	case .Object_Position:            s.object_position = intern_position(ui, cq_position(ui, ([2]Bg_Offset)(v.(^Object_Position)^), fs))
 	case .Pointer_Events:             s.pointer_events = Pointer_Events(v.(Keyword))
 	case .Isolation:                  s.isolate = v.(Keyword) == 1
 	case .Mix_Blend_Mode:             s.blend = raster.Blend_Mode(v.(Keyword))
@@ -268,18 +282,18 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		ref := intern_filters(ui, filters_px(specs, fs, s.color))
 		if prop == .Filter do s.filter = ref
 		else do s.backdrop_filter = ref
-	case .Clip_Path:                  s.clip_path = v.(Clip_Ref)
-	case .Mask_Image:                 s.mask_image = v.(Bg_Ref)
+	case .Clip_Path:                  s.clip_path = cq_clip_shape(ui, v.(Clip_Ref), fs)
+	case .Mask_Image:                 s.mask_image = cq_bg_list(ui, v.(Bg_Ref), fs)
 	case .Mask_Mode:                  s.mask_mode = v.(Bg_Ref)
 	case .Mask_Repeat:                s.mask_repeat = v.(Bg_Ref)
-	case .Mask_Position:              s.mask_position = v.(Bg_Ref)
-	case .Mask_Size:                  s.mask_size = v.(Bg_Ref)
+	case .Mask_Position:              s.mask_position = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Mask_Size:                  s.mask_size = cq_bg_list(ui, v.(Bg_Ref), fs)
 	case .Mask_Origin:                s.mask_origin = v.(Bg_Ref)
 	case .Mask_Clip:                  s.mask_clip = v.(Bg_Ref)
 	case .Mask_Composite:             s.mask_composite = v.(Bg_Ref)
 	case .Resize:                     s.resize = Resize(v.(Keyword))
 	case .Scroll_Behavior:            s.scroll_behavior = Scroll_Behavior(v.(Keyword))
-	case .Border_Image_Source:        s.border_image = v.(Bg_Ref)
+	case .Border_Image_Source:        s.border_image = cq_bg_list(ui, v.(Bg_Ref), fs)
 	case .Border_Image_Slice, .Border_Image_Width, .Border_Image_Outset:
 		b := style_border_image(ui, s)^
 		sides := v.(^Border_Image_Sides)^
@@ -293,10 +307,10 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Border_Image_Repeat:
 		k := u8(v.(Keyword))
 		s.border_image_repeat = {Image_Repeat(k & 15), Image_Repeat(k >> 4)}
-	case .Grid_Template_Columns:      s.grid_template[0] = v.(Grid_Ref)
-	case .Grid_Template_Rows:         s.grid_template[1] = v.(Grid_Ref)
-	case .Grid_Auto_Columns:          s.grid_auto[0] = v.(Grid_Ref)
-	case .Grid_Auto_Rows:             s.grid_auto[1] = v.(Grid_Ref)
+	case .Grid_Template_Columns:      s.grid_template[0] = cq_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Template_Rows:         s.grid_template[1] = cq_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Auto_Columns:          s.grid_auto[0] = cq_grid_list(ui, v.(Grid_Ref), fs)
+	case .Grid_Auto_Rows:             s.grid_auto[1] = cq_grid_list(ui, v.(Grid_Ref), fs)
 	case .Grid_Template_Areas:        s.grid_areas = v.(Grid_Ref)
 	case .Grid_Auto_Flow:             s.grid_flow = transmute(Grid_Flows)u8(v.(Keyword))
 	case .Grid_Column_Start:          s.grid_lines[0][0] = v.(Grid_Line)
@@ -358,9 +372,9 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 	case .Animation_Direction:        s.animation_direction = v.(Anim_Ref)
 	case .Animation_Fill_Mode:        s.animation_fill = v.(Anim_Ref)
 	case .Animation_Play_State:       s.animation_state = v.(Anim_Ref)
-	case .Background_Image:           s.bg_image = v.(Bg_Ref)
-	case .Background_Size:            s.bg_size = v.(Bg_Ref)
-	case .Background_Position:        s.bg_position = v.(Bg_Ref)
+	case .Background_Image:           s.bg_image = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Background_Size:            s.bg_size = cq_bg_list(ui, v.(Bg_Ref), fs)
+	case .Background_Position:        s.bg_position = cq_bg_list(ui, v.(Bg_Ref), fs)
 	case .Background_Repeat:          s.bg_repeat = v.(Bg_Ref)
 	case .Background_Origin:          s.bg_origin = v.(Bg_Ref)
 	case .Background_Clip:            s.bg_clip = v.(Bg_Ref)
@@ -478,7 +492,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 		case .Percent: s.font_size = l.value * parent_fs / 100
 		case .Auto:    s.font_size = parent_fs
 		case .Calc:    s.font_size = calc_px(ui, l, parent_fs)
-		case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
+		case .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // resolved to px by compute_style
 		}
 		s.font_size = min(s.font_size, MAX_FONT_SIZE)
 	case .Line_Height:
@@ -494,7 +508,7 @@ apply_value :: proc(ui: ^UI, s: ^Style, prop: Prop, v: Value, parent, initial: ^
 			case .Percent: s.line_height = {clamp_length(x.value * fs / 100), .Px}
 			case .Auto:    s.line_height = {}
 			case .Calc:    s.line_height = {calc_px(ui, x, fs), .Px}
-			case .Rem, .Vw, .Vh, .Vmin, .Vmax: // resolved to px by compute_style
+			case .Rem, .Vw, .Vh, .Vmin, .Vmax, .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax: // resolved to px by compute_style
 			}
 		case Color, Global, Anim_Ref, ^Shadow_Specs, ^Transform_List, Length_Pair, Bg_Ref, Cursor_Value, Grid_Ref, Grid_Line, ^Object_Position, ^Border_Image_Sides, ^Filter_Specs, Clip_Ref, Feature_Ref, Variation_Ref, Content_Ref, Counter_Ref, Quotes_Ref, Container_Name_Ref, ^Deferred_Color:
 		}

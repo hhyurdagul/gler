@@ -49,6 +49,7 @@ Cond_Kind :: enum u8 {
 	Feature,           // name, then n comparisons of the feature with values
 	Supports_Decl,     // (name: values[0])
 	Supports_Selector, // selector(...)
+	Style_Feature,     // @container style(name[: values[0]]): n = 0 without a value; name as written
 	And,
 	Or,
 	Not,
@@ -68,7 +69,7 @@ Cond :: struct {
 	name:      string,     // lowercase; for features without the min-/max- prefix
 	n:         u8,         // comparisons (0: boolean context, `(hover)`)
 	cmps:      [2]Cmp,     // feature `cmp` value
-	values:    [2][]Token, // without whitespace
+	values:    [2][]Token, // without whitespace (a style feature's: trimmed)
 	prefixed:  bool,       // written min-/max-
 	range:     bool,       // written with < > =
 	selectors: []Selector, // selector()
@@ -87,14 +88,15 @@ Condition :: struct {
 	root:      ^Cond,  // @media: Or of its queries; @container: nil when it gives only a name
 	name:      string, // @container: the container name it asks for ("": the nearest container)
 	holds:     bool,   // @media, @supports: whether it holds now (set by Skald)
+	sized:     bool,   // @container: the query reads a size, not only custom properties: it needs a size container (set by Skald)
 	text:      string,
 	line, col: i32,
 	errors:    [2]int, // the errors the block's contents gave: [from, to) in Stylesheet.errors
 }
 
 // `@container` prelude: `[name] [query]`, at least one of them. The query
-// is a condition of size features in parentheses, with `not`, `and`, `or`
-// (Skald checks the features).
+// is a condition of size features in parentheses and style() queries,
+// with `not`, `and`, `or` (Skald checks the features).
 @(private)
 parse_container :: proc(p: ^Parser, toks: []Token, at: Token) -> (name: string, root: ^Cond, ok: bool) {
 	if len(toks) == 0 {
@@ -112,8 +114,56 @@ parse_container :: proc(p: ^Parser, toks: []Token, at: Token) -> (name: string, 
 		rest = trim_ws(toks[1:])
 	}
 	if len(rest) == 0 do return name, nil, true
+	p.container = true
 	root, ok = parse_condition(p, rest, true)
+	p.container = false
 	return
+}
+
+// The inside of a container query's style(): `not (q)`, `(q) and (q) ...`,
+// `(q) or (q) ...`, or one declaration, `--name: value` or `--name` alone,
+// where each `(q)` is a declaration or such a query again.
+@(private)
+parse_style_query :: proc(p: ^Parser, inner: []Token, at: Token) -> (^Cond, bool) {
+	toks := trim_ws(inner)
+	if len(toks) == 0 {
+		error_at(p, at, "empty style() query")
+		return nil, false
+	}
+	if toks[0].kind != .Open_Paren && toks[0].kind != .Function && !(toks[0].kind == .Ident && ascii_lower(toks[0].text) == "not" && len(toks) > 1) do return parse_style_feature(p, toks)
+	if p.depth >= MAX_NESTING_DEPTH {
+		error_at(p, at, "conditions are nested too deeply (at most %d levels)", MAX_NESTING_DEPTH)
+		return nil, false
+	}
+	was := p.style_query
+	p.style_query = true
+	p.depth += 1
+	cond, ok := parse_condition(p, toks, true)
+	p.depth -= 1
+	p.style_query = was
+	return cond, ok
+}
+
+// `name: value` or `name` in a style() query.
+@(private)
+parse_style_feature :: proc(p: ^Parser, toks: []Token) -> (^Cond, bool) {
+	t := toks[0]
+	if t.kind != .Ident {
+		error_at(p, t, "expected a property name in style(), got %s", token_string(t))
+		return nil, false
+	}
+	c := new(Cond)
+	c^ = Cond{kind = .Style_Feature, name = t.text, line = t.line, col = t.col}
+	k := 1
+	for k < len(toks) && toks[k].kind == .Whitespace do k += 1
+	if k == len(toks) do return c, true
+	if toks[k].kind != .Colon {
+		error_at(p, toks[k], "expected ':' after '%s' in style(), got %s", t.text, token_string(toks[k]))
+		return nil, false
+	}
+	c.n = 1
+	c.values[0] = slice.clone(trim_ws(toks[k + 1:])) // the token stream goes (release_tokens)
+	return c, true
 }
 
 // `@media` prelude: a comma-separated list of queries.
@@ -321,6 +371,7 @@ parse_in_parens :: proc(p: ^Parser, raw: []Token, media: bool, after_not: bool) 
 			c^ = Cond{kind = .Supports_Selector, selectors = sels, line = t.line, col = t.col}
 			return c, true
 		}
+		if p.container && !p.style_query && name == "style" do return parse_style_query(p, inner, t)
 		// font-tech(), font-format() and unknown functions: never true.
 		c := new(Cond)
 		c^ = Cond{kind = .Never, name = name, line = t.line, col = t.col}
@@ -346,6 +397,7 @@ parse_in_parens :: proc(p: ^Parser, raw: []Token, media: bool, after_not: bool) 
 		return cond, ok
 	}
 	if !media do return parse_supports_decl(p, inner)
+	if p.style_query do return parse_style_feature(p, inner)
 	return parse_feature(p, inner)
 }
 

@@ -917,7 +917,11 @@ parse_length :: proc(c: Component, name: string, allow: Length_Allows) -> (Lengt
 		case "vmin": l = {clamp_length(f32(t.num)), .Vmin}
 		case "vmax": l = {clamp_length(f32(t.num)), .Vmax}
 		case CALC_UNIT: return calc_length(parsing_ui(), t, name, allow)
-		case:        return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax or %%)", t.unit, name)
+		case:
+			u, ok := cq_unit(t.unit)
+			if !ok do return {}, fmt.tprintf("unsupported unit '%s' in '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax or %%)", t.unit, name)
+			l = {clamp_length(f32(t.num)), u}
+			parsing_ui().container_queries.units = true
 		}
 	case .Number:
 		if t.num != 0 do return {}, fmt.tprintf("missing unit in '%s' (did you mean '%vpx'?)", name, t.num)

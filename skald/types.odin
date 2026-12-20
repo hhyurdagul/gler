@@ -155,6 +155,15 @@ Length_Unit :: enum u8 {
 	Vh,
 	Vmin,
 	Vmax,
+	// Container query units (container.odin): 1% of the nearest size
+	// container's content box along an axis (cqi, cqb: the element's
+	// inline and block axes), else of the window.
+	Cqw,
+	Cqh,
+	Cqi,
+	Cqb,
+	Cqmin,
+	Cqmax,
 	// A mix of units a percentage depends on (`calc(100% - 20px)`,
 	// `min(50%, 20em)`): `value` is the index of the expression in the UI's
 	// pools (calc.odin). Only computed styles hold it; it resolves at layout

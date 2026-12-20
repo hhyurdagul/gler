@@ -6,7 +6,8 @@ import "core:strings"
 import css "css"
 
 // CSS math functions (CSS Values 4): calc(), min(), max() and clamp(),
-// nested, over numbers, lengths (px, em, rem, vw, vh, vmin, vmax),
+// nested, over numbers, lengths (px, em, rem, vw, vh, vmin, vmax, cqw,
+// cqh, cqi, cqb, cqmin, cqmax),
 // percentages, angles and times.
 //
 // An expression is type-checked as it is parsed (`1px + 2` is an error, a
@@ -20,8 +21,8 @@ import css "css"
 //
 // An expression is a list of nodes, a sum of terms (a Lin: a coefficient
 // for each unit) with min and max of others and products by numbers.
-// Computing the style (`calc_compute`) resolves em, rem and the viewport
-// units; what has no percentage left becomes px, a single term `a% + bpx`
+// Computing the style (`calc_compute`) resolves em, rem, the viewport and
+// the container units; what has no percentage left becomes px, a single term `a% + bpx`
 // a percentage or another expression, and only a percentage-dependent
 // expression stays `.Calc` in a computed style, to be resolved at layout
 // against its basis (`resolve`). A computed expression is interned (equal
@@ -29,7 +30,7 @@ import css "css"
 // other style records (style_pool.odin); the parsed ones live as long as
 // the UI.
 
-// The units an expression sums: the first eight in stored expressions, the
+// The units an expression sums: the first fourteen in stored expressions, the
 // others while parsing (numbers, degrees and seconds fold away).
 @(private)
 Calc_Class :: enum u8 {
@@ -41,13 +42,19 @@ Calc_Class :: enum u8 {
 	Vh,
 	Vmin,
 	Vmax,
+	Cqw,
+	Cqh,
+	Cqi,
+	Cqb,
+	Cqmin,
+	Cqmax,
 	Num,
 	Deg,
 	Sec,
 }
 
 @(private)
-CALC_STORED :: 8 // Px .. Vmax
+CALC_STORED :: 14 // Px .. Cqmax
 
 // The most nodes an expression takes, and how deep parentheses and
 // functions nest.
@@ -196,7 +203,9 @@ calc_intern :: proc(ui: ^UI, nodes: []Calc_Node, nonneg, permanent: bool) -> u32
 calc_eval_nodes :: proc(nodes: []Calc_Node, nonneg: bool, ctx: Calc_Ctx) -> f32 {
 	vals: [CALC_NODES_MAX]f32
 	vw, vh := ctx.viewport.x, ctx.viewport.y
-	scale := [CALC_STORED]f32{1, ctx.ref / 100, ctx.fs, ctx.root, vw / 100, vh / 100, min(vw, vh) / 100, max(vw, vh) / 100}
+	// Container units are px once computed (calc_compute), and the parsed
+	// values holding them are computed per element (container.odin).
+	scale := [CALC_STORED]f32{1, ctx.ref / 100, ctx.fs, ctx.root, vw / 100, vh / 100, min(vw, vh) / 100, max(vw, vh) / 100, 0, 0, 0, 0, 0, 0}
 	for n, k in nodes {
 		switch n.op {
 		case .Lin:
@@ -258,9 +267,10 @@ calc_from_linear :: proc(ui: ^UI, px, pct: f32, nonneg: bool) -> Length {
 	return {f32(idx), .Calc}
 }
 
-// A parsed `.Calc` length with its em, rem and viewport units resolved
-// (`fs` is the em; a style's own font size, its parent's for font-size):
-// px when no percentage is left, else a percentage or an expression in px
+// A parsed `.Calc` length with its em, rem, viewport and container units
+// resolved (`fs` is the em; a style's own font size, its parent's for
+// font-size; container units: of the element `ui.units` is computing): px
+// when no percentage is left, else a percentage or an expression in px
 // and %.
 @(private)
 calc_compute :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
@@ -270,14 +280,18 @@ calc_compute :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 	u := &ui.units
 	root := u.root_font
 	vw, vh := u.viewport.x, u.viewport.y
-	factors := [CALC_STORED]f32{1, 0, fs, root, vw / 100, vh / 100, min(vw, vh) / 100, max(vw, vh) / 100}
+	factors := [CALC_STORED]f32{1, 0, fs, root, vw / 100, vh / 100, min(vw, vh) / 100, max(vw, vh) / 100, 0, 0, 0, 0, 0, 0}
 	has_pct := false
 	for &n in nodes do if n.op == .Lin {
 		px := n.c[Calc_Class.Px]
-		for k in Calc_Class.Em ..= Calc_Class.Vmax {
+		for k in Calc_Class.Em ..= Calc_Class.Cqmax {
 			if n.c[k] == 0 do continue
-			if k >= .Vw do u.used_viewport = true
-			px += n.c[k] * factors[k]
+			if k >= .Cqw {
+				px += cq_px(ui, n.c[k], Length_Unit(int(Length_Unit.Cqw) + int(k) - int(Calc_Class.Cqw)))
+			} else {
+				if k >= .Vw do u.used_viewport = true
+				px += n.c[k] * factors[k]
+			}
 			n.c[k] = 0
 		}
 		n.c[Calc_Class.Px] = clamp_length(px)
@@ -444,6 +458,12 @@ cb_leaf :: proc(b: ^Calc_Builder, t: css.Token) -> Cx {
 		case "vh":   n.c[Calc_Class.Vh] = t.num
 		case "vmin": n.c[Calc_Class.Vmin] = t.num
 		case "vmax": n.c[Calc_Class.Vmax] = t.num
+		case "cqw":  n.c[Calc_Class.Cqw] = t.num
+		case "cqh":  n.c[Calc_Class.Cqh] = t.num
+		case "cqi":  n.c[Calc_Class.Cqi] = t.num
+		case "cqb":  n.c[Calc_Class.Cqb] = t.num
+		case "cqmin": n.c[Calc_Class.Cqmin] = t.num
+		case "cqmax": n.c[Calc_Class.Cqmax] = t.num
 		case "deg":  n.c[Calc_Class.Deg], x.type, x.len = t.num, .Angle, false
 		case "grad": n.c[Calc_Class.Deg], x.type, x.len = t.num * 0.9, .Angle, false
 		case "rad":  n.c[Calc_Class.Deg], x.type, x.len = t.num * 180 / math.PI, .Angle, false
@@ -451,7 +471,7 @@ cb_leaf :: proc(b: ^Calc_Builder, t: css.Token) -> Cx {
 		case "s":    n.c[Calc_Class.Sec], x.type, x.len = t.num, .Time, false
 		case "ms":   n.c[Calc_Class.Sec], x.type, x.len = t.num / 1000, .Time, false
 		case:
-			cb_fail(b, fmt.tprintf("unsupported unit '%s' (use px, em, rem, vw, vh, vmin, vmax, %%, deg, rad, grad, turn, s or ms)", t.unit))
+			cb_fail(b, fmt.tprintf("unsupported unit '%s' (use px, em, rem, vw, vh, vmin, vmax, cqw, cqh, cqi, cqb, cqmin, cqmax, %%, deg, rad, grad, turn, s or ms)", t.unit))
 			return {}
 		}
 	case:
@@ -737,6 +757,8 @@ calc_token :: proc(b: ^Calc_Builder, x: Cx, at: css.Token) -> (t: css.Token, ok:
 	case .Vh:   t.kind, t.unit = .Dimension, "vh"
 	case .Vmin: t.kind, t.unit = .Dimension, "vmin"
 	case .Vmax: t.kind, t.unit = .Dimension, "vmax"
+	case .Cqw, .Cqh, .Cqi, .Cqb, .Cqmin, .Cqmax:
+		t.kind, t.unit = .Dimension, CQ_UNIT_NAMES[Length_Unit(int(Length_Unit.Cqw) + int(cls) - int(Calc_Class.Cqw))]
 	case .Deg:  t.kind, t.unit = .Dimension, "deg"
 	case .Sec:  t.kind, t.unit = .Dimension, "s"
 	}
@@ -832,6 +854,7 @@ calc_store :: proc(b: ^Calc_Builder, x: Cx, nonneg, permanent: bool) -> u32 {
 		remap[k] = u8(len(nodes))
 		out := Calc_Node{op = n.op, a = remap[n.a], b = remap[n.b], k = f32(n.k)}
 		for j in 0 ..< CALC_STORED do out.c[j] = clamp(f32(n.c[j]), -MAX_LENGTH, MAX_LENGTH) + 0
+		for j in Calc_Class.Cqw ..= Calc_Class.Cqmax do if out.c[j] != 0 do parsing_ui().container_queries.units = true
 		append(&nodes, out)
 	}
 	return calc_intern(parsing_ui(), nodes[:], nonneg, permanent)
@@ -870,7 +893,7 @@ calc_write :: proc(b: ^strings.Builder, nodes: []Calc_Node, k: int) {
 	n := nodes[k]
 	switch n.op {
 	case .Lin:
-		units := [CALC_STORED]string{"px", "%", "em", "rem", "vw", "vh", "vmin", "vmax"}
+		units := [CALC_STORED]string{"px", "%", "em", "rem", "vw", "vh", "vmin", "vmax", "cqw", "cqh", "cqi", "cqb", "cqmin", "cqmax"}
 		first := true
 		for c, j in n.c do if c != 0 {
 			if !first do strings.write_string(b, " + " if c > 0 else " - ")
