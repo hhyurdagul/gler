@@ -588,6 +588,7 @@ anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 	case .Box_Shadow, .Text_Shadow:
 		ref := shadow_ref(s, p)
 		list := ui.pools.shadows.items[ref^]
+		list.count = u8(kind.shape & 0xff) // (a padded list is longer than the style's)
 		for k in 0 ..< int(list.count) {
 			b := 8 * k
 			a := clamp(v[b + 7], 0, 1)
@@ -596,7 +597,7 @@ anim_set :: proc(ui: ^UI, s: ^Style, p: Prop, v: Anim_Vec, kind: Anim_Kind) {
 				for ch in 0 ..< 3 do c[ch] = u8(clamp(v[b + ch + 4] / a, 0, 1) * 255 + 0.5)
 				c[3] = u8(a * 255 + 0.5)
 			}
-			list.items[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = list.items[k].inset}
+			list.items[k] = Shadow{offset = {v[b], v[b + 1]}, blur = max(v[b + 2], 0), spread = v[b + 3], color = c, inset = kind.shape & (1 << u16(8 + k)) != 0}
 		}
 		ref^ = intern_shadows(ui, list)
 		return
@@ -675,6 +676,15 @@ anim_get4 :: proc(ui: ^UI, s: ^Style, p: Prop) -> (v: [4]f32, unit: Length_Unit,
 	case .Max_Height:        return length(ui, s.max_height)
 	case .Flex_Basis:        return length(ui, s.flex_basis)
 	case .Line_Height:       return length(ui, s.line_height)
+	case .Letter_Spacing:    return num(s.letter_spacing)
+	case .Word_Spacing:      return num(s.word_spacing)
+	case .Font_Stretch:      return num(s.font_stretch)
+	case .Order:             return num(f32(s.order))
+	case .Z_Index:           return {f32(s.z_index), 0, 0, 0}, .Px, s.has_z // auto does not interpolate
+	case .Text_Decoration_Color:     return color(s.decoration.color), .Px, true
+	case .Text_Decoration_Thickness: return length(ui, s.decoration.thickness)
+	case .Text_Indent:       return length(ui, s.text_indent)
+	case .Tab_Size:          return {s.tab_size.value, 0, 0, 0}, s.tab_size.unit, true // a number of spaces (Auto) and a width do not mix
 	// Computed paddings and margins: the px part and the percentage, which
 	// interpolate apart (a mix of both, as calc() would).
 	case .Padding_Top:       return {s.padding[0], s.padding_pct[0], 0, 0}, .Px, s.edge_calc[0] == 0
@@ -778,6 +788,15 @@ anim_set4 :: proc(ui: ^UI, s: ^Style, p: Prop, v: [4]f32, unit: Length_Unit) {
 	case .Max_Height:        s.max_height = anim_length(v, nn, unit, true, ui)
 	case .Flex_Basis:        s.flex_basis = anim_length(v, nn, unit, true, ui)
 	case .Line_Height:       s.line_height = {nn, unit}
+	case .Letter_Spacing:    s.letter_spacing = x
+	case .Word_Spacing:      s.word_spacing = x
+	case .Font_Stretch:      s.font_stretch = nn
+	case .Order:             s.order = i32(math.round(clamp(x, -1e6, 1e6)))
+	case .Z_Index:           s.z_index, s.has_z = i32(math.round(clamp(x, -2147483520, 2147483520))), true
+	case .Text_Decoration_Color:     s.decoration.color = color(v)
+	case .Text_Decoration_Thickness: s.decoration.thickness = {nn, unit}
+	case .Text_Indent:       s.text_indent = anim_length(v, x, unit, false, ui)
+	case .Tab_Size:          s.tab_size = {nn, unit}
 	case .Padding_Top:       s.padding[0], s.padding_pct[0], s.edge_calc[0] = nn, max(v[1], 0), 0
 	case .Padding_Right:     s.padding[1], s.padding_pct[1], s.edge_calc[1] = nn, max(v[1], 0), 0
 	case .Padding_Bottom:    s.padding[2], s.padding_pct[2], s.edge_calc[2] = nn, max(v[1], 0), 0
@@ -889,7 +908,11 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		} else {
 			prev, prev_kind, prev_ok = anim_get(ui, &old, p)
 		}
-		if ok && prev_ok && anim_same(p, prev, prev_kind, target, kind) {
+		// A running transition over padded lists is compared with the target padded too.
+		cmp, cmp_kind := target, kind
+		prev_cmp, prev_cmp_kind := prev, prev_kind
+		if ok && prev_ok && prev_kind != kind do pad_lists(p, &prev_cmp, &prev_cmp_kind, &cmp, &cmp_kind)
+		if ok && prev_ok && anim_same(p, prev_cmp, prev_cmp_kind, cmp, cmp_kind) {
 			if k < 0 do continue
 			r := &ui.transitions[k]
 			if now >= r.start + r.duration {
@@ -933,6 +956,13 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 				if delay < 0 do delay = i64(math.round(f32(delay) * rsf))
 			}
 		}
+		if has && ok && prev_ok && from_kind != kind {
+			pad_lists(p, &from, &from_kind, &target, &kind)
+			if from_kind == kind && anim_same(p, from, from_kind, target, kind) { // the padded lists show the same
+				if k >= 0 do drop_transition(ui, k)
+				continue
+			}
+		}
 		if has && ok && prev_ok && from_kind != kind && p == .Transform {
 			// Unlike transform lists interpolate in a common form.
 			if a, b, ops, good := transform_unify(from, from_kind.ops, target, kind.ops); good {
@@ -954,6 +984,44 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		}
 		anim_set(ui, s, p, transition_value(&r, now), kind)
 	}
+	// A moving decoration color or thickness is in the decorations in effect.
+	if s.decoration.lines != {} && n.transitions > 0 {
+		parent: ^Style
+		if n.parent != 0 do parent = &ui.nodes[n.parent].style
+		decorations_in_effect(ui, s, parent)
+	}
+}
+
+// Lists of different lengths interpolate (CSS): the shorter one is padded
+// with neutral entries of the kinds the longer one has there (a transparent
+// zero shadow with its `inset`; blur(0), brightness(1) ...), when the
+// entries they share are alike (the same insets, the same filter functions);
+// else they stay unlike. Pads `a` and `b` in place.
+@(private)
+pad_lists :: proc(p: Prop, a: ^Anim_Vec, ak: ^Anim_Kind, b: ^Anim_Vec, bk: ^Anim_Kind) {
+	shadows := p == .Box_Shadow || p == .Text_Shadow
+	if !shadows && p != .Filter && p != .Backdrop_Filter do return
+	na, nb := int(ak.shape & 0xff), int(bk.shape & 0xff)
+	if na == nb do return
+	short, long := min(na, nb), max(na, nb)
+	if shadows {
+		mask := u16(1 << u16(short)) - 1
+		if (ak.shape >> 8) & mask != (bk.shape >> 8) & mask do return
+	} else {
+		mask := (u64(1) << u64(4 * short)) - 1
+		if ak.ops & mask != bk.ops & mask do return
+	}
+	pad, pk, from := a, ak, bk
+	if na > nb do pad, pk, from = b, bk, ak
+	if !shadows {
+		for k in short ..< long {
+			kind := raster.Filter_Kind((from.ops >> (4 * u64(k))) & 15)
+			#partial switch kind {
+			case .Brightness, .Contrast, .Opacity, .Saturate: pad[8 * k] = 1
+			}
+		}
+	}
+	pk^ = from^
 }
 
 // Whether two animatable values show the same (so a running transition

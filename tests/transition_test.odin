@@ -615,3 +615,88 @@ transition_end_events :: proc(t: ^testing.T) {
 	testing.expect_value(t, got[sk.find(ui, "c").index], 0)
 	testing.expect_value(t, got[sk.find(ui, "e").index], 1) // e: its width back down ran to its end
 }
+
+// Properties CSS lists as animatable (letter-spacing, word-spacing,
+// text-indent, tab-size, font-stretch, z-index, order, text-decoration-color
+// and -thickness) transition: halfway, the value is the middle one.
+@(test)
+transition_text_and_integer_properties :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { transition: all 100ms linear; letter-spacing: 0px; word-spacing: 2px; text-indent: 10px; font-stretch: 100%; position: relative; z-index: 2; order: 0; tab-size: 4;
+	text-decoration: underline 2px #000000 }
+#a.on { letter-spacing: 4px; word-spacing: 10px; text-indent: 30px; font-stretch: 150%; z-index: 6; order: 5; tab-size: 8; text-decoration-color: #ffffff; text-decoration-thickness: 6px }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.text("x", id = "a")}))
+	sk.update(ui)
+	a := sk.find(ui, "a")
+	sk.set_class(ui, a, "on", true)
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	s := sk.computed_style(ui, a)
+	testing.expect_value(t, s.letter_spacing, 2)
+	testing.expect_value(t, s.word_spacing, 6)
+	testing.expect_value(t, s.text_indent, sk.Length{20, .Px})
+	testing.expect_value(t, s.font_stretch, 125)
+	testing.expect_value(t, s.z_index, 4)
+	testing.expect_value(t, s.order, 3) // 2.5 rounds
+	testing.expect_value(t, s.tab_size, sk.Length{6, .Auto})
+	testing.expect_value(t, s.decoration.color, sk.Color{128, 128, 128, 255})
+	testing.expect_value(t, s.decoration.thickness, sk.Length{4, .Px})
+	// The decorations in effect (what paints) move with it.
+	rec := sk.computed_records(ui, a)
+	testing.expect_value(t, rec.decorations.items[rec.decorations.count - 1].color, sk.Color{128, 128, 128, 255})
+	sk.settle_clock(ui)
+	sk.update(ui)
+	s = sk.computed_style(ui, a)
+	testing.expect_value(t, s.z_index, 6)
+	testing.expect_value(t, s.decoration.color, sk.Color{255, 255, 255, 255})
+}
+
+// Shadow and filter lists of different lengths interpolate, the shorter one
+// padded with neutral entries (CSS): `none` to a shadow grows it from a
+// transparent zero one; blur() to blur() brightness() grows brightness from 1.
+@(test)
+transition_pads_shorter_shadow_and_filter_lists :: proc(t: ^testing.T) {
+	ui := new_ui(`
+.b { transition: all 100ms linear; box-shadow: none; filter: blur(2px) }
+.b.on { box-shadow: 10px 20px 30px 4px #000000; filter: blur(4px) brightness(2) }
+.c { transition: box-shadow 100ms linear; box-shadow: 0 0 0 #000000, inset 8px 8px 0 #ffffff }
+.c.on { box-shadow: 10px 10px 10px #000000 }
+.d { transition: box-shadow 100ms linear; box-shadow: inset 0 0 0 #000000 }
+.d.on { box-shadow: 10px 10px 10px #000000 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.col(id = "b", class = "b"), sk.col(id = "c", class = "c"), sk.col(id = "d", class = "d")}))
+	sk.update(ui)
+	for id in ([]string{"b", "c", "d"}) do sk.set_class(ui, sk.find(ui, id), "on", true)
+	sk.update(ui)
+	sk.step_clock(ui, 50)
+	sk.update(ui)
+	rec := sk.computed_records(ui, sk.find(ui, "b"))
+	testing.expect_value(t, rec.shadows.count, 1)
+	testing.expect_value(t, rec.shadows.items[0].offset, [2]f32{5, 10})
+	testing.expect_value(t, rec.shadows.items[0].blur, 15)
+	testing.expect_value(t, rec.shadows.items[0].spread, 2)
+	testing.expect_value(t, rec.shadows.items[0].color, sk.Color{0, 0, 0, 128})
+	testing.expect_value(t, rec.filter.count, 2)
+	testing.expect_value(t, rec.filter.ops[0].amount, 3) // blur 2 to 4
+	testing.expect_value(t, rec.filter.ops[1].amount, 1.5) // brightness 1 to 2
+	// Two shadows to one: the second shrinks away (it stays a list of two
+	// while it moves, and the inset one keeps its inset).
+	rec = sk.computed_records(ui, sk.find(ui, "c"))
+	testing.expect_value(t, rec.shadows.count, 2)
+	testing.expect(t, !rec.shadows.items[0].inset && rec.shadows.items[1].inset, "insets as the longer list has them")
+	testing.expect_value(t, rec.shadows.items[1].offset, [2]f32{4, 4})
+	// An inset shadow and an outer one do not match: it changes at once.
+	rec = sk.computed_records(ui, sk.find(ui, "d"))
+	testing.expect_value(t, rec.shadows.count, 1)
+	testing.expect_value(t, rec.shadows.items[0].offset, [2]f32{10, 10})
+	sk.settle_clock(ui)
+	sk.update(ui)
+	rec = sk.computed_records(ui, sk.find(ui, "c"))
+	testing.expect_value(t, rec.shadows.count, 1)
+	testing.expect_value(t, sk.transitions_running(ui, sk.find(ui, "c")), 0)
+	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "b")).filter.count, 2)
+}
