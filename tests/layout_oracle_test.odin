@@ -88,6 +88,26 @@ check_case :: proc(t: ^testing.T, name, css, tree: string, want: []Want, scroll 
 	}
 }
 
+// Font-relative and viewport units in grid tracks (sizes, minmax() and
+// fit-content() bounds, auto-fill repetitions, calc()): em of the grid
+// container's font size, rem of the root's.
+@(test)
+grid_track_units_match_chromium :: proc(t: ^testing.T) {
+	check_cases(t, {
+		{"em_track", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:10em 1fr;grid-auto-rows:10px}", "g(c1 c2)", {{"g", {0, 0, 400, 10}}, {"c1", {0, 0, 200, 10}}, {"c2", {200, 0, 200, 10}}}},
+		{"calc_em_track", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:calc(5em + 10px) 1fr calc(10% + 1em);grid-auto-rows:10px}", "g(c1 c2 c3)", {{"g", {0, 0, 400, 10}}, {"c1", {0, 0, 110, 10}}, {"c2", {110, 0, 230, 10}}, {"c3", {340, 0, 60, 10}}}},
+		{"rem_track", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:3rem 1fr;grid-auto-rows:2em}", "g(c1 c2 c3)", {{"g", {0, 0, 400, 80}}, {"c1", {0, 0, 42, 40}}, {"c2", {42, 0, 358, 40}}, {"c3", {0, 40, 42, 40}}}},
+		{"minmax_em", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:minmax(2em,3em) minmax(1em,1fr) 4em;grid-auto-rows:10px}", "g(c1 c2 c3)", {{"g", {0, 0, 400, 10}}, {"c1", {0, 0, 60, 10}}, {"c2", {60, 0, 260, 10}}, {"c3", {320, 0, 80, 10}}}},
+		{"auto_fill_em", "#g{display:grid;font-size:20px;width:430px;grid-template-columns:repeat(auto-fill,5em);grid-auto-rows:10px;column-gap:1em}", "g(c1 c2 c3 c4 c5)", {{"g", {0, 0, 430, 20}}, {"c1", {0, 0, 100, 10}}, {"c2", {120, 0, 100, 10}}, {"c3", {240, 0, 100, 10}}, {"c4", {0, 10, 100, 10}}, {"c5", {120, 10, 100, 10}}}},
+		{"gap_em_calc", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:1fr 1fr;grid-auto-rows:10px;column-gap:calc(1em + 5%);row-gap:1em}", "g(c1 c2 c3)", {{"g", {0, 0, 400, 40}}, {"c1", {0, 0, 180, 10}}, {"c2", {220, 0, 180, 10}}, {"c3", {0, 30, 180, 10}}}},
+		{"inherited_font", "#p{font-size:10px} #g{display:grid;width:400px;grid-template-columns:4em 1fr;grid-auto-rows:10px}", "p(g(c1 c2))", {{"p", {0, 0, 780, 10}}, {"g", {0, 0, 400, 10}}, {"c1", {0, 0, 40, 10}}, {"c2", {40, 0, 360, 10}}}},
+		{"auto_rows_calc_em", "#g{display:grid;font-size:20px;width:400px;grid-template-columns:1fr;grid-auto-rows:calc(1em + 3px);grid-template-rows:2em}", "g(c1 c2)", {{"g", {0, 0, 400, 63}}, {"c1", {0, 0, 400, 40}}, {"c2", {0, 40, 400, 23}}}},
+		{"fit_content_em", "#root{align-items:flex-start} #g{display:grid;font-size:10px;grid-template-columns:fit-content(5em) auto;grid-auto-rows:10px} #c1{flex-direction:row;flex-wrap:wrap} #k1,#k2{width:30px;height:5px} #c2{width:30px}", "g(c1(k1 k2) c2)", {{"g", {0, 0, 80, 10}}, {"c1", {0, 0, 50, 10}}, {"k1", {0, 0, 30, 5}}, {"k2", {0, 5, 30, 5}}, {"c2", {50, 0, 30, 10}}}},
+	})
+	// vw of the window (780px here), which Chromium's headless window is not.
+	check_case(t, "vw_track", "#g{display:grid;width:400px;grid-template-columns:10vw calc(5vw + 1em) 1fr;grid-auto-rows:10px}", "g(c1 c2 c3)", {{"c1", {0, 0, 78, 10}}, {"c2", {78, 0, 53, 10}}, {"c3", {131, 0, 269, 10}}})
+}
+
 @(test)
 flex_reverse_matches_chromium :: proc(t: ^testing.T) {
 	check_cases(t, {

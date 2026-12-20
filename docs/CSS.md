@@ -590,7 +590,8 @@ it when larger.
 ## Grid
 
 `display: grid` on a container lays its children out on a grid (CSS Grid
-Level 1). Tracks: lengths, `%` (of the content box; as `auto` while that is
+Level 1). Tracks: lengths (`em` of the grid container's font size, `rem` of
+the root's, viewport units of the window, also in `calc()`), `%` (of the content box; as `auto` while that is
 indefinite), `fr`, `auto`, `min-content`, `max-content`, `minmax(min,
 max)`, `fit-content(limit)`, `repeat(n, ...)` and one `repeat(auto-fill |
 auto-fit, ...)` of fixed sizes (as many as fit the definite size, else the

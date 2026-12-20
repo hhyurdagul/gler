@@ -9,6 +9,29 @@ package skald
 
 // --- track sizing -----------------------------------------------------------
 
+// Track length `l` (a size, a minmax() bound, a fit-content() limit) of
+// grid container style `s` in px, percentages of `ref` (-1: indefinite,
+// then not resolved). Track lists are shared parsed values, not computed
+// per element, so their em resolve here against the container's font size,
+// rem against the root's, viewport units against the window, and a calc()
+// with all of them.
+@(private)
+track_px :: proc(ui: ^UI, s: ^Style, l: Length, ref: f32) -> (f32, bool) {
+	vw, vh := ui.units.viewport.x, ui.units.viewport.y
+	#partial switch l.unit {
+	case .Em:   return em_px(l.value, s.font_size), true
+	case .Rem:  return em_px(l.value, ui.units.root_font), true
+	case .Vw:   return clamp_length(l.value * vw / 100), true
+	case .Vh:   return clamp_length(l.value * vh / 100), true
+	case .Vmin: return clamp_length(l.value * min(vw, vh) / 100), true
+	case .Vmax: return clamp_length(l.value * max(vw, vh) / 100), true
+	case .Calc:
+		if ref < 0 && calc_has_pct(ui, l) do return 0, false
+		return calc_value(ui, l, {ref = max(ref, 0), fs = s.font_size, root = ui.units.root_font, viewport = ui.units.viewport}), true
+	}
+	return resolve(ui, l, ref)
+}
+
 @(private)
 Track_State :: struct {
 	tr:        Grid_Track,
@@ -216,14 +239,14 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		t.fit = -1
 		t.limit = -1
 		if t.tr.min.kind == .Length {
-			if v, ok := resolve(ui, t.tr.min.len, ref); ok {
+			if v, ok := track_px(ui, s, t.tr.min.len, ref); ok {
 				t.base = v
 			} else {
 				t.tr.min.kind = .Auto
 			}
 		}
 		if t.tr.max.kind == .Length {
-			v, ok := resolve(ui, t.tr.max.len, ref)
+			v, ok := track_px(ui, s, t.tr.max.len, ref)
 			switch {
 			case ok && t.tr.fit: t.fit = v
 			case ok:             t.limit = max(v, t.base)
