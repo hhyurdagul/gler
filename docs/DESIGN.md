@@ -1242,7 +1242,10 @@ property: `docs/CSS.md`.
   `anim_base` entry, pseudo-element style, sheet value, keyframe, parsed
   `var()` value or variable-font instance refers to are freed and their slots
   reused. A sweep that frees a font-feature list drops the shape cache at
-  the next update (its keys hold the ref).
+  the next update (its keys hold the ref). Grid line and area names
+  (`UI.grid_names`, found through the hash map `grid_name_index`) are
+  swept with them: those no style's `grid_lines`, sheet value or `var()`
+  parse holds are freed and their slots reused (`grid_names_sweep`).
 - Math functions (`calc.odin`): `calc()`, `min()`, `max()` and `clamp()` are
   folded and type-checked before a property parses its value:
   `split_components` (and `parse_grid`, on the raw tokens) replaces each

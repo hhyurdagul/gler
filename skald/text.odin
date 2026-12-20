@@ -108,6 +108,7 @@ Fonts :: struct {
 	break_limit:   int, // text bytes `breaks` may hold before the next update trims it (BREAK_CACHE_BYTES)
 	segment_bytes: int, // a left-to-right run longer than this is shaped in pieces (SHAPE_SEGMENT_BYTES, shape_split.odin)
 	shape_cuts:    int, // the cuts taken so far (statistics)
+	wrap_steps:    int, // positions the line breaker visited, plus the runs it checked to find a tab's (tests: work stays linear in the text)
 	lists:         [dynamic]Font_List, // resolved font-family lists (fallback.odin)
 	feature_lists: [dynamic]Feature_List, // font-feature-settings lists (0: normal)
 	variation_lists: [dynamic]Variation_List, // font-variation-settings lists (0: normal)

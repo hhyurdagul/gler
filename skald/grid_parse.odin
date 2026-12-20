@@ -148,15 +148,50 @@ grid_destroy :: proc(ui: ^UI) {
 	delete(ui.grid_lists)
 	for s in ui.grid_names do delete(s, ui.allocator)
 	delete(ui.grid_names)
+	delete(ui.grid_name_index)
+	delete(ui.grid_name_free)
 }
 
-// A line or area name's index + 1.
+// A line or area name's index + 1 (0 when 65535 names are in use).
 @(private)
 grid_name :: proc(ui: ^UI, s: string) -> u16 {
-	for n, k in ui.grid_names do if n == s do return u16(k + 1)
+	if k, ok := ui.grid_name_index[s]; ok do return k
+	if ui.grid_name_index == nil do ui.grid_name_index = make(map[string]u16, ui.allocator)
 	if ui.grid_names == nil do ui.grid_names = make([dynamic]string, ui.allocator)
-	append(&ui.grid_names, clone(s, ui.allocator))
-	return u16(len(ui.grid_names))
+	c := clone(s, ui.allocator)
+	k: u16
+	if len(ui.grid_name_free) > 0 {
+		k = pop(&ui.grid_name_free)
+		ui.grid_names[k - 1] = c
+	} else {
+		if len(ui.grid_names) >= int(max(u16)) do return 0
+		append(&ui.grid_names, c)
+		k = u16(len(ui.grid_names))
+	}
+	ui.grid_name_index[c] = k
+	return k
+}
+
+// Frees the names `marks` (by index) leaves unmarked, and drops the unused
+// ones at the end of the table.
+@(private)
+grid_names_sweep :: proc(ui: ^UI, marks: []bool) {
+	for k in 0 ..< len(ui.grid_names) do if !marks[k] && ui.grid_names[k] != "" {
+		delete_key(&ui.grid_name_index, ui.grid_names[k])
+		delete(ui.grid_names[k], ui.allocator)
+		ui.grid_names[k] = ""
+	}
+	n := len(ui.grid_names)
+	for n > 0 && ui.grid_names[n - 1] == "" do n -= 1
+	resize(&ui.grid_names, n)
+	clear(&ui.grid_name_free)
+	for k in 0 ..< n do if ui.grid_names[k] == "" do append(&ui.grid_name_free, u16(k + 1))
+}
+
+// Names in use (swept garbage not counted).
+@(private)
+grid_names_live :: proc(ui: ^UI) -> int {
+	return len(ui.grid_names) - len(ui.grid_name_free)
 }
 
 // --- parsing ----------------------------------------------------------------

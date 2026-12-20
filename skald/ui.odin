@@ -137,7 +137,9 @@ UI :: struct {
 	style_index:     Style_Index, // the sheets' selectors by what they need, what a change restyles, parsed var() values (style_index.odin)
 	cursor_lists:    [dynamic][]Cursor_Image, // parsed cursor url() lists (Cursor_Ref - 1)
 	grid_lists:      [dynamic]Grid_List, // grid templates and area maps (Grid_Ref - 1)
-	grid_names:      [dynamic]string,    // grid line and area names (Grid_Line.name - 1)
+	grid_names:      [dynamic]string,    // grid line and area names (Grid_Line.name - 1); "" is a free slot
+	grid_name_index: map[string]u16,     // name -> Grid_Line.name (keys are grid_names' strings)
+	grid_name_free:  [dynamic]u16,       // free slots of grid_names (Grid_Line.name - 1)
 	media_system:    Media_Prefs, // the system's preferences (window code keeps it current)
 	media_override:  Media_Prefs, // emulate_media, for the features in media_overridden
 	media_overridden: bit_set[Media_Pref],

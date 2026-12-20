@@ -22,7 +22,7 @@ import "core:mem"
 
 @(private)
 List_Marks :: struct {
-	bg, anim, grid, clip, cursor, contents, counters, quotes, features, variations, names: []bool,
+	bg, anim, grid, clip, cursor, contents, counters, quotes, features, variations, names, grid_names: []bool,
 }
 
 // Marks the list `ref` names, in a store whose list `k` is ref `k + off`.
@@ -37,6 +37,7 @@ lists_mark_style :: proc(m: ^List_Marks, s: ^Style) {
 	for r in ([]Bg_Ref{s.bg_image, s.bg_size, s.bg_position, s.bg_repeat, s.bg_origin, s.bg_clip, s.bg_attachment, s.mask_image, s.mask_mode, s.mask_repeat, s.mask_position, s.mask_size, s.mask_origin, s.mask_clip, s.mask_composite, s.border_image}) do list_mark(m.bg, u32(r), 1)
 	for r in ([]Anim_Ref{s.transition_property, s.transition_duration, s.transition_timing, s.transition_delay, s.animation_name, s.animation_duration, s.animation_timing, s.animation_delay, s.animation_count, s.animation_direction, s.animation_fill, s.animation_state}) do list_mark(m.anim, u32(r), 1)
 	for r in ([]Grid_Ref{s.grid_template[0], s.grid_template[1], s.grid_auto[0], s.grid_auto[1], s.grid_areas}) do list_mark(m.grid, u32(r), 1)
+	for l in ([]Grid_Line{s.grid_lines[0][0], s.grid_lines[0][1], s.grid_lines[1][0], s.grid_lines[1][1]}) do list_mark(m.grid_names, u32(l.name), 1)
 	list_mark(m.clip, u32(s.clip_path), 1)
 	list_mark(m.cursor, u32(s.cursor_image), 1)
 	list_mark(m.features, u32(s.font_features), 0)
@@ -54,6 +55,7 @@ lists_mark_value :: proc(m: ^List_Marks, v: Value) {
 	case Bg_Ref:             list_mark(m.bg, u32(x), 1)
 	case Cursor_Value:       list_mark(m.cursor, u32(x.images), 1)
 	case Grid_Ref:           list_mark(m.grid, u32(x), 1)
+	case Grid_Line:          list_mark(m.grid_names, u32(x.name), 1)
 	case Clip_Ref:           list_mark(m.clip, u32(x), 1)
 	case Feature_Ref:        list_mark(m.features, u32(x), 0)
 	case Variation_Ref:      list_mark(m.variations, u32(x), 0)
@@ -72,7 +74,8 @@ lists_live :: proc(ui: ^UI) -> int {
 		len(ui.clip_shapes) - len(p.clip.free) + len(ui.cursor_lists) - len(p.cursor.free) +
 		len(ui.generated.contents) - len(p.contents.free) + len(ui.generated.counters) - len(p.counters.free) +
 		len(ui.generated.quotes) - len(p.quotes.free) + len(ui.fonts.feature_lists) - len(p.features.free) +
-		len(ui.fonts.variation_lists) - len(p.variations.free) + len(ui.container_queries.names) - len(ui.container_queries.name_index.free)
+		len(ui.fonts.variation_lists) - len(p.variations.free) + len(ui.container_queries.names) - len(ui.container_queries.name_index.free) +
+		grid_names_live(ui)
 }
 
 // Sweeps the lists after a change of the sheets, or when they have grown
@@ -109,6 +112,7 @@ lists_sweep :: proc(ui: ^UI) {
 		features    = make([]bool, len(ui.fonts.feature_lists), context.temp_allocator),
 		variations  = make([]bool, len(ui.fonts.variation_lists), context.temp_allocator),
 		names       = make([]bool, len(q.names), context.temp_allocator),
+		grid_names  = make([]bool, len(ui.grid_names), context.temp_allocator),
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
@@ -128,6 +132,7 @@ lists_sweep :: proc(ui: ^UI) {
 	for face in ui.fonts.faces do list_mark(m.variations, u32(face.vars), 0)
 	for k in ui.fonts.instances do list_mark(m.variations, u32(k.vars), 0)
 
+	grid_names_sweep(ui, m.grid_names)
 	list_sweep(ui, &p.bg, &ui.bg_lists, 0, m.bg, bg_list_free)
 	list_sweep(ui, &p.clip, &ui.clip_shapes, 0, m.clip, clip_shape_free)
 	// Those a transition made count towards the next sweep.

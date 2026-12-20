@@ -288,3 +288,51 @@ animation_survives_the_sweep_of_its_lists :: proc(t: ^testing.T) {
 	// 600 of its 1000 ms: still the one animation it started, at 0.6.
 	testing.expect_value(t, sk.computed_style(ui, a).opacity, 0.6)
 }
+
+// Grid line and area names are interned in a table of the UI: those no style,
+// sheet value or var() parse refers to are freed by the sweep after a reload.
+@(private = "file")
+names_sheet :: proc(k: int) -> string {
+	return fmt.tprintf(`
+#g {{ display: grid; width: 300px; grid-template-columns: [l%d] 100px [m%d] 1fr [r%d]; grid-template-areas: "x%d y%d" }}
+#i {{ grid-column: m%d / r%d; height: 10px }}
+#j {{ grid-area: x%d; height: 10px }}
+#k {{ grid-column: span 1 l%d; --c: v%d; height: 10px }}
+`, k, k, k, k, k, k, k, k, k, k)
+}
+
+@(private = "file")
+names_ui :: proc(k: int) -> ^sk.UI {
+	ui := new_ui(names_sheet(k), {400, 200})
+	g := sk.mount(ui, sk.col(id = "g"))
+	for id in ([]string{"i", "j", "k"}) do sk.add(ui, g, sk.col(id = id))
+	sk.update(ui)
+	return ui
+}
+
+@(test)
+grid_names_stay_bounded_across_reloads :: proc(t: ^testing.T) {
+	RELOADS :: 1000
+	ui := names_ui(0)
+	defer sk.destroy(ui)
+	base := len(ui.grid_names)
+	most := base
+	for k in 1 ..< RELOADS {
+		sk.add_stylesheet(ui, "test.css", names_sheet(k))
+		sk.update(ui)
+		most = max(most, len(ui.grid_names))
+	}
+	// A reload's names are unreachable by the next one.
+	testing.expectf(t, most <= base + 600, "the grid names grew from %d to %d over %d reloads", base, most, RELOADS)
+	testing.expectf(t, len(ui.grid_name_index) <= len(ui.grid_names), "the name index holds %d names of a table of %d", len(ui.grid_name_index), len(ui.grid_names))
+	twin := names_ui(RELOADS - 1)
+	defer sk.destroy(twin)
+	for id in ([]string{"g", "i", "j", "k"}) {
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, id)), sk.rect(twin, sk.find(twin, id)))
+	}
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "i")).x, 100)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "j")).x, 0)
+	sk.remove_stylesheet(ui, "test.css")
+	sk.update(ui)
+	testing.expect_value(t, len(ui.grid_names) - len(ui.grid_name_free), 0)
+}

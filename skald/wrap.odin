@@ -355,6 +355,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 		off := line_start
 		extra: f32 // the tabs' growth since the line start
 		for off < n {
+			ui.fonts.wrap_steps += 1
 			if off > line_start {
 				if breaks[off] {
 					// Box edges after the hanging spaces must fit too (else
@@ -375,7 +376,9 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 				// The run it is in; where that starts, its box's lead
 				// comes first (and is not the tab's own width).
 				run, lead := 0, f32(0)
-				for r, k in runs do if p0 + off >= r.start && p0 + off < r.end {
+				for r, k in runs {
+					ui.fonts.wrap_steps += 1
+					if p0 + off < r.start || p0 + off >= r.end do continue
 					run = k
 					if p0 + off == r.start do lead = r.lead
 					break

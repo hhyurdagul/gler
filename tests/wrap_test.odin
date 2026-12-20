@@ -231,6 +231,27 @@ wrap_tabs_are_linear :: proc(t: ^testing.T) {
 	// Heights as measured before the change (reshaping each suffix).
 	testing.expect_value(t, small.h, 60)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "big")).h, 10000)
+	// The line breaker's work grows with the text, not with its square
+	// (shaped bytes would not show a scan that reshapes nothing).
+	a := tab_paragraph_steps(2000, false)
+	b := tab_paragraph_steps(4000, false)
+	testing.expectf(t, b <= 2 * a + 2 * a / 10, "doubling a tab paragraph took %d steps for %d", b, a)
+}
+
+// The line breaker's steps (UI.fonts.wrap_steps) for a paragraph of `tabs`
+// tabbed words, wrapped in 300px, with ::before and ::after runs or not.
+@(private = "file")
+tab_paragraph_steps :: proc(tabs: int, runs: bool) -> int {
+	css := "#root { align-items: start }\n#big { width: 300px; font-size: 16px; line-height: 20px }\n"
+	if runs do css = "#root { align-items: start }\n#big { width: 300px; font-size: 16px; line-height: 20px }\n#big::before { content: \"Name:\t\"; font-weight: bold }\n#big::after { content: \"\tend\"; font-style: italic }\n"
+	ui := new_ui(css, {400, 400})
+	defer sk.destroy(ui)
+	big := strings.builder_make()
+	defer strings.builder_destroy(&big)
+	for k in 0 ..< tabs do fmt.sbprintf(&big, "w%d\t", k % 97)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
+	sk.update(ui)
+	return ui.fonts.wrap_steps
 }
 
 @(private = "file")
@@ -295,6 +316,9 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	shaped := shaped_bytes(ui)
 	testing.expectf(t, shaped <= 4 * len(big.buf), "a 16 KB paragraph of runs with tabs had %d bytes of text shaped", shaped)
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
+	a := tab_paragraph_steps(2000, true)
+	b := tab_paragraph_steps(4000, true)
+	testing.expectf(t, b <= 2 * a + 2 * a / 10, "doubling a paragraph of runs with tabs took %d steps for %d", b, a)
 }
 
 // What a paragraph's shape came to, copied out of a UI that is gone (laid
