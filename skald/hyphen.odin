@@ -30,8 +30,6 @@ SOFT_HYPHEN :: "\u00AD"
 @(private)
 HYPH_MAX_SYMBOLS :: 58
 @(private)
-HYPH_SYMBOL_MASK :: u64(1) << HYPH_MAX_SYMBOLS - 1
-@(private)
 HYPH_NONE :: 255 // no symbol: a character the patterns do not have
 
 // Patterns as a trie. A node's children are consecutive from `first`, one
@@ -51,10 +49,27 @@ Hyph_Point :: struct {
 	pos, value: u8,
 }
 
+// The compact layout of a trie of a small alphabet (Latin letters alone:
+// US English), 8 bytes a node and 1 a point: at most HYPH_SMALL_SYMBOLS
+// symbols, 65,536 nodes and points, patterns of at most 15 letters and 31
+// values. A point is its position << 4 | its value.
+@(private)
+HYPH_SMALL_SYMBOLS :: 27
+@(private)
+Hyph_Small_Node :: struct {
+	mask:  u32, // bit k: a child for symbol k; from bit HYPH_SMALL_SYMBOLS on, how many points the node has
+	first: u16,
+	at:    u16,
+}
+
+// A trie is in one of the two layouts: `small` and `small_points`, else
+// `nodes` and `points`.
 @(private)
 Hyph_Trie :: struct {
-	nodes:       []Hyph_Node,
-	points:      []Hyph_Point,
+	nodes:        []Hyph_Node,
+	points:       []Hyph_Point,
+	small:        []Hyph_Small_Node,
+	small_points: []u8,
 	ascii:       [128]u8, // an ASCII character's symbol, HYPH_NONE for none
 	others:      []rune,  // the other characters of the patterns, sorted: symbols from `first_other` on
 	first_other: u8,
@@ -163,6 +178,8 @@ hyph_free_langs :: proc(ui: ^UI) {
 hyph_free :: proc(t: ^Hyph_Trie, allocator: runtime.Allocator) {
 	delete(t.nodes, allocator)
 	delete(t.points, allocator)
+	delete(t.small, allocator)
+	delete(t.small_points, allocator)
 	delete(t.others, allocator)
 	delete(t.exceptions, allocator)
 }
@@ -338,22 +355,36 @@ hyph_build :: proc(t: ^Hyph_Trie, patterns, exceptions: string, left, right: int
 		}
 		nodes[k].at, nodes[k].count = u32(at), u32(len(points) - at)
 	}
+	// The compact layout when the trie fits it.
+	small := n + unique <= HYPH_SMALL_SYMBOLS && len(nodes) <= 1 << 16 && len(points) <= 1 << 16
+	for p in points do small &&= p.pos < 16
+	for tn in nodes do small &&= tn.count < 1 << (32 - HYPH_SMALL_SYMBOLS)
+	if small {
+		t.small = make([]Hyph_Small_Node, len(nodes), allocator)
+		t.small_points = make([]u8, len(points), allocator)
+		for p, k in points do t.small_points[k] = p.pos << 4 | p.value
+	} else {
+		t.nodes = make([]Hyph_Node, len(nodes), allocator)
+		t.points = make([]Hyph_Point, len(points), allocator)
+		copy(t.points, points[:])
+	}
 	// Breadth first: node `order[f]` lands at f, its children at `next`
 	// on.
-	t.nodes = make([]Hyph_Node, len(nodes), allocator)
-	t.points = make([]Hyph_Point, len(points), allocator)
-	copy(t.points, points[:])
 	order := make([]i32, len(nodes), context.temp_allocator)
 	next := 1
 	for f in 0 ..< len(nodes) {
 		tn := nodes[order[f]]
-		out := &t.nodes[f]
-		out.first, out.at = u32(next), tn.at
-		out.mask = u64(tn.count) << HYPH_MAX_SYMBOLS
+		mask := u64(tn.count) << (HYPH_SMALL_SYMBOLS if small else HYPH_MAX_SYMBOLS)
+		first := next
 		for c := tn.child; c >= 0; c = nodes[c].next {
-			out.mask |= 1 << nodes[c].symbol
+			mask |= 1 << nodes[c].symbol
 			order[next] = c
 			next += 1
+		}
+		if small {
+			t.small[f] = {u32(mask), u16(first), u16(tn.at)}
+		} else {
+			t.nodes[f] = {mask, u32(first), tn.at}
 		}
 	}
 	t.exceptions = strings.clone(exceptions, allocator)
@@ -376,21 +407,38 @@ hyphenate_word :: proc(t: ^Hyph_Trie, word: string, syms: []u32, offs: []int, ou
 	points := p_buf[:n + 3] if n + 3 <= len(p_buf) else make([]u32, n + 3, context.temp_allocator)
 	w[0], w[n + 1] = u32(t.dot), u32(t.dot)
 	copy(w[1:], syms)
+	if t.small != nil {
+		hyph_match(t.small, t.small_points, w, points)
+	} else {
+		hyph_match(t.nodes, t.points, w, points)
+	}
+	for k in left ..= n - right do if points[k + 1] % 2 == 1 do out[offs[k]] = true
+}
+
+// Liang's matching of word `w` (symbols, between dots) in a trie of either
+// layout: `points[k]` the highest value before symbol k.
+@(private = "file")
+hyph_match :: proc(nodes: []$N, pts: []$P, w, points: []u32) {
+	SHIFT :: HYPH_SMALL_SYMBOLS when N == Hyph_Small_Node else HYPH_MAX_SYMBOLS
+	SYMBOLS :: u64(1) << SHIFT - 1
 	for i in 0 ..< len(w) {
 		k := 0
 		for j in i ..< len(w) {
 			bit := u64(1) << w[j]
-			m := t.nodes[k].mask
-			if m & HYPH_SYMBOL_MASK & bit == 0 do break
-			k = int(t.nodes[k].first) + int(intrinsics.count_ones(m & (bit - 1)))
-			node := t.nodes[k]
-			for p in t.points[node.at:][:node.mask >> HYPH_MAX_SYMBOLS] {
-				at := i + int(p.pos)
-				points[at] = max(points[at], u32(p.value))
+			m := u64(nodes[k].mask)
+			if m & SYMBOLS & bit == 0 do break
+			k = int(nodes[k].first) + int(intrinsics.count_ones(m & (bit - 1)))
+			node := nodes[k]
+			for p in pts[node.at:][:u64(node.mask) >> SHIFT] {
+				when P == u8 {
+					at, value := i + int(p >> 4), u32(p & 15)
+				} else {
+					at, value := i + int(p.pos), u32(p.value)
+				}
+				points[at] = max(points[at], value)
 			}
 		}
 	}
-	for k in left ..= n - right do if points[k + 1] % 2 == 1 do out[offs[k]] = true
 }
 
 // When `word` (its letters starting at `offs`) is one of the exceptions

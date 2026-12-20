@@ -1609,7 +1609,7 @@ ancestor's, the root's being the document's; `set_lang`, `Desc.lang`; a
 span with a `lang` of its own hyphenates its text by that one,
 `Text_Run.lang`, `run_hyphen_points`).
 US English is bundled and taken where no language is set or it is
-English (one trie for the process, about 145 KB, built once on the first
+English (one trie for the process, about 73 KB, built once on the first
 `hyphens: auto` in English under a `sync.Once`, since UIs may run on
 several threads, and only read after); other languages are data the app
 opts into: `add_hyphenation(ui, lang, patterns, exceptions, left, right)`
@@ -1620,7 +1620,9 @@ patterns (assets/hyphen), each linked only into apps that call it. Text
 in a language without patterns gets soft hyphens alone, as in browsers. A
 trie's alphabet is its patterns' characters (ASCII by a table, the others
 by a sorted list; at most 57 and '.'), a node's children are consecutive
-and found by a bit mask; a word is a run of letters, combining marks, soft
+and found by a bit mask (a small alphabet's trie, US English's, in a
+compact layout: 8 bytes a node, `Hyph_Small_Node`, and a byte a point;
+others 16 and 2); a word is a run of letters, combining marks, soft
 hyphens and the patterns' other characters (French's apostrophes),
 lowercased (Turkish and Azerbaijani: I to ı, İ to i), hyphenated only when
 the patterns have all its characters (else, an accented letter English
