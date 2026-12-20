@@ -136,7 +136,9 @@ has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
 
 An app built for the web (`make web`) has no socket. The page it runs in
 gets `window.skald.run(command)`: it takes one command line and returns its
-reply, the same JSON as over the socket, parsed into an object. Any tool
+reply, the same JSON as over the socket, parsed into an object (the page's
+`runSkald(wasm)` resolves to the same object, with `destroy()` to end the
+app and clean the page: `docs/DESIGN.md`, "Web"). Any tool
 that can evaluate JavaScript in the page (a CDP client, Playwright, the
 browser's console) can drive it:
 

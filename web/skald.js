@@ -9,7 +9,25 @@
 // draws with WebGPU where the browser has an adapter, else (or with
 // `options.gpu` false) on the CPU (web.odin, Window_Backend). Frames run only
 // when something changed (`wake`): an idle page does nothing.
+//
+// Resolves, once the app has started, to its controller (also
+// `window.skald`): `{ run(command), destroy(), frames, gpu(lose), audio() }`.
+// `destroy()` ends the app (its `on_quit` runs, the window closes, the WebGPU
+// device is destroyed and the canvas's context unconfigured) and takes
+// everything this script added to the page away: the frame loop, every
+// listener, the observers, the IME textarea, the accessibility mirror and its
+// style, the audio graph. Nothing of the module stays referenced from the
+// page. The canvas is replaced by a copy of itself (same id and attributes: a
+// canvas keeps the context it was first given, WebGPU or 2D, for good), so
+// `runSkald` can start an app again on it.
 async function runSkald(wasm, options = {}) {
+	// Every listener on the page's objects (the window, the document, the
+	// canvas, the media queries) is added with this signal: destroy removes
+	// them all at once.
+	const abort = new AbortController();
+	const signal = abort.signal;
+	let destroyed = false;
+	let controller = null; // what the page gets (window.skald)
 	// The module downloads (and compiles, as it arrives) while the browser
 	// looks for a WebGPU adapter, which can take a while (a GPU process to
 	// start; SwiftShader's takes 300 ms), and while the app starts: the module
@@ -36,7 +54,7 @@ async function runSkald(wasm, options = {}) {
 			if (!exports) return;
 			flush();
 			exports.skald_media_changed();
-		});
+		}, { signal });
 	}
 	// The IME textarea: transparent, at the focused field's caret, focused
 	// while a field is (skald_ime). Typing, compositions, dead keys and emoji
@@ -136,8 +154,8 @@ async function runSkald(wasm, options = {}) {
 			transform: `scale(${w > 0 ? r.width / w : 1}, ${h > 0 ? r.height / h : 1})`,
 		});
 	}
-	window.addEventListener("resize", place);
-	window.addEventListener("scroll", place, { capture: true, passive: true });
+	window.addEventListener("resize", place, { signal });
+	window.addEventListener("scroll", place, { capture: true, passive: true, signal });
 
 	// Whose keys and pastes these are. Skald's window listeners see every key
 	// of the page, so a page that hosts the canvas next to its own inputs
@@ -163,8 +181,8 @@ async function runSkald(wasm, options = {}) {
 		const a = document.activeElement;
 		if (a && a !== document.body && a !== ime && !mirror.contains(a)) a.blur();
 		if (imeActive && document.activeElement !== ime) ime.focus({ preventScroll: true });
-	}, true);
-	document.addEventListener("focusin", (e) => { engaged = inside(e.target); }, true);
+	}, { capture: true, signal });
+	document.addEventListener("focusin", (e) => { engaged = inside(e.target); }, { capture: true, signal });
 	// The last keydown's verdict, read by Skald's own handler (skald_key_ours)
 	// that runs after this capturing one. Held-back pointer input goes first
 	// (see flush), as it does before a blur.
@@ -172,8 +190,8 @@ async function runSkald(wasm, options = {}) {
 	window.addEventListener("keydown", (e) => {
 		keyOurs = ours(e.target);
 		flush();
-	}, true);
-	window.addEventListener("blur", () => flush(), true);
+	}, { capture: true, signal });
+	window.addEventListener("blur", () => flush(), { capture: true, signal });
 
 	// --- Frames ---
 	//
@@ -335,7 +353,7 @@ async function runSkald(wasm, options = {}) {
 	}
 	// Takes the canvas's pointer input (while the app runs: not after it quit).
 	function listen(canvas) {
-		const on = (type, handle, options) => canvas.addEventListener(type, (e) => { if (exports) handle(e); }, options);
+		const on = (type, handle, options) => canvas.addEventListener(type, (e) => { if (exports) handle(e); }, { ...options, signal });
 		canvas.style.touchAction = "none"; // fingers are Skald's, not the page's panning and zooming
 		on("pointerdown", pointerDown);
 		on("pointermove", pointerMove);
@@ -358,9 +376,9 @@ async function runSkald(wasm, options = {}) {
 		// listener above), no middle-button autoscroll, no context menu (the
 		// app's Context_Menu event comes from the press), and the back and
 		// forward buttons do not leave the page.
-		canvas.addEventListener("mousedown", (e) => e.preventDefault());
-		canvas.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
-		canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+		canvas.addEventListener("mousedown", (e) => e.preventDefault(), { signal });
+		canvas.addEventListener("mouseup", (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); }, { signal });
+		canvas.addEventListener("contextmenu", (e) => e.preventDefault(), { signal });
 		// Files (or text) dragged in from elsewhere: what they are over shows
 		// hovered, and a drop hands them over (skald_drop_file, _end) once the
 		// files are read.
@@ -417,8 +435,13 @@ async function runSkald(wasm, options = {}) {
 		const message = document.createElement("div");
 		message.textContent = text;
 		region.replaceChildren(message);
-		setTimeout(() => { if (region.firstChild === message) region.replaceChildren(); }, 10000);
+		const id = setTimeout(() => {
+			announceTimers.delete(id);
+			if (region.firstChild === message) region.replaceChildren();
+		}, 10000);
+		announceTimers.add(id);
 	}
+	const announceTimers = new Set(); // the messages' removals still to come (destroy cancels them)
 
 	function attr(el, name, value) {
 		if (value === null) {
@@ -712,6 +735,75 @@ async function runSkald(wasm, options = {}) {
 		resized.observe(canvas);
 		return canvas;
 	}
+	// --- Audio output ---
+	//
+	// An app that plays sound (examples/music) asks for it with
+	// skald_audio_play and renders it itself: a ScriptProcessorNode (stereo,
+	// AUDIO_BUFFER frames per callback) calls the module's `skald_audio_fill`
+	// export, which returns that many interleaved f32 frames in the module's
+	// memory, synchronously and from the app's own state, as a desktop audio
+	// callback does. Browsers start audio only after a user gesture: until
+	// the page has had one, the context is not even made, and the first
+	// pointer press, key or touch of the page makes it (and resumes it).
+	// Nothing here exists until an app asks: an app without sound pays for
+	// none of it.
+	const AUDIO_BUFFER = 4096;
+	let audio = null; // {ctx, node}
+	let audioWanted = false; // the app wants sound now (skald_audio_play, until skald_audio_suspend)
+	let audioRate = 0; // the sample rate the app renders at
+	let audioFailed = false; // no Web Audio, or no context at that rate: the app is silent
+	let audioGesture = false; // the gesture listeners are on
+	const audioStats = { callbacks: 0, frames: 0, audible: 0 };
+	function audioProcess(e) {
+		const out = e.outputBuffer, n = out.length;
+		const l = out.getChannelData(0), r = out.getChannelData(1);
+		if (!exports?.skald_audio_fill) {
+			l.fill(0);
+			r.fill(0);
+			return;
+		}
+		const mixed = new Float32Array(memory.buffer, exports.skald_audio_fill(n), n * 2);
+		let audible = 0;
+		for (let i = 0; i < n; i++) {
+			l[i] = mixed[2 * i];
+			r[i] = mixed[2 * i + 1];
+			if (Math.abs(l[i]) > 1e-4) audible++;
+		}
+		audioStats.callbacks++;
+		audioStats.frames += n;
+		audioStats.audible += audible;
+	}
+	// Makes the context if the page has had a gesture, and starts it.
+	function audioTry() {
+		if (destroyed || !audioWanted || audioFailed) return;
+		if (!audio) {
+			if (navigator.userActivation && !navigator.userActivation.hasBeenActive) return;
+			const Context = window.AudioContext ?? window.webkitAudioContext;
+			if (!Context) {
+				audioFailed = true;
+				return;
+			}
+			const ctx = new Context({ sampleRate: audioRate, latencyHint: "playback" });
+			if (ctx.sampleRate !== audioRate) { // the app's synthesis is tied to its rate
+				ctx.close();
+				audioFailed = true;
+				return;
+			}
+			const node = ctx.createScriptProcessor(AUDIO_BUFFER, 0, 2);
+			node.onaudioprocess = audioProcess;
+			node.connect(ctx.destination);
+			audio = { ctx, node };
+		}
+		if (audio.ctx.state !== "running") audio.ctx.resume().catch(() => {});
+	}
+	function audioClose() {
+		audioWanted = false;
+		if (!audio) return;
+		audio.node.onaudioprocess = null;
+		audio.node.disconnect();
+		audio.ctx.close().catch(() => {});
+		audio = null;
+	}
 	const imports = {
 		...odin.setupDefaultImports(mem, null, memory),
 		wgpu: wgpu.getInterface(),
@@ -719,6 +811,28 @@ async function runSkald(wasm, options = {}) {
 			skald_clipboard_write: (ptr, len) => {
 				navigator.clipboard?.writeText(mem.loadString(ptr, len)).catch(() => {});
 			},
+			// Sound is wanted (at `rate` Hz): false when this browser cannot
+			// give it (the app then plays silently).
+			skald_audio_play: (rate) => {
+				const resume = !audioWanted;
+				audioWanted = true;
+				audioRate = rate;
+				if (!audioGesture) {
+					audioGesture = true;
+					for (const type of ["pointerdown", "keydown", "touchend"]) window.addEventListener(type, audioTry, { capture: true, signal });
+				}
+				if (resume && audio) audio.ctx.resume().catch(() => {}); // after a skald_audio_suspend
+				else audioTry();
+				return !audioFailed;
+			},
+			// Sound is not wanted for now: the context stops its thread.
+			skald_audio_suspend: () => {
+				audioWanted = false;
+				audio?.ctx.suspend().catch(() => {});
+			},
+			// Whether the context runs (its callbacks come).
+			skald_audio_running: () => audioWanted && audio?.ctx.state === "running",
+			skald_audio_close: audioClose,
 			skald_media_prefs: () => queries.reduce((bits, q, i) => (q.matches ? bits | (1 << i) : bits), 0),
 			skald_ime: (mode, x, y, w, h, caret) => {
 				imeActive = mode !== IME_OFF;
@@ -766,10 +880,15 @@ async function runSkald(wasm, options = {}) {
 			},
 		},
 	};
-	const { instance } = await instantiate(await response, imports);
-	exports = instance.exports;
-	mem.setExports(exports);
-	exports._start(); // main: the app starts and opens its window
+	try {
+		const { instance } = await instantiate(await response, imports);
+		exports = instance.exports;
+		mem.setExports(exports);
+		exports._start(); // main: the app starts and opens its window
+	} catch (e) {
+		destroy(); // a start that failed leaves nothing on the page
+		throw e;
+	}
 	wake();
 	// The app's window draws once it knows how (requestAdapter resolves null
 	// when the browser has WebGPU but no usable adapter: a blocklisted GPU, no
@@ -794,7 +913,7 @@ async function runSkald(wasm, options = {}) {
 		return bytes.length;
 	}
 
-	window.skald = {
+	controller = {
 		run(command) {
 			if (!exports) throw new Error("skald: no app is running");
 			if (!exports.skald_run) throw new Error("skald: this build has no command bridge (SKALD_TOOLING=false)");
@@ -817,15 +936,73 @@ async function runSkald(wasm, options = {}) {
 			const v = exports.skald_gpu_probe(lose);
 			return { backend: ["pending", "gpu", "cpu"][v & 3], shown: (v & 4) !== 0, losses: v >> 3, frames: exports.skald_gpu_frames() };
 		},
+		// For tests: the audio graph (null: the app asked for no sound, or the
+		// page has had no gesture yet): the context's state and rate and what
+		// its callbacks rendered (frames, and how many were not silent).
+		audio() {
+			return audio ? { state: audio.ctx.state, rate: audio.ctx.sampleRate, ...audioStats } : null;
+		},
+		destroy,
 	};
+	window.skald = controller;
 
-	// The system clipboard reaches the page only through paste events.
+	// Ends the app and takes everything the script added off the page (the
+	// header has the list). A second call does nothing; one after the app
+	// quit (or a start that failed) only cleans the page.
+	function destroy() {
+		if (destroyed) return;
+		destroyed = true;
+		if (exports) {
+			const e = exports;
+			e.skald_shutdown(); // on_quit, the window (its listeners, WebGPU device and context, IME)
+			e._end?.();
+			exports = null;
+		}
+		abort.abort(); // the window's, document's and canvas's listeners
+		cancelAnimationFrame(frameId);
+		clearTimeout(timer);
+		frameId = timer = 0;
+		held = null;
+		touchId = null;
+		resized?.disconnect();
+		audioClose();
+		ime.blur();
+		announceTimers.forEach(clearTimeout);
+		for (const el of [area, secret, mirror, announcer, sheet]) el.remove();
+		// The canvas goes back to what the page gave: no styles of Skald's, and
+		// a copy of it in its place, as a canvas keeps for good the context
+		// (WebGPU or 2D) it was first asked for.
+		if (canvas?.isConnected) {
+			for (const name of ["touch-action", "cursor", "min-width", "min-height"]) canvas.style.removeProperty(name);
+			canvas.replaceWith(canvas.cloneNode(false));
+		}
+		if (window.skald === controller) delete window.skald;
+	}
+
+	// The system clipboard reaches the page through paste events (what the
+	// user pasted, with the permission model of the browser), and Skald's
+	// copy and cut through copy and cut events: the browser's Edit menu and
+	// the Ctrl+C that web_key_down leaves alone come here, and the text goes
+	// into the event's clipboardData, which needs no permission or secure
+	// context (navigator.clipboard does). skald_copy runs the app's copy or
+	// cut and returns its text's length (-1: nothing was copied: the event
+	// is the browser's).
 	document.addEventListener("paste", (e) => {
 		if (!exports || !ours(e.target)) return; // the app quit; the page's own input
 		e.preventDefault();
 		flush();
 		exports.skald_paste(put(e.clipboardData?.getData("text") ?? ""));
-	});
+	}, { signal });
+	for (const type of ["copy", "cut"]) {
+		document.addEventListener(type, (e) => {
+			if (!exports || !ours(e.target)) return;
+			flush();
+			const n = exports.skald_copy(type === "cut");
+			if (n < 0) return;
+			e.clipboardData?.setData("text/plain", decoder.decode(new Uint8Array(memory.buffer, exports.skald_input(n), n)));
+			e.preventDefault();
+		}, { signal });
+	}
 
 	// The canvas's drawing buffer and Skald's size follow its CSS box and the
 	// device pixel ratio (skald_resized, which is window_sync_size). The window's
@@ -838,7 +1015,7 @@ async function runSkald(wasm, options = {}) {
 	function watchRatio() {
 		ratio?.removeEventListener("change", onRatio);
 		ratio = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-		ratio.addEventListener("change", onRatio);
+		ratio.addEventListener("change", onRatio, { signal });
 	}
 	function onRatio() {
 		watchRatio();
@@ -934,4 +1111,6 @@ async function runSkald(wasm, options = {}) {
 		exports.skald_a11y_set_value(n.i, n.g, e.target.valueAsNumber);
 		e.target.value = n.now;
 	});
+
+	return controller;
 }

@@ -9,8 +9,9 @@ import sk "../../skald"
 // widgets and CSS only: a sidebar, a home page with an album grid, album and
 // playlist pages, a 2000-track library in a virtual list, live search, and a
 // now-playing bar. Covers are CSS gradients and icons are clip-paths. Each
-// track is synthesized from its seed (audio.odin); on the desktop it really
-// plays. The position comes from the UI clock (a 250 ms timer), so command
+// track is synthesized from its seed (synth.odin) and really plays: through
+// miniaudio on the desktop (audio.odin), Web Audio in the browser
+// (audio_web.odin). The position comes from the UI clock (a 250 ms timer), so command
 // runs that `clock step` are deterministic.
 
 STYLE :: #load("music.css", string)
@@ -159,8 +160,11 @@ main :: proc() {
 	if sk.window_is_open(ui) do audio_enable()
 	audio_set_volume(f32(app.volume / 100))
 
-	sk.loop(ui, app, handle)
-	audio_close()
+	// The audio goes down when the app ends (in a browser `main` returns at
+	// once: the page calls on_quit when the app quits or is destroyed).
+	sk.loop(ui, app, handle, proc(ui: ^sk.UI, app: ^App) {
+		audio_close()
+	})
 }
 
 icon :: proc(name: string) -> sk.Desc {

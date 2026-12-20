@@ -29,6 +29,20 @@ focused name field (during a composition too), when its field is pressed
 or tabbed to, and after it closes; its actions menu, opened by a real
 press, must be a menu of menu items in the accessibility mirror that real
 keys move through and close.
+Then the page-level API: `runSkald` resolves to a controller, and its
+`destroy()` must take everything away (`lifecycle`: counter started on
+WebGPU, destroyed, started again on the CPU (the canvas had a WebGPU
+context), destroyed, started again on WebGPU: after each destroy the
+window's, document's and canvas's listeners, the page's nodes and style
+sheets are what a page that never started has, no animation frame is
+asked for, the WebGPU device was destroyed and its context unconfigured,
+and no error or console error came); the page's copy and cut events
+(`clipboard`: the widgets app's field gives its selection to the event's
+clipboardData, the cut removes it, and Ctrl+C itself is left to the browser);
+and the music example's Web Audio output (`audio`: no audio context before
+the page's first gesture; after a real press, a running context whose
+callbacks render the synthesized track, not silence; a pause stops it and
+a play starts it again).
 CHROMIUM names the browser (default: chromium on the PATH).
 """
 import functools
@@ -216,9 +230,19 @@ def main():
                 failed += bool(problem)
         finally:
             os.remove(os.path.join(web, probe))
+        for name, test, query in (('lifecycle', run_lifecycle, ''), ('clipboard', run_clipboard, '?app=widgets&gpu=off'), ('audio', run_audio, '?app=music&gpu=off')):
+            probe = f'probe-{name}.html'
+            with open(os.path.join(web, probe), 'w', encoding='utf-8') as f:
+                f.write(manual_page(index) if name == 'lifecycle' else index.replace('</body>', READY))
+            try:
+                problem = test(chromium, profile, f'http://127.0.0.1:{port}/{probe}{query}')
+            finally:
+                os.remove(os.path.join(web, probe))
+            print(f'{name:<8} page  {"ok" if not problem else "FAILED: " + problem}')
+            failed += bool(problem)
     server.shutdown()
     if failed:
-        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 4} runs failed')
+        sys.exit(f'web_smoke: {failed} of {len(APPS) * len(VARIANTS) + 7} runs failed')
 
 
 # What the mirror DOM says of the structure an app gave its tree: the
@@ -309,6 +333,245 @@ def run_mirror_widgets(chromium, profile, url):
         if info['assertive'] not in ('', None):
             return f'the assertive region said {info["assertive"]!r}'
         errors = page.evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+# index.html's own start, which the lifecycle test replaces with its own.
+START = 'runSkald(wasm, { gpu: params.get("gpu") !== "off" })'
+
+# Records what the page's scripts would leave behind: errors, console
+# errors and warnings, animation frames asked for, WebGPU devices destroyed
+# and canvas contexts unconfigured.
+SPY = '''<script>
+window.__errors = [];
+window.__console = [];
+window.__raf = 0, window.__destroyed = 0, window.__unconfigured = 0;
+window.addEventListener("error", (e) => window.__errors.push(String(e.message)));
+window.addEventListener("unhandledrejection", (e) => window.__errors.push(String(e.reason)));
+for (const level of ["error", "warn"]) {
+	const was = console[level].bind(console);
+	console[level] = (...a) => { window.__console.push(level + ": " + a.join(" ")); was(...a); };
+}
+const raf = window.requestAnimationFrame.bind(window);
+window.requestAnimationFrame = (f) => { window.__raf++; return raf(f); };
+if (window.GPUDevice) {
+	const destroy = GPUDevice.prototype.destroy;
+	GPUDevice.prototype.destroy = function () { window.__destroyed++; return destroy.call(this); };
+	const unconfigure = GPUCanvasContext.prototype.unconfigure;
+	GPUCanvasContext.prototype.unconfigure = function () { window.__unconfigured++; return unconfigure.call(this); };
+}
+</script>'''
+
+
+def manual_page(index):
+    """index.html without its own start: the test starts and destroys."""
+    assert START in index, 'index.html no longer starts the app as web_smoke expects'
+    return index.replace('<script src="odin.js">', SPY + '<script src="odin.js">', 1).replace(START, 'Promise.resolve()', 1)
+
+
+def run_lifecycle(chromium, profile, url):
+    """`runSkald` three times in one page, `destroy` between: nothing may be
+    left behind. Returns what went wrong, "" when nothing did."""
+    page = Page(chromium, profile, url, gpu=True)
+    try:
+        evaluate = page.evaluate
+        for _ in range(100):
+            if evaluate('typeof runSkald') == 'function':
+                break
+            time.sleep(0.1)
+        sleep = time.sleep
+
+        def listeners(expression):
+            """How many listeners (type, capture) an object has."""
+            obj = page.send('Runtime.evaluate', {'expression': expression}).get('result', {}).get('objectId')
+            got = page.send('DOMDebugger.getEventListeners', {'objectId': obj, 'depth': 0}).get('listeners', [])
+            return sorted((l['type'], l['useCapture']) for l in got)
+
+        def state():
+            return {
+                'window': listeners('window'), 'document': listeners('document'), 'canvas': listeners('document.getElementById("skald")'),
+                'body': listeners('document.body'),
+                'nodes': evaluate('document.querySelectorAll("*").length'), 'sheets': evaluate('document.styleSheets.length'),
+                'head': evaluate('document.head.children.length'),
+                'style': evaluate('document.getElementById("skald").getAttribute("style") || ""'),
+                'skald': evaluate('"skald" in window'),
+            }
+
+        before = state()
+        if before['canvas']:
+            return f'the canvas has listeners before any start: {before["canvas"]}'
+        # What the first two starts take (GPU, then the CPU: that start
+        # needs a new canvas, the old one had a WebGPU context) and the third
+        # (GPU again).
+        for n, gpu in enumerate(('true', 'false', 'true'), 1):
+            started = evaluate(f'(async () => {{ window.__c = await runSkald("counter.wasm", {{ gpu: {gpu} }}); '
+                               'for (let i = 0; i < 400 && window.skald.run("perf").perf.counters.presented === 0; i++) await new Promise((r) => setTimeout(r, 50)); '
+                               'return window.skald === window.__c ? "ok" : "window.skald is not the controller"; })()')
+            if started != 'ok':
+                return f'start {n}: {started}'
+            if evaluate('Object.keys(window.__c).sort().join()') != 'audio,destroy,frames,gpu,run':
+                return f'start {n}: the controller is {evaluate("Object.keys(window.__c).sort().join()")}'
+            if gpu == 'true':
+                for _ in range(100):
+                    if evaluate('window.skald.gpu().backend') == 'gpu' and evaluate('window.skald.gpu().frames') > 0:
+                        break
+                    sleep(0.1)
+                if evaluate('window.skald.gpu().backend') != 'gpu':
+                    return f'start {n}: the window does not draw with WebGPU ({evaluate("window.skald.gpu().backend")})'
+            elif evaluate('window.skald.gpu().backend') not in ('cpu',) and not evaluate('window.skald.gpu().shown'):
+                return f'start {n}: the CPU start does not show a frame'
+            clicked = evaluate('window.skald.run("click #inc") && window.skald.run("tree").tree')
+            if '#count "1"' not in (clicked or ''):
+                return f'start {n}: a click on #inc did not make #count "1" (a fresh app): {clicked}'
+            if evaluate('document.querySelectorAll("#skald-a11y").length') != 1:
+                return f'start {n}: the page has no accessibility mirror'
+            destroyed_before, unconfigured_before = evaluate('window.__destroyed'), evaluate('window.__unconfigured')
+            evaluate('window.__c.destroy()')
+            evaluate('window.__c.destroy()')  # a second one does nothing
+            raf = evaluate('window.__raf')
+            sleep(0.6)
+            after = state()
+            if after != before:
+                return f'after destroy {n}, the page differs from before the start: ' + '; '.join(f'{k}: {before[k]} -> {after[k]}' for k in before if before[k] != after[k])
+            if evaluate('window.__raf') != raf:
+                return f'after destroy {n}, {evaluate("window.__raf") - raf} animation frames were asked for'
+            if gpu == 'true' and (evaluate('window.__destroyed') != destroyed_before + 1 or evaluate('window.__unconfigured') != unconfigured_before + 1):
+                return f'after destroy {n}, the WebGPU device was destroyed {evaluate("window.__destroyed") - destroyed_before} times and the context unconfigured {evaluate("window.__unconfigured") - unconfigured_before}'
+            threw = evaluate('(() => { try { window.__c.run("tree"); return "ran"; } catch (e) { return e.message; } })()')
+            if threw != 'skald: no app is running':
+                return f'after destroy {n}, run gave: {threw}'
+        for key in ('__errors', '__console'):
+            got = evaluate(f'window.{key}')
+            if got:
+                return f'{key[2:]}: {got}'
+        return ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_clipboard(chromium, profile, url):
+    """Copy and cut events (the browser's Edit menu, Ctrl+C): the selection
+    goes into the event's clipboardData, a cut removes it, and the keys that
+    make them are not prevented, so the browser fires the events."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        evaluate = page.evaluate
+        # Counts navigator.clipboard writes (the event path needs none) and
+        # spies on the events after Skald's own handlers.
+        evaluate('''(() => {
+            window.__writes = 0;
+            if (navigator.clipboard) { const w = navigator.clipboard.writeText; navigator.clipboard.writeText = function (t) { window.__writes++; return w.call(this, t); }; }
+            window.__events = [];
+            for (const type of ["copy", "cut"]) document.addEventListener(type, (e) => window.__events.push({ type, prevented: e.defaultPrevented, text: e.clipboardData && e.clipboardData.getData("text/plain") }));
+        })()''')
+        x, y, w, h = page.rect('#name')
+        page.click(x + w / 2, y + h / 2)
+        page.type_keys('Ada')
+        time.sleep(0.3)
+        if page.value('#name') != 'Ada':
+            return f'typing into #name: {page.line("#name")}'
+        evaluate('window.skald.run("key primary+a")')
+        time.sleep(0.2)
+        # Ctrl+C is not taken from the browser...
+        ctrl_c = evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "c", code: "KeyC", ctrlKey: true, bubbles: true, cancelable: true }))')
+        ctrl_x = evaluate('document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", ctrlKey: true, bubbles: true, cancelable: true }))')
+        if ctrl_c is not True or ctrl_x is not True:
+            return f'Ctrl+C / Ctrl+X were prevented ({ctrl_c}, {ctrl_x}): the browser would fire no copy or cut event'
+        if page.value('#name') != 'Ada':
+            return f'the keydowns alone changed #name: {page.line("#name")}'
+        # ...the events it fires carry the selection.
+        for kind in ('copy', 'cut'):
+            evaluate('window.__events.length = 0')
+            fired = evaluate(f'(() => {{ const dt = new DataTransfer(); const e = new ClipboardEvent("{kind}", {{ clipboardData: dt, bubbles: true, cancelable: true }}); '
+                             'document.activeElement.dispatchEvent(e); return {prevented: e.defaultPrevented, text: dt.getData("text/plain")}; })()')
+            if fired != {'prevented': True, 'text': 'Ada'}:
+                return f'a {kind} event: {fired}, not the field\'s selection, taken from the browser'
+            time.sleep(0.2)
+            if kind == 'copy' and page.value('#name') != 'Ada':
+                return f'a copy changed #name: {page.line("#name")}'
+        if page.value('#name') != '':
+            return f'a cut did not remove the selection: {page.line("#name")}'
+        if evaluate('window.__writes') != 0:
+            return 'copy and cut wrote through navigator.clipboard, which needs permission'
+        # A real Ctrl+C through the browser's own editing command.
+        page.type_keys('Bo')
+        evaluate('window.skald.run("key primary+a")')
+        evaluate('window.__events.length = 0')
+        page.send('Input.dispatchKeyEvent', {'type': 'rawKeyDown', 'modifiers': 2, 'key': 'c', 'code': 'KeyC', 'windowsVirtualKeyCode': 67, 'commands': ['copy']})
+        page.send('Input.dispatchKeyEvent', {'type': 'keyUp', 'modifiers': 2, 'key': 'c', 'code': 'KeyC', 'windowsVirtualKeyCode': 67})
+        time.sleep(0.3)
+        events = evaluate('window.__events')
+        if events != [{'type': 'copy', 'prevented': True, 'text': 'Bo'}]:
+            return f'a real Ctrl+C: {events}'
+        # A paste of what it copied goes into the field as before.
+        errors = evaluate('window.__errors')
+        return f'page errors: {errors}' if errors else ''
+    except TimeoutError:
+        return 'TIMEOUT (the browser stopped answering)'
+    finally:
+        page.close()
+
+
+def run_audio(chromium, profile, url):
+    """The music example's Web Audio: nothing before a gesture, then a
+    running context that renders the track (not silence), stopped by a pause
+    and started again by a play. No sound hardware is needed."""
+    page = Page(chromium, profile, url)
+    try:
+        ready = page.ready()
+        if ready != 'ready':
+            return ready
+        evaluate = page.evaluate
+        sleep = time.sleep
+        audio = lambda: evaluate('window.skald.audio()')
+
+        def until(test, seconds=8):
+            for _ in range(int(seconds * 10)):
+                got = audio()
+                if got and test(got):
+                    return got
+                sleep(0.1)
+            return audio()
+
+        # Playing by a command is not a user gesture: no context yet.
+        evaluate('window.skald.run("click #play")')
+        sleep(0.5)
+        if audio() is not None:
+            return f'an audio context before any gesture: {audio()}'
+        # A real press on the page is one: the context starts and renders.
+        page.click(5, 5)
+        got = until(lambda a: a['state'] == 'running' and a['callbacks'] > 2)
+        if not got or got['state'] != 'running' or got['callbacks'] <= 2:
+            return f'no running audio graph after a press: {got}'
+        if got['rate'] != 48000:
+            return f'the context runs at {got["rate"]} Hz, not the track\'s 48000'
+        got = until(lambda a: a['audible'] > 1000)
+        if got['audible'] <= 1000 or got['audible'] >= got['frames']:
+            return f'the rendered track is silent or never quiet: {got}'
+        # A pause fades out, then the context stops: no more callbacks.
+        evaluate('window.skald.run("click #play")')
+        got = until(lambda a: a['state'] == 'suspended')
+        if got['state'] != 'suspended':
+            return f'the context did not stop after a pause: {got}'
+        sleep(0.3)
+        stopped = audio()['callbacks']
+        sleep(0.5)
+        if audio()['callbacks'] != stopped:
+            return 'callbacks went on in a suspended context'
+        evaluate('window.skald.run("click #play")')
+        got = until(lambda a: a['state'] == 'running' and a['callbacks'] > stopped + 2)
+        if got['state'] != 'running' or got['callbacks'] <= stopped + 2:
+            return f'the context did not run again after a play: {got}'
+        errors = evaluate('window.__errors')
         return f'page errors: {errors}' if errors else ''
     except TimeoutError:
         return 'TIMEOUT (the browser stopped answering)'
@@ -609,9 +872,11 @@ class Page:
 
     KEYS = {'Tab': 9, 'Enter': 13, 'Escape': 27, 'ArrowDown': 40}
 
-    def __init__(self, chromium, profile, url):
+    def __init__(self, chromium, profile, url, gpu=False):
         env = {k: v for k, v in os.environ.items() if k != 'LD_LIBRARY_PATH'}
         args = [chromium, '--headless=new', '--no-sandbox', '--use-angle=swiftshader', f'--user-data-dir={profile}', '--window-size=1024,768']
+        if gpu:  # SwiftShader's WebGPU, as run() has it
+            args += ['--enable-unsafe-webgpu', '--enable-unsafe-swiftshader', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-webgpu-adapter=swiftshader']
         self.browser = Devtools(args, env)
         target = self.browser.send('Target.createTarget', {'url': url})['targetId']
         self.session = self.browser.send('Target.attachToTarget', {'targetId': target, 'flatten': True})['sessionId']

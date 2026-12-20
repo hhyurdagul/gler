@@ -2081,6 +2081,51 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   box on screen (a CSS transform on the canvas scales them), and a window
   that loses focus (or the browser cancelling the pointer) with the button
   down releases it where the pointer was.
+- `runSkald` resolves to a controller (also `window.skald`): `{ run, destroy,
+  frames, gpu, audio }`. `destroy()` ends the app as `quit` does (`skald_shutdown`:
+  `on_quit`, then the UI is destroyed: its window's listeners, the IME
+  and mirror notices, its WebGPU surface unconfigured and its device
+  destroyed, not only released, so the browser's GPU memory is free) and
+  cleans what `skald.js` added: the pending frame and timer, every listener
+  on the window, document and canvas (all added with one `AbortSignal`), the
+  `ResizeObserver`, the matchMedia listeners, the IME textarea and password
+  input, the mirror container and its `<style>`, the audio graph, and the canvas's
+  styles (touch-action, cursor, min-width and height); the canvas is
+  replaced by a copy of itself (a canvas keeps for good the context, WebGPU
+  or 2D, it was first asked for), and `window.skald` is removed. The
+  module's instance, memory and import closures are then referenced by
+  nothing the page holds (a WebGPU request still in flight is answered and
+  released by the old instance, then it is garbage). `runSkald` can then
+  start an app in the same page, on the same canvas, with any
+  backend; a start that fails (a page without the canvas, a module that
+  does not load) cleans up the same way before it throws. Calling `destroy`
+  again, or after the app quit, only cleans the page. `make web-smoke`
+  starts, destroys and starts again (WebGPU, CPU, WebGPU) and compares the
+  window's, document's and canvas's listeners, the page's nodes, style
+  sheets and canvas style with those of a page that never started, and
+  checks that no animation frame is asked for, the device was destroyed and
+  the context unconfigured, and no error or console warning came.
+- Sound (examples/music; any app can do the same): the module exports
+  `skald_audio_fill(frames)`, which returns that many interleaved stereo
+  f32 frames at 48 kHz in its memory, and asks `skald.js` for sound
+  with `skald_audio_play(rate)` (and `_suspend`, `_running`, `_close`).
+  `skald.js` keeps a `ScriptProcessorNode` (4096 frames per callback, about
+  85 ms: the module renders on the page's thread, synchronously, from the
+  state the app sets, as miniaudio's callback does on the desktop;
+  an AudioWorklet would need its own instance of the synthesizer) on an
+  `AudioContext` made at 48 kHz. Browsers start audio only after a user
+  gesture: before the page's first press or key (`userActivation`) no
+  context exists (nothing is logged), the first one makes and starts it,
+  and a context that is suspended (the music player suspends it half a
+  second after a pause, once the fade is over, so no audio thread stays
+  awake) is resumed by the next play. A browser without Web Audio (or
+  that cannot give 48 kHz) leaves the app silent, its UI clock
+  running. The renderer (`examples/music/render.odin`) is shared with
+  the desktop; nothing of this is in a module that does not call
+  `skald_audio_play`, and `window.skald.audio()` reports the context's
+  state and what its callbacks rendered (the smoke test checks a running
+  context and a non-silent track after a real press, a stop after a pause
+  and a restart after a play, without sound hardware).
 - Closing the window (`destroy`) removes every DOM listener it added and
   frees its cursor images; a WebGPU adapter or device that arrives after
   that is released, not used (`web_window_gen`). A WebGPU adapter or device
@@ -2093,8 +2138,20 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   window draws on the CPU, on a fresh copy of the canvas (one that had a
   WebGPU context has no 2D one). `window.skald.gpu(lose)` reports the
   backend and the losses and can take the device away, for tests.
-- Clipboard: copying writes through `navigator.clipboard`; pasting takes the
-  page's `paste` event (browsers give pages the clipboard only there).
+- Clipboard: the page's `paste`, `copy` and `cut` events, so the browser's
+  Edit menu, its permission model and non-HTTPS origins work: the keys
+  (Ctrl/Cmd+V, +C, +X) are left to the browser (`web_key_down` does not
+  take them, nor prevent them), which fires the event on the focused
+  element (the IME textarea holds the focused field's selection). A paste
+  hands the event's text over (`skald_paste`); a copy or cut runs the app's
+  own (`skald_copy`: Primary+C or +X, whatever is selected, a field or
+  static text, as on the desktop) and puts the text it copied into the
+  event's `clipboardData` (only for events that target Skald: the canvas,
+  the mirror or, with focus nowhere, `<body>`; a page's own inputs keep
+  theirs), or leaves the event to the browser when it copied nothing (a
+  password field). The `clipboard` command and an app's own `clipboard_set`
+  outside an event still write through `navigator.clipboard`, which needs
+  a secure context and the page's permission, and fails silently without.
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
   `skald.js` keeps over the canvas (`#skald-a11y`). After each frame, input
   event and `skald.run` command that recomputed the UI, the tree is diffed

@@ -27,8 +27,8 @@ import "vendor:wgpu"
 // Typing and the IME (compositions, dead keys, emoji pickers) arrive through
 // a transparent textarea skald.js keeps at the focused field's caret. Screen
 // readers read a mirror DOM skald.js keeps over the canvas (a11y_web.odin).
-// Not here (yet): the system clipboard for copying out beyond the page's own
-// paste events, files (see sys_web.odin).
+// The clipboard is the page's copy, cut and paste events (skald_copy,
+// skald_paste). Not here: files (see sys_web.odin).
 
 foreign import skald_js "skald"
 
@@ -114,6 +114,13 @@ web_ui: ^UI
 
 @(private)
 web_clipboard: string
+
+// A copy or cut event is being handled (skald_copy): the text goes into the
+// event's clipboardData, not through navigator.clipboard (which needs a
+// secure context and the page's permission); `web_copied` says the app
+// put some on the clipboard.
+@(private)
+web_clip_event, web_copied: bool
 
 @(private)
 DOUBLE_CLICK_MS :: 500
@@ -333,6 +340,13 @@ window_close :: proc(ui: ^UI) {
 	web_remove_window_listener("pagehide", ui, web_page_hide, false)
 	if web_ui == ui do web_ui = nil // the page's exports find no UI
 	if w.text_input != .Off do skald_ime(0, 0, 0, 0, 0, 0)
+	// The browser's device and the canvas's context go with the window: the
+	// references released below only count, the device lives until it is
+	// destroyed (a lost one is gone already).
+	if w.gpu.device != nil {
+		if w.gpu.ready do wgpu.SurfaceUnconfigure(w.gpu.surface)
+		wgpu.DeviceDestroy(w.gpu.device)
+	}
 	window_backend_destroy(ui)
 	for _, c in w.os.cursor_urls do delete(c.url, ui.allocator)
 	delete(w.os.cursor_urls)
@@ -450,7 +464,8 @@ window_clipboard_get :: proc() -> string {
 window_clipboard_set :: proc(text: string) {
 	delete(web_clipboard)
 	web_clipboard = strings.clone(text)
-	skald_clipboard_write(text)
+	web_copied = true
+	if !web_clip_event do skald_clipboard_write(text)
 }
 
 // --- Input ---
@@ -744,9 +759,10 @@ web_key_down :: proc(e: js.Event) {
 			mods -= {.Ctrl}
 		}
 	}
-	// Paste comes from the page's paste event (skald.js calls skald_paste),
-	// which has the system clipboard's text.
-	if key == .V && mods == {.Ctrl} do return
+	// Paste, copy and cut come from the page's events (skald.js calls
+	// skald_paste and skald_copy), so the keys are left alone: the browser
+	// turns them into those events, as its Edit menu does.
+	if (key == .V || key == .C || key == .X) && mods == {.Ctrl} do return
 	if key != .None {
 		// Browser shortcuts (reload, new tab, ...) stay the browser's, and a
 		// character typed into a field stays the IME textarea's, which types
@@ -867,9 +883,7 @@ skald_frame :: proc "c" () -> f64 {
 	defer free_all(context.temp_allocator)
 	web_dispatch(ui)
 	if ui.quit {
-		app_quit(ui)
-		destroy(ui)
-		web_ui = nil
+		web_end(ui)
 		return -2
 	}
 	// The mirror goes before the IME textarea (window_present syncs it):
@@ -877,6 +891,24 @@ skald_frame :: proc "c" () -> f64 {
 	a11y_backend_sync(ui)
 	window_present(ui)
 	return f64(web_next_ms(ui))
+}
+
+// The app is over (it quit, or the page destroyed it): `on_quit`, then the
+// UI and its window go.
+@(private)
+web_end :: proc(ui: ^UI) {
+	app_quit(ui)
+	destroy(ui)
+	web_ui = nil
+}
+
+// The page's `destroy()`: ends the app as a `quit` command does, at once,
+// and closes the window (its listeners, WebGPU device and canvas context).
+@(export)
+skald_shutdown :: proc "c" () {
+	context = runtime.default_context()
+	defer free_all(context.temp_allocator)
+	if ui := web_ui; ui != nil do web_end(ui)
 }
 
 // Real ms until the UI needs a frame (-1: not until something happens), as
@@ -1076,6 +1108,25 @@ skald_paste :: proc "c" (n: i32) {
 	web_clipboard = strings.clone(text)
 	key_down(ui, .V, {PRIMARY_MOD})
 	web_handle_events(ui)
+}
+
+// The page's copy or cut event (`cut`): runs the app's copy or cut (Primary+C
+// or +X) and returns the length of the text it put on the clipboard, which
+// is in the input buffer (-1: it copied nothing, the event is the browser's).
+@(export)
+skald_copy :: proc "c" (cut: bool) -> i32 {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	if ui == nil do return -1
+	web_clip_event, web_copied = true, false
+	key_down(ui, .X if cut else .C, {PRIMARY_MOD})
+	web_clip_event = false
+	web_handle_events(ui)
+	if !web_copied do return -1
+	resize(&bridge_input, len(web_clipboard))
+	copy(bridge_input[:], web_clipboard)
+	return i32(len(web_clipboard))
 }
 
 // Text the IME textarea received (typed, composed, picked), typed into the
