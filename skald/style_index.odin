@@ -57,7 +57,7 @@ VAR_PARSE_MAX :: 1024
 @(private)
 Var_Parse :: struct {
 	decl:   ^Compiled_Decl,
-	toks:   []css.Token, // the substituted value (texts point into the sheets)
+	toks:   []css.Token, // the substituted value, texts copied (clone_tokens): they can come from a node's set_var
 	values: []Prop_Value,
 }
 
@@ -75,12 +75,13 @@ Style_Index :: struct {
 }
 
 // The custom properties node `i` declares, as its cascade resolved them
-// (one entry per name, their tokens copied), kept by the first restyle
-// that walks past it to a node below, so the next ones take them as they
-// are instead of matching its rules again (`restyle_walk`). They hold
-// while the node is the same (`gen`) and its cascade resolves them alike
-// (`hash`, its `vars_hash`), and the sheets stay (the tokens' texts point
-// into them): `index_sheets` forgets them.
+// (one entry per name, their names and tokens copied: a value set with
+// `set_var` goes when it is set again), kept by the first restyle that
+// walks past it to a node below, so the next ones take them as they are
+// instead of matching its rules again (`restyle_walk`). They hold while
+// the node is the same (`gen`) and its cascade resolves them alike
+// (`hash`, its `vars_hash`), and the sheets stay: `index_sheets` forgets
+// them.
 @(private)
 Node_Vars :: struct {
 	gen:  u32,
@@ -339,7 +340,7 @@ var_parse_put :: proc(ui: ^UI, hash: u64, decl: ^Compiled_Decl, toks: []css.Toke
 	if x.var_retired == nil do x.var_retired = make([dynamic]Var_Parse, ui.allocator)
 	if len(x.var_parses) >= VAR_PARSE_MAX do var_parse_retire_all(ui)
 	if old, found := x.var_parses[hash]; found do append(&x.var_retired, old)
-	e := Var_Parse{decl = decl, toks = slice.clone(toks, ui.allocator), values = clone_values(values, ui.allocator)}
+	e := Var_Parse{decl = decl, toks = clone_tokens(toks, ui.allocator), values = clone_values(values, ui.allocator)}
 	x.var_parses[hash] = e
 	return e.values
 }
@@ -349,7 +350,7 @@ var_parse_put :: proc(ui: ^UI, hash: u64, decl: ^Compiled_Decl, toks: []css.Toke
 var_parse_free_retired :: proc(ui: ^UI) {
 	x := &ui.style_index
 	for e in x.var_retired {
-		delete(e.toks, ui.allocator)
+		free_tokens(e.toks, ui.allocator)
 		free_values(e.values, ui.allocator)
 	}
 	clear(&x.var_retired)
@@ -379,7 +380,7 @@ node_vars_store :: proc(ui: ^UI, i: u32, env: ^Var_Env) {
 	if x.node_vars == nil do x.node_vars = make(map[u32]Node_Vars, ui.allocator)
 	if e, found := x.node_vars[i]; found do node_vars_free(ui, e)
 	vars := make([]Var_Entry, len(env.vars), ui.allocator)
-	for v, k in env.vars do vars[k] = Var_Entry{name = v.name, value = slice.clone(v.value, ui.allocator), state = v.state}
+	for v, k in env.vars do vars[k] = Var_Entry{name = clone(v.name, ui.allocator), value = clone_tokens(v.value, ui.allocator), state = v.state}
 	x.node_vars[i] = Node_Vars{gen = n.gen, hash = n.vars_hash, vars = vars}
 }
 
@@ -399,7 +400,10 @@ node_vars_env :: proc(ui: ^UI, i: u32, parent: ^Var_Env, env: ^Var_Env) -> bool 
 
 @(private)
 node_vars_free :: proc(ui: ^UI, e: Node_Vars) {
-	for v in e.vars do delete(v.value, ui.allocator)
+	for v in e.vars {
+		delete(v.name, ui.allocator)
+		free_tokens(v.value, ui.allocator)
+	}
 	delete(e.vars, ui.allocator)
 }
 
@@ -408,4 +412,36 @@ node_vars_clear :: proc(ui: ^UI) {
 	x := &ui.style_index
 	for _, e in x.node_vars do node_vars_free(ui, e)
 	clear(&x.node_vars)
+}
+
+// `toks` with their texts and units copied after them, in one block of
+// `allocator`, so they hold whatever the texts pointed into (a sheet, a
+// node's `set_var` value, temp memory); `free_tokens` frees the block.
+@(private)
+clone_tokens :: proc(toks: []css.Token, allocator: mem.Allocator) -> []css.Token {
+	if len(toks) == 0 do return nil
+	head := len(toks) * size_of(css.Token)
+	size := head
+	for t in toks do size += len(t.text) + len(t.unit)
+	block, _ := mem.alloc(size, align_of(css.Token), allocator)
+	out := ([^]css.Token)(block)[:len(toks)]
+	bytes := ([^]u8)(block)[head:size]
+	at := 0
+	place :: proc(s: string, bytes: []u8, at: ^int) -> string {
+		if s == "" do return ""
+		copy(bytes[at^:], s)
+		at^ += len(s)
+		return string(bytes[at^ - len(s):at^])
+	}
+	for t, k in toks {
+		out[k] = t
+		out[k].text = place(t.text, bytes, &at)
+		out[k].unit = place(t.unit, bytes, &at)
+	}
+	return out
+}
+
+@(private)
+free_tokens :: proc(toks: []css.Token, allocator: mem.Allocator) {
+	if toks != nil do free(rawptr(raw_data(toks)), allocator)
 }

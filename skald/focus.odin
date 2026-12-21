@@ -6,7 +6,9 @@ package skald
 // from the keyboard (Tab, `focus`) matches :focus-visible; a mouse click
 // focuses a button without it. A focused input always matches
 // :focus-visible, as in browsers. Each move raises a Blur event for the node
-// that had focus and a Focus event for the one that takes it.
+// that had focus and a Focus event for the one that takes it. An app takes
+// a node out of the Tab order with `set_tab_stop` (roving focus in a
+// toolbar, tree or grid: Tab reaches one item, arrows the rest).
 
 // Gives `node` keyboard focus. Returns false when it cannot take focus (not a
 // button, clickable box or input, disabled, or hidden), or when the update
@@ -16,8 +18,18 @@ focus :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	update(ui)
 	if !valid(ui, node) || !focusable(ui, i) do return false
 	set_focus(ui, i, true)
-	scroll_into_view(ui, i)
+	bring_into_view(ui, i)
 	return true
+}
+
+// Makes `node` a Tab stop (on, the default) or not: off, Tab and Shift+Tab
+// pass it by (and a dialog or popover opening does not focus it first),
+// while a click or `focus` still focuses it, and Tab from it goes on in
+// tree order. For roving focus in a composite (a toolbar, tree, grid): the
+// app keeps one item a Tab stop and moves focus among the others with
+// arrow keys through `focus`.
+set_tab_stop :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	set_bit(ui, index_of(ui, node, loc), .No_Tab_Stop, !on)
 }
 
 // Removes keyboard focus.
@@ -171,5 +183,5 @@ focus_step :: proc(ui: ^UI, backwards: bool) {
 		ui.caret_goal = -1
 		ui.dirty += {.Paint}
 	}
-	scroll_into_view(ui, n)
+	bring_into_view(ui, n)
 }

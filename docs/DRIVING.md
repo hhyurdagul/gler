@@ -131,6 +131,11 @@ regions (`live =`, `sk.announce`) and the invalid and required states reach
 the bus as AT-SPI roles, object attributes (`level`, `xml-roles`,
 `container-live`), states and `Announcement` events; the same app on the web
 has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
+So do the roles a UI kit gives its boxes (`set_role`: progress bar, tree,
+tree item, table, table row, cell, column header, toolbar), a progress
+bar's value (`set_progress`: AT-SPI's Value interface, `aria-valuenow`;
+indeterminate without one) and the expanded and selected states
+(`set_expanded`, `set_item_selected`).
 
 ## In the browser: `skald.run`
 
@@ -260,7 +265,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `pick X Y` | `frame`, `key`, `node`, `cursor`; `cursor_image`, `cursor_hotspot` when an image cursor shows | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...; with `cursor: url(...)`, the image's source and hotspot, `cursor` being the fallback keyword) |
 | `explain [--json] SEL` | `frame`, `text`; with `--json` `explain` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model. `--json` gives the same as an object instead of the text: `node` (its tree line), `rules` (`sheet`, `line`, `selector`), `declarations` (`name`, `value`, `important`, `sheet`, `line`, `selector`), `computed` (`color`, `background`, `border_width`, `border_style`, `border_color`, `opacity`, `font_family`, `font_weight`, `font_size`, `text_align`, `direction`, the flex values and the `width`/`height`/`min_*`/`max_*` lengths) and `box` (`margin`, `border`, `padding` as top, right, bottom, left; `content`, `preferred`, `content_based` as width, height) |
 | `click [FLAGS] X Y` \| `click [FLAGS] SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center (where a CSS transform puts it); `click SEL` first scrolls SEL into view, as a person would. Flags, before the target: `--button left\|right\|middle\|back\|forward` (the right button focuses as a press does and raises a Context_Menu event; the middle, back and forward ones an Aux_Click), `--mods MODS` (modifiers held, `ctrl+shift`: any of `ctrl`, `shift`, `alt`, `super`, `primary`; an Action carries them, `shift` extends a selection), `--clicks N` (1 to 3 clicks in a row: 2 is a double click, which selects a word in text and raises a Double_Click event after the second click's own) |
-| `drag FROM TO` | `frame`, `result`, `diff` | Presses the left button at FROM (`SEL`, its center scrolled into view as for `click`, or `X Y`), moves to TO in steps (`SEL`'s center, `X Y`, or `--by DX DY` from FROM) and releases: a slider, a selection, a scrollbar or a resizer follows. Result `dragged`, or why FROM cannot be pressed (`hidden`, `covered`) |
+| `drag FROM TO` | `frame`, `result`, `diff` | Presses the left button at FROM (`SEL`, its center scrolled into view as for `click`, or `X Y`), moves to TO in steps (`SEL`'s center, `X Y`, or `--by DX DY` from FROM) and releases: a slider, a selection, a scrollbar, a resizer or a node that tracks the pointer (its Pointer_Down, Pointer_Move and Pointer_Up events, `set_track_pointer`) follows. Result `dragged`, or why FROM cannot be pressed (`hidden`, `covered`) |
 | `drop SEL FILE...` \| `drop X Y FILE...` \| `drop SEL --text TEXT` \| `drop X Y --text TEXT` | `frame`, `result`, `diff` | Drops files on SEL's center (or at a window point) as a file manager does (a Drop event for SEL, or the control or clickable box it is in), with their paths made absolute (in a browser: the names, with no contents); or text, as dragged from another app: an editable input, textarea or paragraph takes it at that point (focused, the text inserted there and selected, a Change event), anything else gets a Drop event with it. Result `dropped`, `hidden` or `covered` |
 | `clipboard` | `clipboard` | The clipboard's text (the system's with a window, the in-memory one without) |
 | `clipboard set TEXT` | `clipboard` | Puts TEXT on the clipboard, as copying elsewhere would (then `key primary+v` pastes it) |
@@ -549,7 +554,7 @@ are always in window coordinates. Apps scroll a container themselves with
 
 ```text
 input #entry "Ship it" placeholder="What needs doing?" focus selection=0-4 [24,70 307x35]
-text #title "Todo" selection=0-2 [24,24 372x34]
+text #title "Todo" role=heading level=1 selection=0-2 [24,24 372x34]
 ```
 
 An input or textarea shows its value (a textarea's `\n` as `\n`), then the
@@ -557,6 +562,23 @@ placeholder; the focused one adds `caret=N` or `selection=A-B`, counted in
 characters. A text node with selected text shows `selection=A-B`; select
 with the mouse commands (`down X Y`, `move X Y`, `up`), and `key primary+c`
 copies it.
+
+### Accessibility in `tree`
+
+What the app said about a node for assistive technology follows its text
+(after a slider's or list's own detail): the role it gave, when the node
+took it (`role=heading`, `role=navigation`, `role=tree-item`; a clickable
+box given a heading's stays a button and shows none), a progress bar's
+`value=40 min=0 max=100` or `indeterminate`, `level=N`, `expanded` or
+`collapsed` (`set_expanded`), `selected` (`set_item_selected`):
+
+```text
+col #files role=tree [0,0 300x200]
+  row #src role=tree-item level=1 expanded selected [0,0 300x24]
+row #upload role=progress-bar value=40 min=0 max=100 [0,210 300x8]
+```
+
+These are not diffed (`tree` shows them; `dump` has them in `info`).
 
 ### Recording
 
@@ -574,7 +596,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Dragging a selection inside an input, textarea or selectable text | `select "KEY" FROM TO`, in characters (not for a password field) |
 | Pasting (Ctrl+V) into an input | `clipboard set "TEXT"` before the key, unless a copy or `clipboard set` in the recording left that text there (a replay starts with an empty in-memory clipboard); copying is its key (`key ctrl+c`), and a paste into a password field is left out as typed text is |
 | Files dropped on the window | `drop "KEY" "PATH"...` on the node that got them, or `drop X Y "PATH"...` at the point when that node's center would lead elsewhere |
-| Other click | `click X Y` |
+| Other click (also on a node that tracks the pointer) | `click X Y` |
 | Clicks in a row at one place (a double click), modifier clicks | `click --clicks N ...`, `click --mods MODS ...` (a click is written once the next input shows it is not part of a run) |
 | Right, middle, back or forward button | `click --button B X Y` (at the press) |
 | Press, move more than 3 px, release | `down X Y` + `up X Y` (drag selection) |

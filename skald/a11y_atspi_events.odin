@@ -43,7 +43,7 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 			switch {
 			case .Editable in a.states || a.role == .Combo_Box || a.text_name: // a combo box's text is its choice
 				a11y_text_events(b, p, a, path)
-			case a.role == .Slider:
+			case a.role == .Slider || a.role == .Progress_Bar:
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
 				dbus_w_f64(&w, a.range[0])
 				a11y_event_end(&w)

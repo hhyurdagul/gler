@@ -111,7 +111,7 @@ highlight_option :: proc(ui: ^UI, to: int) {
 	for c := ui.nodes[popup].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		if is_generated(ui, c) do continue // `.options::before` is no option
 		set_class(ui, handle(ui, c), "highlight", idx == k)
-		if idx == k do scroll_into_view(ui, c)
+		if idx == k do bring_into_view(ui, c)
 		idx += 1
 	}
 	ui.dropdown_highlight = k

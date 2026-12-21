@@ -133,13 +133,15 @@ async function runSkald(wasm, options = {}) {
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 		"listbox", "menu", "menuitem", "separator", "textbox",
 		"heading", "navigation", "main", "banner", "contentinfo", "complementary", "region", "search", "form", "alert", "status",
+		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar",
 	];
 	const WINDOW = 0, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
-		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27;
+		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27,
+		PROGRESS_BAR = 38, TREE_ITEM = 40, TABLE_ROW = 42;
 	const isField = (role) => role === TEXT_FIELD || role === TEXT_AREA || role === PASSWORD;
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
-		INERT = 1024, READ_ONLY = 2048, INVALID = 4096, REQUIRED = 8192, BUSY = 16384;
+		INERT = 1024, READ_ONLY = 2048, INVALID = 4096, REQUIRED = 8192, BUSY = 16384, INDETERMINATE = 32768;
 	const TEXT_NAME = 1; // a record's flags: its name is its own text
 	const LIVE_NAMES = [null, "polite", "assertive"];
 	const ACTIVATE = 0, FOCUS = 1;
@@ -615,7 +617,7 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-description", e.description || null);
 		attr(el, "aria-disabled", s & DISABLED ? "true" : null);
 		attr(el, "aria-checked", role === CHECK_BOX || role === SWITCH || role === RADIO ? String(!!(s & CHECKED)) : null);
-		attr(el, "aria-selected", role === TAB || role === OPTION ? String(!!(s & SELECTED)) : null);
+		attr(el, "aria-selected", role === TAB || role === OPTION || role === TREE_ITEM ? String(!!(s & SELECTED)) : role === TABLE_ROW && s & SELECTED ? "true" : null);
 		attr(el, "aria-expanded", s & EXPANDABLE ? String(!!(s & EXPANDED)) : null);
 		attr(el, "aria-haspopup", role === COMBO_BOX ? "listbox" : role === MENU_ITEM && s & EXPANDABLE ? "menu" : null);
 		attr(el, "aria-modal", s & MODAL ? "true" : null);
@@ -624,7 +626,12 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-invalid", s & INVALID ? "true" : null);
 		attr(el, "aria-required", s & REQUIRED ? "true" : null);
 		attr(el, "aria-busy", s & BUSY ? "true" : null);
-		attr(el, "aria-level", role === HEADING ? String(e.level) : null);
+		attr(el, "aria-level", role === HEADING || (role === TREE_ITEM && e.level > 0) ? String(e.level) : null);
+		// A progress bar without a value is indeterminate: no aria-valuenow.
+		const progress = role === PROGRESS_BAR && !(s & INDETERMINATE);
+		attr(el, "aria-valuenow", progress ? String(e.now) : null);
+		attr(el, "aria-valuemin", progress ? String(e.min) : null);
+		attr(el, "aria-valuemax", progress ? String(e.max) : null);
 		attr(el, "aria-live", LIVE_NAMES[e.live] ?? null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];

@@ -58,10 +58,29 @@ Role :: enum u8 {
 	Form,
 	Alert,         // a live region that interrupts: assertive
 	Status,        // a live region that waits for a pause: polite
+	// Widgets a UI kit makes of cols and rows (set_role).
+	Progress_Bar,  // its value: set_progress (indeterminate until then)
+	Tree,
+	Tree_Item,     // set_expanded, set_item_selected; its level: set_role's `level`
+	Table,
+	Table_Row,     // set_item_selected
+	Cell,
+	Column_Header,
+	Toolbar,
 }
 
 // What an app may give a node with `set_role` (and a `role` parameter).
-SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status}
+SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status, .Progress_Bar, .Tree, .Tree_Item, .Table, .Table_Row, .Cell, .Column_Header, .Toolbar}
+
+// The roles a clickable box takes (it is a button with any other): the
+// items a user picks with a click.
+@(private)
+CLICKABLE_ROLES :: bit_set[Role]{.Tree_Item, .Table_Row, .Cell, .Column_Header}
+
+// The roles a col or row is named by what it shows, as ARIA names them
+// from their content.
+@(private)
+CONTENT_NAMED_ROLES :: bit_set[Role]{.Heading, .Tree_Item, .Table_Row, .Cell, .Column_Header}
 
 // How a change of a live region is announced to the user.
 Live :: enum u8 {
@@ -109,6 +128,14 @@ ROLE_NAMES := [Role]string {
 	.Form          = "form",
 	.Alert         = "alert",
 	.Status        = "status",
+	.Progress_Bar  = "progress bar",
+	.Tree          = "tree",
+	.Tree_Item     = "tree item",
+	.Table         = "table",
+	.Table_Row     = "table row",
+	.Cell          = "cell",
+	.Column_Header = "column header",
+	.Toolbar       = "toolbar",
 }
 
 A11y_State :: enum u8 {
@@ -116,9 +143,9 @@ A11y_State :: enum u8 {
 	Focused,
 	Disabled,
 	Checked,    // check boxes, switches, radio buttons
-	Selected,   // the chosen tab, the highlighted option
-	Expandable, // combo boxes, menu items with a submenu
-	Expanded,   // an open combo box, a menu item whose submenu is open
+	Selected,   // the chosen tab, the highlighted option, a selected tree item or row (set_item_selected)
+	Expandable, // combo boxes, menu items with a submenu, what set_expanded made expandable
+	Expanded,   // an open combo box, a menu item whose submenu is open, an expanded node (set_expanded)
 	Modal,      // an open dialog
 	Editable,   // text fields (read-only ones too: their text is text a user could edit elsewhere)
 	Multiline,  // text areas
@@ -127,6 +154,7 @@ A11y_State :: enum u8 {
 	Invalid,    // its value is not acceptable (set_invalid)
 	Required,   // it must be filled in or chosen (set_required)
 	Busy,       // its content is being updated (set_busy)
+	Indeterminate, // a progress bar without a value (set_progress)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -139,14 +167,14 @@ Accessible :: struct {
 	name:        string,
 	description: string,
 	value:       string, // a text field's text, a combo box's choice, a slider's value as shown
-	range:       [3]f64, // sliders: value, minimum, maximum
+	range:       [3]f64, // sliders, progress bars: value, minimum, maximum
 	step:        f64,    // sliders: 0 = any value
 	states:      A11y_States,
 	bounds:      Rect, // its visible part: window coordinates, logical px, through CSS transforms
 	caret:       i32,  // text fields: byte offsets in `value`
 	anchor:      i32,
 	labelled_by: Node, // the node that names it (set_labelled_by), {} for none
-	level:       u8,   // headings: 1 and up
+	level:       u8,   // headings: 1 and up; tree items: 1 and up, 0 = not given
 	live:        Live, // a live region (set_live; an alert or a status is one by its role)
 	text_name:   bool, // its name is its own text: what the Text interface of a label or heading reads
 }
@@ -155,12 +183,16 @@ Accessible :: struct {
 // (`Node_Ext.a11y`).
 @(private)
 A11y_Props :: struct {
-	role:     Role, // .Window: by kind
-	level:    u8,
-	live:     Live,
-	invalid:  bool,
-	required: bool,
-	busy:     bool,
+	role:        Role, // .Window: by kind
+	level:       u8,
+	live:        Live,
+	invalid:     bool,
+	required:    bool,
+	busy:        bool,
+	expandable:  bool, // set_expanded: a value, which `expanded` is
+	expanded:    bool,
+	selected:    bool, // set_item_selected
+	determinate: bool, // set_progress gave a value (Node_Ext.value, in Node_Ext.range)
 }
 
 // Sets `node`'s accessible name, which replaces the one its text gives ("":
@@ -197,19 +229,64 @@ set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_locatio
 
 // Gives `node` a structural role for assistive technology: a heading (of
 // `level` 1 and up; 2 when 0, as ARIA has it), a landmark (navigation, main,
-// banner, content info, complementary, region, search, form) or an alert or
-// status (live regions: `set_live`). It applies to a col, row, text or
-// paragraph (any other node keeps the role its kind gives it). A text's own
-// text names it as a heading; a col or row heading is named by what it shows.
-// `.Window` (no role of its own) takes the kind's role back. A landmark is
-// named by its `label`.
+// banner, content info, complementary, region, search, form), an alert or
+// status (live regions: `set_live`), or the role of a widget a UI kit makes
+// of boxes: a progress bar (`set_progress`), a tree and its items (`level`
+// 1 and up, 0 for none given; `set_expanded`, `set_item_selected`), a
+// table, its rows, cells and column headers, a toolbar. It applies to a
+// col, row, text or paragraph, a virtual list and its rows; a clickable box
+// takes only a tree item's, row's, cell's or column header's (it stays a
+// button otherwise), and any other node keeps the role its kind gives it.
+// A text's own text names it as a heading; a col or row heading, tree item,
+// row, cell or column header is named by what it shows. `.Window` (no role
+// of its own) takes the kind's role back. A landmark is named by its
+// `label`.
 set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_location) {
-	assert(role == .Window || role in SEMANTIC_ROLES, "skald: set_role takes a heading, a landmark, an alert or a status (or .Window for none)", loc)
+	assert(role == .Window || role in SEMANTIC_ROLES, "skald: set_role takes a role of SEMANTIC_ROLES (or .Window for none)", loc)
 	i := index_of(ui, node, loc)
 	props := node_ext(ui, i).a11y
 	next := props
 	next.role = role
-	next.level = u8(clamp(level, 0, int(max(u8)))) if role == .Heading else 0
+	next.level = u8(clamp(level, 0, int(max(u8)))) if role == .Heading || role == .Tree_Item else 0
+	a11y_props_set(ui, i, next)
+}
+
+// Gives a progress bar (set_role `.Progress_Bar`) its `value` between `min`
+// and `max` (clamped to them), as assistive technology reads a slider's; nil:
+// indeterminate (how far it is is not known), as it is until set.
+set_progress :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: f64 = 0, max: f64 = 100, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(ui.nodes[i].kind != .Slider, "skald: set_progress takes a progress bar, not a slider (set_slider_value)", loc)
+	assert(min <= max && !math.is_nan(min) && !math.is_nan(max), "skald: set_progress takes min <= max", loc)
+	v, known := value.?
+	assert(!known || !math.is_nan(v), "skald: set_progress takes a number or nil", loc)
+	v = clamp(v, min, max) if known else 0
+	x := node_ext(ui, i)
+	if x.a11y.determinate == known && x.value == v && x.range == {min, max} do return
+	x = make_ext(ui, i)
+	x.a11y.determinate = known
+	x.value = v
+	x.range = {min, max}
+	ui.dirty += {.Paint} // the backends sync after the next update
+}
+
+// Makes `node` expandable for assistive technology, expanded (true) or
+// collapsed (false), or not expandable (nil): a disclosure button, an
+// accordion's header, a tree item with children. A dropdown and a menu item
+// with a submenu keep their own.
+set_expanded :: proc(ui: ^UI, node: Node, expanded: Maybe(bool), loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.expanded, next.expandable = expanded.?
+	a11y_props_set(ui, i, next)
+}
+
+// Says that the tree item or table row `node` is selected, or is not (the
+// app keeps which are: aria-selected).
+set_item_selected :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	next := node_ext(ui, i).a11y
+	next.selected = on
 	a11y_props_set(ui, i, next)
 }
 
@@ -261,9 +338,9 @@ a11y_props_set :: proc(ui: ^UI, i: u32, props: A11y_Props) {
 // A new node's, from its Desc.
 @(private)
 a11y_init :: proc(ui: ^UI, i: u32, desc: Desc) {
-	assert(desc.role == .Window || desc.role in SEMANTIC_ROLES, "skald: a node's role is a heading, a landmark, an alert or a status")
+	assert(desc.role == .Window || desc.role in SEMANTIC_ROLES, "skald: a node's role is one of SEMANTIC_ROLES")
 	props := A11y_Props{role = desc.role, live = desc.live, invalid = desc.invalid, required = desc.required}
-	if desc.role == .Heading do props.level = u8(clamp(desc.level, 0, int(max(u8))))
+	if desc.role == .Heading || desc.role == .Tree_Item do props.level = u8(clamp(desc.level, 0, int(max(u8))))
 	if props != {} do make_ext(ui, i).a11y = props
 }
 
@@ -371,12 +448,18 @@ a11y_empty_group :: proc(a: ^Accessible) -> bool {
 	return a.role == .Group && a.name == "" && a.description == "" && a.value == "" && a.states - {.Inert, .Disabled} == {} && a.live == .Off && a.labelled_by == {}
 }
 
-// Node `i`'s role: its kind's, or the structure the app gave a node that
-// is only a container or a text (set_role).
+// Node `i`'s role: its kind's, or the one the app gave a node that is only
+// a container, a text, a virtual list or its row, or an item's to a
+// clickable box (set_role).
 @(private)
 a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	role := a11y_kind_role(ui, i)
-	if given := node_ext(ui, i).a11y.role; given != .Window && (role == .Group || role == .Label) do return given
+	given := node_ext(ui, i).a11y.role
+	switch {
+	case given == .Window:
+	case role == .Group, role == .Label, role == .List, role == .List_Item: return given
+	case given in CLICKABLE_ROLES && is_clickable_box(ui, i): return given
+	}
 	return role
 }
 
@@ -434,8 +517,9 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	// The tab list is what assistive technology moves through: the tabs'
 	// label (`tabs(label = ...)`, set_label on the tabs) names it.
 	case n.kind == .Tab_List && n.parent != 0 && ui.nodes[n.parent].kind == .Tabs: a.name = ui.nodes[n.parent].label
-	// A heading that holds other nodes is named by what they show.
-	case a.role == .Heading && (n.kind == .Col || n.kind == .Row): a.name = a11y_shown_text(ui, i)
+	// A heading, tree item, row or cell that holds other nodes is named by
+	// what they show.
+	case a.role in CONTENT_NAMED_ROLES && (n.kind == .Col || n.kind == .Row): a.name = a11y_shown_text(ui, i)
 	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
 	case:                          a.name = strings.trim_space(field_text(ui, i))
 	}
@@ -498,6 +582,18 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	// window chrome).
 	if m := top_modal(ui); m != 0 && !reachable(ui, i) && !is_ancestor_or_self(ui, i, m) do a.states += {.Inert}
 	if valid(ui, n.labelled_by) do a.labelled_by = n.labelled_by
+	// What the app says (a dropdown and a menu item with a submenu say it
+	// themselves).
+	if props.expandable && .Expandable not_in a.states {
+		a.states += {.Expandable}
+		if props.expanded do a.states += {.Expanded}
+	}
+	if props.selected do a.states += {.Selected}
+	if a.role == .Progress_Bar {
+		x := node_ext(ui, i)
+		a.range = {x.value, x.range[0], x.range[1]}
+		if !props.determinate do a.states += {.Indeterminate}
+	}
 	if props.invalid do a.states += {.Invalid}
 	if props.required do a.states += {.Required}
 	if props.busy do a.states += {.Busy}
@@ -509,6 +605,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		}
 	}
 	if a.role == .Heading do a.level = props.level if props.level > 0 else 2
+	if a.role == .Tree_Item do a.level = props.level
 	// A paragraph's selection (the one the mouse made, or assistive
 	// technology): offsets in its name, which is its text trimmed.
 	if n.kind == .Text && n.label == "" && !valid(ui, n.labelled_by) && i == live(ui, ui.selected) {
@@ -538,6 +635,49 @@ a11y_disabled :: proc(ui: ^UI, i: u32) -> bool {
 	if .Disabled in ui.nodes[i].flags do return true
 	g := choice_group(ui, i)
 	return g != 0 && .Disabled in ui.nodes[g].flags
+}
+
+// What the app said about node `i` for assistive technology, as `tree`
+// shows it: the role it gave (`role=progress-bar`, when the node took it),
+// a progress bar's `value=V min=A max=B` (`indeterminate` without one),
+// `level=N`, `expanded` or `collapsed`, `selected`; "" for none of these.
+// In temp memory.
+@(private)
+a11y_info :: proc(ui: ^UI, i: u32) -> string {
+	props := node_ext(ui, i).a11y
+	if props == {} do return ""
+	b := strings.builder_make(context.temp_allocator)
+	word :: proc(b: ^strings.Builder, s: string) {
+		if strings.builder_len(b^) > 0 do strings.write_byte(b, ' ')
+		strings.write_string(b, s)
+	}
+	role := a11y_role(ui, i)
+	if props.role != .Window && role == props.role {
+		word(&b, "role=")
+		for c in transmute([]byte)ROLE_NAMES[role] do strings.write_byte(&b, '-' if c == ' ' else c)
+	}
+	if role == .Progress_Bar {
+		if props.determinate {
+			x := node_ext(ui, i)
+			buf: [64]byte
+			word(&b, "value=")
+			strings.write_string(&b, float_text(buf[:], x.value))
+			strings.write_string(&b, " min=")
+			strings.write_string(&b, float_text(buf[:], x.range[0]))
+			strings.write_string(&b, " max=")
+			strings.write_string(&b, float_text(buf[:], x.range[1]))
+		} else {
+			word(&b, "indeterminate")
+		}
+	}
+	if props.level > 0 && (role == .Heading || role == .Tree_Item) {
+		word(&b, "level=")
+		strings.write_int(&b, int(props.level))
+	}
+	kind := ui.nodes[i].kind
+	if props.expandable && kind != .Dropdown && !(kind == .Menu_Item && submenu_of(ui, i) != 0) do word(&b, "expanded" if props.expanded else "collapsed")
+	if props.selected do word(&b, "selected")
+	return strings.to_string(b)
 }
 
 // What node `i` shows, for naming another node (set_labelled_by): its own
@@ -835,7 +975,7 @@ A11y_Scroll :: enum u8 {
 a11y_scroll :: proc(ui: ^UI, node: Node, how: A11y_Scroll, to: Maybe([2]f32) = nil, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	if !a11y_operable(ui, i) do return false
-	if how == .Anywhere && to == nil do return scroll_into_view(ui, i)
+	if how == .Anywhere && to == nil do return bring_into_view(ui, i)
 	changed := false
 	for a := clip_parent(ui, i); a != 0; a = clip_parent(ui, a) {
 		if !clips(ui, a) do continue

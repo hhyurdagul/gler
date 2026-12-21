@@ -15,7 +15,8 @@ import "core:fmt"
 //
 // Unlike a dialog it is not modal: the rest of the window stays live.
 // Opening one moves focus into it (a popover's first control, a menu
-// itself) and remembers where focus was. Escape closes the top one and
+// itself; unless the app opens it with `take_focus = false`, as an input's
+// suggestions) and remembers where focus was. Escape closes the top one and
 // gives focus back; so does choosing a menu item. A press outside it (and
 // outside its anchor, so that the button that opened it can close it
 // again) or focus moving out of it closes it and leaves focus to the user.
@@ -58,21 +59,29 @@ Open_Popover :: struct {
 // `side`, and moves focus into it: to a popover's first control (focus
 // stays where it is when it has none), to a menu itself (Down then goes to
 // its first item). Already open, it moves there.
-open_popover :: proc(ui: ^UI, node: Node, anchor: Node, side := Popover_Side.Below, loc := #caller_location) {
+//
+// `take_focus = false` leaves focus where it is: an input's suggestions (a
+// combobox, autocomplete) open against the input, which keeps focus and
+// typing, since the anchor holds it. It closes as any popover does: Escape,
+// a press outside it and its anchor, focus moving to neither. A click on a
+// control inside it focuses that control (the input blurs) and reports its
+// Action with the popover still open.
+open_popover :: proc(ui: ^UI, node: Node, anchor: Node, side := Popover_Side.Below, take_focus := true, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	a := index_of(ui, anchor, loc)
 	assert(is_popover(ui.nodes[i].kind), "skald: open_popover needs a popover or menu node", loc)
 	assert(!is_ancestor_or_self(ui, i, a), "skald: a popover cannot be anchored inside itself", loc)
-	show_popover(ui, i, anchor, {}, side, true)
+	show_popover(ui, i, anchor, {}, side, take_focus)
 }
 
 // Opens popover or menu `node` at window point `pos` (a context menu: where
 // the pointer was), below and after it where it fits, and moves focus into
-// it as `open_popover` does. Already open, it moves there.
-open_popover_at :: proc(ui: ^UI, node: Node, pos: [2]f32, loc := #caller_location) {
+// it as `open_popover` does (`take_focus = false`: focus stays where it is).
+// Already open, it moves there.
+open_popover_at :: proc(ui: ^UI, node: Node, pos: [2]f32, take_focus := true, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_popover(ui.nodes[i].kind), "skald: open_popover_at needs a popover or menu node", loc)
-	show_popover(ui, i, {}, Rect{pos.x, pos.y, 0, 0}, .Below, true)
+	show_popover(ui, i, {}, Rect{pos.x, pos.y, 0, 0}, .Below, take_focus)
 }
 
 // Closes popover or menu `node` and those opened from it (no Close event:

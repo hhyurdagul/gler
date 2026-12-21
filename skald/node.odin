@@ -98,8 +98,8 @@ Node_Data :: struct {
 	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling
 }
 
-// What layout and generated content note on a node, one bit each
-// (`Node_Data.bits`).
+// What layout and generated content note on a node, and what the app
+// turned on for it that few nodes have, one bit each (`Node_Data.bits`).
 @(private)
 Node_Bit :: enum u8 {
 	Out_Below,       // its subtree holds boxes placed out of the flow (set by measure)
@@ -110,6 +110,8 @@ Node_Bit :: enum u8 {
 	Gen_Inline_Before,
 	Gen_Inline_After,
 	Frame_Final, // an orthogonal root laying out its subtree at its box (vertical.odin: layout_ortho)
+	Tracks_Pointer, // its left presses are Pointer_* events and capture the pointer (set_track_pointer)
+	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
 }
 @(private)
 Node_Bits :: bit_set[Node_Bit; u8]
@@ -157,6 +159,16 @@ Node_Ext :: struct {
 	gen_node:     [2]u32,
 	animated:     Prop_Set, // properties its animations set in the last style pass
 	lang:         string,   // its language (set_lang), "" for its parent's
+	vars:         []Node_Var, // its own custom properties (set_var), over the sheets' (custom_properties)
+}
+
+// A custom property the app set on a node (`set_var`): the name and the
+// value's tokens, both on ui.allocator (the tokens in one block with
+// their texts, `clone_tokens`).
+@(private)
+Node_Var :: struct {
+	name:  string,
+	value: []css.Token,
 }
 
 // Node `i`'s Node_Ext to read: the zero one (`UI.exts[0]`) when it has
@@ -195,6 +207,11 @@ free_ext :: proc(ui: ^UI, i: u32) {
 	delete(x.placeholder, ui.allocator)
 	for t in x.gen_text do delete(t, ui.allocator)
 	delete(x.lang, ui.allocator)
+	for v in x.vars {
+		delete(v.name, ui.allocator)
+		free_tokens(v.value, ui.allocator)
+	}
+	delete(x.vars, ui.allocator)
 	x^ = {}
 	append(&ui.ext_free, e)
 	ui.nodes[i].ext = 0
@@ -448,6 +465,7 @@ remove_node :: proc(ui: ^UI, i: u32) {
 @(private)
 drop_subtree :: proc(ui: ^UI, i: u32) {
 	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
+	if t := live(ui, ui.tracking); t != 0 && is_ancestor_or_self(ui, i, t) do track_cancel(ui) // its Pointer_Cancel stays (drop_node_events)
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
 		mark_layout(ui, p)
@@ -676,11 +694,27 @@ disable_node :: proc(ui: ^UI, i: u32, disabled: bool) {
 		// What it was doing with the pointer or its popup ends with it.
 		if i == live(ui, ui.selecting) do ui.selecting = {}
 		if i == live(ui, ui.sliding) do ui.sliding = {}
+		if i == live(ui, ui.tracking) do track_cancel(ui)
 		if i == live(ui, ui.open_dropdown) do close_dropdown(ui)
 	} else {
 		ui.nodes[i].flags -= {.Disabled}
 	}
 	restyle_state(ui, i, {.Disabled, .Enabled, .Active, .Read_Only, .Read_Write})
+}
+
+// Makes `node` track the pointer (on) or click as before (off): a left
+// press on it, or on what it holds outside any control or clickable box,
+// becomes a Pointer_Down event, and the node holds the pointer until the
+// release: Pointer_Move events while it moves, Pointer_Up at the release,
+// Pointer_Cancel if it loses the pointer first (pointer_down; one finger
+// on a touch screen presses it at once instead of scrolling). For what
+// follows the pointer: a color pad, a slider with two thumbs, a knob, a
+// split pane's divider, dragging rows. Turning it off while it holds the
+// pointer cancels that.
+set_track_pointer :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if !on && i == live(ui, ui.tracking) do track_cancel(ui)
+	set_bit(ui, i, .Tracks_Pointer, on)
 }
 
 is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
@@ -754,6 +788,96 @@ set_classes :: proc(ui: ^UI, node: Node, classes: string, loc := #caller_locatio
 	delete(old, ui.allocator)
 	ui.nodes[i].classes = next
 	if ui.generated.attrs && ui.has_generated do ui.dirty += {.Nodes, .Paint} // content: attr(class) reads it
+}
+
+// Sets custom property `name` ("--" and name characters: "--value") on
+// `node` to `value`, as an inline `style="--value: 40%"` would: it wins
+// over what the sheets declare for it on the node (unless they declare it
+// `!important`) and its descendants inherit it, so `var(--value)` in their
+// rules reads it. "" (or only whitespace) removes it: the sheets' value
+// shows again. The next `update` styles the node and its subtree again,
+// nothing else, and lays out only when a property that moves boxes
+// changed. A value that cannot be a custom property's (unbalanced
+// brackets, a top-level ';' or '!', braces, an unclosed string, a var():
+// set the value it would stand for) is refused and the node keeps the one
+// it had: the reason is returned (in temp memory) and printed unless
+// `Config.quiet`; "" when set. A value that is one but does not fit where
+// `var()` puts it is reported as a sheet's is (`style_errors`). Asserts on
+// a name that is not a custom property's: names are written in the
+// program, values may come from its users.
+set_var :: proc(ui: ^UI, node: Node, name, value: string, loc := #caller_location) -> string {
+	i := index_of(ui, node, loc)
+	assert(len(name) > 2 && strings.has_prefix(name, "--") && valid_id(name[2:]), "skald: set_var takes a custom property name: '--' and name characters", loc)
+	toks, err := node_var_tokens(value)
+	if err != "" {
+		if !ui.config.quiet do fmt.eprintfln("skald: set_var %s: %s", name, err)
+		return err
+	}
+	vars := node_ext(ui, i).vars
+	at := -1
+	for v, k in vars do if v.name == name do at = k
+	switch {
+	case len(toks) == 0:
+		if at < 0 do return ""
+		next: []Node_Var
+		if len(vars) > 1 {
+			next = make([]Node_Var, len(vars) - 1, ui.allocator)
+			copy(next, vars[:at])
+			copy(next[at:], vars[at + 1:])
+		}
+		delete(vars[at].name, ui.allocator)
+		free_tokens(vars[at].value, ui.allocator)
+		delete(vars, ui.allocator)
+		make_ext(ui, i).vars = next
+	case at >= 0:
+		if same_tokens(vars[at].value, toks) do return ""
+		free_tokens(vars[at].value, ui.allocator)
+		vars[at].value = clone_tokens(toks, ui.allocator) // the node's own Node_Ext: it has one
+	case:
+		next := make([]Node_Var, len(vars) + 1, ui.allocator)
+		copy(next, vars)
+		next[len(vars)] = Node_Var{name = clone(name, ui.allocator), value = clone_tokens(toks, ui.allocator)}
+		delete(vars, ui.allocator)
+		make_ext(ui, i).vars = next
+	}
+	// Its custom properties change its `vars_hash`: restyle_node styles its
+	// subtree again.
+	mark_self(ui, i)
+	return ""
+}
+
+// The tokens of a `set_var` value, whitespace around them left out, or
+// why it cannot be a custom property's value.
+@(private)
+node_var_tokens :: proc(value: string) -> ([]css.Token, string) {
+	errs := make([dynamic]css.Error, context.temp_allocator)
+	all := css.tokenize(value, &errs, context.temp_allocator)
+	if len(errs) > 0 do return nil, errs[0].message
+	toks := all[:len(all) - 1] // the EOF
+	for len(toks) > 0 && toks[0].kind == .Whitespace do toks = toks[1:]
+	for len(toks) > 0 && toks[len(toks) - 1].kind == .Whitespace do toks = toks[:len(toks) - 1]
+	closers := make([dynamic]css.Token_Kind, context.temp_allocator)
+	for t in toks {
+		#partial switch t.kind {
+		case .Function:
+			if t.text == "var" do return nil, "var() is not allowed in a node's custom property: set the value it stands for"
+			append(&closers, css.Token_Kind.Close_Paren)
+		case .Open_Paren:
+			append(&closers, css.Token_Kind.Close_Paren)
+		case .Open_Bracket:
+			append(&closers, css.Token_Kind.Close_Bracket)
+		case .Close_Paren, .Close_Bracket:
+			if len(closers) == 0 || pop(&closers) != t.kind do return nil, fmt.tprintf("unexpected %s", css.token_string(t))
+		case .Open_Brace, .Close_Brace:
+			return nil, fmt.tprintf("unexpected %s", css.token_string(t))
+		case .Semicolon:
+			if len(closers) == 0 do return nil, "unexpected ';' (one value, not declarations)"
+		case .Delim:
+			if t.text == "!" && len(closers) == 0 do return nil, "unexpected '!' (a node's custom property is not !important)"
+		}
+	}
+	if len(closers) > 0 do return nil, "unclosed '(' or '['"
+	return toks, ""
 }
 
 // Sets a text field's placeholder ("" for none): the hint shown while it is
@@ -1178,12 +1302,14 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 
 // Events the app has not been handed yet that report on node `i` (its action,
 // change, submit, close or a list row's fill) go with it: they would carry a
-// stale handle. Key events stay: they are keys pressed, not reports on a node.
+// stale handle. Key events stay: they are keys pressed, not reports on a
+// node; so does a Pointer_Cancel: the app ends the drag it began with the
+// handle it got (`valid` tells it the node went).
 @(private)
 drop_node_events :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.events) - 1; k >= 0; k -= 1 {
 		ev := ui.events[k]
-		if ev.kind == .Key || ev.node.index != i do continue
+		if ev.kind == .Key || ev.kind == .Pointer_Cancel || ev.node.index != i do continue
 		free_event(ui, ev)
 		ordered_remove(&ui.events, k)
 	}

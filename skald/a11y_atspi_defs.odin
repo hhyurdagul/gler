@@ -77,6 +77,14 @@ ATSPI_ROLES := [Role]u32 {
 	.Form          = 87,
 	.Alert         = 2,
 	.Status        = 54, // status bar
+	.Progress_Bar  = 42,
+	.Tree          = 65,
+	.Tree_Item     = 91,
+	.Table         = 55,
+	.Table_Row     = 90,
+	.Cell          = 56, // table cell
+	.Column_Header = 10, // as browsers give a columnheader
+	.Toolbar       = 63, // tool bar
 }
 
 // The ARIA role of a landmark, as its xml-roles attribute says.
@@ -135,6 +143,14 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Form          = "form",
 	.Alert         = "alert",
 	.Status        = "status bar",
+	.Progress_Bar  = "progress bar",
+	.Tree          = "tree",
+	.Tree_Item     = "tree item",
+	.Table         = "table",
+	.Table_Row     = "table row",
+	.Cell          = "table cell",
+	.Column_Header = "column header",
+	.Toolbar       = "tool bar",
 }
 
 @(private)
@@ -163,6 +179,7 @@ Atspi_State :: enum u8 {
 	Showing     = 25,
 	Single_Line = 26,
 	Visible     = 30,
+	Indeterminate = 32,
 	Required    = 33,
 	Invalid_Entry = 36,
 	Checkable   = 41,
@@ -192,6 +209,7 @@ ATSPI_STATE_NAMES := #sparse[Atspi_State]string {
 	.Showing     = "showing",
 	.Single_Line = "single-line",
 	.Visible     = "visible",
+	.Indeterminate = "indeterminate",
 	.Required    = "required",
 	.Invalid_Entry = "invalid-entry",
 	.Checkable   = "checkable",

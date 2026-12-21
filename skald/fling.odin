@@ -102,6 +102,7 @@ Scroll_Input :: struct {
 	// One finger on a touch screen.
 	touching:        bool,
 	scrolling:       bool,   // it moved past the slop: it scrolls, it is no tap
+	pressing:        bool,   // it went down on a node that tracks the pointer: it presses it (no scroll, no tap)
 	start:           [2]f32, // where it went down
 	last:            [2]f32,
 	last_ms:         i64,
@@ -152,11 +153,19 @@ set_touchpad_momentum :: proc(ui: ^UI, on: bool) {
 // it went down) presses and releases the left button there; a finger that
 // moves past TOUCH_SLOP scrolls what is under where it went down, by the
 // precise (never eased) steps of its motion, and flicks on when it lifts
-// still moving (`touch_up`).
+// still moving (`touch_up`). On a node that tracks the pointer
+// (set_track_pointer) it is the left button instead: pressed at once, it
+// moves, lifts or is taken away as the pointer.
 touch_down :: proc(ui: ^UI, pos: [2]f32) {
 	stop_scrolling_input(ui)
 	t := &ui.scroll_input
-	t.touching, t.scrolling = true, false
+	update(ui)
+	if p := tracker_of(ui, hit_test(ui, pos)); p != 0 && .Disabled not_in ui.nodes[p].flags {
+		t.touching, t.pressing = true, true
+		pointer_down(ui, pos)
+		return
+	}
+	t.touching, t.scrolling, t.pressing = true, false, false
 	t.start, t.last, t.last_ms, t.v = pos, pos, clock_ms(ui), {}
 }
 
@@ -164,6 +173,10 @@ touch_down :: proc(ui: ^UI, pos: [2]f32) {
 touch_move :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
 	if !t.touching do return
+	if t.pressing {
+		pointer_move(ui, pos)
+		return
+	}
 	d := pos - t.start
 	if !t.scrolling && d.x * d.x + d.y * d.y < TOUCH_SLOP * TOUCH_SLOP do return
 	t.scrolling = true
@@ -182,6 +195,11 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 	t := &ui.scroll_input
 	if !t.touching do return
 	t.touching = false
+	if t.pressing {
+		t.pressing = false
+		pointer_up(ui, pos)
+		return
+	}
 	now := clock_ms(ui)
 	if t.scrolling {
 		if now - t.last_ms < FLING_LIFT_MS && math.hypot(t.v.x, t.v.y) > FLING_MIN do fling_start(ui, t.start, t.v)
@@ -203,6 +221,10 @@ touch_up :: proc(ui: ^UI, pos: [2]f32) {
 touch_cancel :: proc(ui: ^UI) {
 	ui.scroll_input.touching = false
 	ui.scroll_input.scrolling = false
+	if ui.scroll_input.pressing {
+		ui.scroll_input.pressing = false
+		pointer_cancel(ui)
+	}
 }
 
 // ---- Flicks

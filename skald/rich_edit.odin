@@ -631,13 +631,13 @@ typing_clear :: proc(ui: ^UI) {
 @(private)
 copy_range :: proc(ui: ^UI, i: u32, lo, hi: int) {
 	text := content_text(ui, i)
-	clipboard_set(ui, text[lo:hi])
+	set_clipboard(ui, text[lo:hi])
 	if !has_spans(ui, i) do return
 	segs := make([dynamic]Rich_Seg, context.temp_allocator)
 	for sp in rich_spans(ui, handle(ui, i), lo, hi) {
 		append(&segs, Rich_Seg{text = sp.text, class = sp.class, kind = .Link if sp.link.type != nil else .Span, action = sp.link, shown = true})
 	}
-	ui.rich_clip = {clone(text[lo:hi], ui.allocator), rich_snapshot(ui, segs[:])} // clipboard_set let the last one go
+	ui.rich_clip = {clone(text[lo:hi], ui.allocator), rich_snapshot(ui, segs[:])} // set_clipboard let the last one go
 }
 
 // Forgets what copy_range kept (the clipboard took other text).
@@ -653,7 +653,7 @@ rich_clip_clear :: proc(ui: ^UI) {
 // there, else as typed text.
 @(private)
 rich_paste :: proc(ui: ^UI, i: u32) {
-	text := clipboard_get(ui)
+	text := clipboard(ui)
 	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
 	lo, hi := min(caret, anchor), max(caret, anchor)
 	if text != "" && text == ui.rich_clip.text && ui.rich_clip.segs != nil {

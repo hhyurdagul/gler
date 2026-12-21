@@ -297,12 +297,12 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		switch {
 		case len(args) == 0:
 		case len(args) == 2 && args[0] == "set":
-			clipboard_set(ui, args[1])
+			set_clipboard(ui, args[1])
 		case:
 			return failed(`usage: clipboard | clipboard set TEXT (quote text with spaces)`), false
 		}
 		strings.write_string(&b, `,"clipboard":`)
-		write_json_string(&b, clipboard_get(ui))
+		write_json_string(&b, clipboard(ui))
 
 	case "hover":
 		if len(args) != 1 do return failed("usage: hover SEL"), false
@@ -315,7 +315,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		p := begin_pending(ui, origin, "")
 		p.result = "hidden"
 		if r := ui.nodes[i].rect; r.w > 0 && r.h > 0 && !hidden(ui, i) {
-			scroll_into_view(ui, i)
+			bring_into_view(ui, i)
 			if !valid(ui, node) do return {}, true // its update removed it: still "hidden"
 			if at, shown := aim_point(ui, i); shown {
 				p.result = "moved"
@@ -512,7 +512,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			return {}, true
 		}
 		p := begin_pending(ui, origin, "")
-		p.result = "scrolled" if scroll_into_view(ui, node.index, programmatic = true) else "already in view"
+		p.result = "scrolled" if scroll_into_view(ui, node) else "already in view"
 		return {}, true
 
 	case "select":

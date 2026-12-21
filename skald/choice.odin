@@ -112,9 +112,11 @@ choose_choice :: proc(ui: ^UI, g: u32, k: int) {
 }
 
 // Whether item `i` is its group's Tab stop: the chosen item, else the first
-// one that can take focus. Nodes outside groups always are.
+// one that can take focus. Nodes outside groups always are, unless the app
+// took them out (set_tab_stop).
 @(private)
 is_tab_stop :: proc(ui: ^UI, i: u32) -> bool {
+	if .No_Tab_Stop in ui.nodes[i].bits do return false
 	if ui.nodes[i].kind == .Menu_Item do return false // arrows move through a menu
 	g := choice_group(ui, i)
 	if g == 0 do return true
@@ -161,7 +163,7 @@ choice_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 		t := (target % n + n) % n
 		if item := choice_item(ui, g, t); focusable(ui, item) {
 			set_focus(ui, item, true)
-			scroll_into_view(ui, item)
+			bring_into_view(ui, item)
 			choose_choice(ui, g, t)
 			return true
 		}

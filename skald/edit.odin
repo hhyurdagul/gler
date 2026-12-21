@@ -232,7 +232,7 @@ text_input :: proc(ui: ^UI, text: string) -> bool {
 	end_preedit(ui)
 	clean := field_value(ui, i, text)
 	if clean != "" do replace_selection(ui, i, clean, .Typing)
-	if is_rich(ui, i) do scroll_into_view(ui, i, caret = true) // a paragraph scrolls in its container
+	if is_rich(ui, i) do bring_into_view(ui, i, caret = true) // a paragraph scrolls in its container
 	return true
 }
 
@@ -566,7 +566,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 				if rich {
 					copy_range(ui, i, lo, hi) // with its styles, for a paste here
 				} else {
-					clipboard_set(ui, text[lo:hi])
+					set_clipboard(ui, text[lo:hi])
 				}
 				if key == .X do replace_range(ui, i, lo, hi, "", .Other)
 			}
@@ -574,10 +574,10 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 		case .V:
 			if shift do break
 			if opts.read_only do return true
-			if !opts.password do record_paste(ui, clipboard_get(ui)) // as typed text is, a password stays out of the file
+			if !opts.password do record_paste(ui, clipboard(ui)) // as typed text is, a password stays out of the file
 			if rich {
 				rich_paste(ui, i)
-			} else if pasted := field_value(ui, i, clipboard_get(ui)); pasted != "" {
+			} else if pasted := field_value(ui, i, clipboard(ui)); pasted != "" {
 				replace_selection(ui, i, pasted, .Other)
 			}
 			return true
@@ -1366,16 +1366,22 @@ clean_text :: proc(s: string, keep_newlines: bool) -> string {
 
 // --- clipboard ----------------------------------------------------------------------
 
-// The system clipboard while a window is open; an in-memory one otherwise, so
-// windowless runs stay deterministic and never touch the user's clipboard.
-@(private)
-clipboard_get :: proc(ui: ^UI) -> string {
+// The clipboard's text: the system clipboard's while a window is open
+// (temp-allocated), else an in-memory one, so windowless runs stay
+// deterministic and never touch the user's clipboard. In a browser a page
+// cannot read the clipboard unasked: this is the text Skald last copied
+// (`set_clipboard`, a copy or cut) or the text of the paste event being
+// handled, not what other apps copied since.
+clipboard :: proc(ui: ^UI) -> string {
 	if window_is_open(ui) do return window_clipboard_get()
 	return ui.clipboard
 }
 
-@(private)
-clipboard_set :: proc(ui: ^UI, text: string) {
+// Puts `text` on the clipboard (`clipboard` says which), as a copy does:
+// a recording writes it (`clipboard set`). In a browser, outside a copy or
+// cut event, it writes through `navigator.clipboard`, which needs a secure
+// context and the page's permission, and fails silently without.
+set_clipboard :: proc(ui: ^UI, text: string) {
 	record_clipboard(ui, text)
 	rich_clip_clear(ui) // a paste takes this text as it is
 	if window_is_open(ui) {

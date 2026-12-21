@@ -247,7 +247,9 @@ record_press :: proc(ui: ^UI, pos: [2]f32, clicks: int, mods: Mods) {
 		delete(r.press_slider, ui.allocator)
 		r.press_key, r.press_choose, r.press_choose_target, r.press_slider, r.press_select = "", "", "", "", {}
 		_, _, _, on_bar := scrollbar_at(ui, pos)
-		if hit := hit_test(ui, pos); hit != 0 && !on_bar {
+		// A press on a node that tracks the pointer is where it was: by the
+		// point (`click X Y`, or `down` and `up` for a drag).
+		if hit := hit_test(ui, pos); hit != 0 && !on_bar && tracker_of(ui, hit) == 0 {
 			record_meaning(ui, r, hit)
 			// A control, or the clickable box the press is in, is recorded by
 			// its key (`click KEY` replays at its center) when that does the

@@ -83,7 +83,7 @@ a11y_path :: proc(node: Node) -> string {
 a11y_ifaces :: proc(ui: ^UI, a: ^Accessible) -> bit_set[A11y_Iface] {
 	out: bit_set[A11y_Iface] = {.Accessible, .Component}
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
-	if a.role == .Slider do out += {.Value}
+	if a.role == .Slider || a.role == .Progress_Bar do out += {.Value}
 	if a.text_name || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
 	if .Editable in a.states && .Read_Only not_in a.states do out += {.Editable_Text}
 	return out
@@ -251,7 +251,7 @@ a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		if id := a11y_id(ui, k); id != "" do attribute(&w, "id", id)
 		if k >= 0 {
 			a := &b.tree[k]
-			if a.role == .Heading do attribute(&w, "level", fmt.tprintf("%d", a.level))
+			if a.role == .Heading || (a.role == .Tree_Item && a.level > 0) do attribute(&w, "level", fmt.tprintf("%d", a.level))
 			// A landmark is a landmark with its ARIA role in this attribute,
 			// as browsers give it.
 			if xml := ATSPI_XML_ROLES[a.role]; xml != "" && a.role != .Heading do attribute(&w, "xml-roles", xml)
@@ -729,7 +729,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		taken = text[rune_offset(text, int(start)):rune_offset(text, int(end))]
 		if a.role == .Password_Text do taken = "" // its text never leaves it
 		if m.member == "CopyText" {
-			if taken != "" do clipboard_set(ui, taken)
+			if taken != "" do set_clipboard(ui, taken)
 			w := a11y_ret(b, m, "")
 			a11y_ret_end(&w, m)
 			return .Done
@@ -743,7 +743,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	case "PasteText":
 		if m.signature != "i" do return .Invalid_Args
 		at := clamp(dbus_r_i32(r), 0, count)
-		added := clipboard_get(ui)
+		added := clipboard(ui)
 		if !r.ok || added == "" {
 			a11y_ret_bool(b, m, false)
 			return .Done
@@ -756,7 +756,7 @@ a11y_editable_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	}
 	if !r.ok do return .Invalid_Args
 	done := a11y_set_text(ui, a.node, next, caret)
-	if done && taken != "" do clipboard_set(ui, taken)
+	if done && taken != "" do set_clipboard(ui, taken)
 	if done do a11y_after(ui)
 	a11y_ret_bool(b, m, done)
 	return .Done
@@ -929,11 +929,12 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	if .Invalid in a.states do out += {.Invalid_Entry}
 	if .Required in a.states do out += {.Required}
 	if .Busy in a.states do out += {.Busy}
+	if .Indeterminate in a.states do out += {.Indeterminate}
 	if a.description != "" do out += {.Has_Tooltip}
 	#partial switch a.role {
 	case .Window:                               if a11y_active(ui) do out += {.Active}
 	case .Check_Box, .Switch, .Radio_Button:    out += {.Checkable}
-	case .Tab, .Option:                         out += {.Selectable}
+	case .Tab, .Option, .Tree_Item, .Table_Row: out += {.Selectable}
 	case .Slider:                               out += {.Horizontal}
 	}
 	return out

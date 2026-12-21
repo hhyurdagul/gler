@@ -52,7 +52,7 @@ expect "#l text" "Item 0"
 				// The focus call announced rows; the app's batch is as it was.
 				testing.expect_value(t, len(sk.poll(ui)), len(batch))
 				testing.expect(t, raw_data(sk.poll(ui)) == raw_data(batch))
-			case .Key, .Change, .Submit, .Close, .Focus, .Blur, .Double_Click, .Context_Menu, .Aux_Click, .Drop, .Transition_End, .Animation_Iteration, .Animation_End:
+			case .Key, .Change, .Submit, .Close, .Focus, .Blur, .Double_Click, .Context_Menu, .Aux_Click, .Drop, .Transition_End, .Animation_Iteration, .Animation_End, .Pointer_Down, .Pointer_Move, .Pointer_Up, .Pointer_Cancel:
 			}
 		}
 	}

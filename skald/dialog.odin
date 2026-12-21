@@ -33,6 +33,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	}
 	// A drag, press or selection begun behind the dialog ends (without a
 	// release: nothing acts): the pointer and the keys now act on the dialog.
+	track_cancel(ui)
 	ui.selecting, ui.sliding = {}, {}
 	ui.scroll_drag, ui.resizing = {}, {}
 	ui.pressed = {}

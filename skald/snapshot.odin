@@ -19,7 +19,7 @@ Snap_Node :: struct {
 	tooltip:     string, // the node's tooltip text (not diffed)
 	states:      Snap_States,
 	action:      string,
-	info:        string, // kind-specific detail: a slider's range and step
+	info:        string, // kind-specific detail (a slider's range and step), then what the app said for assistive technology (a11y_info); not diffed
 	caret:       string, // focused input: "caret=N" or "selection=A-B" (in characters); not diffed
 	rect:        [4]i32, // x, y, w, h (rounded), in the window
 	layout_rect: [4]i32, // the rect without ancestors' scrolling: what diffs compare
@@ -141,9 +141,16 @@ snap_one :: proc(ui: ^UI, i: u32, key: string, depth: int, is_hidden: bool, allo
 		a := strings.rune_count(text[:min(int(ui.nodes[i].anchor), len(text))])
 		caret = fmt.aprintf("selection=%d-%d", min(a, c), max(a, c), allocator = allocator)
 	}
-	info: string
-	if ui.nodes[i].kind == .Slider do info = slider_info(ui, i, allocator)
-	if ui.nodes[i].kind == .List || .List_Row in flags do info = list_info(ui, i, allocator)
+	// The kind's detail, then what the app said for assistive technology.
+	info := a11y_info(ui, i)
+	kind_info: string
+	if ui.nodes[i].kind == .Slider do kind_info = slider_info(ui, i, context.temp_allocator)
+	if ui.nodes[i].kind == .List || .List_Row in flags do kind_info = list_info(ui, i, context.temp_allocator)
+	switch {
+	case kind_info != "" && info != "": info = strings.concatenate({kind_info, " ", info}, allocator)
+	case kind_info != "":               info = strings.clone(kind_info, allocator)
+	case info != "":                    info = strings.clone(info, allocator)
+	}
 	return Snap_Node {
 		key = key,
 		depth = depth,

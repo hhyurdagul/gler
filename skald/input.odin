@@ -20,6 +20,15 @@ Event_Kind :: enum u8 {
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
 	Animation_Iteration, // a CSS animation of `node` (`text`: its @keyframes name) began another iteration after the first, `index` (1 for the second); one event per update, with the latest, when several passed at once
 	Animation_End, // a CSS animation of `node` (`text`: its @keyframes name) ran through its last iteration: not for an endless one, a paused one, one that was removed or hidden (`display: none`), and not again while it stays ended
+	// A node that tracks the pointer (set_track_pointer) reports its left
+	// button's presses as these instead of clicking: `pos` the window point,
+	// `local` the point in its border box (through its transforms). After the
+	// press it captures the pointer: the moves and the release go to it until
+	// the release, wherever they are (outside it, outside the window).
+	Pointer_Down,   // the left button (or one finger) went down on `node`; `mods`, `index`: the clicks in a row (2: a double click)
+	Pointer_Move,   // the pointer moved while `node` holds it (no event for moves without a press)
+	Pointer_Up,     // the button was released: `node` lets the pointer go; `mods`
+	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
 }
 
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
@@ -65,11 +74,12 @@ Event :: struct {
 	node:   Node,
 	action: Action, // Action events
 	key:    Key,    // Key events; Action events from the keyboard: Enter or Space (.None for a click or a timer)
-	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click: the modifiers held
-	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun
+	mods:   Mods,   // Key events; Action events from a click, Double_Click, Context_Menu, Aux_Click, Pointer_Down, Pointer_Up: the modifiers held
+	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
-	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop: the window point (logical px)
+	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
+	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
 	files:  []Dropped_File, // Drop: the files dropped
 	text:   string,         // Drop: the text dropped ("" for files); Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
 	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)
@@ -115,11 +125,51 @@ event_target :: proc(ui: ^UI, hit: u32) -> u32 {
 	return hit
 }
 
+// The node that tracks the pointer (set_track_pointer) and holds it or
+// that a press at node `hit` goes to: `hit` or its nearest ancestor that
+// tracks it, unless a control or clickable box comes first (a button in a
+// color pad keeps its clicks). 0 for none.
+@(private)
+tracker_of :: proc(ui: ^UI, hit: u32) -> u32 {
+	for n := hit; n != 0; n = ui.nodes[n].parent {
+		if .Tracks_Pointer in ui.nodes[n].bits do return n
+		if is_operable(ui, n) do return 0
+	}
+	return 0
+}
+
+// Reports `kind` for the node that holds the pointer, `t`, at window point `pos`.
+@(private)
+track_event :: proc(ui: ^UI, kind: Event_Kind, t: u32, pos: [2]f32, mods: Mods = {}, clicks := 0) {
+	r := ui.nodes[t].rect
+	append(&ui.events, Event{kind = kind, node = handle(ui, t), pos = pos, local = to_local(ui, t, pos) - {r.x, r.y}, mods = mods, index = clicks})
+}
+
+// The node that holds the pointer loses it without a release: a
+// Pointer_Cancel for it (while it is still in the tree), and the press ends
+// (nothing acts on the release).
+@(private)
+track_cancel :: proc(ui: ^UI) {
+	t := live(ui, ui.tracking)
+	if t == 0 do return
+	ui.tracking = {}
+	if live(ui, ui.pressed) == t {
+		ui.pressed = {}
+		set_state_chain(ui, .Active, 0)
+	}
+	track_event(ui, .Pointer_Cancel, t, ui.pointer)
+}
+
 pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 	record_motion(ui, pos)
 	update(ui)
+	moved := pos != ui.pointer
 	ui.pointer = pos
 	set_state_chain(ui, .Hover, hit_test(ui, pos))
+	if t := live(ui, ui.tracking); t != 0 {
+		if moved do track_event(ui, .Pointer_Move, t, pos)
+		return
+	}
 	sliding, selecting := live(ui, ui.sliding), live(ui, ui.selecting)
 	switch {
 	case live(ui, ui.resizing.node) != 0:
@@ -146,12 +196,20 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // there unless the press is on its selection) and raises a Context_Menu
 // event; the middle, back and forward buttons only act on their release
 // (Aux_Click). Neither presses anything (:active, actions).
+//
+// A left press on a node that tracks the pointer (set_track_pointer, or in
+// one with no control between) focuses it if it can take focus, else
+// removes focus, drops any text selection and raises Pointer_Down; that node
+// then holds the pointer until the release (Pointer_Move, Pointer_Up) and
+// nothing clicks (no Action, Double_Click, not the clickable box it is in).
+// A disabled one takes the press and reports nothing.
 pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.Left, mods: Mods = {}) {
 	if button != .Left {
 		aux_down(ui, pos, button, mods)
 		return
 	}
 	record_press(ui, pos, clicks, mods)
+	track_cancel(ui) // a press with no release before it (the `down` command)
 	pointer_move(ui, pos)
 	dismiss_tooltip(ui)
 	stop_scrolling_input(ui) // a press stops a flick, as it stops a scrolling page
@@ -176,6 +234,23 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// In an open menu, a press on what takes no focus (a separator, its
 	// padding, a disabled item) leaves focus on its item.
 	if open_menu_of(ui, target) != 0 && !focusable(ui, target) do return
+	if t := tracker_of(ui, target); t != 0 {
+		clear_text_selection(ui)
+		tn := handle(ui, t)
+		if focusable(ui, t) {
+			set_focus(ui, t, false)
+		} else {
+			blur(ui)
+		}
+		// Focus moving can remove it (a popover closing on blur).
+		if !valid(ui, tn) || .Disabled in ui.nodes[t].flags {
+			ui.pressed = {} // the release acts on nothing
+			return
+		}
+		ui.pressed, ui.tracking = tn, tn
+		track_event(ui, .Pointer_Down, t, pos, mods, clicks)
+		return
+	}
 	owner := text_owner(ui, target) // a span selects in its paragraph
 	extend := .Shift in mods && clicks == 1
 	if owner != live(ui, ui.selected) do clear_text_selection(ui)
@@ -290,6 +365,12 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 	ui.selecting = {} // the release itself does not move the caret (keeps double-click selections)
 	ui.sliding = {}
 	pointer_move(ui, pos)
+	if t := live(ui, ui.tracking); t != 0 {
+		ui.tracking, ui.pressed = {}, {}
+		set_state_chain(ui, .Active, 0)
+		track_event(ui, .Pointer_Up, t, pos, mods)
+		return
+	}
 	hit := hit_test(ui, pos)
 	press := live(ui, ui.pressed)
 	target := actionable(ui, hit)
@@ -331,9 +412,11 @@ pointer_up :: proc(ui: ^UI, pos: [2]f32, button := Mouse_Button.Left, mods: Mods
 // pointer away (a browser's pointercancel or lost capture, the window losing
 // focus) and that is no confirmation of the press, so nothing acts (no
 // Action, no checkbox flips, no dropdown opens). What a drag already did
-// stays (a slider's value, a resize, a scroll, a selection); the drag ends.
+// stays (a slider's value, a resize, a scroll, a selection); the drag ends,
+// and a node that held the pointer gets a Pointer_Cancel.
 pointer_cancel :: proc(ui: ^UI) {
 	record_cancel(ui)
+	track_cancel(ui)
 	ui.scroll_input.hold.on = false
 	ui.scroll_input.auto_live, ui.scroll_input.auto_ms = false, 0
 	ui.resizing = {}
@@ -403,7 +486,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) {
-		if is_rich(ui, f) do scroll_into_view(ui, f, caret = true) // a paragraph scrolls in its container
+		if is_rich(ui, f) do bring_into_view(ui, f, caret = true) // a paragraph scrolls in its container
 		return
 	}
 	if key == .C && mods == {PRIMARY_MOD} && selected_text(ui) != "" {
@@ -531,7 +614,7 @@ click_point :: proc(ui: ^UI, node: Node) -> (center: [2]f32, result: Click_Resul
 	if !valid(ui, node) do return {}, .Hidden
 	r := ui.nodes[i].rect
 	if r.w <= 0 || r.h <= 0 || hidden(ui, i) do return {}, .Hidden
-	scroll_into_view(ui, i)
+	bring_into_view(ui, i)
 	if !valid(ui, node) do return {}, .Hidden
 	shown: bool
 	center, shown = aim_point(ui, i)

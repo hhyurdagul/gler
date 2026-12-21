@@ -143,6 +143,32 @@ may produce at most 65 536 tokens (as in Chromium); a custom property or a
 declaration that expands past it is invalid and reported, so a chain where
 each level repeats the last cannot grow without bound.
 
+The app gives a single node a custom property with
+`set_var(ui, node, "--value", "40%")`, the equivalent of an inline
+`style="--value: 40%"` restricted to custom properties: it wins over the
+sheets' normal declarations of `--value` on that node (not their
+`!important` ones) and its descendants inherit it, so data the app holds
+drives a node's geometry or colors without a stylesheet per value:
+
+```css
+.track { width: 200px; height: 6px; }
+.fill  { width: var(--value, 0%); background: var(--swatch, #2f6fed); }
+.thumb { position: absolute; left: var(--pos, 0px); }
+```
+
+`set_var(ui, fill, "--value", "")` removes it again (the sheets' value, or
+the fallback, shows). The value is CSS tokens, as after the colon of a
+declaration (`initial`, `inherit` and `unset` work as there); one that
+cannot be a value (unbalanced brackets, a top-level `;` or `!`, braces, an
+unclosed string, or a `var()`, which a node's value may not hold: set what
+it stands for) is refused, returned as an error and printed unless
+`quiet`, and the node keeps its last value; one that does not fit where a
+`var()` puts it is a `var()` error like any other. The next `update`
+styles that node and its subtree again, nothing else, and lays out only
+when a property that moves boxes changed (a color alone repaints).
+Replacing or reloading a stylesheet keeps the nodes' values; they go with
+their node.
+
 ## Nesting
 
 Style rules nest as in CSS Nesting. In a nested rule `&` is the parent's

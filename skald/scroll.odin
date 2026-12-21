@@ -723,13 +723,22 @@ textarea_axis :: proc(ui: ^UI, i: u32) -> int {
 	return 0 if vertical_text(ui, i) else 1
 }
 
+// Scrolls the clipping ancestors of `node` (innermost first) the least
+// amount that brings it into view, as scrollIntoView does, without
+// focusing it: at once or as each container's `scroll-behavior` says.
+// Returns true when anything scrolled (or started to). The app's own
+// scroll: no event.
+scroll_into_view :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+	return bring_into_view(ui, index_of(ui, node, loc), programmatic = true)
+}
+
 // Scrolls every clipping ancestor of `i` (innermost first) the least amount
 // that brings `i` into view, as browsers do for focus and scrollIntoView
 // (`caret`: its caret, an editable paragraph's, as typing does).
 // `programmatic` (scrollIntoView, not focus) follows each container's
 // scroll-behavior. Returns true when anything scrolled (or started to).
 @(private)
-scroll_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) -> bool {
+bring_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) -> bool {
 	changed := false
 	pending: [2]f32 // how far smooth scrolls of inner containers will still move `i`
 	target_node := handle(ui, i) // an update can remove `i` (a refreshed list's row)

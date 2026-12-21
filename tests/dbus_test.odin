@@ -2110,3 +2110,89 @@ dbus_published_tree_is_a_fresh_build_after_random_edits :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// The roles a UI kit gives its boxes reach the bus as AT-SPI roles; a
+// progress bar is read through the Value interface (indeterminate without a
+// value), a tree item is selectable, expandable and has its level; changing
+// them raises the events a slider's value and a combo box's opening do.
+@(test)
+dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "kit", sk.col(children = {
+		sk.col(id = "files", role = .Tree, label = "Files", children = {
+			sk.clickable(sk.row(id = "src", role = .Tree_Item, children = {sk.text("src")}), Msg.Inc),
+		}),
+		sk.col(id = "upload", role = .Progress_Bar, label = "Upload"),
+		sk.col(id = "wait", role = .Progress_Bar, label = "Waiting"),
+		sk.col(id = "grid", role = .Table, label = "People", children = {
+			sk.row(id = "head", role = .Table_Row, children = {sk.col(id = "name", role = .Column_Header, children = {sk.text("Name")})}),
+			sk.row(id = "r1", role = .Table_Row, children = {sk.text("Ada", id = "c1", role = .Cell)}),
+		}),
+		sk.row(id = "tools", role = .Toolbar, label = "Tools", children = {sk.button("Bold", Msg.Inc)}),
+	}))
+	defer fb_close(&f, ui)
+	// Published as mounted; then the changes the script sees, whose events
+	// it gets first.
+	src, upload := sk.find(ui, "src"), sk.find(ui, "upload")
+	sk.set_role(ui, src, .Tree_Item, 2)
+	sk.set_expanded(ui, src, true)
+	sk.set_item_selected(ui, src, true)
+	sk.set_progress(ui, upload, 60)
+	sk.update(ui)
+	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	ACC :: "org.a11y.atspi.Accessible"
+	value := fb_body()
+	fb_str(&value, "org.a11y.atspi.Value")
+	fb_str(&value, "CurrentValue")
+	role :: proc(ui: ^sk.UI, id: string) -> Fb_Msg {return {path = fb_obj_path(sk.find(ui, id)), interface = ACC, member = "GetRole"}}
+	script := []Fb_Msg {
+		role(ui, "files"),  // 0
+		role(ui, "src"),    // 1
+		role(ui, "upload"), // 2
+		role(ui, "grid"),   // 3
+		role(ui, "head"),   // 4
+		role(ui, "name"),   // 5
+		role(ui, "c1"),     // 6
+		role(ui, "tools"),  // 7
+		{path = path(ui, "upload"), interface = "org.freedesktop.DBus.Properties", member = "Get", signature = "ss", body = value[:]}, // 8
+		{path = path(ui, "src"), interface = ACC, member = "GetState"},      // 9
+		{path = path(ui, "wait"), interface = ACC, member = "GetState"},     // 10
+		{path = path(ui, "src"), interface = ACC, member = "GetAttributes"}, // 11
+		{path = path(ui, "upload"), interface = ACC, member = "GetInterfaces"}, // 12
+	}
+	if !fb_run(t, &f, ui, script) do return
+	r := f.replies
+	want := []i32{65, 91, 42, 55, 90, 10, 56, 63} // tree, tree item, progress bar, table, table row, column header, table cell, tool bar
+	for w, k in want do testing.expectf(t, fb_reply_i32(r[k]) == w, "script %d: role %d, not %d", k, fb_reply_i32(r[k]), w)
+	// The variant's signature "d", padded to 8, then the number.
+	if testing.expect(t, r[8].type == 2 && len(r[8].body) >= 16, "a progress bar's value") {
+		bits: [8]u8
+		copy(bits[:], r[8].body[8:16])
+		testing.expect_value(t, f64(transmute(f64le)bits), 60)
+	}
+	bit :: proc(s: [2]u32, n: u32) -> bool {return s[n / 32] & (1 << (n % 32)) != 0}
+	s := fb_reply_states(r[9])
+	testing.expect(t, bit(s, 9) && bit(s, 10) && !bit(s, 5), "expandable, expanded")
+	testing.expect(t, bit(s, 22) && bit(s, 23), "selectable, selected")
+	testing.expect(t, bit(fb_reply_states(r[10]), 32), "indeterminate")
+	testing.expect_value(t, fb_attrs(r[11])["level"], "2")
+	has_value := false
+	rd := Fb_Rd{b = r[12].body}
+	n := int(fb_r_u32(&rd))
+	for rd.pos < 4 + n do if fb_r_str(&rd) == "org.a11y.atspi.Value" do has_value = true
+	testing.expect(t, has_value, "a progress bar has the Value interface")
+
+	expandable, expanded, selected, value_changed := false, false, false, false
+	for sig in f.seen {
+		kind, d1, _, _ := fb_event(sig)
+		on_src := sig.path == path(ui, "src") && sig.member == "StateChanged" && d1 == 1
+		switch {
+		case on_src && kind == "expandable": expandable = true
+		case on_src && kind == "expanded":   expanded = true
+		case on_src && kind == "selected":   selected = true
+		case sig.path == path(ui, "upload") && sig.member == "PropertyChange" && kind == "accessible-value": value_changed = true
+		}
+	}
+	testing.expect(t, expandable && expanded && selected, "expanding and selecting are StateChanged events")
+	testing.expect(t, value_changed, "a new value is a value change")
+}

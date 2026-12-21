@@ -985,18 +985,20 @@ cascade_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Va
 // Fills `env` with the custom properties `matches` declare on node `i`,
 // chained to `parent_env`, their var() references substituted: one entry
 // per name, the last declared (it wins the cascade; the others never show).
+// The node's own (`set_var`; not its pseudo-elements', which inherit them)
+// come after the normal declarations and before the important ones, as an
+// inline style's.
 @(private)
-custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^Var_Env) {
+custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^Var_Env, element := css.Pseudo_Element.None) {
 	env.node = i
 	env.parent = parent_env
 	env.vars = make([dynamic]Var_Entry, context.temp_allocator)
 	env.stack = nil
 	pending := false
 	names: map[string]int // past VAR_SCAN_MAX entries: where each name's entry is
-	for &m in matches {
-		if !m.decl.custom do continue
-		entry := Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m}
-		if !m.decl.has_var do if keyword, wide := css_wide_keyword(entry.value); wide {
+	put :: proc(ui: ^UI, env, parent_env: ^Var_Env, names: ^map[string]int, entry: Var_Entry) {
+		entry := entry
+		if entry.state == .Resolved do if keyword, wide := css_wide_keyword(entry.value); wide {
 			switch keyword {
 			case "initial": // not set: guaranteed-invalid, so var(--x, fallback) takes the fallback
 				entry.value, entry.state = nil, .Unset
@@ -1010,8 +1012,8 @@ custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^V
 			}
 		}
 		at := -1
-		if names != nil {
-			at = names[entry.name] or_else -1
+		if names^ != nil {
+			at = names^[entry.name] or_else -1
 		} else {
 			for v, k in env.vars do if v.name == entry.name do at = k
 		}
@@ -1019,15 +1021,25 @@ custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^V
 			env.vars[at] = entry
 		} else {
 			append(&env.vars, entry)
-			if names != nil {
-				names[entry.name] = len(env.vars) - 1
+			if names^ != nil {
+				names^[entry.name] = len(env.vars) - 1
 			} else if len(env.vars) > VAR_SCAN_MAX {
-				names = make(map[string]int, 2 * len(env.vars), context.temp_allocator)
-				for v, k in env.vars do names[v.name] = k
+				names^ = make(map[string]int, 2 * len(env.vars), context.temp_allocator)
+				for v, k in env.vars do names^[v.name] = k
 			}
 		}
+	}
+	own := node_ext(ui, i).vars if element == .None else nil
+	for &m in matches {
+		if !m.decl.custom do continue
+		if len(own) > 0 && m.decl.decl.important {
+			for v in own do put(ui, env, parent_env, &names, Var_Entry{name = v.name, value = v.value, state = .Resolved})
+			own = nil
+		}
+		put(ui, env, parent_env, &names, Var_Entry{name = m.decl.decl.name, value = m.decl.decl.value, state = .Pending if m.decl.has_var else .Resolved, match = &m})
 		pending ||= m.decl.has_var
 	}
+	for v in own do put(ui, env, parent_env, &names, Var_Entry{name = v.name, value = v.value, state = .Resolved})
 	// Custom properties are computed where they are declared; children
 	// inherit the substituted tokens.
 	if pending do for k in 0 ..< len(env.vars) do if env.vars[k].state == .Pending do resolve_var(ui, env, k)
@@ -1082,7 +1094,7 @@ custom_properties_hash :: proc(env: ^Var_Env) -> u64 {
 @(private)
 cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style, parent_env, env: ^Var_Env, track: ^[Prop]Winner, element := css.Pseudo_Element.None, set: ^Prop_Set = nil, inherits: ^bool = nil) -> Style {
 	ui.cascades += 1
-	custom_properties(ui, i, matches, parent_env, env)
+	custom_properties(ui, i, matches, parent_env, env, element)
 	defer var_parse_free_retired(ui)
 	// Container units find their containers from the parent up (from the
 	// node itself for its pseudo-elements).

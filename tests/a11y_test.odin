@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:strings"
 import "core:testing"
 import sk "../skald"
 
@@ -652,4 +653,81 @@ a11y_recycled_rows_are_named_by_their_content :: proc(t: ^testing.T) {
 		fill(ui)
 		sk.update(ui)
 	}
+}
+
+// The roles a UI kit gives its boxes, a progress bar's value (none:
+// indeterminate) and the expanded and selected states it sets: in the tree,
+// after changes, and in `tree`'s lines.
+@(test)
+a11y_kit_widgets :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.col(id = "files", role = .Tree, label = "Files", children = {
+			sk.clickable(sk.row(id = "src", role = .Tree_Item, children = {sk.text("src")}), Act.Save),
+			sk.col(id = "docs", role = .Tree_Item, children = {sk.text("docs")}),
+		}),
+		sk.col(id = "upload", role = .Progress_Bar, label = "Upload"),
+		sk.col(id = "wait", role = .Progress_Bar, label = "Waiting"),
+		sk.col(id = "grid", role = .Table, label = "People", children = {
+			sk.row(id = "head", role = .Table_Row, children = {sk.col(id = "name", role = .Column_Header, children = {sk.text("Name")})}),
+			sk.row(id = "r1", role = .Table_Row, children = {sk.text("Ada", id = "c1", role = .Cell)}),
+		}),
+		sk.row(id = "tools", role = .Toolbar, label = "Tools", children = {sk.button("Bold", Act.Save, id = "bold")}),
+		sk.clickable(sk.row(id = "card", role = .Toolbar, children = {sk.text("Card")}), Act.Save),
+	}))
+	src, docs, upload, r1 := sk.find(ui, "src"), sk.find(ui, "docs"), sk.find(ui, "upload"), sk.find(ui, "r1")
+	sk.set_role(ui, src, .Tree_Item, 1)
+	sk.set_expanded(ui, src, true)
+	sk.set_item_selected(ui, src, true)
+	sk.set_expanded(ui, docs, false)
+	sk.set_progress(ui, upload, 40)
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	at :: proc(ui: ^sk.UI, tree: []sk.Accessible, id: string) -> ^sk.Accessible {return acc(tree, sk.find(ui, id))}
+
+	Want :: struct {
+		id:   string,
+		role: sk.Role,
+	}
+	roles := [?]Want{{"files", .Tree}, {"src", .Tree_Item}, {"docs", .Tree_Item}, {"upload", .Progress_Bar}, {"grid", .Table}, {"head", .Table_Row}, {"name", .Column_Header}, {"c1", .Cell}, {"tools", .Toolbar}, {"card", .Button}}
+	for w in roles do testing.expectf(t, at(ui, tree, w.id) != nil && at(ui, tree, w.id).role == w.role, "%s is a %v", w.id, w.role)
+	s := at(ui, tree, "src")
+	testing.expect(t, s.name == "src" && s.level == 1, "a clickable tree item is named by what it shows, with its level")
+	testing.expect_value(t, s.states & {.Expandable, .Expanded, .Selected}, sk.A11y_States{.Expandable, .Expanded, .Selected})
+	testing.expect(t, .Activate in sk.a11y_actions_of(ui, src), "and still activates")
+	d := at(ui, tree, "docs")
+	testing.expect(t, d.name == "docs" && d.level == 0, "a col tree item is named by what it shows")
+	testing.expect_value(t, d.states & {.Expandable, .Expanded, .Selected}, sk.A11y_States{.Expandable})
+	testing.expect_value(t, at(ui, tree, "name").name, "Name")
+	testing.expect_value(t, at(ui, tree, "c1").name, "Ada")
+	u := at(ui, tree, "upload")
+	testing.expect(t, u.range == {40, 0, 100} && .Indeterminate not_in u.states, "a progress bar's value")
+	w := at(ui, tree, "wait")
+	testing.expect(t, w != nil && .Indeterminate in w.states, "a progress bar without a value is indeterminate")
+
+	text := sk.snapshot_text(ui, context.temp_allocator)
+	for line in ([]string{"role=tree-item level=1 expanded selected", "role=tree-item collapsed", "role=progress-bar value=40 min=0 max=100", "role=progress-bar indeterminate", "role=column-header", "role=toolbar"}) {
+		testing.expectf(t, strings.contains(text, line), "tree shows %q", line)
+	}
+	testing.expect(t, !strings.contains(text, "#card role="), "a clickable box given a toolbar's role stays a button and shows none")
+
+	// Changes: collapsed, unselected, not expandable, a new value, then
+	// indeterminate again; a row selected.
+	sk.set_expanded(ui, src, false)
+	sk.set_item_selected(ui, src, false)
+	sk.set_expanded(ui, docs, nil)
+	sk.set_progress(ui, upload, 250, 0, 200) // clamped
+	sk.set_item_selected(ui, r1, true)
+	sk.update(ui)
+	tree = sk.accessibility_tree(ui)
+	testing.expect_value(t, at(ui, tree, "src").states & {.Expandable, .Expanded, .Selected}, sk.A11y_States{.Expandable})
+	testing.expect_value(t, at(ui, tree, "docs").states & {.Expandable, .Expanded}, sk.A11y_States{})
+	testing.expect_value(t, at(ui, tree, "upload").range, [3]f64{200, 0, 200})
+	testing.expect(t, .Selected in at(ui, tree, "r1").states, "a selected row")
+	text = sk.snapshot_text(ui, context.temp_allocator)
+	testing.expect(t, strings.contains(text, "role=tree-item level=1 collapsed") && !strings.contains(text, "collapsed selected") && strings.contains(text, "value=200 min=0 max=200"), "tree follows")
+	sk.set_progress(ui, upload, nil)
+	sk.update(ui)
+	testing.expect(t, .Indeterminate in at(ui, sk.accessibility_tree(ui), "upload").states, "nil: indeterminate again")
 }

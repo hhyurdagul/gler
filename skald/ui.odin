@@ -191,6 +191,7 @@ Input_State :: struct {
 	selected:     Node,         // text node holding the (non-input) text selection, {} = none
 	sliding:      Node,         // slider whose thumb the held mouse button drags, {} = none
 	slide_grab:   f32,          // px between the pointer and the thumb's center while sliding
+	tracking:     Node,         // node that tracks the pointer and holds it while the button is held (set_track_pointer), {} = none
 	resizing:     Resize_Drag,  // box whose resizer the held mouse button drags
 	scroll_drag:  Scroll_Drag,  // scrollbar thumb being dragged
 	scroll_rest:  map[u32][2]f32,   // what a scroll offset could not hold of the wheel turns, by node (scroll_taking)

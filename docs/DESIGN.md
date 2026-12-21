@@ -16,7 +16,8 @@ same commit as any change that contradicts it.
    generational handles. No pointers between nodes. Every node pays for
    every column, so what only some kinds have (a slider's value and range,
    a dropdown's or group's options, a field's placeholder and text scroll,
-   a grid container's tracks, generated content, what animations set)
+   a grid container's tracks, generated content, what animations set,
+   the custom properties the app set on it)
    lives in `UI.exts` (`Node_Ext`, at the node's `ext`, made on the first
    write), and its booleans are one bit set (`Node_Data.bits`).
 3. **One mutation path.** App code, commands and stylesheet reloads all
@@ -212,7 +213,9 @@ Each stage runs only when it is dirty (`UI.dirty`):
   its contents). Ancestors on the way that declare custom properties pass
   them down as their cascade resolved them: the first walk past one matches
   its rules for them and keeps them (`node_vars_store`), the next take them
-  while its `vars_hash` stays (sheet changes forget them). A transition or animation
+  while its `vars_hash` stays (sheet changes forget them; they own copies of
+  their names and tokens, as the `var()` parse store does, so a value set
+  with `set_var` may go). A transition or animation
   frame cascades nothing: the clock changes no selector match and no
   cascaded value, so each moving node keeps the style the cascade gave it
   (`ui.anim_base`) and a frame applies its transitions and animations to
@@ -404,7 +407,9 @@ been run.
   `children`, `child_count`, `first_child`, `last_child`, `next_sibling`,
   `prev_sibling`, `parent`. Classes: `set_class`, `toggle_class`,
   `set_classes` (replaces them; restyles what the classes that came or
-  went reach). Content: `set_text`, `set_placeholder`, `set_options`
+  went reach). Custom properties: `set_var(node, "--x", value)` (an inline
+  custom property: the node and its subtree restyle, "" removes it).
+  Content: `set_text`, `set_placeholder`, `set_options`
   (a dropdown's, a radio group's or tabs' options; a group keeps the items
   that stay and the focus on one, an open dropdown closes, no Change
   event), `set_action` (a button's, link's or clickable box's, or a
@@ -700,7 +705,12 @@ been run.
   anchor), moved back into the window. A popover anchored in a scroll
   container follows it (`overlays_stale`). Not modal: opening moves focus
   into it (a popover's first control, else focus stays; a menu itself)
-  and notes where focus was. Open ones form a stack (`UI.popovers`),
+  and notes where focus was; with `take_focus = false` (both procs) focus
+  stays where it is, for an input's suggestions (a combobox): opened
+  against the input, which holds it as its anchor, it stays open while
+  the input keeps focus and typing, and a click on a control in it
+  focuses that control and reports its Action with it still open. Open
+  ones form a stack (`UI.popovers`),
   each holding or anchoring the next; opening one closes those holding
   neither it nor its anchor (the app's doing: no events), as a dialog
   opening closes those outside it. The user closes them: Escape the top
@@ -919,7 +929,34 @@ been run.
   `MAX_DROP_BYTES`, read by `skald.js` before the drop reaches the
   module). Events carry the node
   (none for timers); the app reads values with `get_text`. Removing a node
-  drops the events about it the app was not handed yet (not `Key` events).
+  drops the events about it the app was not handed yet (not `Key` or
+  `Pointer_Cancel` events).
+- **Pointer tracking** (`set_track_pointer(ui, node, true)`, a bit in
+  `Node_Data.bits`): for what follows the pointer and that the app builds
+  (color pads, two-thumb sliders, knobs, split-pane dividers, dragging
+  rows). A left press on the node, or on what it holds outside any control
+  or clickable box, raises `Pointer_Down` (`mods`; `index`: the clicks in a
+  row) instead of clicking: it focuses the node if it can take focus, else
+  blurs, drops the text selection, and nothing clicks (no `Action` or
+  `Double_Click`, also not of a clickable box around it). The node then
+  holds the pointer (`UI.tracking`) until the release: every move while it
+  does is a `Pointer_Move`, wherever it is (outside the node, outside the
+  window), the release a `Pointer_Up` (`mods`). Each carries `pos` and
+  `local` (`pos` in the node's border box, through its transforms, so the
+  app needs no layout to place a thumb). `Pointer_Cancel` ends a hold
+  without a release: `pointer_cancel` (the platform took the pointer, the
+  window lost focus), the node removed (its handle is then stale: the event
+  stays, `valid` says it went), disabled or no longer tracking, a list row
+  holding it recycled, a dialog opening; `pos` is the last point. Moves with
+  no button held raise nothing (`:hover` reports them), hover and `:active`
+  go by hit testing as before, and Escape is a key like any other (the app
+  can revert its drag on its `Key` event). The other buttons keep
+  `Context_Menu` and `Aux_Click`. One finger that goes down on such a node
+  presses it at once (`touch_down`: no scroll, no tap), so touch, the
+  browser and the `click`, `drag`, `down`, `move` and `up` commands all go
+  through `pointer_down/move/up`. A recording writes a press on it by its
+  point (`click X Y`, or `down` and `up` for a drag: its replay has one
+  `Pointer_Move` to the release point).
 - **Focus**: enabled, visible buttons, clickable boxes, inputs and
   editable paragraphs.
   Tab/Shift+Tab walk them in tree order; a click focuses what it presses
@@ -928,7 +965,11 @@ been run.
   buttons only `:focus`); removing or disabling the focused node blurs, and `update` blurs the
   focused node once styles hide it (`display: none` or `visibility: hidden`
   on it or an ancestor) or an open dialog makes it unreachable, like the
-  browsers' focus fixup.
+  browsers' focus fixup. `set_tab_stop(ui, node, false)` (the
+  `No_Tab_Stop` bit) takes a node out of the Tab order (`is_tab_stop`: Tab
+  and a dialog's or popover's first focus pass it by) while a click or
+  `focus` still focuses it, for roving focus in a composite (a toolbar,
+  tree, grid: one item a Tab stop, arrows move `focus` among the rest).
 - **Keys**: `key_down(ui, key, mods)` with layout-independent `Key` names and
   `Mods` (`PRIMARY_MOD` = Cmd on macOS, Ctrl elsewhere). The focused input
   takes editing keys and printable keys (their text arrives separately
@@ -947,7 +988,8 @@ been run.
   another field starts its own; it holds the latest 256 steps within 8 MiB
   of text; an edit of a field that is not focused, the accessibility
   API's, is not a step), copy,
-  cut, paste (system clipboard with a window, an in-memory one without).
+  cut, paste (system clipboard with a window, an in-memory one without;
+  the app's own through `clipboard` and `set_clipboard`).
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed (it ends when the value changes
   under it: an edit, an undo, `set_text`; a click while composing maps to
@@ -1001,7 +1043,7 @@ been run.
   the first and last line are the app's Key events (to join, split or
   leave paragraphs). Links in it are its text (no tab stop, a press edits).
   The caret paints on its line (`paint_rich_caret`), and keys and typing
-  scroll its clipping ancestors to keep it in view (`scroll_into_view`
+  scroll its clipping ancestors to keep it in view (`bring_into_view`
   with `caret`; `caret_rect`, vertical text's mapped from its frame to the
   window, which the IME is told too).
 - **Text selection**: pressing a text node (unless `user-select: none`)
@@ -1039,8 +1081,10 @@ been run.
   a transition or animation in its delay wakes the loop at its start
   (`anim_next_ms`), and one inside a `display: none` subtree does not run.
   PageUp/PageDown scroll the one around the focus; focus and `click`
-  scroll their target into view. Programmatic scrolls (the `scroll` command,
-  `scroll_to_row`, the app's `scroll_to`; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
+  scroll their target into view (`bring_into_view`). Programmatic scrolls (the `scroll` command,
+  `scroll_to_row`, the app's `scroll_to` and `scroll_into_view`, which
+  scrolls a node's clipping ancestors to show it without focusing it, as
+  the `scroll` command does; `scroll_offset` reads it) follow `scroll-behavior`: smooth ones are `UI.smooth`
   entries eased along the clock with the transitions; any user scroll of the
   box stops one. The wheel eases too on a container with `scroll-behavior:
   smooth` (its notches only: `pointer_wheel`'s `precise` steps, a touchpad's or a
@@ -1377,6 +1421,18 @@ property: `docs/CSS.md`.
   when sheets or font families change), so equal values parse once. The
   list stores (grid, background/mask, transition/animation, clip-path) also
   reuse an equal list instead of appending.
+- A node's own custom properties (`set_var`, the inline `style="--x: v"`
+  of CSS restricted to custom properties) are kept tokenized in its
+  `Node_Ext.vars`, names and tokens on `ui.allocator`, freed with the node.
+  `custom_properties` adds them to the node's environment (not its
+  pseudo-elements', which inherit them) after the matched normal
+  declarations and before the important ones, so they win as inline style
+  does, and they enter its `vars_hash`. Setting one marks the node alone
+  (`mark_self`): `restyle_node` cascades it, its `vars_hash` changes and
+  its subtree is styled again, while `finish_style`'s `same_layout` and
+  `same_ink` decide between relayout and repaint as for any restyle.
+  Sheets replaced or reloaded leave them alone. A value with `var()` is
+  refused: a node's values are final tokens, resolved nowhere.
 - The cascade collects each property's winning value by pointer
   (`cascade_matches`): the compiled sheets' values are never copied, and rem
   and viewport units resolve on a copy of the one value that has them
@@ -2423,9 +2479,11 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   event's `clipboardData` (only for events that target Skald: the canvas,
   the mirror or, with focus nowhere, `<body>`; a page's own inputs keep
   theirs), or leaves the event to the browser when it copied nothing (a
-  password field). The `clipboard` command and an app's own `clipboard_set`
+  password field). The `clipboard` command and an app's own `set_clipboard`
   outside an event still write through `navigator.clipboard`, which needs
   a secure context and the page's permission, and fails silently without.
+  Reading is the page's paste events' only: `clipboard` returns the text
+  Skald last copied or the paste event's, not what other apps copied since.
 - Accessibility (`a11y_web.odin`): screen readers read a mirror DOM
   `skald.js` keeps over the canvas (the element with a `data-skald-a11y`
   attribute; its id, like the options' in it, the announcer's and the style sheet's selectors,
@@ -2443,8 +2501,12 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   an `application`, labels `role=none` text, sliders an `<input
   type=range>`, whose value assistive technology can set), `aria-label`,
   `aria-description` and state attributes (`aria-invalid`, `aria-required`,
-  `aria-busy`, `aria-level` on headings, `aria-live`; landmarks, alerts and
-  statuses are their ARIA roles). A text's own text is the content of its
+  `aria-busy`, `aria-level` on headings and tree items given one,
+  `aria-live`, `aria-expanded`, `aria-selected` on tree items and selected
+  rows, a progress bar's `aria-valuenow`/`-valuemin`/`-valuemax` (none when
+  indeterminate); landmarks, alerts, statuses and the kit roles are their
+  ARIA roles: `progressbar`, `tree`, `treeitem`, `table`, `row`, `cell`,
+  `columnheader`, `toolbar`). A text's own text is the content of its
   element (labels, headings, statuses: a browser announces a live region's
   changes). `announce` puts its message, as a new element, in one of two
   live regions (`role=status`, `role=alert`) the page keeps beside the
@@ -2504,10 +2566,10 @@ items, expandable when they open a submenu), a name (`label`, else
 the shown text of the node `set_labelled_by` names, else its own shown
 text with generated runs; a field's placeholder as a fallback), a
 description (its tooltip), a value (a field's text, a combo box's choice, a
-slider's value and range), states (focusable, focused, disabled, checked,
-selected, expandable/expanded, modal, editable, multiline, inert,
-read-only, invalid, required, busy; a password field has its own role and its
-mask for a value) and its visible bounds. Bounds are where the node paints and hits: its box through
+slider's or progress bar's value and range), states (focusable, focused,
+disabled, checked, selected, expandable/expanded, modal, editable,
+multiline, inert, read-only, invalid, required, busy, indeterminate; a
+password field has its own role and its mask for a value) and its visible bounds. Bounds are where the node paints and hits: its box through
 its and its ancestors' CSS transforms, cut by its clip chain as hit testing
 cuts it (`layer_clip`). The items of a disabled radio group or tabs are
 disabled (they cannot be chosen). Inert: behind an open modal dialog
@@ -2537,7 +2599,25 @@ or paragraph a `.Heading` (with a `level`, 2 when 0), a landmark
 (live regions), and `.Window`, the zero value, takes the kind's role back:
 `heading(text, level)` is a text that is one, and `col`, `row`, `text` and
 `para` take `role =`. A text's own text names a heading; a col or row heading
-is named by what it shows. `set_live(ui, node, .Polite | .Assertive)` (a
+is named by what it shows. The widgets a UI kit makes of boxes take roles
+the same way: `.Progress_Bar`, `.Tree`, `.Tree_Item` (its `level`, 0 for
+none given), `.Table`, `.Table_Row`, `.Cell`, `.Column_Header`, `.Toolbar`;
+a virtual list and its rows take them too (a tree or table that scrolls),
+and a clickable box takes an item's (tree item, row, cell, column header:
+it is a button with any other role). A col or row tree item, row, cell or
+column header is named by what it shows, as a heading is.
+`set_progress(ui, node, value, min, max)` gives a progress bar its value,
+kept where a slider keeps its own (`Node_Ext.value`, `range`) and read as
+one (a value, a range); `nil`, and a progress bar never given one, is
+indeterminate (the state; no value on the web). `set_expanded(ui, node,
+Maybe(bool))` makes any node but a dropdown or a menu item with a submenu
+(which keep their own) expandable and expanded or collapsed, `nil` not
+expandable: a disclosure is a button with it, an accordion's header too.
+`set_item_selected(ui, node, on)` is a tree item's or row's selected state
+(selectable by their role). They change no style: no pseudo-class matches
+them, a kit toggles a class beside them (`.open`, `.selected`). `tree`
+shows them (`role=tree-item level=2 expanded selected`,
+`role=progress-bar value=40 min=0 max=100`, `indeterminate`). `set_live(ui, node, .Polite | .Assertive)` (a
 `live =` parameter) makes a node a live region whose changes (its text, or
 that of what is in it) assistive technology announces; an alert is
 assertive and a status polite without it. `announce(ui, message, live)` says
@@ -2577,7 +2657,11 @@ handle), with Component, Action, Value, Text and EditableText as its role
 takes them (a combo box's Text is its choice; an open one's selected option
 is the highlighted one, which Up and Down move; a label's, heading's or
 status's is its name), and its LABELLED_BY / LABEL_FOR relations. Headings
-are AT-SPI headings with the object attribute `level`; the landmarks are
+are AT-SPI headings with the object attribute `level` (a tree item with a
+level given has it too); progress bars, trees and tree items, tables, table
+rows and cells, column headers and toolbars their AT-SPI roles (a progress
+bar has the Value interface, read-only, and the indeterminate state without
+a value; tree items and rows are selectable); the landmarks are
 landmarks with the ARIA role in `xml-roles` (browsers' way), forms forms,
 alerts alerts, statuses status bars; a live region has `live` and, with
 what is in it, `container-live`; invalid and required are the states
@@ -2738,7 +2822,7 @@ without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling
 (`scroll-behavior: smooth`) eases programmatic scrolls (the `scroll`
-command, `scroll_to`, `scroll_to_row`) and the wheel's notches; focus reveals
+command, `scroll_to`, `scroll_to_row`, `scroll_into_view`) and the wheel's notches; focus reveals
 and scrollbar drags move at once and cancel an easing one, there is no
 overscroll bounce or `overscroll-behavior`, the frame counter advances on every recompute even when
 nothing visible changed. Only the left
