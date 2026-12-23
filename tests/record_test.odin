@@ -4,7 +4,6 @@ import "core:fmt"
 import "core:math"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 
@@ -41,7 +40,7 @@ keyboard_type :: proc(ui: ^sk.UI, text: string) {
 
 @(test)
 recording_turns_input_into_a_replayable_commands_file :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-%d.txt", os.get_pid())
 	defer os.remove(path)
 
 	ui := form_ui()
@@ -95,7 +94,7 @@ click "#root/row[0]/button[0]"
 
 @(test)
 recording_keeps_commands_as_sent :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-cmd-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-cmd-%d.txt", os.get_pid())
 	defer os.remove(path)
 	commands := fmt.tprintf(`record %s
 fill #name "Bob \"B\""
@@ -143,18 +142,18 @@ click "#root/row[3]"
 @(test)
 recording_reports_a_failing_file :: proc(t: ^testing.T) {
 	if ODIN_OS != .Linux do return // needs /dev/full
-	path := fmt.tprintf("/tmp/skald-record-full-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-full-%d.txt", os.get_pid())
 	defer os.remove(path)
 	ui := form_ui()
 	defer sk.destroy(ui)
 	testing.expect_value(t, sk.start_recording(ui, path), "")
 	sk.click(ui, sk.find(ui, "name"))
 	sk.key_down(ui, .Escape) // the click is written (a next click could have made it a double click)
-	// Point the recording's descriptor at /dev/full, which refuses every write.
-	full := posix.open("/dev/full", {.WRONLY})
-	testing.expect(t, full >= 0)
-	posix.dup2(full, posix.FD(os.fd(ui.recording.file)))
-	posix.close(full)
+	// /dev/full refuses every write.
+	full, err_open := os.open("/dev/full", {.Write})
+	testing.expect_value(t, err_open, nil)
+	_ = os.close(ui.recording.file)
+	ui.recording.file = full
 	sk.click(ui, sk.find(ui, "save"))
 	sk.click(ui, sk.find(ui, "name"))
 	_, n, err := sk.stop_recording(ui)
@@ -186,7 +185,7 @@ drag_ui :: proc(commands := "", name := "") -> ^sk.UI {
 // drag left to finish).
 @(test)
 recorded_slider_drag_replays_to_where_it_ended :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-drag-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-drag-%d.txt", os.get_pid())
 	defer os.remove(path)
 	ui := drag_ui()
 	testing.expect_value(t, sk.start_recording(ui, path), "")
@@ -214,7 +213,7 @@ recorded_slider_drag_replays_to_where_it_ended :: proc(t: ^testing.T) {
 // The replay gets the same value, caret and action.
 @(test)
 recording_keeps_the_point_where_it_matters :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-point-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-point-%d.txt", os.get_pid())
 	defer os.remove(path)
 	CSS :: `
 #root { flex: 1; align-items: flex-start; gap: 8px; padding: 8px }
@@ -279,7 +278,7 @@ slice_equal :: proc(a, b: []int) -> bool {
 // window's are reserved: tests open no window.)
 @(test)
 recording_with_a_title_bar_replays_without_one :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-bar-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-bar-%d.txt", os.get_pid())
 	defer os.remove(path)
 	CSS :: `
 #bar { height: 30px; flex-shrink: 0 }
@@ -373,7 +372,7 @@ every_node_key_resolves_to_its_node :: proc(t: ^testing.T) {
 // typing follows later.
 @(test)
 altgr_typing_is_text_not_a_shortcut :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-altgr-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-altgr-%d.txt", os.get_pid())
 	defer os.remove(path)
 
 	ui := form_ui()
@@ -410,7 +409,7 @@ type "x"
 // What is typed into a password field is left out.
 @(test)
 recording_keeps_click_runs_buttons_and_modifiers :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-clicks-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-clicks-%d.txt", os.get_pid())
 	defer os.remove(path)
 	ui := form_ui()
 	sk.add(ui, sk.find(ui, "root"), sk.input(id = "pw", password = true))
@@ -468,9 +467,9 @@ meant_ui :: proc(commands := "", name := "") -> ^sk.UI {
 // dropping files; replaying the file ends in the same state.
 @(test)
 recording_writes_meaning_and_replays_it :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-record-meant-%d.txt", posix.getpid())
+	path := tmp_path("skald-record-meant-%d.txt", os.get_pid())
 	defer os.remove(path)
-	dropped := fmt.tprintf("/tmp/skald-record-dropped-%d.txt", posix.getpid())
+	dropped := tmp_path("skald-record-dropped-%d.txt", os.get_pid())
 	_ = os.write_entire_file(dropped, transmute([]byte)string("data"))
 	defer os.remove(dropped)
 

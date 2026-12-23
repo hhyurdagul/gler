@@ -45,3 +45,6 @@ jobs:
       - name: smoke
         if: success() || failure()
         run: tools/ci_step.sh smoke make smoke
+      - name: test
+        if: success() || failure()
+        run: tools/ci_step.sh test make test

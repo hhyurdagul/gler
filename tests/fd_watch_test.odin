@@ -1,12 +1,11 @@
 package skald_tests
 
 import "core:sync"
-import "core:sys/posix"
 import "core:testing"
 import "core:time"
 import sk "../skald"
 
-// The window's watcher (skald/fd_watch_posix.odin): one thread that polls the
+// The window's watcher (skald/fd_watch.odin): one thread that polls the
 // descriptors an app serves while the main thread sleeps, wakes it, waits for
 // its answer and never polls a descriptor that was closed under it. Driven
 // here with pipes and a wake-up that counts.
@@ -41,28 +40,21 @@ settle :: proc(c: ^Wakes) {
 	for sync.sema_wait_with_timeout(&c.sema, 0) {}
 }
 
-poke_pipe :: proc(fd: posix.FD) {
-	b := [1]u8{1}
-	posix.write(fd, raw_data(b[:]), 1)
+new_pipe :: proc(t: ^testing.T) -> [2]sk.Socket {
+	p, ok := sk.socket_pair()
+	testing.expect(t, ok, "pipe")
+	return p
 }
 
-drain_pipe :: proc(fd: posix.FD) {
-	buf: [64]u8
-	for {
-		p := []posix.pollfd{{fd = fd, events = {.IN}}}
-		if posix.poll(raw_data(p), 1, 0) <= 0 do return
-		posix.read(fd, raw_data(buf[:]), len(buf))
-	}
+close_pipe :: proc(p: [2]sk.Socket) {
+	for end in p do if end != sk.NO_SOCKET do sk.socket_close(end)
 }
 
-new_pipe :: proc(t: ^testing.T) -> (p: [2]posix.FD) {
-	testing.expect(t, posix.pipe(&p) == .OK, "pipe")
-	return
-}
-
-close_pipe :: proc(p: [2]posix.FD) {
-	posix.close(p[0])
-	posix.close(p[1])
+// The set that waits for a byte in `p`.
+reads :: proc(p: [2]sk.Socket) -> []sk.Poll_Fd {
+	fds := make([]sk.Poll_Fd, 1, context.temp_allocator)
+	fds[0] = sk.poll_fd(p[0], true, false)
+	return fds
 }
 
 @(test)
@@ -70,20 +62,20 @@ fd_watcher_wakes_until_answered_then_waits_again :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	defer close_pipe(a)
 	c: Wakes
-	w := sk.fd_watcher_start({{fd = a[0], events = {.IN}}}, count_wake, &c)
+	w := sk.fd_watcher_start(reads(a), count_wake, &c)
 	defer sk.fd_watcher_stop(w)
 
 	testing.expect(t, stays_quiet(&c), "nothing ready, no wake-up")
-	poke_pipe(a[1])
+	sk.pair_poke(a)
 	testing.expect(t, woke(&c), "ready: the main thread is woken")
 	// Unanswered, the wake-up may have been lost: it is asked for again.
 	testing.expect(t, woke(&c), "asked again until answered")
 
-	drain_pipe(a[0])
-	sk.fd_watcher_answer(w, {{fd = a[0], events = {.IN}}})
+	sk.pair_drain(a)
+	sk.fd_watcher_answer(w, reads(a))
 	settle(&c)
 	testing.expect(t, stays_quiet(&c), "answered and nothing ready: quiet")
-	poke_pipe(a[1])
+	sk.pair_poke(a)
 	testing.expect(t, woke(&c), "after the answer it polls again")
 }
 
@@ -95,19 +87,19 @@ fd_watcher_wakes_until_answered_then_waits_again :: proc(t: ^testing.T) {
 fd_watcher_switches_descriptors_while_held :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	c: Wakes
-	w := sk.fd_watcher_start({{fd = a[0], events = {.IN}}}, count_wake, &c)
+	w := sk.fd_watcher_start(reads(a), count_wake, &c)
 	defer sk.fd_watcher_stop(w)
 	testing.expect(t, stays_quiet(&c), "nothing ready")
 
 	sk.fd_watcher_hold(w)
-	poke_pipe(a[1])
+	sk.pair_poke(a)
 	testing.expect(t, stays_quiet(&c), "held: not polling")
 	close_pipe(a)
 	b := new_pipe(t) // likely the numbers `a` had
 	defer close_pipe(b)
-	sk.fd_watcher_release(w, {{fd = b[0], events = {.IN}}})
+	sk.fd_watcher_release(w, reads(b))
 	testing.expect(t, stays_quiet(&c), "the closed descriptor is not polled (POLLNVAL would wake)")
-	poke_pipe(b[1])
+	sk.pair_poke(b)
 	testing.expect(t, woke(&c), "polls the new one")
 }
 
@@ -117,21 +109,21 @@ fd_watcher_switches_descriptors_while_held :: proc(t: ^testing.T) {
 fd_watcher_switches_descriptors_while_awaiting_answer :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	c: Wakes
-	w := sk.fd_watcher_start({{fd = a[0], events = {.IN}}}, count_wake, &c)
+	w := sk.fd_watcher_start(reads(a), count_wake, &c)
 	defer sk.fd_watcher_stop(w)
-	poke_pipe(a[1])
+	sk.pair_poke(a)
 	testing.expect(t, woke(&c), "woken")
 
 	sk.fd_watcher_hold(w)
 	close_pipe(a)
 	b := new_pipe(t)
 	defer close_pipe(b)
-	sk.fd_watcher_release(w, {{fd = b[0], events = {.IN}}})
+	sk.fd_watcher_release(w, reads(b))
 	testing.expect(t, woke(&c), "released, it still asks for the answer")
-	sk.fd_watcher_answer(w, {{fd = b[0], events = {.IN}}})
+	sk.fd_watcher_answer(w, reads(b))
 	settle(&c)
 	testing.expect(t, stays_quiet(&c), "the closed descriptor is not polled")
-	poke_pipe(b[1])
+	sk.pair_poke(b)
 	testing.expect(t, woke(&c), "polls the new one")
 }
 
@@ -140,8 +132,8 @@ fd_watcher_stops_with_a_wake_up_pending :: proc(t: ^testing.T) {
 	a := new_pipe(t)
 	defer close_pipe(a)
 	c: Wakes
-	w := sk.fd_watcher_start({{fd = a[0], events = {.IN}}}, count_wake, &c)
-	poke_pipe(a[1])
+	w := sk.fd_watcher_start(reads(a), count_wake, &c)
+	sk.pair_poke(a)
 	testing.expect(t, woke(&c), "woken")
 	sk.fd_watcher_stop(w) // returns: the thread does not wait for an answer that will not come
 	settle(&c)
@@ -149,7 +141,7 @@ fd_watcher_stops_with_a_wake_up_pending :: proc(t: ^testing.T) {
 	time.sleep(QUIET)
 	testing.expect_value(t, sync.atomic_load(&c.count), n) // and wakes nothing after
 
-	held := sk.fd_watcher_start({{fd = a[0], events = {.IN}}}, count_wake, &c)
+	held := sk.fd_watcher_start(reads(a), count_wake, &c)
 	sk.fd_watcher_hold(held)
 	sk.fd_watcher_stop(held) // held, too
 }

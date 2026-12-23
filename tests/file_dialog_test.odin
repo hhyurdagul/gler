@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 
@@ -61,7 +60,7 @@ run_picks :: proc(commands: string, log: ^strings.Builder) -> (failure: string) 
 // reaches the app, or the widget that asked, as its own enum.
 @(test)
 file_dialogs_are_answered_by_command :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-files-%d", posix.getpid())
+	dir := tmp_path("skald-files-%d", os.get_pid())
 	testing.expect(t, os.make_directory(dir) == nil)
 	defer os.remove_all(dir)
 	a, b, c := fmt.tprintf("%s/a.txt", dir), fmt.tprintf("%s/b b.md", dir), fmt.tprintf("%s/c.txt", dir)
@@ -88,7 +87,7 @@ files "%s"
 click #link
 `, a, a, b, dir, c, a), &log)
 	testing.expect_value(t, failure, "")
-	testing.expect_value(t, strings.to_string(log), fmt.tprintf("opened[0]:a.txt=A opened[2]:a.txt=A:b b.md=B opened[0] opened[0]:%s=unreadable saved: widget:1 ", dir[len("/tmp/"):]))
+	testing.expect_value(t, strings.to_string(log), fmt.tprintf("opened[0]:a.txt=A opened[2]:a.txt=A:b b.md=B opened[0] opened[0]:%s=unreadable saved: widget:1 ", os.base(dir)))
 	written, err := os.read_entire_file(c, context.temp_allocator)
 	testing.expect(t, err == nil && string(written) == "written")
 

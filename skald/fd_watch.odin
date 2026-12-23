@@ -1,10 +1,9 @@
-#+build linux, darwin, freebsd, openbsd, netbsd
+#+build !js
 package skald
 
 import "core:fmt"
 import "core:mem"
 import "core:sync"
-import "core:sys/posix"
 import "core:thread"
 import "core:time"
 
@@ -30,8 +29,8 @@ Fd_Watcher :: struct {
 	thread:    ^thread.Thread,
 	mutex:     sync.Mutex,
 	cond:      sync.Cond,              // the flags below changed
-	fds:       [dynamic]posix.pollfd,  // the set to poll from the next round on (guarded by mutex, as the flags)
-	pipe:      [2]posix.FD,            // a byte makes the thread's poll() return
+	fds:       [dynamic]Poll_Fd,       // the set to poll from the next round on (guarded by mutex, as the flags)
+	pair:      [2]Socket,              // a byte makes the thread's poll() return
 	polling:   bool,                   // the thread polls a copy of `fds`
 	woke:      bool,                   // the thread woke the main thread and waits for its answer
 	held:      bool,                   // the main thread holds the thread out of poll()
@@ -47,16 +46,15 @@ WAKE_RETRY :: 50 * time.Millisecond
 
 // Starts a thread that polls `fds` and calls `wake(data)` when one is ready.
 // Nil when no pipe could be made (said on stderr).
-fd_watcher_start :: proc(fds: []posix.pollfd, wake: proc "contextless" (data: rawptr), data: rawptr, allocator := context.allocator) -> ^Fd_Watcher {
-	w := new(Fd_Watcher, allocator)
-	if posix.pipe(&w.pipe) != .OK {
-		fmt.eprintfln("skald: pipe(): %s", posix.strerror())
-		free(w, allocator)
+fd_watcher_start :: proc(fds: []Poll_Fd, wake: proc "contextless" (data: rawptr), data: rawptr, allocator := context.allocator) -> ^Fd_Watcher {
+	pair, ok := socket_pair()
+	if !ok {
+		fmt.eprintfln("skald: pipe(): %s", socket_error_text(socket_error()))
 		return nil
 	}
-	set_nonblocking(w.pipe[0])
-	set_nonblocking(w.pipe[1])
-	w.fds = make([dynamic]posix.pollfd, 0, len(fds), allocator)
+	w := new(Fd_Watcher, allocator)
+	w.pair = pair
+	w.fds = make([dynamic]Poll_Fd, 0, len(fds), allocator)
 	append(&w.fds, ..fds)
 	w.wake, w.data, w.allocator = wake, data, allocator
 	w.thread = thread.create_and_start_with_poly_data(w, fd_watcher_run)
@@ -68,19 +66,18 @@ fd_watcher_start :: proc(fds: []posix.pollfd, wake: proc "contextless" (data: ra
 fd_watcher_stop :: proc(w: ^Fd_Watcher) {
 	sync.mutex_lock(&w.mutex)
 	w.stop = true
-	if w.polling do fd_watcher_poke(w)
+	if w.polling do pair_poke(w.pair)
 	sync.cond_broadcast(&w.cond)
 	sync.mutex_unlock(&w.mutex)
 	thread.join(w.thread)
 	thread.destroy(w.thread)
-	posix.close(w.pipe[0])
-	posix.close(w.pipe[1])
+	for end in w.pair do if end != NO_SOCKET do socket_close(end)
 	delete(w.fds)
 	free(w, w.allocator)
 }
 
 // The set to poll from now on.
-fd_watcher_set :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
+fd_watcher_set :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	fd_watcher_replace(w, fds)
 	sync.mutex_unlock(&w.mutex)
@@ -93,13 +90,13 @@ fd_watcher_hold :: proc(w: ^Fd_Watcher) {
 	defer sync.mutex_unlock(&w.mutex)
 	w.held = true
 	if !w.polling do return
-	fd_watcher_poke(w)
+	pair_poke(w.pair)
 	for w.polling do sync.cond_wait(&w.cond, &w.mutex)
 }
 
 // Lets the held thread poll again, on `fds`. One that woke the main thread
 // still waits for the answer.
-fd_watcher_release :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
+fd_watcher_release :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
 	fd_watcher_replace(w, fds)
@@ -110,7 +107,7 @@ fd_watcher_release :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
 // The main thread's answer to a wake-up: what was ready was served; the
 // thread polls `fds` again. (An answer to a wake-up asked for twice, or to
 // none, changes nothing more than the set.)
-fd_watcher_answer :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
+fd_watcher_answer :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	defer sync.mutex_unlock(&w.mutex)
 	fd_watcher_replace(w, fds)
@@ -120,21 +117,15 @@ fd_watcher_answer :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
 
 // Under the mutex: a thread polling the old set polls the new one at once.
 @(private)
-fd_watcher_replace :: proc(w: ^Fd_Watcher, fds: []posix.pollfd) {
+fd_watcher_replace :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	if same_pollfds(w.fds[:], fds) do return
 	clear(&w.fds)
 	append(&w.fds, ..fds)
-	if w.polling do fd_watcher_poke(w)
+	if w.polling do pair_poke(w.pair)
 }
 
 @(private)
-fd_watcher_poke :: proc(w: ^Fd_Watcher) {
-	poke := [1]u8{1}
-	posix.write(w.pipe[1], raw_data(poke[:]), 1)
-}
-
-@(private)
-same_pollfds :: proc(a, b: []posix.pollfd) -> bool {
+same_pollfds :: proc(a, b: []Poll_Fd) -> bool {
 	if len(a) != len(b) do return false
 	for p, i in a do if p.fd != b[i].fd || p.events != b[i].events do return false
 	return true
@@ -142,7 +133,7 @@ same_pollfds :: proc(a, b: []posix.pollfd) -> bool {
 
 @(private)
 fd_watcher_run :: proc(w: ^Fd_Watcher) {
-	local := make([dynamic]posix.pollfd)
+	local := make([dynamic]Poll_Fd)
 	defer delete(local)
 	sync.mutex_lock(&w.mutex)
 	for {
@@ -157,18 +148,15 @@ fd_watcher_run :: proc(w: ^Fd_Watcher) {
 		if w.stop do break
 		clear(&local)
 		append(&local, ..w.fds[:])
-		append(&local, posix.pollfd{fd = w.pipe[0], events = {.IN}})
+		append(&local, poll_fd(w.pair[0], true, false))
 		w.polling = true
 		sync.mutex_unlock(&w.mutex)
 
-		n := posix.poll(raw_data(local), posix.nfds_t(len(local)), -1)
-		if n > 0 && .IN in local[len(local) - 1].revents {
-			buf: [64]u8
-			for posix.read(w.pipe[0], raw_data(buf[:]), len(buf)) > 0 {}
-		}
+		n := socket_poll(local[:], -1)
+		if n > 0 && poll_ready(local[len(local) - 1]).read do pair_drain(w.pair)
 		ready := false
 		for p in local[:len(local) - 1] {
-			if n > 0 && p.revents != {} {
+			if n > 0 && poll_ready(p) != {} {
 				ready = true
 				break
 			}
@@ -192,11 +180,11 @@ fd_watcher_run :: proc(w: ^Fd_Watcher) {
 // What the window's watcher waits on: the control socket's listener and
 // clients, the accessibility bus's connection.
 @(private)
-watcher_fds :: proc(ui: ^UI) -> []posix.pollfd {
-	fds := make([dynamic]posix.pollfd, 0, 8, context.temp_allocator)
+watcher_fds :: proc(ui: ^UI) -> []Poll_Fd {
+	fds := make([dynamic]Poll_Fd, 0, 8, context.temp_allocator)
 	when SKALD_TOOLING && SKALD_CONTROL do control_pollfds(ui, &fds)
 	when ODIN_OS == .Linux {
-		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
+		if p, ok := a11y_backend_pollfd(ui); ok do append(&fds, p)
 	}
 	return fds[:]
 }

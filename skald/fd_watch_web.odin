@@ -1,12 +1,7 @@
-#+build !linux
-#+build !darwin
-#+build !freebsd
-#+build !openbsd
-#+build !netbsd
+#+build js
 package skald
 
-// No descriptors to watch on these platforms yet: no control socket, no
-// accessibility bus (fd_watch_posix.odin).
+// No descriptors to watch in a browser (fd_watch.odin).
 @(private)
 Fd_Watcher :: struct {}
 

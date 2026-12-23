@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 @(require) import "core:log"
 import "core:os"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 
@@ -19,7 +18,7 @@ stylesheet_reloads_when_its_file_changes :: proc(t: ^testing.T) {
 	}
 	tmp, tmp_err := os.temp_directory(context.temp_allocator)
 	testing.expect_value(t, tmp_err, nil)
-	dir := fmt.tprintf("%s/skald-reload-%d", tmp, posix.getpid())
+	dir := fmt.tprintf("%s/skald-reload-%d", tmp, os.get_pid())
 	testing.expect_value(t, os.make_directory_all(dir), nil)
 	defer os.remove_all(dir)
 	name := "reload.css"
@@ -64,7 +63,7 @@ stylesheet_with_an_absolute_name_reloads_from_that_path :: proc(t: ^testing.T) {
 		return
 	}
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	dir := fmt.tprintf("%s/skald-reload-abs-%d", tmp, posix.getpid())
+	dir := fmt.tprintf("%s/skald-reload-abs-%d", tmp, os.get_pid())
 	testing.expect_value(t, os.make_directory_all(dir), nil)
 	defer os.remove_all(dir)
 	path := fmt.tprintf("%s/abs.css", dir)

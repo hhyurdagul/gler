@@ -1,10 +1,8 @@
-#+build linux, darwin, freebsd, openbsd, netbsd
+#+build !js
 package skald
 
-import "core:c"
 import "core:fmt"
 import "core:os"
-import "core:sys/posix"
 
 @(private)
 CONTROL_SUPPORTED :: true
@@ -14,8 +12,7 @@ CONTROL_SUPPORTED :: true
 // replaced.
 @(private)
 control_open :: proc(ui: ^UI, path: string) -> bool {
-	addr, ok := socket_address(path)
-	if !ok {
+	if !socket_path_fits(path) {
 		fmt.eprintfln("skald: socket path too long: %s", path)
 		return false
 	}
@@ -36,59 +33,44 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 		return false
 	}
 
-	fd := posix.socket(.UNIX, .STREAM)
-	if fd < 0 {
-		fmt.eprintfln("skald: socket(): %s", posix.strerror())
+	fd := socket_open()
+	if fd == NO_SOCKET {
+		fmt.eprintfln("skald: socket(): %s", socket_error_text(socket_error()))
 		return false
 	}
-	set_nonblocking(fd) // also close-on-exec, before anything else can run
-	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK {
-		fmt.eprintfln("skald: cannot listen on %s: %s", path, posix.strerror())
-		posix.close(fd)
+	if !socket_bind(fd, path) {
+		fmt.eprintfln("skald: cannot listen on %s: %s", path, socket_error_text(socket_error()))
+		socket_close(fd)
 		return false
 	}
 	// The socket now at `path` is ours (we hold its lock and it did not
 	// exist): remember which file it is, and drop it again on any failure.
-	st: posix.stat_t
-	if posix.lstat(cstr(path), &st) != .OK || !posix.S_ISSOCK(st.st_mode) {
+	id, kind := socket_file(path)
+	if kind != .Socket {
 		fmt.eprintfln("skald: cannot listen on %s: the bound socket vanished", path)
-		posix.close(fd)
+		socket_close(fd)
 		return false
 	}
-	dev, ino := u64(st.st_dev), u64(st.st_ino)
-	fail :: proc(fd: posix.FD, path: string, dev, ino: u64, why: string) -> bool {
+	fail :: proc(fd: Socket, path: string, id: File_Id, why: string) -> bool {
 		fmt.eprintfln("skald: cannot listen on %s: %s", path, why)
-		unlink_if_same(path, dev, ino)
-		posix.close(fd)
+		unlink_if_same(path, id)
+		socket_close(fd)
 		return false
 	}
-	// Readable and writable by this user only: only you can drive the app.
-	// chmod after bind, not umask around it: umask is process-wide and would
-	// strip permissions from files other threads create meanwhile. The
-	// default directory is closed to others, so nobody gets in before it.
-	if posix.chmod(cstr(path), {.IRUSR, .IWUSR}) != .OK do return fail(fd, path, dev, ino, fmt.tprintf("chmod: %s", posix.strerror()))
-	if posix.lstat(cstr(path), &st) != .OK || u64(st.st_dev) != dev || u64(st.st_ino) != ino {
-		return fail(fd, path, dev, ino, "the socket was replaced while it was being set up")
-	}
-	if st.st_mode & {.IRGRP, .IWGRP, .IROTH, .IWOTH} != {} {
-		return fail(fd, path, dev, ino, "the socket is not private to this user")
-	}
-	if posix.listen(fd, 8) != .OK do return fail(fd, path, dev, ino, string(posix.strerror()))
+	if err := close_socket_file_to_others(path, id); err != "" do return fail(fd, path, id, err)
+	if !socket_listen(fd, 8) do return fail(fd, path, id, socket_error_text(socket_error()))
 
 	s := &ui.control
 	if !window_is_open(ui) { // a window wakes by its event queue (window_wake)
-		pipe: [2]posix.FD
-		if posix.pipe(&pipe) != .OK do return fail(fd, path, dev, ino, fmt.tprintf("pipe: %s", posix.strerror()))
-		for end, k in pipe {
-			set_nonblocking(end)
-			s.wake_pipe[k] = i32(end)
-		}
+		pair, made := socket_pair()
+		if !made do return fail(fd, path, id, fmt.tprintf("pipe: %s", socket_error_text(socket_error())))
+		s.wake_pair = pair
 		s.wakes = true
 	}
 	s.active = true
-	s.fd = i32(fd)
+	s.fd = fd
 	s.path = clone(path, ui.allocator)
-	s.sock_dev, s.sock_ino = dev, ino
+	s.file = id
 	s.clients = make([dynamic]Client, ui.allocator)
 	return true
 }
@@ -98,26 +80,25 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 // holds the path's lock.
 @(private)
 clear_stale_socket :: proc(path: string) -> string {
-	cpath := cstr(path)
-	st: posix.stat_t
-	if posix.lstat(cpath, &st) != .OK {
-		if posix.errno() == .ENOENT do return ""
-		return fmt.tprintf("cannot use %s: %s", path, posix.strerror())
+	switch _, kind := socket_file(path); kind {
+	case .None:    return ""
+	case .Unknown: return fmt.tprintf("cannot use %s: %s", path, socket_error_text(socket_error()))
+	case .Other:   return fmt.tprintf("%s exists and is not a socket; refusing to replace it (pick another --control PATH)", path)
+	case .Foreign: return fmt.tprintf("%s is a socket of another user; refusing to replace it", path)
+	case .Socket:
 	}
-	if !posix.S_ISSOCK(st.st_mode) do return fmt.tprintf("%s exists and is not a socket; refusing to replace it (pick another --control PATH)", path)
-	if st.st_uid != posix.geteuid() do return fmt.tprintf("%s is a socket of another user; refusing to replace it", path)
-	fd, res, _ := dial(path, PROBE_MS)
+	fd, res, err := dial(path, PROBE_MS)
 	switch res {
 	case .Connected:
-		posix.close(fd)
+		socket_close(fd)
 		return fmt.tprintf("another app is already controlled through %s (pass --control PATH)", path)
 	case .Timeout:
 		return fmt.tprintf("%s belongs to an app that does not answer; not replacing it (pass --control PATH)", path)
 	case .Refused:
-		if posix.unlink(cpath) != .OK do return fmt.tprintf("cannot remove the stale socket %s: %s", path, posix.strerror())
+		if !remove_socket_file(path) do return fmt.tprintf("cannot remove the stale socket %s: %s", path, socket_error_text(socket_error()))
 	case .Gone:
 	case .Failed:
-		return fmt.tprintf("cannot tell whether %s is in use: %s", path, posix.strerror())
+		return fmt.tprintf("cannot tell whether %s is in use: %s", path, socket_error_text(err))
 	}
 	return ""
 }
@@ -130,24 +111,20 @@ control_close :: proc(ui: ^UI) {
 	// Unlink under the path's lock and while still listening, so nobody can
 	// have taken the path for a dead socket; and only if it is still our file.
 	if lock, locked := lock_path(s.path, LOCK_MS); locked {
-		unlink_if_same(s.path, s.sock_dev, s.sock_ino)
+		unlink_if_same(s.path, s.file)
 		unlock_path(&lock)
 	}
-	posix.close(posix.FD(s.fd))
-	if s.wakes do for end in s.wake_pipe do posix.close(posix.FD(end))
+	socket_close(s.fd)
+	if s.wakes do for end in s.wake_pair do if end != NO_SOCKET do socket_close(end)
 	delete(s.clients)
 	delete(s.path, ui.allocator)
 	s^ = {}
 }
 
-// Ends the poll() a windowless app sleeps in (control_io), from any thread. A
-// pipe too full for another byte ends it as well.
+// Ends the poll() a windowless app sleeps in (control_io), from any thread.
 @(private)
 control_wake :: proc(ui: ^UI) {
-	s := &ui.control
-	if !s.wakes do return
-	poke := [1]u8{1}
-	posix.write(posix.FD(s.wake_pipe[1]), raw_data(poke[:]), 1)
+	if ui.control.wakes do pair_poke(ui.control.wake_pair)
 }
 
 // Waits up to `timeout_ms` (-1 = forever) for socket activity or a
@@ -158,47 +135,42 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	s := &ui.control
 	if !s.active do return
 	control_reap(ui)
-	fds := make([dynamic]posix.pollfd, 0, len(s.clients) + 2, context.temp_allocator)
+	fds := make([dynamic]Poll_Fd, 0, len(s.clients) + 2, context.temp_allocator)
 	control_pollfds(ui, &fds)
 	// The accessibility bus wakes a windowless app too (a11y_atspi.odin).
 	when ODIN_OS == .Linux {
-		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
+		if p, ok := a11y_backend_pollfd(ui); ok do append(&fds, p)
 	}
 	wake_at := len(fds)
-	if s.wakes do append(&fds, posix.pollfd{fd = posix.FD(s.wake_pipe[0]), events = {.IN}})
-	if posix.poll(raw_data(fds), posix.nfds_t(len(fds)), c.int(timeout_ms)) <= 0 do return
-	if s.wakes && .IN in fds[wake_at].revents {
-		buf: [64]u8
-		for posix.read(posix.FD(s.wake_pipe[0]), raw_data(buf[:]), len(buf)) > 0 {}
-	}
+	if s.wakes do append(&fds, poll_fd(s.wake_pair[0], true, false))
+	if socket_poll(fds[:], timeout_ms) <= 0 do return
+	if s.wakes && poll_ready(fds[wake_at]).read do pair_drain(s.wake_pair)
 
 	for &cl, k in s.clients {
-		rev := fds[k + 1].revents
-		if !cl.eof && !cl.closed && (.IN in rev || .HUP in rev) do client_read(&cl)
-		if .ERR in rev || .NVAL in rev do cl.closed = true
-		if !cl.closed && (.OUT in rev || .HUP in rev) do client_flush(&cl)
+		r := poll_ready(fds[k + 1])
+		if !cl.eof && !cl.closed && (r.read || r.hangup) do client_read(&cl)
+		if r.failed do cl.closed = true
+		if !cl.closed && (r.write || r.hangup) do client_flush(&cl)
 	}
 
 	control_reap(ui) // peers that left do not count against the cap below
-	if .IN in fds[0].revents {
+	if poll_ready(fds[0]).read {
 		// A bounded number per call: a flood of connections cannot hold the
 		// UI thread here, and the rest is still pending for the next poll.
 		for _ in 0 ..< MAX_ACCEPT {
-			fd := posix.accept(posix.FD(s.fd), nil, nil)
-			if fd < 0 do break
-			set_nonblocking(fd)
-			no_sigpipe(fd)
+			fd := socket_accept(s.fd)
+			if fd == NO_SOCKET do break
 			// Between bind and chmod the socket path was open to others, and
 			// `--control PATH` may sit in a directory they can reach: only
 			// this user's own processes get to drive the app (the commands
 			// read and write files).
 			if len(s.clients) >= MAX_CLIENTS || !peer_is_me(fd) {
-				posix.close(fd)
+				socket_close(fd)
 				continue
 			}
 			id := FIRST_CLIENT + Origin(s.next_client)
 			s.next_client += 1
-			append(&s.clients, Client{id = id, fd = i32(fd), inbuf = make([dynamic]u8, ui.allocator), outbuf = make([dynamic]u8, ui.allocator)})
+			append(&s.clients, Client{id = id, fd = fd, inbuf = make([dynamic]u8, ui.allocator), outbuf = make([dynamic]u8, ui.allocator)})
 		}
 	}
 
@@ -211,10 +183,10 @@ MAX_ACCEPT :: 16
 // What the control socket waits on: the listener, then each client
 // (`client_pollfd`), in order.
 @(private)
-control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]posix.pollfd) {
+control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]Poll_Fd) {
 	s := &ui.control
 	if !s.active do return
-	append(fds, posix.pollfd{fd = posix.FD(s.fd), events = {.IN}})
+	append(fds, poll_fd(s.fd, true, false))
 	for cl in s.clients do append(fds, client_pollfd(cl))
 }
 
@@ -225,7 +197,7 @@ control_pollfds :: proc(ui: ^UI, fds: ^[dynamic]posix.pollfd) {
 client_read :: proc(cl: ^Client) {
 	buf: [64 * 1024]u8
 	for len(cl.inbuf) < MAX_INBUF {
-		n := posix.recv(posix.FD(cl.fd), raw_data(buf[:]), len(buf), {})
+		n := socket_recv(cl.fd, buf[:])
 		if n > 0 {
 			if !line_fits(cl, buf[:n]) {
 				cl.closed = true
@@ -255,16 +227,12 @@ client_read :: proc(cl: ^Client) {
 
 // What to wait for on a client: replies it can take, and commands while it is
 // still sending. A client that is done sending and has nothing queued waits
-// for nothing (a negative descriptor is ignored by poll): polling it would
+// for nothing: polling it would
 // report the hangup again and again. One whose unread commands fill its
 // buffer is not read until they ran.
 @(private)
-client_pollfd :: proc(cl: Client) -> posix.pollfd {
-	ev: posix.Poll_Event
-	if !cl.eof && !cl.closed && len(cl.inbuf) < MAX_INBUF do ev += {.IN}
-	if len(cl.outbuf) > 0 && !cl.closed do ev += {.OUT}
-	if ev == {} do return posix.pollfd{fd = -1}
-	return posix.pollfd{fd = posix.FD(cl.fd), events = ev}
+client_pollfd :: proc(cl: Client) -> Poll_Fd {
+	return poll_fd(cl.fd, read = !cl.eof && !cl.closed && len(cl.inbuf) < MAX_INBUF, write = len(cl.outbuf) > 0 && !cl.closed)
 }
 
 // Closes clients that have nothing left to do: connections that failed, and
@@ -319,9 +287,9 @@ control_next_ms :: proc(ui: ^UI) -> i64 {
 @(private)
 client_flush :: proc(cl: ^Client) {
 	for len(cl.outbuf) > 0 && !cl.closed {
-		n := posix.send(posix.FD(cl.fd), raw_data(cl.outbuf), len(cl.outbuf), {.NOSIGNAL})
+		n := socket_send(cl.fd, cl.outbuf[:])
 		if n > 0 {
-			remove_range(&cl.outbuf, 0, int(n))
+			remove_range(&cl.outbuf, 0, n)
 			cl.stalled = 0
 			continue
 		}
@@ -339,7 +307,7 @@ client_flush :: proc(cl: ^Client) {
 
 @(private)
 close_client :: proc(cl: ^Client) {
-	posix.close(posix.FD(cl.fd))
+	socket_close(cl.fd)
 	delete(cl.inbuf)
 	delete(cl.outbuf)
 }

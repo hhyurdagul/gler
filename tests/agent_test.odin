@@ -1,9 +1,9 @@
 package skald_tests
 
 import "base:runtime"
+import "core:os"
 import "core:fmt"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import sk "../skald"
@@ -70,7 +70,7 @@ app_ui :: proc(path: string) -> ^sk.UI {
 // The replies to `requests`, sent one by one over the control socket.
 @(private = "file")
 ask :: proc(t: ^testing.T, name: string, requests: []string) -> []string {
-	a := Asker{path = fmt.tprintf("/tmp/skald-agent-%s-%d.sock", name, posix.getpid()), requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
+	a := Asker{path = tmp_path("skald-agent-%s-%d.sock", name, os.get_pid()), requests = requests, replies = make([dynamic]string, runtime.heap_allocator())}
 	ui := app_ui(a.path)
 	th := thread.create_and_start_with_poly_data(&a, run_asker)
 	status := sk.find(ui, "status")

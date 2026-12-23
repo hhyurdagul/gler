@@ -55,6 +55,7 @@ check: check-darwin
 	$(ODIN) check examples/todo $(VET) -target:js_wasm32
 	$(ODIN) check examples/widgets $(VET) -target:js_wasm32
 	$(ODIN) check tests -no-entry-point $(VET)
+	$(ODIN) check tests -no-entry-point $(VET) -target:windows_amd64
 	$(ODIN) check tests/fuzz -no-entry-point $(VET)
 	$(ODIN) check tools/scale $(VET)
 	$(ODIN) check tools/doc $(VET)

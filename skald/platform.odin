@@ -61,7 +61,7 @@ Window :: struct {
 	gpu_frames:       u32,    // frames that reached the screen through the GPU (tests: web_smoke.py)
 	gpu_error:        bool,      // starting the GPU again failed and was reported
 	gpu_failed:       time.Tick, // ...last when (it is tried again after present_retry_ms)
-	watcher:          ^Fd_Watcher, // the one thread that wakes the window: for the control socket and the accessibility bus (fd_watch_posix.odin)
+	watcher:          ^Fd_Watcher, // the one thread that wakes the window: for the control socket and the accessibility bus (fd_watch.odin)
 }
 
 // True while the app shows a window: false for headless apps, command runs

@@ -1,14 +1,12 @@
-#+build !linux
-#+build !darwin
-#+build !freebsd
-#+build !openbsd
-#+build !netbsd
+#+build js
 package skald
 
 import "core:fmt"
 
-// No control socket on this platform yet (Windows gets one with its window
-// backend: a Unix socket on Windows 10 1803+ or a localhost TCP port).
+// No control socket in a browser: `window.skald.run` drives the app.
+Socket :: distinct int
+File_Id :: struct {}
+
 @(private)
 CONTROL_SUPPORTED :: false
 

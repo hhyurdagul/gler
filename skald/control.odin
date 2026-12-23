@@ -6,22 +6,22 @@ import "core:strings"
 // Control: a local socket where every client line is a command and every
 // reply one JSON line. On by default for window and --headless apps (see
 // `create`); `--no-control` or Config.no_control turn it off, `--control PATH`
-// or Config.control pick the path. Transport lives in control_<platform>.odin.
+// or Config.control pick the path. Transport lives in control_socket.odin, on
+// socket_<platform>.odin.
 
 Control :: struct {
 	active:      bool,
 	path:        string,
-	fd:          i32,
+	fd:          Socket,
 	clients:     [dynamic]Client,
 	next_client: u64,
 	backlog:     bool,             // the last turn ran out of its command budget with lines left
 	first:       int,              // the client whose lines run first (an index into clients, wrapped): the one after the client that ran out the last budget
 	ran:         int,              // commands run since the window and the sockets last had a turn (control_served)
-	sock_dev:    u64,              // identity of the socket file this app bound (control_posix.odin),
-	sock_ino:    u64,              // so shutdown unlinks only that file
+	file:        File_Id,          // the socket file this app bound, so shutdown unlinks only that
 	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
-	wakes:       bool,             // `wake_pipe` is open: without a window, a byte in it ends the main thread's poll() (control_wake)
-	wake_pipe:   [2]i32,
+	wakes:       bool,             // `wake_pair` is open: without a window, a byte in it ends the main thread's poll() (control_wake)
+	wake_pair:   [2]Socket,
 }
 
 // What one peer can make the app hold or do (docs/DRIVING.md, "Limits").
@@ -41,7 +41,7 @@ MAX_TURN :: 16 // commands run per `control_process` call, so the window gets it
 @(private)
 Client :: struct {
 	id:     Origin,
-	fd:     i32,
+	fd:     Socket,
 	inbuf:  [dynamic]u8,
 	outbuf: [dynamic]u8,
 	line:   int,  // bytes of the line being received, newline excluded

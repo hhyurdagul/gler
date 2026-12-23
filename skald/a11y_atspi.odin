@@ -5,7 +5,6 @@ import "core:fmt"
 import "core:mem/virtual"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 
 // The AT-SPI2 backend (a11y.odin): screen readers and other assistive
 // technology on Linux talk to apps over the accessibility bus, a D-Bus bus
@@ -148,12 +147,10 @@ a11y_backend_destroy :: proc(ui: ^UI) {
 // The connection to wait on and for what: for the window's watcher
 // (watcher_fds), and a windowless app's poll (control_io).
 @(private)
-a11y_backend_pollfd :: proc(ui: ^UI) -> (fd: posix.FD, events: posix.Poll_Event, ok: bool) {
+a11y_backend_pollfd :: proc(ui: ^UI) -> (p: Poll_Fd, ok: bool) {
 	c := a11y_conn(&ui.a11y_backend)
 	if c == nil do return
-	events = {.IN}
-	if len(c.outbuf) > 0 do events += {.OUT}
-	return c.fd, events, true
+	return poll_fd(c.fd, true, len(c.outbuf) > 0), true
 }
 
 @(private)

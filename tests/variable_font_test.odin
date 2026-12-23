@@ -2,7 +2,6 @@ package skald_tests
 
 import "core:fmt"
 import "core:os"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -335,10 +334,10 @@ text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-hei
 @(test)
 variable_font_face_weight_range :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-weight-range.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-weight-range.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
-	square := fmt.tprintf("%s/skald-%d-weight-range-square.ttf", tmp, posix.getpid())
+	square := fmt.tprintf("%s/skald-%d-weight-range-square.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(square, synthetic_glyf_font(0xE001)), nil)
 	defer os.remove(square)
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
@@ -384,7 +383,7 @@ variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-instances.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-instances.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
 	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`@font-face {{ font-family: V; src: url(%s); font-weight: 400 900; font-stretch: 75%% 125%% }} #root {{ align-items: start }} #t {{ font-family: V; font-size: 100px }}`, path))
@@ -597,7 +596,7 @@ lean :: proc(ui: ^sk.UI, c: ^raster.Canvas, id: string) -> int {
 @(test)
 variable_font_slnt_angle_change_relayouts :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-slnt-advance.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-slnt-advance.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, slant_font(advance = 400)), nil)
 	defer os.remove(path)
 	css := fmt.tprintf(`
@@ -641,7 +640,7 @@ text {{ font-family: A; font-size: 100px; line-height: 100px }}
 @(test)
 variable_font_slnt_axis_serves_oblique_angles :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-slnt.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-slnt.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, slant_font()), nil)
 	defer os.remove(path)
 	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
@@ -805,7 +804,7 @@ text { font-family: O; font-size: 100px; line-height: 100px; color: #000000 }
 @(test)
 variable_font_ital_axis_is_the_italic :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-ital.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-ital.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, lean_font("ital", 0, 1, 0x4000)), nil)
 	defer os.remove(path)
 	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
@@ -842,7 +841,7 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 @(test)
 font_style_left_and_right_match_italic_faces_by_slant :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-left-right.ttf", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-left-right.ttf", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, variable_font()), nil)
 	defer os.remove(path)
 	ui := sk.create({size = {800, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})

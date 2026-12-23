@@ -1,13 +1,11 @@
 package skald_tests
 
 import "base:runtime"
-import "core:c"
 import "core:fmt"
 import "core:log"
 import "core:math"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:unicode/utf8"
 import "core:encoding/json"
 import "core:testing"
@@ -22,34 +20,18 @@ Socket_Client :: struct {
 	replies:  [dynamic]string,
 }
 
-// Connects to the app's control socket (it may not listen yet), -1 when it never does.
-@(private = "file")
-connect_socket :: proc(path: string) -> posix.FD {
-	for _ in 0 ..< 200 {
-		addr: posix.sockaddr_un
-		addr.sun_family = .UNIX
-		for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
-		when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
-		fd := posix.socket(.UNIX, .STREAM)
-		if posix.connect(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) == .OK do return fd
-		posix.close(fd)
-		time.sleep(5 * time.Millisecond)
-	}
-	return -1
-}
-
 // Connects to the app's control socket and sends each line, collecting replies.
 @(private = "file")
 run_client :: proc(s: ^Socket_Client) {
 	fd := connect_socket(s.path)
-	if fd < 0 do return
-	defer posix.close(fd)
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
 
 	pending := make([dynamic]u8)
 	defer delete(pending)
 	for req in s.requests {
 		line := strings.concatenate({req, "\n"}, context.temp_allocator)
-		posix.send(fd, raw_data(line), c.size_t(len(line)), {.NOSIGNAL})
+		send_all(fd, line)
 		for {
 			if nl := strings.index_byte(string(pending[:]), '\n'); nl >= 0 {
 				append(&s.replies, strings.clone(string(pending[:nl]), runtime.heap_allocator()))
@@ -57,8 +39,8 @@ run_client :: proc(s: ^Socket_Client) {
 				break
 			}
 			buf: [4096]u8
-			n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
-			if n <= 0 do return
+			n, res := receive(fd, buf[:])
+			if res != .Data do return
 			append(&pending, ..buf[:n])
 		}
 	}
@@ -97,7 +79,7 @@ counter_loop :: proc(ui: ^sk.UI) -> int {
 
 @(test)
 control_socket_answers_commands :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-test-%d.sock", posix.getpid())
+	path := tmp_path("skald-test-%d.sock", os.get_pid())
 	ui := counter_ui({title = "T", size = {200, 100}, control = path})
 	defer sk.destroy(ui)
 
@@ -141,7 +123,7 @@ control_socket_answers_commands :: proc(t: ^testing.T) {
 // `expect` reads a span's text.
 @(test)
 commands_click_and_show_spans :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-spans-test-%d.sock", posix.getpid())
+	path := tmp_path("skald-spans-test-%d.sock", os.get_pid())
 	ui := sk.create({quiet = true, ignore_args = true, no_window = true, size = {300, 100}, control = path})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(id = "root", children = {
@@ -176,7 +158,7 @@ commands_click_and_show_spans :: proc(t: ^testing.T) {
 // Times are wall clock: only their presence is checked.
 @(test)
 perf_command_replies :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-perf-test-%d.sock", posix.getpid())
+	path := tmp_path("skald-perf-test-%d.sock", os.get_pid())
 	ui := counter_ui({size = {200, 100}, control = path})
 	defer sk.destroy(ui)
 	client := Socket_Client {
@@ -275,37 +257,32 @@ Leaving_Clients :: struct {
 
 @(private = "file")
 run_leaving_clients :: proc(l: ^Leaving_Clients) {
-	if fd := connect_socket(l.path); fd >= 0 {
+	if fd := connect_socket(l.path); fd != sk.NO_SOCKET {
 		partial := "click #inc\nclick #inc\ntree"
-		posix.send(fd, raw_data(partial), c.size_t(len(partial)), {.NOSIGNAL})
-		posix.close(fd)
+		send_all(fd, partial)
+		sk.socket_close(fd)
 	}
-	if fd := connect_socket(l.path); fd >= 0 {
+	if fd := connect_socket(l.path); fd != sk.NO_SOCKET {
 		req := "tree\n"
-		posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
-		posix.shutdown(fd, .WR)
-		timeout := posix.timeval{tv_sec = 5} // a regression fails instead of hanging
-		posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
-		got := make([dynamic]u8, context.temp_allocator)
+		send_all(fd, req)
+		sk.socket_end(fd)
+			got := make([dynamic]u8, context.temp_allocator)
 		for {
 			buf: [4096]u8
-			n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
-			if n < 0 do break
-			if n == 0 {
-				l.half_eof = true
-				break
-			}
+			n, res := receive(fd, buf[:])
+			l.half_eof = res == .Closed
+			if res != .Data do break
 			append(&got, ..buf[:n])
 		}
 		l.half_reply = strings.clone(string(got[:]), runtime.heap_allocator())
-		posix.close(fd)
+		sk.socket_close(fd)
 	}
 	run_client(&l.client)
 }
 
 @(test)
 control_socket_retires_clients_that_leave :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-test-leave-%d.sock", posix.getpid())
+	path := tmp_path("skald-test-leave-%d.sock", os.get_pid())
 	ui := counter_ui({title = "T", size = {200, 100}, control = path})
 	defer sk.destroy(ui)
 
@@ -337,7 +314,7 @@ control_socket_retires_clients_that_leave :: proc(t: ^testing.T) {
 
 @(test)
 commands_file_drives_the_app_and_writes_screenshots :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-screenshots-%d", posix.getpid())
+	dir := tmp_path("skald-screenshots-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = `
 # comment lines and blank lines are skipped
@@ -481,7 +458,7 @@ focus #status
 // empty PNG).
 @(test)
 commands_screenshot_of_a_hidden_node :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-hidden-shot-%d", posix.getpid())
+	dir := tmp_path("skald-hidden-shot-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot gone #count\n"})
 	defer sk.destroy(ui)
@@ -490,38 +467,24 @@ commands_screenshot_of_a_hidden_node :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(sk.run_failure(ui), "#count has no visible box to capture"), "got %q", sk.run_failure(ui))
 }
 
-// A private (0700) scratch directory for sockets under /tmp, unique per test.
-// The caller removes it. Never the real runtime directory of a running app.
+// A private scratch directory for sockets, unique per test. The caller
+// removes it. Never the real runtime directory of a running app.
 socket_test_dir :: proc(name: string) -> string {
-	dir := fmt.aprintf("/tmp/skald-%s-%d", name, posix.getpid(), allocator = context.temp_allocator)
-	cdir := strings.clone_to_cstring(dir, context.temp_allocator)
-	posix.mkdir(cdir, {.IRUSR, .IWUSR, .IXUSR})
-	posix.chmod(cdir, {.IRUSR, .IWUSR, .IXUSR})
+	dir := tmp_path("skald-%s-%d", name, os.get_pid())
+	err := sk.private_dir(dir, true)
+	assert(err == "", err)
 	return dir
 }
 
-// A raw socket bound at `path` (listening when `backlog` >= 0), -1 on failure.
-bind_socket :: proc(path: string, backlog: int) -> posix.FD {
-	addr: posix.sockaddr_un
-	addr.sun_family = .UNIX
-	for i in 0 ..< len(path) do addr.sun_path[i] = c.char(path[i])
-	when ODIN_OS != .Linux do addr.sun_len = u8(size_of(addr))
-	fd := posix.socket(.UNIX, .STREAM)
-	if posix.bind(fd, (^posix.sockaddr)(&addr), posix.socklen_t(size_of(addr))) != .OK {
-		posix.close(fd)
-		return -1
+// A raw socket bound at `path` (listening when `backlog` >= 0), NO_SOCKET on
+// failure.
+bind_socket :: proc(path: string, backlog: int) -> sk.Socket {
+	s := sk.socket_open()
+	if !sk.socket_bind(s, path) || (backlog >= 0 && !sk.socket_listen(s, backlog)) {
+		sk.socket_close(s)
+		return sk.NO_SOCKET
 	}
-	if backlog >= 0 && posix.listen(fd, c.int(backlog)) != .OK {
-		posix.close(fd)
-		return -1
-	}
-	return fd
-}
-
-@(private = "file")
-socket_info :: proc(path: string) -> (st: posix.stat_t, is_socket: bool) {
-	if posix.lstat(strings.clone_to_cstring(path, context.temp_allocator), &st) != .OK do return {}, false
-	return st, posix.S_ISSOCK(st.st_mode)
+	return s
 }
 
 @(test)
@@ -546,8 +509,8 @@ control_open_keeps_files_and_live_listeners :: proc(t: ^testing.T) {
 	testing.expect(t, !second.control.active)
 	sk.destroy(second)
 	fd := connect_socket(path)
-	testing.expect(t, fd >= 0)
-	posix.close(fd)
+	testing.expect(t, fd != sk.NO_SOCKET)
+	sk.socket_close(fd)
 	sk.destroy(first)
 	testing.expect(t, !os.exists(path))
 	testing.expect(t, !os.exists(fmt.tprintf("%s.lock", path)))
@@ -561,36 +524,36 @@ control_open_replaces_stale_sockets_and_close_keeps_foreign_ones :: proc(t: ^tes
 
 	// A socket nobody listens on (the app that bound it crashed) is replaced.
 	stale := bind_socket(path, -1)
-	testing.expect(t, stale >= 0)
-	posix.close(stale)
+	testing.expect(t, stale != sk.NO_SOCKET)
+	sk.socket_close(stale)
 	ui := counter_ui({control = path})
 	testing.expect(t, ui.control.active)
 	fd := connect_socket(path)
-	testing.expect(t, fd >= 0)
-	posix.close(fd)
+	testing.expect(t, fd != sk.NO_SOCKET)
+	sk.socket_close(fd)
 
 	// Someone else's socket at the path by the time this app exits is theirs.
 	os.remove(path)
 	other := bind_socket(path, 4)
-	testing.expect(t, other >= 0)
-	before, _ := socket_info(path)
+	testing.expect(t, other != sk.NO_SOCKET)
+	before, _ := sk.socket_file(path)
 	sk.destroy(ui)
-	after, still_socket := socket_info(path)
-	testing.expect(t, still_socket)
-	testing.expect_value(t, after.st_ino, before.st_ino)
-	posix.close(other)
+	after, kind := sk.socket_file(path)
+	testing.expect_value(t, kind, sk.Path_Kind.Socket)
+	testing.expect_value(t, after, before)
+	sk.socket_close(other)
 }
 
 // Tells the app to quit, on a connection of its own (so a test never hangs).
 @(private = "file")
 send_quit :: proc(path: string) {
 	fd := connect_socket(path)
-	if fd < 0 do return
-	defer posix.close(fd)
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
 	bye := "quit\n"
-	posix.send(fd, raw_data(bye), c.size_t(len(bye)), {.NOSIGNAL})
+	send_all(fd, bye)
 	buf: [256]u8
-	posix.recv(fd, raw_data(buf[:]), len(buf), {})
+	receive(fd, buf[:])
 }
 
 @(private = "file")
@@ -608,25 +571,17 @@ run_flood :: proc(f: ^Flood) {
 	COMMANDS :: 4000
 	defer send_quit(f.path)
 	fd := connect_socket(f.path)
-	if fd < 0 do return
-	defer posix.close(fd)
-	timeout := posix.timeval{tv_sec = 10}
-	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
 	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
-	sent: int
-	for sent < len(req) {
-		rest := req[sent:]
-		n := posix.send(fd, raw_data(rest), c.size_t(len(rest)), {.NOSIGNAL})
-		if n <= 0 do return
-		sent += int(n)
-	}
-	posix.shutdown(fd, .WR) // the app answers everything, then closes
+	if !send_all(fd, req) do return
+	sk.socket_end(fd) // the app answers everything, then closes
 	time.sleep(100 * time.Millisecond)
 	got := make([dynamic]u8, context.temp_allocator)
 	for {
 		buf: [64 * 1024]u8
-		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
-		if n <= 0 do break
+		n, res := receive(fd, buf[:])
+		if res != .Data do break
 		append(&got, ..buf[:n])
 	}
 	for line in strings.split_lines(string(got[:]), context.temp_allocator) {
@@ -669,37 +624,32 @@ run_turns :: proc(f: ^Turns) {
 	f.at = -1
 	defer send_quit(f.path)
 	busy := connect_socket(f.path)
-	if busy < 0 do return
-	defer posix.close(busy)
+	if busy == sk.NO_SOCKET do return
+	defer sk.socket_close(busy)
 	req := strings.repeat("tree\n", COMMANDS, context.temp_allocator)
-	for sent := 0; sent < len(req); {
-		rest := req[sent:]
-		n := posix.send(busy, raw_data(rest), c.size_t(len(rest)), {.NOSIGNAL})
-		if n <= 0 do return
-		sent += int(n)
-	}
+	if !send_all(busy, req) do return
 	other := connect_socket(f.path)
-	if other < 0 do return
-	defer posix.close(other)
+	if other == sk.NO_SOCKET do return
+	defer sk.socket_close(other)
 	asked := false
 	for f.busy < COMMANDS || f.at < 0 {
-		fds := [2]posix.pollfd{{fd = busy, events = {.IN}}, {fd = other, events = {.IN}}}
-		if posix.poll(&fds[0], 2, 10_000) <= 0 do return
+		fds := []sk.Poll_Fd{sk.poll_fd(busy, true, false), sk.poll_fd(other, true, false)}
+		if sk.socket_poll(fds, 10_000) <= 0 do return
 		buf: [64 * 1024]u8
-		if .IN in fds[0].revents {
-			n := posix.recv(busy, raw_data(buf[:]), len(buf), {})
-			if n <= 0 do return
+		if sk.poll_ready(fds[0]).read {
+			n, res := receive(busy, buf[:])
+			if res != .Data do return
 			for b in buf[:n] do if b == '\n' do f.busy += 1
 		}
-		if .IN in fds[1].revents {
-			n := posix.recv(other, raw_data(buf[:]), len(buf), {})
-			if n <= 0 do return
+		if sk.poll_ready(fds[1]).read {
+			_, res := receive(other, buf[:])
+			if res != .Data do return
 			if f.at < 0 do f.at = f.busy
 		}
 		if !asked && f.busy > 0 {
 			asked = true
 			one := "tree\n"
-			posix.send(other, raw_data(one), c.size_t(len(one)), {.NOSIGNAL})
+			send_all(other, one)
 		}
 	}
 }
@@ -731,46 +681,42 @@ Abuser :: struct {
 	capped_live: bool, // a connection within the cap still worked meanwhile
 }
 
-// Whether the peer closed `fd` (EOF or reset) within 5 s.
+// Whether the peer closed `s` (EOF or reset) in time.
 @(private = "file")
-peer_closed :: proc(fd: posix.FD) -> bool {
-	timeout := posix.timeval{tv_sec = 5}
-	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+peer_closed :: proc(s: sk.Socket) -> bool {
 	for {
 		buf: [4096]u8
-		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
-		if n > 0 do continue
-		return n == 0 || posix.errno() != .EAGAIN
+		if _, res := receive(s, buf[:]); res != .Data do return res == .Closed
 	}
 }
 
 @(private = "file")
 run_abuser :: proc(a: ^Abuser) {
 	defer send_quit(a.path)
-	if fd := connect_socket(a.path); fd >= 0 {
+	if fd := connect_socket(a.path); fd != sk.NO_SOCKET {
 		chunk := strings.repeat("a", 64 * 1024, context.temp_allocator)
 		for _ in 0 ..= sk.MAX_LINE / len(chunk) {
-			if posix.send(fd, raw_data(chunk), c.size_t(len(chunk)), {.NOSIGNAL}) <= 0 do break
+			if !send_all(fd, chunk) do break
 		}
 		a.too_long = peer_closed(fd)
-		posix.close(fd)
+		sk.socket_close(fd)
 	}
-	fds: [sk.MAX_CLIENTS]posix.FD
+	fds: [sk.MAX_CLIENTS]sk.Socket
 	opened := 0
-	defer for i in 0 ..< opened do posix.close(fds[i]) // before the quit: the slots are free again
+	defer for i in 0 ..< opened do sk.socket_close(fds[i]) // before the quit: the slots are free again
 	for i in 0 ..< sk.MAX_CLIENTS {
 		fds[i] = connect_socket(a.path)
-		if fds[i] < 0 do return
+		if fds[i] == sk.NO_SOCKET do return
 		opened += 1
 	}
-	if extra := connect_socket(a.path); extra >= 0 {
+	if extra := connect_socket(a.path); extra != sk.NO_SOCKET {
 		a.over_cap = peer_closed(extra)
-		posix.close(extra)
+		sk.socket_close(extra)
 	}
 	req := "expect #count 0\n"
-	posix.send(fds[0], raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
+	send_all(fds[0], req)
 	buf: [4096]u8
-	n := posix.recv(fds[0], raw_data(buf[:]), len(buf), {})
+	n, _ := receive(fds[0], buf[:])
 	a.capped_live = n > 0 && strings.has_prefix(string(buf[:n]), `{"ok":true`)
 }
 
@@ -793,7 +739,7 @@ control_limits_line_length_and_clients :: proc(t: ^testing.T) {
 
 @(test)
 json_replies_replace_malformed_utf8 :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-utf8-%d", posix.getpid())
+	dir := tmp_path("skald-utf8-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, out_dir = dir, commands = "screenshot s\n"})
 	defer sk.destroy(ui)
@@ -838,7 +784,7 @@ serving_commands_does_not_pile_up_temp_memory :: proc(t: ^testing.T) {
 	sk.destroy(file)
 
 	// A control client asking for 300 `dump`s, one after the other.
-	path := fmt.tprintf("/tmp/skald-temp-%d.sock", posix.getpid())
+	path := tmp_path("skald-temp-%d.sock", os.get_pid())
 	ui := counter_ui({control = path})
 	defer sk.destroy(ui)
 	requests := make([]string, 301, context.temp_allocator)
@@ -868,7 +814,7 @@ commands_after_quit_do_not_run :: proc(t: ^testing.T) {
 	testing.expect_value(t, counter_loop(ui), 1)
 	testing.expect_value(t, sk.run_failure(ui), "")
 
-	path := fmt.tprintf("/tmp/skald-quit-%d.sock", posix.getpid())
+	path := tmp_path("skald-quit-%d.sock", os.get_pid())
 	served := counter_ui({control = path})
 	defer sk.destroy(served)
 	p := Pipeline{path = path, lines = "quit\nclick #inc\n"}
@@ -887,13 +833,10 @@ Pipeline :: struct {
 @(private = "file")
 run_pipeline :: proc(p: ^Pipeline) {
 	fd := connect_socket(p.path)
-	if fd < 0 do return
-	defer posix.close(fd)
-	timeout := posix.timeval{tv_sec = 5}
-	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
-	posix.send(fd, raw_data(p.lines), c.size_t(len(p.lines)), {.NOSIGNAL})
-	buf: [4096]u8
-	for posix.recv(fd, raw_data(buf[:]), len(buf), {}) > 0 {}
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
+	send_all(fd, p.lines)
+	peer_closed(fd)
 }
 
 // The events `update` raised are not handed out once the app asked to quit.
@@ -924,7 +867,7 @@ choose_names_an_item_that_is_gone :: proc(t: ^testing.T) {
 // prints a node once however many of its ancestors match too.
 @(test)
 hover_skips_hidden_nodes_and_tree_prints_nested_matches_once :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-nested-%d.sock", posix.getpid())
+	path := tmp_path("skald-nested-%d.sock", os.get_pid())
 	ui := sk.create({size = {200, 100}, quiet = true, ignore_args = true, no_window = true, control = path})
 	defer sk.destroy(ui)
 	sk.add_stylesheet(ui, "x.css", `.gone { display: none }`)
@@ -978,7 +921,7 @@ up_command_moves_the_pointer_first :: proc(t: ^testing.T) {
 
 @(test)
 screenshot_names_with_a_colon_stay_in_the_out_dir :: proc(t: ^testing.T) {
-	dir := fmt.tprintf("/tmp/skald-colon-%d", posix.getpid())
+	dir := tmp_path("skald-colon-%d", os.get_pid())
 	defer os.remove_all(dir)
 	ui := counter_ui({size = {200, 100}, out_dir = dir, commands = "screenshot ab:c\n"})
 	defer sk.destroy(ui)
@@ -1047,10 +990,10 @@ Staller :: struct {
 run_staller :: proc(s: ^Staller) {
 	defer send_quit(s.path)
 	fd := connect_socket(s.path)
-	if fd < 0 do return
-	defer posix.close(fd)
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
 	req := strings.repeat("tree\n", 3000, context.temp_allocator)
-	posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL})
+	send_all(fd, req)
 	time.sleep(700 * time.Millisecond) // many times the app's stall limit below
 	s.closed = peer_closed(fd)
 }
@@ -1103,18 +1046,16 @@ run_click_flood :: proc(f: ^Flood) {
 	COMMANDS :: 40
 	defer send_quit(f.path)
 	fd := connect_socket(f.path)
-	if fd < 0 do return
-	defer posix.close(fd)
-	timeout := posix.timeval{tv_sec = 10}
-	posix.setsockopt(fd, posix.SOL_SOCKET, .RCVTIMEO, &timeout, size_of(timeout))
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
 	req := strings.repeat("click #inc\nmove 1 1\n", COMMANDS / 2, context.temp_allocator)
-	if posix.send(fd, raw_data(req), c.size_t(len(req)), {.NOSIGNAL}) != c.ssize_t(len(req)) do return
-	posix.shutdown(fd, .WR)
+	if !send_all(fd, req) do return
+	sk.socket_end(fd)
 	got := make([dynamic]u8, context.temp_allocator)
 	for {
 		buf: [64 * 1024]u8
-		n := posix.recv(fd, raw_data(buf[:]), len(buf), {})
-		if n <= 0 do break
+		n, res := receive(fd, buf[:])
+		if res != .Data do break
 		append(&got, ..buf[:n])
 	}
 	for line in strings.split_lines(string(got[:]), context.temp_allocator) {
@@ -1174,7 +1115,7 @@ Pointer_Msg :: enum {Go}
 @(test)
 commands_drive_pointer_buttons_drops_and_the_clipboard :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	dir := fmt.tprintf("%s/skald-cmd-drop-%d", tmp, posix.getpid())
+	dir := fmt.tprintf("%s/skald-cmd-drop-%d", tmp, os.get_pid())
 	_ = os.make_directory(dir)
 	defer os.remove_all(dir)
 	file := fmt.tprintf("%s/notes.txt", dir)
@@ -1244,7 +1185,7 @@ fill #ro x
 // returns the replies (temp allocated); the app quits after the last.
 @(private = "file")
 ask :: proc(name: string, build: proc(ui: ^sk.UI), requests: []string) -> []string {
-	path := fmt.tprintf("/tmp/skald-test-%d-%s.sock", posix.getpid(), name)
+	path := tmp_path("skald-test-%d-%s.sock", os.get_pid(), name)
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, control = path})
 	defer sk.destroy(ui)
 	build(ui)

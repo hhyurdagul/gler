@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -25,7 +24,7 @@ INTER_BOLD := #load("../assets/fonts/Inter-Bold.ttf")
 @(private = "file")
 temp_font :: proc(name: string, data: []byte) -> string {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-%s", tmp, posix.getpid(), name)
+	path := fmt.tprintf("%s/skald-%d-%s", tmp, os.get_pid(), name)
 	assert(os.write_entire_file(path, data) == nil)
 	return path
 }

@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:sync"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -393,7 +392,7 @@ with_cmap_length :: proc(font: []byte, size: int) -> []byte {
 @(test)
 system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	root := fmt.tprintf("/tmp/skald-sysfont-%d", posix.getpid())
+	root := tmp_path("skald-sysfont-%d", os.get_pid())
 	defer os.remove_all(root)
 	none := fmt.tprintf("%s/none", root)
 	good :: proc(cp: rune) -> []byte {return synthetic_glyf_font(cp)}
@@ -450,7 +449,7 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 @(test)
 system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	root := fmt.tprintf("/tmp/skald-sysrank-%d", posix.getpid())
+	root := tmp_path("skald-sysrank-%d", os.get_pid())
 	defer os.remove_all(root)
 	// The square font mapping `groups` (cmap12's), its full name 'name' 4 and
 	// glyph 1's advance.
@@ -497,7 +496,7 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 @(test)
 color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	root := fmt.tprintf("/tmp/skald-sysemoji-%d", posix.getpid())
+	root := tmp_path("skald-sysemoji-%d", os.get_pid())
 	defer os.remove_all(root)
 	put_file(fmt.tprintf("%s/data/fonts/green.ttf", root), synthetic_cbdt_font(0x1F600, GREEN4))
 	put_file(fmt.tprintf("%s/data/fonts/keycap.ttf", root), keycap_font(GREEN4))
@@ -536,7 +535,7 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 @(test)
 system_colr_font_draws_emoji_fallback :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	root := fmt.tprintf("/tmp/skald-syscolr-%d", posix.getpid())
+	root := tmp_path("skald-syscolr-%d", os.get_pid())
 	defer os.remove_all(root)
 	put_file(fmt.tprintf("%s/data/fonts/colr.ttf", root), synthetic_colr_emoji_font(0x1F600))
 	conf := fmt.tprintf("%s/fonts.conf", root)
@@ -797,7 +796,7 @@ width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^sk.UI) =
 @(test)
 generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
-	root := fmt.tprintf("/tmp/skald-generic-%d", posix.getpid())
+	root := tmp_path("skald-generic-%d", os.get_pid())
 	defer os.remove_all(root)
 	// Monospace: the first family of the preference list the system has, not
 	// the first file (Liberation Mono sorts before it); its styles are faces of

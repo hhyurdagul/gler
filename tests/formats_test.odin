@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import jpeg "../skald/formats/jpeg"
@@ -264,7 +263,7 @@ brotli_decompresses :: proc(t: ^testing.T) {
 @(test)
 woff_fonts_load :: proc(t: ^testing.T) {
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-%d-inter.woff2", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-%d-inter.woff2", tmp, os.get_pid())
 	testing.expect(t, os.write_entire_file(path, #load(DATA + "inter.woff2")) == nil)
 	defer os.remove(path)
 	ui := new_ui()

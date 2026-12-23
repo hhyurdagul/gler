@@ -5,7 +5,6 @@ import "core:os"
 import "core:slice"
 import "core:strconv"
 import "core:strings"
-import "core:sys/posix"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -711,7 +710,7 @@ font_collection_face_by_family :: proc(t: ^testing.T) {
 	check_fallback_square(t, "Other", ttc, "A\uE001")
 
 	tmp, _ := os.temp_directory(context.temp_allocator)
-	path := fmt.tprintf("%s/skald-collection-%d.ttc", tmp, posix.getpid())
+	path := fmt.tprintf("%s/skald-collection-%d.ttc", tmp, os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, ttc), nil)
 	defer os.remove(path)
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
@@ -741,7 +740,7 @@ text {{ position: absolute; left: 20px; font-family: Beta; font-size: 100px; lin
 // the page keeps drawing with the fonts it has.
 @(test)
 font_face_rule_reports_damaged_file :: proc(t: ^testing.T) {
-	path := fmt.tprintf("/tmp/skald-damaged-font-%d.ttf", posix.getpid())
+	path := tmp_path("skald-damaged-font-%d.ttf", os.get_pid())
 	testing.expect_value(t, os.write_entire_file(path, INTER[:300]), nil)
 	defer os.remove(path)
 

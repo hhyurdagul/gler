@@ -544,7 +544,7 @@ wheel_turns_add_up_however_they_are_batched :: proc(t: ^testing.T) {
 		testing.expectf(t, offsets(batched) == want, "%s: batched %v, one by one %v", c.name, offsets(batched), want)
 		sk.destroy(batched)
 		// Recorded one by one, replayed.
-		path := fmt.tprintf("/tmp/skald-wheel-%s-%d.txt", c.name[:4], len(c.turns))
+		path := tmp_path("skald-wheel-%s-%d.txt", c.name[:4], len(c.turns))
 		rec := build()
 		sk.scroll_to(rec, sk.find(rec, "inner"), {0, c.start})
 		sk.start_recording(rec, path)

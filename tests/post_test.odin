@@ -1,10 +1,10 @@
 package skald_tests
 
 import "base:runtime"
+import "core:os"
 import "core:fmt"
 import "core:strings"
 import "core:sync"
-import "core:sys/posix"
 import "core:testing"
 import "core:thread"
 import "core:time"
@@ -204,7 +204,7 @@ run_other_client :: proc(c: ^Wait_Clients) {
 
 @(private = "file")
 wait_over_socket :: proc(t: ^testing.T, name, last: string) -> (c: Wait_Clients, l: Loader) {
-	c.path = fmt.aprintf("/tmp/skald-%s-test-%d.sock", name, posix.getpid())
+	c.path = strings.clone(tmp_path("skald-%s-test-%d.sock", name, os.get_pid()))
 	defer delete(c.path)
 	c.last = last
 	ui := loader_ui({control = c.path})

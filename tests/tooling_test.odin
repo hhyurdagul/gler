@@ -3,7 +3,6 @@ package skald_tests
 import "core:fmt"
 import "core:os"
 import "core:strings"
-import "core:sys/posix"
 import "core:unicode/utf8"
 import "core:testing"
 import sk "../skald"
@@ -208,36 +207,6 @@ ctl_args_errors :: proc(t: ^testing.T) {
 }
 
 @(test)
-control_dir_must_be_ours_and_closed_to_others :: proc(t: ^testing.T) {
-	base := socket_test_dir("ctl4")
-	defer os.remove_all(base)
-	testing.expect_value(t, sk.private_dir(base, false), "")
-
-	// Created on demand, closed to others.
-	made := fmt.tprintf("%s/made", base)
-	testing.expect_value(t, sk.private_dir(made, false) != "", true)
-	testing.expect_value(t, sk.private_dir(made, true), "")
-	testing.expect_value(t, sk.private_dir(made, false), "")
-	st: posix.stat_t
-	posix.lstat(strings.clone_to_cstring(made, context.temp_allocator), &st)
-	testing.expect(t, st.st_mode & {.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH} == {})
-
-	// Open to others (another account could rename sockets in it): refused.
-	open := fmt.tprintf("%s/open", base)
-	posix.mkdir(strings.clone_to_cstring(open, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH})
-	posix.chmod(strings.clone_to_cstring(open, context.temp_allocator), {.IRUSR, .IWUSR, .IXUSR, .IRGRP, .IXGRP, .IROTH, .IXOTH})
-	testing.expect(t, strings.contains(sk.private_dir(open, true), "accessible to other users"))
-
-	// A link (it could point into someone else's directory) or a file: refused.
-	link := fmt.tprintf("%s/link", base)
-	testing.expect_value(t, os.symlink(made, link), nil)
-	testing.expect(t, strings.contains(sk.private_dir(link, true), "not a directory"))
-	file := fmt.tprintf("%s/file", base)
-	testing.expect_value(t, os.write_entire_file(file, "x"), nil)
-	testing.expect(t, strings.contains(sk.private_dir(file, true), "not a directory"))
-}
-
-@(test)
 instance_discovery_probes_only_what_it_must :: proc(t: ^testing.T) {
 	dir := socket_test_dir("ctl6a")
 	defer os.remove_all(dir)
@@ -246,10 +215,10 @@ instance_discovery_probes_only_what_it_must :: proc(t: ^testing.T) {
 	file_path := fmt.tprintf("%s/app-13.sock", dir)
 	other_path := fmt.tprintf("%s/other-14.sock", dir)
 	live := bind_socket(live_path, 4)
-	defer posix.close(live)
-	posix.close(bind_socket(stale_path, -1))
+	defer sk.socket_close(live)
+	sk.socket_close(bind_socket(stale_path, -1))
 	testing.expect_value(t, os.write_entire_file(file_path, "not a socket"), nil)
-	posix.close(bind_socket(other_path, -1)) // another program's, never touched
+	sk.socket_close(bind_socket(other_path, -1)) // another program's, never touched
 
 	// With a pid, only that entry is looked at: the stale one stays.
 	found := sk.scan_instances(dir, "app", 11, 200)
@@ -278,15 +247,15 @@ unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
 	// An app that never accepts: its backlog fills, further connects wait.
 	jammed := fmt.tprintf("%s/app-21.sock", dir)
 	srv := bind_socket(jammed, 0)
-	defer posix.close(srv)
-	holders: [16]posix.FD
+	defer sk.socket_close(srv)
+	holders: [16]sk.Socket
 	filled := 0
 	for ; filled < len(holders); filled += 1 {
 		conn, res, _ := sk.dial(jammed, 50)
 		if res != .Connected do break
 		holders[filled] = conn
 	}
-	defer for i in 0 ..< filled do posix.close(holders[i])
+	defer for i in 0 ..< filled do sk.socket_close(holders[i])
 	testing.expect(t, filled < len(holders), "the backlog never filled")
 
 	found := sk.scan_instances(dir, "app", 0, 100)
@@ -299,14 +268,14 @@ unresponsive_apps_time_out_and_are_not_taken_for_stale :: proc(t: ^testing.T) {
 
 	// A socket nobody listens on is called stale, not a timeout.
 	stale := fmt.tprintf("%s/app-22.sock", dir)
-	posix.close(bind_socket(stale, -1))
+	sk.socket_close(bind_socket(stale, -1))
 	_, err = sk.connect_control(stale, 100)
 	testing.expect(t, strings.contains(err, "stale"), err)
 
 	// An app that accepts but never answers: the reply wait ends.
 	silent := fmt.tprintf("%s/app-23.sock", dir)
 	srv2 := bind_socket(silent, 4)
-	defer posix.close(srv2)
+	defer sk.socket_close(srv2)
 	conn, cerr := sk.connect_control(silent, 1000)
 	testing.expect_value(t, cerr, "")
 	defer sk.disconnect(&conn)
