@@ -42,12 +42,17 @@ fetch() {
 	[ "$sum" = "$3" ] || { echo "$2: sha256 $sum, expected $3" >&2; exit 1; }
 }
 
+# unpack ARCHIVE DIR: bsdtar, which both systems have, reads .zip too.
+unpack() {
+	case $(uname -s) in
+	Darwin) tar -xf "$1" -C "$2" ;;
+	*) "$(cygpath -u "$SYSTEMROOT")/System32/tar.exe" -xf "$(cygpath -w "$1")" -C "$(cygpath -w "$2")" ;;
+	esac
+}
+
 fetch "https://github.com/odin-lang/Odin/releases/download/$ODIN/$odin" "$odin" "$odin_sum"
 mkdir "$tmp/odin"
-case $odin in
-*.zip) unzip -q "$tmp/$odin" -d "$tmp/odin" ;;
-*) tar -xzf "$tmp/$odin" -C "$tmp/odin" ;;
-esac
+unpack "$tmp/$odin" "$tmp/odin"
 # The archives nest differently: the root is where core/ is.
 core=$(find "$tmp/odin" -maxdepth 3 -type d -name core | head -n 1)
 [ -n "$core" ] || { echo "$odin: no core/ inside" >&2; exit 1; }
@@ -55,7 +60,7 @@ cp -R "$(dirname "$core")/." "$root/"
 
 fetch "https://github.com/gfx-rs/wgpu-native/releases/download/v$WGPU/$wgpu.zip" "$wgpu.zip" "$wgpu_sum"
 mkdir -p "$root/vendor/wgpu/lib/$wgpu"
-unzip -qo "$tmp/$wgpu.zip" -d "$root/vendor/wgpu/lib/$wgpu"
+unpack "$tmp/$wgpu.zip" "$root/vendor/wgpu/lib/$wgpu"
 
 # build DIR NAME: NAME.c in DIR/src into the library Odin links.
 build() {
