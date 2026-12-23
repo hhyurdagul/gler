@@ -197,10 +197,26 @@ record_merge :: proc(ui: ^UI, kind: Record_Merge) {
 @(private)
 recorded_command :: proc(cmd: string) -> bool {
 	switch cmd {
-	case "click", "drag", "drop", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "select", "wheel", "scroll", "size", "popover":
+	case "click", "drag", "drop", "hover", "move", "down", "up", "focus", "blur", "type", "key", "fill", "choose", "slide", "select", "wheel", "scroll", "size", "popover", "files":
 		return true
 	}
 	return false
+}
+
+// What the user picked in a system file dialog.
+@(private)
+record_files :: proc(ui: ^UI, files: []Dropped_File) {
+	when SKALD_TOOLING {
+		if live_recording(ui) == nil do return
+		b := strings.builder_make(context.temp_allocator)
+		strings.write_string(&b, "files")
+		for f in files {
+			strings.write_byte(&b, ' ')
+			strings.write_string(&b, quote_arg(f.name))
+		}
+		if len(files) == 0 do strings.write_string(&b, " --cancel")
+		record_line(ui, strings.to_string(b))
+	}
 }
 
 // The recording that direct input goes to: none while a command runs (the

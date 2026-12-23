@@ -655,6 +655,41 @@ a11y_recycled_rows_are_named_by_their_content :: proc(t: ^testing.T) {
 	}
 }
 
+// A field's help text describes it (instead of its tooltip) and follows its
+// text; a number field is a spin button that is still edited as text.
+@(test)
+a11y_described_by_and_spin_button :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {
+		sk.input("3", id = "count", label = "Copies", tooltip = "Tip", described_by = "help", role = .Spin_Button),
+		sk.text("1 to 9", id = "help"),
+		sk.row(id = "box", role = .Spin_Button, label = "Zoom", children = {sk.button("-", Act.Save)}),
+	}))
+	count, help, box := sk.find(ui, "count"), sk.find(ui, "help"), sk.find(ui, "box")
+	sk.set_progress(ui, count, 3, 1, 9)
+	sk.update(ui)
+	tree := sk.accessibility_tree(ui)
+	a := acc(tree, count)
+	testing.expect_value(t, a.role, sk.Role.Spin_Button)
+	testing.expect_value(t, a.description, "1 to 9")
+	testing.expect_value(t, a.range, [3]f64{3, 1, 9})
+	testing.expect(t, a.value == "3" && .Editable in a.states && a.name == "Copies")
+	testing.expect_value(t, acc(tree, box).role, sk.Role.Spin_Button)
+	testing.expect(t, strings.contains(sk.snapshot_text(ui, context.temp_allocator), "role=spin-button value=3 min=1 max=9"))
+
+	sk.set_text(ui, help, "Too many")
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), count).description, "Too many")
+	sk.remove(ui, help)
+	sk.update(ui)
+	testing.expect_value(t, acc(sk.accessibility_tree(ui), count).description, "Tip")
+	sk.set_described_by(ui, count, box)
+	sk.set_described_by(ui, count, {})
+	testing.expect(t, sk.focus(ui, count) && sk.text_input(ui, "4"))
+	testing.expect_value(t, sk.get_text(ui, count), "34")
+}
+
 // The roles a UI kit gives its boxes, a progress bar's value (none:
 // indeterminate) and the expanded and selected states it sets: in the tree,
 // after changes, and in `tree`'s lines.

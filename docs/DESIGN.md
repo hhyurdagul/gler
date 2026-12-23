@@ -97,6 +97,8 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_blit(ui, canvas, rect)` | CPU backend (`WINDOW_CPU`) | puts `rect` of the CPU frame on screen |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
+| `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
+| `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_picked` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
 | `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI backend (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
@@ -852,6 +854,14 @@ been run.
   threads end. An app without widgets (`UI.widgets` is 0) swaps its event
   lists as before. There are no hooks on all events: an app-wide shortcut is
   the app's to handle, so two kits cannot claim the same one.
+- **File dialogs** (`file_dialog.odin`): one request at a time
+  (`UI.file_request`), answered by the platform's dialog or by the `files`
+  command, as an Action event with `files` (`Event_Source.Files`). While a
+  command's reply waits, and without a window, no system dialog shows: an
+  agent could not reach it. SDL calls back from any thread, maybe after the
+  UI is gone: a `File_Call` outlives both and is freed by whichever is last.
+  While one shows, the loop wakes every 100 ms, as SDL hears a portal only
+  when asked for events.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
   a commands file or the control socket), draws the window if the
   frame changed, then sleeps until there is input or a command. The events

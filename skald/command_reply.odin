@@ -79,7 +79,13 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 		fmt.sbprintf(&b, " %s", ev.action.name)
 		if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
 		if ev.timer != 0 do strings.write_string(&b, " (timer)")
-		if ev.source != .None do fmt.sbprintf(&b, " (%s)", "posted" if ev.source == .Post else "raised by the widget" if ev.source == .Widget else "command")
+		switch ev.source {
+		case .None:
+		case .Post:    strings.write_string(&b, " (posted)")
+		case .Widget:  strings.write_string(&b, " (raised by the widget)")
+		case .Command: strings.write_string(&b, " (command)")
+		case .Files:   fmt.sbprintf(&b, " (%d files)", len(ev.files))
+		}
 	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
 	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)
 	case .Transition_End: fmt.sbprintf(&b, " %s", PROP_INFO[ev.prop].name)

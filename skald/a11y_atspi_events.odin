@@ -40,10 +40,8 @@ a11y_events :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_C
 		// (how a screen reader hears a live region change).
 		if .Name in ch.kinds && a.text_name && .Value not_in ch.kinds do a11y_text_events(b, p, a, path)
 		if .Value in ch.kinds {
-			switch {
-			case .Editable in a.states || a.role == .Combo_Box || a.text_name: // a combo box's text is its choice
-				a11y_text_events(b, p, a, path)
-			case a.role == .Slider || a.role == .Progress_Bar:
+			if .Editable in a.states || a.role == .Combo_Box || a.text_name do a11y_text_events(b, p, a, path) // a combo box's text is its choice
+			if (a.role == .Slider || a.role == .Progress_Bar || a.role == .Spin_Button) && a.range != p.range {
 				w := a11y_event(b, path, ATSPI_EVENT, "PropertyChange", "accessible-value", 0, 0, "d")
 				dbus_w_f64(&w, a.range[0])
 				a11y_event_end(&w)

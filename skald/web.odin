@@ -80,6 +80,14 @@ foreign skald_js {
 	// WebGPU drew on has no 2D context: skald.js puts a new canvas in its
 	// place first.
 	skald_blit :: proc(pixels: rawptr, size_x, size_y, x, y, w, h: i32) ---
+	// Shows the browser's file picker for request `id`; its files (none when
+	// cancelled) come back as a drop's do, then skald_files_end. `accept`:
+	// ".png,.jpg".
+	skald_pick_files :: proc(id: u32, many: bool, accept: string) ---
+	// A download of `data` named `name`.
+	skald_download :: proc(name: string, data: []byte) ---
+	// window.open in a new tab; false when the browser blocked it.
+	skald_open_url :: proc(url: string) -> bool ---
 }
 
 // `loop` returns at once and the page calls back (`window_host_loop`).
@@ -108,6 +116,7 @@ Platform_Window :: struct {
 	clicks:        int,
 	mac:           bool, // the page runs on a Mac
 	drop_files:    [dynamic]Dropped_File, // a drop's files so far (skald_drop_file; owned, on the UI's allocator)
+	file_pick:     u32, // the file picker request the page answers (skald_files_end); an older one's answer is for nobody
 }
 
 // The UI `loop` runs (one per page).
@@ -628,6 +637,63 @@ skald_drop_end :: proc "c" (x, y: f64, text_len: i32) {
 	pointer_drop(ui, web_point(ui, {x, y}), ui.window.os.drop_files[:], text)
 	web_drop_reset(ui)
 	web_handle_events(ui)
+}
+
+// The picker of request `id` closed: the files given so far (skald_drop_file)
+// are what the user picked, none when they cancelled.
+@(export)
+skald_files_end :: proc "c" (id: u32) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_pointer_ui()
+	if ui == nil do return
+	if id == ui.window.os.file_pick && ui.file_request.active {
+		record_files(ui, ui.window.os.drop_files[:])
+		file_dialog_end(ui, ui.window.os.drop_files[:])
+	}
+	web_drop_reset(ui)
+	web_handle_events(ui)
+	skald_wake()
+}
+
+@(private)
+window_file_dialog :: proc(ui: ^UI) -> string {
+	r := &ui.file_request
+	switch r.kind {
+	case .Folder: return "a browser has no folders to pick"
+	case .Save:   file_dialog_end(ui, {{name = r.name if r.name != "" else "download"}}) // the browser asks, or not, when it downloads
+	case .Open:
+		b := strings.builder_make(context.temp_allocator)
+		for f in r.filters {
+			rest := f.extensions
+			for ext in strings.split_iterator(&rest, ";") {
+				if strings.builder_len(b) > 0 do strings.write_byte(&b, ',')
+				strings.write_byte(&b, '.')
+				strings.write_string(&b, ext)
+			}
+		}
+		ui.window.os.file_pick += 1
+		skald_pick_files(ui.window.os.file_pick, r.many, strings.to_string(b))
+	}
+	return ""
+}
+
+// (The page calls skald_files_end: nothing to ask for, or to forget.)
+@(private)
+window_file_poll :: proc(ui: ^UI) {}
+
+@(private)
+window_file_forget :: proc(ui: ^UI) {}
+
+@(private)
+window_download :: proc(name: string, data: []byte) -> string {
+	skald_download(name, data)
+	return ""
+}
+
+@(private)
+window_open_url :: proc(ui: ^UI, url: string) -> bool {
+	return skald_open_url(url)
 }
 
 // Lets go of the files a drop gathered.

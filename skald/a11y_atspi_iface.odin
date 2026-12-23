@@ -83,7 +83,7 @@ a11y_path :: proc(node: Node) -> string {
 a11y_ifaces :: proc(ui: ^UI, a: ^Accessible) -> bit_set[A11y_Iface] {
 	out: bit_set[A11y_Iface] = {.Accessible, .Component}
 	if a11y_actions(ui, a.node.index) != {} do out += {.Action}
-	if a.role == .Slider || a.role == .Progress_Bar do out += {.Value}
+	if a.role == .Slider || a.role == .Progress_Bar || a.role == .Spin_Button do out += {.Value}
 	if a.text_name || a.role == .Combo_Box || .Editable in a.states do out += {.Text}
 	if .Editable in a.states && .Read_Only not_in a.states do out += {.Editable_Text}
 	return out
@@ -929,8 +929,8 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 	if .Invalid in a.states do out += {.Invalid_Entry}
 	if .Required in a.states do out += {.Required}
 	if .Busy in a.states do out += {.Busy}
-	if .Indeterminate in a.states do out += {.Indeterminate}
-	if a.description != "" do out += {.Has_Tooltip}
+	if .Indeterminate in a.states && a.role == .Progress_Bar do out += {.Indeterminate}
+	if a.description != "" && !a.described do out += {.Has_Tooltip}
 	#partial switch a.role {
 	case .Window:                               if a11y_active(ui) do out += {.Active}
 	case .Check_Box, .Switch, .Radio_Button:    out += {.Checkable}

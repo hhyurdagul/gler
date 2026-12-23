@@ -67,10 +67,11 @@ Role :: enum u8 {
 	Cell,
 	Column_Header,
 	Toolbar,
+	Spin_Button,   // a number with a range (its value: set_progress): an input, or a box around one and its buttons
 }
 
 // What an app may give a node with `set_role` (and a `role` parameter).
-SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status, .Progress_Bar, .Tree, .Tree_Item, .Table, .Table_Row, .Cell, .Column_Header, .Toolbar}
+SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status, .Progress_Bar, .Tree, .Tree_Item, .Table, .Table_Row, .Cell, .Column_Header, .Toolbar, .Spin_Button}
 
 // The roles a clickable box takes (it is a button with any other): the
 // items a user picks with a click.
@@ -136,6 +137,7 @@ ROLE_NAMES := [Role]string {
 	.Cell          = "cell",
 	.Column_Header = "column header",
 	.Toolbar       = "toolbar",
+	.Spin_Button   = "spin button",
 }
 
 A11y_State :: enum u8 {
@@ -154,7 +156,7 @@ A11y_State :: enum u8 {
 	Invalid,    // its value is not acceptable (set_invalid)
 	Required,   // it must be filled in or chosen (set_required)
 	Busy,       // its content is being updated (set_busy)
-	Indeterminate, // a progress bar without a value (set_progress)
+	Indeterminate, // a progress bar or spin button without a value (set_progress)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -167,13 +169,14 @@ Accessible :: struct {
 	name:        string,
 	description: string,
 	value:       string, // a text field's text, a combo box's choice, a slider's value as shown
-	range:       [3]f64, // sliders, progress bars: value, minimum, maximum
+	range:       [3]f64, // sliders, progress bars, spin buttons: value, minimum, maximum
 	step:        f64,    // sliders: 0 = any value
 	states:      A11y_States,
 	bounds:      Rect, // its visible part: window coordinates, logical px, through CSS transforms
 	caret:       i32,  // text fields: byte offsets in `value`
 	anchor:      i32,
 	labelled_by: Node, // the node that names it (set_labelled_by), {} for none
+	described:   bool, // `description` is another node's text (set_described_by), not a tooltip
 	level:       u8,   // headings: 1 and up; tree items: 1 and up, 0 = not given
 	live:        Live, // a live region (set_live; an alert or a status is one by its role)
 	text_name:   bool, // its name is its own text: what the Text interface of a label or heading reads
@@ -193,6 +196,7 @@ A11y_Props :: struct {
 	expanded:    bool,
 	selected:    bool, // set_item_selected
 	determinate: bool, // set_progress gave a value (Node_Ext.value, in Node_Ext.range)
+	described_by: Node, // set_described_by, {} for none
 }
 
 // Sets `node`'s accessible name, which replaces the one its text gives ("":
@@ -227,13 +231,26 @@ set_labelled_by :: proc(ui: ^UI, node: Node, label: Node, loc := #caller_locatio
 	ui.dirty += {.Paint} // the backends sync after the next update
 }
 
+// Describes `node` by what `other` shows (its help text, the error under a
+// field), as aria-describedby does: read after its name, instead of its
+// tooltip. A constructor's Desc takes an id (`desc.described_by = "help"`; an
+// `input` and a `textarea` as an argument). `{}`: no longer.
+set_described_by :: proc(ui: ^UI, node: Node, other: Node, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	if other != {} do _ = index_of(ui, other, loc) // must be alive
+	next := node_ext(ui, i).a11y
+	next.described_by = other
+	a11y_props_set(ui, i, next)
+}
+
 // Gives `node` a structural role for assistive technology: a heading (of
 // `level` 1 and up; 2 when 0, as ARIA has it), a landmark (navigation, main,
 // banner, content info, complementary, region, search, form), an alert or
 // status (live regions: `set_live`), or the role of a widget a UI kit makes
 // of boxes: a progress bar (`set_progress`), a tree and its items (`level`
 // 1 and up, 0 for none given; `set_expanded`, `set_item_selected`), a
-// table, its rows, cells and column headers, a toolbar. It applies to a
+// table, its rows, cells and column headers, a toolbar, a spin button
+// (`set_progress` gives its value; an input takes this one). It applies to a
 // col, row, text or paragraph, a virtual list and its rows; a clickable box
 // takes only a tree item's, row's, cell's or column header's (it stays a
 // button otherwise), and any other node keeps the role its kind gives it.
@@ -251,7 +268,8 @@ set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_loc
 	a11y_props_set(ui, i, next)
 }
 
-// Gives a progress bar (set_role `.Progress_Bar`) its `value` between `min`
+// Gives a progress bar (set_role `.Progress_Bar`) or a spin button
+// (`.Spin_Button`: a number field) its `value` between `min`
 // and `max` (clamped to them), as assistive technology reads a slider's; nil:
 // indeterminate (how far it is is not known), as it is until set.
 set_progress :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: f64 = 0, max: f64 = 100, loc := #caller_location) {
@@ -457,6 +475,7 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	given := node_ext(ui, i).a11y.role
 	switch {
 	case given == .Window:
+	case given == .Spin_Button && role == .Text_Field: return given
 	case role == .Group, role == .Label, role == .List, role == .List_Item: return given
 	case given in CLICKABLE_ROLES && is_clickable_box(ui, i): return given
 	}
@@ -530,6 +549,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 	n := &ui.nodes[i]
 	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), name = a11y_name(ui, i), description = n.tooltip, text_name = n.kind == .Text}
 	props := node_ext(ui, i).a11y
+	if valid(ui, props.described_by) do a.description, a.described = a11y_shown_text(ui, props.described_by.index), true
 	#partial switch n.kind {
 	case .Input, .Textarea:
 		a.value = n.text
@@ -596,7 +616,7 @@ a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Ac
 		if props.expanded do a.states += {.Expanded}
 	}
 	if props.selected do a.states += {.Selected}
-	if a.role == .Progress_Bar {
+	if a.role == .Progress_Bar || a.role == .Spin_Button {
 		x := node_ext(ui, i)
 		a.range = {x.value, x.range[0], x.range[1]}
 		if !props.determinate do a.states += {.Indeterminate}
@@ -663,7 +683,7 @@ a11y_info :: proc(ui: ^UI, i: u32) -> string {
 		word(&b, "role=")
 		for c in transmute([]byte)ROLE_NAMES[role] do strings.write_byte(&b, '-' if c == ' ' else c)
 	}
-	if role == .Progress_Bar {
+	if role == .Progress_Bar || role == .Spin_Button {
 		if props.determinate {
 			x := node_ext(ui, i)
 			buf: [64]byte

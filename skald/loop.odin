@@ -186,6 +186,9 @@ next_events :: proc(ui: ^UI) -> bool {
 	}
 }
 
+@(private)
+FILE_DIALOG_POLL_MS :: 100
+
 // Real-time ms until the next timed check (a stylesheet reload, an animation
 // frame, a tooltip, a timer, a `wait` command's or a stalled client's
 // deadline), -1 for none. At most what a 32-bit timeout can wait (about 24
@@ -197,6 +200,8 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
 	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	// SDL hears a portal's dialog only when it is asked for events.
+	if ui.file_request.shown && (next < 0 || next > FILE_DIALOG_POLL_MS) do next = FILE_DIALOG_POLL_MS
 	when SKALD_TOOLING {
 		if t := waiting_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	}

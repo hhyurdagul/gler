@@ -258,6 +258,7 @@ Loop_State :: struct {
 	app_quit:    App_Quit, // `loop`'s `on_quit`, nil for none
 	events:      [dynamic]Event, // raised, not handed to the app yet (loop.odin)
 	posts:       Posts,          // what threads posted, not in `events` yet (post.odin)
+	file_request: File_Request,  // the file dialog the app waits for (file_dialog.odin)
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
 	early_batch: bool, // the last `wait` returned events `update` raised, before servicing the loop
@@ -444,6 +445,7 @@ destroy :: proc(ui: ^UI) {
 	perf_frames_off(ui)
 	watch_destroy(ui)
 	a11y_backend_destroy(ui)
+	file_request_free(ui)
 	window_close(ui)
 	when SKALD_TOOLING {
 		when SKALD_CONTROL do control_close(ui)
@@ -537,6 +539,7 @@ update :: proc(ui: ^UI) -> bool {
 	tooltip_tick(ui)
 	timers_tick(ui)
 	posts_take(ui)
+	if ui.file_request.shown do window_file_poll(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	scrolled := .Scroll in ui.dirty

@@ -135,7 +135,10 @@ So do the roles a UI kit gives its boxes (`set_role`: progress bar, tree,
 tree item, table, table row, cell, column header, toolbar), a progress
 bar's value (`set_progress`: AT-SPI's Value interface, `aria-valuenow`;
 indeterminate without one) and the expanded and selected states
-(`set_expanded`, `set_item_selected`).
+(`set_expanded`, `set_item_selected`). An `input(role = .Spin_Button)` is a
+number field (`set_progress` gives its value and range), and
+`described_by = ID` (`set_described_by`) ties a field to its help or error
+text, which is then its description.
 
 ## In the browser: `skald.run`
 
@@ -279,6 +282,8 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `click [FLAGS] X Y` \| `click [FLAGS] SEL` | `frame`, `result`, `diff` | Press and release at a point or SEL's center (where a CSS transform puts it); `click SEL` first scrolls SEL into view, as a person would. Flags, before the target: `--button left\|right\|middle\|back\|forward` (the right button focuses as a press does and raises a Context_Menu event; the middle, back and forward ones an Aux_Click), `--mods MODS` (modifiers held, `ctrl+shift`: any of `ctrl`, `shift`, `alt`, `super`, `primary`; an Action carries them, `shift` extends a selection), `--clicks N` (1 to 3 clicks in a row: 2 is a double click, which selects a word in text and raises a Double_Click event after the second click's own) |
 | `drag FROM TO` | `frame`, `result`, `diff` | Presses the left button at FROM (`SEL`, its center scrolled into view as for `click`, or `X Y`), moves to TO in steps (`SEL`'s center, `X Y`, or `--by DX DY` from FROM) and releases: a slider, a selection, a scrollbar, a resizer or a node that tracks the pointer (its Pointer_Down, Pointer_Move and Pointer_Up events, `set_track_pointer`) follows. Result `dragged`, or why FROM cannot be pressed (`hidden`, `covered`) |
 | `drop SEL FILE...` \| `drop X Y FILE...` \| `drop SEL --text TEXT` \| `drop X Y --text TEXT` | `frame`, `result`, `diff` | Drops files on SEL's center (or at a window point) as a file manager does (a Drop event for SEL, or the control or clickable box it is in), with their paths made absolute (in a browser: the names, with no contents); or text, as dragged from another app: an editable input, textarea or paragraph takes it at that point (focused, the text inserted there and selected, a Change event), anything else gets a Drop event with it. Result `dropped`, `hidden` or `covered` |
+| `files` | `request` | The file dialog the app waits for (`{"kind": "open"\|"folder"\|"save", "many", "name", "filters"}`), or `null` |
+| `files PATH...` \| `files --cancel` | `frame`, `result`, `diff` | Answers that dialog as its user would: the paths picked (made absolute; one, unless it takes many; files to open must exist), or none. No system dialog shows without a window, nor when a command made the app ask (its reply's `events` say so): this is how such a dialog is answered. Result `picked` or `cancelled` |
 | `clipboard` | `clipboard` | The clipboard's text (the system's with a window, the in-memory one without) |
 | `clipboard set TEXT` | `clipboard` | Puts TEXT on the clipboard, as copying elsewhere would (then `key primary+v` pastes it) |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to the center of SEL's visible part (through any CSS transform), scrolling it into view first as `click` does; result `moved`, or `hidden` (nothing moved) when it has no visible box |
@@ -536,6 +541,30 @@ command, a recording holds it as sent, and `owner = node` makes it a
 widget's own: its handler gets it, and it goes with the node. A command that
 starts work ending later replies at once; `wait` for what it shows. Paths are
 the app's to read: relative ones mean its directory, not `ctl`'s.
+
+### File dialogs and links
+
+`sk.pick_files(ui, msg, filters, many)`, `sk.pick_folder(ui, msg)` and
+`sk.pick_save(ui, msg, name)` open the system's dialog; its answer is an
+Action event carrying `msg`, with the files in `ev.files` (none when
+cancelled; `ev.text` says why when it could not show). `sk.read_dropped`
+reads one, `sk.write_picked` writes to the one `pick_save` gave (in a
+browser: a download; there are no folders to pick there). An agent answers
+with `files`:
+
+```text
+$ ./build/app ctl click '#open'
+clicked (frame 4)
+  no visible change
+  event: #open Action Open
+  event: file dialog (open): answer with `files PATH` or `files --cancel`
+$ ./build/app ctl files notes.md
+picked (frame 5)
+  #title text "Untitled" → "notes.md"
+```
+
+`sk.open_url(ui, url)` opens a link in the user's browser; without a window
+nothing opens, and the reply's `events` show the address.
 
 ### Timers
 

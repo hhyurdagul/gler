@@ -26,6 +26,7 @@ Desc :: struct {
 	tooltip:     string, // shown when the pointer rests on it
 	label:       string, // the accessible name, when its text does not give one (a11y.odin)
 	labelled_by: string, // id of the node whose shown text names it (set_labelled_by), in the UI or the subtree being mounted
+	described_by: string, // id of the node whose shown text describes it (set_described_by), as labelled_by
 	lang:        string, // its language and its subtree's, a BCP 47 tag (set_lang)
 	editable:    bool,   // paras: edited as rich text (set_editable)
 	disabled:    bool,
@@ -183,16 +184,17 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 // limits it to that many graphemes (set_max_length). `required` and `invalid`
 // tell assistive technology that it must be filled in and that its value is
 // not acceptable (set_required, set_invalid; they do not stop the app from
-// reading it).
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false) -> Desc {
-	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid}
+// reading it). `described_by` is the id of its help or error text
+// (set_described_by); `role = .Spin_Button` makes it a number field.
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.Window) -> Desc {
+	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role}
 }
 
 // A multi-line text field: its text wraps to its width and scrolls
 // vertically. Enter inserts a line break; Primary+Enter reports Submit.
-// `read_only` and `max_length` as for `input`.
-textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, read_only := false, max_length := 0, required := false, invalid := false) -> Desc {
-	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, read_only = read_only, max_length = max_length, required = required, invalid = invalid}
+// `read_only`, `max_length` and `described_by` as for `input`.
+textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, read_only := false, max_length := 0, required := false, invalid := false, described_by := "") -> Desc {
+	return Desc{kind = .Textarea, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by}
 }
 
 // A checkbox with its text beside it, which names it unless `label` or

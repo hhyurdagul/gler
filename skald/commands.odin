@@ -31,6 +31,9 @@ when it has spaces):
   drop SEL --text TEXT | drop X Y --text TEXT
                            drop TEXT as dragged from another app: an editable input, textarea
                            or para takes it where it falls, anything else gets a Drop event
+  files [PATH... | --cancel]
+                           answer the file dialog the app opened (no system dialog shows without a window,
+                           or when a command made the app ask); alone: which it is
   clipboard                the clipboard's text
   clipboard set TEXT       put TEXT on the clipboard
   hover SEL                move the pointer to the center of SEL's first match
@@ -320,6 +323,19 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			files[k] = {name = name, size = int(size) if regular else (-1 if HAS_FILES else 0)}
 		}
 		pointer_drop(ui, at, files)
+		return {}, true
+
+	case "files":
+		if len(args) == 0 {
+			write_file_request(&b, ui)
+			break
+		}
+		if !ui.file_request.active do return failed("no file dialog is open"), false
+		cancel := len(args) == 1 && args[0] == "--cancel"
+		files, err := file_dialog_answer(ui, nil if cancel else args)
+		if err != "" do return failed("%s", err), false
+		begin_pending(ui, origin, "cancelled" if cancel else "picked")
+		file_dialog_end(ui, files)
 		return {}, true
 
 	case "clipboard":

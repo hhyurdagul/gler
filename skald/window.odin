@@ -51,6 +51,7 @@ Platform_Window :: struct {
 	units:         f32,  // SDL's window coordinates per logical px (window_sync_size)
 	dropping:      bool, // a drop began (SDL's DROP_BEGIN): its files and text come until DROP_COMPLETE
 	drop_files:    [dynamic]Dropped_File, // ...these (names owned, on the UI's allocator)
+	file_call:     ^File_Call, // the file dialog that shows (file_dialog_sdl.odin)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)

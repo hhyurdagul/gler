@@ -1097,8 +1097,9 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 	i := build(ui, parent, desc, before)
 	for r in ui.label_refs {
 		l, ok := ui.ids[r.id]
-		if !ok do fmt.panicf("skald: labelled_by %q: no node has that id", r.id, loc = loc)
-		ui.nodes[r.node].labelled_by = handle(ui, l)
+		if !ok do fmt.panicf("skald: %s %q: no node has that id", "described_by" if r.describes else "labelled_by", r.id, loc = loc)
+		if r.describes do make_ext(ui, r.node).a11y.described_by = handle(ui, l)
+		else do ui.nodes[r.node].labelled_by = handle(ui, l)
 	}
 	clear(&ui.label_refs)
 	return i
@@ -1108,8 +1109,9 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 // once its subtree is built (build_desc).
 @(private)
 Label_Ref :: struct {
-	node: u32,
-	id:   string, // the Desc's: valid while it is being built
+	node:      u32,
+	id:        string, // the Desc's: valid while it is being built
+	describes: bool,   // `described_by`
 }
 
 @(private)
@@ -1134,9 +1136,10 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	if desc.lang != "" do make_ext(ui, i).lang = clone(desc.lang, ui.allocator)
 	ui.nodes[i].tooltip = clone(desc.tooltip, ui.allocator)
 	ui.nodes[i].label = clone(desc.label, ui.allocator)
-	if desc.labelled_by != "" {
+	if desc.labelled_by != "" || desc.described_by != "" {
 		if ui.label_refs == nil do ui.label_refs = make([dynamic]Label_Ref, ui.allocator)
-		append(&ui.label_refs, Label_Ref{i, desc.labelled_by})
+		if desc.labelled_by != "" do append(&ui.label_refs, Label_Ref{node = i, id = desc.labelled_by})
+		if desc.described_by != "" do append(&ui.label_refs, Label_Ref{node = i, id = desc.described_by, describes = true})
 	}
 	ui.nodes[i].caret = i32(len(desc.text))
 	ui.nodes[i].anchor = ui.nodes[i].caret

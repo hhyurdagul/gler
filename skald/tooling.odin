@@ -416,7 +416,7 @@ command_line :: proc(words: []string) -> string {
 		strings.write_byte(&b, ' ')
 		arg := w
 		// ctl may run in another directory than the app: send file paths absolute.
-		if (words[0] == "css" && k == 1) || (words[0] == "record" && k == 0 && w != "stop") do arg = absolute(w)
+		if (words[0] == "css" && k == 1) || (words[0] == "record" && k == 0 && w != "stop") || (words[0] == "files" && w != "--cancel") do arg = absolute(w)
 		if raw_rest {
 			for ch in transmute([]u8)arg do strings.write_byte(&b, ' ' if ch == '\n' || ch == '\r' else ch)
 		} else {

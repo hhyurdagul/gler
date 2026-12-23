@@ -133,15 +133,15 @@ async function runSkald(wasm, options = {}) {
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 		"listbox", "menu", "menuitem", "separator", "textbox",
 		"heading", "navigation", "main", "banner", "contentinfo", "complementary", "region", "search", "form", "alert", "status",
-		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar",
+		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar", "spinbutton",
 	];
 	const WINDOW = 0, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
 		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27,
-		PROGRESS_BAR = 38, TREE_ITEM = 40, TABLE_ROW = 42;
-	const isField = (role) => role === TEXT_FIELD || role === TEXT_AREA || role === PASSWORD;
+		PROGRESS_BAR = 38, TREE_ITEM = 40, TABLE_ROW = 42, SPIN_BUTTON = 46;
+	const isField = (e) => e.role === TEXT_FIELD || e.role === TEXT_AREA || e.role === PASSWORD || (e.role === SPIN_BUTTON && !!(e.states & EDITABLE));
 	// A11y_States bits and A11y_Action values.
 	const FOCUSABLE = 1, FOCUSED = 2, DISABLED = 4, CHECKED = 8, SELECTED = 16, EXPANDABLE = 32, EXPANDED = 64, MODAL = 128,
-		INERT = 1024, READ_ONLY = 2048, INVALID = 4096, REQUIRED = 8192, BUSY = 16384, INDETERMINATE = 32768;
+		EDITABLE = 256, INERT = 1024, READ_ONLY = 2048, INVALID = 4096, REQUIRED = 8192, BUSY = 16384, INDETERMINATE = 32768;
 	const TEXT_NAME = 1; // a record's flags: its name is its own text
 	const LIVE_NAMES = [null, "polite", "assertive"];
 	const ACTIVATE = 0, FOCUS = 1;
@@ -415,21 +415,26 @@ async function runSkald(wasm, options = {}) {
 			const files = [...e.dataTransfer.files];
 			const text = files.length ? "" : e.dataTransfer.getData("text/plain");
 			const x = e.clientX, y = e.clientY;
-			Promise.all(files.map((f) => (f.size <= MAX_DROP_BYTES ? f.arrayBuffer() : Promise.resolve(null)).catch(() => null))).then((datas) => {
-				if (!exports) return;
-				flush();
-				files.forEach((f, k) => {
-					const name = encoder.encode(f.name), data = datas[k] ? new Uint8Array(datas[k]) : new Uint8Array(0);
-					const ptr = exports.skald_input(name.length + data.length);
-					new Uint8Array(memory.buffer, ptr, name.length).set(name);
-					new Uint8Array(memory.buffer, ptr + name.length, data.length).set(data);
-					exports.skald_drop_file(name.length, data.length, f.size);
-				});
-				exports.skald_drop_end(x, y, put(text));
-			});
+			give(files, () => exports.skald_drop_end(x, y, put(text)));
 		});
 	}
 	const MAX_DROP_BYTES = 64 << 20; // as input.odin's
+
+	// Reads `files` and hands them to the module, then calls `end`.
+	function give(files, end) {
+		Promise.all(files.map((f) => (f.size <= MAX_DROP_BYTES ? f.arrayBuffer() : Promise.resolve(null)).catch(() => null))).then((datas) => {
+			if (!exports) return;
+			flush();
+			files.forEach((f, k) => {
+				const name = encoder.encode(f.name), data = datas[k] ? new Uint8Array(datas[k]) : new Uint8Array(0);
+				const ptr = exports.skald_input(name.length + data.length);
+				new Uint8Array(memory.buffer, ptr, name.length).set(name);
+				new Uint8Array(memory.buffer, ptr + name.length, data.length).set(data);
+				exports.skald_drop_file(name.length, data.length, f.size);
+			});
+			end();
+		});
+	}
 
 	// What `announce` says: a polite and an assertive live region beside the
 	// mirror (never inside it: a dialog's inert subtree would silence them),
@@ -608,6 +613,15 @@ async function runSkald(wasm, options = {}) {
 		e.el = el;
 	}
 
+	// A progress bar's or spin button's value; one without (an indeterminate
+	// bar) has no aria-valuenow.
+	function range(el, e) {
+		const has = (e.role === PROGRESS_BAR || e.role === SPIN_BUTTON) && !(e.states & INDETERMINATE);
+		attr(el, "aria-valuenow", has ? String(e.now) : null);
+		attr(el, "aria-valuemin", has ? String(e.min) : null);
+		attr(el, "aria-valuemax", has ? String(e.max) : null);
+	}
+
 	// Writes `e`'s role, name, states, value and bounds into its element.
 	function show(e) {
 		const el = e.el, role = e.role, s = e.states;
@@ -627,11 +641,7 @@ async function runSkald(wasm, options = {}) {
 		attr(el, "aria-required", s & REQUIRED ? "true" : null);
 		attr(el, "aria-busy", s & BUSY ? "true" : null);
 		attr(el, "aria-level", role === HEADING || (role === TREE_ITEM && e.level > 0) ? String(e.level) : null);
-		// A progress bar without a value is indeterminate: no aria-valuenow.
-		const progress = role === PROGRESS_BAR && !(s & INDETERMINATE);
-		attr(el, "aria-valuenow", progress ? String(e.now) : null);
-		attr(el, "aria-valuemin", progress ? String(e.min) : null);
-		attr(el, "aria-valuemax", progress ? String(e.max) : null);
+		range(el, e);
 		attr(el, "aria-live", LIVE_NAMES[e.live] ?? null);
 		if (role === WINDOW) {
 			size = [e.bounds[2], e.bounds[3]];
@@ -653,7 +663,7 @@ async function runSkald(wasm, options = {}) {
 		} else {
 			// A text's own text (a label, a heading), a field's or a combo box's
 			// value: the content screen readers read.
-			const text = e.flags & TEXT_NAME ? e.name : isField(role) || role === COMBO_BOX ? e.value : "";
+			const text = e.flags & TEXT_NAME ? e.name : isField(e) || role === COMBO_BOX ? e.value : "";
 			if (e.text) {
 				if (e.text.data !== text) e.text.data = text;
 			} else if (text) {
@@ -687,7 +697,7 @@ async function runSkald(wasm, options = {}) {
 		focused = e;
 		if (field && field !== e) {
 			attr(field.el, "aria-hidden", null);
-			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly", "aria-invalid", "aria-required", "aria-busy"]) attr(ime, name, null);
+			for (const name of ["role", "aria-label", "aria-description", "aria-multiline", "aria-readonly", "aria-invalid", "aria-required", "aria-busy", "aria-valuenow", "aria-valuemin", "aria-valuemax"]) attr(ime, name, null);
 			attr(ime, "aria-hidden", "true");
 			// Back to the container, which is never inert: left beside the
 			// field, it could end up behind an open dialog and refuse focus.
@@ -701,7 +711,7 @@ async function runSkald(wasm, options = {}) {
 		if (!e) {
 			const a = document.activeElement;
 			if (a !== ime && a !== mirror && mirror.contains(a)) a.blur();
-		} else if (isField(e.role)) {
+		} else if (isField(e)) {
 			field = e;
 			speak(e);
 		} else if (document.activeElement !== e.el) {
@@ -716,7 +726,8 @@ async function runSkald(wasm, options = {}) {
 		attr(e.el, "aria-hidden", "true");
 		attr(ime, "aria-hidden", null);
 		// The password input is a password field of itself.
-		attr(ime, "role", ime === secret ? null : "textbox");
+		attr(ime, "role", ime === secret ? null : e.role === SPIN_BUTTON ? "spinbutton" : "textbox");
+		range(ime, e);
 		attr(ime, "aria-label", e.name || null);
 		attr(ime, "aria-description", e.description || null);
 		attr(ime, "aria-multiline", ime === secret ? null : String(e.role === TEXT_AREA));
@@ -909,6 +920,30 @@ async function runSkald(wasm, options = {}) {
 			skald_key_ours: () => keyOurs,
 			skald_is_mac: () => mac,
 			skald_wake: wake,
+			// Never added to the page: a picker needs no element in it.
+			skald_pick_files: (id, many, ptr, len) => {
+				const pick = document.createElement("input");
+				pick.type = "file";
+				pick.multiple = !!many;
+				pick.accept = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+				const end = () => give([...pick.files], () => exports.skald_files_end(id));
+				pick.addEventListener("change", end, { signal });
+				pick.addEventListener("cancel", end, { signal });
+				pick.click();
+			},
+			skald_download: (ptr, len, data, size) => {
+				const a = document.createElement("a");
+				a.download = decoder.decode(new Uint8Array(memory.buffer, ptr, len));
+				a.href = URL.createObjectURL(new Blob([new Uint8Array(memory.buffer, data, size).slice()]));
+				a.click();
+				setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+			},
+			// (noopener would hide whether it opened: the link is cut after.)
+			skald_open_url: (ptr, len) => {
+				const opened = window.open(decoder.decode(new Uint8Array(memory.buffer, ptr, len)), "_blank");
+				if (opened) opened.opener = null;
+				return !!opened;
+			},
 			skald_blit: (ptr, w, h, x, y, bw, bh) => {
 				context2d ??= canvas.getContext("2d", { alpha: false }) ?? freshCanvas().getContext("2d", { alpha: false });
 				context2d.putImageData(new ImageData(new Uint8ClampedArray(memory.buffer, ptr, w * h * 4), w, h), 0, 0, x, y, bw, bh);

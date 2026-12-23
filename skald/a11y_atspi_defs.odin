@@ -85,6 +85,7 @@ ATSPI_ROLES := [Role]u32 {
 	.Cell          = 56, // table cell
 	.Column_Header = 10, // as browsers give a columnheader
 	.Toolbar       = 63, // tool bar
+	.Spin_Button   = 52,
 }
 
 // The ARIA role of a landmark, as its xml-roles attribute says.
@@ -151,6 +152,7 @@ ATSPI_ROLE_NAMES := [Role]string {
 	.Cell          = "table cell",
 	.Column_Header = "column header",
 	.Toolbar       = "tool bar",
+	.Spin_Button   = "spin button",
 }
 
 @(private)
