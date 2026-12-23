@@ -24,6 +24,11 @@ Pending :: struct {
 	arena:  ^mem.Dynamic_Arena,
 	keys:   []Key_Press, // a `key` command's keys (in `arena`)...
 	next:   int,         // ...and the first not pressed yet (press_pending_keys)
+	events: [dynamic]string, // the events it made, as the reply lists them (log_event; in `arena`)...
+	raised: int,             // ...and how many there were
+	app:    bool,        // a command of the app's (add_command)...
+	reply:  string,      // ...what it answered (reply_command, in `arena`)
+	error:  string,      // ...or why it failed (fail_command)
 }
 
 @(private)
@@ -38,8 +43,49 @@ begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
 	p := Pending{origin = origin, result = result, arena = arena}
 	p.before = take_snapshot(ui, mem.dynamic_arena_allocator(arena))
+	p.events.allocator = mem.dynamic_arena_allocator(arena)
 	append(&ui.pending, p)
 	return &ui.pending[len(ui.pending) - 1]
+}
+
+@(private)
+arena_of :: proc(p: ^Pending) -> mem.Allocator {
+	return mem.dynamic_arena_allocator(p.arena)
+}
+
+// The most events a reply lists (a `drag` makes one a step).
+@(private)
+MAX_LOGGED_EVENTS :: 40
+
+// Notes an event handed to the app or its widgets while a command's reply
+// waits for them: with nothing changed, the reply still tells an event
+// nobody acted on from no event at all.
+@(private)
+log_event :: proc(ui: ^UI, text: string) {
+	p := &ui.pending[0]
+	p.raised += 1
+	if len(p.events) < MAX_LOGGED_EVENTS do append(&p.events, clone(text, arena_of(p)))
+}
+
+// `#save Action Save`, `#entry Key ctrl+k`: the node, the event and what it
+// carries. In temp memory.
+@(private)
+event_text :: proc(ui: ^UI, ev: Event) -> string {
+	b := strings.builder_make(context.temp_allocator)
+	if n := live(ui, ev.node); n != 0 do fmt.sbprintf(&b, "%s ", node_key(ui, n))
+	fmt.sbprint(&b, ev.kind)
+	#partial switch ev.kind {
+	case .Action:
+		fmt.sbprintf(&b, " %s", ev.action.name)
+		if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
+		if ev.timer != 0 do strings.write_string(&b, " (timer)")
+		if ev.source != .None do fmt.sbprintf(&b, " (%s)", "posted" if ev.source == .Post else "raised by the widget" if ev.source == .Widget else "command")
+	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
+	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)
+	case .Transition_End: fmt.sbprintf(&b, " %s", PROP_INFO[ev.prop].name)
+	case .Animation_Iteration, .Animation_End: fmt.sbprintf(&b, " %s", ev.text)
+	}
+	return strings.to_string(b)
 }
 
 @(private)
@@ -84,10 +130,25 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 		}
 		if after == nil do after = take_snapshot(ui, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
-		fmt.sbprintf(&b, `,"frame":%d,"result":`, ui.frame)
-		write_json_string(&b, p.result)
+		fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
+		if p.error == "" {
+			strings.write_string(&b, `,"result":`)
+			write_json_string(&b, p.result)
+		}
+		if p.reply != "" {
+			strings.write_string(&b, `,"reply":`)
+			write_json_string(&b, p.reply)
+		}
 		write_diff(&b, p.before, after)
-		deliver(ui, p.origin, Reply{ok = true, body = strings.to_string(b)})
+		strings.write_string(&b, `,"events":[`)
+		for e, k in p.events {
+			if k > 0 do strings.write_byte(&b, ',')
+			write_json_string(&b, e)
+		}
+		if p.raised > len(p.events) do fmt.sbprintf(&b, `,"… %d more"`, p.raised - len(p.events))
+		strings.write_byte(&b, ']')
+		text := strings.to_string(b)
+		deliver(ui, p.origin, Reply{error = p.error, extra = text} if p.error != "" else Reply{ok = true, body = text})
 		free_pending(ui, &p)
 		done += 1
 	}
@@ -132,21 +193,31 @@ format_reply :: proc(reply: Reply) -> string {
 	return strings.to_string(b)
 }
 
-// Every node, or `roots` and their subtrees, as indented text.
+// Every node, or `roots` and their subtrees, as indented text; `depth` >= 0:
+// at most that many levels below them, a node whose own are left out
+// ending in how many those are (`(+12)`).
 @(private)
-tree_text :: proc(ui: ^UI, roots: []Node) -> string {
-	if roots == nil do return snapshot_text(ui, context.temp_allocator)
+tree_text :: proc(ui: ^UI, roots: []Node, depth := -1) -> string {
+	if roots == nil && depth < 0 do return snapshot_text(ui, context.temp_allocator)
 	nodes := take_snapshot(ui, context.temp_allocator)
 	b := strings.builder_make(context.temp_allocator)
 	wanted := make(map[string]struct{}, context.temp_allocator)
 	for r in roots do wanted[node_key(ui, r.index)] = {}
+	if roots == nil do wanted["window"] = {}
 	for k := 0; k < len(nodes); k += 1 {
 		if nodes[k].key not_in wanted do continue
 		base := nodes[k].depth
 		j := k
-		for ; j < len(nodes) && (j == k || nodes[j].depth > base); j += 1 {
-			for _ in 0 ..< nodes[j].depth - base do strings.write_string(&b, "  ")
+		for j < len(nodes) && (j == k || nodes[j].depth > base) {
+			level := nodes[j].depth
+			for _ in 0 ..< level - base do strings.write_string(&b, "  ")
 			write_snap_line(&b, nodes[j])
+			j += 1
+			if level - base == depth {
+				below := j
+				for j < len(nodes) && nodes[j].depth > level do j += 1
+				if j > below do fmt.sbprintf(&b, " (+%d)", j - below)
+			}
 			strings.write_byte(&b, '\n')
 		}
 		k = j - 1 // matches inside this subtree are in it already: not printed twice

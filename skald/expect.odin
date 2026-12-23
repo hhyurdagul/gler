@@ -63,10 +63,11 @@ parse_expectation :: proc(args: []string, waits: bool) -> (e: Expectation, err: 
 }
 
 // Whether `e` holds now: "" when it does, with the reply's fields written to
-// `b`, else what was found instead. `bad`: its selector is not one, so it
+// `b`, else what was found instead (with `hint`, what a selector that
+// matches nothing may have meant). `bad`: its selector is not one, so it
 // never will.
 @(private)
-check_expectation :: proc(ui: ^UI, e: Expectation, b: ^strings.Builder) -> (unmet: string, bad: bool) {
+check_expectation :: proc(ui: ^UI, e: Expectation, b: ^strings.Builder, hint: bool) -> (unmet: string, bad: bool) {
 	if e.count >= 0 {
 		got, err := count_matches(ui, e.sel)
 		if err != "" do return err, true
@@ -80,7 +81,7 @@ check_expectation :: proc(ui: ^UI, e: Expectation, b: ^strings.Builder) -> (unme
 	node, found, err := find_match(ui, e.sel)
 	if err != "" do return err, true
 	if !found {
-		if !e.negate do return fmt.tprintf("no node matches '%s'", e.sel), false
+		if !e.negate do return no_match(ui, e.sel) if hint else "no match", false
 		fmt.sbprintf(b, `,"frame":%d`, ui.frame)
 		return "", false
 	}
@@ -163,8 +164,9 @@ finish_waiting :: proc(ui: ^UI) {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 		w := ui.waiting[k]
 		b := strings.builder_make(context.temp_allocator)
-		unmet, _ := check_expectation(ui, w.expect, &b)
-		if unmet != "" && !ui.quit && time.tick_since(w.since) < w.expect.timeout {
+		over := ui.quit || time.tick_since(w.since) >= w.expect.timeout
+		unmet, _ := check_expectation(ui, w.expect, &b, hint = over)
+		if unmet != "" && !over {
 			k += 1
 			continue
 		}

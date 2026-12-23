@@ -10,9 +10,13 @@ import "core:strings"
 // file or pipe (`APP run [FILE]`) or the control socket (`APP ctl`).
 // Reference: docs/DRIVING.md.
 
-COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
+COMMANDS_HELP :: `commands (SEL is a CSS selector, a key as tree shows it, or a selector ending in what the
+node shows or is: "button:text(Save as)", ":contains(error)", ":role(tab):text(Files)"; quote it
+when it has spaces):
   help                     this list
-  tree [SEL]               the UI as indented text, or the subtrees of SEL's matches
+  tree [--controls] [--depth N] [SEL]
+                           the UI as indented text, or the subtrees of SEL's matches; --depth N: N levels
+                           of them; --controls: only what can be operated now, a short line each
   dump [SEL]               JSON: every node (or SEL's matches) with its box
   pick X Y                 the node at a window point
   explain [--json] SEL     rules, declarations and box behind SEL's first match (--json: as an object)
@@ -117,7 +121,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	ui.in_command = true
 	defer ui.in_command = false
 	defer if ui.recording != nil && (deferred || reply.error == "") {
-		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1)) {
+		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1) || app_command(ui, words[0]) != nil) {
 			record_line(ui, strings.trim_space(line))
 			if words[0] == "size" do ui.recording.size = ui.size // not again when the window reports it
 		}
@@ -132,14 +136,35 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 
 	switch cmd {
 	case "help":
+		hb := strings.builder_make(context.temp_allocator)
+		write_help(&hb, ui)
 		strings.write_string(&b, `,"help":`)
-		write_json_string(&b, COMMANDS_HELP)
+		write_json_string(&b, strings.to_string(hb))
 
 	case "tree":
-		nodes, err := matches_or_all(ui, rest)
+		controls, depth := false, -1
+		sel := rest
+		for strings.has_prefix(sel, "--") {
+			end := first_word_end(sel)
+			flag := sel[:end]
+			sel = strings.trim_space(sel[end:])
+			ok := true
+			switch flag {
+			case "--controls": controls = true
+			case "--depth":
+				end = first_word_end(sel)
+				depth, ok = strconv.parse_int(sel[:end])
+				ok &&= depth >= 0
+				sel = strings.trim_space(sel[end:])
+			case:
+				ok = false
+			}
+			if !ok do return failed("usage: tree [--controls] [--depth N] [SEL]"), false
+		}
+		nodes, err := matches_or_all(ui, sel)
 		if err != "" do return failed("%s", err), false
 		fmt.sbprintf(&b, `,"frame":%d,"tree":`, ui.frame)
-		write_json_string(&b, tree_text(ui, nodes))
+		write_json_string(&b, controls_text(ui, nodes) if controls else tree_text(ui, nodes, depth))
 
 	case "dump":
 		nodes, err := matches_or_all(ui, rest)
@@ -641,12 +666,12 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	case "expect":
 		e, err := parse_expectation(args, false)
 		if err != "" do return failed("%s", err), false
-		if unmet, _ := check_expectation(ui, e, &b); unmet != "" do return failed("%s", unmet), false
+		if unmet, _ := check_expectation(ui, e, &b, true); unmet != "" do return failed("%s", unmet), false
 
 	case "wait":
 		e, err := parse_expectation(args, true)
 		if err != "" do return failed("%s", err), false
-		unmet, bad := check_expectation(ui, e, &b)
+		unmet, bad := check_expectation(ui, e, &b, origin == FROM_BRIDGE)
 		if unmet != "" {
 			if bad do return failed("%s", unmet), false
 			// `skald.run` answers before it returns, and the page (its fetches,
@@ -814,7 +839,12 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		ui.quit = true
 
 	case:
-		return failed("unknown command '%s' (send 'help' for the list)", cmd), false
+		c := app_command(ui, cmd)
+		if c == nil do return failed("%s", unknown_command(ui, cmd)), false
+		p := begin_pending(ui, origin, "done")
+		p.app = true
+		append(&ui.events, Event{kind = .Action, node = c.owner, action = c.action, source = .Command, text = clone(rest, ui.allocator)})
+		return {}, true
 	}
 	return Reply{ok = true, body = strings.to_string(b)}, false
 }

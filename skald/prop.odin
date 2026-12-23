@@ -811,16 +811,33 @@ unknown_property_message :: proc(name: string) -> string {
 	for n in NOT_YET_SUPPORTED {
 		if n == name do return fmt.tprintf("property '%s' is not supported yet", name)
 	}
-	best, best_dist := "", max(int)
-	consider :: proc(name, candidate: string, best: ^string, best_dist: ^int) {
-		d := strings.levenshtein_distance(name, candidate, context.temp_allocator)
-		if d < best_dist^ {
-			best^ = candidate
-			best_dist^ = d
-		}
-	}
-	for info in PROP_INFO do consider(name, info.name, &best, &best_dist)
-	for info in SHORTHAND_INFO do consider(name, info.name, &best, &best_dist)
-	if best_dist <= max(2, len(name) / 3) do return fmt.tprintf("unknown property '%s' (did you mean '%s'?)", name, best)
-	return fmt.tprintf("unknown property '%s'", name)
+	near := Nearest{to = name}
+	for info in PROP_INFO do nearest_try(&near, info.name)
+	for info in SHORTHAND_INFO do nearest_try(&near, info.name)
+	return fmt.tprintf("unknown property '%s'%s", name, nearest_hint(near, ""))
+}
+
+// The name closest to one that was not found, for a message about a typo:
+// `nearest_try` each name there is, then `nearest_hint`.
+@(private)
+Nearest :: struct {
+	to:       string,
+	best:     string, // "": none tried is close
+	distance: int,
+}
+
+@(private)
+nearest_try :: proc(n: ^Nearest, name: string) {
+	far := max(2, len(n.to) / 3)
+	if name == "" || abs(len(name) - len(n.to)) > far do return
+	d := strings.levenshtein_distance(n.to, name, context.temp_allocator)
+	// (Nothing in common is no typo.)
+	if d > far || d >= max(len(name), len(n.to)) || n.best != "" && d >= n.distance do return
+	n.best, n.distance = name, d
+}
+
+// ` (did you mean 'NAME'?)`, `mark` before the name (`#`); "" for none.
+@(private)
+nearest_hint :: proc(n: Nearest, mark: string) -> string {
+	return fmt.tprintf(" (did you mean '%s%s'?)", mark, n.best) if n.best != "" else ""
 }

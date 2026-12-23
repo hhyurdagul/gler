@@ -182,7 +182,8 @@ the music example's scenarios.
     roles, states, introspection data);
   - commands: `commands.odin` (`execute`), `command_args.odin` (words,
     numbers, selectors, paths), `command_reply.odin` (pending replies,
-    JSON), `expect.odin` (`expect`, `wait`); the control socket in `control_posix.odin` (listening, clients),
+    JSON), `expect.odin` (`expect`, `wait`), `target.odin` (`:text()` and
+    the other filters, suggestions), `app_command.odin` (`add_command`); the control socket in `control_posix.odin` (listening, clients),
     `control_path_posix.odin` (socket directory, discovery, locks, peer
     checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
     connection).
@@ -238,7 +239,7 @@ the music example's scenarios.
   `style_prop_table` checks both. List it in `docs/CSS.md` and test what it
   does in `tests/style_test.odin`.
 - New commands: implement in `execute` (`skald/commands.odin`), add them to
-  `COMMANDS_HELP` and `docs/DRIVING.md`, add a test in
+  `COMMANDS_HELP`, `COMMAND_NAMES` and `docs/DRIVING.md`, add a test in
   `tests/commands_test.odin`.
 - Errors users or agents can cause (bad CSS, unknown selectors, bad commands)
   are reported as data, never panics. Programmer errors (stale handles) assert.

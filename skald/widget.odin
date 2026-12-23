@@ -182,11 +182,10 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 		if w != 0 && len(ui.batch) > 0 do break
 		ui.events[taken] = {}
 		taken += 1
-		if w != 0 && widget_dispatch(ui, w, ev) {
-			free_event(ui, ev)
-		} else if ev.kind != .Action || ev.action.type != nil { // (not a stopped timer's)
-			append(&ui.batch, ev)
-		}
+		if ev.kind == .Action && ev.action.type == nil do continue // a stopped timer's
+		when SKALD_TOOLING do if len(ui.pending) > 0 do log_event(ui, event_text(ui, ev))
+		if w != 0 && widget_dispatch(ui, w, ev) do free_event(ui, ev)
+		else do append(&ui.batch, ev)
 	}
 	remove_range(&ui.events, 0, taken)
 	return len(ui.batch) > 0

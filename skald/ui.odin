@@ -271,6 +271,7 @@ Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
 	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
+	commands:        [dynamic]App_Command, // the app's own (add_command)
 	run:             Run,
 	recording:       ^Recording, // `record FILE` in progress, nil when not recording
 	in_command:      bool,       // a command is running: its input is recorded as the command
@@ -451,6 +452,8 @@ destroy :: proc(ui: ^UI) {
 	}
 	delete(ui.pending)
 	delete(ui.waiting)
+	for c in ui.commands do free_app_command(ui, c)
+	delete(ui.commands)
 	exit_failed := ui.exit_on_failure && ui.run.failed
 	delete(ui.run.message)
 	for i in 1 ..< len(ui.nodes) {

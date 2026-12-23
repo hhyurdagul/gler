@@ -201,7 +201,10 @@ skald: stdin:2: click #nope: no node matches '#nope'
 ```
 
 An input command's reply comes after the app has handled the events it
-caused, so `diff` includes what the app changed in response.
+caused, so `diff` includes what the app changed in response. `events` lists
+those events (`"#save Action Save"`, `"#entry Change"`; the first 40): with
+an empty `diff` it tells an event the app did nothing visible with from a
+click nothing listens to. `ctl` prints them when nothing changed.
 
 ## Building without tooling
 
@@ -245,13 +248,22 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
   `\\`, `\n`, `\t`.
 - `SEL` is a CSS selector (see `docs/CSS.md`): `#inc`, `button.ghost`,
   `"row > button:last-child"`. Commands use its first match in document
-  order. Quote selectors with spaces, except for `tree`, `dump` and
-  `explain`, which take the rest of the line as the selector. A command
+  order. Quote selectors with spaces (for `tree`, `dump` and `explain`,
+  which take the rest of the line as the selector, quotes are optional). A command
   name may be quoted too (`"tree" .row`). Numbers must be finite: `NaN` and
   `Inf` are refused, as they could not be written back as JSON.
 - `SEL` can also be a node key as `tree`, diffs and labeled screenshots show
   it: `#item-2/button[0]` (the first button child of `#item-2`) or `window`.
   A key names exactly one node.
+- `SEL` may end in filters on what a node shows or is, as a person or a
+  screen reader finds it: `:text(T)` (its accessible name or the text it
+  shows is T), `:contains(T)` (holds T), both ignoring case, and `:role(R)`
+  (`button`, `tab`, `text-field`, `heading`...). `"button:text(Save as)"`,
+  `"#files :role(tree-item):contains(.md)"`, `:text(Home)`: they narrow what
+  the selector before them matches (any node without one), come last, and
+  never match a node that does not show. Stylesheets do not have them.
+- When nothing matches, the error names the closest id, class or name there
+  is: `no node matches '#sav' (did you mean '#save'?)`.
 - In command files, blank lines and lines starting with `#` are skipped (`#`
   in the middle of a line is a selector).
 
@@ -259,8 +271,8 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 
 | Command | Reply fields | Does |
 |---|---|---|
-| `help` | `help` | The command list |
-| `tree [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches |
+| `help` | `help` | The command list, with the commands the app added (`ctl help` asks the running app) |
+| `tree [--controls] [--depth N] [SEL]` | `frame`, `tree` | The UI as indented text, or the subtrees of SEL's matches. `--depth N`: at most N levels below them, a node with more ending in how many are left out (`(+12)`). `--controls`: only what can be operated now, one line each with its kind, key, name, value, states and action (`row #nav-home "Home" action=Nav_Home`): a small part of the whole tree, and what `click`, `fill` and the others need |
 | `dump [SEL]` | `frame`, `size`, `nodes` | JSON: every node (or SEL's matches) with key, kind, depth, rect, classes, text, placeholder, states, caret, scroll, action. Rects are layout boxes: CSS transforms move what paints and hits, not the rect |
 | `pick X Y` | `frame`, `key`, `node`, `cursor`; `cursor_image`, `cursor_hotspot` when an image cursor shows | The node at a window point, and the mouse cursor shown there (`text`, `pointer`, ...; with `cursor: url(...)`, the image's source and hotspot, `cursor` being the fallback keyword) |
 | `explain [--json] SEL` | `frame`, `text`; with `--json` `explain` | Rules in cascade order with `sheet:line`, the declaration behind each property, computed values, box model. `--json` gives the same as an object instead of the text: `node` (its tree line), `rules` (`sheet`, `line`, `selector`), `declarations` (`name`, `value`, `important`, `sheet`, `line`, `selector`), `computed` (`color`, `background`, `border_width`, `border_style`, `border_color`, `opacity`, `font_family`, `font_weight`, `font_size`, `text_align`, `direction`, the flex values and the `width`/`height`/`min_*`/`max_*` lengths) and `box` (`margin`, `border`, `padding` as top, right, bottom, left; `content`, `preferred`, `content_based` as width, height) |
@@ -493,6 +505,37 @@ descendants' text; its Activate action presses the box itself.
 clickable box: the Action event's node is the row (`ev.node`, as for Fill)
 and `ev.action.data` its index, so the app needs no clickable inside the
 rows it fills. (To assistive technology the row stays a list item.)
+
+### The app's own commands
+
+`sk.add_command(ui, name, help, msg)` adds a command for what the UI has no
+button for, or takes many steps: export a file, load a fixture, read the
+app's state. It arrives as an Action event carrying `msg`, as a button's
+click would, and its reply comes once the app handled it, with the `diff`
+and `events` of any input command:
+
+```odin
+sk.add_command(ui, "export", "PATH: write the document to PATH", Msg.Export)
+// in the event handler:
+case .Export:
+	args := sk.command_args(ev) // the words after the name, quotes taken off
+	if len(args) != 1 do sk.fail_command(ui, "usage: export PATH")
+	else do sk.reply_command(ui, fmt.tprintf("%d bytes", export(app, args[0])))
+```
+
+```text
+$ ./build/app ctl export /tmp/a.md
+done (frame 12)
+1204 bytes
+  #status text "" → "Exported"
+```
+
+`reply` in the JSON is the text given to `reply_command`; `fail_command`
+makes the reply a failure, which stops a commands file. `help` lists the
+command, a recording holds it as sent, and `owner = node` makes it a
+widget's own: its handler gets it, and it goes with the node. A command that
+starts work ending later replies at once; `wait` for what it shows. Paths are
+the app's to read: relative ones mean its directory, not `ctl`'s.
 
 ### Timers
 

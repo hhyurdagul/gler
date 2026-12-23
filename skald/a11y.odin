@@ -501,28 +501,35 @@ a11y_kind_role :: proc(ui: ^UI, i: u32) -> Role {
 	return .Group
 }
 
+// Node `i`'s accessible name: the app's label, else what names its kind; ""
+// for none. In temp memory or the node's.
+@(private)
+a11y_name :: proc(ui: ^UI, i: u32) -> string {
+	n := &ui.nodes[i]
+	switch {
+	case n.label != "":            return n.label
+	case valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
+	case i == ui.root:             return ui.config.title if ui.config.title != "" || !window_is_open(ui) else "Skald" // as the window shows it
+	case is_field(n.kind):         return node_ext(ui, i).placeholder // the hint, without a label
+	case is_clickable_box(ui, i):  return a11y_shown_text(ui, i) // as a button's: its content's text
+	// The tab list is what assistive technology moves through: the tabs'
+	// label (`tabs(label = ...)`, set_label on the tabs) names it.
+	case n.kind == .Tab_List && n.parent != 0 && ui.nodes[n.parent].kind == .Tabs: return ui.nodes[n.parent].label
+	// A heading, tree item, row or cell that holds other nodes is named by
+	// what they show.
+	case (n.kind == .Col || n.kind == .Row) && a11y_role(ui, i) in CONTENT_NAMED_ROLES: return a11y_shown_text(ui, i)
+	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind): return ""
+	}
+	return strings.trim_space(field_text(ui, i))
+}
+
 // Node `i` as assistive technology sees it; `xf` is its transform to the
 // window, `xfs` its ancestors' (by node index).
 @(private)
 a11y_node :: proc(ui: ^UI, i: u32, parent: i32, xf: Affine, xfs: []Affine) -> Accessible {
 	n := &ui.nodes[i]
-	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), description = n.tooltip, text_name = n.kind == .Text}
+	a := Accessible{node = handle(ui, i), parent = parent, role = a11y_role(ui, i), name = a11y_name(ui, i), description = n.tooltip, text_name = n.kind == .Text}
 	props := node_ext(ui, i).a11y
-	switch {
-	case n.label != "":            a.name = n.label
-	case valid(ui, n.labelled_by): a.name = a11y_shown_text(ui, n.labelled_by.index)
-	case i == ui.root:             a.name = ui.config.title if ui.config.title != "" || !window_is_open(ui) else "Skald" // as the window shows it
-	case is_field(n.kind):         a.name = node_ext(ui, i).placeholder // the hint, without a label
-	case is_clickable_box(ui, i):  a.name = a11y_shown_text(ui, i) // as a button's: its content's text
-	// The tab list is what assistive technology moves through: the tabs'
-	// label (`tabs(label = ...)`, set_label on the tabs) names it.
-	case n.kind == .Tab_List && n.parent != 0 && ui.nodes[n.parent].kind == .Tabs: a.name = ui.nodes[n.parent].label
-	// A heading, tree item, row or cell that holds other nodes is named by
-	// what they show.
-	case a.role in CONTENT_NAMED_ROLES && (n.kind == .Col || n.kind == .Row): a.name = a11y_shown_text(ui, i)
-	case n.kind == .Dropdown, n.kind == .Slider, n.kind == .Image, n.kind == .List, is_container(n.kind):
-	case:                          a.name = strings.trim_space(field_text(ui, i))
-	}
 	#partial switch n.kind {
 	case .Input, .Textarea:
 		a.value = n.text

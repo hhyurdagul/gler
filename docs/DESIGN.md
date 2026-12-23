@@ -2764,7 +2764,12 @@ socket: every app with a window, and every `--headless` app, listens by
 default (like Tern), so an agent can drive an app it did not start:
 `<runtime dir>/skald/APP-PID.sock` (a `0700` directory of the user, checked before use), readable and writable by the user only.
 The same binary is the client (`APP ctl COMMAND`) and finds the running
-instance itself. Off with `--no-control`, `Config.no_control` or
+instance itself. Commands find nodes by selector, key, or what they show and
+are (`target.odin`: `:text()`, `:contains()`, `:role()`, over the accessible
+name and role, kept out of the CSS parser), a reply lists the events its
+command made (`log_event`, called where a batch is handed over and only
+while a reply waits), and an app adds commands of its own as Action events
+(`app_command.odin`). Off with `--no-control`, `Config.no_control` or
 `-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
 could drive it). A `wait` that does not hold yet (`Waiting`, expect.odin) is
 checked again each turn of the loop and holds back only its own client's

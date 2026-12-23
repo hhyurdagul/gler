@@ -296,6 +296,18 @@ run_ctl :: proc(args: []string) -> int {
 	path, file, pid, raw, rest := ctl.path, ctl.file, ctl.pid, ctl.raw, ctl.rest
 	timeout_ms := (ctl.timeout if ctl.timeout > 0 else CTL_TIMEOUT_S) * 1000
 	if file == "" && (len(rest) == 0 || rest[0] == "help" || rest[0] == "--help" || rest[0] == "-h") {
+		// A running app also knows the commands it added itself.
+		if len(rest) > 0 && rest[0] == "help" {
+			if p, _ := pick_instance(pid); path != "" || p != "" {
+				if conn, err := connect_control(path if path != "" else p, timeout_ms); err == "" {
+					defer disconnect(&conn)
+					if reply, terr := round_trip(&conn, "help", timeout_ms); terr == "" {
+						if !raw do fmt.print(options_help(), "\n", sep = "")
+						return print_reply(reply, raw)
+					}
+				}
+			}
+		}
 		print_help()
 		return 0 if len(rest) > 0 else 2
 	}
@@ -440,9 +452,15 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		fmt.print(obj["help"].(json.String) or_else "")
 	case "result" in obj:
 		fmt.printfln("%s (frame %v)", obj["result"].(json.String) or_else "?", obj["frame"])
+		if text, has := obj["reply"].(json.String); has do fmt.println(text)
 		diff := obj["diff"].(json.Array) or_else nil
 		for d in diff do fmt.println(" ", d.(json.String) or_else "")
-		if len(diff) == 0 do fmt.println("  no visible change")
+		if len(diff) == 0 {
+			// What the app was told and showed nothing for, if anything.
+			fmt.println("  no visible change")
+			events := obj["events"].(json.Array) or_else nil
+			for e in events do fmt.println("  event:", e.(json.String) or_else "")
+		}
 	case "node" in obj:
 		fmt.println(obj["node"].(json.String) or_else "")
 		if c, ok := obj["cursor"].(json.String); ok do fmt.printfln("cursor: %s", c)

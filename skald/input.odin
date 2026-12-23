@@ -35,8 +35,9 @@ Event_Kind :: enum u8 {
 // timer (`Event.timer`).
 Event_Source :: enum u8 {
 	None,
-	Post,   // a thread's `post`
-	Widget, // a widget's `raise`
+	Post,    // a thread's `post`
+	Widget,  // a widget's `raise`
+	Command, // a command the app added (add_command); `command_args` has its arguments
 }
 
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
@@ -86,7 +87,7 @@ Event :: struct {
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
-	source: Event_Source, // Action events: posted, raised by a widget
+	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
 	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
 	files:  []Dropped_File, // Drop: the files dropped
@@ -465,7 +466,7 @@ pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
 // handled, or dropped unhandled.
 @(private)
 free_event :: proc(ui: ^UI, ev: Event) {
-	if ev.kind != .Drop do return
+	if ev.kind != .Drop && ev.source != .Command do return
 	for f in ev.files {
 		delete(f.name, ui.allocator)
 		delete(f.data, ui.allocator)

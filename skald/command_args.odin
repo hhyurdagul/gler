@@ -1,6 +1,5 @@
 package skald
 
-import "core:fmt"
 import "core:math"
 import "core:strconv"
 import "core:strings"
@@ -94,37 +93,26 @@ first_word_end :: proc(line: string) -> int {
 // (not an error); `err` is a bad selector or key.
 @(private)
 find_match :: proc(ui: ^UI, selector: string) -> (node: Node, found: bool, err: string) {
-	if selector == "" do return {}, false, "missing selector"
-	if is_key_path(selector) {
-		i, kerr := resolve_key(ui, selector)
-		if kerr != "" || i == 0 do return {}, false, kerr
-		return handle(ui, i), true, ""
-	}
-	nodes, serr := select(ui, selector, 1, context.temp_allocator)
-	if serr != "" do return {}, false, serr
-	if len(nodes) == 0 do return {}, false, ""
+	nodes, serr := target_nodes(ui, selector, 1)
+	if serr != "" || len(nodes) == 0 do return {}, false, serr
 	return nodes[0], true, ""
 }
 
-// The first node SEL matches. SEL is a CSS selector or a node key as `tree`,
+// The first node SEL matches. SEL is a CSS selector, one with filters on
+// what nodes show (`button:text(Save)`: target.odin) or a node key as `tree`,
 // diffs and labeled screenshots show it (`#list/row[2]`, `window`).
 @(private)
 first_match :: proc(ui: ^UI, selector: string) -> (Node, string) {
 	node, found, err := find_match(ui, selector)
 	if err != "" do return {}, err
-	if !found do return {}, fmt.tprintf("no node matches '%s'", selector)
+	if !found do return {}, no_match(ui, selector)
 	return node, ""
 }
 
 // How many nodes SEL matches (a key names one, or none).
 @(private)
 count_matches :: proc(ui: ^UI, selector: string) -> (int, string) {
-	if selector == "" do return 0, "missing selector"
-	if is_key_path(selector) {
-		i, err := resolve_key(ui, selector)
-		return 0 if i == 0 else 1, err
-	}
-	nodes, err := select(ui, selector, 0, context.temp_allocator)
+	nodes, err := target_nodes(ui, selector)
 	return len(nodes), err
 }
 
@@ -132,16 +120,9 @@ count_matches :: proc(ui: ^UI, selector: string) -> (int, string) {
 @(private)
 matches_or_all :: proc(ui: ^UI, selector: string) -> ([]Node, string) {
 	if selector == "" do return nil, ""
-	if is_key_path(selector) {
-		n, err := first_match(ui, selector)
-		if err != "" do return nil, err
-		out := make([]Node, 1, context.temp_allocator)
-		out[0] = n
-		return out, ""
-	}
-	nodes, err := select(ui, selector, 0, context.temp_allocator)
+	nodes, err := target_nodes(ui, selector)
 	if err != "" do return nil, err
-	if len(nodes) == 0 do return nil, fmt.tprintf("no node matches '%s'", selector)
+	if len(nodes) == 0 do return nil, no_match(ui, selector)
 	return nodes, ""
 }
 
