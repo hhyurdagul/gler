@@ -1,6 +1,7 @@
 # Third-party code and data
 
-Skald itself has no license yet. What it bundles or links:
+Skald itself is under the [Apache License 2.0](LICENSE). What it bundles or
+links keeps its own license:
 
 ## Bundled in this repository
 

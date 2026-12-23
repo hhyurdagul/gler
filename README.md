@@ -9,9 +9,10 @@ can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 
 Status: Linux and the web are supported. macOS and Windows come before v1 but
-have not been built yet; see "Platforms" in [docs/DESIGN.md](docs/DESIGN.md). No license has been
-chosen yet. Third-party code and fonts are listed in
-[THIRD_PARTY.md](THIRD_PARTY.md).
+have not been built yet; see "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
+
+Skald is licensed under the [Apache License 2.0](LICENSE). Third-party code
+and fonts keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## Quick start
 
