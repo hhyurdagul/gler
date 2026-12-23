@@ -545,7 +545,12 @@ with `sk.post(ui, msg)` or `sk.post(ui, msg, data)`: an Action event with
 no node, handed to the app like a button's (`sk.action(ev, Msg)`,
 `ev.action.data`), waking it if it sleeps. One thread's posts arrive in the
 order it made them. End such threads before the UI goes (`sk.loop`'s
-`on_quit`).
+`on_quit`, a widget's `on_remove`).
+
+`sk.post`, `sk.every` and `sk.after` take an `owner` node: the event is then
+about that node, so a widget (`sk.widget`, `skald/widget.odin`) gets what
+its own threads and timers report, and nothing comes once the node is gone.
+A command's reply shows what widgets did as it does what the app did.
 
 ### Tooltips
 

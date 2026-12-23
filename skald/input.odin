@@ -31,6 +31,14 @@ Event_Kind :: enum u8 {
 	Pointer_Cancel, // `node` lost the pointer without a release (the platform took it, the window lost focus, `node` was removed, disabled or stopped tracking, a dialog opened): `node` may be stale (check `valid`), `pos` the last point reported
 }
 
+// Where an Action event comes from, besides a node's own click or key and a
+// timer (`Event.timer`).
+Event_Source :: enum u8 {
+	None,
+	Post,   // a thread's `post`
+	Widget, // a widget's `raise`
+}
+
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
 Mouse_Button :: enum u8 {
 	Left,
@@ -78,6 +86,7 @@ Event :: struct {
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
+	source: Event_Source, // Action events: posted, raised by a widget
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
 	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
 	files:  []Dropped_File, // Drop: the files dropped

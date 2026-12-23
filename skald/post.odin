@@ -7,8 +7,8 @@ import "core:time"
 
 // Work done off the main thread (a download, a decoder, a file scan) reports
 // back with `post`: the one procedure of Skald that any thread may call.
-// Each post is an Action event with no node, handed to the app like a
-// timer's, on the main thread.
+// Each post is an Action event, handed to the app like a timer's, on the main
+// thread.
 
 // What was posted and not yet turned into events. Threads append under the
 // mutex; `update` takes everything at once (`posts_take`).
@@ -16,38 +16,46 @@ import "core:time"
 Posts :: struct {
 	mutex:   sync.Mutex,
 	cond:    sync.Cond,       // something was posted (posts_wait)
-	queue:   [dynamic]Action, // on the default allocator: `ui.allocator` need not be thread-safe
+	queue:   [dynamic]Posted, // on the default allocator: `ui.allocator` need not be thread-safe
 	waiting: bool,            // the queue holds something: read without the mutex
+}
+
+@(private)
+Posted :: struct {
+	action: Action,
+	owner:  Node,
 }
 
 // Reports `msg` to the app as an Action event (`sk.action(ev, T)`), with
 // `data` as `ev.action.data`, and wakes the app if it sleeps. Any thread may
 // call it, the main one too; what one thread posts arrives in order. The
-// event has no node, and is not tied to the UI clock (a paused clock does not
-// hold it back). `data` can be an index into what the app shares with its
-// threads, or a pointer to a result as an int: whoever handles the event
-// owns it then.
+// event is about `owner` (a widget's node, for what its thread did; dropped
+// when that is gone) or no node, and is not tied to the UI clock (a paused
+// clock does not hold it back). `data` can be an index into what the app
+// shares with its threads, or a pointer to a result as an int: whoever
+// handles the event owns it then (nobody does when the owner may go: a
+// widget keeps results in what it shares with the thread).
 //
 // `ui` must outlive the call: end the threads that post before the UI is
-// destroyed (`loop`'s `on_quit` is the place). In a browser, which gives
-// Skald no threads, a JavaScript callback into the app (a `fetch` that is
-// done) posts the same way.
+// destroyed (`loop`'s `on_quit`, or the widget's `on_remove`, is the place).
+// In a browser, which gives Skald no threads, a JavaScript callback into the
+// app (a `fetch` that is done) posts the same way.
 //
 //	load :: proc(app: ^App) { // on its own thread
 //		app.rows, app.err = fetch_rows()
 //		sk.post(app.ui, Msg.Loaded)
 //	}
-post :: proc(ui: ^UI, msg: $T, data := 0) where intrinsics.type_is_enum(T) {
-	post_action(ui, make_action(msg, data))
+post :: proc(ui: ^UI, msg: $T, data := 0, owner := Node{}) where intrinsics.type_is_enum(T) {
+	post_action(ui, {make_action(msg, data), owner})
 }
 
 @(private)
-post_action :: proc(ui: ^UI, action: Action) {
+post_action :: proc(ui: ^UI, posted: Posted) {
 	p := &ui.posts
 	sync.mutex_lock(&p.mutex)
 	first := len(p.queue) == 0
 	if p.queue.allocator.procedure == nil do p.queue.allocator = runtime.default_allocator()
-	append(&p.queue, action)
+	append(&p.queue, posted)
 	sync.atomic_store(&p.waiting, true)
 	sync.mutex_unlock(&p.mutex)
 	// One wake-up until the queue is taken: a burst of posts does not fill the
@@ -78,7 +86,10 @@ posts_take :: proc(ui: ^UI) {
 	if !posts_waiting(ui) do return
 	p := &ui.posts
 	sync.mutex_guard(&p.mutex)
-	for a in p.queue do append(&ui.events, Event{kind = .Action, action = a})
+	for q in p.queue {
+		if q.owner != {} && !valid(ui, q.owner) do continue
+		append(&ui.events, Event{kind = .Action, node = q.owner, action = q.action, source = .Post})
+	}
 	clear(&p.queue)
 	sync.atomic_store(&p.waiting, false)
 }

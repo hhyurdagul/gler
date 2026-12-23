@@ -833,8 +833,25 @@ been run.
   `window_wake`, a headless app by a pipe its `poll()` includes
   (`control_wake`), a commands file's `wait` by a condition variable, a
   browser page (where a JavaScript callback posts) by asking for a frame.
-  `update` turns what was posted into Action events without a node, in
-  order. The app must end its posting threads before `destroy`.
+  `update` turns what was posted into Action events, in order, about the
+  `owner` given or no node. The app must end its posting threads before
+  `destroy`.
+- **Widgets** (`widget.odin`): what a UI kit composes of the built-in
+  controls. `widget(desc, state, on_event, on_remove)` puts a pointer in the
+  node's `Node_Ext` to one block: the two procedures and a copy of the
+  state, made after the children are built, so `ref`s into it are filled in.
+  `take_batch` walks from each event's node up to the nearest widget
+  (`widget_for`) and on to the ones around it until one consumes the event
+  (`widget_dispatch`); what none does is the app's. The order of events
+  holds: a batch for the app ends where a widget's event follows, and the
+  next one starts after it. `raise` reports to the widgets around and the
+  app with the app's own enum (`make_action`). A timer or a post with an
+  `owner` is about that node, so it reaches its widget and goes when the
+  node does. A widget that removes itself in its handler is freed when that
+  returns; `destroy` frees all of them first, as `on_remove` is where their
+  threads end. An app without widgets (`UI.widgets` is 0) swaps its event
+  lists as before. There are no hooks on all events: an app-wide shortcut is
+  the app's to handle, so two kits cannot claim the same one.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
   a commands file or the control socket), draws the window if the
   frame changed, then sleeps until there is input or a command. The events

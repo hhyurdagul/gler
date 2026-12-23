@@ -160,6 +160,7 @@ Node_Ext :: struct {
 	animated:     Prop_Set, // properties its animations set in the last style pass
 	lang:         string,   // its language (set_lang), "" for its parent's
 	vars:         []Node_Var, // its own custom properties (set_var), over the sheets' (custom_properties)
+	widget:       ^Widget,    // its state and handler, when it is one (widget.odin)
 }
 
 // A custom property the app set on a node (`set_var`): the name and the
@@ -212,6 +213,7 @@ free_ext :: proc(ui: ^UI, i: u32) {
 		free_tokens(v.value, ui.allocator)
 	}
 	delete(x.vars, ui.allocator)
+	if x.widget != nil do widget_free(ui, x.widget)
 	x^ = {}
 	append(&ui.ext_free, e)
 	ui.nodes[i].ext = 0
@@ -1184,6 +1186,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	restyle_children(ui, parent)
 	mark_layout(ui, i)
 	if desc.ref != nil do desc.ref^ = handle(ui, i)
+	if desc.widget != nil do widget_attach(ui, i, desc.widget) // its state's `ref`s are filled in now
 	return i
 }
 
@@ -1304,12 +1307,13 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 // change, submit, close or a list row's fill) go with it: they would carry a
 // stale handle. Key events stay: they are keys pressed, not reports on a
 // node; so does a Pointer_Cancel: the app ends the drag it began with the
-// handle it got (`valid` tells it the node went).
+// handle it got (`valid` tells it the node went); and so does what a widget
+// raised before it removed itself.
 @(private)
 drop_node_events :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.events) - 1; k >= 0; k -= 1 {
 		ev := ui.events[k]
-		if ev.kind == .Key || ev.kind == .Pointer_Cancel || ev.node.index != i do continue
+		if ev.kind == .Key || ev.kind == .Pointer_Cancel || ev.source == .Widget || ev.node.index != i do continue
 		free_event(ui, ev)
 		ordered_remove(&ui.events, k)
 	}

@@ -49,6 +49,7 @@ Desc :: struct {
 	action:      Action,
 	children:    []Desc,
 	ref:         ^Node, // `mount`, `add` and `insert_*` store the built node's handle here
+	widget:      ^Widget_Desc, // what makes it a widget (`widget`), nil for a plain node
 }
 
 // Every constructor takes `ref`: a place for the handle of the node it
@@ -166,8 +167,9 @@ clickable :: proc(desc: Desc, on_click: $T, data := 0, disabled := false, toolti
 	return d
 }
 
-// The Action reporting enum value `v` with payload `data`.
-@(private)
+// The Action reporting enum value `v` with payload `data`: what `button` and
+// the others make of their `on_click`, and what a widget keeps of the enum
+// value it was given to `raise` it later.
 make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T) {
 	name, _ := reflect.enum_name_from_value(v)
 	return Action{type = T, value = i64(v), name = name, data = data}

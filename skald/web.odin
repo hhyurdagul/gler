@@ -994,7 +994,7 @@ web_dispatch :: proc(ui: ^UI) {
 web_app_events :: proc(ui: ^UI) {
 	for _ in 0 ..< 8 {
 		if len(ui.events) == 0 do break
-		ui.app_handle(ui, ui.app, take_batch(ui))
+		if take_batch(ui) do ui.app_handle(ui, ui.app, ui.batch[:])
 		clear_events(ui, &ui.batch)
 		update(ui)
 	}

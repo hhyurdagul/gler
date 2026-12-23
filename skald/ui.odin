@@ -93,6 +93,7 @@ UI :: struct {
 	ids:          map[string]u32,
 	root:         u32,
 	exts:         [dynamic]Node_Ext, // what only some nodes have (Node_Data.ext); 0 is the zero one, never written
+	widgets:      int,      // how many nodes are widgets (widget.odin): none, and events go straight to the app
 	ext_free:     [dynamic]u32,
 
 	sheets:       [dynamic]Sheet,
@@ -436,6 +437,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 // and `--help` end in `create`. Nothing else exits.
 destroy :: proc(ui: ^UI) {
 	context.allocator = ui.allocator
+	widgets_destroy(ui)
 	watcher_stop(ui) // it wakes the window (window_wake): gone before it is
 	when SKALD_TOOLING do stop_recording(ui)
 	perf_frames_off(ui)

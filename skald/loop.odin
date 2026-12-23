@@ -68,7 +68,8 @@ app_quit :: proc(ui: ^UI) {
 // batch does not change while the app handles it. Events raised since the
 // last batch was made, by the app's own calls meanwhile (a `focus` or
 // `open_dialog` makes `update` announce a list's rows or fire a timer) or
-// before the loop began, are the next batch, in order.
+// before the loop began, are the next batch, in order. Widgets
+// (widget.odin) take their events here: the app gets the ones they left.
 //
 //	for sk.wait(ui) {
 //		defer free_all(context.temp_allocator)
@@ -77,8 +78,15 @@ app_quit :: proc(ui: ^UI) {
 wait :: proc(ui: ^UI) -> (more: bool) {
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
 	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
-	defer if more do take_batch(ui)
-	when SKALD_TOOLING do defer if !more do finish_waiting(ui) // the app ends: no `wait` goes unanswered
+	for next_events(ui) do if take_batch(ui) do return true
+	when SKALD_TOOLING do finish_waiting(ui) // the app ends: no `wait` goes unanswered
+	return false
+}
+
+// The turns of `wait` until `ui.events` has something to handle; false when
+// the app should exit.
+@(private)
+next_events :: proc(ui: ^UI) -> bool {
 	for {
 		// Commands, replies, snapshots and hit tests allocate on the temp
 		// allocator, and a turn that ends without events for the app (a
@@ -208,13 +216,15 @@ poll :: proc(ui: ^UI) -> []Event {
 
 // Makes the events raised so far the batch the app handles. Producers keep
 // appending to `ui.events` (now empty): the batch stays as it is until the
-// next `wait`, so the slice the app iterates never moves or changes.
+// next `wait`, so the slice the app iterates never moves or changes. False
+// when widgets took them all.
 @(private)
-take_batch :: proc(ui: ^UI) -> []Event {
+take_batch :: proc(ui: ^UI) -> bool {
 	ui.altgr = false // the app has its Key events now
 	clear_events(ui, &ui.batch)
+	if ui.widgets > 0 do return widgets_take_batch(ui)
 	ui.batch, ui.events = ui.events, ui.batch
-	return ui.batch[:]
+	return true
 }
 
 // Makes the next `wait` return false.

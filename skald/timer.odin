@@ -4,14 +4,15 @@ import "base:intrinsics"
 
 // Timers on the UI clock (clock.odin): each firing is an Action event
 // carrying the timer's enum value, its integer `data` (`ev.action.data`, as
-// a button's) and its `Timer` (`ev.timer`), with no node
-// (`ev.node` is the zero Node), handed to the app like a button's. `update` fires the ones that
-// are due, so `wait` wakes for them, the browser's frame loop fires them,
-// and on a paused clock (no window: run FILE, tests) they fire only when the
-// clock is stepped (`clock step MS`, `step_clock`), keeping runs
-// deterministic. A timer fires at most once per `update`: after a long step
-// or a late wake-up it delivers one event, never a burst of missed ones, and
-// a repeating timer then counts its next interval from now.
+// a button's) and its `Timer` (`ev.timer`), about its `owner` when it was
+// given one (else `ev.node` is the zero Node), handed to the app like a
+// button's. `update` fires the ones that are due, so `wait` wakes for them,
+// the browser's frame loop fires them, and on a paused clock (no window: run
+// FILE, tests) they fire only when the clock is stepped (`clock step MS`,
+// `step_clock`), keeping runs deterministic. A timer fires at most once per
+// `update`: after a long step or a late wake-up it delivers one event, never
+// a burst of missed ones, and a repeating timer then counts its next
+// interval from now.
 
 // A timer started with `every` or `after`; 0 = none.
 Timer :: distinct u32
@@ -22,29 +23,32 @@ Running_Timer :: struct {
 	due:      i64, // clock ms of the next firing
 	interval: i64, // 0: fires once
 	action:   Action,
+	owner:    Node, // {} = none
 }
 
 // Reports `on_tick` every `interval_ms` ms of UI clock time (> 0), until
 // `stop_timer`, with `data` as `ev.action.data` (which of several things
-// the timer is for: one enum value serves them all).
-every :: proc(ui: ^UI, interval_ms: int, on_tick: $T, data := 0, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
+// the timer is for: one enum value serves them all). With an `owner` its
+// events are about that node (a widget gets its own timers so) and it stops
+// when the node is removed.
+every :: proc(ui: ^UI, interval_ms: int, on_tick: $T, data := 0, owner := Node{}, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
 	assert(interval_ms > 0, "skald: every needs an interval above 0 ms", loc)
-	return start_timer(ui, i64(interval_ms), i64(interval_ms), make_action(on_tick, data))
+	return start_timer(ui, i64(interval_ms), i64(interval_ms), make_action(on_tick, data), owner)
 }
 
 // Reports `on_fire` once, `delay_ms` ms of UI clock time from now (0: at
-// the next `update`), with `data` as `ev.action.data`. `stop_timer` cancels
-// it.
-after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, data := 0, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
+// the next `update`), with `data` as `ev.action.data` and `owner` as for
+// `every`. `stop_timer` cancels it.
+after :: proc(ui: ^UI, delay_ms: int, on_fire: $T, data := 0, owner := Node{}, loc := #caller_location) -> Timer where intrinsics.type_is_enum(T) {
 	assert(delay_ms >= 0, "skald: after needs a delay of 0 ms or more", loc)
-	return start_timer(ui, i64(delay_ms), 0, make_action(on_fire, data))
+	return start_timer(ui, i64(delay_ms), 0, make_action(on_fire, data), owner)
 }
 
 // Whether timer `t` will fire again: started and not stopped, and for an
 // `after` not fired yet. False for 0.
 timer_active :: proc(ui: ^UI, t: Timer) -> bool {
 	if t == 0 do return false
-	for r in ui.timers do if r.id == t do return true
+	for r in ui.timers do if r.id == t do return r.owner == {} || valid(ui, r.owner)
 	return false
 }
 
@@ -91,10 +95,10 @@ saturating_add :: proc(a, b: i64) -> i64 {
 }
 
 @(private)
-start_timer :: proc(ui: ^UI, delay, interval: i64, action: Action) -> Timer {
+start_timer :: proc(ui: ^UI, delay, interval: i64, action: Action, owner: Node) -> Timer {
 	if ui.timers == nil do ui.timers = make([dynamic]Running_Timer, ui.allocator)
 	ui.last_timer += 1
-	append(&ui.timers, Running_Timer{id = ui.last_timer, due = saturating_add(clock_ms(ui), delay), interval = interval, action = action})
+	append(&ui.timers, Running_Timer{id = ui.last_timer, due = saturating_add(clock_ms(ui), delay), interval = interval, action = action, owner = owner})
 	return ui.last_timer
 }
 
@@ -111,7 +115,11 @@ timers_tick :: proc(ui: ^UI) {
 			k += 1
 			continue
 		}
-		append(&ui.events, Event{kind = .Action, action = r.action, timer = r.id})
+		if r.owner != {} && !valid(ui, r.owner) {
+			ordered_remove(&ui.timers, k)
+			continue
+		}
+		append(&ui.events, Event{kind = .Action, node = r.owner, action = r.action, timer = r.id})
 		if r.interval == 0 {
 			ordered_remove(&ui.timers, k)
 			continue
@@ -122,12 +130,12 @@ timers_tick :: proc(ui: ^UI) {
 	}
 }
 
-// Whether `events` are all timer firings and posts (Action events without a
-// node): `wait` holds such a batch back for a turn of the loop when the
-// batch before it was made the same way.
+// Whether `events` are all timer firings and posts: `wait` holds such a
+// batch back for a turn of the loop when the batch before it was made the
+// same way.
 @(private)
 background_events_only :: proc(events: []Event) -> bool {
-	for ev in events do if ev.kind != .Action || ev.node != {} do return false
+	for ev in events do if ev.timer == 0 && ev.source != .Post do return false
 	return true
 }
 
