@@ -54,8 +54,8 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 
 | | |
 |---|---|
-| App binary | 7.3 MB (the music player 8.1 MB): wgpu, the text shaper and the fonts are inside; SDL3 and the Vulkan loader are the shared libraries it loads |
-| Web example | 3.0 MB of wasm, 0.87 MB with brotli |
+| App binary | 7.4 MB (the music player 8.0 MB): wgpu, the text shaper and the fonts are inside; SDL3 and the Vulkan loader are the shared libraries it loads |
+| Web example | 3.5 MB of wasm, 1.04 MB with brotli |
 | Start | about 70 ms from `main` to the first frame on screen |
 | Memory | about 40 MB resident with the window open |
 | Idle | no wakeups |
@@ -71,6 +71,16 @@ at 1.8 px per CSS px, as `make bench` reports them; the GPU driver's submit
 comes on top. `perf` in a running app shows all of them live
 ([docs/DRIVING.md](docs/DRIVING.md)).
 
+Two build flags leave out what an app may not need (sizes of `counter`):
+
+| Flag | Leaves out | Native | Web, brotli |
+|---|---|---|---|
+| `-define:SKALD_BOLD_FONTS=false` | the bundled semibold and bold: bold text draws in Inter Regular unless the app adds a face for it | -0.6 MB | -0.14 MB |
+| `-define:SKALD_TOOLING=false` | everything that drives the app from outside ([docs/DRIVING.md](docs/DRIVING.md), "Building without tooling") | -0.5 MB | |
+
+With both, `counter` is 6.3 MB. The image and font formats beyond PNG and
+TrueType/OpenType cost nothing until imported (`skald/formats/`).
+
 ## Make targets
 
 | Target | What it does |
@@ -79,7 +89,7 @@ comes on top. `perf` in a running app shows all of them live
 | `make test` | Run `tests/` (leaks fail; hot reload compiled in). `SKALD_REQUIRE_GPU=1 make test` fails instead of skipping the GPU parity tests when no adapter is found |
 | `make fuzz` | Random stylesheets and command files against a UI holding every widget |
 | `make counter`, `todo`, `widgets`, `music` | Debug builds of the examples in `build/` |
-| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (7.3–8.1 MB each), in `build/release/` |
+| `make release` | The examples with `-o:speed`, no stylesheet hot reload, stripped (7.4–8.0 MB each), in `build/release/`. They run on glibc 2.36 (2022) or newer; `make release RELR=0` builds for older ones, 0.5 MB larger |
 | `make smoke` | Each example's `smoke.txt` without a window; PNGs and layout JSON in `screenshots/` |
 | `make bench` | A report, not a gate: optimized builds of the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`) run their bench files without a window, and each prints a table of scenarios with the average µs of each update and frame stage, and the counters (`perf`, docs/DRIVING.md). Times vary from run to run; the counters do not |
 | `make budget` | The gate: release and web sizes, the three benches' counters and peak memory against `tools/budgets.json`; `make budget-update` rewrites the budgets from a measurement |

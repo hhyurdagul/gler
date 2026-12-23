@@ -60,7 +60,7 @@ the same patched header. It builds stb_truetype again too, native and
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
-(`make release`) is about 7.3 MB. macOS uses the prebuilt release.
+(`make release`) is about 7.4 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
@@ -93,8 +93,7 @@ The flake only provides these; any machine with them works:
   build fails with a "Could not find the compiled WGPU Native library" panic
   when it is missing. This prebuilt library has every backend and shader
   language, no cross-crate optimization and the 128 MiB memory blocks: apps
-  link the same but come out about 4.5 MB larger (a release `counter` about
-  11.8 MB instead of 7.3 MB).
+  link the same but come out about 4.5 MB larger.
 - Odin's other vendored C libraries (`stb`, `kb_text_shape`, `miniaudio`) built
   for your platform: on Linux run `vendor/stb/src/build_stb.sh`,
   `vendor/kb_text_shape/src/build_unix.sh` and
@@ -119,7 +118,7 @@ stylesheet hot reload (`build/release/`).
 | `make test` | Run `tests/`; a leak or bad free fails the test, and hot reload is compiled in so its test runs. The GPU parity tests log a warning and skip without an adapter; `SKALD_REQUIRE_GPU=1 make test` fails instead (set it wherever a GPU should exist) |
 | `make fuzz` | Random stylesheets and commands files against a UI holding every widget, and mutated font, image and SVG files (the SVG fixtures of `tests/data/svg`), 22 workers for `FUZZ_SECONDS` (30) each, `FUZZ_SEED` to vary; the font workers mutate Inter, or the fonts `FUZZ_FONTS` lists (`FUZZ_FONTS=a.otf:b.ttc:c.ttf`: CFF, CFF2, gvar and CBDT fonts reach parsers Inter does not); the `ci` shell sets it to Inter, a CFF font (Source Code Pro), CFF2 and gvar variable fonts (Source Sans 3 VF, OpenType and TrueType) and a CBDT emoji font (Noto Color Emoji), all from nixpkgs; a crash leaves its input in `build/fuzz/` (`FUZZ_DIR` to change it; it outlives the dev shell, whose `TMPDIR` goes with it), replay it with `make fuzz-repro FUZZ_REPRO=FILE`; `make fuzz-asan` runs them under AddressSanitizer |
 | `make counter`, `make todo`, `make widgets`, `make music` | Build `build/counter`, `build/todo`, `build/widgets`, `build/music` (run without options: they open their window; `music` also plays its synthesized tracks through miniaudio, and in a browser through Web Audio) |
-| `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections dropped and symbols and debug info stripped, in `build/release/` |
+| `make release` | The four examples with `-o:speed`, no `-debug` and no stylesheet hot reload, linked with unused sections and unwinding tables (`tools/release.ld`) dropped, relocations packed (glibc 2.36 or newer to run; `RELR=0` for older) and symbols and debug info stripped, in `build/release/`|
 | `make smoke` | Run each example's `smoke.txt` without a window; PNG + layout JSON in `screenshots/<example>/` |
 | `make bench` | A report, not a gate: builds the music example, a large tree (`tools/scale`, about 10,000 nodes) and a long document (`tools/doc`, 1,500 blocks) like `release` into `build/bench/`, runs their bench files without a window (each changed frame drawn on the CPU side as a 1.8x window would, `perf frames on`) and prints a table each through `tools/bench.py`: per scenario the updates, cascades, frames drawn, partial frames, px drawn per frame and the average µs per call of each stage, then the peak memory and startup times (for `tools/bench.py` directly: `--runs N` takes each time's minimum over N runs and prints their spread, `--json OUT` writes the result, `--compare BASE` puts the change from another app, run alternately, or from a `--json` file beside every time and fails when a counter grew). Times vary from run to run, counters do not; fails when a command fails |
 | `make budget` | The gate: runs `tools/budget_test.py`, builds `release`, `web` and the bench apps side by side (`-j`), then `tools/budget.py` checks them against `tools/budgets.json`: release and wasm sizes (raw, gzip, brotli), each bench scenario's counters and gauges (exact; px per frame, partial and skipped frames are reported, not gated), each bench's peak memory and scale; a scenario or counter measured without a budget, or budgeted and no longer measured, fails too. Fails past a budget, reports room to tighten; `python3 tools/budget.py --times` adds stage and startup times (machine-dependent) |

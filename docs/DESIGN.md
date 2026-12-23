@@ -2314,11 +2314,19 @@ size. Outlines are border-only rects painted after the node's children.
   libglvnd's `libEGL` in their runpath with SDL3 and the Vulkan loader, so
   the fallback starts on NixOS too.
 - Size: `make release` links with unused sections dropped and strips
-  symbols and debug info. A release app is about 7.3 MB (`music` 8.1 MB):
-  wgpu-native with Rust's runtime about 2 MB of code, Skald's own about
-  1.4 MB, Odin's core library about 0.5 MB, the three embedded Inter
+  symbols, debug info and the stack unwinding tables (`tools/release.ld`:
+  0.3 MB nothing reads, as Odin has no exceptions and wgpu-native aborts on
+  a panic), and packs the relative relocations (0.5 MB; glibc 2.36 or newer
+  to run, `RELR=0` for older). A release app is about 7.4 MB (`music`
+  8.0 MB): wgpu-native with Rust's runtime about 2 MB of code, Skald's own
+  about 2.2 MB, Odin's core library about 0.5 MB, the three embedded Inter
   weights about 0.9 MB, kb_text_shape about 0.55 MB (its Unicode tables
-  included). Sorting in the core goes through one small stable merge sort
+  included). Of Skald's own the tooling is about 0.2 MB (0.5 MB with what
+  only it uses; `SKALD_TOOLING=false`), AT-SPI 92 KB, grid 76 KB,
+  transitions and animations 68 KB, COLR, gvar and CFF2 fonts 64 KB,
+  filters 38 KB, container queries 20 KB, vertical writing 17 KB: a flag
+  for one of those would save under 1% each, so there are none. The two
+  heavier Inter weights are 0.6 MB (`SKALD_BOLD_FONTS=false`). Sorting in the core goes through one small stable merge sort
   (`sort.odin`) shared by every element type, not a sort compiled per type.
 - GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
   integrated; `High_Performance` = discrete), overridable with `--gpu
@@ -2387,8 +2395,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
 - Size: `make web` links with `-o:size`, then `wasm-opt -Oz --converge`
   (binaryen, its passes repeated until the module stops shrinking) shrinks
   each module and strips its names, producers and target-features sections
-  (it reads the features before dropping them). An example is about 3.0 MB
-  raw, 1.20 MB gzip, 0.87 MB brotli; the three embedded Inter weights are
+  (it reads the features before dropping them). An example is about 3.5 MB
+  raw, 1.42 MB gzip, 1.04 MB brotli; the three embedded Inter weights are
   about 0.9 MB of that raw (their TrueType hinting removed, as stb_truetype
   never runs it).
 - Input: pointer events (mouse, pen, touch) on the canvas, keys and pastes
@@ -2855,13 +2863,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
-Known simplifications: layout recomputes the whole tree when it runs, and a
-scroll shifts every box of the container that scrolled and computes its ink
-again (`rescroll`): about 0.5 µs a node for a layout and 0.08 µs for a
-scroll, most of it the ink (on a scratch tree of 10,000 nodes, an
-optimized build: a text change 4 to 5 ms, a wheel step 0.8 ms; a hover
-0.35 ms and a frame of one running animation 0.17 ms, which walk only what
-is not culled). Unicode line breaking
+Known simplifications: a scroll shifts every box of the container that
+scrolled and computes its ink again (`rescroll`), and a layout, though it
+measures and arranges only what changed ("Invalidation" above), still walks
+the whole tree for the scroll pass. Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling

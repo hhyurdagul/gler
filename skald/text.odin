@@ -14,10 +14,19 @@ import kbts "vendor:kb_text_shape"
 // --legacy-kern`; outlines, metrics and layout tables are unchanged.
 @(private)
 inter_regular := #load("../assets/fonts/Inter-Regular.ttf")
-@(private)
-inter_semibold := #load("../assets/fonts/Inter-SemiBold.ttf")
-@(private)
-inter_bold := #load("../assets/fonts/Inter-Bold.ttf")
+
+// Compile the bundled semibold and bold in (default) or out:
+// -define:SKALD_BOLD_FONTS=false makes an app 0.6 MB smaller. Bold text then
+// draws in Inter Regular unless the app brings a face for it (`add_font`):
+// for apps with fonts of their own, or that use one weight.
+SKALD_BOLD_FONTS :: #config(SKALD_BOLD_FONTS, true)
+
+when SKALD_BOLD_FONTS {
+	@(private)
+	inter_semibold := #load("../assets/fonts/Inter-SemiBold.ttf")
+	@(private)
+	inter_bold := #load("../assets/fonts/Inter-Bold.ttf")
+}
 
 @(private)
 Face_Kind :: enum u8 {
@@ -427,14 +436,15 @@ fonts_init :: proc(ui: ^UI) {
 	f.variation_lists = make([dynamic]Variation_List, ui.allocator)
 	append(&f.variation_lists, Variation_List{})
 	f.instances = make(map[Instance_Key]i32, ui.allocator)
-	ok := true
-	for face in ([3]struct {
-		data:   []byte,
-		weight: u16,
-	}{{inter_regular, 400}, {inter_semibold, 600}, {inter_bold, 700}}) {
-		ok &&= add_face(ui, "Inter", face.data, {weights = {face.weight, face.weight}, stretches = {100, 100}}, false, lazy_shaper = true) == ""
+	add_inter :: proc(ui: ^UI, data: []byte, weight: u16) {
+		err := add_face(ui, "Inter", data, {weights = {weight, weight}, stretches = {100, 100}}, false, lazy_shaper = true)
+		assert(err == "", "skald: bundled fonts failed to load")
 	}
-	assert(ok, "skald: bundled fonts failed to load")
+	add_inter(ui, inter_regular, 400)
+	when SKALD_BOLD_FONTS {
+		add_inter(ui, inter_semibold, 600)
+		add_inter(ui, inter_bold, 700)
+	}
 }
 
 @(private)

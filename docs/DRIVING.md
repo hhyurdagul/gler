@@ -236,10 +236,8 @@ What it removes (the code is not in the binary, not just switched off):
 
 What stays is the API an app calls itself: `snapshot_text`, `take_snapshot`,
 `diff_snapshots`, `explain`, `explain_json`, `check_usability` and `Config`'s other fields.
-`wait` without a window returns false at once (nothing can ever happen). Measured with a release `counter` (`-o:speed`, no hot reload,
-`--gc-sections --strip-all`): 7,436,752 B with tooling, 7,035,320 B without
-(401,432 B, 5.4%); the web `counter` goes from 3,056,636 to 2,935,656 B (raw,
-`make web`). Start-up and frame times are the same either way: tooling
+`wait` without a window returns false at once (nothing can ever happen). A release `counter` is about 0.5 MB
+(7%) smaller for it. Start-up and frame times are the same either way: tooling
 does no work while nothing drives the app.
 
 `make check` type-checks the core and `examples/counter` with the flag off,

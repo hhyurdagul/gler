@@ -12,11 +12,15 @@ RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # Release apps: the linker drops sections nothing references and strips
 # symbols and debug info (an assertion still prints its message and place).
 # Apple's linker says it as -dead_strip, -S (no debug info) and -x (no local
-# symbols); GNU ld and lld as --gc-sections and --strip-all.
+# symbols); GNU ld and lld as --gc-sections and --strip-all. There they also
+# lose the unwinding tables (tools/release.ld, 0.3 MB) and pack the addresses
+# the loader fixes up at start (0.5 MB), which takes glibc 2.36 or newer to
+# run: `make release RELR=0` for apps that go to older systems.
+RELR ?= 1
 ifeq ($(shell uname -s),Darwin)
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)-dead_strip -Wl$(comma)-S -Wl$(comma)-x $(RPATH_LD)"
 else
-RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all $(RPATH_LD)"
+RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
 endif
 
 .PHONY: all check check-darwin test fuzz fuzz-asan fuzz-repro counter todo widgets music release smoke bench bench-app budget budget-update web web-files web-smoke clean
@@ -34,6 +38,7 @@ check: check-darwin
 	for f in $(notdir $(wildcard skald/formats/*)); do for t in "" -target:js_wasm32 -target:windows_amd64; do $(ODIN) check skald/formats/$$f -no-entry-point $(VET) $$t || exit 1; done; done
 	$(ODIN) check examples/counter $(VET)
 	$(ODIN) check examples/counter $(VET) -define:SKALD_TOOLING=false
+	$(ODIN) check skald -no-entry-point $(VET) -define:SKALD_BOLD_FONTS=false
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32 -define:SKALD_TOOLING=false
 	$(ODIN) check examples/todo $(VET)
 	$(ODIN) check examples/widgets $(VET)
