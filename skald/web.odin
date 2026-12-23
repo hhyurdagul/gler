@@ -447,9 +447,11 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	return false
 }
 
-// Nothing waits in a browser: the page calls back.
+// Nothing waits in a browser: the page calls back, on the frame this asks for.
 @(private)
-window_wake :: proc "contextless" (data: rawptr) {}
+window_wake :: proc "contextless" (data: rawptr) {
+	skald_wake()
+}
 
 // The browser frames the page: the title bar's buttons (which the web does
 // not build) have nothing to do.
@@ -924,7 +926,7 @@ web_next_ms :: proc(ui: ^UI) -> i64 {
 	// A quit (the `quit` command, request_quit) is carried out by the next
 	// frame (skald_frame): it comes at once, not with whatever wakes the
 	// page next.
-	if ui.quit || len(ui.events) > 0 || len(ui.pending) > 0 || run_ready(ui) do return 0
+	if ui.quit || len(ui.events) > 0 || posts_waiting(ui) || len(ui.pending) > 0 || run_ready(ui) do return 0
 	drawing := w.open && (w.backend == .Cpu || w.gpu.ready)
 	if drawing && (w.presented_frame != ui.frame || w.needs_redraw) do return 0 // (a present that failed)
 	next := caret_next_blink(ui)
@@ -979,6 +981,7 @@ web_dispatch :: proc(ui: ^UI) {
 		web_app_events(ui)
 		when SKALD_TOOLING {
 			if finish_pending(ui) do continue
+			finish_waiting(ui) // a commands file's
 		}
 		break
 	}

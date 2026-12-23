@@ -287,6 +287,7 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `check [--target PX] [--contrast RATIO] [SEL]` | `frame`, `issues` | Usability problems in the window (or SEL's subtrees); fails listing them, so a command file stops (see Usability checks). The failure reply has `error` (the text, one problem per line) and `issues`: one object per problem with `rule` (the name in the table below), `node` (its tree line), `selector` (its key, which `click` and `expect` take), `message` and `rect` (`[x, y, w, h]`); success replies `"issues":[]` |
 | `screenshot NAME [SEL] [--labels]` | `frame`, `size`, `png`, `layout` | Writes `NAME.png` (window, or SEL's box) and `NAME.json` (as `dump`) under the out dir (default `screenshots/`; under `run` it is `screenshots/<FILE stem>`, or `screenshots/stdin` for piped commands); an absolute NAME is used as is. `--labels` outlines every visible button and input and tags it with its key (`#id` or path), the selector that reaches it; disabled ones in grey |
 | `expect [FLAGS] SEL [TEXT]` | `frame`, `node` (`count` with `--count`) | Fails unless SEL matches and (with TEXT) its first match shows exactly TEXT (a password field shows a `•` per character; an editable paragraph its spans' text). Flags, before SEL: `--not` (the opposite: fails when everything given holds; no match at all passes), `--count N` (SEL matches exactly N nodes, N may be 0; takes no TEXT or `--state`), `--state STATE` (the first match has the state: `focus` (or `focused`), `hover`, `active`, `checked`, `disabled`, `open`, `hidden`, `clipped`, `read-only`, `broken`, `animating`: the names `tree` and diffs use). Failures say what was found: `'.item' matches 3 nodes, expected 2`, `#save is not focus (states: hover)`, `#in shows "a", expected "b"`, `expected not: #off is disabled` |
+| `wait [--timeout SECONDS] [FLAGS] SEL [TEXT]` | `frame`, `result`, `diff`, `node` (`count` with `--count`) | Replies once what `expect` with the same arguments checks holds: `met`, with what changed since the command came. For what the app finishes later on its own (a thread that reports with `sk.post`, a timer). Fails after SECONDS of real time (default 5, at most 3600) saying what was found instead, with the `diff` so far; an invalid selector fails at once. See Waiting |
 | `css` | `sheets` | Stylesheet names and error counts |
 | `css NAME PATH` | `frame`, `errors` | Adds or replaces stylesheet NAME from a file (a regular file of at most 16 MiB); replies with its errors |
 | `css NAME` | `frame` | Removes stylesheet NAME |
@@ -512,6 +513,39 @@ when late. Without a window the clock is paused, so timers fire only when
 a commands file or `ctl` steps it: `clock step 1000` fires what came due,
 and the app handles those events before the next command runs, so the
 next `expect` or `tree` sees what it did.
+
+### Waiting
+
+An input command's reply comes after the app handled its events, so
+`expect` right after it is enough for whatever the app does at once. What
+it finishes later (a download, a file scan) needs `wait`:
+
+```text
+$ ./build/app ctl click '#load'
+$ ./build/app ctl wait '#status' 'Loaded'
+met (frame 9)
+  #status text "Loading…" → "Loaded"
+$ ./build/app ctl wait --timeout 60 --not .spinner
+```
+
+Its time is real time, whatever the UI clock does. A paused clock (no
+window) fires no timers and moves no transitions while a `wait` runs: step
+it with `clock step`, or let it run with `clock run` first. A `wait` holds
+back only the later commands of its own client or file; other clients' run
+meanwhile, so one can do what another waits for. When the app quits first,
+the `wait` fails. `ctl` adds the command's SECONDS to its own `--timeout`.
+In a browser `skald.run("wait ...")` fails unless the condition holds
+already, as the page cannot go on before the call returns: ask again with
+`expect` from a timer.
+
+### Background work
+
+Only the main thread may touch the UI. Another thread reports what it did
+with `sk.post(ui, msg)` or `sk.post(ui, msg, data)`: an Action event with
+no node, handed to the app like a button's (`sk.action(ev, Msg)`,
+`ev.action.data`), waking it if it sleeps. One thread's posts arrive in the
+order it made them. End such threads before the UI goes (`sk.loop`'s
+`on_quit`).
 
 ### Tooltips
 

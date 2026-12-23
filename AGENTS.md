@@ -182,7 +182,7 @@ the music example's scenarios.
     roles, states, introspection data);
   - commands: `commands.odin` (`execute`), `command_args.odin` (words,
     numbers, selectors, paths), `command_reply.odin` (pending replies,
-    JSON); the control socket in `control_posix.odin` (listening, clients),
+    JSON), `expect.odin` (`expect`, `wait`); the control socket in `control_posix.odin` (listening, clients),
     `control_path_posix.odin` (socket directory, discovery, locks, peer
     checks) and `control_socket_posix.odin` (socket helpers, `ctl`'s
     connection).
@@ -219,6 +219,8 @@ the music example's scenarios.
   style, and the other piecewise-kept state (ink) against computing it whole.
 - Per-frame scratch memory uses `context.temp_allocator`; long-lived data
   uses `ui.allocator`.
+- Only the main thread touches the UI; other threads report with `sk.post`
+  (`skald/post.odin`).
 - New CSS properties: a longhand is a `Prop` value with its row in
   `PROP_INFO` (`skald/prop.odin`): name, effect (what a change makes Skald
   redo: `.Layout`, `.Ink` or `.Paint`), flags (`.Inherited`, `.Animated`,

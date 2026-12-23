@@ -738,10 +738,11 @@ window_clipboard_set :: proc(text: string) {
 	_ = SDL.SetClipboardText(strings.clone_to_cstring(text, context.temp_allocator))
 }
 
-// Wakes `window_wait` from another thread (the window's watcher, which waits
-// on the control socket and the accessibility bus; `data` is the UI). The
-// event can fail to queue (SDL's queue is full): the watcher asks again until
-// the main thread answers (`watcher_answer`).
+// Wakes `window_wait` from another thread (one that called `post`, or the
+// window's watcher, which waits on the control socket and the accessibility
+// bus; `data` is the UI). The event can fail to queue (SDL's queue is full):
+// the watcher asks again until the main thread answers (`watcher_answer`),
+// and what was posted is taken on the turns that empty the queue.
 @(private)
 window_wake :: proc "contextless" (data: rawptr) {
 	ui := (^UI)(data)

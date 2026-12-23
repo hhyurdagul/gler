@@ -97,7 +97,7 @@ find_match :: proc(ui: ^UI, selector: string) -> (node: Node, found: bool, err: 
 	if selector == "" do return {}, false, "missing selector"
 	if is_key_path(selector) {
 		i, kerr := resolve_key(ui, selector)
-		if kerr != "" do return {}, false, kerr
+		if kerr != "" || i == 0 do return {}, false, kerr
 		return handle(ui, i), true, ""
 	}
 	nodes, serr := select(ui, selector, 1, context.temp_allocator)
@@ -116,14 +116,13 @@ first_match :: proc(ui: ^UI, selector: string) -> (Node, string) {
 	return node, ""
 }
 
-// How many nodes SEL matches (a key names one, or none when it resolves to
-// nothing).
+// How many nodes SEL matches (a key names one, or none).
 @(private)
 count_matches :: proc(ui: ^UI, selector: string) -> (int, string) {
 	if selector == "" do return 0, "missing selector"
 	if is_key_path(selector) {
-		_, err := resolve_key(ui, selector)
-		return 0 if err != "" else 1, ""
+		i, err := resolve_key(ui, selector)
+		return 0 if i == 0 else 1, err
 	}
 	nodes, err := select(ui, selector, 0, context.temp_allocator)
 	return len(nodes), err

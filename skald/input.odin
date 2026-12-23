@@ -5,7 +5,7 @@ import "core:fmt"
 import raster "raster"
 
 Event_Kind :: enum u8 {
-	Action, // a button with an action was clicked (or pressed with Enter/Space)
+	Action, // a button with an action was clicked (or pressed with Enter/Space), a timer fired (`every`, `after`), a thread reported (`post`)
 	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
 	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
 	Submit, // Enter in an input

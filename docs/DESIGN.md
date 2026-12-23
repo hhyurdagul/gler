@@ -89,7 +89,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: an error is retried later) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
 | `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); the thread that wakes it is stopped first (the core stops the window's watcher before) |
 | `window_wait(ui, timeout_ms) -> bool` | `wait` | waits for input or a wake-up, at most `timeout_ms` (-1: no limit; 0: only what is pending; else what `window_wait_ms` computed: caret blink, timers, animation, a frame to retry), hands every pending event to the core, true when `ui.events` has some |
-| `window_wake(data) "contextless"` | the window's watcher thread (it waits on the control socket and the AT-SPI connection), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (the watcher asks again); the only procedure callable off the main thread |
+| `window_wake(data) "contextless"` | `post` from any thread, and the window's watcher thread (it waits on the control socket and the AT-SPI connection), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (the watcher asks again); the only procedure callable off the main thread |
 | `window_host_loop(ui)` | `loop` (hosted platforms) | takes the UI: from now on the host calls back |
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
@@ -826,6 +826,15 @@ been run.
   command's `update` fires them, so `run_step`/`control_process` see events
   and hand them to the app before the next command; the web frame loop and
   `skald_run` dispatch them likewise.
+- **Posts** (`post.odin`): `post(ui, msg, data)` is the one procedure any
+  thread may call. It appends an Action to a queue under a mutex (the queue
+  is on the default allocator, as `ui.allocator` need not be thread-safe)
+  and wakes the main thread when the queue was empty: a window by
+  `window_wake`, a headless app by a pipe its `poll()` includes
+  (`control_wake`), a commands file's `wait` by a condition variable, a
+  browser page (where a JavaScript callback posts) by asking for a frame.
+  `update` turns what was posted into Action events without a node, in
+  order. The app must end its posting threads before `destroy`.
 - **Loop**: the app owns it. `wait` updates dirty stages, runs commands (from
   a commands file or the control socket), draws the window if the
   frame changed, then sleeps until there is input or a command. The events
@@ -835,8 +844,9 @@ been run.
   them. What the app's own calls raise meanwhile (`focus`, `open_dialog`,
   `click` and the like run `update`, which announces a list's rows and fires
   due timers) is not in that batch and not lost: it is the next one, and
-  `wait` hands it over before it answers any command. Timer events are the
-  exception: a timer repeats by itself, so when a batch of only timer events
+  `wait` hands it over before it answers any command. Timer events and
+  posts are the exception: a timer repeats by itself and a thread may post
+  without end, so when a batch of only those
   follows a batch `wait` returned straight from `update`, `wait` first gives
   commands, the socket, input (one non-blocking poll) and the frame their
   turn, so a handler slower than its timer cannot starve them or the
@@ -906,7 +916,7 @@ been run.
   (the UI holds them, as selection, focus, the open dropdown and the
   tooltip, by handle): the release acts on nothing, not on a node that took
   the index.
-- **Events** (`poll`): `Action` (a button, a clickable box, a timer), `Key`
+- **Events** (`poll`): `Action` (a button, a clickable box, a timer, a post), `Key`
   (a key nothing in the UI used: shortcuts; `is_key(ev, .S, {PRIMARY_MOD})`),
   `Change` (the user changed an input's value), `Submit` (Enter in an
   input), `Close` (the user closed a dialog with Escape, or a popover or
@@ -928,7 +938,7 @@ been run.
   (`read_dropped` reads it), in a browser its name and contents (up to
   `MAX_DROP_BYTES`, read by `skald.js` before the drop reaches the
   module). Events carry the node
-  (none for timers); the app reads values with `get_text`. Removing a node
+  (none for timers and posts); the app reads values with `get_text`. Removing a node
   drops the events about it the app was not handed yet (not `Key` or
   `Pointer_Cancel` events).
 - **Pointer tracking** (`set_track_pointer(ui, node, true)`, a bit in
@@ -2739,7 +2749,9 @@ default (like Tern), so an agent can drive an app it did not start:
 The same binary is the client (`APP ctl COMMAND`) and finds the running
 instance itself. Off with `--no-control`, `Config.no_control` or
 `-define:SKALD_CONTROL=false` (`--headless` refuses `--no-control`: nothing
-could drive it). `-define:SKALD_TOOLING=false` removes all of it (socket, `ctl`,
+could drive it). A `wait` that does not hold yet (`Waiting`, expect.odin) is
+checked again each turn of the loop and holds back only its own client's
+commands; its deadline is one of `next_tick_ms`. `-define:SKALD_TOOLING=false` removes all of it (socket, `ctl`,
 `run`, commands, recording, the web bridge) from the binary, for apps that must
 not be drivable (`docs/DRIVING.md`, "Building without tooling"). And `run`: a batch from a file or a pipe (`APP run [FILE]`,
 `Config.commands`), replies on stdout, exit status for CI. No MCP server, no

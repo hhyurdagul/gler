@@ -61,6 +61,10 @@ COMMANDS_HELP :: `commands (SEL is a CSS selector; quote it when it has spaces):
                            --not (fail when it holds instead), --count N (SEL matches exactly
                            N nodes; no TEXT), --state STATE (the first match is focused, checked,
                            disabled, open, hover, active, hidden, clipped, read-only, ...)
+  wait [--timeout SECONDS] [FLAGS] SEL [TEXT]
+                           reply once what expect would check holds (work the app does in the
+                           background, say), with what changed meanwhile; fails after
+                           SECONDS (5) of real time. FLAGS as for expect
   record FILE              record input (window and commands) as a commands file
   record stop              stop recording; record alone tells whether it is on
   clock                    the UI clock (ms) and whether it is paused
@@ -635,82 +639,23 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		ui.run.screenshots += 1
 
 	case "expect":
-		usage :: "usage: expect [--not] [--count N] [--state STATE] SEL [TEXT]"
-		negate, count := false, -1
-		want_state: Maybe(Snap_State)
-		rest_args := args
-		flags: for len(rest_args) > 0 && strings.has_prefix(rest_args[0], "--") {
-			switch rest_args[0] {
-			case "--not":
-				negate, rest_args = true, rest_args[1:]
-			case "--count":
-				n: int
-				ok: bool
-				if len(rest_args) >= 2 do n, ok = strconv.parse_int(rest_args[1])
-				if len(rest_args) < 2 || !ok || n < 0 do return failed("--count takes a number of nodes, 0 or more; %s", usage), false
-				count, rest_args = n, rest_args[2:]
-			case "--state":
-				if len(rest_args) < 2 do return failed(usage), false
-				s, ok := parse_state(rest_args[1])
-				if !ok do return failed("unknown state '%s' (%s; also focused, hovered)", rest_args[1], states_text(~Snap_States{})), false
-				want_state, rest_args = s, rest_args[2:]
-			case:
-				return failed("unknown flag '%s'; %s", rest_args[0], usage), false
-			}
-		}
-		if len(rest_args) < 1 || len(rest_args) > 2 do return failed(usage), false
-		sel := rest_args[0]
-		if count >= 0 {
-			if len(rest_args) != 1 || want_state != nil do return failed("--count takes the selector alone; %s", usage), false
-			got, err := count_matches(ui, sel)
-			if err != "" do return failed("%s", err), false
-			if (got == count) == negate {
-				if negate do return failed("'%s' matches %d node%s, expected anything else", sel, got, "" if got == 1 else "s"), false
-				return failed("'%s' matches %d node%s, expected %d", sel, got, "" if got == 1 else "s", count), false
-			}
-			fmt.sbprintf(&b, `,"frame":%d,"count":%d`, ui.frame, got)
-			break
-		}
-		node, found, err := find_match(ui, sel)
+		e, err := parse_expectation(args, false)
 		if err != "" do return failed("%s", err), false
-		if !found {
-			if !negate do return failed("no node matches '%s'", sel), false
-			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
-			break
+		if unmet, _ := check_expectation(ui, e, &b); unmet != "" do return failed("%s", unmet), false
+
+	case "wait":
+		e, err := parse_expectation(args, true)
+		if err != "" do return failed("%s", err), false
+		unmet, bad := check_expectation(ui, e, &b)
+		if unmet != "" {
+			if bad do return failed("%s", unmet), false
+			// `skald.run` answers before it returns, and the page (its fetches,
+			// timers) runs only after that.
+			if origin == FROM_BRIDGE do return failed("%s (`wait` cannot hold up the page: ask again later with `expect`)", unmet), false
+			begin_waiting(ui, origin, e)
+			return {}, true
 		}
-		i := node.index
-		// The assertion is every condition given; --not turns it around.
-		key := node_key(ui, i)
-		holds := true
-		failing := make([dynamic]string, context.temp_allocator) // conditions that do not hold
-		passing := make([dynamic]string, context.temp_allocator) // conditions that do
-		if st, has := want_state.?; has {
-			states := node_states(ui, i, hidden(ui, i) && ui.nodes[i].style.visibility != .Hidden)
-			if st in states {
-				append(&passing, fmt.tprintf("%s is %s", key, SNAP_STATE_NAMES[st]))
-			} else {
-				holds = false
-				append(&failing, fmt.tprintf("%s is not %s (states: %s)", key, SNAP_STATE_NAMES[st], states_text(states)))
-			}
-		}
-		if len(rest_args) == 2 {
-			got := ui.nodes[i].text
-			if field_opts(ui, i).password do got = masked(ui, got) // what it shows
-			if is_rich(ui, i) do got = content_text(ui, i) // an editable paragraph's: its spans'
-			if got == rest_args[1] {
-				append(&passing, fmt.tprintf("%s shows %q", key, got))
-			} else {
-				holds = false
-				append(&failing, fmt.tprintf("%s shows %q, expected %q", key, got, rest_args[1]))
-			}
-		}
-		if negate && holds {
-			if len(passing) == 0 do return failed("%s matches '%s', expected no match", key, sel), false
-			return failed("expected not: %s", strings.join(passing[:], " and ", context.temp_allocator)), false
-		}
-		if !negate && !holds do return failed("%s", strings.join(failing[:], " and ", context.temp_allocator)), false
-		fmt.sbprintf(&b, `,"frame":%d,"node":`, ui.frame)
-		write_json_string(&b, node_line(ui, i))
+		strings.write_string(&b, `,"result":"met","diff":[]`)
 
 	case "css":
 		switch len(args) {

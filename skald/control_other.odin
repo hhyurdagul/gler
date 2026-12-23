@@ -41,6 +41,9 @@ control_close :: proc(ui: ^UI) {}
 control_io :: proc(ui: ^UI, timeout_ms: int) {}
 
 @(private)
+control_wake :: proc(ui: ^UI) {}
+
+@(private)
 control_reap :: proc(ui: ^UI) {}
 
 @(private)

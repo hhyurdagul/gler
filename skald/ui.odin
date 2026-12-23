@@ -256,6 +256,7 @@ Loop_State :: struct {
 	app_handle:  App_Handler,
 	app_quit:    App_Quit, // `loop`'s `on_quit`, nil for none
 	events:      [dynamic]Event, // raised, not handed to the app yet (loop.odin)
+	posts:       Posts,          // what threads posted, not in `events` yet (post.odin)
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
 	early_batch: bool, // the last `wait` returned events `update` raised, before servicing the loop
@@ -268,6 +269,7 @@ Loop_State :: struct {
 Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
+	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
 	run:             Run,
 	recording:       ^Recording, // `record FILE` in progress, nil when not recording
 	in_command:      bool,       // a command is running: its input is recorded as the command
@@ -361,6 +363,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.modals = make([dynamic]Modal)
 	ui.popovers = make([dynamic]Open_Popover)
 	ui.pending = make([dynamic]Pending)
+	ui.waiting = make([dynamic]Waiting)
 	ui.var_reported = make(map[rawptr]struct{})
 	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
 	ui.bridge_reply = strings.builder_make()
@@ -442,8 +445,10 @@ destroy :: proc(ui: ^UI) {
 	when SKALD_TOOLING {
 		when SKALD_CONTROL do control_close(ui)
 		for &p in ui.pending do free_pending(ui, &p)
+		for &w in ui.waiting do free_waiting(ui, &w)
 	}
 	delete(ui.pending)
+	delete(ui.waiting)
 	exit_failed := ui.exit_on_failure && ui.run.failed
 	delete(ui.run.message)
 	for i in 1 ..< len(ui.nodes) {
@@ -488,6 +493,7 @@ destroy :: proc(ui: ^UI) {
 	clear_events(ui, &ui.batch)
 	delete(ui.events)
 	delete(ui.batch)
+	delete(ui.posts.queue)
 	delete(ui.fields)
 	delete(ui.lines)
 	delete(ui.lay_spans)
@@ -525,6 +531,7 @@ update :: proc(ui: ^UI) -> bool {
 	scroll_tick(ui)
 	tooltip_tick(ui)
 	timers_tick(ui)
+	posts_take(ui)
 	shape_cache_trim(ui)
 	if ui.dirty == {} do return false
 	scrolled := .Scroll in ui.dirty

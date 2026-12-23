@@ -330,7 +330,7 @@ run_ctl :: proc(args: []string) -> int {
 		for line in strings.split_lines(string(data), context.temp_allocator) {
 			trimmed := strings.trim_space(line)
 			if trimmed == "" || strings.has_prefix(trimmed, "#") do continue
-			reply, terr := round_trip(&conn, trimmed, timeout_ms)
+			reply, terr := round_trip(&conn, trimmed, reply_timeout_ms(trimmed, timeout_ms))
 			if terr != "" {
 				fmt.eprintfln("skald: %s", terr)
 				return 1
@@ -346,7 +346,8 @@ run_ctl :: proc(args: []string) -> int {
 		return 0
 	}
 
-	reply, terr := round_trip(&conn, command_line(rest), timeout_ms)
+	line := command_line(rest)
+	reply, terr := round_trip(&conn, line, reply_timeout_ms(line, timeout_ms))
 	if terr != "" {
 		fmt.eprintfln("skald: %s", terr)
 		return 1

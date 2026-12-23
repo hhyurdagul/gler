@@ -20,6 +20,8 @@ Control :: struct {
 	sock_dev:    u64,              // identity of the socket file this app bound (control_posix.odin),
 	sock_ino:    u64,              // so shutdown unlinks only that file
 	stall_ms:    i64,              // how long a client may take no reply bytes; 0 = STALL_MS
+	wakes:       bool,             // `wake_pipe` is open: without a window, a byte in it ends the main thread's poll() (control_wake)
+	wake_pipe:   [2]i32,
 }
 
 // What one peer can make the app hold or do (docs/DRIVING.md, "Limits").
@@ -103,7 +105,7 @@ control_process :: proc(ui: ^UI) -> bool {
 		}
 		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
-			if c.closed || len(c.outbuf) > OUT_HIGH do break
+			if c.closed || len(c.outbuf) > OUT_HIGH || is_waiting(ui, c.id) do break
 			if ui.control.ran >= MAX_TURN {
 				ui.control.backlog = true
 				ui.control.first = ci + 1

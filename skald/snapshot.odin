@@ -225,7 +225,8 @@ is_key_path :: proc(s: string) -> bool {
 	return s == "window" || strings.contains_rune(s, '/')
 }
 
-// The node with key `key` (see node_key).
+// The node with key `key` (see node_key), 0 when no node has it; `err` when
+// it is not a key.
 @(private)
 resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 	parts := strings.split(key, "/", context.temp_allocator)
@@ -235,7 +236,7 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 		i = ui.root
 	case strings.has_prefix(parts[0], "#"):
 		id, ok := ui.ids[parts[0][1:]]
-		if !ok do return 0, fmt.tprintf("no node matches '%s'", parts[0])
+		if !ok do return 0, ""
 		i = id
 	case:
 		return 0, fmt.tprintf("bad key '%s': starts with #id or window", key)
@@ -259,7 +260,7 @@ resolve_key :: proc(ui: ^UI, key: string) -> (u32, string) {
 			}
 			n -= 1
 		}
-		if next == 0 do return 0, fmt.tprintf("no node matches '%s'", key)
+		if next == 0 do return 0, ""
 		i = next
 	}
 	return i, ""

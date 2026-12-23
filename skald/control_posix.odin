@@ -76,6 +76,15 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 	if posix.listen(fd, 8) != .OK do return fail(fd, path, dev, ino, string(posix.strerror()))
 
 	s := &ui.control
+	if !window_is_open(ui) { // a window wakes by its event queue (window_wake)
+		pipe: [2]posix.FD
+		if posix.pipe(&pipe) != .OK do return fail(fd, path, dev, ino, fmt.tprintf("pipe: %s", posix.strerror()))
+		for end, k in pipe {
+			set_nonblocking(end)
+			s.wake_pipe[k] = i32(end)
+		}
+		s.wakes = true
+	}
 	s.active = true
 	s.fd = i32(fd)
 	s.path = clone(path, ui.allocator)
@@ -125,13 +134,25 @@ control_close :: proc(ui: ^UI) {
 		unlock_path(&lock)
 	}
 	posix.close(posix.FD(s.fd))
+	if s.wakes do for end in s.wake_pipe do posix.close(posix.FD(end))
 	delete(s.clients)
 	delete(s.path, ui.allocator)
 	s^ = {}
 }
 
-// Waits up to `timeout_ms` (-1 = forever) for socket activity, then accepts
-// clients, reads their command lines and writes queued replies.
+// Ends the poll() a windowless app sleeps in (control_io), from any thread. A
+// pipe too full for another byte ends it as well.
+@(private)
+control_wake :: proc(ui: ^UI) {
+	s := &ui.control
+	if !s.wakes do return
+	poke := [1]u8{1}
+	posix.write(posix.FD(s.wake_pipe[1]), raw_data(poke[:]), 1)
+}
+
+// Waits up to `timeout_ms` (-1 = forever) for socket activity or a
+// `control_wake`, then accepts clients, reads their command lines and writes
+// queued replies.
 @(private)
 control_io :: proc(ui: ^UI, timeout_ms: int) {
 	s := &ui.control
@@ -143,7 +164,13 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	when ODIN_OS == .Linux {
 		if fd, events, ok := a11y_backend_pollfd(ui); ok do append(&fds, posix.pollfd{fd = fd, events = events})
 	}
+	wake_at := len(fds)
+	if s.wakes do append(&fds, posix.pollfd{fd = posix.FD(s.wake_pipe[0]), events = {.IN}})
 	if posix.poll(raw_data(fds), posix.nfds_t(len(fds)), c.int(timeout_ms)) <= 0 do return
+	if s.wakes && .IN in fds[wake_at].revents {
+		buf: [64]u8
+		for posix.read(posix.FD(s.wake_pipe[0]), raw_data(buf[:]), len(buf)) > 0 {}
+	}
 
 	for &cl, k in s.clients {
 		rev := fds[k + 1].revents
@@ -257,7 +284,7 @@ control_reap :: proc(ui: ^UI) {
 		if cl.stalled != 0 && now - cl.stalled > stall do cl.closed = true // it never reads its replies
 		if !cl.closed {
 			if !cl.eof || len(cl.inbuf) > 0 || len(cl.outbuf) > 0 do continue
-			awaited := false
+			awaited := is_waiting(ui, cl.id)
 			for p in ui.pending do if p.origin == cl.id do awaited = true
 			if awaited do continue
 		}

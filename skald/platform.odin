@@ -22,7 +22,7 @@ import raster "raster"
 //
 // What the core keeps of a window is `Window`; the platform's own state is
 // its `os` field. The core calls the platform only on the main thread, and
-// only `window_wake` may be called from other threads (the window's watcher,
+// only `window_wake` may be called from other threads (`post`, the window's watcher,
 // one thread for every descriptor the app serves). The platform hands
 // input to the core through the procedures in input.odin, edit.odin and
 // focus.odin (pointer_down, key_down, text_input, set_preedit, ...), sizes

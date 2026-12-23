@@ -83,21 +83,26 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			if len(ui.events) > 0 do return true
 		}
 		if after == nil do after = take_snapshot(ui, context.temp_allocator)
-		diff := diff_snapshots(p.before, after, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
 		fmt.sbprintf(&b, `,"frame":%d,"result":`, ui.frame)
 		write_json_string(&b, p.result)
-		strings.write_string(&b, `,"diff":[`)
-		for d, k in diff {
-			if k > 0 do strings.write_byte(&b, ',')
-			write_json_string(&b, d)
-		}
-		strings.write_byte(&b, ']')
+		write_diff(&b, p.before, after)
 		deliver(ui, p.origin, Reply{ok = true, body = strings.to_string(b)})
 		free_pending(ui, &p)
 		done += 1
 	}
 	return false
+}
+
+// `,"diff":[...]`: what changed from `before` to `after`.
+@(private)
+write_diff :: proc(b: ^strings.Builder, before, after: []Snap_Node) {
+	strings.write_string(b, `,"diff":[`)
+	for d, k in diff_snapshots(before, after, context.temp_allocator) {
+		if k > 0 do strings.write_byte(b, ',')
+		write_json_string(b, d)
+	}
+	strings.write_byte(b, ']')
 }
 
 @(private)

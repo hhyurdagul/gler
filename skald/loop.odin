@@ -78,6 +78,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
 	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
 	defer if more do take_batch(ui)
+	when SKALD_TOOLING do defer if !more do finish_waiting(ui) // the app ends: no `wait` goes unanswered
 	for {
 		// Commands, replies, snapshots and hit tests allocate on the temp
 		// allocator, and a turn that ends without events for the app (a
@@ -94,15 +95,17 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 		// interval would get timer events from every `wait` and never let
 		// the loop run commands, take input, draw or quit. So timer events
 		// that come straight after a batch made this way wait for the turn
-		// below (a browser runs timers as tasks between input and rendering).
+		// below (a browser runs timers as tasks between input and rendering),
+		// and so does what a busy thread posts.
 		// (Events are not handed out once the app asked to quit.)
-		if !ui.quit && len(ui.events) > 0 && !(ui.early_batch && timer_events_only(ui.events[:])) {
+		if !ui.quit && len(ui.events) > 0 && !(ui.early_batch && background_events_only(ui.events[:])) {
 			ui.early_batch = true
 			return true
 		}
 		ui.early_batch = false
 		when SKALD_TOOLING {
 			if finish_pending(ui) do continue // a `key` command's next keys made events
+			finish_waiting(ui)
 			if ui.quit do return false
 			if run_step(ui) do return true
 			if ui.quit do return false
@@ -137,7 +140,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			}
 		}
 		if len(ui.events) > 0 {
-			// Held-back timer events: input and the frame had their turn
+			// Held-back timer events and posts: input and the frame had their turn
 			// (commands above, the window and the socket here).
 			when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
 			if window_is_open(ui) {
@@ -163,21 +166,32 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 				continue
 			}
 		}
+		when SKALD_TOOLING {
+			if len(ui.waiting) > 0 { // a commands file's `wait`: for a post, a timer or its deadline
+				perf_present(ui)
+				posts_wait(ui, next_tick_ms(ui))
+				continue
+			}
+		}
 		if !ui.config.quiet do nothing_to_do_notice()
 		return false
 	}
 }
 
 // Real-time ms until the next timed check (a stylesheet reload, an animation
-// frame, a tooltip, a timer, a stalled client's deadline), -1 for none. At
-// most what a 32-bit timeout can wait (about 24 days), so the callers'
-// narrowing never wraps it to a negative one (wait forever).
+// frame, a tooltip, a timer, a `wait` command's or a stalled client's
+// deadline), -1 for none. At most what a 32-bit timeout can wait (about 24
+// days), so the callers' narrowing never wraps it to a negative one (wait
+// forever).
 @(private)
 next_tick_ms :: proc(ui: ^UI) -> i64 {
 	next := reload_next_ms(ui)
 	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
 	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	when SKALD_TOOLING {
+		if t := waiting_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
+	}
 	when SKALD_TOOLING && SKALD_CONTROL {
 		if t := control_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	}
