@@ -1,0 +1,47 @@
+name: ports
+
+# macOS and Windows, built and run on real machines (Linux and the web: ci.yml).
+on:
+  push:
+  pull_request:
+
+jobs:
+  macos:
+    runs-on: macos-15 # arm64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Odin, wgpu-native, SDL3
+        run: |
+          brew install --quiet sdl3
+          tools/ci_step.sh setup tools/setup_odin.sh "$RUNNER_TEMP/odin"
+          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
+          echo "ODIN_ROOT=$RUNNER_TEMP/odin" >> "$GITHUB_ENV"
+      - name: release
+        run: tools/ci_step.sh release make -j3 release
+      - name: smoke
+        if: success() || failure()
+        run: tools/ci_step.sh smoke make smoke
+      - name: test
+        if: success() || failure()
+        run: tools/ci_step.sh test make test
+
+  windows:
+    runs-on: windows-2025 # x86_64
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Odin, wgpu-native, make
+        run: |
+          choco install make --yes --no-progress
+          tools/ci_step.sh setup tools/setup_odin.sh "$RUNNER_TEMP/odin"
+          root=$(cygpath -m "$RUNNER_TEMP/odin")
+          echo "$root" >> "$GITHUB_PATH"
+          echo "$root/vendor/sdl3" >> "$GITHUB_PATH" # SDL3.dll, for the tests
+          echo "ODIN_ROOT=$root" >> "$GITHUB_ENV"
+      - name: release
+        run: tools/ci_step.sh release make -j4 release
+      - name: smoke
+        if: success() || failure()
+        run: tools/ci_step.sh smoke make smoke

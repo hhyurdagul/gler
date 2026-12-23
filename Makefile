@@ -17,7 +17,14 @@ RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)")
 # the loader fixes up at start (0.5 MB), which takes glibc 2.36 or newer to
 # run: `make release RELR=0` for apps that go to older systems.
 RELR ?= 1
-ifeq ($(shell uname -s),Darwin)
+ifeq ($(OS),Windows_NT)
+# In Git Bash, with DIR from tools/setup_odin.sh as ODIN_ROOT. Apps end in
+# .exe and find SDL3.dll beside them.
+SHELL := bash
+EXE := .exe
+sdl_dll = cp "$(ODIN_ROOT)vendor/sdl3/SDL3.dll" $(1)/
+RELEASE_LINK := -extra-linker-flags:"/OPT:REF /OPT:ICF"
+else ifeq ($(shell uname -s),Darwin)
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)-dead_strip -Wl$(comma)-S -Wl$(comma)-x $(RPATH_LD)"
 else
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)--gc-sections -Wl$(comma)--strip-all -Wl$(comma)--no-eh-frame-hdr -Wl$(comma)-T$(comma)$(CURDIR)/tools/release.ld $(if $(filter 1,$(RELR)),-Wl$(comma)-z$(comma)pack-relative-relocs )$(RPATH_LD)"
@@ -104,21 +111,10 @@ fuzz-asan:
 fuzz-repro:
 	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
 
-counter:
+$(APPS):
 	@mkdir -p $(BUILD)
-	$(ODIN) build examples/counter -out:$(BUILD)/counter $(VET) -debug $(RPATH)
-
-todo:
-	@mkdir -p $(BUILD)
-	$(ODIN) build examples/todo -out:$(BUILD)/todo $(VET) -debug $(RPATH)
-
-widgets:
-	@mkdir -p $(BUILD)
-	$(ODIN) build examples/widgets -out:$(BUILD)/widgets $(VET) -debug $(RPATH)
-
-music:
-	@mkdir -p $(BUILD)
-	$(ODIN) build examples/music -out:$(BUILD)/music $(VET) -debug $(RPATH)
+	$(ODIN) build examples/$@ -out:$(BUILD)/$@$(EXE) $(VET) -debug $(RPATH)
+	$(call sdl_dll,$(BUILD))
 
 # Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
@@ -128,7 +124,8 @@ release: $(APPS:%=$(BUILD)/release/%)
 
 $(BUILD)/release/%: FORCE
 	@mkdir -p $(BUILD)/release
-	$(ODIN) build examples/$* -out:$@ $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK)
+	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK)
+	$(call sdl_dll,$(BUILD)/release)
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
