@@ -8,8 +8,8 @@ runs in a window on Linux and in a browser (WebGPU, or the CPU without it). Ever
 can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 
-Status: Linux and the web are supported. macOS and Windows have never been
-built; see "Platforms" in [docs/DESIGN.md](docs/DESIGN.md). No license has been
+Status: Linux and the web are supported. macOS and Windows come before v1 but
+have not been built yet; see "Platforms" in [docs/DESIGN.md](docs/DESIGN.md). No license has been
 chosen yet. Third-party code and fonts are listed in
 [THIRD_PARTY.md](THIRD_PARTY.md).
 

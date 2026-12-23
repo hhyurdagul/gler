@@ -46,10 +46,10 @@ OS calls outside `sys_*`. What runs where, as of today:
 | System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
 
-Linux and the web are the supported platforms. macOS and Windows are
-ports in progress: the code is written to be portable and the pieces that
-exist are expected to work, but nothing has been built there and the gaps in
-the table are real. Pixel output of the CPU rasterizer (screenshots) does not
+Linux and the web are the supported platforms today; v1 needs macOS and
+Windows too, built and tested in CI, with the gaps in the table closed. The
+code is written to be portable and the pieces that exist are expected to
+work, but nothing has been built there yet. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
 `render_gpu_matches_cpu` allows.
 
