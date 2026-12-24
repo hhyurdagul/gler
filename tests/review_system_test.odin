@@ -227,6 +227,22 @@ review_system_ui_keeps_nothing_on_the_callers_allocator :: proc(t: ^testing.T) {
 	testing.expect(t, sk.valid(ui, n))
 }
 
+// A resizer dragged as far as a pointer can be gives a size layout holds, not
+// one whose sums are infinite and then NaN for every box after it.
+@(test)
+review_system_resizing_past_any_length :: proc(t: ^testing.T) {
+	ui := rs_ui("drag 95 35 3e38 3e38\ndrag 95 35 --by -3e38 3e38\n")
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", ".r { width: 100px; height: 40px; resize: both; overflow: auto } * { flex-shrink: 0 }")
+	nodes: [12]sk.Node
+	for &n in nodes do n = sk.mount(ui, sk.col(class = "r", children = {sk.text("x")}))
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	r := sk.rect(ui, nodes[0])
+	testing.expectf(t, r.w > 100 && r.w < 1e8 && r.h > 40 && r.h < 1e8, "%v", r)
+	testing.expectf(t, sk.rect(ui, nodes[11]).y < 1e9, "%v", sk.rect(ui, nodes[11]))
+}
+
 // --- Timers ---
 
 // A timer whose owner went is let go at once, not when it would have fired.
