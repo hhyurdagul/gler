@@ -1,34 +1,15 @@
-name: ports
+name: windows
 
-# macOS and Windows, built and run on real machines (Linux and the web: ci.yml).
+# Windows (x86_64), built and run on a real machine.
 on:
   push:
   pull_request:
 
-concurrency: # macOS runners are few: a newer push replaces an older run
-  group: ports-${{ github.ref }}
+concurrency: # a newer push replaces an older run
+  group: windows-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  macos:
-    runs-on: macos-15 # arm64
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Odin, wgpu-native, SDL3
-        run: |
-          brew install --quiet sdl3
-          tools/ci_step.sh setup tools/setup_odin.sh "$RUNNER_TEMP/odin"
-          echo "$RUNNER_TEMP/odin" >> "$GITHUB_PATH"
-          echo "ODIN_ROOT=$RUNNER_TEMP/odin" >> "$GITHUB_ENV"
-      - name: release
-        run: tools/ci_step.sh release make -j3 release
-      - name: smoke
-        if: success() || failure()
-        run: tools/ci_step.sh smoke make smoke
-      - name: test
-        if: success() || failure()
-        run: CI_STEP_LIMIT=300 tools/ci_step.sh test make test TEST_LOG=1
-
   windows:
     runs-on: windows-2025 # x86_64
     defaults:
