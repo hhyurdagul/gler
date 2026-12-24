@@ -90,7 +90,7 @@ canvas_line :: proc(c: Canvas, from, to: [2]f32, width: f32, color: Color) {
 
 // Fills the SVG path data `path` (as CSS's path(): every command, each
 // subpath closed) in `color`, by the nonzero rule or `evenodd`, its
-// coordinates times `scale` from `at`; curves are flattened within 1/8 px
+// coordinates times `scale` (negative: turned half around) from `at`; curves are flattened within 1/8 px
 // at that scale. Returns an error message for path data that does not
 // parse (nothing is drawn then), "" when drawn.
 canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale: f32 = 1, evenodd := false) -> string {
@@ -98,7 +98,7 @@ canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale
 	if !ok do return ""
 	segs, err := parse_path(path)
 	if err != "" do return err
-	edges := raster.flatten_path(segs, {}, raster.PATH_TOLERANCE / scale if scale > 0 else raster.PATH_TOLERANCE)
+	edges := raster.flatten_path(segs, {}, raster.PATH_TOLERANCE / abs(scale) if scale != 0 else raster.PATH_TOLERANCE)
 	for &e in edges do e = e * scale + {at.x, at.y, at.x, at.y}
 	raster.fill_polygon(&t, edges, evenodd, color, 1)
 	canvas_touched(c, raster.edges_bounds(edges))

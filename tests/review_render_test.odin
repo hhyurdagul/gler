@@ -361,3 +361,35 @@ review_render_webp_pixel_limit :: proc(t: ^testing.T) {
 	testing.expect_value(t, serr, "")
 	testing.expect_value(t, [2]int{img.w, img.h}, [2]int{300, 200})
 }
+
+// An arc of millions of px of radius keeps its curve: it took one line,
+// its chord, where the angle of a line rounded to nothing.
+@(test)
+review_render_huge_arcs_are_not_chords :: proc(t: ^testing.T) {
+	for r in ([]f32{1e5, 1e6, 3e6, 1e8}) {
+		arcs := make([dynamic]raster.Path_Seg, context.temp_allocator)
+		raster.path_arc(&arcs, {r, 0}, {0, r}, r, r, 0, false, true)
+		points := make([dynamic][2]f32, context.temp_allocator)
+		for a in arcs do raster.flatten_segment(&points, a, raster.PATH_TOLERANCE)
+		testing.expectf(t, len(points) == raster.PATH_MAX_LINES, "radius %v: %d lines", r, len(points))
+	}
+}
+
+// A path drawn into a canvas mirrored by a negative scale is as smooth as
+// the path itself.
+@(test)
+review_render_canvas_path_mirrored :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	PATH :: "M0 -1 C 0.6 -1 1 -0.6 1 0 C 1 0.6 0.6 1 0 1 C -0.6 1 -1 0.6 -1 0 C -1 -0.6 -0.6 -1 0 -1 Z"
+	plain, err := sk.add_canvas(ui, "plain", 120, 120)
+	mirrored, err2 := sk.add_canvas(ui, "mirrored", 120, 120)
+	testing.expect(t, err == "" && err2 == "")
+	testing.expect_value(t, sk.canvas_path(plain, PATH, {255, 0, 0, 255}, {60, 60}, 50), "")
+	testing.expect_value(t, sk.canvas_path(mirrored, PATH, {255, 0, 0, 255}, {60, 60}, -50), "")
+	a, _, _ := sk.canvas_pixels(plain)
+	b, _, _ := sk.canvas_pixels(mirrored)
+	worst := 0
+	for p, k in a do for c in 0 ..< 4 do worst = max(worst, abs(int(p[c]) - int(b[k][c])))
+	testing.expectf(t, worst <= 2, "the two differ by %d", worst)
+}
