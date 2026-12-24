@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "core:mem"
 import raster "raster"
 
@@ -70,18 +71,22 @@ resolve_units :: proc(ui: ^UI, l: Length, fs: f32) -> Length {
 
 // Computes a node's style from its specified values (nil = not set). The
 // values stay as they are: rem and viewport units resolve on a copy. It
-// starts from the parent's values of the inherited properties (INHERITED,
+// starts from the parent's values of the inherited properties (INHERITED_WORDS,
 // from PROP_INFO); what else reads the parent's style (`inherit`, text
 // decorations) is here and in `apply_value`, and the animation tick
-// (`tick_restyles`) relies on that being all. `order` says when each
-// specified value was declared (read where one is): logical properties
+// (`tick_restyles`) relies on that being all. `set` holds the properties
+// that have a specified value, and `order` says when each
+// was declared (read where one is): logical properties
 // become physical ones by it (logical.odin).
 @(private)
-compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^Style, order: ^[Prop]u32) -> Style {
-	s := initial_style(kind)
-	if parent != nil do for p in INHERITED do copy_prop(ui, &s, parent, p)
+compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, set: ^Prop_Set, parent: ^Style, order: ^[Prop]u32) -> Style {
 	initial := initial_style(kind)
-	if has_logical(specified) do map_logical(ui, &s, specified, order, parent, &initial)
+	s := initial
+	if parent != nil {
+		from, to := (^Style_Words)(parent), (^Style_Words)(&s)
+		for mask, w in INHERITED_WORDS do to[w] = to[w] &~ mask | from[w] & mask
+	}
+	if lists_logical(set^) do map_logical(ui, &s, specified, set, order, parent, &initial)
 	// Container units read the writing mode (cqi, cqb): it goes first.
 	if v := specified[.Writing_Mode]; v != nil do apply_specified(ui, &s, .Writing_Mode, v, parent, &initial)
 	ui.units.cq_vertical = is_vertical(s.writing_mode)
@@ -92,9 +97,9 @@ compute_style :: proc(ui: ^UI, kind: Kind, specified: ^[Prop]^Value, parent: ^St
 	// properties (and every other node) take it as the root's font size.
 	if kind == .Root && parent == nil do ui.units.root_font = s.font_size
 	if v := specified[.Color]; v != nil do apply_specified(ui, &s, .Color, v, parent, &initial)
-	for v, prop in specified^ {
-		if v == nil || prop == .Font_Size || prop == .Color do continue
-		apply_specified(ui, &s, prop, v, parent, &initial)
+	for word, w in set.bits do for bits := word; bits != 0; bits &= bits - 1 {
+		prop := Prop(64 * w + int(intrinsics.count_trailing_zeros(bits)))
+		if prop != .Font_Size && prop != .Color do apply_specified(ui, &s, prop, specified[prop], parent, &initial)
 	}
 	for p, k in BORDER_COLOR_PROPS do if specified[p] == nil do s.border_colors[k] = s.color
 	if specified[.Caret_Color] == nil do s.caret_color = s.color

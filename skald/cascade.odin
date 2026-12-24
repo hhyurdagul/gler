@@ -1194,6 +1194,7 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	// The winning value of each property, in the compiled sheets or the
 	// var() parses (none of which change before compute_style returns).
 	specified: [Prop]^Value
+	props: Prop_Set // the ones that have one
 	order: [Prop]u32 = --- // when each was declared: read where specified (logical properties)
 	seq: u32
 	for &m in matches {
@@ -1220,16 +1221,17 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 		}
 		for &pv in values {
 			specified[pv.prop] = &pv.value
+			prop_incl(&props, pv.prop)
 			order[pv.prop] = seq
 			seq += 1
 			if track != nil do track[pv.prop] = Winner{m.sheet.name, m.selector.text, m.decl.decl}
-			if set != nil do prop_incl(set, pv.prop)
 			if g, is_global := pv.value.(Global); is_global && g == .Inherit && inherits != nil && .Inherited not_in PROP_INFO[pv.prop].flags do inherits^ = true
 		}
 	}
-	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, parent_style, &order)
+	if set != nil do set^ = props
+	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, &props, parent_style, &order)
 	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size // for its own font-size (compute_style then takes its computed one)
-	return compute_style(ui, ui.nodes[i].kind, &specified, parent_style, &order)
+	return compute_style(ui, ui.nodes[i].kind, &specified, &props, parent_style, &order)
 }
 
 @(private)
@@ -1519,7 +1521,7 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 	// Other variables, or another root font size (rem), reach anywhere below,
 	// and so does another container type or name (@container rules).
 	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font || container_changed(ui, &old, &style)
-	change := Style_Change{inherited = !same_inherited(ui, &old, &style)}
+	change := Style_Change{inherited = !same_inherited(&old, &style)}
 	change.any = change.inherited || mem.compare_ptrs(&old, &style, size_of(Style)) != 0
 	if !whole && !below && !change.any && hidden.now == hidden.was do return
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -1533,21 +1535,15 @@ restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 }
 
 // Whether two styles give children the same style: what they inherit
-// (INHERITED, as `compute_style` copies it) and the text decorations they
+// (INHERITED_WORDS, as `compute_style` copies it) and the text decorations they
 // continue. (A child that takes another property with `inherit` notes it,
-// `Style_Mark.Inherits`.) Bytes are compared (pooled values by their record
-// index), so a difference only in padding counts too, which costs a
-// needless cascade and nothing else.
+// `Style_Mark.Inherits`.) Pooled values compare by their record index.
 @(private)
-same_inherited :: proc(ui: ^UI, a, b: ^Style) -> bool {
-	x, y: Style
-	for p in INHERITED {
-		copy_prop(ui, &x, a, p)
-		copy_prop(ui, &y, b, p)
-	}
-	x.decorations = a.decorations
-	y.decorations = b.decorations
-	return mem.compare_ptrs(&x, &y, size_of(Style)) == 0
+same_inherited :: proc(a, b: ^Style) -> bool {
+	x, y := (^Style_Words)(a), (^Style_Words)(b)
+	changed: u32
+	for mask, w in INHERITED_WORDS do changed |= (x[w] ~ y[w]) & mask
+	return changed == 0 && a.decorations == b.decorations
 }
 
 // Whether two styles lay out the same: only paint differs (colors, opacity,

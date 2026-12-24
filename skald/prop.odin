@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import raster "raster"
@@ -222,8 +223,8 @@ Prop :: enum u16 {
 // Everything Skald knows about a longhand that is data rather than code, in
 // one place (PROP_INFO): its name, whether it is inherited, animates or is
 // read by other nodes' styles, what a change of it makes Skald redo, and how
-// its value parses. The lists other stages iterate (INHERITED, ANIMATABLE)
-// and the sets they test (INTERPOLATES, TICK_REACH) are made from it once,
+// its value parses. The lists other stages iterate (ANIMATABLE)
+// and the sets they test (INTERPOLATES, TICK_REACH, LOGICAL, INHERITED_WORDS) are made from it once,
 // before any UI runs. What stays code is exhaustive on `Prop`, so the
 // compiler names a property that lacks it: computing (`apply_value`),
 // copying (`copy_prop`); the table itself is a complete enumerated array.
@@ -733,12 +734,15 @@ SHORTHAND_INFO := [Shorthand]Shorthand_Info {
 }
 
 // Made from PROP_INFO once, before any UI runs (UIs on several threads read
-// them): the inherited properties, which `compute_style` copies from the
-// parent; the animatable ones, which `transition_apply` goes through; the
+// them): where a Style holds the inherited properties, as a mask of its
+// words (`compute_style` copies them from the parent, `same_inherited`
+// compares them); the animatable ones, which `transition_apply` goes through; the
 // same as a set (keyframes test it); and what a running transition or
 // animation reaches beyond its node when it moves (`tick_restyles`).
 @(private)
-INHERITED: []Prop
+INHERITED_WORDS: Style_Words
+@(private)
+Style_Words :: [size_of(Style) / 4]u32
 @(private)
 ANIMATABLE: []Prop
 @(private)
@@ -746,24 +750,27 @@ INTERPOLATES: Prop_Set
 @(private)
 TICK_REACH: Prop_Set
 @(private)
-prop_lists: [2][len(Prop)]Prop
+LOGICAL: Prop_Set
+@(private)
+animatable_props: [len(Prop)]Prop
 
 @(private, init)
 prop_tables_init :: proc "contextless" () {
-	n: [2]int
+	context = runtime.default_context()
+	n: int
+	ones: Style
+	for &w in (^Style_Words)(&ones) do w = ~u32(0)
 	for info, p in PROP_INFO {
-		if .Inherited in info.flags {
-			prop_lists[0][n[0]] = p
-			n[0] += 1
-		}
+		if .Inherited in info.flags do copy_prop(nil, (^Style)(&INHERITED_WORDS), &ones, p) // (none is part of a pooled record)
+		if p >= FIRST_LOGICAL && p <= LAST_LOGICAL do prop_incl(&LOGICAL, p)
 		if .Animated in info.flags {
-			prop_lists[1][n[1]] = p
-			n[1] += 1
+			animatable_props[n] = p
+			n += 1
 			prop_incl(&INTERPOLATES, p)
 		}
 		if info.flags & {.Inherited, .Reaching} != {} do prop_incl(&TICK_REACH, p)
 	}
-	INHERITED, ANIMATABLE = prop_lists[0][:n[0]], prop_lists[1][:n[1]]
+	ANIMATABLE = animatable_props[:n]
 }
 
 // The shorthand named `name`.
