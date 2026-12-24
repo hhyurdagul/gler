@@ -20,10 +20,11 @@ OPTIONS_HELP :: `Skald options (every Skald app accepts these):
                          run the commands in FILE, or piped on stdin, without a
                          window, then exit (status 1 if one fails); screenshots
                          go to DIR (default screenshots/<file name>)
-  APP [--no-control | --control PATH] [--gpu low|high] [--titlebar skald|system|none]
+  APP [--no-control | --control PATH] [--gpu low|high|off] [--titlebar skald|system|none]
                          run the app with its window; it accepts commands on
                          its control socket unless --no-control; --gpu picks
-                         the GPU: low = integrated (default), high = discrete;
+                         the GPU: low = integrated (default), high = discrete,
+                         off = none, draw on the CPU;
                          --titlebar: Skald's own bar (default), the system's
                          decorations, or none (tiling window managers)
   APP ctl [--pid N | --control PATH] [--timeout SECONDS] [--json] COMMAND...
@@ -163,7 +164,8 @@ parse_skald_args :: proc(args: []string, cfg: ^Config, own: ^[dynamic]string) ->
 				switch next {
 				case "low":  cfg.gpu = .Low_Power
 				case "high": cfg.gpu = .High_Performance
-				case:        return {}, fmt.tprintf("--gpu needs 'low' or 'high', got '%s'", next)
+				case "off":  cfg.gpu = .Off
+				case:        return {}, fmt.tprintf("--gpu needs 'low', 'high' or 'off', got '%s'", next)
 				}
 				i += 1
 			case "--titlebar":

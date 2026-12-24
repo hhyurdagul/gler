@@ -34,7 +34,7 @@ import raster "raster"
 // still updating and answering commands. `Gpu` draws with wgpu (frames are
 // skipped too while `gpu.ready` is false: a device still coming, or being
 // started again after it was lost); `Cpu` rasterizes them with `skald/raster`
-// and hands them to the platform's `window_blit` (only where WINDOW_CPU).
+// and hands them to the platform's `window_blit`: without a GPU, or `Gpu_Preference.Off`.
 Window_Backend :: enum u8 {
 	Pending,
 	Gpu,

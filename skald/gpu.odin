@@ -20,10 +20,12 @@ ATLAS_SIZE :: 2048
 @(private)
 ATLAS_MIN_ROWS :: 64
 
-// Which GPU draws the window (`Config.gpu`, `--gpu low|high`).
+// What draws the window (`Config.gpu`, `--gpu low|high|off`). A machine whose
+// GPU cannot start draws on the CPU, as with Off.
 Gpu_Preference :: enum u8 {
 	Low_Power,        // integrated GPU: already awake, enough for a UI, saves battery
 	High_Performance, // discrete GPU when there is one; waking it can take seconds
+	Off,              // the CPU: the same pixels, no GPU memory, more work per frame (a large window that animates)
 }
 
 // Clip that never cuts anything.

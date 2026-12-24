@@ -4,6 +4,7 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:math"
+import "core:os"
 import "core:strings"
 import "core:time"
 import raster "raster"
@@ -20,11 +21,6 @@ import "vendor:wgpu/sdl3glue"
 // does).
 @(private)
 WINDOW_LOOP_HOSTED :: false
-
-// Frames are drawn on the GPU only: there is no way to show CPU frames
-// (window_blit) in a window wgpu draws in.
-@(private)
-WINDOW_CPU :: false
 
 // A cursor made from a `cursor: url()` image, and what it was made from: it is
 // made again when the image is replaced or the display scale changes.
@@ -82,11 +78,15 @@ window_open :: proc(ui: ^UI) -> string {
 	// Else SDL follows a close request with a QUIT of its own: the app would
 	// be asked twice, the second time after it refused.
 	SDL.SetHint(SDL.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
+	// CPU frames (window_blit) go to the screen as they are: SDL would start
+	// OpenGL to show them. (On Wayland it knows no other way.)
+	if os.get_env("WAYLAND_DISPLAY", context.temp_allocator) == "" do SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
 	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
 	gpu_mark := time.tick_now()
-	first := gpu_first_instance(ui.config.gpu)
+	first: Gpu_First
+	if ui.config.gpu != .Off do first = gpu_first_instance(ui.config.gpu)
 	instance_time := time.tick_since(gpu_mark)
 	decor := window_decor_begin(ui.config.titlebar != .System)
 	started := SDL.Init({.VIDEO})
@@ -128,12 +128,35 @@ window_open :: proc(ui: ^UI) -> string {
 	}
 
 	gpu_mark = time.tick_now()
-	if err := window_gpu_start(ui, first); err != "" do return err
+	if ui.config.gpu == .Off {
+		window_use_cpu(ui)
+	} else if err := window_gpu_start(ui, first); err != "" {
+		if !ui.config.quiet do fmt.eprintfln("skald: %s; drawing on the CPU", err)
+		window_use_cpu(ui)
+	}
 	ui.perf.startup.gpu = instance_time + time.tick_since(gpu_mark)
 	window_sync_size(ui)
 	window_sync_theme(ui)
 	w.needs_redraw = true
 	return ""
+}
+
+// Puts `r` (x, y, w, h in px) of the CPU backend's frame on the window. SDL
+// makes the window's surface again when its size changes; a frame is then
+// drawn whole.
+@(private)
+window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) {
+	w := &ui.window
+	surface := SDL.GetWindowSurface(w.os.handle)
+	if surface == nil || r[0] + r[2] > int(surface.w) || r[1] + r[3] > int(surface.h) {
+		w.needs_redraw = true // resized meanwhile, or not to be had now
+		return
+	}
+	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
+	to := ([^]u8)(surface.pixels)[r[1] * int(surface.pitch) + r[0] * bytes:]
+	_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
+	rect := SDL.Rect{i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3])}
+	_ = SDL.UpdateWindowSurfaceRects(w.os.handle, &rect, 1)
 }
 
 // Starts the GPU on the window, synchronously: the instance, adapter and

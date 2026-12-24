@@ -5,6 +5,10 @@ on:
   push:
   pull_request:
 
+concurrency: # macOS runners are few: a newer push replaces an older run
+  group: ports-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   macos:
     runs-on: macos-15 # arm64
@@ -40,6 +44,17 @@ jobs:
           echo "$root" >> "$GITHUB_PATH"
           echo "$root/vendor/sdl3" >> "$GITHUB_PATH" # SDL3.dll, for the tests
           echo "ODIN_ROOT=$root" >> "$GITHUB_ENV"
+      # Chrome's software Vulkan (SwiftShader) for the GPU tests. Its loader
+      # takes drivers from the registry only, as the runner is an administrator.
+      - name: software Vulkan
+        run: |
+          dir=$(dirname "$(find '/c/Program Files/Google/Chrome/Application' -name vk_swiftshader.dll | head -n 1)")
+          ls "$dir" | grep -i vulkan
+          mkdir -p "$RUNNER_TEMP/vulkan"
+          cp "$dir/vulkan-1.dll" "$dir/vk_swiftshader.dll" "$dir/vk_swiftshader_icd.json" "$RUNNER_TEMP/vulkan/"
+          reg add 'HKLM\SOFTWARE\Khronos\Vulkan\Drivers' //v "$(cygpath -w "$RUNNER_TEMP/vulkan/vk_swiftshader_icd.json")" //t REG_DWORD //d 0 //f
+          cygpath -m "$RUNNER_TEMP/vulkan" >> "$GITHUB_PATH"
+          echo "SKALD_REQUIRE_GPU=1" >> "$GITHUB_ENV"
       - name: release
         run: tools/ci_step.sh release make -j4 release
       - name: smoke
@@ -47,4 +62,4 @@ jobs:
         run: tools/ci_step.sh smoke make smoke
       - name: test
         if: success() || failure()
-        run: CI_STEP_LIMIT=300 tools/ci_step.sh test make test TEST_LOG=1 TEST_THREADS=1
+        run: CI_STEP_LIMIT=300 tools/ci_step.sh test make test TEST_LOG=1

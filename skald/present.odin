@@ -51,9 +51,7 @@ present_frame :: proc(ui: ^UI) {
 @(private)
 window_draw :: proc(ui: ^UI, damage: Damage) -> bool {
 	w := &ui.window
-	when WINDOW_CPU {
-		if w.backend == .Cpu do return cpu_present(ui, damage)
-	}
+	if w.backend == .Cpu do return cpu_present(ui, damage)
 	return gpu_present(&w.gpu, &ui.draw, &ui.paint_arena, damage, &ui.perf)
 }
 
@@ -83,9 +81,8 @@ window_gpu_recover :: proc(ui: ^UI) {
 	w.gpu_error = false
 }
 
-// The window draws on the CPU from now on (where the platform can show such
-// frames, WINDOW_CPU): what GPU there was goes, and the next frame is drawn
-// whole.
+// The window draws on the CPU from now on: what GPU there was goes, and the
+// next frame is drawn whole.
 @(private)
 window_use_cpu :: proc(ui: ^UI) {
 	w := &ui.window
@@ -107,100 +104,97 @@ window_backend_destroy :: proc(ui: ^UI) {
 	}
 }
 
-// The CPU backend, on platforms that can show its frames (WINDOW_CPU).
-when WINDOW_CPU {
-	// Draws the painted frame (`ui.draw`, with `damage` against the frame on
-	// screen) with the CPU rasterizer into `cpu_frame`, which keeps the frame the
-	// screen shows, and hands what changed to the platform (`window_blit`). A
-	// partial frame is rasterized only in its damaged rects (each a clip every
-	// clip of the list is cut to) and only they are copied out, unless the list
-	// has a filter or backdrop-filter, whose blur reads px from outside: then it
-	// is rasterized whole (as screenshots are) and still only the damage copied.
-	// `encode` times the rasterizing, `submit` the copies (perf).
-	@(private)
-	cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
-		w := &ui.window
-		size := [2]int{int(w.pixel_size.x), int(w.pixel_size.y)}
-		if size.x == 0 || size.y == 0 do return true // nothing to show
-		c := &w.cpu_frame
-		t := time.tick_now()
-		if c.w != size.x || c.h != size.y {
-			raster.destroy_canvas(c, ui.allocator)
-			c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
-		}
-		// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
-		// (none: the screen must show the frame again).
-		parts: [MAX_DAMAGE_RECTS + 1][4]int
-		n := 0
-		if !damage.full {
-			damage := damage
-			for r in damage.rects[:damage.count] {
-				x0, y0 := clamp(int(r.x), 0, size.x), clamp(int(r.y), 0, size.y)
-				x1, y1 := clamp(int(r.x + r.w), x0, size.x), clamp(int(r.y + r.h), y0, size.y)
-				if x1 > x0 && y1 > y0 {
-					parts[n] = {x0, y0, x1, y1}
-					n += 1
-				}
-			}
-		}
-		if n == 0 {
-			parts[0] = {0, 0, size.x, size.y}
-			n = 1
-		}
-		whole := n == 1 && parts[0] == {0, 0, size.x, size.y}
-		local := !whole && raster_local(ui.draw[:])
-		cut: []Draw_Cmd // the list with its clips cut to the part drawn
-		if local {
-			cut = make([]Draw_Cmd, len(ui.draw), context.temp_allocator)
-			copy(cut, ui.draw[:])
-		}
-		for p, k in parts[:n] {
-			if !local && k > 0 do break
-			x0, y0, x1, y1 := p[0], p[1], p[2], p[3]
-			if !local do x0, y0, x1, y1 = 0, 0, size.x, size.y
-			for y in y0 ..< y1 do for &px in c.pixels[y * size.x + x0:y * size.x + x1] do px = {255, 255, 255, 255}
-			raster.clear_clip_shape(c)
-			raster.set_transform(c, raster.IDENTITY)
-			if !local {
-				raster.clear_clip(c)
-				raster_draw(c, ui.draw[:])
-				continue
-			}
-			part := Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)}
-			for cmd, i in ui.draw do if clip, is_clip := cmd.(Draw_Clip); is_clip {
-				if clip.on {
-					clip.rect = intersect(clip.rect, part)
-				} else {
-					clip = Draw_Clip{rect = part, on = true}
-				}
-				cut[i] = clip
-			}
-			raster.set_clip(c, raster.Rect(part))
-			raster_draw(c, cut)
-		}
-		draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
-		perf_add(&ui.perf, .Encode, t)
-		t = time.tick_now()
-		for p in parts[:n] do window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]})
-		perf_add(&ui.perf, .Submit, t)
-		w.gpu.frame.damage = damage
-		perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
-		return true
+// Draws the painted frame (`ui.draw`, with `damage` against the frame on
+// screen) with the CPU rasterizer into `cpu_frame`, which keeps the frame the
+// screen shows, and hands what changed to the platform (`window_blit`). A
+// partial frame is rasterized only in its damaged rects (each a clip every
+// clip of the list is cut to) and only they are copied out, unless the list
+// has a filter or backdrop-filter, whose blur reads px from outside: then it
+// is rasterized whole (as screenshots are) and still only the damage copied.
+// `encode` times the rasterizing, `submit` the copies (perf).
+@(private)
+cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
+	w := &ui.window
+	size := [2]int{int(w.pixel_size.x), int(w.pixel_size.y)}
+	if size.x == 0 || size.y == 0 do return true // nothing to show
+	c := &w.cpu_frame
+	t := time.tick_now()
+	if c.w != size.x || c.h != size.y {
+		raster.destroy_canvas(c, ui.allocator)
+		c^ = raster.make_canvas(size.x, size.y, {255, 255, 255, 255}, ui.allocator)
 	}
+	// What changes, in whole px (x0, y0, x1, y1): the damage, or all of it
+	// (none: the screen must show the frame again).
+	parts: [MAX_DAMAGE_RECTS + 1][4]int
+	n := 0
+	if !damage.full {
+		damage := damage
+		for r in damage.rects[:damage.count] {
+			x0, y0 := clamp(int(r.x), 0, size.x), clamp(int(r.y), 0, size.y)
+			x1, y1 := clamp(int(r.x + r.w), x0, size.x), clamp(int(r.y + r.h), y0, size.y)
+			if x1 > x0 && y1 > y0 {
+				parts[n] = {x0, y0, x1, y1}
+				n += 1
+			}
+		}
+	}
+	if n == 0 {
+		parts[0] = {0, 0, size.x, size.y}
+		n = 1
+	}
+	whole := n == 1 && parts[0] == {0, 0, size.x, size.y}
+	local := !whole && raster_local(ui.draw[:])
+	cut: []Draw_Cmd // the list with its clips cut to the part drawn
+	if local {
+		cut = make([]Draw_Cmd, len(ui.draw), context.temp_allocator)
+		copy(cut, ui.draw[:])
+	}
+	for p, k in parts[:n] {
+		if !local && k > 0 do break
+		x0, y0, x1, y1 := p[0], p[1], p[2], p[3]
+		if !local do x0, y0, x1, y1 = 0, 0, size.x, size.y
+		for y in y0 ..< y1 do for &px in c.pixels[y * size.x + x0:y * size.x + x1] do px = {255, 255, 255, 255}
+		raster.clear_clip_shape(c)
+		raster.set_transform(c, raster.IDENTITY)
+		if !local {
+			raster.clear_clip(c)
+			raster_draw(c, ui.draw[:])
+			continue
+		}
+		part := Rect{f32(x0), f32(y0), f32(x1 - x0), f32(y1 - y0)}
+		for cmd, i in ui.draw do if clip, is_clip := cmd.(Draw_Clip); is_clip {
+			if clip.on {
+				clip.rect = intersect(clip.rect, part)
+			} else {
+				clip = Draw_Clip{rect = part, on = true}
+			}
+			cut[i] = clip
+		}
+		raster.set_clip(c, raster.Rect(part))
+		raster_draw(c, cut)
+	}
+	draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
+	perf_add(&ui.perf, .Encode, t)
+	t = time.tick_now()
+	for p in parts[:n] do window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]})
+	perf_add(&ui.perf, .Submit, t)
+	w.gpu.frame.damage = damage
+	perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
+	return true
+}
 
-	// Whether every px of the frame `draw` depends only on what is drawn at that
-	// px, so that a part of it can be rasterized alone: no filter (a blur, a
-	// drop shadow) and no backdrop-filter, which read px around them.
-	@(private)
-	raster_local :: proc(draw: []Draw_Cmd) -> bool {
-		for cmd in draw {
-			#partial switch d in cmd {
-			case Draw_Group: if d.filters != nil do return false
-			case Draw_Backdrop: return false
-			}
+// Whether every px of the frame `draw` depends only on what is drawn at that
+// px, so that a part of it can be rasterized alone: no filter (a blur, a
+// drop shadow) and no backdrop-filter, which read px around them.
+@(private)
+raster_local :: proc(draw: []Draw_Cmd) -> bool {
+	for cmd in draw {
+		#partial switch d in cmd {
+		case Draw_Group: if d.filters != nil do return false
+		case Draw_Backdrop: return false
 		}
-		return true
 	}
+	return true
 }
 
 // Starts the GPU's atlases over when the glyph cache freed masks or bitmaps

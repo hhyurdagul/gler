@@ -96,10 +96,6 @@ foreign skald_js {
 @(private)
 WINDOW_LOOP_HOSTED :: true
 
-// Without WebGPU the window draws on the CPU (`window_blit`).
-@(private)
-WINDOW_CPU :: true
-
 // After this many lost WebGPU devices the window draws on the CPU instead of
 // asking for another.
 @(private)
@@ -228,8 +224,8 @@ skald_webgpu :: proc "c" (available: bool) {
 @(private)
 window_gpu_start :: proc(ui: ^UI) -> string {
 	w := &ui.window
-	if web_webgpu == .Cpu {
-		web_use_cpu(ui, "no WebGPU")
+	if web_webgpu == .Cpu || ui.config.gpu == .Off {
+		web_use_cpu(ui, "no WebGPU" if web_webgpu == .Cpu else "the app asked for it")
 		return ""
 	}
 	if w.gpu_losses >= WEB_GPU_LOSSES_MAX {

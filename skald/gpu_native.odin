@@ -11,6 +11,12 @@ import "vendor:wgpu"
 // reading frames back for tests (render_gpu). The web requests its device
 // asynchronously (web.odin).
 
+// The GPU API each system has. Windows' own is Direct3D 12, but there
+// wgpu's shader compiler takes some 20 s to make the pipelines, and drivers for
+// every GPU a PC has bring Vulkan, which is what Skald is tested on.
+@(private)
+GPU_BACKENDS :: wgpu.InstanceBackendFlags{.Metal} when ODIN_OS == .Darwin else wgpu.InstanceBackendFlags{.Vulkan}
+
 // `display`: the window system's connection (Wayland, X11) the GL backend
 // needs at the start (EGL is surfaceless without one, and cannot make a
 // window surface later); none for Vulkan and offscreen use.
@@ -28,14 +34,14 @@ Gpu_First :: struct {
 	limited:  bool,
 }
 
-// Makes the instance `gpu_start` tries first: Vulkan/Metal/D3D12; with
+// Makes the instance `gpu_start` tries first (GPU_BACKENDS); with
 // Low_Power on Linux only the display GPU's Vulkan driver, where it can be
 // chosen (gpu_limit_drivers changes the environment, so only while the
 // process has one thread: a window makes it before SDL starts, window_open).
 @(private)
 gpu_first_instance :: proc(prefer: Gpu_Preference) -> Gpu_First {
 	limited := prefer == .Low_Power && gpu_limit_drivers()
-	instance := gpu_instance(wgpu.InstanceBackendFlags_Primary)
+	instance := gpu_instance(GPU_BACKENDS)
 	if limited do gpu_unlimit_drivers() // the loader read it already
 	return {instance, limited}
 }
@@ -49,7 +55,9 @@ gpu_release_instance :: proc(first: Gpu_First) {
 // Starts the GPU, trying in order:
 //  1. `first` (gpu_first_instance; made here when it has no instance);
 //  2. the same with every driver (only if 1 was limited and failed);
-//  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s).
+//  3. OpenGL alone, last: starting EGL wakes a sleeping discrete GPU (~2 s);
+//     not on macOS and Windows, where nothing tests it.
+// When none starts, a window draws on the CPU (window_use_cpu).
 // `make_surface` is nil for offscreen use, and `display` (gpu_instance) is
 // then none; `gl_only` tries 3 alone (tests of the fallback, Gpu_Session.gl).
 @(private)
@@ -64,8 +72,9 @@ gpu_start :: proc(g: ^Gpu, prefer: Gpu_Preference, make_surface: proc(instance: 
 			instance = first.instance
 		case 1:
 			if !first.limited do continue
-			instance = gpu_instance(wgpu.InstanceBackendFlags_Primary)
+			instance = gpu_instance(GPU_BACKENDS)
 		case 2:
+			when ODIN_OS == .Darwin || ODIN_OS == .Windows do continue
 			instance = gpu_instance({.GL}, display)
 		}
 		if instance == nil do continue

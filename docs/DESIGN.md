@@ -40,7 +40,7 @@ OS calls outside `sys_*`. What runs where, as of today:
 | | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU or CPU) | macOS | Windows |
 |---|---|---|---|---|
 | Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | **never built or run**: untested; the Makefile is POSIX-only |
-| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native in theory |
+| Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native (Vulkan), or the CPU |
 | Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | **no**: `control_other.odin` has no socket, so `--headless` and `ctl` do not work (`run` and `Config.commands` do) |
 | Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
 | System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
@@ -84,9 +84,8 @@ state and the GPU's recovery counters; the platform's own state is
 | Procedure | Called by | Does |
 |---|---|---|
 | `WINDOW_LOOP_HOSTED` | `loop`, `wait` | false: `sk.wait` drives the app and blocks in `window_wait`; true: the host owns the loop (`loop` calls `window_host_loop(ui)` and returns, the host calls back: the web's `skald_frame` and input exports; `wait` panics) |
-| `WINDOW_CPU` | `present.odin` | the platform can show CPU frames (`window_blit`); the CPU backend is compiled in only then |
 | `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`set_window_size`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
-| `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: an error is retried later) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
+| `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: at the start an error means the CPU backend, `window_use_cpu`; later it is retried) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
 | `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); the thread that wakes it is stopped first (the core stops the window's watcher before) |
 | `window_wait(ui, timeout_ms) -> bool` | `wait` | waits for input or a wake-up, at most `timeout_ms` (-1: no limit; 0: only what is pending; else what `window_wait_ms` computed: caret blink, timers, animation, a frame to retry), hands every pending event to the core, true when `ui.events` has some |
 | `window_wake(data) "contextless"` | `post` from any thread, and the window's watcher thread (it waits on the control socket and the AT-SPI connection), `data` the UI | makes `window_wait` return soon; may be lost when the event queue is full (the watcher asks again); the only procedure callable off the main thread |
@@ -94,7 +93,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
-| `window_blit(ui, canvas, rect)` | CPU backend (`WINDOW_CPU`) | puts `rect` of the CPU frame on screen |
+| `window_blit(ui, canvas, rect)` | CPU backend | puts `rect` of the CPU frame on screen |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
@@ -2347,14 +2346,20 @@ size. Outlines are border-only rects painted after the node's children.
   (`sort.odin`) shared by every element type, not a sort compiled per type.
 - GPU choice is the app's: `Config.gpu` (`Low_Power`, the zero value, =
   integrated; `High_Performance` = discrete), overridable with `--gpu
-  low|high`. Skald never wakes the discrete GPU unless asked.
+  low|high|off`. Skald never wakes the discrete GPU unless asked. `Off`, and a
+  machine whose GPU cannot start, draws on the CPU: the same pixels (parity is
+  tested), only the damaged rects, no GPU memory. Each system has one GPU API
+  (`GPU_BACKENDS`): Vulkan on Linux and Windows, Metal on macOS; on Linux
+  OpenGL is tried before the CPU. Not Direct3D 12: wgpu compiles its shaders
+  with FXC, about 20 s for Skald's pipelines, and every GPU vendor's Windows
+  driver has Vulkan.
 - `render_gpu` draws offscreen and reads back; a test requires it to match
   `render` within 2 levels per channel. With a `Gpu_Session` it keeps its
   GPU between calls and draws partial frames, as a window does; `gl = true`
   starts that GPU on OpenGL alone, the fallback (the tests pin Mesa to GL
   3.3, `render_gpu_opengl_matches_cpu`).
 
-Native backends (Metal, D3D, Vulkan) can replace wgpu later behind the same
+Native backends can replace wgpu later behind the same
 draw list (`gpu.odin` is backend-independent).
 
 ## Web
