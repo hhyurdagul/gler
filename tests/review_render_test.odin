@@ -637,3 +637,17 @@ review_render_svg_closed_point_is_a_dot :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&c, 10, 10), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&c, 30, 30), [4]u8{255, 255, 255, 255})
 }
+
+// Dots (dashes of no length under a round cap) begin with the first one, at
+// the line's start.
+@(test)
+review_render_svg_first_dot_of_a_dotted_line :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #a { width: 40px; height: 20px }`, {40, 20})
+	defer sk.destroy(ui)
+	SVG :: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><path d="M10 10h25" stroke="red" stroke-width="6" stroke-linecap="round" stroke-dasharray="0 10"/></svg>`
+	testing.expect_value(t, sk.add_image(ui, "dots", transmute([]u8)string(SVG)), "")
+	sk.mount(ui, sk.image("dots", id = "a"))
+	c := sk.render(ui, context.temp_allocator)
+	for x in ([]int{10, 20, 30}) do testing.expect_value(t, raster.pixel(&c, x, 10), [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, raster.pixel(&c, 15, 10), [4]u8{255, 255, 255, 255})
+}

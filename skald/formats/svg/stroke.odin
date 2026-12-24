@@ -194,7 +194,7 @@ dash_polyline :: proc(ctx: ^Ctx, pts: [][2]f32, corners: []bool, closed: bool, s
 	if !(total / sum * f32(count) < MAX_DASHES) do return false
 	phase := st.dash_offset - sum * math.floor(st.dash_offset / sum)
 	idx := 0
-	for phase >= at(st.dash, idx) {
+	for phase > 0 && phase >= at(st.dash, idx) { // (at 0 a dash of no length is a dot)
 		phase -= at(st.dash, idx)
 		idx = (idx + 1) % count
 	}
