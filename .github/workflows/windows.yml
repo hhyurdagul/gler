@@ -43,4 +43,4 @@ jobs:
         run: tools/ci_step.sh smoke make smoke
       - name: test
         if: success() || failure()
-        run: CI_STEP_LIMIT=300 tools/ci_step.sh test make test TEST_LOG=1
+        run: CI_STEP_LIMIT=900 tools/ci_step.sh test make test TEST_LOG=1

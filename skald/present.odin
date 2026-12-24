@@ -176,11 +176,13 @@ cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
 	draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
 	perf_add(&ui.perf, .Encode, t)
 	t = time.tick_now()
-	for p in parts[:n] do window_blit(ui, c, {p[0], p[1], p[2] - p[0], p[3] - p[1]})
+	for &p in parts[:n] do p = {p[0], p[1], p[2] - p[0], p[3] - p[1]}
+	shown := window_blit(ui, c, parts[:n])
 	perf_add(&ui.perf, .Submit, t)
+	if !shown do w.needs_redraw = true // whole: the history has this frame already
 	w.gpu.frame.damage = damage
 	perf_drawn(&ui.perf, &w.gpu.frame, w.pixel_size)
-	return true
+	return shown
 }
 
 // Whether every px of the frame `draw` depends only on what is drawn at that

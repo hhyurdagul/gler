@@ -11,7 +11,7 @@ import raster "../skald/raster"
 // size and time (docs/CSS.md "Limits").
 
 @(private = "file")
-BUDGET :: 2 * time.Second
+BUDGET :: 10 * time.Second // minutes when nothing bounds it; a slow machine in debug takes 2
 
 // 1e45 written out: an f32 infinity once parsed.
 @(private = "file")

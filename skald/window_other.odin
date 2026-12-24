@@ -1,8 +1,11 @@
 #+build !linux
+#+build !js
 package skald
 
-// Only Linux's Wayland session needs anything set up around SDL's start
-// (window_linux.odin).
+import raster "raster"
+
+// What only Linux's Wayland session needs (window_linux.odin,
+// window_shm_linux.odin).
 
 @(private)
 Decor_Setup :: struct {}
@@ -14,3 +17,14 @@ window_decor_begin :: proc(borderless: bool) -> Decor_Setup {
 
 @(private)
 window_decor_end :: proc(d: Decor_Setup) {}
+
+@(private)
+Shm_Window :: struct {}
+
+@(private)
+shm_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> (shown, handled: bool) {
+	return
+}
+
+@(private)
+shm_close :: proc(ui: ^UI) {}

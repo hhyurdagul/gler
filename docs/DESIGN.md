@@ -93,7 +93,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_set_cursor(ui, cursor, ref, img, hot)` | `window_present` (`cursor_sync`) | shows the CSS cursor (or the image `img`, `ref` != 0, hotspot `hot`); called each frame while the pointer is inside: the platform skips what it shows already |
 | `window_set_text_input(ui, mode, area)` | `text_input_sync` | turns text input / the IME on or off for what the focused field is (`Text_Input`: `Text`; `Password`: the system's hidden-password input, no IME or suggestions; `Read_Only` and `Off`: no text input) and places its candidates at `area` (content box x, y, w, h and caret x); called only on a change |
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
-| `window_blit(ui, canvas, rect)` | CPU backend | puts `rect` of the CPU frame on screen |
+| `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen, false when it cannot now (the frame is shown whole later) |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
@@ -891,7 +891,7 @@ been run.
   With no window and no commands, `wait` returns false at once. Closing the
   window ends the loop.
 - **Window**: opens by default (SDL3: Wayland and X11 on Linux; macOS and
-  Windows through the same code, untested, see "Platforms"). No window
+  Windows through the same code, see "Platforms"). No window
   with `Config.no_window`, `Config.headless` or commands (`run`).
   `Config.min_size` is the smallest the user (or the `size` command) can
   make it, and the opening size grows to it; `fixed_size` stops the user
@@ -2327,8 +2327,23 @@ size. Outlines are border-only rects painted after the node's children.
   software GL) every texture read unit 0 and frames came out white
   (gfx-rs/wgpu#11427; the prebuilt release still has it, and the GL test
   runs only with `SKALD_WGPU_GL_BINDINGS=1`, which the shell sets). Apps get
-  libglvnd's `libEGL` in their runpath with SDL3 and the Vulkan loader, so
-  the fallback starts on NixOS too.
+  libglvnd's `libEGL` in their runpath with the display's libraries and the
+  Vulkan loader, so the fallback starts on NixOS too.
+- SDL3 is linked statically on Linux, built by the flake with only what a
+  window needs: no audio, joysticks, renderer or camera, and without its
+  table for swapping SDL at run time, which kept every function in the
+  binary. nixpkgs' SDL3 links 45 libraries (sound servers, codecs, tray
+  icons) that every app loaded at its start: without them `counter` starts
+  5 ms sooner and holds 8.5 MB instead of 15.4 (no window), for 0.5 MB more
+  binary and no `libSDL3.so` to ship. SDL loads the display's own libraries
+  (Wayland's or X11's) when it opens a window. macOS and Windows use the
+  SDL3 library.
+- CPU frames reach a Wayland window through shared memory
+  (`window_shm_linux.odin`: `wl_shm` buffers on SDL's connection, one to
+  three of them, each brought up to date with what it missed), since SDL only
+  shows them through OpenGL there; elsewhere through SDL's window surface.
+  An app drawn on the CPU holds no graphics driver: `counter` with its
+  window open is 12 MB, a tenth or so of what a GPU's driver alone can take.
 - Size: `make release` links with unused sections dropped and strips
   symbols, debug info and the stack unwinding tables (`tools/release.ld`:
   0.3 MB nothing reads, as Odin has no exceptions and wgpu-native aborts on

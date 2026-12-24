@@ -4,7 +4,6 @@ package skald
 import "base:runtime"
 import "core:fmt"
 import "core:math"
-import "core:os"
 import "core:strings"
 import "core:time"
 import raster "raster"
@@ -50,6 +49,7 @@ Platform_Window :: struct {
 	file_call:     ^File_Call, // the file dialog that shows (file_dialog_sdl.odin)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
+	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)
 }
 
@@ -79,8 +79,8 @@ window_open :: proc(ui: ^UI) -> string {
 	// be asked twice, the second time after it refused.
 	SDL.SetHint(SDL.HINT_QUIT_ON_LAST_WINDOW_CLOSE, "0")
 	// CPU frames (window_blit) go to the screen as they are: SDL would start
-	// OpenGL to show them. (On Wayland it knows no other way.)
-	if os.get_env("WAYLAND_DISPLAY", context.temp_allocator) == "" do SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
+	// OpenGL to show them.
+	SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
 	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
@@ -141,22 +141,26 @@ window_open :: proc(ui: ^UI) -> string {
 	return ""
 }
 
-// Puts `r` (x, y, w, h in px) of the CPU backend's frame on the window. SDL
-// makes the window's surface again when its size changes; a frame is then
-// drawn whole.
+// Puts `parts` (x, y, w, h in px) of the CPU backend's frame on the window;
+// false when that cannot be done now. On Wayland through shared memory
+// (window_shm_linux.odin), elsewhere through SDL, which makes the window's
+// surface again when its size changes.
 @(private)
-window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) {
+window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
 	w := &ui.window
-	surface := SDL.GetWindowSurface(w.os.handle)
-	if surface == nil || r[0] + r[2] > int(surface.w) || r[1] + r[3] > int(surface.h) {
-		w.needs_redraw = true // resized meanwhile, or not to be had now
-		return
+	if SDL.GetCurrentVideoDriver() == "wayland" {
+		if shown, handled := shm_blit(ui, c, parts); handled do return shown
 	}
+	surface := SDL.GetWindowSurface(w.os.handle)
+	if surface == nil || int(surface.w) < c.w || int(surface.h) < c.h do return false // resized meanwhile
 	bytes := int(SDL.GetPixelFormatDetails(surface.format).bytes_per_pixel)
-	to := ([^]u8)(surface.pixels)[r[1] * int(surface.pitch) + r[0] * bytes:]
-	_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
-	rect := SDL.Rect{i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3])}
-	_ = SDL.UpdateWindowSurfaceRects(w.os.handle, &rect, 1)
+	rects: [MAX_DAMAGE_RECTS + 1]SDL.Rect
+	for r, k in parts {
+		to := ([^]u8)(surface.pixels)[r[1] * int(surface.pitch) + r[0] * bytes:]
+		_ = SDL.ConvertPixels(i32(r[2]), i32(r[3]), .ABGR8888, &c.pixels[r[1] * c.w + r[0]], i32(c.w * 4), surface.format, to, surface.pitch)
+		rects[k] = {i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3])}
+	}
+	return SDL.UpdateWindowSurfaceRects(w.os.handle, &rects[0], i32(len(parts)))
 }
 
 // Starts the GPU on the window, synchronously: the instance, adapter and
@@ -193,6 +197,7 @@ window_close :: proc(ui: ^UI) {
 	w := &ui.window
 	if !w.open do return
 	window_backend_destroy(ui)
+	shm_close(ui)
 	for c in w.os.cursors do if c != nil do SDL.DestroyCursor(c)
 	for _, c in w.os.image_cursors do if c.cursor != nil do SDL.DestroyCursor(c.cursor)
 	delete(w.os.image_cursors)

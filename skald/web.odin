@@ -333,10 +333,11 @@ web_use_cpu :: proc(ui: ^UI, why: string) {
 	skald_wake()
 }
 
-// The CPU backend's frame `c`, its part `r` (x, y, w, h) on the canvas.
+// The CPU backend's frame `c`, its `parts` (x, y, w, h) on the canvas.
 @(private)
-window_blit :: proc(ui: ^UI, c: ^raster.Canvas, r: [4]int) {
-	skald_blit(raw_data(c.pixels), i32(c.w), i32(c.h), i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3]))
+window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
+	for r in parts do skald_blit(raw_data(c.pixels), i32(c.w), i32(c.h), i32(r[0]), i32(r[1]), i32(r[2]), i32(r[3]))
+	return true
 }
 
 @(private)

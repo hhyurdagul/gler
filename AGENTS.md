@@ -20,9 +20,10 @@ nix develop .#ci       # CI's shell: also Mesa's software Vulkan (Lavapipe,
 The shell sets `ODIN_ROOT` to an Odin tree with the wgpu-native library the
 `vendor:wgpu` bindings expect (linked statically), `LD_LIBRARY_PATH`, and
 `SKALD_RPATH`. The Makefile bakes `SKALD_RPATH` into built apps as their
-runpath, so `./build/counter` also runs from a plain terminal (it finds SDL3,
-the Vulkan loader and libglvnd's libEGL, for the OpenGL fallback, in the Nix
-store).
+runpath, so `./build/counter` also runs from a plain terminal (it finds the
+Vulkan loader, the Wayland and X11 libraries SDL loads, and libglvnd's libEGL,
+for the OpenGL fallback, in the Nix store). SDL3 is linked statically, built
+with only what a window needs (`sdlStatic` in `flake.nix`).
 
 On Linux the flake builds that library from source (nixpkgs' `wgpu-native`,
 the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
@@ -100,7 +101,8 @@ The flake only provides these; any machine with them works:
   `vendor/miniaudio/src/build_miniaudio.sh` once (a C compiler and `ar`),
   after applying `nix/stb-truetype-steep-edge.patch` in `vendor/stb/src`
   (`patch -p1`; without it a damaged font can abort the app).
-- **SDL3** (`libSDL3`, development files and runtime) and the **Vulkan loader**
+- **SDL3** (`libSDL3`, development files, and at run time unless it is the static
+  library) and the **Vulkan loader**
   (`libvulkan.so.1`, with a driver) on Linux. When they are not on the default
   library path, set `SKALD_RPATH=/dir1:/dir2` so the Makefile bakes it into
   the apps' runpath, or use `LD_LIBRARY_PATH`.

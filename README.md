@@ -55,7 +55,7 @@ Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with
 
 | | |
 |---|---|
-| App binary | 7.4 MB (the music player 8.0 MB): wgpu, the text shaper and the fonts are inside; SDL3 and the Vulkan loader are the shared libraries it loads |
+| App binary | 7.4 MB (the music player 8.0 MB): wgpu, the text shaper and the fonts are inside; SDL3 is inside too; it loads the system's Vulkan loader and display libraries |
 | Web example | 3.5 MB of wasm, 1.04 MB with brotli |
 | Start | about 70 ms from `main` to the first frame on screen |
 | Memory | about 40 MB resident with the window open |

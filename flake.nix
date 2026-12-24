@@ -166,15 +166,79 @@
             chmod -R u+w $st/src
             (cd $st/src && patch -p1 < ${./nix/stb-truetype-steep-edge.patch} && $CC -O2 -Os -fPIC -c stb_truetype.c && $AR rcs ../lib/stb_truetype.a stb_truetype.o && rm stb_truetype.o && clang -c -Os --target=wasm32 --sysroot=$out/vendor/libc-shim stb_truetype.c -o ../lib/stb_truetype_wasm.o)
           '');
-          # libglvnd's libEGL: the OpenGL fallback (wgpu loads it by name).
-          runtimeLibs = with pkgs; [ sdl3 ] ++ lib.optionals stdenv.hostPlatform.isLinux [ vulkan-loader libglvnd ];
+          # SDL with what a window needs, as a static library. nixpkgs' links
+          # 45 libraries (sound servers, codecs, tray icons, game controllers)
+          # that every app would load at its start, over half of a small app's
+          # memory. This one loads the display's libraries itself, only the
+          # ones the running session has, by name through the app's runpath.
+          sdlStatic = (pkgs.sdl3.override {
+            alsaSupport = false;
+            drmSupport = false;
+            jackSupport = false;
+            libudevSupport = false;
+            libusbSupport = false;
+            pipewireSupport = false;
+            pulseaudioSupport = false;
+            traySupport = false;
+            vulkanSupport = false; # wgpu makes its surfaces itself
+          }).overrideAttrs (old: {
+            pname = "sdl3-skald";
+            outputs = [ "out" ];
+            # Its table for swapping SDL at run time refers to every function:
+            # without it the linker leaves out what Skald does not call.
+            postPatch = old.postPatch + ''
+              substituteInPlace src/dynapi/SDL_dynapi.h --replace-fail "#define SDL_DYNAMIC_API 1" "#define SDL_DYNAMIC_API 0"
+            '';
+            cmakeFlags = old.cmakeFlags ++ [
+              "-DSDL_SHARED=OFF"
+              "-DSDL_STATIC=ON"
+              "-DSDL_DEPS_SHARED=ON"
+              "-DSDL_TESTS=OFF"
+              "-DSDL_TEST_LIBRARY=OFF"
+              "-DSDL_INSTALL_TESTS=OFF"
+              "-DSDL_AUDIO=OFF"
+              "-DSDL_CAMERA=OFF"
+              "-DSDL_GPU=OFF"
+              "-DSDL_RENDER=OFF"
+              "-DSDL_JOYSTICK=OFF"
+              "-DSDL_HAPTIC=OFF"
+              "-DSDL_HIDAPI=OFF"
+              "-DSDL_SENSOR=OFF"
+              "-DSDL_POWER=OFF"
+              "-DSDL_OFFSCREEN=OFF"
+              "-DSDL_LIBURING=OFF"
+              "-DSDL_OPENGL=OFF"
+              "-DSDL_OPENGLES=OFF"
+            ];
+            env = (old.env or { }) // { NIX_CFLAGS_COMPILE = "-Os -ffunction-sections -fdata-sections -DSDL_LEAN_AND_MEAN=1"; };
+            doCheck = false;
+            postInstall = "";
+          });
+          # What SDL loads, and libglvnd's libEGL for wgpu's OpenGL fallback.
+          runtimeLibs =
+            if pkgs.stdenv.hostPlatform.isLinux then with pkgs; [
+              vulkan-loader
+              libglvnd
+              wayland
+              libxkbcommon
+              libdecor
+              dbus.lib
+              libx11
+              libxext
+              libxcursor
+              libxi
+              libxfixes
+              libxrandr
+              libxscrnsaver
+              libxtst
+            ] else [ pkgs.sdl3 ];
           default = pkgs.mkShell {
             packages = with pkgs; [
               odin
               ols
               gnumake
               python3 # `python3 -m http.server -d build/web` serves the web build (AGENTS.md)
-              sdl3
+              (if stdenv.hostPlatform.isLinux then sdlStatic else sdl3)
               # The web build: kb_text_shape (C) compiled to wasm32, and
               # wasm-opt shrinking the linked modules.
               llvmPackages.clang-unwrapped
