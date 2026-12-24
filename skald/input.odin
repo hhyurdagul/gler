@@ -237,6 +237,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// paragraph's.
 	if o := text_owner(ui, target); o != target && is_rich(ui, o) do target = o
 	if backdrop_press(ui, target, pos) do return
+	defer ui.pressed_last = ui.pressed // after the focus moved, which forgets it
 	ui.pressed = handle(ui, target)
 	ui.press_clicks = clicks
 	set_state_chain(ui, .Active, target)
@@ -492,8 +493,8 @@ clear_events :: proc(ui: ^UI, events: ^[dynamic]Event) {
 
 // A key press from the keyboard or the `key` command. The focused input uses
 // editing keys, Tab and Shift+Tab move focus, Enter and Space press the
-// focused button or clickable box; any other key becomes a Key event for the
-// app.
+// focused button or clickable box, PageUp and the like scroll (key_scroll);
+// any other key becomes a Key event for the app.
 key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	update(ui)
 	ui.altgr = false
@@ -532,7 +533,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 		if .Disabled not_in ui.nodes[f].flags do emit_action(ui, f, key)
 		return
 	}
-	if (key == .Page_Up || key == .Page_Down) && mods == {} && scroll_page(ui, key == .Page_Down) do return
+	if mods == {} && key_scroll(ui, f, key) do return
 	if (key == .Menu && mods == {}) || (key == .F10 && mods == {.Shift}) {
 		// The keyboard's context menu: for the focused node, shown at the
 		// middle of what shows of it.

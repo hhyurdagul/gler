@@ -34,6 +34,7 @@ set_tab_stop :: proc(ui: ^UI, node: Node, on: bool, loc := #caller_location) {
 
 // Removes keyboard focus.
 blur :: proc(ui: ^UI) {
+	ui.pressed_last = {}
 	set_focus(ui, 0, false)
 }
 
@@ -81,6 +82,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 		return
 	}
 	if i == live(ui, ui.focused) do return
+	ui.pressed_last = {}
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
 	if old != 0 {

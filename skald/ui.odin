@@ -186,6 +186,7 @@ UI :: struct {
 Input_State :: struct {
 	pointer:      [2]f32,
 	pressed:      Node,         // node under the pointer when the button went down
+	pressed_last: Node,         // ...the same, until the focus moves: the keys scroll what holds it (key_scroll)
 	press_clicks: int,          // ...and its count of clicks in a row (its release is a double click at 2)
 	aux_pressed:  Node,         // node another button went down on (event_target), {} = none
 	aux_button:   Mouse_Button, // ...that button

@@ -449,7 +449,12 @@ shortcuts like `primary+a`). Each key goes where a real key press goes:
   behind it reply `covered`, and `focus` refuses those nodes.
 - `menu` or `shift+f10` asks for the focused node's context menu (the
   window's with nothing focused): a Context_Menu event at its middle.
-- Anything else reaches the app as a Key event (shortcuts, `escape`).
+- `pageup`/`pagedown` scroll the container around the focused node; with
+  nothing focused (or when it is in none that scrolls) the one around what was
+  pressed last, else the largest one that shows. With nothing focused `up`,
+  `down`, `home` and `end` scroll it too.
+- Anything else, and a scrolling key with nothing left to scroll, reaches
+  the app as a Key event (shortcuts, `escape`).
 
 A password field (`sk.input(password = true)`) shows a `•` per character
 (grapheme) in `tree`, `dump`, screenshots and to `expect`; `primary+c` and

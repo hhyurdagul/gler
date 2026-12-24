@@ -1130,7 +1130,11 @@ been run.
   (`frame_interval`, read from SDL; 16 ms otherwise) while something moves;
   a transition or animation in its delay wakes the loop at its start
   (`anim_next_ms`), and one inside a `display: none` subtree does not run.
-  PageUp/PageDown scroll the one around the focus; focus and `click`
+  PageUp/PageDown scroll the one around the focus, and with nothing focused
+  they, Up, Down, Home and End the one around the last press, else the
+  largest that shows (`key_scroll`), so a page of text without a control
+  reads from the keyboard; a key that moves nothing, and arrows on a focused
+  control, are the app's Key events; focus and `click`
   scroll their target into view (`bring_into_view`). Programmatic scrolls (the `scroll` command,
   `scroll_to_row`, the app's `scroll_to` and `scroll_into_view`, which
   scrolls a node's clipping ancestors to show it without focusing it, as

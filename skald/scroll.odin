@@ -787,21 +787,52 @@ bring_into_view :: proc(ui: ^UI, i: u32, programmatic := false, caret := false) 
 	return changed
 }
 
-// PageUp/PageDown: scroll the container around the focused node, else the one
-// under the pointer, by most of its height. Returns true when it scrolled.
+// A key that scrolls, which nothing else used: PageUp and PageDown by most of
+// the container's height; with nothing focused also Up and Down by a wheel's
+// notch, Home and End to the ends (a focused control's are the app's: arrows
+// that move through its rows). It scrolls the container around the focused
+// node, or around what was pressed last, that can still go that way; when
+// neither is in one, the largest that shows: the page. Returns true when it
+// scrolled; else the key is the app's.
 @(private)
-scroll_page :: proc(ui: ^UI, down: bool) -> bool {
-	start := live(ui, ui.focused)
-	if start == 0 do start = hit_test(ui, ui.pointer)
-	for n := start; n != 0 && reachable(ui, n); n = scroll_parent(ui, n) { // not past an open dialog
-		if !clips(ui, n) || !user_scrollable(ui, n, 1) do continue
-		page := math.max(padding_box(ui, n).h * 0.9, WHEEL_STEP)
-		if scroll_by(ui, n, {0, page if down else -page}) {
-			update(ui)
-			return true
-		}
+key_scroll :: proc(ui: ^UI, focused: u32, key: Key) -> bool {
+	page, step: f32 // in views, in px
+	#partial switch key {
+	case .Page_Up:   page = -0.9
+	case .Page_Down: page = 0.9
+	case .Up:        step = -WHEEL_STEP
+	case .Down:      step = WHEEL_STEP
+	case .Home:      step = min(f32)
+	case .End:       step = max(f32)
 	}
-	return false
+	if page == 0 && (step == 0 || focused != 0) do return false
+	scroll :: proc(ui: ^UI, n: u32, page, step: f32) -> bool {
+		if page != 0 {
+			view := padding_box(ui, n).h * abs(page)
+			return scroll_by(ui, n, {0, math.copy_sign(max(view, WHEEL_STEP), page)})
+		}
+		// To an end: just past it (a sum with the offset stays exact).
+		return scroll_by(ui, n, {0, clamp(step, -ui.nodes[n].scroll_max.y, ui.nodes[n].scroll_max.y)})
+	}
+	in_one, moved := false, false
+	start := focused if focused != 0 else live(ui, ui.pressed_last)
+	for n := start; n != 0 && reachable(ui, n) && !moved; n = scroll_parent(ui, n) { // not past an open dialog
+		if !clips(ui, n) || !user_scrollable(ui, n, 1) || hidden(ui, n) do continue
+		in_one = true
+		moved = scroll(ui, n, page, step)
+	}
+	if !in_one {
+		largest: u32
+		area: f32
+		for i in 1 ..< u32(len(ui.nodes)) {
+			if .Alive not_in ui.nodes[i].flags || !clips(ui, i) || !user_scrollable(ui, i, 1) || !reachable(ui, i) || hidden(ui, i) do continue
+			b := padding_box(ui, i)
+			if b.w * b.h > area do largest, area = i, b.w * b.h
+		}
+		if largest != 0 do moved = scroll(ui, largest, page, step)
+	}
+	if moved do update(ui)
+	return moved
 }
 
 // A programmatic scroll on its way (scroll-behavior: smooth).
