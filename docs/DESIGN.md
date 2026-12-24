@@ -1024,7 +1024,8 @@ been run.
   history, `UI.histories`, kept while others have the focus and freed with
   it; `set_text` empties it, so undo never brings back the text of another
   record the field showed; it holds the latest 256 steps, all fields'
-  together 8 MiB, the fields edited longest ago losing theirs first), copy,
+  together 8 MiB, the fields edited longest ago losing theirs first; the
+  app's `replace_text` is a step too, focused or not), copy,
   cut, paste (system clipboard with a window, an in-memory one without;
   the app's own through `clipboard` and `set_clipboard`).
   IME composition (`set_preedit`) is drawn underlined at the caret and is

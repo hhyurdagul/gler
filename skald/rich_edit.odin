@@ -144,11 +144,15 @@ rich_spans :: proc(ui: ^UI, node: Node, from := 0, to := -1, allocator := contex
 
 // Replaces content[from:to] of editable paragraph `node` with `spans`, each
 // in its style (no Change event: the app did it; an undo step once it has
-// had focus). The caret goes after them. With no spans it deletes the range.
+// had focus). The caret and the selection stay on the text they are on;
+// within the range they go after the spans. With no spans it deletes the
+// range. (`replace_text` does this for an input or a textarea.)
 rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc := #caller_location) {
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
+	caret, anchor := int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
 	rich_edit(ui, i, lo, hi, "", spans, true, .Other, false)
+	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, int(ui.nodes[i].caret))
 }
 
 // Adds class `class` to content[from:to] of editable paragraph `node`, or

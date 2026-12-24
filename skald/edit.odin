@@ -758,9 +758,20 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 		rich_edit(ui, i, from, to, insert, nil, false, kind, true) // an editable paragraph
 		return
 	}
-	old := ui.nodes[i].text
-	put := fit_max_length(ui, i, old, from, to, insert)
+	put := fit_max_length(ui, i, ui.nodes[i].text, from, to, insert)
 	if from == to && put == "" do return // it was full: nothing changes
+	splice_text(ui, i, from, to, put, kind)
+	ui.nodes[i].caret = i32(from + len(put))
+	ui.nodes[i].anchor = ui.nodes[i].caret
+	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
+}
+
+// Puts `insert` in place of a field's text[from:to], as an undo step (one with
+// the edits of the same `kind` right before it, while it has the focus). The
+// caret is the caller's to place, the event its to report.
+@(private = "file")
+splice_text :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit_Kind) {
+	old := ui.nodes[i].text
 	focused := i == live(ui, ui.focused) // the accessibility API and `replace_text` edit others too
 	if focused do end_preedit(ui)
 	if !focused || kind != ui.last_edit || kind == .Other {
@@ -768,11 +779,46 @@ replace_range :: proc(ui: ^UI, i: u32, from, to: int, insert: string, kind: Edit
 	}
 	if focused do ui.last_edit, ui.caret_goal = kind, -1
 
-	ui.nodes[i].text = strings.concatenate({old[:from], put, old[to:]}, ui.allocator)
-	ui.nodes[i].caret = i32(from + len(put))
-	ui.nodes[i].anchor = ui.nodes[i].caret
+	ui.nodes[i].text = strings.concatenate({old[:from], insert, old[to:]}, ui.allocator)
 	value_changed(ui, i, old)
 	delete(old, ui.allocator)
+}
+
+// Replaces text[from:to] of input or textarea `node` with `text` ("" deletes
+// it), without a Change event: an edit by the app that the user can undo,
+// as one step, whether or not the field has the focus (`set_text` replaces
+// all of it and starts the history over; `rich_replace` does this for an
+// editable paragraph). The offsets are bytes of its value, clamped and moved
+// back to rune boundaries; as with `set_text`, the text is taken as it is
+// and may pass the field's max length. The caret and the selection stay on
+// the text they are on; within the range they go after what replaced it.
+//
+//	// Ctrl+B: ** around the selection, which stays selected.
+//	lo, hi := min(caret, anchor), max(caret, anchor)
+//	sk.replace_text(ui, editor, lo, hi, fmt.tprintf("**%s**", sk.get_text(ui, editor)[lo:hi]))
+//	sk.set_selection(ui, editor, lo + 2, hi + 2)
+replace_text :: proc(ui: ^UI, node: Node, from, to: int, text: string, loc := #caller_location) {
+	i := index_of(ui, node, loc)
+	assert(is_field(ui.nodes[i].kind), "skald: replace_text takes an input or a textarea (rich_replace: a paragraph)", loc)
+	old := ui.nodes[i].text
+	lo, hi := rune_start(old, clamp(from, 0, len(old))), rune_start(old, clamp(to, 0, len(old)))
+	if lo > hi do lo, hi = hi, lo
+	if old[lo:hi] == text do return
+	caret, anchor, inserted := int(ui.nodes[i].caret), int(ui.nodes[i].anchor), len(text)
+	splice_text(ui, i, lo, hi, text, .Other)
+	ui.nodes[i].caret, ui.nodes[i].anchor = edited_selection(caret, anchor, lo, hi, lo + inserted)
+}
+
+// Where a caret and an anchor go when the app replaces text[from:to] with
+// text that ends at `end`: with the text they are on, or to `end` when both
+// are within the range.
+@(private)
+edited_selection :: proc(caret, anchor, from, to, end: int) -> (new_caret, new_anchor: i32) {
+	if min(caret, anchor) >= from && max(caret, anchor) <= to do return i32(end), i32(end)
+	moved :: proc(at, from, to, end: int) -> i32 {
+		return i32(at if at < from else end if at <= to else at - to + end)
+	}
+	return moved(caret, from, to, end), moved(anchor, from, to, end)
 }
 
 // Takes field `i` one step back, or forward again.
@@ -802,12 +848,9 @@ undo_redo :: proc(ui: ^UI, i: u32, redo: bool) {
 	ui.nodes[i].anchor = step.anchor
 	ui.last_edit = .None
 	ui.caret_goal = -1
-	if rich {
-		ui.dirty += {.Paint}
-		append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
-	} else {
-		value_changed(ui, i, now.text)
-	}
+	if rich do ui.dirty += {.Paint}
+	else do value_changed(ui, i, now.text)
+	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 @(private)
@@ -815,7 +858,6 @@ value_changed :: proc(ui: ^UI, i: u32, old: string) {
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
 	if (old == "") != (ui.nodes[i].text == "") do restyle_state(ui, i, {.Placeholder_Shown})
-	append(&ui.events, Event{kind = .Change, node = handle(ui, i)})
 }
 
 // --- mouse selection (inputs and text nodes) ------------------------------------

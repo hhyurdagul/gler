@@ -605,7 +605,8 @@ mark_above :: proc(ui: ^UI, i: u32) {
 // checkbox's ... content, an image's source. Asserts on a node whose text
 // Skald keeps from its options or value: a dropdown, a radio group, tabs,
 // their options, radios and tabs (`set_options`, `set_selected`), a slider
-// (`set_slider_value`).
+// (`set_slider_value`). A field's undo history starts over; `replace_text`
+// edits a part of it as a step the user can undo.
 set_text :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	#partial switch ui.nodes[i].kind {

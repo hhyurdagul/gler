@@ -446,6 +446,62 @@ set_text_leaves_nothing_to_undo :: proc(t: ^testing.T) {
 	}
 }
 
+// The app edits a field in place: one undo step each time, also while
+// something else has the focus, no Change event, and the caret and the
+// selection stay with their text.
+@(test)
+replace_text_is_an_undo_step :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	area, other: sk.Node
+	sk.mount(ui, sk.col(children = {sk.textarea("- [ ] çay al", ref = &area, max_length = 12), sk.input(ref = &other)}))
+	check :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, text: string, caret, anchor: int, loc := #caller_location) {
+		testing.expect_value(t, sk.get_text(ui, node), text, loc = loc)
+		c, a := sk.selection(ui, node)
+		testing.expect(t, c == caret && a == anchor, loc = loc)
+	}
+	sk.focus(ui, area)
+	sk.set_selection(ui, area, 6, 10) // "çay"
+	sk.focus(ui, other)
+	clear_events(ui)
+	sk.replace_text(ui, area, 3, 4, "x") // a task ticked, the caret after it
+	check(t, ui, area, "- [x] çay al", 10, 6)
+	sk.replace_text(ui, area, 0, 6, "") // before the selection
+	check(t, ui, area, "çay al", 4, 0)
+	sk.replace_text(ui, area, 5, 99, "ver") // after it, clamped
+	check(t, ui, area, "çay ver", 4, 0)
+	sk.replace_text(ui, area, 4, 0, "**çay**") // over it, past the max length; the offsets in any order
+	check(t, ui, area, "**çay** ver", 8, 8)
+	sk.replace_text(ui, area, 3, 4, "ç") // inside ç: moved back to its start, nothing to replace
+	sk.replace_text(ui, area, 0, 2, "**") // the same text: no step
+	testing.expect_value(t, len(ui.events), 0)
+
+	sk.focus(ui, area)
+	sk.text_input(ui, "") // (no edit)
+	texts := []string{"çay ver", "çay al", "- [x] çay al", "- [ ] çay al"}
+	for want in texts {
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+		testing.expect_value(t, sk.get_text(ui, area), want)
+	}
+	check(t, ui, area, "- [ ] çay al", 10, 6)
+	#reverse for want in texts[:3] {
+		sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift})
+		testing.expect_value(t, sk.get_text(ui, area), want)
+	}
+
+	// Typing on is an edit of its own, and a placeholder comes and goes.
+	sk.set_text(ui, other, "a")
+	sk.focus(ui, other)
+	sk.text_input(ui, "b")
+	sk.replace_text(ui, other, 2, 2, "!")
+	sk.text_input(ui, "c")
+	check(t, ui, other, "ab!c", 4, 4)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	check(t, ui, other, "ab!", 3, 3)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	check(t, ui, other, "ab", 2, 2)
+}
+
 // The undo history keeps the latest steps within a bound, not every
 // version of the text.
 @(test)
