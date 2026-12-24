@@ -161,19 +161,22 @@ layout_passes :: proc(ui: ^UI) {
 			ui.nodes[k].rect = ui.nodes[k].box
 		}
 	}
-	force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
-	measure(ui, r, 0)
-	ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
-	if has_pct_edges(&ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
-	arrange(ui, r, 0, force)
-	if len(ui.popovers) > 0 do place_popovers(ui, 0) // against anchors arranged by now
-	measure(ui, r, 1) // text wraps at the widths just arranged
-	ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
-	arrange(ui, r, 1, force)
-	if len(ui.popovers) > 0 do place_popovers(ui, 1)
-	// Spans go where their paragraphs' lines, now laid out, put them.
-	for p in ui.lay_paras do place_spans(ui, p)
-	clear(&ui.lay_paras)
+	if ui.nodes[r].style.display != .None {
+		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
+		measure(ui, r, 0)
+		ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
+		if has_pct_edges(&ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
+		arrange(ui, r, 0, force)
+		measure(ui, r, 1) // text wraps at the widths just arranged
+		ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
+		arrange(ui, r, 1, force)
+		place_paras(ui)
+		place_overlays(ui) // against anchors arranged by now
+	} else {
+		// Nothing shows, open popovers and dialogs included.
+		for axis in 0 ..< 2 do hide_subtree(ui, r, axis, 0)
+		ui.nodes[r].rect = {0, 0, ui.size.x, ui.size.y}
+	}
 	for k in 1 ..< len(ui.nodes) do ui.nodes[k].box = ui.nodes[k].rect
 	scroll_pass(ui, r, {})
 	if ui.lay_all || len(ui.ink_nodes) > INK_NODES_MAX {
@@ -192,6 +195,14 @@ layout_passes :: proc(ui: ^UI) {
 		if len(ui.lines) > ui.lines_kept + ui.lines_kept / 8 + 1024 do lines_compact(ui)
 	}
 	ui.lay_epoch += 1
+}
+
+// Places the spans of the paragraphs arranged since it last ran: where
+// their lines, laid out by now, put them.
+@(private)
+place_paras :: proc(ui: ^UI) {
+	for p in ui.lay_paras do place_spans(ui, p)
+	clear(&ui.lay_paras)
 }
 
 // Drops the lines no node holds any more (texts wrapped again since, nodes
@@ -508,6 +519,7 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if axis == 0 do lay_reset_edges(ui, i)
 	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
+	if axis == 1 && i != ui.lay_overlay && placed_last(ui, i) && !is_vertical(ui.nodes[i].style.writing_mode) do return ui.nodes[i].fit[1] // once it has its width (place_overlay)
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true
 		return measure_ortho(ui, i, axis) if is_ortho_root(ui, i) else measure_parallel(ui, i, axis)

@@ -115,12 +115,12 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			place_popup(ui, c, axis)
 			continue
 		}
-		if placed_popover(ui, c) do continue // placed last (layout_passes)
+		if placed_last(ui, c) do continue
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // under a vertical root: placed below, in its frame
 		if .Open in ui.nodes[c].flags && out_of_flow(cs) {
 			place_dialog(ui, c, axis)
 			continue
 		}
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // placed below, once its owner is arranged
 		#partial switch cs.position {
 		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
 		case .Relative:         offset_relative(ui, c, axis, avail)
@@ -128,11 +128,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	}
 	if ui.lay_all {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].style.display == .None do continue
-			// The tooltip is the window's last child: its owner's box is set
-			// by now, and a tooltip goes where the owner is.
+			if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
 			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
-			if placed_popover(ui, c) do continue
 			arrange(ui, c, axis)
 		}
 		return
@@ -142,7 +139,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		was := ui.lay_spans[k]
 		k += 1
-		if ui.nodes[c].style.display == .None || placed_popover(ui, c) do continue
+		if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
 		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
 		p, z := axis_span(ui.nodes[c].rect, axis)
 		moved := p != was[0] || z != was[1]

@@ -702,9 +702,10 @@ been run.
   the app opens where its right click was); `close_popover`,
   `popover_open`. Open, they have the `Open` flag (`:open`), which the UA
   sheet makes a fixed layer at `z-index: 3000`. Layout skips them while
-  arranging their parent and places them once the whole tree is arranged
-  along an axis (`place_popovers`, from the bottom of the stack), so the
-  anchor's box is final whatever their order in the tree; the shared rule
+  arranging their parent and places them once the whole tree is arranged and
+  the paragraphs' spans placed (`place_overlays`, from the bottom of the
+  stack, then the tooltip), so the anchor's box is final whatever their order
+  in the tree, a link's too; the shared rule
   (`anchor_side`, `anchor_align` in `position.odin`, which the dropdown's
   popup and the tooltip use too) puts the box on its side of the anchor
   (4px away; from a point, at it), on the other side when it does not fit

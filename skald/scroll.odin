@@ -491,7 +491,7 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 	if p == 0 do return {}
 	above := scroll_shift(ui, p)
 	shift := above
-	if clips(ui, p) do shift += ui.nodes[p].scroll * scroll_sign(ui, p)
+	if clips(ui, p) && !is_span(ui.nodes[i].kind) do shift += ui.nodes[p].scroll * scroll_sign(ui, p) // (not a paragraph's text: child_shift)
 	if in_flow && .List_Row in ui.nodes[i].flags && ui.nodes[p].kind == .List {
 		// Rows move relative to the first one built, as in the pass.
 		axis := list_axis(ui, p)

@@ -420,3 +420,58 @@ overlay_removed_by_the_update_opening_it :: proc(t: ^testing.T) {
 		testing.expect(t, !sk.text_input(ui, "x"))
 	}
 }
+
+// Popovers and tooltips anchored to a link or span go where its line puts it
+// in the same layout, scrolled containers included.
+@(test)
+overlays_follow_an_anchor_in_a_paragraph :: proc(t: ^testing.T) {
+	ui := new_ui("#box { height: 100px; overflow: auto } #tall { height: 300px; flex-shrink: 0 } popover { padding: 0; border: none; width: 50px; height: 20px }", {400, 400})
+	defer sk.destroy(ui)
+	link: sk.Node
+	sk.mount(ui, sk.col(id = "box", children = {
+		sk.text("", id = "above"),
+		sk.para(children = {sk.span("some text before "), sk.link("the link", Msg.Inc, ref = &link)}),
+		sk.col(id = "tall"),
+	}))
+	pop := sk.mount(ui, sk.popover(children = {sk.text("x")}))
+	sk.update(ui)
+	sk.scroll_to(ui, sk.find(ui, "box"), {0, 10})
+	sk.open_popover(ui, pop, link)
+	check :: proc(t: ^testing.T, ui: ^sk.UI, pop, link: sk.Node, what: string) {
+		sk.update(ui)
+		l, p := sk.rect(ui, link), sk.rect(ui, pop)
+		testing.expectf(t, abs(p.x - l.x) < 0.1 && abs(p.y - (l.y + l.h + 4)) < 0.1, "%s: the link at %v, its popover at %v", what, l, p)
+	}
+	check(t, ui, pop, link, "opened")
+	sk.set_text(ui, sk.find(ui, "above"), "one\ntwo\nthree")
+	check(t, ui, pop, link, "text above")
+	before, _ := sk.prev_sibling(ui, link)
+	sk.set_text(ui, before, "more text before it ")
+	check(t, ui, pop, link, "text before")
+	sk.scroll_to(ui, sk.find(ui, "box"), {0, 30})
+	check(t, ui, pop, link, "scrolled")
+}
+
+// `display: none` on the root hides open popovers and dialogs too, and
+// showing it again lays everything out where a fresh UI has it.
+@(test)
+undisplayed_root_hides_open_overlays :: proc(t: ^testing.T) {
+	ui := new_ui(":root:has(#gone) { display: none } #s { height: 50px; overflow: auto } #tall { height: 200px; flex-shrink: 0 }", {300, 300})
+	defer sk.destroy(ui)
+	page := sk.mount(ui, sk.col(children = {sk.col(id = "s", children = {sk.col(id = "tall")})}))
+	d := sk.mount(ui, sk.dialog(children = {sk.text("In the dialog", id = "in")}))
+	sk.open_dialog(ui, d)
+	want := sk.rect(ui, sk.find(ui, "in"))
+	sk.scroll_to(ui, sk.find(ui, "s"), {0, 30})
+	gone := sk.add(ui, page, sk.col(id = "gone"))
+	for _ in 0 ..< 3 {
+		sk.update(ui)
+		r := sk.rect(ui, sk.find(ui, "in"))
+		testing.expectf(t, r.w == 0 && r.h == 0, "shown at %v", r)
+		sk.set_window_size(ui, sk.window_size(ui) + {1, 0})
+	}
+	sk.set_window_size(ui, {300, 300})
+	sk.remove(ui, gone)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), want)
+}

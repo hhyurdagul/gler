@@ -171,6 +171,7 @@ UI :: struct {
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
+	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
