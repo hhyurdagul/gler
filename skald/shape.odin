@@ -624,7 +624,10 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 		for at := 0; at < len(sub); {
 			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features, rtl)
 			if end < len(sub) do ui.fonts.shape_cuts += 1
-			shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
+			whole := at == 0 && end == len(sub)
+			if whole || run_face != face || opts.rtl || opts.vertical != 0 || !shape_piece(ui, face, sub[at:end], base + at, opts, glyphs) {
+				shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
+			}
 			at = end
 		}
 	} else {
@@ -647,6 +650,23 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 		x += adv
 	}
 	return x
+}
+
+// shape_segment for a piece of a long text, from the shape cache: a keystroke
+// in the text shapes again only the pieces it changes. Not ok (nothing
+// appended) for a piece whose glyphs alone would not be those it has here.
+@(private)
+shape_piece :: proc(ui: ^UI, face: ^Font_Face, piece: string, base: int, opts: Shape_Opts, glyphs: ^[dynamic]Shaped_Glyph) -> bool {
+	if face.coords != nil do return false // advances that are not whole units would add up otherwise
+	o := opts
+	o.spacing, o.word, o.tab, o.tab_origin = 0, 0, 0, 0
+	s := shaped_entry(ui, face, piece, o, painted = true)
+	if s.rtl != nil do return false
+	for g, k in s.glyphs {
+		right := s.glyphs[k + 1].x if k + 1 < len(s.glyphs) else s.width
+		append(glyphs, Shaped_Glyph{id = g.id, face = g.face, x = right - g.x, offset = g.offset, cluster = g.cluster + i32(base)})
+	}
+	return true
 }
 
 // A run kb_text_shape shaped: its glyphs in a `glyphs` array, in visual
