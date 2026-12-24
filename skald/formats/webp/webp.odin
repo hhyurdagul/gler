@@ -11,6 +11,7 @@
 package skald_webp
 
 import "base:runtime"
+import "core:slice"
 import prefix "../prefix"
 import raster "../../raster"
 
@@ -116,12 +117,10 @@ frame_chunks :: proc(rest: ^[]u8) -> (alpha, bitstream: Chunk, err: string) {
 @(private)
 decode_frame :: proc(bitstream, alpha: Chunk, allocator: runtime.Allocator) -> (raster.Image_Samples, string) {
 	if bitstream.tag == "VP8L" {
-		argb, w, h, err := decode_vp8l(bitstream.data, context.temp_allocator)
+		argb, w, h, err := decode_vp8l(bitstream.data, allocator)
 		if err != "" do return {}, err
-		out, merr := make([]u8, w * h * 4, allocator)
-		if merr != nil do return {}, "WebP image too large"
-		for p, k in argb do out[4 * k], out[4 * k + 1], out[4 * k + 2], out[4 * k + 3] = u8(p >> 16), u8(p >> 8), u8(p), u8(p >> 24)
-		return {w, h, 4, 8, out}, ""
+		for &p in argb do p = transmute(u32)[4]u8{u8(p >> 16), u8(p >> 8), u8(p), u8(p >> 24)}
+		return {w, h, 4, 8, slice.reinterpret([]u8, argb)}, ""
 	}
 	dec, err := decode_vp8(bitstream.data, context.temp_allocator)
 	if err != "" do return {}, err
@@ -150,7 +149,7 @@ decode_alpha :: proc(data: []u8, w, h: int, out: []u8) -> string {
 		copy(plane, data[1:][:w * h])
 	} else {
 		d := Lossless{r = prefix.reader(data[1:]), allocator = context.temp_allocator}
-		argb, err := decode_lossless_stream(&d, w, h)
+		argb, err := decode_lossless_stream(&d, w, h, context.temp_allocator)
 		if err != "" do return err
 		for p, k in argb do plane[k] = u8(p >> 8) // the green channel
 	}

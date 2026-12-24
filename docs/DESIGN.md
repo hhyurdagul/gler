@@ -2013,9 +2013,10 @@ that composites as one image: opacity, a blend mode, or isolating a
 blending child), from the layout times a scale: 1 for screenshots, the
 window's pixel density on screen. A group holding a single primitive is
 folded into it (its opacity multiplies), so a faded box costs nothing
-extra. The CPU draws a group into a transparent buffer per nesting depth
-and composites the drawn bounds (`raster.composite_group`, the W3C
-formulas); the GPU draws it into an offscreen texture per depth and
+extra. The CPU draws a group into a transparent buffer that holds its box
+(one per nesting depth, reused) and composites it
+(`raster.composite_group`, the W3C formulas); where nested groups would
+hold more than 64 MB at once it draws in bands (`raster_draw`); the GPU draws it into an offscreen texture per depth and
 composites it with one quad (kind 8), whose blend modes read a copy of the
 target under it (the frame is drawn into a texture of its own, which can
 be copied, unlike a surface). A group's `filters` run before it
@@ -2191,7 +2192,8 @@ size. Outlines are border-only rects painted after the node's children.
   commands that differ in place, else all in between. The damage is the
   union of the px of the commands that differ, old and new, kept as up to
   four disjoint rects (`MAX_DAMAGE_RECTS`; overlapping ones merge, one too
-  many merges the pair whose union adds least). A group changed in its
+  many merges the pair whose union adds least; changes one after another
+  that lie together, as a line's glyphs, go in as one: `damage_gather`). A group changed in its
   start, end or mask damages its whole box (a child that blends as a mask:
   also what its parent drew so far, which it changes); a change inside a
   group damages its own px only, spread by the reach of the filters around
@@ -2424,9 +2426,8 @@ frames start once the device arrives) and the CPU backend (`present.odin`).
   screenshots are, `raster_draw`) into a frame it keeps, and copied to the
   canvas's 2D context with `putImageData`, only the damaged rects of a
   partial frame. Those are also all it rasterizes: each damaged rect in
-  turn, every clip of the list cut to it, unless the list has a filter or a
-  backdrop-filter (whose blur reads px around it), which rasterizes the
-  frame whole. The canvas then shows exactly what `screenshot` renders
+  turn, from the commands that reach it (`Draw_Info`), a filtered group that
+  does in its whole box (its blur reads px around the rect). The canvas then shows exactly what `screenshot` renders
   (`make web-smoke` checks it). At 931x1002 CSS px in headless Chromium a
   whole frame of the music example costs 35 to 60 ms, a hover 0.5 to 2 ms
   and a frame of its running animation 0.2 ms.

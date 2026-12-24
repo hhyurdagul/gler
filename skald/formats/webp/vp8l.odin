@@ -59,23 +59,24 @@ div_up :: #force_inline proc(n: int, bits: uint) -> int {
 	return (n + 1 << bits - 1) >> bits
 }
 
-// A VP8L chunk's image (its 5-byte header first) as ARGB pixels.
+// A VP8L chunk's image (its 5-byte header first) as ARGB pixels on
+// `allocator`; the rest of its memory is temporary.
 @(private)
 decode_vp8l :: proc(data: []u8, allocator: runtime.Allocator) -> (argb: []u32, w, h: int, err: string) {
 	if len(data) < 5 || data[0] != 0x2f do return nil, 0, 0, "damaged WebP image (not a lossless bitstream)"
-	d := Lossless{r = prefix.reader(data[1:]), allocator = allocator}
+	d := Lossless{r = prefix.reader(data[1:]), allocator = context.temp_allocator}
 	w = int(prefix.read(&d.r, 14)) + 1
 	h = int(prefix.read(&d.r, 14)) + 1
 	prefix.skip(&d.r, 1) // alpha is used: a hint
 	if prefix.read(&d.r, 3) != 0 do return nil, 0, 0, "damaged WebP image (unknown lossless version)"
-	argb, err = decode_lossless_stream(&d, w, h)
+	argb, err = decode_lossless_stream(&d, w, h, allocator)
 	return argb, w, h, err
 }
 
 // An image stream of w × h ARGB pixels (an ALPH chunk's is one without a
-// header), its transforms undone.
+// header) on `allocator`, its transforms undone.
 @(private)
-decode_lossless_stream :: proc(d: ^Lossless, w, h: int) -> ([]u32, string) {
+decode_lossless_stream :: proc(d: ^Lossless, w, h: int, allocator: runtime.Allocator) -> ([]u32, string) {
 	if w * h > MAX_PIXELS do return nil, "WebP image too large"
 	xsize := w
 	for prefix.read(&d.r, 1) == 1 {
@@ -86,13 +87,13 @@ decode_lossless_stream :: proc(d: ^Lossless, w, h: int) -> ([]u32, string) {
 		switch kind {
 		case 0, 1:
 			t.bits = uint(prefix.read(&d.r, 3)) + 2
-			sub, err := decode_entropy_image(d, div_up(xsize, t.bits), div_up(h, t.bits), false)
+			sub, err := decode_entropy_image(d, div_up(xsize, t.bits), div_up(h, t.bits))
 			if err != "" do return nil, err
 			t.data = sub
 		case 3:
 			n := int(prefix.read(&d.r, 8)) + 1
 			t.bits = 3 if n <= 2 else 2 if n <= 4 else 1 if n <= 16 else 0
-			table, err := decode_entropy_image(d, n, 1, false)
+			table, err := decode_entropy_image(d, n, 1)
 			if err != "" do return nil, err
 			// Delta-coded; the table is padded with transparent black for
 			// any index the packing can give.
@@ -106,24 +107,29 @@ decode_lossless_stream :: proc(d: ^Lossless, w, h: int) -> ([]u32, string) {
 		d.transforms[d.ntrans] = t
 		d.ntrans += 1
 	}
-	pixels, err := decode_entropy_image(d, xsize, h, true)
-	if err != "" do return nil, err
-	// Undone last first; color indexing makes the pixels wider.
+	// Color indexing makes the pixels wider: until then they sit at the end
+	// of the image, where undoing it reads each before writing over it.
+	pixels, merr := make([]u32, w * h, allocator)
+	if merr != nil do return nil, "WebP image too large"
+	packed := pixels[w * h - xsize * h:]
+	if _, err := decode_entropy_image(d, xsize, h, packed); err != "" {
+		delete(pixels, allocator)
+		return nil, err
+	}
+	// Undone last first.
 	for k := d.ntrans - 1; k >= 0; k -= 1 {
 		t := &d.transforms[k]
 		switch t.kind {
-		case 0: inverse_predictor(t, pixels, h)
-		case 1: inverse_color(t, pixels, h)
+		case 0: inverse_predictor(t, packed, h)
+		case 1: inverse_color(t, packed, h)
 		case 2:
-			for &p in pixels {
+			for &p in packed {
 				g := p >> 8 & 0xff
 				p = p & 0xff00ff00 | ((p >> 16 & 0xff + g) & 0xff) << 16 | (p & 0xff + g) & 0xff
 			}
 		case 3:
-			out, merr := make([]u32, t.xsize * h, d.allocator)
-			if merr != nil do return nil, "WebP image too large"
-			inverse_indexing(t, pixels, out, h)
-			pixels = out
+			inverse_indexing(t, packed, pixels, h)
+			packed = pixels
 		}
 	}
 	return pixels, ""
@@ -137,10 +143,10 @@ add_pixels :: #force_inline proc(a, b: u32) -> u32 {
 	return ag & 0xff00ff00 | rb & 0x00ff00ff
 }
 
-// An entropy-coded image of xsize × ysize: with a color cache maybe, and
-// (`main`, the ARGB image) prefix code groups that change across it.
+// An entropy-coded image of xsize × ysize: with a color cache maybe, and (the
+// ARGB image, decoded into `main`) prefix code groups that change across it.
 @(private)
-decode_entropy_image :: proc(d: ^Lossless, xsize, ysize: int, main: bool) -> ([]u32, string) {
+decode_entropy_image :: proc(d: ^Lossless, xsize, ysize: int, main: []u32 = nil) -> ([]u32, string) {
 	r := &d.r
 	cache_bits: uint
 	if prefix.read(r, 1) == 1 {
@@ -153,11 +159,11 @@ decode_entropy_image :: proc(d: ^Lossless, xsize, ysize: int, main: bool) -> ([]
 	meta_w := 1
 	ngroups := 1
 	mapping: []i32
-	if main && prefix.read(r, 1) == 1 {
+	if main != nil && prefix.read(r, 1) == 1 {
 		meta_bits = uint(prefix.read(r, 3)) + 2
 		meta_w = div_up(xsize, meta_bits)
 		err: string
-		meta, err = decode_entropy_image(d, meta_w, div_up(ysize, meta_bits), false)
+		meta, err = decode_entropy_image(d, meta_w, div_up(ysize, meta_bits))
 		if err != "" do return nil, err
 		most := 0
 		for &m in meta {
@@ -199,7 +205,7 @@ decode_entropy_image :: proc(d: ^Lossless, xsize, ysize: int, main: bool) -> ([]
 			if err := read_code(r, &into[k], lengths[:size], d.allocator); err != "" do return nil, err
 		}
 	}
-	return decode_pixels(d, xsize, ysize, groups, meta, meta_bits, meta_w, cache_bits)
+	return decode_pixels(d, xsize, ysize, main, groups, meta, meta_bits, meta_w, cache_bits)
 }
 
 // Reads a prefix code's lengths (RFC 9649, 3.7.2.1) and builds it.
@@ -255,13 +261,17 @@ read_code :: proc(r: ^prefix.Bit_Reader, c: ^prefix.Code, lengths: []u8, allocat
 	return ""
 }
 
-// The LZ77-coded pixels of an entropy-coded image.
+// The LZ77-coded pixels of an entropy-coded image, in `into` if given.
 @(private)
-decode_pixels :: proc(d: ^Lossless, xsize, ysize: int, groups: []Group, meta: []u32, meta_bits: uint, meta_w: int, cache_bits: uint) -> ([]u32, string) {
+decode_pixels :: proc(d: ^Lossless, xsize, ysize: int, into: []u32, groups: []Group, meta: []u32, meta_bits: uint, meta_w: int, cache_bits: uint) -> ([]u32, string) {
 	r := &d.r
 	n := xsize * ysize
-	out, merr := make([]u32, n, d.allocator)
-	if merr != nil do return nil, "WebP image too large"
+	out := into
+	if out == nil {
+		merr: runtime.Allocator_Error
+		out, merr = make([]u32, n, d.allocator)
+		if merr != nil do return nil, "WebP image too large"
+	}
 	cache: []u32
 	if cache_bits > 0 do cache = make([]u32, 1 << cache_bits, context.temp_allocator)
 	cached := 0 // pixels before this one are in the cache

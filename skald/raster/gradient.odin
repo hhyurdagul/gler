@@ -205,7 +205,7 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 			if cov <= 0 do continue
 			q := tile_point(p, g.tile, g.area, g.repeat)
 			col := gradient_srgb(g.space, gradient_color(g.stops, gradient_t(g.kind, g.geom, q), g.repeating)) * g.opacity
-			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
+			if col[3] > 0 do blend(&c.pixels[px_at(c, x, y)], col, cov * clip_mask(c, px, py))
 		}
 	}
 }

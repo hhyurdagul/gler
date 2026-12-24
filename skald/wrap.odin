@@ -420,9 +420,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 
 // The node's lines placed in its content box (window coordinates, logical px),
 // aligned by text-align; a button's block is centered vertically, a
-// textarea's scrolled, a checkbox's label placed after its indicator.
+// textarea's scrolled, a checkbox's label placed after its indicator. Lines
+// whose top is outside `tops` are left with their range and top alone.
 @(private)
-text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
+text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> (lines: []Text_Line, line_h: f32) {
 	s := &ui.nodes[i].style
 	line_h = node_line_height(ui, i)
 	content := input_content(ui, i)
@@ -444,7 +445,12 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 	text := field_text(ui, i)
 	rtl := s.text_dir == .Rtl
 	clamped := .Clamped in ui.nodes[i].bits
-	for l, k in src {
+	for &l, k in src {
+		y := top + f32(k) * line_h
+		if y < tops[0] || y > tops[1] {
+			out[k] = {start = int(l.start), end = int(l.end), y = y}
+			continue
+		}
 		avail := content.w
 		x := content.x
 		if k == 0 {
@@ -494,7 +500,7 @@ text_lines :: proc(ui: ^UI, i: u32) -> (lines: []Text_Line, line_h: f32) {
 		place: f32 = 0.5 if align == .Center else (1 if right else 0)
 		x += (avail - width) * place
 		// line-clamp's last line ends in "…" instead of a hyphen.
-		out[k] = {int(l.start), int(l.end), x, top + f32(k) * line_h, width, justify, place, l.hyphen && !(clamped && k == len(src) - 1)}
+		out[k] = {int(l.start), int(l.end), x, y, width, justify, place, l.hyphen && !(clamped && k == len(src) - 1)}
 	}
 	return out, line_h
 }

@@ -129,6 +129,7 @@ Fonts :: struct {
 	fallback:      map[Fallback_Key]i32, // system face per character (-1: none)
 	instances:     map[Instance_Key]i32, // variable faces' instances at other weights and stretches (face_instance)
 	instanced:     int, // instances made (face_instance, MAX_INSTANCES)
+	matched:       [16]struct {key: Face_Match, face: int}, // family_face's last answers
 	generics:      [Generic_Group]i32, // the family each generic names: 0 not looked up yet, else its index + 1 (font_generic.odin)
 }
 
@@ -862,14 +863,20 @@ face_for :: proc(ui: ^UI, font: Font_Id, weight: u16, style := Style_Slant{}, st
 // asked weight and stretch, each clamped to its range, and at the angle
 // matched in its range (face_instance).
 @(private)
-family_face :: proc(ui: ^UI, family: int, weight: u16, style := Style_Slant{}, stretch: f32 = 100, axes := Face_Axes{}) -> int {
+family_face :: proc(ui: ^UI, family: int, weight: u16, style := Style_Slant{}, stretch: f32 = 100, axes := Face_Axes{}) -> (best: int) {
+	// Every text painted asks, most for the same few styles.
+	recent := &ui.fonts.matched[(family + int(weight) / 100 + int(axes.opsz)) % len(ui.fonts.matched)]
+	key := Face_Match{family = family, weight = weight, style = style, stretch = stretch, axes = axes, faces = len(ui.fonts.faces)}
+	known := axes.vars == 0 // (a list's number is used again)
+	if known && recent.key == key do return recent.face
+	defer if known do recent^ = {key, best}
 	fam := ui.fonts.families[family if family < len(ui.fonts.families) else 0]
 	has_space :: proc(f: ^Font_Face) -> bool {return f.ranges == nil || ranges_have(f.ranges, ' ')}
 	nearer :: proc(a, b: [3]f32) -> bool {
 		for k in 0 ..< 3 do if a[k] != b[k] do return a[k] < b[k]
 		return false
 	}
-	best := fam.faces[0]
+	best = fam.faces[0]
 	best_key, best_angle := match_key(ui.fonts.faces[best], weight, style, stretch)
 	for fi in fam.faces[1:] {
 		f := ui.fonts.faces[fi]
@@ -877,7 +884,21 @@ family_face :: proc(ui: ^UI, family: int, weight: u16, style := Style_Slant{}, s
 		if nearer(key, best_key) || (key == best_key && (has_space(f) || !has_space(ui.fonts.faces[best]))) do best, best_key, best_angle = fi, key, angle
 	}
 	b := ui.fonts.faces[best]
-	return face_instance(ui, best, clamp(weight, b.weights[0], b.weights[1]), clamp(stretch, b.stretches[0], b.stretches[1]), best_angle, axes)
+	best = face_instance(ui, best, clamp(weight, b.weights[0], b.weights[1]), clamp(stretch, b.stretches[0], b.stretches[1]), best_angle, axes)
+	key.faces = len(ui.fonts.faces) // (it can have made an instance)
+	return best
+}
+
+// What family_face was asked, and how many faces there were then (more may
+// match better).
+@(private)
+Face_Match :: struct {
+	family:  int,
+	weight:  u16,
+	style:   Style_Slant,
+	stretch: f32,
+	axes:    Face_Axes,
+	faces:   int,
 }
 
 // How far face `f` is from a style, for font matching, compared in order:

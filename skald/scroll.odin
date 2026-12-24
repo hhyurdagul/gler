@@ -347,6 +347,7 @@ sticky_offset :: proc(ui: ^UI, i: u32, at: Rect, port: u32, content, parent: Rec
 // (`scrolled`, set) and its offset.
 @(private)
 content_shift :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
+	if ui.nodes[i].scroll == {} do return ui.nodes[i].scrolled // (its style need not be read)
 	return ui.nodes[i].scrolled + ui.nodes[i].scroll * scroll_sign(ui, i)
 }
 

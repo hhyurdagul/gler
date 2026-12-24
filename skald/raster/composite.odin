@@ -132,34 +132,39 @@ blend_pixel :: proc(m: Blend_Mode, s, b: [4]f32) -> [4]f32 {
 	return {rgb.r, rgb.g, rgb.b, s.a + b.a * (1 - s.a)}
 }
 
-// Composites the group pixels `src` onto `dst` (both premultiplied, `w`
-// wide) within x0..x1, y0..y1 at `opacity` with mode `m`, and clears `src`
-// there so the buffer can hold the next group.
-composite_group :: proc(dst, src: [][4]u8, w: int, x0, y0, x1, y1: int, opacity: f32, m: Blend_Mode) {
+// Composites the group pixels of `src` onto `dst`'s (both premultiplied, and
+// holding the region) within `r` (x0, y0, x1, y1) at `opacity` with mode `m`.
+composite_group :: proc(dst, src: ^Canvas, r: [4]int, opacity: f32, m: Blend_Mode) {
 	mask_op := is_mask_op(m)
-	for y in y0 ..< y1 do for x in x0 ..< x1 {
-		k := y * w + x
-		sp := src[k]
-		src[k] = {}
-		// Elsewhere a transparent source leaves the backdrop as it is.
-		if sp.a == 0 && !mask_op do continue
-		s := [4]f32{f32(sp.r), f32(sp.g), f32(sp.b), f32(sp.a)} * (opacity / 255)
-		dp := dst[k]
-		b := [4]f32{f32(dp.r), f32(dp.g), f32(dp.b), f32(dp.a)} / 255
-		o := blend_pixel(m, s, b)
-		dst[k] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
+	for y in r[1] ..< r[3] {
+		from := src.pixels[px_at(src, r[0], y):][:r[2] - r[0]]
+		to := dst.pixels[px_at(dst, r[0], y):][:r[2] - r[0]]
+		for sp, x in from {
+			// Elsewhere a transparent source leaves the backdrop as it is.
+			if sp.a == 0 && !mask_op do continue
+			if sp.a == 255 && opacity == 1 && m == .Normal {
+				to[x] = sp
+				continue
+			}
+			s := [4]f32{f32(sp.r), f32(sp.g), f32(sp.b), f32(sp.a)} * (opacity / 255)
+			dp := to[x]
+			b := [4]f32{f32(dp.r), f32(dp.g), f32(dp.b), f32(dp.a)} / 255
+			o := s + b * (1 - s.a) if m == .Normal else blend_pixel(m, s, b)
+			to[x] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
+		}
 	}
 }
 
-// Multiplies the pixels of `px` (premultiplied, `w` wide) within x0..x1,
-// y0..y1 by how much the clip of `c` lets through at each: none outside its
+// Multiplies the pixels of `layer` (premultiplied) within `r` (x0, y0, x1,
+// y1) by how much the clip of `c` lets through at each: none outside its
 // clip rect, its shaped clip's coverage inside. A filtered group's result is
 // cut so by the clip it was drawn in (its blur or shadow reaches past what
 // was drawn, which that clip cut already).
-clip_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, c: ^Canvas) {
+clip_region :: proc(layer: ^Canvas, r: [4]int, c: ^Canvas) {
 	cx0, cy0, cx1, cy1 := drawable(c)
-	for y in y0 ..< y1 do for x in x0 ..< x1 {
-		k := y * w + x
+	px := layer.pixels
+	for y in r[1] ..< r[3] do for x in r[0] ..< r[2] {
+		k := px_at(layer, x, y)
 		if px[k].a == 0 do continue
 		if x < cx0 || y < cy0 || x >= cx1 || y >= cy1 {
 			px[k] = {}
@@ -173,15 +178,15 @@ clip_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, c: ^Canvas) {
 	}
 }
 
-// Multiplies `content` by the alpha of `mask` (both premultiplied, `w`
-// wide) within x0..x1, y0..y1, and clears `mask` there.
-apply_mask :: proc(content, mask: [][4]u8, w: int, x0, y0, x1, y1: int) {
-	for y in y0 ..< y1 do for x in x0 ..< x1 {
-		k := y * w + x
-		a := u32(mask[k].a)
-		mask[k] = {}
-		if a == 255 do continue
-		p := content[k]
-		content[k] = {u8((u32(p.r) * a + 127) / 255), u8((u32(p.g) * a + 127) / 255), u8((u32(p.b) * a + 127) / 255), u8((u32(p.a) * a + 127) / 255)}
+// Multiplies the pixels of `content` by the alpha of `mask`'s (both
+// premultiplied) within `r` (x0, y0, x1, y1).
+apply_mask :: proc(content, mask: ^Canvas, r: [4]int) {
+	for y in r[1] ..< r[3] {
+		by := mask.pixels[px_at(mask, r[0], y):][:r[2] - r[0]]
+		for &p, x in content.pixels[px_at(content, r[0], y):][:r[2] - r[0]] {
+			a := u32(by[x].a)
+			if a == 255 do continue
+			p = {u8((u32(p.r) * a + 127) / 255), u8((u32(p.g) * a + 127) / 255), u8((u32(p.b) * a + 127) / 255), u8((u32(p.a) * a + 127) / 255)}
+		}
 	}
 }

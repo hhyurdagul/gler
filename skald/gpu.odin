@@ -448,6 +448,7 @@ gpu_data_rows :: proc(n: int) -> u32 {
 @(private)
 pack_radii :: proc(r: raster.Radii) -> [4]u32 {
 	half :: proc(v: f32) -> u32 {
+		if v <= 0 do return 0 // most are; the conversion is not one instruction
 		return u32(transmute(u16)f16(clamp(v, 0, 65504)))
 	}
 	out: [4]u32
@@ -952,7 +953,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 	}
 	run := 0
 	for i := 0; i < len(draw); i += 1 {
-		cmd := draw[i]
+		cmd := &draw[i]
 		if partial {
 			// What cannot reach the damage is left out: a group as a whole,
 			// going on past its end with the clip and transform in effect there.
@@ -977,8 +978,8 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			restate = false
 			stamp(out[from:], state)
 		}
-		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
-		switch d in cmd {
+		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd^, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
+		switch &d in cmd {
 		case Draw_Group:
 			flush(ops, out, &run)
 			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops, &fr.regions), clip = clip, shaped = shaped})
@@ -1159,7 +1160,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				append(uploads, Atlas_Upload{pos.x, pos.y, d.w, d.h, d.alpha})
 			}
 			g: raster.Text_Gamma
-			if !d.blurred do g = raster.text_gamma(raster.text_level(d.color))
+			if !d.blurred do g = raster.text_gamma_of(raster.text_level(d.color))
 			append(out, Gpu_Instance {
 				rect = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)},
 				inner = {f32(slot.x), f32(slot.y), 0, 0},

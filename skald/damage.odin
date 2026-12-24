@@ -40,11 +40,12 @@ Draw_Info :: struct {
 	// parent's box too. Empty for state commands and for what draws nothing
 	// in the window.
 	bounds:  Rect,
-	data:    []byte, // what it points to (gradient stops, polygon edges)
+	box:     Rect, // a Draw_Group: window px that hold all drawn in it (its filters' reach aside), empty when nothing is
 	version: u32, // an image's version (`add_image` replaces pixels in place)
 	clip:    i32, // the Draw_Clip in effect (its index), -1 for none
 	xf:      i32, // the Draw_Transform in effect, -1 for none (identity)
 	end:     i32, // a Draw_Group: the index of its Draw_Group_End
+	same:    bool, // the command at this index in the frame before draws the same, through the same clip and transform
 }
 
 // The part of the window a frame draws: all of it (`full`), or `count` rects
@@ -65,7 +66,7 @@ Damage :: struct {
 // copied.
 @(private)
 Draw_History :: struct {
-	draw:       [dynamic]Draw_Cmd, // its pointers are compared, never followed
+	draw:       [dynamic]Draw_Cmd, // its pointers are compared, never followed but into `arena`
 	arena:      mem.Dynamic_Arena, // what `draw` and `info` point to
 	info:       [dynamic]Draw_Info,
 	size:       [2]u32,
@@ -101,46 +102,50 @@ draw_history_destroy :: proc(h: ^Draw_History) {
 // info, which `build_instances` culls by.
 @(private)
 draw_damage :: proc(h: ^Draw_History, draw: []Draw_Cmd, size: [2]u32, scale: f32) -> Damage {
-	draw_info(draw, size, &h.next, &h.backdrops)
 	h.next_size, h.next_scale = size, scale
 	d: Damage
 	if !h.valid || h.size != size || h.scale != scale {
+		draw_info(draw, size, &h.next, &h.backdrops)
 		d.full = true
 		return d
 	}
 	d.limit = DAMAGE_FULL_SHARE * f32(size.x) * f32(size.y)
 	old, new := h.draw[:], draw
-	oi, ni := h.info[:], h.next[:]
-	n := min(len(old), len(new))
-	// Same start, same end (a command there also needs the same clip and
-	// transform: one in between may have changed them).
-	p := 0
-	for p < n && same_cmd(&old[p], &new[p], &oi[p], &ni[p]) do p += 1
-	s := 0
-	for s < n - p {
-		i, j := len(old) - 1 - s, len(new) - 1 - s
-		if !same_cmd(&old[i], &new[j], &oi[i], &ni[j]) || !same_state(old, &oi[i], new, &ni[j], p) do break
-		s += 1
-	}
+	oi := h.info[:]
+	draw_info(draw, size, &h.next, &h.backdrops, old, oi)
+	ni := h.next[:]
+	was, now: Rect // the changes gathered so far, on each side
 	if len(old) == len(new) {
 		// The same number of commands (an animation, a hover, a caret): the
 		// ones that differ in place.
-		for k in p ..< len(new) - s {
+		for &inf, k in ni do if !inf.same {
 			if d.full do return d
-			if same_cmd(&old[k], &new[k], &oi[k], &ni[k]) && same_state(old, &oi[k], new, &ni[k], p) do continue
-			damage_add(&d, oi[k].bounds)
-			damage_add(&d, ni[k].bounds)
+			damage_gather(&d, &was, oi[k].bounds)
+			damage_gather(&d, &now, inf.bounds)
 		}
 	} else {
+		// Same start, same end (a command there also needs the same clip and
+		// transform: one in between may have changed them).
+		n := min(len(old), len(new))
+		p := 0
+		for p < n && ni[p].same do p += 1
+		s := 0
+		for s < n - p {
+			i, j := len(old) - 1 - s, len(new) - 1 - s
+			if oi[i].version != ni[j].version || !same_cmd(&old[i], &new[j]) || !same_state(old, &oi[i], new, &ni[j], p) do break
+			s += 1
+		}
 		for k in p ..< len(old) - s {
 			if d.full do return d
-			damage_add(&d, oi[k].bounds)
+			damage_gather(&d, &was, oi[k].bounds)
 		}
 		for k in p ..< len(new) - s {
 			if d.full do return d
-			damage_add(&d, ni[k].bounds)
+			damage_gather(&d, &now, ni[k].bounds)
 		}
 	}
+	damage_add(&d, was)
+	damage_add(&d, now)
 	// A backdrop-filter drawn again reads what is under its whole box: that
 	// must be drawn again too (what the texture holds there is the finished
 	// frame, the backdrop's own group and what is over it included), and so
@@ -175,9 +180,12 @@ draw_history_keep :: proc(h: ^Draw_History, draw: ^[dynamic]Draw_Cmd, arena: ^me
 
 // The info of each command of `draw` (into `out`), and which of them are
 // backdrop-filters. Groups as build_pass draws them: what is drawn grows the
-// open group's box, which its filters spread and the window cuts.
+// open group's box, which its filters spread and the window cuts. With the
+// frame before (`old`, its info `oi`, of the same size), each command is
+// compared with its (Draw_Info.same); one outside any group that draws the
+// same has the same info.
 @(private)
-draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, backdrops: ^[dynamic]int) {
+draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, backdrops: ^[dynamic]int, old: []Draw_Cmd = nil, oi: []Draw_Info = nil) {
 	resize(out, len(draw))
 	clear(backdrops)
 	frame := Rect{0, 0, f32(size.x), f32(size.y)}
@@ -186,19 +194,35 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 	clip := frame
 	xf := raster.IDENTITY
 	clip_at, xf_at := i32(-1), i32(-1)
-	for cmd, k in draw {
+	clip_same, xf_same := true, true // whether those are the ones at their index before
+	for &cmd, k in draw {
 		inf := &out[k]
-		inf^ = {clip = clip_at, xf = xf_at, end = -1}
-		switch d in cmd {
+		cmd_same := k < len(old) && same_cmd(&old[k], &cmd)
+		if img, is_image := cmd.(Draw_Image); is_image && cmd_same do cmd_same = oi[k].version == img.image.version
+		same := cmd_same
+		if same && !(oi[k].clip == clip_at && oi[k].xf == xf_at && clip_same && xf_same) do same = same_state(old, &oi[k], draw, &{clip = clip_at, xf = xf_at}, 0)
+		if same && len(open) == 0 {
+			#partial switch _ in cmd {
+			case Draw_Clip, Draw_Transform, Draw_Group:
+			case:
+				inf^ = oi[k]
+				inf.same, inf.clip, inf.xf = true, clip_at, xf_at
+				continue
+			}
+		}
+		inf^ = {clip = clip_at, xf = xf_at, end = -1, same = same}
+		switch &d in cmd {
 		case Draw_Clip:
 			c, _ := clip_of(d)
 			clip = intersect(frame, Rect{c.x, c.y, c.z - c.x, c.w - c.y})
 			// Ending the clip is no clip: a list that never clipped and one
 			// that clipped and stopped draw alike (same_state).
 			clip_at = i32(k) if d.on else -1
+			clip_same = cmd_same || !d.on
 			continue
 		case Draw_Transform:
 			xf, xf_at = d.m, i32(k) if d.m != raster.IDENTITY else -1
+			xf_same = cmd_same || xf_at < 0
 			continue
 		case Draw_Group:
 			r: [4]f32
@@ -213,6 +237,7 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 			g := pop(&open)
 			reach = g.outer // (taking its reach off again would round the others' away when it is huge)
 			b := g.box
+			out[g.at].box = b
 			if g.filtered && b.w > 0 do b = reached(b, g.reach, g.clip) // its result is cut by the clip it began in
 			if raster.is_mask_op(draw[g.at].(Draw_Group).blend) && len(open) > 0 {
 				// It changes what is under it wherever its parent drew.
@@ -232,13 +257,9 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 			inf.bounds = spread(own, reach, frame)
 			if inf.bounds.w > 0 do append(backdrops, k)
 			continue
-		case Draw_Gradient:
-			inf.data = slice.to_bytes(d.stops)
-		case Draw_Polygon:
-			inf.data = slice.to_bytes(d.edges)
 		case Draw_Image:
 			inf.version = d.image.version
-		case Draw_Rect, Draw_Glyph, Draw_Shadow:
+		case Draw_Rect, Draw_Glyph, Draw_Shadow, Draw_Gradient, Draw_Polygon:
 		}
 		own := cmd_bounds(cmd, xf, clip) // within the window: so is the clip
 		grow_box(open[:], own)
@@ -290,11 +311,20 @@ clip_of :: proc(d: Draw_Clip) -> ([4]f32, Draw_Clip) {
 	return c, d if d.shaped else {}
 }
 
-// Whether two commands draw the same: the same values (what they point to
-// in the paint arena compared by contents, not address) and image versions.
+// Whether two commands draw the same, but for an image's version: the same
+// values (what they point to in the paint arenas compared by contents, not
+// address).
 @(private = "file")
-same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
-	if ai.version != bi.version || len(ai.data) != len(bi.data) || (len(ai.data) > 0 && !slice.equal(ai.data, bi.data)) do return false
+same_cmd :: proc(a, b: ^Draw_Cmd) -> bool {
+	// Most are glyphs: their bytes are all values but for a little padding.
+	if x, is_glyph := &a.(Draw_Glyph); is_glyph {
+		y := (&b.(Draw_Glyph)) or_return
+		WORDS :: offset_of(Draw_Glyph, blurred) / size_of(u64)
+		#assert(offset_of(Draw_Glyph, blurred) % size_of(u64) == 0)
+		p, q := (^[WORDS]u64)(x), (^[WORDS]u64)(y)
+		#unroll for k in 0 ..< WORDS do if p[k] != q[k] do return false
+		return x.blurred == y.blurred && x.device == y.device
+	}
 	// The same bytes are the same values; other bytes may still be (the
 	// paint arena's addresses move when an earlier command takes more or
 	// less of it, -0 and +0 differ, and a struct's padding holds whatever
@@ -303,8 +333,7 @@ same_cmd :: proc(a, b: ^Draw_Cmd, ai, bi: ^Draw_Info) -> bool {
 	return same_values(a, b)
 }
 
-// Whether two commands hold the same field values, apart from what
-// `Draw_Info.data` stands for (a gradient's stops, a polygon's edges).
+// Whether two commands hold the same field values.
 @(private = "file")
 same_values :: proc(a, b: ^Draw_Cmd) -> bool {
 	switch x in a^ {
@@ -314,12 +343,12 @@ same_values :: proc(a, b: ^Draw_Cmd) -> bool {
 	case Draw_Image:     y := b.(Draw_Image) or_return; return x == y
 	case Draw_Shadow:    y := b.(Draw_Shadow) or_return; return x == y
 	case Draw_Transform: y := b.(Draw_Transform) or_return; return x == y
-	case Draw_Gradient:  y := b.(Draw_Gradient) or_return; return x.area == y.area && x.radii == y.radii && x.tile == y.tile && x.repeat == y.repeat && x.kind == y.kind && x.geom == y.geom && x.repeating == y.repeating && x.opacity == y.opacity && x.space == y.space
+	case Draw_Gradient:  y := b.(Draw_Gradient) or_return; return x.area == y.area && x.radii == y.radii && x.tile == y.tile && x.repeat == y.repeat && x.kind == y.kind && x.geom == y.geom && x.repeating == y.repeating && x.opacity == y.opacity && x.space == y.space && slice.equal(x.stops, y.stops)
 	case Draw_Group:     y := b.(Draw_Group) or_return; return x.opacity == y.opacity && x.blend == y.blend && same_filters(x.filters, y.filters)
 	case Draw_Group_End: _ = b.(Draw_Group_End) or_return; return true
 	case Draw_Backdrop:  y := b.(Draw_Backdrop) or_return; return x.rect == y.rect && x.radii == y.radii && same_filters(x.filters, y.filters)
 	case Draw_Mask:      _ = b.(Draw_Mask) or_return; return true
-	case Draw_Polygon:   y := b.(Draw_Polygon) or_return; return x.evenodd == y.evenodd && x.color == y.color && x.opacity == y.opacity
+	case Draw_Polygon:   y := b.(Draw_Polygon) or_return; return x.evenodd == y.evenodd && x.color == y.color && x.opacity == y.opacity && slice.equal(x.edges, y.edges)
 	}
 	return false
 }
@@ -343,6 +372,25 @@ same_state :: proc(old: []Draw_Cmd, oi: ^Draw_Info, new: []Draw_Cmd, ni: ^Draw_I
 		return runtime.memory_equal(&old[i], &new[j], size_of(Draw_Cmd)) || same_values(&old[i], &new[j])
 	}
 	return equal(old, oi.clip, new, ni.clip, same) && equal(old, oi.xf, new, ni.xf, same)
+}
+
+// Adds `r` to `gathered`, the changes one after another that lie together (a
+// line's glyphs: joining them wastes next to nothing), or adds those to the
+// damage and starts again from `r`: damage_add takes much longer.
+@(private = "file")
+damage_gather :: proc(d: ^Damage, gathered: ^Rect, r: Rect) {
+	// (With all its rects taken, the damage would join them at a worse cost.)
+	waste: f32 = 128 if d.count >= MAX_DAMAGE_RECTS else 16 // px
+	if r.w <= 0 || r.h <= 0 do return
+	if gathered.w > 0 {
+		u := union_rect(gathered^, r)
+		if u.w * u.h <= gathered.w * gathered.h + r.w * r.h + waste {
+			gathered^ = u
+			return
+		}
+		damage_add(d, gathered^)
+	}
+	gathered^ = r
 }
 
 // Adds `r` (whole px) to the damage, keeping its rects disjoint and at most

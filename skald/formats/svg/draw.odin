@@ -1,6 +1,7 @@
 package skald_svg
 
 import "core:math"
+import "core:slice"
 import "core:strings"
 import raster "../../raster"
 
@@ -131,8 +132,7 @@ begin_group :: proc(ctx: ^Ctx, o: f32) -> (g: Group) {
 		ctx.alpha *= o
 		return
 	}
-	// Each depth's layer is made once and reused: compositing clears what
-	// was drawn into it.
+	// Each depth's layer is made once and reused, clear again after each group.
 	if ctx.pool[ctx.layers] == nil do ctx.pool[ctx.layers] = make([][4]u8, ctx.w * ctx.h, context.temp_allocator)
 	ctx.target = ctx.pool[ctx.layers]
 	ctx.box = {ctx.w, ctx.h, 0, 0}
@@ -145,7 +145,11 @@ begin_group :: proc(ctx: ^Ctx, o: f32) -> (g: Group) {
 end_group :: proc(ctx: ^Ctx, g: Group, o: f32) {
 	if g.layer {
 		b := ctx.box
-		if b[2] > b[0] && b[3] > b[1] do raster.composite_group(g.target, ctx.target, ctx.w, b[0], b[1], b[2], b[3], o, .Normal)
+		if b[2] > b[0] && b[3] > b[1] {
+			under, layer := raster.Canvas{w = ctx.w, h = ctx.h, pixels = g.target}, raster.Canvas{w = ctx.w, h = ctx.h, pixels = ctx.target}
+			raster.composite_group(&under, &layer, b, o, .Normal)
+			for y in b[1] ..< b[3] do slice.zero(ctx.target[y * ctx.w + b[0]:y * ctx.w + b[2]])
+		}
 		ctx.layers -= 1
 		ctx.box = {min(g.box[0], b[0]), min(g.box[1], b[1]), max(g.box[2], b[2]), max(g.box[3], b[3])}
 	} else {

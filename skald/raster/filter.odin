@@ -409,20 +409,21 @@ filter_buffer :: proc(buf: [][4]f32, w, h: int, f: ^Filters, mirror_edges := fal
 	}
 }
 
-// Filters the pixels of `c` within x0..x1, y0..y1 in place (the region must
-// hold the filters' reach; outside it counts as transparent).
-filter_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, f: ^Filters) {
+// Filters the pixels of `c` within `r` (x0, y0, x1, y1) in place (the region
+// must hold the filters' reach; outside it counts as transparent).
+filter_region :: proc(c: ^Canvas, r: [4]int, f: ^Filters) {
+	x0, y0, x1, y1 := r[0], r[1], r[2], r[3]
 	rw, rh := x1 - x0, y1 - y0
 	if rw <= 0 || rh <= 0 do return
 	buf := make([][4]f32, rw * rh, context.temp_allocator)
 	for y in 0 ..< rh do for x in 0 ..< rw {
-		p := px[(y0 + y) * w + x0 + x]
+		p := c.pixels[px_at(c, x0 + x, y0 + y)]
 		buf[y * rw + x] = {f32(p.r), f32(p.g), f32(p.b), f32(p.a)} / 255
 	}
 	filter_buffer(buf, rw, rh, f)
 	for y in 0 ..< rh do for x in 0 ..< rw {
 		o := buf[y * rw + x]
-		px[(y0 + y) * w + x0 + x] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
+		c.pixels[px_at(c, x0 + x, y0 + y)] = {u8(clamp(o.r, 0, 1) * 255 + 0.5), u8(clamp(o.g, 0, 1) * 255 + 0.5), u8(clamp(o.b, 0, 1) * 255 + 0.5), u8(clamp(o.a, 0, 1) * 255 + 0.5)}
 	}
 }
 
@@ -430,7 +431,7 @@ filter_region :: proc(px: [][4]u8, w: int, x0, y0, x1, y1: int, f: ^Filters) {
 // rounded box `r` (local space under the canvas's transform), filtered with
 // its edges mirrored, drawn into the canvas (the group) inside the box,
 // anti-aliased.
-filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^Filters) {
+filter_backdrop :: proc(c, under: ^Canvas, r: Rect, radii: Radii, f: ^Filters) {
 	if c.singular do return
 	b := affine_bounds(c.xf, r) if c.moved else r
 	cx0, cy0, cx1, cy1 := drawable(c)
@@ -440,7 +441,7 @@ filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^F
 	if rw <= 0 || rh <= 0 do return
 	buf := make([][4]f32, rw * rh, context.temp_allocator)
 	for y in 0 ..< rh do for x in 0 ..< rw {
-		p := under[(y0 + y) * c.w + x0 + x]
+		p := under.pixels[px_at(under, x0 + x, y0 + y)]
 		buf[y * rw + x] = {f32(p.r), f32(p.g), f32(p.b), f32(p.a)} / 255
 	}
 	filter_buffer(buf, rw, rh, f, true)
@@ -449,7 +450,7 @@ filter_backdrop :: proc(c: ^Canvas, under: [][4]u8, r: Rect, radii: Radii, f: ^F
 		l := local(c, px, py)
 		cov := coverage_m(r, radii, l.x, l.y, ramp_of(c.inv)) * clip_mask(c, px, py)
 		if cov <= 0 do continue
-		k := (y0 + y) * c.w + x0 + x
+		k := px_at(c, x0 + x, y0 + y)
 		p := c.pixels[k]
 		o := [4]f32{f32(p.r), f32(p.g), f32(p.b), f32(p.a)} / 255
 		n := o + (buf[y * rw + x] - o) * cov
