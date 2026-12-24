@@ -371,6 +371,10 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 		return ink + box_edges_from(text, runs, ink_end, end) if runs != nil else ink
 	}
 	if next_width != nil && (hyph != nil || line_tabs || opts.spacing < 0 || opts.word < 0) do next_width^ = 0
+	// Edges that only go forward, and nothing else a line's width counts:
+	// what fits is found by bisection.
+	leaps := runs == nil && hyph == nil && !line_tabs
+	if leaps do for k in 0 ..< n do leaps &= ex[k] <= ex[k + 1]
 	first_line := len(out)
 	defer if sh != nil && len(out) - first_line > 1 do shape_drop_glyphs(ui, sh)
 	line_start := 0
@@ -384,6 +388,21 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 		brk_hyph: bool // that break hyphenates
 		off := line_start
 		extra: f32 // the tabs' growth since the line start
+		if leaps {
+			// On to the last break the line reaches: all before it fits.
+			at, past := line_start, n
+			for at < past {
+				mid := (at + past + 1) / 2
+				if ex[mid] - base <= width do at = mid
+				else do past = mid - 1
+			}
+			for at > line_start && !(breaks[at] && bounds[at]) do at -= 1
+			if at > line_start {
+				off, ink_end = at, at
+				for ink_end > line_start && para[ink_end - 1] == ' ' && bounds[ink_end - 1] do ink_end -= 1
+				ink = ex[ink_end] - base
+			}
+		}
 		for off < n {
 			ui.fonts.wrap_steps += 1
 			if off > line_start {
