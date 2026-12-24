@@ -94,15 +94,16 @@ paint_textarea :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[d
 	anchor := int(ui.nodes[i].anchor)
 	selecting := focused && ui.preedit == "" && anchor != caret
 	if selecting do paint_text_selection(ui, i, s, opacity, scale, out)
-	lines, line_h := text_lines(ui, i)
 	if text != "" {
 		paint_text(ui, i, s, opacity, scale, out)
 		if selecting do paint_selected_text(ui, i, s, opacity, scale, out, ps)
 	} else if node_ext(ui, i).placeholder != "" {
+		lines, _ := text_lines(ui, i)
 		paint_placeholder(ui, i, s, lines[0].x * scale, lines[0].y * scale, node_line_height(ui, i) * scale, opacity, scale, out)
 	}
 	if !focused do return
 
+	lines, line_h := text_lines(ui, i)
 	thin := max(1, math.floor(scale))
 	if ui.preedit != "" {
 		// The composition underline, line by line.
@@ -294,7 +295,6 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
 	text := field_text(ui, i)
-	lines, line_h := text_lines(ui, i)
 	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
 	clamped := .Clamped in ui.nodes[i].bits
 	c := input_content(ui, i)
@@ -308,9 +308,13 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	// leave out a frame later paints when they scroll). Vertical text lays
 	// its lines out in a frame of its own.
 	view, shown := paint_visible(ui)
-	cull := shown && (ui.nodes[i].kind == .Textarea || len(lines) > CULL_LINES) && !vertical_text(ui, i)
+	cull := shown && (ui.nodes[i].kind == .Textarea || len(node_lines(ui, i)) > CULL_LINES) && !vertical_text(ui, i)
+	line_h := node_line_height(ui, i)
 	reach := 2 * line_h + s.font_size
 	for sh in style_shadows(ui, s.text_shadows) do reach = max(reach, 2 * line_h + s.font_size + abs(sh.offset.y) + 1.5 * sh.blur)
+	tops := [2]f32{-max(f32), max(f32)}
+	if cull do tops = {view.y / scale - reach - 1, (view.y + view.h) / scale + reach + 1}
+	lines, _ := text_lines(ui, i, tops)
 	culled :: #force_inline proc(cull: bool, l: Text_Line, reach, scale: f32, view: Rect) -> bool {
 		return cull && ((l.y + reach) * scale < view.y || (l.y - reach) * scale > view.y + view.h)
 	}
@@ -459,6 +463,7 @@ Line_Masks :: struct {
 	key:    Line_Masks_Key,
 	drawn:  u64, // the frame that last drew the line
 	glyphs: []Line_Mask, // one per glyph; nil until drawn
+	other:  bool, // some of them is of kind Other
 }
 
 @(private)
@@ -536,7 +541,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 				delete(memo.glyphs, ui.allocator)
 				memo.glyphs = make([]Line_Mask, len(sh.glyphs), ui.allocator)
 			}
-			memo.key = key
+			memo.key, memo.other = key, false
 		}
 		memo.drawn = ui.frame
 	}
@@ -550,6 +555,22 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			margin := 2 * size + 3 * blur + 4
 			vis = {view.x - margin, view.x + view.w + margin}
 		}
+	}
+	if reuse && !memo.other {
+		// Written in place, not appended one by one (most of every frame).
+		n := len(out)
+		non_zero_resize(out, n + len(memo.glyphs))
+		blurred := glyph_blur_step(blur) > 0
+		pen := i32(raster.px_round(baseline))
+		for &m, gi in memo.glyphs {
+			if m.kind != .Mask || f32(m.x + m.w) < vis[0] || f32(m.x) > vis[1] do continue
+			y := pen
+			if up := sh.glyphs[gi].offset.y; up != 0 do y = i32(raster.px_round(baseline - up * font_scale))
+			out[n] = Draw_Glyph{x = m.x, y = y + m.y0, w = m.w, h = m.h, alpha = m.alpha, color = color, opacity = opacity, blurred = blurred}
+			n += 1
+		}
+		non_zero_resize(out, n)
+		return
 	}
 	for g, gi in sh.glyphs {
 		if reuse {
@@ -565,7 +586,10 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			}
 		}
 		kept: Line_Mask
-		defer if memo != nil && !reuse do memo.glyphs[gi] = kept
+		defer if memo != nil && !reuse {
+			memo.glyphs[gi] = kept
+			memo.other ||= kept.kind == .Other
+		}
 		// Tabs and other controls, and soft hyphens, advance but show nothing.
 		if line[g.cluster] < 0x20 || strings.has_prefix(line[g.cluster:], SOFT_HYPHEN) do continue
 		kept.kind = .Other

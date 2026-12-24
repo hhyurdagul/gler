@@ -952,7 +952,7 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 	}
 	run := 0
 	for i := 0; i < len(draw); i += 1 {
-		cmd := draw[i]
+		cmd := &draw[i]
 		if partial {
 			// What cannot reach the damage is left out: a group as a whole,
 			// going on past its end with the clip and transform in effect there.
@@ -977,8 +977,8 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			restate = false
 			stamp(out[from:], state)
 		}
-		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
-		switch d in cmd {
+		if len(groups) > 0 do grow(groups[:], cmd_bounds(cmd^, xf, Rect{clip.x, clip.y, clip.z - clip.x, clip.w - clip.y}))
+		switch &d in cmd {
 		case Draw_Group:
 			flush(ops, out, &run)
 			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops, &fr.regions), clip = clip, shaped = shaped})
