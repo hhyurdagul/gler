@@ -194,7 +194,9 @@ widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 
 // `take_batch` for a UI with widgets: gives them their events and moves the
 // app's to the batch, up to the first widget's event after one of the app's
-// (the next batch starts there). Whether the app has any.
+// (the next batch starts there). Rows to fill are the exception: a widget may
+// see the next one before the app filled the last, or a list inside a widget
+// would get one row a batch, each with an update. Whether the app has any.
 @(private)
 widgets_take_batch :: proc(ui: ^UI) -> bool {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // the handlers' (the app frees its own after each batch)
@@ -202,10 +204,14 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 	// taken stays in place, blank, until the end, so the rest keeps its place.
 	taken := 0
 	queued := len(ui.events)
+	mixed := false
 	for taken < len(ui.events) {
 		ev := ui.events[taken]
 		w := widget_for(ui, ev)
-		if w != 0 && len(ui.batch) > 0 do break
+		if w != 0 && len(ui.batch) > 0 {
+			if ev.kind != .Fill || ui.batch[len(ui.batch) - 1].kind != .Fill do break
+			mixed = true
+		}
 		// A timer fired (or a thread posted) since, in an `update` a handler ran:
 		// one slower than its timer would never end this.
 		if taken >= queued && background_events_only(ui.events[taken:][:1]) do break
@@ -217,5 +223,10 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 		else do append(&ui.batch, ev)
 	}
 	remove_range(&ui.events, 0, taken)
+	// A widget may have removed a row the app was to fill.
+	if mixed do #reverse for ev, k in ui.batch do if ev.node != {} && !valid(ui, ev.node) && event_goes_with_node(ev) {
+		free_event(ui, ev)
+		ordered_remove(&ui.batch, k)
+	}
 	return len(ui.batch) > 0
 }

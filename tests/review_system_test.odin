@@ -370,3 +370,32 @@ review_system_clearing_nodes_with_events_queued :: proc(t: ^testing.T) {
 		testing.expect_value(t, ui.events[2].kind, sk.Event_Kind.Close_Request)
 	}
 }
+
+// The rows of a list inside a widget come to the app together, not one a
+// `wait`; those the widget fills itself do not come.
+@(test)
+review_system_list_in_a_widget_fills_at_once :: proc(t: ^testing.T) {
+	State :: struct {fills: int}
+	ui := sk.create({size = {300, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = "scroll #l 500\nscroll #l 900"})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", "#l { height: 400px }")
+	seen: State
+	Seen :: struct {to: ^State}
+	st := Seen{&seen}
+	sk.mount(ui, sk.widget(sk.list(1000, 20, id = "l"), &st, proc(ui: ^sk.UI, node: sk.Node, s: ^Seen, ev: sk.Event) -> bool {
+		if ev.kind == .Fill do s.to.fills += 1
+		return ev.kind == .Fill && ev.index % 7 == 3 // some it fills itself
+	}))
+	waits, fills := 0, 0
+	for sk.wait(ui) {
+		waits += 1
+		for ev in sk.poll(ui) do if ev.kind == .Fill {
+			testing.expect(t, sk.valid(ui, ev.node) && ev.index % 7 != 3)
+			fills += 1
+			sk.add(ui, ev.node, sk.text(fmt.tprint(ev.index)))
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, fills > 40 && seen.fills > fills, "%d of %d rows", fills, seen.fills)
+	testing.expectf(t, waits < 12, "%d waits for %d rows", waits, fills)
+}
