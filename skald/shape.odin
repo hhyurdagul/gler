@@ -215,7 +215,9 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 }
 
 // The shape cache holds at most this many entries and bytes (a long text
-// edited leaves one entry a keystroke, each many times its size), and the
+// edited leaves one entry a keystroke, each many times its size; bytes of
+// texts out of use alone, else one long text shown would push out all others
+// at every update), and the
 // break cache this many text bytes, before the next update frees the entries
 // asked for least recently (down to half): never one a recent frame asked
 // for (the last layout's working set stays, so a layout bigger than the cap
@@ -224,6 +226,10 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 SHAPE_CACHE_MAX :: 4096
 @(private)
 SHAPE_CACHE_BYTES :: 32 << 20
+// The last entries out of use that bytes alone do not free: a few texts of
+// megabytes, taken up in turns, are not shaped anew at every turn.
+@(private)
+SHAPE_CACHE_KEPT :: 4
 @(private)
 BREAK_CACHE_BYTES :: 1 << 20
 
@@ -325,13 +331,19 @@ shape_cache_trim :: proc(ui: ^UI) {
 		used: u64,
 		key:  Shape_Key,
 	}
-	if many, heavy := len(f.shaped) > f.shape_limit, f.shape_bytes > SHAPE_CACHE_BYTES; many || heavy {
+	if len(f.shaped) > f.shape_limit || f.shape_bytes > SHAPE_CACHE_BYTES {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
-		for key, s in f.shaped do if cache_stale(ui, s.used) do append(&old, Stale{s.used, key})
-		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
-		for e in old {
-			if (!many || len(f.shaped) <= f.shape_limit / 2) && (!heavy || f.shape_bytes <= SHAPE_CACHE_BYTES / 2) do break
+		stale := 0 // bytes: a long text in use takes no room from the rest
+		for key, &s in f.shaped do if cache_stale(ui, s.used) {
+			append(&old, Stale{s.used, key})
+			stale += shaped_cost(&s)
+		}
+		many, heavy := len(f.shaped) > f.shape_limit, stale > SHAPE_CACHE_BYTES
+		if many || heavy do sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
+		for e, k in old {
+			if (!many || len(f.shaped) <= f.shape_limit / 2) && (!heavy || stale <= SHAPE_CACHE_BYTES / 2 || k >= len(old) - SHAPE_CACHE_KEPT) do break
 			key, s := delete_key(&f.shaped, e.key)
+			stale -= shaped_cost(&s)
 			shaped_free(ui, key, s)
 		}
 	}

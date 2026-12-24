@@ -118,17 +118,24 @@ shape_segment_end :: proc(ctx: ^kbts.shape_context, text: string, from, segment:
 		prev, _ := utf8.decode_last_rune_in_string(text[:p])
 		return prev != 0x200D && prev != 0x200C && !(prev >= 0xFE00 && prev <= 0xFE0F) && !(prev >= 0xE0100 && prev <= 0xE01EF)
 	}
+	// Spaces within the next segment first; then, with none free, any letter
+	// or digit there, a codepoint at a time; then spaces however far (what is
+	// scanned for them is one piece, so no byte is scanned at every cut).
+	near := min(len(text), from + 2 * segment)
 	tries := 0
-	for p := from + segment; p < len(text) && tries < CUT_TRIES; p += 1 {
+	for p := from + segment; p < near && tries < CUT_TRIES; p += 1 {
 		if !after_space(text, p) do continue
 		if cut_is_free(ctx, text, p, features, rtl) do return p
 		tries += 1
 	}
-	// No space to cut at: any letter or digit, a codepoint at a time, within
-	// the next segment (text without spaces, or none free).
-	tries = 0
-	for p := from + segment; p < min(len(text), from + 2 * segment) && tries < CUT_TRIES; p += 1 {
+	letters := 0
+	for p := from + segment; p < near && letters < CUT_TRIES; p += 1 {
 		if !word_start(text, p) do continue
+		if cut_is_free(ctx, text, p, features, rtl) do return p
+		letters += 1
+	}
+	for p := near; p < len(text) && tries < CUT_TRIES; p += 1 {
+		if !after_space(text, p) do continue
 		if cut_is_free(ctx, text, p, features, rtl) do return p
 		tries += 1
 	}
