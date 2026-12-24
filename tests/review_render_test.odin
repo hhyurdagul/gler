@@ -429,3 +429,56 @@ review_render_repeating_gradients_of_no_period :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, pixel_of("background: repeating-radial-gradient(circle 0px, red, blue)", 50, 40), PURPLE)
 }
+
+// The half covered pixels at the edge of a rotated or shifted gradient or
+// image take the color just inside: their centers lie outside, where the
+// next tile's other end showed (blue at the red end). An edge the tile and
+// its area share is anti-aliased once.
+@(test)
+review_render_edges_of_repeated_backgrounds :: proc(t: ^testing.T) {
+	pixels := [8]u8{255, 0, 0, 255, 0, 0, 255, 255}
+	for css in ([]string {
+			"background: linear-gradient(red 50%, blue 50%); transform: rotate(30deg)",
+			"background: linear-gradient(red 50%, blue 50%) no-repeat; transform: rotate(30deg)",
+			"background: url(two) 0 0 / 100% 100%; transform: rotate(30deg)",
+			"background: linear-gradient(red 50%, blue 50%); transform: translate(.4px, .4px)",
+		}) {
+		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
+		defer sk.destroy(ui)
+		sk.add_rgba_image(ui, "two", 1, 2, pixels[:])
+		sk.mount(ui, sk.col(id = "a"))
+		c := sk.render(ui, context.temp_allocator)
+		// Above the middle (along the box's own y) all is red over white.
+		sn, cs: f32 = 0.5, 0.8660254
+		if strings.contains(css, "translate") do sn, cs = 0, 1
+		blue := 0
+		for p, k in c.pixels {
+			x, y := f32(k % c.w) + 0.5 - 70, f32(k / c.w) + 0.5 - 50
+			if y * cs - x * sn < -15 && p.r < 250 do blue += 1
+		}
+		testing.expectf(t, blue == 0, "%s: %d px of the other end", css, blue)
+		if strings.contains(css, "gradient") && strings.contains(css, "rotate") {
+			// (Over white, the red's cover is how little green is left: 80 × 50 px in all.)
+			cover := 0
+			for p in c.pixels do cover += 255 - int(p.g)
+			testing.expectf(t, abs(f32(cover) / 255 - 4000) < 12, "%s: covers %v px, not 4000", css, f32(cover) / 255)
+		}
+		if _, ok := gpu_matches_cpu(t, ui, css, 6); !ok do return
+	}
+}
+
+// An SVG without a viewBox is stretched over the size it is drawn at (as
+// browsers do); one with a viewBox keeps its ratio.
+@(test)
+review_render_svg_without_a_viewbox_stretches :: proc(t: ^testing.T) {
+	for box in ([]string{"", `viewBox="0 0 20 20"`}) {
+		ui := new_ui(`:root { background: #fff } #a { width: 80px; height: 20px; background: url(sq) 0 0 / 100% 100% }`, {80, 20})
+		defer sk.destroy(ui)
+		svg := fmt.tprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" %s><rect width="20" height="20" fill="red"/></svg>`, box)
+		testing.expect_value(t, sk.add_image(ui, "sq", transmute([]u8)svg), "")
+		sk.mount(ui, sk.col(id = "a"))
+		c := sk.render(ui, context.temp_allocator)
+		testing.expect_value(t, raster.pixel(&c, 5, 10), [4]u8{255, 0, 0, 255} if box == "" else [4]u8{255, 255, 255, 255})
+		testing.expect_value(t, raster.pixel(&c, 40, 10), [4]u8{255, 0, 0, 255})
+	}
+}

@@ -194,12 +194,8 @@ LAB_EPSILON :: 216.0 / 24389.0
 fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 	if len(g.stops) < 2 || g.opacity <= 0 || c.singular || g.tile.w <= 0 || g.tile.h <= 0 do return
 	radii := clamp_radii(g.radii, g.area.w, g.area.h)
-	// The tile clips on axes that do not repeat.
-	tb := g.tile
 	m := ramp_of(c.inv)
-	e := tile_reach(m)
-	if g.repeat.x do tb.x, tb.w = g.area.x - e.x, g.area.w + 2 * e.x
-	if g.repeat.y do tb.y, tb.h = g.area.y - e.y, g.area.h + 2 * e.y
+	tb := pattern_box(g.tile, g.area, g.repeat, m)
 	x0, y0, x1, y1 := span(c, g.area)
 	for y in y0 ..< y1 {
 		py := f32(y) + 0.5
@@ -208,9 +204,7 @@ fill_gradient :: proc(c: ^Canvas, g: Gradient) {
 			p := local(c, px, py)
 			cov := coverage_m(g.area, radii, p.x, p.y, m) * coverage_m(tb, {}, p.x, p.y, m)
 			if cov <= 0 do continue
-			q := p - [2]f32{g.tile.x, g.tile.y}
-			if g.repeat.x do q.x -= math.floor(q.x / g.tile.w) * g.tile.w
-			if g.repeat.y do q.y -= math.floor(q.y / g.tile.h) * g.tile.h
+			q := tile_point(p, g.tile, g.area, g.repeat)
 			col := gradient_srgb(g.space, gradient_color(g.stops, gradient_t(g.kind, g.geom, q), g.repeating)) * g.opacity
 			if col[3] > 0 do blend(&c.pixels[y * c.w + x], col, cov * clip_mask(c, px, py))
 		}

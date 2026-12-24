@@ -511,14 +511,8 @@ blend_mask :: proc(c: ^Canvas, x, y: int, w, h: int, mask: []u8, color: [4]u8, o
 draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opacity: f32, repeat := [2]bool{}, src := Rect{}) {
 	if img.w == 0 || img.h == 0 || dest.w <= 0 || dest.h <= 0 || mask.w <= 0 || mask.h <= 0 || opacity <= 0 || c.singular do return
 	rad := clamp_radii(radii, mask.w, mask.h)
-	// The destination's own edges only clip on axes that do not repeat (a
-	// pixel past the mask on the others, where a pixel can be more than one
-	// local unit: a shrunk box).
-	db := dest
 	m := ramp_of(c.inv)
-	e := tile_reach(m)
-	if repeat.x do db.x, db.w = mask.x - e.x, mask.w + 2 * e.x
-	if repeat.y do db.y, db.h = mask.y - e.y, mask.h + 2 * e.y
+	db := pattern_box(dest, mask, repeat, m)
 	lx, ly := max(db.x, mask.x), max(db.y, mask.y)
 	x0, y0, x1, y1 := span(c, Rect{lx, ly, min(db.x + db.w, mask.x + mask.w) - lx, min(db.y + db.h, mask.y + mask.h) - ly})
 	sub := src if src.w > 0 && src.h > 0 else Rect{0, 0, f32(img.w), f32(img.h)}
@@ -535,9 +529,7 @@ draw_image :: proc(c: ^Canvas, img: ^Image, dest, mask: Rect, radii: Radii, opac
 			p := local(c, px, py)
 			cov := coverage_m(mask, rad, p.x, p.y, m) * coverage_m(db, {}, p.x, p.y, m)
 			if cov <= 0 do continue
-			q := p - [2]f32{dest.x, dest.y}
-			if repeat.x do q.x -= math.floor(q.x / dest.w) * dest.w
-			if repeat.y do q.y -= math.floor(q.y / dest.h) * dest.h
+			q := tile_point(p, dest, mask, repeat)
 			col := sample_level(&m0, level, {q.x * sx, q.y * sy}, sub)
 			if mix > 0 do col += (sample_level(&m1, level + 1, {q.x * sx, q.y * sy}, sub) - col) * mix
 			col *= o
@@ -569,6 +561,45 @@ tile_reach :: #force_inline proc(m: Ramp) -> [2]f32 {
 	r := ramp_reach(m)
 	return {max(1, r.x), max(1, r.y)}
 }
+
+// The box that clips a pattern of `tile`s in `area`: a tile's own edges, but
+// past the area's where the pattern repeats or the tile reaches them, for the
+// area alone to cut (an edge both have is not anti-aliased twice).
+@(private)
+pattern_box :: proc(tile, area: Rect, repeat: [2]bool, m: Ramp) -> Rect {
+	side :: #force_inline proc(t, tw, a, aw: f32, repeat: bool, e: f32) -> (f32, f32) {
+		lo := a - e if repeat || t <= a + TILE_NEAR else t
+		hi := a + aw + e if repeat || t + tw >= a + aw - TILE_NEAR else t + tw
+		return lo, hi - lo
+	}
+	e := tile_reach(m)
+	x, w := side(tile.x, tile.w, area.x, area.w, repeat.x, e.x)
+	y, h := side(tile.y, tile.h, area.y, area.h, repeat.y, e.y)
+	return {x, y, w, h}
+}
+
+// Where in its tile a pattern shows at the local point `p`. The center of an
+// edge pixel can lie outside `area`: it shows what is just inside, not the
+// other end of the next tile.
+@(private)
+tile_point :: #force_inline proc(p: [2]f32, tile, area: Rect, repeat: [2]bool) -> [2]f32 {
+	q := p - [2]f32{tile.x, tile.y}
+	if repeat.x {
+		in_x := min(TILE_NEAR, area.w / 2)
+		q.x = clamp(p.x, area.x + in_x, area.x + area.w - in_x) - tile.x
+		q.x -= math.floor(q.x / tile.w) * tile.w
+	}
+	if repeat.y {
+		in_y := min(TILE_NEAR, area.h / 2)
+		q.y = clamp(p.y, area.y + in_y, area.y + area.h - in_y) - tile.y
+		q.y -= math.floor(q.y / tile.h) * tile.h
+	}
+	return q
+}
+
+// Edges closer than this (local units) are one.
+@(private)
+TILE_NEAR :: 1.0 / 64
 
 // Bilinear sample of mip level `m` at its coordinates (u, v), pixel centers
 // at integers.

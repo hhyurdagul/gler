@@ -807,6 +807,29 @@ fn tile_reach(m: mat2x2f) -> vec2f {
 	return max(vec2f(1.0), vec2f(length(t[0]), length(t[1])));
 }
 
+// The box that clips a pattern of tiles in area: a tile's own edges, but past
+// the area's where the pattern repeats (bits: REPEAT_X, REPEAT_Y) or the tile
+// reaches them, for the area alone to cut (raster.pattern_box; edges closer
+// than TILE_NEAR, 1/64, are one).
+fn pattern_box(tile: vec4f, area: vec4f, bits: u32, m: mat2x2f) -> vec4f {
+	let e = tile_reach(m);
+	let repeats = (vec2u(bits) & vec2u(REPEAT_X, REPEAT_Y)) != vec2u(0u);
+	let lo = select(tile.xy, area.xy - e, repeats | (tile.xy <= area.xy + 0.015625));
+	let end = tile.xy + tile.zw;
+	let area_end = area.xy + area.zw;
+	let hi = select(end, area_end + e, repeats | (end >= area_end - 0.015625));
+	return vec4f(lo, hi - lo);
+}
+
+// Where in its tile a pattern shows at local point p, one outside the area
+// (an edge pixel's center) taken just inside it (raster.tile_point).
+fn tile_point(p: vec2f, tile: vec4f, area: vec4f, bits: u32) -> vec2f {
+	let inside = min(vec2f(0.015625), area.zw * 0.5);
+	let q = clamp(p, area.xy + inside, area.xy + area.zw - inside) - tile.xy;
+	let wrapped = q - floor(q / tile.zw) * tile.zw;
+	return select(p - tile.xy, wrapped, (vec2u(bits) & vec2u(REPEAT_X, REPEAT_Y)) != vec2u(0u));
+}
+
 // The shaped clip's cover of window px p (a rounded or rotated scroll
 // container), 1 without one: the product of its coverage and those of the
 // shaped clips around it, from the frame's data (each: its inverse, its
@@ -906,20 +929,9 @@ fn image_level(f: Out, t: vec2f, sub: vec4f, l: u32) -> vec4f {
 // opacity. Bilinear between pixel centers, clamped to the image's own
 // texels (like raster.draw_image).
 fn image_paint(f: Out, lp: vec2f, m: mat2x2f) -> vec4f {
-	var db = bitcast<vec4f>(f.inner_radii);
-	let dest = db;
-	var q = lp - dest.xy;
-	let e = tile_reach(m);
-	if ((f.info.y & REPEAT_X) != 0u) {
-		db.x = f.inner.x - e.x;
-		db.z = f.inner.z + 2.0 * e.x;
-		q.x = q.x - floor(q.x / dest.z) * dest.z;
-	}
-	if ((f.info.y & REPEAT_Y) != 0u) {
-		db.y = f.inner.y - e.y;
-		db.w = f.inner.w + 2.0 * e.y;
-		q.y = q.y - floor(q.y / dest.w) * dest.w;
-	}
+	let dest = bitcast<vec4f>(f.inner_radii);
+	let db = pattern_box(dest, f.inner, f.info.y, m);
+	let q = tile_point(lp, dest, f.inner, f.info.y);
 	let cov = coverage(f.inner, f.radii, lp, m) * coverage(db, vec4u(0u), lp, m);
 	let sub = bitcast<vec4f>(f.params); // the part of the image drawn, image px
 	let t = q / dest.zw * sub.zw;
@@ -1198,19 +1210,8 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// position and the stops' span; has_border bits: REPEAT_X, REPEAT_Y,
 		// REPEATING.
 		let tile = bitcast<vec4f>(f.inner_radii);
-		var tb = tile;
-		var q = lp - tile.xy;
-		let e = tile_reach(m);
-		if ((hb & REPEAT_X) != 0u) {
-			tb.x = f.rect.x - e.x;
-			tb.z = f.rect.z + 2.0 * e.x;
-			q.x = q.x - floor(q.x / tile.z) * tile.z;
-		}
-		if ((hb & REPEAT_Y) != 0u) {
-			tb.y = f.rect.y - e.y;
-			tb.w = f.rect.w + 2.0 * e.y;
-			q.y = q.y - floor(q.y / tile.w) * tile.w;
-		}
+		let tb = pattern_box(tile, f.rect, hb, m);
+		let q = tile_point(lp, tile, f.rect, hb);
 		let d = q - f.inner.xy;
 		var t: f32;
 		if (kind == KIND_LINEAR) {
