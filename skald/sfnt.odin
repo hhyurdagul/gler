@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:fmt"
 import "core:strings"
@@ -475,9 +476,9 @@ sfnt_check_loca :: proc(head, loca: []byte, glyf_size, glyphs: int) -> (long: bo
 	limit := (glyf_size + 3) &~ 3
 	prev := 0
 	for i in 0 ..= glyphs {
-		v, ok := sfnt_uint(loca, i * size, size)
-		if !ok do return long, "table 'loca' has an offset out of range"
-		if !long do v *= 2
+		// (Read without sfnt_uint's checks: the length is known, and every
+		// font loaded comes through here, thousands of entries each.)
+		v := int(intrinsics.unaligned_load((^u32be)(&loca[4 * i]))) if long else 2 * int(intrinsics.unaligned_load((^u16be)(&loca[2 * i])))
 		if v < prev do return long, "table 'loca' offsets decrease"
 		if v > limit do return long, "table 'loca' points past the end of 'glyf'"
 		prev = v
@@ -556,13 +557,20 @@ cmap_glyph :: proc(sub: []byte, cp: rune) -> int {
 	return 0
 }
 
+// No glyph's index: 'maxp' counts 65535 at most.
+@(private)
+GLYPH_UNKNOWN :: 0xFFFF
+
 // The glyph `face` draws for `cp`: 0 (.notdef) when it has none or the
 // 'cmap' names a glyph the font does not have.
 @(private)
 face_glyph :: proc(face: ^Font_Face, cp: rune) -> int {
-	if cp >= 0 && int(cp) < len(face.latin) do return int(face.latin[cp]) // most UI text, without the cmap's search
+	latin := cp >= 0 && int(cp) < len(face.latin) // most UI text, without the cmap's search
+	if latin && face.latin[cp] != GLYPH_UNKNOWN do return int(face.latin[cp])
 	g := cmap_glyph(face.cmap, cp)
-	return g if g >= 0 && g < face.glyphs else 0
+	if g < 0 || g >= face.glyphs do g = 0
+	if latin do face.latin[cp] = u16(g)
+	return g
 }
 
 // Glyph `g`'s horizontal advance in font units: 'hmtx's longHorMetric, the

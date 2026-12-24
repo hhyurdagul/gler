@@ -192,6 +192,8 @@
           # class and coverage anew for every glyph and sorted the glyphs of
           # a lookup by insertion (quadratic); it remembers the last ones
           # and merges. A long document loads in a quarter fewer instructions.
+          # It also makes a font's first shape config from its coverage bits a
+          # word at a time, and once instead of twice.
           # The
           # web build compiles the same patched header. stb_truetype is
           # built again (native and wasm32) with
