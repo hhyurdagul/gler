@@ -131,7 +131,9 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	}
 	for &p in ui.pending {
 		if p.next < len(p.keys) {
+			ui.in_command = true // a recording has the command: its keys are not input of their own
 			press_pending_keys(ui, &p)
+			ui.in_command = false
 			after = nil
 			if len(ui.events) > 0 do return true
 		}

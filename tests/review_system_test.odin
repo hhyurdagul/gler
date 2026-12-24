@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:time"
@@ -179,4 +180,22 @@ review_system_timers_go_with_their_owner :: proc(t: ^testing.T) {
 		sk.update(ui)
 	}
 	testing.expectf(t, len(ui.timers) <= 1, "%d timers of nodes that are gone", len(ui.timers))
+}
+
+// --- Recording ---
+
+// A `key` command whose keys make events for the app is recorded once, as
+// sent: the keys pressed after the app handled the first's are its own.
+@(test)
+review_system_recording_a_key_command_with_events :: proc(t: ^testing.T) {
+	path := strings.clone(tmp_path("skald-review-key-%d.txt", os.get_pid()))
+	defer delete(path)
+	defer os.remove(path)
+	ui := rs_ui(fmt.tprintf("record \"%s\"\nfocus #entry\nkey a enter b enter\nrecord stop\n", path))
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.input(id = "entry"))
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, string(data), "# Recorded by skald; replay with: APP run FILE\nsize 300 300\nfocus #entry\nkey a enter b enter\n")
 }
