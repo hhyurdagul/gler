@@ -40,57 +40,13 @@ Key_Press :: struct {
 
 @(private)
 begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
-	p := Pending{origin = origin, result = result}
-	update(ui)
-	if ui.told.arena != nil && ui.told.frame == ui.frame {
-		p.before, p.arena = ui.told.nodes, ui.told.arena
-		ui.told = {}
-		when CHECKED do assert(same_snapshots(p.before, snapshot_in(ui, context.temp_allocator)), "the tree changed without a new frame")
-	} else {
-		p.before, p.arena = snapshot_new(ui)
-	}
-	p.events.allocator = arena_of(&p)
+	arena := new(mem.Dynamic_Arena, ui.allocator)
+	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
+	p := Pending{origin = origin, result = result, arena = arena}
+	p.before = snapshot_in(ui, mem.dynamic_arena_allocator(arena))
+	p.events.allocator = mem.dynamic_arena_allocator(arena)
 	append(&ui.pending, p)
 	return &ui.pending[len(ui.pending) - 1]
-}
-
-// The tree as the last reply told it. The next command of the same turn of
-// the loop starts from there: nothing but commands ran since.
-@(private)
-Told :: struct {
-	nodes: []Snap_Node,
-	arena: ^mem.Dynamic_Arena,
-	frame: u64,
-}
-
-@(private)
-told_drop :: proc(ui: ^UI) {
-	if ui.told.arena != nil do arena_free(ui, ui.told.arena)
-	ui.told = {}
-}
-
-@(private)
-snapshot_new :: proc(ui: ^UI) -> (nodes: []Snap_Node, arena: ^mem.Dynamic_Arena) {
-	arena = new(mem.Dynamic_Arena, ui.allocator)
-	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
-	return snapshot_in(ui, mem.dynamic_arena_allocator(arena)), arena
-}
-
-@(private = "file")
-arena_free :: proc(ui: ^UI, arena: ^mem.Dynamic_Arena) {
-	mem.dynamic_arena_destroy(arena)
-	free(arena, ui.allocator)
-}
-
-@(private = "file")
-same_snapshots :: proc(a, b: []Snap_Node) -> bool {
-	if len(a) != len(b) do return false
-	for x, i in a {
-		y := b[i]
-		if !same_strings(x.classes, y.classes) || x.key != y.key || x.text != y.text || x.placeholder != y.placeholder || x.tooltip != y.tooltip || x.action != y.action || x.info != y.info || x.caret != y.caret do return false
-		if x.depth != y.depth || x.kind != y.kind || x.states != y.states || x.rect != y.rect || x.layout_rect != y.layout_rect || x.scroll != y.scroll || x.scroll_max != y.scroll_max || x.node != y.node do return false
-	}
-	return true
 }
 
 @(private)
@@ -143,7 +99,8 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 
 @(private)
 free_pending :: proc(ui: ^UI, p: ^Pending) {
-	arena_free(ui, p.arena)
+	mem.dynamic_arena_destroy(p.arena)
+	free(p.arena, ui.allocator)
 }
 
 // Presses a `key` command's keys from the first not pressed yet, until one
@@ -169,6 +126,7 @@ press_pending_keys :: proc(ui: ^UI, p: ^Pending) -> bool {
 finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	if len(ui.pending) == 0 do return false
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	after: []Snap_Node
 	done := 0
 	defer {
 		remove_range(&ui.pending, 0, done)
@@ -178,13 +136,10 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			ui.in_command = true // a recording has the command: its keys are not input of their own
 			press_pending_keys(ui, &p)
 			ui.in_command = false
-			told_drop(ui)
+			after = nil
 			if len(ui.events) > 0 do return true
 		}
-		if ui.told.arena == nil {
-			ui.told.nodes, ui.told.arena = snapshot_new(ui)
-			ui.told.frame = ui.frame
-		}
+		if after == nil do after = snapshot_in(ui, context.temp_allocator)
 		b := strings.builder_make(context.temp_allocator)
 		fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		if p.error == "" {
@@ -195,7 +150,7 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			strings.write_string(&b, `,"reply":`)
 			write_json_string(&b, p.reply)
 		}
-		write_diff(ui, &b, p.before, ui.told.nodes)
+		write_diff(ui, &b, p.before, after)
 		for n, kind in p.raised do if n > MAX_LOGGED_EVENTS do append(&p.events, fmt.tprintf("… %d more %v", n - MAX_LOGGED_EVENTS, kind))
 		strings.write_string(&b, `,"events":`)
 		write_json_strings(&b, p.events[:])

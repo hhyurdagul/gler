@@ -835,3 +835,128 @@ composition_follows_the_caret :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, ui.preedit, "composing")
 }
+
+// Nodes nested far deeper than any UI: past MAX_DEPTH they go beside their
+// parent, so no walk over the tree runs out of stack (3,000 levels did), and
+// check_usability says so.
+@(test)
+nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
+	ui := new_ui(".x:hover { color: red } .r { flex-direction: row; position: relative; opacity: 0.9 }", {300, 300})
+	defer sk.destroy(ui)
+	n := sk.root(ui)
+	for k in 0 ..< 20_000 do n = sk.add(ui, n, sk.col(class = "x" if k % 2 == 0 else "x r"))
+	leaf := sk.add(ui, n, sk.text("deep"))
+	depth :: proc(ui: ^sk.UI, n: sk.Node) -> (d: int) {
+		for p, ok := sk.parent(ui, n); ok; p, ok = sk.parent(ui, p) do d += 1
+		return
+	}
+	testing.expect(t, depth(ui, leaf) <= 201)
+	// One description nested as deep.
+	desc := sk.tabs({"One", "Two"}, {sk.col(children = {sk.text("in", id = "in")}), sk.text("two")})
+	for _ in 0 ..< 20_000 {
+		kids := make([]sk.Desc, 1, context.temp_allocator)
+		kids[0] = desc
+		desc = sk.col(children = kids)
+	}
+	top := sk.mount(ui, desc)
+	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
+	// A subtree moved into another.
+	kids := sk.children(ui, sk.root(ui))
+	at := kids[0]
+	for depth(ui, at) < 150 do at = sk.children(ui, at)[0]
+	sk.move_node(ui, top, at)
+	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
+	sk.pointer_move(ui, {5, 5})
+	sk.update(ui)
+	_ = sk.render(ui, context.temp_allocator)
+	_ = sk.snapshot_text(ui, context.temp_allocator)
+	found := false
+	for issue in sk.check_usability(ui, allocator = context.temp_allocator) do found ||= issue.kind == .Too_Deep
+	testing.expect(t, found)
+	sk.remove(ui, kids[0])
+	sk.update(ui)
+}
+
+// A box taken out of a button no longer counts for how far the scroller
+// around it scrolls.
+@(test)
+scroll_extent_without_a_buttons_child :: proc(t: ^testing.T) {
+	ui := new_ui("#s { width: 100px; height: 50px; overflow: auto }", {300, 300})
+	defer sk.destroy(ui)
+	b: sk.Node
+	sk.mount(ui, sk.col(id = "s", children = {sk.button("Go", Msg.Inc, ref = &b)}))
+	child := sk.add(ui, b, sk.text("a text far wider than the box around it", class = "wide"))
+	sk.add_stylesheet(ui, "wide", ".wide { white-space: pre }")
+	sk.scroll_to(ui, sk.find(ui, "s"), {1e6, 0})
+	testing.expect(t, sk.scroll_offset(ui, sk.find(ui, "s")).x > 0)
+	sk.remove(ui, child)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).x, 0)
+}
+
+// A list and the box around it that scroll at once can cancel out for the
+// list's rows, which stay, but not for a fixed box in a row, which belongs to
+// the transformed box around both: it moves (debug builds stopped at the
+// difference to a whole pass).
+@(test)
+fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
+	ui := new_ui(`#s { height: 200px; overflow: auto; scroll-behavior: smooth } #t { transform: translate(0, 0); height: 900px; flex-shrink: 0 }
+		#l { height: 100px; overflow: auto; scroll-behavior: smooth; flex-shrink: 0; flex-direction: column-reverse } #in { height: 600px; flex-shrink: 0 }
+		#f { position: fixed; top: 60px; left: 0; width: 10px; height: 10px }`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "s", children = {sk.col(id = "t", children = {
+		sk.col(id = "l", children = {sk.col(id = "in", children = {sk.col(id = "f")})}),
+	})}))
+	sk.update(ui)
+	was := sk.rect(ui, sk.find(ui, "in"))
+	// (A reversed box counts its offset from its end: as far, the other way.)
+	sk.scroll_to(ui, sk.find(ui, "l"), {0, 100})
+	sk.scroll_to(ui, sk.find(ui, "s"), {0, 100})
+	for _ in 0 ..< 5 {
+		sk.step_clock(ui, 80)
+		sk.update(ui)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), was)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - sk.scroll_offset(ui, sk.find(ui, "s")).y)
+	}
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).y, 100)
+}
+
+// What a :has() can style is marked once an update: a node that comes to be
+// one of them after that, before the update, is styled all the same.
+@(test)
+has_reaches_nodes_changed_after_it_marked :: proc(t: ^testing.T) {
+	ui := new_ui(".tag { width: 10px } #s:has(.on) .tag { width: 50px }", {300, 300})
+	defer sk.destroy(ui)
+	a, b: sk.Node
+	sk.mount(ui, sk.col(id = "s", children = {sk.col(class = "tag", ref = &a), sk.col(ref = &b)}))
+	sk.update(ui)
+	s := sk.find(ui, "s")
+	on := sk.add(ui, s, sk.col(class = "on"))
+	c := sk.add(ui, s, sk.col(class = "tag"))
+	sk.set_class(ui, b, "tag", true)
+	sk.update(ui)
+	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 50)
+	sk.remove(ui, on)
+	sk.update(ui)
+	for n in ([]sk.Node{a, b, c}) do testing.expect_value(t, sk.rect(ui, n).w, 10)
+}
+
+// A dropdown an app put into another's open popup goes with that popup when a
+// click opens it (its slot then became its own ancestor, and the walk up from
+// it never ended).
+@(test)
+dropdown_in_an_open_popup_goes_with_it :: proc(t: ^testing.T) {
+	ui := new_ui(".x:has(.y) { width: 10px }", {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.dropdown({"a", "b"}, id = "d"))
+	sk.update(ui)
+	sk.click(ui, sk.find(ui, "d"))
+	sk.update(ui)
+	popup, _ := sk.first_child(ui, sk.find(ui, "d"))
+	box := sk.add(ui, popup, sk.col())
+	inner := sk.add(ui, box, sk.dropdown({"c"}))
+	sk.update(ui)
+	sk.click(ui, inner)
+	sk.update(ui)
+	testing.expect(t, !sk.valid(ui, inner))
+}

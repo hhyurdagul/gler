@@ -14,6 +14,7 @@ Issue_Kind :: enum u8 {
 	Cut_Off,      // text does not fit its box
 	Off_Window,   // a node sticks out of the window and nothing can scroll it into view
 	Low_Contrast, // text contrast below the minimum ratio
+	Too_Deep,     // nested deeper than Skald goes (200 boxes): it sits beside its parent
 }
 
 ISSUE_NAMES := [Issue_Kind]string {
@@ -22,6 +23,7 @@ ISSUE_NAMES := [Issue_Kind]string {
 	.Cut_Off      = "cut-off",
 	.Off_Window   = "off-window",
 	.Low_Contrast = "low-contrast",
+	.Too_Deep     = "too-deep",
 }
 
 Issue :: struct {
@@ -73,6 +75,9 @@ check_usability :: proc(ui: ^UI, node := Node{}, options := Check_Options{}, all
 		for a := w.modal; a != 0; a = ui.nodes[a].parent do w.leads_to_modal[a] = true
 	}
 	check_node(ui, &w, start, above, reachable(ui, start))
+	if d := live(ui, ui.too_deep); d != 0 && is_ancestor_or_self(ui, start, d) {
+		append(&out, Issue{handle(ui, d), .Too_Deep, fmt.aprintf("nested deeper than %d boxes: it sits beside its parent, not in it", MAX_DEPTH, allocator = allocator)})
+	}
 	return out[:]
 }
 

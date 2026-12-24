@@ -191,7 +191,7 @@ to_outer :: proc(r, p: Rect, m, outer: Writing_Mode) -> Rect {
 @(private)
 map_subtree :: proc(ui: ^UI, i: u32, p: Rect, m, outer: Writing_Mode, root: bool, shown := true) {
 	n := &ui.nodes[i]
-	if !root do n.rect = to_outer(n.rect, p, m, outer)
+	if !root do n.box = to_outer(n.box, p, m, outer)
 	laid := shown && n.style.display != .None && is_vertical(m) != is_vertical(outer)
 	if laid do n.text_size = {n.text_size.y, n.text_size.x}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling do map_subtree(ui, c, p, m, outer, false, shown && n.style.display != .None)
@@ -222,13 +222,13 @@ measure_parallel :: proc(ui: ^UI, r: u32, axis: int) -> f32 {
 // the subtree into the frame it sits in.
 @(private)
 arrange_parallel :: proc(ui: ^UI, r: u32, axis: int, force: bool) {
-	p := ui.nodes[r].rect
+	p := ui.nodes[r].box
 	outer := lay_mode(ui, r)
 	was := set_frame(ui, r)
-	ui.nodes[r].rect = {0, 0, p.w, p.h}
+	ui.nodes[r].box = {0, 0, p.w, p.h}
 	arrange(ui, r, axis, force)
 	restore_frame(ui, was)
-	ui.nodes[r].rect = p
+	ui.nodes[r].box = p
 	if axis == 1 do map_subtree(ui, r, p, ui.nodes[r].style.writing_mode, outer, true)
 }
 
@@ -304,7 +304,7 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 		other := axis
 		if is_ortho_root(ui, i) {
 			if .Frame_Final in ui.nodes[i].bits {
-				_, size = axis_span(ui.nodes[i].rect, axis)
+				_, size = axis_span(ui.nodes[i].box, axis)
 				return size, true
 			}
 			// Flexed along its parent's main axis by the run before.
@@ -393,7 +393,7 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, avail, size, ref: f32, definite:
 // it returns.
 @(private)
 layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
-	p := ui.nodes[r].rect
+	p := ui.nodes[r].box
 	m := ui.nodes[r].style.writing_mode
 	outer := lay_mode(ui, r)
 	rec: Ortho_Record
@@ -415,7 +415,7 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 	if final {
 		// Its block size is definite in its frame (definite_along).
 		ui.nodes[r].bits += {.Frame_Final}
-		ui.nodes[r].rect = {0, 0, p.h, p.w}
+		ui.nodes[r].box = {0, 0, p.h, p.w}
 	}
 	measure(ui, r, 0)
 	n := &ui.nodes[r]
@@ -435,21 +435,21 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 		natural = inline
 		if definite && size_prop(b, 0).unit == .Auto do natural = clamp_size(b, 0, ref, fit_content(ui, r, 0, avail))
 		if !same_size(at, own) {
-			ui.nodes[r].rect = {0, 0, at, p.w}
+			ui.nodes[r].box = {0, 0, at, p.w}
 			arrange(ui, r, 0)
 			contribution = measure(ui, r, 1)
 			least = ui.nodes[r].content_fit[1]
 		}
-		ui.nodes[r].rect = {0, 0, own, p.w}
+		ui.nodes[r].box = {0, 0, own, p.w}
 		arrange(ui, r, 0)
 		block = measure(ui, r, 1)
 		if same_size(at, own) do contribution, least = block, ui.nodes[r].content_fit[1]
 	}
 	if final {
-		ui.nodes[r].rect = {0, 0, inline, p.w}
+		ui.nodes[r].box = {0, 0, inline, p.w}
 		arrange(ui, r, 0)
 		measure(ui, r, 1)
-		ui.nodes[r].rect.h = p.w
+		ui.nodes[r].box.h = p.w
 		arrange(ui, r, 1)
 		ui.nodes[r].bits -= {.Frame_Final}
 	}
@@ -484,7 +484,7 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 		}
 	}
 	if ui.lay_records != nil do ui.lay_records^[r] = rec
-	ui.nodes[r].rect = p
+	ui.nodes[r].box = p
 	return
 }
 

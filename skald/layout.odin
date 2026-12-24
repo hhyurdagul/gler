@@ -27,7 +27,9 @@ import "core:fmt"
 // A box the width pass resized (`.Width`) is measured again for its height;
 // a text whose width, text and style stand keeps its lines. So a change
 // that leaves a box's size alone stops at that box: a keystroke in a field
-// lays out the field, a new label in a fixed-width card the card. Under
+// lays out the field, a new label in a fixed-width card the card. A container
+// that is marked only for what is below it goes over its marked children
+// alone while they ask for the same sizes (measure_marked). Under
 // CHECKED every such layout is compared with a whole one (layout_check).
 // Layouts are whole when asked (`.Layout`: stylesheets, fonts, an image),
 // for generated content, and while the tree holds boxes laying out their
@@ -41,6 +43,10 @@ Lay_Flag :: enum u8 {
 	Below, // a descendant is marked
 	Width, // the width pass gave it another width: its height is measured again
 	Ink,   // a style moved how far it (or a child) paints (ink_moved)
+	// Of a container measured by its marked children alone (measure_marked):
+	Loud_X, // the size one asks for along x changed: the others' places may
+	Loud_Y, // ...along y
+	Measured, // (a child) measured just now: its container's own measuring takes that
 }
 
 @(private)
@@ -50,6 +56,32 @@ Lay_Flags :: bit_set[Lay_Flag; u8]
 @(private)
 lay_flags :: #force_inline proc(ui: ^UI, i: u32) -> Lay_Flags {
 	return ui.nodes[i].lay if ui.nodes[i].lay_epoch == ui.lay_epoch else {}
+}
+
+// The most marked, and moved, nodes a layout notes: past them the passes
+// after arrange go over the whole tree.
+@(private)
+LAY_NOTED_MAX :: 2048
+
+// A box layout moved or resized, and where it was.
+@(private)
+Lay_Moved :: struct {
+	node: u32,
+	was:  Rect,
+}
+
+// Notes that node `i`'s box leaves `was`, the first time in this layout.
+@(private)
+lay_note :: proc(ui: ^UI, i: u32, was: Rect) {
+	if .Moved in ui.nodes[i].bits || len(ui.lay_moved) > LAY_NOTED_MAX do return
+	ui.nodes[i].bits += {.Moved}
+	append(&ui.lay_moved, Lay_Moved{i, was})
+}
+
+// Whether two rects are the same to the bit.
+@(private)
+same_rect :: #force_inline proc(a, b: Rect) -> bool {
+	return transmute([4]u32)a == transmute([4]u32)b
 }
 
 // Adds `flags` to node `i`'s marks, and `.Below` to its ancestors'.
@@ -65,6 +97,7 @@ lay_set :: #force_inline proc(ui: ^UI, i: u32, flags: Lay_Flags) {
 	if ui.nodes[i].lay_epoch != ui.lay_epoch {
 		ui.nodes[i].lay_epoch = ui.lay_epoch
 		ui.nodes[i].lay = flags
+		if len(ui.lay_marked) <= LAY_NOTED_MAX do append(&ui.lay_marked, i)
 	} else {
 		ui.nodes[i].lay += flags
 	}
@@ -152,48 +185,43 @@ layout_tree :: proc(ui: ^UI) {
 layout_passes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
-	was: []Rect // incremental: every box before, shifted by scrolling
-	if !ui.lay_all {
-		// Boxes as arrange left them: what is not laid out again keeps its own.
-		was = make([]Rect, len(ui.nodes), context.temp_allocator)
-		for k in 1 ..< len(ui.nodes) {
-			was[k] = ui.nodes[k].rect
-			ui.nodes[k].rect = ui.nodes[k].box
-		}
-	}
+	if !ui.lay_all && !same_rect(ui.nodes[r].box, {0, 0, ui.size.x, ui.size.y}) do lay_note(ui, r, ui.nodes[r].box)
 	if ui.nodes[r].style.display != .None {
 		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 		measure(ui, r, 0)
-		ui.nodes[r].rect.x, ui.nodes[r].rect.w = 0, ui.size.x
+		ui.nodes[r].box.x, ui.nodes[r].box.w = 0, ui.size.x
 		if has_pct_edges(ui.nodes[r].style) do resolve_pct_edges(ui, r, ui.size.x)
 		arrange(ui, r, 0, force)
 		measure(ui, r, 1) // text wraps at the widths just arranged
-		ui.nodes[r].rect.y, ui.nodes[r].rect.h = 0, ui.size.y
+		ui.nodes[r].box.y, ui.nodes[r].box.h = 0, ui.size.y
 		arrange(ui, r, 1, force)
 		place_paras(ui)
 		place_overlays(ui) // against anchors arranged by now
 	} else {
 		// Nothing shows, open popovers and dialogs included.
 		for axis in 0 ..< 2 do hide_subtree(ui, r, axis, 0)
-		ui.nodes[r].rect = {0, 0, ui.size.x, ui.size.y}
+		ui.nodes[r].box = {0, 0, ui.size.x, ui.size.y}
 	}
-	for k in 1 ..< len(ui.nodes) do ui.nodes[k].box = ui.nodes[k].rect
-	scroll_pass(ui, r, {})
-	if ui.lay_all || len(ui.ink_nodes) > INK_NODES_MAX {
+	// A node becoming a layer, or no longer one, leaves or joins its
+	// parent's ink.
+	if len(ui.ink_nodes) <= INK_NODES_MAX do for i in ui.ink_nodes {
+		lay_set(ui, i, {.Ink})
+		if p := ui.nodes[i].parent; p != 0 do lay_set(ui, p, {.Ink})
+	}
+	if ui.lay_all || ui.lay_ortho || ui.scroll_whole || max(len(ui.lay_marked), len(ui.lay_moved)) > min(LAY_NOTED_MAX, len(ui.nodes) / 4 + 64) || len(ui.ink_nodes) > INK_NODES_MAX || !scroll_noted(ui) {
+		scroll_pass(ui)
 		ink_pass(ui, r)
 	} else {
-		// A node becoming a layer, or no longer one, leaves or joins its
-		// parent's ink.
-		for i in ui.ink_nodes {
-			lay_set(ui, i, {.Ink})
-			if p := ui.nodes[i].parent; p != 0 do lay_set(ui, p, {.Ink})
-		}
-		ink_refresh(ui, r, was)
-		// The store stays within an eighth (and 1024 lines) of what the
-		// nodes hold: compacting copies the held lines, at most once per
-		// eighth appended.
-		if len(ui.lines) > ui.lines_kept + ui.lines_kept / 8 + 1024 do lines_compact(ui)
+		ink_noted(ui)
 	}
+	ui.scroll_whole = false
+	for m in ui.lay_moved do ui.nodes[m.node].bits -= {.Moved}
+	clear(&ui.lay_moved)
+	clear(&ui.lay_marked)
+	// The store stays within an eighth (and 1024 lines) of what the nodes
+	// hold: compacting copies the held lines, at most once per eighth
+	// appended.
+	if !ui.lay_all && len(ui.lines) > ui.lines_kept + ui.lines_kept / 8 + 1024 do lines_compact(ui)
 	ui.lay_epoch += 1
 }
 
@@ -247,6 +275,7 @@ layout_check :: proc(ui: ^UI) {
 		line_count:                                         u32,
 		flex_line:                                          u32,
 		bits:                                               Node_Bits, // Clamped, Out_Below, Height_Definite
+		extent:                                             Scroll_Extent,
 	}
 	snap :: proc(ui: ^UI, k: int) -> Kept {
 		n := &ui.nodes[k]
@@ -254,7 +283,7 @@ layout_check :: proc(ui: ^UI) {
 		return {
 			n.rect, n.box, n.ink, n.fit, n.loose_fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
 			n.edges[PADDING], n.edges[MARGIN], n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
-			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite},
+			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite}, ui.extents[u32(k)] if clips(ui, u32(k)) && !hidden(ui, u32(k)) else {},
 		}
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -304,6 +333,7 @@ layout_check :: proc(ui: ^UI) {
 		case 1:
 			check(&field, &was, &now, "box", a.box, b.box)
 			check(&field, &was, &now, "rect", a.rect, b.rect)
+			check(&field, &was, &now, "extent", a.extent, b.extent)
 			check(&field, &was, &now, "scroll", a.scroll, b.scroll)
 			check(&field, &was, &now, "scroll_max", a.scroll_max, b.scroll_max)
 			check(&field, &was, &now, "scrolled", a.scrolled, b.scrolled)
@@ -518,12 +548,23 @@ resolve :: proc(ui: ^UI, l: Length, ref: f32) -> (f32, bool) {
 @(private)
 measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	if axis == 0 do lay_reset_edges(ui, i)
-	if !ui.lay_all && !lay_measures(ui, i, axis) do return ui.nodes[i].fit[axis]
+	if !ui.lay_all {
+		if .Measured in lay_flags(ui, i) {
+			ui.nodes[i].lay -= {.Measured}
+			return ui.nodes[i].fit[axis]
+		}
+		if !lay_measures(ui, i, axis) {
+			// (Its percentage edges, just reset, are resolved again.)
+			if axis == 0 && has_pct_edges(ui.nodes[i].style) do lay_add(ui, i, {.Width})
+			return ui.nodes[i].fit[axis]
+		}
+	}
 	if axis == 1 && i != ui.lay_overlay && placed_last(ui, i) && !is_vertical(ui.nodes[i].style.writing_mode) do return ui.nodes[i].fit[1] // once it has its width (place_overlay)
 	if starts_frame(ui, i) {
 		ui.lay_ortho = true
 		return measure_ortho(ui, i, axis) if is_ortho_root(ui, i) else measure_parallel(ui, i, axis)
 	}
+	if !ui.lay_all && measure_marked(ui, i, axis) do return ui.nodes[i].fit[axis]
 	s := ui.nodes[i].style
 	content, min_content: f32
 	if is_grid(ui, i) {
@@ -575,11 +616,133 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		out := false
 		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
 			cs := ui.nodes[c].style
-			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
+			out = cs.display != .None && (out_of_flow(cs) || is_sticky(ui, c) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
 		}
 		set_bit(ui, i, .Out_Below, out)
 	}
 	return size
+}
+
+// Whether only what is in container `i` is marked, not itself: what it asks
+// for and how it places its children then follow from the marked ones.
+@(private)
+lay_only_below :: proc(ui: ^UI, i: u32) -> bool {
+	kind := ui.nodes[i].kind
+	if lay_flags(ui, i) & {.Self, .Style, .Width} != {} || !is_container(kind) || kind == .List do return false
+	p := ui.nodes[i].parent
+	s := ui.nodes[i].style
+	// (Wrapping columns and rows repeated to fill a height read heights in
+	// the width pass, and widths in the height pass.)
+	return p != 0 && .Style not_in lay_flags(ui, p) && !(is_grid(ui, i) ? has_auto_repeat(ui, s, 1) : wraps(s) && main_axis(s) == 1)
+}
+
+// Goes over the marked children of a node: off the notes while
+// they are few (one entry per mark, at most twice the same), else off its
+// children.
+@(private)
+Marked_Children :: struct {
+	of:    u32,
+	notes: int, // how many notes to look at, -1: its children
+	at:    u32,
+}
+
+@(private)
+marked_children :: proc(ui: ^UI, i: u32) -> Marked_Children {
+	n := len(ui.lay_marked)
+	return {of = i, notes = n if n <= 32 else -1}
+}
+
+@(private)
+next_marked :: proc(ui: ^UI, it: ^Marked_Children) -> (u32, bool) {
+	for int(it.at) < it.notes {
+		c := ui.lay_marked[it.at]
+		it.at += 1
+		if ui.nodes[c].parent == it.of && lay_flags(ui, c) != {} do return c, true
+	}
+	if it.notes >= 0 do return 0, false
+	for c := ui.nodes[it.of].first_child if it.at == 0 else ui.nodes[it.at].next_sibling; c != 0; c = ui.nodes[c].next_sibling {
+		if lay_flags(ui, c) == {} do continue
+		it.at = c
+		return c, true
+	}
+	return 0, false
+}
+
+// Measures the marked children of container `i` along `axis`, when nothing
+// else of it is marked: true when what they ask for stands, and with it all
+// that measuring `i` gives. Else notes it (.Loud_X, .Loud_Y).
+@(private)
+measure_marked :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	if !lay_only_below(ui, i) do return false
+	s := ui.nodes[i].style
+	// (Other widths break lines, and size tracks, otherwise.)
+	loud := axis == 1 && .Loud_X in lay_flags(ui, i) && (wraps(s) || is_grid(ui, i))
+	largest := asks_largest(ui, i, axis)
+	it := marked_children(ui, i)
+	for c in next_marked(ui, &it) {
+		cs := ui.nodes[c].style
+		n := &ui.nodes[c]
+		if cs.display == .None {
+			loud ||= .Style in lay_flags(ui, c) // it may have shown
+			continue
+		}
+		was := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
+		below := .Out_Below in n.bits
+		held := largest && within_largest(ui, i, c, axis, true)
+		measure(ui, c, axis)
+		lay_set(ui, c, {.Measured})
+		now := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
+		if .Style in lay_flags(ui, c) || out_of_flow(cs) || .Popup in n.flags || below != (.Out_Below in n.bits) || has_pct_edges(cs) || aligns_baseline(cs, s) {
+			loud = true
+		} else if transmute([3]u32)was != transmute([3]u32)now {
+			loud ||= !(held && within_largest(ui, i, c, axis, false)) && (was.xy != now.xy || !minimum_unread(ui, i, c, axis))
+		}
+	}
+	if loud {
+		lay_set(ui, i, {.Loud_X if axis == 0 else .Loud_Y})
+		return false
+	}
+	it = marked_children(ui, i)
+	for c in next_marked(ui, &it) do ui.nodes[c].lay -= {.Measured}
+	return true
+}
+
+// Whether container `i` asks for its largest item's size along `axis`, its
+// one line's cross axis, and nothing else decides it.
+@(private)
+asks_largest :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	s := ui.nodes[i].style
+	if is_grid(ui, i) || wraps(s) || main_axis(s) == axis || flexes_along(ui, i, axis) do return false
+	b := lay_box(ui, i)
+	return size_prop(b, axis) == {} && max_prop(b, axis) == {} && aspect_of(b) == 0 && !size_contained(b, axis)
+}
+
+// Whether item `c` of such a container is no larger than its largest one, its
+// margins and its minimum too (`strictly`: smaller, so that one stays when `c`
+// changes). (As measure_box adds the edges: equal sums, equal sizes.)
+@(private)
+within_largest :: proc(ui: ^UI, i, c: u32, axis: int, strictly: bool) -> bool {
+	least, _ := min_contribution(ui, c, axis)
+	b, a := margins(lay_box(ui, c), axis)
+	e := edge_along(lay_box(ui, i), axis)
+	size, minimum := ui.nodes[c].fit[axis] + b + a + e, least + b + a + e
+	n := &ui.nodes[i]
+	if strictly do return size < n.loose_fit[axis] && minimum < n.content_fit[axis]
+	return size <= n.loose_fit[axis] && minimum <= n.content_fit[axis]
+}
+
+// Whether nothing reads the minimum content size of `c`, an item of
+// container `i`, along `axis`: a wrapping row's item with a width of its own
+// that a line holds is never shrunk to it.
+@(private)
+minimum_unread :: proc(ui: ^UI, i, c: u32, axis: int) -> bool {
+	s, cs := ui.nodes[i].style, ui.nodes[c].style
+	if is_grid(ui, i) || !wraps(s) || main_axis(s) != axis || cs.flex_basis != {} do return false
+	b := lay_box(ui, c)
+	if _, ok := definite_size(b, axis, -1); !ok do return false
+	before, after := margins(b, axis)
+	_, size := axis_span(ui.nodes[i].box, axis)
+	return ui.nodes[c].fit[axis] + before + after <= size - edge_along(lay_box(ui, i), axis)
 }
 
 // Measures flex container `i`'s items along `axis` and sums them: along
@@ -679,7 +842,7 @@ measure_box :: #force_inline proc(ui: ^UI, i: u32, axis: int, content, min_conte
 		} else if axis == 1 && s.flex_basis.unit != .Auto {
 			// A % of a height not known: the content's (CSS), whatever its own height.
 			size = content + edges
-			if aspect_of(b) > 0 && ui.nodes[i].kind != .Image do size = max(ratio_size(b, 1, ui.nodes[i].rect.w), size if overflow_along(b, 1) == .Visible else edges)
+			if aspect_of(b) > 0 && ui.nodes[i].kind != .Image do size = max(ratio_size(b, 1, ui.nodes[i].box.w), size if overflow_along(b, 1) == .Visible else edges)
 		}
 	}
 	ui.nodes[i].loose_fit[axis] = size
@@ -706,7 +869,7 @@ flexes_along :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 // width; the width layout gave it for the height.
 @(private, optimization_mode = "favor_size")
 ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
-	if axis == 1 do return ui.nodes[i].rect.w, true
+	if axis == 1 do return ui.nodes[i].box.w, true
 	s := ui.nodes[i].style
 	b := lay_box(ui, i)
 	if h, ok := definite_size(b, 1, -1); ok do return h, true
@@ -857,10 +1020,11 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 		d := thumb_size(ui, i)
 		return d, d
 	}
-	width := ui.nodes[i].rect.w - edge_along(lay_box(ui, i), 0) - offset
+	width := ui.nodes[i].box.w - edge_along(lay_box(ui, i), 0) - offset
 	h: f32
-	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width {
-		h = ui.nodes[i].text_size.y // its lines stand: the same text and style at the same width
+	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && (transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width || wrap_holds(ui, i, width)) {
+		ui.nodes[i].wrap_width = width
+		h = ui.nodes[i].text_size.y // its lines stand: the same text and style, and no break moves
 	} else {
 		h = wrap_node(ui, i, width)
 	}

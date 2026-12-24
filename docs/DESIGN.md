@@ -258,18 +258,20 @@ Each stage runs only when it is dirty (`UI.dirty`):
   offset change goes through `scroll_moved`, which notes the container;
   `rescroll` then walks only the content of the containers noted: each box
   whose shift changed goes to where arrange left it (`box`) less its new
-  shift and gets its ink again, and a
+  shift (its ink is kept in the space of `box`: `shown_ink`), and a
   box whose shift stays (a positioned box whose clip chain leaves the
-  container) is skipped with its subtree. The container's own box, its ink
+  container) is skipped with its subtree, unless it holds boxes that follow
+  one outside it (`Out_Below`: positioned, sticky), which can move though it
+  stays. The container's own box, its ink
   (it clips its content) and everything outside stay. Nested containers,
   positioned and fixed boxes and list rows get their shifts from the same
   `child_shift` as the whole pass, and sticky boxes theirs less their
   sticky offset (`sticky_shift`: their insets kept in their scroll
   container's content box, within their parent's), so a sticky header
   moves with scrolling and never takes a layout; past 8 containers in one update the
-  whole tree goes again (`rescroll_whole`). Tests and `-debug` builds run
-  the whole pass after each incremental one and compare every box's rect,
-  ink and offsets, bit for bit. Virtual lists that scroll new
+  whole tree goes again (`scroll_pass`). Tests and `-debug` builds run
+  the whole pass after each incremental one and compare every box's rect
+  and offsets, bit for bit. Virtual lists that scroll new
   rows into view still lay those out.
   The exception is an open dropdown popup or a shown tooltip: arrange places
   it from its anchor's scrolled position (`scroll_shift`), so a scroll that
@@ -1600,16 +1602,34 @@ these shortcuts:
   child only when the child is marked, its box moved or resized, its
   percentage paddings or margins follow its parent, or a box above it
   moved while boxes placed out of the flow (against a containing block,
-  an anchor or the window) are below it (`Out_Below`, set by measure).
+  an anchor or the window), or sticky ones, are below it (`Out_Below`, set
+  by measure).
+- A container marked only for something below it measures its marked
+  children alone (`measure_marked`): while they ask for the same sizes, its
+  own stand and its children keep their places, so neither it nor its
+  siblings are gone over (`arrange_marked`). Across a line of its own (a
+  column's widths, a row's heights) a child whose size changed is placed
+  alone.
 - A box the width pass resized is measured again for its height; a text
-  whose text, style and width stand keeps its lines.
+  whose text and style stand keeps its lines while its width moves no break
+  (`wrap_holds`: the lines fit, and none has room for what follows it up to
+  its next break).
 
 So a change that leaves a box's size alone stops at that box, and a
 window resize re-measures no widths. Each node keeps the box arrange gave
 it before scrolling moved it (`box`; `rect` is `box` less `scrolled`), so
 what is not laid out again starts from exactly where the last layout left
-it; the scroll pass then runs over the whole tree, and ink is computed
-again for the boxes that moved or changed and their ancestors. Layouts are
+it. Layout notes the nodes marked and the boxes it moved, and the passes
+after arrange follow those notes instead of the tree. The scroll pass
+(`scroll_noted`) measures how far a clipping box scrolls again only when the
+box itself changed, or when a box of its content that moved was, or now
+is, at the edge of what the content reaches (`extent_keeps`; one only
+resized keeps what it noted: `extent_stands`); then the noted boxes, and what
+a clipping box whose offset changed holds, are shifted. Ink
+(`ink_noted`) is computed for them and, while theirs changes, for what they
+are in. Past 2,048 notes, or when a change reaches what clips or holds what
+(`position`, `overflow`, `display`, a transform that comes or goes), both
+passes go over the whole tree. Layouts are
 whole when asked (`.Layout`: stylesheets, fonts, images, dialogs and
 dropdowns opening), for generated content, and while the tree holds a
 box laying out its subtree alone in another writing mode's axes (it sizes
@@ -1625,7 +1645,8 @@ On the long document (`tools/doc`, 1,500 blocks, 1280x900) a keystroke in
 the title went from 23 ms of layout to 0.1 ms, one at the end of the long
 draft from 23 ms to 0.1 ms, and a resize step from 92 ms to 4.6 ms; on the
 large tree (`tools/scale`, 10,006 nodes) a click that changes one label
-from 7.4 ms to 0.9 ms.
+from 7.4 ms to 0.9 ms, then, once nothing went over the whole tree any more,
+to about 20 µs.
 
 ## Text
 
@@ -2932,9 +2953,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
 Known simplifications: a scroll shifts every box of the container that
-scrolled and computes its ink again (`rescroll`), and a layout, though it
-measures and arranges only what changed ("Invalidation" above), still walks
-the whole tree for the scroll pass. Unicode line breaking
+scrolled (`rescroll`). The walks over the tree recurse (up to about 3.5 KB of
+stack a level, painting nested stacking contexts), so it nests 200 boxes deep
+at most: what an app nests deeper goes beside its parent (`nest_in`), as
+browsers do parsing HTML, and `check` reports it. Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling

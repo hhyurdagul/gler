@@ -66,8 +66,11 @@ column_lines :: proc(ui: ^UI, i: u32) -> (content, min_content: f32) {
 		w := ui.nodes[c].fit[0]
 		if has_width do w = clamp_size(lay_box(ui, c), 0, -1, fit_content(ui, c, 0, room - bx - ax))
 		// (A width other than the last layout's: its height is measured again.)
-		if !ui.lay_all && ui.nodes[c].rect.w != w do lay_add(ui, c, {.Width})
-		ui.nodes[c].rect.w = w
+		if !ui.lay_all && ui.nodes[c].box.w != w {
+			lay_add(ui, c, {.Width})
+			lay_note(ui, c, ui.nodes[c].box)
+		}
+		ui.nodes[c].box.w = w
 		// Its descendants' widths follow from that width (text wraps at
 		// them), as the width pass will lay them out.
 		arrange(ui, c, 0)

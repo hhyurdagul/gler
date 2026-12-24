@@ -72,6 +72,7 @@ choose_option :: proc(ui: ^UI, i: u32, index: int) {
 open_dropdown :: proc(ui: ^UI, i: u32) {
 	if live(ui, ui.open_dropdown) == i || .Disabled in ui.nodes[i].flags || len(node_ext(ui, i).options) == 0 do return
 	close_dropdown(ui)
+	if .Alive not_in ui.nodes[i].flags do return // it was in the popup that went
 	options := node_ext(ui, i).options
 	items := make([]Desc, len(options), context.temp_allocator)
 	sel := int(node_ext(ui, i).selected)
@@ -191,12 +192,12 @@ dropdown_key :: proc(ui: ^UI, i: u32, key: Key, mods: Mods) -> bool {
 @(private)
 place_popup :: proc(ui: ^UI, p: u32, axis: int) {
 	d := ui.nodes[p].parent
-	dr := ui.nodes[d].rect
+	dr := ui.nodes[d].box
 	sh := scroll_shift(ui, d)
 	dr.x -= sh.x
 	dr.y -= sh.y
 	pos, size := popup_span(ui, p, axis, dr)
-	set_span(&ui.nodes[p].rect, axis, pos + scroll_shift(ui, p)[axis], size)
+	set_span(&ui.nodes[p].box, axis, pos + scroll_shift(ui, p)[axis], size)
 }
 
 // The popup `p`'s extent along `axis` for a dropdown at `dr` (window px):

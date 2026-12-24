@@ -2,6 +2,7 @@ package skald
 
 import "base:intrinsics"
 import "core:fmt"
+import "core:slice"
 @(require) import "core:mem" // make_ext checks the zero Node_Ext (CHECKED)
 import "core:strings"
 import css "css"
@@ -58,7 +59,7 @@ Node_Data :: struct {
 	style:        ^Style, // shared with the nodes styled alike, never written (style_share.odin)
 	edges:        Box_Edges, // used paddings and margins: the style's with percentages resolved (set by layout)
 	rect:         Rect,   // border box in window coordinates
-	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
+	box:          Rect,   // border box as layout arranged it, what layout works on: rect is box less `scrolled`
 	fit:          [2]f32, // preferred border-box size (explicit sizes applied)
 	content_fit:  [2]f32, // border-box size from content alone
 	loose_fit:    [2]f32, // `fit` before its min and max sizes: what an auto flex-basis flexes from
@@ -66,6 +67,7 @@ Node_Data :: struct {
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,
 	wrap_width:   f32,       // the content width its lines were wrapped at (wrap_node)
+	wrap_next:    f32,       // ...and the least at which a line would take more (wrap_holds)
 	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)
 	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
 	lay:          Lay_Flags, // what changed for that layout (mark_layout)
@@ -96,14 +98,14 @@ Node_Data :: struct {
 	pseudo_els:   css.Pseudo_Elements,   // the pseudo-elements some rule styled on it
 	marks:        Style_Marks, // the style pass's notes on it (Style_Mark)
 	vars_hash:     u64, // its own custom properties as the cascade resolved them, 0 = none (custom_properties_hash)
-	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling
+	ink:           Rect, // what it and its descendants may paint (ink.odin), for culling, in `box`'s space
 }
 
 // What layout and generated content note on a node, and what the app
 // turned on for it that few nodes have, one bit each (`Node_Data.bits`).
 @(private)
 Node_Bit :: enum u8 {
-	Out_Below,       // its subtree holds boxes placed out of the flow (set by measure)
+	Out_Below,       // its subtree holds boxes placed out of the flow, or sticky ones (set by measure)
 	Height_Definite, // its height as laid out is definite, as CSS has it (set by arrange: laid_out_definite)
 	Clamped,         // line-clamp cut its lines: the last one ends in "…"
 	// Its ::before, ::after are inline runs of its text (runs.odin; their
@@ -112,10 +114,13 @@ Node_Bit :: enum u8 {
 	Gen_Inline_After,
 	Frame_Final, // an orthogonal root laying out its subtree at its box (vertical.odin: layout_ortho)
 	Tracks_Pointer, // its left presses are Pointer_* events and capture the pointer (set_track_pointer)
+	Text_Over,      // its text may run past its box (extent_text)
+	Moved,          // the layout running noted its box (lay_note)
+	Ink_Queued,     // ink_noted is to compute its ink
 	No_Tab_Stop,    // Tab and Shift+Tab pass it by; it still takes focus (set_tab_stop)
 }
 @(private)
-Node_Bits :: bit_set[Node_Bit; u8]
+Node_Bits :: bit_set[Node_Bit; u16]
 
 @(private)
 set_bit :: #force_inline proc(ui: ^UI, i: u32, b: Node_Bit, on: bool) {
@@ -366,6 +371,7 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	detach(ui, i)
 	link_child(ui, p, i, nth_child(ui, p, index) if index >= 0 else 0)
 	mark_layout(ui, p)
+	unnest(ui, i)
 	mark_layout_subtree(ui, i) // what it inherits and is laid out in changed
 	spans_changed(ui, old)
 	mark_restyle(ui, i)
@@ -595,8 +601,12 @@ restyle_has :: proc(ui: ^UI, i: u32) {
 	has := ui.style_index.has
 	here := Invalidation{self = has.self, siblings = has.siblings}
 	for a := i; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
+	// The descendants of any of them: once an update, a node that changes
+	// after it is marked itself.
+	if ui.has_marked do return
+	ui.has_marked = true
 	has.self, has.siblings = false, false
-	restyle_by(ui, ui.root, &has) // the descendants of any of them
+	restyle_by(ui, ui.root, &has)
 }
 
 // Node `i`'s children were added, removed or reordered: restyles them all
@@ -1099,6 +1109,7 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 	gen := ui.nodes[i].gen
 	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}, style = &NO_STYLE.style}
 	stacking_sync(ui, i)
+	if is_field(kind) do append(&ui.field_nodes, handle(ui, i))
 	return i
 }
 
@@ -1141,6 +1152,11 @@ set_node_id :: proc(ui: ^UI, i: u32, id: string) {
 build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
 	mounting := len(ui.mounting) // more than 0 in a widget's on_mount
 	i := build(ui, parent, desc, before)
+	for k := 0; k < len(ui.unbuilt); k += 1 {
+		u := ui.unbuilt[k]
+		for child in u.children do build(ui, u.parent, child)
+	}
+	clear(&ui.unbuilt)
 	for r in ui.label_refs {
 		l, ok := ui.ids[r.id]
 		if !ok do fmt.panicf("skald: %s %q: no node has that id", "described_by" if r.describes else "labelled_by", r.id, loc = loc)
@@ -1161,13 +1177,78 @@ Label_Ref :: struct {
 	describes: bool,   // `described_by`
 }
 
+// How deep the tree nests at most (the window is at 0; what Skald builds in
+// a control may go a few deeper). Every walk over the tree recurses, on as
+// little stack as a thread gets (1 MB on Windows). What an app nests deeper
+// goes beside its parent, last, instead of into it, as browsers do parsing
+// HTML; check_usability says so (.Too_Deep).
+@(private)
+MAX_DEPTH :: 200
+
+@(private)
+depth_of :: proc(ui: ^UI, i: u32) -> (depth: int) {
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do depth += 1
+	return
+}
+
+// Where a child for `parent` goes: there, or, too deep, in the nearest box
+// above that is not.
+@(private)
+nest_in :: proc(ui: ^UI, parent: u32) -> (p: u32, moved: bool) {
+	depth := depth_of(ui, parent)
+	if depth < MAX_DEPTH || !holds_app_children(ui, parent) do return parent, false
+	p = parent
+	for depth >= MAX_DEPTH || !holds_app_children(ui, p) {
+		p = ui.nodes[p].parent
+		depth -= 1
+	}
+	return p, true
+}
+
+// Takes what is nested too deep in node `i`, just moved, out of its parents.
+@(private)
+unnest :: proc(ui: ^UI, i: u32) {
+	Entry :: struct {
+		node:  u32,
+		depth: int,
+	}
+	todo := make([dynamic]Entry, context.temp_allocator)
+	append(&todo, Entry{i, depth_of(ui, i)})
+	for len(todo) > 0 {
+		e := pop(&todo)
+		n := e.node
+		if p, deep := nest_in(ui, ui.nodes[n].parent); e.depth > MAX_DEPTH && deep && !skald_built(ui, n) && !is_span(ui.nodes[n].kind) {
+			ui.too_deep = handle(ui, n)
+			mark_layout(ui, ui.nodes[n].parent)
+			detach(ui, n)
+			append_child(ui, p, n)
+			mark_layout(ui, p)
+			e.depth = depth_of(ui, n)
+		}
+		for c := ui.nodes[n].last_child; c != 0; c = ui.nodes[c].prev_sibling do append(&todo, Entry{c, e.depth + 1})
+	}
+}
+
+// Children a build that already recursed MAX_DEPTH deep leaves to
+// build_desc, for `parent`.
+@(private)
+Unbuilt :: struct {
+	parent:   u32,
+	children: []Desc,
+}
+
 @(private)
 build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
+	parent, before, too_deep := parent, before, false
+	if !is_span(desc.kind) {
+		if parent, too_deep = nest_in(ui, parent); too_deep do before = 0
+	}
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
 		if parent == live(ui, ui.selected) do clear_text_selection(ui) // its offsets are in the paragraph's text
 	}
 	i := alloc_node(ui, desc.kind)
+	if too_deep do ui.too_deep = handle(ui, i)
 	if desc.id != "" {
 		if reserved_id(desc.id) do fmt.panicf("skald: node id %q is the window's (its title bar is #titlebar and its parts #window-*): pick another", desc.id)
 		set_node_id(ui, i, desc.id)
@@ -1228,7 +1309,14 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
 	case .Tabs:        build_tabs(ui, i, desc)
-	case:              for child in desc.children do build(ui, i, child)
+	case:
+		if ui.building >= MAX_DEPTH && len(desc.children) > 0 {
+			append(&ui.unbuilt, Unbuilt{i, slice.clone(desc.children, context.temp_allocator)}) // (they may be on a caller's stack)
+			break
+		}
+		ui.building += 1
+		for child in desc.children do build(ui, i, child)
+		ui.building -= 1
 	}
 	if desc.editable {
 		assert(desc.kind == .Text, "skald: only a para (text node) is editable")
@@ -1252,6 +1340,7 @@ link_child :: proc(ui: ^UI, parent, child, before: u32) {
 		append_child(ui, parent, child)
 		return
 	}
+	lay_set(ui, child, {.Ink})
 	ui.tree_gen += 1
 	prev := ui.nodes[before].prev_sibling
 	ui.nodes[child].parent = parent
@@ -1269,6 +1358,7 @@ link_child :: proc(ui: ^UI, parent, child, before: u32) {
 // box (which stays last).
 @(private)
 append_child :: proc(ui: ^UI, parent, child: u32) {
+	lay_set(ui, child, {.Ink}) // scrolled and inked with its new parent
 	ui.tree_gen += 1
 	if after := node_ext(ui, parent).gen_node[1]; after != 0 && after != child {
 		prev := ui.nodes[after].prev_sibling
@@ -1298,6 +1388,7 @@ append_child :: proc(ui: ^UI, parent, child: u32) {
 // Links `child` as the first child of `parent`.
 @(private)
 prepend_child :: proc(ui: ^UI, parent, child: u32) {
+	lay_set(ui, child, {.Ink})
 	ui.tree_gen += 1
 	first := ui.nodes[parent].first_child
 	ui.nodes[child].parent = parent
@@ -1313,8 +1404,12 @@ prepend_child :: proc(ui: ^UI, parent, child: u32) {
 
 @(private)
 detach :: proc(ui: ^UI, i: u32) {
-	ui.tree_gen += 1
+	// What scrolls no longer reaches to it, nor to boxes in it that are
+	// placed against one above it.
+	// (Nor does one whose parent is no container: a mark on that says text.)
 	p := ui.nodes[i].parent
+	if .Out_Below in ui.nodes[i].bits || out_of_flow(ui.nodes[i].style) || (!is_container(ui.nodes[p].kind) && !is_span(ui.nodes[i].kind)) do ui.scroll_whole = true
+	ui.tree_gen += 1
 	prev := ui.nodes[i].prev_sibling
 	next := ui.nodes[i].next_sibling
 	if prev != 0 {

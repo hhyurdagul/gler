@@ -171,8 +171,8 @@ measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		}
 		return nat.x
 	}
-	if explicit do return max(ratio_size(b, 1, ui.nodes[i].rect.w) - edges.y, 0)
-	return max(ui.nodes[i].rect.w - edges.x, 0) * nat.y / nat.x
+	if explicit do return max(ratio_size(b, 1, ui.nodes[i].box.w) - edges.y, 0)
+	return max(ui.nodes[i].box.w - edges.x, 0) * nat.y / nat.x
 }
 
 // The image in its content box, cut to the content box with its corners
