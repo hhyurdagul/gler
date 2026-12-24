@@ -82,7 +82,10 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	close_settle(ui)
 	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
 	for next_events(ui) do if take_batch(ui) do return true
-	when SKALD_TOOLING do finish_waiting(ui) // the app ends: no `wait` goes unanswered
+	when SKALD_TOOLING {
+		finish_waiting(ui) // the app ends: no `wait` goes unanswered
+		run_ended(ui)
+	}
 	return false
 }
 

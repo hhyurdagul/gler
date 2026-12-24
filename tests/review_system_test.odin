@@ -399,3 +399,21 @@ review_system_list_in_a_widget_fills_at_once :: proc(t: ^testing.T) {
 	testing.expectf(t, fills > 40 && seen.fills > fills, "%d of %d rows", fills, seen.fills)
 	testing.expectf(t, waits < 12, "%d waits for %d rows", waits, fills)
 }
+
+// An app that quits by itself with commands left did not do what the file
+// asks: the run fails, and says where. Quitting at the last one is fine.
+@(test)
+review_system_run_reports_an_app_that_quits_early :: proc(t: ^testing.T) {
+	run :: proc(commands: string) -> string {
+		ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "f.txt"})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(children = {sk.button("Quit", Rs_Msg.Go, id = "end"), sk.button("x", Rs_Msg.Tick, id = "x")}))
+		for sk.wait(ui) do for ev in sk.poll(ui) do if m, ok := sk.action(ev, Rs_Msg); ok && m == .Go do sk.request_quit(ui)
+		return strings.clone(sk.run_failure(ui), context.temp_allocator)
+	}
+	testing.expect_value(t, run("click #x\nclick #end\n\n# later\nexpect #x y\nclick #x\n"), "f.txt:5: expect #x y: not run, nor the 1 after it: the app quit after 'click #end'")
+	testing.expect_value(t, run("click #end\nclick #x"), "f.txt:2: click #x: not run: the app quit after 'click #end'")
+	testing.expect_value(t, run("click #x\nclick #end\n\n"), "")
+	testing.expect_value(t, run("window close\nclick #x"), "") // asked for, as
+	testing.expect_value(t, run("quit\nclick #x"), "")
+}

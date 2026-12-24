@@ -207,8 +207,9 @@ it is `inert` there, as it is to the mouse.
 ## Batches: `run`
 
 `run` reads all of FILE (or stdin when no FILE is given), runs the commands
-in order and exits when they end or one fails. Each reply goes to stdout as
-one JSON line; the summary and the failure go to stderr (keep your app's own
+in order and exits when they end or one fails (status 1). An app that quits
+by itself (not for a `quit` or `window close`) with commands left fails at the first of those: it was not run.
+Each reply goes to stdout as one JSON line; the summary and the failure go to stderr (keep your app's own
 prints on stderr too).
 
 ```text
