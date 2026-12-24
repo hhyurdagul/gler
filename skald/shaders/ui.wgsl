@@ -416,17 +416,26 @@ fn dash_pattern(style: u32, w: f32, len: f32) -> vec4f {
 	if (w <= 0.0) {
 		return vec4f(0.0);
 	}
-	var n = floor((len + gap) / (dash + gap) + 0.5);
-	loop {
-		if (n < 2.0 || n * dash <= len) {
-			break;
+	if (style == STYLE_DASHED) {
+		if (len <= 2.0 * dash) {
+			return vec4f(0.0);
 		}
-		n -= 1.0;
+		if (len <= 2.0 * dash + gap) {
+			let fit = len / (2.0 * dash + gap);
+			return vec4f(dash * fit, (dash + gap) * fit, 2.0, 0.0);
+		}
 	}
-	if (n < 2.0) {
-		return vec4f(0.0);
+	let round_dots = select(0.0, 1.0, style == STYLE_DOTTED && w > 3.0);
+	if (len < 2.0 * dash) {
+		return vec4f(dash, 2.0 * dash, 1.0, round_dots);
 	}
-	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, select(0.0, 1.0, style == STYLE_DOTTED && w > 3.0));
+	var n = floor((len + gap) / (dash + gap));
+	let less = len - n * dash;
+	let more = less - dash;
+	if (more >= 0.0 && (n < 2.0 || abs(less / (n - 1.0) - gap) >= abs(more / n - gap))) {
+		n += 1.0;
+	}
+	return vec4f(dash, dash + (len - n * dash) / (n - 1.0), n, round_dots);
 }
 
 // Side i's premultiplied color at p, `depth` px in from its outer edge,

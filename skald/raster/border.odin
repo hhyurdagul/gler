@@ -23,8 +23,9 @@ Dash :: struct {
 }
 
 // Chromium's fit: dashes 2w long with w gaps (3w and 2w under 3px), dots w
-// with w gaps, round from 4px; the gap stretches so the side starts and ends
-// on one.
+// with w gaps, round from 4px; the gap stretches or shrinks so the side
+// starts and ends on one. Two dashes shrink with their gap to fit; a side
+// too short for them is solid, one too short for two dots has one.
 dash_pattern :: proc(style: Line_Style, w, length: f32) -> Dash {
 	dash, gap: f32
 	#partial switch style {
@@ -37,10 +38,19 @@ dash_pattern :: proc(style: Line_Style, w, length: f32) -> Dash {
 		return {}
 	}
 	if w <= 0 do return {}
-	n := math.round((length + gap) / (dash + gap))
-	for n >= 2 && n * dash > length do n -= 1
-	if n < 2 do return {}
-	return Dash{dash = dash, period = dash + (length - n * dash) / (n - 1), count = n, round = style == .Dotted && w > 3}
+	if style == .Dashed {
+		if length <= 2 * dash do return {}
+		if length <= 2 * dash + gap {
+			fit := length / (2 * dash + gap)
+			return Dash{dash = dash * fit, period = (dash + gap) * fit, count = 2}
+		}
+	}
+	round := style == .Dotted && w > 3
+	if length < 2 * dash do return Dash{dash = dash, period = 2 * dash, count = 1, round = round}
+	// The count whose gap is nearer to the wanted one.
+	n := math.floor((length + gap) / (dash + gap))
+	if less, more := length - n * dash, length - (n + 1) * dash; more >= 0 && (n < 2 || abs(less / (n - 1) - gap) >= abs(more / n - gap)) do n += 1
+	return Dash{dash = dash, period = dash + (length - n * dash) / (n - 1), count = n, round = round}
 }
 
 // What fill_box needs per box for a border of differing sides.

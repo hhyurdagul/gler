@@ -547,3 +547,25 @@ review_render_gradient_hints_at_the_ends :: proc(t: ^testing.T) {
 	p := pixel_of("background: linear-gradient(red, 20%, blue)", 40, 28)
 	testing.expectf(t, abs(int(p.r) - 174) < 4, "%v, not 174 red", p)
 }
+
+// Dashes as Chromium fits them: the count whose gap is nearer to the wanted
+// one, and two shorter ones on a side too short for two and a gap.
+@(test)
+review_render_dashes_are_fitted :: proc(t: ^testing.T) {
+	runs :: proc(c: ^raster.Canvas, x: int) -> (n: int) {
+		was := false
+		for y in 0 ..< c.h {
+			on := raster.pixel(c, x, y).g < 128
+			if on && !was do n += 1
+			was = on
+		}
+		return
+	}
+	// 50px in dashes of 16: three with 1px gaps, not two with 18.
+	c := render_of(t, "border-left: 8px dashed red")
+	testing.expect_value(t, runs(&c, 33), 3)
+	// 24px dashes and a gap of 12 in 50px: 20, 10 and 20.
+	c = render_of(t, "border-left: 12px dashed red")
+	testing.expect_value(t, runs(&c, 33), 2)
+	testing.expect_value(t, raster.pixel(&c, 33, 46), [4]u8{255, 255, 255, 255})
+}
