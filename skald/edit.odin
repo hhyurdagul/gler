@@ -280,7 +280,8 @@ drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
 	if clean == "" do return false
 	set_focus(ui, i, false)
 	at := offset_at(ui, i, pos)
-	ui.nodes[i].caret, ui.nodes[i].anchor = i32(at), i32(at)
+	place_caret(ui, i, at)
+	ui.nodes[i].anchor = i32(at)
 	replace_range(ui, i, at, at, clean, .Other)
 	ui.nodes[i].anchor = i32(at)
 	return true

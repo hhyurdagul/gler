@@ -253,6 +253,29 @@ review_text_set_selection_moves_the_composition :: proc(t: ^testing.T) {
 	testing.expect_value(t, differ, 0)
 }
 
+// So does a drop that a full field (its max length) takes nothing of.
+@(test)
+review_text_drop_on_a_full_field_moves_the_composition :: proc(t: ^testing.T) {
+	WORDS :: "aaaa bbbb cccc dddd eeee ffff"
+	draw :: proc(drop: bool) -> raster.Canvas {
+		ui, a := area_ui(AREA_CSS, WORDS)
+		defer sk.destroy(ui)
+		sk.set_max_length(ui, a, 5)
+		if drop do sk.set_preedit(ui, "iiiiii mmmmmmmm")
+		sk.update(ui)
+		r := sk.rect(ui, a)
+		sk.pointer_drop(ui, {r.x + 1, r.y + 1}, nil, "zz")
+		if !drop do sk.set_preedit(ui, "iiiiii mmmmmmmm")
+		return sk.render(ui)
+	}
+	moved, fresh := draw(true), draw(false)
+	defer raster.destroy_canvas(&moved)
+	defer raster.destroy_canvas(&fresh)
+	differ := 0
+	for p, k in moved.pixels do if p != fresh.pixels[k] do differ += 1
+	testing.expect_value(t, differ, 0)
+}
+
 // An unfocused field's big edit pushes the typing field's undo steps out of
 // the shared budget: what is typed next is a step of its own again.
 @(test)
