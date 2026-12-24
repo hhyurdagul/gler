@@ -24,11 +24,23 @@ fi
 sleep 1 # the last lines reach `tail`
 kill "$show"
 if [ "$status" -ne 0 ]; then
-	# One annotation, without the long list a crashed test leaves; newlines
-	# and percent signs encoded as GitHub expects.
-	grep -av '+++ leak' "$log" | tail -n 60 | sed 's/%/%25/g; s/\r/%0D/g' | awk -v name="$name" -v status="$status" '
-		{ body = body $0 "%0A" }
-		END { printf "::error title=%s failed (exit %s)::%s\n", name, status, body }'
+	# An annotation holds about 4 KB: the last 12 KB in up to four of them.
+	# Left out: a crashed test's leaks, and the tests that ended (of `make test
+	# TEST_LOG=1`, so what ran last is listed). Newlines and percent signs are
+	# encoded as GitHub expects.
+	awk '
+		/\+\+\+ leak/ { next }
+		match($0, /Test #[0-9]+ /) {
+			test = substr($0, RSTART, RLENGTH)
+			if (/changed state to Running/) { running[test] = $0; next }
+			if (/changed state to/) { delete running[test]; next }
+		}
+		{ print }
+		END { for (test in running) print "unfinished: " running[test] }' "$log" |
+		cut -c1-400 | tail -c 12000 | sed 's/%/%25/g; s/\r/%0D/g' | awk -v name="$name" -v status="$status" '
+		function flush() { if (body != "") printf "::error title=%s failed (exit %s)::%s\n", name, status, body; body = "" }
+		{ if (length(body) + length($0) > 3500) flush(); body = body $0 "%0A" }
+		END { flush() }'
 fi
 rm -f "$log"
 exit "$status"
