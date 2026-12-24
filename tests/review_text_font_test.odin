@@ -1,5 +1,6 @@
 package skald_tests
 
+import "base:runtime"
 import "core:mem"
 import "core:testing"
 import sk "../skald"
@@ -198,4 +199,94 @@ review_text_layout_table_of_repeated_subtables :: proc(t: ^testing.T) {
 		testing.expect(t, loaded)
 	}
 	testing.expectf(t, track.peak_memory_allocated < 40 << 20, "%d bytes", track.peak_memory_allocated)
+}
+
+// A COLR font of the square glyph: `layers` layers, each the square in red
+// composited over itself, or (`fills`) the whole canvas in red.
+@(private = "file")
+layered_font :: proc(layers: int, fills := false) -> []byte {
+	b := synthetic_buf(256)
+	put(&b, 1, 0)
+	synthetic_put32(&b, 34)
+	synthetic_put32(&b, 34)
+	put(&b, 0)
+	synthetic_put32(&b, 34) // BaseGlyphList
+	synthetic_put32(&b, 44) // LayerList
+	for _ in 0 ..< 3 do synthetic_put32(&b, 0) // no clips, no variations
+	rows := (layers + 199) / 200
+	paints := 48 + 4 * (rows + 200)
+	synthetic_put32(&b, 1) // BaseGlyphList: glyph 1's paint, a PaintColrLayers of `rows`
+	put(&b, 1)
+	synthetic_put32(&b, paints - 34)
+	synthetic_put32(&b, rows + 200) // LayerList: `rows` PaintColrLayers of 200 each, then the 200
+	for _ in 0 ..< rows do synthetic_put32(&b, paints + 6 - 44)
+	for _ in 0 ..< 200 do synthetic_put32(&b, paints + 12 - 44)
+	append(&b, 1, u8(rows))
+	synthetic_put32(&b, 0)
+	append(&b, 1, 200)
+	synthetic_put32(&b, rows)
+	if fills {
+		append(&b, 2) // PaintSolid: entry 0
+		put(&b, 0, 0x4000)
+	} else {
+		append(&b, 32, 0, 0, 8, 3, 0, 0, 8) // PaintComposite, source over: both the paint 8 on
+		append(&b, 10, 0, 0, 6) // PaintGlyph 1, its paint 6 on
+		put(&b, 1)
+		append(&b, 2) // PaintSolid
+		put(&b, 0, 0x4000)
+	}
+	cpal := synthetic_buf(32)
+	put(&cpal, 0, 1, 1, 1)
+	synthetic_put32(&cpal, 14)
+	put(&cpal, 0)
+	append(&cpal, 0, 0, 255, 255) // BGRA: red
+	tables := [][]byte{b[:], cpal[:]}
+	if !fills do return synthetic_glyf_font_with(0x41, {"COLR", "CPAL"}, tables)
+	// A clip box, as a fill alone reaches nothing: the square's.
+	at := len(b)
+	b[22], b[23], b[24], b[25] = u8(at >> 24), u8(at >> 16), u8(at >> 8), u8(at)
+	append(&b, 1)
+	synthetic_put32(&b, 1)
+	put(&b, 1, 1)
+	append(&b, 0, 0, 12)
+	append(&b, 1)
+	put(&b, 50, 0, 550, 700)
+	tables[0] = b[:]
+	return synthetic_glyf_font_with(0x41, {"COLR", "CPAL"}, tables)
+}
+
+@(private = "file")
+red_pixels :: proc(font: []byte) -> (red, temp: int) {
+	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 100px; color: #000000 }`)
+	defer sk.destroy(ui)
+	sk.add_font(ui, "Fnt", font)
+	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
+	sk.update(ui)
+	before := runtime.global_default_temp_allocator_data.arena.total_used
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	temp = int(runtime.global_default_temp_allocator_data.arena.total_used - before)
+	for p in c.pixels do if p == {255, 0, 0, 255} do red += 1
+	return
+}
+
+// Each paint of a color glyph gives back the canvases, masks and outlines it
+// used: a glyph of many composites (200 here, 50 × 70 px) kept two canvases
+// of each until the frame's end (hundreds of MB for an emoji drawn large).
+@(test)
+review_text_color_glyph_gives_its_canvases_back :: proc(t: ^testing.T) {
+	red, temp := red_pixels(layered_font(200))
+	testing.expect_value(t, red, 50 * 70)
+	testing.expectf(t, temp < 4 << 20, "%d bytes of temp memory", temp)
+}
+
+// What one color glyph may paint is bounded: 200 fills of its canvas draw,
+// 10,000 (a small font can ask for them) draw nothing.
+@(test)
+review_text_color_glyph_work_is_bounded :: proc(t: ^testing.T) {
+	red, _ := red_pixels(layered_font(200, fills = true))
+	testing.expect_value(t, red, 50 * 70)
+	red, _ = red_pixels(layered_font(10_000, fills = true))
+	testing.expect_value(t, red, 0)
 }
