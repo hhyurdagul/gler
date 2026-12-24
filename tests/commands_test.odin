@@ -132,7 +132,7 @@ commands_click_and_show_spans :: proc(t: ^testing.T) {
 	}))
 	client := Socket_Client {
 		path = path,
-		requests = {`tree #p`, `click #l`, `click #s`, `expect #l "count it"`, `focus #l`, `key enter`, `quit`},
+		requests = {`tree #p`, `click #l`, `click #s`, `expect #l "count it"`, `focus #l`, `key enter`, `expect #p "Read this or count it"`, `quit`},
 		replies = make([dynamic]string, runtime.heap_allocator()),
 	}
 	defer {
@@ -144,13 +144,14 @@ commands_click_and_show_spans :: proc(t: ^testing.T) {
 	thread.join(th)
 	thread.destroy(th)
 	r := client.replies[:]
-	testing.expect_value(t, len(r), 7)
-	if len(r) != 7 do return
+	testing.expect_value(t, len(r), 8)
+	if len(r) != 8 do return
 	testing.expectf(t, strings.contains(r[0], `text #p \"\"`) && strings.contains(r[0], `span #s \"Read \"`) && strings.contains(r[0], `span #p/span[1] .b \"this\"`) && strings.contains(r[0], `link #l \"count it\" action=Inc`), "tree: %s", r[0])
 	testing.expectf(t, strings.contains(r[1], `"result":"clicked"`) && strings.contains(r[1], `#count text \"0\" → \"1\"`), "click #l: %s", r[1])
 	testing.expectf(t, strings.contains(r[2], `"result":"clicked"`) && !strings.contains(r[2], `#count`), "click #s: %s", r[2])
 	testing.expectf(t, strings.has_prefix(r[3], `{"ok":true`), "expect #l: %s", r[3])
 	testing.expectf(t, strings.contains(r[5], `#count text \"1\" → \"2\"`), "key enter: %s", r[5])
+	testing.expectf(t, strings.has_prefix(r[6], `{"ok":true`), "expect #p: %s", r[6])
 	testing.expect_value(t, n, 2)
 }
 

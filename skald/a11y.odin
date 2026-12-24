@@ -68,10 +68,11 @@ Role :: enum u8 {
 	Column_Header,
 	Toolbar,
 	Spin_Button,   // a number with a range (its value: set_progress): an input, or a box around one and its buttons
+	Block_Quote,   // a quotation of a document
 }
 
 // What an app may give a node with `set_role` (and a `role` parameter).
-SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status, .Progress_Bar, .Tree, .Tree_Item, .Table, .Table_Row, .Cell, .Column_Header, .Toolbar, .Spin_Button}
+SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_Info, .Complementary, .Region, .Search, .Form, .Alert, .Status, .Progress_Bar, .Tree, .Tree_Item, .Table, .Table_Row, .Cell, .Column_Header, .Toolbar, .Spin_Button, .List, .List_Item, .Block_Quote}
 
 // The roles a clickable box takes (it is a button with any other): the
 // items a user picks with a click.
@@ -138,6 +139,7 @@ ROLE_NAMES := [Role]string {
 	.Column_Header = "column header",
 	.Toolbar       = "toolbar",
 	.Spin_Button   = "spin button",
+	.Block_Quote   = "block quote",
 }
 
 A11y_State :: enum u8 {

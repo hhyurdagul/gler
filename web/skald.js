@@ -133,7 +133,7 @@ async function runSkald(wasm, options = {}) {
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",
 		"listbox", "menu", "menuitem", "separator", "textbox",
 		"heading", "navigation", "main", "banner", "contentinfo", "complementary", "region", "search", "form", "alert", "status",
-		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar", "spinbutton",
+		"progressbar", "tree", "treeitem", "table", "row", "cell", "columnheader", "toolbar", "spinbutton", "blockquote",
 	];
 	const WINDOW = 0, TEXT_FIELD = 4, TEXT_AREA = 5, CHECK_BOX = 6, SWITCH = 7, RADIO = 9, COMBO_BOX = 10,
 		OPTION = 11, TAB = 13, SLIDER = 19, LIST_BOX = 22, MENU_ITEM = 24, PASSWORD = 26, HEADING = 27,

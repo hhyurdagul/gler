@@ -709,6 +709,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 			sk.row(id = "r1", role = .Table_Row, children = {sk.text("Ada", id = "c1", role = .Cell)}),
 		}),
 		sk.row(id = "tools", role = .Toolbar, label = "Tools", children = {sk.button("Bold", Act.Save, id = "bold")}),
+		sk.col(id = "quote", role = .Block_Quote, children = {sk.col(id = "points", role = .List, children = {sk.row(id = "point", role = .List_Item, children = {sk.text("One")})})}),
 		sk.clickable(sk.row(id = "card", role = .Toolbar, children = {sk.text("Card")}), Act.Save),
 	}))
 	src, docs, upload, r1 := sk.find(ui, "src"), sk.find(ui, "docs"), sk.find(ui, "upload"), sk.find(ui, "r1")
@@ -725,7 +726,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 		id:   string,
 		role: sk.Role,
 	}
-	roles := [?]Want{{"files", .Tree}, {"src", .Tree_Item}, {"docs", .Tree_Item}, {"upload", .Progress_Bar}, {"grid", .Table}, {"head", .Table_Row}, {"name", .Column_Header}, {"c1", .Cell}, {"tools", .Toolbar}, {"card", .Button}}
+	roles := [?]Want{{"files", .Tree}, {"src", .Tree_Item}, {"docs", .Tree_Item}, {"upload", .Progress_Bar}, {"grid", .Table}, {"head", .Table_Row}, {"name", .Column_Header}, {"c1", .Cell}, {"tools", .Toolbar}, {"quote", .Block_Quote}, {"points", .List}, {"point", .List_Item}, {"card", .Button}}
 	for w in roles do testing.expectf(t, at(ui, tree, w.id) != nil && at(ui, tree, w.id).role == w.role, "%s is a %v", w.id, w.role)
 	s := at(ui, tree, "src")
 	testing.expect(t, s.name == "src" && s.level == 1, "a clickable tree item is named by what it shows, with its level")

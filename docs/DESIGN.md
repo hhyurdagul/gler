@@ -2684,7 +2684,8 @@ or paragraph a `.Heading` (with a `level`, 2 when 0), a landmark
 `para` take `role =`. A text's own text names a heading; a col or row heading
 is named by what it shows. The widgets a UI kit makes of boxes take roles
 the same way: `.Progress_Bar`, `.Tree`, `.Tree_Item` (its `level`, 0 for
-none given), `.Table`, `.Table_Row`, `.Cell`, `.Column_Header`, `.Toolbar`;
+none given), `.Table`, `.Table_Row`, `.Cell`, `.Column_Header`, `.Toolbar`,
+and a document's `.List`, `.List_Item` and `.Block_Quote`;
 a virtual list and its rows take them too (a tree or table that scrolls),
 and a clickable box takes an item's (tree item, row, cell, column header:
 it is a button with any other role). A col or row tree item, row, cell or

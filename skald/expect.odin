@@ -101,7 +101,7 @@ check_expectation :: proc(ui: ^UI, e: Expectation, b: ^strings.Builder, hint: bo
 	if want, has := e.text.?; has {
 		got := ui.nodes[i].text
 		if field_opts(ui, i).password do got = masked(ui, got) // what it shows
-		if is_rich(ui, i) do got = content_text(ui, i) // an editable paragraph's: its spans'
+		if has_spans(ui, i) || is_rich(ui, i) do got = content_text(ui, i) // a paragraph's: its spans' too
 		if i == ui.root do got = ui.config.title
 		if got == want {
 			append(&passing, fmt.tprintf("%s shows %q", key, got))
