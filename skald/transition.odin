@@ -239,6 +239,7 @@ anim_destroy :: proc(ui: ^UI) {
 	for &l in ui.anim_lists do anim_list_free(ui, &l)
 	delete(ui.anim_lists)
 	delete(ui.transitions)
+	delete(ui.transition_at)
 	delete(ui.smooth)
 	delete(ui.animations)
 	for name in ui.animation_names do delete(name, ui.allocator)
@@ -861,9 +862,26 @@ transition_for :: proc(ui: ^UI, s: ^Style, p: Prop) -> (duration, delay: i64, ti
 }
 
 @(private)
+transition_key :: #force_inline proc(i: u32, p: Prop) -> u64 {
+	return u64(i) << 16 | u64(p)
+}
+
+@(private)
 find_transition :: proc(ui: ^UI, i: u32, p: Prop) -> int {
-	for &r, k in ui.transitions do if r.node.index == i && r.prop == p && valid(ui, r.node) do return k
-	return -1
+	if ui.nodes[i].transitions == 0 do return -1
+	k, ok := ui.transition_at[transition_key(i, p)]
+	return k if ok && ui.transitions[k].node.gen == ui.nodes[i].gen else -1
+}
+
+@(private)
+add_transition :: proc(ui: ^UI, r: Running_Transition) {
+	if ui.transitions == nil {
+		ui.transitions = make([dynamic]Running_Transition, ui.allocator)
+		ui.transition_at = make(map[u64]int, ui.allocator)
+	}
+	append(&ui.transitions, r)
+	ui.transition_at[transition_key(r.node.index, r.prop)] = len(ui.transitions) - 1
+	ui.nodes[r.node.index].transitions += 1
 }
 
 // Ends transition `k` having run to its end: the app hears of it.
@@ -876,9 +894,16 @@ end_transition :: proc(ui: ^UI, k: int) {
 
 @(private)
 drop_transition :: proc(ui: ^UI, k: int) {
-	i := ui.transitions[k].node.index
-	if valid(ui, ui.transitions[k].node) do ui.nodes[i].transitions -= 1
+	r := &ui.transitions[k]
+	if valid(ui, r.node) do ui.nodes[r.node.index].transitions -= 1
+	// A removed node's slot, reused, can have one of its own under the key.
+	key := transition_key(r.node.index, r.prop)
+	if ui.transition_at[key] == k do delete_key(&ui.transition_at, key)
 	unordered_remove(&ui.transitions, k)
+	if k == len(ui.transitions) do return
+	moved := &ui.transitions[k]
+	key = transition_key(moved.node.index, moved.prop)
+	if ui.transition_at[key] == len(ui.transitions) do ui.transition_at[key] = k
 }
 
 // Starts, retargets, advances and ends the transitions of node `i`, whose
@@ -893,7 +918,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	if first || hidden.now || hidden.was {
 		// No before-change style to start from (a node inside a display: none
 		// subtree has no style, on the side that is hidden): nothing animates.
-		for k := len(ui.transitions) - 1; k >= 0; k -= 1 do if ui.transitions[k].node.index == i do drop_transition(ui, k)
+		if n.transitions > 0 do for p in ANIMATABLE do if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 		return
 	}
 	old := n.style
@@ -986,9 +1011,7 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		if k >= 0 {
 			ui.transitions[k] = r
 		} else {
-			if ui.transitions == nil do ui.transitions = make([dynamic]Running_Transition, ui.allocator)
-			append(&ui.transitions, r)
-			n.transitions += 1
+			add_transition(ui, r)
 		}
 		anim_set(ui, s, p, transition_value(&r, now), kind)
 	}
@@ -1078,7 +1101,7 @@ anim_same :: proc(p: Prop, a: Anim_Vec, ak: Anim_Kind, b: Anim_Vec, bk: Anim_Kin
 transition_tick :: proc(ui: ^UI) {
 	if len(ui.transitions) == 0 && len(ui.animations) == 0 do return
 	for k := len(ui.transitions) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.transitions[k].node) do unordered_remove(&ui.transitions, k)
+		if !valid(ui, ui.transitions[k].node) do drop_transition(ui, k)
 	}
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)

@@ -4,6 +4,7 @@ import "core:fmt"
 import "core:mem"
 import "core:mem/virtual"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 import "../skald/raster"
 
@@ -234,4 +235,34 @@ review_a_span_does_not_transition_what_it_cannot_have :: proc(t: ^testing.T) {
 	sk.set_class(ui, s, "x", true)
 	sk.update(ui)
 	testing.expect_value(t, sk.transitions_running(ui, s), 1)
+}
+
+// A tick's cost grows with the nodes that transition, not with their
+// square: every property of every node searched all the transitions running
+// (a theme change over 500 rows ticked at 4 frames a second).
+@(test)
+review_transition_ticks_scale_with_the_nodes :: proc(t: ^testing.T) {
+	fastest_tick :: proc(rows: int) -> time.Duration {
+		ui := new_ui(`
+.r { height: 2px; background: #ffffff; color: #000000; border: 1px solid #000000; transition: background-color 1s, color 1s, border-color 1s }
+.dark .r { background: #000000; color: #ffffff; border-color: #ffffff }
+`)
+		defer sk.destroy(ui)
+		list := sk.mount(ui, sk.col())
+		for _ in 0 ..< rows do sk.add(ui, list, sk.row(class = "r"))
+		sk.update(ui)
+		sk.set_class(ui, list, "dark", true)
+		sk.update(ui)
+		best := max(time.Duration)
+		for _ in 0 ..< 5 {
+			sk.step_clock(ui, 16)
+			start := time.tick_now()
+			sk.update(ui)
+			best = min(best, time.tick_since(start))
+		}
+		return best
+	}
+	few, many := fastest_tick(150), fastest_tick(900)
+	ratio := f64(many) / f64(few)
+	testing.expectf(t, ratio < 12, "6 times the nodes took %.1f times as long (%v, %v)", ratio, few, many)
 }
