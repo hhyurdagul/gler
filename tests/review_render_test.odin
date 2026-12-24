@@ -689,3 +689,18 @@ review_render_border_image_over_a_color :: proc(t: ^testing.T) {
 	c = render_of(t, "background: lime; border: 9px solid; border-image: linear-gradient(transparent, transparent) 20%")
 	testing.expect_value(t, raster.pixel(&c, 35, 50), [4]u8{0, 255, 0, 255})
 }
+
+// A blending child of a box with a backdrop-filter blends with the box's own
+// content (it is a stacking context), not with the filtered backdrop.
+@(test)
+review_render_blending_over_a_backdrop_filter :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #a { width: 60px; height: 40px; backdrop-filter: blur(3px) } #b { width: 30px; height: 40px; background: #0a0; mix-blend-mode: overlay } #a.on { background: white }`, {60, 40})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b")}))
+	c := sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, raster.pixel(&c, 10, 20), [4]u8{0, 170, 0, 255})
+	gpu_matches_cpu(t, ui)
+	sk.set_class(ui, sk.find(ui, "a"), "on", true)
+	c = sk.render(ui, context.temp_allocator)
+	testing.expect_value(t, raster.pixel(&c, 10, 20), [4]u8{255, 255, 255, 255})
+}

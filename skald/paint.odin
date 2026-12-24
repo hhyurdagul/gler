@@ -50,8 +50,9 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	layers := scope_layers(ui, c)
 	backdrop := s.backdrop_filter != 0 && s.visibility == .Visible
 	masked := s.clip_path != 0 || has_mask(ui, s)
-	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked
-	if c != ui.root do for l in layers do group ||= ui.nodes[l].style.blend != .Normal
+	blends := false
+	if c != ui.root do for l in layers do blends ||= ui.nodes[l].style.blend != .Normal
+	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked || blends
 	at := len(out)
 	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale)})
 	prev := ps.xf
@@ -62,9 +63,13 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale)})
 		set_xf(out, ps, prev)
 	}
+	// (What blends inside does so with the content, not the filtered backdrop.)
+	content := len(out)
+	if backdrop && blends do append(out, Draw_Group{opacity = 1})
 	neg := negative_layers(ui, layers)
 	paint_node(ui, c, 1, scale, out, ps, layers[:neg])
 	for l in layers[neg:] do paint_layer(ui, l, scale, out, ps)
+	if backdrop && blends do end_group(out, content)
 	if masked {
 		// The mask the group's content is multiplied by (under the box's transform).
 		append(out, Draw_Mask{})
