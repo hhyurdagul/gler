@@ -282,6 +282,7 @@ Loop_State :: struct {
 Tooling_State :: struct {
 	control:         Control,
 	pending:         [dynamic]Pending,
+	told:            Told,
 	last_diff:       string, // every change the last reply told of, as a JSON array (`diff`)
 	waiting:         [dynamic]Waiting, // `wait` commands not met yet (expect.odin)
 	commands:        [dynamic]App_Command, // the app's own (add_command)

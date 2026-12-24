@@ -1095,6 +1095,7 @@ web_dispatch :: proc(ui: ^UI) {
 		when SKALD_TOOLING {
 			if finish_pending(ui) do continue
 			finish_waiting(ui) // a commands file's
+			told_drop(ui)
 		}
 		break
 	}

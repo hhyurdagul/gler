@@ -128,6 +128,7 @@ next_events :: proc(ui: ^UI) -> bool {
 		ui.early_batches = 0
 		ui.serviced = time.tick_now()
 		when SKALD_TOOLING {
+			defer told_drop(ui)
 			if finish_pending(ui) do continue // a `key` command's next keys made events
 			finish_waiting(ui)
 			if ui.quit do return false
