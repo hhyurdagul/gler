@@ -1,0 +1,346 @@
+package skald_tests
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:strings"
+import "core:testing"
+import "core:thread"
+import "core:time"
+import "core:unicode/utf8"
+import sk "../skald"
+
+@(private = "file")
+Rs_Msg :: enum {Go, Tick, Part, Other}
+
+@(private = "file")
+rs_ui :: proc(commands := "", control := "") -> ^sk.UI {
+	return sk.create({size = {300, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands = commands, commands_name = "rs.txt", control = control})
+}
+
+// --- Widgets ---
+
+@(private = "file")
+Mounts :: struct {
+	name:  string,
+	log:   ^strings.Builder,
+	other: ^sk.Node, // removed by its on_mount
+	adds:  bool,     // its on_mount adds a widget "late" and logs when it is done
+}
+
+@(private = "file")
+mounts :: proc(m: Mounts, ref: ^sk.Node = nil, children: []sk.Desc = nil) -> sk.Desc {
+	s := new_clone(m, context.temp_allocator)
+	d := sk.widget(sk.col(children = children), s, proc(ui: ^sk.UI, node: sk.Node, m: ^Mounts, ev: sk.Event) -> bool {
+		return false
+	}, on_mount = proc(ui: ^sk.UI, node: sk.Node, m: ^Mounts) {
+		fmt.sbprintf(m.log, "%s ", m.name)
+		if m.other != nil do sk.remove(ui, m.other^)
+		if m.adds {
+			sk.add(ui, node, mounts({name = "late", log = m.log}))
+			fmt.sbprintf(m.log, "/%s ", m.name)
+		}
+	})
+	d.ref = ref
+	return d
+}
+
+// A widget's on_mount removes another widget of the same mount, whose own
+// on_mount is still to come: that one is not called (it was called with no
+// widget at its node, a crash).
+@(test)
+review_system_on_mount_removes_a_widget_not_told_yet :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	log := strings.builder_make(context.temp_allocator)
+	second: sk.Node
+	sk.mount(ui, sk.col(children = {
+		mounts({name = "a", log = &log, other = &second}),
+		mounts({name = "b", log = &log}, &second),
+		mounts({name = "c", log = &log}),
+	}))
+	testing.expect_value(t, strings.to_string(log), "a c ")
+	testing.expect(t, !sk.valid(ui, second))
+}
+
+// A mount inside an on_mount tells its own widgets, not the ones of the
+// mount around it: a widget still comes after all of its parts.
+@(test)
+review_system_nested_mounts_tell_parts_first :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	log := strings.builder_make(context.temp_allocator)
+	sk.mount(ui, mounts({name = "outer", log = &log}, children = {mounts({name = "inner", log = &log, adds = true})}))
+	testing.expect_value(t, strings.to_string(log), "inner late /inner outer ")
+}
+
+// A widget slower than its own timer whose handler brings the UI up to date
+// (`focus`, a scroll: `update` fires the timer again) gets the next firing
+// in the next turn: commands run, and the loop ends.
+@(test)
+review_system_widget_that_updates_does_not_starve_the_loop :: proc(t: ^testing.T) {
+	Slow :: struct {calls: ^int}
+	ui := rs_ui("clock run\nexpect #b\nquit\n")
+	defer sk.destroy(ui)
+	calls := 0
+	s := new_clone(Slow{&calls}, context.temp_allocator)
+	node := sk.mount(ui, sk.widget(sk.col(children = {sk.button("b", Rs_Msg.Go, id = "b")}), s, proc(ui: ^sk.UI, node: sk.Node, s: ^Slow, ev: sk.Event) -> bool {
+		if _, ok := sk.action(ev, Rs_Msg); !ok do return false
+		s.calls^ += 1
+		if s.calls^ > 200 { // it never ends
+			sk.request_quit(ui)
+			for tm in ui.timers do sk.stop_timer(ui, tm.id)
+			return true
+		}
+		time.sleep(2 * time.Millisecond)
+		sk.update(ui)
+		return true
+	}))
+	sk.run_clock(ui)
+	sk.every(ui, 1, Rs_Msg.Tick, owner = node)
+	time.sleep(2 * time.Millisecond)
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expectf(t, calls < 50, "%d timer events before three commands ran", calls)
+}
+
+// The same when each firing makes other events too: here the focus moves
+// (Blur, Focus), as a tick that scrolls a list has rows to fill.
+@(test)
+review_system_slow_timer_with_other_events_does_not_starve_the_loop :: proc(t: ^testing.T) {
+	ui := rs_ui("clock run\nexpect #b\nexpect #a\nquit\n")
+	defer sk.destroy(ui)
+	a, b: sk.Node
+	sk.mount(ui, sk.col(children = {sk.button("a", Rs_Msg.Go, id = "a", ref = &a), sk.button("b", Rs_Msg.Go, id = "b", ref = &b)}))
+	sk.run_clock(ui)
+	sk.every(ui, 1, Rs_Msg.Tick)
+	time.sleep(2 * time.Millisecond)
+	waits := 0
+	start := time.tick_now()
+	for sk.wait(ui) {
+		waits += 1
+		if time.tick_since(start) > 5 * time.Second do break
+		for ev in sk.poll(ui) do if msg, ok := sk.action(ev, Rs_Msg); ok && msg == .Tick {
+			time.sleep(3 * time.Millisecond)
+			sk.focus(ui, b if waits % 2 == 0 else a)
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, time.tick_since(start) < 5 * time.Second, "%d waits and the commands did not end", waits)
+	testing.expect_value(t, sk.run_failure(ui), "")
+}
+
+// A widget removes a part and does not consume the part's event: nobody
+// after it gets an event about a node that is gone.
+@(test)
+review_system_widget_event_of_a_removed_part_goes_with_it :: proc(t: ^testing.T) {
+	Part :: struct {part: sk.Node}
+	ui := new_ui()
+	defer sk.destroy(ui)
+	s := new_clone(Part{}, context.temp_allocator)
+	sk.mount(ui, sk.widget(sk.col(children = {sk.button("x", Rs_Msg.Part, id = "x", ref = &s.part)}), s, proc(ui: ^sk.UI, node: sk.Node, s: ^Part, ev: sk.Event) -> bool {
+		if ev.kind == .Action do sk.remove(ui, s.part)
+		return false
+	}))
+	sk.click(ui, sk.find(ui, "x"))
+	stale := 0
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind != .Key && !sk.valid(ui, ev.node) do stale += 1
+	testing.expect_value(t, stale, 0)
+}
+
+// --- Trees ---
+
+// Removing the node whose tooltip shows takes the tooltip away: the
+// siblings after the tooltip still go.
+@(test)
+review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
+	ui := new_ui("button { width: 80px; height: 30px }")
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.button("a", Rs_Msg.Go, tooltip = "Tip"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	sk.pointer_move(ui, {r.x + 5, r.y + 5})
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 2)
+	sk.mount(ui, sk.text("after"))
+	sk.mount(ui, sk.text("last"))
+	sk.clear_children(ui, sk.root(ui))
+	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
+}
+
+// The app takes a span out of the paragraph being edited, or hides one: the
+// caret and the selection stay in the text there is.
+@(test)
+review_system_caret_stays_in_a_paragraph_that_loses_spans :: proc(t: ^testing.T) {
+	for how in 0 ..< 4 {
+		for key in ([]sk.Key{.None, .Backspace, .Left, .Delete, .Up, .Home}) {
+			ui := new_ui(".gone { display: none }")
+			defer sk.destroy(ui)
+			first, last: sk.Node
+			p := sk.mount(ui, sk.para(editable = true, children = {sk.span("één ", ref = &first), sk.span("two three", ref = &last)}))
+			sk.focus(ui, p)
+			sk.set_selection(ui, p, 2, 15)
+			switch how {
+			case 0: sk.remove(ui, last)
+			case 1: sk.set_class(ui, last, "gone", true)
+			case 2: sk.move_node(ui, last, sk.mount(ui, sk.para()))
+			case 3: sk.set_text(ui, first, "日本") // 2 is inside its first character
+			}
+			if key != .None do sk.key_down(ui, key)
+			else do sk.update(ui)
+			text := sk.rich_text(ui, p)
+			caret, anchor := sk.selection(ui, p)
+			testing.expectf(t, caret <= len(text) && anchor <= len(text), "%d %v: %d-%d of %q", how, key, anchor, caret, text)
+			_ = sk.snapshot_text(ui, context.temp_allocator)
+			_ = sk.accessibility_tree(ui)
+			sk.text_input(ui, "x")
+			testing.expectf(t, utf8.valid_string(sk.rich_text(ui, p)), "%d %v: %q", how, key, sk.rich_text(ui, p))
+		}
+	}
+}
+
+// What the UI keeps lives on its own allocator, whatever `context.allocator`
+// a handler set (an arena it frees after the batch): here one that refuses.
+@(test)
+review_system_ui_keeps_nothing_on_the_callers_allocator :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	context.allocator = mem.panic_allocator()
+	n := sk.mount(ui, sk.col(class = "g", children = {sk.text("a"), sk.text("b")}))
+	for k in 0 ..< 3 {
+		errs := sk.add_stylesheet(ui, "a.css", fmt.tprintf(`
+.g {{ container: c%d / inline-size; counter-reset: x %d; quotes: "%d" "b"; display: grid; grid-template-columns: [n%d] 1fr [m%d] 2fr; transition: width 1%dms }}
+.g::before {{ content: "x%d" counter(x) open-quote }}
+@container c%d (min-width: 10px) {{ text {{ color: red }} }}
+`, k, k, k, k, k, k, k, k))
+		testing.expect_value(t, len(errs), 0)
+		sk.update(ui)
+	}
+	// Enough lists that nothing names any more to have them swept.
+	for k in 0 ..< 600 {
+		errs := sk.add_stylesheet(ui, "a.css", fmt.tprintf(".g {{ container-name: c%d; content: \"%d\"; counter-reset: x%d; quotes: \"%d\" \"b\"; grid-template-columns: [n%d] 1fr; transition: width %dms; background-position: %dpx, 1px }}", k, k, k, k, k, k, k))
+		testing.expect_value(t, len(errs), 0)
+		sk.update(ui)
+		free_all(context.temp_allocator)
+	}
+	testing.expect(t, sk.valid(ui, n))
+}
+
+// A resizer dragged as far as a pointer can be gives a size layout holds, not
+// one whose sums are infinite and then NaN for every box after it.
+@(test)
+review_system_resizing_past_any_length :: proc(t: ^testing.T) {
+	ui := rs_ui("drag 95 35 3e38 3e38\ndrag 95 35 --by -3e38 3e38\n")
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", ".r { width: 100px; height: 40px; resize: both; overflow: auto } * { flex-shrink: 0 }")
+	nodes: [12]sk.Node
+	for &n in nodes do n = sk.mount(ui, sk.col(class = "r", children = {sk.text("x")}))
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	r := sk.rect(ui, nodes[0])
+	testing.expectf(t, r.w > 100 && r.w < 1e8 && r.h > 40 && r.h < 1e8, "%v", r)
+	testing.expectf(t, sk.rect(ui, nodes[11]).y < 1e9, "%v", sk.rect(ui, nodes[11]))
+}
+
+// --- Timers ---
+
+// A timer whose owner went is let go at once, not when it would have fired.
+@(test)
+review_system_timers_go_with_their_owner :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	for _ in 0 ..< 50 {
+		n := sk.mount(ui, sk.col())
+		sk.after(ui, 3_600_000, Rs_Msg.Go, owner = n)
+		sk.remove(ui, n)
+		sk.update(ui)
+	}
+	testing.expectf(t, len(ui.timers) <= 1, "%d timers of nodes that are gone", len(ui.timers))
+}
+
+// --- Recording ---
+
+// A `key` command whose keys make events for the app is recorded once, as
+// sent: the keys pressed after the app handled the first's are its own.
+@(test)
+review_system_recording_a_key_command_with_events :: proc(t: ^testing.T) {
+	path := strings.clone(tmp_path("skald-review-key-%d.txt", os.get_pid()))
+	defer delete(path)
+	defer os.remove(path)
+	ui := rs_ui(fmt.tprintf("record \"%s\"\nfocus #entry\nkey a enter b enter\nrecord stop\n", path))
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.input(id = "entry"))
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	data, _ := os.read_entire_file(path, context.temp_allocator)
+	testing.expect_value(t, string(data), "# Recorded by skald; replay with: APP run FILE\nsize 300 300\nfocus #entry\nkey a enter b enter\n")
+}
+
+// --- Control clients ---
+
+@(private = "file")
+Asker :: struct {
+	path:  string,
+	send:  string,
+	got:   int,
+	whole: bool, // what came ends with a whole reply to `quit`
+}
+
+@(private = "file")
+run_asker :: proc(a: ^Asker) {
+	fd := connect_socket(a.path)
+	if fd == sk.NO_SOCKET do return
+	defer sk.socket_close(fd)
+	if !send_all(fd, a.send) do return
+	time.sleep(200 * time.Millisecond) // it is slow to read
+	got := make([dynamic]u8)
+	defer delete(got)
+	for {
+		buf: [64 * 1024]u8
+		n, res := receive(fd, buf[:])
+		if res != .Data do break
+		append(&got, ..buf[:n])
+	}
+	a.got = strings.count(string(got[:]), "\n")
+	a.whole = strings.has_suffix(string(got[:]), "\n")
+}
+
+// A client pipelines commands and `quit` and is slow to read: it gets every
+// reply whole before the app goes.
+@(test)
+review_system_quit_delivers_the_replies_before_it :: proc(t: ^testing.T) {
+	path := tmp_path("skald-review-quit-%d.sock", os.get_pid())
+	ui := rs_ui(control = path)
+	sk.mount(ui, sk.text(strings.repeat("0123456789", 12_000, context.temp_allocator)))
+	a := Asker{path = path, send = "tree\ntree\nquit\n"}
+	th := thread.create_and_start_with_poly_data(&a, run_asker)
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	sk.destroy(ui)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, a.got, 3)
+	testing.expect(t, a.whole, "the last reply was cut")
+}
+
+// A client whose connection broke is not waited for: what its `wait` held
+// (a copy of the tree) goes with it, not when the wait would have ended.
+@(test)
+review_system_wait_of_a_broken_client_is_dropped :: proc(t: ^testing.T) {
+	path := tmp_path("skald-review-wait-%d.sock", os.get_pid())
+	ui := rs_ui(control = path)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.text("x"))
+	for _ in 0 ..< 5 {
+		fd := connect_socket(path)
+		send_all(fd, "tree\nwait --timeout 3600 #nothing\n")
+		sk.run_clock(ui)
+		sk.after(ui, 30, Rs_Msg.Tick)
+		sk.wait(ui)
+		sk.socket_close(fd) // its reply to `tree` unread: the connection is reset
+		sk.after(ui, 30, Rs_Msg.Tick)
+		sk.wait(ui)
+	}
+	testing.expect_value(t, len(ui.control.clients), 0)
+	testing.expect_value(t, len(ui.waiting), 0)
+}

@@ -133,8 +133,9 @@ resize_drag :: proc(ui: ^UI, pos: [2]f32) {
 	size := d.size + {d.solve[0].x * move.x + d.solve[0].y * move.y, d.solve[1].x * move.x + d.solve[1].y * move.y}
 	least := laid_out_edges(ui, i) + RESIZER
 	axes := resize_axes(ui, i)
-	if axes.x do n.resized.x = max(size.x, least.x)
-	if axes.y do n.resized.y = max(size.y, least.y)
+	// (No longer than a length can be: the pointer may be anywhere, `drag` to 3e38.)
+	if axes.x do n.resized.x = max(clamp_length(size.x), least.x)
+	if axes.y do n.resized.y = max(clamp_length(size.y), least.y)
 	mark_self(ui, i) // its size, not what selectors match
 }
 

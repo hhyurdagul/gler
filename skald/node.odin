@@ -310,12 +310,14 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(holds_app_children(ui, i), "skald: clear_children: Skald builds this node's children", loc)
-	c := ui.nodes[i].first_child
-	if c == 0 do return
-	for c != 0 {
-		next := ui.nodes[c].next_sibling
-		if !skald_built(ui, c) do drop_subtree(ui, c)
-		c = next
+	if ui.nodes[i].first_child == 0 do return
+	for {
+		// From the start each time (past the few that stay): dropping a child
+		// can take its tooltip, the window's child too, with it.
+		c := ui.nodes[i].first_child
+		for c != 0 && skald_built(ui, c) do c = ui.nodes[c].next_sibling
+		if c == 0 do break
+		drop_subtree(ui, c)
 	}
 	restyle_children(ui, i)
 	ui.dirty += {.Paint}
@@ -1096,6 +1098,7 @@ set_node_id :: proc(ui: ^UI, i: u32, id: string) {
 // subtree is built, so a control can name a label built after it.
 @(private)
 build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
+	mounting := len(ui.mounting) // more than 0 in a widget's on_mount
 	i := build(ui, parent, desc, before)
 	for r in ui.label_refs {
 		l, ok := ui.ids[r.id]
@@ -1104,7 +1107,7 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 		else do ui.nodes[r.node].labelled_by = handle(ui, l)
 	}
 	clear(&ui.label_refs)
-	if len(ui.mounting) > 0 do widgets_mounted(ui, loc)
+	if len(ui.mounting) > mounting do widgets_mounted(ui, mounting, loc)
 	return i
 }
 
@@ -1323,10 +1326,16 @@ remove_subtree :: proc(ui: ^UI, i: u32) {
 drop_node_events :: proc(ui: ^UI, i: u32) {
 	for k := len(ui.events) - 1; k >= 0; k -= 1 {
 		ev := ui.events[k]
-		if ev.kind == .Key || ev.kind == .Pointer_Cancel || ev.source == .Widget || ev.node.index != i do continue
+		if ev.node.index != i || !event_goes_with_node(ev) do continue
 		free_event(ui, ev)
 		ordered_remove(&ui.events, k)
 	}
+}
+
+// Whether `ev` reports on its node, and goes when that does (drop_node_events).
+@(private)
+event_goes_with_node :: proc(ev: Event) -> bool {
+	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.source != .Widget
 }
 
 @(private)

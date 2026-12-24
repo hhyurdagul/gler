@@ -107,6 +107,7 @@ clear_stale_socket :: proc(path: string) -> string {
 control_close :: proc(ui: ^UI) {
 	s := &ui.control
 	if !s.active do return
+	control_drain(s)
 	for &cl in s.clients do close_client(&cl)
 	// Unlink under the path's lock and while still listening, so nobody can
 	// have taken the path for a dead socket; and only if it is still our file.
@@ -119,6 +120,28 @@ control_close :: proc(ui: ^UI) {
 	delete(s.clients)
 	delete(s.path, ui.allocator)
 	s^ = {}
+}
+
+// How long an app that ends waits for its clients to take the replies they
+// have coming.
+@(private)
+DRAIN_MS :: 1000
+
+// Writes the replies still queued (a client that pipelines `tree` and `quit`
+// may not have read the first yet), as far as the clients take them in time.
+@(private)
+control_drain :: proc(s: ^Control) {
+	deadline := monotonic_ms() + DRAIN_MS
+	fds := make([dynamic]Poll_Fd, 0, len(s.clients), context.temp_allocator)
+	for {
+		clear(&fds)
+		for &cl in s.clients {
+			client_flush(&cl)
+			if len(cl.outbuf) > 0 && !cl.closed do append(&fds, poll_fd(cl.fd, false, true))
+		}
+		left := deadline - monotonic_ms()
+		if len(fds) == 0 || left <= 0 || socket_poll(fds[:], int(left)) <= 0 do return
+	}
 }
 
 // Ends the poll() a windowless app sleeps in (control_io), from any thread.
@@ -238,8 +261,9 @@ client_pollfd :: proc(cl: Client) -> Poll_Fd {
 // Closes clients that have nothing left to do: connections that failed, and
 // ones whose peer is done sending once every command it sent has run and its
 // replies (also deferred ones, see `finish_pending`) were written. Replies
-// find their client by id, so one retired early just loses them. The window's
-// watcher is held out of poll() while their sockets close.
+// find their client by id, so one retired early just loses them; what it
+// waited for (`wait`) is dropped with it. The window's watcher is held out of
+// poll() while their sockets close.
 @(private)
 control_reap :: proc(ui: ^UI) {
 	s := &ui.control
@@ -259,6 +283,10 @@ control_reap :: proc(ui: ^UI) {
 		if !held {
 			watcher_hold(ui)
 			held = true
+		}
+		for j := len(ui.waiting) - 1; j >= 0; j -= 1 do if ui.waiting[j].origin == cl.id {
+			free_waiting(ui, &ui.waiting[j])
+			ordered_remove(&ui.waiting, j)
 		}
 		close_client(cl)
 		ordered_remove(&s.clients, k)

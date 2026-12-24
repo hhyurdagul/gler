@@ -102,7 +102,7 @@ a11y_w_item :: proc(ui: ^UI, w: ^Dbus_Writer, tree: []Accessible, k: i32, index:
 	name, description := "", ""
 	role: u32 = ATSPI_APPLICATION_ROLE
 	ifaces: bit_set[A11y_Iface] = {.Accessible, .Application}
-	children: i32 = 1
+	children := i32(min(len(tree), 1))
 	states: u64
 	if k >= 0 {
 		a := &tree[k]
@@ -175,7 +175,7 @@ a11y_method :: proc(ui: ^UI, k: i32, f: A11y_Iface, m: ^Dbus_Message) -> A11y_Re
 @(private)
 a11y_accessible :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	b := &ui.a11y_backend
-	kids := ATSPI_ROOT_CHILDREN[:] if k < 0 else b.tree[k].children
+	kids := ATSPI_ROOT_CHILDREN[:min(len(b.tree), 1)] if k < 0 else b.tree[k].children // (no window: a root that is `display: none`)
 	switch m.member {
 	case "GetChildAtIndex":
 		if m.signature != "i" do return .Invalid_Args
@@ -859,7 +859,7 @@ a11y_property :: proc(ui: ^UI, k: i32, f: A11y_Iface, name: string, w: ^Dbus_Wri
 		case "Locale":       str(w, b.locale)
 		case "AccessibleId": str(w, a11y_id(ui, k))
 		case "HelpText":     str(w, "")
-		case "ChildCount":   int32(w, i32(len(b.tree[k].children)) if k >= 0 else 1)
+		case "ChildCount":   int32(w, i32(len(b.tree[k].children) if k >= 0 else min(len(b.tree), 1)))
 		case "Parent":
 			dbus_w_variant(w, "(so)")
 			switch {

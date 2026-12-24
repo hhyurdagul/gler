@@ -109,25 +109,19 @@ start_timer :: proc(ui: ^UI, delay, interval: i64, action: Action, owner: Node) 
 timers_tick :: proc(ui: ^UI) {
 	if len(ui.timers) == 0 do return
 	now := clock_ms(ui)
-	for k := 0; k < len(ui.timers); {
-		r := &ui.timers[k]
-		if r.due > now {
-			k += 1
-			continue
+	kept := 0
+	for &r in ui.timers {
+		if r.owner != {} && !valid(ui, r.owner) do continue // due or not: it never fires
+		if r.due <= now {
+			append(&ui.events, Event{kind = .Action, node = r.owner, action = r.action, timer = r.id})
+			if r.interval == 0 do continue
+			r.due = saturating_add(r.due, r.interval)
+			if r.due <= now do r.due = saturating_add(now, r.interval)
 		}
-		if r.owner != {} && !valid(ui, r.owner) {
-			ordered_remove(&ui.timers, k)
-			continue
-		}
-		append(&ui.events, Event{kind = .Action, node = r.owner, action = r.action, timer = r.id})
-		if r.interval == 0 {
-			ordered_remove(&ui.timers, k)
-			continue
-		}
-		r.due = saturating_add(r.due, r.interval)
-		if r.due <= now do r.due = saturating_add(now, r.interval)
-		k += 1
+		ui.timers[kept] = r
+		kept += 1
 	}
+	resize(&ui.timers, kept)
 }
 
 // Whether `events` are all timer firings and posts: `wait` holds such a

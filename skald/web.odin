@@ -1091,11 +1091,12 @@ web_dispatch :: proc(ui: ^UI) {
 
 // Hands the app its events. What the app's own calls raise while it handles
 // a batch (a list's Fill events come from update) is the next batch: keep
-// going until the app has none left, a few rounds at most.
+// going until the app has none left, a few rounds at most, or it quit (as
+// `wait`, which hands out nothing then).
 @(private)
 web_app_events :: proc(ui: ^UI) {
 	for _ in 0 ..< 8 {
-		if len(ui.events) == 0 do break
+		if ui.quit || len(ui.events) == 0 do break
 		if take_batch(ui) do ui.app_handle(ui, ui.app, ui.batch[:])
 		close_settle(ui)
 		clear_events(ui, &ui.batch)
@@ -1149,7 +1150,9 @@ when SKALD_TOOLING {
 		if !deferred do deliver(ui, FROM_BRIDGE, reply)
 		// The app handles what the command caused (input; the timers `clock
 		// step` fired) before the reply returns; a deferred reply goes out then.
+		// (A `key` command of many keys takes more than one round of it.)
 		web_dispatch(ui)
+		for len(ui.pending) > 0 do web_dispatch(ui)
 		update(ui)
 		a11y_backend_sync(ui)
 		// A command that changed the UI or the caret (`clock step` past a

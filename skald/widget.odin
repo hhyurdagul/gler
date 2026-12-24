@@ -124,16 +124,19 @@ widget_attach :: proc(ui: ^UI, i: u32, d: ^Widget_Desc) {
 	}
 }
 
-// Tells the widgets a mount built that they are there.
+// Tells the widgets a mount built (`ui.mounting` from `from` on) that they
+// are there. One may mount others, which that mount tells: it leaves the list
+// as it found it.
 @(private)
-widgets_mounted :: proc(ui: ^UI, loc := #caller_location) {
-	for len(ui.mounting) > 0 { // one may mount others, whose own come in between
-		node := ui.mounting[0]
-		ordered_remove(&ui.mounting, 0)
+widgets_mounted :: proc(ui: ^UI, from: int, loc := #caller_location) {
+	for k := from; k < len(ui.mounting); k += 1 {
+		node := ui.mounting[k]
+		if !valid(ui, node) do continue // one told before it removed it
 		w := node_ext(ui, node.index).widget
 		w.on_mount(ui, node, w.state)
 		assert(valid(ui, node), "skald: a widget's on_mount removed it", loc)
 	}
+	resize(&ui.mounting, from)
 }
 
 // Frees a widget whose node goes: at once, or once its handler returned.
@@ -171,7 +174,7 @@ widget_for :: proc(ui: ^UI, ev: Event) -> u32 {
 }
 
 // Hands `ev` to the widget at `first` and the ones around it until one
-// consumes it, or is gone after handling it.
+// consumes it, or it is gone after handling it, or the event's node is.
 @(private)
 widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 	for n := first; n != 0; n = ui.nodes[n].parent {
@@ -184,7 +187,7 @@ widget_dispatch :: proc(ui: ^UI, first: u32, ev: Event) -> (consumed: bool) {
 			widget_free(ui, w)
 			return true
 		}
-		if consumed do return
+		if consumed || (event_goes_with_node(ev) && !valid(ui, ev.node)) do return true
 	}
 	return false
 }
@@ -198,10 +201,14 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 	// Handlers raise events and drop queued ones (removing a node): what was
 	// taken stays in place, blank, until the end, so the rest keeps its place.
 	taken := 0
+	queued := len(ui.events)
 	for taken < len(ui.events) {
 		ev := ui.events[taken]
 		w := widget_for(ui, ev)
 		if w != 0 && len(ui.batch) > 0 do break
+		// A timer fired (or a thread posted) since, in an `update` a handler ran:
+		// one slower than its timer would never end this.
+		if taken >= queued && background_events_only(ui.events[taken:][:1]) do break
 		ui.events[taken] = {}
 		taken += 1
 		if ev.kind == .Action && ev.action.type == nil do continue // a stopped timer's
