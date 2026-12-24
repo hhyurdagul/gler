@@ -209,9 +209,7 @@ Edit_State :: struct {
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
 	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
 	clipboard:      string,    // used when no window is open (deterministic runs)
-	undo:           [dynamic]Undo_Step, // the last focused field's (undo_node); cleared when another one takes focus
-	undo_node:      Node,      // ...that field
-	redo:           [dynamic]Undo_Step,
+	histories:      [dynamic]Undo_History, // the fields' undo and redo steps, the last edited one's last (history_push)
 	last_edit:      Edit_Kind,
 	altgr:          bool,      // the last Key event may be AltGr's: the text that follows takes it back (take_back_altgr)
 	caret_key:      Caret_Key, // what the caret blink last restarted for
@@ -350,8 +348,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.nodes = make_soa(#soa[dynamic]Node_Data, 0, 64)
 	ui.free_list = make([dynamic]u32)
 	ui.ids = make(map[string]u32)
-	ui.undo = make([dynamic]Undo_Step)
-	ui.redo = make([dynamic]Undo_Step)
+	ui.histories = make([dynamic]Undo_History)
 	ui.sheets = make([dynamic]Sheet)
 	ui.var_errors = make([dynamic]Style_Error)
 	ui.draw = make([dynamic]Draw_Cmd)
@@ -461,9 +458,7 @@ destroy :: proc(ui: ^UI) {
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive in ui.nodes[i].flags do free_node_data(ui, u32(i))
 	}
-	clear_undo(ui)
-	delete(ui.undo)
-	delete(ui.redo)
+	delete(ui.histories) // empty: each went with its field
 	delete(ui.preedit)
 	for a in ui.a11y_announcements do delete(a.text)
 	delete(ui.a11y_announcements)

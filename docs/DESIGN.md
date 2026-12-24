@@ -1020,11 +1020,11 @@ been run.
 - **Inputs**: the value is the node's text; caret and anchor are byte
   offsets at rune boundaries (`selection`, `set_selection`). Editing: word
   moves, select all, double/triple click, drag selection, undo/redo
-  (consecutive typing or deleting is one step; history is the last focused
-  field's, `UI.undo_node`: focus going to a button and back keeps it,
-  another field starts its own; it holds the latest 256 steps within 8 MiB
-  of text; an edit of a field that is not focused, the accessibility
-  API's, is not a step), copy,
+  (consecutive typing or deleting is one step; each field has its own
+  history, `UI.histories`, kept while others have the focus and freed with
+  it; `set_text` empties it, so undo never brings back the text of another
+  record the field showed; it holds the latest 256 steps, all fields'
+  together 8 MiB, the fields edited longest ago losing theirs first), copy,
   cut, paste (system clipboard with a window, an in-memory one without;
   the app's own through `clipboard` and `set_clipboard`).
   IME composition (`set_preedit`) is drawn underlined at the caret and is

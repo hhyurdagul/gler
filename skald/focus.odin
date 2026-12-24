@@ -90,14 +90,8 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	end_preedit(ui)
 	if i != 0 && is_editor(ui, i) && live(ui, ui.typing.para) != i do typing_clear(ui) // a toolbar's style waits for its paragraph
 	ui.compose_field = {} // a composition still going on commits nowhere
-	// The undo history is the last focused field's: focus leaving it for a
-	// button (a toolbar's) and coming back keeps it; another field starts
-	// its own.
 	ui.last_edit = .None
-	if i != 0 && is_editor(ui, i) && live(ui, ui.undo_node) != i {
-		clear_undo(ui)
-		ui.undo_node = handle(ui, i)
-	}
+	if i != 0 && is_editor(ui, i) do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	ui.focused = handle(ui, i)
 	if i != 0 {

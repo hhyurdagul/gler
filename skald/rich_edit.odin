@@ -28,8 +28,8 @@ import "core:strings"
 // Spans with `display: none` hold no offsets and stay where they are.
 // Edits by the user report Change events and are undo steps; the app's
 // (`rich_replace`, `rich_set_class`, `rich_set_link`) report none, and are
-// undo steps while the paragraph has focus or was the last field to (a
-// toolbar's button took it); `set_text` starts the history over. Enter reports
+// undo steps once the paragraph has had focus (a toolbar's button may have
+// it now); `set_text` starts the history over. Enter reports
 // Submit, Shift+Enter breaks the line; Backspace at the start, Delete at
 // the end, and Up and Down past the first and last line reach the app as
 // Key events (to join, split or leave paragraphs). Links in an editable
@@ -143,8 +143,8 @@ rich_spans :: proc(ui: ^UI, node: Node, from := 0, to := -1, allocator := contex
 }
 
 // Replaces content[from:to] of editable paragraph `node` with `spans`, each
-// in its style (no Change event: the app did it; an undo step while it has
-// focus). The caret goes after them. With no spans it deletes the range.
+// in its style (no Change event: the app did it; an undo step once it has
+// had focus). The caret goes after them. With no spans it deletes the range.
 rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc := #caller_location) {
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
@@ -153,7 +153,7 @@ rich_replace :: proc(ui: ^UI, node: Node, from, to: int, spans: []Rich_Span, loc
 
 // Adds class `class` to content[from:to] of editable paragraph `node`, or
 // removes it, splitting spans at the range's ends (no Change event; an undo
-// step while it has focus). At a collapsed range, sets what typing there
+// step once it has had focus). At a collapsed range, sets what typing there
 // takes next instead (until the caret moves). A toolbar's bold button:
 //
 //	caret, anchor := sk.selection(ui, para)
@@ -202,7 +202,7 @@ rich_has_class :: proc(ui: ^UI, node: Node, from, to: int, class: string, loc :=
 
 // Makes content[from:to] of editable paragraph `node` a link reporting
 // `on_click` with `data` (as `link`), keeping its classes; an empty range
-// does nothing. No Change event; an undo step while it has focus.
+// does nothing. No Change event; an undo step once it has had focus.
 rich_set_link :: proc(ui: ^UI, node: Node, from, to: int, on_click: $T, data := 0, loc := #caller_location) where intrinsics.type_is_enum(T) {
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
@@ -214,8 +214,8 @@ rich_set_link :: proc(ui: ^UI, node: Node, from, to: int, on_click: $T, data := 
 }
 
 // Makes the links in content[from:to] of editable paragraph `node` plain
-// spans there, keeping their classes. No Change event; an undo step while
-// it has focus.
+// spans there, keeping their classes. No Change event; an undo step once
+// it has had focus.
 rich_clear_link :: proc(ui: ^UI, node: Node, from, to: int, loc := #caller_location) {
 	i := rich_index(ui, node, loc)
 	lo, hi := rich_range(ui, i, from, to)
@@ -431,7 +431,7 @@ seg_normalize :: proc(ui: ^UI, segs: ^[dynamic]Rich_Seg) {
 }
 
 // Restyles content[lo:hi] of node `i` with `change` (on each span's part
-// there), then normalizes: an app edit (an undo step while focused).
+// there), then normalizes: an app edit.
 @(private = "file")
 rich_restyle :: proc(ui: ^UI, i: u32, lo, hi: int, change: proc(s: ^Rich_Seg, data: rawptr), data: rawptr) {
 	segs := rich_segs(ui, i)
@@ -452,7 +452,7 @@ rich_restyle :: proc(ui: ^UI, i: u32, lo, hi: int, change: proc(s: ^Rich_Seg, da
 // Replaces content[from:to] of editable paragraph `i` with `insert` (plain
 // text in the style typing takes there; over a range, its first
 // character's) or, when `rich`, with `spans` in their own styles; records
-// undo (when it is the focused field), puts the caret after the insertion,
+// undo (rich_commit), puts the caret after the insertion,
 // and reports a Change event when the user did it.
 @(private)
 rich_edit :: proc(ui: ^UI, i: u32, from, to: int, insert: string, spans: []Rich_Span, rich: bool, kind: Edit_Kind, user: bool) {
@@ -488,23 +488,20 @@ rich_edit :: proc(ui: ^UI, i: u32, from, to: int, insert: string, spans: []Rich_
 }
 
 // Puts `segs` (normalized) into paragraph `i` as one edit: the undo step
-// before it (when focused), the spans, a Change event when `user`. The
+// before it (once it has had focus), the spans, a Change event when `user`. The
 // pending typing style is spent.
 @(private = "file")
 rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, user: bool) {
 	seg_normalize(ui, segs)
-	if i == live(ui, ui.focused) || i == live(ui, ui.undo_node) { // its history: also while a toolbar button has focus
-		if i == live(ui, ui.focused) do end_preedit(ui)
-		if kind != ui.last_edit || kind == .Other {
+	if history_of(ui, i) != nil { // it has had focus: what the app builds before that is no edit to take back
+		focused := i == live(ui, ui.focused)
+		if focused do end_preedit(ui)
+		if !focused || kind != ui.last_edit || kind == .Other {
 			before := rich_segs(ui, i)
 			seg_normalize(ui, &before) // without a composition's empty span
-			append(&ui.undo, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, before[:])})
-			trim_undo(ui)
+			history_push(ui, i, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, before[:])})
 		}
-		for s in ui.redo do free_undo_step(ui, s)
-		clear(&ui.redo)
-		ui.last_edit = kind
-		ui.caret_goal = -1
+		if focused do ui.last_edit, ui.caret_goal = kind, -1
 	}
 	typing_clear(ui)
 	rich_apply(ui, i, segs[:])
@@ -610,10 +607,8 @@ rich_set_plain :: proc(ui: ^UI, i: u32, text: string) {
 	rich_apply(ui, i, segs[:])
 	ui.nodes[i].caret = i32(len(text))
 	ui.nodes[i].anchor = ui.nodes[i].caret
-	if i == live(ui, ui.focused) {
-		clear_undo(ui)
-		end_preedit(ui)
-	}
+	history_clear(ui, i)
+	if i == live(ui, ui.focused) do end_preedit(ui)
 	ui.dirty += {.Paint}
 }
 

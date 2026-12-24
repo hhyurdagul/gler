@@ -634,13 +634,12 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts
-		// over, and a composition in it ends.
+		// over (it would bring back what was there before, another record's
+		// text, say), and a composition in it ends.
 		ui.nodes[i].caret = i32(len(next))
 		ui.nodes[i].anchor = ui.nodes[i].caret
-		if i == live(ui, ui.focused) {
-			clear_undo(ui)
-			end_preedit(ui)
-		}
+		history_clear(ui, i)
+		if i == live(ui, ui.focused) do end_preedit(ui)
 		restyle_state(ui, i, {.Placeholder_Shown})
 	}
 }
@@ -1327,6 +1326,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	// Side tables keyed by the node's index.
 	if ui.scroll_rest != nil do delete_key(&ui.scroll_rest, i)
 	if len(ui.fields) > 0 do delete_key(&ui.fields, i)
+	history_free(ui, i)
 	if ui.nodes[i].kind == .List do list_forget(ui, i)
 	if len(ui.anim_base) > 0 do delete_key(&ui.anim_base, i)
 	if ui.nodes[i].id != "" do delete_key(&ui.ids, ui.nodes[i].id)
