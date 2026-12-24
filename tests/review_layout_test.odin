@@ -611,3 +611,19 @@ dense_grid_of_many_items :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, last), sk.Rect{30, 199_990, 10, 10})
 }
+
+// A popover opened at a point outside the window (or no number at all)
+// opens at the nearest point inside.
+@(test)
+popover_at_a_point_outside_the_window :: proc(t: ^testing.T) {
+	ui := new_ui("", {200, 300})
+	defer sk.destroy(ui)
+	p := sk.mount(ui, sk.popover(children = {sk.text("x")}))
+	for v in ([]f32{math.nan_f32(), math.inf_f32(1), math.inf_f32(-1), 1e38, 400, -50}) {
+		sk.open_popover_at(ui, p, {v, v})
+		sk.update(ui)
+		r := sk.rect(ui, p)
+		testing.expectf(t, r.x >= 0 && r.x + r.w <= 200.01 && r.y >= 0 && r.y + r.h <= 300.01, "at %v: %v", v, r)
+		sk.close_popover(ui, p)
+	}
+}

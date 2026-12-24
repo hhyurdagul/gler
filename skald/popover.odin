@@ -81,7 +81,8 @@ open_popover :: proc(ui: ^UI, node: Node, anchor: Node, side := Popover_Side.Bel
 open_popover_at :: proc(ui: ^UI, node: Node, pos: [2]f32, take_focus := true, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_popover(ui.nodes[i].kind), "skald: open_popover_at needs a popover or menu node", loc)
-	show_popover(ui, i, {}, Rect{pos.x, pos.y, 0, 0}, .Below, take_focus)
+	at := [2]f32{clamp(pos.x, 0, ui.size.x), clamp(pos.y, 0, ui.size.y)}
+	show_popover(ui, i, {}, Rect{at.x, at.y, 0, 0}, .Below, take_focus)
 }
 
 // Closes popover or menu `node` and those opened from it (no Close event:
