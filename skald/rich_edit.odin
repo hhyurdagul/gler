@@ -625,6 +625,19 @@ typing_clear :: proc(ui: ^UI) {
 	ui.typing = {}
 }
 
+// Keeps the caret and anchor of the focused editable paragraph in its
+// content, on rune boundaries, when the app or a style changed its spans
+// under them (a span's text set, one removed or hidden). `update_stages`
+// calls it once the spans have their styles, before the layout reads them.
+@(private)
+rich_caret_sync :: proc(ui: ^UI) {
+	i := live(ui, ui.focused)
+	if i == 0 || !is_rich(ui, i) do return
+	text := content_text(ui, i)
+	ui.nodes[i].caret = i32(rune_start(text, min(int(ui.nodes[i].caret), len(text))))
+	ui.nodes[i].anchor = i32(rune_start(text, min(int(ui.nodes[i].anchor), len(text))))
+}
+
 // Copies content[lo:hi] of text node `i` to the clipboard: its text, and
 // when it has spans, them for a paste in this UI (Rich_Clip).
 @(private)

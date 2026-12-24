@@ -133,3 +133,43 @@ review_text_edit_during_a_styled_composition :: proc(t: ^testing.T) {
 	sk.set_text(ui, p, "new")
 	testing.expect_value(t, rich_shape(ui, p), ":new")
 }
+
+// The caret of an editable paragraph stays within its content when the app
+// changes the spans under it: a span's text set, a span removed, a class or
+// a stylesheet hiding one.
+@(test)
+review_text_rich_caret_stays_in_the_content :: proc(t: ^testing.T) {
+	Change :: enum {Set_Text, Remove, Hide_Class, Hide_Sheet, Static}
+	for change in Change {
+		ui := new_ui(RICH_CSS)
+		defer sk.destroy(ui)
+		a, b: sk.Node
+		p := rich_para(ui, {sk.span("one "), sk.span("twelve", class = "x", ref = &b), sk.span("!", ref = &a)})
+		n := len(sk.rich_text(ui, p))
+		sk.set_selection(ui, p, 0, n)
+		switch change {
+		case .Set_Text:   sk.set_text(ui, b, "")
+		case .Remove:     sk.remove(ui, b)
+		case .Hide_Class: sk.set_classes(ui, b, "x hide")
+		case .Hide_Sheet: sk.add_stylesheet(ui, "h.css", ".x { display: none }")
+		case .Static:
+			sk.set_editable(ui, p, false)
+			sk.remove(ui, b)
+			sk.set_editable(ui, p, true)
+			sk.update(ui)
+			sk.focus(ui, p)
+		}
+		sk.update(ui)
+		text := sk.rich_text(ui, p)
+		testing.expect_value(t, text, "one !")
+		caret, anchor := sk.selection(ui, p)
+		testing.expectf(t, caret <= len(text) && anchor <= len(text), "%v: caret %d, anchor %d in %d bytes", change, caret, anchor, len(text))
+		if caret > len(text) do continue // what follows reads past the text
+		sk.key_down(ui, .C, {sk.PRIMARY_MOD})
+		sk.set_preedit(ui, "ab")
+		sk.update(ui)
+		sk.key_down(ui, .Left)
+		sk.text_input(ui, "?")
+		sk.update(ui)
+	}
+}
