@@ -173,3 +173,21 @@ review_text_rich_caret_stays_in_the_content :: proc(t: ^testing.T) {
 		sk.update(ui)
 	}
 }
+
+// The undo steps of a paragraph go with the text the app gives it, while it
+// is not editable too: undo must not bring back what was there before.
+@(test)
+review_text_set_text_ends_the_history_of_a_static_paragraph :: proc(t: ^testing.T) {
+	ui := new_ui(RICH_CSS)
+	defer sk.destroy(ui)
+	p := rich_para(ui, {sk.span("secret")})
+	sk.text_input(ui, "s")
+	sk.set_editable(ui, p, false)
+	for c in sk.children(ui, p) do sk.remove(ui, c)
+	sk.set_text(ui, p, "another")
+	sk.set_editable(ui, p, true)
+	sk.update(ui)
+	sk.focus(ui, p)
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.rich_text(ui, p), "another")
+}

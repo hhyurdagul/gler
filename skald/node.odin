@@ -634,6 +634,7 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	ui.dirty += {.Paint}
 	if was_empty != (next == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source
+	if ui.nodes[i].kind == .Text do history_free(ui, i) // of a paragraph that was editable before
 	if is_field(ui.nodes[i].kind) {
 		// The app replaced the value: the caret goes to the end, undo starts
 		// over (it would bring back what was there before, another record's
