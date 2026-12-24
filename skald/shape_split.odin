@@ -4,11 +4,10 @@ import "core:unicode"
 import "core:unicode/utf8"
 import kbts "vendor:kb_text_shape"
 
-// Long runs of text shape in pieces. kb_text_shape sorts the glyphs a GSUB
-// or GPOS lookup is to visit with an insertion sort, and the glyphs several
-// lookups hand on to a later one arrive interleaved: shaping a run takes
-// time quadratic in its length (35 KB of prose: 0.3 s, 70 KB: 1.6 s, all
-// inside kbts' ShapeRun). Browsers cut text at word boundaries before
+// Long runs of text shape in pieces, so that a keystroke in one shapes again
+// only the pieces it changes (shape_piece). Without
+// nix/kbts-shape-faster.patch the time is quadratic in a run's length too:
+// an insertion sort in kb_text_shape. Browsers cut text at word boundaries before
 // shaping (Chromium's word cache) when the font has no kerning or ligature
 // with a space. Here the font is asked at the cut itself: a cut after a
 // space is taken only where the glyphs around it come out the same shaped

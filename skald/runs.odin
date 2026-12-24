@@ -213,12 +213,10 @@ run_on_line :: proc(text: string, r: Text_Run, a, b: int) -> (lo, hi: int, start
 	return max(r.start, a), min(r.end, b), r.start >= a, r.end <= b + nl, on
 }
 
-// The room the edges of the boxes of `runs` take on the line ending at
-// byte `b` (run_on_line) from byte `a` on: the leads of those opening
-// there, the trails of those closing there. For what follows a line's
-// last ink: spaces before a box's edge still hang, the edge takes room.
+// The first of `runs` that ends at byte `a` or after: none before it is on
+// a line starting there (run_on_line).
 @(private)
-box_edges_from :: proc(text: string, runs: []Text_Run, a, b: int) -> (w: f32) {
+first_run_at :: proc(runs: []Text_Run, a: int) -> int {
 	// Runs are in reading order: their ends ascend.
 	k, hi := 0, len(runs)
 	for k < hi {
@@ -226,7 +224,16 @@ box_edges_from :: proc(text: string, runs: []Text_Run, a, b: int) -> (w: f32) {
 		if runs[mid].end < a do k = mid + 1
 		else do hi = mid
 	}
-	for r in runs[k:] {
+	return k
+}
+
+// The room the edges of the boxes of `runs` take on the line ending at
+// byte `b` (run_on_line) from byte `a` on: the leads of those opening
+// there, the trails of those closing there. For what follows a line's
+// last ink: spaces before a box's edge still hang, the edge takes room.
+@(private)
+box_edges_from :: proc(text: string, runs: []Text_Run, a, b: int) -> (w: f32) {
+	for r in runs[first_run_at(runs, a):] {
 		if r.start > b + 1 do break
 		_, _, starts, ends, on := run_on_line(text, r, a, b)
 		if !on do continue
@@ -250,7 +257,8 @@ run_edges :: proc(ui: ^UI, text: string, a, b: int, runs: []Text_Run, justify: f
 	out := make([]f32, b - a + 1, context.temp_allocator)
 	pen: f32
 	fixed := -1 // where a box starts: later runs meeting there keep its edge
-	for r in runs {
+	for r in runs[first_run_at(runs, a):] {
+		if r.start > b + 1 do break
 		lo, hi, starts, ends, on := run_on_line(text, r, a, b)
 		if !on || (lo == hi && !starts && !ends) do continue
 		if starts {
@@ -346,8 +354,10 @@ at_line_offset :: proc(o: Shape_Opts, face: ^Font_Face, s: ^Style, text: string,
 // line's, box edges included.
 @(private)
 run_pieces :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, runs: []Text_Run, room: f32 = -1) -> (pieces: []Run_Piece, width: f32) {
-	out := make([dynamic]Run_Piece, 0, len(runs), context.temp_allocator)
-	for r, k in runs {
+	out := make([dynamic]Run_Piece, context.temp_allocator)
+	for k in first_run_at(runs, l.start) ..< len(runs) {
+		r := runs[k]
+		if r.start > l.end + 1 do break
 		lo, hi, starts, ends, on := run_on_line(text, r, l.start, l.end)
 		if !on || (lo == hi && !starts && !ends) do continue
 		face := ui.fonts.faces[r.face]

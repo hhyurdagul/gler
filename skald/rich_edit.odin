@@ -503,7 +503,7 @@ rich_commit :: proc(ui: ^UI, i: u32, segs: ^[dynamic]Rich_Seg, kind: Edit_Kind, 
 	if history_of(ui, i) != nil { // it has had focus: what the app builds before that is no edit to take back
 		focused := i == live(ui, ui.focused)
 		if !focused || kind != ui.last_edit || kind == .Other {
-			history_push(ui, i, Undo_Step{"", ui.nodes[i].caret, ui.nodes[i].anchor, rich_snapshot(ui, rich_segs(ui, i)[:])})
+			history_push(ui, i, Undo_Step{caret = ui.nodes[i].caret, anchor = ui.nodes[i].anchor, spans = rich_snapshot(ui, rich_segs(ui, i)[:])})
 		}
 		if focused do ui.last_edit, ui.caret_goal = kind, -1
 	}
@@ -561,6 +561,7 @@ rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 		return c
 	}
 	c := next_span(ui, ui.nodes[i].first_child)
+	changed := false // spans came or went (what the kept ones' styles follow otherwise restyles itself)
 	for s in segs {
 		n := live(ui, s.node)
 		if n != 0 && ui.nodes[n].parent == i && ui.nodes[n].kind == s.kind {
@@ -571,6 +572,7 @@ rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 			}
 			if ahead {
 				for c != n {
+					changed = true
 					next := next_span(ui, ui.nodes[c].next_sibling)
 					drop_subtree(ui, c)
 					c = next
@@ -583,13 +585,15 @@ rich_apply :: proc(ui: ^UI, i: u32, segs_in: []Rich_Seg) {
 			}
 		}
 		build(ui, i, Desc{kind = s.kind, class = s.class, text = s.text, action = s.action, tooltip = s.tooltip, label = s.label}, c)
+		changed = true
 	}
 	for c != 0 {
+		changed = true
 		next := next_span(ui, ui.nodes[c].next_sibling)
 		drop_subtree(ui, c)
 		c = next
 	}
-	restyle_children(ui, i)
+	if changed do restyle_children(ui, i)
 	mark_layout(ui, i)
 }
 

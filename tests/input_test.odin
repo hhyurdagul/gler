@@ -551,7 +551,7 @@ undo_history_is_capped :: proc(t: ^testing.T) {
 	big := strings.repeat("y", 1 << 20, context.temp_allocator)
 	area := sk.mount(ui, sk.textarea(id = "area"))
 	testing.expect(t, sk.focus(ui, area))
-	for k in 0 ..< 10 do testing.expect(t, sk.a11y_set_text(ui, area, strings.concatenate({big, strings.repeat("z", k, context.temp_allocator)}, context.temp_allocator)))
+	for k in 0 ..< 10 do testing.expect(t, sk.a11y_set_text(ui, area, strings.repeat("yz" if k % 2 == 0 else "ab", 1 << 19, context.temp_allocator)))
 	big_steps := len(ui.histories[1].undo)
 	testing.expectf(t, big_steps >= 1 && big_steps <= 8, "%d undo steps of 1 MiB", big_steps)
 

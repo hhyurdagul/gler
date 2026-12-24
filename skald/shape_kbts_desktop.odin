@@ -25,12 +25,18 @@ kb_free :: proc(ctx: ^kbts.shape_context) {
 
 // Shapes `text` (one direction: right to left when `rtl`; glyphs come in
 // visual order) with `features` set; read the result with kb_run and
-// kb_glyph.
+// kb_glyph. `latin`: it is one left-to-right run of Latin (latin_run), so
+// kb_text_shape need not look for the runs' ends.
 @(private)
-kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, rtl := false) {
+kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, rtl := false, latin := false) {
 	kbts.ShapeBegin(ctx, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .DONT_KNOW)
 	for f in features do kbts.ShapePushFeature(ctx, f.tag, f.value)
+	if latin {
+		kbts.ShapeBeginManualRuns(ctx)
+		kbts.ShapeNextManualRun(ctx, .KBTS_DIRECTION_LTR, .LATIN)
+	}
 	kbts.ShapeUtf8(ctx, text, .SOURCE_INDEX)
+	if latin do kbts.ShapeEndManualRuns(ctx)
 	for f in features do _ = kbts.ShapePopFeature(ctx, f.tag)
 	kbts.ShapeEnd(ctx)
 }

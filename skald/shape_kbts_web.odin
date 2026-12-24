@@ -20,6 +20,9 @@ foreign kbts_wasm {
 	ShapeBegin :: proc(Context: ^kbts.shape_context, ParagraphDirection: kbts.direction, Language: kbts.language) ---
 	ShapeUtf8 :: proc(Context: ^kbts.shape_context, Utf8: [^]byte, Length: c.int, UserIdGenerationMode: kbts.user_id_generation_mode) ---
 	ShapeEnd :: proc(Context: ^kbts.shape_context) ---
+	ShapeBeginManualRuns :: proc(Context: ^kbts.shape_context) ---
+	ShapeNextManualRun :: proc(Context: ^kbts.shape_context, Direction: kbts.direction, Script: kbts.script) ---
+	ShapeEndManualRuns :: proc(Context: ^kbts.shape_context) ---
 	ShapePushFeature :: proc(Context: ^kbts.shape_context, FeatureTag: kbts.feature_tag, Value: c.int) ---
 	ShapePopFeature :: proc(Context: ^kbts.shape_context, FeatureTag: kbts.feature_tag) -> b32 ---
 	ShapeRun :: proc(Context: ^kbts.shape_context, Run: ^kbts.run) -> b32 ---
@@ -46,10 +49,15 @@ kb_free :: proc(ctx: ^kbts.shape_context) {
 }
 
 @(private)
-kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, rtl := false) {
+kb_shape :: proc(ctx: ^kbts.shape_context, text: string, features: []Feature, rtl := false, latin := false) {
 	ShapeBegin(ctx, .KBTS_DIRECTION_RTL if rtl else .KBTS_DIRECTION_LTR, .DONT_KNOW)
 	for f in features do ShapePushFeature(ctx, f.tag, c.int(f.value))
+	if latin {
+		ShapeBeginManualRuns(ctx)
+		ShapeNextManualRun(ctx, .KBTS_DIRECTION_LTR, .LATIN)
+	}
 	ShapeUtf8(ctx, raw_data(text), c.int(len(text)), .SOURCE_INDEX)
+	if latin do ShapeEndManualRuns(ctx)
 	for f in features do _ = ShapePopFeature(ctx, f.tag)
 	ShapeEnd(ctx)
 }

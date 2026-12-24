@@ -467,6 +467,12 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	for c < len(text) {
 		next_c := c + 1
 		for next_c < len(text) && !shown[next_c] do next_c += 1
+		if next_c == c + 1 {
+			edges[c] = pen
+			pen += advance[c]
+			c = next_c
+			continue
+		}
 		m := 0
 		for p in c ..< next_c do if bounds[p] do m += 1
 		m = max(m, 1)
@@ -618,7 +624,10 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 		for at := 0; at < len(sub); {
 			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features, rtl)
 			if end < len(sub) do ui.fonts.shape_cuts += 1
-			shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
+			whole := at == 0 && end == len(sub)
+			if whole || run_face != face || opts.rtl || opts.vertical != 0 || !shape_piece(ui, face, sub[at:end], base + at, opts, glyphs) {
+				shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
+			}
 			at = end
 		}
 	} else {
@@ -643,6 +652,23 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 	return x
 }
 
+// shape_segment for a piece of a long text, from the shape cache: a keystroke
+// in the text shapes again only the pieces it changes. Not ok (nothing
+// appended) for a piece whose glyphs alone would not be those it has here.
+@(private)
+shape_piece :: proc(ui: ^UI, face: ^Font_Face, piece: string, base: int, opts: Shape_Opts, glyphs: ^[dynamic]Shaped_Glyph) -> bool {
+	if face.coords != nil do return false // advances that are not whole units would add up otherwise
+	o := opts
+	o.spacing, o.word, o.tab, o.tab_origin = 0, 0, 0, 0
+	s := shaped_entry(ui, face, piece, o, painted = true)
+	if s.rtl != nil do return false
+	for g, k in s.glyphs {
+		right := s.glyphs[k + 1].x if k + 1 < len(s.glyphs) else s.width
+		append(glyphs, Shaped_Glyph{id = g.id, face = g.face, x = right - g.x, offset = g.offset, cluster = g.cluster + i32(base)})
+	}
+	return true
+}
+
 // A run kb_text_shape shaped: its glyphs in a `glyphs` array, in visual
 // order.
 @(private)
@@ -658,9 +684,14 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
 	invalid := false
-	for cp, off in sub {
-		append(&starts, i32(base + off))
-		invalid ||= cp == utf8.RUNE_ERROR
+	latin := latin_run(sub) && !rtl
+	if latin && len(sub) == utf8.rune_count_in_string(sub) {
+		for off in 0 ..< len(sub) do append(&starts, i32(base + off))
+	} else {
+		for cp, off in sub {
+			append(&starts, i32(base + off))
+			invalid ||= cp == utf8.RUNE_ERROR
+		}
 	}
 	text := sub
 	if invalid {
@@ -672,7 +703,7 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	}
 	k := run_face.em_scale / face.em_scale
 	ctx := shaper_of(run_face)
-	kb_shape(ctx, text, features, rtl)
+	kb_shape(ctx, text, features, rtl, latin)
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		from := len(glyphs)
@@ -694,6 +725,24 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 		}
 		append(runs, Kb_Run{from, len(glyphs)})
 	}
+}
+
+// Whether `text`, in a left-to-right paragraph, is one run of Latin to
+// kb_text_shape: an ASCII letter among printable ASCII, the Latin blocks up
+// to U+024F and general punctuation (dashes, quotes, bullets), all of whose
+// characters are Latin or join any script. The middle dot is not: other
+// scripts use it as theirs.
+@(private)
+latin_run :: proc(text: string) -> bool {
+	letter := false
+	for cp in text {
+		switch cp {
+		case 'a' ..= 'z', 'A' ..= 'Z':                                        letter = true
+		case ' ' ..= '~', 0xA0 ..= 0xB6, 0xB8 ..= 0x24F, 0x2010 ..= 0x2027:
+		case:                                                                 return false
+		}
+	}
+	return letter
 }
 
 // Whether grapheme `g` is a space word-spacing and justification widen
@@ -775,7 +824,7 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 	tb.grapheme[0] = true
 	tb.grapheme[len(text)] = true
 	tb.line[len(text)] = true
-	if text != "" {
+	if !prose_breaks(text, &tb) {
 		found := kb_breaks(text)
 		for b in found do if .GRAPHEME in b.Flags do tb.grapheme[int(b.Position)] = true
 		// A space a mark (or a joiner) combines with is one grapheme with
@@ -802,6 +851,33 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 	}
 	ui.fonts.break_bytes += len(text)
 	return map_insert(&ui.fonts.breaks, clone(text, ui.allocator), tb)
+}
+
+// The breaks of plain English prose without the Unicode state machine: words
+// of ASCII letters and digits, spaces, and an apostrophe inside a word or a
+// full stop or comma at its end. Every character is a grapheme, and a line
+// breaks after spaces alone. Not ok (and `tb` unchanged) for any other text.
+@(private)
+prose_breaks :: proc(text: string, tb: ^Text_Breaks) -> (ok: bool) {
+	word :: #force_inline proc(c: byte) -> bool {
+		return c | 0x20 >= 'a' && c | 0x20 <= 'z' || c >= '0' && c <= '9'
+	}
+	for p in 0 ..< len(text) {
+		c := text[p]
+		if c == ' ' || word(c) do continue
+		if p == 0 || !word(text[p - 1]) do return false
+		last := p + 1 == len(text)
+		switch c {
+		case '.', ',': if !last && text[p + 1] != ' ' do return false
+		case '\'':     if last || !word(text[p + 1]) do return false
+		case:          return false
+		}
+	}
+	for p in 1 ..< len(text) {
+		tb.grapheme[p] = true
+		tb.line[p] = text[p - 1] == ' ' && text[p] != ' '
+	}
+	return true
 }
 
 @(private)

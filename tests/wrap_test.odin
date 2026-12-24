@@ -297,7 +297,8 @@ wrap_runs_tabs_count_from_the_line_start :: proc(t: ^testing.T) {
 
 // The same with runs: shaped once per run, each line adding its stops over
 // its own span (the cost once grew with the paragraph times its lines; the
-// runs and their ::before and ::after shape about three times the text).
+// runs and their ::before and ::after shape about three times the text, and
+// the long run's pieces, kept on their own, once more).
 @(test)
 wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	ui := new_ui(
@@ -314,7 +315,7 @@ wrap_runs_tabs_are_linear :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(id = "root", children = {sk.text(strings.to_string(big), id = "big")}))
 	sk.update(ui)
 	shaped := shaped_bytes(ui)
-	testing.expectf(t, shaped <= 4 * len(big.buf), "a 16 KB paragraph of runs with tabs had %d bytes of text shaped", shaped)
+	testing.expectf(t, shaped <= 5 * len(big.buf), "a 16 KB paragraph of runs with tabs had %d bytes of text shaped", shaped)
 	testing.expectf(t, sk.rect(ui, sk.find(ui, "big")).h >= 5000, "it wrapped: %v", sk.rect(ui, sk.find(ui, "big")).h)
 	a := tab_paragraph_steps(2000, true)
 	b := tab_paragraph_steps(4000, true)

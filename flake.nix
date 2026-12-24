@@ -188,6 +188,10 @@
           # nix/kbts-fast-load.patch: loading a font swapped its kerning
           # values one record at a time and marked coverage a bit at a time,
           # over half of a small app's start; now in bulk, to the same bytes.
+          # nix/kbts-shape-faster.patch: shaping looked up each character,
+          # class and coverage anew for every glyph and sorted the glyphs of
+          # a lookup by insertion (quadratic); it remembers the last ones
+          # and merges. A long document loads in a quarter fewer instructions.
           # The
           # web build compiles the same patched header. stb_truetype is
           # built again (native and wasm32) with
@@ -206,7 +210,7 @@
             mkdir $kb/src
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
-            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && patch -p1 < ${./nix/kbts-fast-load.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && patch -p1 < ${./nix/kbts-fast-load.patch} && patch -p1 < ${./nix/kbts-shape-faster.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
             st=$out/vendor/stb
             rm -rf $st/src $st/lib/stb_truetype.a $st/lib/stb_truetype_wasm.o
             mkdir $st/src
