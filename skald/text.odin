@@ -729,8 +729,9 @@ register_face :: proc(ui: ^UI, face: Font_Face) -> int {
 	return p.index
 }
 
-// Reads the face's line metrics: hhea's ascent, descent and line gap, the
-// underline's and strikeout's (line_metrics), each moved at a variable
+// Reads the face's line metrics: hhea's ascent, descent and line gap (OS/2's
+// when they are 0), the underline's and strikeout's (line_metrics), each
+// moved at a variable
 // instance by the deltas 'MVAR' gives ('hasc', 'hdsc', 'hlgp', 'undo',
 // 'unds', 'stro', 'strs'). `vertical_advance` (a font without 'vmtx') and
 // every line's height read them, so a variable font's metrics follow its
@@ -741,7 +742,19 @@ face_metrics :: proc(face: ^Font_Face) {
 	asc, _ := sfnt_i16(hhea, 4)
 	desc, _ := sfnt_i16(hhea, 6)
 	gap, _ := sfnt_i16(hhea, 8)
-	face.ascent, face.descent, face.line_gap = f32(asc), f32(desc), f32(gap)
+	if asc == 0 && desc == 0 {
+		// Some fonts leave them to 'OS/2': the typographic ones, else Windows'.
+		os2, _ := sfnt_table(face.data, face.start, "OS/2")
+		asc, _ = sfnt_i16(os2, 68)
+		desc, _ = sfnt_i16(os2, 70)
+		gap, _ = sfnt_i16(os2, 72)
+		if asc == 0 && desc == 0 {
+			asc, _ = sfnt_u16(os2, 74)
+			desc, _ = sfnt_u16(os2, 76)
+		}
+	}
+	// Some have the descent's sign wrong.
+	face.ascent, face.descent, face.line_gap = f32(abs(asc)), f32(-abs(desc)), f32(gap)
 	line_metrics(face, face.start)
 	if face.coords == nil do return
 	mvar, has := sfnt_table(face.data, face.start, "MVAR")
@@ -996,7 +1009,7 @@ line_height_px :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, extra: []u16 = nil)
 		f := ui.fonts.faces[e - 1]
 		asc, desc, gap = max(asc, f.ascent * f.em_scale), max(desc, -f.descent * f.em_scale), max(gap, f.line_gap * f.em_scale)
 	}
-	return (asc + desc + gap) * s.font_size
+	return max(asc + desc + gap, 0) * s.font_size
 }
 
 // Width of one line of text in px (no wrapping), shaped.

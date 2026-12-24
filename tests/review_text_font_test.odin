@@ -535,3 +535,36 @@ review_text_feature_of_many_lookups_loads_fast :: proc(t: ^testing.T) {
 	testing.expect_value(t, dark, SQUARE)
 	testing.expect(t, time.tick_since(start) < 400 * time.Millisecond)
 }
+
+// The height of a line comes from 'OS/2' in a font whose 'hhea' leaves its
+// ascent and descent 0 (its text had no height), and a descent of the wrong
+// sign counts as one.
+@(test)
+review_text_line_height_of_odd_metrics :: proc(t: ^testing.T) {
+	for c in ([?]struct {
+		hhea, typo: [3]int, // ascent, descent, line gap
+		win:        [2]int, // ascent, descent
+		height:     f32,
+	} {
+		{{800, -200, 0}, {700, -300, 200}, {900, 400}, 100},
+		{{800, 200, 100}, {700, -300, 0}, {900, 400}, 110},
+		{{0, 0, 0}, {700, -300, 200}, {900, 400}, 120},
+		{{0, 0, 0}, {0, 0, 0}, {900, 400}, 130},
+		{{800, -200, -3000}, {0, 0, 0}, {900, 400}, 0},
+	}) {
+		hhea := synthetic_buf(36)
+		put(&hhea, 1, 0, c.hhea[0], c.hhea[1], c.hhea[2], 600, 0, 0, 600, 1, 0, 0, 0, 0, 0, 0, 0, 2)
+		os2 := synthetic_buf(96)
+		put(&os2, 4)
+		resize(&os2, 68)
+		put(&os2, c.typo[0], c.typo[1], c.typo[2], c.win[0], c.win[1])
+		resize(&os2, 96)
+		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
+		defer sk.destroy(ui)
+		testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"hhea", "OS/2"}, {hhea[:], os2[:]})))
+		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
+		sk.update(ui)
+		testing.expectf(t, abs(sk.rect(ui, sk.find(ui, "t")).h - c.height) < 0.01, "%v: %v px high", c, sk.rect(ui, sk.find(ui, "t")).h)
+	}
+}
