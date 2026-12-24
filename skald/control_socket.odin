@@ -171,9 +171,9 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 
 	for &cl, k in s.clients {
 		r := poll_ready(fds[k + 1])
-		if !cl.eof && !cl.closed && (r.read || r.hangup) do client_read(&cl)
-		if r.failed do cl.closed = true
-		if !cl.closed && (r.write || r.hangup) do client_flush(&cl)
+		if !cl.eof && !cl.closed && (r.read || r.hangup || r.failed) do client_read(&cl)
+		if cl.eof && !cl.mute && (r.failed || (r.hangup && HANGUP_IS_GONE)) do client_gone(&cl)
+		if !cl.closed && (r.write || r.hangup || r.failed) do client_flush(&cl)
 	}
 
 	control_reap(ui) // peers that left do not count against the cap below
@@ -258,37 +258,56 @@ client_read :: proc(cl: ^Client) {
 			continue
 		}
 		if n == 0 {
-			// The peer is done sending: the lines it finished still
-			// run, a half-written last one never will.
-			cl.eof = true
-			keep := 0
-			#reverse for b, i in cl.inbuf {
-				if b == '\n' {
-					keep = i + 1
-					break
-				}
-			}
-			resize(&cl.inbuf, keep)
+			client_ended(cl)
 		} else if !would_block() {
-			cl.closed = true
+			// It closed without reading its replies, say. What it sent before
+			// was read above.
+			client_ended(cl)
+			client_gone(cl)
 		}
 		return
 	}
 }
 
 // What to wait for on a client: replies it can take, and commands while it is
-// still sending. A client that is done sending and has nothing queued waits
-// for nothing: polling it would
-// report the hangup again and again. One whose unread commands fill its
-// buffer is not read until they ran.
+// still sending. One that is done sending and has nothing queued is polled
+// only for having closed for good (`HANGUP_IS_GONE`), once: elsewhere its
+// hangup would be reported again and again. One whose unread commands fill
+// its buffer is not read until they ran.
 @(private)
+// The peer is done sending: the lines it finished still run, a half-written
+// last one never will.
+@(private)
+client_ended :: proc(cl: ^Client) {
+	cl.eof = true
+	keep := 0
+	#reverse for b, i in cl.inbuf {
+		if b == '\n' {
+			keep = i + 1
+			break
+		}
+	}
+	resize(&cl.inbuf, keep)
+}
+
+// Nobody reads the replies any more: they are dropped, but what the peer sent
+// before it went still runs, all of it, however soon it went.
+@(private)
+client_gone :: proc(cl: ^Client) {
+	cl.mute = true
+	cl.stalled = 0
+	clear(&cl.outbuf)
+}
+
 client_pollfd :: proc(cl: Client) -> Poll_Fd {
 	return poll_fd(cl.fd, read = !cl.eof && !cl.closed && len(cl.inbuf) < MAX_INBUF, write = len(cl.outbuf) > 0 && !cl.closed)
 }
 
 // Closes clients that have nothing left to do: connections that failed, and
 // ones whose peer is done sending once every command it sent has run and its
-// replies (also deferred ones, see `finish_pending`) were written. Replies
+// replies (also deferred ones, see `finish_pending`) were written, unless
+// nobody is there to read those. Replies
+	when HANGUP_IS_GONE do if cl.eof && !cl.mute && !cl.closed && len(cl.outbuf) == 0 do return {fd = cl.fd}
 // find their client by id, so one retired early just loses them; what it
 // waited for (`wait`) is dropped with it. The window's watcher is held out of
 // poll() while their sockets close.
@@ -306,7 +325,7 @@ control_reap :: proc(ui: ^UI) {
 			if !cl.eof || len(cl.inbuf) > 0 || len(cl.outbuf) > 0 do continue
 			awaited := is_waiting(ui, cl.id)
 			for p in ui.pending do if p.origin == cl.id do awaited = true
-			if awaited do continue
+			if awaited && !cl.mute do continue
 		}
 		if !held {
 			watcher_hold(ui)
@@ -353,10 +372,7 @@ client_flush :: proc(cl: ^Client) {
 			if cl.stalled == 0 do cl.stalled = monotonic_ms()
 			return
 		}
-		// The peer can't be written to any more (it is gone). Commands it sent
-		// before still run; their replies have nowhere to go.
-		cl.mute = true
-		clear(&cl.outbuf)
+		client_gone(cl)
 	}
 	cl.stalled = 0
 }

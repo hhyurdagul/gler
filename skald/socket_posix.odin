@@ -26,6 +26,11 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	return {fd = s if events != {} else NO_SOCKET, events = events}
 }
 
+// A connection's hangup says that its peer closed it, not only that it is
+// done sending (macOS reports that so too).
+@(private)
+HANGUP_IS_GONE :: ODIN_OS == .Linux
+
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool, // the peer is gone; there may still be bytes to read

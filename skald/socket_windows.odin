@@ -43,6 +43,9 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 	return {fd = s if events != 0 else NO_SOCKET, events = events}
 }
 
+@(private)
+HANGUP_IS_GONE :: false
+
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool,

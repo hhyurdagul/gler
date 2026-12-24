@@ -125,6 +125,10 @@ control_process :: proc(ui: ^UI) -> bool {
 				}
 			}
 			if nl < 0 do break
+			if c.mute && only_replies(string(c.inbuf[consumed:nl])) {
+				consumed = nl + 1
+				continue
+			}
 			line := strings.clone(string(c.inbuf[consumed:nl]), context.temp_allocator)
 			consumed = nl + 1
 			ui.control.ran += 1
@@ -137,6 +141,17 @@ control_process :: proc(ui: ^UI) -> bool {
 				return true
 			}
 		}
+	}
+	return false
+}
+
+// Whether all the command `line` does is reply: nothing to do for a client
+// that is gone.
+@(private)
+only_replies :: proc(line: string) -> bool {
+	words := strings.trim_space(line)
+	switch words[:first_word_end(words)] {
+	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "media", "selection": return true
 	}
 	return false
 }
