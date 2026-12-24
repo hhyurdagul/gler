@@ -900,8 +900,9 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	now := clock_ms(ui)
 	animated := node_ext(ui, i).animated
 	for p in ANIMATABLE {
-		// An animation drives it: no transition (it would fight the animation).
-		if prop_has(animated, p) {
+		// An animation drives it, or the size the user dragged the box to
+		// (finish_style): no transition (it would fight them).
+		if prop_has(animated, p) || (n.resized != {} && resize_sets(ui, i, p)) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
@@ -997,6 +998,22 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 		if n.parent != 0 do parent = &ui.nodes[n.parent].style
 		decorations_in_effect(ui, s, parent)
 	}
+}
+
+// Whether the size the user resized node `i` to sets property `p`.
+@(private)
+resize_sets :: proc(ui: ^UI, i: u32, p: Prop) -> bool {
+	r := ui.nodes[i].resized
+	#partial switch p {
+	case .Width:  return r.x > 0
+	case .Height: return r.y > 0
+	case .Flex_Basis, .Flex_Grow:
+		parent := ui.nodes[i].parent
+		if parent == 0 do return false
+		ps := &ui.nodes[parent].style
+		return ps.display != .Grid && r[main_axis(ps)] > 0
+	}
+	return false
 }
 
 // Lists of different lengths interpolate (CSS): the shorter one is padded

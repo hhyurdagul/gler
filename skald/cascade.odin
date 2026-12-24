@@ -1284,6 +1284,9 @@ current_colors_follow :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style) {
 @(private)
 finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden: Hidden_Above) -> Style {
 	style := base^
+	// The style it replaces is one without them: they would transition from
+	// their initial values at every restyle.
+	if is_span(ui.nodes[i].kind) do span_style(&style)
 	transition_apply(ui, i, &style, hidden)
 	animation_apply(ui, i, &style, parent_style, hidden.now)
 	current_colors_follow(ui, i, &style, parent_style)

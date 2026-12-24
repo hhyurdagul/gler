@@ -187,3 +187,51 @@ review_calc_nan_is_zero :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")), sk.Rect{0, 50, 0, 0})
 	testing.expect_value(t, style_of(ui, "c").width, sk.Length{33554431, .Px})
 }
+
+// The size the user dragged a box to is not the cascade's: each restyle
+// started transitions from one to the other that showed nothing, and told
+// the app of their end.
+@(test)
+review_a_resized_box_does_not_transition_its_size :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: 100px; height: 100px; overflow: hidden; resize: both; transition: all 200ms }
+#a.x { color: #ff0000 }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	sk.pointer_move(ui, {97, 97})
+	sk.pointer_down(ui, {97, 97})
+	sk.pointer_move(ui, {147, 137})
+	sk.pointer_up(ui, {147, 137})
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, a), sk.Rect{0, 0, 150, 140})
+	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+	sk.set_class(ui, a, "x", true)
+	sk.update(ui)
+	sk.step_clock(ui, 1000)
+	sk.update(ui)
+	ended := 0
+	for ev in ui.events do if ev.kind == .Transition_End do #partial switch ev.prop {
+	case .Width, .Height, .Flex_Basis, .Flex_Grow: ended += 1
+	}
+	testing.expect_value(t, ended, 0)
+	testing.expect_value(t, sk.rect(ui, a), sk.Rect{0, 0, 150, 140})
+}
+
+// What does not apply to a span computes to its initial value, so it does
+// not transition from there at every restyle.
+@(test)
+review_a_span_does_not_transition_what_it_cannot_have :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#s { box-shadow: 0 1px 2px #ff0000; transform: rotate(3deg); filter: blur(1px); z-index: 3; transition: all 200ms }
+#s.x { font-weight: 700 }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.para(children = {sk.span("hello "), sk.span("world", id = "s")}))
+	sk.update(ui)
+	s := sk.find(ui, "s")
+	sk.set_class(ui, s, "x", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, s), 1)
+}
