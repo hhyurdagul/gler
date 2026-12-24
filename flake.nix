@@ -141,7 +141,7 @@
         {
           shaders = pkgs.runCommand "skald-shaders" { nativeBuildInputs = [ compiler pkgs.spirv-tools ]; } ''
             mkdir $out
-            ui-spirv ${./skald/shaders/ui.wgsl} ui.spv $out/ui_spirv.odin
+            ui-spirv ${./skald/shaders/ui.wgsl} ui.spv $out/ui.min.wgsl $out/ui_spirv.odin
             spirv-opt --strip-debug --ssa-rewrite --eliminate-dead-code-aggressive --simplify-instructions \
               --redundancy-elimination --merge-blocks --cfg-cleanup --eliminate-dead-const --unify-const --compact-ids \
               ui.spv -o $out/ui.spv

@@ -147,7 +147,7 @@ smoke: counter todo widgets music
 # after a change to the shader (a build fails until then).
 shaders:
 	nix build .#shaders -o $(BUILD)/shaders
-	cp --no-preserve=mode $(BUILD)/shaders/ui.spv skald/shaders/
+	cp --no-preserve=mode $(BUILD)/shaders/ui.spv $(BUILD)/shaders/ui.min.wgsl skald/shaders/
 	cp --no-preserve=mode $(BUILD)/shaders/ui_spirv.odin skald/
 
 # A report, not a gate: the music example, a large tree (tools/scale,

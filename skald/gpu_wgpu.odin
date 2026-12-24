@@ -14,7 +14,7 @@ import "vendor:wgpu"
 // surface or an offscreen texture.
 
 @(private)
-UI_SHADER :: #load("shaders/ui.wgsl", string)
+UI_SHADER :: #load("shaders/ui.min.wgsl", string) // ui.wgsl without its comments
 
 // BGRA8Unorm (not sRGB): blending happens on gamma-encoded values, like the
 // CPU rasterizer and browsers, so both renderers produce the same pixels. The
@@ -265,7 +265,7 @@ gpu_cpu_destroy :: proc(g: ^Gpu) {
 @(private)
 SKALD_WGPU_SPIRV :: #config(SKALD_WGPU_SPIRV, false)
 
-#assert(#hash(UI_SHADER, "fnv32a") == UI_SPIRV_SOURCE, "skald: ui.wgsl changed: run `make shaders`")
+#assert(#hash(#load("shaders/ui.wgsl", string), "fnv32a") == UI_SPIRV_SOURCE, "skald: ui.wgsl changed: run `make shaders`")
 
 // The shader. On Linux ui.spv, compiled ahead from ui.wgsl (`make shaders`):
 // compiling the text took a sixth of the time to a window's first frame. A

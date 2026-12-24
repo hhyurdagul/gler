@@ -1,6 +1,6 @@
 package skald
 
-// Made by `make shaders` with shaders/ui.spv: the hash of the ui.wgsl it was
-// compiled from.
+// Made by `make shaders` from shaders/ui.wgsl, with ui.spv and ui.min.wgsl:
+// the hash of it.
 @(private)
 UI_SPIRV_SOURCE :: 0x8463ea78

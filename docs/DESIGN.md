@@ -2332,7 +2332,8 @@ size. Outlines are border-only rects painted after the node's children.
   and compiled the text on every start, 10 to 25 ms, and naga was most of
   1.3 MB of the binary, with the OpenGL backend that only machines without
   Vulkan used (they draw on the CPU). The flake's wgpu-native takes SPIR-V
-  as it is; another one refuses it, and `gpu_shader` gives it the text.
+  as it is; another one refuses it, and `gpu_shader` gives it the text (`ui.min.wgsl`, without the comments: what
+  the other platforms and the web carry).
 - SDL3 is linked statically on Linux, built by the flake with only what a
   window needs: no audio, joysticks, renderer or camera, and without its
   table for swapping SDL at run time, which kept every function in the
