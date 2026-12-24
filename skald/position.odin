@@ -113,7 +113,6 @@ stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
 // style is stored (a new node's, `finish_style`, generated content).
 @(private)
 stacking_sync :: proc(ui: ^UI, i: u32) {
-	if ui.nodes[i].style.position == .Sticky do ui.has_sticky = true
 	flags := ui.nodes[i].flags - STACKING_FLAGS + stacking_of(ui, i)
 	if flags == ui.nodes[i].flags do return
 	ui.nodes[i].flags = flags

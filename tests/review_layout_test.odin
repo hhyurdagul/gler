@@ -893,3 +893,30 @@ scroll_extent_without_a_buttons_child :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).x, 0)
 }
+
+// A list and the box around it that scroll at once can cancel out for the
+// list's rows, which stay, but not for a fixed box in a row, which belongs to
+// the transformed box around both: it moves (debug builds stopped at the
+// difference to a whole pass).
+@(test)
+fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
+	ui := new_ui(`#s { height: 200px; overflow: auto; scroll-behavior: smooth } #t { transform: translate(0, 0); height: 900px; flex-shrink: 0 }
+		#l { height: 100px; overflow: auto; scroll-behavior: smooth; flex-shrink: 0; flex-direction: column-reverse } #in { height: 600px; flex-shrink: 0 }
+		#f { position: fixed; top: 60px; left: 0; width: 10px; height: 10px }`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "s", children = {sk.col(id = "t", children = {
+		sk.col(id = "l", children = {sk.col(id = "in", children = {sk.col(id = "f")})}),
+	})}))
+	sk.update(ui)
+	was := sk.rect(ui, sk.find(ui, "in"))
+	// (A reversed box counts its offset from its end: as far, the other way.)
+	sk.scroll_to(ui, sk.find(ui, "l"), {0, 100})
+	sk.scroll_to(ui, sk.find(ui, "s"), {0, 100})
+	for _ in 0 ..< 5 {
+		sk.step_clock(ui, 80)
+		sk.update(ui)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), was)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - sk.scroll_offset(ui, sk.find(ui, "s")).y)
+	}
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).y, 100)
+}

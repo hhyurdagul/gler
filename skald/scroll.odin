@@ -274,7 +274,7 @@ scroll_pass :: proc(ui: ^UI) {
 @(private)
 scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent, above_shown: bool) {
 	shift, shown := shift, above_shown && ui.nodes[i].style.display != .None
-	if is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
+	if shown && is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
 	r := ui.nodes[i].box
 	r.x -= shift.x
 	r.y -= shift.y
@@ -284,7 +284,7 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent, ab
 	scroll_limit(ui, i, shown)
 	if c := ui.nodes[i].first_child; c != 0 {
 		flow := content_shift(ui, i)
-		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents, shown)
+		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow) if shown else shift, extents, shown)
 	}
 }
 
@@ -357,7 +357,6 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 		r.x -= ui.nodes[i].scrolled.x
 		r.y -= ui.nodes[i].scrolled.y
 		ui.nodes[i].rect = r
-		if i == ui.root && ui.has_sticky do return false // the window's own sticky boxes
 		if clips(ui, i) do add(&again, i, !extent_stands(ui, i, m.was))
 		if o := scroll_owner(ui, i); o != 0 && !extent_keeps(ui, o, i, m.was) do add(&again, o)
 	}
@@ -377,23 +376,19 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 	if len(again) > 32 do return false
 	for a in again {
 		i := a.node
-		shown := true
-		for p := i; p != 0; p = ui.nodes[p].parent do shown &&= ui.nodes[p].style.display != .None
+		shown := !undisplayed(ui, i)
 		if shown && clips(ui, i) && (a.content || i not_in ui.extents) {
 			ui.extents[i] = flow_extent(ui, i, scroll_extent(ui, i))
 		}
 		scroll_limit(ui, i, shown)
 	}
 	// Then the shifts: of what these boxes hold, and of what moved.
-	for a in again do shift_children(ui, a.node, ui.has_sticky)
-	for m in ui.lay_moved {
-		shift_noted(ui, m.node)
-		if ui.has_sticky do for c := ui.nodes[m.node].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_sticky(ui, c) do shift_noted(ui, c)
-	}
+	for a in again do if !undisplayed(ui, a.node) do shift_children(ui, a.node)
+	for m in ui.lay_moved do shift_noted(ui, m.node)
 	for i in ui.lay_marked {
 		if .Alive not_in ui.nodes[i].flags || lay_flags(ui, i) & {.Self, .Style, .Ink} == {} do continue
 		shift_noted(ui, i)
-		shift_children(ui, i, ui.has_sticky)
+		if !undisplayed(ui, i) do shift_children(ui, i)
 	}
 	return true
 }
@@ -545,9 +540,10 @@ content_shift :: #force_inline proc(ui: ^UI, i: u32) -> [2]f32 {
 child_shift :: #force_inline proc(ui: ^UI, i, c: u32, flow: [2]f32) -> [2]f32 {
 	child := flow
 	flags := ui.nodes[c].flags
-	// Only a layer (or a box not displayed) can be positioned: most boxes
-	// are answered from their flags, without reading their style.
-	if flags & {.Layer, .Undisplayed} != {} && out_of_flow(ui.nodes[c].style) {
+	// Only a layer can be positioned: most boxes are answered from their
+	// flags, without reading their style. (One not displayed goes with its
+	// parent, and all in it with it: shift_hidden.)
+	if .Layer in flags && out_of_flow(ui.nodes[c].style) {
 		cp := clip_parent(ui, c)
 		child = content_shift(ui, cp) if cp != 0 else {}
 	} else if .List_Row in flags && ui.nodes[i].kind == .List {
@@ -595,7 +591,7 @@ rescroll :: proc(ui: ^UI) {
 			// As the whole pass, within the limits it found (layout did not move).
 			if ui.nodes[c.index].kind == .List do list_seek(ui, c.index)
 			for axis in 0 ..< 2 do ui.nodes[c.index].scroll[axis] = clamp(ui.nodes[c.index].scroll[axis], 0, ui.nodes[c.index].scroll_max[axis])
-			shift_children(ui, c.index)
+			if !undisplayed(ui, c.index) do shift_children(ui, c.index)
 		}
 		when CHECKED do rescroll_check(ui)
 	}
@@ -606,22 +602,21 @@ rescroll :: proc(ui: ^UI) {
 	if overlays_stale(ui) do relayout(ui)
 }
 
-// Moves what is in node `i` to where its scroll offset puts it. (`stuck`: visit
-// everything in it, shift_box.)
+// Moves what is in node `i`, displayed, to where its scroll offset puts it.
 @(private)
-shift_children :: proc(ui: ^UI, i: u32, stuck := false) {
+shift_children :: proc(ui: ^UI, i: u32) {
 	flow := content_shift(ui, i)
 	n := &ui.nodes // (each field an array of its own: a wheel step goes over thousands)
 	plain := n[i].kind != .Text && n[i].kind != .List
 	for c := n[i].first_child; c != 0; c = n.next_sibling[c] {
-		if !plain || stuck || n.flags[c] & {.Layer, .Undisplayed} != {} {
-			shift_box(ui, c, child_shift(ui, i, c, flow), stuck)
+		if !plain || n.flags[c] & {.Layer, .Undisplayed} != {} {
+			shift_box(ui, c, child_shift(ui, i, c, flow))
 			continue
 		}
 		// As shift_box, for a box in the flow.
 		r := n.box[c]
 		n.rect[c] = {r.x - flow.x, r.y - flow.y, r.w, r.h}
-		if n.scrolled[c] == flow do continue
+		if n.scrolled[c] == flow && .Out_Below not_in n.bits[c] do continue
 		n.scrolled[c] = flow
 		if n.first_child[c] != 0 do shift_children(ui, c)
 	}
@@ -632,30 +627,48 @@ shift_children :: proc(ui: ^UI, i: u32, stuck := false) {
 @(private = "file")
 shift_noted :: proc(ui: ^UI, i: u32) {
 	p := ui.nodes[i].parent
-	if p == 0 do return // the root, or a node that went
-	shift_box(ui, i, child_shift(ui, p, i, content_shift(ui, p)))
+	switch {
+	case i == ui.root:
+		if .Out_Below in ui.nodes[i].bits && !undisplayed(ui, i) do shift_children(ui, i) // (sticky in a window resized)
+	case p == 0: // not in the window
+	case undisplayed(ui, p):
+		shift_hidden(ui, i, ui.nodes[p].scrolled)
+	case:
+		shift_box(ui, i, child_shift(ui, p, i, content_shift(ui, p)))
+	}
 }
 
-// Moves box `i` to `shift` and its subtree with it. A box whose shift stays
-// (a positioned box whose clip chain passes outside the container that
-// scrolled) keeps its subtree's too: nothing in it moves with that
-// container. But a sticky box can hold a fixed one of a transformed box
-// around it, which moves on (`stuck`: visit all its subtree). Another
-// container that scrolled inside is shifted on its own as well.
+// Moves box `i` to `shift` and its subtree with it. Where its shift stays so
+// do its subtree's, but for boxes in it that follow one outside: placed
+// against a box above it, or sticky (.Out_Below). They can move though it does
+// not: what moves them may cancel out for it, or be lost in its rounding.
+// Another container that scrolled inside is shifted on its own as well.
 @(private = "file")
-shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, stuck := false) {
-	shift, stuck := shift, stuck
-	if is_sticky(ui, i) {
-		shift = sticky_shift(ui, i, shift)
-		stuck = true
+shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32) {
+	if .Undisplayed in ui.nodes[i].flags {
+		shift_hidden(ui, i, shift)
+		return
 	}
+	shift := sticky_shift(ui, i, shift) if is_sticky(ui, i) else shift
 	r := ui.nodes[i].box
 	r.x -= shift.x
 	r.y -= shift.y
 	ui.nodes[i].rect = r
-	if ui.nodes[i].scrolled == shift && !stuck do return
+	if ui.nodes[i].scrolled == shift && .Out_Below not_in ui.nodes[i].bits do return
 	ui.nodes[i].scrolled = shift
-	if ui.nodes[i].first_child != 0 do shift_children(ui, i, stuck)
+	if ui.nodes[i].first_child != 0 do shift_children(ui, i)
+}
+
+// Moves node `i`, not displayed (or in one that is not), with all in it.
+@(private = "file")
+shift_hidden :: proc(ui: ^UI, i: u32, shift: [2]f32) {
+	r := ui.nodes[i].box
+	r.x -= shift.x
+	r.y -= shift.y
+	ui.nodes[i].rect = r
+	if ui.nodes[i].scrolled == shift do return
+	ui.nodes[i].scrolled = shift
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do shift_hidden(ui, c, shift)
 }
 
 // Under CHECKED, after an incremental rescroll: the whole pass from the same

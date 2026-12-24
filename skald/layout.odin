@@ -616,7 +616,7 @@ measure :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 		out := false
 		for c := ui.nodes[i].first_child; c != 0 && !out; c = ui.nodes[c].next_sibling {
 			cs := ui.nodes[c].style
-			out = cs.display != .None && (out_of_flow(cs) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
+			out = cs.display != .None && (out_of_flow(cs) || is_sticky(ui, c) || .Popup in ui.nodes[c].flags || .Out_Below in ui.nodes[c].bits)
 		}
 		set_bit(ui, i, .Out_Below, out)
 	}

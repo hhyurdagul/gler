@@ -105,7 +105,7 @@ Node_Data :: struct {
 // turned on for it that few nodes have, one bit each (`Node_Data.bits`).
 @(private)
 Node_Bit :: enum u8 {
-	Out_Below,       // its subtree holds boxes placed out of the flow (set by measure)
+	Out_Below,       // its subtree holds boxes placed out of the flow, or sticky ones (set by measure)
 	Height_Definite, // its height as laid out is definite, as CSS has it (set by arrange: laid_out_definite)
 	Clamped,         // line-clamp cut its lines: the last one ends in "…"
 	// Its ::before, ::after are inline runs of its text (runs.odin; their

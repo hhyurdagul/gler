@@ -184,7 +184,6 @@ UI :: struct {
 	lay_moved:      [dynamic]Lay_Moved, // the boxes the layout running moved or resized (lay_note); likewise
 	extents:        map[u32]Scroll_Extent, // per clipping box, what its content reaches (scroll_limit)
 	scroll_whole:   bool,               // something changed what clips or holds what: the next scroll pass is whole
-	has_sticky:     bool,               // some box is, or was, sticky
 	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
