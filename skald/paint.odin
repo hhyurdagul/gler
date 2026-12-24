@@ -585,10 +585,11 @@ inks_in_order :: proc(ui: ^UI, kids: []u32, axis: int, scale: f32) -> bool {
 }
 
 // Whether node `i` has text to paint: its own, or generated runs (a
-// ::before or ::after on a node with no text of its own).
+// ::before or ::after on a node with no text of its own), or the composition
+// of an empty editable paragraph.
 @(private)
 shows_own_text :: proc(ui: ^UI, i: u32) -> bool {
-	return ui.nodes[i].text != "" || has_runs(ui, i)
+	return ui.nodes[i].text != "" || has_runs(ui, i) || ui.preedit != "" && i == live(ui, ui.focused)
 }
 
 // Whether a border covers its whole ring with opaque paint, so the box's

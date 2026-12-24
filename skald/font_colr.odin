@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:math"
 import raster "raster"
 import stbtt "vendor:stb/truetype"
@@ -17,8 +18,9 @@ import stbtt "vendor:stb/truetype"
 // The graph is read by walking it with bounds-checked reads: a field outside
 // the table reads as 0, and a graph deeper than COLR_MAX_DEPTH, of more
 // than COLR_MAX_PAINTS paints, or whose glyph needs a canvas of more than
-// COLR_MAX_PIXELS draws nothing, so a damaged or hostile table costs a
-// bounded amount of work.
+// COLR_MAX_PIXELS or paints its canvas more than COLR_MAX_COVERS times over
+// draws nothing, so a damaged or hostile table costs a bounded amount of
+// work. Each paint gives back the temp memory it took.
 
 // Where a glyph's color comes from, in the order they are tried.
 @(private)
@@ -55,6 +57,10 @@ COLR_MAX_PAINTS :: 1 << 14
 COLR_MAX_DEPTH :: 64
 @(private)
 COLR_MAX_PIXELS :: 1 << 21
+// How many times over a graph may paint its canvas (masks, fills, a
+// gradient's stops and composites counted).
+@(private)
+COLR_MAX_COVERS :: 2000
 // Composites open a canvas each: this many at once.
 @(private)
 COLR_MAX_GROUPS :: 12
@@ -207,6 +213,7 @@ Colr_Ctx :: struct {
 	fg:      [4]f32, // the text color (straight alpha, 0..1)
 	uses_fg: bool,
 	paints:  int, // visited so far
+	painted: int, // px, by all of them (colr_spend)
 	groups:  int, // composite canvases open
 	lo, hi:  [2]f32, // Bounds: the reach in px
 	failed:  bool, // a limit was reached
@@ -226,6 +233,7 @@ Colr_Image :: struct {
 // glyph draws nothing or a limit is reached.
 @(private)
 colr_render :: proc(face: ^Font_Face, g: int, size: f32, fg: Color, allocator := context.allocator) -> (out: Colr_Image, ok: bool) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD(ignore = allocator == context.temp_allocator)
 	c := &face.colr
 	base, found := colr_base(c, g)
 	if !found do return
@@ -426,6 +434,7 @@ Colr_Fill :: struct {
 
 @(private)
 colr_paint :: proc(ctx: ^Colr_Ctx, at: int, xf: raster.Affine, clip: Colr_Clip, depth: int) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	ctx.paints += 1
 	if ctx.paints > COLR_MAX_PAINTS || depth > COLR_MAX_DEPTH {
 		ctx.failed = true
@@ -554,10 +563,7 @@ colr_color_line :: proc(ctx: ^Colr_Ctx, at: int, is_var: bool, fill: ^Colr_Fill)
 		var := colr_var_base(c, s + 6) if is_var else 0xFFFFFFFF
 		stops[j] = {color = colr_color(ctx, colr_u16(c, s + 2), colr_f2dot14(ctx, s + 4, var, 1)), pos = colr_f2dot14(ctx, s, var, 0)}
 	}
-	// Insertion sort (a color line is a handful of stops).
-	for j in 1 ..< n {
-		for k := j; k > 0 && stops[k].pos < stops[k - 1].pos; k -= 1 do stops[k], stops[k - 1] = stops[k - 1], stops[k]
-	}
+	sort_by(stops, proc(a, b: raster.Gradient_Stop) -> bool {return a.pos < b.pos})
 	fill.stops = stops
 	return true
 }
@@ -584,6 +590,7 @@ colr_glyph_clip :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Col
 // A layer of version 0: the glyph's outline filled with `fill`.
 @(private)
 colr_glyph_fill :: proc(ctx: ^Colr_Ctx, glyph: int, xf: raster.Affine, clip: Colr_Clip, fill: Colr_Fill) {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	verts := colr_outline(ctx.face, glyph)
 	if len(verts) == 0 do return
 	if ctx.mode == .Bounds {
@@ -630,6 +637,7 @@ colr_glyph_mask :: proc(ctx: ^Colr_Ctx, verts: []stbtt.vertex, xf: raster.Affine
 	}
 	if x1 <= x0 || y1 <= y0 do return
 	w, h := x1 - x0, y1 - y0
+	if !colr_spend(ctx, w * h) do return
 	// Points in 1/k px, relative to the rect.
 	reach := max(abs(px0), abs(py0), abs(px1), abs(py1), f32(max(ctx.w, ctx.h))) + 2
 	k := min(32000 / reach, 64)
@@ -660,6 +668,15 @@ colr_glyph_mask :: proc(ctx: ^Colr_Ctx, verts: []stbtt.vertex, xf: raster.Affine
 	return out, true
 }
 
+// Counts `px` more pixels painted; false when the graph paints too many
+// (COLR_MAX_COVERS), and the glyph then draws nothing.
+@(private)
+colr_spend :: proc(ctx: ^Colr_Ctx, px: int) -> bool {
+	ctx.painted += px
+	if ctx.painted > COLR_MAX_COVERS * ctx.w * ctx.h do ctx.failed = true
+	return !ctx.failed
+}
+
 // Fills what `clip` lets through with `fill` (source over), the gradient
 // laid out in glyph space: the pixel centers are mapped back through `xf`.
 @(private)
@@ -668,7 +685,7 @@ colr_fill :: proc(ctx: ^Colr_Ctx, fill: Colr_Fill, xf: raster.Affine, clip: Colr
 	x0, y0, x1, y1 := 0, 0, ctx.w, ctx.h
 	if clip.has do x0, y0, x1, y1 = clip.x, clip.y, clip.x + clip.w, clip.y + clip.h
 	inv, invertible := raster.affine_invert(xf)
-	if !invertible do return
+	if !invertible || !colr_spend(ctx, (x1 - x0) * (y1 - y0) * (1 + len(fill.stops) / 8)) do return
 	f := fill
 	// Per-gradient constants.
 	linear_dir: [2]f32
@@ -776,7 +793,7 @@ colr_composite :: proc(ctx: ^Colr_Ctx, at: int, xf: raster.Affine, clip: Colr_Cl
 		colr_paint(ctx, at + colr_off24(c, at + 5), xf, clip, depth + 1)
 		return
 	}
-	if ctx.groups >= COLR_MAX_GROUPS {
+	if ctx.groups >= COLR_MAX_GROUPS || !colr_spend(ctx, 3 * ctx.w * ctx.h) {
 		ctx.failed = true
 		return
 	}

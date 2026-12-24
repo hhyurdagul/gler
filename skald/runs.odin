@@ -168,7 +168,11 @@ node_runs :: proc(ui: ^UI, i: u32) -> []Text_Run {
 	if gen_inline(ui, i, 0) do append(&out, box(ui, 0, at, i, .Before, start, end))
 	spans := has_spans(ui, i)
 	host, _ := preedit_host(ui, i) // its composition shows in it
-	if !spans || n.text != "" {
+	// An editable paragraph always has a line for the caret, its spans all
+	// hidden too.
+	blank := is_rich(ui, i)
+	for c := n.first_child; c != 0 && blank; c = ui.nodes[c].next_sibling do blank = !span_shown(ui, c)
+	if !spans || n.text != "" || blank {
 		own := len(ui.preedit) if host == i else len(n.text)
 		append(&out, Text_Run{start = at, end = at + own, face = style_face(ui, &ui.nodes[i].style), node = i, kind = .Own, lang = HYPH_INHERIT})
 		at += own

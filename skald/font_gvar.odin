@@ -13,6 +13,8 @@ GVAR_MAX_DEPTH :: 8 // composite nesting
 GVAR_MAX_LOADS :: 4096 // glyph loads per shape, against exploding composites
 @(private)
 GVAR_MAX_POINTS :: 65536 // per shape
+@(private)
+GVAR_MAX_DELTAS :: 1 << 22 // read per shape or advance, against thousands of tuples of thousands of points
 
 @(private)
 Gvar :: struct {
@@ -44,6 +46,7 @@ Gvar_Load :: struct {
 	pts:    [dynamic]Gvar_Point,
 	ends:   [dynamic]int, // last point of each contour, indices into `pts`
 	loads:  int,
+	deltas: int, // read so far (GVAR_MAX_DELTAS)
 }
 
 @(private)
@@ -256,6 +259,7 @@ gvar_v_advance_delta :: proc(g: ^Gvar, glyph: int, coords: []f32) -> f32 {
 gvar_phantom :: proc(g: ^Gvar, glyph: int, coords: []f32, n: int, vertical := false) -> (delta: f32, ok: bool) {
 	e := gvar_entry(g, glyph) or_return
 	first := n + 2 if vertical else n
+	read := 0
 	for e.count > 0 {
 		t := gvar_next(g, &e, coords) or_return
 		if t.scalar == 0 {
@@ -266,6 +270,8 @@ gvar_phantom :: proc(g: ^Gvar, glyph: int, coords: []f32, n: int, vertical := fa
 			b = t.deltas,
 		}
 		count := p.count if p.count > 0 else n + 4
+		read += count
+		if read > GVAR_MAX_DELTAS do return
 		a, b: f32
 		// The y deltas follow all the x deltas, for the same points.
 		for pass in 0 ..= int(vertical) {
@@ -313,7 +319,7 @@ gvar_load :: proc(st: ^Gvar_Load, glyph, depth: int) -> (ok: bool) {
 	defer delete(buf)
 	dx, dy := buf[:n + 4], buf[n + 4:]
 	pts := st.pts[base:]
-	gvar_deltas(st.g, glyph, st.coords, pts, st.ends[ends:], base, dx, dy) or_return
+	gvar_deltas(st, glyph, pts, st.ends[ends:], base, dx, dy) or_return
 	// The origin phantom point (n) moves the glyph's origin: the outline
 	// shifts the other way (FreeType's translation by -pp1.x).
 	for &p, i in pts {
@@ -450,7 +456,7 @@ gvar_composite :: proc(st: ^Gvar_Load, glyph: int, data: []byte, depth: int) -> 
 	if len(st.coords) > 0 {
 		buf = make([]f32, 2 * (n + 4))
 		dx, dy = buf[:n + 4], buf[n + 4:]
-		gvar_deltas(st.g, glyph, st.coords, nil, nil, 0, dx, dy) or_return
+		gvar_deltas(st, glyph, nil, nil, 0, dx, dy) or_return
 	}
 
 	base := len(st.pts)
@@ -497,13 +503,13 @@ gvar_composite :: proc(st: ^Gvar_Load, glyph: int, data: []byte, depth: int) -> 
 	return true
 }
 
-// Sums glyph `glyph`'s deltas at `coords` into `dx` and `dy`: one per point
+// Sums glyph `glyph`'s deltas at `st.coords` into `dx` and `dy`: one per point
 // (`pts` for simple glyphs, components for composites) and 4 phantom points.
 // `pts` and `ends` (its contours' last points, offset by `base`) infer the
 // deltas of points a tuple leaves out; composites pass none.
 @(private)
-gvar_deltas :: proc(g: ^Gvar, glyph: int, coords: []f32, pts: []Gvar_Point, ends: []int, base: int, dx, dy: []f32) -> (ok: bool) {
-	e := gvar_entry(g, glyph) or_return
+gvar_deltas :: proc(st: ^Gvar_Load, glyph: int, pts: []Gvar_Point, ends: []int, base: int, dx, dy: []f32) -> (ok: bool) {
+	e := gvar_entry(st.g, glyph) or_return
 	if e.count == 0 {
 		return true
 	}
@@ -514,11 +520,15 @@ gvar_deltas :: proc(g: ^Gvar, glyph: int, coords: []f32, pts: []Gvar_Point, ends
 	touched := make([]bool, total)
 	defer delete(touched)
 	for e.count > 0 {
-		t := gvar_next(g, &e, coords) or_return
+		t := gvar_next(st.g, &e, st.coords) or_return
 		if t.scalar == 0 {
 			continue
 		}
 		p := gvar_points(t.points) or_return
+		st.deltas += 2 * (total + p.count)
+		if st.deltas > GVAR_MAX_DELTAS {
+			return
+		}
 		d := Gvar_Deltas {
 			b = t.deltas,
 		}

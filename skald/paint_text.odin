@@ -533,6 +533,7 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 			// The slot drawn least recently (an empty one first).
 			memo = &sh.masks[0] if sh.masks[0].glyphs == nil || (sh.masks[1].glyphs != nil && sh.masks[0].drawn <= sh.masks[1].drawn) else &sh.masks[1]
 			if len(memo.glyphs) != len(sh.glyphs) {
+				ui.fonts.shape_bytes += (len(sh.glyphs) - len(memo.glyphs)) * size_of(Line_Mask)
 				delete(memo.glyphs, ui.allocator)
 				memo.glyphs = make([]Line_Mask, len(sh.glyphs), ui.allocator)
 			}

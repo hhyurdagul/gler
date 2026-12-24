@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
@@ -14,7 +15,7 @@ import "core:unicode/utf8"
 // signature, table directory, the tables it needs and their sizes, the
 // 'cmap' subtable it looks codepoints up in, and 'loca' against 'glyf'.
 // kb_text_shape reads 'GSUB', 'GPOS' and 'GDEF' itself, trusting them: one
-// that does not hold together is hidden from it (shaper_font_data). What
+// that does not hold together is kept from it (shaper_font_data). What
 // it cannot check cheaply (the data inside one glyph, one charstring, one
 // bitmap) is read with bounds checks when the glyph is drawn, and a glyph
 // that does not parse draws nothing.
@@ -281,15 +282,24 @@ sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
 	return s, ""
 }
 
+// The records of a 'name' table looked at, and the longest name read, in
+// bytes (real fonts have some hundreds, of a few dozen bytes): the records of
+// a small damaged table can each name all of its text.
+@(private)
+SFNT_MAX_NAMES :: 4096
+@(private)
+SFNT_MAX_NAME_BYTES :: 512
+
 // The next record of 'name' table `name` with name id `id`, from record `at`
 // on (advanced past it), as UTF-8 (temp-allocated): Unicode and Windows
 // records are UTF-16, Macintosh Roman ones are read for their ASCII letters;
-// other encodings are skipped. `ok` is false when there are no more.
+// other encodings and longer names (SFNT_MAX_NAME_BYTES) are skipped. `ok` is
+// false when there are no more.
 @(private)
 sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bool) {
 	count := sfnt_u16(name, 2) or_return
 	storage := sfnt_u16(name, 4) or_return
-	for ; at^ < count; at^ += 1 {
+	for ; at^ < min(count, SFNT_MAX_NAMES); at^ += 1 {
 		rec := sfnt_slice(name, 6 + 12 * at^, 12) or_return
 		platform, _ := sfnt_u16(rec, 0)
 		encoding, _ := sfnt_u16(rec, 2)
@@ -297,7 +307,7 @@ sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bo
 		size, _ := sfnt_u16(rec, 8)
 		offset, _ := sfnt_u16(rec, 10)
 		raw, in_table := sfnt_slice(name, storage + offset, size)
-		if name_id != id || !in_table do continue
+		if name_id != id || !in_table || size > SFNT_MAX_NAME_BYTES do continue
 		b := strings.builder_make(0, len(raw), context.temp_allocator)
 		switch {
 		case platform == 0, platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10):
@@ -328,6 +338,7 @@ sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bo
 // which names a style beyond regular, italic, bold and bold italic too).
 @(private)
 sfnt_names_family :: proc(name: []byte, family: string) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	for id in ([2]int{16, 1}) {
 		at := 0
 		for text in sfnt_name_next(name, id, &at) do if strings.equal_fold(text, family) do return true
@@ -376,27 +387,28 @@ sfnt_table_tag :: proc(t: Sfnt_Table) -> string {
 	return ""
 }
 
-// The Unicode subtable (platform 0, or Windows 1 and 10) in a format
-// `cmap_glyph` reads, else the Windows symbol one, from its start to the end of
-// 'cmap'. Among several the last record wins: kb_text_shape, which maps the
-// codepoints to the glyphs that are drawn, takes the last subtable in a format
-// it knows, so coverage (face_covers) must be judged on the same one. A format
-// 14 subtable (variation selectors, which maps no codepoint) never shadows
-// the one before it.
+// The subtable codepoints are looked up in (cmap_subtable), from its start to
+// the end of 'cmap'; `err` when there is none, or it does not fit the table
+// (kb_text_shape, which is given the same one, trusts its counts).
 @(private)
 sfnt_cmap :: proc(cmap: []byte) -> (sub: []byte, err: string) {
-	unicode, symbol, ok := cmap_subtables(cmap)
+	at, _, ok := cmap_subtable(cmap)
 	if !ok do return nil, "table 'cmap' is cut off in its encoding records"
-	if unicode >= 0 do return cmap[unicode:], ""
-	if symbol >= 0 do return cmap[symbol:], ""
-	return nil, "table 'cmap' has no Unicode subtable inside it"
+	if at < 0 do return nil, "table 'cmap' has no Unicode subtable inside it"
+	if !cmap_subtable_fits(cmap[at:]) do return nil, "table 'cmap' is damaged: a subtable runs past its end"
+	return cmap[at:], ""
 }
 
-// Where the Unicode and the symbol subtable start in 'cmap' (-1: none), per
-// `sfnt_cmap`'s rules; `ok` is false when the table is cut off in its records.
+// Where the subtable to read starts in 'cmap' (-1: none), of those in a
+// format `cmap_glyph` reads: one for all of Unicode (Windows 10, Unicode 4
+// and 6) before one for the BMP (Windows 1, the others of platform 0),
+// before the Windows symbol one; the last record of several alike. A format
+// 14 subtable (variation selectors) maps no codepoint. `symbol`: it is the
+// symbol one. `ok` is false when the table is cut off in its records.
 @(private)
-cmap_subtables :: proc(cmap: []byte) -> (unicode, symbol: int, ok: bool) {
-	unicode, symbol = -1, -1
+cmap_subtable :: proc(cmap: []byte) -> (start: int, symbol, ok: bool) {
+	start = -1
+	best := 0
 	count := sfnt_u16(cmap, 2) or_return
 	records := sfnt_slice(cmap, 4, 8 * count) or_return
 	for k in 0 ..< count {
@@ -411,12 +423,43 @@ cmap_subtables :: proc(cmap: []byte) -> (unicode, symbol: int, ok: bool) {
 		case:
 			continue
 		}
-		switch {
-		case platform == 0, platform == 3 && (encoding == 1 || encoding == 10): unicode = at
-		case platform == 3 && encoding == 0:                                    symbol = at
+		rank := 0
+		switch platform {
+		case 0: rank = 3 if encoding == 4 || encoding == 6 else 2
+		case 3: rank = 3 if encoding == 10 else 2 if encoding == 1 else 1 if encoding == 0 else 0
 		}
+		if rank > 0 && rank >= best do start, best = at, rank
 	}
-	return unicode, symbol, true
+	return start, best == 1, true
+}
+
+// Whether what 'cmap' subtable `sub` (to the end of the table) says it holds
+// lies in it: its groups, segments and the glyph arrays they point to.
+@(private)
+cmap_subtable_fits :: proc(sub: []byte) -> bool {
+	format := sfnt_u16(sub, 0) or_return
+	switch format {
+	case 0:
+		return len(sub) >= 6 + 256
+	case 6:
+		return len(sub) >= 10 + 2 * (sfnt_u16(sub, 8) or_return)
+	case 12, 13:
+		groups := sfnt_offset(sub, 12) or_return
+		return groups <= (len(sub) - 16) / 12
+	case 4:
+		segs := (sfnt_u16(sub, 6) or_return) / 2
+		if 16 + 8 * segs > len(sub) do return false
+		for k in 0 ..< segs {
+			end, _ := sfnt_u16(sub, 14 + 2 * k)
+			first, _ := sfnt_u16(sub, 16 + 2 * (segs + k))
+			at := 16 + 2 * (3 * segs + k)
+			offset, _ := sfnt_u16(sub, at)
+			if offset == 0 || (first == 0xFFFF && end == 0xFFFF) do continue
+			if at + offset + 2 * (end - first + 1) > len(sub) do return false
+		}
+		return true
+	}
+	return false
 }
 
 // 'loca' for `glyphs` glyphs (one more entry than glyphs): head says its
@@ -544,109 +587,225 @@ face_h_advance :: proc(face: ^Font_Face, g: int) -> f32 {
 
 // --- What the shaper reads ------------------------------------------------------
 
-// The font data kb_text_shape is given: `data`, or a copy in which a 'GSUB',
-// 'GPOS' or 'GDEF' table that does not hold together is hidden (its tag in
-// the table directory renamed), so the font shapes without that table's
-// features. kb_text_shape trusts the offsets, counts and indices in these
-// tables; one that points outside its table or names a lookup or feature
-// that is not there makes it write past its buffers (found by `make fuzz`).
-// Likewise 'fvar' with more axes than it normalizes (SHAPER_MAX_AXES), and
-// 'avar' unless it maps as many axes as the 'fvar' it reads: it walks one
-// 'avar' segment map per 'fvar' axis.
-// A font of a collection (`index`, its directory at `start`) one of whose
-// tables the shaper reads lies before the end of its table directory (a
-// table it shares with an earlier font, as collection writers lay them out)
-// is given to the shaper as a font of its own, made of those tables:
-// kb_text_shape drops every table it finds before the font's directory, and
-// shaped such a font without its 'cmap' or 'hmtx' (each glyph the missing
-// one, half an em wide). A copy is allocated with `allocator`; `copied`
-// says so; `font_index` is the font's index in `font`.
+// The tables kb_text_shape shapes with (kbts_LoadFont).
 @(private)
-shaper_font_data :: proc(data: []byte, start, index: int, allocator := context.allocator) -> (font: []byte, font_index: int, copied: bool) {
-	font, font_index = data, index
-	at := start
-	if own, made := shaper_standalone_font(data, start, allocator); made {
-		font, font_index, copied, at = own, 0, true, 0
-	}
-	count, ok := sfnt_u16(font, at + 4)
-	if !ok do return
-	axes := -1 // of the 'fvar' the shaper reads; -1: none
-	if fvar, has_fvar := sfnt_table(font, at, "fvar"); has_fvar {
-		if n, n_ok := sfnt_u16(fvar, 8); n_ok && n <= SHAPER_MAX_AXES do axes = n
-	}
+SHAPER_TABLES := [?]string{"head", "cmap", "GDEF", "GSUB", "GPOS", "hhea", "vhea", "hmtx", "vmtx", "maxp", "OS/2", "name"}
+
+// The variation tables it reads too, for the default instance alone: Skald
+// moves advances to the face's instance itself (face_h_advance).
+@(private)
+SHAPER_VARIATION_TABLES := [?]string{"fvar", "avar", "HVAR", "VVAR", "MVAR"}
+
+// The one axis the shaper knows of in a font whose features vary: of no
+// matter, but it reads feature variations of fonts with an axis alone.
+@(private)
+SHAPER_FVAR := [?]u8 {
+	0, 1, 0, 0, 0, 16, 0, 2, 0, 1, 0, 20, 0, 0, 0, 8, // version, axes at 16, 1 axis of 20 bytes, no instances
+	'w', 'g', 'h', 't', 0xFF, 0xFF, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, // -1, 0, 1
+}
+
+// 'GSUB' or 'GPOS' `t` (sfnt_layout_parts) whose features vary, by the
+// FeatureVariations at `variations`: a copy in the temp allocator with at
+// most one variation left, that of the default instance, for any position of
+// SHAPER_FVAR's axis (`varied`: there is one). The shaper takes a variation
+// when any of its conditions holds rather than all, and the last such one
+// rather than the first.
+@(private)
+layout_at_default :: proc(t: []byte, variations: int) -> (out: []byte, varied: bool) {
+	b := make([dynamic]byte, 0, len(t) + 256, context.temp_allocator)
+	append(&b, ..t)
+	b[10], b[11], b[12], b[13] = 0, 0, 0, 0
+	subst, found := default_feature_variation(t, variations)
+	if !found do return b[:], false
+	put16 :: proc(b: ^[dynamic]byte, v: int) {append(b, u8(v >> 8), u8(v))}
+	put32 :: proc(b: ^[dynamic]byte, v: int) {append(b, u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v))}
+	set32 :: proc(b: []byte, v: int) {b[0], b[1], b[2], b[3] = u8(v >> 24), u8(v >> 16), u8(v >> 8), u8(v)}
+	for len(b) % 4 != 0 do append(&b, 0)
+	at := len(b)
+	for v in ([4]int{0x10000, 1, 16, 32}) do put32(&b, v) // one record: its conditions, its features
+	put16(&b, 1)
+	put32(&b, 6)
+	for v in ([5]int{1, 0, 0xC000, 0x4000, 0}) do put16(&b, v) // axis 0 from -1 to 1
+	count, _ := sfnt_u16(t, subst + 4)
+	features := at + 32
+	put16(&b, 1)
+	put16(&b, 0)
+	put16(&b, count)
+	append(&b, ..t[subst + 6:][:6 * count])
 	for k in 0 ..< count {
-		rec, in_file := sfnt_slice(font, at + 12 + 16 * k, 16)
-		if !in_file do break
-		tag := string(rec[:4])
-		switch tag {
-		case "GSUB", "GPOS", "GDEF", "fvar", "avar":
-		case:
-			continue
+		off, _ := sfnt_offset(t, subst + 6 + 6 * k + 2)
+		n, _ := sfnt_u16(t, subst + off + 2)
+		set32(b[features + 6 + 6 * k + 2:], len(b) - features)
+		put16(&b, 0) // no parameters: they are at an offset of their own
+		put16(&b, n)
+		append(&b, ..t[subst + off + 4:][:2 * n])
+	}
+	set32(b[10:], at)
+	return b[:], true
+}
+
+// Where the FeatureTableSubstitution of the default instance is in `t` (the
+// first record of the FeatureVariations at `variations` whose conditions all
+// hold with every axis at 0); not ok without one, or when it does not hold
+// together.
+@(private)
+default_feature_variation :: proc(t: []byte, variations: int) -> (subst: int, ok: bool) {
+	records := sfnt_offset(t, variations + 4) or_return
+	lookups := sfnt_u16(t, 8) or_return
+	lookup_count := sfnt_u16(t, lookups) or_return
+	read := 0
+	next: for k in 0 ..< records {
+		rec := variations + 8 + 8 * k
+		set := sfnt_offset(t, rec) or_return
+		if set != 0 {
+			set += variations
+			conditions := sfnt_u16(t, set) or_return
+			read += conditions
+			if read > SHAPER_MAX_LAYOUT_PARTS do return
+			for j in 0 ..< conditions {
+				cond := set + (sfnt_offset(t, set + 2 + 4 * j) or_return)
+				format := sfnt_u16(t, cond) or_return
+				lo := sfnt_i16(t, cond + 4) or_return
+				hi := sfnt_i16(t, cond + 6) or_return
+				if format != 1 || lo > 0 || hi < 0 do continue next
+			}
 		}
-		offset, offset_ok := sfnt_offset(rec, 8)
-		size, size_ok := sfnt_offset(rec, 12)
-		table, table_ok := sfnt_slice(font, offset, size)
-		good := offset_ok && size_ok && table_ok
-		switch tag {
-		case "GSUB", "GPOS": good &&= sfnt_layout_ok(table)
-		case "GDEF":         good &&= sfnt_gdef_ok(table)
-		case "fvar":         good &&= axes >= 0
-		case "avar":
-			n, n_ok := sfnt_u16(table, 6)
-			good &&= n_ok && n == axes
+		at := sfnt_offset(t, rec + 4) or_return
+		if at == 0 do return
+		subst = variations + at
+		count := sfnt_u16(t, subst + 4) or_return
+		size := 0
+		for j in 0 ..< count {
+			feature := subst + (sfnt_offset(t, subst + 6 + 6 * j + 2) or_return)
+			n := sfnt_u16(t, feature + 2) or_return
+			size += n
+			if n > SHAPER_MAX_FEATURE_LOOKUPS || size > SHAPER_MAX_LAYOUT_PARTS do return
+			for l in 0 ..< n do if (sfnt_u16(t, feature + 4 + 2 * l) or_return) >= lookup_count do return
 		}
-		if good do continue
-		if !copied {
-			font = make([]byte, len(data), allocator)
-			copy(font, data)
-			copied = true
-		}
-		copy(font[at + 12 + 16 * k:][:4], "xxxx") // no table the shaper knows
+		return subst, true
 	}
 	return
 }
 
-// The tables kb_text_shape reads (kbts_LoadFont).
+// The most bits kb_text_shape may keep about which glyph each lookup and each
+// subtable of 'GSUB' and 'GPOS' covers (32 MB): it has room for every glyph
+// in every one, which a small damaged font can say is gigabytes.
 @(private)
-SHAPER_TABLES := [?]string{"head", "cmap", "GDEF", "GSUB", "GPOS", "hhea", "vhea", "hmtx", "vmtx", "maxp", "OS/2", "name", "fvar", "avar", "MVAR", "HVAR", "VVAR"}
+SHAPER_MAX_COVERAGE_BITS :: 1 << 28
+// ...and lookups and subtables counted before a table is given up.
+@(private)
+SHAPER_MAX_LAYOUT_PARTS :: 1 << 20
+// ...and lookups of one feature: it sorts them in the square of their number.
+@(private)
+SHAPER_MAX_FEATURE_LOOKUPS :: 1 << 12
 
-// When a table the shaper reads of the font whose directory is at `start`
-// lies before that directory's end (only in a collection), a single font
-// of those tables, each after its directory (allocated with `allocator`).
+// The font data kb_text_shape is given, and the font's index in it: `data`
+// itself where it reads it as Skald does, else a single font of the tables
+// it shapes with, made with `allocator` (`made`), when:
+//  - a 'GSUB', 'GPOS' or 'GDEF' does not hold together (it is left out): the
+//    shaper trusts the offsets, counts and indices in them; one that points
+//    outside its table or names a lookup or feature that is not there makes
+//    it write past its buffers (found by `make fuzz`);
+//  - there are variation tables (left out, and so is the store of 'GDEF'): it
+//    checks neither how many axes 'fvar' and 'avar' have nor the indices into
+//    the variations of 'HVAR' and 'GDEF', and at the default instance all of
+//    them add 0;
+//  - features vary: those of the default instance replace the variations
+//    (layout_at_default);
+//  - a table comes twice: the first counts (sfnt_table), the shaper takes
+//    the last;
+//  - 'cmap' has several subtables and it would read another than Skald
+//    (cmap_subtable), whose coverage picks the faces;
+//  - its signature is Apple's 'true', which it does not know;
+//  - it is a font of a collection (`index`, its directory at `start`) with a
+//    table before the end of its table directory (one it shares with an
+//    earlier font, as collection writers lay them out): the shaper drops
+//    those, and shaped such a font without its 'cmap' or 'hmtx' (each
+//    glyph the missing one, half an em wide).
 @(private)
-shaper_standalone_font :: proc(data: []byte, start: int, allocator := context.allocator) -> (font: []byte, made: bool) {
+shaper_font_data :: proc(data: []byte, start, index: int, allocator := context.allocator) -> (font: []byte, font_index: int, made: bool) {
+	font, font_index = data, index
 	count, ok := sfnt_u16(data, start + 4)
-	if !ok || start == 0 do return // a single font's tables all follow its directory
-	dir_end := start + 12 + 16 * count
+	if !ok do return
 	Kept :: struct {
 		tag:   string,
 		table: []byte,
 	}
-	kept := make([dynamic]Kept, context.temp_allocator)
-	before := false
-	size := 0
-	for k in 0 ..< count {
+	kept := make([dynamic]Kept, 0, len(SHAPER_TABLES), context.temp_allocator)
+	maxp, _ := sfnt_table(data, start, "maxp")
+	glyphs, _ := sfnt_u16(maxp, 4)
+	covers := 0 // lookups and subtables of the layout tables kept
+	own := string(data[start:][:4]) == "true"
+	one_axis := false // a kept table has feature variations (layout_at_default)
+	tables: for k in 0 ..< count {
 		rec, in_file := sfnt_slice(data, start + 12 + 16 * k, 16)
-		if !in_file do return
+		if !in_file do break
 		tag := string(rec[:4])
-		shaper_reads := false
-		for t in SHAPER_TABLES do if t == tag do shaper_reads = true
-		if !shaper_reads do continue
+		for t in SHAPER_VARIATION_TABLES do if t == tag {
+			own = true
+			continue tables
+		}
+		reads := false
+		for t in SHAPER_TABLES do reads ||= t == tag
+		if !reads do continue
+		for t in kept do if t.tag == tag {
+			own = true
+			continue tables
+		}
 		offset, offset_ok := sfnt_offset(rec, 8)
-		length, length_ok := sfnt_offset(rec, 12)
-		table, table_ok := sfnt_slice(data, offset, length)
-		if !offset_ok || !length_ok || !table_ok do continue // the shaper drops it too
-		if offset < dir_end do before = true
+		size, size_ok := sfnt_offset(rec, 12)
+		table, table_ok := sfnt_slice(data, offset, size)
+		if !offset_ok || !size_ok || !table_ok do continue // the shaper drops it too
+		own ||= offset < start + 12 + 16 * count
+		good := true
+		minor, _ := sfnt_u16(table, 2)
+		switch tag {
+		case "GSUB", "GPOS":
+			parts: int
+			parts, good = sfnt_layout_parts(table)
+			good &&= (covers + parts) * glyphs <= SHAPER_MAX_COVERAGE_BITS
+			if good do covers += parts
+			if variations, _ := sfnt_offset(table, 10); good && minor > 0 && variations != 0 {
+				own = true
+				varied: bool
+				table, varied = layout_at_default(table, variations)
+				one_axis ||= varied
+			}
+		case "GDEF":
+			good = sfnt_gdef_ok(table)
+			if good && minor >= 3 {
+				own = true
+				b := make([]byte, len(table), context.temp_allocator)
+				copy(b, table)
+				b[14], b[15], b[16], b[17] = 0, 0, 0, 0
+				table = b
+			}
+		case "cmap":
+			if at, _, _ := cmap_subtable(table); at >= 0 && at != shaper_cmap_subtable(table) {
+				// That subtable alone, as Windows' full Unicode one.
+				own = true
+				b := make([dynamic]byte, 0, 12 + len(table) - at, context.temp_allocator)
+				append(&b, 0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12)
+				append(&b, ..table[at:])
+				table = b[:]
+			}
+		}
+		if !good {
+			own = true
+			continue
+		}
 		append(&kept, Kept{tag, table})
-		size += (length + 3) &~ 3
 	}
-	if !before do return
+	if !own do return
+	if one_axis do append(&kept, Kept{"fvar", SHAPER_FVAR[:]})
+
 	n := len(kept)
-	head := 12 + 16 * n
-	font = make([]byte, head + size, allocator)
-	copy(font[:4], data[start:][:4]) // its sfnt version
+	size := 12 + 16 * n
+	for t in kept do size += (len(t.table) + 3) &~ 3
+	font = make([]byte, size, allocator)
+	copy(font[:4], "OTTO" if string(data[start:][:4]) == "OTTO" else "\x00\x01\x00\x00")
 	font[4], font[5] = u8(n >> 8), u8(n)
-	at := head
+	at := 12 + 16 * n
 	for t, k in kept {
 		rec := font[12 + 16 * k:][:16]
 		copy(rec[:4], t.tag)
@@ -656,55 +815,69 @@ shaper_standalone_font :: proc(data: []byte, start: int, allocator := context.al
 		copy(font[at:], t.table)
 		at += (l + 3) &~ 3
 	}
-	return font, true
+	return font, 0, true
 }
 
-// The most variation axes kb_text_shape normalizes coordinates for
-// (KBTS__MAX_VARIATION_AXIS_COUNT: a stack array of this many).
+// Where the 'cmap' subtable kb_text_shape would read starts (-1: none;
+// kbts__SelectCmapSubtable): the last one in a format it lists, or of
+// Windows' platform, else the first that holds no variation selectors.
 @(private)
-SHAPER_MAX_AXES :: 32
+shaper_cmap_subtable :: proc(cmap: []byte) -> int {
+	start := -1
+	count, _ := sfnt_u16(cmap, 2)
+	for k in 0 ..< count {
+		platform, _ := sfnt_u16(cmap, 4 + 8 * k)
+		at, at_ok := sfnt_offset(cmap, 4 + 8 * k + 4)
+		format, format_ok := sfnt_u16(cmap, at)
+		if !at_ok || !format_ok || format == 14 do continue
+		listed := format == 13 || (format <= 12 && format % 2 == 0)
+		if start < 0 || listed || (platform == 3 && format < 14) do start = at
+	}
+	return start
+}
 
 // Whether a 'GSUB' or 'GPOS' table holds together as far as the shaper
 // trusts it: its script, feature and lookup lists inside it, every offset in
 // them inside it, every feature a script names and every lookup a feature
-// names there.
+// names there; and how many lookups and subtables it has.
 @(private)
-sfnt_layout_ok :: proc(t: []byte) -> bool {
+sfnt_layout_parts :: proc(t: []byte) -> (parts: int, ok: bool) {
 	major, _ := sfnt_u16(t, 0)
-	if major != 1 do return false
+	if major != 1 do return
 	scripts, s_ok := sfnt_u16(t, 4)
 	features, f_ok := sfnt_u16(t, 6)
 	lookups, l_ok := sfnt_u16(t, 8)
-	if !s_ok || !f_ok || !l_ok do return false
+	if !s_ok || !f_ok || !l_ok do return
 	// Lookups: each one's subtables inside the table.
 	lookup_count, lc_ok := sfnt_u16(t, lookups)
-	if !lc_ok || lookups + 2 + 2 * lookup_count > len(t) do return false
+	if !lc_ok || lookups + 2 + 2 * lookup_count > len(t) do return
 	for k in 0 ..< lookup_count {
 		off, _ := sfnt_u16(t, lookups + 2 + 2 * k)
 		at := lookups + off
 		subs, subs_ok := sfnt_u16(t, at + 4)
-		if !subs_ok || at + 6 + 2 * subs > len(t) do return false
+		parts += 1 + subs
+		if !subs_ok || at + 6 + 2 * subs > len(t) || parts > SHAPER_MAX_LAYOUT_PARTS do return
 		for j in 0 ..< subs {
 			sub, _ := sfnt_u16(t, at + 6 + 2 * j)
-			if at + sub + 2 > len(t) do return false
+			if at + sub + 2 > len(t) do return
 		}
 	}
 	// Features: their lookup indices among the lookups.
 	feature_count, fc_ok := sfnt_u16(t, features)
-	if !fc_ok || features + 2 + 6 * feature_count > len(t) do return false
+	if !fc_ok || features + 2 + 6 * feature_count > len(t) do return
 	for k in 0 ..< feature_count {
 		off, _ := sfnt_u16(t, features + 2 + 6 * k + 4)
 		at := features + off
 		n, n_ok := sfnt_u16(t, at + 2)
-		if !n_ok || at + 4 + 2 * n > len(t) do return false
+		if !n_ok || n > SHAPER_MAX_FEATURE_LOOKUPS || at + 4 + 2 * n > len(t) do return
 		for j in 0 ..< n {
 			index, _ := sfnt_u16(t, at + 4 + 2 * j)
-			if index >= lookup_count do return false
+			if index >= lookup_count do return
 		}
 	}
 	// Scripts: their language systems' feature indices among the features.
 	script_count, sc_ok := sfnt_u16(t, scripts)
-	if !sc_ok || scripts + 2 + 6 * script_count > len(t) do return false
+	if !sc_ok || scripts + 2 + 6 * script_count > len(t) do return
 	langsys_ok :: proc(t: []byte, at, feature_count: int) -> bool {
 		required, r_ok := sfnt_u16(t, at + 2)
 		n, n_ok := sfnt_u16(t, at + 4)
@@ -721,26 +894,23 @@ sfnt_layout_ok :: proc(t: []byte) -> bool {
 		at := scripts + off
 		default_off, d_ok := sfnt_u16(t, at)
 		systems, ls_ok := sfnt_u16(t, at + 2)
-		if !d_ok || !ls_ok || at + 4 + 6 * systems > len(t) do return false
-		if default_off != 0 && !langsys_ok(t, at + default_off, feature_count) do return false
+		if !d_ok || !ls_ok || at + 4 + 6 * systems > len(t) do return
+		if default_off != 0 && !langsys_ok(t, at + default_off, feature_count) do return
 		for j in 0 ..< systems {
 			ls, _ := sfnt_u16(t, at + 4 + 6 * j + 4)
-			if !langsys_ok(t, at + ls, feature_count) do return false
+			if !langsys_ok(t, at + ls, feature_count) do return
 		}
 	}
-	return true
+	return parts, true
 }
 
 // Whether a 'GDEF' table's subtables lie inside it, and the ones
 // kb_text_shape byte-swaps in place (glyph and mark attachment class
-// definitions, mark glyph sets and their coverages, the ItemVariationStore)
-// each in bytes of its own: it marks what it has swapped and skips a
+// definitions, mark glyph sets and their coverages) each in bytes of its own: it marks what it has swapped and skips a
 // structure that starts there again, so one that begins inside another
 // (a damaged offset) is read unswapped and unchecked, its counts and
-// offsets sending it outside the font (found by `make fuzz`). The store's
-// region indices must name its regions, its regions span at most
-// SHAPER_MAX_AXES axes, and its deltas be 8 or 16 bits, as the shaper reads
-// them.
+// offsets sending it outside the font (found by `make fuzz`). It gets
+// none of its variations (shaper_font_data).
 @(private)
 sfnt_gdef_ok :: proc(t: []byte) -> bool {
 	major, m_ok := sfnt_u16(t, 0)
@@ -752,7 +922,6 @@ sfnt_gdef_ok :: proc(t: []byte) -> bool {
 	}
 	header := 18 if minor >= 3 else 14 if minor >= 2 else 12
 	spans := make([dynamic]Span, 0, 16, context.temp_allocator)
-	datas := make([dynamic]int, context.temp_allocator) // ItemVariationData tables
 	append(&spans, Span{0, header})
 	for pos in ([2]int{4, 10}) {
 		at, _ := sfnt_u16(t, pos)
@@ -771,25 +940,12 @@ sfnt_gdef_ok :: proc(t: []byte) -> bool {
 			}
 		}
 	}
-	regions := 0 // in the ItemVariationStore
-	if minor >= 3 {
-		store := sfnt_offset(t, 14) or_return
-		if store != 0 do regions = sfnt_var_store_spans(t, store, &spans, &datas) or_return
-	}
 	// Inside the table, and disjoint but for the same structure named twice
 	// (a shared coverage).
 	sort_by(spans[:], proc(a, b: Span) -> bool { return a.start < b.start || a.start == b.start && a.end < b.end })
 	for s, k in spans {
 		if s.end > len(t) do return false
 		if k > 0 && s != spans[k - 1] && s.start < spans[k - 1].end do return false
-	}
-	// The data tables' region indices, each table once: they do not overlap,
-	// so the work is bounded by the table's size.
-	sort_by(datas[:], proc(a, b: int) -> bool { return a < b })
-	for data, k in datas {
-		if k > 0 && data == datas[k - 1] do continue
-		indices := sfnt_u16(t, data + 4) or_return
-		for j in 0 ..< indices do if (sfnt_u16(t, data + 6 + 2 * j) or_return) >= regions do return false
 	}
 	return true
 }
@@ -818,33 +974,4 @@ sfnt_coverage_span :: proc(t: []byte, at: int) -> (span: Span, ok: bool) {
 	case 2: return {at, at + 4 + 6 * (sfnt_u16(t, at + 2) or_return)}, true
 	}
 	return
-}
-
-// Appends the bytes of the ItemVariationStore at `store` of `t` (its header,
-// region list and data) to `spans`, and where its data tables start to
-// `datas`; not ok when it does not hold together as the shaper reads it (see
-// sfnt_gdef_ok). `regions` is the number of regions it has.
-@(private)
-sfnt_var_store_spans :: proc(t: []byte, store: int, spans: ^[dynamic]Span, datas: ^[dynamic]int) -> (regions: int, ok: bool) {
-	list := store + (sfnt_offset(t, store + 2) or_return)
-	count := sfnt_u16(t, store + 6) or_return
-	append(spans, Span{store, store + 8 + 4 * count})
-	axes := sfnt_u16(t, list) or_return
-	regions = sfnt_u16(t, list + 2) or_return
-	if axes > SHAPER_MAX_AXES do return 0, false
-	append(spans, Span{list, list + 4 + 6 * axes * regions})
-	for k in 0 ..< count {
-		off := sfnt_offset(t, store + 8 + 4 * k) or_return
-		if off == 0 do continue
-		data := store + off
-		items := sfnt_u16(t, data) or_return
-		words := sfnt_u16(t, data + 2) or_return
-		indices := sfnt_u16(t, data + 4) or_return
-		// 32-bit deltas are COLR's, the shaper reads the flag as a count; more
-		// 16-bit deltas than regions make its rows overlap.
-		if words & 0x8000 != 0 || words > indices do return 0, false
-		append(spans, Span{data, data + 6 + 2 * indices + items * (words + indices)})
-		append(datas, data)
-	}
-	return regions, true
 }

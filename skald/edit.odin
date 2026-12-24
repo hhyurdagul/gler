@@ -280,7 +280,7 @@ drop_text :: proc(ui: ^UI, hit: u32, pos: [2]f32, text: string) -> bool {
 	if clean == "" do return false
 	set_focus(ui, i, false)
 	at := offset_at(ui, i, pos)
-	ui.nodes[i].caret, ui.nodes[i].anchor = i32(at), i32(at)
+	move_caret(ui, i, at, false)
 	replace_range(ui, i, at, at, clean, .Other)
 	ui.nodes[i].anchor = i32(at)
 	return true
@@ -341,9 +341,9 @@ selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (caret, ancho
 set_selection :: proc(ui: ^UI, node: Node, anchor, caret: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	text := edit_value(ui, i)
-	typing_clear(ui)
+	typing_spend(ui, i)
 	ui.nodes[i].anchor = i32(rune_start(text, clamp(anchor, 0, len(text))))
-	ui.nodes[i].caret = i32(rune_start(text, clamp(caret, 0, len(text))))
+	place_caret(ui, i, rune_start(text, clamp(caret, 0, len(text))))
 	ui.last_edit = .None
 	ui.caret_goal = -1
 	ui.dirty += {.Paint}
@@ -460,6 +460,7 @@ history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
 	for &o in ui.histories[:len(ui.histories) - 1] {
 		if total <= UNDO_MAX_BYTES do break
 		total -= o.bytes
+		if o.field == live(ui, ui.focused) do ui.last_edit = .None // its next edit is a step again
 		steps_clear(ui, &o, &o.undo)
 		steps_clear(ui, &o, &o.redo)
 	}
@@ -647,7 +648,7 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 			if shift do break
 			typing_clear(ui)
 			ui.nodes[i].anchor = 0
-			ui.nodes[i].caret = i32(len(text))
+			place_caret(ui, i, len(text))
 			ui.last_edit = .None
 			ui.caret_goal = -1 // the caret moved: Up and Down start from where it is
 			ui.dirty += {.Paint}
@@ -696,13 +697,18 @@ edit_key :: proc(ui: ^UI, i: u32, pressed: Key, mods: Mods) -> bool {
 @(private)
 TYPING_BLOCKERS :: Mods{.Ctrl, .Super} when ODIN_OS == .Darwin else Mods{.Ctrl, .Alt, .Super}
 
+// Sets the caret of node `i` to `to`. An IME composition shows at the caret:
+// moving it moves the composition, so the field's lines change.
+@(private)
+place_caret :: proc(ui: ^UI, i: u32, to: int) {
+	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
+	ui.nodes[i].caret = i32(to)
+}
+
 @(private)
 move_caret :: proc(ui: ^UI, i: u32, to: int, extend: bool) {
-	// An IME composition shows at the caret: moving it moves the composition,
-	// so the field's lines change.
-	if i == live(ui, ui.focused) && ui.preedit != "" && i32(to) != ui.nodes[i].caret do mark_layout(ui, i)
 	typing_clear(ui)
-	ui.nodes[i].caret = i32(to)
+	place_caret(ui, i, to)
 	if !extend do ui.nodes[i].anchor = i32(to)
 	ui.last_edit = .None
 	ui.caret_goal = -1
@@ -873,7 +879,7 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	switch {
 	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All) || (clicks == 2 && field_opts(ui, i).password):
 		ui.nodes[i].anchor = 0
-		ui.nodes[i].caret = i32(len(text))
+		place_caret(ui, i, len(text))
 	case clicks == 2:
 		bounds := grapheme_bounds(ui, text)
 		lo, hi := at, at
@@ -885,10 +891,10 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 		for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
 		if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
 		ui.nodes[i].anchor = i32(lo)
-		ui.nodes[i].caret = i32(hi)
+		place_caret(ui, i, hi)
 	case:
 		ui.nodes[i].anchor = i32(at)
-		ui.nodes[i].caret = i32(at)
+		place_caret(ui, i, at)
 	}
 	ui.last_edit = .None
 	ui.dirty += {.Paint}
@@ -898,10 +904,10 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 @(private)
 select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 	if ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All do return
-	at := i32(offset_at(ui, i, pos))
-	if at == ui.nodes[i].caret do return
+	at := offset_at(ui, i, pos)
+	if i32(at) == ui.nodes[i].caret do return
 	typing_clear(ui)
-	ui.nodes[i].caret = at
+	place_caret(ui, i, at)
 	ui.dirty += {.Paint}
 }
 
@@ -1346,13 +1352,19 @@ arrow_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
 		if best >= 0 do return best
 	}
 	forward := (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl)
-	next := k + 1 if forward else k - 1
-	if next < 0 || next >= len(lines) do return at
+	// (A line of a composition alone has no stops: past it.)
+	next := k
+	stops: []Caret_Stop
+	for len(stops) == 0 {
+		next += 1 if forward else -1
+		if next < 0 || next >= len(lines) do return at
+		stops = line_stops(ui, i, lines, next)
+	}
 	// Coming in moving right: the line's left end; of stops there the
 	// first in the text coming from the line before, the last from the one
 	// after.
 	to, to_x := -1, f32(0)
-	for s in line_stops(ui, i, lines, next) {
+	for s in stops {
 		d := (s.x - to_x) * f32(dir)
 		if to < 0 || d < -0.001 || (d <= 0.001 && !forward) do to, to_x = s.at, s.x
 	}
@@ -1429,11 +1441,17 @@ grapheme_after :: proc(bounds: []bool, at: int) -> int {
 	return p
 }
 
+// `at`, or the start of the character of `text` it is inside. A byte that is
+// no UTF-8 is a character of its own.
 @(private)
 rune_start :: proc(text: string, at: int) -> int {
-	p := at
-	for p > 0 && p < len(text) && !utf8.rune_start(text[p]) do p -= 1
-	return p
+	if at <= 0 || at >= len(text) || utf8.rune_start(text[at]) do return at
+	for p := at - 1; p >= max(at - 3, 0); p -= 1 {
+		if !utf8.rune_start(text[p]) do continue
+		_, size := utf8.decode_rune_in_string(text[p:])
+		return p if p + size > at else at
+	}
+	return at
 }
 
 // Next word edge in direction `dir`: back goes to the start of the previous

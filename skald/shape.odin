@@ -74,6 +74,7 @@ add_faces :: proc(to: ^[MAX_FONT_LIST - 1]u16, from: [MAX_FONT_LIST - 1]u16) {
 @(private)
 shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
 	if s.lean do return
+	before := shaped_cost(s)
 	delete(s.glyphs, ui.allocator)
 	s.glyphs = nil
 	for &m in s.masks {
@@ -81,6 +82,7 @@ shape_drop_glyphs :: proc(ui: ^UI, s: ^Shaped) {
 		m = {}
 	}
 	s.lean = true
+	ui.fonts.shape_bytes += shaped_cost(s) - before
 }
 
 @(private)
@@ -212,13 +214,16 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 	return out[:]
 }
 
-// The shape cache holds at most this many entries, and the break cache this
-// many text bytes, before the next update frees the entries asked for least
-// recently (down to half): never one a recent frame asked for (the last
-// layout's working set stays, so a layout bigger than the cap still hits).
-// `Fonts.shape_limit` and `break_limit` start at these.
+// The shape cache holds at most this many entries and bytes (a long text
+// edited leaves one entry a keystroke, each many times its size), and the
+// break cache this many text bytes, before the next update frees the entries
+// asked for least recently (down to half): never one a recent frame asked
+// for (the last layout's working set stays, so a layout bigger than the cap
+// still hits). `Fonts.shape_limit` and `break_limit` start at these.
 @(private)
 SHAPE_CACHE_MAX :: 4096
+@(private)
+SHAPE_CACHE_BYTES :: 32 << 20
 @(private)
 BREAK_CACHE_BYTES :: 1 << 20
 
@@ -247,20 +252,16 @@ kbts_heap :: proc "c" (data: rawptr, op: ^kbts.allocator_op) {
 
 @(private)
 shaper_init :: proc(face: ^Font_Face) -> bool {
-	font, index, copied := shaper_font_data(face.data, face.start, face.index_in_file, face.heap^)
-	if copied do face.shaper_data = font
+	font, index, made := shaper_font_data(face.data, face.start, face.index_in_file, face.heap^)
 	face.shaper = kb_new(font, index, face.heap)
-	if face.shaper == nil do shaper_free(face)
+	if made do delete(font, face.heap^) // the shaper copied its tables
 	return face.shaper != nil
 }
 
-// Frees the face's shaper and the data it read.
 @(private)
 shaper_free :: proc(face: ^Font_Face) {
 	kb_free(face.shaper)
 	face.shaper = nil
-	delete(face.shaper_data, face.heap^)
-	face.shaper_data = nil
 }
 
 // The shaper of a face loaded lazily (bundled fonts): made at first shaping.
@@ -273,8 +274,20 @@ shaper_of :: proc(face: ^Font_Face) -> ^kbts.shape_context {
 	return face.shaper
 }
 
+// The bytes entry `s` holds, its text (one byte per edge but the last)
+// included.
+@(private)
+shaped_cost :: proc(s: ^Shaped) -> int {
+	n := len(s.glyphs) * size_of(Shaped_Glyph) + len(s.edges) * (size_of(f32) + 1) + len(s.rtl)
+	if raw_data(s.carets) != raw_data(s.edges) do n += len(s.carets) * size_of(f32)
+	for m in s.masks do n += len(m.glyphs) * size_of(Line_Mask)
+	return n
+}
+
 @(private)
 shaped_free :: proc(ui: ^UI, key: Shape_Key, s: Shaped) {
+	s := s
+	ui.fonts.shape_bytes -= shaped_cost(&s)
 	delete(key.text, ui.allocator)
 	delete(s.glyphs, ui.allocator)
 	for m in s.masks do delete(m.glyphs, ui.allocator)
@@ -312,12 +325,12 @@ shape_cache_trim :: proc(ui: ^UI) {
 		used: u64,
 		key:  Shape_Key,
 	}
-	if len(f.shaped) > f.shape_limit {
+	if many, heavy := len(f.shaped) > f.shape_limit, f.shape_bytes > SHAPE_CACHE_BYTES; many || heavy {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
 		for key, s in f.shaped do if cache_stale(ui, s.used) do append(&old, Stale{s.used, key})
 		sort_by(old[:], proc(a, b: Stale) -> bool {return a.used < b.used})
 		for e in old {
-			if len(f.shaped) <= f.shape_limit / 2 do break
+			if (!many || len(f.shaped) <= f.shape_limit / 2) && (!heavy || f.shape_bytes <= SHAPE_CACHE_BYTES / 2) do break
 			key, s := delete_key(&f.shaped, e.key)
 			shaped_free(ui, key, s)
 		}
@@ -570,6 +583,7 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 		used += 1
 		if used == len(s.faces) do break
 	}
+	ui.fonts.shape_bytes += shaped_cost(&s)
 	return map_insert(&ui.fonts.shaped, Shape_Key{face.index, clone(text, ui.allocator), opts}, s)
 }
 
@@ -631,10 +645,22 @@ Kb_Run :: struct {
 shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, features: []Feature, rtl: bool, glyphs: ^[dynamic]Shaped_Glyph, runs: ^[dynamic]Kb_Run) {
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
-	for _, off in sub do append(&starts, i32(base + off))
+	invalid := false
+	for cp, off in sub {
+		append(&starts, i32(base + off))
+		invalid ||= cp == utf8.RUNE_ERROR
+	}
+	text := sub
+	if invalid {
+		// Bytes that are no UTF-8 show as U+FFFD, each (kb_text_shape drops
+		// them, and takes some for characters: its indices would not be ours).
+		b := strings.builder_make(0, len(sub) + 64, context.temp_allocator)
+		for cp in sub do strings.write_rune(&b, cp)
+		text = strings.to_string(b)
+	}
 	k := run_face.em_scale / face.em_scale
 	ctx := shaper_of(run_face)
-	kb_shape(ctx, sub, features, rtl)
+	kb_shape(ctx, text, features, rtl)
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		from := len(glyphs)
@@ -682,34 +708,9 @@ kb_breaks :: proc(text: string) -> []kbts.break_type {
 	kb_break_begin(&state)
 	pos := 0
 	for pos < len(text) {
-		// kbts.DecodeUtf8 (which kb_text_shape shapes with): lax, an invalid
-		// sequence is the codepoint 0 and one byte.
-		cp, size, valid := rune(0), 1, false
-		first := text[pos]
-		follow := 0
-		switch first >> 4 {
-		case 0 ..= 7:  cp, valid = rune(first & 0x7F), true
-		case 0xC, 0xD: cp, follow, valid = rune(first & 0x1F), 1, true
-		case 0xE:      cp, follow, valid = rune(first & 0xF), 2, true
-		case 0xF:      cp, follow, valid = rune(first & 7), 3, true
-		}
-		if valid && len(text) - pos > follow {
-			for k in 1 ..= follow {
-				c := text[pos + k]
-				if c & 0xC0 != 0x80 {
-					valid = false
-					break
-				}
-				cp = cp << 6 | rune(c & 0x3F)
-			}
-		} else {
-			valid = false
-		}
-		if valid {
-			size = follow + 1
-		} else {
-			cp = 0
-		}
+		// As shape_segment reads it: a byte that is no UTF-8 is U+FFFD.
+		cp, size := rune(text[pos]), 1
+		if cp >= utf8.RUNE_SELF do cp, size = utf8.decode_rune_in_string(text[pos:])
 		pos += size
 		kb_break_add(&state, cp, size, pos >= len(text))
 		b: kbts.break_type

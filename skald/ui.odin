@@ -593,7 +593,10 @@ update_stages :: proc(ui: ^UI) {
 	} else {
 		restyled = false
 	}
-	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
+	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} {
+		generate_content(ui)
+		rich_caret_sync(ui)
+	}
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()
@@ -622,6 +625,7 @@ update_stages :: proc(ui: ^UI) {
 			if !container_sync(ui) do break
 			restyle_nodes(ui)
 			generate_content(ui)
+			rich_caret_sync(ui)
 			relayout(ui)
 			stage = .Layout
 		}
