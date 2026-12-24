@@ -672,7 +672,7 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	}
 	k := run_face.em_scale / face.em_scale
 	ctx := shaper_of(run_face)
-	kb_shape(ctx, text, features, rtl)
+	kb_shape(ctx, text, features, rtl, !rtl && latin_run(text))
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		from := len(glyphs)
@@ -694,6 +694,24 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 		}
 		append(runs, Kb_Run{from, len(glyphs)})
 	}
+}
+
+// Whether `text`, in a left-to-right paragraph, is one run of Latin to
+// kb_text_shape: an ASCII letter among printable ASCII, the Latin blocks up
+// to U+024F and general punctuation (dashes, quotes, bullets), all of whose
+// characters are Latin or join any script. The middle dot is not: other
+// scripts use it as theirs.
+@(private)
+latin_run :: proc(text: string) -> bool {
+	letter := false
+	for cp in text {
+		switch cp {
+		case 'a' ..= 'z', 'A' ..= 'Z':                                        letter = true
+		case ' ' ..= '~', 0xA0 ..= 0xB6, 0xB8 ..= 0x24F, 0x2010 ..= 0x2027:
+		case:                                                                 return false
+		}
+	}
+	return letter
 }
 
 // Whether grapheme `g` is a space word-spacing and justification widen
