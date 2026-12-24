@@ -174,7 +174,7 @@ fn coverage_at(r: vec4f, rad: mat3x2f, p: vec2f, m: mat2x2f) -> f32 {
 let half = r.zw * 0.5;
 let q = p - (r.xy + half);
 let sg = select(vec2f(1.0), vec2f(-1.0), q < vec2f(0.0));
-let dd = abs(q) - half;
+let dd = max(r.xy - p, p - (r.xy + r.zw));
 let t = transpose(m);
 let nn = vec2f(length(t[0]), length(t[1]));
 if (!(nn.x > 0.0 && nn.y > 0.0)) {

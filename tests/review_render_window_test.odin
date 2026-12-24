@@ -161,3 +161,21 @@ cpu_partial_frames_with_groups_and_filters :: proc(t: ^testing.T) {
 		testing.expectf(t, window_differs(ui) == 0, "%s: %d px differ from a whole frame", id, window_differs(ui))
 	}
 }
+
+// A large blur works on a smaller copy of its group, laid out from the box
+// of what the group draws: when that box changes, all of the blur is drawn
+// again, so a partial frame is still a whole one to the bit.
+@(test)
+cpu_partial_frames_with_large_blurs :: proc(t: ^testing.T) {
+	ui := cpu_window(t, PARTIAL_BLUR_CSS)
+	if ui == nil do return
+	defer close_window(ui)
+	partial_blur_mount(ui)
+	turns(ui)
+	for id in PARTIAL_BLUR_STEPS {
+		partial_blur_step(ui, id)
+		turns(ui)
+		testing.expectf(t, window_differs(ui) == 0, "%s: %d px differ from a whole frame", id, window_differs(ui))
+	}
+	testing.expect(t, ui.perf.partial > 0)
+}

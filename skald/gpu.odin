@@ -983,6 +983,9 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 		case Draw_Group:
 			flush(ops, out, &run)
 			append(&groups, Open_Group{group = d, content = push_surface(&surfaces, ops, &fr.regions), clip = clip, shaped = shaped})
+			// A blur on a smaller copy is laid out from the group's box: from
+			// the whole one when a partial frame draws less of it too.
+			if d.filters != nil && raster.filters_resample(d.filters) > 0 do groups[len(groups) - 1].bounds = info[i].box
 		case Draw_Mask:
 			flush(ops, out, &run)
 			top := &groups[len(groups) - 1]
