@@ -559,3 +559,25 @@ col { font-size: 10px; transition: all 1000ms linear }
 	testing.expect_value(t, a.order, -2)
 	testing.expect_value(t, sk.computed_records(ui, sk.find(ui, "a")).object_position[0], sk.Bg_Offset{5, {2.5, .Px}})
 }
+
+// During a delay `step-start` has not taken its step yet, nor has a reversed
+// animation held at its end: the first keyframe shows (CSS Easing's before
+// flag), where the second one did.
+@(test)
+review_steps_wait_for_their_start :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes grow { from { width: 10px } to { width: 90px } }
+#a { animation: grow 100ms step-start 200ms both }
+#b { animation: grow 100ms steps(2, jump-both) reverse forwards }
+`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.mount(ui, sk.col(id = "b"))
+	sk.update(ui)
+	width :: proc(ui: ^sk.UI, id: string) -> f32 {return style_of(ui, id).width.value}
+	testing.expect_value(t, width(ui, "a"), 10)
+	sk.step_clock(ui, 200)
+	sk.update(ui)
+	testing.expect_value(t, width(ui, "a"), 90)
+	testing.expect_value(t, width(ui, "b"), 10)
+}

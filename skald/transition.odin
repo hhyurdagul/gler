@@ -447,13 +447,17 @@ parse_timing :: proc(c: Component) -> (t: Timing, ok: bool, err: string) {
 
 // --- Running ---
 
-// Eased progress for linear progress `x` in 0..1.
+// Eased progress for linear progress `x` in 0..1. `before` (CSS Easing's
+// before flag): the time is short of `x` or going away from it, so a step
+// exactly there is not taken yet.
 @(private)
-ease :: proc(t: Timing, x: f32) -> f32 {
+ease :: proc(t: Timing, x: f32, before := false) -> f32 {
 	switch t.kind {
 	case .Steps:
 		n := t.steps
-		step := i32(math.floor(x * f32(n)))
+		at := x * f32(n)
+		step := i32(math.floor(at))
+		if before && f32(step) == at do step -= 1
 		if t.jump == .Start || t.jump == .Both do step += 1
 		jumps := n
 		switch t.jump {

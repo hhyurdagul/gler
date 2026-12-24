@@ -992,7 +992,10 @@ the `animation-*` properties, not inherited, comma-separated like
 | `animation-fill-mode` | `none` `forwards` `backwards` `both` | Whether the first keyframe holds during the delay, the last after the end |
 | `animation-play-state` | `running` `paused` | Paused time does not count |
 
-Keyframes without a 0% or 100% use the property's underlying value there;
+A `font-size` that transitions or animates does not move the `em` lengths of
+the node's other properties (they take the font size it computes to
+without); its children's follow it. Keyframes without a 0% or 100% use the
+property's underlying value there;
 the last keyframe at the same offset wins per property, and the last
 `@keyframes` with a name wins; when the last one with a name goes (its
 sheet is removed or reloaded without it), the animations naming it end, and
