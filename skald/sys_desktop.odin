@@ -118,3 +118,21 @@ sys_peak_memory_kib :: proc() -> int {
 	}
 	return 0
 }
+
+// What is in directory `dir`, in the temp allocator; nothing when it cannot
+// be read. (os.read_all_directory_by_path gives nothing at all when one
+// file goes while it reads: another app that ends, a font uninstalled.)
+@(private)
+list_dir :: proc(dir: string) -> []os.File_Info {
+	f, err := os.open(dir)
+	if err != nil do return nil
+	defer os.close(f)
+	it := os.read_directory_iterator_create(f)
+	defer os.read_directory_iterator_destroy(&it)
+	out := make([dynamic]os.File_Info, context.temp_allocator)
+	for info in os.read_directory_iterator(&it) {
+		if info.name == "" do continue // it went
+		if kept, clone_err := os.file_info_clone(info, context.temp_allocator); clone_err == nil do append(&out, kept)
+	}
+	return out[:]
+}

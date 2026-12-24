@@ -44,8 +44,7 @@ find_instances :: proc(only_pid := 0) -> (instances: []Instance, err: string) {
 // sockets of this user are looked at; anything else is left alone.
 scan_instances :: proc(dir, program: string, only_pid: int, probe_ms: int) -> []Instance {
 	prefix := strings.concatenate({program, "-"}, context.temp_allocator)
-	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-	if err != nil do return nil
+	entries := list_dir(dir)
 	out := make([dynamic]Instance, context.temp_allocator)
 	for e in entries {
 		if !strings.has_prefix(e.name, prefix) || !strings.has_suffix(e.name, ".sock") do continue

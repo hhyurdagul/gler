@@ -115,8 +115,7 @@ strip_xml_comments :: proc(text: string) -> string {
 read_fontconfig :: proc(path: string, env: Fontconfig_Env, dirs: ^[dynamic]string, depth: int) {
 	if depth > 8 do return
 	if info, err := os.stat(path, context.temp_allocator); err == nil && info.type == .Directory {
-		entries, _ := os.read_all_directory_by_path(path, context.temp_allocator)
-		for e in entries do if strings.has_suffix(e.name, ".conf") do read_fontconfig(e.fullpath, env, dirs, depth + 1)
+		for e in list_dir(path) do if strings.has_suffix(e.name, ".conf") do read_fontconfig(e.fullpath, env, dirs, depth + 1)
 		return
 	}
 	data, err := os.read_entire_file(path, context.temp_allocator)
@@ -167,9 +166,7 @@ walk_font_dir :: proc(dir: string, out: ^[dynamic]string, seen: ^map[string]bool
 	key := fmt.tprintf("%x:%x", info.device, info.inode) if info.inode != 0 else dir
 	if key in seen do return
 	seen[key] = true
-	entries, err := os.read_all_directory_by_path(dir, context.temp_allocator)
-	if err != nil do return
-	for e in entries {
+	for e in list_dir(dir) {
 		#partial switch e.type {
 		case .Directory:
 			walk_font_dir(e.fullpath, out, seen, allocator, depth + 1)

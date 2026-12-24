@@ -1,8 +1,10 @@
 package skald_tests
 
+import "base:intrinsics"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:thread"
 import "core:unicode/utf8"
 import "core:testing"
 import sk "../skald"
@@ -265,6 +267,35 @@ instance_discovery_probes_only_what_it_must :: proc(t: ^testing.T) {
 	data, _ := os.read_entire_file(file_path, context.temp_allocator)
 	testing.expect_value(t, string(data), "not a socket")
 	testing.expect(t, os.exists(other_path))
+}
+
+// Files that come and go in the socket directory (another app that ends)
+// must not hide the apps that run.
+@(test)
+running_apps_are_found_while_other_files_go :: proc(t: ^testing.T) {
+	Churn :: struct {
+		dir:  string,
+		done: bool,
+	}
+	churn :: proc(c: ^Churn) {
+		for !intrinsics.atomic_load(&c.done) {
+			for i in 0 ..< 60 do _ = os.write_entire_file(fmt.tprintf("%s/x%d", c.dir, i), "")
+			for i in 0 ..< 60 do _ = os.remove(fmt.tprintf("%s/x%d", c.dir, i))
+			free_all(context.temp_allocator)
+		}
+	}
+	dir := socket_test_dir("ctl6c")
+	defer os.remove_all(dir)
+	srv := bind_socket(fmt.tprintf("%s/app-31.sock", dir), 128)
+	defer sk.socket_close(srv)
+	c := Churn{dir = dir}
+	th := thread.create_and_start_with_poly_data(&c, churn)
+	missed := 0
+	for _ in 0 ..< 400 do if len(sk.scan_instances(dir, "app", 0, 1)) != 1 do missed += 1
+	intrinsics.atomic_store(&c.done, true)
+	thread.join(th)
+	thread.destroy(th)
+	testing.expect_value(t, missed, 0)
 }
 
 @(test)
