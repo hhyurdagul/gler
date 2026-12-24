@@ -905,6 +905,13 @@ been run.
 - **Window**: opens by default (SDL3: Wayland and X11 on Linux; macOS and
   Windows through the same code, see "Platforms"). No window
   with `Config.no_window`, `Config.headless` or commands (`run`).
+  On Windows an app is a console program, so that `run`, `ctl` and
+  `--headless` print to the terminal that waits for them; opening its window
+  it lets go of a console that Windows opened for it alone (a double click;
+  `sys_console_let_go`), and what it prints then goes nowhere. One started
+  from a terminal keeps it. That console shows for a moment: with
+  the manifest of `tools/windows.rc` in the program (`-resource:`, as
+  `make release` builds), Windows 11 24H2 and later open none.
   `Config.min_size` is the smallest the user (or the `size` command) can
   make it, and the opening size grows to it; `fixed_size` stops the user
   resizing it (no resize edges, no maximize, no maximize button on

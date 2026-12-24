@@ -60,6 +60,7 @@ Platform_Window :: struct {
 @(private)
 window_open :: proc(ui: ^UI) -> string {
 	w := &ui.window
+	when ODIN_OS == .Windows do sys_console_let_go()
 	// SDL picks X11 (Xwayland) over Wayland when the compositor lacks
 	// wp_fifo_v1, to protect GL/Vulkan FIFO frame pacing; our wgpu surface
 	// presents in Mailbox mode, so native Wayland is the better choice. A

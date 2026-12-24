@@ -57,7 +57,10 @@ test_app_starts :: proc "contextless" () {
 	print_crashes()
 	_ = os.set_env("SDL_VIDEO_DRIVER", "windows")
 	switch mode {
-	case "uia": uia_app()
+	case "uia":        uia_app()
+	case "window":     console_app(true)
+	case "windowless": console_app(false)
+	case "shell":      console_shell()
 	}
 	os.exit(0)
 }

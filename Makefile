@@ -31,7 +31,7 @@ SDL_DLL := SDL3.dll
 $(BUILD)/SDL3.dll $(BUILD)/release/SDL3.dll:
 	@mkdir -p $(@D)
 	cp "$(ODIN_ROOT)vendor/sdl3/SDL3.dll" $@
-RELEASE_LINK := -extra-linker-flags:"/OPT:REF /OPT:ICF"
+RELEASE_LINK := -extra-linker-flags:"/OPT:REF /OPT:ICF" -resource:tools/windows.rc
 else ifeq ($(shell uname -s),Darwin)
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)-dead_strip -Wl$(comma)-S -Wl$(comma)-x $(RPATH_LD)"
 else
