@@ -8,8 +8,8 @@ runs in a window on Linux and in a browser (WebGPU, or the CPU without it). Ever
 can also be driven from the command line (`click #inc`, `tree`, `screenshot`),
 so an agent or a script can use it without extra tools.
 
-Status: before v1. Linux, Windows and the web are built and tested in CI; macOS is
-being brought up. See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
+Status: before v1. Linux, macOS, Windows and the web are built and tested in CI.
+See "Platforms" in [docs/DESIGN.md](docs/DESIGN.md).
 
 Skald is licensed under the [Apache License 2.0](LICENSE). Third-party code
 and fonts keep their own licenses, listed in [THIRD_PARTY.md](THIRD_PARTY.md).
