@@ -67,6 +67,6 @@ window_button :: proc(ui: ^UI, b: Window_Button) {
 	case .Minimize:
 		window_minimize(ui)
 	case .Maximize:
-		set_maximized(ui, !ui.window.maximized)
+		set_window_maximized(ui, !ui.window.maximized)
 	}
 }

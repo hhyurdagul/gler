@@ -53,11 +53,11 @@ pasting_an_image_is_an_event :: proc(t: ^testing.T) {
 	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
 	ev := last(ui)
 	root := ev.node
-	testing.expect(t, ev.kind == .Paste && sk.node_kind(ui, root) == .Root)
+	testing.expect(t, ev.kind == .Paste_Image && sk.node_kind(ui, root) == .Root)
 	sk.focus(ui, field)
 	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
 	ev = last(ui)
-	testing.expect(t, ev.kind == .Paste && ev.node == field)
+	testing.expect(t, ev.kind == .Paste_Image && ev.node == field)
 	testing.expect_value(t, sk.get_text(ui, field), "abc")
 	// Text is pasted as ever.
 	sk.set_clipboard(ui, "d")
@@ -72,7 +72,7 @@ clipboard_image_command :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect_value(t, sk.add_rgba_image(ui, "pic", 3, 2, CLIP_PIXELS[:]), "")
 	pasted := 0
-	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Paste do pasted += 1
+	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Paste_Image do pasted += 1
 	testing.expect_value(t, pasted, 1)
 	testing.expect_value(t, sk.run_failure(ui), "clip.txt:3: clipboard image /nowhere.png: /nowhere.png: no such image")
 }

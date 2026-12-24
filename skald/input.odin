@@ -17,7 +17,7 @@ Event_Kind :: enum u8 {
 	Context_Menu, // the right button pressed on `node`, or the Menu key or Shift+F10 (`node`: the focused node, else the root); `pos`: where to show a menu, `mods`
 	Aux_Click,    // the middle, back or forward `button` pressed and released on `node`; `pos`, `mods`
 	Drop,   // files or text dropped on `node` at `pos`: `files`, `text`
-	Paste,  // the user pasted (Primary+V) an image, and no text: `clipboard_image` has it; `node` is the focused node or the root. (Pasted text goes into the focused field)
+	Paste_Image, // the user pasted (Primary+V) an image, and no text: `clipboard_image` has it; `node` is the focused node or the root. (Pasted text goes into the focused field; with none it is a Key event)
 	Transition_End, // a CSS transition of `node` ran to its end (`prop`): raised once per property when the end value shows, not for one that was cancelled (the value changed again, an animation took the property, `display: none`, the node was removed) or for a pseudo-element's
 	Animation_Iteration, // a CSS animation of `node` (`text`: its @keyframes name) began another iteration after the first, `index` (1 for the second); one event per update, with the latest, when several passed at once
 	Animation_End, // a CSS animation of `node` (`text`: its @keyframes name) ran through its last iteration: not for an endless one, a paused one, one that was removed or hidden (`display: none`), and not again while it stays ended
@@ -37,13 +37,16 @@ Event_Kind :: enum u8 {
 }
 
 // Where an Action event comes from, besides a node's own click or key and a
-// timer (`Event.timer`).
+// timer (`Event.timer`); why a Close_Request does (.None: the window's own
+// close button).
 Event_Source :: enum u8 {
 	None,
 	Post,    // a thread's `post`
 	Widget,  // a widget's `raise`
 	Command, // a command the app added (add_command); `command_args` has its arguments
 	Files,   // a file dialog's answer (pick_files): `files`, `text`
+	Quit,    // a Close_Request because the app is to end: the system asks it to (its Quit, a shutdown), or its main window closes
+	Opener,  // a Close_Request because the window that opened this one, to which it is attached, closes
 }
 
 // The mouse buttons. Back and forward are the side buttons (X1, X2).
@@ -94,7 +97,7 @@ Event :: struct {
 	index:  int,    // Fill events: the row's index; Animation_Iteration: the iteration begun; Pointer_Down: the clicks in a row
 	timer:  Timer,  // Action events from a timer: which one (`every`/`after` return it); 0 otherwise
 	button: Mouse_Button, // Aux_Click (Context_Menu: Right)
-	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's, a file dialog's answer
+	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's, a file dialog's answer; Close_Request: why
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
 	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
 	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
@@ -216,8 +219,9 @@ pointer_move :: proc(ui: ^UI, pos: [2]f32) {
 // clickable box (or anything inside one) or input focuses it; pressing
 // anything else removes focus. Pressing a selectable text node starts a text
 // selection, which a drag takes on into the texts around it; pressing anywhere
-// else drops it. With Shift a press in the field that holds the selection, or in
-// any text, extends it.
+// else drops it, but on a control that is no field (a button, a menu's item:
+// `selected_text` is theirs to copy or quote). With Shift a press in the field
+// that holds the selection, or in any text, extends it.
 //
 // The right button focuses as the left one does (a field takes the caret
 // there unless the press is on its selection) and raises a Context_Menu
@@ -285,7 +289,10 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	// With Shift a press on text takes the selection there, whichever it began in.
 	from := live(ui, ui.selected)
 	extend_text := extend && from != 0 && owner != 0 && selection_takes(ui, owner) && clickable_box_of(ui, target) == 0 && selection_scope(ui, owner) == selection_scope(ui, from)
-	if !extend_text && (owner != from || ui.spread.to != {}) do clear_text_selection(ui)
+	// A press on a control that acts (a button, a menu's item) leaves the
+	// selection for it to work on (selected_text: "Copy", "Quote").
+	acts := target != 0 && focusable(ui, target) && !is_editor(ui, target)
+	if !extend_text && !acts && (owner != from || ui.spread.to != {}) do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):
 		extend &&= target == live(ui, ui.focused)
@@ -519,7 +526,7 @@ key_down :: proc(ui: ^UI, key: Key, mods: Mods = {}) {
 	if shown && key == .Escape && mods == {} do return // Escape hid it: nothing else (WCAG 1.4.13)
 	f := live(ui, ui.focused)
 	if key == .V && mods == {PRIMARY_MOD} && pastes_image(ui) {
-		append(&ui.events, Event{kind = .Paste, node = handle(ui, f if f != 0 else ui.root), mods = mods})
+		append(&ui.events, Event{kind = .Paste_Image, node = handle(ui, f if f != 0 else ui.root), mods = mods})
 		return
 	}
 	if f != 0 && focused_input(ui) == f && edit_key(ui, f, key, mods) {

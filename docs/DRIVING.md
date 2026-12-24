@@ -312,7 +312,9 @@ A command goes to the app's main window, or to the one it names first:
 main one, `w2`, `w3`, ... for windows it gave none), and `windows` lists them. A
 reply says which windows a command opened and closed:
 `"windows":["+settings"]`. What belongs to the app is the same from any window:
-`clock`, `clipboard`, `record`, `quit`. A recording names each window that is
+`clock`, `clipboard`, `record`, `quit`. The app's own commands work in every
+window too: the event a command raises is the window's it was given to. A
+recording names each window that is
 not the main one, and a `wait` for a window that closes meanwhile fails.
 
 ## Commands
@@ -332,7 +334,7 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `files PATH...` \| `files --cancel` | `frame`, `result`, `diff` | Answers that dialog as its user would: the paths picked (made absolute; one, unless it takes many; files to open must exist), or none. No system dialog shows without a window, nor when a command made the app ask (its reply's `events` say so): this is how such a dialog is answered. Result `picked` or `cancelled` |
 | `clipboard` | `clipboard` (`image`) | The clipboard's text (the system's with a window, the in-memory one without); with an image on it, `image` is its size, `[W, H]` |
 | `clipboard set TEXT` | `clipboard` | Puts TEXT on the clipboard, as copying elsewhere would (then `key primary+v` pastes it) |
-| `clipboard image PATH` | `clipboard`, `image` | Puts the image file at PATH, or the app's image or canvas of that name, on the clipboard: `key primary+v` then raises a Paste event |
+| `clipboard image PATH` | `clipboard`, `image` | Puts the image file at PATH, or the app's image or canvas of that name, on the clipboard: `key primary+v` then raises a Paste_Image event |
 | `hover SEL` | `frame`, `result`, `diff` | Move the pointer to the center of SEL's visible part (through any CSS transform), scrolling it into view first as `click` does; result `moved`, or `hidden` (nothing moved) when it has no visible box |
 | `move X Y` | `frame`, `result`, `diff` | Move the pointer |
 | `down [X Y]`, `up [X Y]` | `frame`, `result`, `diff` | Press / release the button (moving first) |
@@ -358,8 +360,8 @@ not the main one, and a `wait` for a window that closes meanwhile fails.
 | `css NAME` | `frame` | Removes stylesheet NAME |
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `sk.MAX_WINDOW_SIDE`) |
-| `window close` | `frame`, `result`, `diff` | Asks the app to close the window, as its close button and the system do (a Close_Request event). Result `closing` (the app ends, as after `quit`), or `refused` when the app keeps it open (`refuse_close`), with what it shows instead in `diff` |
-| `window hide` \| `window show` \| `window fullscreen [on\|off]` \| `window maximized [on\|off]` | `frame`, `result`, `diff` | What the app or its user can do with the window (`hide_window`, `set_fullscreen`, ...). Without a window it takes effect at once: the state, `@media (display-mode: fullscreen)`, not the size |
+| `window close` | `frame`, `result`, `diff` | Asks the app to close the window, as its close button and the system do (a Close_Request event). Result `closing` (the app ends, as after `quit`), or `refused` when the app keeps it open (`refuse_close`, by this window or by one that would close with it), with what it shows instead in `diff` |
+| `window hide` \| `window show` \| `window fullscreen [on\|off]` \| `window maximized [on\|off]` | `frame`, `result`, `diff` | What the app or its user can do with the window (`hide_window`, `set_window_fullscreen`, ...). Without a window it takes effect at once: the state, `@media (display-mode: fullscreen)`, not the size |
 | `windows` | `windows` | The app's open windows, the main one first: `name`, `title`, `size`, `fullscreen`, `maximized`, `hidden` |
 | `window focus` \| `window blur` | `frame`, `result`, `diff` | Tells the app that the window took the keyboard's focus, or lost it (Window_Focus, Window_Blur), as going to another window and back does |
 | `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
@@ -804,6 +806,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
 | Wheel | `wheel X Y DX DY` (steps at one point in one direction summed: they scroll as their sum does; a step back starts a new line) |
 | Window resize | `size W H` |
+| Closing a window that is not the main one | `@NAME window close` |
 
 A recording is made in the app's space, as `APP run` (which has no title
 bar) replays it: in a window with Skald's title bar, points move up by the

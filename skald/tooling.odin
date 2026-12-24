@@ -428,6 +428,12 @@ shorten_reply :: proc(reply: string, max_bytes: int) -> string {
 	return strings.concatenate({reply[:n], "…"}, context.temp_allocator)
 }
 
+@(private = "file")
+is_file :: proc(path: string) -> bool {
+	_, _, ok := sys_stat(path)
+	return ok
+}
+
 // Joins shell arguments into one command line, quoting arguments with spaces
 // (`quote_arg`). tree, dump, explain and matches take the rest of the line as
 // one text (a selector, a media query), unquoted. A command is one line: a
@@ -439,13 +445,19 @@ command_line :: proc(words: []string) -> string {
 		strings.write_string(b, arg if plain else quote_arg(arg))
 	}
 	b := strings.builder_make(context.temp_allocator)
+	words := words
+	if len(words) > 1 && strings.has_prefix(words[0], "@") { // the window it is for
+		strings.write_string(&b, words[0])
+		strings.write_byte(&b, ' ')
+		words = words[1:]
+	}
 	write_word(&b, words[0])
 	raw_rest := words[0] == "tree" || words[0] == "dump" || words[0] == "explain" || words[0] == "matches"
 	for w, k in words[1:] {
 		strings.write_byte(&b, ' ')
 		arg := w
 		// ctl may run in another directory than the app: send file paths absolute.
-		if (words[0] == "css" && k == 1) || (words[0] == "record" && k == 0 && w != "stop") || (words[0] == "files" && w != "--cancel") do arg = absolute(w)
+		if (words[0] == "css" && k == 1) || (words[0] == "clipboard" && k == 1 && words[1] == "image" && is_file(w)) || (words[0] == "record" && k == 0 && w != "stop") || (words[0] == "files" && w != "--cancel") do arg = absolute(w)
 		if raw_rest {
 			for ch in transmute([]u8)arg do strings.write_byte(&b, ' ' if ch == '\n' || ch == '\r' else ch)
 		} else {

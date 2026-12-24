@@ -55,6 +55,7 @@ Platform_Window :: struct {
 	drop_at:       [2]f32, // ...where they were dropped
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
 	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
+	asked_fullscreen, asked_maximized: Asked_State,
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)
 }
 
@@ -173,6 +174,14 @@ window_make :: proc(ui: ^UI) -> string {
 	w.open = true
 	w.os.normal[0] = {size = ui.size, position = {i32(place.position.x), i32(place.position.y)}}
 	if place.positioned && position_on_screen(place.position) do _ = SDL.SetWindowPosition(w.os.handle, i32(place.position.x), i32(place.position.y))
+	// Where SDL's coordinates are pixels (window_sync_size), the size asked for
+	// is that many times the scale of the display the window is on.
+	if driver := SDL.GetCurrentVideoDriver(); driver == "x11" || driver == "windows" {
+		if scale := SDL.GetWindowDisplayScale(w.os.handle); scale > 0 && scale != 1 {
+			_ = SDL.SetWindowSize(w.os.handle, i32(math.round(ui.size.x * scale)), i32(math.round(ui.size.y * scale)))
+			_ = SDL.SyncWindow(w.os.handle)
+		}
+	}
 	if place.fullscreen do _ = SDL.SetWindowFullscreen(w.os.handle, true)
 	window_min_size(ui, 1) // before it shows (Wayland); window_sync_size sets it again where coordinates are pixels
 	// Borderless: our bar moves the window, our edges resize it.
@@ -668,7 +677,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	}
 	#partial switch e.type {
 	case .QUIT, .WINDOW_CLOSE_REQUESTED: // QUIT: the menu's Quit on macOS, SIGINT, SIGTERM
-		close_request(ui)
+		close_request(ui, .Quit if e.type == .QUIT else .None)
 		if e.type == .QUIT do w.os.gone = window_server_gone(ui)
 	case .FINGER_DOWN:
 		// One finger of a touch screen scrolls or taps (touch_down).
@@ -1010,13 +1019,42 @@ window_minimize :: proc(ui: ^UI) {
 
 @(private)
 window_set_maximized :: proc(ui: ^UI, on: bool) {
+	window_asks(&ui.window.os.asked_maximized, ui.window.maximized, on)
+	window_ask_maximized(ui, on)
+}
+
+@(private = "file")
+window_ask_maximized :: proc(ui: ^UI, on: bool) {
 	if on do SDL.MaximizeWindow(ui.window.os.handle)
 	else do SDL.RestoreWindow(ui.window.os.handle)
 }
 
 @(private)
 window_set_fullscreen :: proc(ui: ^UI, on: bool) {
+	window_asks(&ui.window.os.asked_fullscreen, ui.window.fullscreen, on)
 	_ = SDL.SetWindowFullscreen(ui.window.os.handle, on)
+}
+
+// A state the window was last asked for (fullscreen, maximized), with `at` set
+// when the system had not answered the call before it, which asked for the
+// opposite: on Wayland SDL then drops this one, so it is repeated as the
+// answers come in (window_state_told).
+Asked_State :: struct {
+	on: bool,
+	at: time.Tick,
+}
+
+@(private = "file")
+window_asks :: proc(a: ^Asked_State, now, on: bool) {
+	a.at = time.tick_now() if a.on != now && a.on != on else {}
+	a.on = on
+}
+
+// The system told the state is `now`: whether to ask for `a.on` again. Not
+// later than a second after the call: then the user did it.
+@(private = "file")
+window_state_told :: proc(a: ^Asked_State, now: bool) -> (again: bool) {
+	return a.at != {} && a.on != now && time.tick_since(a.at) < time.Second
 }
 
 @(private)
@@ -1065,6 +1103,8 @@ window_sync_state :: proc(ui: ^UI) {
 		if now.size != n[0].size || now.position != n[0].position do n[0], n[1] = now, n[0]
 	}
 	window_state_changed(ui, .FULLSCREEN in flags, .MAXIMIZED in flags)
+	if window_state_told(&w.os.asked_fullscreen, w.fullscreen) do _ = SDL.SetWindowFullscreen(w.os.handle, w.os.asked_fullscreen.on)
+	if window_state_told(&w.os.asked_maximized, w.maximized) do window_ask_maximized(ui, w.os.asked_maximized.on)
 }
 
 // Whether a window whose top left corner is at `p` could be reached: its

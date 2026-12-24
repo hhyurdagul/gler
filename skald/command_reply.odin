@@ -138,7 +138,11 @@ event_text :: proc(ui: ^UI, ev: Event) -> string {
 		case .Widget:  strings.write_string(&b, " (raised by the widget)")
 		case .Command: strings.write_string(&b, " (command)")
 		case .Files:   fmt.sbprintf(&b, " (%d files)", len(ev.files))
+		case .Quit, .Opener:
 		}
+	case .Close_Request:
+		if ev.source == .Quit do strings.write_string(&b, " (the app is to end)")
+		if ev.source == .Opener do strings.write_string(&b, " (its opener closes)")
 	case .Change, .Submit: if ev.action.data != 0 do fmt.sbprintf(&b, " data=%d", ev.action.data)
 	case .Key:            fmt.sbprintf(&b, " %s", key_string(ev.key, ev.mods))
 	case .Fill:           fmt.sbprintf(&b, " %d", ev.index)
@@ -228,7 +232,7 @@ finish_closed :: proc(ui: ^UI) {
 @(private)
 window_names :: proc(ui: ^UI, allocator: mem.Allocator) -> []string {
 	names := make([dynamic]string, 0, len(ui.main.windows), allocator)
-	for w in ui.main.windows do if !w.quit || w == ui.main do append(&names, clone(w.config.name, allocator))
+	for w in ui.main.windows do if !window_going(w) do append(&names, clone(w.config.name, allocator))
 	return names[:]
 }
 

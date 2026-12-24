@@ -328,7 +328,7 @@ canvas_text_is_text :: proc(t: ^testing.T) {
 	c, err := sk.add_canvas(ui, "c", 200, 60)
 	testing.expect_value(t, err, "")
 	sk.canvas_clear(c, {255, 255, 255, 255})
-	box := sk.canvas_text_size(ui, "Wave Ağ 12%", 18, 600, true, "Nope, Inter")
+	box := sk.canvas_text_size(sk.Canvas{ui = ui}, "Wave Ağ 12%", 18, 600, true, "Nope, Inter")
 	testing.expect(t, abs(box.x - r.w) < 1 && box.x > 80, "as wide as the node")
 	top := r.y + math.floor((r.h - box.y) / 2) // its half-leading
 	same :: proc(c: sk.Canvas, want: raster.Canvas) -> bool {

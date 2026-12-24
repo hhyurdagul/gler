@@ -155,7 +155,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 	ui.main.in_command = true
 	defer ui.main.in_command = false
 	defer if ui.main.recording != nil && (deferred || reply.error == "") {
-		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1) || app_command(ui, words[0]) != nil) {
+		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1) || app_command_for(ui, words[0]) != nil) {
 			record_line(ui, strings.trim_space(line))
 			if words[0] == "size" do ui.recorded_size = ui.size // not again when the window reports it
 		}
@@ -936,10 +936,10 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		switch what {
 		case "fullscreen":
 			begin_pending(ui, origin, "done")
-			set_fullscreen(ui, on)
+			set_window_fullscreen(ui, on)
 		case "maximized":
 			begin_pending(ui, origin, "done")
-			set_maximized(ui, on)
+			set_window_maximized(ui, on)
 		case "hide", "show":
 			begin_pending(ui, origin, "done")
 			set_window_hidden(ui, what == "hide")
@@ -959,7 +959,7 @@ execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, defe
 		ui.main.quit = true
 
 	case:
-		c := app_command(ui, cmd)
+		c := app_command_for(ui, cmd)
 		if c == nil do return failed("%s", unknown_command(ui, cmd)), false
 		p := begin_pending(ui, origin, "done")
 		p.app = true

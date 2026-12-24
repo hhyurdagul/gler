@@ -54,6 +54,15 @@ close_window :: proc(ui: ^sk.UI) {
 	sync.mutex_unlock(&one_window)
 }
 
+// The same for tests in other files.
+review_render_try_window :: proc(t: ^testing.T) -> ^sk.UI {
+	return cpu_window(t, "")
+}
+
+review_render_done :: proc(ui: ^sk.UI) {
+	close_window(ui)
+}
+
 // Turns of the app's loop, each with a post waiting, until the window's
 // events are handled.
 @(private = "file")

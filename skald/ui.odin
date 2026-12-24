@@ -53,6 +53,7 @@ Config :: struct {
 	titlebar:      Titlebar, // window decorations; zero = Skald draws the title bar
 	canvas:        string, // web: id of the <canvas> the UI draws on; "" = "skald"
 	name:          string, // what find_window and commands (`@name click #ok`) call the window; "" = "main" for the app's first, "w2", "w3", ... for others (open_window)
+	data:          rawptr, // yours: what the window is about (`window_data`)
 	attached:      bool,   // open_window: the window belongs to the one that opened it (settings, tools): it stays above it and closes with it
 	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
 	no_control:    bool,   // no control socket (see SKALD_CONTROL)
@@ -308,7 +309,8 @@ Loop_State :: struct {
 	file_request: File_Request,  // the file dialog the app waits for (file_dialog.odin)
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
-	closing:     bool, // a Close_Request event is on its way to the app, or being handled, and not refused (close_settle)
+	closing:     ^UI,  // a Close_Request event is on its way to the app, or being handled, and not refused: for the closing of this window (itself, its opener, the main one; close_settle)
+	close_asked: bool, // ...of this one: those that close with it were asked too
 	early_batches: int,      // how many `wait`s in a row returned events `update` raised, before servicing the loop
 	serviced:    time.Tick, // when the loop was serviced last (next_events)
 }
@@ -405,7 +407,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 	ui.main, ui.opener = ui, opener
 	if opener != nil {
 		ui.main = opener.main
-		ui.gen_base = (ui.main.windows_made - 1) % 255 + 1 << 24 // (window_config counted it)
+		ui.gen_base = ((ui.main.windows_made - 1) % 255 + 1) << 24 // (window_config counted it)
 	} else {
 		ui.windows_made = 1
 	}
@@ -466,7 +468,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 	append(&ui.exts, Node_Ext{}) // the zero one, for nodes without
 	ui.ext_free = make([dynamic]u32)
 	ui.root = alloc_node(ui, .Root)
-	if opener == nil do ui.windows = make([dynamic]^UI)
+	if opener == nil do ui.windows = make([dynamic]^UI, 0, MAX_WINDOWS) // (never moved: `windows`)
 	append(&ui.main.windows, ui)
 
 	mark := time.tick_now()
@@ -483,7 +485,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 		mark = time.tick_now()
 		if err := window_open(ui); err != "" {
 			err = fmt.tprintf("cannot open a window: %s", err)
-			destroy(ui)
+			free_ui(ui)
 			return nil, err, 1
 		}
 		ui.perf.startup.window = time.tick_since(mark)
@@ -503,7 +505,7 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 					// `--control PATH` / `--headless` asked for a socket it cannot have
 					// (control_open said why).
 					err := fmt.tprintf("cannot open the control socket %s", ui.config.control)
-					destroy(ui)
+					free_ui(ui)
 					return nil, err, 1
 				}
 			}
@@ -533,10 +535,18 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 // main one (`create`) takes every other window with it. Under
 // `APP run FILE` (Skald's command line, not `ignore_args`) it then ends the
 // process with status 1 when a command failed: that mode's result, as `ctl`
-// and `--help` end in `create`. Nothing else exits.
+// and `--help` end in `create`. Nothing else exits. Another window only closes
+// (`close_window`), as its events may be in the app's hands.
 destroy :: proc(ui: ^UI) {
+	if ui.main != ui do close_window(ui)
+	else do free_ui(ui)
+}
+
+@(private)
+free_ui :: proc(ui: ^UI) {
 	windows_drop(ui)
 	widgets_destroy(ui) // with the caller's allocator, as `remove` does
+	if ui.main != ui do posts_drop(ui) // (the widgets' threads have ended: nothing posts to it any more)
 	context.allocator = ui.allocator
 	watcher_stop(ui) // it wakes the window (window_wake): gone before it is
 	when SKALD_TOOLING do if ui.main == ui do stop_recording(ui)

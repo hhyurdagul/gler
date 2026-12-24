@@ -34,7 +34,8 @@ COMMAND_NAMES := [?]string {
 
 // Adds the command `name` (one word, not a built-in's), which `help` lists
 // as `name help`. Running it reports `msg` as an Action event with `data`,
-// about `owner` (a widget's own command, gone with it) or no node.
+// about `owner` (a widget's own command, gone with it) or no node. One the main
+// window has works in every window (`@NAME ...`): the event is that window's.
 add_command :: proc(ui: ^UI, name, help: string, msg: $T, data := 0, owner := Node{}, loc := #caller_location) where intrinsics.type_is_enum(T) {
 	when SKALD_TOOLING do add_app_command(ui, App_Command{name, help, make_action(msg, data), owner}, loc)
 }
@@ -87,6 +88,15 @@ free_app_command :: proc(ui: ^UI, c: App_Command) {
 app_command :: proc(ui: ^UI, name: string) -> ^App_Command {
 	for &c in ui.commands do if c.name == name && (c.owner == {} || valid(ui, c.owner)) do return &c
 	return nil
+}
+
+// The command `name` for the window `ui`: its own, else the main window's,
+// which is the app's.
+@(private)
+app_command_for :: proc(ui: ^UI, name: string) -> ^App_Command {
+	if c := app_command(ui, name); c != nil do return c
+	c := app_command(ui.main, name)
+	return c if c != nil && c.owner == {} else nil
 }
 
 @(private)

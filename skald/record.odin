@@ -90,10 +90,8 @@ start_recording :: proc(ui: ^UI, path: string) -> string {
 		r.typed = strings.builder_make(ui.allocator)
 		r.keys = strings.builder_make(ui.allocator)
 		ui.main.recording = r
-		for w in ui.main.windows {
-			w.recorded_size = {}
-			record_size(w)
-		}
+		for w in ui.main.windows do w.recorded_size = {}
+		record_size(ui.main)
 		return ""
 	}
 }
@@ -141,6 +139,7 @@ record_switch :: proc(ui: ^UI) {
 	record_flush(ui)
 	r.ui = ui
 	r.pressing = false
+	if ui.recorded_size == {} do record_size(ui) // open since before the recording: a replay may not have it unless it is used
 }
 
 // Writes one line in one write, behind its window's name when that is not
@@ -266,6 +265,13 @@ record_size :: proc(ui: ^UI) {
 		ui.recorded_size = ui.size
 		record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y - record_top(ui))))
 	}
+}
+
+// The user asks to close a further window (its close button is not recorded,
+// nor the system's). Closing the main one ends the app, and the recording.
+@(private)
+record_close :: proc(ui: ^UI) {
+	when SKALD_TOOLING do if ui != ui.main && live_recording(ui) != nil do record_line(ui, "window close")
 }
 
 @(private)

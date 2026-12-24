@@ -220,7 +220,7 @@ double_click_drags_by_words :: proc(t: ^testing.T) {
 		text := sk.get_text(ui, n)
 		k := strings.index(text, word)
 		r := sk.rect(ui, n)
-		x := sk.canvas_text_size(ui, text[:k]).x + sk.canvas_text_size(ui, word).x / 2 + (9 if id == "f" else 0)
+		x := sk.canvas_text_size(sk.Canvas{ui = ui}, text[:k]).x + sk.canvas_text_size(sk.Canvas{ui = ui}, word).x / 2 + (9 if id == "f" else 0)
 		return {r.x + x, r.y + r.h / 2}
 	}
 	go :: proc(ui: ^sk.UI, from, to: [2]f32, clicks: int) -> string {

@@ -17,9 +17,9 @@ canvas_text_in_the_windows_font :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect_value(t, sk.add_font(ui, "Heavy", #load("../assets/fonts/Inter-Bold.ttf")), "")
 	sk.add_stylesheet(ui, "a.css", ":root { font-family: Heavy; }")
-	first := sk.canvas_text_size(ui, "Wave", 20)
+	first := sk.canvas_text_size(sk.Canvas{ui = ui}, "Wave", 20)
 	sk.update(ui)
-	testing.expect_value(t, first, sk.canvas_text_size(ui, "Wave", 20))
+	testing.expect_value(t, first, sk.canvas_text_size(sk.Canvas{ui = ui}, "Wave", 20))
 }
 
 // canvas_text takes any size: none crashes, and a huge one costs what shows.
@@ -30,7 +30,7 @@ canvas_text_of_any_size :: proc(t: ^testing.T) {
 	node := sk.mount(ui, sk.col(id = "c", children = {sk.text("W", id = "t")}))
 	c, _ := sk.add_canvas(ui, "c", 900, 300)
 	for size in ([]f32{0, -5, math.nan_f32(), 1e30, math.inf_f32(1)}) {
-		box := sk.canvas_text_size(ui, "Wave", size)
+		box := sk.canvas_text_size(sk.Canvas{ui = ui}, "Wave", size)
 		testing.expect(t, box.x >= 0 && box.x < 1e6)
 		sk.canvas_text(c, "Wave", {10, 10}, {0, 0, 0, 255}, size)
 	}
@@ -41,7 +41,7 @@ canvas_text_of_any_size :: proc(t: ^testing.T) {
 	want := sk.render(ui, context.temp_allocator)
 	r := sk.rect(ui, sk.find(ui, "t"))
 	sk.canvas_clear(c, {255, 255, 255, 255})
-	sk.canvas_text(c, "W", {0, r.y + math.floor((r.h - sk.canvas_text_size(ui, "W", 2600).y) / 2)}, {0, 0, 0, 255}, 2600)
+	sk.canvas_text(c, "W", {0, r.y + math.floor((r.h - sk.canvas_text_size(sk.Canvas{ui = ui}, "W", 2600).y) / 2)}, {0, 0, 0, 255}, 2600)
 	px, _, _ := sk.canvas_pixels(c)
 	n := 0
 	for p, k in px do if p != want.pixels[k] do n += 1

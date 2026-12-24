@@ -136,12 +136,14 @@ window_title :: proc(ui: ^UI) -> string {
 	return ui.config.title if ui.config.title != "" else "Skald"
 }
 
-// Keeps the window `ui` open: the app's answer to a Close_Request event, given
-// while it handles the batch the event is in. It closes the window itself
-// later with `request_quit` (after its question about unsaved work, say). In a
-// browser the user is asked whether to leave the page. Does nothing at other
-// times. (`request_quit`, a `quit` command and the end of a commands file
-// close without asking the app.)
+// Keeps the window `ui` open, and what was to close with it (its opener, or
+// the app): the app's answer to a Close_Request event, given while it handles
+// the batch the event is in. It closes the window itself
+// later with `close_window` (after its question about unsaved work, say);
+// `request_quit` would end the app, whichever window `ui` is, without asking
+// the others. In a browser the user is asked whether to leave the page. Does
+// nothing at other times. (`close_window`, `request_quit`, a `quit` command
+// and the end of a commands file close without asking the app.)
 //
 //	case .Close_Request:
 //		if app.unsaved {
@@ -149,28 +151,65 @@ window_title :: proc(ui: ^UI) -> string {
 //			sk.open_dialog(ui, app.unsaved_dialog)
 //		}
 refuse_close :: proc(ui: ^UI) {
-	ui.closing = false
+	g := ui.closing
+	if g == nil do return
+	for w in ui.main.windows do if w.closing == g do w.closing = nil
 }
 
-// The user asked to close the window: the app hears of it first.
+// Closes the window as its close button does, for an app's own "Close": the app
+// gets its Close_Request and may refuse. (`close_window` does not ask.)
+ask_to_close :: proc(ui: ^UI) {
+	close_request(ui)
+}
+
+// Ends the app as the system's Quit does, for an app's own: every window gets a
+// Close_Request (`source` .Quit), and one that is refused keeps the app going.
+// (`request_quit` does not ask.)
+ask_to_quit :: proc(ui: ^UI) {
+	close_request(ui.main, .Quit)
+}
+
+// The user asked to close the window, or the system to end the app (`why`
+// .Quit: the main window's): it hears of it first. Once it lets it happen the
+// windows that go with it are asked too (close_settle), and all close when none
+// refuses.
 @(private)
-close_request :: proc(ui: ^UI) {
-	if ui.closing || ui.quit do return
-	ui.closing = true
-	append(&ui.events, Event{kind = .Close_Request, node = handle(ui, ui.root)})
+close_request :: proc(ui: ^UI, why := Event_Source.None) {
+	if ui.closing != nil || ui.quit || ui.main.quit do return
+	record_close(ui)
+	ui.closing, ui.close_asked = ui, false
+	append(&ui.events, Event{kind = .Close_Request, node = handle(ui, ui.root), source = why})
+}
+
+// Whether `w` closes with `ui`: every window with the main one, else those
+// attached to it, and to them.
+@(private)
+closes_with :: proc(w, ui: ^UI) -> bool {
+	if ui == ui.main do return w != ui
+	for o := w; o != nil && o.config.attached; o = o.opener do if o.opener == ui do return true
+	return false
 }
 
 // The app handled the batch it was given: a close request in it that it did
-// not refuse closes the window (the main one: the app ends). Called before
-// the batch is cleared.
+// not refuse goes on to the windows that close with this one, then closes it
+// (the main one: the app ends). Called before the batch is cleared.
 @(private)
 close_settle :: proc(ui: ^UI) {
-	if !ui.closing do return
-	for ev in ui.batch do if ev.kind == .Close_Request {
-		ui.closing = false
-		ui.quit = true
-		return
+	g := ui.closing
+	if g == nil do return
+	asked := false
+	for ev in ui.batch do if ev.kind == .Close_Request do asked = true
+	if !asked do return
+	ui.closing = nil
+	if ui == g && !g.close_asked {
+		g.close_asked = true
+		for w in ui.main.windows do if closes_with(w, g) && w.closing == nil && !w.quit {
+			w.closing = g
+			append(&w.events, Event{kind = .Close_Request, node = handle(w, w.root), source = .Quit if g == g.main else .Opener})
+		}
 	}
+	for w in ui.main.windows do if w.closing == g do return // still to answer
+	g.quit = true
 }
 
 // --- Lifecycle: the platform reports these ---

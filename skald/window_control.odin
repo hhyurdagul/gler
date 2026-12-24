@@ -5,7 +5,7 @@ import "core:fmt"
 // What an app does with its window besides drawing in it: fullscreen,
 // maximized, minimized, hidden, its icon, and where it was last time. The
 // system has the last word: it may refuse, or do it a moment later, and the
-// user may do the same without the app; `is_fullscreen` and the rest say how
+// user may do the same without the app; `is_window_fullscreen` and the rest say how
 // the window is. Without a window (`run FILE`, tests) each takes effect at once.
 
 // Where a window is and how, to open it there again: save it (its fields are
@@ -37,25 +37,27 @@ window_placement :: proc(ui: ^UI) -> Placement {
 // Fills the screen with the window, or takes it back. Skald's title bar goes
 // while it does (`@media (display-mode: fullscreen)` holds). A browser allows
 // it only as an answer to the user (a click, a key).
-set_fullscreen :: proc(ui: ^UI, on := true) {
-	if ui.window.fullscreen == on do return
+set_window_fullscreen :: proc(ui: ^UI, on := true) {
+	// (A window is asked also when it is so already: the system may not have
+	// answered the last call yet.)
 	if is_window_open(ui) do window_set_fullscreen(ui, on)
 	else do window_state_changed(ui, on, ui.window.maximized)
 }
 
-is_fullscreen :: proc(ui: ^UI) -> bool {
+// As the system last told: a window is asked, and answers a moment later.
+is_window_fullscreen :: proc(ui: ^UI) -> bool {
 	return ui.window.fullscreen
 }
 
 // Maximizes the window, or takes it back to its size before. Not one of a
 // fixed size (`Config.fixed_size`), nor in a browser.
-set_maximized :: proc(ui: ^UI, on := true) {
-	if ui.window.maximized == on || ui.config.fixed_size do return
+set_window_maximized :: proc(ui: ^UI, on := true) {
+	if ui.config.fixed_size do return
 	if is_window_open(ui) do window_set_maximized(ui, on)
 	else do window_state_changed(ui, ui.window.fullscreen, on)
 }
 
-is_maximized :: proc(ui: ^UI) -> bool {
+is_window_maximized :: proc(ui: ^UI) -> bool {
 	return ui.window.maximized
 }
 
@@ -65,7 +67,8 @@ minimize_window :: proc(ui: ^UI) {
 }
 
 // Takes the window off the screen without closing it: its UI lives on, timers
-// and posts reach the app. An app whose main window is one of several equal
+// and posts reach the app. Most desktops take the windows attached to it off
+// the screen too. An app whose main window is one of several equal
 // ones refuses its Close_Request and hides it, and quits with the last one; an
 // app without a visible window has to bring one back, or end, by itself.
 hide_window :: proc(ui: ^UI) {
@@ -89,7 +92,7 @@ focus_window :: proc(ui: ^UI) {
 }
 
 // Gives the window an icon: `image` names one `add_image` registered, or a
-// file, square and at least 128 px a side. Windows opened later have the main
+// file; it should be square and at least 128 px a side. Windows opened later have the main
 // window's until they get their own. Where windows have none of their own
 // (macOS, most Wayland desktops), the icon is the one installed with the app
 // (`Config.app_id`); in a browser it is the page's. Returns why it could not,

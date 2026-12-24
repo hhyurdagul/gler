@@ -21,8 +21,11 @@ Text_Spread :: struct {
 
 // The text selected with the mouse in texts and paragraphs, or in the focused
 // field ("" for none), in temp memory: what a "Copy" or "Quote" item of the
-// app's own menu works on. Across several texts, each starts a line, but those
-// beside each other: a table's cells have a tab between them, others a space.
+// app's own menu works on (a button too, for texts; a field's selection is
+// read while the field has the focus, which a button takes: a menu gives it
+// back before its item's Action arrives). Across several texts, each starts a
+// line, but those beside each other: a table's cells have a tab between them,
+// others a space.
 selected_text :: proc(ui: ^UI) -> string {
 	if f := focused_input(ui); f != 0 && !field_opts(ui, f).password {
 		text := edit_value(ui, f)

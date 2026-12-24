@@ -9,10 +9,10 @@ import raster "raster"
 // The image on the clipboard as a PNG file's bytes, whatever program put it
 // there: for `add_image`, or to write to a file. `err` says why there are
 // none (no image there, or one in a form Skald does not read). Allocated with
-// `allocator`. Pasting one raises a Paste event, which is the time to ask; in
+// `allocator`. Pasting one raises a Paste_Image event, which is the time to ask; in
 // a browser it is the only one.
 //
-//	case .Paste:
+//	case .Paste_Image:
 //		png, err := sk.clipboard_image(ui, context.temp_allocator)
 //		if err == "" do err = sk.add_image(ui, "pasted", png)
 @(require_results)

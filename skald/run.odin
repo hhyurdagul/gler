@@ -85,7 +85,8 @@ run_ended :: proc(ui: ^UI) {
 	after := r.current
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	line, more := run_next_line(r)
-	words, _ := split_words(after)
+	name, command := split_window(after)
+	words, _ := split_words(command if name == "" || name == ui.config.name else "")
 	if !more || (len(words) == 2 && words[0] == "window" && words[1] == "close") {
 		run_finish(ui)
 		return

@@ -1064,7 +1064,7 @@ been run.
   app's `replace_text` is a step too, focused or not), copy,
   cut, paste (system clipboard with a window, an in-memory one without;
   the app's own through `clipboard` and `set_clipboard`; an image there and
-  no text makes `primary+v` a Paste event instead, wherever the focus is, and
+  no text makes `primary+v` a Paste_Image event instead, wherever the focus is, and
   `clipboard_image` gives it as PNG: `clipboard_image.odin`),
   IME composition (`set_preedit`) is drawn underlined at the caret and is
   not part of the value until committed (it ends when the value changes
@@ -1136,7 +1136,8 @@ been run.
   and passes over what takes presses (controls, clickable boxes, editable
   paragraphs) and `user-select: none`. A text between the ends that changes,
   comes or goes leaves it be (`spread_sync`); an end that changes or goes, or a
-  press elsewhere, drops it. In a virtual list it reaches the rows that are
+  press elsewhere, drops it, but a press on a control that acts (a button, a
+  menu's item) leaves it for that to work on. In a virtual list it reaches the rows that are
   built: scrolling the one it began in away ends it.
 - **Highlights** (`highlight.odin`, `set_highlights`): ranges of a text, a
   paragraph or a field shown as `::highlight(name)` styles them, without an
@@ -1332,7 +1333,12 @@ app with one window knows nothing of it.
 - **Closing**: a window that is to go has `quit` set (`close_window`, a
   Close_Request not refused) and is freed at the start of the next `wait`
   (`windows_reap`), after the app handled the batch, with the attached ones it
-  opened. The main one's `quit` ends the app and frees them all.
+  opened. The main one's `quit` ends the app and frees them all. A close the
+  user, `ask_to_close` or `ask_to_quit` asks for goes to the window first
+  (`close_request`), then to those that would close with it, which get a
+  Close_Request too (`source` .Opener, or .Quit when the app is to end); all
+  close once each let it happen, and one `refuse_close` keeps them all
+  (`UI.closing`, `close_settle`). `close_window` and `request_quit` ask nobody.
 - **Handles**: the generations of a window's nodes start at a number of its own
   (`gen_base`), so a node used with another window's `ui` is a stale handle
   there, and asserts, rather than another node.

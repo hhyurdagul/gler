@@ -132,7 +132,7 @@ canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> st
 // font-family list; "" is the window's.
 //
 // A canvas is pixels: for sharp text on a dense screen make it as much larger
-// (`media_matches` tells its resolution) and let CSS size it. Text to
+// (`window_scale`) and let CSS size it. Text to
 // select, or for assistive technology, is a text node beside or over it.
 canvas_text :: proc(c: Canvas, text: string, at: [2]f32, color: Color, size: f32 = 14, align := [2]f32{}, weight: u16 = 400, italic := false, family := "") {
 	px := limit_font_size(size) // (0 for NaN)
@@ -168,11 +168,11 @@ canvas_text :: proc(c: Canvas, text: string, at: [2]f32, color: Color, size: f32
 
 // The size of the box `canvas_text` puts `text` in: its width, and the font's
 // ascent and descent together.
-canvas_text_size :: proc(ui: ^UI, text: string, size: f32 = 14, weight: u16 = 400, italic := false, family := "") -> [2]f32 {
+canvas_text_size :: proc(c: Canvas, text: string, size: f32 = 14, weight: u16 = 400, italic := false, family := "") -> [2]f32 {
 	px := limit_font_size(size)
-	if px == 0 do return {}
-	s := canvas_style(ui, px, weight, italic, family)
-	box, _ := canvas_text_box(ui, &s, text)
+	if px == 0 || c.ui == nil do return {}
+	s := canvas_style(c.ui, px, weight, italic, family)
+	box, _ := canvas_text_box(c.ui, &s, text)
 	return box
 }
 
@@ -188,8 +188,8 @@ canvas_style :: proc(ui: ^UI, size: f32, weight: u16, italic: bool, family: stri
 	if family != "" {
 		value := make([dynamic]Prop_Value, context.temp_allocator)
 		errors := make([dynamic]css.Error, context.temp_allocator)
-		toks := css.tokenize(family, &errors, context.temp_allocator)
-		if parse_font_family(ui, toks[:], &value) == "" do if id, ok := value[0].value.(Keyword); ok do s.font = Font_Id(id)
+		toks := css.tokenize(family, &errors, context.temp_allocator) // (its last one is the end)
+		if parse_font_family(ui, toks[:len(toks) - 1], &value) == "" do if id, ok := value[0].value.(Keyword); ok do s.font = Font_Id(id)
 	}
 	return s
 }

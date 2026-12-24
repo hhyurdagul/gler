@@ -168,7 +168,7 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 	control_pollfds(ui, &fds)
 	// The accessibility bus wakes a windowless app too (a11y_atspi.odin).
 	when ODIN_OS == .Linux {
-		if p, ok := a11y_backend_pollfd(ui); ok do append(&fds, p)
+		for w in ui.main.windows do if p, ok := a11y_backend_pollfd(w); ok do append(&fds, p)
 	}
 	wake_at := len(fds)
 	if s.wakes do append(&fds, poll_fd(s.wake_pair[0], true, false))

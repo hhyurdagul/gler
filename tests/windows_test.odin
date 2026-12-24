@@ -16,6 +16,7 @@ Msg :: enum {
 	Shut,
 	Late,
 	Quit,
+	Which,
 	Posted,
 }
 
@@ -35,7 +36,7 @@ handle :: proc(t: ^testing.T, ui: ^sk.UI, app: ^App, events: []sk.Event) {
 	for ev in events {
 		#partial switch ev.kind {
 		case .Close_Request:
-			note(app, ui, "close")
+			note(app, ui, "close" if ev.source == .None else strings.concatenate({"close-", "quit" if ev.source == .Quit else "opener"}, context.temp_allocator))
 			if app.refuse do sk.refuse_close(ui)
 			app.refuse = false
 			continue
@@ -70,6 +71,8 @@ handle :: proc(t: ^testing.T, ui: ^sk.UI, app: ^App, events: []sk.Event) {
 			sk.after(ui, 30, Msg.Shut)
 		case .Quit:
 			sk.request_quit(ui)
+		case .Which:
+			note(app, ui, "which")
 		case .Posted:
 			note(app, ui, "posted")
 		}
@@ -83,6 +86,7 @@ run :: proc(t: ^testing.T, commands: string, refuse := false) -> (log: string, f
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, commands_name = "win.txt", commands = commands})
 	defer sk.destroy(ui)
 	sk.mount(ui, sk.col(children = {sk.button("Settings", Msg.Open, id = "ok"), sk.text("-", id = "out")}))
+	sk.add_command(ui, "which", "", Msg.Which)
 	app := App{refuse = refuse, log = make([dynamic]string, context.temp_allocator)}
 	for sk.wait(ui) {
 		for win in sk.windows(ui) do handle(t, win, &app, sk.poll(win))
@@ -126,7 +130,7 @@ click #ok
 
 	// The main window's closing ends the app, whatever is open.
 	log, failure = run(t, "click #ok\nwindow close\nexpect #ok\n")
-	testing.expect_value(t, log, "main:close")
+	testing.expect_value(t, log, "main:close settings:close-quit")
 	testing.expect_value(t, failure, "")
 }
 
@@ -265,13 +269,13 @@ recording_names_the_window :: proc(t: ^testing.T) {
 window_state_without_a_window :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true, placement = {size = {500, 320}, maximized = true}})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.is_maximized(ui) && sk.window_size(ui) == {500, 320})
-	sk.set_maximized(ui, false)
+	testing.expect(t, sk.is_window_maximized(ui) && sk.window_size(ui) == {500, 320})
+	sk.set_window_maximized(ui, false)
 	sk.add_stylesheet(ui, "a.css", "#x { width: 10px; } @media (display-mode: fullscreen) { #x { width: 20px; } }")
 	x := sk.mount(ui, sk.col(id = "x"))
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, x).w, 10)
-	sk.set_fullscreen(ui)
+	sk.set_window_fullscreen(ui)
 	sk.set_window_size(ui, {1920, 1080}) // as a screen would give it
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, x).w, 20)
@@ -283,9 +287,9 @@ window_state_without_a_window :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.set_window_icon(ui, "nothing.png"), `no image "nothing.png"`)
 
 	fixed, _ := sk.open_window(ui, {fixed_size = true, size = {200, 100}, placement = {size = {900, 900}, maximized = true}})
-	testing.expect(t, !sk.is_maximized(fixed) && sk.window_size(fixed) == {200, 100}, "a fixed window keeps its size")
-	sk.set_maximized(fixed)
-	testing.expect(t, !sk.is_maximized(fixed))
+	testing.expect(t, !sk.is_window_maximized(fixed) && sk.window_size(fixed) == {200, 100}, "a fixed window keeps its size")
+	sk.set_window_maximized(fixed)
+	testing.expect(t, !sk.is_window_maximized(fixed))
 }
 
 // What a user left behind does not change what a commands file shows.
@@ -293,7 +297,79 @@ window_state_without_a_window :: proc(t: ^testing.T) {
 driven_runs_ignore_the_placement :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, commands = "tree\n", placement = {size = {900, 700}, maximized = true}})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.window_size(ui) == {400, 300} && !sk.is_maximized(ui))
+	testing.expect(t, sk.window_size(ui) == {400, 300} && !sk.is_window_maximized(ui))
 	win, _ := sk.open_window(ui, {size = {200, 100}, placement = {size = {900, 700}}})
 	testing.expect(t, sk.window_size(win) == {200, 100})
+}
+
+// Closing a window asks those that go with it too, once it agreed; one that
+// refuses keeps them all.
+@(test)
+windows_that_go_along_are_asked :: proc(t: ^testing.T) {
+	Asked :: struct {
+		log: [dynamic]string,
+	}
+	// Has the close events handled, `refuse` named as the window that does.
+	settle :: proc(ui: ^sk.UI, a: ^Asked, refuse := "") -> string {
+		clear(&a.log)
+		ui.exit_on_failure = false
+		for sk.wait(ui) {
+			for w in sk.windows(ui) do for ev in sk.poll(w) do if ev.kind == .Close_Request {
+				append(&a.log, strings.concatenate({sk.window_name(w), " " if ev.source == .None else "+"}, context.temp_allocator))
+				if sk.window_name(w) == refuse do sk.refuse_close(w)
+			}
+		}
+		return strings.trim_space(strings.concatenate(a.log[:], context.temp_allocator))
+	}
+	a := Asked{log = make([dynamic]string, context.temp_allocator)}
+	names :: proc(ui: ^sk.UI) -> string {
+		list := make([dynamic]string, context.temp_allocator)
+		for w in sk.windows(ui) do append(&list, sk.window_name(w))
+		return strings.join(list[:], " ", context.temp_allocator)
+	}
+	ui := new_ui()
+	defer sk.destroy(ui)
+	doc, _ := sk.open_window(ui, {name = "doc"})
+	tools, _ := sk.open_window(doc, {name = "tools", attached = true})
+	_, _ = sk.open_window(tools, {name = "color", attached = true})
+	_, _ = sk.open_window(doc, {name = "other"}) // not attached: it stays
+	opener, has := sk.window_opener(tools)
+	testing.expect(t, has && opener == doc)
+
+	sk.ask_to_close(doc)
+	testing.expect_value(t, settle(ui, &a, "doc"), "doc") // the others are not even asked
+	testing.expect_value(t, names(ui), "main doc tools color other")
+	sk.ask_to_close(doc)
+	testing.expect_value(t, settle(ui, &a, "color"), "doc tools+color+")
+	testing.expect_value(t, names(ui), "main doc tools color other")
+	testing.expect(t, !doc.quit && doc.closing == nil && tools.closing == nil)
+	sk.ask_to_close(doc)
+	testing.expect_value(t, settle(ui, &a), "doc tools+color+")
+	testing.expect_value(t, names(ui), "main other")
+	// The app's end asks every window, too.
+	sk.ask_to_quit(ui)
+	testing.expect_value(t, settle(ui, &a, "other"), "main+other+")
+	testing.expect(t, !ui.quit)
+	sk.ask_to_quit(ui)
+	testing.expect_value(t, settle(ui, &a), "main+other+")
+	testing.expect(t, ui.quit)
+}
+
+@(test)
+app_commands_work_in_every_window :: proc(t: ^testing.T) {
+	log, failure := run(t, "click #ok\n@settings which\nwhich\n@settings nothing\n")
+	testing.expect_value(t, log, "settings:which main:which")
+	testing.expect(t, strings.contains(failure, "unknown command 'nothing'"), failure)
+}
+
+@(test)
+windows_carry_the_apps_data :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	n := 7
+	win, _ := sk.open_window(ui, {data = &n})
+	testing.expect(t, sk.window_data(win) == &n && sk.window_data(ui) == nil)
+	testing.expect_value(t, sk.window_scale(win), 1)
+	_, has := sk.window_opener(ui)
+	testing.expect(t, !has)
 }
