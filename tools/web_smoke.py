@@ -162,12 +162,13 @@ async function probe() {
 	for (let i = 0; i < 200 && presented() === 0; i++) await sleep(50);
 	const lost = lose ? await losses() : null;
 	await sleep(500);
-	const before = window.skald.frames;
+	const before = window.skald.frames, since = performance.now();
 	await sleep(2000);
+	const idle_s = (performance.now() - since) / 1000; // (more on a busy machine)
 	// Frames drawn with WebGPU: a GPU run proves it drew on the GPU (not
 	// only on the CPU after a loss), a CPU run that it did not.
 	const g = window.skald.gpu();
-	const stats = { presented: presented(), idle_frames: window.skald.frames - before, gpu_frames: g.frames, gpu_losses: g.losses };
+	const stats = { presented: presented(), idle_frames: window.skald.frames - before, idle_s, gpu_frames: g.frames, gpu_losses: g.losses };
 	if (lost) Object.assign(stats, { lost, gpu: window.skald.gpu() });
 	if (cpu || lose) stats.canvas = await compare();
 	out.push("STATS " + JSON.stringify(stats));
@@ -1193,8 +1194,8 @@ def check(app, variant, replies):
     # WebGPU drew in the GPU variants, never with ?gpu=off.
     if (variant == 'cpu') != (stats.get('gpu_frames', 0) == 0):
         return f'{stats.get("gpu_frames")} frames drawn with WebGPU in the {variant} variant', stats
-    if stats['idle_frames'] > (5 if app in BLINKING else 0):
-        return f'{stats["idle_frames"]} frames in 2 idle s', stats
+    if stats['idle_frames'] > (2 * stats['idle_s'] + 1 if app in BLINKING else 0):
+        return f'{stats["idle_frames"]} frames in {stats["idle_s"]:.1f} idle s', stats
     if variant == 'gpu' and stats.get('gpu_losses'):
         return f'{stats["gpu_losses"]} devices lost by themselves', stats
     if variant == 'lost':
