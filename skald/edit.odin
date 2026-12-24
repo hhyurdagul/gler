@@ -1187,9 +1187,11 @@ scroll_inputs :: proc(ui: ^UI, all := true) {
 	}
 }
 
-// scroll_inputs for field `i`.
+// scroll_inputs for field `i`. One that does not show has no lines or box to
+// go by: it stays where it is.
 @(private)
 scroll_input :: proc(ui: ^UI, i: u32) {
+	if hidden(ui, i) do return
 	text, caret := display_text(ui, i)
 	content := input_content(ui, i)
 	if ui.nodes[i].kind == .Input {
