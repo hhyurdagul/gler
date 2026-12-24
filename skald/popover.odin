@@ -355,7 +355,7 @@ menu_aim_tick :: proc(ui: ^UI) {
 
 @(private)
 menu_aim_next_ms :: proc(ui: ^UI) -> i64 {
-	if ui.menu_aim == {} || ui.clock.paused do return -1
+	if ui.menu_aim == {} || ui.main.clock.paused do return -1
 	return max(0, MENU_AIM_MS - (clock_ms(ui) - ui.menu_aim.since))
 }
 

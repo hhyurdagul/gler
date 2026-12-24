@@ -87,6 +87,10 @@ when it has spaces):
   size W H                 resize the window
   window close             ask the app to close the window, as its close button does (it may refuse; quit does not ask)
   window focus | blur      tell the app the window took the keyboard's focus, or lost it
+  window hide | show | fullscreen [on|off] | maximized [on|off]
+                           what the app or its user can do with the window
+  windows                  the app's open windows: name, title, size, whether fullscreen, maximized or hidden
+  @NAME COMMAND...         run COMMAND in the window NAME; without it a command goes to the main window
   media                    what @media queries read: size, resolution, preferences
   media FEATURE VALUE      emulate a preference (prefers-color-scheme dark, ...; VALUE auto: the system's)
   matches QUERY            whether a media query list matches now
@@ -121,16 +125,37 @@ failed :: proc(format: string, args: ..any) -> Reply {
 // `finish_pending`, after the app has handled the events the command caused.
 @(private, optimization_mode = "favor_size")
 execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
+	name, rest := split_window(line)
+	win := ui.main
+	if name != "" {
+		found: bool
+		if win, found = find_window(ui, name); !found do return failed("no window named '%s' (`windows` lists them)", name), false
+	}
+	return execute_in(win, rest, origin)
+}
+
+// The window a command line is for (`@settings click #save`), "" for the main
+// one, and the command.
+@(private)
+split_window :: proc(line: string) -> (name, rest: string) {
+	rest = strings.trim_space(line)
+	if !strings.has_prefix(rest, "@") do return
+	end := first_word_end(rest)
+	return rest[1:end], strings.trim_space(rest[end:])
+}
+
+@(private)
+execute_in :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferred: bool) {
 	update(ui)
 	perf_present(ui) // what the commands before did, on screen before this one runs
 	// Input commands that ran go into a recording as sent; the input they
 	// cause is not recorded again.
-	ui.in_command = true
-	defer ui.in_command = false
-	defer if ui.recording != nil && (deferred || reply.error == "") {
+	ui.main.in_command = true
+	defer ui.main.in_command = false
+	defer if ui.main.recording != nil && (deferred || reply.error == "") {
 		if words, _ := split_words(strings.trim_space(line)); len(words) > 0 && (recorded_command(words[0]) || (words[0] == "clipboard" && len(words) > 1) || app_command(ui, words[0]) != nil) {
 			record_line(ui, strings.trim_space(line))
-			if words[0] == "size" do ui.recording.size = ui.size // not again when the window reports it
+			if words[0] == "size" do ui.recorded_size = ui.size // not again when the window reports it
 		}
 	}
 	trimmed := strings.trim_space(line)
@@ -675,7 +700,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			// The browser: the picture itself, as a data URL.
 			url := strings.concatenate({"data:image/png;base64,", base64.encode(data, allocator = context.temp_allocator)}, context.temp_allocator)
 			write_json_string(&b, url)
-			ui.run.screenshots += 1
+			ui.main.run.screenshots += 1
 			break
 		}
 		base := strings.trim_suffix(words[0], ".png")
@@ -692,7 +717,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		write_json_string(&b, absolute(png_path))
 		strings.write_string(&b, `,"layout":`)
 		write_json_string(&b, absolute(json_path))
-		ui.run.screenshots += 1
+		ui.main.run.screenshots += 1
 
 	case "expect":
 		e, err := parse_expectation(args, false)
@@ -755,7 +780,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 	case "record":
 		switch {
 		case len(args) == 1 && args[0] == "stop":
-			if ui.recording == nil do return failed("not recording"), false
+			if ui.main.recording == nil do return failed("not recording"), false
 			path, n, write_err := stop_recording(ui)
 			if write_err != "" do return failed("recording to %s is incomplete (%d commands written): %s", path, n, write_err), false
 			strings.write_string(&b, `,"recording":`)
@@ -764,14 +789,14 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		case len(args) == 1:
 			if err := start_recording(ui, args[0]); err != "" do return failed("%s", err), false
 			strings.write_string(&b, `,"recording":`)
-			write_json_string(&b, ui.recording.path)
-			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
+			write_json_string(&b, ui.main.recording.path)
+			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.main.recording.commands)
 		case len(args) == 0:
-			if ui.recording == nil do return failed("not recording"), false
-			if ui.recording.err != "" do return failed("recording to %s has failed (%d commands written): %s; `record stop` ends it", ui.recording.path, ui.recording.commands, ui.recording.err), false
+			if ui.main.recording == nil do return failed("not recording"), false
+			if ui.main.recording.err != "" do return failed("recording to %s has failed (%d commands written): %s; `record stop` ends it", ui.main.recording.path, ui.main.recording.commands, ui.main.recording.err), false
 			strings.write_string(&b, `,"recording":`)
-			write_json_string(&b, ui.recording.path)
-			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.recording.commands)
+			write_json_string(&b, ui.main.recording.path)
+			fmt.sbprintf(&b, `,"active":true,"commands":%d`, ui.main.recording.commands)
 		case:
 			return failed("usage: record FILE | record stop | record"), false
 		}
@@ -795,7 +820,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		update(ui)
 		moving := 0
 		for &a in ui.animations do if !a.settled do moving += 1
-		fmt.sbprintf(&b, `,"clock":%d,"paused":%v,"transitions":%d,"animations":%d`, clock_ms(ui), ui.clock.paused, len(ui.transitions), moving)
+		fmt.sbprintf(&b, `,"clock":%d,"paused":%v,"transitions":%d,"animations":%d`, clock_ms(ui), ui.main.clock.paused, len(ui.transitions), moving)
 
 	case "size":
 		w, h: f32
@@ -804,11 +829,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if ok do h, ok = parse_finite_f32(args[1])
 		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
 		if w > MAX_WINDOW_SIDE || h > MAX_WINDOW_SIDE do return failed("at most %d px a side", MAX_WINDOW_SIDE), false
-		if is_window_open(ui) {
-			window_resize(ui, {w, h}) // the window manager may pick another size
-		} else {
-			set_window_size(ui, {w, h})
-		}
+		set_window_size(ui, {w, h}) // the window manager may pick another size
 		update(ui)
 		fmt.sbprintf(&b, `,"frame":%d,"size":[%v,%v]`, ui.frame, ui.size.x, ui.size.y)
 
@@ -866,10 +887,34 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			return failed("usage: perf | perf reset | perf frames on [SCALE] | perf frames off"), false
 		}
 
+	case "windows":
+		if len(args) != 0 do return failed("usage: windows"), false
+		strings.write_string(&b, `,"windows":[`)
+		for w, k in ui.main.windows {
+			if k > 0 do strings.write_byte(&b, ',')
+			strings.write_string(&b, `{"name":`)
+			write_json_string(&b, w.config.name)
+			strings.write_string(&b, `,"title":`)
+			write_json_string(&b, window_title(w))
+			fmt.sbprintf(&b, `,"size":[%v,%v],"fullscreen":%v,"maximized":%v,"hidden":%v}`, w.size.x, w.size.y, w.window.fullscreen, w.window.maximized, w.window.hidden)
+		}
+		strings.write_byte(&b, ']')
+
 	case "window":
-		what := args[0] if len(args) == 1 else ""
+		what := args[0] if len(args) == 1 || (len(args) == 2 && (args[1] == "on" || args[1] == "off")) else ""
+		if len(args) == 2 && what != "fullscreen" && what != "maximized" do what = ""
+		on := len(args) == 1 || args[1] == "on"
 		p: ^Pending
 		switch what {
+		case "fullscreen":
+			begin_pending(ui, origin, "done")
+			set_fullscreen(ui, on)
+		case "maximized":
+			begin_pending(ui, origin, "done")
+			set_maximized(ui, on)
+		case "hide", "show":
+			begin_pending(ui, origin, "done")
+			set_window_hidden(ui, what == "hide")
 		case "close":
 			p = begin_pending(ui, origin, "closing")
 			p.close = true
@@ -878,12 +923,12 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			begin_pending(ui, origin, "done")
 			window_focus_moved(ui, what == "focus")
 		case:
-			return failed("usage: window close | window focus | window blur"), false
+			return failed("usage: window close | focus | blur | hide | show | fullscreen [on|off] | maximized [on|off]"), false
 		}
 		return {}, true
 
 	case "quit":
-		ui.quit = true
+		ui.main.quit = true
 
 	case:
 		c := app_command(ui, cmd)

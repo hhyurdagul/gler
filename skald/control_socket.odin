@@ -330,16 +330,16 @@ control_reap :: proc(ui: ^UI) {
 		if !cl.closed {
 			if !cl.eof || len(cl.inbuf) > 0 || len(cl.outbuf) > 0 do continue
 			awaited := is_waiting(ui, cl.id)
-			for p in ui.pending do if p.origin == cl.id do awaited = true
+			for w in ui.windows do for p in w.pending do if p.origin == cl.id do awaited = true
 			if awaited && !cl.mute do continue
 		}
 		if !held {
 			watcher_hold(ui)
 			held = true
 		}
-		for j := len(ui.waiting) - 1; j >= 0; j -= 1 do if ui.waiting[j].origin == cl.id {
-			free_waiting(ui, &ui.waiting[j])
-			ordered_remove(&ui.waiting, j)
+		for j := len(ui.main.waiting) - 1; j >= 0; j -= 1 do if ui.main.waiting[j].origin == cl.id {
+			free_waiting(ui, &ui.main.waiting[j])
+			ordered_remove(&ui.main.waiting, j)
 		}
 		close_client(cl)
 		ordered_remove(&s.clients, k)

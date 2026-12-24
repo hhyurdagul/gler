@@ -1549,7 +1549,7 @@ clean_text :: proc(s: string, keep_newlines: bool) -> string {
 // handled, not what other apps copied since.
 clipboard :: proc(ui: ^UI) -> string {
 	if is_window_open(ui) do return window_clipboard_get()
-	return ui.clipboard
+	return ui.main.clipboard
 }
 
 // Puts `text` on the clipboard (`clipboard` says which), as a copy does:
@@ -1564,6 +1564,6 @@ set_clipboard :: proc(ui: ^UI, text: string) {
 		return
 	}
 	next := clone(text, ui.allocator) // before the old one goes: `text` may be a slice of it
-	delete(ui.clipboard, ui.allocator)
-	ui.clipboard = next
+	delete(ui.main.clipboard, ui.allocator)
+	ui.main.clipboard = next
 }

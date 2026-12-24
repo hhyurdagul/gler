@@ -12,7 +12,9 @@ App_Handler :: proc(ui: ^UI, app: rawptr, events: []Event)
 App_Quit :: proc(ui: ^UI, app: rawptr)
 
 // Runs the app on every platform: calls `handle` with the events of each
-// wake-up until the app quits, then destroys `ui`. `app` is copied into
+// wake-up until the app quits, then destroys `ui`. `handle`'s `ui` is the
+// window the events are from, for an app with several (`open_window`): once
+// for each that has some, the main one first. `app` is copied into
 // memory the UI owns, so it outlives `main`: in a browser `main` returns at
 // once and the page calls back every frame (web.odin). The temp allocator is
 // freed after each call.
@@ -40,8 +42,12 @@ loop :: proc(ui: ^UI, app: $T, handle: proc(ui: ^UI, app: ^T, events: []Event), 
 		window_host_loop(ui)
 	} else {
 		for wait(ui) {
-			ui.app_handle(ui, ui.app, poll(ui))
-			free_all(context.temp_allocator)
+			for k := 0; k < len(ui.windows); k += 1 { // (a handler may open one)
+				w := ui.windows[k]
+				if len(w.batch) == 0 do continue
+				ui.app_handle(w, ui.app, w.batch[:])
+				free_all(context.temp_allocator)
+			}
 		}
 		app_quit(ui)
 		destroy(ui)
@@ -73,15 +79,31 @@ app_quit :: proc(ui: ^UI) {
 // before the loop began, are the next batch, in order. Widgets
 // (widget.odin) take their events here: the app gets the ones they left.
 //
+// `ui` is the app's main window; it waits for all of them, and an app that
+// opens others polls each:
+//
 //	for sk.wait(ui) {
 //		defer free_all(context.temp_allocator)
-//		for ev in sk.poll(ui) { ... }
+//		for win in sk.windows(ui) do for ev in sk.poll(win) { ... }
 //	}
 wait :: proc(ui: ^UI) -> (more: bool) {
+	assert(ui == ui.main, "skald: `wait` takes the app's main window")
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
-	close_settle(ui)
-	clear_events(ui, &ui.batch) // the app handled it; what is raised since waits in ui.events
-	for next_events(ui) do if take_batch(ui) do return true
+	ui.batched = false
+	for w in ui.windows {
+		close_settle(w)
+		clear_events(w, &w.batch) // the app handled it; what is raised since waits in w.events
+	}
+	windows_reap(ui)
+	for next_events(ui) {
+		for k := 0; k < len(ui.windows); k += 1 { // (a widget may open one)
+			w := ui.windows[k]
+			// (A window that is closing hands out nothing more.)
+			if len(w.events) > 0 && (w == ui || !w.quit) && take_batch(w) do ui.batched = true
+		}
+		if ui.batched do return true
+		windows_reap(ui) // closed by a widget
+	}
 	when SKALD_TOOLING {
 		finish_waiting(ui) // the app ends: no `wait` goes unanswered
 		run_ended(ui)
@@ -100,16 +122,18 @@ EARLY_TIME_MAX :: 100 * time.Millisecond
 // the app should exit.
 @(private)
 next_events :: proc(ui: ^UI) -> bool {
-	for {
+	turn: for {
 		// Commands, replies, snapshots and hit tests allocate on the temp
 		// allocator, and a turn that ends without events for the app (a
 		// served `tree`, a hover, the blinking caret) would never let the
 		// caller free them. What a turn keeps lives on `ui.allocator`, in the
 		// pending replies' arenas or in the clients' buffers.
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		reload_poll(ui)
-		update(ui)
-		a11y_backend_sync(ui)
+		for w in ui.windows {
+			reload_poll(w)
+			update(w)
+			a11y_backend_sync(w)
+		}
 		// Update can make events (a list's Fill, a timer): the app handles
 		// them before any command reply goes out, so replies show what it did.
 		// A timer repeats by itself, though, and a handler slower than its
@@ -121,15 +145,15 @@ next_events :: proc(ui: ^UI) -> bool {
 		// events each time as well (a tick that scrolls a list: rows to fill)
 		// gets there by EARLY_BATCHES_MAX and EARLY_TIME_MAX.
 		// (Events are not handed out once the app asked to quit.)
-		if !ui.quit && len(ui.events) > 0 && !(ui.early_batches > 0 && background_events_only(ui.events[:])) && !(ui.early_batches >= EARLY_BATCHES_MAX && time.tick_since(ui.serviced) > EARLY_TIME_MAX) {
+		if !ui.quit && any_events(ui) && !(ui.early_batches > 0 && only_background(ui)) && !(ui.early_batches >= EARLY_BATCHES_MAX && time.tick_since(ui.serviced) > EARLY_TIME_MAX) {
 			ui.early_batches += 1
 			return true
 		}
 		ui.early_batches = 0
 		ui.serviced = time.tick_now()
 		when SKALD_TOOLING {
-			defer told_drop(ui)
-			if finish_pending(ui) do continue // a `key` command's next keys made events
+			defer for w in ui.windows do told_drop(w)
+			for w in ui.windows do if finish_pending(w) do continue turn // a `key` command's next keys made events
 			finish_waiting(ui)
 			if ui.quit do return false
 			if run_step(ui) do return true
@@ -141,21 +165,24 @@ next_events :: proc(ui: ^UI) -> bool {
 		} else {
 			if ui.quit do return false
 		}
-		polled := a11y_backend_poll(ui)
-		// Every descriptor the window's watcher waits on was served: it
-		// waits again.
-		watcher_answer(ui)
+		polled := false
+		for w in ui.windows {
+			if a11y_backend_poll(w) do polled = true
+			// Every descriptor the window's watcher waits on was served: it
+			// waits again.
+			watcher_answer(w)
+		}
 		if polled do return true
 		if ui.quit do return false
 		when SKALD_TOOLING {
-			if len(ui.pending) > 0 || run_ready(ui) do continue // replies to send, lines to run
+			if any_pending(ui) || run_ready(ui) do continue // replies to send, lines to run
 			when SKALD_CONTROL {
 				if ui.control.backlog {
 					// A client sent more commands than one turn runs: the window and
 					// the sockets get their turn, then the rest runs.
 					control_served(ui)
 					if is_window_open(ui) {
-						window_present(ui)
+						for w in ui.windows do window_present(w)
 						if window_wait(ui, 0) do return true
 					} else {
 						control_io(ui, 0)
@@ -164,12 +191,12 @@ next_events :: proc(ui: ^UI) -> bool {
 				}
 			}
 		}
-		if len(ui.events) > 0 {
+		if any_events(ui) {
 			// Held-back timer events and posts: input and the frame had their turn
 			// (commands above, the window and the socket here).
 			when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
 			if is_window_open(ui) {
-				window_present(ui)
+				for w in ui.windows do window_present(w)
 				_ = window_wait(ui, 0)
 			} else {
 				when SKALD_TOOLING && SKALD_CONTROL {
@@ -180,20 +207,20 @@ next_events :: proc(ui: ^UI) -> bool {
 		}
 		when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
 		if is_window_open(ui) {
-			window_present(ui)
+			for w in ui.windows do window_present(w)
 			if window_wait(ui, window_wait_ms(ui)) do return true
 			continue
 		}
 		when SKALD_TOOLING && SKALD_CONTROL {
 			if ui.control.active {
-				perf_present(ui) // as a window shows its frame before it waits
+				for w in ui.windows do perf_present(w) // as a window shows its frame before it waits
 				control_io(ui, int(next_tick_ms(ui)))
 				continue
 			}
 		}
 		when SKALD_TOOLING {
-			if len(ui.waiting) > 0 { // a commands file's `wait`: for a post, a timer or its deadline
-				perf_present(ui)
+			if len(ui.main.waiting) > 0 { // a commands file's `wait`: for a post, a timer or its deadline
+				for w in ui.windows do perf_present(w)
 				posts_wait(ui, next_tick_ms(ui))
 				continue
 			}
@@ -203,23 +230,33 @@ next_events :: proc(ui: ^UI) -> bool {
 	}
 }
 
+// Whether the windows' events are all timers' and posts.
+@(private)
+only_background :: proc(ui: ^UI) -> bool {
+	for w in ui.windows do if !background_events_only(w.events[:]) do return false
+	return true
+}
+
 @(private)
 FILE_DIALOG_POLL_MS :: 100
 
 // Real-time ms until the next timed check (a stylesheet reload, an animation
 // frame, a tooltip, a timer, a `wait` command's or a stalled client's
-// deadline), -1 for none. At most what a 32-bit timeout can wait (about 24
-// days), so the callers' narrowing never wraps it to a negative one (wait
-// forever).
+// deadline) of any window, -1 for none. At most what a 32-bit timeout can
+// wait (about 24 days), so the callers' narrowing never wraps it to a negative
+// one (wait forever).
 @(private)
 next_tick_ms :: proc(ui: ^UI) -> i64 {
-	next := reload_next_ms(ui)
-	if a := anim_next_ms(ui); a >= 0 && (next < 0 || a < next) do next = a
-	if t := tooltip_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
-	if t := menu_aim_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
-	if t := timer_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
-	// SDL hears a portal's dialog only when it is asked for events.
-	if ui.file_request.shown && (next < 0 || next > FILE_DIALOG_POLL_MS) do next = FILE_DIALOG_POLL_MS
+	next: i64 = -1
+	for w in ui.windows {
+		if r := reload_next_ms(w); r >= 0 && (next < 0 || r < next) do next = r
+		if a := anim_next_ms(w); a >= 0 && (next < 0 || a < next) do next = a
+		if t := tooltip_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t
+		if t := menu_aim_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t
+		if t := timer_next_ms(w); t >= 0 && (next < 0 || t < next) do next = t
+		// SDL hears a portal's dialog only when it is asked for events.
+		if w.file_request.shown && (next < 0 || next > FILE_DIALOG_POLL_MS) do next = FILE_DIALOG_POLL_MS
+	}
 	when SKALD_TOOLING {
 		if t := waiting_next_ms(ui); t >= 0 && (next < 0 || t < next) do next = t
 	}
@@ -229,11 +266,11 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 	return min(next, i64(max(i32)))
 }
 
-// The events the app has to handle: the batch the last `wait` returned true
-// for, valid and unchanged until the next `wait`, which takes them back: a
-// loop has to call `wait` (or `loop`, which does).
+// The window's events the app has to handle: the batch the last `wait`
+// returned true for, valid and unchanged until the next `wait`, which takes
+// them back: a loop has to call `wait` (or `loop`, which does).
 poll :: proc(ui: ^UI) -> []Event {
-	if len(ui.batch) > 0 do return ui.batch[:]
+	if len(ui.batch) > 0 || ui.main.batched do return ui.batch[:]
 	return ui.events[:]
 }
 
@@ -251,7 +288,8 @@ take_batch :: proc(ui: ^UI) -> bool {
 	return true
 }
 
-// Makes the next `wait` return false: the app ends, without a Close_Request.
+// Makes the next `wait` return false: the app ends, without a Close_Request,
+// whichever of its windows `ui` is (`close_window` closes one).
 request_quit :: proc(ui: ^UI) {
-	ui.quit = true
+	ui.main.quit = true
 }

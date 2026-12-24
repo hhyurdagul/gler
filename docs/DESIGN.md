@@ -84,7 +84,7 @@ state and the GPU's recovery counters; the platform's own state is
 | Procedure | Called by | Does |
 |---|---|---|
 | `WINDOW_LOOP_HOSTED` | `loop`, `wait` | false: `sk.wait` drives the app and blocks in `window_wait`; true: the host owns the loop (`loop` calls `window_host_loop(ui)` and returns, the host calls back: the web's `skald_frame` and input exports; `wait` panics) |
-| `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`set_window_size`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
+| `window_open(ui) -> string` | `create` | makes the window and its surface, sets `open`, `scale`, `pixel_size` (`window_sized`, `media_sync`) and starts the GPU (`window_gpu_start`); an error string is fatal |
 | `window_gpu_start(ui) -> string` | `window_open`, `window_gpu_recover` | (re)starts the GPU on the window: synchronously (desktop: at the start an error means the CPU backend, `window_use_cpu`; later it is retried) or by starting the requests (web: `backend` stays `Gpu` with `gpu.ready` false until the device comes; a refusal makes it `window_use_cpu`) |
 | `window_close(ui)` | `destroy` | frees the window (`window_backend_destroy` frees the GPU or CPU frame); the thread that wakes it is stopped first (the core stops the window's watcher before) |
 | `window_wait(ui, timeout_ms) -> bool` | `wait` | waits for input or a wake-up, at most `timeout_ms` (-1: no limit; 0: only what is pending; else what `window_wait_ms` computed: caret blink, timers, animation, a frame to retry), hands every pending event to the core, true when `ui.events` has some |
@@ -95,7 +95,8 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_shown(ui)` | `window_present` | after each frame: a window not mapped yet shows (SDL outside Wayland: its first frame is drawn first) |
 | `window_blit(ui, canvas, parts) -> bool` | CPU backend | puts the rects `parts` of the CPU frame on screen (all of it where the screen's own buffer is new); false when it cannot now: the frame is shown whole later |
 | `window_resize(ui, size)` | `size` command | asks for a new logical size, then syncs it |
-| `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
+| `window_minimize(ui)`, `window_set_maximized(ui, on)`, `window_set_fullscreen(ui, on)`, `window_set_hidden(ui, on)`, `window_raise(ui)` | the procedures of `window_control.odin`, `focus_window`, title bar buttons | window management (in a browser only fullscreen, through `skald.js`, and hiding the canvas); the platform reports what came of it with `window_state_changed` |
+| `window_set_icon(ui, img)`, `window_normal(ui) -> (size, position, positioned)` | `set_window_icon`, `window_placement` | the icon; the size and place the window has when neither maximized nor fullscreen |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
@@ -115,7 +116,7 @@ sideways on the desktop, where browsers do it themselves), `pointer_drop`
 `drop` with its files read), `key_down`, `text_input`, `set_preedit` (IME composition;
 `begin_composition`/`commit_composition` where the IME reports its start
 and end), sizes
-(`set_window_size`, after setting `scale` and `pixel_size` and configuring
+(`window_sized`, after setting `scale` and `pixel_size` and configuring
 the GPU when the pixels changed; `media_sync` for the theme, density and
 media preferences in `ui.media_system`), `close_request` (the user or the
 system wants the window closed: a Close_Request event for the app, then
@@ -147,7 +148,9 @@ Submit reads the value before a key typed after Enter changes it:
 
 **The core guarantees**: it calls the platform only from the main thread
 (only `window_wake` comes from others); it opens one window per UI, at most
-once, and closes it once, after stopping every thread that could wake it;
+once (the main one's UI first: it starts and ends SDL), and closes it once,
+after stopping every thread that could wake it; `window_wait` is called with
+the main UI and hands each event to the UI of its window;
 `window_present` (core) syncs the IME, then the cursor, then draws only when
 the frame changed (`present_frame`) and then calls `window_shown`; nothing
 runs while nothing changes (`window_wait` gets -1 when no timer, animation,
@@ -1282,6 +1285,44 @@ sk.loop(ui, App{label = sk.find(ui, "count")}, proc(ui: ^sk.UI, app: ^App, event
 
 Desktop-only programs and tests can drive the loop themselves:
 `for sk.wait(ui) { for ev in sk.poll(ui) {...} }`.
+
+### Windows
+
+An app's windows are UIs of their own (`windows.odin`, `open_window`):
+nearly all a `UI` holds (the tree, ids, styles, media queries, layout, focus,
+overlays, undo) is one window's by nature, and a second UI costs under 1 ms and
+1 MB. One UI with several roots would have put a window in every one of those
+instead. So each window is styled, mounted and asked as the first is, and an
+app with one window knows nothing of it.
+
+- **Shared**, kept in the main window's UI (`UI.main`; for that one itself):
+  the clock, the app value and its handler, what threads posted, the
+  clipboard without a window, the control socket, the commands file, `wait`
+  commands and the recording. `UI.windows` lists them all, the main one first.
+- **One loop**: `wait` brings every window up to date, draws them, and waits
+  once, for the nearest deadline of any (`next_tick_ms`, `window_wait_ms`).
+  Each window has its own batch; `loop` calls the handler for each that has
+  events, with its `ui`. A platform event for a window goes to its UI
+  (`window_of_event`).
+- **Closing**: a window that is to go has `quit` set (`close_window`, a
+  Close_Request not refused) and is freed at the start of the next `wait`
+  (`windows_reap`), after the app handled the batch, with the attached ones it
+  opened. The main one's `quit` ends the app and frees them all.
+- **Handles**: the generations of a window's nodes start at a number of its own
+  (`gen_base`), so a node used with another window's `ui` is a stale handle
+  there, and asserts, rather than another node.
+- **GPU** (desktop): a further window takes references to the device, the
+  shader and the pipelines the first made (`gpu_share`): 3 ms instead of the
+  120 a device takes to start. Buffers, atlases and frame textures are its own.
+  A lost device is lost for all (`Gpu_Status`): the first window that finds it
+  starts another, which the rest then share.
+- Every window joins the accessibility bus by itself on Linux: assistive
+  technology sees one application for each.
+
+`window_control.odin` has what an app does with a window (fullscreen,
+maximized, hidden, its icon, its placement to open it there again). The core
+keeps the state (`Window.fullscreen`, ...) as the platform last reported it;
+without a window it changes at once, so tests see it.
 
 ## Styling
 

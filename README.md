@@ -71,6 +71,7 @@ lists the API; [examples/](examples/) uses most of it. `sk.create` returns the
 UI, constructors (`sk.col`, `sk.button`, `sk.input`, ...) describe a tree,
 `sk.mount` builds it, `set_*` procedures change it, and `sk.loop` hands over
 events: an enum value of yours for a click, `.Change` and `.Submit` for fields.
+`sk.open_window` opens another window, with a UI of its own.
 
 ## Size and speed
 

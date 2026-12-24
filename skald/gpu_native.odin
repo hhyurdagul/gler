@@ -94,6 +94,8 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	g.allocator = allocator
 	g.instance = instance
 	g.surface = surface
+	g.status = new(Gpu_Status, allocator)
+	g.status.refs, g.status.allocator = 1, allocator
 
 	Request :: struct {
 		adapter: wgpu.Adapter,
@@ -116,22 +118,22 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	device_desc := wgpu.DeviceDescriptor {
 		uncapturedErrorCallbackInfo = {
 			callback = proc "c" (device: ^wgpu.Device, type: wgpu.ErrorType, message: string, userdata1, userdata2: rawptr) {
-				g := (^Gpu)(userdata1)
-				if !g.ready || g.making do g.setup_failed = true
-				if g.probing do return
+				s := (^Gpu_Status)(userdata1)
+				if !s.up || s.making do s.setup_failed = true
+				if s.probing do return
 				context = runtime.default_context()
 				fmt.eprintfln("skald: wgpu %v error: %s", type, message)
 			},
-			userdata1 = g,
+			userdata1 = g.status,
 		},
 		// wgpu-native calls it from the call that found the device lost, on
-		// the thread that made that call, while `g` is in use (see Gpu.lost).
+		// the thread that made that call, while a `Gpu` with it is in use (see
+		// Gpu.lost).
 		deviceLostCallbackInfo = {
 			callback = proc "c" (device: ^wgpu.Device, reason: wgpu.DeviceLostReason, message: string, userdata1, userdata2: rawptr) {
-				g := (^Gpu)(userdata1)
-				if device != nil && device^ == g.device do g.lost = true
+				(^Gpu_Status)(userdata1).lost = true
 			},
-			userdata1 = g,
+			userdata1 = g.status,
 		},
 	}
 	// Frames are textures: as large as the GPU can make them, where WebGPU's
@@ -161,8 +163,62 @@ gpu_init :: proc(g: ^Gpu, instance: wgpu.Instance, surface: wgpu.Surface, prefer
 	// lacking something the shader uses) would draw nothing at all: it fails
 	// here instead, and gpu_start tries the next one.
 	err := gpu_setup(g)
-	if err == "" && g.setup_failed do return "the GPU cannot build Skald's pipelines"
+	if err == "" && g.status.setup_failed do return "the GPU cannot build Skald's pipelines"
+	g.status.up = true
 	return err
+}
+
+// Starts `g` on the device `from` draws with, for another window of the app:
+// it takes references of its own to the device and what was made for every
+// window, so either may go first. Making a second device instead took over
+// 100 ms and some 10 MB. False when that device cannot draw on this surface
+// (`g` is empty then).
+@(private)
+gpu_share :: proc(g, from: ^Gpu, make_surface: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface, data: rawptr, allocator: runtime.Allocator) -> bool {
+	surface := make_surface(from.instance, data)
+	if surface == nil do return false
+	caps, status := wgpu.SurfaceGetCapabilities(surface, from.adapter)
+	fits := status == .Success && caps.formatCount > 0
+	if status == .Success do wgpu.SurfaceCapabilitiesFreeMembers(caps)
+	if !fits {
+		wgpu.SurfaceRelease(surface)
+		return false
+	}
+	g^ = {
+		allocator = allocator,
+		instance = from.instance,
+		adapter = from.adapter,
+		device = from.device,
+		status = from.status,
+		queue = from.queue,
+		module = from.module,
+		bind_layout = from.bind_layout,
+		layer_layout = from.layer_layout,
+		layout = from.layout,
+		pipelines = from.pipelines,
+		sampler = from.sampler,
+		max_side = from.max_side,
+		surface = surface,
+	}
+	g.pipelines[.Present] = nil // (for the format of a surface: gpu_configure)
+	g.status.refs += 1
+	wgpu.InstanceAddRef(g.instance)
+	wgpu.AdapterAddRef(g.adapter)
+	wgpu.DeviceAddRef(g.device)
+	wgpu.QueueAddRef(g.queue)
+	wgpu.ShaderModuleAddRef(g.module)
+	wgpu.BindGroupLayoutAddRef(g.bind_layout)
+	wgpu.BindGroupLayoutAddRef(g.layer_layout)
+	wgpu.PipelineLayoutAddRef(g.layout)
+	wgpu.SamplerAddRef(g.sampler)
+	for p in g.pipelines do if p != nil do wgpu.RenderPipelineAddRef(p)
+	g.status.making = true
+	gpu_setup_window(g)
+	g.status.making = false
+	if !g.status.setup_failed do return true
+	g.status.setup_failed = false
+	gpu_destroy(g)
+	return false
 }
 
 // Renders the frame painted into `draw` (with `arena`, both handed to the
@@ -175,7 +231,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	// The frame's encoder first: making it finds a lost device (Gpu.lost).
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
-	if g.lost do return {}, false
+	if gpu_lost(g) do return {}, false
 	target := wgpu.DeviceCreateTexture(g.device, &{
 		usage = {.RenderAttachment, .CopySrc},
 		dimension = ._2D,
@@ -204,7 +260,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	)
 	copy_cmd := wgpu.CommandEncoderFinish(copier, nil)
 	defer wgpu.CommandBufferRelease(copy_cmd)
-	if g.lost do return {}, false
+	if gpu_lost(g) do return {}, false
 	if g.lose_at_submit {
 		g.lose_at_submit = false
 		wgpu.DeviceDestroy(g.device)
@@ -223,7 +279,7 @@ gpu_read_pixels :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_A
 	if !mapped {
 		// A device lost at the submit (a library that reports it rather than
 		// aborting, SKALD_WGPU_REPORTS_LOSS) maps nothing: start it again.
-		g.lost = true
+		gpu_device_lost(g)
 		return {}, false
 	}
 	defer wgpu.BufferUnmap(readback)
@@ -292,7 +348,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 	restarted := false
 	for frame := 0; frame < max(frames, 1); frame += 1 {
 		raster.destroy_canvas(&canvas, allocator)
-		if g.lost {
+		if gpu_lost(g) {
 			if restarted do return {}, false
 			restarted = true
 			gpu_destroy(g)
@@ -309,7 +365,7 @@ render_gpu :: proc(ui: ^UI, allocator := context.allocator, frames := 1, stats: 
 		ok: bool
 		canvas, ok = gpu_read_pixels(g, &ui.draw, &ui.paint_arena, size, damage, allocator)
 		if ok do continue
-		if !g.lost do return {}, false
+		if !gpu_lost(g) do return {}, false
 		frame -= 1 // drawn again, on a new device
 	}
 	if stats != nil do stats^ = g.stats

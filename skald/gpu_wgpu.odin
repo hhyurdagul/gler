@@ -63,6 +63,7 @@ Gpu :: struct {
 	instance:      wgpu.Instance,
 	adapter:       wgpu.Adapter,
 	device:        wgpu.Device,
+	status:        ^Gpu_Status, // the device's, shared by the windows that draw with it (desktop; gpu_share)
 	queue:         wgpu.Queue,
 	surface:       wgpu.Surface,
 	config:        wgpu.SurfaceConfiguration,
@@ -120,14 +121,36 @@ Gpu :: struct {
 	// encoder does first), and aborts on one that submitting, polling or
 	// acquiring a surface texture finds; so each frame makes its encoder
 	// before anything else and nothing is submitted once this is set.
-	lost:          bool,
-	// An error came while the device was being set up (desktop: its
-	// uncaptured-error callback, synchronous): gpu_init fails the backend.
-	setup_failed:  bool,
+	lost:          bool, // (gpu_lost: this or the device's status)
 	max_side:      u32, // the largest texture side the device makes (0: not asked)
 	unfit:         bool, // it cannot draw this window (larger than max_side, or on the web an error): from the next frame on the CPU does (present_frame)
-	probing:       bool, // an error now only answers a question (gpu_shader)
-	making:        bool, // a pipeline is made after the start (gpu_use): an error sets setup_failed too
+}
+
+// What the device's callbacks report (desktop: gpu_init, synchronously, from
+// the call that caused it), for every `Gpu` that has the device.
+@(private)
+Gpu_Status :: struct {
+	refs:         int,
+	allocator:    runtime.Allocator,
+	lost:         bool,
+	up:           bool, // the device started (gpu_init)
+	setup_failed: bool, // an error came while it was being set up, or while `making`
+	making:       bool, // something is made after the start (gpu_use, gpu_share): an error sets setup_failed too
+	probing:      bool, // an error now only answers a question (gpu_shader)
+}
+
+// Whether the device or the surface was lost (Gpu.lost).
+@(private)
+gpu_lost :: proc(g: ^Gpu) -> bool {
+	return g.lost || (g.status != nil && g.status.lost)
+}
+
+// The device was lost, found otherwise than by its callback: every window
+// that draws with it starts the GPU again.
+@(private)
+gpu_device_lost :: proc(g: ^Gpu) {
+	g.lost = true
+	if g.status != nil do g.status.lost = true
 }
 
 // An atlas's texture: ATLAS_SIZE wide and `rows` tall (atlas_rows), 1x1
@@ -172,6 +195,14 @@ Gpu_Big_Texture :: struct {
 // device request set (gpu_native.odin; web.odin asynchronously).
 @(private)
 gpu_setup :: proc(g: ^Gpu) -> string {
+	gpu_setup_device(g)
+	gpu_setup_window(g)
+	return ""
+}
+
+// What every window drawing with the device has in common (gpu_share).
+@(private)
+gpu_setup_device :: proc(g: ^Gpu) {
 	g.queue = wgpu.DeviceGetQueue(g.device)
 
 	g.module = gpu_shader(g)
@@ -196,12 +227,6 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	// them is found out while another way to draw can still be taken.
 	g.pipelines[.Simple] = gpu_pipeline(g, .Simple)
 	g.pipelines[.Layer] = gpu_pipeline(g, .Layer)
-
-	g.globals_cap = 8
-	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
-	gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, 0)
-	gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, 0)
-	gpu_data_fit(g, 1)
 	g.sampler = wgpu.DeviceCreateSampler(g.device, &{
 		addressModeU = .ClampToEdge,
 		addressModeV = .ClampToEdge,
@@ -212,6 +237,16 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 		lodMaxClamp = 32,
 		maxAnisotropy = 1,
 	})
+}
+
+// What each window has of its own: buffers, atlases, the frame's textures.
+@(private)
+gpu_setup_window :: proc(g: ^Gpu) {
+	g.globals_cap = 8
+	g.globals = wgpu.DeviceCreateBuffer(g.device, &{usage = {.Uniform, .CopyDst}, size = u64(g.globals_cap * GLOBALS_STRIDE)})
+	gpu_atlas_fit(g, &g.atlas_texture, .R8Unorm, 0)
+	gpu_atlas_fit(g, &g.image_texture, .RGBA8Unorm, 0)
+	gpu_data_fit(g, 1)
 	g.bind_group = gpu_bind_group(g, g.image_texture.view)
 	g.empty = gpu_layer(g, {1, 1}, {.TextureBinding})
 	g.empty_group = gpu_layer_group(g, g.empty.view, g.empty.view)
@@ -221,7 +256,6 @@ gpu_setup :: proc(g: ^Gpu) -> string {
 	g.layers = make([dynamic]Gpu_Layer, g.allocator)
 	g.pairs = make([dynamic]Gpu_Pair, g.allocator)
 	g.ready = true
-	return ""
 }
 
 // The CPU side of `g`, in `g.allocator`: the atlases' slots, the frame
@@ -276,11 +310,11 @@ SKALD_WGPU_SPIRV :: #config(SKALD_WGPU_SPIRV, false)
 gpu_shader :: proc(g: ^Gpu) -> wgpu.ShaderModule {
 	when ODIN_OS == .Linux {
 		code := #load("shaders/ui.spv", []u32)
-		g.probing = !SKALD_WGPU_SPIRV
+		g.status.probing = !SKALD_WGPU_SPIRV
 		module := wgpu.DeviceCreateShaderModuleSpirV(g.device, &{sourceSize = u32(len(code)), source = raw_data(code)})
-		g.probing = false
-		if SKALD_WGPU_SPIRV || !g.setup_failed do return module
-		g.setup_failed = false
+		g.status.probing = false
+		if SKALD_WGPU_SPIRV || !g.status.setup_failed do return module
+		g.status.setup_failed = false
 		wgpu.ShaderModuleRelease(module)
 	}
 	when ODIN_OS == .Linux && SKALD_WGPU_SPIRV {
@@ -296,19 +330,21 @@ gpu_shader :: proc(g: ^Gpu) -> wgpu.ShaderModule {
 @(private)
 gpu_use :: proc(g: ^Gpu, pass: wgpu.RenderPassEncoder, shader: Gpu_Shader) {
 	if g.pipelines[shader] == nil {
-		g.making = true
-		g.pipelines[shader] = gpu_pipeline(g, shader)
-		g.making = false
-		when ODIN_OS != .JS {
+		when ODIN_OS == .JS {
+			g.pipelines[shader] = gpu_pipeline(g, shader)
+		} else {
+			g.status.making = true
+			g.pipelines[shader] = gpu_pipeline(g, shader)
+			g.status.making = false
 			// The device was lost, found out by making an encoder (the error
 			// does not say it): it starts again. Else the pipeline cannot be
 			// built: as if lost too, but not started again (gpu_start), and
 			// the window draws on the CPU.
-			if g.setup_failed {
-				g.setup_failed = false
-				if !g.lost do wgpu.CommandEncoderRelease(wgpu.DeviceCreateCommandEncoder(g.device, nil))
-				if !g.lost do intrinsics.atomic_store(&gpu_broken, true)
-				g.lost = true
+			if g.status.setup_failed {
+				g.status.setup_failed = false
+				if !gpu_lost(g) do wgpu.CommandEncoderRelease(wgpu.DeviceCreateCommandEncoder(g.device, nil))
+				if !gpu_lost(g) do intrinsics.atomic_store(&gpu_broken, true)
+				gpu_device_lost(g)
 			}
 		}
 	}
@@ -550,12 +586,12 @@ gpu_atlas_fit :: proc(g: ^Gpu, t: ^Gpu_Atlas_Texture, format: wgpu.TextureFormat
 	t.view = wgpu.TextureCreateView(t.texture, nil)
 	t.rows = rows
 	if old.texture == nil do return true
-	if old.rows > 0 && !g.lost {
+	if old.rows > 0 && !gpu_lost(g) {
 		// Submitted now, so it runs before the queue's writes of this frame.
 		encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 		wgpu.CommandEncoderCopyTextureToTexture(encoder, &{texture = old.texture, aspect = .All}, &{texture = t.texture, aspect = .All}, &{ATLAS_SIZE, old.rows, 1})
 		cmd := wgpu.CommandEncoderFinish(encoder, nil)
-		if !g.lost do wgpu.QueueSubmit(g.queue, {cmd})
+		if !gpu_lost(g) do wgpu.QueueSubmit(g.queue, {cmd})
 		wgpu.CommandBufferRelease(cmd)
 		wgpu.CommandEncoderRelease(encoder)
 	}
@@ -699,6 +735,10 @@ gpu_destroy :: proc(g: ^Gpu) {
 	if g.adapter != nil do wgpu.AdapterRelease(g.adapter)
 	if g.surface != nil do wgpu.SurfaceRelease(g.surface)
 	wgpu.InstanceRelease(g.instance)
+	if s := g.status; s != nil { // (last: the calls above may still report to it)
+		s.refs -= 1
+		if s.refs == 0 do free(s, s.allocator)
+	}
 	g^ = {}
 }
 
@@ -1023,7 +1063,7 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 // the next one is drawn over it as usual).
 @(private)
 gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena, damage: Damage, perf: ^Perf) -> bool {
-	if g.lost || g.config.width == 0 do return false // (not configured: no pixels yet)
+	if gpu_lost(g) || g.config.width == 0 do return false // (not configured: no pixels yet)
 	// One frame in flight: Mailbox presents never block, so without this a
 	// burst of input (a touchpad, a free-spinning wheel) queues frames faster
 	// than the GPU draws them and the screen falls behind. Waiting here lets
@@ -1041,7 +1081,7 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	// (Gpu.lost) before the surface is asked for a texture.
 	encoder := wgpu.DeviceCreateCommandEncoder(g.device, nil)
 	defer wgpu.CommandEncoderRelease(encoder)
-	if g.lost do return false
+	if gpu_lost(g) do return false
 	st := wgpu.SurfaceGetCurrentTexture(g.surface)
 	switch st.status {
 	case .SuccessOptimal, .SuccessSuboptimal:
@@ -1073,7 +1113,7 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 	cmd := gpu_encode(g, encoder, draw, arena, {g.config.width, g.config.height}, view, g.config.format, damage)
 	perf_add(perf, .Encode, t)
 	defer wgpu.CommandBufferRelease(cmd)
-	if g.lost do return false // found while encoding: nothing goes to the device
+	if gpu_lost(g) do return false // found while encoding: nothing goes to the device
 	t = time.tick_now()
 	when ODIN_OS != .JS {
 		g.in_flight = wgpu.QueueSubmitForIndex(g.queue, {cmd})
@@ -1081,7 +1121,7 @@ gpu_present :: proc(g: ^Gpu, draw: ^[dynamic]Draw_Cmd, arena: ^mem.Dynamic_Arena
 		// Nothing submitted: the device was lost (a library that reports it,
 		// SKALD_WGPU_REPORTS_LOSS; one that does not aborts in the call).
 		if g.in_flight == 0 {
-			g.lost = true
+			gpu_device_lost(g)
 			return false
 		}
 	} else {

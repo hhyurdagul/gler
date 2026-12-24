@@ -110,7 +110,7 @@ control_process :: proc(ui: ^UI) -> bool {
 			remove_range(&c.inbuf, 0, min(consumed, len(c.inbuf)))
 			if was_full && len(c.inbuf) < MAX_INBUF do watcher_sync(ui) // reading this client resumes
 		}
-		for len(ui.pending) == 0 && !ui.quit { // commands after `quit` do not run
+		for !any_pending(ui) && !ui.quit { // commands after `quit` do not run
 			c := &ui.control.clients[ci]
 			if c.closed || len(c.outbuf) > OUT_HIGH || is_waiting(ui, c.id) do break
 			if ui.control.ran >= MAX_TURN {
@@ -137,7 +137,7 @@ control_process :: proc(ui: ^UI) -> bool {
 			id := c.id
 			reply, deferred := execute(ui, line, id)
 			if !deferred do deliver(ui, id, reply)
-			if len(ui.events) > 0 {
+			if any_events(ui) {
 				ui.control.first = ci
 				return true
 			}
@@ -150,9 +150,9 @@ control_process :: proc(ui: ^UI) -> bool {
 // that is gone.
 @(private)
 only_replies :: proc(line: string) -> bool {
-	words := strings.trim_space(line)
+	_, words := split_window(line)
 	switch words[:first_word_end(words)] {
-	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "selection": return true
+	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "selection", "windows": return true
 	}
 	return false
 }

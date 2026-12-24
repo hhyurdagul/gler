@@ -39,6 +39,8 @@ Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
 	min_size:      [2]int, // logical pixels the window cannot shrink below, by the user or the `size` command (an axis at 0: no minimum); `size` grows to it. Web: the canvas's CSS min-width and min-height
+	placement:     Placement, // where the window was (window_placement) and opens again: its size wins over `size`; {}: where the system puts it
+	app_id:        string, // Linux: the name of the app's .desktop file without its ending ("org.example.Notes"): the desktop shows that entry's name and icon; "" = none
 	fixed_size:    bool,   // the user cannot resize the window (no resize edges, no maximize); the `size` command still does. Ignored on the web: the page sizes the canvas
 	maximized:     bool,   // the window opens maximized (not with fixed_size). Ignored on the web
 	headless:      bool,   // no window; driven through the control socket (cannot be combined with no_control)
@@ -50,6 +52,8 @@ Config :: struct {
 	gpu:           Gpu_Preference, // GPU for the window; zero = integrated (Low_Power)
 	titlebar:      Titlebar, // window decorations; zero = Skald draws the title bar
 	canvas:        string, // web: id of the <canvas> the UI draws on; "" = "skald"
+	name:          string, // what find_window and commands (`@name click #ok`) call the window; "" = "main" for the app's first, "w2", "w3", ... for others (open_window)
+	attached:      bool,   // open_window: the window belongs to the one that opened it (settings, tools): it stays above it and closes with it
 	no_window:     bool,   // never open a window and no default socket (tests); headless and commands imply no window
 	no_control:    bool,   // no control socket (see SKALD_CONTROL)
 	no_system_fonts: bool, // fallback uses only the added and bundled fonts, never the system's (deterministic text metrics, tests)
@@ -92,6 +96,17 @@ UI :: struct {
 	allocator:    mem.Allocator,
 	config:       Config,
 	size:         [2]f32,
+
+	// The app's windows (windows.odin): each is a UI. What they share is the
+	// main one's: the clock, the app and its loop, posts, the clipboard
+	// without a window, and `Tooling_State` but for `pending`, `told`,
+	// `last_diff` and `commands`.
+	main:         ^UI,            // the app's first window (itself for that one)
+	windows:      [dynamic]^UI,   // the main one's: every window, itself first
+	opener:       ^UI,            // the window that opened this one, nil for the main one or once that is gone
+	windows_made: u32,            // the main one's: how many were opened so far
+	gen_base:     u32,            // the generation of this window's new nodes: a node of another window is a stale handle here
+	batched:      bool,           // the main one's: `wait` handed out batches and the app is handling them (poll)
 
 	// Node store. Index 0 is a sentinel meaning "no node".
 	nodes:        #soa[dynamic]Node_Data,
@@ -307,6 +322,7 @@ Tooling_State :: struct {
 	commands:        [dynamic]App_Command, // the app's own (add_command)
 	run:             Run,
 	recording:       ^Recording, // `record FILE` in progress, nil when not recording
+	recorded_size:   [2]f32,     // the window's size as the recording has it (each window's own)
 	in_command:      bool,       // a command is running: its input is recorded as the command
 	exit_on_failure: bool,       // `APP run FILE`: a failed command sets the exit status
 	bridge_reply:    strings.Builder, // web: the reply to the JS bridge's command (web.odin)
@@ -352,28 +368,40 @@ app_args :: proc(ui: ^UI) -> []string {
 	return ui.app_args
 }
 
-// `create` and `try_create`: the UI, or what went wrong and the exit status
-// `create` exits with for it.
+// `create` and `try_create` (`opener` nil), and `open_window`: the UI, or what
+// went wrong and the exit status `create` exits with for it.
 @(private)
-create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, string, int) {
+create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = nil) -> (^UI, string, int) {
 	context.allocator = allocator
 	cfg := config
 	mode := Tool_Mode.None
 	args := sys_args()
 	if len(args) > 0 do args = args[1:]
-	when SKALD_TOOLING {
-		if !cfg.ignore_args do mode, args = apply_tool_args(&cfg)
-		if cfg.headless && cfg.no_control {
-			return nil, "headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)", 2
-		}
+	if opener != nil {
+		args = nil
+		window_config(&cfg, opener.main)
 	} else {
-		cfg.headless, cfg.control, cfg.commands = false, "", "" // nothing drives the app: these have no meaning
-		if !cfg.ignore_args && len(args) > 0 && args[0] == "--" do args = args[1:]
+		when SKALD_TOOLING {
+			if !cfg.ignore_args do mode, args = apply_tool_args(&cfg)
+			if cfg.headless && cfg.no_control {
+				return nil, "headless needs the control socket: it is the only way to drive a windowless app (use commands / run FILE without one)", 2
+			}
+		} else {
+			cfg.headless, cfg.control, cfg.commands = false, "", "" // nothing drives the app: these have no meaning
+			if !cfg.ignore_args && len(args) > 0 && args[0] == "--" do args = args[1:]
+		}
 	}
 	exit_on_failure := mode == .Run
 
 	ui := new(UI)
 	ui.allocator = allocator
+	ui.main, ui.opener = ui, opener
+	if opener != nil {
+		ui.main = opener.main
+		ui.gen_base = (ui.main.windows_made - 1) % 255 + 1 << 24 // (window_config counted it)
+	} else {
+		ui.windows_made = 1
+	}
 	ui.exit_on_failure = exit_on_failure
 	ui.app_args = clone_slice(args, allocator)
 	ui.config = cfg
@@ -383,12 +411,16 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.config.commands_name = clone(cfg.commands_name, allocator)
 	ui.config.out_dir = clone(cfg.out_dir, allocator)
 	ui.config.canvas = clone(cfg.canvas, allocator)
+	ui.config.app_id = clone(cfg.app_id, allocator)
+	ui.config.name = clone(cfg.name if cfg.name != "" else "main", allocator)
 	ui.config.a11y_bus = clone(cfg.a11y_bus, allocator)
 	w, h := cfg.size.x, cfg.size.y
+	if p := cfg.placement; p.size.x > 0 && p.size.y > 0 && !cfg.fixed_size do w, h = p.size.x, p.size.y
 	if w <= 0 do w = 800
 	if h <= 0 do h = 600
 	ui.size = {f32(clamp(max(w, cfg.min_size.x), 1, MAX_WINDOW_SIDE)), f32(clamp(max(h, cfg.min_size.y), 1, MAX_WINDOW_SIDE))}
 	ui.media_system = DEFAULT_MEDIA_PREFS
+	if opener != nil do ui.media_system, ui.media_override, ui.media_overridden = opener.media_system, opener.media_override, opener.media_overridden
 	ui.perf.since = time.tick_now()
 	ui.perf.startup.start = ui.perf.since
 
@@ -416,7 +448,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.modals = make([dynamic]Modal)
 	ui.popovers = make([dynamic]Open_Popover)
 	ui.pending = make([dynamic]Pending)
-	ui.waiting = make([dynamic]Waiting)
+	if ui.main == ui do ui.waiting = make([dynamic]Waiting)
 	ui.var_reported = make(map[rawptr]struct{})
 	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
 	ui.bridge_reply = strings.builder_make()
@@ -427,6 +459,8 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	append(&ui.exts, Node_Ext{}) // the zero one, for nodes without
 	ui.ext_free = make([dynamic]u32)
 	ui.root = alloc_node(ui, .Root)
+	if opener == nil do ui.windows = make([dynamic]^UI)
+	append(&ui.main.windows, ui)
 
 	mark := time.tick_now()
 	fonts_init(ui)
@@ -473,8 +507,13 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 			}
 		}
 	}
-	clock_init(ui, is_window_open(ui)) // no window: paused at 0, deterministic
+	if ui.main == ui do clock_init(ui, is_window_open(ui)) // no window: paused at 0, deterministic
+	if !is_window_open(ui) {
+		p := ui.config.placement
+		window_state_changed(ui, p.fullscreen, (p.maximized || ui.config.maximized) && !ui.config.fixed_size)
+	}
 	scroll_input_init(ui)
+	ui.recorded_size = ui.size // (a recording in progress replays what opens the window)
 	ui.caret_on = true
 	ui.caret_goal = -1
 	when SKALD_TOOLING {
@@ -483,15 +522,17 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	return ui, "", 0
 }
 
-// Frees the UI: its window, control socket, threads and nodes. Under
+// Frees the UI: its window, control socket, threads and nodes; the app's
+// main one (`create`) takes every other window with it. Under
 // `APP run FILE` (Skald's command line, not `ignore_args`) it then ends the
 // process with status 1 when a command failed: that mode's result, as `ctl`
 // and `--help` end in `create`. Nothing else exits.
 destroy :: proc(ui: ^UI) {
+	windows_drop(ui)
 	widgets_destroy(ui) // with the caller's allocator, as `remove` does
 	context.allocator = ui.allocator
 	watcher_stop(ui) // it wakes the window (window_wake): gone before it is
-	when SKALD_TOOLING do stop_recording(ui)
+	when SKALD_TOOLING do if ui.main == ui do stop_recording(ui)
 	perf_frames_off(ui)
 	watch_destroy(ui)
 	a11y_backend_destroy(ui)
@@ -552,6 +593,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.events)
 	delete(ui.batch)
 	delete(ui.posts.queue)
+	delete(ui.windows)
 	delete(ui.fields)
 	delete(ui.lines)
 	delete(ui.lay_spans)
@@ -576,6 +618,8 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.config.commands_name)
 	delete(ui.config.out_dir)
 	delete(ui.config.canvas)
+	delete(ui.config.name)
+	delete(ui.config.app_id)
 	delete(ui.config.a11y_bus)
 	if ui.app != nil do mem.free_with_size(ui.app, ui.app_size, ui.allocator)
 	strings.builder_destroy(&ui.bridge_reply)
@@ -708,10 +752,23 @@ window_size :: proc(ui: ^UI) -> [2]f32 {
 	return ui.size
 }
 
-// Sets the logical size of the window. A size that is not positive and finite
-// (a minimized window reports 0x0) is ignored: the layout keeps the last one;
-// one past MAX_WINDOW_SIDE takes that much.
+// Resizes the window to `logical` px (the system may give it another size). A
+// size that is not positive and finite is ignored; one past MAX_WINDOW_SIDE
+// takes that much.
 set_window_size :: proc(ui: ^UI, logical: [2]f32) {
+	if is_window_open(ui) {
+		if !(logical.x > 0 && logical.y > 0) || math.is_inf(logical.x) || math.is_inf(logical.y) do return
+		window_resize(ui, {min(logical.x, MAX_WINDOW_SIDE), min(logical.y, MAX_WINDOW_SIDE)})
+	} else {
+		window_sized(ui, logical)
+	}
+}
+
+// The window has the logical size `logical`. One that is not positive and
+// finite (a minimized window reports 0x0) is ignored: the layout keeps the
+// last one.
+@(private)
+window_sized :: proc(ui: ^UI, logical: [2]f32) {
 	if !(logical.x > 0 && logical.y > 0) || math.is_inf(logical.x) || math.is_inf(logical.y) do return
 	size := [2]f32{min(logical.x, MAX_WINDOW_SIDE), min(logical.y, MAX_WINDOW_SIDE)}
 	if size == ui.size do return

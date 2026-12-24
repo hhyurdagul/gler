@@ -1330,7 +1330,7 @@ tick_node :: proc(ui: ^UI, i: u32) {
 // (it shows what it did until then). Public for hosts with a loop of their
 // own (`loop` and `wait` use it) and for tests of that scheduling.
 anim_next_ms :: proc(ui: ^UI) -> i64 {
-	if ui.clock.paused do return -1
+	if ui.main.clock.paused do return -1
 	soonest :: proc(sooner, ms: i64) -> i64 {
 		return ms if sooner < 0 || ms < sooner else sooner
 	}

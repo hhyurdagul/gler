@@ -194,6 +194,7 @@ tab-panel:checked { display: flex; }
 #titlebar button:active { background-color: rgba(128, 128, 128, 0.3); }
 #titlebar #window-close:hover { background-color: #e81123; color: #ffffff; }
 #titlebar #window-close:active { background-color: #c50f1f; color: #ffffff; }
+@media (display-mode: fullscreen) { #titlebar { display: none; } }
 `
 
 Style_Error :: struct {

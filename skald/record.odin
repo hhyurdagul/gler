@@ -21,6 +21,7 @@ import "core:strings"
 
 @(private)
 Recording :: struct {
+	ui:       ^UI,    // the window the merging line and the press below are of (record_switch)
 	path:     string, // absolute, owned
 	file:     Sys_File,
 	allocator: runtime.Allocator,
@@ -32,7 +33,6 @@ Recording :: struct {
 	altgr:    int, // len(keys) + 1 before the key that may be AltGr's was added (take_back_altgr), 0 = none
 	wheel_at: [2]f32,
 	wheel:    [2]f32,
-	size:     [2]f32, // last recorded window size
 	pressing: bool,
 	press_at: [2]f32,
 	press_key: string, // key of the button or input pressed, "" for anything else
@@ -75,7 +75,7 @@ start_recording :: proc(ui: ^UI, path: string) -> string {
 	when !SKALD_TOOLING {
 		return "recording is not compiled in (-define:SKALD_TOOLING=false)"
 	} else {
-		if ui.recording != nil do return fmt.tprintf("already recording to %s", ui.recording.path)
+		if ui.main.recording != nil do return fmt.tprintf("already recording to %s", ui.main.recording.path)
 		f, err := sys_create(path)
 		if err != "" do return err
 		if herr := sys_append(f, "# Recorded by skald; replay with: APP run FILE\n"); herr != "" {
@@ -84,12 +84,16 @@ start_recording :: proc(ui: ^UI, path: string) -> string {
 		}
 		r := new(Recording, ui.allocator)
 		r.allocator = ui.allocator
+		r.ui = ui.main
 		r.path = strings.clone(absolute(path), ui.allocator)
 		r.file = f
 		r.typed = strings.builder_make(ui.allocator)
 		r.keys = strings.builder_make(ui.allocator)
-		ui.recording = r
-		record_size(ui)
+		ui.main.recording = r
+		for w in ui.main.windows {
+			w.recorded_size = {}
+			record_size(w)
+		}
 		return ""
 	}
 }
@@ -98,7 +102,7 @@ start_recording :: proc(ui: ^UI, path: string) -> string {
 // commands written and the first error writing or closing the file, "" when
 // the file is complete (temp allocated). Does nothing when not recording.
 stop_recording :: proc(ui: ^UI) -> (path: string, commands: int, err: string) {
-	r := ui.recording
+	r := ui.main.recording
 	if r == nil do return "", 0, ""
 	record_flush(ui)
 	if cerr := sys_close(r.file); cerr != "" do record_failed(r, cerr)
@@ -117,23 +121,37 @@ stop_recording :: proc(ui: ^UI) -> (path: string, commands: int, err: string) {
 	strings.builder_destroy(&r.typed)
 	strings.builder_destroy(&r.keys)
 	free(r, ui.allocator)
-	ui.recording = nil
+	ui.main.recording = nil
 	return
 }
 
 @(private)
 record_line :: proc(ui: ^UI, line: string) {
+	record_switch(ui)
 	record_flush(ui)
-	write_record_line(ui.recording, line)
+	write_record_line(ui.main.recording, line)
 }
 
-// Writes one line in one write. Only a line that was written whole counts;
+// What is recorded next is `ui`'s: a line of another window still being
+// merged is written first, and what the pointer began there is over.
+@(private)
+record_switch :: proc(ui: ^UI) {
+	r := ui.main.recording
+	if r.ui == ui do return
+	record_flush(ui)
+	r.ui = ui
+	r.pressing = false
+}
+
+// Writes one line in one write, behind its window's name when that is not
+// the main one (`@settings click #save`). Only a line that was written whole counts;
 // after the first failure nothing more is written (the file is incomplete
 // anyway) and `r.err` keeps the reason.
 @(private)
 write_record_line :: proc(r: ^Recording, line: string) {
 	if r.err != "" do return
-	if err := sys_append(r.file, strings.concatenate({line, "\n"}, context.temp_allocator)); err != "" {
+	at := "" if r.ui == r.ui.main else fmt.tprintf("@%s ", r.ui.config.name)
+	if err := sys_append(r.file, strings.concatenate({at, line, "\n"}, context.temp_allocator)); err != "" {
 		record_failed(r, err)
 		return
 	}
@@ -148,7 +166,7 @@ record_failed :: proc(r: ^Recording, err: string) {
 // Writes the merged line in progress, if any.
 @(private)
 record_flush :: proc(ui: ^UI) {
-	r := ui.recording
+	r := ui.main.recording
 	switch r.merging {
 	case .None:
 	case .Typed:
@@ -190,8 +208,8 @@ mods_flag :: proc(mods: Mods) -> string {
 
 @(private)
 record_merge :: proc(ui: ^UI, kind: Record_Merge) {
-	if ui.recording.merging != kind do record_flush(ui)
-	ui.recording.merging = kind
+	if ui.main.recording.merging != kind do record_flush(ui)
+	ui.main.recording.merging = kind
 }
 
 // Input commands are recorded as sent, once they ran (or were accepted).
@@ -224,7 +242,9 @@ record_files :: proc(ui: ^UI, files: []User_File) {
 // command itself is recorded).
 @(private)
 live_recording :: proc(ui: ^UI) -> ^Recording {
-	return nil if ui.in_command else ui.recording
+	if ui.main.in_command || ui.main.recording == nil do return nil
+	record_switch(ui)
+	return ui.main.recording
 }
 
 // How far below the window's top the app's content starts: the height of
@@ -242,9 +262,8 @@ record_top :: proc(ui: ^UI) -> f32 {
 @(private)
 record_size :: proc(ui: ^UI) {
 	when SKALD_TOOLING {
-		r := ui.recording
-		if r == nil || r.size == ui.size do return
-		r.size = ui.size
+		if ui.main.recording == nil || ui.recorded_size == ui.size do return
+		ui.recorded_size = ui.size
 		record_line(ui, fmt.tprintf("size %v %v", math.round(ui.size.x), math.round(ui.size.y - record_top(ui))))
 	}
 }
@@ -555,7 +574,7 @@ record_paste :: proc(ui: ^UI, text: string) {
 @(private)
 record_clipboard :: proc(ui: ^UI, text: string) {
 	when SKALD_TOOLING {
-		r := ui.recording
+		r := ui.main.recording
 		if r == nil do return
 		next := strings.clone(text, r.allocator) // `text` may be r.clip_known
 		delete(r.clip_known, r.allocator)

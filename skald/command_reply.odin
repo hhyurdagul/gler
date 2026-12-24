@@ -30,6 +30,7 @@ Pending :: struct {
 	app:    bool,        // a command of the app's (add_command)...
 	reply:  string,      // ...what it answered (reply_command, in `arena`)
 	error:  string,      // ...or why it failed (fail_command)
+	windows: []string,   // the app's windows when it began (in `arena`), for the reply to tell of those that opened or closed
 }
 
 @(private)
@@ -54,6 +55,7 @@ begin_pending :: proc(ui: ^UI, origin: Origin, result: string) -> ^Pending {
 		p.before, p.arena = snapshot_new(ui)
 	}
 	p.events.allocator = arena_of(&p)
+	p.windows = window_names(ui, arena_of(&p))
 	append(&ui.pending, p)
 	return &ui.pending[len(ui.pending) - 1]
 }
@@ -180,9 +182,9 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	}
 	for &p in ui.pending {
 		if p.next < len(p.keys) {
-			ui.in_command = true // a recording has the command: its keys are not input of their own
+			ui.main.in_command = true // a recording has the command: its keys are not input of their own
 			press_pending_keys(ui, &p)
-			ui.in_command = false
+			ui.main.in_command = false
 			told_drop(ui)
 			if len(ui.events) > 0 do return true
 		}
@@ -204,12 +206,46 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 		for n, kind in p.raised do if n > MAX_LOGGED_EVENTS do append(&p.events, fmt.tprintf("… %d more %v", n - MAX_LOGGED_EVENTS, kind))
 		strings.write_string(&b, `,"events":`)
 		write_json_strings(&b, p.events[:])
+		write_window_changes(&b, p.windows, window_names(ui, context.temp_allocator))
 		text := strings.to_string(b)
 		deliver(ui, p.origin, Reply{error = p.error, extra = text} if p.error != "" else Reply{ok = true, body = text})
 		free_pending(ui, &p)
 		done += 1
 	}
 	return false
+}
+
+// A window closes: the commands that waited for the app to handle their
+// events are answered now.
+@(private)
+finish_closed :: proc(ui: ^UI) {
+	for &p in ui.pending do p.next = len(p.keys)
+	finish_pending(ui)
+	told_drop(ui)
+}
+
+// The names of the windows that stay open.
+@(private)
+window_names :: proc(ui: ^UI, allocator: mem.Allocator) -> []string {
+	names := make([dynamic]string, 0, len(ui.main.windows), allocator)
+	for w in ui.main.windows do if !w.quit || w == ui.main do append(&names, clone(w.config.name, allocator))
+	return names[:]
+}
+
+// `,"windows":["+settings"]`: the windows that opened (+) and closed (-);
+// nothing when none did.
+@(private)
+write_window_changes :: proc(b: ^strings.Builder, before, after: []string) {
+	has :: proc(list: []string, name: string) -> bool {
+		for n in list do if n == name do return true
+		return false
+	}
+	changes := make([dynamic]string, context.temp_allocator)
+	for n in after do if !has(before, n) do append(&changes, fmt.tprintf("+%s", n))
+	for n in before do if !has(after, n) do append(&changes, fmt.tprintf("-%s", n))
+	if len(changes) == 0 do return
+	strings.write_string(b, `,"windows":`)
+	write_json_strings(b, changes[:])
 }
 
 // `,"diff":[...]`: what changed from `before` to `after`, compact; every
@@ -242,7 +278,8 @@ write_json_strings :: proc(b: ^strings.Builder, list: []string) {
 }
 
 @(private)
-deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
+deliver :: proc(win: ^UI, origin: Origin, reply: Reply) {
+	ui := win.main
 	switch origin {
 	case FROM_FILE:   run_reply(ui, reply)
 	case FROM_BRIDGE:

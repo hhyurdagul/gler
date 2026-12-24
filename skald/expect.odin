@@ -125,6 +125,7 @@ check_expectation :: proc(ui: ^UI, e: Expectation, b: ^strings.Builder, hint: bo
 // can make happen what this one waits for.
 @(private)
 Waiting :: struct {
+	ui:     ^UI, // the window it looks at
 	origin: Origin,
 	expect: Expectation, // its strings in `arena`
 	before: []Snap_Node, // the tree when it began, for the reply's diff
@@ -137,11 +138,11 @@ begin_waiting :: proc(ui: ^UI, origin: Origin, e: Expectation) {
 	arena := new(mem.Dynamic_Arena, ui.allocator)
 	mem.dynamic_arena_init(arena, ui.allocator, ui.allocator)
 	keep := mem.dynamic_arena_allocator(arena)
-	w := Waiting{origin = origin, expect = e, since = time.tick_now(), arena = arena}
+	w := Waiting{ui = ui, origin = origin, expect = e, since = time.tick_now(), arena = arena}
 	w.expect.sel = clone(e.sel, keep)
 	if text, has := e.text.?; has do w.expect.text = clone(text, keep)
 	w.before = snapshot_in(ui, keep)
-	append(&ui.waiting, w)
+	append(&ui.main.waiting, w)
 }
 
 @(private)
@@ -153,19 +154,32 @@ free_waiting :: proc(ui: ^UI, w: ^Waiting) {
 // Whether `origin`'s next commands are held back by its `wait`.
 @(private)
 is_waiting :: proc(ui: ^UI, origin: Origin) -> bool {
-	for w in ui.waiting do if w.origin == origin do return true
+	for w in ui.main.waiting do if w.origin == origin do return true
 	return false
+}
+
+// Fails the `wait` commands that look at `ui`, a window that closes.
+@(private)
+waits_drop :: proc(ui: ^UI) {
+	for k := len(ui.main.waiting) - 1; k >= 0; k -= 1 {
+		w := ui.main.waiting[k]
+		if w.ui != ui do continue
+		ordered_remove(&ui.main.waiting, k)
+		deliver(ui, w.origin, failed("the window '%s' closed", ui.config.name))
+		free_waiting(ui, &w)
+	}
 }
 
 // Replies to the `wait` commands whose condition holds now, whose time is up,
 // or that the app's end cuts short.
 @(private)
-finish_waiting :: proc(ui: ^UI) {
-	for k := 0; k < len(ui.waiting); {
+finish_waiting :: proc(main: ^UI) {
+	for k := 0; k < len(main.waiting); {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
-		w := ui.waiting[k]
+		w := main.waiting[k]
+		ui := w.ui
 		b := strings.builder_make(context.temp_allocator)
-		over := ui.quit || time.tick_since(w.since) >= w.expect.timeout
+		over := main.quit || time.tick_since(w.since) >= w.expect.timeout
 		unmet, _ := check_expectation(ui, w.expect, &b, hint = over)
 		if unmet != "" && !over {
 			k += 1
@@ -176,17 +190,17 @@ finish_waiting :: proc(ui: ^UI) {
 			strings.write_string(&b, `,"result":"met"`)
 		} else {
 			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
-			if ui.quit {
+			if main.quit {
 				reply.error = fmt.tprintf("%s (the app quit)", unmet)
 			} else {
-				hint := "; the clock is paused: `clock step MS` fires timers and moves transitions" if ui.clock.paused && (len(ui.timers) > 0 || len(ui.transitions) > 0 || len(ui.animations) > 0) else ""
+				hint := "; the clock is paused: `clock step MS` fires timers and moves transitions" if ui.main.clock.paused && (len(ui.timers) > 0 || len(ui.transitions) > 0 || len(ui.animations) > 0) else ""
 				reply.error = fmt.tprintf("%s (waited %v s%s)", unmet, time.duration_seconds(w.expect.timeout), hint)
 			}
 		}
 		write_diff(ui, &b, w.before, snapshot_in(ui, context.temp_allocator))
 		if reply.ok do reply.body = strings.to_string(b)
 		else do reply.extra = strings.to_string(b)
-		ordered_remove(&ui.waiting, k)
+		ordered_remove(&main.waiting, k)
 		deliver(ui, w.origin, reply)
 		free_waiting(ui, &w)
 	}
@@ -196,7 +210,7 @@ finish_waiting :: proc(ui: ^UI) {
 @(private)
 waiting_next_ms :: proc(ui: ^UI) -> i64 {
 	next: i64 = -1
-	for w in ui.waiting {
+	for w in ui.main.waiting {
 		left := max(w.expect.timeout - time.tick_since(w.since), 0)
 		ms := i64((left + time.Millisecond - 1) / time.Millisecond)
 		if next < 0 || ms < next do next = ms
@@ -207,7 +221,8 @@ waiting_next_ms :: proc(ui: ^UI) -> i64 {
 // How long `ctl` gives the app to answer the command `line`: `timeout_ms`,
 // and for a `wait` the time that command itself may take on top.
 reply_timeout_ms :: proc(line: string, timeout_ms: int) -> int {
-	words, werr := split_words(line)
+	_, command := split_window(line)
+	words, werr := split_words(command)
 	if werr != "" || len(words) == 0 || words[0] != "wait" do return timeout_ms
 	e, err := parse_expectation(words[1:], true)
 	if err != "" do return timeout_ms

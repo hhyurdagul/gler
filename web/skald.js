@@ -211,6 +211,7 @@ async function runSkald(wasm, options = {}) {
 		flush();
 	}, { capture: true, signal });
 	window.addEventListener("blur", () => flush(), { capture: true, signal });
+	document.addEventListener("fullscreenchange", () => exports?.skald_fullscreen_changed(document.fullscreenElement === canvas), { signal });
 	// Leaving the page asks the app first (a Close_Request event); when it
 	// refuses, the browser asks the user in its own words.
 	window.addEventListener("beforeunload", (e) => {
@@ -959,6 +960,11 @@ async function runSkald(wasm, options = {}) {
 			// (noopener would hide whether it opened: the link is cut after.)
 			skald_set_title: (ptr, len) => {
 				document.title = mem.loadString(ptr, len);
+			},
+			// (Refused unless the user did something a moment ago.)
+			skald_fullscreen: (on) => {
+				if (on) canvas.requestFullscreen?.().catch(() => {});
+				else if (document.fullscreenElement === canvas) document.exitFullscreen().catch(() => {});
 			},
 			skald_open_url: (ptr, len) => {
 				const opened = window.open(decoder.decode(new Uint8Array(memory.buffer, ptr, len)), "_blank");

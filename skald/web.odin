@@ -86,6 +86,8 @@ foreign skald_js {
 	skald_pick_files :: proc(id: u32, many: bool, accept: string) ---
 	// A download of `data` named `name`.
 	skald_download :: proc(name: string, data: []byte) ---
+	// Makes the canvas fill the screen, or ends that.
+	skald_fullscreen :: proc(on: bool) ---
 	// document.title
 	skald_set_title :: proc(title: string) ---
 	// window.open in a new tab; false when the browser blocked it.
@@ -398,7 +400,7 @@ window_sync_size :: proc(ui: ^UI) {
 		js.set_element_key_f64(w.os.canvas, "height", f64(pixels.y))
 		if w.gpu.ready do gpu_configure(&w.gpu, pixels)
 	}
-	set_window_size(ui, size)
+	window_sized(ui, size)
 	w.needs_redraw = true
 	skald_wake()
 }
@@ -486,7 +488,37 @@ window_set_title :: proc(ui: ^UI, title: string) {
 }
 
 @(private)
-window_toggle_maximize :: proc(ui: ^UI) {}
+window_set_maximized :: proc(ui: ^UI, on: bool) {}
+
+@(private)
+window_set_fullscreen :: proc(ui: ^UI, on: bool) {
+	skald_fullscreen(on)
+}
+
+// The browser's fullscreen began or ended (fullscreenchange).
+@(export)
+skald_fullscreen_changed :: proc "c" (on: bool) {
+	context = runtime.default_context()
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	ui := web_ui
+	if ui == nil do return
+	window_state_changed(ui, on, false)
+	skald_wake()
+}
+
+// (The page shows and hides its canvas, and has its own icon.)
+@(private)
+window_set_hidden :: proc(ui: ^UI, hidden: bool) {
+	js.set_element_style(ui.window.os.canvas, "visibility", "hidden" if hidden else "")
+}
+
+@(private)
+window_set_icon :: proc(ui: ^UI, img: ^raster.Image) {}
+
+@(private)
+window_normal :: proc(ui: ^UI) -> (size: [2]f32, position: [2]int, positioned: bool) {
+	return ui.size, {}, false
+}
 
 @(private)
 window_clipboard_get :: proc() -> string {
@@ -702,6 +734,9 @@ window_file_poll :: proc(ui: ^UI) {}
 
 @(private)
 window_file_forget :: proc(ui: ^UI) {}
+
+@(private)
+window_raise :: proc(ui: ^UI) {}
 
 @(private)
 window_download :: proc(name: string, data: []byte) -> string {

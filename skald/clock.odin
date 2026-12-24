@@ -3,7 +3,8 @@ package skald
 import "base:intrinsics"
 import "core:time"
 
-// The UI's clock: what caret blinking (and later animation) reads. With a
+// The app's clock, which all its windows share: what caret blinking and
+// animation read. With a
 // window it follows real time; without one (headless, `run FILE`, tests) it
 // starts paused at 0, so screenshots are deterministic. `clock step MS`
 // moves a paused clock; `clock run` lets it follow real time from there.
@@ -27,38 +28,42 @@ clock_init :: proc(ui: ^UI, running: bool) {
 
 // Milliseconds on the UI's clock.
 clock_ms :: proc(ui: ^UI) -> i64 {
-	c := &ui.clock
+	c := &ui.main.clock
 	if c.paused do return c.ms
 	return intrinsics.saturating_add(c.ms, i64(time.duration_milliseconds(time.tick_since(c.started))))
 }
 
 // Stops the clock: time moves only with `step_clock`.
 pause_clock :: proc(ui: ^UI) {
-	if ui.clock.paused do return
-	ui.clock.ms = clock_ms(ui)
-	ui.clock.paused = true
+	c := &ui.main.clock
+	if c.paused do return
+	c.ms = clock_ms(ui)
+	c.paused = true
 }
 
 // Lets the clock follow real time again, from where it stands.
 run_clock :: proc(ui: ^UI) {
-	if !ui.clock.paused do return
-	ui.clock.started = time.tick_now()
-	ui.clock.paused = false
+	c := &ui.main.clock
+	if !c.paused do return
+	c.started = time.tick_now()
+	c.paused = false
 }
 
 // Pauses the clock and moves it forward by `ms` (the clock stops at the
 // largest time it can hold instead of wrapping). A caret change since the
 // last frame counts as happening before the step.
 step_clock :: proc(ui: ^UI, ms: i64) {
-	caret_tick(ui)
+	for w in ui.main.windows do caret_tick(w)
 	pause_clock(ui)
-	ui.clock.ms = intrinsics.saturating_add(ui.clock.ms, max(ms, 0))
+	ui.main.clock.ms = intrinsics.saturating_add(ui.main.clock.ms, max(ms, 0))
 }
 
 // Pauses the clock and moves it to the end of every running transition and
 // finite animation (endless animations do not hold it back).
 settle_clock :: proc(ui: ^UI) {
-	step_clock(ui, max(transitions_left_ms(ui), animations_left_ms(ui)))
+	left: i64
+	for w in ui.main.windows do left = max(left, transitions_left_ms(w), animations_left_ms(w))
+	step_clock(ui, left)
 }
 
 // Caret blink state: restarts when the focused input, its caret, selection
@@ -95,7 +100,7 @@ Caret_Key :: struct {
 // focused input, the caret stopped blinking, or the clock is paused).
 @(private)
 caret_next_blink :: proc(ui: ^UI) -> i64 {
-	if ui.clock.paused || focused_input(ui) == 0 do return -1
+	if ui.main.clock.paused || focused_input(ui) == 0 do return -1
 	idle := clock_ms(ui) - ui.caret_since
 	if idle >= CARET_BLINK_STOP_MS do return -1
 	return CARET_BLINK_MS - idle % CARET_BLINK_MS

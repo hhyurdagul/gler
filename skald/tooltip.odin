@@ -135,7 +135,7 @@ tooltip_fixup :: proc(ui: ^UI) -> bool {
 // clock is paused: then only `clock step` shows it).
 @(private)
 tooltip_next_ms :: proc(ui: ^UI) -> i64 {
-	if live(ui, ui.tip_owner) == 0 || live(ui, ui.tooltip) != 0 || ui.tip_dismissed || ui.clock.paused do return -1
+	if live(ui, ui.tip_owner) == 0 || live(ui, ui.tooltip) != 0 || ui.tip_dismissed || ui.main.clock.paused do return -1
 	return max(0, TOOLTIP_DELAY_MS - (clock_ms(ui) - ui.tip_since))
 }
 

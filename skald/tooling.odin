@@ -484,7 +484,12 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		if text, has := obj["reply"].(json.String); has do fmt.println(text)
 		diff := obj["diff"].(json.Array) or_else nil
 		for d in diff do fmt.println(" ", d.(json.String) or_else "")
-		if len(diff) == 0 {
+		moved := obj["windows"].(json.Array) or_else nil
+		for w in moved {
+			name := w.(json.String) or_else ""
+			fmt.printfln("  window @%s %s", name[1:], "opened" if name[:1] == "+" else "closed")
+		}
+		if len(diff) == 0 && len(moved) == 0 {
 			// What the app was told and showed nothing for, if anything.
 			fmt.println("  no visible change")
 			events := obj["events"].(json.Array) or_else nil
@@ -504,6 +509,12 @@ print_reply :: proc(reply: string, raw: bool) -> int {
 		}
 	case "clock" in obj:
 		fmt.printfln("clock %v ms (%s)", obj["clock"], "paused" if obj["paused"].(json.Boolean) or_else false else "running")
+	case "windows" in obj:
+		for w in obj["windows"].(json.Array) or_else nil {
+			wo := w.(json.Object) or_else nil
+			size := wo["size"].(json.Array) or_else nil
+			if len(size) == 2 do fmt.printfln("@%s \"%s\" %vx%v", wo["name"].(json.String) or_else "", wo["title"].(json.String) or_else "", size[0], size[1])
+		}
 	case "issues" in obj:
 		fmt.println("no usability problems")
 	case "png" in obj:

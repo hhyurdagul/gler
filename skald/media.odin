@@ -77,6 +77,7 @@ Media_Env :: struct {
 	size:  [2]f32,
 	scale: f32,
 	prefs: Media_Prefs,
+	fullscreen: bool, // display-mode
 }
 
 // The preferences in effect: the system's, with the emulated ones.
@@ -99,7 +100,7 @@ media_prefs :: proc(ui: ^UI) -> Media_Prefs {
 media_env :: proc(ui: ^UI) -> Media_Env {
 	scale := ui.window.scale
 	if scale <= 0 do scale = 1
-	return Media_Env{size = ui.size, scale = scale, prefs = media_prefs(ui)}
+	return Media_Env{size = ui.size, scale = scale, prefs = media_prefs(ui), fullscreen = ui.window.fullscreen}
 }
 
 // Re-evaluates the @media rules when what they read changed; a rule that
@@ -375,6 +376,7 @@ feature_now :: proc(name: string, env: ^Media_Env) -> (f64, string) {
 	case "scripting":       return 0, "enabled"
 	case "scan":            return 0, "progressive"
 	case "display-mode":
+		if env.fullscreen do return 0, "fullscreen"
 		when ODIN_OS == .JS {
 			return 0, "browser"
 		} else {

@@ -26,7 +26,7 @@ import raster "raster"
 // one thread for every descriptor the app serves). The platform hands
 // input to the core through the procedures in input.odin, edit.odin and
 // focus.odin (pointer_down, key_down, text_input, set_preedit, ...), sizes
-// through set_window_size and media_sync, and lifecycle through the
+// through window_sized and media_sync, and lifecycle through the
 // procedures at the end of this file.
 
 // How a window draws its frames. `Pending` until the platform knows (a
@@ -55,7 +55,13 @@ Window :: struct {
 	pixel_size:       [2]u32,
 	presented_frame:  u64,
 	needs_redraw:     bool,
+	exposed:          bool,   // the screen lost what it showed (window_exposed): the CPU backend puts all of the next frame there
 	suspended:        bool,   // the app is in the background (window_suspend): no frames
+	fullscreen:       bool,   // (window_control.odin)
+	maximized:        bool,
+	hidden:           bool,   // the app took it off the screen (hide_window): no frames
+	icon:             ^raster.Image, // set_window_icon's (in `images`); the main window's is the later ones' too
+	normal_size:      [2]f32, // the size before it was maximized or fullscreen
 	text_input:       Text_Input, // what the platform's text input (IME) is on for (window_set_text_input)
 	ime_area:         [5]i32, // ...and the area last sent to it
 	present_failures: u32,    // frames in a row that did not reach the screen (present_retry_ms)
@@ -130,7 +136,7 @@ window_title :: proc(ui: ^UI) -> string {
 	return ui.config.title if ui.config.title != "" else "Skald"
 }
 
-// Keeps the window open: the app's answer to a Close_Request event, given
+// Keeps the window `ui` open: the app's answer to a Close_Request event, given
 // while it handles the batch the event is in. It closes the window itself
 // later with `request_quit` (after its question about unsaved work, say). In a
 // browser the user is asked whether to leave the page. Does nothing at other
@@ -155,7 +161,8 @@ close_request :: proc(ui: ^UI) {
 }
 
 // The app handled the batch it was given: a close request in it that it did
-// not refuse ends the app. Called before the batch is cleared.
+// not refuse closes the window (the main one: the app ends). Called before
+// the batch is cleared.
 @(private)
 close_settle :: proc(ui: ^UI) {
 	if !ui.closing do return
@@ -178,7 +185,7 @@ window_focus_moved :: proc(ui: ^UI, has: bool) {
 // its buffer): the frame is shown again.
 @(private)
 window_exposed :: proc(ui: ^UI) {
-	ui.window.needs_redraw = true
+	ui.window.needs_redraw, ui.window.exposed = true, true
 }
 
 // The app goes to the background (a phone's home screen): no frames are

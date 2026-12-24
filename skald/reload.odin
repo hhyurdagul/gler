@@ -58,7 +58,7 @@ watch_destroy :: proc(ui: ^UI) {
 @(private)
 watch_path :: proc(ui: ^UI, name: string, loc: runtime.Source_Code_Location) -> (string, bool) {
 	when !SKALD_HOT_RELOAD do return "", false
-	if !(is_window_open(ui) || ui.config.headless) || loc.file_path == "" do return "", false
+	if !(is_window_open(ui) || ui.main.config.headless) || loc.file_path == "" do return "", false
 	if is_absolute(name) do return name, true
 	dir := sys_dir(loc.file_path)
 	if dir == "" do return "", false

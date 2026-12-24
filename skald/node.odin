@@ -1108,7 +1108,7 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 		i = ui.free_list[n - 1]
 		pop(&ui.free_list)
 	} else {
-		append_soa(&ui.nodes, Node_Data{style = &NO_STYLE.style})
+		append_soa(&ui.nodes, Node_Data{gen = ui.gen_base, style = &NO_STYLE.style})
 		i = u32(len(ui.nodes) - 1)
 	}
 	gen := ui.nodes[i].gen

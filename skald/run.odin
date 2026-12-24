@@ -26,12 +26,12 @@ Run :: struct {
 
 // "" when the commands file (if any) succeeded or is still running, else why it failed.
 run_failure :: proc(ui: ^UI) -> string {
-	return ui.run.message
+	return ui.main.run.message
 }
 
 @(private)
 run_begin :: proc(ui: ^UI) {
-	ui.run = Run {
+	ui.main.run = Run {
 		active = true,
 		name   = ui.config.commands_name if ui.config.commands_name != "" else "commands",
 		source = ui.config.commands,
@@ -43,8 +43,8 @@ run_begin :: proc(ui: ^UI) {
 // fails or `quit` runs: the lines after a `quit` never run.
 @(private)
 run_step :: proc(ui: ^UI) -> bool {
-	r := &ui.run
-	for r.active && !r.waiting && len(ui.pending) == 0 && !ui.quit {
+	r := &ui.main.run
+	for r.active && !r.waiting && !any_pending(ui) && !ui.quit {
 		runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // a long file's replies are printed one by one, not kept
 		line, ok := run_next_line(r)
 		if !ok {
@@ -59,7 +59,7 @@ run_step :: proc(ui: ^UI) -> bool {
 			run_reply(ui, reply)
 		}
 		if r.active && ui.quit && !r.waiting do run_finish(ui) // `quit`
-		if len(ui.events) > 0 do return true
+		if any_events(ui) do return true
 	}
 	return false
 }
@@ -67,7 +67,7 @@ run_step :: proc(ui: ^UI) -> bool {
 // The commands are over (the file ended or `quit` ran): the app stops.
 @(private)
 run_finish :: proc(ui: ^UI) {
-	r := &ui.run
+	r := &ui.main.run
 	r.active = false
 	ui.quit = true
 	if !ui.config.quiet {
@@ -80,7 +80,7 @@ run_finish :: proc(ui: ^UI) {
 // end as `quit` does.)
 @(private)
 run_ended :: proc(ui: ^UI) {
-	r := &ui.run
+	r := &ui.main.run
 	if !r.active || !ui.quit do return
 	after := r.current
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -98,14 +98,14 @@ run_ended :: proc(ui: ^UI) {
 
 @(private)
 run_ready :: proc(ui: ^UI) -> bool {
-	return ui.run.active && !ui.run.waiting
+	return ui.main.run.active && !ui.main.run.waiting
 }
 
 // Every reply goes to stdout as one JSON line (unless quiet), so a pipe
 // reads them like a socket client does; the first failure stops the run.
 @(private)
 run_reply :: proc(ui: ^UI, reply: Reply) {
-	r := &ui.run
+	r := &ui.main.run
 	r.waiting = false
 	if !ui.config.quiet {
 		sys_stdout(format_reply(reply))

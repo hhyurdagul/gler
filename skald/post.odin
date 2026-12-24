@@ -22,6 +22,7 @@ Posts :: struct {
 
 @(private)
 Posted :: struct {
+	ui:     ^UI, // the window it is for
 	action: Action,
 	owner:  Node,
 }
@@ -37,7 +38,8 @@ Posted :: struct {
 // widget keeps results in what it shares with the thread).
 //
 // `ui` must outlive the call: end the threads that post before the UI is
-// destroyed (`loop`'s `on_quit`, or the widget's `on_remove`, is the place).
+// destroyed (`loop`'s `on_quit`, or the widget's `on_remove`, is the place),
+// or post to the main window, which lives as long as the app.
 // In a browser, which gives Skald no threads, a JavaScript callback into the
 // app (a `fetch` that is done) posts the same way.
 //
@@ -46,11 +48,12 @@ Posted :: struct {
 //		sk.post(app.ui, Msg.Loaded)
 //	}
 post :: proc(ui: ^UI, msg: $T, data := 0, owner := Node{}) where intrinsics.type_is_enum(T) {
-	post_action(ui, {make_action(msg, data), owner})
+	post_action(ui, {ui, make_action(msg, data), owner})
 }
 
 @(private)
-post_action :: proc(ui: ^UI, posted: Posted) {
+post_action :: proc(win: ^UI, posted: Posted) {
+	ui := win.main
 	p := &ui.posts
 	sync.mutex_lock(&p.mutex)
 	first := len(p.queue) == 0
@@ -77,21 +80,41 @@ post_action :: proc(ui: ^UI, posted: Posted) {
 // Whether something was posted that `update` has not taken yet.
 @(private)
 posts_waiting :: proc(ui: ^UI) -> bool {
-	return sync.atomic_load(&ui.posts.waiting)
+	return sync.atomic_load(&ui.main.posts.waiting)
 }
 
-// Called by `update`: an Action event for everything posted.
+// Called by `update`: an Action event for everything posted to the window.
 @(private)
 posts_take :: proc(ui: ^UI) {
 	if !posts_waiting(ui) do return
-	p := &ui.posts
+	p := &ui.main.posts
 	sync.mutex_guard(&p.mutex)
+	left := 0
 	for q in p.queue {
+		if q.ui != ui {
+			p.queue[left] = q
+			left += 1
+			continue
+		}
 		if q.owner != {} && !valid(ui, q.owner) do continue
 		append(&ui.events, Event{kind = .Action, node = q.owner, action = q.action, source = .Post})
 	}
-	clear(&p.queue)
-	sync.atomic_store(&p.waiting, false)
+	resize(&p.queue, left)
+	sync.atomic_store(&p.waiting, left > 0)
+}
+
+// Drops what was posted to `ui`, a window that closes.
+@(private)
+posts_drop :: proc(ui: ^UI) {
+	p := &ui.main.posts
+	sync.mutex_guard(&p.mutex)
+	left := 0
+	for q in p.queue do if q.ui != ui {
+		p.queue[left] = q
+		left += 1
+	}
+	resize(&p.queue, left)
+	sync.atomic_store(&p.waiting, left > 0)
 }
 
 // Blocks until something is posted or `timeout_ms` passed: how `wait` sleeps

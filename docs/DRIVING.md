@@ -305,6 +305,16 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 - In command files, blank lines and lines starting with `#` are skipped (`#`
   in the middle of a line is a selector).
 
+## Several windows
+
+A command goes to the app's main window, or to the one it names first:
+`@settings click #save`. The names are the app's (`Config.name`; `main` for the
+main one, `w2`, `w3`, ... for windows it gave none), and `windows` lists them. A
+reply says which windows a command opened and closed:
+`"windows":["+settings"]`. What belongs to the app is the same from any window:
+`clock`, `clipboard`, `record`, `quit`. A recording names each window that is
+not the main one, and a `wait` for a window that closes meanwhile fails.
+
 ## Commands
 
 | Command | Reply fields | Does |
@@ -347,6 +357,8 @@ so it keeps compiling; the test suite needs the commands and runs with it on.
 | `errors` | `errors` | Every stylesheet error, including `var()` errors |
 | `size W H` | `frame`, `size` | Resizes the window (positive, at most 16384 px a side: `sk.MAX_WINDOW_SIDE`) |
 | `window close` | `frame`, `result`, `diff` | Asks the app to close the window, as its close button and the system do (a Close_Request event). Result `closing` (the app ends, as after `quit`), or `refused` when the app keeps it open (`refuse_close`), with what it shows instead in `diff` |
+| `window hide` \| `window show` \| `window fullscreen [on\|off]` \| `window maximized [on\|off]` | `frame`, `result`, `diff` | What the app or its user can do with the window (`hide_window`, `set_fullscreen`, ...). Without a window it takes effect at once: the state, `@media (display-mode: fullscreen)`, not the size |
+| `windows` | `windows` | The app's open windows, the main one first: `name`, `title`, `size`, `fullscreen`, `maximized`, `hidden` |
 | `window focus` \| `window blur` | `frame`, `result`, `diff` | Tells the app that the window took the keyboard's focus, or lost it (Window_Focus, Window_Blur), as going to another window and back does |
 | `media` | `frame`, `width`, `height`, `resolution`, one field per discrete media feature (`prefers-color-scheme`, `hover`, ...), `emulated` | What `@media` queries read now |
 | `media FEATURE VALUE` | as `media` | Emulates a preference, like devtools: `prefers-color-scheme` light/dark, `prefers-reduced-motion` and `prefers-reduced-transparency` no-preference/reduce, `prefers-contrast` no-preference/more/less/custom, `forced-colors` none/active, `hover` none/hover, `pointer` none/coarse/fine; VALUE `auto` returns to the system's. Matching rules restyle at once |

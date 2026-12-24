@@ -139,7 +139,7 @@ background_events_only :: proc(events: []Event) -> bool {
 // waking early for a timer further away than ~24 days only re-waits.
 @(private)
 timer_next_ms :: proc(ui: ^UI) -> i64 {
-	if len(ui.timers) == 0 || ui.clock.paused do return -1
+	if len(ui.timers) == 0 || ui.main.clock.paused do return -1
 	now := clock_ms(ui)
 	next := ui.timers[0].due
 	for r in ui.timers[1:] do next = min(next, r.due)

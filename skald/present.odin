@@ -14,8 +14,8 @@ import raster "raster"
 @(private)
 present_frame :: proc(ui: ^UI) {
 	w := &ui.window
-	if w.suspended do return
-	if w.backend == .Gpu && (w.gpu.lost || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
+	if w.suspended || w.hidden do return
+	if w.backend == .Gpu && (gpu_lost(&w.gpu) || (w.gpu.instance == nil && time.duration_milliseconds(time.tick_since(w.gpu_failed)) >= f64(present_retry_ms(ui)))) {
 		window_gpu_recover(ui)
 	}
 	if w.gpu.unfit do window_use_cpu(ui)
@@ -72,7 +72,7 @@ GPU_LOSSES_MAX :: 3
 @(private)
 window_gpu_recover :: proc(ui: ^UI) {
 	w := &ui.window
-	if w.gpu.lost {
+	if gpu_lost(&w.gpu) {
 		w.gpu_losses += 1
 		w.gpu_recent = w.gpu_recent + 1 if time.tick_since(w.gpu_lost_at) < time.Minute else 1
 		w.gpu_lost_at = time.tick_now()
@@ -167,6 +167,11 @@ cpu_present :: proc(ui: ^UI, damage: Damage) -> bool {
 	draw_history_keep(&w.gpu.history, &ui.draw, &ui.paint_arena)
 	perf_add(&ui.perf, .Encode, t)
 	t = time.tick_now()
+	if w.exposed { // not only what changed
+		parts[0] = {0, 0, size.x, size.y}
+		n = 1
+		w.exposed = false
+	}
 	for &p in parts[:n] do p = {p[0], p[1], p[2] - p[0], p[3] - p[1]}
 	shown := window_blit(ui, c, parts[:n])
 	perf_add(&ui.perf, .Submit, t)
@@ -212,7 +217,7 @@ OCCLUDED_RETRY_MS :: 250
 // sleeps no longer than this.
 present_retry_ms :: proc(ui: ^UI) -> i64 {
 	w := &ui.window
-	if w.suspended || (w.presented_frame == ui.frame && !w.needs_redraw) do return -1
+	if w.suspended || w.hidden || (w.presented_frame == ui.frame && !w.needs_redraw) do return -1
 	if w.gpu.occluded do return OCCLUDED_RETRY_MS
 	return min(i64(PRESENT_RETRY_MS) << min(max(w.present_failures, 1) - 1, 6), PRESENT_RETRY_MAX_MS)
 }
@@ -226,11 +231,13 @@ present_retry_ms :: proc(ui: ^UI) -> i64 {
 // 0, a look at the window's queue and back to the app.
 @(private)
 window_wait_ms :: proc(ui: ^UI) -> i64 {
-	if len(ui.events) > 0 do return 0
-	next := caret_next_blink(ui)
-	if r := next_tick_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
-	if ui.window.pixel_size.x > 0 && ui.window.pixel_size.y > 0 {
-		if r := present_retry_ms(ui); r >= 0 && (next < 0 || r < next) do next = r
+	if any_events(ui) do return 0
+	next := next_tick_ms(ui)
+	for w in ui.windows {
+		if r := caret_next_blink(w); r >= 0 && (next < 0 || r < next) do next = r
+		if w.window.pixel_size.x > 0 && w.window.pixel_size.y > 0 {
+			if r := present_retry_ms(w); r >= 0 && (next < 0 || r < next) do next = r
+		}
 	}
 	return next
 }

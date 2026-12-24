@@ -54,11 +54,20 @@ Platform_Window :: struct {
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
 	shm:           Shm_Window, // the CPU backend's frames on Wayland
+	normal:        [2]Normal_Place, // where it is while neither maximized nor fullscreen, and before that (window_sync_state)
 	finger:        SDL.FingerID, // the touch screen finger scrolling or tapping (0: none; others are ignored)
 }
 
 @(private)
+Normal_Place :: struct {
+	size:     [2]f32, // logical px
+	position: [2]i32,
+	since:    time.Tick,
+}
+
+@(private)
 window_open :: proc(ui: ^UI) -> string {
+	if ui.main != ui do return window_open_another(ui)
 	w := &ui.window
 	when ODIN_OS == .Windows do sys_console_let_go()
 	// SDL picks X11 (Xwayland) over Wayland when the compositor lacks
@@ -86,6 +95,7 @@ window_open :: proc(ui: ^UI) -> string {
 	// CPU frames (window_blit) go to the screen as they are: SDL would start
 	// OpenGL to show them.
 	SDL.SetHint(SDL.HINT_FRAMEBUFFER_ACCELERATION, "0")
+	if id := ui.config.app_id; id != "" do SDL.SetHint(SDL.HINT_APP_ID, strings.clone_to_cstring(id, context.temp_allocator))
 	// The GPU's instance and libdecor's setup come first, while the process
 	// has one thread: both may change the environment for a moment
 	// (gpu_linux.odin, window_linux.odin), and SDL starts threads of its own.
@@ -100,23 +110,80 @@ window_open :: proc(ui: ^UI) -> string {
 		gpu_release_instance(first)
 		return fmt.tprintf("SDL_Init: %s", SDL.GetError())
 	}
-	title := strings.clone_to_cstring(window_title(ui), context.temp_allocator)
-	flags: SDL.WindowFlags = {.HIGH_PIXEL_DENSITY, .HIDDEN}
-	if !ui.config.fixed_size do flags += {.RESIZABLE}
-	if ui.config.maximized && !ui.config.fixed_size do flags += {.MAXIMIZED}
-	if ui.config.titlebar != .System do flags += {.BORDERLESS}
-	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
-	if w.os.handle == nil {
-		err := fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
+	if err := window_make(ui); err != "" {
 		gpu_release_instance(first)
 		SDL.Quit()
 		return err
 	}
+	w.os.wake_event = SDL.RegisterEvents(1)
+	window_handshake(ui)
+
+	gpu_mark = time.tick_now()
+	if ui.config.gpu == .Off {
+		window_use_cpu(ui)
+	} else if err := window_gpu_start(ui, first); err != "" {
+		if !ui.config.quiet do fmt.eprintfln("skald: %s; drawing on the CPU", err)
+		window_use_cpu(ui)
+	}
+	ui.perf.startup.gpu = instance_time + time.tick_since(gpu_mark)
+	window_sync_size(ui)
+	window_sync_state(ui)
+	window_sync_theme(ui)
+	w.needs_redraw = true
+	return ""
+}
+
+// `window_open` for a further window: SDL runs already, and the main window
+// says how the app draws (on its GPU device, or on the CPU).
+@(private)
+window_open_another :: proc(ui: ^UI) -> string {
+	w := &ui.window
+	if err := window_make(ui); err != "" do return err
+	w.os.wake_event = ui.main.window.os.wake_event
+	if img := ui.main.window.icon; img != nil do window_set_icon(ui, img)
+	if ui.config.attached && ui.opener != nil do _ = SDL.SetWindowParent(w.os.handle, ui.opener.window.os.handle)
+	window_handshake(ui)
+	mark := time.tick_now()
+	if ui.config.gpu == .Off || ui.main.window.backend == .Cpu {
+		window_use_cpu(ui)
+	} else if err := window_gpu_start(ui); err != "" {
+		if !ui.config.quiet do fmt.eprintfln("skald: %s; drawing on the CPU", err)
+		window_use_cpu(ui)
+	}
+	ui.perf.startup.gpu = time.tick_since(mark)
+	window_sync_size(ui)
+	window_sync_state(ui)
+	window_sync_theme(ui)
+	w.needs_redraw = true
+	return ""
+}
+
+// SDL's window for `ui.config`, hidden.
+@(private)
+window_make :: proc(ui: ^UI) -> string {
+	w := &ui.window
+	title := strings.clone_to_cstring(window_title(ui), context.temp_allocator)
+	flags: SDL.WindowFlags = {.HIGH_PIXEL_DENSITY, .HIDDEN}
+	if !ui.config.fixed_size do flags += {.RESIZABLE}
+	place := ui.config.placement
+	if (ui.config.maximized || place.maximized) && !ui.config.fixed_size do flags += {.MAXIMIZED}
+	if ui.config.titlebar != .System do flags += {.BORDERLESS}
+	w.os.handle = SDL.CreateWindow(title, i32(ui.size.x), i32(ui.size.y), flags)
+	if w.os.handle == nil do return fmt.tprintf("SDL_CreateWindow: %s", SDL.GetError())
 	w.open = true
+	w.os.normal[0] = {size = ui.size, position = {i32(place.position.x), i32(place.position.y)}}
+	if place.positioned && position_on_screen(place.position) do _ = SDL.SetWindowPosition(w.os.handle, i32(place.position.x), i32(place.position.y))
+	if place.fullscreen do _ = SDL.SetWindowFullscreen(w.os.handle, true)
 	window_min_size(ui, 1) // before it shows (Wayland); window_sync_size sets it again where coordinates are pixels
 	// Borderless: our bar moves the window, our edges resize it.
 	if ui.config.titlebar != .System do SDL.SetWindowHitTest(w.os.handle, window_hit_test, ui)
-	w.os.wake_event = SDL.RegisterEvents(1)
+	return ""
+}
+
+// Shows the window at once on Wayland, before the first layout.
+@(private)
+window_handshake :: proc(ui: ^UI) {
+	w := &ui.window
 	// On Wayland a window has nothing on screen before its first frame, and
 	// the compositor says which size and scale it gets only once the window
 	// asks to be shown (a tiling one rarely gives the size asked for). So the
@@ -131,19 +198,6 @@ window_open :: proc(ui: ^UI) -> string {
 		SDL.ShowWindow(w.os.handle)
 		w.os.shown = true
 	}
-
-	gpu_mark = time.tick_now()
-	if ui.config.gpu == .Off {
-		window_use_cpu(ui)
-	} else if err := window_gpu_start(ui, first); err != "" {
-		if !ui.config.quiet do fmt.eprintfln("skald: %s; drawing on the CPU", err)
-		window_use_cpu(ui)
-	}
-	ui.perf.startup.gpu = instance_time + time.tick_since(gpu_mark)
-	window_sync_size(ui)
-	window_sync_theme(ui)
-	w.needs_redraw = true
-	return ""
 }
 
 // Puts `parts` (x, y, w, h in px) of the CPU backend's frame on the window;
@@ -177,7 +231,8 @@ window_blit :: proc(ui: ^UI, c: ^raster.Canvas, parts: [][4]int) -> bool {
 
 // Starts the GPU on the window, synchronously: the instance, adapter and
 // device (gpu_native.odin), a surface on the window and the pipelines, the
-// surface configured for the window's pixels. Also how a lost GPU starts
+// surface configured for the window's pixels; when another window of the app
+// has a device that works, on that one (gpu_share). Also how a lost GPU starts
 // again (window_gpu_recover). `first`: the instance to try first, made
 // already (window_open); none: made here.
 @(private)
@@ -190,6 +245,14 @@ window_gpu_start :: proc(ui: ^UI, first := Gpu_First{}) -> string {
 	}
 	surface_for_window :: proc(instance: wgpu.Instance, data: rawptr) -> wgpu.Surface {
 		return sdl3glue.GetSurface(instance, (^SDL.Window)(data))
+	}
+	for o in ui.main.windows {
+		if o == ui || o.window.backend != .Gpu || !o.window.gpu.ready || gpu_lost(&o.window.gpu) do continue
+		if !gpu_share(&w.gpu, &o.window.gpu, surface_for_window, w.os.handle, ui.allocator) do continue
+		gpu_release_instance(first)
+		w.backend = .Gpu
+		gpu_configure(&w.gpu, w.pixel_size)
+		return ""
 	}
 	if err := gpu_start(&w.gpu, ui.config.gpu, surface_for_window, w.os.handle, ui.allocator, first); err != "" {
 		return fmt.tprintf("wgpu: %s", err)
@@ -211,9 +274,25 @@ window_close :: proc(ui: ^UI) {
 	window_drop_reset(ui)
 	delete(w.os.drop_files)
 	strings.builder_destroy(&w.os.drop_text)
+	id := SDL.GetWindowID(w.os.handle)
 	SDL.DestroyWindow(w.os.handle)
-	SDL.Quit()
+	if ui.main == ui {
+		SDL.Quit() // the last one
+	} else {
+		SDL.FilterEvents(window_event_stays, rawptr(uintptr(id)))
+	}
 	w^ = {}
+}
+
+// Drops what is queued for a window that is gone (`data`: its id): it would
+// be taken for the main one's.
+@(private)
+window_event_stays :: proc "c" (data: rawptr, e: ^SDL.Event) -> bool {
+	#partial switch e.type {
+	case .WINDOW_FIRST ..= .WINDOW_LAST, .KEY_DOWN, .KEY_UP, .TEXT_INPUT, .TEXT_EDITING, .MOUSE_MOTION, .MOUSE_BUTTON_DOWN, .MOUSE_BUTTON_UP, .MOUSE_WHEEL, .DROP_BEGIN, .DROP_FILE, .DROP_TEXT, .DROP_COMPLETE, .DROP_POSITION:
+		return uintptr(e.window.windowID) != uintptr(data) // (at the same place in all of them)
+	}
+	return true
 }
 
 // Reads the window's logical size, pixel size and scale after a change.
@@ -256,7 +335,7 @@ window_sync_size :: proc(ui: ^UI) {
 		w.pixel_size = pixels
 		gpu_configure(&w.gpu, w.pixel_size)
 	}
-	set_window_size(ui, {f32(lw), f32(lh)} / w.os.units)
+	window_sized(ui, {f32(lw), f32(lh)} / w.os.units)
 	media_sync(ui) // the scale may have changed alone
 }
 
@@ -372,26 +451,29 @@ SYSTEM_CURSORS := [Cursor]SDL.SystemCursor {
 	.Zoom_Out      = .DEFAULT,
 }
 
+// `img` as SDL takes it, each of its px `k` px wide.
+@(private)
+image_surface :: proc(img: ^raster.Image, k: int) -> ^SDL.Surface {
+	s := SDL.CreateSurface(i32(img.w * k), i32(img.h * k), .RGBA32)
+	if s == nil do return nil
+	dst := ([^]u8)(s.pixels)
+	for y in 0 ..< img.h * k do for x in 0 ..< img.w * k {
+		p := raster.unpremultiply(img.pixels[(y / k) * img.w + x / k])
+		o := int(s.pitch) * y + x * 4
+		copy(dst[o:o + 4], p[:])
+	}
+	return s
+}
+
 // A color cursor from `img` (1 image px = 1 logical px), with a copy scaled
 // up to the display's whole scale factor for SDL to pick on HiDPI screens.
 @(private)
 image_cursor :: proc(img: ^raster.Image, hot: [2]i32, scale: f32) -> ^SDL.Cursor {
-	surface_of :: proc(img: ^raster.Image, k: int) -> ^SDL.Surface {
-		s := SDL.CreateSurface(i32(img.w * k), i32(img.h * k), .RGBA32)
-		if s == nil do return nil
-		dst := ([^]u8)(s.pixels)
-		for y in 0 ..< img.h * k do for x in 0 ..< img.w * k {
-			p := raster.unpremultiply(img.pixels[(y / k) * img.w + x / k])
-			o := int(s.pitch) * y + x * 4
-			copy(dst[o:o + 4], p[:])
-		}
-		return s
-	}
-	base := surface_of(img, 1)
+	base := image_surface(img, 1)
 	if base == nil do return nil
 	defer SDL.DestroySurface(base)
 	if k := int(math.round(scale)); k >= 2 {
-		if alt := surface_of(img, k); alt != nil {
+		if alt := image_surface(img, k); alt != nil {
 			_ = SDL.AddSurfaceAlternateImage(base, alt)
 			SDL.DestroySurface(alt) // the base keeps a reference
 		}
@@ -512,12 +594,18 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // stays queued for the next call. A key that may be AltGr's goes on to the
 // text it types, if that comes next (take_back_altgr).
 @(private)
-window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
-	if ui.window.os.gone do ui.quit = true // (the app heard of it, and may have refused)
+window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
+	if main.window.os.gone do main.quit = true // (the app heard of it, and may have refused)
 	e: SDL.Event
-	if !window_next(ui, &e, timeout_ms) do return len(ui.events) > 0 // time to blink, animate or check
+	if !window_next(main, &e, timeout_ms) do return any_events(main) // time to blink, animate or check
+	ui := main // the window `batch` is of
 	batch: Pointer_Batch
 	drain: for {
+		had := events_count(main) // (posts and timers held back for this turn, next_events)
+		if to := window_of_event(main, &e); to != ui {
+			pointer_batch_flush(ui, &batch)
+			ui = to
+		}
 		#partial switch e.type {
 		case .MOUSE_MOTION:
 			// (A finger on a touch screen also comes as mouse events: its own are used.)
@@ -529,18 +617,32 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 			whole := e.wheel.x == math.floor(e.wheel.x) && e.wheel.y == math.floor(e.wheel.y)
 			pointer_batch_wheel(ui, &batch, window_point(ui, e.wheel.mouse_x, e.wheel.mouse_y), {e.wheel.x * WHEEL_STEP, -e.wheel.y * WHEEL_STEP}, sdl_mods(SDL.GetModState()), !whole)
 		case:
-			had := len(ui.events) // (posts and timers held back for this turn, next_events)
 			pointer_batch_flush(ui, &batch)
 			window_handle_event(ui, &e)
-			if len(ui.events) > had { // the app handles them before the next event acts
+			if events_count(main) > had { // the app handles them before the next event acts
 				next: SDL.Event
 				if !ui.altgr || SDL.PeepEvents(&next, 1, .PEEKEVENT, .FIRST, .LAST) != 1 || next.type != .TEXT_INPUT do break drain
 			}
 		}
-		if !window_next(ui, &e, 0) do break
+		if !window_next(main, &e, 0) do break
 	}
 	pointer_batch_flush(ui, &batch)
-	return len(ui.events) > 0
+	return any_events(main)
+}
+
+// The window an event is about; the main one for those about none.
+@(private)
+window_of_event :: proc(ui: ^UI, e: ^SDL.Event) -> ^UI {
+	if len(ui.windows) == 1 do return ui
+	handle := SDL.GetWindowFromEvent(e^)
+	if handle != nil do for w in ui.windows do if w.window.os.handle == handle do return w
+	return ui
+}
+
+@(private)
+events_count :: proc(ui: ^UI) -> (n: int) {
+	for w in ui.windows do n += len(w.events)
+	return
 }
 
 // SDL's next event, waited for as `window_wait` says; false for none. The
@@ -548,8 +650,8 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 // Windows: a11y_uia.odin).
 @(private)
 window_next :: proc(ui: ^UI, e: ^SDL.Event, timeout_ms: i64) -> bool {
-	ui.window.os.pumping = true
-	defer ui.window.os.pumping = false
+	for w in ui.windows do w.window.os.pumping = true
+	defer for w in ui.windows do w.window.os.pumping = false
 	switch {
 	case timeout_ms == 0: return SDL.PollEvent(e)
 	case timeout_ms > 0:  return SDL.WaitEventTimeout(e, i32(min(timeout_ms, i64(max(i32)))))
@@ -561,7 +663,7 @@ window_next :: proc(ui: ^UI, e: ^SDL.Event, timeout_ms: i64) -> bool {
 window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	w := &ui.window
 	if u32(e.type) == w.os.wake_event {
-		watcher_woken(ui)
+		for o in ui.main.windows do watcher_woken(o)
 		return
 	}
 	#partial switch e.type {
@@ -635,6 +737,7 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		window_drop_end(ui)
 	case .WINDOW_MOUSE_ENTER:
 		w.os.left = false
+		w.os.cursor, w.os.cursor_ref = .Auto, 0 // the pointer may show another window's cursor
 	case .WINDOW_MOUSE_LEAVE:
 		// A drag (slider, scrollbar, selection, resize) goes on outside the
 		// window while the button is held: the pointer leaves when it is let go.
@@ -671,17 +774,20 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 		// its old size again by now.
 		if w.backend == .Cpu do w.needs_redraw = true
 		window_sync_size(ui)
+		window_sync_state(ui)
 		record_size(ui)
+	case .WINDOW_MOVED, .WINDOW_MAXIMIZED, .WINDOW_RESTORED, .WINDOW_ENTER_FULLSCREEN, .WINDOW_LEAVE_FULLSCREEN:
+		window_sync_state(ui)
 	case .SYSTEM_THEME_CHANGED:
-		window_sync_theme(ui)
+		for o in ui.main.windows do window_sync_theme(o)
 	case .WINDOW_EXPOSED:
 		window_exposed(ui)
 	case .WILL_ENTER_BACKGROUND:
 		// A phone's or tablet's app going to the home screen; its surface may
 		// be gone when it comes back. (Desktops keep drawing as they did.)
-		when ODIN_PLATFORM_SUBTARGET != .Default do window_suspend(ui)
+		when ODIN_PLATFORM_SUBTARGET != .Default do for o in ui.main.windows do window_suspend(o)
 	case .DID_ENTER_FOREGROUND:
-		when ODIN_PLATFORM_SUBTARGET != .Default do window_resume(ui)
+		when ODIN_PLATFORM_SUBTARGET != .Default do for o in ui.main.windows do window_resume(o)
 	}
 }
 
@@ -822,6 +928,14 @@ window_focused :: proc(ui: ^UI) -> bool {
 	return is_window_open(ui) && .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.os.handle)
 }
 
+// Asks the system to bring the window to the front with the keyboard's focus.
+@(private)
+window_raise :: proc(ui: ^UI) {
+	h := ui.window.os.handle
+	if .MINIMIZED in SDL.GetWindowFlags(h) do SDL.RestoreWindow(h)
+	SDL.RaiseWindow(h)
+}
+
 @(private)
 window_set_title :: proc(ui: ^UI, title: string) {
 	_ = SDL.SetWindowTitle(ui.window.os.handle, strings.clone_to_cstring(title, context.temp_allocator))
@@ -829,17 +943,82 @@ window_set_title :: proc(ui: ^UI, title: string) {
 
 @(private)
 window_minimize :: proc(ui: ^UI) {
-	if is_window_open(ui) do SDL.MinimizeWindow(ui.window.os.handle)
+	SDL.MinimizeWindow(ui.window.os.handle)
 }
 
 @(private)
-window_toggle_maximize :: proc(ui: ^UI) {
-	if !is_window_open(ui) || ui.config.fixed_size do return
-	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.os.handle) {
-		SDL.RestoreWindow(ui.window.os.handle)
+window_set_maximized :: proc(ui: ^UI, on: bool) {
+	if on do SDL.MaximizeWindow(ui.window.os.handle)
+	else do SDL.RestoreWindow(ui.window.os.handle)
+}
+
+@(private)
+window_set_fullscreen :: proc(ui: ^UI, on: bool) {
+	_ = SDL.SetWindowFullscreen(ui.window.os.handle, on)
+}
+
+@(private)
+window_set_hidden :: proc(ui: ^UI, hidden: bool) {
+	h := ui.window.os.handle
+	if hidden {
+		SDL.HideWindow(h)
 	} else {
-		SDL.MaximizeWindow(ui.window.os.handle)
+		if _, at, known := window_normal(ui); known && !ui.window.fullscreen && !ui.window.maximized do _ = SDL.SetWindowPosition(h, i32(at.x), i32(at.y)) // (X11 would place it anew)
+		SDL.ShowWindow(h)
 	}
+	ui.window.os.shown = true // (not by its next frame: window_shown)
+}
+
+// The window's icon from `img`, its pixels as they are.
+@(private)
+window_set_icon :: proc(ui: ^UI, img: ^raster.Image) {
+	surface := image_surface(img, 1)
+	if surface == nil do return
+	_ = SDL.SetWindowIcon(ui.window.os.handle, surface) // (SDL copies it)
+	SDL.DestroySurface(surface)
+}
+
+// The window's size and place when it is neither maximized nor fullscreen:
+// now, or before it was.
+@(private)
+window_normal :: proc(ui: ^UI) -> (size: [2]f32, position: [2]int, positioned: bool) {
+	n := ui.window.os.normal[0]
+	return n.size, {int(n.position.x), int(n.position.y)}, SDL.GetCurrentVideoDriver() != "wayland"
+}
+
+// Keeps up with what the window manager did: fullscreen, maximized, and the
+// size and place to come back to. Being maximized can be told after the size
+// it brought (X11): the place noted just before is the one.
+@(private)
+window_sync_state :: proc(ui: ^UI) {
+	w := &ui.window
+	flags := SDL.GetWindowFlags(w.os.handle)
+	large := flags & {.FULLSCREEN, .MAXIMIZED} != {}
+	n := &w.os.normal
+	if large {
+		if !w.fullscreen && !w.maximized && n[1].size != {} && time.tick_since(n[0].since) < 300 * time.Millisecond do n[0] = n[1]
+	} else if .MINIMIZED not_in flags && ui.size != {} {
+		now := Normal_Place{size = ui.size, since = time.tick_now()}
+		SDL.GetWindowPosition(w.os.handle, &now.position.x, &now.position.y)
+		if now.size != n[0].size || now.position != n[0].position do n[0], n[1] = now, n[0]
+	}
+	window_state_changed(ui, .FULLSCREEN in flags, .MAXIMIZED in flags)
+}
+
+// Whether a window whose top left corner is at `p` could be reached: its
+// title bar's start is on a screen.
+@(private)
+position_on_screen :: proc(p: [2]int) -> bool {
+	n: i32
+	displays := SDL.GetDisplays(&n)
+	if displays == nil do return false
+	defer SDL.free(displays)
+	for d in displays[:n] {
+		r: SDL.Rect
+		if !SDL.GetDisplayUsableBounds(d, &r) do continue
+		if p.x + 60 >= int(r.x) && p.x + 60 < int(r.x + r.w) && p.y + 10 >= int(r.y) && p.y + 10 < int(r.y + r.h) do return true
+	}
+	return false
 }
 
 // SDL asks, for a point in the window, whether the platform should treat it as

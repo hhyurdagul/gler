@@ -222,7 +222,8 @@ to 128 levels too.
   `prefers-reduced-data` (no-preference), `inverted-colors` (none),
   `color-gamut` (srgb), `dynamic-range` (standard), `update` (fast),
   `overflow-block`/`-inline` (scroll), `scripting` (enabled), `scan`
-  (progressive), `display-mode` (`standalone`; `browser` on the web).
+  (progressive), `display-mode` (`fullscreen` while the window is, else `standalone`;
+  `browser` on the web).
   Lengths in queries: `px`, `em`/`rem` (16px), `pt`, `cm`, `mm`, `in`. An
   unknown or invalid query is reported and counts as `not all`; the rest
   of its list still applies. An unknown feature or an unreadable value inside

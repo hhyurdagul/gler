@@ -29,7 +29,7 @@ App_Command :: struct {
 // Every built-in command (execute).
 COMMAND_NAMES := [?]string {
 	"blur", "check", "choose", "click", "clipboard", "clock", "css", "down", "drag", "drop", "dump", "errors", "expect", "explain", "files", "fill", "focus", "help", "hover", "key", "matches", "media", "move", "perf",
-	"pick", "popover", "quit", "record", "screenshot", "scroll", "select", "selection", "size", "slide", "tree", "type", "up", "wait", "wheel", "window",
+	"pick", "popover", "quit", "record", "screenshot", "scroll", "select", "selection", "size", "slide", "tree", "type", "up", "wait", "wheel", "window", "windows",
 }
 
 // Adds the command `name` (one word, not a built-in's), which `help` lists
