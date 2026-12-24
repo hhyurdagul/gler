@@ -926,14 +926,15 @@ parse_one_declaration :: proc(p: ^Parser) -> (Declaration, bool) {
 			value = trim_ws(bang[:m - 1])
 		}
 	}
-	if len(value) == 0 {
+	custom := strings.has_prefix(name_tok.text, "--")
+	if len(value) == 0 && !custom { // (`--x:;` is a value: var(--x) is nothing)
 		error_at(p, name_tok, "empty value for '%s'", name_tok.text)
 		return {}, false
 	}
 	return Declaration {
-		name       = name_tok.text if strings.has_prefix(name_tok.text, "--") else ascii_lower(name_tok.text, context.allocator),
+		name       = name_tok.text if custom else ascii_lower(name_tok.text, context.allocator),
 		value      = value,
-		value_text = p.src[value[0].pos:value[len(value) - 1].end],
+		value_text = p.src[value[0].pos:value[len(value) - 1].end] if len(value) > 0 else "",
 		important  = important,
 		line       = name_tok.line,
 		col        = name_tok.col,

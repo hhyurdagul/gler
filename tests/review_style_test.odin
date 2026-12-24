@@ -620,3 +620,22 @@ review_doubling_nests_are_an_error :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect_value(t, len(sk.style_errors(ui)), 1)
 }
+
+// `--x: ;` is a valid value that stands for nothing, not a missing one.
+@(test)
+review_an_empty_custom_property_is_a_value :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { --x: ; --y: var(--x) 3px; --z:; width: var(--y); height: var(--z, 5px) var(--x, 6px) 7px; order: var(--x, 8) }
+#b { order: var(--x, 9); --w: ; --w: !important; width: 4px var(--w) }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.add(ui, a, sk.col(id = "b"))
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "a").width, sk.Length{3, .Px})
+	testing.expect_value(t, style_of(ui, "a").height, sk.Length{7, .Px})
+	testing.expect_value(t, style_of(ui, "b").width, sk.Length{4, .Px})
+	// `order` is nothing in both: the only errors.
+	testing.expect_value(t, len(sk.style_errors(ui)), 2)
+	testing.expect(t, strings.contains(sk.explain(ui, a, context.temp_allocator), "width"))
+}

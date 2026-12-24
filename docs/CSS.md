@@ -130,7 +130,8 @@ Custom properties (`--name: value`) inherit down the tree and are read with
 `var(--name)` or `var(--name, fallback)`. An undefined variable without a
 fallback is reported once and the declaration is skipped. A custom property
 set to `initial` is unset (its `var()` takes the fallback, whatever an
-ancestor set); `inherit` and `unset` take the parent's value.
+ancestor set); `inherit` and `unset` take the parent's value. One set to
+nothing (`--name: ;`) is set: its `var()` stands for nothing.
 
 A custom property is computed on the element that declares it: `var()`
 references in its value are substituted there (against the properties the
