@@ -1442,11 +1442,17 @@ grapheme_after :: proc(bounds: []bool, at: int) -> int {
 	return p
 }
 
+// `at`, or the start of the character of `text` it is inside. A byte that is
+// no UTF-8 is a character of its own.
 @(private)
 rune_start :: proc(text: string, at: int) -> int {
-	p := at
-	for p > 0 && p < len(text) && !utf8.rune_start(text[p]) do p -= 1
-	return p
+	if at <= 0 || at >= len(text) || utf8.rune_start(text[at]) do return at
+	for p := at - 1; p >= max(at - 3, 0); p -= 1 {
+		if !utf8.rune_start(text[p]) do continue
+		_, size := utf8.decode_rune_in_string(text[p:])
+		return p if p + size > at else at
+	}
+	return at
 }
 
 // Next word edge in direction `dir`: back goes to the start of the previous

@@ -388,3 +388,23 @@ review_text_typing_in_a_long_input_keeps_memory_bounded :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, ui.fonts.shape_bytes, total)
 }
+
+// The caret moves over bytes that are no UTF-8 one at a time, and a layout
+// leaves it where it went.
+@(test)
+review_text_caret_stops_at_each_invalid_byte :: proc(t: ^testing.T) {
+	ui := new_ui(RICH_CSS)
+	defer sk.destroy(ui)
+	p := rich_para(ui, {sk.span("a\x80\x80\xed\xa0\x80\u00e9b")})
+	sk.set_selection(ui, p, 0, 0)
+	for want in ([?]int{1, 2, 3, 4, 5, 6, 8, 9}) {
+		sk.key_down(ui, .Right)
+		ui.dirty += {.Layout, .Paint}
+		sk.update(ui)
+		caret, _ := sk.selection(ui, p)
+		testing.expect_value(t, caret, want)
+	}
+	sk.set_selection(ui, p, 7, 5) // inside é: at its start
+	caret, anchor := sk.selection(ui, p)
+	testing.expect_value(t, [2]int{caret, anchor}, [2]int{5, 6})
+}
