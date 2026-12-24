@@ -294,6 +294,24 @@ inset_radii :: proc(r: Radii, d: [4]f32) -> Radii {
 	}
 }
 
+// The radii of a box grown by `d` (top, right, bottom, left; negative:
+// inset), as CSS's margin box and shadow spread grow them: by all of the
+// outset from a radius as large, less for a smaller one, and a sharp corner
+// stays sharp.
+outset_radii :: proc(r: Radii, d: [4]f32) -> Radii {
+	grown :: proc(r, d: f32) -> f32 {
+		if d <= 0 || r >= d do return max(0, r + d)
+		short := 1 - r / d
+		return r + d * (1 - short * short * short)
+	}
+	return Radii {
+		{grown(r[0].x, d[3]), grown(r[0].y, d[0])},
+		{grown(r[1].x, d[1]), grown(r[1].y, d[0])},
+		{grown(r[2].x, d[1]), grown(r[2].y, d[2])},
+		{grown(r[3].x, d[3]), grown(r[3].y, d[2])},
+	}
+}
+
 fill_box :: proc(c: ^Canvas, b: Box) {
 	r := b.rect
 	if r.w <= 0 || r.h <= 0 || b.opacity <= 0 || c.singular do return

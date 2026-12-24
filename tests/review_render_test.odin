@@ -211,7 +211,7 @@ review_render_radial_gradients_of_no_size :: proc(t: ^testing.T) {
 		{"radial-gradient(0px 20px, red, blue)", {30, 70}, BLUE},
 		{"radial-gradient(20px 0px, red, blue)", {30, 70}, BLUE},
 		{"radial-gradient(20px 0px, red, blue)", {50, 50}, BLUE},
-		{"repeating-radial-gradient(circle 0px, red, blue)", {30, 70}, BLUE},
+		{"repeating-radial-gradient(circle 0px, red, blue)", {30, 70}, {128, 0, 128, 255}}, // the average
 		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 70}, RED},
 		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 90}, BLUE},
 		{"radial-gradient(0px 20px, red 30px, blue 30px)", {70, 5}, RED}, // bands along y
@@ -392,4 +392,40 @@ review_render_canvas_path_mirrored :: proc(t: ^testing.T) {
 	worst := 0
 	for p, k in a do for c in 0 ..< 4 do worst = max(worst, abs(int(p[c]) - int(b[k][c])))
 	testing.expectf(t, worst <= 2, "the two differ by %d", worst)
+}
+
+// The pixel at `x`, `y` of the first element of `css` on a white page.
+@(private = "file")
+pixel_of :: proc(css: string, x, y: int) -> [4]u8 {
+	ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	c := sk.render(ui, context.temp_allocator)
+	return c.pixels[y * c.w + x]
+}
+
+// A corner radius smaller than what grows it (a shadow's spread, the margin
+// of clip-path's margin box) grows by less, and none stays none: 3px and a
+// spread of 12px is a radius of 9.9px, not 15 (values from Chromium).
+@(test)
+review_render_grown_radii :: proc(t: ^testing.T) {
+	RED :: [4]u8{255, 0, 0, 255}
+	testing.expect_value(t, pixel_of("box-shadow: 0 0 0 12px red; border-radius: 3px", 22, 16), RED)
+	testing.expect_value(t, pixel_of("box-shadow: 0 0 0 12px red; border-radius: 3px", 18, 13), [4]u8{255, 255, 255, 255})
+	// The margin box of a sharp box: sharp too.
+	testing.expect_value(t, pixel_of("clip-path: margin-box; box-shadow: 0 0 0 60px red", 0, 0), RED)
+	// The hole of an inset shadow, grown by a negative spread.
+	testing.expect_value(t, pixel_of("box-shadow: inset 12px 12px 0 -4px red", 38, 33), [4]u8{255, 255, 255, 255})
+}
+
+// A repeating gradient whose stops are all in one place is its last color
+// (it was drawn as one that does not repeat), and one of a period too fine
+// to draw its average.
+@(test)
+review_render_repeating_gradients_of_no_period :: proc(t: ^testing.T) {
+	BLUE, PURPLE :: [4]u8{0, 0, 255, 255}, [4]u8{128, 0, 128, 255}
+	for css in ([]string{"linear-gradient(90deg, red 5px, blue 5px)", "radial-gradient(red 5px, blue 5px)", "conic-gradient(red 20deg, blue 20deg)"}) {
+		for x in ([]int{31, 72, 108}) do testing.expect_value(t, pixel_of(fmt.tprintf("background: repeating-%s", css), x, 40), BLUE)
+	}
+	testing.expect_value(t, pixel_of("background: repeating-radial-gradient(circle 0px, red, blue)", 50, 40), PURPLE)
 }

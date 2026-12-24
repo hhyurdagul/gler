@@ -970,7 +970,7 @@ bg_box :: proc(ui: ^UI, lr: Rect, s: ^Style, e: Box_Edges, box: Bg_Box) -> (r: R
 	if box == .Margin_Box {
 		m := e[MARGIN]
 		r = Rect{r.x - m[3], r.y - m[0], r.w + m[1] + m[3], r.h + m[0] + m[2]}
-		radii = raster.inset_radii(radii, -m)
+		radii = raster.outset_radii(radii, m)
 		return
 	}
 	geo := raster.box_geometry(raster.Box{rect = raster.Rect(r), radii = radii, border = s.border_width})
@@ -1124,7 +1124,6 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	center := [2]f32{im.at[0].pct / 100 * w + bg_px(ui, im.at[0].len, s.font_size, w / scale) * scale, im.at[1].pct / 100 * h + bg_px(ui, im.at[1].len, s.font_size, h / scale) * scale}
 	geom: [4]f32
 	length: f32 // the gradient line's length in px, for stop lengths
-	degenerate := false
 	switch im.kind {
 	case .Linear:
 		dir: [2]f32
@@ -1166,7 +1165,7 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 		// be when only one side is nothing (CSS Images 3): the last color all
 		// over, but for stops at lengths. (The center moves a hair off any
 		// pixel's, where the first color would show.)
-		if degenerate = !(r.x > 0) || !(r.y > 0); degenerate {
+		if !(r.x > 0) || !(r.y > 0) {
 			switch {
 			case r.x <= 0 && (r.y <= 0 || im.circle): r = {TINY_RADIUS, TINY_RADIUS}
 			case r.x <= 0:                            r = {TINY_RADIUS, 1e30}
@@ -1185,7 +1184,18 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	stops := resolve_stops(ui, s, im, length, scale)
 	if len(stops) < 2 do return
 	repeating := im.repeating
-	if degenerate do repeating &&= (stops[len(stops) - 1].pos - stops[0].pos) * length > 1.0 / 16 // (a period too fine to draw)
+	first, last := stops[0], stops[len(stops) - 1]
+	if period := last.pos - first.pos; repeating && (period <= 0 || (im.kind != .Conic && period * length < 1.0 / 16)) {
+		// Nothing to repeat is the last color all over; a period too fine to
+		// draw is the average (CSS Images 3).
+		repeating = false
+		color := last.color
+		if period > 0 {
+			color = 0
+			for st, k in stops[1:] do color += (st.color + stops[k].color) / 2 * ((st.pos - stops[k].pos) / period)
+		}
+		for &st in stops do st.color = color
+	}
 	kinds := [Bg_Image_Kind]raster.Gradient_Kind{.None = .Linear, .Url = .Linear, .Linear = .Linear, .Radial = .Radial, .Conic = .Conic}
 	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = repeating, opacity = opacity, space = im.space})
 }

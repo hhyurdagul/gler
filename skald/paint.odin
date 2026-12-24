@@ -632,11 +632,11 @@ paint_shadows :: proc(ui: ^UI, s: ^Style, r: Rect, radii: raster.Radii, border: 
 		if inset {
 			d.box, d.box_radii = pad, pad_radii
 			d.shape = Rect{pad.x + off.x + spread, pad.y + off.y + spread, pad.w - 2 * spread, pad.h - 2 * spread}
-			for c, j in pad_radii do for v, a in c do d.radii[j][a] = max(0, v - spread)
+			d.radii = raster.outset_radii(pad_radii, -spread)
 		} else {
 			d.box, d.box_radii = r, radii
 			d.shape = Rect{r.x + off.x - spread, r.y + off.y - spread, r.w + 2 * spread, r.h + 2 * spread}
-			for c, j in radii do for v, a in c do d.radii[j][a] = max(0, v + spread) if v > 0 else 0
+			d.radii = raster.outset_radii(radii, spread)
 		}
 		append(out, d)
 	}
