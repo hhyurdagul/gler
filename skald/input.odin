@@ -649,9 +649,9 @@ click_point :: proc(ui: ^UI, node: Node) -> (center: [2]f32, result: Click_Resul
 // False when no part of it is in the window. `click`, `hover` and what the
 // tree and `check` say is clipped all go by it.
 @(private)
-aim_point :: proc(ui: ^UI, i: u32) -> (center: [2]f32, ok: bool) {
+aim_point :: proc(ui: ^UI, i: u32, spans: ^Span_Memo = nil) -> (center: [2]f32, ok: bool) {
 	window := Rect{0, 0, ui.size.x, ui.size.y}
-	v := aim_rect(ui, i)
+	v := aim_rect(ui, i, spans)
 	if full_xf(ui, i, 1) == raster.IDENTITY do v = intersect(v, window)
 	if v.w <= 0 || v.h <= 0 do return
 	center = to_screen(ui, i, {v.x + v.w / 2, v.y + v.h / 2})
@@ -677,15 +677,65 @@ clip_by_ancestors :: proc(ui: ^UI, i: u32, r: Rect) -> Rect {
 
 // What a click on node `i` aims at the center of: its clipped_rect, or a
 // span's first box that shows (a wrapped span's bounds hold other text).
+// `spans` keeps the boxes from one span of a paragraph to the next.
 @(private)
-aim_rect :: proc(ui: ^UI, i: u32) -> Rect {
+aim_rect :: proc(ui: ^UI, i: u32, spans: ^Span_Memo = nil) -> Rect {
 	if !is_span(ui.nodes[i].kind) do return clipped_rect(ui, i)
-	for b in span_boxes(ui, ui.nodes[i].parent) {
-		if b.node != i do continue
-		v := clip_by_ancestors(ui, i, b.rect)
+	if spans == nil {
+		for b in span_boxes(ui, ui.nodes[i].parent) {
+			if b.node != i do continue
+			v := clip_by_ancestors(ui, i, b.rect)
+			if v.w > 0 && v.h > 0 do return v
+		}
+		return {}
+	}
+	for k := memo_first(ui, spans, i); k >= 0; k = spans.boxes[k].next {
+		v := clip_by_ancestors(ui, i, spans.boxes[k].rect)
 		if v.w > 0 && v.h > 0 do return v
 	}
 	return {}
+}
+
+// The first of span `i`'s boxes in `spans`, -1 when it has none.
+@(private)
+memo_first :: proc(ui: ^UI, spans: ^Span_Memo, i: u32) -> int {
+	if spans.para != ui.nodes[i].parent {
+		spans.para = ui.nodes[i].parent
+		clear(&spans.boxes)
+		clear(&spans.first)
+		for b in span_boxes(ui, spans.para) do append(&spans.boxes, Memo_Box{b, -1})
+		#reverse for &b, k in spans.boxes {
+			b.next = spans.first[b.node] or_else -1
+			spans.first[b.node] = k
+		}
+	}
+	return spans.first[i] or_else -1
+}
+
+// The boxes of the paragraph whose spans are being looked at one after
+// another (a snapshot): found once, not once a span.
+@(private)
+Span_Memo :: struct {
+	para:  u32,
+	boxes: [dynamic]Memo_Box, // in reading order
+	first: map[u32]int,       // each span's first
+}
+
+@(private)
+Memo_Box :: struct {
+	using box: Span_Box,
+	next:      int, // the same span's next, -1: none
+}
+
+@(private)
+span_memo :: proc(ui: ^UI) -> Span_Memo {
+	return {boxes = make([dynamic]Memo_Box, ui.allocator), first = make(map[u32]int, ui.allocator)}
+}
+
+@(private)
+span_memo_free :: proc(m: ^Span_Memo) {
+	delete(m.boxes)
+	delete(m.first)
 }
 
 // The node drawn at window point `pos` (what a click there would press).

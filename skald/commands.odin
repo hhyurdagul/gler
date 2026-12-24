@@ -171,7 +171,14 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		nodes, err := matches_or_all(ui, sel)
 		if err != "" do return failed("%s", err), false
 		fmt.sbprintf(&b, `,"frame":%d,"tree":`, ui.frame)
-		write_json_string(&b, controls_text(ui, nodes) if controls else tree_text(ui, nodes, depth))
+		if controls {
+			write_json_string(&b, controls_text(ui, nodes))
+		} else {
+			text := tree_text(ui, nodes, depth, ui.allocator)
+			defer delete(text, ui.allocator)
+			strings.builder_grow(&b, strings.builder_len(b) + len(text) + len(text) / 8) // its quotes and line ends are escaped
+			write_json_string(&b, text)
+		}
 
 	case "diff":
 		if len(args) != 0 do return failed("usage: diff"), false

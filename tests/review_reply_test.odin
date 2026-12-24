@@ -8,6 +8,7 @@ import "core:os"
 import "core:strings"
 import "core:testing"
 import "core:thread"
+import "core:time"
 import sk "../skald"
 
 // What replies tell an agent, and in how much space.
@@ -196,4 +197,24 @@ review_reply_sums_up :: proc(t: ^testing.T) {
 	testing.expectf(t, more && len(d) < 60, "%s", r[5])
 	testing.expect(t, len(diff_of(t, r[6])) >= 200, r[6])
 	testing.expect(t, strings.contains(r[7], "usage: diff"), r[7])
+}
+
+// Looking at a paragraph of many spans (highlighted code) finds its boxes
+// once, not once a span: this was minutes and gigabytes.
+@(test)
+review_reply_many_spans :: proc(t: ^testing.T) {
+	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	spans := make([]sk.Desc, 3000, context.temp_allocator)
+	for &s, k in spans do s = sk.span(fmt.tprintf("w%d ", k))
+	sk.mount(ui, sk.para(children = spans, id = "code"))
+	start := time.tick_now()
+	nodes := sk.take_snapshot(ui, context.temp_allocator)
+	text := sk.snapshot_text(ui, context.temp_allocator)
+	took := time.tick_since(start)
+	testing.expectf(t, took < 2 * time.Second, "took %v", took)
+	first, last := nodes[2], nodes[len(nodes) - 1]
+	testing.expectf(t, first.text == "w0 " && .Clipped not_in first.states, "%v", first)
+	testing.expectf(t, last.text == "w2999 " && .Clipped in last.states, "%v", last)
+	testing.expect(t, strings.contains(text, `span #code/span[0] "w0 " [0,`), text[:min(len(text), 300)])
 }

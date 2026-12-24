@@ -204,7 +204,7 @@ deliver :: proc(ui: ^UI, origin: Origin, reply: Reply) {
 
 @(private)
 format_reply :: proc(reply: Reply) -> string {
-	b := strings.builder_make(context.temp_allocator)
+	b := strings.builder_make(0, len(reply.body) + 16, context.temp_allocator)
 	if reply.ok {
 		strings.write_string(&b, `{"ok":true`)
 		strings.write_string(&b, reply.body)
@@ -218,100 +218,98 @@ format_reply :: proc(reply: Reply) -> string {
 	return strings.to_string(b)
 }
 
-// Every node, or `roots` and their subtrees, as indented text; `depth` >= 0:
-// at most that many levels below them, a node whose own are left out
-// ending in how many those are (`(+12)`).
+// Every node, or `roots` (in document order) and their subtrees, as indented
+// text; `depth` >= 0: at most that many levels below them (write_subtree).
+// The caller frees it.
 @(private)
-tree_text :: proc(ui: ^UI, roots: []Node, depth := -1) -> string {
-	if roots == nil && depth < 0 do return snapshot_text(ui, context.temp_allocator)
-	nodes := take_snapshot(ui, context.temp_allocator)
-	b := strings.builder_make(context.temp_allocator)
-	wanted := make(map[string]struct{}, context.temp_allocator)
-	for r in roots do wanted[node_key(ui, r.index)] = {}
-	if roots == nil do wanted["window"] = {}
-	for k := 0; k < len(nodes); k += 1 {
-		if nodes[k].key not_in wanted do continue
-		base := nodes[k].depth
-		j := k
-		for j < len(nodes) && (j == k || nodes[j].depth > base) {
-			level := nodes[j].depth
-			for _ in 0 ..< level - base do strings.write_string(&b, "  ")
-			write_snap_line(&b, nodes[j])
-			j += 1
-			if level - base == depth {
-				below := j
-				for j < len(nodes) && nodes[j].depth > level do j += 1
-				if j > below do fmt.sbprintf(&b, " (+%d)", j - below)
-			}
-			strings.write_byte(&b, '\n')
-		}
-		k = j - 1 // matches inside this subtree are in it already: not printed twice
+tree_text :: proc(ui: ^UI, roots: []Node, depth: int, allocator: runtime.Allocator) -> string {
+	if roots == nil && depth < 0 do return snapshot_text(ui, allocator)
+	b := strings.builder_make(allocator)
+	w := tree_writer(ui, &b)
+	defer tree_writer_free(&w)
+	window := [1]Node{handle(ui, ui.root)}
+	last: u32
+	for r in roots if roots != nil else window[:] {
+		if last != 0 && is_ancestor_or_self(ui, last, r.index) do continue // in it already
+		last = r.index
+		clear(&w.path)
+		append(&w.path, node_key(ui, last))
+		write_subtree(&w, last, 0, 0, depth, undisplayed(ui, last))
 	}
 	return strings.to_string(b)
 }
 
-// `"frame":N,"size":[w,h],"nodes":[...]` for every node or only `only`'s.
+// `"frame":N,"size":[w,h],"nodes":[...]` for every node or only `only`'s
+// (in document order).
 @(private)
 write_layout_fields :: proc(b: ^strings.Builder, ui: ^UI, only: []Node) {
-	nodes := take_snapshot(ui, context.temp_allocator)
-	wanted: map[string]struct{}
-	if only != nil {
-		wanted = make(map[string]struct{}, context.temp_allocator)
-		for n in only do wanted[node_key(ui, n.index)] = {}
-	}
 	fmt.sbprintf(b, `"frame":%d,"size":[%v,%v],"nodes":[`, ui.frame, ui.size.x, ui.size.y)
-	first := true
-	for n in nodes {
-		if only != nil && n.key not_in wanted do continue
-		if !first do strings.write_byte(b, ',')
-		first = false
-		strings.write_string(b, `{"key":`)
-		write_json_string(b, n.key)
-		fmt.sbprintf(b, `,"kind":"%s","depth":%d,"rect":[%d,%d,%d,%d]`, KIND_NAMES[n.kind], n.depth, n.rect[0], n.rect[1], n.rect[2], n.rect[3])
-		if len(n.classes) > 0 {
-			strings.write_string(b, `,"classes":[`)
-			for c, k in n.classes {
-				if k > 0 do strings.write_byte(b, ',')
-				write_json_string(b, c)
-			}
-			strings.write_byte(b, ']')
-		}
-		if shows_text(n.kind) {
-			strings.write_string(b, `,"text":`)
-			write_json_string(b, n.text)
-		}
-		if n.placeholder != "" {
-			strings.write_string(b, `,"placeholder":`)
-			write_json_string(b, n.placeholder)
-		}
-		if n.info != "" {
-			strings.write_string(b, `,"info":`)
-			write_json_string(b, n.info)
-		}
-		if n.caret != "" {
-			strings.write_string(b, `,"caret":`)
-			write_json_string(b, n.caret)
-		}
-		if n.scroll_max != {} {
-			fmt.sbprintf(b, `,"scroll":[%d,%d],"scroll_max":[%d,%d]`, n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
-		}
-		if n.states != {} {
-			strings.write_string(b, `,"states":[`)
-			k := 0
-			for s in n.states {
-				if k > 0 do strings.write_byte(b, ',')
-				write_json_string(b, SNAP_STATE_NAMES[s])
-				k += 1
-			}
-			strings.write_byte(b, ']')
-		}
-		if n.action != "" {
-			strings.write_string(b, `,"action":`)
-			write_json_string(b, n.action)
-		}
-		strings.write_byte(b, '}')
+	if only == nil {
+		all := strings.builder_make(ui.allocator)
+		defer strings.builder_destroy(&all)
+		w := tree_writer(ui, &all, json = true)
+		defer tree_writer_free(&w)
+		append(&w.path, "window")
+		write_subtree(&w, ui.root, 0, 0, -1, undisplayed(ui, ui.root))
+		strings.builder_grow(b, strings.builder_len(b^) + strings.builder_len(all) + 8)
+		strings.write_string(b, strings.to_string(all))
+	}
+	for o, k in only {
+		if k > 0 do strings.write_byte(b, ',')
+		depth := 0
+		for a := ui.nodes[o.index].parent; a != 0; a = ui.nodes[a].parent do depth += 1
+		write_layout_node(b, snap_one(ui, o.index, node_key(ui, o.index), depth, undisplayed(ui, o.index), context.temp_allocator))
 	}
 	strings.write_byte(b, ']')
+}
+
+@(private)
+write_layout_node :: proc(b: ^strings.Builder, n: Snap_Node) {
+	strings.write_string(b, `{"key":`)
+	write_json_string(b, n.key)
+	fmt.sbprintf(b, `,"kind":"%s","depth":%d,"rect":[%d,%d,%d,%d]`, KIND_NAMES[n.kind], n.depth, n.rect[0], n.rect[1], n.rect[2], n.rect[3])
+	if len(n.classes) > 0 {
+		strings.write_string(b, `,"classes":[`)
+		for c, k in n.classes {
+			if k > 0 do strings.write_byte(b, ',')
+			write_json_string(b, c)
+		}
+		strings.write_byte(b, ']')
+	}
+	if shows_text(n.kind) {
+		strings.write_string(b, `,"text":`)
+		write_json_string(b, n.text)
+	}
+	if n.placeholder != "" {
+		strings.write_string(b, `,"placeholder":`)
+		write_json_string(b, n.placeholder)
+	}
+	if n.info != "" {
+		strings.write_string(b, `,"info":`)
+		write_json_string(b, n.info)
+	}
+	if n.caret != "" {
+		strings.write_string(b, `,"caret":`)
+		write_json_string(b, n.caret)
+	}
+	if n.scroll_max != {} {
+		fmt.sbprintf(b, `,"scroll":[%d,%d],"scroll_max":[%d,%d]`, n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
+	}
+	if n.states != {} {
+		strings.write_string(b, `,"states":[`)
+		k := 0
+		for s in n.states {
+			if k > 0 do strings.write_byte(b, ',')
+			write_json_string(b, SNAP_STATE_NAMES[s])
+			k += 1
+		}
+		strings.write_byte(b, ']')
+	}
+	if n.action != "" {
+		strings.write_string(b, `,"action":`)
+		write_json_string(b, n.action)
+	}
+	strings.write_byte(b, '}')
 }
 
 // `[{"rule","node","selector","message","rect"}...]`: `rule` is the problem
