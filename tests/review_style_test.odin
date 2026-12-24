@@ -342,3 +342,23 @@ review_a_substituted_wide_keyword_means_itself :: proc(t: ^testing.T) {
 	testing.expect_value(t, style_of(ui, "a").color, [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, style_of(ui, "c").width, sk.Length{1, .Px})
 }
+
+// The query of an @media block that only names layers was never checked: a
+// feature Skald does not know was false there instead of unknown, so `not`
+// of it held and ordered the layers, unreported.
+@(test)
+review_media_around_a_layer_statement_is_checked :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	errs := sk.add_stylesheet(ui, "a.css", `
+@media not (unknown-thing) { @layer b, a; }
+@supports (nope: 1) { @media (also-unknown) { @layer c; } }
+@layer a { #a { width: 1px } }
+@layer b { #a { width: 2px } }
+`)
+	testing.expect_value(t, len(errs), 1)
+	if len(errs) == 1 do testing.expect(t, strings.contains(errs[0].message, "unknown media feature 'unknown-thing'"), errs[0].message)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "a").width, sk.Length{2, .Px})
+}

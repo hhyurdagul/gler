@@ -381,6 +381,15 @@ add_stylesheet_source :: proc(ui: ^UI, name, source: string) -> []Style_Error {
 			containers = slice.clone(containers[:], alloc), layer = r.layer,
 		})
 	}
+	// An @media block may hold no rule but name a layer, which it orders
+	// while it holds (layer_order).
+	layer_loop: for u in parsed.layer_uses {
+		for c in u.conditions do if c.kind == .Supports && !c.holds do continue layer_loop
+		for c in u.conditions do if c.kind == .Media && c not_in checked {
+			checked[c] = true
+			if err := media_validate(c.root); err != "" do append(&errors, Style_Error{sheet.name, c.line, c.col, fmt.aprintf("@media %s: %s", c.text, err, allocator = alloc)})
+		}
+	}
 	// Conditions no rule kept are still read after layouts (container_sync):
 	// checked too, their errors unreported, as nothing they hold applies.
 	for c in parsed.conditions do if c.kind == .Container && c not_in checked do container_check(ui, c)
