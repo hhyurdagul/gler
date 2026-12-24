@@ -13,6 +13,7 @@ UA_SHEET_NAME :: "skald:ua"
 // Built-in defaults, applied before every other sheet. All but the title
 // bar's rules are in an anonymous layer, the first of all (cascade_layer.odin):
 // any app rule overrides them, whatever its specificity or layer.
+@(private)
 UA_STYLESHEET :: `
 @layer {
 :root {
@@ -201,6 +202,7 @@ Style_Error :: struct {
 	message:   string,
 }
 
+@(private)
 Sheet :: struct {
 	name:   string,
 	parsed: css.Stylesheet,
@@ -253,6 +255,7 @@ unknown_kind :: proc(sel: css.Selector) -> (css.Compound, bool) {
 // after that many). Returns an error message for an invalid selector. Like
 // `children`, the result is a view for immediate use: it is allocated with
 // `allocator`, the temp allocator by default.
+@(require_results)
 select :: proc(ui: ^UI, selector: string, limit := 0, allocator := context.temp_allocator) -> ([]Node, string) {
 	update(ui)
 	parsed := css.parse_selectors(selector, context.temp_allocator)

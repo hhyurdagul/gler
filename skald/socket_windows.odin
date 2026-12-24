@@ -13,6 +13,7 @@ import win "core:sys/windows"
 
 Socket :: win.SOCKET
 NO_SOCKET :: win.INVALID_SOCKET
+@(private)
 Socket_Error :: distinct c.int // a WSAE* code
 Poll_Fd :: win.WSA_POLLFD
 
@@ -46,6 +47,7 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 @(private)
 HANGUP_IS_GONE :: false
 
+@(private)
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool,
@@ -61,6 +63,7 @@ socket_poll :: proc(fds: []Poll_Fd, timeout_ms: int) -> int {
 	return int(win.WSAPoll(raw_data(fds), c.ulong(len(fds)), c.int(clamp(timeout_ms, -1, int(max(c.int))))))
 }
 
+@(private)
 socket_error :: proc() -> Socket_Error {
 	return Socket_Error(win.WSAGetLastError())
 }
@@ -207,6 +210,7 @@ pair_drain :: proc(pair: [2]Socket) {
 
 // --- The socket's file ---
 
+@(private)
 File_Id :: struct {
 	dev, ino: u64,
 }

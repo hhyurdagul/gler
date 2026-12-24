@@ -99,7 +99,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_minimize(ui)`, `window_toggle_maximize(ui)` | title bar buttons | window management (nothing in a browser) |
 | `window_set_title(ui, title)` | `set_title` | the title the system shows (`document.title` in a browser; the core's own title bar is the core's) |
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
-| `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_picked` | open a link; a download in place of a file |
+| `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
 | `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI backend (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
@@ -387,11 +387,12 @@ been run.
   trailing parameters in the same order (`id`, `class`, `disabled`,
   `tooltip`, `label`, `labelled_by`, `ref`, where they apply); the ones
   that report an action take the content first and the enum value second
-  (`button(text, msg)`, `clickable(desc, msg)`). Whatever the node API sets
-  on a node a constructor takes too: `label` names a button, link,
+  (`button(text, msg)`, `clickable(desc, msg)`). What describes a node from
+  the start a constructor takes too (not what follows what it does:
+  `set_expanded`, `set_busy`, `set_range_value`, `set_var`): `label` names a button, link,
   checkbox, toggle, col, row, dialog or list for assistive technology (`col`,
-  `row`, `text` and `para` also take `role` and `live`, inputs, textareas and
-  dropdowns `required` and `invalid`: Accessibility, below),
+  `row`, `text` and `para` also take `role` and `live`, controls
+  `described_by`, `required` and `invalid`: Accessibility, below),
   `labelled_by` (an id) names a control by another node's text as
   `set_labelled_by` does, resolved once the whole Desc is built (so it may
   name a node built after it, in the same `mount`, or one already in the
@@ -622,7 +623,7 @@ been run.
   plot drawn point by point), cost nothing to show again, and both
   renderers draw the same image by construction.
 - **Checkboxes and toggles** (`checkbox.odin`): a click or Space flips them
-  (a Change event); `checked`/`set_checked`; `:checked` in CSS, `checked` in
+  (a Change event); `is_checked`/`set_checked`; `:checked` in CSS, `checked` in
   the tree. The indicator is drawn before the label (in its reading order: at the
   right in right-to-left text, where an on toggle's knob is at the left), filled with an opaque
   `accent-color` when checked.
@@ -673,7 +674,7 @@ been run.
   that can take focus); arrows move focus and choice together, as in
   browsers.
 - **Dialogs** (`dialog.odin`): `dialog(children)` is hidden until
-  `open_dialog`; `close_dialog`, `dialog_open`. Open, it has the `Open`
+  `open_dialog`; `close_dialog`, `is_dialog_open`. Open, it has the `Open`
   flag (`:open`, `open` in the tree), which the UA sheet makes a fixed
   layer; layout centers it in the window within its min/max sizes, and
   paint draws its `::backdrop` (UA sheet: black at 40%) under it.
@@ -703,7 +704,7 @@ been run.
   (against a node: `Popover_Side` `.Below`, `.Above`, `.Start`, `.End`) or
   `open_popover_at(ui, node, pos)` (at a window point: a context menu, which
   the app opens where its right click was); `close_popover`,
-  `popover_open`. Open, they have the `Open` flag (`:open`), which the UA
+  `is_popover_open`. Open, they have the `Open` flag (`:open`), which the UA
   sheet makes a fixed layer at `z-index: 3000`. Layout skips them while
   arranging their parent and places them once the whole tree is arranged and
   the paragraphs' spans placed (`place_overlays`, from the bottom of the
@@ -985,7 +986,7 @@ been run.
   and `mods`. A `Drop` event's files and text belong to the UI until the
   batch holding it is handled (`clear_events` lets them go, from `wait`,
   `take_batch` and node removal): on the desktop a file is its path
-  (`read_dropped` reads it), in a browser its name and contents (up to
+  (`read_file` reads it), in a browser its name and contents (up to
   `MAX_DROP_BYTES`, read by `skald.js` before the drop reaches the
   module). Events carry the node
   (none for timers and posts); the app reads values with `get_text`. Removing a node
@@ -2730,7 +2731,7 @@ kind gives them): `set_role(ui, node, role, level)` makes a col, row, text
 or paragraph a `.Heading` (with a `level`, 2 when 0), a landmark
 (`.Navigation`, `.Main`, `.Banner`, `.Content_Info`, `.Complementary`,
 `.Region`, `.Search`, `.Form`: named by `label`) or an `.Alert` or `.Status`
-(live regions), and `.Window`, the zero value, takes the kind's role back:
+(live regions), and `.None` takes the kind's role back:
 `heading(text, level)` is a text that is one, and `col`, `row`, `text` and
 `para` take `role =`. A text's own text names a heading; a col or row heading
 is named by what it shows. The widgets a UI kit makes of boxes take roles
@@ -2742,7 +2743,7 @@ a virtual list and its rows take them too (a tree or table that scrolls),
 and a clickable box takes an item's (tree item, row, cell, column header:
 it is a button with any other role). A col or row tree item, row, cell or
 column header is named by what it shows, as a heading is.
-`set_progress(ui, node, value, min, max)` gives a progress bar its value,
+`set_range_value(ui, node, value, min, max)` gives a progress bar its value,
 kept where a slider keeps its own (`Node_Ext.value`, `range`) and read as
 one (a value, a range); `nil`, and a progress bar never given one, is
 indeterminate (the state; no value on the web). `set_expanded(ui, node,
@@ -2754,7 +2755,7 @@ expandable: a disclosure is a button with it, an accordion's header too.
 the user is on while the focus stays in a field (a palette, a combo box):
 AT-SPI's `ActiveDescendantChanged`, `aria-activedescendant` on the web. A
 clickable box with the role `.Splitter` is a divider with a value
-(`set_progress`); `check` holds its length, not its thickness, to the
+(`set_range_value`); `check` holds its length, not its thickness, to the
 smallest target. They change no style: no pseudo-class matches
 them, a kit toggles a class beside them (`.open`, `.selected`). `tree`
 shows them (`role=tree-item level=2 expanded selected`,
@@ -2954,18 +2955,26 @@ separate CLI. Reference: `docs/DRIVING.md`.
   paused ones stop ticking; `settle` skips endless ones so it always ends.
 - Every reply that describes the UI carries the frame number it reflects.
 
-## Roadmap
+## What may change
 
-| Step | Scope | Status |
-|---|---|---|
-| 1 | Headless core: node store, CSS, flex layout, text, CPU raster, snapshot, commands from stdin and files | done |
-| 2 | Window (SDL3) + wgpu renderer on the same draw list | done |
-| 3 | Keyboard focus, key events, text input, IME, clipboard; `focus`/`type`/`key`/`fill` commands | done |
-| 4 | Scroll containers (`overflow`, `wheel`, `scroll`), usability checks (`check`), labeled screenshots, recording (`record`), virtual clock (`clock`) and caret blink | done |
-| 5 | Stylesheet hot reload from disk (debug builds). No markup format: trees stay in Odin, where the compiler checks ids, actions and structure | done |
-| 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
+From v1 on, code written against these keeps compiling and working: the
+constructors, the node and event procedures, `Config`, the commands and their
+replies, and the CSS in `docs/CSS.md`. New procedures, parameters with a default
+at the end, and enum values (events, keys, roles, kinds) may come with any
+release: switch over them with `#partial switch`.
 
-Known simplifications: a scroll shifts every box of the container that
+Outside that promise, though public: the fields of `UI` and `Style`,
+`computed_style` and its value types, the statistics (`style_records`,
+`Gpu_Stats`, `perf`'s fields), snapshots (`take_snapshot`, `diff_snapshots`),
+and what only a host or a test needs: sockets, `ctl`'s client, `render_gpu`,
+`anim_next_ms`, `ime_area`, `text_input_mode`.
+
+Left before v1: accessibility on Windows and macOS. After it: styling a text
+while it is typed, then Android and iOS.
+
+## Known simplifications
+
+A scroll shifts every box of the container that
 scrolled (`rescroll`). The walks over the tree recurse (up to about 3.5 KB of
 stack a level, painting nested stacking contexts), so it nests 200 boxes deep
 at most: what an app nests deeper goes beside its parent (`nest_in`), as

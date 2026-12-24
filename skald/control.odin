@@ -9,6 +9,7 @@ import "core:strings"
 // or Config.control pick the path. Transport lives in control_socket.odin, on
 // socket_<platform>.odin.
 
+@(private)
 Control :: struct {
 	active:      bool,
 	path:        string,
@@ -151,7 +152,7 @@ control_process :: proc(ui: ^UI) -> bool {
 only_replies :: proc(line: string) -> bool {
 	words := strings.trim_space(line)
 	switch words[:first_word_end(words)] {
-	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "media", "selection": return true
+	case "", "tree", "dump", "diff", "pick", "explain", "expect", "check", "help", "errors", "selection": return true
 	}
 	return false
 }

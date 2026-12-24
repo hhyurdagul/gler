@@ -56,7 +56,8 @@ close_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 }
 
 // Whether dialog `node` is open.
-dialog_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+@(require_results)
+is_dialog_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	return .Open in ui.nodes[index_of(ui, node, loc)].flags
 }
 

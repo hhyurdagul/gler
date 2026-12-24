@@ -96,15 +96,16 @@ widget_state :: proc(ui: ^UI, node: Node, $T: typeid) -> ^T {
 }
 
 // Reports `action` (`make_action(msg)`: the app's enum value the widget was
-// made with) from the widget at `node`, with `data` as `ev.action.data`: an
+// made with) from the widget at `node`, with `data` as `ev.action.data` (else
+// the action's own): an
 // Action event about `node`, for the widgets around it and then the app. Does
 // nothing for the zero Action. The event stays when the widget removes itself
 // right after; its node is gone then, and only the app gets it.
-raise :: proc(ui: ^UI, node: Node, action: Action, data := 0, loc := #caller_location) {
+raise :: proc(ui: ^UI, node: Node, action: Action, data: Maybe(int) = nil, loc := #caller_location) {
 	index_of(ui, node, loc)
 	if action.type == nil do return
 	a := action
-	a.data = data
+	a.data = data.? or_else action.data
 	append(&ui.events, Event{kind = .Action, node = node, action = a, source = .Widget})
 }
 

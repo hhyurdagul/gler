@@ -22,6 +22,7 @@ import css "css"
 // Fields, dropdowns, images, sliders, lists, radio groups and tabs generate
 // nothing (as replaced elements in CSS).
 
+@(private)
 Content_Kind :: enum u8 {
 	String,
 	Attr,     // attr(name)
@@ -34,6 +35,7 @@ Content_Kind :: enum u8 {
 	Url, // url(...): an image (a node of its own)
 }
 
+@(private)
 Counter_Style :: enum u8 {
 	Decimal,
 	Decimal_Leading_Zero,
@@ -68,6 +70,7 @@ COUNTER_STYLES := []struct {
 	{"none", .None},
 }
 
+@(private)
 Content_Item :: struct {
 	kind:  Content_Kind,
 	text:  string, // the string, attribute or counter name, or url
@@ -75,6 +78,7 @@ Content_Item :: struct {
 	style: Counter_Style,
 }
 
+@(private)
 Counter_Entry :: struct {
 	name:  string,
 	value: i32,

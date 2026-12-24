@@ -164,7 +164,7 @@ review_text_rich_caret_stays_in_the_content :: proc(t: ^testing.T) {
 		sk.update(ui)
 		text := sk.rich_text(ui, p)
 		testing.expect_value(t, text, "one !")
-		caret, anchor := sk.selection(ui, p)
+		anchor, caret := sk.selection(ui, p)
 		testing.expectf(t, caret <= len(text) && anchor <= len(text), "%v: caret %d, anchor %d in %d bytes", change, caret, anchor, len(text))
 		if caret > len(text) do continue // what follows reads past the text
 		sk.key_down(ui, .C, {sk.PRIMARY_MOD})
@@ -223,7 +223,7 @@ review_text_arrow_keys_pass_a_long_composition :: proc(t: ^testing.T) {
 			sk.update(ui)
 			for _ in 0 ..< 4 {
 				sk.key_down(ui, key, mods)
-				caret, anchor := sk.selection(ui, a)
+				anchor, caret := sk.selection(ui, a)
 				ok := caret >= 0 && caret <= len(text) && anchor >= 0 && anchor <= len(text)
 				testing.expectf(t, ok, "%q from %d, %v %v: caret %d, anchor %d", text, at, mods, key, caret, anchor)
 				if !ok do return
@@ -404,11 +404,11 @@ review_text_caret_stops_at_each_invalid_byte :: proc(t: ^testing.T) {
 		sk.key_down(ui, .Right)
 		ui.dirty += {.Layout, .Paint}
 		sk.update(ui)
-		caret, _ := sk.selection(ui, p)
+		_, caret := sk.selection(ui, p)
 		testing.expect_value(t, caret, want)
 	}
 	sk.set_selection(ui, p, 7, 5) // inside é: at its start
-	caret, anchor := sk.selection(ui, p)
+	anchor, caret := sk.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{5, 6})
 }
 
@@ -427,7 +427,7 @@ review_text_drop_on_a_full_field_shows_the_caret :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {r.x + 1, r.y + r.h / 2})
 	sk.update(ui)
 	sk.pointer_drop(ui, {r.x + 1, r.y + r.h / 2}, nil, "zz")
-	caret, _ := sk.selection(ui, n)
+	_, caret := sk.selection(ui, n)
 	testing.expect(t, caret < 10)
 	testing.expect(t, sk.update(ui), "the caret moved, and nothing is drawn")
 }

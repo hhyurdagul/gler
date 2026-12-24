@@ -92,7 +92,7 @@ vertical_text_paints_and_selects :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {62, 12})
 	sk.pointer_move(ui, {62, 70})
 	sk.pointer_up(ui, {62, 70})
-	caret, anchor := sk.selection(ui, rl)
+	anchor, caret := sk.selection(ui, rl)
 	testing.expectf(t, anchor == 0 && caret > 2 && caret < 15, "selection %d..%d", anchor, caret)
 	c = sk.render(ui)
 	defer raster.destroy_canvas(&c)
@@ -311,7 +311,7 @@ input { width: 40px; height: 200px }
 	sk.set_selection(ui, rl, 1, 1)
 	for s in steps {
 		sk.key_down(ui, s.key)
-		caret, _ := sk.selection(ui, rl)
+		_, caret := sk.selection(ui, rl)
 		testing.expectf(t, caret == s.want, "vertical-rl %v: caret %d, want %d", s.key, caret, s.want)
 	}
 	lr := sk.find(ui, "lr")
@@ -319,13 +319,13 @@ input { width: 40px; height: 200px }
 	sk.set_selection(ui, lr, 0, 0)
 	sk.key_down(ui, .Down)
 	sk.key_down(ui, .Right)
-	caret, _ := sk.selection(ui, lr)
+	_, caret := sk.selection(ui, lr)
 	testing.expectf(t, caret == 5, "vertical-lr Down, Right: caret %d, want 5", caret)
 	in_ := sk.find(ui, "in")
 	testing.expect(t, sk.focus(ui, in_))
 	sk.set_selection(ui, in_, 0, 0)
 	sk.key_down(ui, .Down)
-	caret, _ = sk.selection(ui, in_)
+	_, caret = sk.selection(ui, in_)
 	testing.expectf(t, caret == 1, "input Down: caret %d, want 1", caret)
 }
 
@@ -544,7 +544,7 @@ horizontal_box_inside_a_vertical_one :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {box.x + box.w - 3, box.y + box.h / 2})
 	sk.pointer_up(ui, {box.x + box.w - 3, box.y + box.h / 2})
 	sk.update(ui)
-	caret, _ := sk.selection(ui, in_)
+	_, caret := sk.selection(ui, in_)
 	testing.expect_value(t, caret, 5)
 	testing.expect(t, sk.text_input(ui, "!"))
 	sk.update(ui)
@@ -591,7 +591,7 @@ vertical_box_inside_a_horizontal_one_inside_a_vertical_one :: proc(t: ^testing.T
 	sk.pointer_down(ui, {deep.x + 10, deep.y + 2})
 	sk.pointer_move(ui, {deep.x + 10, deep.y + 40})
 	sk.pointer_up(ui, {deep.x + 10, deep.y + 40})
-	caret, anchor := sk.selection(ui, sk.find(ui, "deep"))
+	anchor, caret := sk.selection(ui, sk.find(ui, "deep"))
 	testing.expectf(t, anchor == 0 && caret > 1 && caret < 8, "selection %d..%d", anchor, caret)
 }
 
@@ -620,7 +620,7 @@ vertical_lr_text_inside_a_vertical_rl_box :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {lr.x + 10, lr.y + 2})
 	sk.pointer_move(ui, {lr.x + 10, lr.y + 40})
 	sk.pointer_up(ui, {lr.x + 10, lr.y + 40})
-	caret, anchor := sk.selection(ui, sk.find(ui, "lr"))
+	anchor, caret := sk.selection(ui, sk.find(ui, "lr"))
 	testing.expectf(t, anchor == 0 && caret > 1 && caret < 8, "selection %d..%d", anchor, caret)
 	x0, _, x1, _ := ink_bounds(&c, {lr.x, lr.y, lr.w, lr.h}, dark)
 	testing.expectf(t, x0 >= 240 && x1 < 280 && x1 - x0 > 20, "two lines of ink %d..%d", x0, x1)

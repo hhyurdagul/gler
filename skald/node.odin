@@ -14,6 +14,7 @@ Node :: struct {
 	gen:   u32,
 }
 
+@(private)
 Node_Flag :: enum u8 {
 	Alive,
 	Disabled,
@@ -31,6 +32,7 @@ Node_Flag :: enum u8 {
 	Layer,         // paints and hits as a layer of its stacking context, by its style (same)
 	Undisplayed,   // display: none, by its style (same)
 }
+@(private)
 Node_Flags :: bit_set[Node_Flag; u16]
 
 // What a button reports when clicked: an enum value plus its type and name,
@@ -43,6 +45,7 @@ Action :: struct {
 	data:  int,
 }
 
+@(private)
 Node_Data :: struct {
 	parent:       u32,
 	first_child:  u32,
@@ -141,6 +144,7 @@ gen_inline :: #force_inline proc(ui: ^UI, i: u32, slot: int) -> bool {
 // What only some kinds of node have, kept apart from Node_Data (whose
 // columns every node pays for) in `UI.exts`, at the node's `ext`: made for
 // a node when something is first written (`make_ext`), freed with it.
+@(private)
 Node_Ext :: struct {
 	// Sliders (`text` holds the value formatted).
 	value:        f64,
@@ -710,7 +714,7 @@ get_text :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 }
 
 // Whether a checkbox or toggle is checked.
-checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+is_checked :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	return .Checked in ui.nodes[index_of(ui, node, loc)].flags
 }
 
@@ -779,6 +783,7 @@ is_disabled :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 }
 
 has_class :: proc(ui: ^UI, node: Node, class: string, loc := #caller_location) -> bool {
+	assert(class != "" && strings.index_any(class, " \t\n") < 0, "skald: takes one class (set_classes takes several)", loc)
 	for c in ui.nodes[index_of(ui, node, loc)].classes do if c == class do return true
 	return false
 }
@@ -786,7 +791,7 @@ has_class :: proc(ui: ^UI, node: Node, class: string, loc := #caller_location) -
 // Adds or removes one class.
 set_class :: proc(ui: ^UI, node: Node, class: string, on: bool, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	if has_class(ui, node, class) == on do return
+	if has_class(ui, node, class, loc) == on do return
 	old := ui.nodes[i].classes
 	if on {
 		next := make([]string, len(old) + 1, ui.allocator)
@@ -988,7 +993,7 @@ set_action :: proc(ui: ^UI, node: Node, on_click: $T, data := 0, loc := #caller_
 // dropdown closes. A group keeps the radios or tabs it has as far as the
 // new options go (focus on one stays) and builds or removes the rest; tabs
 // with panels keep them, so they take as many labels as they have panels.
-set_options :: proc(ui: ^UI, node: Node, options: []string, selected := 0, loc := #caller_location) {
+set_options :: proc(ui: ^UI, node: Node, options: []string, selected: int, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	kind := ui.nodes[i].kind
 	assert(kind == .Dropdown || is_choice_group(kind), "skald: set_options takes a dropdown, a radio group or tabs", loc)

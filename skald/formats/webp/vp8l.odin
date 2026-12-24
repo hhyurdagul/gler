@@ -377,6 +377,7 @@ channel :: #force_inline proc(p: u32, k: uint) -> int {
 }
 
 @(private)
+@(require_results)
 select :: proc(l, t, tl: u32) -> u32 {
 	pl, pt := 0, 0
 	for k in uint(0) ..< 4 {

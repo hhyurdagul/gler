@@ -18,6 +18,7 @@ package skald
 // The pointer moving onto another node with a tooltip takes it over;
 // moving onto a node without one leaves the focused node's showing.
 
+@(private)
 TOOLTIP_DELAY_MS :: 500
 @(private)
 TOOLTIP_GAP :: 6 // px between the node and its tooltip, and kept from the window's sides
@@ -45,7 +46,7 @@ set_tooltip :: proc(ui: ^UI, node: Node, text: string, loc := #caller_location) 
 // The tooltip text of `node`, "" for none. The string is borrowed from the
 // node: it stays valid until the tooltip next changes (`set_tooltip`) or the
 // node is removed; clone it to keep it longer.
-tooltip :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+get_tooltip :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return ui.nodes[index_of(ui, node, loc)].tooltip
 }
 

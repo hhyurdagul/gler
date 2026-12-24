@@ -93,7 +93,8 @@ close_popover :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 }
 
 // Whether popover or menu `node` is open.
-popover_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
+@(require_results)
+is_popover_open :: proc(ui: ^UI, node: Node, loc := #caller_location) -> bool {
 	return popover_index(ui, index_of(ui, node, loc)) >= 0
 }
 
@@ -331,6 +332,7 @@ menu_aims :: proc(ui: ^UI, item: u32) -> bool {
 		if sub == 0 || !is_submenu(ui, sub) do continue
 		owner := ui.nodes[sub].parent
 		if owner == item || open_menu_of(ui, owner) != open_menu_of(ui, item) do continue
+		if live(ui, ui.menu_owner) != owner do return false // the keyboard opened it
 		r := ui.nodes[sub].rect
 		from, to := ui.menu_from, ui.pointer
 		near := r.x if r.x + r.w / 2 > from.x else r.x + r.w
@@ -378,7 +380,7 @@ menu_hover :: proc(ui: ^UI, target: u32) {
 	}
 	if item == 0 || open_menu_of(ui, item) == 0 || !focusable(ui, item) do return
 	if submenu_open(ui, item) {
-		ui.menu_from = ui.pointer
+		ui.menu_owner, ui.menu_from = handle(ui, item), ui.pointer
 		return
 	}
 	if menu_aims(ui, item) {
@@ -386,7 +388,7 @@ menu_hover :: proc(ui: ^UI, target: u32) {
 		return
 	}
 	menu_enter(ui, item)
-	ui.menu_from = ui.pointer
+	ui.menu_owner, ui.menu_from = handle(ui, item), ui.pointer
 }
 
 // Keys on the focused node `f` when it is an open menu or in one. Returns
@@ -566,7 +568,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	}
 	if axis == 1 do at -= edge_before(b, 1) // beside it: its content level with the anchor
 	// Moved back into the window it keeps off its edge, but not from an anchor that is there.
-	margin := clamp(min(lo, win[axis] - lo - length), 0, POPUP_GAP)
+	margin := clamp(min(lo, win[axis] - lo - length, (win[axis] - size) / 2), 0, POPUP_GAP)
 	return anchor_align(at, size, win[axis], margin), size
 }
 

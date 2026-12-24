@@ -17,7 +17,7 @@ import "core:time"
 // A batch is a run of records, little-endian:
 //
 //	op u8 = 1, a node, new or changed:
-//		index u32, gen u32, role u8 (Role), states u16 (A11y_States),
+//		index u32, gen u32, role u8 (Role, .Window = 0), states u16 (A11y_States),
 //		level u8, live u8 (Live), flags u8 (bit 0: its name is its own text),
 //		bounds 4 × f32, range 3 × f64, step f64, caret i32, anchor i32,
 //		active u32 (the index of its active row, 0: none), name, description, value (each u32 length + UTF-8),
@@ -74,7 +74,7 @@ a11y_backend_sync :: proc(ui: ^UI) {
 		a11y_put(&b.batch, u8(1))
 		a11y_put(&b.batch, a.node.index)
 		a11y_put(&b.batch, a.node.gen)
-		a11y_put(&b.batch, u8(a.role))
+		a11y_put(&b.batch, u8(a.role) - 1)
 		a11y_put(&b.batch, transmute(u16)a.states)
 		a11y_put(&b.batch, a.level)
 		a11y_put(&b.batch, u8(a.live))

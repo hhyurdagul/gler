@@ -389,7 +389,7 @@ run_with_nothing_to_run_opens_no_window :: proc(t: ^testing.T) {
 	ui := sk.create({quiet = true})
 	os.args = saved
 	defer sk.destroy(ui)
-	testing.expect(t, !sk.window_is_open(ui))
+	testing.expect(t, !sk.is_window_open(ui))
 	for sk.wait(ui) {}
 	testing.expect_value(t, sk.run_failure(ui), "")
 }

@@ -13,6 +13,7 @@ default_control_path :: proc() -> string {
 }
 
 // A running instance of this program that listens on its default socket.
+@(private)
 Instance :: struct {
 	pid:  int,
 	path: string,

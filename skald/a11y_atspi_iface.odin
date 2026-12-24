@@ -885,7 +885,7 @@ a11y_state_set :: proc(ui: ^UI, a: ^Accessible) -> bit_set[Atspi_State; u64] {
 // The window has input focus (always, without a window).
 @(private)
 a11y_active :: proc(ui: ^UI) -> bool {
-	return !window_is_open(ui) || window_focused(ui)
+	return !is_window_open(ui) || window_focused(ui)
 }
 
 // The node's id, "" for none.

@@ -445,7 +445,7 @@ review_render_edges_of_repeated_backgrounds :: proc(t: ^testing.T) {
 		}) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 25px 30px; %s }}", css), {140, 100})
 		defer sk.destroy(ui)
-		sk.add_rgba_image(ui, "two", 1, 2, pixels[:])
+		_ = sk.add_rgba_image(ui, "two", 1, 2, pixels[:])
 		sk.mount(ui, sk.col(id = "a"))
 		c := sk.render(ui, context.temp_allocator)
 		// Above the middle (along the box's own y) all is red over white.
@@ -665,7 +665,7 @@ review_render_image_in_uneven_corners :: proc(t: ^testing.T) {
 		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 10px; %s }}", css), {100, 70})
 		defer sk.destroy(ui)
 		RED := [4]u8{255, 0, 0, 255}
-		sk.add_rgba_image(ui, "red", 1, 1, RED[:])
+		_ = sk.add_rgba_image(ui, "red", 1, 1, RED[:])
 		sk.mount(ui, sk.image("red", id = "a"))
 		if _, ok := gpu_matches_cpu(t, ui, css, 4); !ok do return
 	}

@@ -59,8 +59,8 @@ font_stretch_matches_faces :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
 	defer sk.destroy(ui)
 	// One family: a "condensed" regular and a normal-width bold.
-	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Regular.ttf"), 700, false, 75))
-	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Bold.ttf"), 700, false, 100))
+	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Regular.ttf"), 700, false, 75) == "")
+	testing.expect(t, sk.add_font(ui, "Duo", #load("../assets/fonts/Inter-Bold.ttf"), 700, false, 100) == "")
 	sk.add_stylesheet(ui, "test.css", `
 #root { align-items: start; font-size: 20px }
 .duo { font-family: Duo; font-weight: 700 }

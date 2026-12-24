@@ -41,7 +41,7 @@ popover_without_focus_keeps_input_typing :: proc(t: ^testing.T) {
 	query, pop := sk.find(ui, "query"), sk.find(ui, "pop")
 	testing.expect(t, sk.focus(ui, query))
 	sk.open_popover(ui, pop, query, take_focus = false)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, focused_id(ui), "query")
 
 	testing.expect(t, sk.text_input(ui, "od"))
@@ -49,15 +49,15 @@ popover_without_focus_keeps_input_typing :: proc(t: ^testing.T) {
 	testing.expect(t, sk.text_input(ui, "di"))
 	testing.expect_value(t, sk.get_text(ui, query), "odi")
 	testing.expect_value(t, focused_id(ui), "query")
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	// A press on the input, its anchor, leaves it open too.
 	testing.expect_value(t, sk.click(ui, query), sk.Click_Result.Clicked)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, count_events(ui, .Close), 0)
 
 	// Escape closes it; focus was never in it, so it stays in the input.
 	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, pop))
 	testing.expect_value(t, focused_id(ui), "query")
 	testing.expect_value(t, count_events(ui, .Close), 1)
 
@@ -66,13 +66,13 @@ popover_without_focus_keeps_input_typing :: proc(t: ^testing.T) {
 	testing.expect_value(t, focused_id(ui), "query")
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "pick")), sk.Click_Result.Clicked)
 	testing.expect_value(t, count_events(ui, .Action, .Pick), 1)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 
 	// The app gives focus back to the input; a press outside then closes it.
 	testing.expect(t, sk.focus(ui, query))
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "other")), sk.Click_Result.Clicked)
-	testing.expect(t, !sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, pop))
 	testing.expect_value(t, count_events(ui, .Close), 2)
 	testing.expect_value(t, focused_id(ui), "other")
 

@@ -1164,7 +1164,7 @@ fill #ro x
 				drops += 1
 				if len(ev.files) == 0 do testing.expect_value(t, ev.text, "hi")
 				if len(ev.files) == 1 {
-					data, _ := sk.read_dropped(ev.files[0], context.temp_allocator)
+					data, _ := sk.read_file(ev.files[0], context.temp_allocator)
 					dropped = strings.clone(string(data), context.temp_allocator)
 				}
 			}

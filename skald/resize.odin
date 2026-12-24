@@ -11,6 +11,7 @@ import raster "raster"
 @(private)
 RESIZER :: 12 // the grip's side, logical px
 
+@(private)
 Resize_Drag :: struct {
 	node:  Node,
 	grab:  [2]f32,    // the pointer at the press, window px

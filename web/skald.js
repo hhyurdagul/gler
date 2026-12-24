@@ -127,7 +127,7 @@ async function runSkald(wasm, options = {}) {
 		+ `#${scope} * { position: fixed; margin: 0; padding: 0; border: 0; box-sizing: border-box; appearance: none; overflow: visible; white-space: pre; font-size: 12px; }`;
 	document.head.appendChild(sheet);
 	mirror.appendChild(ime);
-	// ARIA roles by Skald's Role (a11y.odin, same order).
+	// ARIA roles by Skald's Role (a11y.odin, same order, from Window).
 	const ROLES = [
 		"application", "group", "none", "button", "textbox", "textbox", "checkbox", "switch", "radiogroup", "radio",
 		"combobox", "option", "tablist", "tab", "tabpanel", "dialog", "list", "listitem", "img", "slider", "tooltip", "link",

@@ -473,7 +473,7 @@ wrap_space_with_a_mark_is_a_symbol :: proc(t: ^testing.T) {
 	click :: proc(ui: ^sk.UI, n: sk.Node, p: [2]f32) -> int {
 		sk.pointer_down(ui, p)
 		sk.pointer_up(ui, p)
-		caret, _ := sk.selection(ui, n)
+		_, caret := sk.selection(ui, n)
 		return caret
 	}
 	testing.expect_value(t, click(ui, n, {r.x + 1, r.y + 36}), 4) // the second line starts with the space and its mark

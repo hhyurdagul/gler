@@ -151,27 +151,27 @@ popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	pop, open := sk.find(ui, "pop"), sk.find(ui, "open")
 	sk.focus(ui, open)
 	sk.open_popover(ui, pop, open)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, focused_id(ui), "field")
 	tree := sk.snapshot_text(ui, context.temp_allocator)
 	testing.expectf(t, strings.contains(tree, "popover #pop focus-within open") || strings.contains(tree, "popover #pop open"), "%s", tree)
 
 	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop")
 	testing.expect_value(t, focused_id(ui), "open")
 
 	// Not modal: a press elsewhere goes where it lands.
 	sk.open_popover(ui, pop, open)
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "other")), sk.Click_Result.Clicked)
-	testing.expect(t, !sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop Action:Other")
 	testing.expect_value(t, focused_id(ui), "other")
 
 	// A press on its anchor leaves it to the anchor's button.
 	sk.open_popover(ui, pop, open)
 	sk.click(ui, open)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Action:Open")
 
 	// Tab moves through it; focus leaving it closes it.
@@ -179,12 +179,12 @@ popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	sk.open_popover(ui, pop, open)
 	sk.key_down(ui, .Tab)
 	testing.expect_value(t, focused_id(ui), "done")
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	sk.key_down(ui, .Tab) // round to its anchor (where a press would not close it either)
 	testing.expect_value(t, focused_id(ui), "open")
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	sk.key_down(ui, .Tab)
-	testing.expect(t, !sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "Close:pop")
 
 	// The app's close: no event, and focus that was inside goes back.
@@ -200,7 +200,7 @@ popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	sk.open_popover(ui, info, open)
 	testing.expect_value(t, focused_id(ui), "name")
 	sk.open_popover(ui, pop, sk.find(ui, "name"))
-	testing.expect(t, !sk.popover_open(ui, info) && sk.popover_open(ui, pop))
+	testing.expect(t, !sk.is_popover_open(ui, info) && sk.is_popover_open(ui, pop))
 	testing.expect_value(t, take_events(ui), "")
 
 	// Removing its anchor leaves it where it was; removing it forgets it.
@@ -208,12 +208,12 @@ popover_focus_and_dismissal :: proc(t: ^testing.T) {
 	at := sk.rect(ui, pop)
 	sk.remove(ui, sk.find(ui, "name"))
 	sk.update(ui)
-	testing.expect(t, sk.popover_open(ui, pop))
+	testing.expect(t, sk.is_popover_open(ui, pop))
 	testing.expect_value(t, sk.rect(ui, pop), at)
 	sk.remove(ui, pop)
 	sk.open_popover(ui, info, open)
 	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.popover_open(ui, info))
+	testing.expect(t, !sk.is_popover_open(ui, info))
 }
 
 @(private = "file")
@@ -268,7 +268,7 @@ menu_by_keyboard :: proc(t: ^testing.T) {
 	sk.key_down(ui, .P)
 	sk.key_down(ui, .Y, {.Shift})
 	sk.key_down(ui, .Space)
-	testing.expect(t, !sk.popover_open(ui, ctx), "Space chose Copy")
+	testing.expect(t, !sk.is_popover_open(ui, ctx), "Space chose Copy")
 	testing.expect_value(t, take_events(ui), "Action:Copy")
 	testing.expect_value(t, focused_id(ui), "name")
 
@@ -288,7 +288,7 @@ menu_by_keyboard :: proc(t: ^testing.T) {
 	sk.open_popover_at(ui, ctx, {50, 50})
 	sk.key_down(ui, .Down)
 	sk.key_down(ui, .Tab)
-	testing.expect(t, !sk.popover_open(ui, ctx))
+	testing.expect(t, !sk.is_popover_open(ui, ctx))
 	testing.expect_value(t, take_events(ui), "Close:ctx")
 	testing.expect_value(t, focused_id(ui), "after")
 
@@ -318,7 +318,7 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	testing.expect(t, len(visible) == 0, "the pointer's focus shows no ring")
 	sk.pointer_move(ui, middle(ui, "more"))
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, sk.popover_open(ui, sub))
+	testing.expect(t, sk.is_popover_open(ui, sub))
 	sk.update(ui)
 	m, s := sk.rect(ui, more), sk.rect(ui, sub)
 	testing.expect_value(t, s.x, m.x + m.w + 4)
@@ -327,11 +327,11 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	testing.expect_value(t, focused_id(ui), "large")
 	// Back over another item of the menu: the submenu closes.
 	sk.pointer_move(ui, middle(ui, "copy"))
-	testing.expect(t, !sk.popover_open(ui, sub))
+	testing.expect(t, !sk.is_popover_open(ui, sub))
 	sk.pointer_move(ui, middle(ui, "more"))
 	sk.update(ui)
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "large")), sk.Click_Result.Clicked)
-	testing.expect(t, !sk.popover_open(ui, ctx) && !sk.popover_open(ui, sub))
+	testing.expect(t, !sk.is_popover_open(ui, ctx) && !sk.is_popover_open(ui, sub))
 	testing.expect_value(t, take_events(ui), "Action:Large")
 	testing.expect_value(t, focused_id(ui), "name")
 
@@ -350,19 +350,19 @@ submenu_by_pointer_and_keyboard :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.computed_style(ui, sk.find(ui, "copy")).background, sk.Color{})
 	sk.key_down(ui, .Left)
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, !sk.popover_open(ui, sub) && sk.popover_open(ui, ctx))
+	testing.expect(t, !sk.is_popover_open(ui, sub) && sk.is_popover_open(ui, ctx))
 	sk.key_down(ui, .Enter)
 	testing.expect_value(t, focused_id(ui), "small")
 	sk.key_down(ui, .Escape)
 	testing.expect_value(t, focused_id(ui), "more")
-	testing.expect(t, sk.popover_open(ui, ctx))
+	testing.expect(t, sk.is_popover_open(ui, ctx))
 	testing.expect_value(t, take_events(ui), "") // a submenu is its menu's
 	// A press outside closes them all: one Close, for the menu the app opened.
 	sk.key_down(ui, .Space)
-	testing.expect(t, sk.popover_open(ui, sub))
+	testing.expect(t, sk.is_popover_open(ui, sub))
 	sk.pointer_down(ui, {399, 299})
 	sk.pointer_up(ui, {399, 299})
-	testing.expect(t, !sk.popover_open(ui, ctx) && !sk.popover_open(ui, sub))
+	testing.expect(t, !sk.is_popover_open(ui, ctx) && !sk.is_popover_open(ui, sub))
 	testing.expect_value(t, take_events(ui), "Close:ctx")
 
 	// Assistive technology: a menu of menu items, More expandable.
@@ -408,9 +408,9 @@ submenu_stays_open_on_the_way_to_it :: proc(t: ^testing.T) {
 	b, l := sk.rect(ui, below), sk.rect(ui, sk.find(ui, "large"))
 	at := [2]f32{b.x + b.w - 4, b.y + 3} // right and down, toward Large
 	sk.pointer_move(ui, at)
-	testing.expect(t, sk.popover_open(ui, sub), "crossing an item on the way closed it")
+	testing.expect(t, sk.is_popover_open(ui, sub), "crossing an item on the way closed it")
 	sk.pointer_move(ui, {l.x + 5, l.y + l.h / 2})
-	testing.expect(t, sk.popover_open(ui, sub))
+	testing.expect(t, sk.is_popover_open(ui, sub))
 	testing.expect_value(t, focused_id(ui), "large")
 	// Resting on the item on the way takes it.
 	sk.close_popover(ui, sk.find(ui, "ctx"))
@@ -418,17 +418,17 @@ submenu_stays_open_on_the_way_to_it :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, at)
 	sk.step_clock(ui, 200)
 	sk.update(ui)
-	testing.expect(t, sk.popover_open(ui, sub))
+	testing.expect(t, sk.is_popover_open(ui, sub))
 	sk.step_clock(ui, 60)
 	sk.update(ui)
-	testing.expect(t, !sk.popover_open(ui, sub), "resting on another item keeps the submenu")
+	testing.expect(t, !sk.is_popover_open(ui, sub), "resting on another item keeps the submenu")
 	testing.expect_value(t, focused_id(ui), "below")
 	// So does turning away from it, at once.
 	sk.close_popover(ui, sk.find(ui, "ctx"))
 	open(ui, more)
 	sk.pointer_move(ui, at)
 	sk.pointer_move(ui, {b.x + 10, b.y + b.h / 2})
-	testing.expect(t, !sk.popover_open(ui, sub))
+	testing.expect(t, !sk.is_popover_open(ui, sub))
 	testing.expect_value(t, focused_id(ui), "below")
 }
 
@@ -474,7 +474,7 @@ closed_submenu_of_a_shown_menu_collapses :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.pointer_move(ui, middle(ui, "more"))
 	sk.update(ui)
-	testing.expect(t, sk.popover_open(ui, sub) && sk.rect(ui, small).w > 0)
+	testing.expect(t, sk.is_popover_open(ui, sub) && sk.rect(ui, small).w > 0)
 	sk.close_popover(ui, ctx)
 	sk.update(ui)
 	r := sk.rect(ui, small)

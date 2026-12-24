@@ -30,6 +30,7 @@ import "core:math"
 // A row that holds keyboard focus is kept (pinned) when it scrolls out of the
 // range, so typing in a field of a row does not end by scrolling away.
 
+@(private)
 LIST_OVERSCAN :: 3 // rows kept beyond each edge of the view
 
 // What a list does beyond the plain one (see the top of this file).
@@ -478,6 +479,7 @@ recycle_row :: proc(ui: ^UI, st: ^List_State, row: u32, k: int) {
 	if forget(ui, row, ui.open_dropdown) do close_dropdown(ui)
 	if forget(ui, row, ui.tip_owner) do hide_tooltip(ui)
 	drop_stale_events(ui, row)
+	for &x in ui.exts do if live(ui, x.a11y.active) == row do x.a11y.active = {}
 	ui.nodes[row].row_index = i32(k)
 	if st.action.type != nil do ui.nodes[row].action.data = k
 }

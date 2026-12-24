@@ -19,6 +19,7 @@ Cursor_Image :: struct {
 Cursor_Ref :: distinct u16
 
 // A `cursor` value with images (Value variant).
+@(private)
 Cursor_Value :: struct {
 	keyword: Cursor,
 	images:  Cursor_Ref,

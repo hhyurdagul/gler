@@ -32,13 +32,15 @@ selected_index :: proc(ui: ^UI, node: Node, loc := #caller_location) -> int {
 }
 
 // Makes option `index` of a dropdown, radio group or tabs current (-1 clears
-// a radio group). No Change event: the app did it.
+// a radio group; past the options: the nearest one). No Change event: the app
+// did it.
 set_selected :: proc(ui: ^UI, node: Node, index: int, loc := #caller_location) {
-	i := index_of(ui, node, loc)
+	i, index := index_of(ui, node, loc), index
 	kind := ui.nodes[i].kind
 	assert(kind == .Dropdown || is_choice_group(kind), "skald: set_selected takes a dropdown, a radio group or tabs", loc)
 	lowest := -1 if kind == .Radio_Group else 0
-	if index < lowest || index >= len(node_ext(ui, i).options) || int(node_ext(ui, i).selected) == index do return
+	index = clamp(index, lowest, max(len(node_ext(ui, i).options) - 1, lowest))
+	if len(node_ext(ui, i).options) == 0 || int(node_ext(ui, i).selected) == index do return
 	if is_choice_group(kind) {
 		set_choice(ui, i, index)
 	} else {

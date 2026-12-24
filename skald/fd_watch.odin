@@ -25,6 +25,7 @@ import "core:time"
 //
 // `Fd_Watcher` and its procedures are public for tests; the core keeps one
 // per window (`ui.window.watcher`, the `watcher_*` procedures below).
+@(private)
 Fd_Watcher :: struct {
 	thread:    ^thread.Thread,
 	mutex:     sync.Mutex,
@@ -77,6 +78,7 @@ fd_watcher_stop :: proc(w: ^Fd_Watcher) {
 }
 
 // The set to poll from now on.
+@(private)
 fd_watcher_set :: proc(w: ^Fd_Watcher, fds: []Poll_Fd) {
 	sync.mutex_lock(&w.mutex)
 	fd_watcher_replace(w, fds)
@@ -194,7 +196,7 @@ watcher_fds :: proc(ui: ^UI) -> []Poll_Fd {
 // as it is now. Only while a window is open (else `control_io` polls them).
 @(private)
 watcher_sync :: proc(ui: ^UI) {
-	if !window_is_open(ui) do return
+	if !is_window_open(ui) do return
 	fds := watcher_fds(ui)
 	w := ui.window.watcher
 	switch {

@@ -4,15 +4,19 @@ import "core:mem"
 import css "css"
 import raster "raster"
 
+@(private)
 Keyword :: distinct u8
+@(private)
 Global :: enum u8 {
 	Inherit,
 	Initial,
 }
 
 // `currentcolor` for color properties.
+@(private)
 CURRENT_COLOR :: Keyword(255)
 // `normal` for line-height.
+@(private)
 NORMAL :: Keyword(0)
 
 Border_Style :: enum u8 {
@@ -46,6 +50,7 @@ line_style :: proc(b: Border_Style) -> raster.Line_Style {
 // A compiled declaration value. The large ones are held by pointer, into
 // the allocator of the values list they were parsed into (a sheet's arena,
 // the var() parse store), so a value stays a few words.
+@(private)
 Value :: union {
 	Length,
 	f32,
@@ -76,11 +81,13 @@ Value :: union {
 // A color function with `currentcolor` inside (`color-mix(in srgb,
 // currentcolor, red)`, `rgb(from currentcolor r g b / 50%)`), as CSS text:
 // it is parsed again against the element's color when the style is computed.
+@(private)
 Deferred_Color :: struct {
 	len:  u8,
 	text: [255]u8,
 }
 
+@(private)
 Object_Position :: distinct [2]Bg_Offset
 
 // `v` in a new value of `out`'s allocator, for a large Value variant.
@@ -127,11 +134,13 @@ free_values :: proc(values: []Prop_Value, allocator: mem.Allocator) {
 }
 
 // A box-shadow list as written: lengths still in their units.
+@(private)
 Shadow_Specs :: struct {
 	items: [MAX_SHADOWS]Shadow_Spec,
 	count: u8,
 }
 
+@(private)
 Shadow_Spec :: struct {
 	lengths: [4]Length, // x, y, blur, spread
 	color:   Color,
@@ -139,6 +148,7 @@ Shadow_Spec :: struct {
 	inset:   bool,
 }
 
+@(private)
 Prop_Value :: struct {
 	prop:  Prop,
 	value: Value,

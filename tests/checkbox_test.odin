@@ -29,9 +29,9 @@ click #locked
 	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind == .Change do changes += 1
 	testing.expect_value(t, sk.run_failure(ui), "")
 	testing.expect_value(t, changes, 3) // click, space, space: enter and the disabled box change nothing
-	testing.expect(t, sk.checked(ui, sk.find(ui, "dark")))
-	testing.expect(t, !sk.checked(ui, sk.find(ui, "agree")))
-	testing.expect(t, !sk.checked(ui, sk.find(ui, "locked")))
+	testing.expect(t, sk.is_checked(ui, sk.find(ui, "dark")))
+	testing.expect(t, !sk.is_checked(ui, sk.find(ui, "agree")))
+	testing.expect(t, !sk.is_checked(ui, sk.find(ui, "locked")))
 
 	// The app sets it without a Change event; the tree shows the state.
 	sk.set_checked(ui, sk.find(ui, "agree"), true)

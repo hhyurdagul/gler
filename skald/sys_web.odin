@@ -10,6 +10,7 @@ import "core:time"
 // with a message, so commands that write files say why (screenshots reply
 // with a data URL instead), and images and stylesheets come as bytes.
 
+@(private)
 HAS_FILES :: false
 
 @(private)

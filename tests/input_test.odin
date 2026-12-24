@@ -95,7 +95,7 @@ typing_and_editing_keys :: proc(t: ^testing.T) {
 	testing.expect_value(t, events_of(ui, .Change), 1)
 
 	sk.key_down(ui, .Left, WORD)
-	caret, anchor := sk.selection(ui, field)
+	anchor, caret := sk.selection(ui, field)
 	testing.expect_value(t, caret, 6)
 	testing.expect_value(t, anchor, 6)
 	sk.key_down(ui, .End, {.Shift})
@@ -152,7 +152,7 @@ clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 	// Double click selects the word under the pointer, triple click everything.
 	sk.pointer_down(ui, {r.x + 12, r.y + r.h / 2}, 2)
 	sk.pointer_up(ui, {r.x + 12, r.y + r.h / 2})
-	caret, anchor := sk.selection(ui, field)
+	anchor, caret := sk.selection(ui, field)
 	testing.expect_value(t, [2]int{min(caret, anchor), max(caret, anchor)}, [2]int{0, 4})
 
 	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
@@ -171,7 +171,7 @@ clipboard_and_mouse_selection :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {r.x + 1, r.y + r.h / 2})
 	sk.pointer_move(ui, {r.x + r.w - 2, r.y + r.h / 2})
 	sk.pointer_up(ui, {r.x + r.w - 2, r.y + r.h / 2})
-	caret, anchor = sk.selection(ui, field)
+	anchor, caret = sk.selection(ui, field)
 	testing.expect_value(t, anchor, 0)
 	testing.expect_value(t, caret, len("copy mecopy"))
 }
@@ -304,7 +304,7 @@ caret_goal_resets_with_focus :: proc(t: ^testing.T) {
 	sk.focus(ui, b)
 	sk.set_selection(ui, b, 0, 0)
 	sk.key_down(ui, .Down)
-	caret, _ := sk.selection(ui, b)
+	_, caret := sk.selection(ui, b)
 	testing.expect_value(t, caret, 3) // column 0 of the second line
 }
 
@@ -487,7 +487,7 @@ replace_text_is_an_undo_step :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(children = {sk.textarea("- [ ] çay al", ref = &area, max_length = 12), sk.input(ref = &other)}))
 	check :: proc(t: ^testing.T, ui: ^sk.UI, node: sk.Node, text: string, caret, anchor: int, loc := #caller_location) {
 		testing.expect_value(t, sk.get_text(ui, node), text, loc = loc)
-		c, a := sk.selection(ui, node)
+		a, c := sk.selection(ui, node)
 		testing.expect(t, c == caret && a == anchor, loc = loc)
 	}
 	sk.focus(ui, area)
@@ -597,7 +597,7 @@ preedit_cursor_ends_and_clicks :: proc(t: ^testing.T) {
 	for x := r.x; x < r.x + r.w; x += 1 {
 		sk.pointer_down(ui, {x, r.y + r.h / 2})
 		sk.pointer_up(ui, {x, r.y + r.h / 2})
-		caret, _ := sk.selection(ui, field)
+		_, caret := sk.selection(ui, field)
 		testing.expectf(t, caret == 0 || caret == 2 || caret == 4, "caret %d at x=%v", caret, x)
 	}
 
@@ -629,7 +629,7 @@ end_key_on_a_line_wrapped_inside_a_word :: proc(t: ^testing.T) {
 	testing.expect(t, len(lines) > 2)
 	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
 	sk.key_down(ui, .End)
-	caret, _ := sk.selection(ui, area)
+	_, caret := sk.selection(ui, area)
 	testing.expect_value(t, caret, int(lines[0].end))
 }
 
@@ -644,7 +644,7 @@ end_key_on_a_line_wrapped_at_a_space :: proc(t: ^testing.T) {
 	testing.expect(t, ui.nodes[area.index].line_count > 1)
 	sk.key_down(ui, .Home, {sk.PRIMARY_MOD})
 	sk.key_down(ui, .End)
-	caret, _ := sk.selection(ui, area)
+	_, caret := sk.selection(ui, area)
 	testing.expect_value(t, sk.get_text(ui, area)[caret:caret + 1], " ")
 }
 
@@ -718,7 +718,7 @@ textarea_navigation_while_composing :: proc(t: ^testing.T) {
 		sk.key_down(ui, c.key, c.mods)
 		canvas := sk.render(ui) // lays out and paints at the new caret
 		raster.destroy_canvas(&canvas)
-		caret, anchor := sk.selection(ui, area)
+		anchor, caret := sk.selection(ui, area)
 		value := sk.get_text(ui, area)
 		testing.expectf(t, value == c.value, "%v: value %q", c, value)
 		testing.expectf(t, caret >= 0 && caret <= len(value) && (caret == len(value) || utf8.rune_start(value[caret])), "%v: caret %d", c, caret)
@@ -873,10 +873,10 @@ vertical_moves_start_over_after_select_all_or_undo :: proc(t: ^testing.T) {
 		case "redo":       sk.key_down(ui, .Z, {sk.PRIMARY_MOD, .Shift}) // after "abc"
 		}
 		value := sk.get_text(ui, area)
-		caret, _ := sk.selection(ui, area)
+		_, caret := sk.selection(ui, area)
 		testing.expectf(t, caret >= len(value) - 3, "%s: the caret is at %d of %d", how, caret, len(value))
 		sk.key_down(ui, .Up)
-		caret, _ = sk.selection(ui, area)
+		_, caret = sk.selection(ui, area)
 		// Up from the short line's end: near the second line's start, not at
 		// the column Down began with.
 		second := strings.index(value, "\n") + 1
@@ -898,7 +898,7 @@ tab_back_to_the_only_field_starts_a_new_edit :: proc(t: ^testing.T) {
 		testing.expect_value(t, f, field)
 		sk.text_input(ui, "a")
 		sk.key_down(ui, .Tab, {.Shift} if back else {})
-		caret, anchor := sk.selection(ui, field)
+		anchor, caret := sk.selection(ui, field)
 		testing.expectf(t, caret != anchor, "back %v: the text is not selected (%d, %d)", back, caret, anchor)
 		sk.text_input(ui, "b")
 		testing.expect_value(t, sk.get_text(ui, field), "b")
@@ -937,7 +937,7 @@ word_moves_keep_combining_marks :: proc(t: ^testing.T) {
 	testing.expect(t, sk.focus(ui, field))
 	sk.set_selection(ui, field, 0, 0)
 	sk.key_down(ui, .Right, WORD)
-	caret, _ := sk.selection(ui, field)
+	_, caret := sk.selection(ui, field)
 	testing.expect_value(t, caret, len("cafe\u0301"))
 	sk.set_selection(ui, field, len(text), len(text))
 	sk.key_down(ui, .Backspace, WORD)
@@ -950,7 +950,7 @@ word_moves_keep_combining_marks :: proc(t: ^testing.T) {
 	sk.key_down(ui, .Left, WORD)
 	sk.key_down(ui, .Left, WORD)
 	sk.key_down(ui, .Right, WORD)
-	caret, _ = sk.selection(ui, field)
+	_, caret = sk.selection(ui, field)
 	testing.expect_value(t, caret, len("cafe\u0301"))
 }
 
@@ -985,22 +985,22 @@ word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
 	testing.expect(t, sk.focus(ui, field))
 	sk.set_selection(ui, field, 2, 2)
 	sk.key_down(ui, .Right, WORD)
-	caret, _ := sk.selection(ui, field)
+	_, caret := sk.selection(ui, field)
 	testing.expect_value(t, caret, len(text)) // past the family and the flag to the end of "yo"
 	sk.key_down(ui, .Left, WORD)
 	sk.key_down(ui, .Left, WORD)
-	caret, _ = sk.selection(ui, field)
+	_, caret = sk.selection(ui, field)
 	testing.expect_value(t, caret, 0)
 
 	heart := "\u2764\uFE0Fab" // ❤️ then a word
 	sk.set_text(ui, field, heart)
 	sk.set_selection(ui, field, len(heart), len(heart))
 	sk.key_down(ui, .Left, WORD)
-	caret, _ = sk.selection(ui, field)
+	_, caret = sk.selection(ui, field)
 	testing.expect_value(t, caret, len("\u2764\uFE0F"))
 	sk.set_selection(ui, field, 0, 0)
 	sk.key_down(ui, .Right, WORD)
-	caret, _ = sk.selection(ui, field)
+	_, caret = sk.selection(ui, field)
 	testing.expect_value(t, caret, len(heart))
 
 	// A double click past the end after punctuation selects nothing; after
@@ -1014,11 +1014,11 @@ word_moves_keep_emoji_sequences_whole :: proc(t: ^testing.T) {
 	}
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
 	anchor: int
-	caret, anchor = sk.selection(ui, field)
+	anchor, caret = sk.selection(ui, field)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0Fab!"), len("\u2764\uFE0Fab!")})
 	sk.set_text(ui, field, heart)
 	sk.update(ui)
 	double_click(ui, {r.x + r.w - 4, r.y + r.h / 2})
-	caret, anchor = sk.selection(ui, field)
+	anchor, caret = sk.selection(ui, field)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{len("\u2764\uFE0F"), len(heart)})
 }

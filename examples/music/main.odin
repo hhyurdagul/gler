@@ -157,7 +157,7 @@ main :: proc() {
 
 	// Real sound only for a window: command runs and headless apps stay
 	// silent (their clock is paused anyway). The first play opens the device.
-	if sk.window_is_open(ui) do audio_enable()
+	if sk.is_window_open(ui) do audio_enable()
 	audio_set_volume(f32(app.volume / 100))
 
 	// The audio goes down when the app ends (in a browser `main` returns at

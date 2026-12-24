@@ -40,6 +40,7 @@ Kind :: enum u8 {
 	Separator,   // a thin line between groups (of menu items, or any boxes)
 }
 
+@(private)
 KIND_NAMES := [Kind]string {
 	.Root     = "window",
 	.Col      = "col",
@@ -379,6 +380,7 @@ Cursor :: enum u8 {
 }
 
 // The CSS keywords (also the web cursors, `auto` aside).
+@(private)
 CURSOR_NAMES := [Cursor]string {
 	.Auto          = "auto",
 	.Default       = "default",

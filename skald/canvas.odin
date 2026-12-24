@@ -34,6 +34,7 @@ canvas :: proc(name: string, id := "", class := "", tooltip := "", label := "", 
 // Makes the canvas `name`, w × h px, transparent (again, when there is
 // one: what shows it shows the new one). Returns an error message for a
 // size that cannot be (add_rgba_image), "" when made.
+@(require_results)
 add_canvas :: proc(ui: ^UI, name: string, w, h: int) -> (Canvas, string) {
 	if err := add_rgba_image(ui, name, w, h, nil); err != "" do return {}, err
 	return {ui, ui.images[name]}, ""
@@ -76,7 +77,7 @@ canvas_rect :: proc(c: Canvas, r: Rect, color: Color, radius: f32 = 0, border: f
 
 // Draws a line `width` px wide from `from` to `to` (square ends at the two
 // points) in `color`.
-canvas_line :: proc(c: Canvas, from, to: [2]f32, width: f32, color: Color) {
+canvas_line :: proc(c: Canvas, from, to: [2]f32, color: Color, width: f32 = 1) {
 	t, ok := canvas_target(c)
 	if !ok || from == to || !(width > 0) do return
 	d := to - from
@@ -93,6 +94,7 @@ canvas_line :: proc(c: Canvas, from, to: [2]f32, width: f32, color: Color) {
 // coordinates times `scale` (negative: turned half around) from `at`; curves are flattened within 1/8 px
 // at that scale. Returns an error message for path data that does not
 // parse (nothing is drawn then), "" when drawn.
+@(require_results)
 canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale: f32 = 1, evenodd := false) -> string {
 	t, ok := canvas_target(c)
 	if !ok do return ""
@@ -109,6 +111,7 @@ canvas_path :: proc(c: Canvas, path: string, color: Color, at := [2]f32{}, scale
 // add_canvas, else a file, as `image(src)` takes) stretched over `dest`, at
 // `opacity`: sampled from its mip chain when it is drawn smaller. Returns an
 // error message when there is no such image, or it is this canvas.
+@(require_results)
 canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> string {
 	t, ok := canvas_target(c)
 	if !ok do return ""

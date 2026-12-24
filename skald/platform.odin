@@ -35,6 +35,7 @@ import raster "raster"
 // skipped too while `gpu.ready` is false: a device still coming, or being
 // started again after it was lost); `Cpu` rasterizes them with `skald/raster`
 // and hands them to the platform's `window_blit`: without a GPU, or `Gpu_Preference.Off`.
+@(private)
 Window_Backend :: enum u8 {
 	Pending,
 	Gpu,
@@ -43,6 +44,7 @@ Window_Backend :: enum u8 {
 
 // The window as the core sees it. The platform sets `open`, `scale`,
 // `pixel_size` and `backend` and keeps `os`; present.odin does the rest.
+@(private)
 Window :: struct {
 	os:               Platform_Window,
 	open:             bool,
@@ -68,7 +70,7 @@ Window :: struct {
 
 // True while the app shows a window: false for headless apps, command runs
 // (`run FILE`) and tests, which have no screen (and a paused clock).
-window_is_open :: proc(ui: ^UI) -> bool {
+is_window_open :: proc(ui: ^UI) -> bool {
 	return ui.window.open
 }
 
@@ -120,7 +122,7 @@ set_title :: proc(ui: ^UI, title: string) {
 	ui.config.title = next
 	ui.dirty += {.Paint}
 	if bar := live(ui, ui.titlebar); bar != 0 do set_node_text(ui, ui.nodes[bar].first_child, window_title(ui))
-	if window_is_open(ui) do window_set_title(ui, window_title(ui))
+	if is_window_open(ui) do window_set_title(ui, window_title(ui))
 }
 
 @(private)

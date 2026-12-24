@@ -19,6 +19,7 @@ import raster "raster"
 // content boxes appear as labels.
 
 Role :: enum u8 {
+	None, // of a `role` parameter and set_role: the node's own, by its kind
 	Window,
 	Group, // col, row, a tab list's other containers
 	Label, // text
@@ -46,8 +47,7 @@ Role :: enum u8 {
 	Menu_Item, // expandable when it opens a submenu
 	Separator,
 	Password_Text, // a password input (its value is its mask)
-	// Structure an app gives a col, row, text or paragraph (set_role; the
-	// zero value of a `role` parameter leaves the node's own).
+	// Structure an app gives a col, row, text or paragraph (set_role).
 	Heading,       // a heading (its level: set_role's `level`)
 	Navigation,    // landmarks: the regions of a page a user jumps between
 	Main,
@@ -60,7 +60,7 @@ Role :: enum u8 {
 	Alert,         // a live region that interrupts: assertive
 	Status,        // a live region that waits for a pause: polite
 	// Widgets a UI kit makes of cols and rows (set_role).
-	Progress_Bar,  // its value: set_progress (indeterminate until then)
+	Progress_Bar,  // its value: set_range_value (indeterminate until then)
 	Tree,
 	Tree_Item,     // set_expanded, set_item_selected; its level: set_role's `level`
 	Table,
@@ -68,9 +68,9 @@ Role :: enum u8 {
 	Cell,
 	Column_Header,
 	Toolbar,
-	Spin_Button,   // a number with a range (its value: set_progress): an input, or a box around one and its buttons
+	Spin_Button,   // a number with a range (its value: set_range_value): an input, or a box around one and its buttons
 	Block_Quote,   // a quotation of a document
-	Splitter,      // a divider the user moves (its value: set_progress), such as a clickable box that takes arrow keys
+	Splitter,      // a divider the user moves (its value: set_range_value), such as a clickable box that takes arrow keys
 }
 
 // What an app may give a node with `set_role` (and a `role` parameter).
@@ -81,7 +81,7 @@ SEMANTIC_ROLES :: bit_set[Role]{.Heading, .Navigation, .Main, .Banner, .Content_
 @(private)
 CLICKABLE_ROLES :: bit_set[Role]{.Tree_Item, .Table_Row, .Cell, .Column_Header, .Splitter}
 
-// The roles whose value is what set_progress gave.
+// The roles whose value is what set_range_value gave.
 @(private)
 VALUE_ROLES :: bit_set[Role]{.Progress_Bar, .Spin_Button, .Splitter}
 
@@ -97,7 +97,9 @@ Live :: enum u8 {
 	Assertive, // at once
 }
 
+@(private)
 ROLE_NAMES := [Role]string {
+	.None         = "none",
 	.Window       = "window",
 	.Group        = "group",
 	.Label        = "label",
@@ -165,7 +167,7 @@ A11y_State :: enum u8 {
 	Invalid,    // its value is not acceptable (set_invalid)
 	Required,   // it must be filled in or chosen (set_required)
 	Busy,       // its content is being updated (set_busy)
-	Indeterminate, // a progress bar, spin button or splitter without a value (set_progress)
+	Indeterminate, // a progress bar, spin button or splitter without a value (set_range_value)
 }
 A11y_States :: bit_set[A11y_State; u16]
 
@@ -196,7 +198,7 @@ Accessible :: struct {
 // (`Node_Ext.a11y`).
 @(private)
 A11y_Props :: struct {
-	role:        Role, // .Window: by kind
+	role:        Role, // .None: by kind
 	level:       u8,
 	live:        Live,
 	invalid:     bool,
@@ -205,7 +207,7 @@ A11y_Props :: struct {
 	expandable:  bool, // set_expanded: a value, which `expanded` is
 	expanded:    bool,
 	selected:    bool, // set_item_selected
-	determinate: bool, // set_progress gave a value (Node_Ext.value, in Node_Ext.range)
+	determinate: bool, // set_range_value gave a value (Node_Ext.value, in Node_Ext.range)
 	described_by: Node, // set_described_by, {} for none
 	active:       Node, // set_active_row, {} for none
 }
@@ -270,19 +272,19 @@ set_active_row :: proc(ui: ^UI, node: Node, row: Node, loc := #caller_location) 
 // `level` 1 and up; 2 when 0, as ARIA has it), a landmark (navigation, main,
 // banner, content info, complementary, region, search, form), an alert or
 // status (live regions: `set_live`), or the role of a widget a UI kit makes
-// of boxes: a progress bar (`set_progress`), a tree and its items (`level`
+// of boxes: a progress bar (`set_range_value`), a tree and its items (`level`
 // 1 and up, 0 for none given; `set_expanded`, `set_item_selected`), a
 // table, its rows, cells and column headers, a toolbar, a splitter, a spin
-// button (`set_progress` gives their value; an input takes the last). It applies to a
+// button (`set_range_value` gives their value; an input takes the last). It applies to a
 // col, row, text or paragraph, a virtual list and its rows; a clickable box
 // takes only a tree item's, row's, cell's, column header's or splitter's (it stays a
 // button otherwise), and any other node keeps the role its kind gives it.
 // A text's own text names it as a heading; a col or row heading, tree item,
-// row, cell or column header is named by what it shows. `.Window` (no role
-// of its own) takes the kind's role back. A landmark is named by its
+// row, cell or column header is named by what it shows. `.None` takes the
+// kind's role back. A landmark is named by its
 // `label`.
 set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_location) {
-	assert(role == .Window || role in SEMANTIC_ROLES, "skald: set_role takes a role of SEMANTIC_ROLES (or .Window for none)", loc)
+	assert(role == .None || role in SEMANTIC_ROLES, "skald: set_role takes a role of SEMANTIC_ROLES (or .None)", loc)
 	i := index_of(ui, node, loc)
 	props := node_ext(ui, i).a11y
 	next := props
@@ -295,12 +297,12 @@ set_role :: proc(ui: ^UI, node: Node, role: Role, level := 0, loc := #caller_loc
 // (`.Spin_Button`: a number field) or a splitter its `value` between `min`
 // and `max` (clamped to them), as assistive technology reads a slider's; nil:
 // indeterminate (how far it is is not known), as it is until set.
-set_progress :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: f64 = 0, max: f64 = 100, loc := #caller_location) {
+set_range_value :: proc(ui: ^UI, node: Node, value: Maybe(f64), min: f64 = 0, max: f64 = 100, loc := #caller_location) {
 	i := index_of(ui, node, loc)
-	assert(ui.nodes[i].kind != .Slider, "skald: set_progress takes a progress bar, not a slider (set_slider_value)", loc)
-	assert(min <= max && !math.is_nan(min) && !math.is_nan(max), "skald: set_progress takes min <= max", loc)
+	assert(ui.nodes[i].kind != .Slider, "skald: set_range_value takes a progress bar, not a slider (set_slider_value)", loc)
+	assert(min <= max && !math.is_nan(min) && !math.is_nan(max), "skald: set_range_value takes min <= max", loc)
 	v, known := value.?
-	assert(!known || !math.is_nan(v), "skald: set_progress takes a number or nil", loc)
+	assert(!known || !math.is_nan(v), "skald: set_range_value takes a number or nil", loc)
 	v = clamp(v, min, max) if known else 0
 	x := node_ext(ui, i)
 	if x.a11y.determinate == known && x.value == v && x.range == {min, max} do return
@@ -379,7 +381,7 @@ a11y_props_set :: proc(ui: ^UI, i: u32, props: A11y_Props) {
 // A new node's, from its Desc.
 @(private)
 a11y_init :: proc(ui: ^UI, i: u32, desc: Desc) {
-	assert(desc.role == .Window || desc.role in SEMANTIC_ROLES, "skald: a node's role is one of SEMANTIC_ROLES")
+	assert(desc.role == .None || desc.role in SEMANTIC_ROLES, "skald: a node's role is one of SEMANTIC_ROLES")
 	props := A11y_Props{role = desc.role, live = desc.live, invalid = desc.invalid, required = desc.required}
 	if desc.role == .Heading || desc.role == .Tree_Item do props.level = u8(clamp(desc.level, 0, int(max(u8))))
 	if props != {} do make_ext(ui, i).a11y = props
@@ -509,7 +511,7 @@ a11y_role :: proc(ui: ^UI, i: u32) -> Role {
 	role := a11y_kind_role(ui, i)
 	given := node_ext(ui, i).a11y.role
 	switch {
-	case given == .Window:
+	case given == .None:
 	case given == .Spin_Button && role == .Text_Field: return given
 	case role == .Group, role == .Label, role == .List, role == .List_Item: return given
 	case given in CLICKABLE_ROLES && is_clickable_box(ui, i): return given
@@ -563,7 +565,7 @@ a11y_name :: proc(ui: ^UI, i: u32) -> string {
 	switch {
 	case n.label != "":            return n.label
 	case valid(ui, n.labelled_by): return a11y_shown_text(ui, n.labelled_by.index)
-	case i == ui.root:             return ui.config.title if ui.config.title != "" || !window_is_open(ui) else "Skald" // as the window shows it
+	case i == ui.root:             return ui.config.title if ui.config.title != "" || !is_window_open(ui) else "Skald" // as the window shows it
 	case is_field(n.kind):         return node_ext(ui, i).placeholder // the hint, without a label
 	case is_clickable_box(ui, i):  return a11y_shown_text(ui, i) // as a button's: its content's text
 	// The tab list is what assistive technology moves through: the tabs'
@@ -716,7 +718,7 @@ a11y_info :: proc(ui: ^UI, i: u32) -> string {
 		strings.write_string(b, s)
 	}
 	role := a11y_role(ui, i)
-	if props.role != .Window && role == props.role {
+	if props.role != .None && role == props.role {
 		word(&b, "role=")
 		for c in transmute([]byte)ROLE_NAMES[role] do strings.write_byte(&b, '-' if c == ' ' else c)
 	}

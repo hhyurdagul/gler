@@ -110,7 +110,7 @@ generated_runs_flow_and_select :: proc(t: ^testing.T) {
 	sk.pointer_down(ui, {p.x + 2, p.y + 10})
 	sk.pointer_move(ui, {p.x + 140, p.y + 10})
 	sk.pointer_up(ui, {p.x + 140, p.y + 10})
-	caret, anchor := sk.selection(ui, node)
+	anchor, caret := sk.selection(ui, node)
 	testing.expectf(t, anchor == 0 && caret > 3 && caret < len(TEXT), "selection %d..%d", anchor, caret)
 }
 

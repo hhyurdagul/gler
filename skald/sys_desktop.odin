@@ -11,6 +11,7 @@ import "core:time"
 // the web too (sys_web.odin), where there are no files, arguments or exit.
 
 // Files can be read and written (screenshots, recordings, stylesheets).
+@(private)
 HAS_FILES :: true
 
 @(private)

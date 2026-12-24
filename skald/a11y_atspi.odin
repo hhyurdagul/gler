@@ -167,7 +167,7 @@ a11y_start :: proc(ui: ^UI) {
 	switch os.get_env("SKALD_A11Y", context.temp_allocator) {
 	case "0": return
 	case "1":
-	case:     if !window_is_open(ui) && ui.config.a11y_bus == "" do return
+	case:     if !is_window_open(ui) && ui.config.a11y_bus == "" do return
 	}
 	addr := ui.config.a11y_bus
 	if addr == "" do addr = os.get_env("AT_SPI_BUS_ADDRESS", context.temp_allocator)

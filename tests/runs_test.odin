@@ -139,7 +139,7 @@ runs_right_to_left :: proc(t: ^testing.T) {
 	click :: proc(ui: ^sk.UI, node: sk.Node, x, y: f32) -> int {
 		sk.pointer_down(ui, {x, y})
 		sk.pointer_up(ui, {x, y})
-		caret, _ := sk.selection(ui, node)
+		_, caret := sk.selection(ui, node)
 		return caret
 	}
 	// The Hebrew starts at its right end, next to the ::before.

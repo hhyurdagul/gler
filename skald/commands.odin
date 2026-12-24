@@ -329,7 +329,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 			pointer_drop(ui, at, nil, names[1])
 			return {}, true
 		}
-		files := make([]Dropped_File, len(names), context.temp_allocator)
+		files := make([]User_File, len(names), context.temp_allocator)
 		for path, k in names {
 			// As a file manager gives it: the whole path (a browser has the
 			// name alone, and no contents to give here).
@@ -804,7 +804,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 		if ok do h, ok = parse_finite_f32(args[1])
 		if !ok || w <= 0 || h <= 0 do return failed("usage: size W H (positive numbers)"), false
 		if w > MAX_WINDOW_SIDE || h > MAX_WINDOW_SIDE do return failed("at most %d px a side", MAX_WINDOW_SIDE), false
-		if window_is_open(ui) {
+		if is_window_open(ui) {
 			window_resize(ui, {w, h}) // the window manager may pick another size
 		} else {
 			set_window_size(ui, {w, h})
@@ -856,7 +856,7 @@ execute :: proc(ui: ^UI, line: string, origin: Origin) -> (reply: Reply, deferre
 				scale, ok = strconv.parse_f64(args[2])
 				if !ok || !(scale > 0 && scale <= 8) do return failed("usage: perf frames on [SCALE] (0 < SCALE <= 8)"), false
 			}
-			if window_is_open(ui) do return failed("perf frames: the app has a window, whose frames are timed already"), false
+			if is_window_open(ui) do return failed("perf frames: the app has a window, whose frames are timed already"), false
 			perf_frames_on(ui, f32(scale))
 			fmt.sbprintf(&b, `,"frame":%d`, ui.frame)
 		case len(args) == 2 && args[0] == "frames" && args[1] == "off":

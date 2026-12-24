@@ -39,6 +39,7 @@ ATSPI_PROPS := [A11y_Iface][]string {
 // AT-SPI role numbers (AtspiRole) and names.
 @(private)
 ATSPI_ROLES := [Role]u32 {
+	.None         = 0,
 	.Window       = 23, // frame
 	.Group        = 39, // panel
 	.Label        = 29,
@@ -108,6 +109,7 @@ ATSPI_XML_ROLES := #partial [Role]string {
 
 @(private)
 ATSPI_ROLE_NAMES := [Role]string {
+	.None         = "invalid",
 	.Window       = "frame",
 	.Group        = "panel",
 	.Label        = "label",

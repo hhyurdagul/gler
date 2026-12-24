@@ -856,6 +856,7 @@ MAX_LENGTH :: 33554431
 
 // The largest font size, in px (Blink's limit): bigger sizes compute to it.
 MAX_FONT_SIZE :: 10000
+@(private)
 MIN_FONT_SIZE :: 1.0 / 1024 // smaller is 0: text measures in font units, and spacing over such a unit is infinite
 
 @(private)

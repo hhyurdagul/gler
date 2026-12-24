@@ -42,7 +42,7 @@ Config :: struct {
 	fixed_size:    bool,   // the user cannot resize the window (no resize edges, no maximize); the `size` command still does. Ignored on the web: the page sizes the canvas
 	maximized:     bool,   // the window opens maximized (not with fixed_size). Ignored on the web
 	headless:      bool,   // no window; driven through the control socket (cannot be combined with no_control)
-	control:       string, // accept commands on a control socket at this path; "" = no socket
+	control:       string, // accept commands on a control socket at this path; "" = the default one (docs/DRIVING.md). `no_control` turns it off
 	commands:      string, // commands to run without a window; the app stops when they end
 	commands_name: string, // shown in command errors, usually the file name; "" = "commands"
 	out_dir:       string, // where `screenshot` writes; "" = "screenshots"
@@ -64,6 +64,7 @@ Tool_Mode :: enum u8 {
 	Control,  // --control PATH on a normal run
 }
 
+@(private)
 Dirty :: enum u8 {
 	Style,  // every node's style
 	Nodes,  // the styles of marked subtrees (restyle)
@@ -72,8 +73,10 @@ Dirty :: enum u8 {
 	Scroll, // only scroll offsets moved: the layout stands, its shifts change
 	Paint,
 }
+@(private)
 Dirty_Set :: bit_set[Dirty; u8]
 
+@(private)
 DIRTY_ALL :: Dirty_Set{.Style, .Layout, .Paint}
 
 // The UI's state, by what owns it. Its parts are embedded with `using`, so
@@ -82,6 +85,9 @@ DIRTY_ALL :: Dirty_Set{.Style, .Layout, .Paint}
 // (`live` in node.odin), or an entry keyed by its index that goes with it
 // (side tables, `free_node_data`); other bare `u32` indices are for a pass
 // or a call only.
+//
+// An app holds a ^UI and calls procedures: the fields here are Skald's and
+// change with any release.
 UI :: struct {
 	allocator:    mem.Allocator,
 	config:       Config,
@@ -251,6 +257,7 @@ Overlay_State :: struct {
 	typeahead:          Typeahead, // what was typed into a dropdown or menu to find an item by (typeahead_find)
 	modals:             [dynamic]Modal, // open dialogs, top last (dialog.odin)
 	popovers:           [dynamic]Open_Popover, // open popovers and menus, top last; each holds or anchors the next (popover.odin)
+	menu_owner:         Node,
 	menu_from:          [2]f32, // where the pointer last was on an item whose submenu is open...
 	menu_aim:           Menu_Aim, // ...and the item it crosses on its way there (menu_hover)
 	tooltip:            Node, // the shown tooltip node, {} = none (tooltip.odin)
@@ -444,7 +451,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 		// can drive an app they did not start (like Tern). Command runs and tests
 		// (no_window) open none.
 		when SKALD_CONTROL {
-			default_socket := ui.config.control == "" && (window_is_open(ui) || ui.config.headless) && !ui.config.no_control && CONTROL_SUPPORTED
+			default_socket := ui.config.control == "" && (is_window_open(ui) || ui.config.headless) && !ui.config.no_control && CONTROL_SUPPORTED
 			if default_socket do ui.config.control = clone(default_control_path(), ui.allocator)
 			if ui.config.control != "" && !ui.config.no_control { // (`--no-control` wins over a Config.control)
 				if control_open(ui, ui.config.control) {
@@ -464,7 +471,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 			}
 		}
 	}
-	clock_init(ui, window_is_open(ui)) // no window: paused at 0, deterministic
+	clock_init(ui, is_window_open(ui)) // no window: paused at 0, deterministic
 	scroll_input_init(ui)
 	ui.caret_on = true
 	ui.caret_goal = -1
@@ -479,8 +486,8 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 // process with status 1 when a command failed: that mode's result, as `ctl`
 // and `--help` end in `create`. Nothing else exits.
 destroy :: proc(ui: ^UI) {
+	widgets_destroy(ui) // with the caller's allocator, as `remove` does
 	context.allocator = ui.allocator
-	widgets_destroy(ui)
 	watcher_stop(ui) // it wakes the window (window_wake): gone before it is
 	when SKALD_TOOLING do stop_recording(ui)
 	perf_frames_off(ui)

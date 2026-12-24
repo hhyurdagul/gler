@@ -12,6 +12,7 @@ import "core:unicode/utf8"
 // installed. `create` reads these options from os.args unless
 // Config.ignore_args is set.
 
+@(private)
 OPTIONS_HELP :: `Skald options (every Skald app accepts these):
   APP --headless [--size WxH] [--out DIR] [--control PATH]
                          no window; driven through its control socket (APP ctl)
@@ -53,6 +54,7 @@ Tool_Action :: enum u8 {
 	Help,  // print the help and exit
 }
 
+@(private)
 Tool_Parse :: struct {
 	action: Tool_Action,
 	mode:   Tool_Mode,
@@ -255,9 +257,11 @@ parse_size :: proc(s: string) -> ([2]int, bool) {
 
 // How long `ctl` waits for the app to accept a connection and to answer one
 // command (--timeout).
+@(private)
 CTL_TIMEOUT_S :: 30
 
 // What `APP ctl ...` asks for.
+@(private)
 Ctl_Args :: struct {
 	path: string, // --control
 	file: string, // --file

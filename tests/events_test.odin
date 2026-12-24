@@ -316,7 +316,7 @@ events_press_in_a_textarea_with_stale_lines_stays_in_its_text :: proc(t: ^testin
 	r := sk.rect(ui, ta)
 	sk.pointer_down(ui, {r.x + r.w - 6, r.y + 8})
 	sk.pointer_up(ui, {r.x + r.w - 6, r.y + 8})
-	caret, anchor := sk.selection(ui, ta)
+	anchor, caret := sk.selection(ui, ta)
 	testing.expect_value(t, caret, 11) // the end of its one line
 	testing.expect_value(t, anchor, 11)
 }
@@ -413,7 +413,7 @@ a_cancelled_press_acts_on_nothing :: proc(t: ^testing.T) {
 	sk.pointer_cancel(ui)
 	sk.pointer_down(ui, center(ui, box))
 	sk.pointer_cancel(ui)
-	testing.expect(t, !sk.checked(ui, box), "a cancelled press flipped the checkbox")
+	testing.expect(t, !sk.is_checked(ui, box), "a cancelled press flipped the checkbox")
 	for ev in sk.poll(ui) do testing.expectf(t, ev.kind != .Action, "a cancelled press acted: %v", ev)
 	clear(&ui.events)
 

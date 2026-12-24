@@ -19,7 +19,7 @@ shape_carets_step_by_grapheme :: proc(t: ^testing.T) {
 	stops := [?]int{3, 4, 12, 13}
 	for want in stops {
 		sk.key_down(ui, .Right)
-		caret, _ := sk.selection(ui, f)
+		_, caret := sk.selection(ui, f)
 		testing.expect_value(t, caret, want)
 	}
 	// Backspace removes the whole emoji with its modifier, then the x.
@@ -37,7 +37,7 @@ shape_carets_step_by_grapheme :: proc(t: ^testing.T) {
 	for dx in 0 ..< 60 {
 		sk.pointer_down(ui, {r.x + 8 + f32(dx), r.y + r.h / 2})
 		sk.pointer_up(ui, {r.x + 8 + f32(dx), r.y + r.h / 2})
-		caret, _ := sk.selection(ui, f)
+		_, caret := sk.selection(ui, f)
 		testing.expectf(t, caret == 0 || caret == 3 || caret == 4 || caret == 12 || caret == 13, "click at +%d put the caret at %d", dx, caret)
 	}
 }

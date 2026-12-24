@@ -70,7 +70,7 @@ control_open :: proc(ui: ^UI, path: string) -> bool {
 	if !socket_listen(fd, 64) do return fail(fd, path, id, socket_error_text(socket_error()))
 
 	s := &ui.control
-	if !window_is_open(ui) { // a window wakes by its event queue (window_wake)
+	if !is_window_open(ui) { // a window wakes by its event queue (window_wake)
 		pair, made := socket_pair()
 		if !made do return fail(fd, path, id, fmt.tprintf("pipe: %s", socket_error_text(socket_error())))
 		s.wake_pair = pair
@@ -229,7 +229,7 @@ TOO_MANY :: `{"ok":false,"error":"too many connections: the app serves 32 at a t
 control_make_room :: proc(ui: ^UI) -> bool {
 	s := &ui.control
 	at := -1
-	for cl, k in s.clients do if cl.eof && !cl.closed && is_waiting(ui, cl.id) && (at < 0 || cl.id < s.clients[at].id) do at = k
+	for cl, k in s.clients do if cl.eof && !cl.closed && len(cl.inbuf) == 0 && is_waiting(ui, cl.id) && (at < 0 || cl.id < s.clients[at].id) do at = k
 	if at < 0 do return false
 	deliver(ui, s.clients[at].id, Reply{error = "stopped waiting: a new client needed the connection"})
 	s.clients[at].closed = true

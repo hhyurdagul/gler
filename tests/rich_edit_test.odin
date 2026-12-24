@@ -70,7 +70,7 @@ rich_typing_takes_the_style_at_the_caret :: proc(t: ^testing.T) {
 	changes := 0
 	for ev in sk.poll(ui) do if ev.kind == .Change do changes += 1
 	testing.expect_value(t, changes, 3)
-	caret, anchor := sk.selection(ui, p)
+	anchor, caret := sk.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{1, 1})
 
 	ui2, q := rich_ui({sk.span("see "), sk.link("docs", Rich_Msg.Open, class = "u"), sk.span(" now"), sk.link("end", Rich_Msg.Other)})
@@ -174,7 +174,7 @@ rich_links_on_a_range :: proc(t: ^testing.T) {
 	for ev in sk.poll(ui) do testing.expect(t, ev.kind != .Action, "a link in an editable paragraph acted")
 	f, _ := sk.focused(ui)
 	testing.expect_value(t, f, p)
-	caret, _ := sk.selection(ui, p)
+	_, caret := sk.selection(ui, p)
 	testing.expect_value(t, caret, 13)
 	sk.rich_clear_link(ui, p, 0, 13)
 	testing.expect_value(t, spans_of(ui, p), "{i|read the docs}")
@@ -200,7 +200,7 @@ rich_undo_and_redo :: proc(t: ^testing.T) {
 	testing.expect_value(t, spans_of(ui, p), "one {b|two!!}")
 	z(ui)
 	testing.expect_value(t, spans_of(ui, p), "one {b|two}")
-	caret, _ := sk.selection(ui, p)
+	_, caret := sk.selection(ui, p)
 	testing.expect_value(t, caret, 7)
 	z(ui, true)
 	z(ui, true)
@@ -255,7 +255,7 @@ rich_keys_at_the_edges_are_the_apps :: proc(t: ^testing.T) {
 	testing.expect(t, len(evs) == 1 && evs[0].kind == .Submit && evs[0].node == p, "Enter submits")
 	clear(&ui.events)
 	sk.key_down(ui, .Up) // to the first line
-	caret, _ := sk.selection(ui, p)
+	_, caret := sk.selection(ui, p)
 	testing.expect_value(t, caret, 0)
 	testing.expect_value(t, len(sk.poll(ui)), 0)
 	for key in ([]sk.Key{.Up, .Backspace}) {
@@ -284,7 +284,7 @@ rich_caret_moves_across_spans :: proc(t: ^testing.T) {
 	caret_at(ui, p, 0)
 	xs: [7]i32
 	for k in 0 ..< 7 {
-		caret, _ := sk.selection(ui, p)
+		_, caret := sk.selection(ui, p)
 		testing.expect_value(t, caret, k)
 		sk.update(ui)
 		area, _ := sk.ime_area(ui)
@@ -293,10 +293,10 @@ rich_caret_moves_across_spans :: proc(t: ^testing.T) {
 	}
 	for k in 1 ..< 7 do testing.expectf(t, xs[k] > xs[k - 1], "caret x grows: %v", xs)
 	sk.key_down(ui, .Home, {.Shift})
-	caret, anchor := sk.selection(ui, p)
+	anchor, caret := sk.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{0, 6})
 	sk.key_down(ui, .End)
-	caret, anchor = sk.selection(ui, p)
+	anchor, caret = sk.selection(ui, p)
 	testing.expect_value(t, [2]int{caret, anchor}, [2]int{6, 6})
 }
 
@@ -321,7 +321,7 @@ rich_ime_and_set_text :: proc(t: ^testing.T) {
 	testing.expect_value(t, spans_of(ui, p), "ab{b|cxyzd}")
 	sk.set_text(ui, p, "plain")
 	testing.expect_value(t, spans_of(ui, p), "plain")
-	caret, _ := sk.selection(ui, p)
+	_, caret := sk.selection(ui, p)
 	testing.expect_value(t, caret, 5)
 }
 

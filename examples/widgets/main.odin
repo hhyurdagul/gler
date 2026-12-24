@@ -215,14 +215,14 @@ main :: proc() {
 				// The button that opened a popover closes it again (a press
 				// on it does not dismiss it).
 				case .More:
-					if sk.popover_open(ui, app.actions) {
+					if sk.is_popover_open(ui, app.actions) {
 						sk.close_popover(ui, app.actions)
 					} else {
 						sk.open_popover(ui, app.actions, app.more)
 					}
 				case .Pick_Size: sk.set_selected(ui, app.size, ev.action.data)
 				case .Share:
-					if sk.popover_open(ui, app.share_pop) {
+					if sk.is_popover_open(ui, app.share_pop) {
 						sk.close_popover(ui, app.share_pop)
 					} else {
 						sk.open_popover(ui, app.share_pop, app.share)
@@ -237,7 +237,7 @@ main :: proc() {
 					toggle_class(ui, app.doc, "i")
 					sk.focus(ui, app.doc)
 				case .Link:
-					caret, anchor := sk.selection(ui, app.doc)
+					anchor, caret := sk.selection(ui, app.doc)
 					sk.rich_set_link(ui, app.doc, min(caret, anchor), max(caret, anchor), Msg.Open_Link)
 					sk.focus(ui, app.doc)
 				case .Open_Link:
@@ -258,7 +258,7 @@ draw_meter :: proc(c: sk.Canvas, volume: f64) {
 	track := sk.Rect{140, 52, 310, 16}
 	for k in 0 ..= 10 {
 		x := track.x + track.w * f32(k) / 10
-		sk.canvas_line(c, {x, 28}, {x, 40}, 3, {0x9a, 0xa0, 0xab, 255})
+		sk.canvas_line(c, {x, 28}, {x, 40}, {0x9a, 0xa0, 0xab, 255}, 3)
 	}
 	sk.canvas_rect(c, track, {0xc9, 0xcc, 0xd3, 255}, radius = 8)
 	sk.canvas_rect(c, {track.x, track.y, track.w * f32(volume) / 100, track.h}, blue, radius = 8)
@@ -267,7 +267,7 @@ draw_meter :: proc(c: sk.Canvas, volume: f64) {
 // Bold or italic on the editor's selection, or off when all of it has it (at
 // a caret: what typing there takes next).
 toggle_class :: proc(ui: ^sk.UI, doc: sk.Node, class: string) {
-	caret, anchor := sk.selection(ui, doc)
+	anchor, caret := sk.selection(ui, doc)
 	lo, hi := min(caret, anchor), max(caret, anchor)
 	sk.rich_set_class(ui, doc, lo, hi, class, !sk.rich_has_class(ui, doc, lo, hi, class))
 }

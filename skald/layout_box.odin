@@ -321,9 +321,13 @@ intrinsic_size :: proc(ui: ^UI, i: u32, axis, k: int, room: f32) -> f32 {
 @(private)
 Size_From :: distinct u8
 
+@(private)
 SIZE_NONE :: Size_From(0)
+@(private)
 SIZE_OWN :: Size_From(1)
+@(private)
 SIZE_MAX :: Size_From(2)
+@(private)
 SIZE_MIN :: Size_From(3)
 
 // The content size along `axis` from the style alone (no percentage

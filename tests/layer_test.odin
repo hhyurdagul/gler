@@ -113,10 +113,10 @@ layers_span_sheets_and_follow_media :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, "rules.css", rules)
 	sk.update(ui)
 	testing.expect_value(t, color(ui), gray(2))
-	sk.emulate_media(ui, "prefers-color-scheme", "dark")
+	_ = sk.emulate_media(ui, "prefers-color-scheme", "dark")
 	sk.update(ui)
 	testing.expect_value(t, color(ui), gray(1))
-	sk.emulate_media(ui, "prefers-color-scheme", "light")
+	_ = sk.emulate_media(ui, "prefers-color-scheme", "light")
 	sk.update(ui)
 	testing.expect_value(t, color(ui), gray(2))
 }

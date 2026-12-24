@@ -48,6 +48,30 @@ sk.mount(ui, sk.col(id = "root", children = {
 sk.loop(ui, app, handle_events)
 ```
 
+## Your own app
+
+An app is an Odin package that imports Skald through a collection. With Skald
+in `../Skald`, a file `app/main.odin` that starts with
+
+```odin
+package main
+
+import sk "skald:skald"
+```
+
+builds in Skald's dev shell with
+
+```sh
+nix develop ../Skald -c sh -c 'odin build app -collection:skald=../Skald -extra-linker-flags:"-Wl,-rpath,$SKALD_RPATH"'
+```
+
+It takes the same command line as the examples: `./app.bin` opens the window,
+`./app.bin run FILE` and `./app.bin ctl` drive it. `odin doc ../Skald/skald`
+lists the API; [examples/](examples/) uses most of it. `sk.create` returns the
+UI, constructors (`sk.col`, `sk.button`, `sk.input`, ...) describe a tree,
+`sk.mount` builds it, `set_*` procedures change it, and `sk.loop` hands over
+events: an enum value of yours for a click, `.Change` and `.Submit` for fields.
+
 ## Size and speed
 
 Measured on a Meteor Lake laptop (integrated GPU, Linux, niri, Mesa) with

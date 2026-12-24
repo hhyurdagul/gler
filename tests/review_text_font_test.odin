@@ -66,7 +66,7 @@ cmap4_one :: proc(cp: int) -> []byte {
 dark_pixels :: proc(font: []byte, text: string) -> (dark: int, loaded: bool) {
 	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; color: #000000 }`)
 	defer sk.destroy(ui)
-	loaded = sk.add_font(ui, "Fnt", font)
+	loaded = sk.add_font(ui, "Fnt", font) == ""
 	if !loaded do return
 	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
@@ -262,7 +262,7 @@ layered_font :: proc(layers: int, fills := false) -> []byte {
 red_pixels :: proc(font: []byte) -> (red, temp: int) {
 	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 100px; color: #000000 }`)
 	defer sk.destroy(ui)
-	sk.add_font(ui, "Fnt", font)
+	_ = sk.add_font(ui, "Fnt", font)
 	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
 	sk.update(ui)
@@ -356,7 +356,7 @@ review_text_name_table_of_repeated_long_names :: proc(t: ^testing.T) {
 	ui := new_ui()
 	defer sk.destroy(ui)
 	before := runtime.global_default_temp_allocator_data.arena.total_used
-	testing.expect(t, sk.add_font(ui, "Fnt", font))
+	testing.expect(t, sk.add_font(ui, "Fnt", font) == "")
 	used := runtime.global_default_temp_allocator_data.arena.total_used - before
 	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory", used)
 }
@@ -409,7 +409,7 @@ review_text_gvar_work_is_bounded :: proc(t: ^testing.T) {
 	}{{100, 70}, {2200, 60}}) {
 		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px; font-weight: 900 }`)
 		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", many_tuples_font(c.tuples), 900))
+		testing.expect(t, sk.add_font(ui, "Fnt", many_tuples_font(c.tuples), 900) == "")
 		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
 		sk.update(ui)
@@ -501,7 +501,7 @@ review_text_varied_kerning_at_the_default_instance :: proc(t: ^testing.T) {
 	for _ in 0 ..< REGIONS do put(&gdef, 200)
 	ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"fvar", "GDEF", "GPOS"}, {fvar_of(1), gdef[:], b[:]})))
+	testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"fvar", "GDEF", "GPOS"}, {fvar_of(1), gdef[:], b[:]})) == "")
 	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("", id = "t")}))
 	for n in 1 ..= 9 {
@@ -561,7 +561,7 @@ review_text_line_height_of_odd_metrics :: proc(t: ^testing.T) {
 		resize(&os2, 96)
 		ui := new_ui(`#root { align-items: start } #t { font-family: Fnt; font-size: 100px }`)
 		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"hhea", "OS/2"}, {hhea[:], os2[:]})))
+		testing.expect(t, sk.add_font(ui, "Fnt", synthetic_glyf_font_with(0x41, {"hhea", "OS/2"}, {hhea[:], os2[:]})) == "")
 		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
 		sk.update(ui)
@@ -652,7 +652,7 @@ review_text_cff2_blend_work_is_bounded :: proc(t: ^testing.T) {
 		font := synthetic_truetype_with(0x41, {"CFF2", "fvar"}, {cff2_two_sets_table(c.calls), fvar_of(1)})
 		ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; font-weight: 900; color: #000000 }`)
 		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Fnt", font, 900))
+		testing.expect(t, sk.add_font(ui, "Fnt", font, 900) == "")
 		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
 		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
 		canvas := sk.render(ui)

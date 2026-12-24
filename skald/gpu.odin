@@ -299,6 +299,7 @@ Gpu_Op :: struct {
 // for some kinds carry their bits. The clip, transform and shaped clip it is
 // drawn under are its `state` in the frame's data (gpu_state), shared by
 // every instance drawn under the same ones.
+@(private)
 Gpu_Instance :: struct {
 	rect:        [4]f32, // x, y, w, h in local physical px (window px without a transform)
 	radii:       [4]u32, // outer corner radii (tl, tr, br, bl), clamped; kinds 8, 9 (layer, filter): the window px of the corner of the texture read (`src`: x, y) and of the second one (`aux`, kind 8's backdrop: z, w)
@@ -462,6 +463,7 @@ float_bits :: proc(v: [4]f32) -> [4]u32 {
 }
 
 // A glyph mask to copy into the atlas before drawing.
+@(private)
 Atlas_Upload :: struct {
 	x, y, w, h: i32,
 	data:       []u8,
@@ -469,6 +471,7 @@ Atlas_Upload :: struct {
 
 // An image (premultiplied RGBA8) to copy into the image atlas: `w` × `h`
 // texels from `data`, `stride` to a row (0: `w`).
+@(private)
 Image_Upload :: struct {
 	x, y, w, h: i32,
 	data:       [][4]u8,
@@ -481,6 +484,7 @@ Image_Upload :: struct {
 // keeps the version uploaded of each image changed in place
 // (raster.image_changed: its slot is the same), by slot; an image not in
 // `versions` is there as it was made.
+@(private)
 Glyph_Atlas :: struct {
 	x, y, row_h: i32,
 	slots:       map[u64][2]i32,
@@ -632,6 +636,7 @@ polygon_key :: proc(texels: [][4]u8) -> u64 {
 // one, or one the atlas has no room for, gets a texture of its own, so
 // neither a few photos nor many pictures can fill the atlas and make the
 // frame reset it (uploading everything again) every time.
+@(private)
 ATLAS_IMAGE_SIDE :: 256
 
 // The frame's `big` image `key`, added when it is the first use: its number

@@ -51,6 +51,7 @@ register_font_format :: proc "contextless" (f: Font_Format) {
 }
 
 // The font formats registered so far.
+@(private)
 registered_font_formats :: proc() -> []Font_Format {
 	return font_formats.items[:font_formats.count]
 }

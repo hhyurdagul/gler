@@ -44,6 +44,7 @@ Snap_State :: enum u8 {
 }
 Snap_States :: bit_set[Snap_State; u16]
 
+@(private)
 SNAP_STATE_NAMES := [Snap_State]string {
 	.Hidden   = "hidden",
 	.Clipped  = "clipped",

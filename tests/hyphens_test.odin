@@ -95,7 +95,7 @@ hyphens_right_to_left_selection :: proc(t: ^testing.T) {
 	// A click just right of "e" (about 9 px wide) lands after it.
 	sk.pointer_down(ui, {f32(hl0) + 10, r.y + 10})
 	sk.pointer_up(ui, {f32(hl0) + 10, r.y + 10})
-	caret, _ := sk.selection(ui, node)
+	_, caret := sk.selection(ui, node)
 	testing.expect_value(t, caret, 1)
 }
 
@@ -154,10 +154,10 @@ with_hyphens :: proc(text: string, points: []int) -> string {
 hyphens_languages_from_hyph_utf8 :: proc(t: ^testing.T) {
 	ui := new_ui("")
 	defer sk.destroy(ui)
-	testing.expect(t, hyphen.german(ui), "German patterns")
-	testing.expect(t, hyphen.french(ui), "French patterns")
-	testing.expect(t, hyphen.spanish(ui), "Spanish patterns")
-	testing.expect(t, hyphen.turkish(ui), "Turkish patterns")
+	testing.expect(t, hyphen.german(ui) == "", "German patterns")
+	testing.expect(t, hyphen.french(ui) == "", "French patterns")
+	testing.expect(t, hyphen.spanish(ui) == "", "Spanish patterns")
+	testing.expect(t, hyphen.turkish(ui) == "", "Turkish patterns")
 	cases := [?][3]string {
 		{"de", "Silbentrennung", "Sil-ben-tren-nung"},
 		{"de", "Donaudampfschifffahrt", "Do-nau-dampf-schiff-fahrt"},
@@ -180,9 +180,9 @@ hyphens_languages_from_hyph_utf8 :: proc(t: ^testing.T) {
 		testing.expectf(t, got == c[2], "%s %q: got %q, want %q", c[0], c[1], got, c[2])
 	}
 	// Patterns of another form are refused; adding again replaces.
-	testing.expect(t, !sk.add_hyphenation(ui, "xx", ""), "no patterns")
-	testing.expect(t, !sk.add_hyphenation(ui, "", "a1b"), "no tag")
-	testing.expect(t, sk.add_hyphenation(ui, "de", "b e g i l r s t u 1n"), "German again, a break before each n")
+	testing.expect(t, sk.add_hyphenation(ui, "xx", "") != "", "no patterns")
+	testing.expect(t, sk.add_hyphenation(ui, "", "a1b") != "", "no tag")
+	testing.expect(t, sk.add_hyphenation(ui, "de", "b e g i l r s t u 1n") == "", "German again, a break before each n")
 	testing.expect_value(t, with_hyphens("Silbentrennung", sk.hyphenate(ui, "Silbentrennung", "de", context.temp_allocator)), "Silbe-ntre-n-nu-ng")
 	// A word with a letter the patterns lack is left alone.
 	testing.expect_value(t, with_hyphens("Silbentrennungk", sk.hyphenate(ui, "Silbentrennungk", "de", context.temp_allocator)), "Silbentrennungk")
@@ -199,7 +199,7 @@ hyphens_auto_follows_lang :: proc(t: ^testing.T) {
 .min { display: grid; grid-template-columns: min-content }
 `, {500, 400})
 	defer sk.destroy(ui)
-	hyphen.german(ui)
+	_ = hyphen.german(ui)
 	WORD :: "Donaudampfschifffahrt"
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.col(class = "min", children = {sk.text(WORD, id = "doc")}),
@@ -219,7 +219,7 @@ hyphens_auto_follows_lang :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expectf(t, abs(w(ui, "doc") - w(ui, "pieces")) < 1, "the document's lang: %v, want %v (as en-us: %v)", w(ui, "doc"), w(ui, "pieces"), doc_en)
 	testing.expect_value(t, w(ui, "ja"), whole) // its own column's lang still holds
-	testing.expect_value(t, sk.node_lang(ui, sk.root(ui)), "de")
+	testing.expect_value(t, sk.get_lang(ui, sk.root(ui)), "de")
 	sk.set_lang(ui, sk.find(ui, "own"), "")
 	sk.update(ui)
 	testing.expect_value(t, w(ui, "own"), whole) // its column's: ja
@@ -235,7 +235,7 @@ hyphens_auto_follows_a_spans_lang :: proc(t: ^testing.T) {
 .min { display: grid; grid-template-columns: min-content }
 `, {500, 400})
 	defer sk.destroy(ui)
-	hyphen.german(ui)
+	_ = hyphen.german(ui)
 	WORD :: "Donaudampfschifffahrt"
 	sk.mount(ui, sk.col(id = "root", lang = "ja", children = {
 		sk.col(class = "min", children = {sk.para(id = "de", children = {sk.span("x "), sk.span(WORD, lang = "de")})}),

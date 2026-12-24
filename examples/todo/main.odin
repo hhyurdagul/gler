@@ -67,7 +67,7 @@ handle :: proc(ui: ^sk.UI, app: ^App, events: []sk.Event) {
 				apply_filter(app)
 			} else { // an item's checkbox
 				row, _ := sk.parent(ui, ev.node)
-				sk.set_class(ui, row, "completed", sk.checked(ui, ev.node))
+				sk.set_class(ui, row, "completed", sk.is_checked(ui, ev.node))
 				apply_filter(app)
 			}
 		case .Submit:

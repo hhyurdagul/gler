@@ -22,7 +22,7 @@ BLACK3 :: [3]u8{0, 0, 0}
 square_drawn :: proc(t: ^testing.T, family: string, font: []byte, text: string, system_fonts := false) -> bool {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system_fonts})
 	defer sk.destroy(ui)
-	if font != nil do testing.expectf(t, sk.add_font(ui, family, font), "add_font %s", family)
+	if font != nil do testing.expectf(t, sk.add_font(ui, family, font) == "", "add_font %s", family)
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #000000; font-family: Inter, Sq }
@@ -215,7 +215,7 @@ line_metrics_stay_inside_their_table :: proc(t: ^testing.T) {
 	font := synthetic_glyf_font_with(0xE100, {"post", "zzzz"}, {post, after})
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Sq", font))
+	testing.expect(t, sk.add_font(ui, "Sq", font) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 150px; color: #000000; font-family: Sq; text-decoration: underline; text-decoration-thickness: from-font }
@@ -248,7 +248,7 @@ color_strike_of_size_zero_is_unusable :: proc(t: ^testing.T) {
 	}
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", font))
+	testing.expect(t, sk.add_font(ui, "Emo", font) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
@@ -311,7 +311,7 @@ count_color :: proc(c: ^raster.Canvas, x0, y0, x1, y1: int, want: [4]u8) -> (hit
 keycap_sequence_uses_color_font_ligature :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", keycap_font(RED4)))
+	testing.expect(t, sk.add_font(ui, "Emo", keycap_font(RED4)) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 #t { position: absolute; left: 20px; top: 20px; font-size: 40px; line-height: 50px; color: #0000ff; font-family: Inter, Emo }
@@ -549,7 +549,7 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", synthetic_cbdt_font(0x1F600, RED4)))
+	testing.expect(t, sk.add_font(ui, "Emo", synthetic_cbdt_font(0x1F600, RED4)) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 .t { position: absolute; left: 20px; font-size: 40px; line-height: 50px; color: #0000ff }
@@ -637,8 +637,8 @@ cff2_advance_follows_hvar :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	font := cff2_variable_font()
-	testing.expect(t, sk.add_font(ui, "V", font, 400))
-	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-family: V; font-size: 40px }
@@ -658,7 +658,7 @@ text { font-family: V; font-size: 40px }
 cff2_advance_follows_negative_long_hvar_delta :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", cff2_variable_font(-200, long = true), 900))
+	testing.expect(t, sk.add_font(ui, "V", cff2_variable_font(-200, long = true), 900) == "")
 	sk.add_stylesheet(ui, "t.css", `#root { align-items: start } text { font-family: V; font-size: 40px; font-weight: 900 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "bold")}))
 	sk.update(ui)
@@ -681,8 +681,8 @@ font_with_broken_layout_tables_shapes_without_them :: proc(t: ^testing.T) {
 	for k in 268244 + 585 ..< 268244 + 589 do bad[k] = 0
 	ui := new_ui(`#t { font-family: Bad; font-size: 20px } #u { font-family: Good; font-size: 20px }`)
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Bad", bad), "the font is refused")
-	testing.expect(t, sk.add_font(ui, "Good", good))
+	testing.expect(t, sk.add_font(ui, "Bad", bad) == "", "the font is refused")
+	testing.expect(t, sk.add_font(ui, "Good", good) == "")
 	sk.mount(ui, sk.col(children = {sk.text("Hello fi ffl 123", id = "t"), sk.text("Hello fi ffl 123", id = "u")}))
 	sk.update(ui)
 	c := sk.render(ui)
@@ -724,7 +724,7 @@ font_with_damaged_gdef_shapes_without_it :: proc(t: ^testing.T) {
 
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "G", font))
+	testing.expect(t, sk.add_font(ui, "G", font) == "")
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: G; font-size: 100px; line-height: 100px; color: #000000 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
 	c := sk.render(ui)
@@ -783,7 +783,7 @@ steep_edge_ending_by_a_pixel_edge_draws :: proc(t: ^testing.T) {
 
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Steep", font))
+	testing.expect(t, sk.add_font(ui, "Steep", font) == "")
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 300.75px; top: 200px; font-family: Steep; font-size: 17px; color: #000000 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
 	c := sk.render(ui)
@@ -880,7 +880,7 @@ generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
 	// An app's own family of the generic's name beats the system's, and is the
 	// way to give a web build (no system fonts) a font for it.
 	own :: proc(ui: ^sk.UI) {
-		sk.add_font(ui, "monospace", generic_font("Mine", 900))
+		_ = sk.add_font(ui, "monospace", generic_font("Mine", 900))
 	}
 	testing.expect_value(t, width_of_a(t, a, "monospace", own), 90)
 	testing.expect_value(t, width_of_a(t, a, "monospace", own, system = false), 90)

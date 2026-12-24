@@ -65,7 +65,7 @@ post_action :: proc(ui: ^UI, posted: Posted) {
 	when WINDOW_LOOP_HOSTED {
 		window_wake(ui)
 	} else {
-		if window_is_open(ui) {
+		if is_window_open(ui) {
 			window_wake(ui)
 		} else {
 			sync.cond_signal(&p.cond)

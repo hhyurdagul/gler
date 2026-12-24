@@ -214,12 +214,12 @@ pointer_shift_press_extends_the_selection :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, left)
 	sk.pointer_down(ui, right, mods = {.Shift})
 	sk.pointer_up(ui, right, mods = {.Shift})
-	caret, anchor := sk.selection(ui, input)
+	anchor, caret := sk.selection(ui, input)
 	testing.expect_value(t, anchor, 0)
 	testing.expect(t, caret > 5, "the press extended the selection")
 	sk.pointer_down(ui, right)
 	sk.pointer_up(ui, right)
-	caret, anchor = sk.selection(ui, input)
+	anchor, caret = sk.selection(ui, input)
 	testing.expect_value(t, anchor, caret)
 }
 
@@ -243,7 +243,7 @@ pointer_shift_wheel_scrolls_sideways :: proc(t: ^testing.T) {
 }
 
 // A drop reaches the control or clickable box under it (the root where
-// there is none) with copies of its files and text; read_dropped reads a
+// there is none) with copies of its files and text; read_file reads a
 // desktop file by its path. A drop's node removed before the app saw it
 // takes the event (and what it holds) along.
 @(test)
@@ -255,7 +255,7 @@ pointer_drop_files :: proc(t: ^testing.T) {
 	_ = os.write_entire_file(path, transmute([]byte)string("dropped!"))
 	defer os.remove(path)
 	name := fmt.aprintf("%s", path)
-	files := []sk.Dropped_File{{name = name, size = 8}}
+	files := []sk.User_File{{name = name, size = 8}}
 	sk.pointer_drop(ui, center(ui, "row-text"), files)
 	delete(name) // the event has its own copy
 	evs := sk.poll(ui)
@@ -265,7 +265,7 @@ pointer_drop_files :: proc(t: ^testing.T) {
 		testing.expect(t, ev.kind == .Drop && ev.node == sk.find(ui, "row") && len(ev.files) == 1, "a drop on the row")
 		if len(ev.files) == 1 {
 			testing.expect_value(t, ev.files[0].name, path)
-			data, err := sk.read_dropped(ev.files[0], context.temp_allocator)
+			data, err := sk.read_file(ev.files[0], context.temp_allocator)
 			testing.expect_value(t, err, "")
 			testing.expect_value(t, string(data), "dropped!")
 		}
@@ -301,7 +301,7 @@ pointer_drop_text_into_a_field :: proc(t: ^testing.T) {
 	testing.expect_value(t, len(kinds), 2)
 	if len(kinds) == 2 do testing.expect(t, kinds[0] == .Focus && kinds[1] == .Change, "focus, then a change")
 	testing.expect_value(t, sk.get_text(ui, in_), "hello big world") // an input drops the line break
-	caret, anchor := sk.selection(ui, in_)
+	anchor, caret := sk.selection(ui, in_)
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{6, 10})
 	f, _ := sk.focused(ui)
 	testing.expect_value(t, f, in_)
@@ -328,11 +328,11 @@ pointer_other_buttons_and_open_menus :: proc(t: ^testing.T) {
 		sk.update(ui)
 		clear(&ui.events)
 		sk.pointer_down(ui, center(ui, "one"), button = .Right)
-		testing.expect(t, sk.popover_open(ui, m), "a right press in the menu closed it")
+		testing.expect(t, sk.is_popover_open(ui, m), "a right press in the menu closed it")
 		for ev in sk.poll(ui) do testing.expect(t, ev.kind != .Context_Menu, "a right press in the menu asked for a menu")
 		clear(&ui.events)
 		sk.pointer_down(ui, center(ui, "plain"), button = button)
-		testing.expectf(t, !sk.popover_open(ui, m), "a %v press outside left the menu open", button)
+		testing.expectf(t, !sk.is_popover_open(ui, m), "a %v press outside left the menu open", button)
 		closed, menus := false, 0
 		for ev in sk.poll(ui) {
 			if ev.kind == .Close && ev.node == m do closed = true

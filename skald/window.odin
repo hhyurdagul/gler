@@ -33,6 +33,7 @@ Image_Cursor :: struct {
 }
 
 // What the desktop keeps of its window (`Window.os`).
+@(private)
 Platform_Window :: struct {
 	handle:        ^SDL.Window,
 	gone:          bool, // the compositor went away (window_server_gone): the app ends, whatever it answers
@@ -47,7 +48,7 @@ Platform_Window :: struct {
 	left:          bool, // the pointer left the window while it was down: it leaves the UI when released
 	units:         f32,  // SDL's window coordinates per logical px (window_sync_size)
 	dropping:      bool, // a drop began (SDL's DROP_BEGIN): its files and text come until DROP_COMPLETE
-	drop_files:    [dynamic]Dropped_File, // ...these (names owned, on the UI's allocator)
+	drop_files:    [dynamic]User_File, // ...these (names owned, on the UI's allocator)
 	file_call:     ^File_Call, // the file dialog that shows (file_dialog_sdl.odin)
 	drop_text:     strings.Builder,
 	drop_at:       [2]f32, // ...where they were dropped
@@ -606,14 +607,14 @@ window_handle_event :: proc(ui: ^UI, e: ^SDL.Event) {
 	case .DROP_FILE, .DROP_TEXT:
 		w.os.drop_at = window_point(ui, e.drop.x, e.drop.y)
 		if w.os.drop_files == nil {
-			w.os.drop_files = make([dynamic]Dropped_File, 0, 4, ui.allocator) // (not nil from now on)
+			w.os.drop_files = make([dynamic]User_File, 0, 4, ui.allocator) // (not nil from now on)
 			w.os.drop_text = strings.builder_make(ui.allocator)
 		}
 		if e.drop.data != nil {
 			if e.type == .DROP_FILE {
 				path := string(e.drop.data)
 				_, size, regular := sys_stat(path)
-				append(&w.os.drop_files, Dropped_File{name = strings.clone(path, ui.allocator), size = int(size) if regular else -1})
+				append(&w.os.drop_files, User_File{name = strings.clone(path, ui.allocator), size = int(size) if regular else -1})
 			} else {
 				strings.write_string(&w.os.drop_text, string(e.drop.data))
 			}
@@ -800,7 +801,7 @@ window_wake :: proc "contextless" (data: rawptr) {
 // (not on Wayland): `ok` false otherwise.
 @(private)
 window_position :: proc(ui: ^UI) -> (pos: [2]f32, ok: bool) {
-	if !window_is_open(ui) do return
+	if !is_window_open(ui) do return
 	x, y: i32
 	if !SDL.GetWindowPosition(ui.window.os.handle, &x, &y) do return
 	return window_point(ui, f32(x), f32(y)), true
@@ -809,7 +810,7 @@ window_position :: proc(ui: ^UI) -> (pos: [2]f32, ok: bool) {
 // Whether the window has the keyboard focus.
 @(private)
 window_focused :: proc(ui: ^UI) -> bool {
-	return window_is_open(ui) && .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.os.handle)
+	return is_window_open(ui) && .INPUT_FOCUS in SDL.GetWindowFlags(ui.window.os.handle)
 }
 
 @(private)
@@ -819,12 +820,12 @@ window_set_title :: proc(ui: ^UI, title: string) {
 
 @(private)
 window_minimize :: proc(ui: ^UI) {
-	if window_is_open(ui) do SDL.MinimizeWindow(ui.window.os.handle)
+	if is_window_open(ui) do SDL.MinimizeWindow(ui.window.os.handle)
 }
 
 @(private)
 window_toggle_maximize :: proc(ui: ^UI) {
-	if !window_is_open(ui) || ui.config.fixed_size do return
+	if !is_window_open(ui) || ui.config.fixed_size do return
 	if .MAXIMIZED in SDL.GetWindowFlags(ui.window.os.handle) {
 		SDL.RestoreWindow(ui.window.os.handle)
 	} else {

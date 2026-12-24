@@ -26,7 +26,7 @@ bidi_carets_follow_visual_order :: proc(t: ^testing.T) {
 		r := sk.rect(ui, n)
 		sk.pointer_down(ui, {r.x + x, r.y + r.h / 2})
 		sk.pointer_up(ui, {r.x + x, r.y + r.h / 2})
-		caret, _ := sk.selection(ui, n)
+		_, caret := sk.selection(ui, n)
 		return caret
 	}
 	// "abc " then the Hebrew reversed: right of everything is its start (byte 4).
@@ -83,7 +83,7 @@ bidi_trailing_rlm_keeps_its_level :: proc(t: ^testing.T) {
 	r := sk.rect(ui, n)
 	sk.pointer_down(ui, {r.x + 2, r.y + r.h / 2})
 	sk.pointer_up(ui, {r.x + 2, r.y + r.h / 2})
-	caret, _ := sk.selection(ui, n)
+	_, caret := sk.selection(ui, n)
 	testing.expect_value(t, caret, len("\u05D0!\u200F"))
 }
 
@@ -112,7 +112,7 @@ bidi_arrows_move_visually :: proc(t: ^testing.T) {
 		sk.set_selection(ui, n, from, from)
 		for w, k in want {
 			sk.key_down(ui, key, mods)
-			caret, anchor := sk.selection(ui, n)
+			anchor, caret := sk.selection(ui, n)
 			testing.expectf(t, caret == w, "%s: press %d of %v from %d: caret %d, want %d", id, k + 1, key, from, caret, w)
 			testing.expect_value(t, anchor, from if .Shift in mods else caret)
 		}
@@ -130,12 +130,12 @@ bidi_arrows_move_visually :: proc(t: ^testing.T) {
 	rtl := sk.find(ui, "rtl")
 	sk.set_selection(ui, rtl, 0, 6) // the Hebrew word: its start at the right
 	sk.key_down(ui, .Left)
-	caret, anchor := sk.selection(ui, rtl)
+	anchor, caret := sk.selection(ui, rtl)
 	testing.expect_value(t, caret, 6)
 	testing.expect_value(t, anchor, 6)
 	sk.set_selection(ui, rtl, 0, 6)
 	sk.key_down(ui, .Right)
-	caret, _ = sk.selection(ui, rtl)
+	_, caret = sk.selection(ui, rtl)
 	testing.expect_value(t, caret, 0)
 
 	word := sk.Mods{.Alt} when ODIN_OS == .Darwin else sk.Mods{.Ctrl}
@@ -156,13 +156,13 @@ bidi_arrows_cross_textarea_lines :: proc(t: ^testing.T) {
 	want_left := []int{4, 5, 7, 9, 9}
 	for w in want_left {
 		sk.key_down(ui, .Left)
-		caret, _ := sk.selection(ui, ta)
+		_, caret := sk.selection(ui, ta)
 		testing.expect_value(t, caret, w)
 	}
 	want_right := []int{7, 5, 4, 2, 0, 0}
 	for w in want_right {
 		sk.key_down(ui, .Right)
-		caret, _ := sk.selection(ui, ta)
+		_, caret := sk.selection(ui, ta)
 		testing.expect_value(t, caret, w)
 	}
 }
@@ -327,7 +327,7 @@ mark_font :: proc() -> []byte {
 bidi_marks_stay_on_their_bases :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Mk", mark_font()))
+	testing.expect(t, sk.add_font(ui, "Mk", mark_font()) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 #m { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Mk, Inter }
@@ -400,8 +400,8 @@ bracket_font :: proc() -> []byte {
 bidi_neutral_piece_mirrors_right_to_left :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Br", bracket_font()))
-	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)))
+	testing.expect(t, sk.add_font(ui, "Br", bracket_font()) == "")
+	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 #b { width: 300px; font-size: 40px; color: #000000; background: #ffffff; direction: rtl; padding: 0; font-family: Sq, Br }
@@ -463,8 +463,8 @@ hebrew_square_font :: proc(ligature: bool) -> []byte {
 bidi_rtl_letter_spacing_on_the_left :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)))
-	testing.expect(t, sk.add_font(ui, "Lig", hebrew_square_font(true)))
+	testing.expect(t, sk.add_font(ui, "Sq", hebrew_square_font(false)) == "")
+	testing.expect(t, sk.add_font(ui, "Lig", hebrew_square_font(true)) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; background: #ffffff }
 .t { width: 300px; font-size: 40px; color: #000000; direction: rtl; letter-spacing: 10px }

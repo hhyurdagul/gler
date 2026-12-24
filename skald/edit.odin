@@ -12,6 +12,7 @@ import "core:unicode/utf8"
 // are byte offsets at rune boundaries. Every change of the value from the
 // user produces a Change event; Enter produces a Submit event.
 
+@(private)
 Edit_Kind :: enum u8 {
 	None,
 	Typing,   // consecutive typing is one undo step
@@ -19,6 +20,7 @@ Edit_Kind :: enum u8 {
 	Other,
 }
 
+@(private)
 Undo_Step :: struct {
 	text:          string,
 	caret, anchor: i32,
@@ -41,6 +43,7 @@ Field_Opts :: struct {
 }
 
 // What a password input shows for each grapheme of its value.
+@(private)
 PASSWORD_MASK :: "•"
 
 // Makes input `node` a password field, or a plain one again: it shows a
@@ -334,11 +337,12 @@ commit_composition :: proc(ui: ^UI, text: string) -> bool {
 	return text_input(ui, text)
 }
 
-// Caret and anchor of an input as byte offsets into its value; the selection
-// runs between them.
-selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (caret, anchor: int) {
+// Anchor and caret of an input as byte offsets into its value, in the order
+// set_selection takes them; the selection runs between them.
+@(require_results)
+selection :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (anchor, caret: int) {
 	i := index_of(ui, node, loc)
-	return int(ui.nodes[i].caret), int(ui.nodes[i].anchor)
+	return int(ui.nodes[i].anchor), int(ui.nodes[i].caret)
 }
 
 // Selects from `anchor` to `caret` (byte offsets, clamped and moved back to
@@ -1544,7 +1548,7 @@ clean_text :: proc(s: string, keep_newlines: bool) -> string {
 // (`set_clipboard`, a copy or cut) or the text of the paste event being
 // handled, not what other apps copied since.
 clipboard :: proc(ui: ^UI) -> string {
-	if window_is_open(ui) do return window_clipboard_get()
+	if is_window_open(ui) do return window_clipboard_get()
 	return ui.clipboard
 }
 
@@ -1555,7 +1559,7 @@ clipboard :: proc(ui: ^UI) -> string {
 set_clipboard :: proc(ui: ^UI, text: string) {
 	record_clipboard(ui, text)
 	rich_clip_clear(ui) // a paste takes this text as it is
-	if window_is_open(ui) {
+	if is_window_open(ui) {
 		window_clipboard_set(text)
 		return
 	}

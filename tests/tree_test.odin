@@ -249,9 +249,9 @@ tree_set_options :: proc(t: ^testing.T) {
 	tab_list := sk.children(ui, tabs)[0]
 	testing.expect_value(t, sk.child_count(ui, tab_list), 4)
 	testing.expect_value(t, sk.get_text(ui, tabs), "Cuatro")
-	testing.expect(t, sk.checked(ui, sk.children(ui, tab_list)[3]) && !sk.checked(ui, sk.children(ui, tab_list)[2]), "the chosen tab is checked")
+	testing.expect(t, sk.is_checked(ui, sk.children(ui, tab_list)[3]) && !sk.is_checked(ui, sk.children(ui, tab_list)[2]), "the chosen tab is checked")
 
-	sk.set_options(ui, color, nil)
+	sk.set_options(ui, color, nil, 0)
 	testing.expect_value(t, sk.get_text(ui, color), "")
 	testing.expect_value(t, sk.click(ui, color), sk.Click_Result.Clicked)
 	testing.expect_value(t, sk.child_count(ui, color), 0) // nothing to open
@@ -366,6 +366,6 @@ desc_labels_and_clickable_parity :: proc(t: ^testing.T) {
 	testing.expect_value(t, name_of(ui, "rows"), "Rows")
 	testing.expect_value(t, sk.get_label(ui, sk.find(ui, "dlg")), "Settings")
 	card := sk.find(ui, "card")
-	testing.expect_value(t, sk.tooltip(ui, card), "A card")
+	testing.expect_value(t, sk.get_tooltip(ui, card), "A card")
 	testing.expect_value(t, sk.click(ui, card), sk.Click_Result.Disabled)
 }

@@ -34,7 +34,7 @@ Desc :: struct {
 	password:    bool, // inputs: masked (set_password)
 	read_only:   bool, // inputs, textareas: not editable (set_read_only)
 	max_length:  int,  // inputs, textareas: graphemes the user can make it hold, 0 = any (set_max_length)
-	role:        Role, // cols, rows, texts, paragraphs, lists: one of SEMANTIC_ROLES; .Window (zero) = by kind (set_role)
+	role:        Role, // cols, rows, texts, paragraphs, lists: one of SEMANTIC_ROLES; .None = by kind (set_role)
 	level:       int,  // headings: 1 and up, 0 = 2; tree items: 1 and up, 0 = none given (set_role)
 	live:        Live, // a live region: its changes are announced (set_live)
 	invalid:     bool, // its value is not acceptable (set_invalid)
@@ -77,18 +77,18 @@ desc_slice :: proc(items: []$T) -> []T {
 // landmark (`sk.col(role = .Navigation, label = "Main menu")`), a heading, an
 // alert or a status for assistive technology (`set_role`), `live` a live
 // region (`set_live`).
-col :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", role := Role.Window, live := Live.Off, ref: ^Node = nil) -> Desc {
+col :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", role := Role.None, live := Live.Off, ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Col, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, lang = lang, role = role, live = live, ref = ref}
 }
 
 // A row of `children`; as `col`.
-row :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", role := Role.Window, live := Live.Off, ref: ^Node = nil) -> Desc {
+row :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", label := "", lang := "", role := Role.None, live := Live.Off, ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Row, id = id, class = class, children = desc_slice(children), tooltip = tooltip, label = label, lang = lang, role = role, live = live, ref = ref}
 }
 
 // A text. `role` and `live` as for `col`: `sk.text("Saved", role = .Status)`
 // is a status message, announced when its text changes.
-text :: proc(text: string, id := "", class := "", tooltip := "", lang := "", role := Role.Window, live := Live.Off, ref: ^Node = nil) -> Desc {
+text :: proc(text: string, id := "", class := "", tooltip := "", lang := "", role := Role.None, live := Live.Off, ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Text, id = id, class = class, text = text, tooltip = tooltip, lang = lang, role = role, live = live, ref = ref}
 }
 
@@ -106,7 +106,7 @@ heading :: proc(text: string, level := 1, id := "", class := "", tooltip := "", 
 // and `level` a heading.
 //
 //	sk.para(children = {sk.span("Some "), sk.span("bold", class = "b"), sk.span(" and "), sk.link("a link", Msg.Open, data = 3)})
-para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, role := Role.Window, level := 0, live := Live.Off, ref: ^Node = nil) -> Desc {
+para :: proc(id := "", class := "", children: []Desc = nil, tooltip := "", lang := "", editable := false, role := Role.None, level := 0, live := Live.Off, ref: ^Node = nil) -> Desc {
 	return Desc{kind = .Text, id = id, class = class, tooltip = tooltip, children = desc_slice(children), lang = lang, editable = editable, role = role, level = level, live = live, ref = ref}
 }
 
@@ -188,7 +188,7 @@ make_action :: proc(v: $T, data := 0) -> Action where intrinsics.type_is_enum(T)
 // not acceptable (set_required, set_invalid; they do not stop the app from
 // reading it). `described_by` is the id of its help or error text
 // (set_described_by); `role = .Spin_Button` makes it a number field.
-input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.Window, data := 0) -> Desc {
+input :: proc(value := "", placeholder := "", id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, password := false, read_only := false, max_length := 0, required := false, invalid := false, described_by := "", role := Role.None, data := 0) -> Desc {
 	return Desc{kind = .Input, id = id, class = class, text = value, placeholder = placeholder, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, password = password, read_only = read_only, max_length = max_length, required = required, invalid = invalid, described_by = described_by, role = role, action = {data = data}}
 }
 
@@ -202,34 +202,34 @@ textarea :: proc(value := "", placeholder := "", id := "", class := "", disabled
 // A checkbox with its text beside it, which names it unless `label` or
 // `labelled_by` does. A click or Space flips it and reports a Change event;
 // read it with `checked`.
-checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
-	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
+checkbox :: proc(text: string, checked := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Checkbox, id = id, class = class, text = text, checked = checked, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
 // An on/off switch with its text; behaves like a checkbox.
-toggle :: proc(text: string, on := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
-	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
+toggle :: proc(text: string, on := false, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Toggle, id = id, class = class, text = text, checked = on, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
 // A dropdown (a select) over `options`, showing option `selected`. Choosing
 // another reports a Change event; read it with `selected_index` or `get_text`.
-dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, data := 0) -> Desc {
-	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, action = {data = data}}
+dropdown :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Dropdown, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
 // A slider over [min, max] at `value`, moving in multiples of `step` from
 // `min` (0: any value). Dragging it or arrow keys report Change events; read
 // it with `slider_value`.
-slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
-	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
+slider :: proc(value: f64 = 0, min: f64 = 0, max: f64 = 100, step: f64 = 1, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Slider, id = id, class = class, value = value, min = min, max = max, step = step, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, described_by = described_by, action = {data = data}}
 }
 
 // A column of radios, one per option, with option `selected` checked (-1:
 // none yet). Choosing another reports a Change event on the group; read it
 // with `selected_index` or `get_text`. `label` names the group for assistive
 // technology.
-radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, data := 0) -> Desc {
-	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, action = {data = data}}
+radio_group :: proc(options: []string, selected := 0, id := "", class := "", disabled := false, tooltip := "", label := "", labelled_by := "", ref: ^Node = nil, required := false, invalid := false, described_by := "", data := 0) -> Desc {
+	return Desc{kind = .Radio_Group, id = id, class = class, options = desc_slice(options), selected = selected, disabled = disabled, tooltip = tooltip, label = label, labelled_by = labelled_by, ref = ref, required = required, invalid = invalid, described_by = described_by, action = {data = data}}
 }
 
 // Tabs: a tab per label over `panels`, panel k showing while tab k is

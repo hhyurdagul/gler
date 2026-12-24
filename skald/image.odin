@@ -22,6 +22,7 @@ MAX_IMAGE_SIDE :: ATLAS_SIZE
 // format's), for
 // `image(name)`; replaces an earlier one of that name (its nodes show the
 // new one). Returns an error message, "" when loaded.
+@(require_results)
 add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 	decoded, err := raster.decode_image(data, MAX_IMAGE_SIDE, ui.allocator)
 	if err != "" do return err
@@ -34,6 +35,7 @@ add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 // alpha, row-major from the top left, 4 bytes each; nil: transparent), as
 // `add_image` does: a canvas (canvas.odin), or pixels the app made or
 // decoded itself. Returns an error message, "" when registered.
+@(require_results)
 add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string {
 	if w <= 0 || h <= 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE do return fmt.tprintf("an RGBA image is 1 to %d px a side, not %dx%d", MAX_IMAGE_SIDE, w, h)
 	if pixels != nil && len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d RGBA image (%d expected)", len(pixels), w, h, w * h * 4)
@@ -51,6 +53,7 @@ add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string
 // A vector image (SVG) is refused: it is drawn from its file at each size
 // it shows at, which the pixels would not change (add_rgba_image replaces
 // it with pixels). Returns an error message, "" when updated.
+@(require_results)
 update_rgba_image :: proc(ui: ^UI, name: string, x, y, w, h: int, pixels: []u8) -> string {
 	p, ok := ui.images[name]
 	if !ok || p.w == 0 do return fmt.tprintf("no image %q", name)

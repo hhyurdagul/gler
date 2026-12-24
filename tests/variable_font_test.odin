@@ -215,11 +215,11 @@ variable_ui :: proc(t: ^testing.T) -> ^sk.UI {
 	font := variable_font()
 	// One family, three instances of the same file (a variable face is
 	// instanced at the weight and width it is registered with).
-	testing.expect(t, sk.add_font(ui, "V", font, 400))
-	testing.expect(t, sk.add_font(ui, "V", font, 650))
-	testing.expect(t, sk.add_font(ui, "V", font, 900))
-	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 100))
-	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 125))
+	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 650) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
+	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 100) == "")
+	testing.expect(t, sk.add_font(ui, "W", font, 400, false, 125) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-size: 100px; line-height: 100px; color: #000000 }
@@ -281,8 +281,8 @@ variable_font_space_sets_tab_stops :: proc(t: ^testing.T) {
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	font := variable_font(space = true)
-	testing.expect(t, sk.add_font(ui, "V", font, 400))
-	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-family: V; font-size: 100px; white-space: pre; tab-size: 1 }
@@ -303,8 +303,8 @@ variable_font_upright_vertical_glyph_centers_its_varied_advance :: proc(t: ^test
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	font := variable_font()
-	testing.expect(t, sk.add_font(ui, "V", font, 400))
-	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 40px; font-family: V; font-size: 100px; line-height: 100px; color: #000000; writing-mode: vertical-rl; text-orientation: upright }
@@ -395,7 +395,7 @@ variable_font_instances_leave_room_for_fonts :: proc(t: ^testing.T) {
 		got := sk.rect(ui, t_node).w
 		testing.expectf(t, got >= 50 && got <= 90, "weight %d, stretch %d%%: %v px wide", w, s, got)
 	}
-	testing.expect(t, sk.add_font(ui, "Square", synthetic_glyf_font(0xE001)))
+	testing.expect(t, sk.add_font(ui, "Square", synthetic_glyf_font(0xE001)) == "")
 	sk.add_stylesheet(ui, "w.css", `#t { font-weight: 900 } #s { font-family: Square; font-size: 100px }`)
 	sk.add(ui, root, sk.text("\uE001", id = "s"))
 	sk.update(ui)
@@ -417,7 +417,7 @@ variable_font_with_more_axes_than_the_shaper_takes :: proc(t: ^testing.T) {
 		at := int(rec[8]) << 24 | int(rec[9]) << 16 | int(rec[10]) << 8 | int(rec[11])
 		font[at + 8], font[at + 9] = 0xC0, 0 // axisCount
 	}
-	testing.expect(t, sk.add_font(ui, "V", font))
+	testing.expect(t, sk.add_font(ui, "V", font) == "")
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { font-family: V; font-size: 100px; line-height: 100px; color: #000000 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE070", id = "t")}))
 	c := sk.render(ui)
@@ -456,8 +456,8 @@ variable_font_width_infers_untouched_points :: proc(t: ^testing.T) {
 variable_font_origin_phantom_point_shifts_the_outline :: proc(t: ^testing.T) {
 	ui := sk.create({size = {500, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 900))
-	testing.expect(t, sk.add_font(ui, "O", variable_font(100), 900))
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 900) == "")
+	testing.expect(t, sk.add_font(ui, "O", variable_font(100), 900) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; left: 50px; font-size: 100px; line-height: 100px; color: #000000; font-weight: 900 }
@@ -496,8 +496,8 @@ variable_font_vertical_advances_follow_vvar_or_gvar :: proc(t: ^testing.T) {
 	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	for w in ([3]u16{400, 650, 900}) {
-		testing.expect(t, sk.add_font(ui, "G", variable_font(vmtx = true), w))
-		testing.expect(t, sk.add_font(ui, "V", variable_font(vmtx = true, vvar = true), w))
+		testing.expect(t, sk.add_font(ui, "G", variable_font(vmtx = true), w) == "")
+		testing.expect(t, sk.add_font(ui, "V", variable_font(vmtx = true, vvar = true), w) == "")
 	}
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; flex-direction: row }
@@ -679,7 +679,7 @@ text {{ font-family: A; font-size: 100px; line-height: 100px; color: #000000 }}
 variable_font_variation_settings_override_weight_and_width :: proc(t: ^testing.T) {
 	ui := sk.create({size = {700, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400))
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
@@ -714,7 +714,7 @@ text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-hei
 variable_font_variation_settings_transition :: proc(t: ^testing.T) {
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400))
+	testing.expect(t, sk.add_font(ui, "V", variable_font(), 400) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; left: 10px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }
@@ -773,7 +773,7 @@ variable_font_variation_settings_errors :: proc(t: ^testing.T) {
 variable_font_optical_size_follows_font_size :: proc(t: ^testing.T) {
 	ui := sk.create({size = {1400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "O", lean_font("opsz", 10, 100, 0x4000)))
+	testing.expect(t, sk.add_font(ui, "O", lean_font("opsz", 10, 100, 0x4000)) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff; flex-direction: row; gap: 80px; padding: 40px }
 text { font-family: O; font-size: 100px; line-height: 100px; color: #000000 }
@@ -885,8 +885,8 @@ variable_font_vertical_advance_without_vmtx_follows_mvar :: proc(t: ^testing.T) 
 	ui := sk.create({size = {800, 400}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	for w in ([2]u16{400, 900}) {
-		testing.expect(t, sk.add_font(ui, "M", variable_font(mvar = true), w))
-		testing.expect(t, sk.add_font(ui, "N", variable_font(), w))
+		testing.expect(t, sk.add_font(ui, "M", variable_font(mvar = true), w) == "")
+		testing.expect(t, sk.add_font(ui, "N", variable_font(), w) == "")
 	}
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start; flex-direction: row }
@@ -920,8 +920,8 @@ colr_var_paints_and_outlines_follow_the_instance :: proc(t: ^testing.T) {
 	ui := sk.create({size = {500, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	font := variable_font(colr = true)
-	testing.expect(t, sk.add_font(ui, "V", font, 400))
-	testing.expect(t, sk.add_font(ui, "V", font, 900))
+	testing.expect(t, sk.add_font(ui, "V", font, 400) == "")
+	testing.expect(t, sk.add_font(ui, "V", font, 900) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: V; font-size: 100px; line-height: 100px; color: #000000 }

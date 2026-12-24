@@ -220,7 +220,7 @@ desc_of :: proc(ui: ^sk.UI, n: sk.Node) -> sk.Desc {
 	disabled := sk.is_disabled(ui, n)
 	#partial switch sk.node_kind(ui, n) {
 	case .Button:   return sk.button("go", Msg.Inc, id = id, class = class, disabled = disabled)
-	case .Checkbox: return sk.checkbox("box", sk.checked(ui, n), id = id, class = class, disabled = disabled)
+	case .Checkbox: return sk.checkbox("box", sk.is_checked(ui, n), id = id, class = class, disabled = disabled)
 	case .Input:    return sk.input(sk.get_text(ui, n), placeholder = "p", id = id, class = class, disabled = disabled)
 	case .Text:     return sk.text(sk.get_text(ui, n), id = id, class = class)
 	case .Radio_Group: return sk.radio_group(RADIO_OPTIONS, sk.selected_index(ui, n), id = id, class = class, disabled = disabled)
@@ -264,7 +264,7 @@ fresh_twin :: proc(sc: ^Scene) -> ^sk.UI {
 	twin := new_ui("", {240, 360})
 	sk.set_window_size(twin, sc.size)
 	for s in sc.sheets do sk.add_stylesheet(twin, s.name, s.source)
-	if sc.dark do sk.emulate_media(twin, "prefers-color-scheme", "dark")
+	if sc.dark do _ = sk.emulate_media(twin, "prefers-color-scheme", "dark")
 	for c in CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
 	for c in RARE_CLASSES do if sk.has_class(sc.ui, sk.root(sc.ui), c) do sk.set_class(twin, sk.root(twin), c, true)
 	for c in sk.children(sc.ui, sk.root(sc.ui)) do sk.mount(twin, desc_of(sc.ui, c))
@@ -372,7 +372,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 	case 1:
 		if sk.node_kind(ui, n) == .Dialog {
 			name := sk.node_id(ui, n)
-			if sk.dialog_open(ui, n) {
+			if sk.is_dialog_open(ui, n) {
 				sk.close_dialog(ui, n)
 				for d, k in sc.opened do if d == name {
 					ordered_remove(&sc.opened, k)
@@ -406,7 +406,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 	case 3:
 		#partial switch sk.node_kind(ui, n) {
 		case .Checkbox:
-			sk.set_checked(ui, n, !sk.checked(ui, n))
+			sk.set_checked(ui, n, !sk.is_checked(ui, n))
 			return "checked"
 		case .Button, .Input:
 			sk.set_disabled(ui, n, !sk.is_disabled(ui, n))
@@ -470,7 +470,7 @@ random_change :: proc(r: ^Rng, sc: ^Scene, id: ^int, has: bool, rich := false, c
 		}
 	case 11:
 		sc.dark = !sc.dark
-		sk.emulate_media(ui, "prefers-color-scheme", "dark" if sc.dark else "light")
+		_ = sk.emulate_media(ui, "prefers-color-scheme", "dark" if sc.dark else "light")
 		return "media"
 	}
 	return "nothing"
@@ -706,8 +706,8 @@ relational_change :: proc(r: ^Rng, sc: ^Scene, id: ^int) -> string {
 		return fmt.tprintf("class %s %v on #%s", c, on, sk.node_id(ui, n))
 	case 6:
 		if box, ok := of_kind(r, ui, nodes[:], {.Checkbox}); ok {
-			sk.set_checked(ui, box, !sk.checked(ui, box))
-			return fmt.tprintf("checked %v on #%s", sk.checked(ui, box), sk.node_id(ui, box))
+			sk.set_checked(ui, box, !sk.is_checked(ui, box))
+			return fmt.tprintf("checked %v on #%s", sk.is_checked(ui, box), sk.node_id(ui, box))
 		}
 	case 7:
 		if c, ok := of_kind(r, ui, nodes[:], {.Button, .Checkbox, .Input}); ok {
@@ -1032,7 +1032,7 @@ var_values_follow_their_custom_properties :: proc(t: ^testing.T) {
 	sk.add_stylesheet(ui, "f.css", ".cover { --f: Extra, Inter }")
 	sk.update(ui)
 	without := sk.computed_style(ui, sk.find(ui, "c1")).font
-	testing.expect(t, sk.add_font(ui, "Extra", INTER_FOR_TEST), "add_font")
+	testing.expect(t, sk.add_font(ui, "Extra", INTER_FOR_TEST) == "", "add_font")
 	sk.update(ui)
 	with := sk.computed_style(ui, sk.find(ui, "c1")).font
 	testing.expect(t, with != without, "the added family is in the font list")

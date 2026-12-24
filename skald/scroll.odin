@@ -1066,6 +1066,7 @@ key_scroll :: proc(ui: ^UI, focused: u32, key: Key) -> bool {
 }
 
 // A programmatic scroll on its way (scroll-behavior: smooth).
+@(private)
 Smooth_Scroll :: struct {
 	node:     Node,
 	from, to: [2]f32,

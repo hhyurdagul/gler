@@ -41,7 +41,7 @@ password_field_masks_its_value :: proc(t: ^testing.T) {
 	// A word move goes to the end; a word deletion takes all before the caret.
 	sk.key_down(ui, .Home)
 	sk.key_down(ui, .Right, FD_WORD)
-	caret, _ := sk.selection(ui, pw)
+	_, caret := sk.selection(ui, pw)
 	testing.expect_value(t, caret, len("ab👍🏽 c"))
 	sk.key_down(ui, .Left)
 	sk.key_down(ui, .Backspace, FD_WORD)
@@ -160,7 +160,7 @@ zwj_emoji_sequences_are_one_grapheme :: proc(t: ^testing.T) {
 		sk.key_down(ui, .Home)
 		sk.key_down(ui, .Right)
 		sk.key_down(ui, .Right)
-		caret, _ := sk.selection(ui, f)
+		_, caret := sk.selection(ui, f)
 		testing.expectf(t, caret == 1 + len(seq), "%s: one Right went to %d, not past it (%d)", seq, caret, 1 + len(seq))
 		sk.key_down(ui, .Backspace)
 		testing.expectf(t, sk.get_text(ui, f) == "ab", "%s: Backspace left %q", seq, sk.get_text(ui, f))
@@ -176,7 +176,7 @@ zwj_emoji_sequences_are_one_grapheme :: proc(t: ^testing.T) {
 		sk.set_text(ui, f, strings.concatenate({"go ", seq}, context.temp_allocator))
 		sk.key_down(ui, .End)
 		sk.key_down(ui, .Left, FD_WORD)
-		caret, _ = sk.selection(ui, f)
+		_, caret = sk.selection(ui, f)
 		testing.expectf(t, caret == 0, "%s: a word move back stopped at %d", seq, caret)
 	}
 }

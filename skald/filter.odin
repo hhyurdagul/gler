@@ -11,6 +11,7 @@ import raster "raster"
 // their lengths' units until the style is computed (raster/filter.odin
 // applies them).
 
+@(private)
 Filter_Spec :: struct {
 	kind:    raster.Filter_Kind,
 	amount:  f32,       // the factor, or hue-rotate's degrees
@@ -19,6 +20,7 @@ Filter_Spec :: struct {
 	current: bool, // drop-shadow without a color: currentcolor
 }
 
+@(private)
 Filter_Specs :: struct {
 	ops:   [raster.MAX_FILTERS]Filter_Spec,
 	count: u8,

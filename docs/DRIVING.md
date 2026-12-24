@@ -148,11 +148,11 @@ the bus as AT-SPI roles, object attributes (`level`, `xml-roles`,
 has them as ARIA in its mirror DOM (`docs/DESIGN.md`, "Accessibility").
 So do the roles a UI kit gives its boxes (`set_role`: progress bar, tree,
 tree item, table, table row, cell, column header, toolbar, splitter), a
-progress bar's or splitter's value (`set_progress`: AT-SPI's Value interface, `aria-valuenow`;
+progress bar's or splitter's value (`set_range_value`: AT-SPI's Value interface, `aria-valuenow`;
 indeterminate without one) and the expanded and selected states
 (`set_expanded`, `set_item_selected`), and the row a field's user is on
 (`set_active_row`; `active=#row` in `tree`). An `input(role = .Spin_Button)` is a
-number field (`set_progress` gives its value and range), and
+number field (`set_range_value` gives its value and range), and
 `described_by = ID` (`set_described_by`) ties a field to its help or error
 text, which is then its description.
 
@@ -572,8 +572,8 @@ the app's to read: relative ones mean its directory, not `ctl`'s.
 `sk.pick_files(ui, msg, filters, many)`, `sk.pick_folder(ui, msg)` and
 `sk.pick_save(ui, msg, name)` open the system's dialog; its answer is an
 Action event carrying `msg`, with the files in `ev.files` (none when
-cancelled; `ev.text` says why when it could not show). `sk.read_dropped`
-reads one, `sk.write_picked` writes to the one `pick_save` gave (in a
+cancelled; `ev.text` says why when it could not show). `sk.read_file`
+reads one, `sk.write_file` writes to the one `pick_save` gave (in a
 browser: a download; there are no folders to pick there). An agent answers
 with `files`:
 
@@ -791,7 +791,7 @@ animations and app timers read it. With a window it follows real time; without o
 (`--headless`, `run FILE`, tests) it starts paused at 0, so the caret is
 always in its visible phase and screenshots repeat exactly. An app that
 should do real-time work only on screen (play audio, poll a device) asks
-`sk.window_is_open(ui)`. In a window,
+`sk.is_window_open(ui)`. In a window,
 `clock pause` freezes the blink where it is and each `clock step 500` flips
 it. Typing or moving the caret (or the IME's cursor in a composition)
 restarts the blink with the caret on.

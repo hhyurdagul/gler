@@ -9,6 +9,7 @@ import "core:strings"
 // skipped. Each command runs after the previous one's reply; input commands
 // wait until the app handled their events.
 
+@(private)
 Run :: struct {
 	active:      bool,
 	waiting:     bool,

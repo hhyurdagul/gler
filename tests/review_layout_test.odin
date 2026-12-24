@@ -503,7 +503,7 @@ editable_paragraph_keeps_its_caret_inside :: proc(t: ^testing.T) {
 		case .Move:   sk.move_node(ui, last, other)
 		}
 		sk.update(ui)
-		caret, anchor := sk.selection(ui, p)
+		anchor, caret := sk.selection(ui, p)
 		n := len(sk.rich_text(ui, p))
 		testing.expectf(t, caret <= n && anchor <= n, "%v: selection %d-%d of %d bytes", change, anchor, caret, n)
 		_ = sk.snapshot_text(ui, context.temp_allocator)
@@ -564,7 +564,7 @@ selecting_in_a_box_that_hides :: proc(t: ^testing.T) {
 	sk.update(ui)
 	sk.pointer_move(ui, {r.x + 40, r.y + 30})
 	sk.pointer_up(ui, {r.x + 40, r.y + 30})
-	caret, anchor := sk.selection(ui, area)
+	anchor, caret := sk.selection(ui, area)
 	testing.expect(t, caret == 0 && anchor == 0)
 }
 

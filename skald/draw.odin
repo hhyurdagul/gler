@@ -8,6 +8,7 @@ import raster "raster"
 // Draw commands are in physical pixels: logical layout times the target's
 // scale (1 for screenshots, the window's pixel density on screen).
 
+@(private)
 Draw_Rect :: struct {
 	rect:          Rect,
 	radii:         raster.Radii,
@@ -25,6 +26,7 @@ all_sides :: proc(c: Color) -> [4]Color {
 }
 
 // One glyph's alpha mask placed at integer pixel coordinates.
+@(private)
 Draw_Glyph :: struct {
 	x, y:    i32,
 	w, h:    i32,
@@ -41,6 +43,7 @@ Draw_Glyph :: struct {
 // container) and to each of `outer` (the shaped clips around it that do not
 // hold it: nested rounded or rotated containers cut by all their shapes;
 // in the paint arena). `on = false` ends clipping.
+@(private)
 Draw_Clip :: struct {
 	rect:   Rect,
 	on:     bool,
@@ -61,6 +64,7 @@ same_clip :: proc(a, b: Draw_Clip) -> bool {
 
 // Maps the commands after it from local coordinates to window physical px
 // (CSS transforms) until the next Draw_Transform.
+@(private)
 Draw_Transform :: struct {
 	m: Affine,
 }
@@ -68,6 +72,7 @@ Draw_Transform :: struct {
 // An image stretched over `dest`, drawn inside the rounded box `mask`; on
 // `repeat` axes `dest` is one tile of a pattern (background-repeat). With
 // `src` (image px) only that part of the image is drawn, sampled within it.
+@(private)
 Draw_Image :: struct {
 	image:   ^raster.Image, // owned by the UI's image table; stable while it lives
 	dest:    Rect,
@@ -81,6 +86,7 @@ Draw_Image :: struct {
 // A box-shadow: `shape` blurred with `sigma` (0 = sharp) in `color`. An
 // outer shadow is cut out under `box` (the border box); an inset one fills
 // `box` (the padding box) outside the blurred shape.
+@(private)
 Draw_Shadow :: struct {
 	shape:     Rect,
 	radii:     raster.Radii,
@@ -97,17 +103,20 @@ Draw_Shadow :: struct {
 // arena; nil: none) and blended with what is under it by `blend` (a stacking
 // context with opacity, a filter, mix-blend-mode, or isolating a blending
 // layer).
+@(private)
 Draw_Group :: struct {
 	opacity: f32,
 	blend:   raster.Blend_Mode,
 	filters: ^raster.Filters,
 }
 
+@(private)
 Draw_Group_End :: struct {}
 
 // backdrop-filter, first in the box's group: what is painted under the group
 // within the rounded box `rect` (local space), run through `filters`, drawn
 // inside the box (the group's opacity then applies to it too).
+@(private)
 Draw_Backdrop :: struct {
 	rect:    Rect,
 	radii:   raster.Radii,
@@ -117,11 +126,13 @@ Draw_Backdrop :: struct {
 // Switches the open group to its mask: what is drawn until the group ends
 // is the mask its content is multiplied by (by alpha) before it composites
 // (clip-path, mask).
+@(private)
 Draw_Mask :: struct {}
 
 // The region bounded by `edges` (x0, y0, x1, y1 each; closed contours, local
 // space) filled with `color`, by the nonzero rule or even-odd; `edges` live
 // in the paint arena.
+@(private)
 Draw_Polygon :: struct {
 	edges:   [][4]f32,
 	evenodd: bool,
@@ -129,6 +140,7 @@ Draw_Polygon :: struct {
 	opacity: f32,
 }
 
+@(private)
 Draw_Cmd :: union {
 	Draw_Rect,
 	Draw_Glyph,

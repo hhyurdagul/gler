@@ -197,8 +197,8 @@ set_text_and_tooltip_accept_a_slice_of_their_old_value :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.get_text(ui, field), "padded")
 	sk.set_text(ui, plain, strings.trim_space(sk.get_text(ui, plain)))
 	testing.expect_value(t, sk.get_text(ui, plain), "plain")
-	sk.set_tooltip(ui, field, strings.trim_space(sk.tooltip(ui, field)))
-	testing.expect_value(t, sk.tooltip(ui, field), "tip")
+	sk.set_tooltip(ui, field, strings.trim_space(sk.get_tooltip(ui, field)))
+	testing.expect_value(t, sk.get_tooltip(ui, field), "tip")
 	sk.focus(ui, field)
 	sk.set_preedit(ui, "composing")
 	sk.set_preedit(ui, ui.preedit[3:6])
@@ -214,7 +214,8 @@ set_class_off_with_duplicate_classes :: proc(t: ^testing.T) {
 	sk.set_class(ui, n, "a", false)
 	testing.expect(t, !sk.has_class(ui, n, "a"))
 	testing.expect(t, sk.has_class(ui, n, "b"))
-	testing.expect(t, !sk.has_class(ui, n, ""), "a phantom empty class")
+	testing.expect_value(t, sk.take_snapshot(ui, context.temp_allocator)[1].classes[0], "b")
+	testing.expect_value(t, len(sk.take_snapshot(ui, context.temp_allocator)[1].classes), 1)
 }
 
 // An event for a node reports it to the app: a node removed before the app
@@ -273,11 +274,11 @@ disabling_a_node_ends_its_drag_and_selection :: proc(t: ^testing.T) {
 
 	f := sk.rect(ui, field)
 	sk.pointer_down(ui, {f.x + 2, f.y + f.h / 2})
-	caret, anchor := sk.selection(ui, field)
+	anchor, caret := sk.selection(ui, field)
 	sk.set_disabled(ui, field, true)
 	sk.set_disabled(ui, field, false)
 	sk.pointer_move(ui, {f.x + f.w - 4, f.y + f.h / 2})
-	caret_after, anchor_after := sk.selection(ui, field)
+	anchor_after, caret_after := sk.selection(ui, field)
 	testing.expect_value(t, caret_after, caret)
 	testing.expect_value(t, anchor_after, anchor)
 }

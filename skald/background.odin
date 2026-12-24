@@ -938,6 +938,7 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 
 // A gradient over one tile inside its painting area (raster.Gradient);
 // its stops live in UI.paint_arena until the next paint.
+@(private)
 Draw_Gradient :: distinct raster.Gradient
 
 // Length `l` in logical px: percentages of `ref`, font units of `fs`.

@@ -15,6 +15,7 @@ import "core:sys/posix"
 
 Socket :: posix.FD
 NO_SOCKET :: Socket(-1)
+@(private)
 Socket_Error :: posix.Errno
 Poll_Fd :: posix.pollfd
 
@@ -31,6 +32,7 @@ poll_fd :: proc(s: Socket, read, write: bool) -> Poll_Fd {
 @(private)
 HANGUP_IS_GONE :: ODIN_OS == .Linux
 
+@(private)
 Ready :: struct {
 	read, write: bool,
 	hangup:      bool, // the peer is gone; there may still be bytes to read
@@ -49,6 +51,7 @@ socket_poll :: proc(fds: []Poll_Fd, timeout_ms: int) -> int {
 }
 
 // Why the last socket call of this thread failed.
+@(private)
 socket_error :: proc() -> Socket_Error {
 	return posix.errno()
 }
@@ -215,6 +218,7 @@ socket_address :: proc(path: string) -> (addr: posix.sockaddr_un, ok: bool) {
 // --- The socket's file ---
 
 // Which file a path names, whatever is done to the path later.
+@(private)
 File_Id :: struct {
 	dev, ino: u64,
 }

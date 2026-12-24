@@ -5,6 +5,7 @@ import "core:math"
 import "core:strings"
 import css "css"
 
+@(private)
 Breadth_Kind :: enum u8 {
 	Length, // px or % (Length)
 	Fr,
@@ -14,6 +15,7 @@ Breadth_Kind :: enum u8 {
 }
 
 // One end of a track sizing function.
+@(private)
 Breadth :: struct {
 	kind: Breadth_Kind,
 	len:  Length,
@@ -21,6 +23,7 @@ Breadth :: struct {
 }
 
 // minmax(min, max); fit-content(limit) when `fit` (max.len is the limit).
+@(private)
 Grid_Track :: struct {
 	min, max: Breadth,
 	fit:      bool,

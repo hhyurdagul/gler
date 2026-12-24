@@ -174,7 +174,7 @@ render_ink_b :: proc(ui: ^sk.UI) -> int {
 
 @(private = "file")
 expect_refused :: proc(t: ^testing.T, ui: ^sk.UI, cases: []Damaged) {
-	for c in cases do testing.expectf(t, !sk.add_font(ui, "Dmg", c.font), "%s: the font loaded", c.name)
+	for c in cases do testing.expectf(t, sk.add_font(ui, "Dmg", c.font) != "", "%s: the font loaded", c.name)
 }
 
 // 'loca' damaged: an entry smaller than the one before, the last one past
@@ -247,9 +247,9 @@ font_load_refuses_damaged_color_and_cff2_fonts :: proc(t: ^testing.T) {
 		// hmtx shorter than hhea.numberOfHMetrics (2) asks.
 		damage_record(&cases, font, "hmtx", "length", 4)
 		if k == 1 do damage_record(&cases, font, "CBLC", "length", 6)
-		for c in cases do testing.expectf(t, !sk.add_font(ui, "Dmg", c.font), "%s %s: the font loaded", outlines, c.name)
+		for c in cases do testing.expectf(t, sk.add_font(ui, "Dmg", c.font) != "", "%s %s: the font loaded", outlines, c.name)
 		// The undamaged font loads.
-		testing.expectf(t, sk.add_font(ui, "Ok", font), "%s: the intact font did not load", outlines)
+		testing.expectf(t, sk.add_font(ui, "Ok", font) == "", "%s: the intact font did not load", outlines)
 	}
 	testing.expect(t, ink_of_b(ui, "Ok") > 0)
 }
@@ -262,10 +262,10 @@ font_load_truncated :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	for tag in ([?]string{"cmap", "head", "hhea", "hmtx", "maxp", "glyf", "loca"}) {
 		at, size := table_at(INTER, tag)
-		testing.expectf(t, !sk.add_font(ui, "Cut", INTER[:at + size - 1]), "cut inside '%s': the font loaded", tag)
+		testing.expectf(t, sk.add_font(ui, "Cut", INTER[:at + size - 1]) != "", "cut inside '%s': the font loaded", tag)
 	}
-	for n := 0; n < 300; n += 7 do testing.expectf(t, !sk.add_font(ui, "Cut", INTER[:n]), "%d bytes loaded", n)
-	for k in 1 ..< 64 do sk.add_font(ui, "Cut", INTER[:len(INTER) * k / 64])
+	for n := 0; n < 300; n += 7 do testing.expectf(t, sk.add_font(ui, "Cut", INTER[:n]) != "", "%d bytes loaded", n)
+	for k in 1 ..< 64 do _ = sk.add_font(ui, "Cut", INTER[:len(INTER) * k / 64])
 	testing.expect(t, ink_of_b(ui, "Cut") > 0)
 }
 
@@ -292,7 +292,7 @@ font_load_damaged_glyph_data :: proc(t: ^testing.T) {
 		}
 		ui := text_ui()
 		defer sk.destroy(ui)
-		testing.expectf(t, sk.add_font(ui, "Dmg", f), "seed %d: the font did not load", seed)
+		testing.expectf(t, sk.add_font(ui, "Dmg", f) == "", "seed %d: the font did not load", seed)
 		ink := ink_of_b(ui, "Dmg")
 		// Components naming components until the data ends draw nothing.
 		if seed % 3 == 1 do testing.expectf(t, ink == 0, "seed %d: %d pixels of ink from unreadable glyphs", seed, ink)
@@ -314,7 +314,7 @@ font_load_damaged_cff2_charstrings :: proc(t: ^testing.T) {
 		for i in 0 ..< size do if (i * 7 + seed * 13) % 5 == 0 do f[at + i] = byte(i * 31 + seed * 17)
 		ui := text_ui()
 		defer sk.destroy(ui)
-		sk.add_font(ui, "Dmg", f)
+		_ = sk.add_font(ui, "Dmg", f)
 		testing.expectf(t, ink_of_b(ui, "Inter") > 0, "seed %d", seed)
 	}
 }
@@ -422,7 +422,7 @@ charstring :: proc(code: string) -> []byte {
 cff1_square_ink :: proc(font: []byte) -> (x0, y0, x1, y1, dark: int) {
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	if !sk.add_font(ui, "Ops", font) do return
+	if sk.add_font(ui, "Ops", font) != "" do return
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Ops; font-size: 100px; line-height: 100px; color: #000000 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
 	c := sk.render(ui)
@@ -606,7 +606,7 @@ Cff1_Ink :: struct {
 cff1_ink :: proc(font: []byte) -> (ink: Cff1_Ink) {
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	if !sk.add_font(ui, "Seac", font) do return
+	if sk.add_font(ui, "Seac", font) != "" do return
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-family: Seac; font-size: 100px; line-height: 100px; color: #000000 }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\uE001", id = "t")}))
 	c := sk.render(ui)
@@ -635,13 +635,13 @@ font_load_damaged_cff1 :: proc(t: ^testing.T) {
 	for n in 0 ..< charstrings_end {
 		f := copy_of(font)
 		wr32(f, record_of(f, "CFF ") + 12, n)
-		testing.expectf(t, !sk.add_font(ui, "Dmg", f), "'CFF ' cut to %d bytes loaded", n)
+		testing.expectf(t, sk.add_font(ui, "Dmg", f) != "", "'CFF ' cut to %d bytes loaded", n)
 	}
 	// Bytes changed: loads or not, never a crash.
 	for seed in 0 ..< 64 {
 		f := copy_of(font)
 		for i in 0 ..< size do if (i * 7 + seed * 13) % 9 == 0 do f[at + i] = byte(i * 31 + seed * 17)
-		sk.add_font(ui, "Dmg", f)
+		_ = sk.add_font(ui, "Dmg", f)
 	}
 	testing.expect(t, ink_of_b(ui, "Dmg") > 0)
 }

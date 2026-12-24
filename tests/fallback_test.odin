@@ -34,7 +34,7 @@ Font :: struct {
 @(private = "file")
 fallback_ui :: proc(t: ^testing.T, css: string, fonts: []Font) -> ^sk.UI {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	for f in fonts do testing.expectf(t, sk.add_font(ui, f.family, f.data), "add_font %s", f.family)
+	for f in fonts do testing.expectf(t, sk.add_font(ui, f.family, f.data) == "", "add_font %s", f.family)
 	sk.add_stylesheet(ui, "t.css", css)
 	testing.expectf(t, len(sk.style_errors(ui)) == 0, "style errors: %v", sk.style_errors(ui))
 	return ui
@@ -737,7 +737,7 @@ fonts_past_256_load_and_keep_their_family :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
 	for k in 0 ..< 300 {
-		if !testing.expectf(t, sk.add_font(ui, fmt.tprintf("F%d", k), glyf_font(0xE001, ascent = 800 + k)), "font %d", k) do return
+		if !testing.expectf(t, sk.add_font(ui, fmt.tprintf("F%d", k), glyf_font(0xE001, ascent = 800 + k)) == "", "font %d", k) do return
 		free_all(context.temp_allocator)
 	}
 	sk.add_stylesheet(ui, "t.css", `#t { font-family: F299; font-size: 100px }`)

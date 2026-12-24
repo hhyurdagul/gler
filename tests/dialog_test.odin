@@ -32,7 +32,7 @@ dialog_is_modal :: proc(t: ^testing.T) {
 
 	sk.pointer_move(ui, {5, 5}) // over the window: the backdrop takes the hover
 	sk.open_dialog(ui, confirm)
-	testing.expect(t, sk.dialog_open(ui, confirm))
+	testing.expect(t, sk.is_dialog_open(ui, confirm))
 	// Focus moves to its first control; the tree shows it open and centered.
 	f, _ := sk.focused(ui)
 	testing.expect_value(t, f, sk.find(ui, "reason"))
@@ -62,7 +62,7 @@ dialog_is_modal :: proc(t: ^testing.T) {
 
 	// Escape closes it with a Close event; focus goes back to #name.
 	sk.key_down(ui, .Escape)
-	testing.expect(t, !sk.dialog_open(ui, confirm))
+	testing.expect(t, !sk.is_dialog_open(ui, confirm))
 	events := without_focus(ui)
 	testing.expect(t, len(events) == 1 && events[0].kind == .Close && events[0].node == confirm)
 	f, _ = sk.focused(ui)
@@ -103,7 +103,7 @@ expect #open:focus
 	// A click behind the dialog reports it as covered, and changes nothing.
 	sk.open_dialog(ui, sk.find(ui, "confirm"))
 	testing.expect_value(t, sk.click(ui, sk.find(ui, "name")), sk.Click_Result.Covered)
-	testing.expect(t, sk.dialog_open(ui, sk.find(ui, "confirm")))
+	testing.expect(t, sk.is_dialog_open(ui, sk.find(ui, "confirm")))
 }
 
 @(private = "file")
@@ -157,7 +157,7 @@ closing_a_dialog_below_the_top_one :: proc(t: ^testing.T) {
 	sk.close_dialog(ui, confirm) // not the top one
 	f, _ = sk.focused(ui)
 	testing.expect_value(t, f, sk.find(ui, "inner"))
-	testing.expect(t, sk.dialog_open(ui, second))
+	testing.expect(t, sk.is_dialog_open(ui, second))
 	sk.close_dialog(ui, second)
 	ok: bool
 	f, ok = sk.focused(ui)
@@ -342,9 +342,9 @@ dialog_light_dismiss :: proc(t: ^testing.T) {
 	for button in ([]sk.Mouse_Button{.Left, .Right}) {
 		sk.open_dialog(ui, d)
 		press(ui, {200, 65}, button) // its padding, where the translate put it
-		testing.expect(t, sk.dialog_open(ui, d))
+		testing.expect(t, sk.is_dialog_open(ui, d))
 		press(ui, {200, 195}, button) // its box before the translate: outside
-		testing.expect(t, !sk.dialog_open(ui, d))
+		testing.expect(t, !sk.is_dialog_open(ui, d))
 		testing.expect_value(t, closes(ui), 1)
 		f, _ := sk.focused(ui)
 		testing.expect_value(t, f, behind)
@@ -357,15 +357,15 @@ dialog_light_dismiss :: proc(t: ^testing.T) {
 	sk.open_dialog(ui, d)
 	sk.click(ui, sk.find(ui, "pick"))
 	press(ui, {20, 20})
-	testing.expect(t, sk.dialog_open(ui, d))
+	testing.expect(t, sk.is_dialog_open(ui, d))
 	press(ui, {20, 20})
-	testing.expect(t, !sk.dialog_open(ui, d))
+	testing.expect(t, !sk.is_dialog_open(ui, d))
 	closes(ui)
 
 	// One on top that does not close so keeps both.
 	sk.open_dialog(ui, d)
 	sk.open_dialog(ui, plain)
 	press(ui, {20, 20})
-	testing.expect(t, sk.dialog_open(ui, plain) && sk.dialog_open(ui, d))
+	testing.expect(t, sk.is_dialog_open(ui, plain) && sk.is_dialog_open(ui, d))
 	testing.expect_value(t, closes(ui), 0)
 }

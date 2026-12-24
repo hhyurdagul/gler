@@ -102,6 +102,7 @@ WINDOW_LOOP_HOSTED :: true
 WEB_GPU_LOSSES_MAX :: 3
 
 // What the browser keeps of its window (`Window.os`).
+@(private)
 Platform_Window :: struct {
 	canvas:        string,    // element id
 	backend_start: time.Tick, // when the backend was chosen (perf startup gpu_us)
@@ -113,7 +114,7 @@ Platform_Window :: struct {
 	last_press_at: [2]f32,
 	clicks:        int,
 	mac:           bool, // the page runs on a Mac
-	drop_files:    [dynamic]Dropped_File, // a drop's files so far (skald_drop_file; owned, on the UI's allocator)
+	drop_files:    [dynamic]User_File, // a drop's files so far (skald_drop_file; owned, on the UI's allocator)
 	file_pick:     u32, // the file picker request the page answers (skald_files_end); an older one's answer is for nobody
 }
 
@@ -636,9 +637,9 @@ skald_drop_file :: proc "c" (name_len, data_len: i32, size: f64) {
 	all, ok := bridge_text(name_len + data_len)
 	if ui == nil || !ok || name_len < 0 || data_len < 0 do return
 	w := &ui.window.os
-	if w.drop_files == nil do w.drop_files = make([dynamic]Dropped_File, 0, 4, ui.allocator)
+	if w.drop_files == nil do w.drop_files = make([dynamic]User_File, 0, 4, ui.allocator)
 	data := transmute([]byte)all[name_len:]
-	append(&w.drop_files, Dropped_File{name = clone(all[:name_len], ui.allocator), data = clone_slice(data, ui.allocator), size = int(size)})
+	append(&w.drop_files, User_File{name = clone(all[:name_len], ui.allocator), data = clone_slice(data, ui.allocator), size = int(size)})
 }
 
 // The drop at client point (x, y) with the files given so far and the text

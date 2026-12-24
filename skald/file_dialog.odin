@@ -12,7 +12,7 @@ import "core:strings"
 //	...
 //	case .Opened:
 //		for f in ev.files {
-//			data, err := sk.read_dropped(f) // a dropped file's twin
+//			data, err := sk.read_file(f) // a dropped file's twin
 //		}
 //
 // Without a window, and when a command (`click #open`) made the app ask, no
@@ -67,14 +67,15 @@ pick_folder :: proc(ui: ^UI, msg: $T, data := 0, owner := Node{}) where intrinsi
 }
 
 // Asks where to save, proposing `name`: one file in the event, to give to
-// `write_picked` with what goes in it.
+// `write_file` with what goes in it.
 pick_save :: proc(ui: ^UI, msg: $T, name := "", filters: []File_Filter = nil, data := 0, owner := Node{}) where intrinsics.type_is_enum(T) {
 	file_dialog(ui, {kind = .Save, action = make_action(msg, data), owner = owner, name = name, filters = filters})
 }
 
 // Writes `data` to the file `pick_save` gave: at its path, or in a browser
 // as a download of that name. Returns why it could not, "" when it did.
-write_picked :: proc(f: Dropped_File, data: []byte) -> string {
+@(require_results)
+write_file :: proc(f: User_File, data: []byte) -> string {
 	when HAS_FILES {
 		return sys_write_file(f.name, data)
 	} else {
@@ -87,7 +88,7 @@ write_picked :: proc(f: Dropped_File, data: []byte) -> string {
 // reply to the command that asked lists it in its events).
 open_url :: proc(ui: ^UI, url: string) -> bool {
 	when SKALD_TOOLING do if len(ui.pending) > 0 do log_event(ui, fmt.tprintf("open_url %s", url))
-	return window_open_url(ui, url) if window_is_open(ui) else true
+	return window_open_url(ui, url) if is_window_open(ui) else true
 }
 
 @(private)
@@ -103,20 +104,20 @@ file_dialog :: proc(ui: ^UI, want: File_Request) {
 		log_event(ui, fmt.tprintf("file dialog (%s): answer with `files PATH` or `files --cancel`", FILE_DIALOG_NAMES[r.kind]))
 		return
 	}
-	if !window_is_open(ui) do return
+	if !is_window_open(ui) do return
 	if err := window_file_dialog(ui); err != "" do file_dialog_end(ui, nil, err)
 }
 
 // The open dialog's answer: its event, and the request is over.
 @(private)
-file_dialog_end :: proc(ui: ^UI, files: []Dropped_File, err := "") {
+file_dialog_end :: proc(ui: ^UI, files: []User_File, err := "") {
 	r := &ui.file_request
 	if !r.active do return
 	defer file_request_free(ui) // last: `files` may name what it holds (a browser's pick_save)
 	if r.owner != {} && !valid(ui, r.owner) do return
 	ev := Event{kind = .Action, node = r.owner, action = r.action, source = .Files, text = clone(err, ui.allocator)}
 	if len(files) > 0 {
-		ev.files = make([]Dropped_File, len(files), ui.allocator)
+		ev.files = make([]User_File, len(files), ui.allocator)
 		for f, k in files do ev.files[k] = {name = clone(f.name, ui.allocator), data = clone_slice(f.data, ui.allocator) if f.data != nil else nil, size = f.size}
 	}
 	append(&ui.events, ev)
@@ -139,10 +140,10 @@ file_request_free :: proc(ui: ^UI) {
 
 // `files PATH...` as the dialog's user would pick them: why not, or "".
 @(private)
-file_dialog_answer :: proc(ui: ^UI, paths: []string) -> (files: []Dropped_File, err: string) {
+file_dialog_answer :: proc(ui: ^UI, paths: []string) -> (files: []User_File, err: string) {
 	r := &ui.file_request
 	if len(paths) > 1 && !r.many do return nil, "the dialog takes one path"
-	files = make([]Dropped_File, len(paths), context.temp_allocator)
+	files = make([]User_File, len(paths), context.temp_allocator)
 	for p, k in paths {
 		name := absolute(p) if HAS_FILES else p
 		files[k] = {name = name}

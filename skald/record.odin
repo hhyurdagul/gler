@@ -70,6 +70,7 @@ DRAG_THRESHOLD :: 3 // px the pointer moves while held before a click becomes a 
 // Starts recording input to `path` (created or truncated): what reaches the
 // UI through the window or the input procs, and input commands as sent.
 // Returns an error message, "" on success.
+@(require_results)
 start_recording :: proc(ui: ^UI, path: string) -> string {
 	when !SKALD_TOOLING {
 		return "recording is not compiled in (-define:SKALD_TOOLING=false)"
@@ -205,7 +206,7 @@ recorded_command :: proc(cmd: string) -> bool {
 
 // What the user picked in a system file dialog.
 @(private)
-record_files :: proc(ui: ^UI, files: []Dropped_File) {
+record_files :: proc(ui: ^UI, files: []User_File) {
 	when SKALD_TOOLING {
 		if live_recording(ui) == nil do return
 		b := strings.builder_make(context.temp_allocator)
@@ -565,7 +566,7 @@ record_clipboard :: proc(ui: ^UI, text: string) {
 // Files dropped on the window at `pos`: a `drop` on the node that gets them
 // when the center of that node leads to it, else at the point.
 @(private)
-record_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File) {
+record_drop :: proc(ui: ^UI, pos: [2]f32, files: []User_File) {
 	when SKALD_TOOLING {
 		if live_recording(ui) == nil || len(files) == 0 do return
 		update(ui)

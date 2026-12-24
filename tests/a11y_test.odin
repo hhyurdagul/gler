@@ -79,7 +79,7 @@ a11y_actions_act_as_input :: proc(t: ^testing.T) {
 	testing.expect(t, sk.a11y_do(ui, save, .Activate), "buttons activate")
 	testing.expect(t, has_event(ui, .Action, save), "the app gets the button's action")
 	testing.expect(t, sk.a11y_do(ui, agree, .Activate), "check boxes activate")
-	testing.expect(t, !sk.checked(ui, agree) && has_event(ui, .Change, agree), "activating toggles it, with a Change event")
+	testing.expect(t, !sk.is_checked(ui, agree) && has_event(ui, .Change, agree), "activating toggles it, with a Change event")
 	testing.expect(t, sk.a11y_do(ui, volume, .Increment), "sliders step")
 	testing.expect_value(t, sk.slider_value(ui, volume), 6)
 	testing.expect(t, sk.a11y_set_value(ui, volume, 2), "sliders take a value")
@@ -119,15 +119,15 @@ a11y_set_text_edits_in_place :: proc(t: ^testing.T) {
 
 	sk.set_selection(ui, query, 3, 3)
 	testing.expect(t, sk.a11y_set_text(ui, query, "helo world"), "fields take text")
-	caret, anchor := sk.selection(ui, query)
+	anchor, caret := sk.selection(ui, query)
 	testing.expect(t, sk.get_text(ui, query) == "helo world" && caret == 3 && anchor == 3, "the caret stays at the edit")
 	// A soft keyboard's Backspace after "he": its caret says which l went.
 	testing.expect(t, sk.a11y_set_text(ui, query, "hlo world", caret = 1), "fields take text and a caret")
-	caret, anchor = sk.selection(ui, query)
+	anchor, caret = sk.selection(ui, query)
 	testing.expect(t, sk.get_text(ui, query) == "hlo world" && caret == 1 && anchor == 1, "the caret goes where the editor has it")
 	testing.expect(t, has_event(ui, .Change, query), "with a Change event")
 	testing.expect(t, sk.a11y_set_text(ui, query, "hlo, world", caret = 4), "an insertion")
-	caret, _ = sk.selection(ui, query)
+	_, caret = sk.selection(ui, query)
 	testing.expect_value(t, caret, 4)
 
 	testing.expect(t, sk.a11y_set_text(ui, query, "a\nb\tc"), "line breaks and tabs")
@@ -287,7 +287,7 @@ a11y_radio_group_and_tabs_take_label_tooltip_disabled :: proc(t: ^testing.T) {
 	size, tabs := sk.find(ui, "size"), sk.find(ui, "tabs")
 	testing.expect_value(t, acc(tree, size).name, "Size")
 	testing.expect_value(t, acc(tree, size).description, "Pick one")
-	testing.expect_value(t, sk.tooltip(ui, tabs), "Switch")
+	testing.expect_value(t, sk.get_tooltip(ui, tabs), "Switch")
 	testing.expect_value(t, acc(tree, tabs).name, "Sections")
 	// ...and the tab list, the role assistive technology moves through.
 	list := sk.children(ui, tabs)[0]
@@ -523,7 +523,7 @@ a11y_structure_roles :: proc(t: ^testing.T) {
 	tree = sk.accessibility_tree(ui)
 	testing.expect(t, acc(tree, sub).role == .Heading && acc(tree, sub).level == 3 && acc(tree, sub).live == .Assertive, "set_role and set_live")
 	testing.expect_value(t, acc(tree, go).role, sk.Role.Button)
-	sk.set_role(ui, sub, .Window)
+	sk.set_role(ui, sub, .None)
 	sk.set_live(ui, sub, .Off)
 	sk.update(ui)
 	tree = sk.accessibility_tree(ui)
@@ -667,7 +667,7 @@ a11y_described_by_and_spin_button :: proc(t: ^testing.T) {
 		sk.row(id = "box", role = .Spin_Button, label = "Zoom", children = {sk.button("-", Act.Save)}),
 	}))
 	count, help, box := sk.find(ui, "count"), sk.find(ui, "help"), sk.find(ui, "box")
-	sk.set_progress(ui, count, 3, 1, 9)
+	sk.set_range_value(ui, count, 3, 1, 9)
 	sk.update(ui)
 	tree := sk.accessibility_tree(ui)
 	a := acc(tree, count)
@@ -717,7 +717,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	sk.set_expanded(ui, src, true)
 	sk.set_item_selected(ui, src, true)
 	sk.set_expanded(ui, docs, false)
-	sk.set_progress(ui, upload, 40)
+	sk.set_range_value(ui, upload, 40)
 	sk.update(ui)
 	tree := sk.accessibility_tree(ui)
 	at :: proc(ui: ^sk.UI, tree: []sk.Accessible, id: string) -> ^sk.Accessible {return acc(tree, sk.find(ui, id))}
@@ -753,7 +753,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	sk.set_expanded(ui, src, false)
 	sk.set_item_selected(ui, src, false)
 	sk.set_expanded(ui, docs, nil)
-	sk.set_progress(ui, upload, 250, 0, 200) // clamped
+	sk.set_range_value(ui, upload, 250, 0, 200) // clamped
 	sk.set_item_selected(ui, r1, true)
 	sk.update(ui)
 	tree = sk.accessibility_tree(ui)
@@ -763,7 +763,7 @@ a11y_kit_widgets :: proc(t: ^testing.T) {
 	testing.expect(t, .Selected in at(ui, tree, "r1").states, "a selected row")
 	text = sk.snapshot_text(ui, context.temp_allocator)
 	testing.expect(t, strings.contains(text, "role=tree-item level=1 collapsed") && !strings.contains(text, "collapsed selected") && strings.contains(text, "value=200 min=0 max=200"), "tree follows")
-	sk.set_progress(ui, upload, nil)
+	sk.set_range_value(ui, upload, nil)
 	sk.update(ui)
 	testing.expect(t, .Indeterminate in at(ui, sk.accessibility_tree(ui), "upload").states, "nil: indeterminate again")
 }
@@ -809,7 +809,7 @@ a11y_splitter_is_a_thin_target :: proc(t: ^testing.T) {
 		sk.clickable(sk.col(id = "thin", class = "split", label = "Thin"), Act.Save),
 	}))
 	divide := sk.find(ui, "divide")
-	sk.set_progress(ui, divide, 240, 200, 480)
+	sk.set_range_value(ui, divide, 240, 200, 480)
 	a := acc(sk.accessibility_tree(ui), divide)
 	testing.expect_value(t, a.role, sk.Role.Splitter)
 	testing.expect_value(t, a.range, [3]f64{240, 200, 480})

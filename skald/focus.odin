@@ -83,6 +83,7 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	}
 	if i == live(ui, ui.focused) do return
 	ui.pressed_last = {}
+	ui.menu_aim = {} // whatever moved it is newer than the pointer resting there
 	if d := live(ui, ui.open_dropdown); d != 0 && i != d do close_dropdown(ui) // focus left it
 	old := live(ui, ui.focused)
 	if old != 0 {

@@ -56,6 +56,7 @@ Gpu_Stats :: struct {
 @(private)
 GLOBALS_STRIDE :: 256
 
+@(private)
 Gpu :: struct {
 	ready:         bool,
 	lose_at_submit: bool, // tests: the device goes just before the next submit (lose_gpu_device)

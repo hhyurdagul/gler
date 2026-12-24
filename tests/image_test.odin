@@ -93,7 +93,7 @@ image_gpu_matches_cpu :: proc(t: ^testing.T) {
 #cover { object-fit: cover; opacity: 0.6 }
 `, {300, 300})
 	defer sk.destroy(ui)
-	sk.add_image(ui, "halves", halves_png(9, 5))
+	_ = sk.add_image(ui, "halves", halves_png(9, 5))
 	sk.mount(ui, sk.col(id = "root", children = {
 		sk.image("halves", id = "big"),
 		sk.image("halves", id = "contain", class = "box"),
@@ -233,7 +233,7 @@ canvas_draws_shapes_paths_images_and_pixels :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.add_rgba_image(ui, "blue", 2, 2, []u8{0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255, 0, 0, 255, 255}), "")
 	sk.canvas_clear(c, {255, 255, 255, 255})
 	sk.canvas_rect(c, {0, 0, 20, 10}, {255, 0, 0, 255})
-	sk.canvas_line(c, {0, 20}, {40, 20}, 2, {0, 0, 0, 255})
+	sk.canvas_line(c, {0, 20}, {40, 20}, {0, 0, 0, 255}, 2)
 	testing.expect_value(t, sk.canvas_path(c, "M0 0 H10 V10 H0 Z", {0, 160, 0, 255}, at = {30, 0}), "")
 	testing.expect_value(t, sk.canvas_image(c, "blue", {20, 10, 4, 4}), "")
 	px, w, h := sk.canvas_pixels(c)

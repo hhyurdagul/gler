@@ -17,6 +17,7 @@ Issue_Kind :: enum u8 {
 	Too_Deep,     // nested deeper than Skald goes (200 boxes): it sits beside its parent
 }
 
+@(private)
 ISSUE_NAMES := [Issue_Kind]string {
 	.Covered      = "covered",
 	.Small_Target = "small-target",

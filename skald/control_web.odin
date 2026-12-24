@@ -5,6 +5,7 @@ import "core:fmt"
 
 // No control socket in a browser: `window.skald.run` drives the app.
 Socket :: distinct int
+@(private)
 File_Id :: struct {}
 @(private)
 Path_Lock :: struct {}
@@ -17,6 +18,7 @@ default_control_path :: proc() -> string {
 	return ""
 }
 
+@(private)
 Instance :: struct {
 	pid:  int,
 	path: string,

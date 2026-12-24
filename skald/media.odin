@@ -10,11 +10,13 @@ import css "css"
 // unless `emulate_media` (the `media` command) overrides them. @supports
 // conditions are decided when a sheet is added.
 
+@(private)
 Color_Scheme :: enum u8 {
 	Light,
 	Dark,
 }
 
+@(private)
 Contrast :: enum u8 {
 	No_Preference,
 	More,
@@ -22,6 +24,7 @@ Contrast :: enum u8 {
 	Custom,
 }
 
+@(private)
 Pointer_Kind :: enum u8 {
 	None,
 	Coarse,
@@ -29,6 +32,7 @@ Pointer_Kind :: enum u8 {
 }
 
 // User preferences media queries read.
+@(private)
 Media_Prefs :: struct {
 	color_scheme:         Color_Scheme,
 	reduced_motion:       bool,
@@ -39,6 +43,7 @@ Media_Prefs :: struct {
 	pointer:              Pointer_Kind,
 }
 
+@(private)
 DEFAULT_MEDIA_PREFS :: Media_Prefs {
 	hover   = true,
 	pointer = .Fine,
@@ -133,6 +138,7 @@ media_sync :: proc(ui: ^UI, force := false) {
 // prefers-reduced-transparency, prefers-contrast, forced-colors, hover,
 // pointer) and `value` one of its values, or "auto" for the system's.
 // Returns an error message, or "".
+@(require_results)
 emulate_media :: proc(ui: ^UI, feature, value: string) -> string {
 	o := &ui.media_override
 	pref: Media_Pref
@@ -209,6 +215,7 @@ emulate_media :: proc(ui: ^UI, feature, value: string) -> string {
 
 // Whether a media query list matches now, like window.matchMedia.
 // Returns an error message for an invalid query.
+@(require_results)
 media_matches :: proc(ui: ^UI, query: string) -> (bool, string) {
 	q := css.parse_media_queries(query, context.temp_allocator)
 	defer css.destroy_media_queries(&q)

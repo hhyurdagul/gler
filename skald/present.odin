@@ -196,11 +196,13 @@ gpu_sync_atlas :: proc(g: ^Gpu, fonts: ^Fonts) -> bool {
 // Each failure in a row doubles the wait, up to PRESENT_RETRY_MAX_MS, so a
 // GPU that will not come back is not asked again every few ms.
 PRESENT_RETRY_MS :: 20
+@(private)
 PRESENT_RETRY_MAX_MS :: 1000
 
 // The same for a window that is not visible (minimized, hidden: the surface
 // gives no texture): it looks again now and then, so the screen shows the
 // current frame once the window is, without a wake-up every few ms meanwhile.
+@(private)
 OCCLUDED_RETRY_MS :: 250
 
 // Real ms until the window should try again to show the current frame,

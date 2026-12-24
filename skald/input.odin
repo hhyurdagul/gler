@@ -7,8 +7,8 @@ import raster "raster"
 Event_Kind :: enum u8 {
 	Action, // a button with an action was clicked (or pressed with Enter/Space), a timer fired (`every`, `after`), a thread reported (`post`)
 	Key,    // a key press nothing in the UI used: shortcuts; `node` is the focused node or the root
-	Change, // the user changed an input's value; read it with `get_text(ui, ev.node)`
-	Submit, // Enter in an input
+	Change, // the user changed a control's value; read it with `get_text`, `rich_text` (an editable para), `is_checked`, `selected_index` or `slider_value`
+	Submit, // Enter in an input or an editable para, Primary+Enter in a textarea
 	Close,  // the user closed a dialog (Escape), or a popover or menu (Escape, a press outside it, focus leaving it); `node` is it
 	Fill,   // a virtual list built row `index`: `node` is the empty row (a recycling list's may hold the content of the row it took over: update it), add its content (stale if the app's own calls earlier in the same batch removed the row: check `valid`)
 	Focus,  // `node` took keyboard focus (a press, Tab, `focus`, assistive technology)
@@ -54,6 +54,7 @@ Mouse_Button :: enum u8 {
 	Forward,
 }
 
+@(private)
 MOUSE_BUTTON_NAMES := [Mouse_Button]string {
 	.Left    = "left",
 	.Right   = "right",
@@ -63,10 +64,10 @@ MOUSE_BUTTON_NAMES := [Mouse_Button]string {
 }
 
 // A file dropped on the window (a Drop event). On the desktop `name` is its
-// path and `data` is nil: read it when the app wants it (`read_dropped`). In
+// path and `data` is nil: read it when the app wants it (`read_file`). In
 // a browser, which gives no paths, `name` is the file's name and `data` its
 // contents (nil for a file larger than MAX_DROP_BYTES).
-Dropped_File :: struct {
+User_File :: struct {
 	name: string,
 	data: []byte,
 	size: int, // bytes (-1: unknown, a path that could not be read)
@@ -95,14 +96,14 @@ Event :: struct {
 	source: Event_Source, // Action events: posted, raised by a widget, a command of the app's, a file dialog's answer
 	pos:    [2]f32,       // Double_Click, Context_Menu, Aux_Click, Drop, Pointer_*: the window point (logical px)
 	local:  [2]f32,       // Pointer_*: `pos` in the node's border box, from its top left corner (through its transforms; outside the box when the pointer is)
-	files:  []Dropped_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
+	files:  []User_File, // Drop: the files dropped; a file dialog's answer: the files picked (none: cancelled)
 	text:   string,         // Drop: the text dropped ("" for files); a file dialog's answer: why it could not show; Animation_Iteration, Animation_End: the animation's name (valid while the UI is)
 	prop:   Prop,           // Transition_End: the longhand that finished (`PROP_INFO[prop].name`)
 }
 
 // The contents of dropped file `f`: its `data` in a browser, else read from
 // its path (allocated with `allocator`). `err` says why there are none.
-read_dropped :: proc(f: Dropped_File, allocator := context.allocator) -> (data: []byte, err: string) {
+read_file :: proc(f: User_File, allocator := context.allocator) -> (data: []byte, err: string) {
 	if !HAS_FILES {
 		if f.data == nil && f.size > 0 do return nil, fmt.tprintf("%s: %d bytes, more than the %d a browser drop hands over", f.name, f.size, MAX_DROP_BYTES)
 		return clone_slice(f.data, allocator), ""
@@ -130,6 +131,7 @@ Click_Result :: enum u8 {
 	Covered,  // another node is on top of the node's center
 }
 
+@(private)
 CLICK_RESULT_NAMES := [Click_Result]string {
 	.Clicked  = "clicked",
 	.Disabled = "disabled",
@@ -462,7 +464,7 @@ pointer_cancel :: proc(ui: ^UI) {
 // the event holds them until the batch that holds it is handled. Text
 // dropped on an editable input or textarea goes in where it fell instead
 // (drop_text: a Change event, no Drop).
-pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
+pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []User_File, text := "") {
 	record_drop(ui, pos, files)
 	pointer_move(ui, pos)
 	if len(files) == 0 && text == "" do return
@@ -472,7 +474,7 @@ pointer_drop :: proc(ui: ^UI, pos: [2]f32, files: []Dropped_File, text := "") {
 	if in_titlebar(ui, target) do target = ui.root
 	ev := Event{kind = .Drop, node = handle(ui, target), pos = pos, text = clone(text, ui.allocator)}
 	if len(files) > 0 {
-		ev.files = make([]Dropped_File, len(files), ui.allocator)
+		ev.files = make([]User_File, len(files), ui.allocator)
 		for f, k in files do ev.files[k] = {name = clone(f.name, ui.allocator), data = clone_slice(f.data, ui.allocator) if f.data != nil else nil, size = f.size}
 	}
 	append(&ui.events, ev)

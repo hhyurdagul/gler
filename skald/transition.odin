@@ -56,6 +56,7 @@ prop_all :: proc "contextless" () -> (s: Prop_Set) {
 }
 
 // An easing function (transition-timing-function).
+@(private)
 Timing :: struct {
 	kind:  Timing_Kind,
 	p:     [4]f32, // cubic-bezier x1, y1, x2, y2
@@ -63,11 +64,13 @@ Timing :: struct {
 	jump:  Step_Jump,
 }
 
+@(private)
 Timing_Kind :: enum u8 {
 	Bezier,
 	Steps,
 }
 
+@(private)
 Step_Jump :: enum u8 {
 	End,
 	Start,
@@ -75,6 +78,7 @@ Step_Jump :: enum u8 {
 	Both,
 }
 
+@(private)
 EASE :: Timing{kind = .Bezier, p = {0.25, 0.1, 0.25, 1}}
 
 // One parsed transition-* or animation-* list; each longhand uses one of

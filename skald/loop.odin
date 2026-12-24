@@ -154,7 +154,7 @@ next_events :: proc(ui: ^UI) -> bool {
 					// A client sent more commands than one turn runs: the window and
 					// the sockets get their turn, then the rest runs.
 					control_served(ui)
-					if window_is_open(ui) {
+					if is_window_open(ui) {
 						window_present(ui)
 						if window_wait(ui, 0) do return true
 					} else {
@@ -168,7 +168,7 @@ next_events :: proc(ui: ^UI) -> bool {
 			// Held-back timer events and posts: input and the frame had their turn
 			// (commands above, the window and the socket here).
 			when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
-			if window_is_open(ui) {
+			if is_window_open(ui) {
 				window_present(ui)
 				_ = window_wait(ui, 0)
 			} else {
@@ -179,7 +179,7 @@ next_events :: proc(ui: ^UI) -> bool {
 			return !ui.quit
 		}
 		when SKALD_TOOLING && SKALD_CONTROL do control_served(ui)
-		if window_is_open(ui) {
+		if is_window_open(ui) {
 			window_present(ui)
 			if window_wait(ui, window_wait_ms(ui)) do return true
 			continue
@@ -230,8 +230,8 @@ next_tick_ms :: proc(ui: ^UI) -> i64 {
 }
 
 // The events the app has to handle: the batch the last `wait` returned true
-// for, valid and unchanged until the next `wait`. A caller that drives the UI
-// itself and never waits gets the events raised since it last cleared them.
+// for, valid and unchanged until the next `wait`, which takes them back: a
+// loop has to call `wait` (or `loop`, which does).
 poll :: proc(ui: ^UI) -> []Event {
 	if len(ui.batch) > 0 do return ui.batch[:]
 	return ui.events[:]

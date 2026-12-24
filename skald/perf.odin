@@ -10,6 +10,7 @@ import "core:time"
 // costs two tick reads; nothing allocates until `perf` is asked.
 
 // What `update` and a window frame spend their time on.
+@(private)
 Perf_Stage :: enum u8 {
 	Update, // an `update` that changed the frame, whole
 	Style,  // style_tree / restyle_nodes, with generated content
@@ -36,11 +37,13 @@ PERF_STAGE_NAMES := [Perf_Stage]string {
 }
 
 // One stage's runs since the last reset.
+@(private)
 Perf_Time :: struct {
 	calls:            u64,
 	total, max, last: time.Duration,
 }
 
+@(private)
 Perf :: struct {
 	stages:    [Perf_Stage]Perf_Time,
 	since:     time.Tick, // the last reset
@@ -62,6 +65,7 @@ Perf :: struct {
 
 // How long the app took to start, from `create`: the parts of `create` and
 // the first frame drawn (on the window, or windowless).
+@(private)
 Perf_Startup :: struct {
 	start:       time.Tick,
 	fonts:       time.Duration, // fonts_init: the bundled faces and shapers
@@ -184,7 +188,7 @@ perf_frames_off :: proc(ui: ^UI) {
 write_perf :: proc(b: ^strings.Builder, ui: ^UI) {
 	p := &ui.perf
 	from, scale := "none", f32(0)
-	if window_is_open(ui) {
+	if is_window_open(ui) {
 		from, scale = "window", ui.window.scale
 	} else if p.offscreen != nil {
 		from, scale = "windowless", p.scale

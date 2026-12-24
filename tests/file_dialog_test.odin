@@ -44,13 +44,13 @@ run_picks :: proc(commands: string, log: ^strings.Builder) -> (failure: string) 
 		case .Opened:
 			fmt.sbprintf(log, "opened[%d]", ev.action.data)
 			for f in ev.files {
-				data, err := sk.read_dropped(f, context.temp_allocator)
+				data, err := sk.read_file(f, context.temp_allocator)
 				fmt.sbprintf(log, ":%s=%s", f.name[strings.last_index_byte(f.name, '/') + 1:], string(data) if err == "" else "unreadable")
 			}
 			strings.write_byte(log, ' ')
 			sk.set_text(ui, sk.find(ui, "status"), fmt.tprintf("%d picked", len(ev.files)))
 		case .Saved:
-			for f in ev.files do fmt.sbprintf(log, "saved:%s ", sk.write_picked(f, transmute([]byte)string("written")))
+			for f in ev.files do fmt.sbprintf(log, "saved:%s ", sk.write_file(f, transmute([]byte)string("written")))
 		}
 	}
 	return strings.clone(sk.run_failure(ui), context.temp_allocator)

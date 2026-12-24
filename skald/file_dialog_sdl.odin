@@ -76,7 +76,7 @@ window_file_poll :: proc(ui: ^UI) {
 	done := call.done
 	sync.mutex_unlock(&file_calls)
 	if !done do return
-	files := make([]Dropped_File, len(call.files), context.temp_allocator)
+	files := make([]User_File, len(call.files), context.temp_allocator)
 	for path, k in call.files {
 		_, size, regular := sys_stat(path)
 		files[k] = {name = strings.clone(path, context.temp_allocator), size = int(size) if regular else -1}

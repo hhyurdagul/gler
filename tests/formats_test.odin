@@ -216,10 +216,10 @@ collection_fonts_share_tables :: proc(t: ^testing.T) {
 	for file in ([2][]u8{#load(DATA + "collection.ttc"), #load(DATA + "collection.woff2")}) {
 		ui := new_ui()
 		defer sk.destroy(ui)
-		testing.expect(t, sk.add_font(ui, "Regular", #load(DATA + "inter.ttf")))
-		testing.expect(t, sk.add_font(ui, "Bold", #load("../assets/fonts/Inter-Bold.ttf"), 700))
-		testing.expect(t, sk.add_font(ui, "Skald Twin", file))
-		testing.expect(t, sk.add_font(ui, "Inter", file, 700))
+		testing.expect(t, sk.add_font(ui, "Regular", #load(DATA + "inter.ttf")) == "")
+		testing.expect(t, sk.add_font(ui, "Bold", #load("../assets/fonts/Inter-Bold.ttf"), 700) == "")
+		testing.expect(t, sk.add_font(ui, "Skald Twin", file) == "")
+		testing.expect(t, sk.add_font(ui, "Inter", file, 700) == "")
 		sk.add_stylesheet(ui, "t.css", `
 #root { align-items: flex-start }
 text { font-size: 30px }
@@ -268,10 +268,10 @@ woff_fonts_load :: proc(t: ^testing.T) {
 	defer os.remove(path)
 	ui := new_ui()
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Ttf", #load(DATA + "inter.ttf")))
-	testing.expect(t, sk.add_font(ui, "Web1", #load(DATA + "inter.woff")))
+	testing.expect(t, sk.add_font(ui, "Ttf", #load(DATA + "inter.ttf")) == "")
+	testing.expect(t, sk.add_font(ui, "Web1", #load(DATA + "inter.woff")) == "")
 	// A collection: its first font, as no font of it names this family.
-	testing.expect(t, sk.add_font(ui, "Web Collection", #load(DATA + "collection.woff2")))
+	testing.expect(t, sk.add_font(ui, "Web Collection", #load(DATA + "collection.woff2")) == "")
 	sk.add_stylesheet(ui, "t.css", fmt.tprintf(`
 @font-face {{ font-family: Web2; src: url(%s) format("woff2") }}
 #root {{ align-items: flex-start }}

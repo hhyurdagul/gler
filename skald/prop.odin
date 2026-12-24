@@ -240,21 +240,25 @@ Prop :: enum u16 {
 // `same_layout` reads transforms, filters and will-change for whether the box
 // holds positioned descendants.) Generated content (`content`, counters,
 // quotes) is rebuilt by generate_content, whatever this says.
+@(private)
 Prop_Effect :: enum u8 {
 	Paint,  // a repaint, or nothing to draw (cursor, pointer-events, transition-*)
 	Ink,    // how far the box paints, whether it makes a stacking context or a layer
 	Layout, // layout runs again
 }
 
+@(private)
 Prop_Flag :: enum u8 {
 	Inherited, // a node's value starts as its parent's (compute_style, same_inherited)
 	Animated,  // interpolates in transitions and animations (anim_get, anim_set)
 	Reaching,  // other nodes' styles read it though it is not inherited (tick_restyles)
 	Logical,   // sets the physical property the element's writing mode and direction map it to (logical.odin)
 }
+@(private)
 Prop_Flags :: bit_set[Prop_Flag; u8]
 
 // How `parse_declaration` reads a property's value.
+@(private)
 Prop_Parse :: enum u8 {
 	Custom,     // a parser of its own (parse_longhand, parse_shorthand)
 	Keyword,    // one of `options`
@@ -592,6 +596,7 @@ PROP_INFO := [Prop]Prop_Info {
 }
 
 // Shorthands: each expands into its longhands at parse time (parse_shorthand).
+@(private)
 Shorthand :: enum u8 {
 	Padding,
 	Margin,
@@ -650,12 +655,14 @@ Shorthand :: enum u8 {
 	Container,
 }
 
+@(private)
 Shorthand_Info :: struct {
 	name:      string,
 	longhands: []Prop, // what it sets: `inherit`, `initial`, transition-property; sides in CSS order
 	parse:     Prop_Parse, // .Custom or .Grid
 }
 
+@(private)
 SHORTHAND_INFO := [Shorthand]Shorthand_Info {
 	.Padding      = {name = "padding", longhands = {.Padding_Top, .Padding_Right, .Padding_Bottom, .Padding_Left}},
 	.Margin       = {name = "margin", longhands = {.Margin_Top, .Margin_Right, .Margin_Bottom, .Margin_Left}},

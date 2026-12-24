@@ -150,7 +150,7 @@ box_of :: proc(c: ^raster.Canvas, r: sk.Rect, colors: ..[4]u8) -> (b: Box) {
 @(private = "file")
 colr_ui :: proc(t: ^testing.T, font: []byte, ids: []int, colors: [][4]u8 = nil) -> ^sk.UI {
 	ui := sk.create({size = {2700, 160}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
-	testing.expect(t, sk.add_font(ui, "C", font))
+	testing.expect(t, sk.add_font(ui, "C", font) == "")
 	css := "#root { background: #ffffff }\ntext { position: absolute; top: 20px; font-family: C; font-size: 100px; line-height: 100px; color: #000000 }\n"
 	for k in 0 ..< len(ids) {
 		c := colors[k] if colors != nil else [4]u8{0, 0, 0, 255}
@@ -659,7 +659,7 @@ sbix_glyphs_draw_their_strike_at_the_origin_offset :: proc(t: ^testing.T) {
 	font := color_font({"sbix"}, {sbix_table(false)})
 	ui := sk.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "C", font))
+	testing.expect(t, sk.add_font(ui, "C", font) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: C; font-size: 20px; line-height: 20px; color: #000000 }
@@ -704,7 +704,7 @@ sbix_scales_its_largest_strike_to_the_size :: proc(t: ^testing.T) {
 	font := color_font({"sbix"}, {sbix_table(true)})
 	ui := sk.create({size = {800, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "C", font))
+	testing.expect(t, sk.add_font(ui, "C", font) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { background: #ffffff }
 text { position: absolute; top: 20px; font-family: C; color: #000000 }
@@ -761,7 +761,7 @@ synthetic_colr_emoji_font :: proc(cp: rune) -> []byte {
 colr_font_in_the_family_list_draws_emoji :: proc(t: ^testing.T) {
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "Emo", synthetic_colr_emoji_font(0x1F600)))
+	testing.expect(t, sk.add_font(ui, "Emo", synthetic_colr_emoji_font(0x1F600)) == "")
 	sk.add_stylesheet(ui, "t.css", `#root { background: #ffffff } #t { position: absolute; left: 20px; top: 20px; font-size: 100px; line-height: 100px; color: #000000; font-family: Inter, Emo }`)
 	sk.mount(ui, sk.col(id = "root", children = {sk.text("\U0001F600", id = "t")}))
 	c := sk.render(ui)
@@ -820,7 +820,7 @@ colr_damaged_and_hostile_tables_draw_nothing :: proc(t: ^testing.T) {
 	whole := colr_v0()
 	for cut in ([?]int{0, 2, 13, 20, 30}) {
 		font := colr_font(whole[:cut])
-		testing.expect(t, sk.add_font(ui, fmt.tprintf("Cut%d", cut), font))
+		testing.expect(t, sk.add_font(ui, fmt.tprintf("Cut%d", cut), font) == "")
 	}
 }
 
@@ -847,7 +847,7 @@ colr_real_fonts_draw_in_color :: proc(t: ^testing.T) {
 		if err != nil do continue
 		ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 		defer sk.destroy(ui)
-		if !sk.add_font(ui, "Real", data) {
+		if sk.add_font(ui, "Real", data) != "" {
 			testing.expectf(t, false, "%s did not load", path)
 			continue
 		}

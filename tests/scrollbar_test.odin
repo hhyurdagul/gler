@@ -122,7 +122,7 @@ selection_drag_scrolls_a_textarea :: proc(t: ^testing.T) {
 	sk.pointer_move(ui, {r.x + 10, r.y + r.h + 30}) // dragged below the box
 	sk.pointer_up(ui, {r.x + 10, r.y + r.h + 30})
 	testing.expect(t, sk.pointer_wheel(ui, {r.x + 10, r.y + 10}, {0, -40})) // it scrolled down
-	caret, anchor := sk.selection(ui, sk.find(ui, "notes"))
+	anchor, caret := sk.selection(ui, sk.find(ui, "notes"))
 	testing.expect(t, caret > anchor) // and selected downward
 }
 

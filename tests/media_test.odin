@@ -85,7 +85,7 @@ media_rules_follow_resizes_and_preferences :: proc(t: ^testing.T) {
 	sk.set_window_size(ui, {499, 300})
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, a).w, 10)
-	sk.emulate_media(ui, "prefers-color-scheme", "dark")
+	_ = sk.emulate_media(ui, "prefers-color-scheme", "dark")
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, a).color, sk.Color{255, 255, 255, 255})
 }

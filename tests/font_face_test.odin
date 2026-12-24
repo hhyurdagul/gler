@@ -114,10 +114,10 @@ font_face_unicode_range_syntax :: proc(t: ^testing.T) {
 font_face_matching_order :: proc(t: ^testing.T) {
 	ui := sk.create({size = {600, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 	defer sk.destroy(ui)
-	testing.expect(t, sk.add_font(ui, "W", INTER_REGULAR, 300))
-	testing.expect(t, sk.add_font(ui, "W", INTER_BOLD, 600))
-	testing.expect(t, sk.add_font(ui, "S", INTER_BOLD, 400, false, 125))
-	testing.expect(t, sk.add_font(ui, "S", INTER_REGULAR, 400, false, 75))
+	testing.expect(t, sk.add_font(ui, "W", INTER_REGULAR, 300) == "")
+	testing.expect(t, sk.add_font(ui, "W", INTER_BOLD, 600) == "")
+	testing.expect(t, sk.add_font(ui, "S", INTER_BOLD, 400, false, 125) == "")
+	testing.expect(t, sk.add_font(ui, "S", INTER_REGULAR, 400, false, 75) == "")
 	sk.add_stylesheet(ui, "t.css", `
 #root { align-items: start }
 text { font-size: 30px }

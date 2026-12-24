@@ -41,6 +41,7 @@ Mod :: enum u8 {
 }
 Mods :: bit_set[Mod; u8]
 
+@(private)
 MOD_NAMES := [Mod]string {
 	.Ctrl  = "ctrl",
 	.Shift = "shift",

@@ -128,30 +128,31 @@ hyph_patterns :: proc() -> ^Hyph_Trie {
 // patterns' hyphenmins). `hyphens: auto` uses them for text whose `lang`
 // (set_lang, `Desc.lang`, the root's for the document) is `lang` or a
 // variant of it ("de-CH" takes "de" when there is no "de-CH"). Turkish and
-// Azerbaijani lowercase I to ı. Returns false, adding nothing, when the
+// Azerbaijani lowercase I to ı. Returns an error, adding nothing, when the
 // patterns are not of that form or have more than 57 characters. Adding
 // a language already there replaces it. The patterns are copied into a trie
 // held by the UI; `skald/hyphen` has German, French, Spanish and Turkish.
-add_hyphenation :: proc(ui: ^UI, lang: string, patterns: string, exceptions := "", left := 2, right := 2) -> bool {
-	if lang == "" do return false
+@(require_results)
+add_hyphenation :: proc(ui: ^UI, lang: string, patterns: string, exceptions := "", left := 2, right := 2) -> string {
+	if lang == "" do return "no language given"
 	t: Hyph_Trie
 	tag := strings.to_lower(lang, ui.allocator)
 	primary := tag[:strings.index_byte(tag, '-')] if strings.index_byte(tag, '-') >= 0 else tag
 	if !hyph_build(&t, patterns, exceptions, clamp(left, 1, 32), clamp(right, 1, 32), primary == "tr" || primary == "az", ui.allocator) {
 		delete(tag, ui.allocator)
-		return false
+		return "not hyphenation patterns (letters with digits between them, at most 57 characters each)"
 	}
 	for &l in ui.hyph_langs do if l.tag == tag {
 		hyph_free(&l.trie, ui.allocator)
 		delete(tag, ui.allocator)
 		l.trie = t
 		hyph_changed(ui)
-		return true
+		return ""
 	}
 	if ui.hyph_langs == nil do ui.hyph_langs = make([dynamic]Hyph_Lang, ui.allocator)
 	append(&ui.hyph_langs, Hyph_Lang{tag, t})
 	hyph_changed(ui)
-	return true
+	return ""
 }
 
 // Text laid out with `hyphens: auto` may break elsewhere now.
@@ -204,7 +205,7 @@ set_lang :: proc(ui: ^UI, node: Node, lang: string, loc := #caller_location) {
 }
 
 // The language of node `i` (set_lang), "" for none.
-node_lang :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
+get_lang :: proc(ui: ^UI, node: Node, loc := #caller_location) -> string {
 	return node_ext(ui, index_of(ui, node, loc)).lang
 }
 

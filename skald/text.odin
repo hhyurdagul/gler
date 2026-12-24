@@ -96,6 +96,7 @@ Font_Family :: struct {
 	faces: [dynamic]int,
 }
 
+@(private)
 Fonts :: struct {
 	faces:         [dynamic]^Font_Face, // each allocated on its own: a face never moves (register_face)
 	families:      [dynamic]Font_Family,
@@ -226,6 +227,7 @@ Glyph :: struct {
 // ones least recently drawn, down to half the budget. Whatever the last
 // frame drew stays (its draw list points at the masks).
 GLYPH_CACHE_BYTES :: 4 << 20
+@(private)
 COLOR_GLYPH_CACHE_BYTES :: 16 << 20
 
 // What a cache entry counts for: its map slot and its pixels.
@@ -330,9 +332,11 @@ glyph_cache_trim :: proc(ui: ^UI) {
 // Add fonts before the stylesheets that name them. An `italic` face serves
 // `font-style: italic` and `oblique`; without one, they are synthesized.
 // `stretch` (percent) is the face's width for font-stretch; a variable font
-// is instanced at `weight` and `stretch`.
-add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, italic := false, stretch: f32 = 100) -> bool {
-	return add_font_checked(ui, family, data, {weights = {weight, weight}, stretches = {stretch, stretch}, italic = italic}) == ""
+// is instanced at `weight` and `stretch`. Returns why it did not load, "" when
+// it did.
+@(require_results)
+add_font :: proc(ui: ^UI, family: string, data: []byte, weight: u16 = 400, italic := false, stretch: f32 = 100) -> string {
+	return add_font_checked(ui, family, data, {weights = {weight, weight}, stretches = {stretch, stretch}, italic = italic})
 }
 
 // `add_font` for a face of `desc` (its ranges are copied), returning why the

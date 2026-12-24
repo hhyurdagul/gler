@@ -1677,13 +1677,13 @@ dbus_text_selection_methods :: proc(t: ^testing.T) {
 		start, end := i32(fb_r_u32(&rd)), i32(fb_r_u32(&rd))
 		testing.expectf(t, start == c[1] && end == c[2], "call %d's selection is [%d, %d)", c[0], start, end)
 	}
-	caret, anchor := sk.selection(ui, sk.find(ui, "q"))
+	anchor, caret := sk.selection(ui, sk.find(ui, "q"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{3, 7}) // bytes: a é | € b
-	caret, anchor = sk.selection(ui, sk.find(ui, "pw"))
+	anchor, caret = sk.selection(ui, sk.find(ui, "pw"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{1, 4}) // in the real text
-	caret, anchor = sk.selection(ui, sk.find(ui, "ro"))
+	anchor, caret = sk.selection(ui, sk.find(ui, "ro"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{0, 2})
-	caret, anchor = sk.selection(ui, sk.find(ui, "notes"))
+	anchor, caret = sk.selection(ui, sk.find(ui, "notes"))
 	testing.expect_value(t, [2]int{anchor, caret}, [2]int{2, 6}) // "e\ntw"
 	// The paragraph's selection moved to the other one, which holds a caret.
 	testing.expect_value(t, ui.selected, sk.find(ui, "other"))
@@ -2179,7 +2179,7 @@ dbus_exposes_kit_widgets :: proc(t: ^testing.T) {
 	sk.set_role(ui, src, .Tree_Item, 2)
 	sk.set_expanded(ui, src, true)
 	sk.set_item_selected(ui, src, true)
-	sk.set_progress(ui, upload, 60)
+	sk.set_range_value(ui, upload, 60)
 	sk.update(ui)
 	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
 	ACC :: "org.a11y.atspi.Accessible"
