@@ -1,5 +1,6 @@
 package skald
 
+import "base:intrinsics"
 import "base:runtime"
 import "core:math"
 import "core:mem"
@@ -558,6 +559,22 @@ glyph_blur_sigma :: proc(step: u32) -> f32 {
 	return GLYPH_BLUR_EXACT * math.pow(f32(GLYPH_BLUR_RATIO), f32(step - GLYPH_BLUR_EXACT * 8))
 }
 
+// dst += src * k, element by element.
+@(private = "file")
+add_scaled :: proc(dst, src: []f32, k: f32) {
+	V :: #simd[4]f32
+	n := min(len(dst), len(src))
+	#no_bounds_check {
+		i := 0
+		for ; i + 4 <= n; i += 4 {
+			to := &dst[i]
+			sum := intrinsics.unaligned_load((^V)(to)) + intrinsics.unaligned_load((^V)(&src[i])) * V(k)
+			intrinsics.unaligned_store((^V)(to), sum)
+		}
+		for ; i < n; i += 1 do dst[i] += src[i] * k
+	}
+}
+
 // A copy of a glyph's mask blurred by a Gaussian of `sigma` px (at most
 // MAX_TEXT_BLUR_SIGMA), grown by 3 sigma on each side, as far as
 // MAX_BLUR_SIDE allows (separable: rows, then columns). A mask that cannot
@@ -580,15 +597,10 @@ blur_glyph :: proc(g: Glyph, sigma: f32, allocator: runtime.Allocator) -> Glyph 
 	rows := make([]f32, kw * gh, context.temp_allocator)
 	for y in 0 ..< gh do for x in 0 ..< gw {
 		v := f32(g.alpha[y * gw + x])
-		if v == 0 do continue
-		for k, j in kernel do rows[y * kw + x + j] += v * k
+		if v != 0 do add_scaled(rows[y * kw + x:][:len(kernel)], kernel, v)
 	}
 	cols := make([]f32, kw * kh, context.temp_allocator)
-	for y in 0 ..< gh do for x in 0 ..< kw {
-		v := rows[y * kw + x]
-		if v == 0 do continue
-		for k, j in kernel do cols[(y + j) * kw + x] += v * k
-	}
+	for y in 0 ..< gh do for k, j in kernel do add_scaled(cols[(y + j) * kw:][:kw], rows[y * kw:][:kw], k)
 	w, h, trim := gw + 2 * r, gh + 2 * r, reach - r
 	out := Glyph{w = i32(w), h = i32(h), x0 = g.x0 - i32(r), y0 = g.y0 - i32(r)}
 	out.alpha = make([]u8, w * h, allocator)
