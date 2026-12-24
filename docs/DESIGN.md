@@ -1656,15 +1656,15 @@ variation table and the variation store of 'GDEF' (Skald moves advances
 itself, and the shaper checks neither their axes nor their indices), with
 the default instance's features in the place of 'GSUB' and 'GPOS' feature
 variations (`layout_at_default`), and with the one 'cmap' subtable
-Skald reads (for all of Unicode before the BMP's). kb_text_shape takes time quadratic in the
-length of a run (an insertion sort in its lookups), so a run over 1 KB, in
-either direction, is shaped in pieces cut after a space (`shape_split.odin`),
+Skald reads (for all of Unicode before the BMP's). A run over 1 KB, in
+either direction, is shaped in pieces, so that a keystroke in a long text
+shapes again only those it changes (`shape_piece`; the others come from the
+shape cache). They are cut after a space (`shape_split.odin`),
 or where none gives one (text without spaces: CJK, an identifier) before any
 letter or digit that starts a grapheme, at a cut where the glyphs around it
 are the same shaped whole as shaped apart (kerning, ligatures, contextual
 alternates and joining forms rule a cut out); shorter text is shaped whole.
-16 KB without a space lays out in under 40 ms (73 ms whole). Its streaming break API replaces
-`BreakEntireString`, which searches every earlier break for each new one.
+kb_text_shape's streaming break API replaces `BreakEntireString`, which searches every earlier break for each new one.
 
 What the shape cache keeps (`Shaped`): the glyphs (id, face, pen x,
 offset, cluster), the per-byte `edges` (and `carets` and directions for
