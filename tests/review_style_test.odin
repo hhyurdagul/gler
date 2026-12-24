@@ -67,3 +67,17 @@ review_nothing_kept_on_the_callers_allocator :: proc(t: ^testing.T) {
 	}
 	sk.destroy(ui)
 }
+
+// A path's line at 0 became a curve when the other path had one there:
+// unlike paths change at once.
+@(test)
+review_unlike_paths_do_not_interpolate :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { width: 100px; height: 100px; clip-path: path("M0 0 L100 0 L100 100 Z"); transition: all 1000ms linear }
+#a.b { clip-path: path("M0 0 C10 10 20 20 100 0 L100 100 Z") }`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	sk.set_class(ui, a, "b", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+}
