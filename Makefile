@@ -11,6 +11,8 @@ RPATH_LD := $(if $(SKALD_RPATH),-Wl$(comma)-rpath$(comma)$(SKALD_RPATH))
 # And: its wgpu-native takes SPIR-V as it is, so apps leave the shader's text out.
 SPIRV := $(if $(SKALD_WGPU_SPIRV),-define:SKALD_WGPU_SPIRV=true)
 RPATH := $(if $(RPATH_LD),-extra-linker-flags:"$(RPATH_LD)") $(SPIRV)
+# `make release OPT=size`: about 0.7 MB smaller, 5 to 10% more CPU time.
+OPT ?= speed
 # Release apps: the linker drops sections nothing references and strips
 # symbols and debug info (an assertion still prints its message and place).
 # Apple's linker says it as -dead_strip, -S (no debug info) and -x (no local
@@ -131,7 +133,7 @@ release: $(APPS:%=$(BUILD)/release/%)
 
 $(BUILD)/release/%: FORCE $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
-	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK)
+	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:$(OPT) -define:SKALD_HOT_RELOAD=false $(SPIRV) $(RELEASE_LINK)
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
