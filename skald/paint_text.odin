@@ -217,6 +217,8 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
 	runs := node_runs(ui, i)
+	above: f32
+	if runs != nil do _, above = run_line_box(ui, i, runs)
 	for l in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
@@ -243,7 +245,7 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 			}
 			for sp in spans[:merged] {
 				push_clip(out, ps, vclip(ui, snap(scaled(Rect{sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
-				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, fg)
+				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, fg)
 				pop_clip(out, ps)
 			}
 			continue
@@ -328,6 +330,7 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		// backgrounds and borders, a selection's highlight, its text's
 		// shadows, its text (a line's box or shadow can cover an earlier
 		// line's text).
+		_, above := run_line_box(ui, i, runs)
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
@@ -337,11 +340,11 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
 			if text_selection_shown(ui, i) {
-				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Boxes})
+				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Boxes})
 				paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
-				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})
+				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text})
 			} else {
-				paint_runs_line(ui, i, l, pieces, runs, opacity, scale, out)
+				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out)
 			}
 		}
 		return

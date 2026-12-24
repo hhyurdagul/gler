@@ -227,6 +227,17 @@ first_run_at :: proc(runs: []Text_Run, a: int) -> int {
 	return k
 }
 
+// The runs of `runs` that any line of the paragraph text[p0:p1] can hold (nil
+// without runs).
+@(private)
+para_runs :: proc(runs: []Text_Run, p0, p1: int) -> []Text_Run {
+	if runs == nil do return nil
+	k := first_run_at(runs, p0)
+	end := k
+	for end < len(runs) && runs[end].start <= p1 + 1 do end += 1
+	return runs[k:end]
+}
+
 // The room the edges of the boxes of `runs` take on the line ending at
 // byte `b` (run_on_line) from byte `a` on: the leads of those opening
 // there, the trails of those closing there. For what follows a line's
@@ -296,13 +307,14 @@ para_edges :: proc(ui: ^UI, face: ^Font_Face, scale: f32, opts: Shape_Opts, text
 // baseline's distance from its top. Each run's line box (its line height
 // around its font's rounded ascent and descent, half-leading floored, with
 // the fallback faces the node's runs use) sits on the shared baseline.
-// Vertical text centers on each run's primary font (as baseline_of).
+// Vertical text centers on each run's primary font (as baseline_of). `runs`:
+// node_runs, when the caller has them.
 @(private)
-run_line_box :: proc(ui: ^UI, i: u32) -> (lh, above: f32) {
+run_line_box :: proc(ui: ^UI, i: u32, runs: []Text_Run = nil) -> (lh, above: f32) {
 	below: f32
 	extra := ui.nodes[i].text_faces[:]
 	vertical := vertical_text(ui, i)
-	for r in node_runs(ui, i) {
+	for r in runs if runs != nil else node_runs(ui, i) {
 		face := ui.fonts.faces[r.face]
 		s := run_style(ui, r)
 		size := s.font_size
@@ -430,11 +442,10 @@ Runs_Part :: enum u8 {
 // background and borders, then its text's shadows, then its decorations
 // and glyphs (in `color` instead of the runs' own when given, without
 // shadows; only its content's runs, its own text and its spans', then), or
-// the `parts` asked. A span with `visibility: hidden` paints nothing and
+// the `parts` asked. `above`: run_line_box's, the same for every line. A span with `visibility: hidden` paints nothing and
 // keeps its room.
 @(private)
-paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}) {
-	_, above := run_line_box(ui, i)
+paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run_Piece, runs: []Text_Run, opacity, scale: f32, out: ^[dynamic]Draw_Cmd, color: Maybe(Color) = nil, parts := bit_set[Runs_Part]{.Boxes, .Shadows, .Text}) {
 	baseline := math.round(l.y * scale) + above * scale
 	own_only := color != nil
 	sides := run_sides(ui, i)
