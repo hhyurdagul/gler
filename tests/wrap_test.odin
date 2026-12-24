@@ -94,10 +94,10 @@ expect #notes "one\ntw!o\nthree"
 key down end
 type "?"
 expect #notes "one\ntw!o\nthree?"
-key ctrl+home
+key primary+home
 type ">"
 expect #notes ">one\ntw!o\nthree?"
-key ctrl+enter
+key primary+enter
 expect #status "submitted"
 `
 	ui := sk.create({size = {300, 200}, quiet = true, ignore_args = true, no_window = true, commands_name = "notes.txt", commands = commands})

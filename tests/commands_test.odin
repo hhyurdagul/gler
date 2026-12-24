@@ -417,7 +417,7 @@ keyboard_commands_drive_inputs :: proc(t: ^testing.T) {
 	commands := `
 fill #name "Ada Lovelace"
 expect #name "Ada Lovelace"
-key ctrl+a backspace
+key primary+a backspace
 expect #name ""
 type "Grace"
 key shift+left shift+left

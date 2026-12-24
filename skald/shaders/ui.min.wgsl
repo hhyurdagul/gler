@@ -1028,10 +1028,11 @@ t = d.x * f.inner.z + d.y * f.inner.w + 0.5;
 } else if (kind == KIND_RADIAL) {
 t = length(d * f.inner.zw);
 } else {
-var turn = -f.inner.z;
-if (d.x != 0.0 || d.y != 0.0) {
-turn = atan2(d.x, -d.y) / (2.0 * 3.14159265) - f.inner.z;
+var turn = sign(d.x) * 0.25;
+if (d.y != 0.0) {
+turn = atan2(d.x, -d.y) / (2.0 * 3.14159265);
 }
+turn -= f.inner.z;
 t = turn - floor(turn);
 }
 if ((hb & REPEATING) != 0u) {

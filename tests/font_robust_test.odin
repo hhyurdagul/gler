@@ -422,6 +422,7 @@ with_cmap_length :: proc(font: []byte, size: int) -> []byte {
 // fonts under `root`, and checks which characters the system supplies.
 @(test)
 system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
+	if !only_known_system_fonts("system_fonts_are_found_and_damaged_ones_skipped") do return
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-sysfont-%d", os.get_pid())
 	defer os.remove_all(root)

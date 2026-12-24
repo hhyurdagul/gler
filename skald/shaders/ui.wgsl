@@ -1261,11 +1261,14 @@ fn fs_paint(f: Out) -> @location(0) vec4f {
 		} else if (kind == KIND_RADIAL) {
 			t = length(d * f.inner.zw);
 		} else {
-			// At the center there is no angle: the start's (raster.gradient_t).
-			var turn = -f.inner.z;
-			if (d.x != 0.0 || d.y != 0.0) {
-				turn = atan2(d.x, -d.y) / (2.0 * 3.14159265) - f.inner.z;
+			// Straight across, atan2 is not asked: Metal's is wrong for a
+			// second argument of -0. At the center there is no angle: the
+			// start's (raster.gradient_t).
+			var turn = sign(d.x) * 0.25;
+			if (d.y != 0.0) {
+				turn = atan2(d.x, -d.y) / (2.0 * 3.14159265);
 			}
+			turn -= f.inner.z;
 			t = turn - floor(turn);
 		}
 		if ((hb & REPEATING) != 0u) {

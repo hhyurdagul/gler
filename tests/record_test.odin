@@ -372,6 +372,7 @@ every_node_key_resolves_to_its_node :: proc(t: ^testing.T) {
 // typing follows later.
 @(test)
 altgr_typing_is_text_not_a_shortcut :: proc(t: ^testing.T) {
+	if ODIN_OS == .Darwin do return // Option types there, alone: Ctrl+Option is a shortcut (may_be_altgr)
 	path := tmp_path("skald-record-altgr-%d.txt", os.get_pid())
 	defer os.remove(path)
 
@@ -507,13 +508,13 @@ recording_writes_meaning_and_replays_it :: proc(t: ^testing.T) {
 	// A copy from the name, pasted into the other input; then a paste of
 	// text another program copied.
 	click_at(ui, "name")
-	sk.key_down(ui, .A, {.Ctrl})
-	sk.key_down(ui, .C, {.Ctrl})
+	sk.key_down(ui, .A, {sk.PRIMARY_MOD})
+	sk.key_down(ui, .C, {sk.PRIMARY_MOD})
 	click_at(ui, "other")
-	sk.key_down(ui, .V, {.Ctrl})
+	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
 	delete(ui.clipboard)
 	ui.clipboard = strings.clone("from elsewhere")
-	sk.key_down(ui, .V, {.Ctrl})
+	sk.key_down(ui, .V, {sk.PRIMARY_MOD})
 	// Files dropped on a box.
 	d := sk.rect(ui, sk.find(ui, "drop"))
 	sk.pointer_drop(ui, {d.x + 20, d.y + 10}, {{name = dropped, size = 4}})
@@ -533,6 +534,7 @@ recording_writes_meaning_and_replays_it :: proc(t: ^testing.T) {
 
 	data, err := os.read_entire_file(path, context.temp_allocator)
 	testing.expect_value(t, err, nil)
+	mod := "super" when ODIN_OS == .Darwin else "ctrl"
 	want := fmt.tprintf(`# Recorded by skald; replay with: APP run FILE
 size 300 600
 fill "#name" "Ana"
@@ -541,13 +543,13 @@ choose "#color" "Blue"
 choose "#pages" "Two"
 slide "#vol" %v
 click "#name"
-key ctrl+a ctrl+c
+key %s+a %s+c
 click "#other"
-key ctrl+v
+key %s+v
 clipboard set "from elsewhere"
-key ctrl+v
+key %s+v
 drop "#drop" %q
-`, value, dropped)
+`, value, mod, mod, mod, mod, dropped)
 	testing.expect_value(t, string(data), want)
 
 	replay := meant_ui(string(data), "replay.txt")
