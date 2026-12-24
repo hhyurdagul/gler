@@ -208,6 +208,7 @@ Input_State :: struct {
 Edit_State :: struct {
 	focused:        Node,      // node with keyboard focus, {} = none
 	preedit:        string,    // IME composition shown in the focused input, not yet in its value
+	preedit_laid:   struct {field: Node, caret: i32}, // where it was when its field was last laid out
 	preedit_cursor: i32,       // byte offset of the IME cursor in `preedit`
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
 	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
@@ -593,6 +594,13 @@ update_stages :: proc(ui: ^UI) {
 		restyled = false
 	}
 	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
+	if ui.preedit != "" {
+		// Its lines hold the composition at the caret, which may have moved.
+		if f := live(ui, ui.focused); f != 0 && (ui.preedit_laid != {handle(ui, f), ui.nodes[f].caret}) {
+			ui.preedit_laid = {handle(ui, f), ui.nodes[f].caret}
+			mark_layout(ui, f)
+		}
+	}
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
 		t = time.tick_now()

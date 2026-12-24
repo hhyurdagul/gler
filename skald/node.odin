@@ -318,6 +318,7 @@ clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 		if !skald_built(ui, c) do drop_subtree(ui, c)
 		c = next
 	}
+	spans_changed(ui, i)
 	restyle_children(ui, i)
 	ui.dirty += {.Paint}
 }
@@ -362,6 +363,7 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	link_child(ui, p, i, nth_child(ui, p, index) if index >= 0 else 0)
 	mark_layout(ui, p)
 	mark_layout_subtree(ui, i) // what it inherits and is laid out in changed
+	spans_changed(ui, old)
 	mark_restyle(ui, i)
 	restyle_children(ui, old)
 	if p != old do restyle_children(ui, p)
@@ -451,11 +453,25 @@ skald_built :: proc(ui: ^UI, i: u32) -> bool {
 	return ui.nodes[i].flags & {.List_Row, .Popup, .Generated} != {} || i == live(ui, ui.titlebar)
 }
 
+// The app changed the spans of paragraph `p`, or a style showed or hid one:
+// an editable one's caret and selection, offsets in its spans' text, stay
+// within it.
+@(private)
+spans_changed :: proc(ui: ^UI, p: u32) {
+	if p == 0 || !is_rich(ui, p) do return
+	n := &ui.nodes[p]
+	if n.caret == 0 && n.anchor == 0 do return
+	text := content_text(ui, p)
+	n.caret = i32(rune_start(text, min(int(n.caret), len(text))))
+	n.anchor = i32(rune_start(text, min(int(n.anchor), len(text))))
+}
+
 // Detaches node `i` and frees its subtree, restyling what its going changes.
 @(private)
 remove_node :: proc(ui: ^UI, i: u32) {
 	parent := ui.nodes[i].parent
 	drop_subtree(ui, i)
+	spans_changed(ui, parent)
 	// Its going may change what its siblings match (:first-child, `+` ...).
 	restyle_children(ui, parent)
 	ui.dirty += {.Paint}
@@ -632,6 +648,7 @@ set_node_text :: proc(ui: ^UI, i: u32, text: string) {
 	delete(ui.nodes[i].text, ui.allocator)
 	ui.nodes[i].text = next
 	mark_layout(ui, i)
+	if is_span(ui.nodes[i].kind) do spans_changed(ui, ui.nodes[i].parent)
 	ui.dirty += {.Paint}
 	if was_empty != (next == "") && .Children in ui.selector_reach do restyle_state(ui, i, {.Empty})
 	if ui.nodes[i].kind == .Image do ui.nodes[i].image = lookup_image(ui, next) // the text is its source

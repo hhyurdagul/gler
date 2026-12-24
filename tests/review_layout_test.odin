@@ -475,3 +475,34 @@ undisplayed_root_hides_open_overlays :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, sk.find(ui, "in")), want)
 }
+
+// The caret and selection of an editable paragraph stay within its text when
+// the app changes its spans.
+@(test)
+editable_paragraph_keeps_its_caret_inside :: proc(t: ^testing.T) {
+	Change :: enum {Remove, Text, Hide, Clear, Move}
+	for change in Change {
+		ui := new_ui(".gone { display: none }", {300, 300})
+		defer sk.destroy(ui)
+		last: sk.Node
+		other := sk.mount(ui, sk.para())
+		p := sk.mount(ui, sk.para(editable = true, children = {sk.span("one "), sk.span("two three", ref = &last)}))
+		sk.update(ui)
+		sk.focus(ui, p)
+		sk.set_selection(ui, p, 6, 13)
+		switch change {
+		case .Remove: sk.remove(ui, last)
+		case .Text:   sk.set_text(ui, last, "é")
+		case .Hide:   sk.set_class(ui, last, "gone", true)
+		case .Clear:  sk.clear_children(ui, p)
+		case .Move:   sk.move_node(ui, last, other)
+		}
+		sk.update(ui)
+		caret, anchor := sk.selection(ui, p)
+		n := len(sk.rich_text(ui, p))
+		testing.expectf(t, caret <= n && anchor <= n, "%v: selection %d-%d of %d bytes", change, anchor, caret, n)
+		_ = sk.snapshot_text(ui, context.temp_allocator)
+		testing.expect(t, sk.text_input(ui, "x"))
+		sk.update(ui)
+	}
+}
