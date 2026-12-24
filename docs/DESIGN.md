@@ -1237,7 +1237,11 @@ been run.
   accepted wherever a selector is.
 - **Replies wait for the app**: an input command records a snapshot, injects
   the input and returns from `wait` with the events; the reply (with the diff)
-  goes out at the start of the next `wait`, after the app reacted.
+  goes out at the start of the next `wait`, after the app reacted. What a
+  reply says is for a reader who pays per word (`diff_compact`): nodes are
+  matched by handle, then by key under a parent that stayed, and what went,
+  came or moved with its surroundings is summed up. When that left something
+  out, every change is kept for the `diff` command.
 
 An app hands its state and a handler to `sk.loop`, which calls the handler
 with each round's events and destroys the UI when the app ends. It runs on
