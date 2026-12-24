@@ -327,12 +327,12 @@ PROP_INFO := [Prop]Prop_Info {
 	.Row_Gap        = {name = "row-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Column_Gap     = {name = "column-gap", effect = .Layout, flags = {.Animated}, parse = .Length, allows = {.Percent}},
 	.Align_Items = {name = "align-items", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Start)}, {"start", u8(Align.Start)},
-		{"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)}, {"baseline", u8(Align.Baseline)},
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"flex-start", u8(Align.Flex_Start)}, {"start", u8(Align.Start)},
+		{"center", u8(Align.Center)}, {"flex-end", u8(Align.Flex_End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)}, {"baseline", u8(Align.Baseline)},
 	}},
 	.Align_Self = {name = "align-self", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Start)},
-		{"start", u8(Align.Start)}, {"center", u8(Align.Center)}, {"flex-end", u8(Align.End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
+		{"normal", u8(Align.Stretch)}, {"self-start", u8(Align.Start)}, {"self-end", u8(Align.End)}, {"auto", u8(Align.Auto)}, {"flex-start", u8(Align.Flex_Start)},
+		{"start", u8(Align.Start)}, {"center", u8(Align.Center)}, {"flex-end", u8(Align.Flex_End)}, {"end", u8(Align.End)}, {"stretch", u8(Align.Stretch)},
 		{"baseline", u8(Align.Baseline)},
 	}},
 	.Justify_Content = {name = "justify-content", effect = .Layout, parse = .Keyword, options = {
@@ -417,8 +417,8 @@ PROP_INFO := [Prop]Prop_Info {
 		{"nowrap", u8(Flex_Wrap.No_Wrap)}, {"wrap", u8(Flex_Wrap.Wrap)}, {"wrap-reverse", u8(Flex_Wrap.Wrap_Reverse)},
 	}},
 	.Align_Content = {name = "align-content", effect = .Layout, parse = .Keyword, options = {
-		{"normal", u8(Align_Content.Stretch)}, {"stretch", u8(Align_Content.Stretch)}, {"flex-start", u8(Align_Content.Start)}, {"start", u8(Align_Content.Start)},
-		{"center", u8(Align_Content.Center)}, {"flex-end", u8(Align_Content.End)}, {"end", u8(Align_Content.End)},
+		{"normal", u8(Align_Content.Stretch)}, {"stretch", u8(Align_Content.Stretch)}, {"flex-start", u8(Align_Content.Flex_Start)}, {"start", u8(Align_Content.Start)},
+		{"center", u8(Align_Content.Center)}, {"flex-end", u8(Align_Content.Flex_End)}, {"end", u8(Align_Content.End)},
 		{"space-between", u8(Align_Content.Space_Between)}, {"space-around", u8(Align_Content.Space_Around)}, {"space-evenly", u8(Align_Content.Space_Evenly)},
 	}},
 	.Font_Style            = {name = "font-style", effect = .Layout, flags = {.Inherited}},

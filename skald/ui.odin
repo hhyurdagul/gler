@@ -174,6 +174,7 @@ UI :: struct {
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
+	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
@@ -211,6 +212,7 @@ Input_State :: struct {
 Edit_State :: struct {
 	focused:        Node,      // node with keyboard focus, {} = none
 	preedit:        string,    // IME composition shown in the focused input, not yet in its value
+	preedit_laid:   struct {field: Node, caret: i32}, // where it was when its field was last laid out
 	preedit_cursor: i32,       // byte offset of the IME cursor in `preedit`
 	composing:      bool,      // a composition began (begin_composition) and has not been committed
 	compose_field:  Node,      // ...in this field; none once focus moved (its commit types nothing)
@@ -596,9 +598,13 @@ update_stages :: proc(ui: ^UI) {
 	} else {
 		restyled = false
 	}
-	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} {
-		generate_content(ui)
-		rich_caret_sync(ui)
+	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
+	if ui.preedit != "" {
+		// Its lines hold the composition at the caret, which may have moved.
+		if f := live(ui, ui.focused); f != 0 && (ui.preedit_laid != {handle(ui, f), ui.nodes[f].caret}) {
+			ui.preedit_laid = {handle(ui, f), ui.nodes[f].caret}
+			mark_layout(ui, f)
+		}
 	}
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
@@ -613,23 +619,15 @@ update_stages :: proc(ui: ^UI) {
 			rescroll(ui)
 			stage = .Scroll
 		}
-		// Virtual lists build the rows that scrolled into view: style and
-		// lay them out too (again if that moved the view, a few times at most).
-		for _ in 0 ..< 4 {
-			if !realize_lists(ui) do break
-			restyle_nodes(ui)
-			generate_content(ui)
-			relayout(ui)
-			stage = .Layout
-		}
+		if build_rows(ui) do stage = .Layout
 		// @container rules read the sizes layout gave: what reads them
 		// otherwise now is styled and laid out again (container.odin).
 		for _ in 0 ..< CONTAINER_ROUNDS {
 			if !container_sync(ui) do break
 			restyle_nodes(ui)
 			generate_content(ui)
-			rich_caret_sync(ui)
 			relayout(ui)
+			build_rows(ui) // a list may show more now
 			stage = .Layout
 		}
 		perf_add(&ui.perf, stage, t)
@@ -643,6 +641,21 @@ update_stages :: proc(ui: ^UI) {
 	// field's caret can have moved.
 	scroll_inputs(ui, all = laid_out)
 	ui.dirty = {}
+}
+
+// Virtual lists build the rows that came into view: styles and lays them out
+// too (again if that moved the view, a few times at most). Returns whether
+// any did.
+@(private)
+build_rows :: proc(ui: ^UI) -> (built: bool) {
+	for _ in 0 ..< 4 {
+		if !realize_lists(ui) do break
+		restyle_nodes(ui)
+		generate_content(ui)
+		relayout(ui)
+		built = true
+	}
+	return
 }
 
 // The largest logical window size a side: past any display, and as large a

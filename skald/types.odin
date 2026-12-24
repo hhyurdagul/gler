@@ -206,6 +206,10 @@ Align :: enum u8 {
 	End,
 	Stretch,
 	Baseline, // first baseline (baseline.odin); start alignment along an inline axis
+	// flex-start and flex-end: the cross start and end, which wrap-reverse
+	// swaps (start and end are the writing mode's); a grid's start and end.
+	Flex_Start,
+	Flex_End,
 }
 
 Justify :: enum u8 {
@@ -701,6 +705,8 @@ Align_Content :: enum u8 {
 	Space_Between,
 	Space_Around,
 	Space_Evenly,
+	Flex_Start, // as Align's
+	Flex_End,
 }
 
 // What a line that runs past a clipping box's content shows at its end

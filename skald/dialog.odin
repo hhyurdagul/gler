@@ -44,6 +44,7 @@ open_dialog :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	set_flag(ui, i, .Open, true)
 	ui.dirty += {.Layout, .Paint}
 	update(ui)
+	if !valid(ui, node) do return // the update removed it (a refreshed list's row)
 	focus_first_in(ui, i)
 	refresh_hover(ui) // the backdrop is under the pointer now (when it is over the window)
 }
@@ -84,8 +85,9 @@ close_modal :: proc(ui: ^UI, i: u32) {
 	}
 	set_flag(ui, i, .Open, false)
 	ui.dirty += {.Layout, .Paint}
+	node := handle(ui, i) // the update can remove it (a refreshed list's row), and its focus with it
 	update(ui)
-	if f := live(ui, ui.focused); f != 0 && is_ancestor_or_self(ui, i, f) do blur(ui)
+	if f := live(ui, ui.focused); f != 0 && valid(ui, node) && is_ancestor_or_self(ui, i, f) do blur(ui)
 	if top && valid(ui, back) && focusable(ui, back.index) do set_focus(ui, back.index, visible)
 	refresh_hover(ui)
 }
@@ -144,8 +146,9 @@ first_focusable :: proc(ui: ^UI, i: u32) -> u32 {
 dismiss_top_modal :: proc(ui: ^UI) -> bool {
 	m := top_modal(ui)
 	if m == 0 do return false
+	node := handle(ui, m)
 	close_modal(ui, m)
-	append(&ui.events, Event{kind = .Close, node = handle(ui, m)})
+	if valid(ui, node) do append(&ui.events, Event{kind = .Close, node = node})
 	return true
 }
 
@@ -168,7 +171,7 @@ backdrop_press :: proc(ui: ^UI, hit: u32, pos: [2]f32) -> bool {
 @(private)
 place_dialog :: proc(ui: ^UI, i: u32, axis: int) {
 	avail := layout_window(ui)[axis]
-	size := ui.nodes[i].fit[axis]
+	size, _ := measured_sizes(ui, i, axis)
 	b := lay_box(ui, i)
 	if v, ok := definite_size(b, axis, avail); ok do size = v
 	size = max(min(clamp_size(b, axis, avail, size), avail), edge_along(b, axis))

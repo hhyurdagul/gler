@@ -96,7 +96,6 @@ set_focus :: proc(ui: ^UI, i: u32, visible: bool) {
 	if i != 0 && is_editor(ui, i) do history_make(ui, i)
 	ui.caret_goal = -1 // the remembered column belonged to the old field
 	ui.focused = handle(ui, i)
-	rich_caret_sync(ui) // it may have lost spans since it had focus
 	if i != 0 {
 		ui.nodes[i].flags += {.Focus}
 		if visible || is_editor(ui, i) do ui.nodes[i].flags += {.Focus_Visible}

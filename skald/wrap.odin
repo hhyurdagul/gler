@@ -277,6 +277,7 @@ field_text :: proc(ui: ^UI, i: u32) -> string {
 @(private)
 node_lines :: proc(ui: ^UI, i: u32) -> []Line {
 	first := int(ui.nodes[i].line_first)
+	if ui.nodes[i].line_count == 0 do return nil // not displayed: `line_first` is of a store since replaced
 	return ui.lines[first:first + int(ui.nodes[i].line_count)]
 }
 

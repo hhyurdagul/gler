@@ -7,7 +7,7 @@ import "core:fmt"
 // (a menu button, a field), on one of its sides, or `open_popover_at` at a
 // window point (a context menu: where the right click was). Open, it
 // matches `:open`, which the UA sheet makes a fixed layer. Layout places it
-// once everything else is arranged (place_popovers), so its anchor's box is
+// once everything else is arranged (place_overlays), so its anchor's box is
 // final whatever their order in the tree: on the side asked for, on the
 // other side when it does not fit there and that side has more room (then
 // as long as that room: the UA sheet scrolls its content), aligned with the
@@ -81,7 +81,8 @@ open_popover :: proc(ui: ^UI, node: Node, anchor: Node, side := Popover_Side.Bel
 open_popover_at :: proc(ui: ^UI, node: Node, pos: [2]f32, take_focus := true, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(is_popover(ui.nodes[i].kind), "skald: open_popover_at needs a popover or menu node", loc)
-	show_popover(ui, i, {}, Rect{pos.x, pos.y, 0, 0}, .Below, take_focus)
+	at := [2]f32{clamp(pos.x, 0, ui.size.x), clamp(pos.y, 0, ui.size.y)}
+	show_popover(ui, i, {}, Rect{at.x, at.y, 0, 0}, .Below, take_focus)
 }
 
 // Closes popover or menu `node` and those opened from it (no Close event:
@@ -142,7 +143,9 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	if is_submenu(ui, i) do restyle_state(ui, ui.nodes[i].parent, {.Open}) // its item matches :open
 	ui.dirty += {.Layout, .Paint}
 	if !take_focus do return
+	node := handle(ui, i)
 	update(ui) // laid out: what can take focus is known
+	if !valid(ui, node) do return // the update removed it (a refreshed list's row)
 	if ui.nodes[i].kind == .Menu {
 		set_focus(ui, i, true)
 	} else if f := first_focusable(ui, i); f != 0 {
@@ -286,8 +289,9 @@ menu_items :: proc(ui: ^UI, m: u32, all := false) -> [dynamic]u32 {
 open_submenu :: proc(ui: ^UI, item: u32, keyboard: bool) {
 	sub := submenu_of(ui, item)
 	if sub == 0 || .Disabled in ui.nodes[item].flags do return
+	menu := handle(ui, sub)
 	show_popover(ui, sub, handle(ui, item), {}, .End, keyboard)
-	if !keyboard do return
+	if !keyboard || !valid(ui, menu) do return
 	if items := menu_items(ui, sub); len(items) > 0 do set_focus(ui, items[0], true)
 }
 
@@ -394,33 +398,54 @@ menu_item_named :: proc(ui: ^UI, m: u32, text: string) -> (u32, string) {
 	return 0, fmt.tprintf("%s has no item %q (items: %q)", node_key(ui, m), text, names)
 }
 
-// Places the open popovers along `axis` once everything else is arranged
-// along it (layout_passes), from the bottom of the stack: a submenu's item
-// has its place with its menu. The anchor's rect is unscrolled here, as
-// arrange leaves boxes: the popover goes where scrolling puts the anchor.
+// Places the open popovers, then the tooltip, once everything else is
+// arranged (layout_passes): along both axes one after the other, from the
+// bottom of the stack, since the anchor may be in the one before (a
+// submenu's item) or a span, which only its paragraph's lines place.
 @(private)
-place_popovers :: proc(ui: ^UI, axis: int) {
+place_overlays :: proc(ui: ^UI) {
 	for p in ui.popovers {
-		i := live(ui, p.node)
-		if !placed_popover(ui, i) || !displayed(ui, i) do continue
-		_, was := axis_span(ui.nodes[i].rect, axis)
-		pos, size := popover_span(ui, p, axis, popover_anchor(ui, p, true))
-		set_span(&ui.nodes[i].rect, axis, pos + scroll_shift(ui, i)[axis], size)
-		if axis == 0 && size != was && !ui.lay_all do lay_add(ui, i, {.Width})
-		arrange(ui, i, axis)
+		if i := live(ui, p.node); placed_popover(ui, i) && displayed(ui, i) do place_overlay(ui, i, p)
 	}
-	// The tooltip (placed with the window's children) may be a menu item's.
-	if t := live(ui, ui.tooltip); t != 0 && live(ui, ui.tip_owner) != 0 && ui.nodes[t].style.display != .None && out_of_flow(&ui.nodes[t].style) {
-		place_tooltip(ui, t, axis)
-		arrange(ui, t, axis)
-	}
+	if t := live(ui, ui.tooltip); t != 0 && placed_last(ui, t) && displayed(ui, t) do place_overlay(ui, t, {})
 }
 
-// Node `c` is an open popover that place_popovers places (not one an app
-// sheet put back in the flow): its parent's arrange skips it.
+// Places open popover `p`, node `i`, or the tooltip, and lays out what is in
+// it. The anchor's rect is unscrolled here, as arrange leaves boxes: the
+// overlay goes where scrolling puts the anchor.
+@(private)
+place_overlay :: proc(ui: ^UI, i: u32, p: Open_Popover) {
+	was := ui.lay_overlay
+	ui.lay_overlay = i
+	for axis in 0 ..< 2 {
+		_, old := axis_span(ui.nodes[i].rect, axis)
+		if axis == 1 && !is_vertical(ui.nodes[i].style.writing_mode) do measure(ui, i, 1)
+		if ui.nodes[i].kind == .Tooltip {
+			place_tooltip(ui, i, axis)
+		} else {
+			pos, size := popover_span(ui, p, axis, popover_anchor(ui, p, true))
+			set_span(&ui.nodes[i].rect, axis, pos + scroll_shift(ui, i)[axis], size)
+		}
+		_, size := axis_span(ui.nodes[i].rect, axis)
+		if axis == 0 && !ui.lay_all && (size != old || has_pct_edges(&ui.nodes[i].style)) do lay_add(ui, i, {.Width})
+		arrange(ui, i, axis)
+	}
+	ui.lay_overlay = was
+	place_paras(ui)
+}
+
+// Node `c` is an open popover that place_overlays places (not one an app
+// sheet put back in the flow).
 @(private)
 placed_popover :: #force_inline proc(ui: ^UI, c: u32) -> bool {
 	return .Open in ui.nodes[c].flags && is_popover(ui.nodes[c].kind) && out_of_flow(&ui.nodes[c].style)
+}
+
+// Node `c` is placed once everything else is (place_overlays): its parent's
+// arrange skips it.
+@(private)
+placed_last :: #force_inline proc(ui: ^UI, c: u32) -> bool {
+	return placed_popover(ui, c) || (ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) && !is_vertical(ui.nodes[c].style.writing_mode))
 }
 
 // No `display: none` on node `i` or above it.
@@ -455,7 +480,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 	i := live(ui, p.node)
 	s := &ui.nodes[i].style
 	win := layout_window(ui)
-	size = ui.nodes[i].fit[axis]
+	size, _ = measured_sizes(ui, i, axis)
 	b := lay_box(ui, i)
 	if v, ok := definite_size(b, axis, win[axis]); ok do size = v
 	size = max(min(clamp_size(b, axis, win[axis], size), win[axis]), edge_along(b, axis))

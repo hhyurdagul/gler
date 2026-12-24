@@ -277,10 +277,10 @@ grid_min_width_zero_shrinks_a_clipped_item_in_an_auto_track :: proc(t: ^testing.
 	expect_rect(t, zero, "c1", {0, 0, 100, 10})
 	expect_rect(t, zero, "g", {0, 0, 100, 10})
 
-	// With the automatic minimum, the content's width is the track's minimum.
+	// A clipped item's automatic minimum is 0 too (Chromium).
 	auto := build("")
 	defer sk.destroy(auto)
-	expect_rect(t, auto, "c1", {0, 0, 200, 10})
+	expect_rect(t, auto, "c1", {0, 0, 100, 10})
 
 	// A bigger explicit minimum is the track's minimum; a smaller one lowers it.
 	wide := build("min-width: 150px")

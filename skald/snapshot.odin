@@ -84,7 +84,7 @@ snap_node :: proc(ui: ^UI, i: u32, key: string, depth: int, parent_hidden: bool,
 		} else {
 			child_key = fmt.aprintf("%s/%s[%d]", key, KIND_NAMES[kind], counts[kind], allocator = allocator)
 		}
-		counts[kind] += 1
+		if counts_in_key(ui, c, kind) do counts[kind] += 1
 		snap_node(ui, c, child_key, depth + 1, is_hidden, out, allocator)
 	}
 }

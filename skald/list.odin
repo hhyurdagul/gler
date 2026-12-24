@@ -54,6 +54,7 @@ List_State :: struct {
 	first:      int, // rows [first, last) have nodes
 	last:       int,
 	stale:      bool, // every row must be rebuilt (refresh_list)
+	kept:       int,  // rows from this one on went since the rows were built (the count was lower for a moment): theirs are not reused
 	action:     Action, // clickable(list, msg): every row reports it, with its index as data
 	options:    List_Options,
 	span:       int,  // .Recycle: how many rows are held (the most the view needed lately), so rows that leave match the ones that enter
@@ -84,6 +85,8 @@ set_list_count :: proc(ui: ^UI, node: Node, count: int, loc := #caller_location)
 	st := list_state(ui, i, loc)
 	if st.count == max(count, 0) do return
 	st.count = max(count, 0)
+	st.kept = min(st.kept, st.count)
+	if st.goto_row > st.count do st.goto_row = 0
 	list_sync(ui, st)
 	mark_layout(ui, i)
 	ui.dirty += {.Paint}
@@ -371,14 +374,21 @@ list_blurred :: proc(ui: ^UI, old: u32) {
 @(private)
 realize_lists :: proc(ui: ^UI) -> bool {
 	changed := false
-	for li, &st in ui.lists {
+	if len(ui.lists) == 0 do return false
+	// In node order, so the Fill events come in the same order in every run.
+	ids := make([dynamic]u32, 0, len(ui.lists), context.temp_allocator)
+	for li in ui.lists do append(&ids, li)
+	sort_by(ids[:], proc(a, b: u32) -> bool {return a < b})
+	for li in ids {
+		st, there := &ui.lists[li]
+		if !there do continue // it was in a row dropped for a list before it
 		// `visibility: hidden` boxes are laid out and keep their rows, so
 		// showing the list again finds them; only display: none has no layout.
 		undisplayed := false
 		for n := li; n != 0; n = ui.nodes[n].parent do if ui.nodes[n].style.display == .None do undisplayed = true
 		if undisplayed do continue
 		top, length := list_view(ui, li)
-		first, last := rows_range(&st, top, length)
+		first, last := rows_range(st, top, length)
 		if .Recycle in st.options {
 			// As many rows as the view needed at most (not fewer when it
 			// needs one less for a moment): rows that leave then equal the
@@ -391,12 +401,12 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			}
 		}
 		// The focused row stays when it is out of the range.
-		pin := list_focused_row(ui, li)
-		if pin >= first && pin < last || pin >= st.count do pin = -1
-		if first == st.first && last == st.last && !st.stale && pin + 1 == st.pinned do continue
-		changed = true
 		recycle := .Recycle in st.options
 		refill := st.stale && recycle // rows keep their nodes and are filled again
+		pin := list_focused_row(ui, li)
+		if pin >= first && pin < last || pin >= st.kept || (st.stale && !refill) do pin = -1
+		if first == st.first && last == st.last && !st.stale && pin + 1 == st.pinned && st.last <= st.kept do continue
+		changed = true
 
 		have := make(map[int]u32, context.temp_allocator)
 		spare: [dynamic]u32 // rows to take over (.Recycle)
@@ -408,7 +418,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			if .List_Row in ui.nodes[c].flags {
 				switch {
 				case st.stale && !refill: drop_subtree(ui, c)
-				case k == pin || (k >= first && k < last): have[k] = c
+				case k < st.kept && (k == pin || (k >= first && k < last)): have[k] = c
 				case recycle: append(&spare, c)
 				case: drop_subtree(ui, c)
 				}
@@ -420,13 +430,14 @@ realize_lists :: proc(ui: ^UI) -> bool {
 			detach(ui, row)
 			append_child(ui, li, row)
 		}
+		if pin >= 0 && refill do append(&ui.events, Event{kind = .Fill, node = handle(ui, have[pin]), index = pin})
 		if pin >= 0 && pin < first do place(ui, li, have[pin])
 		for k in first ..< last {
 			row, ok := have[k]
 			if !ok {
 				if len(spare) > 0 {
 					row = pop(&spare)
-					recycle_row(ui, &st, row, k)
+					recycle_row(ui, st, row, k)
 				} else {
 					row = build(ui, li, Desc{kind = .Row, class = "list-row"})
 					if st.action.type != nil {
@@ -444,7 +455,7 @@ realize_lists :: proc(ui: ^UI) -> bool {
 		}
 		if pin >= last do place(ui, li, have[pin])
 		for row in spare do drop_subtree(ui, row)
-		st.first, st.last, st.stale, st.pinned = first, last, false, pin + 1
+		st.first, st.last, st.stale, st.pinned, st.kept = first, last, false, pin + 1, st.count
 		mark_layout(ui, li) // its rows moved: they sit from the first one built
 		restyle_children(ui, li) // :first-child and :last-child moved
 	}
@@ -491,11 +502,9 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 	scroll := f64(ui.nodes[i].scroll[saxis])
 	// The first row in view is the anchor: its place in the view stays as the
 	// rows above it change height. (A row asked for by scroll_to_row stays at
-	// the edge it was put at, until the rows around it are measured.)
-	if st.goto_row != 0 {
-		expect := min(st.goto_at, f64(ui.nodes[i].scroll_max[saxis]))
-		if abs(scroll - st.goto_at) > 0.5 && abs(scroll - expect) > 0.5 do st.goto_row = 0 // the user moved it
-	}
+	// the edge it was put at, until the rows around it are measured:
+	// list_seek, once the view's height is known.)
+	seeking := list_seeking(ui, i, st)
 	anchor := min(row_find(st, scroll), max(st.count - 1, 0))
 	inside := scroll - list_offset(st, anchor)
 	any := false
@@ -507,26 +516,45 @@ list_content_length :: proc(ui: ^UI, i: u32) -> f32 {
 		before, after := margins(lay_box(ui, c), 1)
 		any |= list_set_measured(st, k, ui.nodes[c].fit[1] + before + after)
 	}
-	if any || st.goto_row != 0 {
-		want := list_offset(st, anchor) + inside
-		if st.goto_row != 0 {
-			want = f64(list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge))
-			st.goto_at = want
-			// Settled once the rows around it are built and measured.
-			done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last
-			for k in st.first ..< st.last do done &&= st.measured[k] >= 0
-			if done do st.goto_row = 0
-		}
-		if d := want - scroll; abs(d) > 0.001 {
-			ui.nodes[i].scroll[saxis] = f32(want)
-			for &m in ui.smooth do if m.node.index == i {
-				m.from[saxis] += f32(d)
-				m.to[saxis] += f32(d)
-			}
-			ui.dirty += {.Scroll}
+	if want := list_offset(st, anchor) + inside; any && !seeking && abs(want - scroll) > 0.001 {
+		ui.nodes[i].scroll[saxis] = f32(want)
+		for &m in ui.smooth do if m.node.index == i {
+			m.from[saxis] += f32(want - scroll)
+			m.to[saxis] += f32(want - scroll)
 		}
 	}
 	return f32(list_offset(st, st.count))
+}
+
+// Whether list `i` still keeps the row scroll_to_row asked for at its edge:
+// not once the user moved it.
+@(private)
+list_seeking :: proc(ui: ^UI, i: u32, st: ^List_State) -> bool {
+	if st.goto_row == 0 do return false
+	axis := list_axis(ui, i)
+	scroll := f64(ui.nodes[i].scroll[axis])
+	expect := min(st.goto_at, f64(ui.nodes[i].scroll_max[axis]))
+	if abs(scroll - st.goto_at) > 0.5 && abs(scroll - expect) > 0.5 do st.goto_row = 0
+	return st.goto_row != 0
+}
+
+// The scroll pass puts list `i`, laid out, where the row scroll_to_row asked
+// for is at its edge of the view, until the rows around it are measured.
+@(private)
+list_seek :: proc(ui: ^UI, i: u32) {
+	st := &ui.lists[i]
+	if len(st.measured) != st.count do return // not laid out since its count or options changed (it does not show)
+	if !list_seeking(ui, i, st) do return
+	want := list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge)
+	st.goto_at = f64(want)
+	ui.nodes[i].scroll[list_axis(ui, i)] = want
+	// Settled once the rows the view shows from there are built and measured.
+	first, last := rows_range(st, list_view(ui, i))
+	done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last && first >= st.first && last <= st.last
+	for k in st.first ..< min(st.last, st.count) do done &&= st.measured[k] >= 0
+	// (A recycled row the app has yet to fill measured as its old content.)
+	for ev in ui.events do done &&= ev.kind != .Fill || ui.nodes[ev.node.index].parent != i
+	if done do st.goto_row = 0
 }
 
 // The main axis of a list: each row `row_height` tall (a variable list's:

@@ -219,7 +219,7 @@ cut_off_covers_labelled_controls_and_spares_scrolling_text :: proc(t: ^testing.T
 	ui := new_ui(`
 #cb, #tg { width: 60px }
 #dd { width: 70px }
-#rg { width: 60px }
+#rg { width: 60px; white-space: pre }
 #scroll { width: 60px; height: 20px; overflow: auto; white-space: nowrap }
 #fits { width: 300px }
 `)

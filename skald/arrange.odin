@@ -4,6 +4,7 @@ package skald
 Flex_Item :: struct {
 	node:       u32,
 	base:       f32,
+	inner:      f32, // its content box's part of `base`: what flex-shrink weighs by
 	hyp:        f32,
 	size:       f32,
 	lo, hi:     f32,
@@ -58,11 +59,13 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
-			if !has_pct_edges(cs) do continue
+			if !has_pct_edges(cs) || cs.display == .None do continue
 			// An absolute or fixed box's percentages are of its containing
-			// block's padding box, not of its parent.
+			// block's padding box, not of its parent; a grid item's of its
+			// area (arrange_grid).
 			cb := avail
 			if out_of_flow(cs) do cb = containing_block_width(ui, c)
+			else if is_grid(ui, i) do continue
 			resolve_pct_edges(ui, c, cb)
 		}
 	}
@@ -75,7 +78,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 		}
 	} else if is_grid(ui, i) {
 		arrange_grid(ui, i, axis, origin, avail)
-		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
+		if mirrors(ui, i, axis) do mirror_children(ui, i, origin, avail)
 	} else if is_container(ui.nodes[i].kind) {
 		if axis == main_axis(s) {
 			arrange_main(ui, i, axis, origin, avail)
@@ -83,7 +86,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			arrange_cross(ui, i, axis, origin, avail)
 		}
 		// direction: rtl: a row runs from the right, a column's items start there.
-		if axis == 0 && s.text_dir == .Rtl do mirror_children(ui, i, origin, avail)
+		if mirrors(ui, i, axis) do mirror_children(ui, i, origin, avail)
 	} else {
 		// A leaf's out-of-flow children (a menu item's closed submenu) that
 		// are not displayed collapse as a container's do: no box, no lines
@@ -100,7 +103,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 				hide_subtree(ui, c, axis, origin)
 			} else if .Popup not_in ui.nodes[c].flags && !out_of_flow(cs) {
 				mb, _ := margins(lay_box(ui, c), axis)
-				set_span(&ui.nodes[c].rect, axis, origin + mb, ui.nodes[c].fit[axis])
+				fit, _ := measured_sizes(ui, c, axis)
+				set_span(&ui.nodes[c].rect, axis, origin + mb, fit)
 			}
 		}
 	}
@@ -111,12 +115,12 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 			place_popup(ui, c, axis)
 			continue
 		}
-		if placed_popover(ui, c) do continue // placed last (layout_passes)
+		if placed_last(ui, c) do continue
+		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // under a vertical root: placed below, in its frame
 		if .Open in ui.nodes[c].flags && out_of_flow(cs) {
 			place_dialog(ui, c, axis)
 			continue
 		}
-		if ui.nodes[c].kind == .Tooltip && out_of_flow(cs) do continue // placed below, once its owner is arranged
 		#partial switch cs.position {
 		case .Absolute, .Fixed: place_positioned(ui, c, axis, origin)
 		case .Relative:         offset_relative(ui, c, axis, avail)
@@ -124,11 +128,8 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	}
 	if ui.lay_all {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			if ui.nodes[c].style.display == .None do continue
-			// The tooltip is the window's last child: its owner's box is set
-			// by now, and a tooltip goes where the owner is.
+			if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
 			if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
-			if placed_popover(ui, c) do continue
 			arrange(ui, c, axis)
 		}
 		return
@@ -138,7 +139,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		was := ui.lay_spans[k]
 		k += 1
-		if ui.nodes[c].style.display == .None || placed_popover(ui, c) do continue
+		if ui.nodes[c].style.display == .None || placed_last(ui, c) do continue
 		if ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) do place_tooltip(ui, c, axis)
 		p, z := axis_span(ui.nodes[c].rect, axis)
 		moved := p != was[0] || z != was[1]
@@ -162,20 +163,22 @@ has_pct_edges :: #force_inline proc(s: ^Style) -> bool {
 	return s.padding_pct != {} || s.margin_pct != {} || (^[8]u32)(&s.edge_calc)^ != {} // (a gap's expression is not an edge)
 }
 
+// Whether container `i`'s in-flow children along `axis` are placed left to
+// right first, then mirrored (`direction: rtl`; a list's rows are not).
+@(private)
+mirrors :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
+	return axis == 0 && ui.nodes[i].style.text_dir == .Rtl && ui.nodes[i].kind != .List
+}
+
 // Mirrors node `i`'s in-flow children horizontally within its content box
-// (`origin`, `avail` px wide): right-to-left placement.
+// (`origin`, `avail` px wide): right-to-left placement. They were placed
+// with their left and right margins swapped (mirrors).
 @(private, optimization_mode = "favor_size")
 mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		n := &ui.nodes[c]
 		if n.style.display == .None || out_of_flow(&n.style) do continue
 		n.rect.x = origin + avail - (n.rect.x - origin) - n.rect.w
-		// The margins stay on their physical sides: mirroring moved the gap
-		// laid out for the left one to the right.
-		cb := lay_box(ui, c)
-		auto_b, auto_a := margin_autos(cb, 0)
-		b, a := margins(cb, 0)
-		if !auto_b && !auto_a do n.rect.x += b - a
 	}
 }
 
@@ -184,6 +187,7 @@ mirror_children :: proc(ui: ^UI, i: u32, origin, avail: f32) {
 arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
 	rev := is_reversed(s)
+	ref := percent_basis(ui, i, axis, avail)
 	items := make([dynamic]Flex_Item, context.temp_allocator)
 	for c in ordered_children(ui, i) {
 		cs := &ui.nodes[c].style
@@ -192,73 +196,94 @@ arrange_main :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 			continue
 		}
 		if out_of_flow(cs) do continue
-		fit := ui.nodes[c].fit[axis]
-		content_fit := flex_minimum(ui, c, axis, ui.nodes[c].content_fit[axis])
-		b := lay_box(ui, c)
-		edges := edge_along(b, axis)
-		it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
-		it.before, it.after = margins(b, axis)
-		it.auto_before, it.auto_after = margin_autos(b, axis)
-		if rev {
-			// From the main start: the margins on the writing mode's end side first.
-			it.before, it.after = it.after, it.before
-			it.auto_before, it.auto_after = it.auto_after, it.auto_before
-		}
-
-		explicit, has_explicit := definite_size(b, axis, avail)
-		basis_k := intrinsic(cs.flex_basis)
-		if basis, ok := box_size(b, cs.flex_basis, axis, avail); ok {
-			it.base = basis
-		} else if has_explicit && basis_k == 0 {
-			it.base = explicit
-		} else if axis == 0 && (basis_k == INTRINSIC_FIT || (basis_k == 0 && intrinsic(size_prop(b, axis)) == INTRINSIC_FIT)) {
-			it.base = fit_content(ui, c, axis, avail - it.before - it.after)
-		} else {
-			it.base = fit // auto, and the other keywords: measured
-		}
-		it.base = max(it.base, edges)
-		max_v, has_max := box_size(b, max_prop(b, axis), axis, avail)
-		if v, ok := box_size(b, min_prop(b, axis), axis, avail); ok {
-			it.lo = v
-		} else if overflow_along(b, axis) != .Visible {
-			it.lo = 0 // a scroll container's automatic minimum (CSS)
-		} else {
-			it.lo = min(content_fit, explicit) if has_explicit else content_fit
-			// A maximum caps the automatic minimum (percentages resolve here,
-			// not at measure time).
-			if has_max do it.lo = min(it.lo, max_v)
-		}
-		it.lo = max(it.lo, edges)
-		it.hi = max(f32)
-		if has_max do it.hi = max(max_v, it.lo)
-		it.hyp = clamp(it.base, it.lo, it.hi)
-		append(&items, it)
+		append(&items, flex_item(ui, c, axis, avail, ref, rev != mirrors(ui, i, axis)))
 	}
 
 	if !wraps(s) {
-		place_main(ui, s, items[:], axis, origin, avail)
+		place_main(ui, s, items[:], axis, origin, avail, ref)
 	} else if axis == 0 {
 		// A row breaks into lines here, by its items' hypothetical widths.
-		for r in break_flex_lines(ui, items[:], main_gap(ui, s, avail), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail)
+		for r in break_flex_lines(ui, items[:], main_gap(ui, s, avail), avail) do place_main(ui, s, items[r[0]:r[1]], axis, origin, avail, ref)
 	} else {
 		// A column's lines were broken at measure time (column_lines).
 		start := 0
 		for k in 1 ..= len(items) {
 			if k == len(items) || ui.nodes[items[k].node].flex_line != ui.nodes[items[start].node].flex_line {
-				place_main(ui, s, items[start:k], axis, origin, avail)
+				place_main(ui, s, items[start:k], axis, origin, avail, ref)
 				start = k
 			}
 		}
 	}
 }
 
+// Item `c` of a flex container along its main `axis`, as measured: its flex
+// base size, minimum and maximum, hypothetical size and margins. `avail`:
+// the container's content size; percentages are of `ref` (-1: unknown).
+// `rev`: the container runs from its physical main end: its items' margins
+// before and after change places.
+@(private)
+flex_item :: proc(ui: ^UI, c: u32, axis: int, avail, ref: f32, rev: bool) -> Flex_Item {
+	cs := &ui.nodes[c].style
+	b := lay_box(ui, c)
+	edges := edge_along(b, axis)
+	it := Flex_Item{node = c, grow = cs.flex_grow, shrink = cs.flex_shrink}
+	it.before, it.after = margins(b, axis)
+	it.auto_before, it.auto_after = margin_autos(b, axis)
+	if rev {
+		it.before, it.after = it.after, it.before
+		it.auto_before, it.auto_after = it.auto_after, it.auto_before
+	}
+
+	loose, least := ui.nodes[c].loose_fit[axis], ui.nodes[c].content_fit[axis]
+	if axis == 0 && has_pct_edges(cs) do loose, least = padded_sizes(ui, c, axis)
+	explicit, has_explicit := definite_size(b, axis, ref)
+	basis_k := intrinsic(cs.flex_basis)
+	if basis, ok := box_size(b, cs.flex_basis, axis, ref); ok {
+		it.base = basis
+	} else if has_explicit && basis_k == 0 && cs.flex_basis.unit == .Auto {
+		it.base = explicit
+	} else if axis == 0 && (basis_k == INTRINSIC_FIT || (basis_k == 0 && intrinsic(size_prop(b, axis)) == INTRINSIC_FIT)) {
+		it.base = min(loose, max(least, avail - it.before - it.after))
+	} else {
+		it.base = loose // auto, the other keywords, a % of an indefinite height: measured
+	}
+	it.base = max(it.base, edges)
+	it.inner = it.base - edges
+	max_v, has_max := box_size(b, max_prop(b, axis), axis, ref)
+	if v, ok := box_size(b, min_prop(b, axis), axis, ref); ok {
+		it.lo = v
+	} else if overflow_along(b, axis) != .Visible {
+		it.lo = 0 // a scroll container's automatic minimum (CSS)
+	} else {
+		it.lo = flex_minimum(ui, c, axis, least)
+		if has_explicit do it.lo = min(it.lo, explicit)
+		// A maximum caps the automatic minimum (percentages resolve here,
+		// not at measure time).
+		if has_max do it.lo = min(it.lo, max_v)
+	}
+	it.lo = max(it.lo, edges)
+	it.hi = max(f32)
+	if has_max do it.hi = max(max_v, it.lo)
+	it.hyp = clamp(it.base, it.lo, it.hi)
+	return it
+}
+
+// What percentage sizes of container `i`'s children along `axis` are of:
+// `avail`, its content box, or -1 (they count as auto) for a height that is
+// not definite, as CSS has it.
+@(private)
+percent_basis :: #force_inline proc(ui: ^UI, i: u32, axis: int, avail: f32) -> f32 {
+	return avail if axis == 0 || .Height_Definite in ui.nodes[i].bits else -1
+}
+
 // One line of flex items along the main axis: flexible lengths, then
 // justify-content, from the main start (a reversed container's is the
-// writing mode's end: the line is laid out forward, then mirrored).
+// writing mode's end: the line is laid out forward, then mirrored). A
+// percentage gap is of `ref` (percent_basis).
 @(private)
-place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail: f32) {
+place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, avail, ref: f32) {
 	n := len(items)
-	gap := main_gap(ui, s, avail)
+	gap := main_gap(ui, s, ref)
 	fixed := gap * f32(max(n - 1, 0))
 	for it in items do fixed += it.before + it.after
 	resolve_flexible(items, avail - fixed)
@@ -279,7 +304,7 @@ place_main :: proc(ui: ^UI, s: ^Style, items: []Flex_Item, axis: int, origin, av
 		left = 0
 	}
 	rev := is_reversed(s)
-	start, between := distribute(justify_distribution(s.justify, rev), left, n, gap)
+	start, between := distribute(justify_distribution(s.justify), left, n, gap, rev)
 
 	pos := origin + start
 	for it in items {
@@ -299,15 +324,16 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		arrange_lines_cross(ui, i, axis, origin, avail)
 		return
 	}
+	ref := percent_basis(ui, i, axis, avail)
 	line, shared := [1]f32{avail}, [1]f32{}
-	line_baselines(ui, i, axis, line[:], shared[:])
+	line_baselines(ui, i, axis, line[:], shared[:], ref)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 		cs := &ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue
 		}
-		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, avail, shared[0])
+		if !out_of_flow(cs) do place_cross(ui, c, s, axis, origin, avail, ref, shared[0])
 	}
 }
 
@@ -315,9 +341,9 @@ arrange_cross :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 // its lines, `sizes` tall, into `shared`: from each line's start, -1 for a
 // line none takes part in (baseline.odin). One line holds all its items;
 // several, each item its flex_line's. One walk over the items, whatever
-// the number of lines.
+// the number of lines. (% heights are of `ref`: percent_basis.)
 @(private)
-line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32) {
+line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32, ref: f32) {
 	for &v in shared do v = -1
 	if !baseline_axis(ui, i, axis) do return
 	s := &ui.nodes[i].style
@@ -325,8 +351,13 @@ line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32) {
 		cs := &ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) do continue
 		k := int(ui.nodes[c].flex_line) if len(sizes) > 1 else 0
-		above, _ := item_baseline(ui, c, cross_size(ui, i, c, sizes[k]))
-		shared[k] = max(shared[k], above)
+		above, below := item_baseline(ui, c, cross_size(ui, c, sizes[k], ref))
+		if s.wrap == .Wrap_Reverse {
+			// They keep to the line's end, its cross start.
+			shared[k] = min(shared[k], sizes[k] - below) if shared[k] >= 0 else sizes[k] - below
+		} else {
+			shared[k] = max(shared[k], above)
+		}
 	}
 }
 
@@ -335,36 +366,58 @@ line_baselines :: proc(ui: ^UI, i: u32, axis: int, sizes, shared: []f32) {
 @(private)
 place_cross :: proc(ui: ^UI, c: u32, s: ^Style, axis: int, origin, avail, ref: f32, shared: f32 = -1) {
 	cs := &ui.nodes[c].style
-	place_aligned(ui, c, axis, origin, avail, cs.align_self if cs.align_self != .Auto else s.align_items, ref, shared)
+	place_aligned(ui, c, axis, origin, avail, cross_align(cs, s), ref, shared, s.wrap == .Wrap_Reverse)
+}
+
+// How a flex item styled `cs` aligns across its line in a container styled
+// `s`: Start, Center, End, Stretch or Baseline. In wrap-reverse the cross
+// start is the writing mode's end (a stretched item that has a size keeps
+// to it: place_aligned).
+@(private)
+cross_align :: proc(cs, s: ^Style) -> Align {
+	a := cs.align_self if cs.align_self != .Auto else s.align_items
+	rev := s.wrap == .Wrap_Reverse
+	#partial switch a {
+	case .Flex_Start: return .End if rev else .Start
+	case .Flex_End:   return .Start if rev else .End
+	}
+	return a
 }
 
 // Item `c` in the span `origin`, `avail` along `axis`, aligned by `align`;
 // percentage sizes are of `ref`. Items that are not stretched get their
 // fit-content size (used_size). A baseline-aligned one puts its baseline
-// `shared` px from the span's start (-1: none; start alignment).
+// `shared` px from the span's start (-1: none; start alignment). `rev`:
+// what is stretched starts at the span's end (wrap-reverse).
 @(private)
-place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32, shared: f32 = -1) {
+place_aligned :: proc(ui: ^UI, c: u32, axis: int, origin, avail: f32, self_align: Align, ref: f32, shared: f32 = -1, rev := false) {
 	cb := lay_box(ui, c)
 	b, a := margins(cb, axis)
+	swap := mirrors(ui, ui.nodes[c].parent, axis)
+	if swap do b, a = a, b
 	room := avail - b - a
 	// Auto margins take the free space (CSS): they override the alignment
 	// and keep the item from stretching.
 	align := self_align
 	auto_b, auto_a := margin_autos(cb, axis)
+	if swap do auto_b, auto_a = auto_a, auto_b
 	if auto_b || auto_a do align = .Center if auto_b && auto_a else .End if auto_b else .Start
 
 	size := used_size(ui, c, cb, axis, room, ref, align == .Stretch)
 
 	pos: f32
 	switch align {
-	case .Auto, .Start, .Stretch: pos = origin + b
+	case .Auto, .Start, .Flex_Start: pos = origin + b
+	case .Stretch:                pos = origin + avail - a - size if rev else origin + b
 	case .Center:                 pos = origin + b + (room - size) / 2
-	case .End:                    pos = origin + avail - a - size
+	case .End, .Flex_End:         pos = origin + avail - a - size
 	case .Baseline:
 		pos = origin + b
 		if shared >= 0 {
 			above, _ := item_baseline(ui, c, size)
 			pos += shared - above
+		} else if rev {
+			pos = origin + avail - a - size
 		}
 	}
 	if (auto_b || auto_a) && size > room do pos = origin + b // no negative free space for auto margins
@@ -405,10 +458,10 @@ resolve_flexible :: proc(items: []Flex_Item, space: f32) {
 		if factor_sum < 1 && abs(initial_free * factor_sum) < abs(free) do free = initial_free * factor_sum
 
 		weight_sum: f32
-		for it in items do if !it.frozen do weight_sum += it.grow if growing else it.shrink * it.base
+		for it in items do if !it.frozen do weight_sum += it.grow if growing else it.shrink * it.inner
 		for &it in items {
 			if it.frozen do continue
-			w := it.grow if growing else it.shrink * it.base
+			w := it.grow if growing else it.shrink * it.inner
 			it.size = it.base + (free * w / weight_sum if weight_sum > 0 else 0)
 		}
 

@@ -1483,12 +1483,13 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		}
 	}
 	n := &ui.nodes[i]
+	shown := (n.style.display == .None) != (style.display == .None) // or hidden
 	if is_span(n.kind) {
 		span_style(&style) // what does not apply to an inline box
 		// A span shown or hidden adds its text to its paragraph's or takes
 		// it away: a selection's offsets in that text no longer point
 		// where they did (as when the text changes, set_text).
-		if (n.style.display == .None) != (style.display == .None) && .Styled in n.marks && n.parent == live(ui, ui.selected) && n.parent != 0 {
+		if shown && .Styled in n.marks && n.parent == live(ui, ui.selected) && n.parent != 0 {
 			if live(ui, ui.selecting) == n.parent do ui.selecting = {}
 			clear_text_selection(ui)
 		}
@@ -1506,6 +1507,7 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 	}
 	n.style = style
 	stacking_sync(ui, i)
+	if shown && is_span(n.kind) do spans_changed(ui, n.parent)
 	return style
 }
 

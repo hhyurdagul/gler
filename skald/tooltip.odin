@@ -156,7 +156,7 @@ place_tooltip :: proc(ui: ^UI, t: u32, axis: int) {
 @(private, optimization_mode = "favor_size")
 tooltip_span :: proc(ui: ^UI, t: u32, axis: int, anchor: Rect) -> (pos, size: f32) {
 	win := layout_window(ui)
-	size = ui.nodes[t].fit[axis]
+	size, _ = measured_sizes(ui, t, axis)
 	b := lay_box(ui, t)
 	if v, ok := box_size(b, max_prop(b, axis), axis, win[axis]); ok do size = min(size, v)
 	size = min(size, win[axis])

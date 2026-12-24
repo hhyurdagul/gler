@@ -701,9 +701,10 @@ been run.
   the app opens where its right click was); `close_popover`,
   `popover_open`. Open, they have the `Open` flag (`:open`), which the UA
   sheet makes a fixed layer at `z-index: 3000`. Layout skips them while
-  arranging their parent and places them once the whole tree is arranged
-  along an axis (`place_popovers`, from the bottom of the stack), so the
-  anchor's box is final whatever their order in the tree; the shared rule
+  arranging their parent and places them once the whole tree is arranged and
+  the paragraphs' spans placed (`place_overlays`, from the bottom of the
+  stack, then the tooltip), so the anchor's box is final whatever their order
+  in the tree, a link's too; the shared rule
   (`anchor_side`, `anchor_align` in `position.odin`, which the dropdown's
   popup and the tooltip use too) puts the box on its side of the anchor
   (4px away; from a point, at it), on the other side when it does not fit
@@ -1510,7 +1511,8 @@ Flexbox: `flex-direction`, `flex-wrap`, `justify-content`, `align-items`,
 `align-self`, `align-content`, `flex-grow/shrink/basis`, `order`, `gap`,
 `width/height`, `min-*`, `max-*`, `padding`, `margin` (with `auto`),
 `border-width`, `box-sizing`. Percentages resolve against the parent's
-content box; percentage paddings and margins against its width, in the x
+content box (of a height that is not definite, `laid_out_definite`, as
+auto); percentage paddings and margins against its width, in the x
 pass (measure resets them first, so intrinsic sizes leave them out and
 layout stays idempotent). The used paddings and margins (percentages
 resolved) are the node's (`Node_Data.edges`), not its style's: the style
@@ -1528,7 +1530,7 @@ Wrapping (`flexwrap.odin`) keeps the split: each item records its line
 hypothetical widths, so the y pass sizes the lines from items already
 wrapped at their widths. A column needs its lines before x is arranged, so
 it breaks them while measuring x, from its items' heights at their
-preferred widths, against a definite height; the y pass then flexes each
+preferred widths (within its own width in px), against a definite height; the y pass then flexes each
 line.
 
 Baseline alignment (`baseline.odin`) fits the y pass too: a line (or grid

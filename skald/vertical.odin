@@ -348,9 +348,8 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 // min- and max-size: the percentages of `ref`); else the fallback (CSS
 // Writing Modes 4 §7.3.1, as Chromium): the window's size along its inline
 // axis, capped by its parent's px max-size there (floored by its px
-// min-size). `room` is `avail` but for a flex column's item without a
-// definite containing block size: its max-content size (its flex base
-// size). Its margins are their px parts here: measure left their
+// min-size). `room` is `avail` but for a flex column's item: its
+// max-content size (its flex base size; the line shrinks it). Its margins are their px parts here: measure left their
 // percentages out, as of every box it sizes (its parent resolves them
 // later), so the size does not hang on the layout before.
 @(private)
@@ -360,9 +359,8 @@ inline_space :: proc(ui: ^UI, r: u32) -> (room, avail, size, ref: f32, definite:
 	cb, has_cb := cb_along(ui, r, 1)
 	ref = cb if has_cb else -1
 	p := ui.nodes[r].parent
-	column := false
+	column := flexes_along(ui, r, 1)
 	if !has_cb {
-		column = !out_of_flow(s) && p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List && main_axis(&ui.nodes[p].style) == 1
 		cb = ui.size.y if is_vertical(s.writing_mode) else ui.size.x
 		if p != 0 {
 			pb := lay_box(ui, p)
@@ -402,6 +400,8 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 	if ui.lay_records != nil do rec = ui.lay_records^[r]
 	room, avail, size, ref: f32
 	definite: bool
+	least: f32 // its content's block size where the contribution was taken
+	natural: f32 // the inline size its content asks its parent for
 	if !final {
 		room, avail, size, ref, definite = inline_space(ui, r)
 		rec.block_used = rec.block if rec.known && rec.main_block else -1
@@ -431,15 +431,19 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 		if rec.known && !same_size(rec.inline, rec.fit) do own = rec.inline
 		rec.fit, rec.used = inline, own
 		at := clamp_size(b, 0, ref, size if definite else fit_content(ui, r, 0, avail))
+		// Stretched, it takes its parent's size, but adds its content's to it.
+		natural = inline
+		if definite && size_prop(b, 0).unit == .Auto do natural = clamp_size(b, 0, ref, fit_content(ui, r, 0, avail))
 		if !same_size(at, own) {
 			ui.nodes[r].rect = {0, 0, at, p.w}
 			arrange(ui, r, 0)
 			contribution = measure(ui, r, 1)
+			least = ui.nodes[r].content_fit[1]
 		}
 		ui.nodes[r].rect = {0, 0, own, p.w}
 		arrange(ui, r, 0)
 		block = measure(ui, r, 1)
-		if same_size(at, own) do contribution = block
+		if same_size(at, own) do contribution, least = block, ui.nodes[r].content_fit[1]
 	}
 	if final {
 		ui.nodes[r].rect = {0, 0, inline, p.w}
@@ -468,12 +472,64 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 		// parent's block size); as a flex column's item it shrinks to its
 		// min-content inline size (flex_minimum).
 		rec.inline_min = n.content_fit[0]
-		n.fit = {block, inline}
-		n.content_fit = {contribution, inline}
+		n.fit = {block, natural}
+		n.loose_fit = n.fit
+		n.content_fit = {least, natural}
+		if n.style.flex_basis.unit != .Auto {
+			if flexes_along(ui, r, 0) {
+				contribution = ortho_basis(ui, r, 0, contribution, least)
+			} else if flexes_along(ui, r, 1) {
+				ortho_basis(ui, r, 1, natural, rec.inline_min)
+			}
+		}
 	}
 	if ui.lay_records != nil do ui.lay_records^[r] = rec
 	ui.nodes[r].rect = p
 	return
+}
+
+// Whether orthogonal root `r`'s block size, laid out, is definite as CSS has
+// it: one of its own, stretched or between insets; flexed, it is.
+@(private)
+ortho_definite :: proc(ui: ^UI, r: u32) -> (ok: bool) {
+	p := ui.nodes[r].parent
+	final := .Frame_Final in ui.nodes[r].bits
+	ui.nodes[r].bits -= {.Frame_Final}
+	was := set_frame(ui, outer_frame(ui, r))
+	ok = flexes_along(ui, r, 0) || is_grid(ui, p) || ui.nodes[p].kind == .List
+	if !ok do _, ok = definite_along(ui, r, 0)
+	restore_frame(ui, was)
+	if final do ui.nodes[r].bits += {.Frame_Final}
+	return
+}
+
+// Orthogonal root `r`'s flex-basis along its container's main `axis`
+// stands in for its `size` there, as measure_box has it for the other
+// items (`least`: its automatic minimum). Returns the size it gives.
+@(private = "file")
+ortho_basis :: proc(ui: ^UI, r: u32, axis: int, size, least: f32) -> f32 {
+	size := size
+	s := &ui.nodes[r].style
+	b := lay_box(ui, r)
+	v, ok := box_size(b, s.flex_basis, axis, -1)
+	if !ok && axis == 0 do return size
+	// (A % of a height not known counts as 0 here, as Chromium has it.)
+	base := max(v, edge_along(b, axis))
+	if axis == 1 {
+		size = base
+	} else {
+		if s.flex_grow == 0 do size = min(size, base)
+		if s.flex_shrink == 0 do size = max(size, base)
+	}
+	if min_prop(b, axis).unit == .Auto && overflow_along(b, axis) == .Visible {
+		lo := least
+		if own, has := definite_size(b, axis, -1); has do lo = min(lo, own)
+		size = max(size, lo)
+	}
+	ui.nodes[r].loose_fit[axis] = size
+	size = clamp_size(b, axis, -1, size)
+	ui.nodes[r].fit[axis] = size
+	return size
 }
 
 // --- Text in a vertical frame ---

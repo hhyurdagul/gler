@@ -13,14 +13,15 @@ package skald
 // line's (its block centered as it paints: buttons, inputs, checkbox labels);
 // a flex row's baseline-aligned items' shared baseline, else its first
 // item's, placed by its alignment; a column's first item's, after
-// justify-content; a grid's first row's, the same way. A box without one
-// (no text, an image, an empty box) takes its bottom edge, as CSS
-// synthesizes it.
+// justify-content (a reversed one's: the last, nearest the start); a grid's
+// first row's, the same way. A box without one (no text, an image, an empty
+// box) takes its bottom edge, as CSS synthesizes it.
 
-// Whether in-flow item `c` aligns by its baseline in its container `ps`.
+// Whether in-flow item `c` aligns by its baseline in its container `ps`
+// (auto margins across the line place it instead).
 @(private)
 aligns_baseline :: #force_inline proc(cs, ps: ^Style) -> bool {
-	return (cs.align_self if cs.align_self != .Auto else ps.align_items) == .Baseline
+	return (cs.align_self if cs.align_self != .Auto else ps.align_items) == .Baseline && !cs.margin_auto[0] && !cs.margin_auto[2]
 }
 
 // Whether container `i` aligns baselines along `axis`: its block axis in
@@ -30,6 +31,11 @@ baseline_axis :: #force_inline proc(ui: ^UI, i: u32, axis: int) -> bool {
 	if axis != 1 || ui.vertical_inner != 0 do return false
 	return is_grid(ui, i) || main_axis(&ui.nodes[i].style) == 0
 }
+
+// A baseline group without items yet (what reaches below a baseline may be
+// negative: a text overflowing its box).
+@(private)
+NO_GROUP :: [2]f32{-max(f32) / 4, -max(f32) / 4}
 
 // Item `c`, `size` tall, in a baseline group: how far its baseline is from
 // its margin box's start (`above`) and its margin box's end from its
@@ -88,26 +94,50 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 		append(&kids, c)
 	}
 	if len(kids) == 0 do return 0, false
+	rev := is_reversed(s)
+	first := kids[len(kids) - 1] if rev else kids[0] // the one nearest the writing mode's start
 	if main_axis(s) == 0 {
 		line := content
-		if wraps(s) {
-			sizes, _ := line_sizes(ui, i, 1)
-			line = sizes[0]
-		}
+		// % heights: the box's own height is all that is known before it is arranged.
+		ref: f32 = -1
+		if _, ok := definite_size(lay_box(ui, i), 1, -1); ok do ref = content
 		// Its baseline-aligned items' shared baseline.
 		shared, has := f32(0), false
-		for c in kids do if aligns_baseline(&ui.nodes[c].style, s) {
-			above, _ := item_baseline(ui, c, cross_size(ui, i, c, line))
+		if wraps(s) {
+			// Its first line's size too, from the same baselines (asked for
+			// twice at each level, nested rows would take exponential time).
+			line = 0
+			group := NO_GROUP
+			aboves := make([]f32, len(kids), context.temp_allocator)
+			for c, k in kids {
+				size := ui.nodes[c].fit[1]
+				if aligns_baseline(&ui.nodes[c].style, s) {
+					above, below := item_baseline(ui, c, size)
+					aboves[k] = above
+					group = {max(group[0], above), max(group[1], below)}
+				} else {
+					mb, ma := margins(lay_box(ui, c), 1)
+					line = max(line, size + mb + ma)
+				}
+			}
+			line = max(line, group[0] + group[1])
+			for c, k in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+				above := aboves[k]
+				if size := cross_size(ui, c, line, ref); size != ui.nodes[c].fit[1] do above, _ = item_baseline(ui, c, size)
+				shared, has = max(shared, above), true
+			}
+		} else do for c in kids do if aligns_baseline(&ui.nodes[c].style, s) {
+			above, _ := item_baseline(ui, c, cross_size(ui, c, line, ref))
 			shared, has = max(shared, above), true
 		}
 		if has do return top + shared, true
 		// Else its first item's, where its alignment puts it.
-		c := kids[0]
+		c := first
 		cb := lay_box(ui, c)
 		mb, ma := margins(cb, 1)
-		size := cross_size(ui, i, c, line)
+		size := cross_size(ui, c, line, ref)
 		at := mb
-		#partial switch ui.nodes[c].style.align_self if ui.nodes[c].style.align_self != .Auto else s.align_items {
+		#partial switch cross_align(&ui.nodes[c].style, s) {
 		case .Center: at = mb + (line - mb - ma - size) / 2
 		case .End:    at = line - ma - size
 		}
@@ -125,25 +155,26 @@ flex_baseline :: proc(ui: ^UI, i: u32, top, content: f32) -> (f32, bool) {
 		ab, aa := margin_autos(lay_box(ui, c), 1)
 		grows ||= ui.nodes[c].style.flex_grow > 0 || ab || aa
 	}
-	rev := is_reversed(s)
-	start: f32
-	if !grows do start, _ = distribute(justify_distribution(s.justify, rev), content - used, len(kids), gap)
-	c := kids[0]
-	mb, ma := margins(lay_box(ui, c), 1)
+	c := first
+	mb, _ := margins(lay_box(ui, c), 1)
 	size := ui.nodes[c].fit[1]
-	at := start + (ma if rev else mb)
-	if rev do at = content - at - size
+	at := mb
+	if !grows {
+		start, between := distribute(justify_distribution(s.justify), content - used, len(kids), gap, rev)
+		// Reversed, the items run up from the end and it is the last.
+		at = content - start - used - (between - gap) * f32(len(kids) - 1) + mb if rev else start + mb
+	}
 	bl, ok := first_baseline(ui, c, size)
 	return top + at + (bl if ok else size), true
 }
 
 // Item `c`'s height across a flex row's line `line` tall (as place_aligned
-// sizes it).
+// sizes it); percentages of `ref`.
 @(private)
-cross_size :: proc(ui: ^UI, i, c: u32, line: f32) -> f32 {
+cross_size :: proc(ui: ^UI, c: u32, line, ref: f32) -> f32 {
 	cb := lay_box(ui, c)
 	mb, ma := margins(cb, 1)
-	return used_size(ui, c, cb, 1, line - mb - ma, line, stretches(ui, c, cb, 1))
+	return used_size(ui, c, cb, 1, line - mb - ma, ref, stretches(ui, c, cb, 1))
 }
 
 // A grid's first baseline: its first row's baseline-aligned items' shared

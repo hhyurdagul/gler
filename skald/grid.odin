@@ -200,13 +200,15 @@ accommodate :: proc(tracks: []Track_State, items: []Contrib, step: Size_Step, fl
 }
 
 // Sizes the tracks of `axis` for content space `avail` (-1: indefinite);
-// `min_content`: size for the container's min-content (no free space to
-// grow into). Returns the sizes, and the auto-fit tracks that collapsed (no
+// `min_content`: size for the container's minimum (its min-content width:
+// no free space to grow into; a minimum height is a height like any other,
+// from what the items add to it at least). Returns the sizes, and the auto-fit tracks that collapsed (no
 // size, no gaps).
 @(private)
 size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_content: bool) -> (out: []f32, collapsed: []bool) {
 	s := &ui.nodes[i].style
 	n := a.count
+	narrowest := min_content && axis == 0
 	tracks := make([]Track_State, n, context.temp_allocator)
 	gap := gap_along(ui, s, axis, avail)
 	ref := avail // % of the content box; indefinite: as auto
@@ -293,16 +295,23 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		}
 		if content_min {
 			// The automatic minimum (CSS Grid 6.6): none for an item that
-			// spans no auto minimum, or flexible tracks and others; within
+			// spans no auto minimum, or flexible tracks and others, or that
+			// clips; within
 			// what tracks of fixed maximums leave it.
-			edges := edge_along(lay_box(ui, c), axis)
-			if !auto_min || (flex && hi - lo > 1) {
+			cb := lay_box(ui, c)
+			edges := edge_along(cb, axis)
+			if min_prop(cb, axis).unit != .Auto {
+				// min-width: 0 lets an item shrink below its content (a
+				// percentage of the track counts as 0 here).
+				least, _ := box_size(cb, min_prop(cb, axis), axis, -1)
+				mn = max(least, edges)
+			} else if !auto_min || (flex && hi - lo > 1) || overflow_along(cb, axis) != .Visible {
 				mn = edges
 			} else if fixed_max {
 				mn = min(mn, max(span_max - b - af, edges))
 			}
 		}
-		mx := max(ui.nodes[c].fit[axis], mc)
+		mx := max(ui.nodes[c].fit[axis], mc) if !min_content || narrowest else mc
 		if shared != nil && aligns_baseline(cs, s) {
 			above, _ := item_baseline(ui, c, ui.nodes[c].fit[axis])
 			shim := shared[lo] - above
@@ -335,7 +344,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	gaps := gap * f32(max(visible_tracks(tracks) - 1, 0))
 	// Maximize: free space grows the tracks toward their limits, equally
 	// (indefinite: all the way; for the min-content: none).
-	if !min_content {
+	if !narrowest {
 		if avail < 0 {
 			for &t in tracks do t.base = t.limit
 		} else {
@@ -354,9 +363,9 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	// Flexible tracks.
 	flex_sum: f32
 	for t in tracks do if t.tr.max.kind == .Fr && !t.collapsed do flex_sum += t.tr.max.fr
-	if flex_sum > 0 {
+	if flex_sum > 0 && !narrowest {
 		fr: f32
-		if avail >= 0 && !min_content {
+		if avail >= 0 {
 			// Find the fr size: tracks whose base exceeds their share drop out.
 			inflexible := make([]bool, n, context.temp_allocator)
 			for _ in 0 ..< n + 1 {
@@ -393,8 +402,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 						fixed += tracks[k].base
 					}
 				}
-				want := ct.mc if min_content else ct.mx
-				if sum > 0 do fr = max(fr, (want - fixed) / max(sum, 1))
+				if sum > 0 do fr = max(fr, (ct.mx - fixed) / max(sum, 1))
 			}
 		}
 		for &t in tracks do if t.tr.max.kind == .Fr && !t.collapsed do t.base = max(t.base, fr * t.tr.max.fr)
@@ -520,6 +528,11 @@ sum_tracks :: proc(ui: ^UI, s: ^Style, axis: int, sizes: []f32, collapsed: []boo
 @(private)
 arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	s := &ui.nodes[i].style
+	// Percentage paddings and margins are of the items' areas, which the
+	// tracks make without them.
+	if axis == 0 do for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !out_of_flow(&ui.nodes[c].style) do lay_reset_edges(ui, c)
+	}
 	axes: [2]Grid_Axis
 	repeats := [2]int{int(node_ext(ui, i).grid_repeats[0]), int(node_ext(ui, i).grid_repeats[1])}
 	rows := repeats[1]
@@ -536,7 +549,19 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		axes = grid_axes(ui, i)
 	}
 	a := &axes[axis]
-	sizes, collapsed := size_tracks(ui, i, a, axis, avail, false)
+	// Rows of a height of its content are what the content asks for, though
+	// a maximum cuts the grid short of them (fr and percentage rows are of
+	// what it leaves).
+	cut := axis == 1 && .Height_Definite not_in ui.nodes[i].bits && ui.nodes[i].loose_fit[1] > ui.nodes[i].rect.h + 0.01
+	for k := 0; cut && k < a.count; k += 1 {
+		tr := axis_track(a, k)
+		for b in ([2]Breadth{tr.min, tr.max}) {
+			fixed := true
+			if b.kind == .Length do _, fixed = resolve(ui, b.len, -1)
+			cut &&= fixed && b.kind != .Fr
+		}
+	}
+	sizes, collapsed := size_tracks(ui, i, a, axis, -1 if cut else avail, false)
 	gap := gap_along(ui, s, axis, avail)
 	n := len(sizes)
 	used := sum_tracks(ui, s, axis, sizes, collapsed, avail)
@@ -580,6 +605,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		if out_of_flow(cs) do continue
 		k0, k1, room := grid_area_span(ui, c, axis, pos, sizes)
 		area_start := pos[k0] if k1 > k0 else origin
+		if axis == 0 && has_pct_edges(cs) do resolve_pct_edges(ui, c, room)
 		align: Align
 		if axis == 0 {
 			align = cs.justify_self if cs.justify_self != .Auto else s.justify_items

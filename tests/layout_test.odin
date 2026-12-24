@@ -193,35 +193,30 @@ layout_flex_factors_below_one_hand_out_a_fraction :: proc(t: ^testing.T) {
 }
 
 @(test)
-layout_min_width_replaces_the_automatic_minimum_in_intrinsic_sizes :: proc(t: ^testing.T) {
-	// A flex row in an auto grid track: its clipped item with `min-width: 0`
-	// adds nothing to the row's minimum, so the track fits the 100px grid
-	// and the item clips its 200px content.
-	build :: proc(item_css: string) -> ^sk.UI {
+layout_min_width_lowers_the_items_minimum_not_its_containers :: proc(t: ^testing.T) {
+	// A flex row in an auto grid track: `min-width` below its clipped item's
+	// content lets the item shrink, but the row's own minimum holds the
+	// content whole, so the track does too (checked in Chromium).
+	for item_css in ([]string{"min-width: 0", "min-width: auto", "min-width: 150px"}) {
 		ui := new_ui(strings.concatenate({`#root { align-items: flex-start } #g { display: grid; width: 100px; grid-template-columns: auto }
 #r { flex-direction: row; height: 10px } #in { width: 200px; height: 10px; flex-shrink: 0 } #a { overflow: hidden; height: 10px; `, item_css, " }"}, context.temp_allocator))
+		defer sk.destroy(ui)
 		root := sk.mount(ui, sk.col(id = "root"))
 		g := sk.add(ui, root, sk.col(id = "g"))
 		r := sk.add(ui, g, sk.row(id = "r"))
 		a := sk.add(ui, r, sk.col(id = "a"))
 		sk.add(ui, a, sk.col(id = "in"))
 		sk.update(ui)
-		return ui
+		expect_rect(t, ui, "r", {0, 0, 200, 10})
+		expect_rect(t, ui, "a", {0, 0, 200, 10})
 	}
-	zero := build("min-width: 0")
-	defer sk.destroy(zero)
-	expect_rect(t, zero, "r", {0, 0, 100, 10})
-	expect_rect(t, zero, "a", {0, 0, 100, 10})
-
-	// Without it, the clipped item keeps the content's width as its minimum.
-	auto := build("min-width: auto")
-	defer sk.destroy(auto)
-	expect_rect(t, auto, "r", {0, 0, 200, 10})
-
-	// A larger explicit minimum is the minimum.
-	big := build("min-width: 150px")
-	defer sk.destroy(big)
-	expect_rect(t, big, "a", {0, 0, 150, 10})
+	// With `min-width: 0` on the row as well, both shrink.
+	ui := new_ui(`#g { display: grid; width: 100px; grid-template-columns: auto } #r { flex-direction: row; min-width: 0 }
+#in { width: 200px; height: 10px; flex-shrink: 0 } #a { overflow: hidden; height: 10px; min-width: 0 }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "g", children = {sk.row(id = "r", children = {sk.col(id = "a", children = {sk.col(id = "in")})})}))
+	sk.update(ui)
+	expect_rect(t, ui, "a", {0, 0, 100, 10})
 }
 
 // A percentage max-width caps the automatic minimum size too: a wide child
