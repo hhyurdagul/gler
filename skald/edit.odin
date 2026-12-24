@@ -460,6 +460,7 @@ history_push :: proc(ui: ^UI, i: u32, step: Undo_Step) {
 	for &o in ui.histories[:len(ui.histories) - 1] {
 		if total <= UNDO_MAX_BYTES do break
 		total -= o.bytes
+		if o.field == live(ui, ui.focused) do ui.last_edit = .None // its next edit is a step again
 		steps_clear(ui, &o, &o.undo)
 		steps_clear(ui, &o, &o.redo)
 	}

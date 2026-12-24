@@ -252,3 +252,24 @@ review_text_set_selection_moves_the_composition :: proc(t: ^testing.T) {
 	for p, k in moved.pixels do if p != fresh.pixels[k] do differ += 1
 	testing.expect_value(t, differ, 0)
 }
+
+// An unfocused field's big edit pushes the typing field's undo steps out of
+// the shared budget: what is typed next is a step of its own again.
+@(test)
+review_text_typing_after_its_history_was_dropped_can_be_undone :: proc(t: ^testing.T) {
+	ui := new_ui("#b { display: none }") // (not laid out: only its history counts)
+	defer sk.destroy(ui)
+	a, b: sk.Node
+	sk.mount(ui, sk.col(children = {sk.input("", ref = &a), sk.textarea("", id = "b", ref = &b)}))
+	sk.update(ui)
+	sk.focus(ui, a)
+	sk.text_input(ui, "one")
+	big := strings.repeat("x", 5 << 20)
+	defer delete(big)
+	sk.replace_text(ui, b, 0, 0, big)
+	sk.replace_text(ui, b, 0, 0, "y") // the step before it holds the 5 MB
+	sk.replace_text(ui, b, 0, 0, "z")
+	sk.text_input(ui, " two")
+	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
+	testing.expect_value(t, sk.get_text(ui, a), "one")
+}
