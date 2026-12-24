@@ -627,3 +627,18 @@ popover_at_a_point_outside_the_window :: proc(t: ^testing.T) {
 		sk.close_popover(ui, p)
 	}
 }
+
+// The window's title bar does not count in a snapshot's keys, as it does not
+// in the keys of recordings and scripts: `window/row[0]` is the app's first
+// row in a window too.
+@(test)
+snapshot_keys_skip_the_title_bar :: proc(t: ^testing.T) {
+	ui := new_ui("", {200, 300})
+	defer sk.destroy(ui)
+	ui.titlebar = sk.mount(ui, sk.row(id = "bar"))
+	sk.mount(ui, sk.row(children = {sk.text("mine")}))
+	snap := sk.take_snapshot(ui, context.temp_allocator)
+	key := ""
+	for n in snap do if n.text == "mine" do key = n.key
+	testing.expect_value(t, key, "window/row[0]/text[0]")
+}
