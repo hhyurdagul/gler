@@ -466,8 +466,8 @@ Not supported (errors): `@import`, `@property`, `@scope`, `@page`,
   accent), and `alpha` as 0 to 1. A component is a keyword, a number, a
   percentage, an angle, `none` or a `calc()`, `min()`, `max()` or `clamp()`
   over the keywords; an omitted alpha is the origin's. The origin is any
-  color, also a variable. An out-of-gamut origin converts to `hsl()` and
-  `hwb()` keeping the values past their range (no clipping before the
+  color, also a variable. Color functions nest at most 32 deep. An
+  out-of-gamut origin converts to `hsl()` and `hwb()` keeping the values past their range (no clipping before the
   components are read, as in CSS Color 4's conversions and Chromium), so
   `hsl(from lch(40 50 250) h s l)` is the origin back, clipped only at the
   end. `currentcolor` may be the origin or inside `color-mix()` and

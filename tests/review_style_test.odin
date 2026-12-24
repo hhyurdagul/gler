@@ -420,3 +420,21 @@ review_relative_lengths_in_lists_compute_to_px :: proc(t: ^testing.T) {
 	testing.expect_value(t, ui.clip_shapes[s.clip_path - 1].v[0], sk.Length{20, .Px})
 	testing.expect_value(t, ui.bg_lists[style_of(ui, "c").bg_size - 1].sizes[0].w, sk.Length{20, .Px})
 }
+
+// Each level of color-mix() inside color-mix() recursed: a sheet nesting a
+// few thousand crashed the app.
+@(test)
+review_deeply_nested_colors_are_an_error :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "#a { color: ")
+	for _ in 0 ..< 3000 do strings.write_string(&b, "color-mix(in srgb, red, ")
+	strings.write_string(&b, "blue")
+	for _ in 0 ..< 3000 do strings.write_string(&b, ")")
+	strings.write_string(&b, "}")
+	errs := sk.add_stylesheet(ui, "a", strings.to_string(b))
+	testing.expect_value(t, len(errs), 1)
+	sk.update(ui)
+}
