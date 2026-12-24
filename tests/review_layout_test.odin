@@ -794,3 +794,44 @@ sought_row_waits_for_the_rows_above_it :: proc(t: ^testing.T) {
 	top, height, _ := sk.list_row_span(ui, log, 100)
 	testing.expect_value(t, f64(sk.scroll_offset(ui, log).y), top + height - 400)
 }
+
+// A paragraph that clips keeps its text where it is whatever its scroll
+// offset, and its spans with it: a popover opened at one opens there.
+@(test)
+popover_at_a_link_of_a_scrolled_paragraph :: proc(t: ^testing.T) {
+	ui := new_ui("#p { width: 60px; height: 20px; overflow: hidden } popover { padding: 0; border: none }", {300, 300})
+	defer sk.destroy(ui)
+	link: sk.Node
+	p := sk.mount(ui, sk.para(id = "p", children = {sk.span("one two three four "), sk.link("five", Msg.Inc, ref = &link)}))
+	pop := sk.mount(ui, sk.popover(children = {sk.text("x")}))
+	sk.update(ui)
+	before := sk.rect(ui, link)
+	sk.scroll_to(ui, p, {0, 15})
+	testing.expect(t, sk.scroll_offset(ui, p).y > 0)
+	testing.expect_value(t, sk.rect(ui, link), before)
+	sk.open_popover(ui, pop, link)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, pop).y, before.y + before.h + 4)
+}
+
+// The caret moves while a composition shows in a field: the field is laid
+// out with it at its new place (debug builds stopped at the difference to a
+// whole layout).
+@(test)
+composition_follows_the_caret :: proc(t: ^testing.T) {
+	ui := new_ui("textarea { width: 90px }", {300, 200})
+	defer sk.destroy(ui)
+	area: sk.Node
+	other := sk.mount(ui, sk.col(children = {sk.textarea("a wide word then a b c d e f", ref = &area), sk.text("x", id = "x")}))
+	_ = other
+	sk.update(ui)
+	sk.focus(ui, area)
+	sk.set_selection(ui, area, 0, 0)
+	sk.set_preedit(ui, "composing")
+	sk.update(ui)
+	sk.set_selection(ui, area, 28, 28)
+	sk.update(ui)
+	sk.set_text(ui, sk.find(ui, "x"), "longer")
+	sk.update(ui)
+	testing.expect_value(t, ui.preedit, "composing")
+}
