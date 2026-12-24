@@ -1,5 +1,6 @@
 package skald_raster
 
+import "base:runtime"
 import "core:math"
 
 // Coverage of the region bounded by `edges` (x0, y0, x1, y1 each, closed
@@ -101,11 +102,25 @@ fill_polygon :: proc(c: ^Canvas, edges: [][4]f32, evenodd: bool, color: [4]u8, o
 	if len(edges) < 2 || c.singular do return
 	b := edges_bounds(edges)
 	x0, y0, x1, y1 := span(c, Rect{b.x - 1, b.y - 1, b.w + 2, b.h + 2})
+	if x1 <= x0 || y1 <= y0 do return
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
+	// Their distances are in canvas px, under any transform; from the span's
+	// corner, where the mask starts.
+	moved := make([][4]f32, len(edges), context.temp_allocator)
+	for e, k in edges {
+		p, q := affine_apply(c.xf, e[0], e[1]), affine_apply(c.xf, e[2], e[3])
+		moved[k] = {p.x - f32(x0), p.y - f32(y0), q.x - f32(x0), q.y - f32(y0)}
+	}
+	n := x1 - x0
+	mask := make([]f32, n * (y1 - y0), context.temp_allocator)
+	region_mask(moved, evenodd, mask, n, {0, 0, n, y1 - y0})
 	col := premultiply(color, opacity)
-	for y in y0 ..< y1 do for x in x0 ..< x1 {
-		px, py := f32(x) + 0.5, f32(y) + 0.5
-		cov := polygon_coverage(edges, evenodd, local(c, px, py), ramp_of(c.inv)) * clip_mask(c, px, py)
-		if cov > 0 do blend(&c.pixels[px_at(c, x, y)], col, cov)
+	for y in y0 ..< y1 {
+		row := c.pixels[px_at(c, x0, y):][:n]
+		for cov, x in mask[(y - y0) * n:][:n] {
+			if cov <= 0 do continue
+			if m := cov * clip_mask(c, f32(x0 + x) + 0.5, f32(y) + 0.5); m > 0 do blend(&row[x], col, m)
+		}
 	}
 }
 
@@ -133,6 +148,7 @@ REGION_NUDGE :: [2]f32{1.0 / 4093, 1.0 / 6421}
 region_mask :: proc(edges: [][4]f32, evenodd: bool, out: []f32, stride: int, bounds: [4]int) {
 	x0, y0, x1, y1 := bounds[0], bounds[1], bounds[2], bounds[3]
 	if x1 <= x0 || y1 <= y0 do return
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD() // (thousands of shapes in an SVG share its memory)
 	n := x1 - x0
 	EPS :: 1.0 / 16 // a margin past what a pixel's probes reach (half a px, and the probes' offsets)
 	winding := make([]int, n + 1, context.temp_allocator)
