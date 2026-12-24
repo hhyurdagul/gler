@@ -337,3 +337,27 @@ review_render_gpu_frames_of_odd_sizes :: proc(t: ^testing.T) {
 		if _, ok := gpu_matches_cpu(t, ui, fmt.tprint(size)); !ok do return
 	}
 }
+
+// A lossless WebP of one color takes no bits per pixel: 34 bytes asked for
+// 16384 × 16384 px, over 2 GB to decode. It is refused, as a PNG or JPEG of
+// that size is; one within the limit still loads.
+@(test)
+review_render_webp_pixel_limit :: proc(t: ^testing.T) {
+	file :: proc(w, h: u64) -> (d: [34]u8) {
+		// 'VP8L': width and height less one, no alpha, version 0; no
+		// transform, no color cache, one code group; five codes of one symbol.
+		bits := (w - 1) | (h - 1) << 14
+		for k in 0 ..< 5 do bits |= 1 << uint(35 + 4 * k)
+		copy(d[:], "RIFF")
+		copy(d[8:], "WEBPVP8L")
+		d[4], d[16], d[20] = 26, 14, 0x2f
+		for k in 0 ..< 8 do d[21 + k] = u8(bits >> uint(8 * k))
+		return
+	}
+	bomb, small := file(16384, 16384), file(300, 200)
+	_, err := raster.decode_image(bomb[:], 2048, context.temp_allocator)
+	testing.expect_value(t, err, "WebP image too large")
+	img, serr := raster.decode_image(small[:], 2048, context.temp_allocator)
+	testing.expect_value(t, serr, "")
+	testing.expect_value(t, [2]int{img.w, img.h}, [2]int{300, 200})
+}

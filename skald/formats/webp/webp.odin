@@ -19,9 +19,11 @@ register :: proc "contextless" () {
 	raster.register_image_format({"webp", raster.webp_sniff, decode, nil})
 }
 
-// The most pixels an image (or an animation's canvas) may have: VP8L's
-// own limit, 16384 × 16384.
-MAX_PIXELS :: 1 << 28
+// The most pixels an image (or an animation's canvas) may have, what PNG and
+// JPEG images may (core:image's MAX_DIMENSIONS): the format's own limit is
+// 16384 × 16384, which a file of 34 bytes can ask for, and decoding it
+// took over 2 GB.
+MAX_PIXELS :: 1 << 26
 
 // WebP bytes to their RGBA samples (8 bits, straight alpha), made with
 // `allocator`. Returns an error message (temp-allocated or static), ""
