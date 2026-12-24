@@ -394,3 +394,29 @@ flex_wrap_beyond_65536_lines :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, sk.rect(ui, last).y, 65599)
 }
+
+// A dialog or popover in a list row that the update opening it removes
+// (the list has no rows now): focus went to the freed node.
+@(test)
+overlay_removed_by_the_update_opening_it :: proc(t: ^testing.T) {
+	for popover in ([]bool{false, true}) {
+		ui := new_ui("#log { flex: 1 }", {300, 300})
+		defer sk.destroy(ui)
+		log := sk.mount(ui, sk.list(3, 30, id = "log"))
+		sk.update(ui)
+		box: sk.Node
+		for ev in sk.poll(ui) do if ev.kind == .Fill && ev.index == 1 {
+			kids := []sk.Desc{sk.input("abc")}
+			box = sk.add(ui, ev.node, sk.popover(children = kids) if popover else sk.dialog(children = kids))
+		}
+		clear(&ui.events)
+		sk.update(ui)
+		sk.set_list_count(ui, log, 0)
+		if popover do sk.open_popover(ui, box, log)
+		else do sk.open_dialog(ui, box)
+		testing.expect(t, !sk.valid(ui, box))
+		_, focused := sk.focused(ui)
+		testing.expect(t, !focused)
+		testing.expect(t, !sk.text_input(ui, "x"))
+	}
+}

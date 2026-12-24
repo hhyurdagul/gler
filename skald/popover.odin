@@ -142,7 +142,9 @@ show_popover :: proc(ui: ^UI, i: u32, anchor: Node, at: Rect, side: Popover_Side
 	if is_submenu(ui, i) do restyle_state(ui, ui.nodes[i].parent, {.Open}) // its item matches :open
 	ui.dirty += {.Layout, .Paint}
 	if !take_focus do return
+	node := handle(ui, i)
 	update(ui) // laid out: what can take focus is known
+	if !valid(ui, node) do return // the update removed it (a refreshed list's row)
 	if ui.nodes[i].kind == .Menu {
 		set_focus(ui, i, true)
 	} else if f := first_focusable(ui, i); f != 0 {
@@ -286,8 +288,9 @@ menu_items :: proc(ui: ^UI, m: u32, all := false) -> [dynamic]u32 {
 open_submenu :: proc(ui: ^UI, item: u32, keyboard: bool) {
 	sub := submenu_of(ui, item)
 	if sub == 0 || .Disabled in ui.nodes[item].flags do return
+	menu := handle(ui, sub)
 	show_popover(ui, sub, handle(ui, item), {}, .End, keyboard)
-	if !keyboard do return
+	if !keyboard || !valid(ui, menu) do return
 	if items := menu_items(ui, sub); len(items) > 0 do set_focus(ui, items[0], true)
 }
 
