@@ -642,3 +642,19 @@ snapshot_keys_skip_the_title_bar :: proc(t: ^testing.T) {
 	for n in snap do if n.text == "mine" do key = n.key
 	testing.expect_value(t, key, "window/row[0]/text[0]")
 }
+
+// Vertical flex items (and horizontal ones in a vertical box): they flex from
+// their basis, shrink to their content below a size of their own, and only a
+// definite size of theirs is one for the percentages in them.
+@(test)
+vertical_flex_items_match_chromium :: proc(t: ^testing.T) {
+	check_boxes(t, {
+		{"vertical_px_basis", "#n{writing-mode:vertical-lr;flex:0 1 50px}", "r(n(a))", {{"r", {0, 0, 780, 50}}, {"n", {0, 0, 780, 50}}, {"a", {0, 0, 0, 50}}}},
+		{"vertical_basis_under_height", "#n{writing-mode:vertical-rl;height:201px;flex:2}", "r(n)", {{"r", {0, 0, 780, 0}}, {"n", {0, 0, 780, 0}}}},
+		{"vertical_basis_in_a_row", "#n{flex-direction:row;writing-mode:vertical-lr} #a{writing-mode:horizontal-tb;height:31px;flex:0 0 30px}", "r(n(a))", {{"r", {0, 0, 780, 30}}, {"n", {0, 0, 780, 30}}, {"a", {0, 0, 780, 30}}}},
+		{"vertical_shrinks_below_its_width", "#n{flex-direction:row;width:211px} #a{writing-mode:vertical-lr;width:234px}", "r(n(a b\"to\"))", {{"r", {0, 0, 780, 20}}, {"n", {0, 0, 211, 20}}, {"a", {0, 0, 198.156, 20}}, {"b", {198.156, 0, 12.844, 20}}}},
+		{"horizontal_in_vertical_shrinks", "#n{writing-mode:vertical-rl;max-width:144px} #a{flex-direction:row;writing-mode:horizontal-tb} #b{width:181px}", "r(n(a(b c\"box a box\")))", {{"r", {0, 0, 780, 40}}, {"n", {0, 0, 144, 40}}, {"a", {-61.297, 0, 205.297, 40}}, {"b", {-61.297, 0, 151.469, 40}}, {"c", {90.172, 0, 53.828, 40}}}},
+		{"vertical_block_size_not_definite", "#n{writing-mode:vertical-lr} #a{writing-mode:horizontal-tb;align-self:center} #b{height:27px;flex:0.3;padding:4px}", "r(n(a(b\"incremental\")))", {{"r", {0, 0, 780, 28}}, {"n", {0, 0, 780, 28}}, {"a", {0, 0, 85.469, 28}}, {"b", {0, 0, 85.469, 28}}}},
+		{"vertical_stretched_adds_its_content", "#n{flex-direction:row;height:215px;flex:0 1 50px} #a{writing-mode:vertical-rl}", "r(n(a))", {{"r", {0, 0, 780, 50}}, {"n", {0, 0, 780, 50}}, {"a", {0, 0, 0, 50}}}},
+	})
+}

@@ -734,7 +734,8 @@ ratio_basis :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
 @(private)
 laid_out_definite :: proc(ui: ^UI, i: u32) -> bool {
 	p := ui.nodes[i].parent
-	if p == 0 || (i == ui.lay_frame && is_ortho_root(ui, i)) do return true
+	if p == 0 do return true
+	if i == ui.lay_frame && is_ortho_root(ui, i) do return ortho_definite(ui, i)
 	s := &ui.nodes[i].style
 	b := lay_box(ui, i)
 	height := size_prop(b, 1)
