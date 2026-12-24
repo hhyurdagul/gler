@@ -371,10 +371,11 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 paint_outline :: proc(s: ^Style, r: Rect, radii: raster.Radii, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	if s.outline_width <= 0 || s.outline_color[3] == 0 do return
 	w := max(1, math.floor(s.outline_width * scale))
-	grow := s.outline_offset * scale + w
-	ring := snap(Rect{r.x - grow, r.y - grow, r.w + 2 * grow, r.h + 2 * grow})
+	// (A negative offset leaves both lines, twice the width, on each axis.)
+	grow := [2]f32{max(s.outline_offset * scale + w, w - r.w / 2), max(s.outline_offset * scale + w, w - r.h / 2)}
+	ring := snap(Rect{r.x - grow.x, r.y - grow.y, r.w + 2 * grow.x, r.h + 2 * grow.y})
 	ring_radii: raster.Radii
-	for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow)
+	for c, k in radii do for v, a in c do if v > 0 do ring_radii[k][a] = max(0, v + grow[a])
 	ls := line_style(s.outline_style)
 	append(out, Draw_Rect{rect = ring, radii = ring_radii, border = {w, w, w, w}, border_colors = all_sides(s.outline_color), border_styles = {ls, ls, ls, ls}, opacity = opacity})
 }

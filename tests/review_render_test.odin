@@ -569,3 +569,17 @@ review_render_dashes_are_fitted :: proc(t: ^testing.T) {
 	testing.expect_value(t, runs(&c, 33), 2)
 	testing.expect_value(t, raster.pixel(&c, 33, 46), [4]u8{255, 255, 255, 255})
 }
+
+// A negative outline-offset larger than the box leaves the outline's own
+// two lines on each axis, in the middle, rather than nothing.
+@(test)
+review_render_outline_offset_past_the_middle :: proc(t: ^testing.T) {
+	RED, WHITE :: [4]u8{255, 0, 0, 255}, [4]u8{255, 255, 255, 255}
+	c := render_of(t, "outline: 4px solid red; outline-offset: -30px")
+	testing.expect_value(t, raster.pixel(&c, 70, 47), RED)
+	testing.expect_value(t, raster.pixel(&c, 57, 53), RED)
+	testing.expect_value(t, raster.pixel(&c, 70, 44), WHITE)
+	c = render_of(t, "outline: 4px solid red; outline-offset: -3000px")
+	testing.expect_value(t, raster.pixel(&c, 70, 50), RED)
+	testing.expect_value(t, raster.pixel(&c, 64, 50), WHITE)
+}

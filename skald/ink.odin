@@ -74,7 +74,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		return {}
 	}
 	r := n.rect
-	grow := max(s.outline_width + s.outline_offset, 0) + INK_SLACK
+	grow := max(s.outline_width + max(s.outline_offset, -min(r.w, r.h) / 2), 0) + INK_SLACK // (as paint_outline)
 	if s.border_image != 0 {
 		o := bi_outsets(ui, s)
 		grow = max(grow, max(o[0], o[1], o[2], o[3]) + INK_SLACK)
