@@ -880,10 +880,12 @@ hovering_a_row_cascades_only_its_nodes :: proc(t: ^testing.T) {
 }
 
 // With :has() in the sheets, a change no :has() argument tests restyles as
-// without it; one that a :has() argument tests restyles the whole tree.
+// without it; one that an argument tests inside the node it is asked of
+// restyles the changed node's ancestors, and one tested elsewhere
+// (`:has(+ .x)`) the whole tree.
 @(test)
-has_restyles_the_whole_tree_only_for_what_it_tests :: proc(t: ^testing.T) {
-	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(> .track.current) { padding: 3px }\n.card:has(+ .card:active) { padding: 1px }\n"}, context.temp_allocator), {400, 3000})
+has_restyles_what_it_can_reach :: proc(t: ^testing.T) {
+	ui := new_ui(strings.concatenate({LIST_CSS, ".page:has(> .track.current) { padding: 3px }\n.card:has(+ .card:active) { padding: 1px }\n.card:has(+ .next) { padding: 2px }\n"}, context.temp_allocator), {400, 3000})
 	defer sk.destroy(ui)
 	mount_pages(ui)
 	sk.set_class(ui, sk.find(ui, "home"), "hidden", true)
@@ -904,11 +906,17 @@ has_restyles_the_whole_tree_only_for_what_it_tests :: proc(t: ^testing.T) {
 	before = ui.cascades
 	sk.set_class(ui, sk.find(ui, "track-7"), "current", true)
 	sk.update(ui)
-	testing.expectf(t, ui.cascades - before > 100, "%d cascades for a class a :has() argument tests", ui.cascades - before)
+	// The row, its texts and its ancestors.
+	testing.expectf(t, ui.cascades - before <= 8, "%d cascades for a class a :has() argument tests", ui.cascades - before)
 	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{3, 3, 3, 3})
 	sk.set_class(ui, sk.find(ui, "track-7"), "current", false)
 	sk.update(ui)
 	testing.expect_value(t, sk.computed_style(ui, library).padding, [4]f32{})
+
+	before = ui.cascades
+	sk.set_class(ui, sk.find(ui, "track-7"), "next", true)
+	sk.update(ui)
+	testing.expectf(t, ui.cascades - before > 100, "%d cascades for a class :has(+ ...) tests", ui.cascades - before)
 }
 
 // Adding or removing a row restyles the rows a selector read the positions

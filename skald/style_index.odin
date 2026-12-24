@@ -40,7 +40,8 @@ Invalidation :: struct {
 	deep_kinds:   bit_set[Kind; u32],       // ...in selectors whose rightmost compound needs one of these kinds,
 	deep_ids:     [dynamic]string,          // ids
 	deep_classes: [dynamic]string,          // or classes: those of its descendants
-	has:          bool, // a :has() argument tests it: what any :has() matches can change (restyle_by restyles the whole tree)
+	has:          bool, // a :has() argument tests it, on nodes inside the ones it is asked of: what `Style_Index.has` says of its ancestors
+	has_any:      bool, // ...on nodes elsewhere (has_inside): what any :has() matches can change (restyle_by restyles the whole tree)
 }
 
 // The states a selector reads from the node's flags and focus: what
@@ -67,6 +68,7 @@ Style_Index :: struct {
 	rules:      [css.Pseudo_Element]Rule_Index,
 	classes:    map[string]Invalidation,
 	states:     [css.Pseudo]Invalidation,
+	has:        Invalidation, // what the compounds with a :has() style when its answer changes (restyle_by)
 	var_parses: map[u64]Var_Parse, // by var_parse_hash, on ui.allocator
 	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
 	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
@@ -175,6 +177,7 @@ index_sheets :: proc(ui: ^UI) {
 	}
 	x.rules = {}
 	x.states = {}
+	x.has = {}
 	context.allocator = mem.dynamic_arena_allocator(x.arena)
 	x.classes = make(map[string]Invalidation)
 	for &ri in x.rules {
@@ -205,7 +208,7 @@ index_sheets :: proc(ui: ^UI) {
 			case .Any:
 				append(&ri.any, e)
 			}
-			index_features(x, sel.compounds, key, {.Self}, false)
+			index_features(x, sel.compounds, key, {.Self}, .No)
 		}
 	}
 }
@@ -217,11 +220,36 @@ Feature_Place :: enum u8 {
 	Siblings, // before `+` or `~`, or in :nth-*(of S): the node is an earlier sibling
 }
 
+// Whether the compounds are (in) a :has() argument, and which nodes they
+// then test: `Invalidation.has`, `has_any`.
+@(private)
+Has_Place :: enum u8 {
+	No,
+	Inside,
+	Anywhere,
+}
+
+// Whether :has(`args`) reads only nodes inside the one it is asked of: no
+// `+` or `~` at the start, and in its functions one compound (`:not(.p .q)`
+// could look above).
+@(private)
+has_inside :: proc(args: []css.Selector) -> bool {
+	for a in args {
+		#partial switch a.compounds[0].combinator {
+		case .Next_Sibling, .Subsequent_Sibling: return false
+		}
+		for c in a.compounds do for fn in c.fns do for inner in fn.args {
+			if fn.kind == .Has || len(inner.compounds) > 1 || len(inner.compounds[0].fns) > 0 do return false
+		}
+	}
+	return true
+}
+
 // Notes where each class and state the compounds test sits; `key` is the
 // rightmost compound of the whole selector (the nodes a Deep change reaches);
-// `in_has`: the compounds are (inside) a :has() argument.
+// `in_has`: whether the compounds are in a :has() argument.
 @(private)
-index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector_Key, rightmost: bit_set[Feature_Place], in_has: bool) {
+index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector_Key, rightmost: bit_set[Feature_Place], in_has: Has_Place) {
 	last := len(compounds) - 1
 	for &c, k in compounds {
 		place := rightmost
@@ -234,18 +262,25 @@ index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector
 		for class in c.classes {
 			_, inv, _, _ := map_entry(&x.classes, class)
 			invalidation_add(inv, place, key)
-			inv.has ||= in_has
+			inv.has ||= in_has == .Inside
+			inv.has_any ||= in_has == .Anywhere
 		}
 		for p in c.pseudos & STATE_PSEUDOS {
 			invalidation_add(&x.states[p], place, key)
-			x.states[p].has ||= in_has
+			x.states[p].has ||= in_has == .Inside
+			x.states[p].has_any ||= in_has == .Anywhere
 		}
 		for &fn in c.fns {
 			args_place := place
 			#partial switch fn.kind {
 			case .Nth_Child, .Nth_Last_Child, .Nth_Of_Type, .Nth_Last_Of_Type: args_place += {.Siblings}
 			}
-			for &a in fn.args do index_features(x, a.compounds, key, args_place, in_has || fn.kind == .Has)
+			args_has := in_has
+			if fn.kind == .Has {
+				args_has = .Inside if in_has == .No && has_inside(fn.args) else .Anywhere
+				invalidation_add(&x.has, place, key)
+			}
+			for &a in fn.args do index_features(x, a.compounds, key, args_place, args_has)
 		}
 	}
 }
