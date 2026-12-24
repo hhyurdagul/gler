@@ -1,0 +1,27 @@
+#+build windows
+package skald_tests
+
+import "base:runtime"
+import "core:debug/trace"
+import "core:fmt"
+import "core:sync"
+import win "core:sys/windows"
+
+// Windows ends a crashed process without a word: print where it crashed.
+// (The test runner then fails the test, or the process ends, as without it.)
+@(init)
+print_crashes :: proc "contextless" () {
+	win.AddVectoredExceptionHandler(1, proc "system" (info: ^win.EXCEPTION_POINTERS) -> win.LONG {
+		@(static) once: bool
+		record := info.ExceptionRecord
+		if record.ExceptionCode != win.EXCEPTION_ACCESS_VIOLATION && record.ExceptionCode != win.EXCEPTION_STACK_OVERFLOW do return win.EXCEPTION_CONTINUE_SEARCH
+		if sync.atomic_exchange(&once, true) do return win.EXCEPTION_CONTINUE_SEARCH
+		context = runtime.default_context()
+		frames: [48]trace.Capture_Entry
+		n := trace.capture_fill(frames[:])
+		fmt.eprintfln("crash %x at %v, address %v:", record.ExceptionCode, record.ExceptionAddress, record.ExceptionInformation[1])
+		locations, _ := trace.resolve(trace.Capture(frames[:n]))
+		for l in locations do fmt.eprintfln("  %s (%s:%d)", l.procedure, l.file_path, l.line)
+		return win.EXCEPTION_CONTINUE_SEARCH
+	})
+}

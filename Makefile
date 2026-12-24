@@ -22,7 +22,11 @@ ifeq ($(OS),Windows_NT)
 # .exe and find SDL3.dll beside them.
 SHELL := bash
 EXE := .exe
-sdl_dll = cp "$(ODIN_ROOT)vendor/sdl3/SDL3.dll" $(1)/
+SDL_DLL := SDL3.dll
+.DEFAULT_GOAL := all
+$(BUILD)/SDL3.dll $(BUILD)/release/SDL3.dll:
+	@mkdir -p $(@D)
+	cp "$(ODIN_ROOT)vendor/sdl3/SDL3.dll" $@
 RELEASE_LINK := -extra-linker-flags:"/OPT:REF /OPT:ICF"
 else ifeq ($(shell uname -s),Darwin)
 RELEASE_LINK := -extra-linker-flags:"-Wl$(comma)-dead_strip -Wl$(comma)-S -Wl$(comma)-x $(RPATH_LD)"
@@ -90,8 +94,9 @@ check-darwin:
 # failure: `SKALD_REQUIRE_GPU=1 make test`.
 TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:SKALD_HOT_RELOAD=true $(if $(SKALD_WGPU_REPORTS_LOSS),-define:SKALD_WGPU_REPORTS_LOSS=true) $(if $(SKALD_WGPU_GL_BINDINGS),-define:SKALD_WGPU_GL_BINDINGS=true)
 
+# (-debug on Windows: a crash prints its stack, tests/crash_windows_test.odin.)
 test:
-	$(ODIN) test tests $(TEST_FLAGS)
+	$(ODIN) test tests $(TEST_FLAGS) $(if $(EXE),-debug)
 
 # Random stylesheets and commands files against a UI with every widget, and
 # mutated font, image and SVG files, 22 workers for FUZZ_SECONDS each
@@ -112,10 +117,9 @@ fuzz-asan:
 fuzz-repro:
 	FUZZ_DIR=$(FUZZ_DIR) FUZZ_REPRO=$(FUZZ_REPRO) $(ODIN) test tests/fuzz $(TEST_FLAGS) -define:ODIN_TEST_NAMES=skald_fuzz.fuzz_repro
 
-$(APPS):
+$(APPS): $(SDL_DLL:%=$(BUILD)/%)
 	@mkdir -p $(BUILD)
 	$(ODIN) build examples/$@ -out:$(BUILD)/$@$(EXE) $(VET) -debug $(RPATH)
-	$(call sdl_dll,$(BUILD))
 
 # Optimized apps without stylesheet hot reload (SKALD_HOT_RELOAD defaults to
 # ODIN_DEBUG, so it is off without -debug; stated here too), linked small
@@ -123,10 +127,9 @@ $(APPS):
 # builds them side by side.
 release: $(APPS:%=$(BUILD)/release/%)
 
-$(BUILD)/release/%: FORCE
+$(BUILD)/release/%: FORCE $(SDL_DLL:%=$(BUILD)/release/%)
 	@mkdir -p $(BUILD)/release
 	$(ODIN) build examples/$* -out:$@$(EXE) $(VET) -o:speed -define:SKALD_HOT_RELOAD=false $(RELEASE_LINK)
-	$(call sdl_dll,$(BUILD)/release)
 
 # Runs each example's commands file without a window; PNGs and layout JSON land
 # in screenshots/. Replies go to stdout (hidden here); failures to stderr.
