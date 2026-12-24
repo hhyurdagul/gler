@@ -98,7 +98,7 @@ lists_sweep :: proc(ui: ^UI) {
 	q := &ui.container_queries
 	// Running animations of removed nodes would name a freed string.
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)
+		if !valid(ui, ui.animations[k].node) do drop_animation(ui, k)
 	}
 	m := List_Marks {
 		bg          = make([]bool, len(ui.bg_lists), context.temp_allocator),

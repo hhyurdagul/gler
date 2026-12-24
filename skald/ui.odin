@@ -131,6 +131,7 @@ UI :: struct {
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	transition_at:  map[u64]int, // where each is in `transitions`, by transition_key
+	animation_at:   map[[2]u32]int, // where each is in `animations`, by node index and slot
 	animations:     [dynamic]Running_Animation, // animation.odin
 	animation_names: map[string]bool, // those Animation_* events told of, kept while the UI is (animation_event_name)
 	anim_base:      map[u32]Style, // cascaded styles of nodes with transitions or animations, by node (finish_style)

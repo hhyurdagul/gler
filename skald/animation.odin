@@ -389,8 +389,9 @@ find_keyframes :: proc(ui: ^UI, name: string) -> ^Compiled_Keyframes {
 
 @(private)
 find_animation :: proc(ui: ^UI, i: u32, slot: int) -> int {
-	for &a, k in ui.animations do if a.node.index == i && a.slot == slot && valid(ui, a.node) do return k
-	return -1
+	if ui.nodes[i].animations == 0 do return -1
+	k, ok := ui.animation_at[{i, u32(slot)}]
+	return k if ok && ui.animations[k].node.gen == ui.nodes[i].gen else -1
 }
 
 @(private)
@@ -401,7 +402,13 @@ drop_animation :: proc(ui: ^UI, k: int) {
 		n.animations -= 1
 		if !a.settled do n.animating -= 1
 	}
+	// A removed node's slot, reused, can have one of its own under the key.
+	key := [2]u32{a.node.index, u32(a.slot)}
+	if ui.animation_at[key] == k do delete_key(&ui.animation_at, key)
 	unordered_remove(&ui.animations, k)
+	if k == len(ui.animations) do return
+	key = {ui.animations[k].node.index, u32(ui.animations[k].slot)}
+	if ui.animation_at[key] == len(ui.animations) do ui.animation_at[key] = k
 }
 
 // An event's copy of animation name `name`: the list that holds it can be
@@ -480,11 +487,12 @@ Active_Animation :: struct {
 animations_advance :: proc(ui: ^UI, i: u32, s: ^Style, hidden: bool) -> (active: []Active_Animation, animated: Prop_Set) {
 	if s.animation_name == 0 && ui.nodes[i].animations == 0 do return
 	names := anim_names(ui, s.animation_name)
-	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
-		a := &ui.animations[k]
-		if a.node.index != i do continue
+	for slot, left := 0, ui.nodes[i].animations; left > 0; slot += 1 {
+		k := find_animation(ui, i, slot)
+		if k < 0 do continue
+		left -= 1
 		// A hidden node ends every animation; a renamed slot ends its own.
-		if hidden || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
+		if hidden || slot >= len(names) || names[slot] != ui.animations[k].name do drop_animation(ui, k)
 	}
 	if hidden do return
 	now := clock_ms(ui)
@@ -502,11 +510,15 @@ animations_advance :: proc(ui: ^UI, i: u32, s: ^Style, hidden: bool) -> (active:
 		if kf.inherits do ui.nodes[i].marks += {.Inherits}
 		k := find_animation(ui, i, slot)
 		if k < 0 {
-			if ui.animations == nil do ui.animations = make([dynamic]Running_Animation, ui.allocator)
+			if ui.animations == nil {
+				ui.animations = make([dynamic]Running_Animation, ui.allocator)
+				ui.animation_at = make(map[[2]u32]int, ui.allocator)
+			}
 			append(&ui.animations, Running_Animation{node = handle(ui, i), slot = slot, name = name, start = now, paused_at = -1})
 			ui.nodes[i].animations += 1
 			ui.nodes[i].animating += 1
 			k = len(ui.animations) - 1
+			ui.animation_at[{i, u32(slot)}] = k
 		}
 		a := &ui.animations[k]
 		a.name = name // the list it was in may be swept (lists_sweep) while one with this name stays

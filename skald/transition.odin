@@ -247,6 +247,7 @@ anim_destroy :: proc(ui: ^UI) {
 	delete(ui.anim_lists)
 	delete(ui.transitions)
 	delete(ui.transition_at)
+	delete(ui.animation_at)
 	delete(ui.smooth)
 	delete(ui.animations)
 	for name in ui.animation_names do delete(name, ui.allocator)
@@ -1192,7 +1193,7 @@ transition_tick :: proc(ui: ^UI) {
 		if !valid(ui, ui.transitions[k].node) do drop_transition(ui, k)
 	}
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
-		if !valid(ui, ui.animations[k].node) do unordered_remove(&ui.animations, k)
+		if !valid(ui, ui.animations[k].node) do drop_animation(ui, k)
 	}
 	now := clock_ms(ui)
 	if now == ui.anim_ms do return
