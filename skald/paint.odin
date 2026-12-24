@@ -54,13 +54,14 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	if c != ui.root do for l in layers do blends ||= ui.nodes[l].style.blend != .Normal
 	group := s.opacity < 1 || s.blend != .Normal || s.filter != 0 || backdrop || masked || blends
 	at := len(out)
-	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale)})
 	prev := ps.xf
+	own := raster.affine_mul(prev, node_matrix(ui, c, scale)) if is_transformed(ui, s) else prev
+	if group do append(out, Draw_Group{opacity = s.opacity, blend = s.blend, filters = paint_filters(ui, style_filter(ui, s.filter), scale, own)})
 	if backdrop {
 		// The backdrop, filtered, under the box (under its transform).
-		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		set_xf(out, ps, own)
 		lr := ui.nodes[c].rect
-		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale)})
+		append(out, Draw_Backdrop{rect = snap(scaled(lr, scale)), radii = box_radii(ui, s, lr.w, lr.h) * scale, filters = paint_filters(ui, style_filter(ui, s.backdrop_filter), scale, own)})
 		set_xf(out, ps, prev)
 	}
 	// (What blends inside does so with the content, not the filtered backdrop.)
@@ -73,7 +74,7 @@ paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: 
 	if masked {
 		// The mask the group's content is multiplied by (under the box's transform).
 		append(out, Draw_Mask{})
-		if is_transformed(ui, s) do set_xf(out, ps, raster.affine_mul(prev, node_matrix(ui, c, scale)))
+		set_xf(out, ps, own)
 		paint_mask(ui, c, s, scale, out)
 		set_xf(out, ps, prev)
 	}

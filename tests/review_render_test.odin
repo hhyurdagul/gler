@@ -704,3 +704,29 @@ review_render_blending_over_a_backdrop_filter :: proc(t: ^testing.T) {
 	c = sk.render(ui, context.temp_allocator)
 	testing.expect_value(t, raster.pixel(&c, 10, 20), [4]u8{255, 255, 255, 255})
 }
+
+// A filter is part of its box: under a transform a drop shadow's offset
+// turns with it, and offset and blur scale (they stayed as in the window).
+@(test)
+review_render_filters_under_a_transform :: proc(t: ^testing.T) {
+	RED, BLUE, WHITE :: [4]u8{255, 0, 0, 255}, [4]u8{0, 0, 255, 255}, [4]u8{255, 255, 255, 255}
+	// Turned a quarter: right is down, the box at 45..95 × 10..90.
+	c := render_of(t, "background: red; transform: rotate(90deg); filter: drop-shadow(8px 0 0 blue)")
+	testing.expect_value(t, raster.pixel(&c, 70, 94), BLUE)
+	testing.expect_value(t, raster.pixel(&c, 98, 50), WHITE)
+	c = render_of(t, "background: red; transform: scale(-0.5, 0.5); filter: drop-shadow(20px 0 0 blue)")
+	testing.expect_value(t, raster.pixel(&c, 45, 50), BLUE)
+	testing.expect_value(t, raster.pixel(&c, 38, 50), WHITE)
+	// An ancestor's transform too, and a blur: 12px at half the size is 6.
+	page := `:root { background: #fff } #out { width: 100px; height: 80px; transform: scale(.5) } #a { margin: 20px; width: 60px; height: 40px; background: red; filter: blur(12px) } #b { position: absolute; left: 35px; top: 30px; width: 30px; height: 20px; background: red; filter: blur(6px) }`
+	pics: [2]raster.Canvas
+	for &pic, k in pics {
+		ui := new_ui(page, {100, 80})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "out", children = {sk.col(id = "a")}) if k == 0 else sk.col(id = "b"))
+		pic = sk.render(ui, context.temp_allocator)
+		gpu_matches_cpu(t, ui, "a scaled blur", 3)
+	}
+	worst, at := max_diff(&pics[0], &pics[1])
+	testing.expectf(t, worst <= 3, "a blur of 12px at half the size is not one of 6: %d off at (%d, %d)", worst, at % 100, at / 100)
+}

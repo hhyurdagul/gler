@@ -119,14 +119,14 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		x1, y1 = max(x1, ci.x + ci.w), max(y1, ci.y + ci.h)
 	}
 	n.ink = {x0, y0, x1 - x0, y1 - y0}
+	if s.filter != 0 {
+		// A blur or drop shadow reaches past everything the box draws.
+		rf := raster.filter_reach(style_filter(ui, s.filter))
+		n.ink = {n.ink.x - rf[0], n.ink.y - rf[1], n.ink.w + rf[0] + rf[2], n.ink.h + rf[1] + rf[3]}
+	}
 	// A transform moves all of it (in the parent's space).
 	if is_transformed(ui, s) do n.ink = xf_bounds(node_matrix(ui, i, 1), n.ink)
-	if s.filter != 0 {
-		// A blur or drop shadow reaches past everything the box draws,
-		// transformed (the filter runs on the window's pixels).
-		rf := raster.filter_reach(style_filter(ui, s.filter))
-		n.ink = {n.ink.x - rf[0] - INK_SLACK, n.ink.y - rf[1] - INK_SLACK, n.ink.w + rf[0] + rf[2] + 2 * INK_SLACK, n.ink.h + rf[1] + rf[3] + 2 * INK_SLACK}
-	}
+	if s.filter != 0 do n.ink = {n.ink.x - INK_SLACK, n.ink.y - INK_SLACK, n.ink.w + 2 * INK_SLACK, n.ink.h + 2 * INK_SLACK}
 	return n.ink
 }
 

@@ -1,6 +1,7 @@
 package skald
 
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import css "css"
@@ -138,17 +139,24 @@ filters_px :: proc(v: Filter_Specs, fs: f32, current: Color) -> raster.Filters {
 	return f
 }
 
-// `f` at `scale` device px per px, in the paint arena (nil when empty).
+// `f` at `scale` device px per px under the box's transform `m`, in the paint
+// arena (nil when empty). Filters work on the window's pixels: a shadow's
+// offset turns and scales with the box here, and a blur scales with it
+// (by the smaller of the axes' scales where they differ: one blur is round).
 @(private)
-paint_filters :: proc(ui: ^UI, f: ^raster.Filters, scale: f32) -> ^raster.Filters {
+paint_filters :: proc(ui: ^UI, f: ^raster.Filters, scale: f32, m := raster.IDENTITY) -> ^raster.Filters {
 	if f.count == 0 do return nil
+	stretch := min(math.sqrt(m.a * m.a + m.c * m.c), math.sqrt(m.b * m.b + m.d * m.d)) * scale
 	out := new(raster.Filters, mem.dynamic_arena_allocator(&ui.paint_arena))
 	out^ = f^
 	for &op in out.ops[:out.count] {
 		#partial switch op.kind {
 		// Blur sigmas are limited here, so the CPU and the GPU blur by the same.
-		case .Blur:        op.amount = raster.blur_sigma(op.amount * scale)
-		case .Drop_Shadow: op.amount, op.offset = raster.blur_sigma(op.amount * scale), op.offset * scale
+		case .Blur: op.amount = raster.blur_sigma(op.amount * stretch)
+		case .Drop_Shadow:
+			op.amount = raster.blur_sigma(op.amount * stretch)
+			o := op.offset * scale
+			op.offset = {clamp_length(m.a * o.x + m.c * o.y), clamp_length(m.b * o.x + m.d * o.y)}
 		}
 	}
 	return out
