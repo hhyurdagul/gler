@@ -454,3 +454,26 @@ review_text_pending_style_survives_another_paragraph :: proc(t: ^testing.T) {
 		testing.expectf(t, sk.rich_has_class(ui, a, 3, 4, "b"), "change %d", change)
 	}
 }
+
+// An editable paragraph whose spans are all hidden (what shows was deleted) is
+// as an empty one: a line high, so that it keeps focus and takes a
+// composition. It was 0 px high.
+@(test)
+review_text_composition_among_hidden_spans :: proc(t: ^testing.T) {
+	draw :: proc(spans: []sk.Desc) -> (dark: int, area: [5]i32) {
+		ui := new_ui(RICH_CSS + `.hide { display: none } #root { background: #ffffff } #ed { color: #000000 }`)
+		defer sk.destroy(ui)
+		rich_para(ui, spans)
+		sk.set_preedit(ui, "wwwwww")
+		c := sk.render(ui)
+		defer raster.destroy_canvas(&c)
+		for p in c.pixels do if p.r < 100 do dark += 1
+		area, _ = sk.ime_area(ui)
+		return
+	}
+	want, want_area := draw({})
+	got, area := draw({sk.span("gone", class = "hide")})
+	testing.expect(t, want > 200, "an empty paragraph's composition is drawn") // its underline alone is under 100
+	testing.expect_value(t, got, want)
+	testing.expect_value(t, area, want_area)
+}
