@@ -164,3 +164,19 @@ review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
 	sk.clear_children(ui, sk.root(ui))
 	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
 }
+
+// --- Timers ---
+
+// A timer whose owner went is let go at once, not when it would have fired.
+@(test)
+review_system_timers_go_with_their_owner :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	for _ in 0 ..< 50 {
+		n := sk.mount(ui, sk.col())
+		sk.after(ui, 3_600_000, Rs_Msg.Go, owner = n)
+		sk.remove(ui, n)
+		sk.update(ui)
+	}
+	testing.expectf(t, len(ui.timers) <= 1, "%d timers of nodes that are gone", len(ui.timers))
+}
