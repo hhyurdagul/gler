@@ -1120,11 +1120,25 @@ web_app_events :: proc(ui: ^UI) {
 @(private)
 bridge_input: [dynamic]byte
 
+// What the buffer keeps for the next input: a dropped file can be 64 MiB.
+@(private)
+BRIDGE_KEEP :: 256 * 1024
+
+@(private)
+bridge_resize :: proc(n: int) {
+	if n == len(bridge_input) do return // the page reads what is there (skald_copy)
+	if n <= BRIDGE_KEEP && cap(bridge_input) > BRIDGE_KEEP {
+		delete(bridge_input)
+		bridge_input = nil
+	}
+	resize(&bridge_input, n)
+}
+
 // A buffer for the next command (or pasted text) of `n` bytes.
 @(export)
 skald_input :: proc "c" (n: i32) -> [^]byte {
 	context = runtime.default_context()
-	resize(&bridge_input, max(int(n), 0))
+	bridge_resize(max(int(n), 0))
 	return raw_data(bridge_input)
 }
 
@@ -1248,7 +1262,7 @@ skald_copy :: proc "c" (cut: bool) -> i32 {
 	web_clip_event = false
 	web_handle_events(ui)
 	if !web_copied do return -1
-	resize(&bridge_input, len(web_clipboard))
+	bridge_resize(len(web_clipboard))
 	copy(bridge_input[:], web_clipboard)
 	return i32(len(web_clipboard))
 }
