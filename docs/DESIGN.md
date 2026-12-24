@@ -1293,7 +1293,10 @@ property: `docs/CSS.md`.
   (`Invalidation.has`, `.card:has(:checked)`) restyles the changed node's
   ancestors by where the `:has()` stands (`Style_Index.has`). During one
   pass the answer of each `:has()` for a node, and the positions
-  `:nth-child(of S)` counts, are kept (`Match_Memo`). A one-compound `:has(> X)`, `:has(+ X)` or
+  `:nth-child(of S)` counts, are kept (`Match_Memo`). So are the
+  last 16 kinds of styles computed: a node that matches the same
+  declarations under a parent styled the same (the rows of a list) takes the
+  style as it is (`Shared_Style`; not with `var()` or container units). A one-compound `:has(> X)`, `:has(+ X)` or
   `:has(~ X)` tests only the children, the next or the later siblings. One `:nth-child` in a sheet used to make every hover restyle
   all the hovered node's siblings, and every row a virtual list built
   restyle the whole list.

@@ -599,6 +599,58 @@ Match_Memo :: struct {
 	on:  bool,
 	nth: map[Match_Key][2]i32, // where the siblings matching S stand among them, from the start and from the end
 	has: map[Match_Key]bool,   // whether a :has() holds: `.list:has(.x) .row` asks it for every row
+	computed: int,             // styles computed
+	shared:   []Shared_Style,  // the last kinds of them (shared_style)
+	oldest:   int,             // in `shared`: the next to go
+}
+
+// A computed style and all it was computed from: the rows of a list match
+// the same rules under parents styled the same, and take it as it is.
+@(private)
+Shared_Style :: struct {
+	hash:          u64, // of its declarations and a part of the rest
+	kind:          Kind,
+	inherits:      bool, // some non-inherited property is `inherit`
+	count:         int,
+	decls:         [SHARED_DECLS_MAX]^Compiled_Decl, // `count`, in cascade order
+	parent, style: Style,
+}
+
+@(private)
+SHARED_DECLS_MAX :: 48
+@(private)
+SHARED_STYLES :: 16
+// Styles a pass computes before it keeps any: a hover restyles a few nodes.
+@(private)
+SHARED_FROM :: 8
+
+// The entry for the style `matches` give a node of `kind` under a parent
+// styled `parent`: its style is there when `found`, else for the caller to
+// put. Nil when it depends on more (var(), container units) or is not kept.
+@(private)
+shared_style :: proc(ui: ^UI, matches: []Match, kind: Kind, parent: ^Style) -> (e: ^Shared_Style, found: bool) {
+	m := &ui.memo
+	m.computed += 1
+	if !m.on || m.computed <= SHARED_FROM || parent == nil || ui.container_queries.units do return
+	if m.shared == nil do m.shared = make([]Shared_Style, SHARED_STYLES, ui.allocator)
+	decls: [SHARED_DECLS_MAX]^Compiled_Decl = ---
+	count := 0
+	// Rows that alternate do it by these colors.
+	h := (u64(transmute(u32)parent.color) << 32 | u64(transmute(u32)parent.background)) ~ u64(kind)
+	for &x in matches {
+		if x.decl.custom do continue
+		if x.decl.has_var || count == len(decls) do return
+		decls[count] = x.decl
+		count += 1
+		h = (h ~ u64(uintptr(x.decl))) * 0x9E3779B97F4A7C15
+	}
+	size := count * size_of(^Compiled_Decl)
+	for &x in m.shared do if x.hash == h && x.kind == kind && x.count == count && mem.compare_ptrs(&x.decls, &decls, size) == 0 && mem.compare_ptrs(&x.parent, parent, size_of(Style)) == 0 do return &x, true
+	e = &m.shared[m.oldest]
+	m.oldest = (m.oldest + 1) % SHARED_STYLES
+	e.hash, e.kind, e.count, e.parent = h, kind, count, parent^
+	mem.copy(&e.decls, &decls, size)
+	return e, false
 }
 
 @(private)
@@ -620,6 +672,7 @@ matching_begin :: proc(ui: ^UI) {
 matching_end :: proc(ui: ^UI) {
 	delete(ui.memo.nth)
 	delete(ui.memo.has)
+	delete(ui.memo.shared, ui.allocator)
 	ui.memo = {}
 }
 
@@ -1197,6 +1250,14 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	ui.cascades += 1
 	custom_properties(ui, i, matches, parent_env, env, element)
 	defer var_parse_free_retired(ui)
+	shared: ^Shared_Style
+	if element == .None && track == nil {
+		found: bool
+		if shared, found = shared_style(ui, matches, ui.nodes[i].kind, parent_style); found {
+			if inherits != nil do inherits^ = shared.inherits
+			return shared.style
+		}
+	}
 	// Container units find their containers from the parent up (from the
 	// node itself for its pseudo-elements).
 	cq_begin(ui, i if element != .None else ui.nodes[i].parent)
@@ -1241,7 +1302,9 @@ cascade_matches :: proc(ui: ^UI, i: u32, matches: []Match, parent_style: ^Style,
 	if set != nil do set^ = props
 	if element != .None do return compute_style(ui, ui.nodes[i].kind, &specified, &props, parent_style, &order)
 	if i == ui.root do ui.units.root_font = initial_style(.Root).font_size // for its own font-size (compute_style then takes its computed one)
-	return compute_style(ui, ui.nodes[i].kind, &specified, &props, parent_style, &order)
+	style := compute_style(ui, ui.nodes[i].kind, &specified, &props, parent_style, &order)
+	if shared != nil do shared.style, shared.inherits = style, inherits != nil && inherits^
+	return style
 }
 
 @(private)
