@@ -95,6 +95,7 @@ UI :: struct {
 	exts:         [dynamic]Node_Ext, // what only some nodes have (Node_Data.ext); 0 is the zero one, never written
 	widgets:      int,      // how many nodes are widgets (widget.odin): none, and events go straight to the app
 	ext_free:     [dynamic]u32,
+	mounting:     [dynamic]Node, // widgets built and not told yet (widgets_mounted)
 
 	sheets:       [dynamic]Sheet,
 	var_errors:   [dynamic]Style_Error, // errors found while resolving var(); cleared when sheets change
@@ -500,6 +501,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.free_list)
 	delete(ui.exts)
 	delete(ui.ext_free)
+	delete(ui.mounting)
 	delete(ui.ids)
 	delete(ui.sheets)
 	delete(ui.var_errors)

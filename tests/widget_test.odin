@@ -374,3 +374,61 @@ widget_timer_does_not_starve_the_loop :: proc(t: ^testing.T) {
 	testing.expectf(t, strings.contains(sk.run_failure(ui), "widget.txt:3: wait"), "%q", sk.run_failure(ui)) // the text stays 2: the wait ran out
 	testing.expect_value(t, strings.to_string(log), "app:Volume ")
 }
+
+// --- A pane whose divider is dragged: what a Desc cannot say, its on_mount does. ---
+
+@(private = "file")
+Pane :: struct {
+	width:   f32,
+	divider: sk.Node,
+	mounted: ^[dynamic]string,
+	name:    string,
+}
+
+@(private = "file")
+pane :: proc(name: string, mounted: ^[dynamic]string, children: []sk.Desc = nil) -> sk.Desc {
+	p := new_clone(Pane{width = 120, mounted = mounted, name = name}, context.temp_allocator)
+	parts := make([dynamic]sk.Desc, context.temp_allocator)
+	append(&parts, sk.col(id = strings.concatenate({name, "-divider"}, context.temp_allocator), ref = &p.divider))
+	append(&parts, ..children)
+	return sk.widget(sk.col(id = name, class = "pane", children = parts[:]), p, proc(ui: ^sk.UI, node: sk.Node, p: ^Pane, ev: sk.Event) -> (consumed: bool) {
+		if ev.node != p.divider || ev.kind != .Pointer_Move do return false
+		p.width = ev.pos.x
+		sk.set_var(ui, node, "--pane", fmt.tprintf("%vpx", p.width))
+		return true
+	}, on_mount = proc(ui: ^sk.UI, node: sk.Node, p: ^Pane) {
+		sk.set_track_pointer(ui, p.divider, true)
+		sk.set_var(ui, node, "--pane", fmt.tprintf("%vpx", p.width))
+		append(p.mounted, p.name)
+		// The tree is whole: it may ask for a layout, and mount more.
+		if p.name == "outer" {
+			assert(sk.focus(ui, sk.find(ui, "field")))
+			sk.add(ui, node, pane("late", p.mounted))
+		}
+	})
+}
+
+// `on_mount` runs once the whole mount is built, parts before what holds
+// them, also for a widget another one's on_mount adds; the first layout
+// already has what it set.
+@(test)
+widget_mounts_ready :: proc(t: ^testing.T) {
+	ui := widget_ui(`
+expect #inner
+drag #inner-divider --by 30 0
+`)
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "t.css", ".pane { width: var(--pane, 1px); height: 40px; align-self: start } #inner-divider { height: 10px }")
+	mounted := make([dynamic]string)
+	defer delete(mounted)
+	sk.mount(ui, sk.col(children = {
+		pane("outer", &mounted, {pane("inner", &mounted)}),
+		sk.input(id = "field", labelled_by = "outer"),
+	}))
+	testing.expect_value(t, strings.join(mounted[:], " ", context.temp_allocator), "inner outer late")
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "inner")).w, 120)
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expect(t, sk.widget_state(ui, sk.find(ui, "inner"), Pane).width > 60)
+}

@@ -844,9 +844,12 @@ been run.
   `owner` given or no node. The app must end its posting threads before
   `destroy`.
 - **Widgets** (`widget.odin`): what a UI kit composes of the built-in
-  controls. `widget(desc, state, on_event, on_remove)` puts a pointer in the
+  controls. `widget(desc, state, on_event, on_remove, on_mount)` puts a pointer in the
   node's `Node_Ext` to one block: the two procedures and a copy of the
   state, made after the children are built, so `ref`s into it are filled in.
+  `on_mount` runs once the whole mount is built and its labels resolved
+  (`widgets_mounted`, from `build_desc`), parts before what holds them, so it
+  may use any procedure of the UI.
   `take_batch` walks from each event's node up to the nearest widget
   (`widget_for`) and on to the ones around it until one consumes the event
   (`widget_dispatch`); what none does is the app's. The order of events

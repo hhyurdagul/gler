@@ -1102,6 +1102,7 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 		else do ui.nodes[r.node].labelled_by = handle(ui, l)
 	}
 	clear(&ui.label_refs)
+	if len(ui.mounting) > 0 do widgets_mounted(ui, loc)
 	return i
 }
 

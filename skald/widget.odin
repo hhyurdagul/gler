@@ -44,6 +44,7 @@ Widget_Desc :: struct {
 	state:     rawptr, // Desc: the maker's, in temp memory; Widget: the copy the widget keeps
 	on_event:  proc(ui: ^UI, node: Node, state: rawptr, ev: Event) -> bool,
 	on_remove: proc(state: rawptr),
+	on_mount:  proc(ui: ^UI, node: Node, state: rawptr),
 }
 
 // A built widget, at its node's `Node_Ext.widget`: one allocation, its
@@ -73,10 +74,15 @@ WIDGET_ALIGN :: 16
 // `on_remove` is called once, when the node is removed or the UI destroyed:
 // it frees what the state owns, and ends the threads that `post` to the
 // widget. The tree is changing under it, so it must not touch the UI.
-widget :: proc(desc: Desc, state: ^$T, on_event: proc(ui: ^UI, node: Node, state: ^T, ev: Event) -> (consumed: bool), on_remove: proc(state: ^T) = nil, loc := #caller_location) -> Desc where align_of(T) <= WIDGET_ALIGN {
+//
+// `on_mount` is called once, when the `mount` or `add` that built the node
+// has built all of it, for what a Desc cannot say: the widget's first
+// `set_var`, `set_track_pointer`, `set_tab_stop` or `every`. A widget's
+// parts come before it. It must not remove `node`.
+widget :: proc(desc: Desc, state: ^$T, on_event: proc(ui: ^UI, node: Node, state: ^T, ev: Event) -> (consumed: bool), on_remove: proc(state: ^T) = nil, on_mount: proc(ui: ^UI, node: Node, state: ^T) = nil, loc := #caller_location) -> Desc where align_of(T) <= WIDGET_ALIGN {
 	assert(desc.widget == nil, "skald: this node is a widget already (put it in a col to wrap it)", loc)
 	d := desc
-	d.widget = new_clone(Widget_Desc{type = T, size = size_of(T), state = state, on_event = auto_cast transmute(rawptr)on_event, on_remove = auto_cast transmute(rawptr)on_remove}, context.temp_allocator)
+	d.widget = new_clone(Widget_Desc{type = T, size = size_of(T), state = state, on_event = auto_cast transmute(rawptr)on_event, on_remove = auto_cast transmute(rawptr)on_remove, on_mount = auto_cast transmute(rawptr)on_mount}, context.temp_allocator)
 	return d
 }
 
@@ -112,6 +118,22 @@ widget_attach :: proc(ui: ^UI, i: u32, d: ^Widget_Desc) {
 	intrinsics.mem_copy_non_overlapping(w.state, d.state, d.size)
 	make_ext(ui, i).widget = w
 	ui.widgets += 1
+	if w.on_mount != nil {
+		if ui.mounting == nil do ui.mounting = make([dynamic]Node, ui.allocator)
+		append(&ui.mounting, handle(ui, i))
+	}
+}
+
+// Tells the widgets a mount built that they are there.
+@(private)
+widgets_mounted :: proc(ui: ^UI, loc := #caller_location) {
+	for len(ui.mounting) > 0 { // one may mount others, whose own come in between
+		node := ui.mounting[0]
+		ordered_remove(&ui.mounting, 0)
+		w := node_ext(ui, node.index).widget
+		w.on_mount(ui, node, w.state)
+		assert(valid(ui, node), "skald: a widget's on_mount removed it", loc)
+	}
 }
 
 // Frees a widget whose node goes: at once, or once its handler returned.
