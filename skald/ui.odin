@@ -386,6 +386,13 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.watched = make([dynamic]Watched_Sheet) // what the UI keeps lives on its allocator, whoever calls later
 	ui.bridge_reply = strings.builder_make()
 	pools_init(ui)
+	// (One without an allocator would take the caller's at its first entry.)
+	ui.generated.contents.allocator = allocator
+	ui.generated.counters.allocator = allocator
+	ui.generated.quotes.allocator = allocator
+	ui.grid_name_free.allocator = allocator
+	ui.container_queries.names.allocator = allocator
+	ui.container_queries.name_index.free.allocator = allocator
 
 	append_soa(&ui.nodes, Node_Data{}) // sentinel
 	ui.exts = make([dynamic]Node_Ext)

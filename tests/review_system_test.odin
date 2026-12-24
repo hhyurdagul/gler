@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
@@ -165,6 +166,33 @@ review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.text("last"))
 	sk.clear_children(ui, sk.root(ui))
 	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
+}
+
+// What the UI keeps lives on its own allocator, whatever `context.allocator`
+// a handler set (an arena it frees after the batch): here one that refuses.
+@(test)
+review_system_ui_keeps_nothing_on_the_callers_allocator :: proc(t: ^testing.T) {
+	ui := new_ui()
+	defer sk.destroy(ui)
+	context.allocator = mem.panic_allocator()
+	n := sk.mount(ui, sk.col(class = "g", children = {sk.text("a"), sk.text("b")}))
+	for k in 0 ..< 3 {
+		errs := sk.add_stylesheet(ui, "a.css", fmt.tprintf(`
+.g {{ container: c%d / inline-size; counter-reset: x %d; quotes: "%d" "b"; display: grid; grid-template-columns: [n%d] 1fr [m%d] 2fr; transition: width 1%dms }}
+.g::before {{ content: "x%d" counter(x) open-quote }}
+@container c%d (min-width: 10px) {{ text {{ color: red }} }}
+`, k, k, k, k, k, k, k, k))
+		testing.expect_value(t, len(errs), 0)
+		sk.update(ui)
+	}
+	// Enough lists that nothing names any more to have them swept.
+	for k in 0 ..< 600 {
+		errs := sk.add_stylesheet(ui, "a.css", fmt.tprintf(".g {{ container-name: c%d; content: \"%d\"; counter-reset: x%d; quotes: \"%d\" \"b\"; grid-template-columns: [n%d] 1fr; transition: width %dms; background-position: %dpx, 1px }}", k, k, k, k, k, k, k))
+		testing.expect_value(t, len(errs), 0)
+		sk.update(ui)
+		free_all(context.temp_allocator)
+	}
+	testing.expect(t, sk.valid(ui, n))
 }
 
 // --- Timers ---

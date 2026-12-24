@@ -160,6 +160,13 @@ pools_init :: proc(ui: ^UI) {
 	pool_init(&p.radii, [4]Length_Pair{}, ui.allocator)
 	pool_init(&p.positions, [2]Bg_Offset{{50, {}}, {50, {}}}, ui.allocator)
 	calc_init(ui)
+	for x in list_indexes(p) do x.free.allocator = ui.allocator
+}
+
+@(private)
+list_indexes :: proc(p: ^Style_Pools) -> [10]^List_Index {
+	l := &p.lists
+	return {&l.bg, &l.anim, &l.grid, &l.clip, &l.cursor, &l.contents, &l.counters, &l.quotes, &l.features, &l.variations}
 }
 
 @(private)
@@ -173,7 +180,7 @@ pools_destroy :: proc(ui: ^UI) {
 	pool_destroy(&p.radii, ui.allocator)
 	pool_destroy(&p.positions, ui.allocator)
 	calc_destroy(ui)
-	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations}) do list_index_destroy(x)
+	for x in list_indexes(p) do list_index_destroy(x)
 	p.lists = {}
 }
 
