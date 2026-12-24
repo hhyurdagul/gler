@@ -191,3 +191,42 @@ review_text_set_text_ends_the_history_of_a_static_paragraph :: proc(t: ^testing.
 	sk.key_down(ui, .Z, {sk.PRIMARY_MOD})
 	testing.expect_value(t, sk.rich_text(ui, p), "another")
 }
+
+// --- Editing during a composition ---
+
+@(private = "file")
+area_ui :: proc(css, value: string) -> (^sk.UI, sk.Node) {
+	ui := new_ui(css)
+	n: sk.Node
+	sk.mount(ui, sk.col(id = "root", children = {sk.textarea(value, id = "a", ref = &n), sk.input("", id = "other")}))
+	sk.update(ui)
+	sk.focus(ui, n)
+	sk.update(ui)
+	return ui, n
+}
+
+@(private = "file")
+AREA_CSS :: `#root { align-items: start } #a { width: 120px; height: 200px; font-size: 16px }`
+
+// A composition over several lines leaves lines without any of the value:
+// arrow keys pass them by (they put the caret at -1).
+@(test)
+review_text_arrow_keys_pass_a_long_composition :: proc(t: ^testing.T) {
+	for text in ([?]string{"abcd", "\u05d0\u05d1\u05d2\u05d3", "ab\u05d2\u05d3"}) {
+		for key in ([?]sk.Key{.Left, .Right, .Up, .Down, .Home, .End}) do for at in ([?]int{0, 2, 4, 6, 8}) do for mods in ([?]sk.Mods{{}, {.Ctrl}, {.Shift}}) {
+			ui, a := area_ui(AREA_CSS, text)
+			defer sk.destroy(ui)
+			sk.set_selection(ui, a, at, at)
+			sk.set_preedit(ui, "one two three four five six seven eight nine ten")
+			sk.update(ui)
+			for _ in 0 ..< 4 {
+				sk.key_down(ui, key, mods)
+				caret, anchor := sk.selection(ui, a)
+				ok := caret >= 0 && caret <= len(text) && anchor >= 0 && anchor <= len(text)
+				testing.expectf(t, ok, "%q from %d, %v %v: caret %d, anchor %d", text, at, mods, key, caret, anchor)
+				if !ok do return
+				sk.update(ui)
+			}
+		}
+	}
+}

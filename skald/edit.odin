@@ -1346,13 +1346,19 @@ arrow_target :: proc(ui: ^UI, i: u32, at: int, dir: int) -> int {
 		if best >= 0 do return best
 	}
 	forward := (dir > 0) != (ui.nodes[i].style.text_dir == .Rtl)
-	next := k + 1 if forward else k - 1
-	if next < 0 || next >= len(lines) do return at
+	// (A line of a composition alone has no stops: past it.)
+	next := k
+	stops: []Caret_Stop
+	for len(stops) == 0 {
+		next += 1 if forward else -1
+		if next < 0 || next >= len(lines) do return at
+		stops = line_stops(ui, i, lines, next)
+	}
 	// Coming in moving right: the line's left end; of stops there the
 	// first in the text coming from the line before, the last from the one
 	// after.
 	to, to_x := -1, f32(0)
-	for s in line_stops(ui, i, lines, next) {
+	for s in stops {
 		d := (s.x - to_x) * f32(dir)
 		if to < 0 || d < -0.001 || (d <= 0.001 && !forward) do to, to_x = s.at, s.x
 	}
