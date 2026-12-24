@@ -70,14 +70,13 @@ every app off (`docs/DRIVING.md`). The test suite unsets `SKALD_A11Y` itself
 
 ### Platforms
 
-Linux (Wayland, X11) and the web are the supported platforms; CI runs
-`make check test smoke budget web-smoke` on Linux only (in the `ci` shell: GPU
-tests on Lavapipe). macOS and Windows have never been
-built or run (`make check` type-checks the core for `windows_amd64`, and the
-core, the examples and `tests` for `darwin_arm64`): the code is written to be portable, but macOS has no accessibility
-backend and its system-font directories are untested, and Windows has no
-control socket (`--headless` and `ctl` do not work), no accessibility
-backend, and the Makefile is POSIX-only. `docs/DESIGN.md` ("Platforms") has the
+Linux (Wayland, X11), Windows and the web are built and tested in CI:
+`make check test smoke budget web-smoke` on Linux (in the `ci` shell: GPU
+tests on Lavapipe), `make release smoke test` on Windows (without Nix:
+`tools/setup_odin.sh` prepares Odin; Git's shell runs the Makefile). macOS has
+the same workflow, not green yet; `make check` type-checks the core for
+`windows_amd64`, and the core, the examples and `tests` for `darwin_arm64`.
+Neither has an accessibility backend. `docs/DESIGN.md` ("Platforms") has the
 table; keep it true when a platform gains or loses something.
 
 ### Building without Nix

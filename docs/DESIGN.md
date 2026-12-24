@@ -39,17 +39,16 @@ OS calls outside `sys_*`. What runs where, as of today:
 
 | | Linux (Wayland, X11) | Web (`js_wasm32`, WebGPU or CPU) | macOS | Windows |
 |---|---|---|---|---|
-| Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | **never built or run**: untested; the Makefile is POSIX-only |
+| Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | **never built or run**: SDL3 window code, the flake's darwin systems and the system font directories are untested | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make |
 | Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal) in theory | SDL3 + wgpu-native (Vulkan), or the CPU |
-| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | **no**: `control_other.odin` has no socket, so `--headless` and `ctl` do not work (`run` and `Config.commands` do) |
+| Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) |
 | Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
-| System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` (listed, untested) |
+| System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` (listed, untested) | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
 
-Linux and the web are the supported platforms today; v1 needs macOS and
-Windows too, built and tested in CI, with the gaps in the table closed. The
-code is written to be portable and the pieces that exist are expected to
-work, but nothing has been built there yet. Pixel output of the CPU rasterizer (screenshots) does not
+Linux, Windows and the web are built and tested in CI; macOS has a workflow
+that has not finished a run yet. v1 needs both desktops with the gaps in the
+table closed: accessibility on Windows and macOS. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
 `render_gpu_matches_cpu` allows.
 
