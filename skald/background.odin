@@ -905,7 +905,15 @@ parse_bg_position :: proc(item: []Component, name: string) -> (pos: [2]Bg_Offset
 			// From the far edge the offset counts back: right 10px = 100% - 10px.
 			v.pct += off.pct if a.pct == 0 else -off.pct
 			v.len = off.len
-			if a.pct == 100 do v.len.value = -v.len.value
+			if a.pct == 100 {
+				if off.len.unit == .Calc {
+					// (Its value is its expression's place, not a number.)
+					v.len, err = calc_negated(parsing_ui(), off.len)
+					if err != "" do return
+				} else {
+					v.len.value = -v.len.value
+				}
+			}
 		}
 		entries[n] = {a.axis, v}
 		n += 1

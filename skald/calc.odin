@@ -877,6 +877,25 @@ calc_length :: proc(ui: ^UI, t: css.Token, name: string, allow: Length_Allows) -
 	return l, ""
 }
 
+// The `.Calc` length `l` times -1, stored like it.
+@(private)
+calc_negated :: proc(ui: ^UI, l: Length) -> (Length, string) {
+	e := ui.pools.calcs.exprs[int(l.value)]
+	nodes := make([dynamic]Calc_Node, 0, len(e.nodes) + 1, context.temp_allocator)
+	append(&nodes, ..e.nodes)
+	last := &nodes[len(nodes) - 1]
+	#partial switch last.op {
+	case .Lin:   for &c in last.c do c = -c + 0
+	case .Scale: last.k = -last.k
+	case:
+		if len(nodes) == CALC_NODES_MAX do return {}, "a calc() is too complex to count from the far edge"
+		append(&nodes, Calc_Node{op = .Scale, a = u8(len(nodes) - 1), k = -1})
+	}
+	idx := calc_intern(ui, nodes[:], false, true)
+	if idx == 0 do return {}, fmt.tprintf("more than %d calc() expressions", CALC_MAX_INDEX)
+	return {f32(idx), .Calc}, ""
+}
+
 // The expression `idx` as CSS text (explain and the layout dump show it).
 @(private)
 calc_string :: proc(ui: ^UI, idx: int) -> string {
