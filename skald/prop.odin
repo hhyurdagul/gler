@@ -771,20 +771,43 @@ prop_tables_init :: proc "contextless" () {
 		if info.flags & {.Inherited, .Reaching} != {} do prop_incl(&TICK_REACH, p)
 	}
 	ANIMATABLE = animatable_props[:n]
+	for info, sh in SHORTHAND_INFO do name_entry(info.name)^ = u16(sh) + 1 + SHORTHAND_ENTRY
+	for info, p in PROP_INFO do if e := name_entry(info.name); e^ == 0 do e^ = u16(p) + 1
+}
+
+// The properties by name (made in prop_tables_init): a hash table whose
+// entries are a longhand + 1, or a shorthand + 1 + SHORTHAND_ENTRY; 0 is
+// empty. A name both have (`scrollbar-color`) is the shorthand's.
+@(private = "file")
+NAMES: [1024]u16
+@(private = "file")
+SHORTHAND_ENTRY :: 1 << 15
+
+// The entry of `name`, or the empty one where it would go.
+@(private = "file")
+name_entry :: proc "contextless" (name: string) -> ^u16 {
+	h: u32 = 0x811c9dc5
+	for b in transmute([]byte)name do h = (h ~ u32(b)) * 0x01000193
+	for k := (h ~ h >> 15) % len(NAMES);; k = (k + 1) % len(NAMES) {
+		e := &NAMES[k]
+		if e^ == 0 do return e
+		have := SHORTHAND_INFO[Shorthand(e^ - 1 - SHORTHAND_ENTRY)].name if e^ > SHORTHAND_ENTRY else PROP_INFO[Prop(e^ - 1)].name
+		if have == name do return e
+	}
 }
 
 // The shorthand named `name`.
 @(private)
 find_shorthand :: proc(name: string) -> (Shorthand, bool) {
-	for info, sh in SHORTHAND_INFO do if info.name == name do return sh, true
-	return {}, false
+	e := name_entry(name)^
+	return Shorthand(e - 1 - SHORTHAND_ENTRY) if e > SHORTHAND_ENTRY else {}, e > SHORTHAND_ENTRY
 }
 
-// The longhand named `name` (shorthands first: `scrollbar-color` is one).
+// The longhand named `name`, when no shorthand is.
 @(private)
 find_longhand :: proc(name: string) -> (Prop, bool) {
-	for info, p in PROP_INFO do if info.name == name do return p, true
-	return {}, false
+	e := name_entry(name)^
+	return Prop(e - 1) if e != 0 && e < SHORTHAND_ENTRY else {}, e != 0 && e < SHORTHAND_ENTRY
 }
 
 // Real CSS properties Skald does not implement yet; they get a clearer error than a typo.
