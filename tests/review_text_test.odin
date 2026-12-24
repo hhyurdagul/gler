@@ -366,7 +366,7 @@ review_text_typing_in_a_long_input_keeps_memory_bounded :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.col(children = {sk.input(strings.repeat("words and ", 2000, context.temp_allocator), id = "i", ref = &n)}))
 	sk.update(ui)
 	sk.focus(ui, n)
-	for k in 0 ..< 300 {
+	for _ in 0 ..< 300 {
 		sk.text_input(ui, "x")
 		sk.update(ui)
 		free_all(context.temp_allocator)
