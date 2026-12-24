@@ -1313,13 +1313,23 @@ resolve_stops :: proc(ui: ^UI, s: ^Style, im: Bg_Image, length, scale: f32) -> [
 		p0, p1 := pos[prev], pos[k]
 		if len(out) == 0 || out[len(out) - 1] != {x, p0} do append(&out, raster.Gradient_Stop{x, p0})
 		if k - prev == 2 && p1 > p0 {
-			// A hint at hh between them: the color is halfway at hh, on the
-			// curve t^(log 0.5 / log hh), approximated by 7 inner stops.
-			hh := clamp((pos[k - 1] - p0) / (p1 - p0), 0.001, 0.999)
-			e := math.ln(f32(0.5)) / math.ln(hh)
-			for m in 1 ..= 7 {
-				t := f32(m) / 8
-				append(&out, raster.Gradient_Stop{x + (y - x) * math.pow(t, e), p0 + (p1 - p0) * t})
+			// A hint between them: the color is halfway at it, on the curve
+			// t^(log 0.5 / log hint). Nine inner stops, closer together on
+			// the longer side, where the curve turns; at an end, a sharp edge.
+			to_hint := clamp((pos[k - 1] - p0) / (p1 - p0), 0, 1)
+			if to_hint == 0 || to_hint == 1 {
+				append(&out, raster.Gradient_Stop{y if to_hint == 0 else x, p0 if to_hint == 0 else p1})
+			} else {
+				e := math.ln(f32(0.5)) / math.ln(to_hint)
+				for m in 0 ..< 9 {
+					t: f32
+					if to_hint > 0.5 {
+						t = to_hint * f32(7 + m) / 13 if m < 7 else to_hint + (1 - to_hint) * f32(m - 6) / 3
+					} else {
+						t = to_hint * f32(m + 1) / 3 if m < 2 else to_hint + (1 - to_hint) * f32(m - 2) / 13
+					}
+					append(&out, raster.Gradient_Stop{x + (y - x) * math.pow(t, e), p0 + (p1 - p0) * t})
+				}
 			}
 		}
 		append(&out, raster.Gradient_Stop{y, p1})

@@ -534,3 +534,16 @@ review_render_blurred_shadow_corners :: proc(t: ^testing.T) {
 	c = render_of(t, "box-shadow: 0 0 10px red; border-radius: 50%")
 	near(t, &c, 40, 32, 165)
 }
+
+// A color hint at the very start (or end) of its part is a sharp edge, and
+// one near it keeps its curve.
+@(test)
+review_render_gradient_hints_at_the_ends :: proc(t: ^testing.T) {
+	RED, BLUE :: [4]u8{255, 0, 0, 255}, [4]u8{0, 0, 255, 255}
+	testing.expect_value(t, pixel_of("background: linear-gradient(red, 0%, blue)", 40, 27), BLUE)
+	testing.expect_value(t, pixel_of("background: linear-gradient(red, 100%, blue)", 40, 72), RED)
+	testing.expect_value(t, pixel_of("background: linear-gradient(red 20%, 20%, blue 60%)", 40, 37), BLUE)
+	// Chromium's (174, 0, 80) at 7% with a hint at 20%.
+	p := pixel_of("background: linear-gradient(red, 20%, blue)", 40, 28)
+	testing.expectf(t, abs(int(p.r) - 174) < 4, "%v, not 174 red", p)
+}
