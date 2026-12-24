@@ -1025,11 +1025,10 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			append(ops, Gpu_Op{kind = .Close}, Gpu_Op{kind = .Copy, src = surfaces[len(surfaces) - 2], dst = backdrop, bounds = box})
 			src := filter_chain(d.filters, backdrop, region, true, fr)
 			append(ops, Gpu_Op{kind = .Open, dst = surfaces[len(surfaces) - 1]}, Gpu_Op{kind = .Composite, first = len(out), src = src})
-			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, radii = d.radii})
 			so := origin_of(fr.regions[:], src)
 			append(out, Gpu_Instance {
 				rect = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
-				radii = pack_radii(geo.outer_radii),
+				radii = pack_radii(d.radii),
 				inner = {d.rect.x, d.rect.y, d.rect.w, d.rect.h},
 				inner_radii = {so.x, so.y, 0, 0},
 				fill = {1, 0, 0, 0},
@@ -1187,14 +1186,13 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 				}
 				if !fits do big = big_image(&fr.big, key, img, mipped)
 			}
-			geo := raster.box_geometry(raster.Box{rect = raster.Rect{d.mask.x, d.mask.y, d.mask.w, d.mask.h}, radii = d.radii})
 			o := clamp(d.opacity, 0, 1)
 			// An image with a texture of its own is drawn by itself, with that
 			// texture bound as the images.
 			if big != 0 do flush(ops, out, &run)
 			append(out, Gpu_Instance {
 				rect = {x0, y0, x1 - x0, y1 - y0},
-				radii = pack_radii(geo.outer_radii),
+				radii = pack_radii(d.radii),
 				inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
 				inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
 				fill = {lod, 0, 0, o},

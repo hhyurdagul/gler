@@ -515,6 +515,7 @@ review_render_corners_past_the_middle :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&c, int(80 - d + 4), int(75 - d + 4)), RED)
 	d = 46 * 0.70710678 // near the inner edge
 	testing.expect_value(t, raster.pixel(&c, int(80 - d), int(75 - d)), BLUE)
+	render_of(t, "background: linear-gradient(red, green) content-box; border-radius: 50px 0; border: 5px solid blue; padding: 4px 9px 2px")
 	// Its overflow is cut there too.
 	testing.expect_value(t, raster.pixel(&c, 32, 28), WHITE)
 }
@@ -650,4 +651,17 @@ review_render_svg_first_dot_of_a_dotted_line :: proc(t: ^testing.T) {
 	c := sk.render(ui, context.temp_allocator)
 	for x in ([]int{10, 20, 30}) do testing.expect_value(t, raster.pixel(&c, x, 10), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&c, 15, 10), [4]u8{255, 255, 255, 255})
+}
+
+// An image in a leaf with a border, drawn alike by both renderers.
+@(test)
+review_render_image_in_uneven_corners :: proc(t: ^testing.T) {
+	for css in ([]string{"border-radius: 50px 0; border: 5px solid blue", "border-radius: 0 100% 0 100%; padding: 6px; border: 3px solid blue", "border-radius: 9999px; border: 2.5px solid blue"}) {
+		ui := new_ui(fmt.tprintf(":root {{ background: #fff }} #a {{ width: 80px; height: 50px; margin: 10px; %s }}", css), {100, 70})
+		defer sk.destroy(ui)
+		RED := [4]u8{255, 0, 0, 255}
+		sk.add_rgba_image(ui, "red", 1, 1, RED[:])
+		sk.mount(ui, sk.image("red", id = "a"))
+		if _, ok := gpu_matches_cpu(t, ui, css, 4); !ok do return
+	}
 }
