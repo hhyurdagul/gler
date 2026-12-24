@@ -101,6 +101,7 @@ window_config :: proc(config: ^Config, m: ^UI) {
 	config.headless, config.control, config.commands = false, "", ""
 	config.no_control, config.ignore_args = true, true
 	config.no_window = !is_window_open(m)
+	if config.no_window && !m.config.no_window do config.placement = {} // (as create_ui has it for the main one)
 	m.windows_made += 1
 	if config.name == "" {
 		config.name = fmt.tprintf("w%d", m.windows_made)

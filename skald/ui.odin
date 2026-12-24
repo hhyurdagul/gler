@@ -39,7 +39,7 @@ Config :: struct {
 	title:         string,
 	size:          [2]int, // logical pixels; zero means 800x600
 	min_size:      [2]int, // logical pixels the window cannot shrink below, by the user or the `size` command (an axis at 0: no minimum); `size` grows to it. Web: the canvas's CSS min-width and min-height
-	placement:     Placement, // where the window was (window_placement) and opens again: its size wins over `size`; {}: where the system puts it
+	placement:     Placement, // where the window was (window_placement) and opens again: its size wins over `size`; {}: where the system puts it. Not used by `run FILE` and `--headless`
 	app_id:        string, // Linux: the name of the app's .desktop file without its ending ("org.example.Notes"): the desktop shows that entry's name and icon; "" = none
 	fixed_size:    bool,   // the user cannot resize the window (no resize edges, no maximize); the `size` command still does. Ignored on the web: the page sizes the canvas
 	maximized:     bool,   // the window opens maximized (not with fixed_size). Ignored on the web
@@ -395,6 +395,9 @@ create_ui :: proc(config: Config, allocator := context.allocator, opener: ^UI = 
 		}
 	}
 	exit_on_failure := mode == .Run
+	// Driven without a window (`run FILE`, `--headless`): the same on every
+	// machine, wherever its user left the window.
+	if mode == .Run || cfg.headless || cfg.commands != "" do cfg.placement = {}
 
 	ui := new(UI)
 	ui.allocator = allocator

@@ -287,3 +287,13 @@ window_state_without_a_window :: proc(t: ^testing.T) {
 	sk.set_maximized(fixed)
 	testing.expect(t, !sk.is_maximized(fixed))
 }
+
+// What a user left behind does not change what a commands file shows.
+@(test)
+driven_runs_ignore_the_placement :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, commands = "tree\n", placement = {size = {900, 700}, maximized = true}})
+	defer sk.destroy(ui)
+	testing.expect(t, sk.window_size(ui) == {400, 300} && !sk.is_maximized(ui))
+	win, _ := sk.open_window(ui, {size = {200, 100}, placement = {size = {900, 700}}})
+	testing.expect(t, sk.window_size(win) == {200, 100})
+}
