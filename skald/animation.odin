@@ -463,16 +463,22 @@ set_animated :: proc(ui: ^UI, i: u32, set: Prop_Set) {
 	make_ext(ui, i).animated = set
 }
 
-// Advances node `i`'s animations at the clock and writes their values into
-// `s` (its style with transitions applied); `parent` resolves `inherit`.
-// `hidden`: `display: none` hides the node (itself or an ancestor), which
-// ends every animation; they start over when it is shown.
+// An animation with an effect now.
 @(private)
-animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool) {
-	if s.animation_name == 0 && ui.nodes[i].animations == 0 {
-		set_animated(ui, i, {})
-		return
-	}
+Active_Animation :: struct {
+	kf:       ^Compiled_Keyframes,
+	progress: f32,
+	before:   bool, // as `ease` takes it
+	timing:   Timing,
+}
+
+// Advances node `i`'s animations (its cascaded style is `s`) at the clock:
+// the ones with an effect, on the temp allocator, and the properties they
+// set. `hidden`: `display: none` hides the node (itself or an ancestor),
+// which ends every animation; they start over when it is shown.
+@(private)
+animations_advance :: proc(ui: ^UI, i: u32, s: ^Style, hidden: bool) -> (active: []Active_Animation, animated: Prop_Set) {
+	if s.animation_name == 0 && ui.nodes[i].animations == 0 do return
 	names := anim_names(ui, s.animation_name)
 	for k := len(ui.animations) - 1; k >= 0; k -= 1 {
 		a := &ui.animations[k]
@@ -480,12 +486,9 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		// A hidden node ends every animation; a renamed slot ends its own.
 		if hidden || a.slot >= len(names) || names[a.slot] != a.name do drop_animation(ui, k)
 	}
-	if hidden {
-		set_animated(ui, i, {})
-		return
-	}
+	if hidden do return
 	now := clock_ms(ui)
-	animated: Prop_Set
+	list := make([dynamic]Active_Animation, 0, len(names), context.temp_allocator)
 	for name, slot in names {
 		if name == "" do continue
 		kf := find_keyframes(ui, name)
@@ -518,7 +521,7 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		delay := f32(list_at(anim_times(ui, s.animation_delay), slot))
 		count := list_at(anim_counts(ui, s.animation_count), slot)
 		if duration <= 0 && count == INFINITE do count = 1 // an endless zero-length animation is over at once, at its end state
-		progress, active, ended, before := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
+		progress, has_effect, ended, before := animation_progress(f64(elapsed) - f64(delay), max(duration, 0), count, list_at(anim_directions(ui, s.animation_direction), slot), list_at(anim_fills(ui, s.animation_fill), slot))
 		// The app hears of each iteration after the first, and of the end.
 		if !paused && !ended && elapsed >= i64(delay) && duration > 0 {
 			if iter := int((f64(elapsed) - f64(delay)) / f64(duration)); iter > a.iteration {
@@ -538,18 +541,28 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 			if settled do ui.nodes[i].animating -= 1
 			else do ui.nodes[i].animating += 1
 		}
-		if active do apply_keyframes(ui, i, s, parent, kf, progress, before, list_at(anim_timings(ui, s.animation_timing), slot), &animated)
+		if !has_effect do continue
+		append(&list, Active_Animation{kf, progress, before, list_at(anim_timings(ui, s.animation_timing), slot)})
+		for bits, word in kf.props.bits do animated.bits[word] |= bits
 	}
+	return list[:], animated
+}
+
+// Writes the values of node `i`'s animations (`animations_advance`) into
+// `s`, its style with transitions applied; `parent` resolves `inherit`.
+@(private)
+animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: []Active_Animation, animated: Prop_Set) {
 	set_animated(ui, i, animated)
+	for &a in active do apply_keyframes(ui, i, s, parent, &a)
 	for p in ([]Prop{.Text_Decoration_Line, .Text_Decoration_Style, .Text_Decoration_Color, .Text_Decoration_Thickness}) do if prop_has(animated, p) {
 		decorations_in_effect(ui, s, parent)
 		break
 	}
 }
 
-// Each property `kf` names, at `progress` through it, into `s`.
+// Each property the keyframes of `active` name, at its progress, into `s`.
 @(private)
-apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compiled_Keyframes, progress: f32, before: bool, timing: Timing, animated: ^Prop_Set) {
+apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Active_Animation) {
 	interpolates := INTERPOLATES
 	base := s^
 	initial := initial_style(ui.nodes[i].kind)
@@ -557,18 +570,18 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, kf: ^Compile
 	// their containers from its parent up.
 	cq_begin(ui, ui.nodes[i].parent)
 	ui.units.cq_vertical = is_vertical(s.writing_mode)
-	for &tr in kf.tracks {
+	progress := active.progress
+	for &tr in active.kf.tracks {
 		p, pts := tr.prop, tr.points
 		j := 0
 		for j < len(pts) - 2 && pts[j + 1].offset <= progress do j += 1
 		a, b := pts[j], pts[j + 1]
 		local: f32 = 1
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
-		eased := ease(a.timing if a.has_timing else timing, local, before)
+		eased := ease(a.timing if a.has_timing else active.timing, local, active.before)
 		sa, sb := base, base
 		if a.value != nil do apply_specified(ui, &sa, p, a.value, parent, &initial)
 		if b.value != nil do apply_specified(ui, &sb, p, b.value, parent, &initial)
-		prop_incl(animated, p)
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(ui, &sa, p)
 			vb, kb, okb := anim_get(ui, &sb, p)

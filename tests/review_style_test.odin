@@ -687,3 +687,22 @@ review_strings_as_line_names_are_an_error :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	testing.expect_value(t, len(sk.style_errors(ui)), 2)
 }
+
+// An animation that starts in the pass that changes a property it sets:
+// the property's transition started too, then stopped at the next pass, so
+// one frame showed the old value under the animation.
+@(test)
+review_a_starting_animation_takes_its_properties :: proc(t: ^testing.T) {
+	ui := new_ui(`
+@keyframes m { 50% { opacity: 0.1 } }
+#a { opacity: 0.5; transition: opacity 100ms linear }
+#a.x { opacity: 1; animation: m 100ms linear infinite }
+`)
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	sk.set_class(ui, a, "x", true)
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "a").opacity, 1)
+	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+}

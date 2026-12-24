@@ -913,8 +913,9 @@ drop_transition :: proc(ui: ^UI, k: int) {
 // Starts, retargets, advances and ends the transitions of node `i`, whose
 // freshly cascaded style is `s` (the target); `s` leaves with the values to
 // show now. `hidden`: `display: none` hides the node (itself or an ancestor).
+// `animating`: what its animations set in this pass.
 @(private)
-transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
+transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above, animating: Prop_Set) {
 	n := &ui.nodes[i]
 	first := .Styled not_in n.marks
 	n.marks += {.Styled}
@@ -927,11 +928,12 @@ transition_apply :: proc(ui: ^UI, i: u32, s: ^Style, hidden: Hidden_Above) {
 	}
 	old := n.style
 	now := clock_ms(ui)
-	animated := node_ext(ui, i).animated
+	was_animated := node_ext(ui, i).animated
 	for p in ANIMATABLE {
-		// An animation drives it, or the size the user dragged the box to
+		// An animation drives it (or did until this pass: what showed was the
+		// animation's), or the size the user dragged the box to
 		// (finish_style): no transition (it would fight them).
-		if prop_has(animated, p) || (n.resized != {} && resize_sets(ui, i, p)) {
+		if prop_has(animating, p) || prop_has(was_animated, p) || (n.resized != {} && resize_sets(ui, i, p)) {
 			if k := find_transition(ui, i, p); k >= 0 do drop_transition(ui, k)
 			continue
 		}
