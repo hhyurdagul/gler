@@ -189,3 +189,37 @@ review_render_luminosity_of_grays_is_a_number :: proc(t: ^testing.T) {
 		if _, ok := gpu_matches_cpu(t, ui, mode); !ok do return
 	}
 }
+
+// A radial gradient whose shape has no size (a radius of 0, the closest
+// side at the box's edge) is the last color all over, as in browsers, and
+// stops at lengths keep their distances.
+@(test)
+review_render_radial_gradients_of_no_size :: proc(t: ^testing.T) {
+	RED, BLUE :: [4]u8{255, 0, 0, 255}, [4]u8{0, 0, 255, 255}
+	cases := []struct {
+		image: string,
+		at:    [2]int,
+		want:  [4]u8,
+	} {
+		{"radial-gradient(circle 0px, red, blue)", {20, 20}, BLUE},
+		{"radial-gradient(circle 0px, red, blue)", {50, 50}, BLUE}, // its center
+		{"radial-gradient(closest-side at left, red, blue)", {20, 20}, BLUE},
+		{"radial-gradient(circle closest-side at top left, red, blue)", {90, 90}, BLUE},
+		{"radial-gradient(0px 20px, red, blue)", {30, 70}, BLUE},
+		{"radial-gradient(20px 0px, red, blue)", {30, 70}, BLUE},
+		{"radial-gradient(20px 0px, red, blue)", {50, 50}, BLUE},
+		{"repeating-radial-gradient(circle 0px, red, blue)", {30, 70}, BLUE},
+		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 70}, RED},
+		{"radial-gradient(circle 0px, red 30px, blue 30px)", {50, 90}, BLUE},
+		{"radial-gradient(0px 20px, red 30px, blue 30px)", {70, 5}, RED}, // bands along y
+		{"radial-gradient(0px 20px, red 30px, blue 30px)", {90, 5}, BLUE},
+	}
+	for c in cases {
+		ui := new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ width: 101px; height: 101px; background: %s }}`, c.image), {110, 110})
+		defer sk.destroy(ui)
+		sk.mount(ui, sk.col(id = "a"))
+		cpu := sk.render(ui, context.temp_allocator)
+		testing.expectf(t, raster.pixel(&cpu, c.at.x, c.at.y) == c.want, "%s at %v: %v, not %v", c.image, c.at, raster.pixel(&cpu, c.at.x, c.at.y), c.want)
+		if _, ok := gpu_matches_cpu(t, ui, c.image); !ok do return
+	}
+}

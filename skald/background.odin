@@ -1113,6 +1113,10 @@ bg_tile_size :: proc(ui: ^UI, s: ^Style, sz: Bg_Size, area: Rect, natural: [2]f3
 	return {}
 }
 
+// The radius (px) a radial gradient of no size is drawn with.
+@(private)
+TINY_RADIUS :: 1.0 / 65536
+
 // A gradient in tile `t` (physical px): geometry and stops resolved.
 @(private)
 paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: raster.Radii, repeat: [2]bool, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
@@ -1120,6 +1124,7 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	center := [2]f32{im.at[0].pct / 100 * w + bg_px(ui, im.at[0].len, s.font_size, w / scale) * scale, im.at[1].pct / 100 * h + bg_px(ui, im.at[1].len, s.font_size, h / scale) * scale}
 	geom: [4]f32
 	length: f32 // the gradient line's length in px, for stop lengths
+	degenerate := false
 	switch im.kind {
 	case .Linear:
 		dir: [2]f32
@@ -1157,7 +1162,18 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 		} else if im.extent == .Closest_Corner || im.extent == .Farthest_Corner {
 			r *= math.SQRT_TWO // an ellipse through the corner, the sides' ratio
 		}
-		if r.x <= 0 || r.y <= 0 do return
+		// A shape of no width or height is a tiny one, as tall or wide as can
+		// be when only one side is nothing (CSS Images 3): the last color all
+		// over, but for stops at lengths. (The center moves a hair off any
+		// pixel's, where the first color would show.)
+		if degenerate = !(r.x > 0) || !(r.y > 0); degenerate {
+			switch {
+			case r.x <= 0 && (r.y <= 0 || im.circle): r = {TINY_RADIUS, TINY_RADIUS}
+			case r.x <= 0:                            r = {TINY_RADIUS, 1e30}
+			case:                                     r = {1e30, TINY_RADIUS}
+			}
+			center += 1.0 / 4096
+		}
 		length = r.x
 		geom = {center.x, center.y, 1 / r.x, 1 / r.y}
 	case .Conic:
@@ -1168,8 +1184,10 @@ paint_gradient :: proc(ui: ^UI, s: ^Style, im: Bg_Image, t, area: Rect, radii: r
 	}
 	stops := resolve_stops(ui, s, im, length, scale)
 	if len(stops) < 2 do return
+	repeating := im.repeating
+	if degenerate do repeating &&= (stops[len(stops) - 1].pos - stops[0].pos) * length > 1.0 / 16 // (a period too fine to draw)
 	kinds := [Bg_Image_Kind]raster.Gradient_Kind{.None = .Linear, .Url = .Linear, .Linear = .Linear, .Radial = .Radial, .Conic = .Conic}
-	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = im.repeating, opacity = opacity, space = im.space})
+	append(out, Draw_Gradient{area = raster.Rect(area), radii = radii, tile = raster.Rect(t), repeat = repeat, kind = kinds[im.kind], geom = geom, stops = stops, repeating = repeating, opacity = opacity, space = im.space})
 }
 
 // The color spaces (color.odin) of raster.Gradient_Space.
