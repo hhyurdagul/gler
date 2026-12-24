@@ -228,7 +228,8 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 			r: [4]f32
 			if d.filters != nil do r = raster.filter_reach(d.filters)
 			append(&open, Open_Group_Box{at = k, mask = -1, reach = r, outer = reach, clip = clip, filtered = d.filters != nil})
-			reach += r
+			// (A blur on a smaller copy takes in a little from past its reach.)
+			if d.filters != nil do reach += r + raster.filters_resample(d.filters)
 			continue
 		case Draw_Mask:
 			open[len(open) - 1].mask = k
@@ -238,6 +239,9 @@ draw_info :: proc(draw: []Draw_Cmd, size: [2]u32, out: ^[dynamic]Draw_Info, back
 			reach = g.outer // (taking its reach off again would round the others' away when it is huge)
 			b := g.box
 			out[g.at].box = b
+			// A blur on a smaller copy is laid out from the box's corner: one
+			// whose box moved differs a little everywhere.
+			if g.filtered && out[g.at].same && oi[g.at].box != b && raster.filters_resample(draw[g.at].(Draw_Group).filters) > 0 do out[g.at].same = false
 			if g.filtered && b.w > 0 do b = reached(b, g.reach, g.clip) // its result is cut by the clip it began in
 			if raster.is_mask_op(draw[g.at].(Draw_Group).blend) && len(open) > 0 {
 				// It changes what is under it wherever its parent drew.

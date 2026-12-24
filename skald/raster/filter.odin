@@ -51,6 +51,18 @@ filter_reach :: proc(f: ^Filters) -> [4]f32 {
 	return {math.ceil(r[0]), math.ceil(r[1]), math.ceil(r[2]), math.ceil(r[3])}
 }
 
+// How far past their reach (filter_reach) the filters take pixels in: what
+// blurs on a smaller copy (blur_plan) reads whole texels of it, whose place
+// follows from where the box it works in starts. 0: nothing does.
+filters_resample :: proc(f: ^Filters) -> (px: f32) {
+	for op in f.ops[:f.count] do if op.kind == .Blur || op.kind == .Drop_Shadow {
+		// The top's Gaussian out to a whole texel, then one more to bring it
+		// back to the px and the halvings' (under 1.5 of them).
+		if p := blur_plan(op.amount, 1, 1); p.levels > 0 do px += 4 * f32(int(1) << uint(p.levels))
+	}
+	return
+}
+
 // The 3x3 matrix and offsets (row-major: 3 rows of m0 m1 m2 offset) and the
 // alpha factor of a color function.
 color_matrix :: proc(op: Filter_Op) -> (m: [3][4]f32, alpha: f32) {
