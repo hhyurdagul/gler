@@ -5,6 +5,7 @@ import "base:runtime"
 import "core:fmt"
 import "core:mem"
 import "core:time"
+import raster "raster"
 import "vendor:wgpu"
 
 // wgpu backend: draws the instances from gpu.odin with one pipeline, in one
@@ -191,6 +192,7 @@ Gpu_Big_Texture :: struct {
 	size:    [2]int,
 	used:    u64,
 	version: u32, // the image's version it holds (raster.Image.version)
+	image:   ^raster.Image, // (not read through: which image's it is)
 }
 
 // Builds the pipeline and textures on `g.device`, which the platform's
@@ -646,7 +648,8 @@ gpu_big_texture :: proc(g: ^Gpu, b: Gpu_Big_Image) {
 		return
 	}
 	t, found := g.big_textures[b.key]
-	size := image_texels(img, b.mipped)
+	part := b.part != {}
+	size := image_part_texels(b.part) if part else image_texels(img, b.mipped)
 	stale := [4]int{0, 0, img.w, img.h}
 	if !found || t.size != size {
 		if found do gpu_release_big(&t)
@@ -664,7 +667,9 @@ gpu_big_texture :: proc(g: ^Gpu, b: Gpu_Big_Image) {
 		stale = image_stale(img, t.version)
 	}
 	writes := make([dynamic]Image_Upload, context.temp_allocator)
-	image_writes(&writes, img, {}, b.mipped, stale)
+	if !part do image_writes(&writes, img, {}, b.mipped, stale)
+	else if image_part_stale(stale, b.level, b.part) do image_part_writes(&writes, img, b.level, b.part)
+	t.image = img
 	for w in writes do gpu_write_image(g, t.texture, w)
 	if len(writes) > 0 do g.stats.uploads += 1
 	t.version = img.version
@@ -879,6 +884,10 @@ gpu_encode :: proc(g: ^Gpu, encoder: wgpu.CommandEncoder, draw: ^[dynamic]Draw_C
 	if !f.damage.full && len(g.big_textures) > 0 do for cmd in draw[:] {
 		d, is_image := cmd.(Draw_Image)
 		if !is_image do continue
+		if image_large(d.image) {
+			for _, &t in g.big_textures do if t.image == d.image do t.used = g.frame_no
+			continue
+		}
 		for key in ([2]u64{image_key(d.image), image_key(d.image) | IMAGE_MIPPED}) {
 			if t, found := g.big_textures[key]; found {
 				t.used = g.frame_no

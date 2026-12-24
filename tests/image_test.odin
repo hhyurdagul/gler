@@ -192,7 +192,7 @@ image_rgba_pixels_register_and_update_in_place :: proc(t: ^testing.T) {
 	testing.expect_value(t, sk.add_rgba_image(ui, "clear", 3, 3, nil), "")
 	testing.expect(t, sk.add_rgba_image(ui, "bad", 4, 2, px[:31]) != "")
 	testing.expect(t, sk.add_rgba_image(ui, "bad", 0, 2, nil) != "")
-	testing.expect(t, sk.add_rgba_image(ui, "bad", sk.MAX_IMAGE_SIDE + 1, 1, nil) != "")
+	testing.expect(t, sk.add_rgba_image(ui, "bad", sk.MAX_LARGE_IMAGE_SIDE + 1, 1, nil) != "")
 	sk.mount(ui, sk.col(id = "root", children = {sk.image("px", id = "px"), sk.image("clear", id = "clear")}))
 	sk.update(ui)
 	testing.expect_value(t, sk.image_size(ui, sk.find(ui, "px")), [2]int{4, 2})

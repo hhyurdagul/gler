@@ -26,6 +26,7 @@ const CLIP_LINK_SHIFT: u32 = 9u; // above KIND_MOVED on info.x: the texel of the
 const BOX_BORDER: u32 = 1u; // box: has a border (an inner edge of its own)
 const REPEAT_X: u32 = 1u; // image, gradient: its tile repeats along x
 const REPEAT_Y: u32 = 2u;
+const IMAGE_TILE: u32 = 4u; // image: a tile of a large one: its quad does not grow
 const REPEATING: u32 = 4u; // gradient: a repeating one
 const SPACE_SHIFT: u32 = 3u; // gradient: its color space (raster.Gradient_Space) from this bit
 const SPACE_SRGB: u32 = 0u;
@@ -166,7 +167,9 @@ fn vs_main(v: In) -> Out {
 	// edge (a decoration starting mid-pixel, a content box after a
 	// fractional padding) is drawn, as on the CPU.
 	var margin = vec2f(0.0);
-	if (moved) {
+	if (v.kind == KIND_IMAGE && (v.has_border & IMAGE_TILE) != 0u) {
+		// (Beside another: image_tiles.odin.)
+	} else if (moved) {
 		let inv = bitcast<vec4f>(data_at(s + 3u));
 		margin = vec2f(length(inv.xz), length(inv.yw));
 	} else if (v.kind == KIND_BOX || (v.kind >= KIND_LINEAR && v.kind <= KIND_BORDER)) {

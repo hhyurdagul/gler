@@ -69,6 +69,8 @@ GPU_REPEAT_X :: u32(1) // image, gradient: its tile repeats along x
 @(private)
 GPU_REPEAT_Y :: u32(2)
 @(private)
+GPU_IMAGE_TILE :: u32(4) // image: a tile of a large one (image_tiles): its quad does not grow for an edge ramp
+@(private)
 GPU_REPEATING :: u32(4) // gradient: a repeating one
 @(private)
 GPU_SPACE_SHIFT :: u32(3) // gradient: its raster.Gradient_Space from this bit
@@ -133,6 +135,7 @@ gpu_check_shader :: proc() {
 	want["BOX_BORDER"] = i64(GPU_BOX_BORDER)
 	want["REPEAT_X"] = i64(GPU_REPEAT_X)
 	want["REPEAT_Y"] = i64(GPU_REPEAT_Y)
+	want["IMAGE_TILE"] = i64(GPU_IMAGE_TILE)
 	want["REPEATING"] = i64(GPU_REPEATING)
 	want["SPACE_SHIFT"] = i64(GPU_SPACE_SHIFT)
 	want["GLYPH_CONTRAST"] = i64(GPU_GLYPH_CONTRAST)
@@ -223,6 +226,8 @@ Gpu_Big_Image :: struct {
 	key:    u64, // image_key
 	image:  ^raster.Image,
 	mipped: bool,
+	part:   [4]int, // of a large image: these texels (x0, y0, x1, y1) of its mip level `level`, with the next level's (image_tiles.odin); {}: the image
+	level:  int,
 }
 
 // Everything the backend needs to draw one frame: the instances, the steps
@@ -1195,6 +1200,24 @@ build_pass :: proc(draw: []Draw_Cmd, info: []Draw_Info, damage: ^Damage, atlas, 
 			// in a slot (or texture) of its own (raster.image_lod, as the CPU).
 			lod := raster.image_lod(img, raster.Rect(d.dest), raster.Rect(sub), xf)
 			mipped := lod > 0
+			if image_large(img) {
+				if len(img.pixels) < img.w * img.h do continue
+				flush(ops, out, &run)
+				// (A filter reads what lies around: more of it than shows.)
+				view := intersect(frame, {clip.x, clip.y, clip.z - clip.x, clip.w - clip.y})
+				if len(groups) > 0 do view = {view.x - 512, view.y - 512, view.w + 1024, view.h + 1024}
+				raster.image_mips(img)
+				image_tiles(fr, &d, {
+					rect = {x0, y0, x1 - x0, y1 - y0},
+					radii = pack_radii(d.radii),
+					inner = {d.mask.x, d.mask.y, d.mask.w, d.mask.h},
+					inner_radii = float_bits({d.dest.x, d.dest.y, d.dest.w, d.dest.h}),
+					fill = {0, 0, 0, clamp(d.opacity, 0, 1)},
+					kind = GPU_KIND_IMAGE,
+					has_border = (GPU_REPEAT_X if d.repeat.x else 0) | (GPU_REPEAT_Y if d.repeat.y else 0),
+				}, sub, lod, xf, view, flush, &run)
+				continue
+			}
 			key := image_key(img) | (IMAGE_MIPPED if mipped else 0)
 			size := image_texels(img, mipped)
 			slot, placed := images.slots[key]

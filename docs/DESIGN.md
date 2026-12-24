@@ -516,7 +516,7 @@ been run.
   `add_image(ui, name, bytes)` (PNG bytes, or a registered format's, e.g. `#load`ed), else a
   file path, loaded once into a table owned by the UI (pixels premultiplied
   RGBA8, decoded by `skald/raster/image.odin`, which also area-averages
-  color glyph bitmaps down to their size; images over 2048 px a side are
+  color glyph bitmaps down to their size; images over 2048 px a side (unless the app asks for more: large images, below) are
   box-filtered down by a whole factor
   (the last row and column of cells take what is left of a side the factor
   does not divide),
@@ -609,6 +609,16 @@ been run.
   full). The GPU keeps the version each slot or texture holds and writes
   what changed since (the rect, and each mip level's part of it), or the
   whole image when its version is older than the record.
+- **Large images** (`image_tiles.odin`): `add_image`'s `max_side` keeps an
+  image with sides of up to 16,384 px whole (in memory, with its mip chain).
+  The CPU rasterizer draws it as any; the GPU gets, of the two mip levels
+  around the size it shows at, the level whole when that fits a texture of
+  2048 px, else the tiles of 1024 texels that show, two texels of their
+  neighbors around each. Tiles are textures of their own, kept while a frame
+  draws them, and drawn as quads that share their edges to the bit and do not
+  grow for an edge ramp (`GPU_IMAGE_TILE`), so nothing is drawn twice under an
+  opacity or a rotation. A 15-megapixel photo at its own size in a 300x200 view takes
+  under 24 MB of uploads, a smaller view of all of it under 4.
 - **Canvases** (`canvas.odin`): images the app draws into, as an HTML
   `<canvas>`: `add_canvas(ui, name, w, h)` makes a transparent w × h image
   and returns a `Canvas` (the UI and the image: valid while the UI lives),

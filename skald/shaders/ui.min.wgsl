@@ -15,6 +15,7 @@ const CLIP_LINK_SHIFT: u32 = 9u;
 const BOX_BORDER: u32 = 1u;
 const REPEAT_X: u32 = 1u;
 const REPEAT_Y: u32 = 2u;
+const IMAGE_TILE: u32 = 4u;
 const REPEATING: u32 = 4u;
 const SPACE_SHIFT: u32 = 3u;
 const SPACE_SRGB: u32 = 0u;
@@ -137,7 +138,8 @@ let device = v.kind == KIND_GLYPH && (v.has_border & GLYPH_DEVICE) != 0u;
 let m = mat2x2f(xf.xy, xf.zw);
 let moved = !device && (any(xf != vec4f(1.0, 0.0, 0.0, 1.0)) || any(xt.xy != vec2f(0.0)));
 var margin = vec2f(0.0);
-if (moved) {
+if (v.kind == KIND_IMAGE && (v.has_border & IMAGE_TILE) != 0u) {
+} else if (moved) {
 let inv = bitcast<vec4f>(data_at(s + 3u));
 margin = vec2f(length(inv.xz), length(inv.yw));
 } else if (v.kind == KIND_BOX || (v.kind >= KIND_LINEAR && v.kind <= KIND_BORDER)) {

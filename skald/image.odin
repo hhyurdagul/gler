@@ -13,18 +13,22 @@ import raster "raster"
 // first time it is: raster.image_mips), so it does not alias. A vector
 // image (SVG) is drawn again at the size it shows at (drawn_image).
 
-// Longest side kept: larger images are scaled down when loaded, so any image
-// fits a texture of its own on the GPU (and a few photos cannot take all its
-// memory).
+// Longest side kept unless the app asks for more (`add_image`): larger images
+// are scaled down when loaded, so any image fits a texture of its own on the GPU
+// and a few photos cannot take all the memory.
 MAX_IMAGE_SIDE :: ATLAS_SIZE
 
 // Registers an image under `name` from encoded PNG bytes (or a registered
 // format's), for
 // `image(name)`; replaces an earlier one of that name (its nodes show the
-// new one). Returns an error message, "" when loaded.
+// new one). One with a side longer than `max_side` px is scaled down by a whole
+// factor until it fits; for a photo to zoom into, ask for as much as
+// MAX_LARGE_IMAGE_SIDE: it then keeps its pixels in memory (4 bytes each, and a
+// third more for smaller copies of it), and the GPU gets what shows of them
+// (image_tiles.odin). Returns an error message, "" when loaded.
 @(require_results)
-add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
-	decoded, err := raster.decode_image(data, MAX_IMAGE_SIDE, ui.allocator)
+add_image :: proc(ui: ^UI, name: string, data: []byte, max_side := MAX_IMAGE_SIDE) -> string {
+	decoded, err := raster.decode_image(data, clamp(max_side, 1, MAX_LARGE_IMAGE_SIDE), ui.allocator)
 	if err != "" do return err
 	image_set(ui, image_slot(ui, name), decoded)
 	ui.dirty += {.Layout, .Paint}
@@ -37,7 +41,7 @@ add_image :: proc(ui: ^UI, name: string, data: []byte) -> string {
 // decoded itself. Returns an error message, "" when registered.
 @(require_results)
 add_rgba_image :: proc(ui: ^UI, name: string, w, h: int, pixels: []u8) -> string {
-	if w <= 0 || h <= 0 || w > MAX_IMAGE_SIDE || h > MAX_IMAGE_SIDE do return fmt.tprintf("an RGBA image is 1 to %d px a side, not %dx%d", MAX_IMAGE_SIDE, w, h)
+	if w <= 0 || h <= 0 || w > MAX_LARGE_IMAGE_SIDE || h > MAX_LARGE_IMAGE_SIDE do return fmt.tprintf("an RGBA image is 1 to %d px a side, not %dx%d", MAX_LARGE_IMAGE_SIDE, w, h)
 	if pixels != nil && len(pixels) != w * h * 4 do return fmt.tprintf("%d bytes of pixels for a %dx%d RGBA image (%d expected)", len(pixels), w, h, w * h * 4)
 	out := make([][4]u8, w * h, ui.allocator)
 	if pixels != nil do premultiply_rgba(out, pixels)
