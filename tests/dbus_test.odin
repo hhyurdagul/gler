@@ -4,6 +4,7 @@ package skald_tests
 import "base:runtime"
 import "core:c"
 import "core:fmt"
+import "core:mem"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
@@ -1748,6 +1749,47 @@ dbus_offset_at_point :: proc(t: ^testing.T) {
 	got := [6]i32{}
 	for r, k in f.replies do got[k] = fb_reply_i32(r)
 	testing.expect_value(t, got, [6]i32{0, 3, -1, 0, 5, -1})
+}
+
+// Characters have boxes of their own, line by line, in the text as the tree
+// has it: a label's without the spaces around it, a password's of its mask,
+// an editable paragraph's without its generated text.
+@(test)
+dbus_character_extents :: proc(t: ^testing.T) {
+	f: Fake
+	ui := fb_open(&f, "extents", sk.col(children = {
+		sk.input("abcdef", id = "q", label = "Q"),
+		sk.textarea("one two", id = "area", label = "Area"),
+		sk.text("  Hello", id = "para"),
+		sk.para(id = "doc", editable = true, children = {sk.span(" bold "), sk.span("move")}),
+	}), "#root { align-items: start } #q { width: 300px } #area { width: 60px; font-size: 20px } #doc::before { content: '>> ' }")
+	defer fb_close(&f, ui)
+	path :: proc(ui: ^sk.UI, id: string) -> string {return fb_obj_path(sk.find(ui, id))}
+	extents :: proc(path: string, from, to: i32) -> Fb_Msg {
+		return {path = path, interface = "org.a11y.atspi.Text", member = "GetRangeExtents", signature = "iiu", body = fb_nums(from, to, 1)}
+	}
+	script := []Fb_Msg {
+		extents(path(ui, "q"), 0, 1),
+		extents(path(ui, "q"), 1, 2),
+		extents(path(ui, "q"), 0, 2),
+		extents(path(ui, "area"), 0, 3), // "one"
+		extents(path(ui, "area"), 4, 7), // "two", on the second line
+		extents(path(ui, "para"), 0, 5),
+		extents(path(ui, "doc"), 0, 1),
+		{path = path(ui, "doc"), interface = "org.a11y.atspi.Text", member = "SetSelection", signature = "iii", body = fb_nums(0, 1, 5)},
+	}
+	if !fb_run(t, &f, ui, script) do return
+	box: [7][4]i32
+	for &b, k in box do if len(f.replies[k].body) >= 16 do mem.copy(&b, raw_data(f.replies[k].body), 16)
+	testing.expectf(t, box[0].z > 0 && abs(box[0].x + box[0].z - box[1].x) <= 1, "b after a: %v %v", box[0], box[1])
+	testing.expectf(t, abs(box[2].z - box[0].z - box[1].z) <= 2, "both: %v", box[2])
+	testing.expectf(t, box[3].x == box[4].x && box[4].y > box[3].y, "a line under the other: %v %v", box[3], box[4])
+	para := sk.rect(ui, sk.find(ui, "para"))
+	testing.expectf(t, f32(box[5].x + box[5].z) <= para.x + para.w + 1 && box[5].z > 0, "Hello: %v in %v", box[5], para)
+	testing.expectf(t, f32(box[6].x) > sk.rect(ui, sk.find(ui, "doc")).x + 5, "after the generated text: %v", box[6])
+	testing.expect(t, fb_reply_bool(f.replies[7]), "a selection in the editable paragraph")
+	doc := sk.find(ui, "doc").index
+	testing.expect_value(t, [2]i32{ui.nodes[doc].anchor, ui.nodes[doc].caret}, [2]i32{1, 5})
 }
 
 // The page of a scroller moves to bring an object into view (as little as

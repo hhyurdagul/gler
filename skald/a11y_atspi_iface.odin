@@ -468,12 +468,6 @@ a11y_after :: proc(ui: ^UI) {
 	a11y_refresh(ui)
 }
 
-// A text's characters: a field's value, a combo box's choice, a label's name.
-@(private)
-a11y_text_of :: proc(a: ^Accessible) -> string {
-	return a.value if .Editable in a.states || a.role == .Combo_Box else a.name
-}
-
 @(private)
 a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 	b := &ui.a11y_backend
@@ -568,20 +562,30 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		dbus_w_array_end(&w, dbus_w_array_begin(&w, 8))
 		a11y_ret_end(&w, m)
 	case "GetCharacterExtents", "GetRangeExtents":
-		// The field's box: Skald does not expose glyph positions.
+		// The box around what shows of the characters; the node's for none.
+		start, end: i32
 		coord: u32
 		switch m.signature {
-		case "iu":  dbus_r_i32(r); coord = dbus_r_u32(r)
-		case "iiu": dbus_r_i32(r); dbus_r_i32(r); coord = dbus_r_u32(r)
-		case:       return .Invalid_Args
+		case "iu":
+			start = dbus_r_i32(r)
+			end = start + 1 if start < max(i32) else start
+			coord = dbus_r_u32(r)
+		case "iiu":
+			start, end = dbus_r_i32(r), dbus_r_i32(r)
+			if end < 0 do end = count
+			coord = dbus_r_u32(r)
+		case:
+			return .Invalid_Args
 		}
 		if !r.ok do return .Invalid_Args
 		shift := a11y_shift(ui, k, coord)
+		box := a.bounds
+		for part, j in a11y_text_rects(ui, a, rune_offset(text, int(clamp(start, 0, count))), rune_offset(text, int(clamp(end, 0, count)))) do box = part if j == 0 else union_rect(box, part)
 		w := a11y_ret(b, m, "iiii")
-		dbus_w_i32(&w, i32(math.round(a.bounds.x + shift.x)))
-		dbus_w_i32(&w, i32(math.round(a.bounds.y + shift.y)))
-		dbus_w_i32(&w, i32(math.round(a.bounds.w)))
-		dbus_w_i32(&w, i32(math.round(a.bounds.h)))
+		dbus_w_i32(&w, i32(math.round(box.x + shift.x)))
+		dbus_w_i32(&w, i32(math.round(box.y + shift.y)))
+		dbus_w_i32(&w, i32(math.round(box.w)))
+		dbus_w_i32(&w, i32(math.round(box.h)))
 		a11y_ret_end(&w, m)
 	case "GetOffsetAtPoint":
 		if m.signature != "iiu" do return .Invalid_Args
@@ -623,69 +627,6 @@ a11y_text :: proc(ui: ^UI, k: i32, m: ^Dbus_Message) -> A11y_Result {
 		return .Unknown_Method
 	}
 	return .Done
-}
-
-@(private)
-A11y_Text_Unit :: enum u8 {
-	Char,
-	Word,
-	Line,      // a laid-out line where the node's lines are known (a11y_visual_lines), else as Paragraph
-	Paragraph, // up to and with a line break
-}
-
-// Where each laid-out line of a textarea starts in `text` (its value as
-// published), in characters, the first at 0; nil for other nodes, or when
-// the value changed since it was published. The lines are of what shows (an
-// IME composition in it): their starts map back into the value.
-@(private)
-a11y_visual_lines :: proc(ui: ^UI, a: ^Accessible, text: string) -> []i32 {
-	if !valid(ui, a.node) do return nil
-	i := a.node.index
-	if ui.nodes[i].kind != .Textarea || ui.nodes[i].text != text do return nil
-	lines := node_lines(ui, i)
-	if len(lines) == 0 do return nil
-	out := make([dynamic]i32, 0, len(lines), context.temp_allocator)
-	for l in lines {
-		at := a11y_chars(text, value_offset(ui, i, int(l.start)))
-		if len(out) == 0 do at = 0
-		if len(out) > 0 && at <= out[len(out) - 1] do continue // inside the composition: one line
-		append(&out, at)
-	}
-	return out[:]
-}
-
-// The character range of the unit around `offset`; `lines` are where the
-// laid-out lines start (Line), nil to go by line breaks.
-@(private)
-a11y_segment :: proc(runes: []rune, offset: i32, unit: A11y_Text_Unit, lines: []i32 = nil) -> (start, end: i32) {
-	n := i32(len(runes))
-	at := clamp(offset, 0, n)
-	switch unit {
-	case .Char:
-		return at, min(at + 1, n)
-	case .Word:
-		space :: proc(r: rune) -> bool {return r == ' ' || r == '\t' || r == '\n'}
-		start, end = at, at
-		// A word is its characters and the spaces after it: from inside a run
-		// of spaces, back over it first, to the word it follows.
-		if at < n && space(runes[at]) do for start > 0 && space(runes[start - 1]) do start -= 1
-		for start > 0 && !space(runes[start - 1]) do start -= 1
-		for end < n && !space(runes[end]) do end += 1
-		for end < n && space(runes[end]) do end += 1 // with the spaces after it
-	case .Line, .Paragraph:
-		if unit == .Line && len(lines) > 0 {
-			// The laid-out line holding `at` (the last at the text's end), to
-			// the next one's start: with the spaces or the break it ends in.
-			k := 0
-			for s, j in lines do if s <= at do k = j
-			return lines[k], (lines[k + 1] if k + 1 < len(lines) else n)
-		}
-		start, end = at, at
-		for start > 0 && runes[start - 1] != '\n' do start -= 1
-		for end < n && runes[end] != '\n' do end += 1
-		if end < n do end += 1
-	}
-	return
 }
 
 @(private)

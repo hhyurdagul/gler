@@ -39,13 +39,7 @@ A11y_Backend :: struct {
 	desktop:   [2]string, // the registry's desktop (bus name, path): the root's parent
 	app_id:    i32,       // the registry's id for the app
 	locale:    string,
-	arena:     virtual.Arena, // the published tree
-	tree:      []Accessible,
-	at:        []i32, // tree index of each node, by node index (a11y_indices)
-	built:     bool,
-	frame:     u64, // the UI frame the tree is from...
-	taken:     time.Tick, // ...and when it was looked at
-	focused:   u32,
+	using published: A11y_Published,
 	active:    bool, // the window has input focus, as last announced
 }
 
@@ -505,7 +499,7 @@ a11y_wanted :: proc(b: ^A11y_Backend, class, type: string) -> bool {
 @(private)
 a11y_refresh :: proc(ui: ^UI) {
 	b := &ui.a11y_backend
-	if b.built && b.frame == ui.frame && b.focused == live(ui, ui.focused) do return
+	if a11y_published_is_current(ui, &b.published) do return
 	b.taken = time.tick_now()
 	ui.a11y_due = false
 	cur := accessibility_tree(ui)
@@ -516,27 +510,9 @@ a11y_refresh :: proc(ui: ^UI) {
 		if len(changes) == 0 && (len(cur) > 0 || len(b.tree) == 0) { // (a root that shows no more takes all of the tree)
 			// (Most frames: an animation, a caret that blinks, bounds that
 			// no one sees.)
-			b.frame, b.focused = ui.frame, live(ui, ui.focused)
+			a11y_published_mark(ui, &b.published)
 			return
 		}
 	}
-	// Kept in an arena of its own: the tree's strings point into node data
-	// and temp memory.
-	virtual.arena_free_all(&b.arena)
-	al := virtual.arena_allocator(&b.arena)
-	b.tree = make([]Accessible, len(cur), al)
-	b.at = make([]i32, len(cur_at), al)
-	copy(b.at, cur_at)
-	kids := make([]i32, max(len(cur) - 1, 0), al) // every node but the window is a child once
-	for a, k in cur {
-		t := a
-		t.name = clone(a.name, al)
-		t.description = clone(a.description, al)
-		t.value = clone(a.value, al)
-		t.children = kids[:len(a.children)]
-		copy(t.children, a.children)
-		kids = kids[len(a.children):]
-		b.tree[k] = t
-	}
-	b.built, b.frame, b.focused = true, ui.frame, live(ui, ui.focused)
+	a11y_publish(ui, &b.published, cur, cur_at)
 }

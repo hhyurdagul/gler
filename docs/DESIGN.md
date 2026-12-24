@@ -2776,7 +2776,9 @@ stays where the edit was (or goes where the caller's editor has it, its
 (added, children, role, name, description, value (with range, step, caret and
 selection), states, bounds, relations): the platform
 backends keep the last tree they published and turn the diff into their
-events. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
+events. What backends share beside the tree is in `a11y_text.odin`:
+the copy of it they published (`A11y_Published`) and a node's text by
+character, word, line and place. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
 `a11y_backend_poll` in the wait loop): `a11y_atspi*.odin` (Linux),
 `a11y_web.odin` (the browser), `a11y_other.odin` (none).
 
@@ -2811,7 +2813,8 @@ the selection (one; `AddSelection`, `SetSelection` and `RemoveSelection` set
 and collapse it, the caret going to its end) and `SetCaretOffset` work in
 fields (a password field's offsets are its mask's) and in paragraphs the
 mouse could select (`user-select`; one selected in the window at a time),
-`GetOffsetAtPoint` finds a point in either, and `GetText` and the string,
+`GetOffsetAtPoint` finds a point in either, `GetCharacterExtents` and
+`GetRangeExtents` say where characters show, and `GetText` and the string,
 word, line and paragraph queries go by the unit asked for. EditableText's
 `CopyText`, `CutText` and `PasteText` use the clipboard (a password field's
 text never goes to it). `Component.ScrollTo` (to a corner, an edge, or the

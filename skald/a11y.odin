@@ -953,7 +953,7 @@ a11y_content_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	case is_field(n.kind):
 		if field_opts(ui, i).password do return unmask_offset(ui, n.text, at)
 		return at
-	case n.kind == .Text:
+	case n.kind == .Text && !is_rich(ui, i): // (an editable paragraph's text is its content as it is)
 		full := field_text(ui, i)
 		return at + (len(full) - len(strings.trim_left_space(full))) - gen_shift(ui, i)
 	}
@@ -969,7 +969,7 @@ a11y_published_offset :: proc(ui: ^UI, i: u32, at: int) -> int {
 	case is_field(n.kind):
 		if field_opts(ui, i).password do return mask_offset(ui, n.text, at)
 		return at
-	case n.kind == .Text:
+	case n.kind == .Text && !is_rich(ui, i): // (an editable paragraph's text is its content as it is)
 		full := field_text(ui, i)
 		return at - (len(full) - len(strings.trim_left_space(full))) + gen_shift(ui, i)
 	}
