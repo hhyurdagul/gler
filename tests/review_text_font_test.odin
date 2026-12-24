@@ -568,3 +568,97 @@ review_text_line_height_of_odd_metrics :: proc(t: ^testing.T) {
 		testing.expectf(t, abs(sk.rect(ui, sk.find(ui, "t")).h - c.height) < 0.01, "%v: %v px high", c, sk.rect(ui, sk.find(ui, "t")).h)
 	}
 }
+
+// A CFF2 glyph that draws the square after `calls` calls of a subroutine
+// that blends with one set of 500 regions, then with another.
+@(private = "file")
+cff2_two_sets_table :: proc(calls: int) -> []byte {
+	REGIONS :: 500
+	num :: proc(b: ^[dynamic]byte, v: int) {
+		append(b, 28)
+		synthetic_put16(b, v)
+	}
+	dict_int :: proc(b: ^[dynamic]byte, v: int) {
+		append(b, 29)
+		synthetic_put32(b, v)
+	}
+	sub := synthetic_buf(1100)
+	for set in 0 ..< 2 {
+		append(&sub, 139 + u8(set), 15) // vsindex
+		for _ in 0 ..= REGIONS do append(&sub, 139) // a default of 0 and its deltas
+		append(&sub, 140, 16) // one value: blend
+	}
+	append(&sub, 139, 15) // drops it
+	cs := synthetic_buf(512)
+	for _ in 0 ..< calls do append(&cs, 32, 29) // callgsubr 0
+	num(&cs, 50)
+	num(&cs, 0)
+	append(&cs, 21) // rmoveto
+	for v in ([6]int{500, 0, 0, 700, -500, 0}) do num(&cs, v)
+	append(&cs, 5) // rlineto
+
+	TOP_LEN :: 19
+	FD_LEN :: 11
+	gsubrs := 5 + TOP_LEN
+	charstrings := gsubrs + 4 + 1 + 2 * 2 + len(sub)
+	fd_array := charstrings + 4 + 1 + 3 * 2 + len(cs)
+	store := fd_array + 4 + 1 + 2 + FD_LEN
+	b := synthetic_buf(8192)
+	append(&b, 2, 0, 5) // major, minor, headerSize
+	put(&b, TOP_LEN)
+	dict_int(&b, charstrings)
+	append(&b, 17) // CharStrings
+	dict_int(&b, fd_array)
+	append(&b, 12, 36) // FDArray
+	dict_int(&b, store)
+	append(&b, 24) // VariationStore
+	synthetic_put32(&b, 1) // Global Subr INDEX: one subroutine
+	append(&b, 2)
+	put(&b, 1, 1 + len(sub))
+	append(&b, ..sub[:])
+	synthetic_put32(&b, 2) // CharStrings INDEX: glyph 0 empty, glyph 1
+	append(&b, 2)
+	put(&b, 1, 1, 1 + len(cs))
+	append(&b, ..cs[:])
+	synthetic_put32(&b, 1) // FDArray INDEX
+	append(&b, 1, 1, 1 + FD_LEN)
+	dict_int(&b, 0) // Private: size 0
+	dict_int(&b, 0)
+	append(&b, 18)
+	assert(len(b) == store)
+	DATA :: 6 + 2 * REGIONS
+	put(&b, 16 + 4 + 6 * REGIONS + 2 * DATA, 1) // length, format
+	synthetic_put32(&b, 16)
+	put(&b, 2)
+	for k in 0 ..< 2 do synthetic_put32(&b, 16 + 4 + 6 * REGIONS + k * DATA)
+	put(&b, 1, REGIONS)
+	for _ in 0 ..< REGIONS do put(&b, 0, 0x4000, 0x4000)
+	for _ in 0 ..< 2 {
+		put(&b, 0, 0, REGIONS)
+		for r in 0 ..< REGIONS do put(&b, r)
+	}
+	return b[:]
+}
+
+// The regions of a blend are weighed again whenever the set changes: that
+// counts toward the bound on a glyph's work (one of 10 KB took seconds), past
+// which it draws nothing.
+@(test)
+review_text_cff2_blend_work_is_bounded :: proc(t: ^testing.T) {
+	for c in ([?]struct {
+		calls: int,
+		draws: bool,
+	}{{10, true}, {100, false}}) {
+		font := synthetic_truetype_with(0x41, {"CFF2", "fvar"}, {cff2_two_sets_table(c.calls), fvar_of(1)})
+		ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; font-weight: 900; color: #000000 }`)
+		defer sk.destroy(ui)
+		testing.expect(t, sk.add_font(ui, "Fnt", font, 900))
+		sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+		sk.mount(ui, sk.col(id = "root", children = {sk.text("A", id = "t")}))
+		canvas := sk.render(ui)
+		defer raster.destroy_canvas(&canvas)
+		dark := 0
+		for p in canvas.pixels do if p.rgb == {0, 0, 0} do dark += 1
+		testing.expectf(t, (dark > 0) == c.draws, "%d calls: %d dark pixels", c.calls, dark)
+	}
+}
