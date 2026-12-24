@@ -994,8 +994,9 @@ measure_leaf :: proc(ui: ^UI, i: u32, axis: int) -> (content, min_content: f32) 
 	}
 	width := ui.nodes[i].box.w - edge_along(lay_box(ui, i), 0) - offset
 	h: f32
-	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width {
-		h = ui.nodes[i].text_size.y // its lines stand: the same text and style at the same width
+	if !ui.lay_all && lay_flags(ui, i) & {.Self, .Style} == {} && (transmute(u32)width == transmute(u32)ui.nodes[i].wrap_width || wrap_holds(ui, i, width)) {
+		ui.nodes[i].wrap_width = width
+		h = ui.nodes[i].text_size.y // its lines stand: the same text and style, and no break moves
 	} else {
 		h = wrap_node(ui, i, width)
 	}

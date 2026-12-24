@@ -66,6 +66,7 @@ Node_Data :: struct {
 	line_first:   u32,    // the node's lines in ui.lines (text, buttons, textareas)
 	line_count:   u32,
 	wrap_width:   f32,       // the content width its lines were wrapped at (wrap_node)
+	wrap_next:    f32,       // ...and the least at which a line would take more (wrap_holds)
 	wrap_memo:    string,    // a long text: what they were wrapped from (wrap_node keeps the lines of paragraphs an edit left alone)
 	lay_epoch:    u32,       // the layout `lay` is for: marks for an older one are void (layout.odin)
 	lay:          Lay_Flags, // what changed for that layout (mark_layout)

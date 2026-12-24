@@ -1608,7 +1608,9 @@ these shortcuts:
   column's widths, a row's heights) a child whose size changed is placed
   alone.
 - A box the width pass resized is measured again for its height; a text
-  whose text, style and width stand keeps its lines.
+  whose text and style stand keeps its lines while its width moves no break
+  (`wrap_holds`: the lines fit, and none has room for what follows it up to
+  its next break).
 
 So a change that leaves a box's size alone stops at that box, and a
 window resize re-measures no widths. Each node keeps the box arrange gave
