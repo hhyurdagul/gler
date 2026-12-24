@@ -192,7 +192,12 @@ control_io :: proc(ui: ^UI, timeout_ms: int) {
 			// `--control PATH` may sit in a directory they can reach: only
 			// this user's own processes get to drive the app (the commands
 			// read and write files).
-			if len(s.clients) >= MAX_CLIENTS || !peer_is_me(fd) {
+			if !peer_is_me(fd) {
+				socket_close(fd)
+				continue
+			}
+			if len(s.clients) >= MAX_CLIENTS && !control_make_room(ui) {
+				_ = socket_send(fd, transmute([]u8)string(TOO_MANY)) // as far as it goes
 				socket_close(fd)
 				continue
 			}

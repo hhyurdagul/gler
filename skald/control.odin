@@ -30,7 +30,7 @@ Control :: struct {
 MAX_LINE :: 1024 * 1024 // bytes in one command line, checked as the bytes arrive
 @(private)
 MAX_INBUF :: 2 * MAX_LINE // unread command bytes buffered per client; reading pauses there
-MAX_CLIENTS :: 32 // open connections; further ones are closed at once
+MAX_CLIENTS :: 32 // open connections; past them the oldest that only waits goes, or the new one is turned away
 @(private)
 OUT_HIGH :: 256 * 1024 // unsent reply bytes after which a client's commands wait
 @(private)
