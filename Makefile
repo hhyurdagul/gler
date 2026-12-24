@@ -96,7 +96,7 @@ TEST_FLAGS := $(VET) $(RPATH) -define:ODIN_TEST_FANCY=false -define:ODIN_TEST_FA
 
 # (-debug on Windows: a crash prints its stack, tests/crash_windows_test.odin.)
 test: # TEST_LOG=1: say which tests start and end (which one hangs)
-	$(ODIN) test tests $(TEST_FLAGS) $(if $(EXE),-debug) $(if $(TEST_LOG),-define:ODIN_TEST_LOG_STATE_CHANGES=true)
+	$(ODIN) test tests $(TEST_FLAGS) $(if $(EXE),-debug) $(if $(TEST_LOG),-define:ODIN_TEST_LOG_STATE_CHANGES=true) $(if $(TEST_THREADS),-define:ODIN_TEST_THREADS=$(TEST_THREADS))
 
 # Random stylesheets and commands files against a UI with every widget, and
 # mutated font, image and SVG files, 22 workers for FUZZ_SECONDS each
