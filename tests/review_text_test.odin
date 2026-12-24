@@ -1,7 +1,9 @@
 package skald_tests
 
 import "base:runtime"
+import "core:fmt"
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import "core:testing"
 import sk "../skald"
@@ -476,4 +478,27 @@ review_text_composition_among_hidden_spans :: proc(t: ^testing.T) {
 	testing.expect(t, want > 200, "an empty paragraph's composition is drawn") // its underline alone is under 100
 	testing.expect_value(t, got, want)
 	testing.expect_value(t, area, want_area)
+}
+
+// Plain prose finds its line breaks by a shortcut (prose_breaks): the lines
+// are those of the same text ending in a character the shortcut leaves to
+// the Unicode rules.
+@(test)
+review_text_prose_wraps_as_other_text :: proc(t: ^testing.T) {
+	for text in ([?]string{"It's a word, then 2 more. And  spaces   kept 3.", "a b c d e f", "word", " lead, don't stop.  "}) {
+		for width in ([?]int{1, 30, 64, 120}) {
+			starts: [2][dynamic]i32
+			for &list, k in starts {
+				list = make([dynamic]i32, context.temp_allocator)
+				ui := new_ui(fmt.tprintf("#a {{ width: %dpx; white-space: pre-wrap; overflow-wrap: anywhere }}", width))
+				defer sk.destroy(ui)
+				n: sk.Node
+				sk.mount(ui, sk.col(children = {sk.text(text if k == 0 else strings.concatenate({text, "\n("}, context.temp_allocator), id = "a", ref = &n)}))
+				sk.update(ui)
+				node := ui.nodes[n.index]
+				for l in ui.lines[node.line_first:][:node.line_count] do append(&list, l.start)
+			}
+			testing.expectf(t, slice.equal(starts[0][:], starts[1][:len(starts[1]) - 1]), "%q at %d px: %v, %v", text, width, starts[0], starts[1])
+		}
+	}
 }

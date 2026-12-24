@@ -467,6 +467,12 @@ shaped_entry :: proc(ui: ^UI, face: ^Font_Face, text: string, opts := Shape_Opts
 	for c < len(text) {
 		next_c := c + 1
 		for next_c < len(text) && !shown[next_c] do next_c += 1
+		if next_c == c + 1 {
+			edges[c] = pen
+			pen += advance[c]
+			c = next_c
+			continue
+		}
 		m := 0
 		for p in c ..< next_c do if bounds[p] do m += 1
 		m = max(m, 1)
@@ -658,9 +664,14 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	// Byte offset of each codepoint: kb_text_shape reports codepoint indices.
 	starts := make([dynamic]i32, 0, len(sub), context.temp_allocator)
 	invalid := false
-	for cp, off in sub {
-		append(&starts, i32(base + off))
-		invalid ||= cp == utf8.RUNE_ERROR
+	latin := latin_run(sub) && !rtl
+	if latin && len(sub) == utf8.rune_count_in_string(sub) {
+		for off in 0 ..< len(sub) do append(&starts, i32(base + off))
+	} else {
+		for cp, off in sub {
+			append(&starts, i32(base + off))
+			invalid ||= cp == utf8.RUNE_ERROR
+		}
 	}
 	text := sub
 	if invalid {
@@ -672,7 +683,7 @@ shape_segment :: proc(face, run_face: ^Font_Face, sub: string, base: int, featur
 	}
 	k := run_face.em_scale / face.em_scale
 	ctx := shaper_of(run_face)
-	kb_shape(ctx, text, features, rtl, !rtl && latin_run(text))
+	kb_shape(ctx, text, features, rtl, latin)
 	run: kbts.run
 	for kb_run(ctx, &run) {
 		from := len(glyphs)
@@ -793,7 +804,7 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 	tb.grapheme[0] = true
 	tb.grapheme[len(text)] = true
 	tb.line[len(text)] = true
-	if text != "" {
+	if !prose_breaks(text, &tb) {
 		found := kb_breaks(text)
 		for b in found do if .GRAPHEME in b.Flags do tb.grapheme[int(b.Position)] = true
 		// A space a mark (or a joiner) combines with is one grapheme with
@@ -820,6 +831,33 @@ text_breaks_entry :: proc(ui: ^UI, text: string) -> ^Text_Breaks {
 	}
 	ui.fonts.break_bytes += len(text)
 	return map_insert(&ui.fonts.breaks, clone(text, ui.allocator), tb)
+}
+
+// The breaks of plain English prose without the Unicode state machine: words
+// of ASCII letters and digits, spaces, and an apostrophe inside a word or a
+// full stop or comma at its end. Every character is a grapheme, and a line
+// breaks after spaces alone. Not ok (and `tb` unchanged) for any other text.
+@(private)
+prose_breaks :: proc(text: string, tb: ^Text_Breaks) -> (ok: bool) {
+	word :: #force_inline proc(c: byte) -> bool {
+		return c | 0x20 >= 'a' && c | 0x20 <= 'z' || c >= '0' && c <= '9'
+	}
+	for p in 0 ..< len(text) {
+		c := text[p]
+		if c == ' ' || word(c) do continue
+		if p == 0 || !word(text[p - 1]) do return false
+		last := p + 1 == len(text)
+		switch c {
+		case '.', ',': if !last && text[p + 1] != ' ' do return false
+		case '\'':     if last || !word(text[p + 1]) do return false
+		case:          return false
+		}
+	}
+	for p in 1 ..< len(text) {
+		tb.grapheme[p] = true
+		tb.line[p] = text[p - 1] == ' ' && text[p] != ' '
+	}
+	return true
 }
 
 @(private)

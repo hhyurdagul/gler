@@ -112,6 +112,9 @@ face_covers_cluster :: proc(face: ^Font_Face, cluster: string) -> bool {
 // bold when `primary` is.
 @(private)
 cluster_face :: proc(ui: ^UI, primary: int, fallbacks: []u16, cluster: string, weight: u16, stretch: f32) -> int {
+	if len(cluster) == 1 { // ASCII: most text, and never emoji
+		if f := ui.fonts.faces[primary]; !f.composite && face_covers(f, rune(cluster[0])) do return primary
+	}
 	cp, size := utf8.decode_rune_in_string(cluster)
 	if cp < 0x20 || (cp >= 0x7f && cp < 0xa0) do return primary
 	emoji := emoji_presentation(cluster)
