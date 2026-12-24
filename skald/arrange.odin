@@ -48,7 +48,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
 		turned = d != (.Height_Definite in ui.nodes[i].bits)
 		set_bit(ui, i, .Height_Definite, d)
 	}
-	if stands && !turned && !ui.lay_all && arrange_marked(ui, i, axis, origin, avail) do return
+	if stands && !turned && !ui.lay_all && #force_no_inline arrange_marked(ui, i, axis, origin, avail) do return
 	// The children's spans as the last layout left them, to tell which
 	// this one moves.
 	base := len(ui.lay_spans)
@@ -76,16 +76,16 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
 		if axis == 1 {
 			arrange_list(ui, i, origin)
 		} else {
-			arrange_cross(ui, i, axis, origin, avail)
+			#force_no_inline arrange_cross(ui, i, axis, origin, avail)
 		}
 	} else if is_grid(ui, i) {
-		arrange_grid(ui, i, axis, origin, avail)
+		#force_no_inline arrange_grid(ui, i, axis, origin, avail)
 		if mirrors(ui, i, axis) do mirror_children(ui, i, origin, avail)
 	} else if is_container(ui.nodes[i].kind) {
 		if axis == main_axis(s) {
-			arrange_main(ui, i, axis, origin, avail)
+			#force_no_inline arrange_main(ui, i, axis, origin, avail)
 		} else {
-			arrange_cross(ui, i, axis, origin, avail)
+			#force_no_inline arrange_cross(ui, i, axis, origin, avail)
 		}
 		// direction: rtl: a row runs from the right, a column's items start there.
 		if mirrors(ui, i, axis) do mirror_children(ui, i, origin, avail)

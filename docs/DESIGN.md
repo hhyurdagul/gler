@@ -2947,7 +2947,10 @@ separate CLI. Reference: `docs/DRIVING.md`.
 | 6 | Web (`js_wasm32` + WebGPU): the same apps in a browser, `sk.loop`, `window.skald.run` bridge | done |
 
 Known simplifications: a scroll shifts every box of the container that
-scrolled (`rescroll`). Unicode line breaking
+scrolled (`rescroll`). The walks over the tree recurse (up to about 3.5 KB of
+stack a level, painting nested stacking contexts), so it nests 200 boxes deep
+at most: what an app nests deeper goes beside its parent (`nest_in`), as
+browsers do parsing HTML, and `check` reports it. Unicode line breaking
 without dictionaries (Thai, Lao, Khmer and Myanmar break only at spaces;
 hyphenation patterns bundled for US English, German, French, Spanish and
 Turkish), smooth scrolling

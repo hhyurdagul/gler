@@ -176,6 +176,9 @@ UI :: struct {
 	lay_all:        bool,  // the layout running lays out every node (layout_tree)
 	lay_ortho:      bool,  // the last whole layout met a vertical box laying out its subtree alone: layouts stay whole
 	lay_spans:      [dynamic][2]f32, // arrange's stack of children's spans before it placed them
+	building:       int,                // how deep `build` recursed (MAX_DEPTH)
+	unbuilt:        [dynamic]Unbuilt,   // the children it left for that
+	too_deep:       Node,               // the last node nested too deep, put beside its parent (nest_in)
 	lay_marked:     [dynamic]u32,       // the nodes marked for the next layout (lay_set); past LAY_NOTED_MAX not all
 	lay_moved:      [dynamic]Lay_Moved, // the boxes the layout running moved or resized (lay_note); likewise
 	extents:        map[u32]Scroll_Extent, // per clipping box, what its content reaches (scroll_limit)
@@ -389,6 +392,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.lines = make([dynamic]Line)
 	ui.lay_spans = make([dynamic][2]f32)
 	ui.lay_paras = make([dynamic]u32)
+	ui.unbuilt = make([dynamic]Unbuilt)
 	ui.lay_marked = make([dynamic]u32)
 	ui.lay_moved = make([dynamic]Lay_Moved)
 	ui.extents = make(map[u32]Scroll_Extent)
@@ -538,6 +542,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.lines)
 	delete(ui.lay_spans)
 	delete(ui.lay_paras)
+	delete(ui.unbuilt)
 	delete(ui.lay_marked)
 	delete(ui.lay_moved)
 	delete(ui.extents)

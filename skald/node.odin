@@ -369,6 +369,7 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	detach(ui, i)
 	link_child(ui, p, i, nth_child(ui, p, index) if index >= 0 else 0)
 	mark_layout(ui, p)
+	unnest(ui, i)
 	mark_layout_subtree(ui, i) // what it inherits and is laid out in changed
 	spans_changed(ui, old)
 	mark_restyle(ui, i)
@@ -1144,6 +1145,11 @@ set_node_id :: proc(ui: ^UI, i: u32, id: string) {
 build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
 	mounting := len(ui.mounting) // more than 0 in a widget's on_mount
 	i := build(ui, parent, desc, before)
+	for k := 0; k < len(ui.unbuilt); k += 1 {
+		u := ui.unbuilt[k]
+		for child in u.children do build(ui, u.parent, child)
+	}
+	clear(&ui.unbuilt)
 	for r in ui.label_refs {
 		l, ok := ui.ids[r.id]
 		if !ok do fmt.panicf("skald: %s %q: no node has that id", "described_by" if r.describes else "labelled_by", r.id, loc = loc)
@@ -1164,13 +1170,72 @@ Label_Ref :: struct {
 	describes: bool,   // `described_by`
 }
 
+// How deep the tree nests at most (the window is at 0; what Skald builds in
+// a control may go a few deeper). Every walk over the tree recurses, on as
+// little stack as a thread gets (1 MB on Windows). What an app nests deeper
+// goes beside its parent, last, instead of into it, as browsers do parsing
+// HTML; check_usability says so (.Too_Deep).
+@(private)
+MAX_DEPTH :: 200
+
+@(private)
+depth_of :: proc(ui: ^UI, i: u32) -> (depth: int) {
+	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do depth += 1
+	return
+}
+
+// Where a child for `parent` goes: there, or, too deep, beside it.
+@(private)
+nest_in :: proc(ui: ^UI, parent: u32) -> (p: u32, moved: bool) {
+	above := ui.nodes[parent].parent
+	if above == 0 || depth_of(ui, parent) < MAX_DEPTH || !holds_app_children(ui, parent) || !holds_app_children(ui, above) do return parent, false
+	return above, true
+}
+
+// Takes what is nested too deep in node `i`, just moved, out of its parents.
+@(private)
+unnest :: proc(ui: ^UI, i: u32) {
+	Entry :: struct {
+		node:  u32,
+		depth: int,
+	}
+	todo := make([dynamic]Entry, context.temp_allocator)
+	append(&todo, Entry{i, depth_of(ui, i)})
+	for len(todo) > 0 {
+		e := pop(&todo)
+		n := e.node
+		if p, deep := nest_in(ui, ui.nodes[n].parent); e.depth > MAX_DEPTH && deep && !skald_built(ui, n) && !is_span(ui.nodes[n].kind) {
+			ui.too_deep = handle(ui, n)
+			mark_layout(ui, ui.nodes[n].parent)
+			detach(ui, n)
+			append_child(ui, p, n)
+			mark_layout(ui, p)
+			e.depth = depth_of(ui, n)
+		}
+		for c := ui.nodes[n].last_child; c != 0; c = ui.nodes[c].prev_sibling do append(&todo, Entry{c, e.depth + 1})
+	}
+}
+
+// Children a build that already recursed MAX_DEPTH deep leaves to
+// build_desc, for `parent`.
+@(private)
+Unbuilt :: struct {
+	parent:   u32,
+	children: []Desc,
+}
+
 @(private)
 build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
+	parent, before, too_deep := parent, before, false
+	if !is_span(desc.kind) {
+		if parent, too_deep = nest_in(ui, parent); too_deep do before = 0
+	}
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
 		if parent == live(ui, ui.selected) do clear_text_selection(ui) // its offsets are in the paragraph's text
 	}
 	i := alloc_node(ui, desc.kind)
+	if too_deep do ui.too_deep = handle(ui, i)
 	if desc.id != "" {
 		if reserved_id(desc.id) do fmt.panicf("skald: node id %q is the window's (its title bar is #titlebar and its parts #window-*): pick another", desc.id)
 		set_node_id(ui, i, desc.id)
@@ -1231,7 +1296,14 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	#partial switch desc.kind {
 	case .Radio_Group: build_radios(ui, i, desc)
 	case .Tabs:        build_tabs(ui, i, desc)
-	case:              for child in desc.children do build(ui, i, child)
+	case:
+		if ui.building >= MAX_DEPTH && len(desc.children) > 0 {
+			append(&ui.unbuilt, Unbuilt{i, desc.children})
+			break
+		}
+		ui.building += 1
+		for child in desc.children do build(ui, i, child)
+		ui.building -= 1
 	}
 	if desc.editable {
 		assert(desc.kind == .Text, "skald: only a para (text node) is editable")

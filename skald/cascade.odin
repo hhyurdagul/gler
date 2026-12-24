@@ -1402,25 +1402,36 @@ Hidden_Above :: struct {
 
 @(private)
 style_subtree :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above := Hidden_Above{}) {
+	// (Its own style is worked out in another frame: the recursion keeps
+	// little stack per level.)
+	env: Var_Env
+	hidden := #force_no_inline style_one(ui, i, parent_style, parent_env, &env, above)
+	n := &ui.nodes[i]
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
+		style_subtree(ui, c, n.style, &env, hidden)
+	}
+}
+
+// Node `i`'s part of style_subtree: `env` gets the custom properties it
+// passes down.
+@(private = "file")
+style_one :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, above: Hidden_Above) -> Hidden_Above {
 	ui.nodes_styled += 1
 	n := &ui.nodes[i]
 	// Its children's cascades note Child_Positions and Child_Siblings again.
 	n.marks -= {.Restyle, .Restyle_Below, .Restyle_Self, .Child_Positions, .Child_Siblings}
-	env: Var_Env
 	inherits: bool
-	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
+	base := cascade_node(ui, i, parent_style, parent_env, env, nil, inherits = &inherits)
 	// A box the user resized reads its parent's display and direction too
 	// (finish_style: along the main axis the size is its flex basis), so any
 	// change of the parent's style reaches it, as an `inherit` does.
 	n.marks = n.marks + {.Inherits} if inherits || n.resized != {} else n.marks - {.Inherits}
-	n.vars_hash = custom_properties_hash(&env)
+	n.vars_hash = custom_properties_hash(env)
 	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || n.style.display == .None}
-	style := finish_style(ui, i, &base, parent_style, hidden)
-	pseudo_styles(ui, i, &env)
-	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if is_generated(ui, c) do continue // styled from its element's pseudo-element (generated.odin)
-		style_subtree(ui, c, &style, &env, hidden)
-	}
+	finish_style(ui, i, &base, parent_style, hidden)
+	pseudo_styles(ui, i, env)
+	return hidden
 }
 
 // While `color` transitions or animates, the colors that are currentcolor
@@ -1578,10 +1589,10 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 		}
 		env = &own
 	}
-	style := n.style^ // stays: hidden as before
-	hidden := Hidden_Above{now = above.now || style.display == .None, was = above.was || style.display == .None}
+	none := n.style.display == .None // stays: hidden as before
+	hidden := Hidden_Above{now = above.now || none, was = above.was || none}
 	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if walk_reaches(ui.nodes[c].marks, hidden, {}) && !is_generated(ui, c) do restyle_walk(ui, c, &style, env, hidden, {})
+		if walk_reaches(ui.nodes[c].marks, hidden, {}) && !is_generated(ui, c) do restyle_walk(ui, c, n.style, env, hidden, {})
 	}
 }
 
@@ -1589,38 +1600,46 @@ restyle_walk :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env
 // child cascades again only when its parent's new style reaches it.
 @(private)
 restyle_node :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env: ^Var_Env, above: Hidden_Above) {
+	env: Var_Env
+	hidden, change, whole, below := #force_no_inline restyle_one(ui, i, parent_style, parent_env, &env, above) // (in a frame of its own: style_subtree)
+	if !whole && !below && !change.any && hidden.now == hidden.was do return
+	n := &ui.nodes[i]
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !whole && !walk_reaches(ui.nodes[c].marks, hidden, change) || is_generated(ui, c) do continue
+		if whole {
+			style_subtree(ui, c, n.style, &env, hidden)
+		} else {
+			restyle_walk(ui, c, n.style, &env, hidden, change)
+		}
+	}
+}
+
+// Node `i`'s part of restyle_node, and what of it reaches its children.
+@(private = "file")
+restyle_one :: proc(ui: ^UI, i: u32, parent_style: ^Style, parent_env, env: ^Var_Env, above: Hidden_Above) -> (hidden: Hidden_Above, change: Style_Change, whole, below: bool) {
 	ui.nodes_styled += 1
 	n := &ui.nodes[i]
-	below := .Restyle_Below in n.marks
+	below = .Restyle_Below in n.marks
 	n.marks -= {.Restyle_Self, .Restyle_Below}
 	old := n.style^
 	old_vars := n.vars_hash
 	old_root_font := ui.units.root_font
-	env: Var_Env
 	inherits: bool
-	base := cascade_node(ui, i, parent_style, parent_env, &env, nil, inherits = &inherits)
+	base := cascade_node(ui, i, parent_style, parent_env, env, nil, inherits = &inherits)
 	// A box the user resized reads its parent's display and direction too
 	// (finish_style: along the main axis the size is its flex basis), so any
 	// change of the parent's style reaches it, as an `inherit` does.
 	n.marks = n.marks + {.Inherits} if inherits || n.resized != {} else n.marks - {.Inherits}
-	n.vars_hash = custom_properties_hash(&env)
-	hidden := Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
+	n.vars_hash = custom_properties_hash(env)
+	hidden = Hidden_Above{now = above.now || base.display == .None, was = above.was || old.display == .None}
 	style := finish_style(ui, i, &base, parent_style, hidden)
-	pseudo_styles(ui, i, &env)
+	pseudo_styles(ui, i, env)
 	// Other variables, or another root font size (rem), reach anywhere below,
 	// and so does another container type or name (@container rules).
-	whole := n.vars_hash != old_vars || ui.units.root_font != old_root_font || container_changed(ui, &old, &style)
-	change := Style_Change{inherited = !same_inherited(&old, &style)}
+	whole = n.vars_hash != old_vars || ui.units.root_font != old_root_font || container_changed(ui, &old, &style)
+	change = Style_Change{inherited = !same_inherited(&old, &style)}
 	change.any = change.inherited || !equal_styles(&old, &style)
-	if !whole && !below && !change.any && hidden.now == hidden.was do return
-	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if !whole && !walk_reaches(ui.nodes[c].marks, hidden, change) || is_generated(ui, c) do continue
-		if whole {
-			style_subtree(ui, c, &style, &env, hidden)
-		} else {
-			restyle_walk(ui, c, &style, &env, hidden, change)
-		}
-	}
+	return
 }
 
 // Whether two styles give children the same style: what they inherit

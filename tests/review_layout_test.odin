@@ -835,3 +835,44 @@ composition_follows_the_caret :: proc(t: ^testing.T) {
 	sk.update(ui)
 	testing.expect_value(t, ui.preedit, "composing")
 }
+
+// Nodes nested far deeper than any UI: past MAX_DEPTH they go beside their
+// parent, so no walk over the tree runs out of stack (3,000 levels did), and
+// check_usability says so.
+@(test)
+nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
+	ui := new_ui(".x:hover { color: red } .r { flex-direction: row; position: relative; opacity: 0.9 }", {300, 300})
+	defer sk.destroy(ui)
+	n := sk.root(ui)
+	for k in 0 ..< 20_000 do n = sk.add(ui, n, sk.col(class = "x" if k % 2 == 0 else "x r"))
+	leaf := sk.add(ui, n, sk.text("deep"))
+	depth :: proc(ui: ^sk.UI, n: sk.Node) -> (d: int) {
+		for p, ok := sk.parent(ui, n); ok; p, ok = sk.parent(ui, p) do d += 1
+		return
+	}
+	testing.expect(t, depth(ui, leaf) <= 201)
+	// One description nested as deep.
+	desc := sk.text("in", id = "in")
+	for _ in 0 ..< 20_000 {
+		kids := make([]sk.Desc, 1, context.temp_allocator)
+		kids[0] = desc
+		desc = sk.col(children = kids)
+	}
+	top := sk.mount(ui, desc)
+	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
+	// A subtree moved into another.
+	kids := sk.children(ui, sk.root(ui))
+	at := kids[0]
+	for depth(ui, at) < 150 do at = sk.children(ui, at)[0]
+	sk.move_node(ui, top, at)
+	testing.expect(t, depth(ui, sk.find(ui, "in")) <= 201)
+	sk.pointer_move(ui, {5, 5})
+	sk.update(ui)
+	_ = sk.render(ui, context.temp_allocator)
+	_ = sk.snapshot_text(ui, context.temp_allocator)
+	found := false
+	for issue in sk.check_usability(ui, allocator = context.temp_allocator) do found ||= issue.kind == .Too_Deep
+	testing.expect(t, found)
+	sk.remove(ui, kids[0])
+	sk.update(ui)
+}
