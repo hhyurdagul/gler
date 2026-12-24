@@ -310,12 +310,14 @@ remove :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 clear_children :: proc(ui: ^UI, node: Node, loc := #caller_location) {
 	i := index_of(ui, node, loc)
 	assert(holds_app_children(ui, i), "skald: clear_children: Skald builds this node's children", loc)
-	c := ui.nodes[i].first_child
-	if c == 0 do return
-	for c != 0 {
-		next := ui.nodes[c].next_sibling
-		if !skald_built(ui, c) do drop_subtree(ui, c)
-		c = next
+	if ui.nodes[i].first_child == 0 do return
+	for {
+		// From the start each time (past the few that stay): dropping a child
+		// can take its tooltip, the window's child too, with it.
+		c := ui.nodes[i].first_child
+		for c != 0 && skald_built(ui, c) do c = ui.nodes[c].next_sibling
+		if c == 0 do break
+		drop_subtree(ui, c)
 	}
 	restyle_children(ui, i)
 	ui.dirty += {.Paint}

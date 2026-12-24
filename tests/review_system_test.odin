@@ -143,3 +143,24 @@ review_system_widget_event_of_a_removed_part_goes_with_it :: proc(t: ^testing.T)
 	for sk.wait(ui) do for ev in sk.poll(ui) do if ev.kind != .Key && !sk.valid(ui, ev.node) do stale += 1
 	testing.expect_value(t, stale, 0)
 }
+
+// --- Trees ---
+
+// Removing the node whose tooltip shows takes the tooltip away: the
+// siblings after the tooltip still go.
+@(test)
+review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
+	ui := new_ui("button { width: 80px; height: 30px }")
+	defer sk.destroy(ui)
+	a := sk.mount(ui, sk.button("a", Rs_Msg.Go, tooltip = "Tip"))
+	sk.update(ui)
+	r := sk.rect(ui, a)
+	sk.pointer_move(ui, {r.x + 5, r.y + 5})
+	sk.step_clock(ui, 600)
+	sk.update(ui)
+	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 2)
+	sk.mount(ui, sk.text("after"))
+	sk.mount(ui, sk.text("last"))
+	sk.clear_children(ui, sk.root(ui))
+	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
+}
