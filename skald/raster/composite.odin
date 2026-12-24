@@ -81,11 +81,12 @@ lum :: proc(c: [3]f32) -> f32 {
 @(private)
 set_lum :: proc(c: [3]f32, l: f32) -> [3]f32 {
 	out := c + (l - lum(c))
-	// Clip back into gamut, keeping the luminosity.
+	// Clip back into gamut, keeping the luminosity (a gray a rounding past
+	// an end has no chroma to scale: it is that end).
 	m := lum(out)
 	n, x := min(out.r, out.g, out.b), max(out.r, out.g, out.b)
-	if n < 0 do out = m + (out - m) * m / (m - n)
-	if x > 1 do out = m + (out - m) * (1 - m) / (x - m)
+	if n < 0 do out = m + (out - m) * m / (m - n) if m != n else {}
+	if x > 1 do out = m + (out - m) * (1 - m) / (x - m) if x != m else {1, 1, 1}
 	return out
 }
 

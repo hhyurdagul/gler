@@ -163,3 +163,29 @@ partial_equals_whole :: proc(t: ^testing.T, ui: ^sk.UI, what: string, steps: []p
 		testing.expectf(t, worst <= 2, "%s, step %d: (%d,%d) is %v drawn in part, %v whole", what, k, at % part.w, at / part.w, part.pixels[at], whole.pixels[at], loc = loc)
 	}
 }
+
+// The non-separable blend modes clip a gray that rounding left a hair out
+// of range: not to a NaN, which turned a whole pixel black under a source
+// of any alpha.
+@(test)
+review_render_luminosity_of_grays_is_a_number :: proc(t: ^testing.T) {
+	for mode in ([]string{"luminosity", "color", "hue", "saturation"}) {
+		ui := new_ui(fmt.tprintf(`
+:root {{ background: #fff }}
+#root {{ width: 256px; height: 8px; background: url(grays) }}
+.over {{ height: 2px; background: rgba(0, 0, 0, 0.004); mix-blend-mode: %s }}
+.mid {{ background: rgba(128, 128, 128, 0.004) }}
+.light {{ background: rgba(255, 255, 255, 0.004) }}
+`, mode), {256, 8})
+		defer sk.destroy(ui)
+		grays: [256 * 8 * 4]u8
+		for k in 0 ..< 256 * 8 do grays[4 * k], grays[4 * k + 1], grays[4 * k + 2], grays[4 * k + 3] = u8(k), u8(k), u8(k), 255
+		testing.expect_value(t, sk.add_rgba_image(ui, "grays", 256, 8, grays[:]), "")
+		sk.mount(ui, sk.col(id = "root", children = {sk.col(class = "over"), sk.col(class = "over mid"), sk.col(class = "over light")}))
+		cpu := sk.render(ui, context.temp_allocator)
+		bad := 0
+		for p, k in cpu.pixels do if abs(int(p[0]) - k % 256) > 2 do bad += 1
+		testing.expectf(t, bad == 0, "%s: %d px far from the gray under them", mode, bad)
+		if _, ok := gpu_matches_cpu(t, ui, mode); !ok do return
+	}
+}

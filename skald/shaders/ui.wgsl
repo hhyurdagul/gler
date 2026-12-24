@@ -575,8 +575,12 @@ fn set_lum(c: vec3f, l: f32) -> vec3f {
 	let m = lum(o);
 	let n = min(o.r, min(o.g, o.b));
 	let x = max(o.r, max(o.g, o.b));
-	if (n < 0.0) { o = m + (o - m) * m / (m - n); }
-	if (x > 1.0) { o = m + (o - m) * (1.0 - m) / (x - m); }
+	if (n < 0.0) {
+		if (m != n) { o = m + (o - m) * m / (m - n); } else { o = vec3f(0.0); }
+	}
+	if (x > 1.0) {
+		if (x != m) { o = m + (o - m) * (1.0 - m) / (x - m); } else { o = vec3f(1.0); }
+	}
 	return o;
 }
 
