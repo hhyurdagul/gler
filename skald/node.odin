@@ -1329,6 +1329,7 @@ drop_node_events :: proc(ui: ^UI, i: u32) {
 	}
 }
 
+// Whether `ev` reports on its node, and goes when that does (drop_node_events).
 @(private)
 event_goes_with_node :: proc(ev: Event) -> bool {
 	return ev.kind != .Key && ev.kind != .Pointer_Cancel && ev.source != .Widget

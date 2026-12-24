@@ -201,10 +201,14 @@ widgets_take_batch :: proc(ui: ^UI) -> bool {
 	// Handlers raise events and drop queued ones (removing a node): what was
 	// taken stays in place, blank, until the end, so the rest keeps its place.
 	taken := 0
+	queued := len(ui.events)
 	for taken < len(ui.events) {
 		ev := ui.events[taken]
 		w := widget_for(ui, ev)
 		if w != 0 && len(ui.batch) > 0 do break
+		// A timer fired (or a thread posted) since, in an `update` a handler ran:
+		// one slower than its timer would never end this.
+		if taken >= queued && background_events_only(ui.events[taken:][:1]) do break
 		ui.events[taken] = {}
 		taken += 1
 		if ev.kind == .Action && ev.action.type == nil do continue // a stopped timer's

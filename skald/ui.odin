@@ -263,7 +263,8 @@ Loop_State :: struct {
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
 	closing:     bool, // a Close_Request event is on its way to the app, or being handled, and not refused (close_settle)
-	early_batch: bool, // the last `wait` returned events `update` raised, before servicing the loop
+	early_batches: int,      // how many `wait`s in a row returned events `update` raised, before servicing the loop
+	serviced:    time.Tick, // when the loop was serviced last (next_events)
 }
 
 // What drives the app from outside: the control socket, commands files and

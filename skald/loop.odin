@@ -1,6 +1,7 @@
 package skald
 
 import "base:runtime"
+import "core:time"
 
 // The app's event handler, as `loop` stores it.
 @(private)
@@ -85,6 +86,13 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	return false
 }
 
+// So many batches in a row that took so long: the loop gets a turn between
+// them, whatever is in the next.
+@(private)
+EARLY_BATCHES_MAX :: 8
+@(private)
+EARLY_TIME_MAX :: 100 * time.Millisecond
+
 // The turns of `wait` until `ui.events` has something to handle; false when
 // the app should exit.
 @(private)
@@ -106,13 +114,16 @@ next_events :: proc(ui: ^UI) -> bool {
 		// the loop run commands, take input, draw or quit. So timer events
 		// that come straight after a batch made this way wait for the turn
 		// below (a browser runs timers as tasks between input and rendering),
-		// and so does what a busy thread posts.
+		// and so does what a busy thread posts. A slow handler that makes other
+		// events each time as well (a tick that scrolls a list: rows to fill)
+		// gets there by EARLY_BATCHES_MAX and EARLY_TIME_MAX.
 		// (Events are not handed out once the app asked to quit.)
-		if !ui.quit && len(ui.events) > 0 && !(ui.early_batch && background_events_only(ui.events[:])) {
-			ui.early_batch = true
+		if !ui.quit && len(ui.events) > 0 && !(ui.early_batches > 0 && background_events_only(ui.events[:])) && !(ui.early_batches >= EARLY_BATCHES_MAX && time.tick_since(ui.serviced) > EARLY_TIME_MAX) {
+			ui.early_batches += 1
 			return true
 		}
-		ui.early_batch = false
+		ui.early_batches = 0
+		ui.serviced = time.tick_now()
 		when SKALD_TOOLING {
 			if finish_pending(ui) do continue // a `key` command's next keys made events
 			finish_waiting(ui)

@@ -3,6 +3,7 @@ package skald_tests
 import "core:fmt"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import sk "../skald"
 
 @(private = "file")
@@ -67,6 +68,62 @@ review_system_nested_mounts_tell_parts_first :: proc(t: ^testing.T) {
 	log := strings.builder_make(context.temp_allocator)
 	sk.mount(ui, mounts({name = "outer", log = &log}, children = {mounts({name = "inner", log = &log, adds = true})}))
 	testing.expect_value(t, strings.to_string(log), "inner late /inner outer ")
+}
+
+// A widget slower than its own timer whose handler brings the UI up to date
+// (`focus`, a scroll: `update` fires the timer again) gets the next firing
+// in the next turn: commands run, and the loop ends.
+@(test)
+review_system_widget_that_updates_does_not_starve_the_loop :: proc(t: ^testing.T) {
+	Slow :: struct {calls: ^int}
+	ui := rs_ui("clock run\nexpect #b\nquit\n")
+	defer sk.destroy(ui)
+	calls := 0
+	s := new_clone(Slow{&calls}, context.temp_allocator)
+	node := sk.mount(ui, sk.widget(sk.col(children = {sk.button("b", Rs_Msg.Go, id = "b")}), s, proc(ui: ^sk.UI, node: sk.Node, s: ^Slow, ev: sk.Event) -> bool {
+		if _, ok := sk.action(ev, Rs_Msg); !ok do return false
+		s.calls^ += 1
+		if s.calls^ > 200 { // it never ends
+			sk.request_quit(ui)
+			for tm in ui.timers do sk.stop_timer(ui, tm.id)
+			return true
+		}
+		time.sleep(2 * time.Millisecond)
+		sk.update(ui)
+		return true
+	}))
+	sk.run_clock(ui)
+	sk.every(ui, 1, Rs_Msg.Tick, owner = node)
+	time.sleep(2 * time.Millisecond)
+	for sk.wait(ui) do free_all(context.temp_allocator)
+	testing.expect_value(t, sk.run_failure(ui), "")
+	testing.expectf(t, calls < 50, "%d timer events before three commands ran", calls)
+}
+
+// The same when each firing makes other events too: here the focus moves
+// (Blur, Focus), as a tick that scrolls a list has rows to fill.
+@(test)
+review_system_slow_timer_with_other_events_does_not_starve_the_loop :: proc(t: ^testing.T) {
+	ui := rs_ui("clock run\nexpect #b\nexpect #a\nquit\n")
+	defer sk.destroy(ui)
+	a, b: sk.Node
+	sk.mount(ui, sk.col(children = {sk.button("a", Rs_Msg.Go, id = "a", ref = &a), sk.button("b", Rs_Msg.Go, id = "b", ref = &b)}))
+	sk.run_clock(ui)
+	sk.every(ui, 1, Rs_Msg.Tick)
+	time.sleep(2 * time.Millisecond)
+	waits := 0
+	start := time.tick_now()
+	for sk.wait(ui) {
+		waits += 1
+		if time.tick_since(start) > 5 * time.Second do break
+		for ev in sk.poll(ui) do if msg, ok := sk.action(ev, Rs_Msg); ok && msg == .Tick {
+			time.sleep(3 * time.Millisecond)
+			sk.focus(ui, b if waits % 2 == 0 else a)
+		}
+		free_all(context.temp_allocator)
+	}
+	testing.expectf(t, time.tick_since(start) < 5 * time.Second, "%d waits and the commands did not end", waits)
+	testing.expect_value(t, sk.run_failure(ui), "")
 }
 
 // A widget removes a part and does not consume the part's event: nobody
