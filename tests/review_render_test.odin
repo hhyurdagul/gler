@@ -263,3 +263,17 @@ review_render_svg_uses_do_not_multiply_memory :: proc(t: ^testing.T) {
 	// 2^15 uses of a 400 KB path: 13 GB to read.
 	peak(t, file(`fill="none" stroke="#000" transform="translate(100 0)"`, 24_000, 15))
 }
+
+// A CMYK JPEG shows its colors: its four samples were taken for red, green,
+// blue and an alpha. (halves-cmyk.jpg: 16 × 16, #c01020 then #1040d0, by
+// ImageMagick.)
+@(test)
+review_render_cmyk_jpeg_is_converted :: proc(t: ^testing.T) {
+	img, err := raster.decode_image(#load("data/formats/halves-cmyk.jpg"), 64, context.temp_allocator)
+	testing.expect_value(t, err, "")
+	testing.expect_value(t, [2]int{img.w, img.h}, [2]int{16, 16})
+	for want, k in ([2][4]u8{{0xc0, 0x10, 0x20, 255}, {0x10, 0x40, 0xd0, 255}}) {
+		got := img.pixels[8 * 16 + 3 + 9 * k]
+		for c in 0 ..< 4 do testing.expectf(t, abs(int(got[c]) - int(want[c])) <= 3, "%v, not %v", got, want)
+	}
+}
