@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:fmt"
+import "core:log"
 import "core:os"
 import "core:sync"
 import "core:testing"
@@ -365,6 +366,36 @@ env_restore :: proc(saved: []Env_Var) {
 	}
 }
 
+// Where the system looks for fonts under `root`, and the variables that make
+// it look there and nowhere else: a fonts.conf of its own on Linux, the
+// user's font directory on Windows and macOS (whose own fonts are read too).
+@(private = "file")
+system_fonts_in :: proc(root: string) -> (dir: string, vars: []Env_Var) {
+	list := make([dynamic]Env_Var, context.temp_allocator)
+	when ODIN_OS == .Windows {
+		dir = fmt.tprintf("%s/Microsoft/Windows/Fonts", root)
+		append(&list, Env_Var{name = "LOCALAPPDATA", value = root}, Env_Var{name = "WINDIR", value = fmt.tprintf("%s/none", root)})
+	} else when ODIN_OS == .Darwin {
+		dir = fmt.tprintf("%s/Library/Fonts", root)
+		append(&list, Env_Var{name = "HOME", value = root})
+	} else {
+		dir = fmt.tprintf("%s/fonts", root)
+		conf := fmt.tprintf("%s/fonts.conf", root)
+		put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s</dir></fontconfig>", dir))
+		append(&list, Env_Var{name = "FONTCONFIG_FILE", value = conf}, Env_Var{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", root)}, Env_Var{name = "XDG_CONFIG_HOME"}, Env_Var{name = "FONTCONFIG_PATH"})
+	}
+	return dir, list[:]
+}
+
+// macOS's own fonts cannot be left out: tests that need to know every system
+// font say so and stop there.
+@(private = "file")
+only_known_system_fonts :: proc(test: string) -> bool {
+	if ODIN_OS != .Darwin do return true
+	log.warnf("%s: macOS always reads its own fonts too; this test did NOT run", test)
+	return false
+}
+
 @(private = "file")
 put_file :: proc(path: string, data: []byte) {
 	for k := len(path) - 1; k > 0; k -= 1 do if path[k] == '/' {
@@ -394,7 +425,6 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-sysfont-%d", os.get_pid())
 	defer os.remove_all(root)
-	none := fmt.tprintf("%s/none", root)
 	good :: proc(cp: rune) -> []byte {return synthetic_glyf_font(cp)}
 	scenario :: proc(t: ^testing.T, name, root: string, vars: []Env_Var, drawn, absent: []rune) {
 		saved := env_set(vars)
@@ -404,40 +434,52 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 	}
 
 	// A table length no file holds, a file that is not a font, and a good font.
-	dir := fmt.tprintf("%s/a/data/fonts", root)
+	dir, vars := system_fonts_in(fmt.tprintf("%s/a", root))
 	put_file(fmt.tprintf("%s/huge.ttf", dir), with_cmap_length(good(0xF0101), 0xFFFFFFFF))
 	put_file(fmt.tprintf("%s/noise.ttf", dir), transmute([]byte)string("not a font, but with a name that looks like one and bytes enough to be read"))
 	put_file(fmt.tprintf("%s/ok.ttf", dir), good(0xF0100))
-	scenario(t, "damaged files", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/a/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0100}, {})
-
-	// A symlink to a directory is followed (even to its own directory).
-	put_file(fmt.tprintf("%s/b/real/ok.ttf", root), good(0xF0102))
-	_ = os.make_directory_all(fmt.tprintf("%s/b/data/fonts", root))
-	_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/b/data/fonts/link", root))
-	_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/b/real/loop", root))
-	scenario(t, "symlinked directory", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/b/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0102}, {})
-
-	// <include prefix="xdg"> counts from XDG_CONFIG_HOME; a commented <dir> is not one.
-	put_file(fmt.tprintf("%s/c/included/ok.ttf", root), good(0xF0103))
-	put_file(fmt.tprintf("%s/c/commented/no.ttf", root), good(0xF0104))
-	put_file(fmt.tprintf("%s/c/main.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><!-- <dir>%s/c/commented</dir> -->\n<include ignore_missing=\"yes\" prefix=\"xdg\">fontconfig/fonts.conf</include></fontconfig>", root))
-	put_file(fmt.tprintf("%s/c/cfg/fontconfig/fonts.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/c/included</dir></fontconfig>", root))
-	scenario(t, "xdg include and comment", root, {{name = "FONTCONFIG_FILE", value = fmt.tprintf("%s/c/main.conf", root)}, {name = "XDG_CONFIG_HOME", value = fmt.tprintf("%s/c/cfg", root)}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/c/nodata", root)}, {name = "FONTCONFIG_PATH"}}, {0xF0103}, {0xF0104})
-
-	// A relative FONTCONFIG_FILE is looked up in FONTCONFIG_PATH.
-	put_file(fmt.tprintf("%s/d/etc/my.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/d/fonts</dir></fontconfig>", root))
-	put_file(fmt.tprintf("%s/d/fonts/ok.ttf", root), good(0xF0105))
-	scenario(t, "FONTCONFIG_PATH", root, {{name = "FONTCONFIG_FILE", value = "my.conf"}, {name = "FONTCONFIG_PATH", value = fmt.tprintf("%s/d/missing:%s/d/etc", root, root)}, {name = "XDG_CONFIG_HOME"}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/d/nodata", root)}}, {0xF0105}, {})
+	scenario(t, "damaged files", root, vars, {0xF0100}, {})
 
 	// Nested 'cmap' segments (a font's own oddity) still count as coverage: the
 	// outer segment holds U+E110, past the inner one that ends first.
 	nested := cmap_of({{3, 1, cmap4({{0xE105, 0xE106, 0}, {0xE100, 0xE120, 1 - 0xE110}})}})
-	put_file(fmt.tprintf("%s/e/data/fonts/nested.ttf", root), synthetic_glyf_font_with(0xE110, {"cmap"}, {nested}))
-	scenario(t, "nested segments", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/e/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xE110}, {})
+	dir, vars = system_fonts_in(fmt.tprintf("%s/e", root))
+	put_file(fmt.tprintf("%s/nested.ttf", dir), synthetic_glyf_font_with(0xE110, {"cmap"}, {nested}))
+	scenario(t, "nested segments", root, vars, {0xE110}, {})
 
 	// Every font of a collection is a system font, not only its first.
-	put_file(fmt.tprintf("%s/f/data/fonts/pair.ttc", root), synthetic_collection({good(0xF0106), good(0xF0107)}))
-	scenario(t, "collection", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/f/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0106, 0xF0107}, {})
+	dir, vars = system_fonts_in(fmt.tprintf("%s/f", root))
+	put_file(fmt.tprintf("%s/pair.ttc", dir), synthetic_collection({good(0xF0106), good(0xF0107)}))
+	scenario(t, "collection", root, vars, {0xF0106, 0xF0107}, {})
+
+	when ODIN_OS != .Windows { // links need a privilege there
+		// A symlink to a directory is followed (even to its own directory).
+		dir, vars = system_fonts_in(fmt.tprintf("%s/b", root))
+		put_file(fmt.tprintf("%s/b/real/ok.ttf", root), good(0xF0102))
+		_ = os.make_directory_all(dir)
+		_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/link", dir))
+		_ = os.symlink(fmt.tprintf("%s/b/real", root), fmt.tprintf("%s/b/real/loop", root))
+		scenario(t, "symlinked directory", root, vars, {0xF0102}, {})
+	}
+
+	when ODIN_OS == .Linux {
+		none := fmt.tprintf("%s/none", root)
+		// Without a configuration: $XDG_DATA_HOME/fonts.
+		put_file(fmt.tprintf("%s/g/data/fonts/ok.ttf", root), good(0xF0108))
+		scenario(t, "no configuration", root, {{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/g/data", root)}, {name = "FONTCONFIG_FILE", value = none}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}}, {0xF0108}, {})
+
+		// <include prefix="xdg"> counts from XDG_CONFIG_HOME; a commented <dir> is not one.
+		put_file(fmt.tprintf("%s/c/included/ok.ttf", root), good(0xF0103))
+		put_file(fmt.tprintf("%s/c/commented/no.ttf", root), good(0xF0104))
+		put_file(fmt.tprintf("%s/c/main.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><!-- <dir>%s/c/commented</dir> -->\n<include ignore_missing=\"yes\" prefix=\"xdg\">fontconfig/fonts.conf</include></fontconfig>", root))
+		put_file(fmt.tprintf("%s/c/cfg/fontconfig/fonts.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/c/included</dir></fontconfig>", root))
+		scenario(t, "xdg include and comment", root, {{name = "FONTCONFIG_FILE", value = fmt.tprintf("%s/c/main.conf", root)}, {name = "XDG_CONFIG_HOME", value = fmt.tprintf("%s/c/cfg", root)}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/c/nodata", root)}, {name = "FONTCONFIG_PATH"}}, {0xF0103}, {0xF0104})
+
+		// A relative FONTCONFIG_FILE is looked up in FONTCONFIG_PATH.
+		put_file(fmt.tprintf("%s/d/etc/my.conf", root), transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/d/fonts</dir></fontconfig>", root))
+		put_file(fmt.tprintf("%s/d/fonts/ok.ttf", root), good(0xF0105))
+		scenario(t, "FONTCONFIG_PATH", root, {{name = "FONTCONFIG_FILE", value = "my.conf"}, {name = "FONTCONFIG_PATH", value = fmt.tprintf("%s/d/missing:%s/d/etc", root, root)}, {name = "XDG_CONFIG_HOME"}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/d/nodata", root)}}, {0xF0105}, {})
+	}
 }
 
 // System fonts are read a rank tier at a time, the first fallback reading
@@ -448,6 +490,7 @@ system_fonts_are_found_and_damaged_ones_skipped :: proc(t: ^testing.T) {
 // come from the last tier. Each font's advance tells which one drew.
 @(test)
 system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
+	if !only_known_system_fonts("system_fonts_keep_their_rank_order") do return
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-sysrank-%d", os.get_pid())
 	defer os.remove_all(root)
@@ -461,7 +504,7 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 		for v in ([?]int{advance, 0, advance, 50}) do synthetic_put16(&hmtx, v)
 		return synthetic_glyf_font_with(0xF0120, {"cmap", "name", "hmtx"}, {cmap_of({{3, 10, cmap12(groups)}}), name[:], hmtx[:]})
 	}
-	dir := fmt.tprintf("%s/fonts", root)
+	dir, vars := system_fonts_in(root)
 	put_file(fmt.tprintf("%s/plain.ttf", dir), font({{0xF0120, 0xF0120, 1}}, "Plain", 600))
 	put_file(fmt.tprintf("%s/familyserif.ttc", dir), synthetic_collection({
 		font({{0xF0120, 0xF0120, 1}, {0xF0140, 0xF0150, 1}}, "Family Sans", 900),
@@ -469,9 +512,7 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 	}))
 	put_file(fmt.tprintf("%s/other-serif.ttf", dir), font({{0xF0130, 0xF0130, 1}}, "Other Serif", 500))
 	put_file(fmt.tprintf("%s/heavy-bold.ttf", dir), font({{0xF0120, 0xF0120, 1}, {0xF0131, 0xF0131, 1}, {0xF0160, 0xF01FF, 1}}, "Heavy Bold", 300))
-	conf := fmt.tprintf("%s/fonts.conf", root)
-	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s</dir></fontconfig>", dir))
-	saved := env_set({{name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", root)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	saved := env_set(vars)
 	defer env_restore(saved)
 
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
@@ -495,14 +536,14 @@ system_fonts_keep_their_rank_order :: proc(t: ^testing.T) {
 // emoji font (in /usr/share/fonts on most distributions) is not scanned.
 @(test)
 color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
+	if !only_known_system_fonts("color_font_in_the_family_list_beats_system_fonts") do return
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-sysemoji-%d", os.get_pid())
 	defer os.remove_all(root)
-	put_file(fmt.tprintf("%s/data/fonts/green.ttf", root), synthetic_cbdt_font(0x1F600, GREEN4))
-	put_file(fmt.tprintf("%s/data/fonts/keycap.ttf", root), keycap_font(GREEN4))
-	conf := fmt.tprintf("%s/fonts.conf", root)
-	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/data/fonts</dir></fontconfig>", root))
-	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	dir, vars := system_fonts_in(root)
+	put_file(fmt.tprintf("%s/green.ttf", dir), synthetic_cbdt_font(0x1F600, GREEN4))
+	put_file(fmt.tprintf("%s/keycap.ttf", dir), keycap_font(GREEN4))
+	saved := env_set(vars)
 	defer env_restore(saved)
 
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true})
@@ -534,13 +575,13 @@ color_font_in_the_family_list_beats_system_fonts :: proc(t: ^testing.T) {
 // colors (a 40 px red square at 100px), not the text color.
 @(test)
 system_colr_font_draws_emoji_fallback :: proc(t: ^testing.T) {
+	if !only_known_system_fonts("system_colr_font_draws_emoji_fallback") do return
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-syscolr-%d", os.get_pid())
 	defer os.remove_all(root)
-	put_file(fmt.tprintf("%s/data/fonts/colr.ttf", root), synthetic_colr_emoji_font(0x1F600))
-	conf := fmt.tprintf("%s/fonts.conf", root)
-	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/data/fonts</dir></fontconfig>", root))
-	saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/data", root)}, {name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	dir, vars := system_fonts_in(root)
+	put_file(fmt.tprintf("%s/colr.ttf", dir), synthetic_colr_emoji_font(0x1F600))
+	saved := env_set(vars)
 	defer env_restore(saved)
 	ui := sk.create({size = {400, 200}, quiet = true, ignore_args = true, no_window = true})
 	defer sk.destroy(ui)
@@ -775,13 +816,12 @@ generic_font :: proc(family: string, advance: int, weight := 400, italic := fals
 }
 
 // The width of "A" at 100px in `family` (a font-family list), in a UI whose
-// system fonts are the ones under `dir` (a fontconfig directory), or Inter's
+// system fonts are the ones under `dir` (system_fonts_in), or Inter's
 // only with `system` false.
 @(private = "file")
 width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^sk.UI) = nil, system := true, style := "") -> f32 {
-	conf := fmt.tprintf("%s/fonts.conf", dir)
-	put_file(conf, transmute([]byte)fmt.tprintf("<fontconfig><dir>%s/fonts</dir></fontconfig>", dir))
-	saved := env_set({{name = "FONTCONFIG_FILE", value = conf}, {name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", dir)}, {name = "XDG_CONFIG_HOME"}, {name = "FONTCONFIG_PATH"}})
+	_, vars := system_fonts_in(dir)
+	saved := env_set(vars)
 	defer env_restore(saved)
 	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = !system})
 	defer sk.destroy(ui)
@@ -795,20 +835,22 @@ width_of_a :: proc(t: ^testing.T, dir, family: string, extra: proc(ui: ^sk.UI) =
 
 @(test)
 generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
+	if !only_known_system_fonts("generic_families_resolve_through_system_fonts") do return
 	sync.mutex_guard(&env_lock)
 	root := tmp_path("skald-generic-%d", os.get_pid())
 	defer os.remove_all(root)
 	// Monospace: the first family of the preference list the system has, not
 	// the first file (Liberation Mono sorts before it); its styles are faces of
 	// the family: the italic and bold ones have advances of their own.
-	fonts := fmt.tprintf("%s/a/fonts", root)
+	fonts, _ := system_fonts_in(fmt.tprintf("%s/a", root))
 	put_file(fmt.tprintf("%s/LiberationMono-Regular.ttf", fonts), generic_font("Liberation Mono", 400))
 	put_file(fmt.tprintf("%s/DejaVuSansMono.ttf", fonts), generic_font("DejaVu Sans Mono", 300))
 	put_file(fmt.tprintf("%s/DejaVuSansMono-Bold.ttf", fonts), generic_font("DejaVu Sans Mono", 350, 700))
 	put_file(fmt.tprintf("%s/DejaVuSansMono-Oblique.ttf", fonts), generic_font("DejaVu Sans Mono", 320, 400, true))
 	put_file(fmt.tprintf("%s/DejaVuSerif.ttf", fonts), generic_font("DejaVu Serif", 500))
 	// Not a family the lists name: found by the word in its file name.
-	put_file(fmt.tprintf("%s/b/fonts/FreeMono.ttf", root), generic_font("Free Monospaced", 450))
+	more, _ := system_fonts_in(fmt.tprintf("%s/b", root))
+	put_file(fmt.tprintf("%s/FreeMono.ttf", more), generic_font("Free Monospaced", 450))
 	a := fmt.tprintf("%s/a", root)
 	inter := width_of_a(t, a, "Inter", system = false)
 	testing.expect_value(t, width_of_a(t, a, "monospace"), 30)
@@ -829,8 +871,6 @@ generic_families_resolve_through_system_fonts :: proc(t: ^testing.T) {
 	testing.expect_value(t, width_of_a(t, fmt.tprintf("%s/b", root), "monospace"), 45)
 	// A quoted name is a family name, not the generic: no such family.
 	{
-		saved := env_set({{name = "XDG_DATA_HOME", value = fmt.tprintf("%s/nodata", root)}})
-		defer env_restore(saved)
 		ui := sk.create({size = {100, 100}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
 		defer sk.destroy(ui)
 		testing.expect_value(t, len(sk.add_stylesheet(ui, "t.css", `text { font-family: "monospace" }`)), 1)
