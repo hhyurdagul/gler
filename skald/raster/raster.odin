@@ -734,7 +734,7 @@ rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f3
 	qy := py - (r.y + hh)
 	k := corner_at(qx, qy)
 	rad := radii[k]
-	dx, dy := abs(qx) - hw, abs(qy) - hh
+	dx, dy := past(r.x, r.w, px), past(r.y, r.h, py)
 	ex, ey := dx + rad.x, dy + rad.y
 	d: f32
 	if ex > 0 && ey > 0 && rad.x > 0 && rad.y > 0 {
@@ -745,6 +745,13 @@ rounded_distance :: #force_inline proc(r: Rect, radii: Radii, px, py: f32) -> f3
 	if e := beside_x(radii[k ~ 1], hw, qx, dy); e.x > 0 && e.y > 0 do d = max(d, ellipse_distance(e, radii[k ~ 1]))
 	if e := beside_y(radii[3 - k], hh, qy, dx); e.x > 0 && e.y > 0 do d = max(d, ellipse_distance(e, radii[3 - k]))
 	return d
+}
+
+// How far p is out of a side at `at`, `size` long (negative inside). From its
+// ends, not its middle: a middle 10,000,000 px away is whole px off.
+@(private)
+past :: #force_inline proc(at, size, p: f32) -> f32 {
+	return max(at - p, p - (at + size))
 }
 
 // The corner whose quarter of the box the offset from its center is in. The
@@ -798,7 +805,7 @@ rounded_px :: proc(r: Rect, radii: Radii, px, py: f32, m: Ramp) -> f32 {
 	rad := radii[k]
 	sx: f32 = -1 if qx < 0 else 1
 	sy: f32 = -1 if qy < 0 else 1
-	dx, dy := abs(qx) - hw, abs(qy) - hh
+	dx, dy := past(r.x, r.w, px), past(r.y, r.h, py)
 	nx, ny := across(m, {1, 0}), across(m, {0, 1})
 	if !(nx > 0 && ny > 0) do return max(f32)
 	hx, hy := dx / nx, dy / ny // to the sides' lines, px
