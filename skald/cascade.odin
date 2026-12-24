@@ -780,7 +780,10 @@ var_lookup :: proc(ui: ^UI, env: ^Var_Env, name: string) -> ([]css.Token, Var_St
 			case .Unset:    return nil, .Missing // and not the inherited one
 			case .Pending:
 				resolve_var(ui, e, k)
-				if e.vars[k].state == .Resolved do return e.vars[k].value, .Found
+				#partial switch e.vars[k].state {
+				case .Resolved: return e.vars[k].value, .Found
+				case .Unset:    return nil, .Missing
+				}
 				return nil, .Invalid
 			case .Resolving:
 				// A cycle: every entry from this one up the stack is part of it.
@@ -820,6 +823,23 @@ resolve_var :: proc(ui: ^UI, env: ^Var_Env, k: int) {
 	}
 	v.value = buf[:]
 	v.state = .Resolved
+	var_wide_keyword(ui, env.parent, v)
+}
+
+// A custom property whose value (substituted) is just a CSS-wide keyword
+// takes what the keyword means; `parent_env` holds the inherited ones.
+@(private)
+var_wide_keyword :: proc(ui: ^UI, parent_env: ^Var_Env, v: ^Var_Entry) {
+	keyword, wide := css_wide_keyword(v.value)
+	if !wide do return
+	v.value, v.state = nil, .Unset // `initial`: not set, so var(--x, fallback) takes the fallback
+	if keyword == "initial" do return
+	// `inherit`, `unset`: custom properties inherit, the parent's value.
+	if inherited, status := var_lookup(ui, parent_env, v.name); status == .Found {
+		v.value, v.state = inherited, .Resolved
+	} else if status == .Invalid {
+		v.state = .Invalid
+	}
 }
 
 // The declarations that apply to node `i` (or to its pseudo-element
@@ -993,19 +1013,7 @@ custom_properties :: proc(ui: ^UI, i: u32, matches: []Match, parent_env, env: ^V
 	names: map[string]int // past VAR_SCAN_MAX entries: where each name's entry is
 	put :: proc(ui: ^UI, env, parent_env: ^Var_Env, names: ^map[string]int, entry: Var_Entry) {
 		entry := entry
-		if entry.state == .Resolved do if keyword, wide := css_wide_keyword(entry.value); wide {
-			switch keyword {
-			case "initial": // not set: guaranteed-invalid, so var(--x, fallback) takes the fallback
-				entry.value, entry.state = nil, .Unset
-			case "inherit", "unset": // custom properties inherit: the parent's value
-				entry.value, entry.state = nil, .Unset
-				if inherited, status := var_lookup(ui, parent_env, entry.name); status == .Found {
-					entry.value, entry.state = inherited, .Resolved
-				} else if status == .Invalid {
-					entry.state = .Invalid
-				}
-			}
-		}
+		if entry.state == .Resolved do var_wide_keyword(ui, parent_env, &entry)
 		at := -1
 		if names^ != nil {
 			at = names^[entry.name] or_else -1

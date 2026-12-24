@@ -329,3 +329,16 @@ review_inherited_currentcolor_is_the_childs :: proc(t: ^testing.T) {
 	testing.expect_value(t, b.caret_color, [4]u8{0, 0, 255, 255})
 	testing.expect_value(t, b.decoration.color, [4]u8{0, 0, 255, 255})
 }
+
+// A custom property that substitutes to `initial` or `inherit` is as one
+// declared so (CSS Variables 1), as Chromium has it.
+@(test)
+review_a_substituted_wide_keyword_means_itself :: proc(t: ^testing.T) {
+	ui := new_ui(`#a { --x: var(--none, initial); color: var(--x, red) } #p { --y: 1px } #c { --y: var(--none, inherit); width: var(--y, 3px) }`)
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "c")}))
+	sk.update(ui)
+	testing.expect_value(t, style_of(ui, "a").color, [4]u8{255, 0, 0, 255})
+	testing.expect_value(t, style_of(ui, "c").width, sk.Length{1, .Px})
+}
