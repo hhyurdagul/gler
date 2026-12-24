@@ -220,3 +220,139 @@ baselines_match_chromium :: proc(t: ^testing.T) {
 		{"baseline_wrap_reverse", "#g{flex-direction:row;flex-wrap:wrap-reverse;align-items:baseline;height:100px;width:200px} #a{padding:9px} #b{padding:2px}", "g(a\"box\" b\"to\")", {{"g", {0, 0, 200, 100}}, {"a", {0, 62, 42.297, 38}}, {"b", {42.297, 69, 16.844, 24}}}},
 	})
 }
+
+// Fills the rows lists ask for with an input each (#inK), until none asks;
+// returns the filled indices in order.
+@(private = "file")
+fill_inputs :: proc(ui: ^sk.UI) -> []int {
+	filled := make([dynamic]int, context.temp_allocator)
+	for _ in 0 ..< 10 {
+		sk.update(ui)
+		n := len(filled)
+		for ev in sk.poll(ui) do if ev.kind == .Fill {
+			append(&filled, ev.index)
+			if sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.input(id = fmt.tprintf("in%d", ev.index)))
+		}
+		clear(&ui.events)
+		if len(filled) == n do break
+	}
+	return filled[:]
+}
+
+// The indices of list `n`'s rows, walking them both ways.
+@(private = "file")
+row_indices :: proc(t: ^testing.T, ui: ^sk.UI, n: sk.Node, loc := #caller_location) -> []int {
+	out := make([dynamic]int, context.temp_allocator)
+	for c in sk.children(ui, n) {
+		k, _ := sk.list_row(ui, c)
+		append(&out, k)
+	}
+	back := len(out)
+	for c, ok := sk.last_child(ui, n); ok; c, ok = sk.prev_sibling(ui, c) {
+		back -= 1
+		k, _ := sk.list_row(ui, c)
+		testing.expectf(t, back >= 0 && out[back] == k, "the rows differ walked backwards at %d", k, loc = loc)
+		if back < 0 do break
+	}
+	testing.expect_value(t, back, 0, loc = loc)
+	return out[:]
+}
+
+// Refreshing a list whose focused row scrolled out of view drops that row
+// with the others (it was linked as node 0: the list lost its rows).
+@(test)
+list_refresh_with_the_focused_row_out_of_view :: proc(t: ^testing.T) {
+	for away in ([]f32{0, 3000}) {
+		ui := new_ui("#log { flex: 1 }", {300, 300})
+		defer sk.destroy(ui)
+		log := sk.mount(ui, sk.list(1000, 30, id = "log"))
+		sk.scroll_to(ui, log, {0, 1500})
+		fill_inputs(ui)
+		testing.expect(t, sk.focus(ui, sk.find(ui, "in52")))
+		sk.scroll_to(ui, log, {0, away})
+		fill_inputs(ui)
+		testing.expect(t, sk.valid(ui, sk.find(ui, "in52")))
+		for _ in 0 ..< 2 {
+			sk.refresh_list(ui, log)
+			fill_inputs(ui)
+			_, focused := sk.focused(ui)
+			testing.expect(t, !focused, "its focus went with the row")
+			rows := row_indices(t, ui, log)
+			first := max(int(away) / 30 - 3, 0)
+			testing.expect_value(t, len(rows), int(away) / 30 + 13 - first)
+			for k, j in rows do testing.expect_value(t, k, first + j)
+		}
+	}
+}
+
+// A recycling list's kept row is filled again with the rest: scrolled back
+// into view it would show the data from before.
+@(test)
+recycling_list_refresh_fills_the_focused_row_too :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(1000, 30, id = "log", options = {.Recycle}))
+	fill_inputs(ui)
+	testing.expect(t, sk.focus(ui, sk.find(ui, "in4")))
+	sk.scroll_to(ui, log, {0, 3000})
+	fill_inputs(ui)
+	sk.refresh_list(ui, log)
+	filled := fill_inputs(ui)
+	found := false
+	for k in filled do found ||= k == 4
+	testing.expectf(t, found, "row 4 was not filled again: %v", filled)
+	_, focused := sk.focused(ui)
+	testing.expect(t, focused)
+}
+
+// Rows past a count lowered for a moment go, though the count is back up
+// before the next update: they stand for other rows now.
+@(test)
+list_count_lowered_and_raised_rebuilds_the_rows :: proc(t: ^testing.T) {
+	for options in ([]sk.List_Options{{}, {.Recycle}, {.Variable}}) {
+		ui := new_ui("#log { flex: 1 }", {300, 300})
+		defer sk.destroy(ui)
+		log := sk.mount(ui, sk.list(1000, 30, id = "log", options = options))
+		fill_inputs(ui)
+		n := len(sk.children(ui, log))
+		sk.set_list_count(ui, log, 5)
+		sk.set_list_count(ui, log, 1000)
+		filled := fill_inputs(ui)
+		testing.expectf(t, len(filled) >= n - 5 && filled[0] == 5, "%v: filled %v", options, filled)
+	}
+}
+
+// Lowering the count of a variable list still settling a scroll_to_row.
+@(test)
+variable_list_shrinks_while_a_row_is_sought :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 }", {300, 300})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(300, 20, id = "log", options = {.Variable}))
+	fill_inputs(ui)
+	for count in ([]int{203, 190, 40, 0, 10}) {
+		// The rows around it get content, and the rows past the new end
+		// go, in one event.
+		sk.scroll_to_row(ui, log, 200)
+		for ev in sk.poll(ui) do if ev.kind == .Fill && sk.child_count(ui, ev.node) == 0 do sk.add(ui, ev.node, sk.input())
+		clear(&ui.events)
+		sk.set_list_count(ui, log, count)
+		sk.update(ui)
+		testing.expect(t, len(sk.children(ui, log)) <= count)
+	}
+}
+
+// Lists that build rows in one update report them in the order of their
+// nodes, not of a hash map's, which changes from run to run.
+@(test)
+lists_fill_in_node_order :: proc(t: ^testing.T) {
+	ui := new_ui(".l { height: 60px }", {300, 900})
+	defer sk.destroy(ui)
+	for _ in 0 ..< 12 do sk.mount(ui, sk.list(3, 30, class = "l"))
+	sk.update(ui)
+	last: u32
+	for ev in sk.poll(ui) do if ev.kind == .Fill {
+		l, _ := sk.parent(ui, ev.node)
+		testing.expect(t, l.index >= last)
+		last = l.index
+	}
+}
