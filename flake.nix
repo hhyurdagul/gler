@@ -140,7 +140,11 @@
           # neutrals alone, or Thaana, in a right-to-left paragraph.
           # nix/kbts-grapheme-zwj.patch: its grapheme breaks ended an emoji
           # ZWJ sequence after its first joined pictograph, so a family
-          # emoji ("👩‍👩‍👧") was two graphemes (UAX #29 GB11). The
+          # emoji ("👩‍👩‍👧") was two graphemes (UAX #29 GB11).
+          # nix/kbts-fast-load.patch: loading a font swapped its kerning
+          # values one record at a time and marked coverage a bit at a time,
+          # over half of a small app's start; now in bulk, to the same bytes.
+          # The
           # web build compiles the same patched header. stb_truetype is
           # built again (native and wasm32) with
           # nix/stb-truetype-steep-edge.patch: a steep edge ending just right
@@ -158,7 +162,7 @@
             mkdir $kb/src
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
-            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && patch -p1 < ${./nix/kbts-fast-load.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
             st=$out/vendor/stb
             rm -rf $st/src $st/lib/stb_truetype.a $st/lib/stb_truetype_wasm.o
             mkdir $st/src

@@ -56,8 +56,10 @@ shaper: digits after Hebrew came out right to left) and
 got no direction break, so a piece of neutrals alone came out left to right
 in a right-to-left paragraph) and `nix/kbts-grapheme-zwj.patch` (an emoji
 ZWJ sequence broke after its first joined pictograph: "👩‍👩‍👧" was two
-graphemes); `make web` compiles
-the same patched header. It builds stb_truetype again too, native and
+graphemes) and `nix/kbts-fast-load.patch` (loading a font converted its
+kerning tables one record and its coverage one bit at a time: over half of
+a small app's startup instructions, now a quarter of that, to the same
+bytes); `make web` compiles the same patched header. It builds stb_truetype again too, native and
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app

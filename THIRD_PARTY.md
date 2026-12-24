@@ -21,8 +21,8 @@ These come with the Odin distribution (`$(odin root)/vendor/`) and are linked
 into the binaries; none of their code is in this repository. Each ships its
 license next to its sources there. The Nix shell builds three of them from
 source with small patches (`nix/*.patch`, `flake.nix`), so what those builds
-link is modified: `kb_text_shape` (four patches: script of cached shapers,
-paragraph direction, emoji sequences, speed), `stb_truetype` (one: no abort
+link is modified: `kb_text_shape` (five patches: script of cached shapers,
+paragraph direction, emoji sequences, speed twice), `stb_truetype` (one: no abort
 on a steep glyph edge) and, on Linux, `wgpu-native` with its crates
 `wgpu-hal` and `gpu-allocator` (smaller GPU memory blocks, a lost device
 reported instead of aborting, GL texture bindings). Without Nix they are

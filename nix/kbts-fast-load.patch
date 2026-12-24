@@ -1,0 +1,141 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -16957,6 +16957,46 @@
+   }
+ }
+ 
++// Swaps the array when none of it was swapped yet: many records without
++// offsets in them at once. Otherwise does nothing and returns 0.
++static kbts_b32 kbts__ByteSwapFreshArray16(kbts__byteswap_context *Context, kbts_u16 *Array, kbts_un Count)
++{
++  char *Start = (char *)Array;
++
++  if(Context->ErrorInCurrentBounds || !Count ||
++     (Start < Context->BoundsStart) || (Start > Context->BoundsEnd) ||
++     (Count > (kbts_un)(Context->BoundsEnd - Start) / sizeof(kbts_u16)))
++  {
++    return 0;
++  }
++
++  kbts_un At = Start - (Context->FileBase + sizeof(kbts_blob_header));
++  kbts_un End = At + Count * sizeof(kbts_u16);
++
++  for(kbts_un Bit = At; Bit < End;)
++  {
++    kbts_un Next = (Bit / 32 + 1) * 32;
++    kbts_u32 Mask = 0xFFFFFFFFu << (Bit % 32);
++    if(Next > End)
++    {
++      Mask &= 0xFFFFFFFFu >> (Next - End);
++    }
++
++    if(Context->MarkedBytesBitfield[Bit / 32] & Mask)
++    {
++      return 0;
++    }
++
++    Bit = Next;
++  }
++
++  return kbts__ByteSwapArray16Context(Context, Array, Count);
++}
++
++// Only values: no offsets to device tables, which are swapped too, and no
++// reserved bits.
++#define KBTS__VALUE_FORMAT_IS_PLAIN(Format) (((Format) & ~0xF) == 0)
++
+ static kbts__unpacked_value_record kbts__ByteSwapValueRecord(kbts__byteswap_context *Context, void *Parent, kbts_u16 ValueFormat, kbts_u16 *Record)
+ {
+   kbts__unpacked_value_record Result = KBTS__ZERO;
+@@ -18310,6 +18350,12 @@
+                   {
+                     kbts_u16 *At = KBTS__POINTER_AFTER(kbts_u16, Set);
+ 
++                    if(KBTS__VALUE_FORMAT_IS_PLAIN(Adjust_ValueFormat1 | Adjust_ValueFormat2) &&
++                       kbts__ByteSwapFreshArray16(Context, At, Set_Count * PairRecordSize))
++                    {
++                      continue;
++                    }
++
+                     KBTS__FOR(RecordIndex, 0, Set_Count)
+                     {
+                       kbts__pair_value_record *PairRecord = (kbts__pair_value_record *)(At + RecordIndex * PairRecordSize);
+@@ -18350,8 +18396,15 @@
+             kbts_un Adjust_Class1Count = kbts__ReadU16Unaligned(&Adjust->Class1Count);
+             kbts_un Adjust_Class2Count = kbts__ReadU16Unaligned(&Adjust->Class2Count);
+ 
++            kbts_un RecordPairCount = Adjust_Class1Count * Adjust_Class2Count;
++            if(KBTS__VALUE_FORMAT_IS_PLAIN(Adjust_ValueFormat1 | Adjust_ValueFormat2) &&
++               kbts__ByteSwapFreshArray16(Context, Records, RecordPairCount * (Size1 + Size2)))
++            {
++              RecordPairCount = 0;
++            }
++
+             kbts_u16 *RecordPair = Records;
+-            KBTS__FOR(RecordIndex, 0, Adjust_Class1Count * Adjust_Class2Count)
++            KBTS__FOR(RecordIndex, 0, RecordPairCount)
+             {
+               kbts__ByteSwapValueRecord(Context, Adjust, Adjust_ValueFormat1, RecordPair);
+               RecordPair += Size1;
+@@ -29202,6 +29255,12 @@
+     kbts_u16 Coverage_Format = kbts__ReadU16Unaligned(&Coverage->Format);
+     kbts_u16 Coverage_Count = kbts__ReadU16Unaligned(&Coverage->Count);
+ 
++    // Both matrices have a row of one bit per glyph for each table.
++    kbts__matrix_index Row = SubtableMatrix ?
++      kbts__GlyphLookupSubtableMatrixIndex(TableIndex, TableCount, 0, GlyphCount) :
++      kbts__GlyphLookupMatrixIndex(TableIndex, 0, GlyphCount);
++    kbts_un RowBit = Row.WordIndex * 32 + Row.BitIndex;
++
+     if(Coverage_Format == 1)
+     {
+       kbts_u16 *GlyphIds = KBTS__POINTER_AFTER(kbts_u16, Coverage);
+@@ -29209,13 +29268,10 @@
+       KBTS__FOR(GlyphIndex, 0, Coverage_Count)
+       {
+         kbts_un GlyphId = kbts__ReadU16Unaligned(&GlyphIds[GlyphIndex]);
+-        kbts__matrix_index MatrixIndex = SubtableMatrix ? 
+-          kbts__GlyphLookupSubtableMatrixIndex(TableIndex, TableCount, GlyphId, GlyphCount) :
+-          kbts__GlyphLookupMatrixIndex(TableIndex, GlyphId, GlyphCount);
+ 
+         if(GlyphId < GlyphCount)
+         {
+-          Matrix[MatrixIndex.WordIndex] |= 1u << MatrixIndex.BitIndex;
++          Matrix[(RowBit + GlyphId) / 32] |= 1u << ((RowBit + GlyphId) % 32);
+         }
+         // We do not record a font error here, because some test fonts have a Maxp.GlyphCount fixed to 100.
+       }
+@@ -29227,19 +29283,24 @@
+       KBTS__FOR(RangeIndex, 0, Coverage_Count)
+       {
+         kbts__range_record *Range = &Ranges[RangeIndex];
+-        kbts_un Range_StartGlyphId = kbts__ReadU16Unaligned(&Range->StartGlyphId);
+-        kbts_un Range_EndGlyphId = kbts__ReadU16Unaligned(&Range->EndGlyphId);
+-
+-        KBTS__FOR(GlyphId, Range_StartGlyphId, Range_EndGlyphId + 1)
++        kbts_un First = kbts__ReadU16Unaligned(&Range->StartGlyphId);
++        kbts_un OnePastLast = (kbts_un)kbts__ReadU16Unaligned(&Range->EndGlyphId) + 1;
++        if(OnePastLast > GlyphCount)
+         {
+-          kbts__matrix_index MatrixIndex = SubtableMatrix ? 
+-            kbts__GlyphLookupSubtableMatrixIndex(TableIndex, TableCount, GlyphId, GlyphCount) :
+-            kbts__GlyphLookupMatrixIndex(TableIndex, GlyphId, GlyphCount);
++          OnePastLast = GlyphCount;
++        }
+ 
+-          if(GlyphId < GlyphCount)
++        for(kbts_un Bit = RowBit + First, End = RowBit + OnePastLast; Bit < End;)
++        {
++          kbts_un Next = (Bit / 32 + 1) * 32;
++          kbts_u32 Mask = 0xFFFFFFFFu << (Bit % 32);
++          if(Next > End)
+           {
+-            Matrix[MatrixIndex.WordIndex] |= 1u << MatrixIndex.BitIndex;
++            Mask &= 0xFFFFFFFFu >> (Next - End);
+           }
++
++          Matrix[Bit / 32] |= Mask;
++          Bit = Next;
+         }
+       }
+     }
