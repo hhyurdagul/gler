@@ -551,7 +551,13 @@ cb_scale :: proc(b: ^Calc_Builder, x: Cx, k: f64) -> Cx {
 	n := &b.nodes[x.node]
 	if n.op == .Lin {
 		l := n^
-		for &c in l.c do c *= k
+		zero := true
+		for &c in l.c do if c != 0 { // the units it has none of stay 0, whatever `k` is
+			c *= k
+			zero = false
+		}
+		// 0 times infinity is not a number.
+		if zero do l.c[Calc_Class.Num if x.type == .Number else .Deg if x.type == .Angle else .Sec if x.type == .Time else .Px] = 0 * k
 		r.node = cb_add(b, l)
 		return r
 	}
@@ -585,6 +591,7 @@ cb_extreme :: proc(b: ^Calc_Builder, x, y: Cx, op: Calc_Op) -> Cx {
 	if p.op == .Lin && q.op == .Lin {
 		if cls, one := lin_unit(p, q); one {
 			take_x := p.c[cls] <= q.c[cls] if op == .Min else p.c[cls] >= q.c[cls]
+			take_x ||= p.c[cls] != p.c[cls] // a NaN is the result, whichever side it is on
 			r.node = x.node if take_x else y.node
 			return r
 		}
@@ -771,7 +778,24 @@ calc_parse :: proc(b: ^Calc_Builder, name: string, args: []css.Token) -> Cx {
 	b.toks = owned
 	x := cb_nested(b, name)
 	if b.err == "" && b.pos < len(b.toks) do cb_fail(b, fmt.tprintf("unexpected %s", css.token_string(b.toks[b.pos])))
+	// A NaN anywhere (`1px / 0 - 1px / 0`) makes the whole expression one,
+	// and that is 0 (CSS Values 4).
+	if b.err == "" && cb_is_nan(b, x.node) do b.nodes[x.node] = Bnode{op = .Lin}
 	return x
+}
+
+@(private)
+cb_is_nan :: proc(b: ^Calc_Builder, k: u8) -> bool {
+	n := &b.nodes[k]
+	switch n.op {
+	case .Lin:
+		for c in n.c do if c != c do return true
+	case .Scale:
+		return n.k != n.k || cb_is_nan(b, n.a)
+	case .Add, .Min, .Max:
+		return cb_is_nan(b, n.a) || cb_is_nan(b, n.b)
+	}
+	return false
 }
 
 // The token an expression folds to, when it ends in one unit.
@@ -797,7 +821,6 @@ calc_token :: proc(b: ^Calc_Builder, x: Cx, at: css.Token) -> (t: css.Token, ok:
 	t = at
 	t.text = "calc" // computed from an expression: a negative value is clamped, not an error
 	t.num = n.c[cls]
-	if t.num != t.num do t.num = 0 // NaN
 	t.num = clamp(t.num, -MAX_LENGTH, MAX_LENGTH)
 	switch cls {
 	case .Num:  t.kind = .Number

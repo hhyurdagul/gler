@@ -169,3 +169,21 @@ review_calc_expressions_stay_bounded :: proc(t: ^testing.T) {
 	testing.expect_value(t, raster.pixel(&shown, 190, y), [4]u8{255, 0, 0, 255})
 	testing.expect_value(t, raster.pixel(&shown, 215, y), [4]u8{0, 0, 255, 255})
 }
+
+// A NaN term makes the whole expression 0 (CSS Values 4 10.9): it was
+// stored as -33554431px, which put the box out of the window.
+@(test)
+review_calc_nan_is_zero :: proc(t: ^testing.T) {
+	ui := new_ui(`
+#a { width: 100px; height: 50px; margin-left: calc((1px / 0 - 1px / 0) + 1%); margin-top: calc(1% + 1px * (0 / 0)) }
+#b { width: min(calc(0px * (1 / 0)), 10px); height: max(20px + 1%, 1px / 0 - 1px / 0) }
+#c { width: calc(1px / 0); max-width: calc(50% / 0) }
+`)
+	defer sk.destroy(ui)
+	for id in ([]string{"a", "b", "c"}) do sk.mount(ui, sk.col(id = id))
+	sk.update(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 0)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "a")), sk.Rect{0, 0, 100, 50})
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "b")), sk.Rect{0, 50, 0, 0})
+	testing.expect_value(t, style_of(ui, "c").width, sk.Length{33554431, .Px})
+}
