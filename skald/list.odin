@@ -548,8 +548,9 @@ list_seek :: proc(ui: ^UI, i: u32) {
 	want := list_edge_scroll(ui, i, st, st.goto_row - 1, st.goto_edge)
 	st.goto_at = f64(want)
 	ui.nodes[i].scroll[list_axis(ui, i)] = want
-	// Settled once the rows around it are built and measured.
-	done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last
+	// Settled once the rows the view shows from there are built and measured.
+	first, last := rows_range(st, list_view(ui, i))
+	done := st.goto_row - 1 >= st.first && st.goto_row - 1 < st.last && first >= st.first && last <= st.last
 	for k in st.first ..< min(st.last, st.count) do done &&= st.measured[k] >= 0
 	// (A recycled row the app has yet to fill measured as its old content.)
 	for ev in ui.events do done &&= ev.kind != .Fill || ui.nodes[ev.node.index].parent != i

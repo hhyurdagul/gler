@@ -774,3 +774,23 @@ scroll_extents_match_chromium :: proc(t: ^testing.T) {
 		{"relative_rtl_both", "#n{direction:rtl} #a{position:relative;left:5px;right:9px;height:20px}", "r(n(a b\"box\"))", {{"r", {0, 0, 780, 40}}, {"n", {0, 0, 780, 40}}, {"a", {-9, 0, 780, 20}}, {"b", {0, 20, 780, 20}}}},
 	})
 }
+
+// ...and until the rows that come into view as it moves are measured too:
+// rows shorter than the estimate leave room for more above it.
+@(test)
+sought_row_waits_for_the_rows_above_it :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1 } .s { height: 5px } .t { height: 60px }", {300, 400})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(200, 40, id = "log", options = {.Variable}))
+	fill :: proc(ui: ^sk.UI) {
+		sk.update(ui)
+		for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.col(class = "s" if ev.index > 90 else "t"))
+		clear(&ui.events)
+		sk.update(ui)
+	}
+	fill(ui)
+	sk.scroll_to_row(ui, log, 100)
+	for _ in 0 ..< 6 do fill(ui)
+	top, height, _ := sk.list_row_span(ui, log, 100)
+	testing.expect_value(t, f64(sk.scroll_offset(ui, log).y), top + height - 400)
+}
