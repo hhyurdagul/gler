@@ -28,8 +28,15 @@ clipboard_image :: proc(ui: ^UI, allocator := context.allocator) -> (png: []byte
 // user, in a page served over https.
 @(require_results)
 set_clipboard_image :: proc(ui: ^UI, image: string) -> string {
-	p := lookup_image(ui, image)
-	if p.w == 0 do return "no such image"
+	p := ui.images[image]
+	file: raster.Image
+	if p == nil || p.w == 0 {
+		// A file: as it is now, and not kept (lookup_image loads one once).
+		data, err := sys_read_file(image, context.temp_allocator)
+		if err != "" do return "no such image"
+		if file, err = raster.decode_image(data, MAX_IMAGE_SIDE, context.temp_allocator); err != "" do return err
+		p = &file
+	}
 	c := raster.Canvas{w = p.w, h = p.h, pixels = p.pixels[:p.w * p.h]}
 	png, ok := raster.encode_png(&c, ui.main.allocator)
 	if !ok do return "the image cannot be written as PNG"

@@ -496,7 +496,7 @@ paint_runs_line :: proc(ui: ^UI, i: u32, l: Text_Line, above: f32, pieces: []Run
 			}
 			own_marks: []Highlight_Seg
 			if marks != nil && (own || r.kind == .Span) {
-				own_marks = highlight_line(clone_slice(marks, context.temp_allocator), p.lo)
+				own_marks = highlight_line(clone_slice(marks, context.temp_allocator), p.lo, p.hi - p.lo, len(p.str))
 				grun.colors = own_marks
 			}
 			if len(decos) > 0 && !own_only do paint_decorations(ui, face, s, decos, x0 * scale, x1 * scale, baseline, scale, op, false, out)

@@ -205,3 +205,69 @@ selection_across_texts_is_recorded :: proc(t: ^testing.T) {
 	data, _ := os.read_entire_file(path, context.temp_allocator)
 	testing.expect(t, strings.has_suffix(string(data), "size 400 400\nselect \"#m1/text[0]\" 0 \"#m2/row[0]/text[0]\" 2\n"), string(data))
 }
+
+// After a double click a drag goes on by words, the first one always in; after
+// a triple click by whole texts. In a field too.
+@(test)
+double_click_drags_by_words :: proc(t: ^testing.T) {
+	ui := new_ui("col { gap: 10px; } input { width: 300px; }", {400, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(children = {sk.text("one two three", id = "a"), sk.text("four five six", id = "b"), sk.input("one two three", id = "f")}))
+	sk.update(ui)
+	// The middle of `word` in the text `id` shows.
+	at :: proc(ui: ^sk.UI, id, word: string) -> [2]f32 {
+		n := sk.find(ui, id)
+		text := sk.get_text(ui, n)
+		k := strings.index(text, word)
+		r := sk.rect(ui, n)
+		x := sk.canvas_text_size(ui, text[:k]).x + sk.canvas_text_size(ui, word).x / 2 + (9 if id == "f" else 0)
+		return {r.x + x, r.y + r.h / 2}
+	}
+	go :: proc(ui: ^sk.UI, from, to: [2]f32, clicks: int) -> string {
+		for n in 1 ..= clicks {
+			sk.pointer_down(ui, from, n)
+			if n < clicks do sk.pointer_up(ui, from)
+		}
+		sk.pointer_move(ui, to)
+		sk.pointer_up(ui, to)
+		return sk.selected_text(ui)
+	}
+	for id in ([]string{"a", "f"}) {
+		testing.expect_value(t, go(ui, at(ui, id, "two"), at(ui, id, "two"), 2), "two")
+		testing.expect_value(t, go(ui, at(ui, id, "two"), at(ui, id, "three"), 2), "two three")
+		testing.expect_value(t, go(ui, at(ui, id, "two"), at(ui, id, "one"), 2), "one two")
+		testing.expect_value(t, go(ui, at(ui, id, "two"), at(ui, id, "one"), 3), "one two three")
+	}
+	testing.expect_value(t, go(ui, at(ui, "a", "two"), at(ui, "b", "five"), 2), "two three\nfour five")
+	testing.expect_value(t, go(ui, at(ui, "b", "five"), at(ui, "a", "three"), 2), "three\nfour five")
+	testing.expect_value(t, go(ui, at(ui, "b", "five"), at(ui, "a", "three"), 3), "one two three\nfour five six")
+}
+
+// The highlight of a line cut with "…" is under what shows of it.
+@(test)
+cut_lines_are_selected_where_they_show :: proc(t: ^testing.T) {
+	ui := new_ui("#a, #p { width: 100px; line-height: 20px; overflow: hidden; white-space: pre; text-overflow: ellipsis; text-align: center; color: transparent; accent-color: rgb(255, 0, 0); }", {200, 100})
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui, context.temp_allocator)), 0)
+	long := "a long line that does not fit"
+	for d in ([]sk.Desc{sk.text(long, id = "a"), sk.para(id = "p", children = {sk.span("a long "), sk.span("line that does not fit")})}) {
+		n := sk.mount(ui, d)
+		sk.update(ui)
+		r := sk.rect(ui, n)
+		p := [2]f32{r.x + 20, r.y + 8}
+		for k in 1 ..= 3 {
+			sk.pointer_down(ui, p, k)
+			sk.pointer_up(ui, p)
+		}
+		sk.update(ui)
+		testing.expect_value(t, sk.selected_text(ui), long)
+		c := sk.render(ui, context.temp_allocator)
+		// Red from the left edge, over nearly all of the box.
+		y := int(r.y) + 8
+		testing.expect_value(t, c.pixels[y * c.w + int(r.x) + 1], [4]u8{255, 0, 0, 255})
+		red := 0
+		for x in int(r.x) ..< int(r.x + r.w) do if c.pixels[y * c.w + x] == {255, 0, 0, 255} do red += 1
+		testing.expectf(t, red > 80, "%d px", red)
+		sk.remove(ui, n)
+	}
+}

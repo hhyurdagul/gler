@@ -1,6 +1,7 @@
 package skald
 
 import "core:strings"
+import raster "raster"
 
 // The selection of text nodes (fields have their own, edit.odin): one at a
 // time in a window, from where the mouse was pressed to where it was dragged,
@@ -134,6 +135,10 @@ selection_text_changed :: proc(ui: ^UI, i: u32) {
 // `pos`: into the text there, or the nearest one.
 @(private)
 drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
+	if i != live(ui, ui.selected) {
+		ui.selecting = {} // the selection was dropped under the drag (its text changed): the drag is over
+		return
+	}
 	j, over := text_near(ui, i, pos)
 	if j == 0 do j = i
 	if j == i {
@@ -142,20 +147,32 @@ drag_text_selection :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 			ui.nodes[i].anchor, ui.nodes[i].caret = 0, i32(len(content_text(ui, i)))
 			return
 		}
-		at := i32(offset_at(ui, i, pos))
-		if at == ui.nodes[i].caret do return
-		ui.nodes[i].caret = at
+		anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos))
+		if anchor == ui.nodes[i].anchor && caret == ui.nodes[i].caret do return
+		ui.nodes[i].anchor, ui.nodes[i].caret = anchor, caret
 		ui.dirty += {.Paint}
 		return
 	}
 	at: int
-	r := ui.nodes[j].rect
+	// Whether the point is before its first line or past its last, in its own space.
+	p, r := to_local(ui, j, pos), ui.nodes[j].rect
+	above, below := p.y < r.y, p.y >= r.y + r.h
+	if vertical_text(ui, j) {
+		above, below = p.x < r.x, p.x >= r.x + r.w
+		if m := ui.nodes[j].style.writing_mode; m == .Vertical_Rl || m == .Sideways_Rl do above, below = below, above
+	}
 	switch {
 	case ui.nodes[j].style.user_select == .All:
 		at = len(content_text(ui, j)) if text_before(ui, i, j) else 0
-	case !over && pos.y >= r.y + r.h: at = len(content_text(ui, j)) // past its last line: all of it
-	case !over && pos.y < r.y:        at = 0
-	case:                             at = offset_at(ui, j, pos)
+	case !over && below: at = len(content_text(ui, j)) // past its last line: all of it
+	case !over && above: at = 0
+	case:                at = offset_at(ui, j, pos)
+	}
+	if ui.press_clicks >= 2 {
+		// By words, or texts: those the ends are in, whole.
+		after := text_before(ui, i, j)
+		if !(!over && (above || below)) do at = int(select_unit(ui, j, content_text(ui, j), at, ui.press_clicks)[1 if after else 0])
+		ui.nodes[i].anchor = ui.press_unit[0 if after else 1]
 	}
 	if j == live(ui, ui.spread.to) && int(ui.nodes[j].caret) == at do return
 	spread_to(ui, i, j, at)
@@ -185,14 +202,19 @@ spread_to :: proc(ui: ^UI, i, j: u32, at: int) {
 	if s.parts == nil do s.parts = make([dynamic]Node, ui.allocator)
 	s.to, s.gen, s.stale = handle(ui, j), ui.tree_gen, false
 	on := false
-	texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts)
+	if !texts_between(ui, selection_scope(ui, i), i, j, &on, &s.parts) {
+		// An end is out of reach (hidden, or in what takes presses now).
+		clear(&s.parts)
+		clear_text_selection(ui)
+		return
+	}
 	forward := len(s.parts) > 0 && s.parts[0].index == i
 	for node in s.parts {
 		k := node.index
 		n := i32(len(content_text(ui, k)))
 		from, to := i32(0), n
 		if !forward do from, to = n, 0
-		if k == i do from = ui.nodes[i].anchor
+		if k == i && ui.nodes[i].style.user_select != .All do from = ui.nodes[i].anchor // (one selected whole: from its far end)
 		if k == j do to = i32(at)
 		ui.nodes[k].anchor, ui.nodes[k].caret = from, to
 		set_bit(ui, k, .Selected, true)
@@ -297,20 +319,24 @@ text_before :: proc(ui: ^UI, i, j: u32) -> bool {
 @(private)
 text_near :: proc(ui: ^UI, i: u32, pos: [2]f32) -> (text: u32, over: bool) {
 	if h := text_owner(ui, hit_test(ui, pos)); h != 0 && ui.nodes[h].kind == .Text && selection_takes(ui, h) && text_reached(ui, i, h) do return h, true
-	nearest :: proc(ui: ^UI, top: u32, pos: [2]f32, best: ^f32, text: ^u32) {
+	nearest :: proc(ui: ^UI, top: u32, xf: Affine, pos: [2]f32, best: ^f32, text: ^u32) {
 		for c := ui.nodes[top].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			if !selection_enters(ui, c) do continue
+			m := xf
+			if is_transformed(ui, ui.nodes[c].style) do m = raster.affine_mul(xf, node_matrix(ui, c, 1))
 			if ui.nodes[c].kind != .Text {
-				nearest(ui, c, pos, best, text)
+				nearest(ui, c, m, pos, best, text)
 				continue
 			}
 			if !selection_takes(ui, c) do continue
 			r := ui.nodes[c].rect
+			if m != raster.IDENTITY do r = xf_bounds(m, r)
 			dx, dy := max(r.x - pos.x, pos.x - (r.x + r.w), 0), max(r.y - pos.y, pos.y - (r.y + r.h), 0)
 			if d := dx * dx + dy * dy; d < best^ do best^, text^ = d, c
 		}
 	}
 	best := max(f32)
-	nearest(ui, selection_scope(ui, i), pos, &best, &text)
+	scope := selection_scope(ui, i)
+	nearest(ui, scope, full_xf(ui, scope, 1), pos, &best, &text)
 	return text, false
 }

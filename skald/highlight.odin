@@ -1,6 +1,7 @@
 package skald
 
 import css "css"
+import "core:unicode/utf8"
 
 // Ranges of a node's text the app gives a look of their own without touching
 // the text: the syntax of a source, marks under misspelled words, a search's
@@ -132,8 +133,11 @@ highlights_edited :: proc(ui: ^UI, i: u32, old, now: string) {
 	short := min(len(old), len(now))
 	a := 0
 	for a < short && old[a] == now[a] do a += 1
+	// (Whole characters: "é" and "è" begin with the same byte.)
+	for a > 0 && ((a < len(old) && !utf8.rune_start(old[a])) || (a < len(now) && !utf8.rune_start(now[a]))) do a -= 1
 	b := 0
 	for b < short - a && old[len(old) - 1 - b] == now[len(now) - 1 - b] do b += 1
+	for b > 0 && !utf8.rune_start(old[len(old) - b]) do b -= 1
 	// old[a : len(old) - b] became now[a : len(now) - b].
 	from, to, moved := i32(a), i32(len(old) - b), i32(len(now) - len(old))
 	kept := 0
@@ -290,10 +294,16 @@ highlight_color :: proc(segs: []Highlight_Seg, at: i32, color: Color) -> Color {
 	return segs[lo].color.? or_else color
 }
 
-// `segs` in the offsets of a line, or piece of one, that starts at `start`.
+// `segs` in the offsets of a line, or piece of one, that starts at `start` and
+// shows `kept` bytes of the text, then what makes it `shown` long (a hyphen,
+// "…"): that looks as the character before it does.
 @(private)
-highlight_line :: proc(segs: []Highlight_Seg, start: int) -> []Highlight_Seg {
-	for &s in segs do s.from, s.to = s.from - i32(start), s.to - i32(start)
+highlight_line :: proc(segs: []Highlight_Seg, start, kept, shown: int) -> []Highlight_Seg {
+	for &s in segs {
+		s.from, s.to = s.from - i32(start), s.to - i32(start)
+		if int(s.from) >= kept do s.from = i32(shown)
+		if int(s.to) >= kept do s.to = i32(shown)
+	}
 	return segs
 }
 
@@ -306,12 +316,16 @@ paint_highlight_backgrounds :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^
 	lines, line_h := text_lines(ui, i)
 	view, shown := paint_visible(ui)
 	cull := shown && !vertical_text(ui, i)
-	for l in lines {
+	cut := line_cut(ui, i)
+	for l, k in lines {
 		if cull && ((l.y + line_h) * scale < view.y || l.y * scale > view.y + view.h) do continue
-		for s in highlight_segs(ui, i, l.start, l.end) {
+		segs := highlight_segs(ui, i, l.start, l.end)
+		if segs == nil do continue
+		line, kept, x, _ := cut_line(ui, i, text, l, k, len(lines), cut)
+		for s in highlight_line(segs, l.start, kept, len(line)) {
 			if s.background[3] == 0 do continue
-			for sp in text_spans(ui, i, text[l.start:l.end], int(s.from) - l.start, int(s.to) - l.start, l.justify, l.hyphen) {
-				append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = s.background, opacity = opacity})
+			for sp in text_spans(ui, i, line, int(s.from), int(s.to), l.justify) {
+				append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = s.background, opacity = opacity})
 			}
 		}
 	}
@@ -321,11 +335,11 @@ paint_highlight_backgrounds :: proc(ui: ^UI, i: u32, opacity, scale: f32, out: ^
 // piece of one that starts at physical `x`), those under the glyphs or over
 // them (`through`); `node` styles the text.
 @(private)
-paint_highlight_decorations :: proc(ui: ^UI, node: u32, face: ^Font_Face, s: ^Style, segs: []Highlight_Seg, str: string, x, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) {
+paint_highlight_decorations :: proc(ui: ^UI, node: u32, face: ^Font_Face, s: ^Style, segs: []Highlight_Seg, str: string, x, baseline, scale, opacity: f32, through: bool, out: ^[dynamic]Draw_Cmd, justify: f32 = 0, tab_from: f32 = 0) {
 	for g in segs {
 		if g.decoration.lines == {} do continue
 		d := g.decoration
-		for sp in text_spans(ui, node, str, int(g.from), int(g.to), justify, hyphen, tab_from) {
+		for sp in text_spans(ui, node, str, int(g.from), int(g.to), justify, tab_from = tab_from) {
 			paint_decorations(ui, face, s, slice_one(&d), x + sp[0] * scale, x + sp[1] * scale, baseline, scale, opacity, through, out)
 		}
 	}

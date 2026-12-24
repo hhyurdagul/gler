@@ -371,6 +371,8 @@ move_node :: proc(ui: ^UI, node: Node, parent: Node, index := -1, loc := #caller
 	if is_span(ui.nodes[i].kind) {
 		selection_text_changed(ui, old)
 		selection_text_changed(ui, p)
+		highlights_free(ui, old) // (as set_text on a span: their offsets are in it too)
+		highlights_free(ui, p)
 	}
 	f := live(ui, ui.focused)
 	focus_inside := f != 0 && is_ancestor_or_self(ui, i, f)
@@ -507,7 +509,10 @@ drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
 	if d := live(ui, ui.open_dropdown); d != 0 && is_ancestor_or_self(ui, i, d) do close_dropdown(ui)
 	if p := ui.nodes[i].parent; p != 0 {
 		mark_layout(ui, p)
-		if is_span(ui.nodes[i].kind) do selection_text_changed(ui, p) // its offsets are in the paragraph's text
+		if is_span(ui.nodes[i].kind) { // the offsets of both are in the paragraph's text
+			selection_text_changed(ui, p)
+			highlights_free(ui, p)
+		}
 	}
 	detach(ui, i)
 	remove_subtree(ui, i)
@@ -1258,7 +1263,8 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	}
 	if is_span(desc.kind) {
 		assert(ui.nodes[parent].kind == .Text, "skald: a span or link goes in a text node (para)")
-		selection_text_changed(ui, parent) // its offsets are in the paragraph's text
+		selection_text_changed(ui, parent) // the offsets of both are in the paragraph's text
+		highlights_free(ui, parent)
 	}
 	i := alloc_node(ui, desc.kind)
 	if too_deep do ui.too_deep = handle(ui, i)

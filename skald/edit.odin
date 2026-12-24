@@ -917,27 +917,47 @@ select_at :: proc(ui: ^UI, i: u32, pos: [2]f32, clicks: int) {
 	typing_clear(ui)
 	text := content_text(ui, i) // a paragraph's: its spans' too
 	switch {
-	case clicks >= 3 || (ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All) || (clicks == 2 && field_opts(ui, i).password):
-		ui.nodes[i].anchor = 0
-		place_caret(ui, i, len(text))
-	case clicks == 2:
-		bounds := grapheme_bounds(ui, text)
-		lo, hi := at, at
-		for lo > 0 {
-			p := grapheme_before(bounds, lo)
-			if !word_grapheme(text, p) do break
-			lo = p
-		}
-		for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
-		if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
-		ui.nodes[i].anchor = i32(lo)
-		place_caret(ui, i, hi)
+	case ui.nodes[i].kind == .Text && ui.nodes[i].style.user_select == .All:
+		ui.press_unit = {0, i32(len(text))}
+	case clicks >= 2:
+		ui.press_unit = select_unit(ui, i, text, at, clicks)
 	case:
-		ui.nodes[i].anchor = i32(at)
-		place_caret(ui, i, at)
+		ui.press_unit = i32(at)
 	}
+	ui.nodes[i].anchor = ui.press_unit[0]
+	place_caret(ui, i, int(ui.press_unit[1]))
 	ui.last_edit = .None
 	ui.dirty += {.Paint}
+}
+
+// What a press of `clicks` in a row selects at byte `at` of node `i`'s `text`,
+// and a drag after it goes on by: a word (2), all of the text (3).
+@(private)
+select_unit :: proc(ui: ^UI, i: u32, text: string, at, clicks: int) -> [2]i32 {
+	if clicks < 2 do return i32(at)
+	if clicks >= 3 || field_opts(ui, i).password do return {0, i32(len(text))}
+	bounds := grapheme_bounds(ui, text)
+	lo, hi := at, at
+	for lo > 0 {
+		p := grapheme_before(bounds, lo)
+		if !word_grapheme(text, p) do break
+		lo = p
+	}
+	for hi < len(text) && word_grapheme(text, hi) do hi = grapheme_after(bounds, hi)
+	if lo == hi && hi < len(text) do hi = grapheme_after(bounds, hi)
+	return {i32(lo), i32(hi)}
+}
+
+// Where a drag begun with the last press runs from and to in node `i`, the one
+// it began in, with the pointer at byte `at` of its `text`: with a double click
+// whole words, the pressed one always in.
+@(private)
+drag_range :: proc(ui: ^UI, i: u32, text: string, at: int) -> (anchor, caret: i32) {
+	u := ui.press_unit
+	if ui.press_clicks < 2 do return ui.nodes[i].anchor, i32(at)
+	here := select_unit(ui, i, text, at, ui.press_clicks)
+	if here[0] < u[0] do return u[1], here[0]
+	return u[0], max(u[1], here[1])
 }
 
 // Mouse drag with the button held: moves the caret, keeping the anchor; a
@@ -948,10 +968,11 @@ select_drag :: proc(ui: ^UI, i: u32, pos: [2]f32) {
 		drag_text_selection(ui, i, pos)
 		return
 	}
-	at := offset_at(ui, i, pos)
-	if i32(at) == ui.nodes[i].caret do return
+	anchor, caret := drag_range(ui, i, content_text(ui, i), offset_at(ui, i, pos))
+	if anchor == ui.nodes[i].anchor && caret == ui.nodes[i].caret do return
 	typing_clear(ui)
-	place_caret(ui, i, at)
+	ui.nodes[i].anchor = anchor
+	place_caret(ui, i, int(caret))
 	ui.dirty += {.Paint}
 }
 

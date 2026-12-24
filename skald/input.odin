@@ -284,7 +284,7 @@ pointer_down :: proc(ui: ^UI, pos: [2]f32, clicks := 1, button := Mouse_Button.L
 	extend := .Shift in mods && clicks == 1
 	// With Shift a press on text takes the selection there, whichever it began in.
 	from := live(ui, ui.selected)
-	extend_text := extend && from != 0 && owner != 0 && selectable(ui, owner) && clickable_box_of(ui, target) == 0 && selection_scope(ui, owner) == selection_scope(ui, from)
+	extend_text := extend && from != 0 && owner != 0 && selection_takes(ui, owner) && clickable_box_of(ui, target) == 0 && selection_scope(ui, owner) == selection_scope(ui, from)
 	if !extend_text && (owner != from || ui.spread.to != {}) do clear_text_selection(ui)
 	switch box := clickable_box_of(ui, target); {
 	case target != 0 && focusable(ui, target):

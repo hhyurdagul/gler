@@ -135,14 +135,21 @@ canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> st
 // (`media_matches` tells its resolution) and let CSS size it. Text to
 // select, or for assistive technology, is a text node beside or over it.
 canvas_text :: proc(c: Canvas, text: string, at: [2]f32, color: Color, size: f32 = 14, align := [2]f32{}, weight: u16 = 400, italic := false, family := "") {
+	px := limit_font_size(size) // (0 for NaN)
 	t, ok := canvas_target(c)
-	if !ok || text == "" || !(size > 0) do return
-	s := canvas_style(c.ui, size, weight, italic, family)
+	if !ok || text == "" || px == 0 do return
+	s := canvas_style(c.ui, px, weight, italic, family)
 	box, ascent := canvas_text_box(c.ui, &s, text)
 	x, y := at.x - align.x * box.x, at.y - align.y * box.y
 	face := style_face(c.ui, &s)
 	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
-	paint_line(c.ui, face, size, text, x, y + ascent, color, 1, &draw, style_run(c.ui, face, &s))
+	// What shows is the canvas: the glyphs, and a huge one's tiles, outside it
+	// are left out (paint_visible).
+	ps := Paint_State{xf = raster.IDENTITY}
+	was, window := c.ui.paint_ps, c.ui.paint_window
+	c.ui.paint_ps, c.ui.paint_window = &ps, {0, 0, f32(t.w), f32(t.h)}
+	defer c.ui.paint_ps, c.ui.paint_window = was, window
+	paint_line(c.ui, face, px, text, x, y + ascent, color, 1, &draw, style_run(c.ui, face, &s))
 	for cmd in draw {
 		r: raster.Rect
 		#partial switch d in cmd {
@@ -162,13 +169,18 @@ canvas_text :: proc(c: Canvas, text: string, at: [2]f32, color: Color, size: f32
 // The size of the box `canvas_text` puts `text` in: its width, and the font's
 // ascent and descent together.
 canvas_text_size :: proc(ui: ^UI, text: string, size: f32 = 14, weight: u16 = 400, italic := false, family := "") -> [2]f32 {
-	s := canvas_style(ui, size, weight, italic, family)
+	px := limit_font_size(size)
+	if px == 0 do return {}
+	s := canvas_style(ui, px, weight, italic, family)
 	box, _ := canvas_text_box(ui, &s, text)
 	return box
 }
 
 @(private = "file")
 canvas_style :: proc(ui: ^UI, size: f32, weight: u16, italic: bool, family: string) -> Style {
+	// The window's font as its style has it now: before the first frame, or after
+	// a sheet came, it is not worked out yet.
+	if family == "" && ui.dirty & {.Style, .Nodes} != {} do update(ui)
 	s := initial_style(.Text)
 	s.font = ui.nodes[ui.root].style.font
 	s.font_size, s.font_weight = size, weight

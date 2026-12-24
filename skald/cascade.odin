@@ -1515,11 +1515,14 @@ finish_style :: proc(ui: ^UI, i: u32, base: ^Style, parent_style: ^Style, hidden
 		// where they did (as when the text changes, set_text).
 		if shown && .Styled in n.marks && n.parent != 0 {
 			selection_text_changed(ui, n.parent)
+			highlights_free(ui, n.parent)
 			if live(ui, ui.selecting) == n.parent && ui.selected == {} && ui.nodes[n.parent].kind == .Text && !is_rich(ui, n.parent) do ui.selecting = {}
 		}
 	}
 	if i == ui.root do ui.units.root_font = style.font_size // rem follows an animated root font-size
 	if equal_styles(n.style, &style) do return style
+	// Texts a selection runs over may be out of it now, or in it (spread_sync).
+	if ui.spread.to != {} && (n.style.display != style.display || n.style.visibility != style.visibility || n.style.user_select != style.user_select) do ui.spread.stale = true
 	if !same_layout(ui, n.style, &style) {
 		// Displayed again: what changed below while it was not displayed was
 		// never laid out.

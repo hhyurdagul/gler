@@ -52,7 +52,7 @@ paint_input :: proc(ui: ^UI, i: u32, s: ^Style, r: Rect, border: [4]f32, opacity
 
 	if text == "" {
 		if node_ext(ui, i).placeholder != "" do paint_placeholder(ui, i, s, x0, top, lh, opacity, scale, out)
-	} else if s.color[3] > 0 || s.text_shadows != 0 {
+	} else if s.color[3] > 0 || s.text_shadows != 0 || len(marks) > 0 {
 		run := style_run(ui, face_index, s)
 		decos := text_decorations(ui, i, s)
 		x1 := x0 + line_width(ui, face, font_scale, text, run.opts)
@@ -175,27 +175,35 @@ paint_text_selection :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, ou
 	if lo == hi || bg[3] == 0 do return
 	text := field_text(ui, i)
 	lines, line_h := text_lines(ui, i)
-	for l in lines {
+	cut := line_cut(ui, i)
+	for l, k in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
-		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
-			append(out, Draw_Rect{rect = snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
+		line, kept, x, _ := cut_line(ui, i, text, l, k, len(lines), cut)
+		for sp in text_spans(ui, i, line, cut_offset(from - l.start, kept, len(line)), cut_offset(to - l.start, kept, len(line)), l.justify) {
+			append(out, Draw_Rect{rect = snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 		}
 	}
 }
 
-// The highlight under the selected part of line `l` of selected node `i`
-// (displayed `text`) with `runs`: over the content's pieces (its own text,
+// Byte `at` of a line of the text in what shows of it (cut_line): past the
+// `kept` bytes is after the hyphen or "…".
+@(private)
+cut_offset :: proc(at, kept, shown: int) -> int {
+	return shown if at >= kept else at
+}
+
+// The highlight under the selected part of line `l` (as `pieces`, cut to its
+// room) of selected node `i` with `runs`: over the content's pieces (its own text,
 // its spans), between their boxes and their text (paint_text).
 @(private)
-paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, text: string, l: Text_Line, runs: []Text_Run, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
+paint_runs_selection :: proc(ui: ^UI, i: u32, s: ^Style, l: Text_Line, pieces: []Run_Piece, runs: []Text_Run, line_h, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
 	shift := gen_shift(ui, i) // the selection is in the node's content
 	a, b := int(ui.nodes[i].anchor) + shift, int(ui.nodes[i].caret) + shift
 	from, to := max(min(a, b), l.start), min(max(a, b), l.end)
 	bg, _, _ := selection_colors(ui, i, s)
 	if from >= to || bg[3] == 0 do return
-	pieces, _ := run_pieces(ui, i, text, l, runs)
-	for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, from - p.lo, to - p.lo, l.justify, tab_from = p.tab) {
+	for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, cut_offset(from - p.lo, p.hi - p.lo, len(p.str)), cut_offset(to - p.lo, p.hi - p.lo, len(p.str)), l.justify, tab_from = p.tab) {
 		append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = bg, opacity = opacity})
 	}
 }
@@ -228,7 +236,8 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 	runs := node_runs(ui, i)
 	above: f32
 	if runs != nil do _, above = run_line_box(ui, i, runs)
-	for l in lines {
+	cut := line_cut(ui, i)
+	for l, k in lines {
 		from, to := max(lo, l.start), min(hi, l.end)
 		if from >= to do continue
 		if runs != nil {
@@ -259,12 +268,12 @@ paint_selected_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out
 			}
 			continue
 		}
-		line := shown_line(ui, i, text[l.start:l.end], l.hyphen)
+		line, kept, x, _ := cut_line(ui, i, text, l, k, len(lines), cut)
 		lrun := run
 		lrun.opts = line_opts(ui, face, s, l.justify)
-		for sp in text_spans(ui, i, text[l.start:l.end], from - l.start, to - l.start, l.justify, l.hyphen) {
-			push_clip(out, ps, vclip(ui, snap(scaled(Rect{l.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
-			paint_line(ui, face_index, s.font_size * scale, line, l.x * scale, baseline_of(ui, i, face, s, l.y, line_h, scale), fg, opacity, out, lrun)
+		for sp in text_spans(ui, i, line, cut_offset(from - l.start, kept, len(line)), cut_offset(to - l.start, kept, len(line)), l.justify) {
+			push_clip(out, ps, vclip(ui, snap(scaled(Rect{x + sp[0], l.y, sp[1] - sp[0], line_h}, scale))))
+			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline_of(ui, i, face, s, l.y, line_h, scale), fg, opacity, out, lrun)
 			pop_clip(out, ps)
 		}
 	}
@@ -301,16 +310,13 @@ CULL_LINES :: 64
 // box ends in "…" instead, as does the last line line-clamp keeps.
 @(private)
 paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynamic]Draw_Cmd) {
-	if s.color[3] == 0 && s.text_shadows == 0 && !has_runs(ui, i) do return
-	face_index, face, font_scale, _ := text_face(ui, s)
+	if s.color[3] == 0 && s.text_shadows == 0 && !has_runs(ui, i) && i not_in ui.highlights do return
+	face_index, face, _, _ := text_face(ui, s)
 	run := style_run(ui, face_index, s)
 	decos := text_decorations(ui, i, s)
 	text := field_text(ui, i)
-	cut := s.text_overflow == .Ellipsis && s.overflow[0] != .Visible
-	clamped := .Clamped in ui.nodes[i].bits
-	c := input_content(ui, i)
-	off := label_offset(ui, i)
-	left, room := c.x + label_shift(ui, i), c.w - off
+	cut := line_cut(ui, i)
+	clamped, left, room := cut.clamped, cut.left, cut.room
 	runs := node_runs(ui, i)
 	// Lines wholly above or below what shows paint nothing that shows (a
 	// textarea's text scrolls inside its box; a long paragraph runs past the
@@ -343,18 +349,18 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
 			last := clamped && k == len(lines) - 1
-			line_room := room - (text_indent_px(ui, s, c.w) if k == 0 else 0)
-			overflows := !last && cut && l.width > room + 0.5
+			line_room := room - (cut.indent if k == 0 else 0)
+			overflows := !last && cut.ellipsis && l.width > room + 0.5
 			pieces, w := run_pieces(ui, i, text, l, runs, line_room if last else (room if overflows else -1))
 			dx := (l.width - w) * l.align if last else (left - l.x if overflows else 0)
 			for &p in pieces do p.x += dx
 			marks := highlight_segs(ui, i, l.start, l.end)
 			if selected := text_selection_shown(ui, i); selected || marks != nil {
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Boxes})
-				for m in marks do if m.background[3] > 0 do for p in content_pieces(pieces, runs) do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from) - p.lo, int(m.to) - p.lo, l.justify, tab_from = p.tab) {
+				if marks != nil do for p in content_pieces(pieces, runs) do for m in highlight_line(clone_slice(marks, context.temp_allocator), p.lo, p.hi - p.lo, len(p.str)) do if m.background[3] > 0 do for sp in text_spans(ui, runs[p.run].node, p.str, int(m.from), int(m.to), l.justify, tab_from = p.tab) {
 					append(out, Draw_Rect{rect = snap(scaled(Rect{p.x + sp[0], l.y, sp[1] - sp[0], line_h}, scale)), fill = m.background, opacity = opacity})
 				}
-				if selected do paint_runs_selection(ui, i, s, text, l, runs, line_h, opacity, scale, out)
+				if selected do paint_runs_selection(ui, i, s, l, pieces, runs, line_h, opacity, scale, out)
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out, parts = {.Shadows, .Text}, marks = marks)
 			} else {
 				paint_runs_line(ui, i, l, above, pieces, runs, opacity, scale, out)
@@ -366,36 +372,69 @@ paint_text :: proc(ui: ^UI, i: u32, s: ^Style, opacity, scale: f32, out: ^[dynam
 	for pass in (0 if s.text_shadows != 0 else 1) ..< 2 {
 		for l, k in lines {
 			if culled(cull, l, reach, scale, view) do continue
-			last := clamped && k == len(lines) - 1
-			line_room := room - (text_indent_px(ui, s, c.w) if k == 0 else 0)
-			overflows := !last && cut && l.width > room + 0.5
-			line, x, w := shown_line(ui, i, text[l.start:l.end], l.hyphen), l.x, l.width
+			line, kept, x, w := cut_line(ui, i, text, l, k, len(lines), cut)
 			lrun := run
 			if l.justify != 0 do lrun.opts = line_opts(ui, face, s, l.justify)
-			if last {
-				// Cut unjustified: a justified line is justified with its
-				// "…" (text_lines).
-				line = ellipsize(ui, face, s.font_size, line, line_room, run.opts)
-				w = line_width(ui, face, font_scale, line, lrun.opts)
-				x = l.x + (l.width - w) * l.align
-			} else if overflows {
-				line, x = ellipsize(ui, face, s.font_size, line, room, lrun.opts), left
-				w = line_width(ui, face, font_scale, line, lrun.opts)
-			}
 			baseline := baseline_of(ui, i, face, s, l.y, line_h, scale)
 			if pass == 0 {
 				paint_text_shadows(ui, s, face_index, lrun, decos, line, x * scale, (x + w) * scale, baseline, scale, opacity, out)
 				continue
 			}
-			marks := highlight_line(highlight_segs(ui, i, l.start, l.end), l.start)
+			marks := highlight_line(highlight_segs(ui, i, l.start, l.end), l.start, kept, len(line))
 			lrun.colors = marks
 			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, false, out)
-			paint_highlight_decorations(ui, i, face, s, marks, text[l.start:l.end], x * scale, baseline, scale, opacity, false, out, l.justify, l.hyphen)
+			paint_highlight_decorations(ui, i, face, s, marks, line, x * scale, baseline, scale, opacity, false, out, l.justify)
 			paint_line(ui, face_index, s.font_size * scale, line, x * scale, baseline, s.color, opacity, out, lrun)
 			if len(decos) > 0 do paint_decorations(ui, face, s, decos, x * scale, (x + w) * scale, baseline, scale, opacity, true, out)
-			paint_highlight_decorations(ui, i, face, s, marks, text[l.start:l.end], x * scale, baseline, scale, opacity, true, out, l.justify, l.hyphen)
+			paint_highlight_decorations(ui, i, face, s, marks, line, x * scale, baseline, scale, opacity, true, out, l.justify)
 		}
 	}
+}
+
+// How node `i`'s lines are cut to its content box (paint_text).
+@(private)
+Line_Cut :: struct {
+	ellipsis:           bool, // text-overflow: one wider than `room` ends in "…"
+	clamped:            bool, // line-clamp: so does the last
+	left, room, indent: f32,
+}
+
+@(private)
+line_cut :: proc(ui: ^UI, i: u32) -> Line_Cut {
+	s := ui.nodes[i].style
+	c := input_content(ui, i)
+	return {
+		ellipsis = s.text_overflow == .Ellipsis && s.overflow[0] != .Visible,
+		clamped = .Clamped in ui.nodes[i].bits,
+		left = c.x + label_shift(ui, i),
+		room = c.w - label_offset(ui, i),
+		indent = text_indent_px(ui, s, c.w),
+	}
+}
+
+// Line `l`, the `k`th of `count`, of node `i`'s `text` (without runs) as it
+// paints, with its hyphen or cut with "…", its x and width, and how many bytes
+// of the text it shows.
+@(private)
+cut_line :: proc(ui: ^UI, i: u32, text: string, l: Text_Line, k, count: int, cut: Line_Cut) -> (line: string, kept: int, x, w: f32) {
+	line, kept, x, w = shown_line(ui, i, text[l.start:l.end], l.hyphen), l.end - l.start, l.x, l.width
+	last := cut.clamped && k == count - 1
+	if !last && !(cut.ellipsis && l.width > cut.room + 0.5) do return
+	s := ui.nodes[i].style
+	face := ui.fonts.faces[style_face(ui, s)]
+	opts := line_opts(ui, face, s, l.justify)
+	if last {
+		// Cut unjustified: a justified line is justified with its "…"
+		// (text_lines).
+		line = ellipsize(ui, face, s.font_size, line, cut.room - (cut.indent if k == 0 else 0), line_opts(ui, face, s))
+		w = line_width(ui, face, face.em_scale * s.font_size, line, opts)
+		x = l.x + (l.width - w) * l.align
+	} else {
+		line, x = ellipsize(ui, face, s.font_size, line, cut.room, opts), cut.left
+		w = line_width(ui, face, face.em_scale * s.font_size, line, opts)
+	}
+	kept = min(kept, len(line) - len(ELLIPSIS))
+	return
 }
 
 // A line's text shadows, the last first (the first paints on top): its
