@@ -399,32 +399,35 @@ write_errors :: proc(b: ^strings.Builder, errs: []Style_Error) {
 @(private)
 write_json_string :: proc(b: ^strings.Builder, s: string) {
 	strings.write_byte(b, '"')
+	from := 0 // where what is not written yet starts
 	for i := 0; i < len(s); {
 		ch := s[i]
-		if ch >= 0x80 {
-			r, width := utf8.decode_rune_in_string(s[i:])
-			if r == utf8.RUNE_ERROR && width == 1 {
-				strings.write_rune(b, utf8.RUNE_ERROR)
-			} else {
-				strings.write_string(b, s[i:i + width])
-			}
-			i += width
+		if ch >= 0x20 && ch < 0x80 && ch != '"' && ch != '\\' {
+			i += 1
 			continue
 		}
-		i += 1
+		width := 1
+		if ch >= 0x80 {
+			r: rune
+			r, width = utf8.decode_rune_in_string(s[i:])
+			if r != utf8.RUNE_ERROR || width != 1 {
+				i += width
+				continue
+			}
+		}
+		strings.write_string(b, s[from:i])
 		switch ch {
 		case '"':  strings.write_string(b, `\"`)
 		case '\\': strings.write_string(b, `\\`)
 		case '\n': strings.write_string(b, `\n`)
 		case '\r': strings.write_string(b, `\r`)
 		case '\t': strings.write_string(b, `\t`)
-		case:
-			if ch < 0x20 {
-				fmt.sbprintf(b, `\u%04x`, ch)
-			} else {
-				strings.write_byte(b, ch)
-			}
+		case 0x80 ..= 0xff: strings.write_rune(b, utf8.RUNE_ERROR)
+		case: fmt.sbprintf(b, `\u%04x`, ch)
 		}
+		i += 1
+		from = i
 	}
+	strings.write_string(b, s[from:])
 	strings.write_byte(b, '"')
 }

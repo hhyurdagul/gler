@@ -458,7 +458,20 @@ write_snap_line :: proc(b: ^strings.Builder, n: Snap_Node) {
 	}
 	if n.action != "" do fmt.sbprintf(b, " action=%s", n.action)
 	if n.scroll_max != {} do fmt.sbprintf(b, " scroll=%v,%v/%v,%v", n.scroll[0], n.scroll[1], n.scroll_max[0], n.scroll_max[1])
-	fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])
+	strings.write_byte(b, ' ')
+	write_box(b, n.rect)
+}
+
+// `[x,y wxh]`. (Not through fmt: a large tree has thousands.)
+@(private)
+write_box :: proc(b: ^strings.Builder, r: [4]i32) {
+	BEFORE := [4]u8{'[', ',', ' ', 'x'}
+	for v, k in r {
+		strings.write_byte(b, BEFORE[k])
+		buf: [20]u8
+		strings.write_string(b, strconv.write_int(buf[:], i64(v), 10))
+	}
+	strings.write_byte(b, ']')
 }
 
 // Human-readable changes between two snapshots, one per line, allocated with
@@ -504,7 +517,13 @@ diff_snapshots :: proc(before, after: []Snap_Node, allocator := context.allocato
 		}
 		// Moving because an ancestor scrolled is reported once, as that scroll.
 		if o.layout_rect != n.layout_rect {
-			append(&out, fmt.aprintf("%s rect [%v,%v %vx%v] → [%v,%v %vx%v]", n.key, o.rect[0], o.rect[1], o.rect[2], o.rect[3], n.rect[0], n.rect[1], n.rect[2], n.rect[3], allocator = allocator))
+			b := strings.builder_make(0, len(n.key) + 64, allocator)
+			strings.write_string(&b, n.key)
+			strings.write_string(&b, " rect ")
+			write_box(&b, o.rect)
+			strings.write_string(&b, " → ")
+			write_box(&b, n.rect)
+			append(&out, strings.to_string(b))
 		}
 	}
 	for n in before[first:len(before) - last] {

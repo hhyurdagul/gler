@@ -326,7 +326,10 @@ write_came :: proc(b: ^strings.Builder, n: Snap_Node, root: bool, said := Snap_S
 	if n.info != "" do fmt.sbprintf(b, " %s", n.info)
 	for s in n.states - said do fmt.sbprintf(b, " %s", SNAP_STATE_NAMES[s])
 	if n.action != "" do fmt.sbprintf(b, " action=%s", n.action)
-	if root && !is_row do fmt.sbprintf(b, " [%v,%v %vx%v]", n.rect[0], n.rect[1], n.rect[2], n.rect[3])
+	if root && !is_row {
+		strings.write_byte(b, ' ')
+		write_box(b, n.rect)
+	}
 }
 
 // What of `before` is gone: one line per subtree, one for a run of siblings.
