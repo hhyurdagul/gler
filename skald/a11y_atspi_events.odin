@@ -105,7 +105,7 @@ a11y_cache_added :: proc(ui: ^UI, cur: []Accessible, changes: []A11y_Change) {
 a11y_cache_removed :: proc(ui: ^UI, cur: []Accessible, cur_at: []i32, changes: []A11y_Change) {
 	b := &ui.a11y_backend
 	// A node that left shows as a Children change of its parent.
-	left := false
+	left := len(cur) == 0 // (or, the window itself)
 	for ch in changes do if .Children in ch.kinds {
 		left = true
 		break

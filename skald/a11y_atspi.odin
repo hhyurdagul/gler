@@ -505,7 +505,7 @@ a11y_refresh :: proc(ui: ^UI) {
 	if b.built {
 		changes := a11y_diff(b.tree, cur, b.at)
 		if len(b.listeners) > 0 && b.link == .Ready do a11y_events(ui, cur, cur_at, changes)
-		if len(changes) == 0 {
+		if len(changes) == 0 && (len(cur) > 0 || len(b.tree) == 0) { // (a root that shows no more takes all of the tree)
 			// (Most frames: an animation, a caret that blinks, bounds that
 			// no one sees.)
 			b.frame, b.focused = ui.frame, live(ui, ui.focused)
