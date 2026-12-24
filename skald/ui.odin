@@ -192,6 +192,7 @@ UI :: struct {
 	has_marked:     bool,               // what the sheets' :has()s can style is marked for this update (restyle_has)
 	scroll_whole:   bool,               // something changed what clips or holds what: the next scroll pass is whole
 	lay_overlay:    u32,             // the popover or tooltip being placed (place_overlay)
+	lay_regrids:    [dynamic]Node,   // grids whose rows arrange counted otherwise than measure: measured again in every layout
 	lay_paras:      [dynamic]u32,    // text nodes with spans arrange reached, whose spans are placed after it (place_spans)
 	layer_cache:    Layer_Cache,      // each stacking context's layers (scope_layers, position.odin)
 	tree_gen:       u64,              // bumped by every change of the tree's links (append_child, detach)
@@ -403,6 +404,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.lines = make([dynamic]Line)
 	ui.lay_spans = make([dynamic][2]f32)
 	ui.lay_paras = make([dynamic]u32)
+	ui.lay_regrids = make([dynamic]Node)
 	ui.unbuilt = make([dynamic]Unbuilt)
 	ui.field_nodes = make([dynamic]Node)
 	ui.lay_marked = make([dynamic]u32)
@@ -554,6 +556,7 @@ destroy :: proc(ui: ^UI) {
 	delete(ui.lines)
 	delete(ui.lay_spans)
 	delete(ui.lay_paras)
+	delete(ui.lay_regrids)
 	delete(ui.unbuilt)
 	delete(ui.field_nodes)
 	delete(ui.lay_marked)

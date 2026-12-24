@@ -539,6 +539,9 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	// Rows repeat to fill a height that is definite once laid out too (a
 	// flex item's, a stretched one's, a percentage's).
 	if axis == 1 && has_auto_repeat(ui, s, 1) do rows = auto_repeats(ui, i, 1, avail if .Height_Definite in ui.nodes[i].bits else -1)
+	// (Measuring counts them without that height, and baselines are read then:
+	// the next layout measures it again, from the count it gave here.)
+	if axis == 1 && rows != auto_repeats(ui, i, 1, -1) do append(&ui.lay_regrids, handle(ui, i))
 	if axis == 0 && has_auto_repeat(ui, s, 0) {
 		// Columns repeat to fill the width: placed again at it.
 		axes = grid_place(ui, i, {auto_repeats(ui, i, 0, avail), repeats[1]})

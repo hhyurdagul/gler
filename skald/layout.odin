@@ -155,7 +155,7 @@ layout_update :: proc(ui: ^UI) {
 	}
 	// (A popup or tooltip placed from scroll offsets the scroll pass then
 	// clamped is placed again by a whole layout: relayout.)
-	when CHECKED do if !overlays_stale(ui) do layout_check(ui)
+	when CHECKED do if !overlays_stale(ui, 0) do layout_check(ui)
 }
 
 // Lays out every node: again, up to ORTHO_RUNS times, while orthogonal
@@ -186,6 +186,8 @@ layout_passes :: proc(ui: ^UI) {
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	r := ui.root
 	if !ui.lay_all && !same_rect(ui.nodes[r].box, {0, 0, ui.size.x, ui.size.y}) do lay_note(ui, r, ui.nodes[r].box)
+	if !ui.lay_all do for n in ui.lay_regrids do if valid(ui, n) do lay_add(ui, n.index, {.Width})
+	clear(&ui.lay_regrids)
 	if ui.nodes[r].style.display != .None {
 		force := ui.lay_all || lay_flags(ui, r) & {.Self, .Style} != {}
 		measure(ui, r, 0)

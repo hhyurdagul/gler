@@ -179,3 +179,20 @@ cpu_partial_frames_with_large_blurs :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, ui.perf.partial > 0)
 }
+@(test)
+cpu_partial_backdrop_in_a_filtered_group :: proc(t: ^testing.T) {
+	ui := cpu_window(t, `
+:root { background: #fff }
+#a { position: absolute; left: 0; top: 0; width: 190px; height: 140px; background: #cde; opacity: .9 }
+#b { position: absolute; left: 10px; top: 10px; width: 20px; height: 20px; filter: blur(2px); backdrop-filter: invert(1) }
+#c { position: absolute; left: 120px; top: 90px; width: 10px; height: 10px; background: #c43 }
+#c.on { background: #35a }`)
+	if ui == nil do return
+	defer close_window(ui)
+	sk.mount(ui, sk.col(id = "a", children = {sk.col(id = "b", children = {sk.col(id = "c")})}))
+	turns(ui)
+	sk.set_class(ui, sk.find(ui, "c"), "on", true)
+	turns(ui)
+	testing.expect(t, ui.perf.partial > 0)
+	testing.expect_value(t, window_differs(ui), 0)
+}

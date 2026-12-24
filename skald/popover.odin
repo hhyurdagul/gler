@@ -575,7 +575,7 @@ popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos,
 // Whether an open popover sits somewhere other than where its anchor, as
 // scrolled now, puts it (overlays_stale).
 @(private)
-popovers_stale :: proc(ui: ^UI) -> bool {
+popovers_stale :: proc(ui: ^UI, slack: f32) -> bool {
 	for p in ui.popovers {
 		i := live(ui, p.node)
 		if !placed_popover(ui, i) || !displayed(ui, i) do continue
@@ -583,7 +583,7 @@ popovers_stale :: proc(ui: ^UI) -> bool {
 		for axis in 0 ..< 2 {
 			pos, size := popover_span(ui, p, axis, anchor)
 			at, z := axis_span(ui.nodes[i].rect, axis)
-			if abs(at - pos) > 0.01 || abs(z - size) > 0.01 do return true
+			if abs(at - pos) > slack || abs(z - size) > slack do return true
 		}
 	}
 	return false

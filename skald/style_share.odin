@@ -29,7 +29,12 @@ equal_styles :: proc(a, b: ^Style) -> bool {
 @(private)
 style_hash :: proc(s: ^Style) -> u64 {
 	h: u64 = 0xcbf29ce484222325
-	for w in (^[size_of(Style) / 8]u64)(s) do h = (h ~ w) * 0x9E3779B97F4A7C15
+	// (A multiplication alone never carries a difference down: values that
+	// differ in their high bits, as floats do, collided.)
+	for w in (^[size_of(Style) / 8]u64)(s) {
+		h = (h ~ w) * 0x9E3779B97F4A7C15
+		h ~= h >> 32
+	}
 	for w in (^Style_Words)(s)[size_of(Style) / 8 * 2:] do h = (h ~ u64(w)) * 0x9E3779B97F4A7C15
 	return max(h, 1)
 }
@@ -54,8 +59,8 @@ style_set :: proc(ui: ^UI, i: u32, s: ^Style, own := false) {
 		// (An equal style behind a hash that was freed is found no more: it
 		// is only held twice.)
 		for h = style_hash(s);; h += 1 {
-			b = ui.styles[h] or_break
-			if equal_styles(&b.style, s) do break
+			b = ui.styles[h] // nil: no style has it
+			if b == nil || equal_styles(&b.style, s) do break
 		}
 	}
 	if b == nil {

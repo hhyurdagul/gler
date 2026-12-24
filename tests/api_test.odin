@@ -1,5 +1,6 @@
 package skald_tests
 
+import "core:fmt"
 import "core:mem"
 import "core:strings"
 import "core:testing"
@@ -78,4 +79,41 @@ add_font_says_why_not :: proc(t: ^testing.T) {
 	defer sk.destroy(ui)
 	junk := [?]byte{1, 2, 3, 4, 5, 6, 7, 8}
 	testing.expect(t, sk.add_font(ui, "Junk", junk[:]) != "")
+}
+
+// A bordered box whose text fits does not scroll.
+@(test)
+bordered_text_that_fits_does_not_scroll :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", "#t { overflow: auto; border: 4px solid #000; width: 100px; height: 60px }")
+	n: sk.Node
+	sk.mount(ui, sk.col(children = {sk.text("ab", id = "t", ref = &n)}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_range(ui, n), [2]f32{})
+}
+
+// The shapes of a long text go some frames after it did.
+@(test)
+shapes_out_of_use_go_after_a_long_text :: proc(t: ^testing.T) {
+	ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+	defer sk.destroy(ui)
+	sk.add_stylesheet(ui, "a.css", "#t { white-space: pre-wrap }")
+	b := strings.builder_make(context.temp_allocator)
+	for k in 0 ..< 400 {
+		for w in 0 ..< 120 do fmt.sbprintf(&b, "word%d ", k * 7 + w)
+		strings.write_string(&b, "\n")
+	}
+	doc, note: sk.Node
+	sk.mount(ui, sk.col(children = {sk.text("0", ref = &note), sk.text(strings.to_string(b), id = "t", ref = &doc)}))
+	sk.update(ui)
+	sk.set_text(ui, note, "1")
+	sk.update(ui) // looks for what to free while all of it is in use
+	held := ui.fonts.shape_bytes
+	sk.set_text(ui, doc, "gone")
+	for k in 0 ..< 80 {
+		sk.set_text(ui, note, fmt.tprint(k))
+		sk.update(ui)
+	}
+	testing.expectf(t, held > 8 << 20 && ui.fonts.shape_bytes < 5 << 20, "%d bytes, then %d", held, ui.fonts.shape_bytes)
 }

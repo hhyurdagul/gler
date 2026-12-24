@@ -339,7 +339,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 		used: u64,
 		key:  Shape_Key,
 	}
-	if len(f.shaped) > f.shape_limit || f.shape_bytes > max(f.shape_mark, SHAPE_CACHE_BYTES) {
+	if len(f.shaped) > f.shape_limit || f.shape_bytes > max(f.shape_mark, SHAPE_CACHE_BYTES) || (f.shape_bytes > SHAPE_CACHE_BYTES && ui.frame >= f.shape_look) {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
 		stale := 0 // bytes: a long text in use takes no room from the rest
 		for key, &s in f.shaped do if cache_stale(ui, s.used) {
@@ -356,6 +356,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 		}
 		// (Not looked through again at every update while a long text is in use.)
 		f.shape_mark = f.shape_bytes + SHAPE_CACHE_BYTES / 2
+		f.shape_look = ui.frame + 64
 	}
 	if f.break_bytes > f.break_limit {
 		Stale_Breaks :: struct {
@@ -635,7 +636,7 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 			end := shape_segment_end(shaper_of(run_face), sub, at, ui.fonts.segment_bytes, features, rtl)
 			if end < len(sub) do ui.fonts.shape_cuts += 1
 			whole := at == 0 && end == len(sub)
-			if whole || run_face != face || opts.rtl || opts.vertical != 0 || !shape_piece(ui, face, sub[at:end], base + at, opts, glyphs) {
+			if whole || rtl || run_face != face || opts.rtl || opts.vertical != 0 || !shape_piece(ui, face, sub[at:end], base + at, opts, glyphs) {
 				shape_segment(face, run_face, sub[at:end], base + at, features, rtl, glyphs, &runs)
 			}
 			at = end
@@ -669,6 +670,7 @@ shape_run :: proc(ui: ^UI, face, run_face: ^Font_Face, sub: string, base: int, o
 shape_piece :: proc(ui: ^UI, face: ^Font_Face, piece: string, base: int, opts: Shape_Opts, glyphs: ^[dynamic]Shaped_Glyph) -> bool {
 	if face.coords != nil do return false // advances that are not whole units would add up otherwise
 	o := opts
+	if o.spacing != 0 do o.ligatures += {.No_Common}
 	o.spacing, o.word, o.tab, o.tab_origin = 0, 0, 0, 0
 	s := shaped_entry(ui, face, piece, o, painted = true)
 	if s.rtl != nil do return false

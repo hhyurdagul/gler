@@ -25,3 +25,21 @@ cpu_deep_groups_are_drawn_in_bands :: proc(t: ^testing.T) {
 		return
 	}
 }
+
+@(test)
+cpu_bands_hold_backdrops_in_filtered_groups :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } .g { width: 600px; height: 600px; opacity: .995; background: rgba(255, 0, 0, .02) } #f { width: 600px; height: 600px; filter: brightness(1); backdrop-filter: invert(0) }`, {600, 600})
+	defer sk.destroy(ui)
+	d := sk.col(id = "f")
+	for _ in 0 ..< 70 {
+		kid := make([]sk.Desc, 1, context.temp_allocator)
+		kid[0] = d
+		d = sk.col(class = "g", children = kid)
+	}
+	sk.mount(ui, d)
+	c := sk.render(ui, context.temp_allocator)
+	for p, k in c.pixels do if p != c.pixels[0] {
+		testing.expectf(t, false, "(%d, %d) is %v, not %v", k % c.w, k / c.w, p, c.pixels[0])
+		return
+	}
+}

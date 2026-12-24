@@ -565,3 +565,58 @@ wrap_paragraph_paints_whole_once_it_fits :: proc(t: ^testing.T) {
 	testing.expect(t, ink(&pre) > 0)
 	testing.expect(t, slice.equal(wrapping.pixels, pre.pixels), "a one-line paragraph wider than the window paints as unwrapped text")
 }
+
+// A long letter-spaced run keeps its letters apart in pieces too: the font
+// makes one glyph of "aa", which letter-spacing turns off.
+@(test)
+long_spaced_runs_have_no_ligatures :: proc(t: ^testing.T) {
+	shaped :: proc(segment: int, spacing: string) -> (glyphs: int) {
+		ui := sk.create({size = {400, 300}, quiet = true, ignore_args = true, no_window = true, no_system_fonts = true})
+		defer sk.destroy(ui)
+		if sk.add_font(ui, "Lig", pair_ligature_font()) != "" do return -1
+		sk.add_stylesheet(ui, "test.css", fmt.tprintf("#t {{ white-space: pre; letter-spacing: %s; font-family: Lig }}", spacing))
+		ui.fonts.segment_bytes = segment
+		text := strings.repeat("aaaaaaa ", 400, context.temp_allocator)
+		sk.mount(ui, sk.col(children = {sk.text(text, id = "t")}))
+		sk.update(ui)
+		for k, s in ui.fonts.shaped do if len(k.text) == len(text) do glyphs = len(s.glyphs)
+		return
+	}
+	testing.expect(t, shaped(max(int), "0") < 8 * 400, "the font has its ligature")
+	testing.expect_value(t, shaped(max(int), "1px"), 8 * 400)
+	testing.expect_value(t, shaped(1024, "1px"), 8 * 400)
+}
+
+// synthetic_glyf_font's square for "a", and a 'liga' that makes "aa" one.
+@(private = "file")
+pair_ligature_font :: proc() -> []byte {
+	b16 :: proc(b: ^[dynamic]byte, values: ..int) {
+		for v in values do synthetic_put16(b, v)
+	}
+	g := synthetic_buf(80)
+	b16(&g, 1, 0, 10, 30, 44) // version 1.0; scripts, features and lookups at 10, 30, 44
+	b16(&g, 1)
+	append(&g, 'D', 'F', 'L', 'T')
+	b16(&g, 8, 4, 0) // Script: default LangSys 4 on
+	b16(&g, 0, 0xFFFF, 1, 0) // LangSys: feature 0
+	b16(&g, 1)
+	append(&g, 'l', 'i', 'g', 'a')
+	b16(&g, 8, 0, 1, 0) // Feature: lookup 0
+	b16(&g, 1, 4) // LookupList: lookup at 4
+	b16(&g, 4, 0, 1, 8) // Lookup: ligature substitution, subtable 8 on
+	b16(&g, 1, 8, 1, 14) // LigatureSubstFormat1: coverage at 8, one set at 14
+	b16(&g, 1, 1, 1) // Coverage: glyph 1
+	b16(&g, 1, 4) // LigatureSet: one ligature at 4
+	b16(&g, 1, 2, 1) // Ligature: glyph 1 from 1 + 1
+	return synthetic_glyf_font_with('a', {"GSUB"}, {g[:]})
+}
+
+// A piece of neutrals alone in a long right-to-left run is right to left.
+@(test)
+long_rtl_runs_hold_pieces_of_neutrals :: proc(t: ^testing.T) {
+	text := strings.concatenate({"\u05D0 ", strings.repeat("( - ", 600, context.temp_allocator), "\u05D0"}, context.temp_allocator)
+	whole, cut := shape_paragraph(text, max(int)), shape_paragraph(text, 1024)
+	testing.expect(t, cut.cuts > 0)
+	testing.expect(t, slice.equal(cut.glyphs, whole.glyphs))
+	testing.expectf(t, slice.equal(cut.edges, whole.edges), "%v wide in pieces, %v whole", cut.edges[len(cut.edges) - 1], whole.edges[len(whole.edges) - 1])
+}

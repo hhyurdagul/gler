@@ -224,6 +224,7 @@ extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
 	bottom := r.y + b[0] + p[0] + n.text_size.y + (p[2] if s == i else 0)
 	content_w := r.w - b[1] - b[3] - p[1] - p[3] - label_offset(ui, i)
 	near, far := r.x, r.x + r.w
+	if s == i do near, far = r.x + b[3], r.x + r.w - b[1] // its own: its padding box
 	if n.text_size.x > content_w + 0.01 && !vertical_text(ui, i) && n.line_count > 0 {
 		// Wider than its box: its lines go where they are placed
 		// (right-to-left ones to the left, centered ones both ways), as
@@ -750,12 +751,13 @@ scroll_shift :: proc(ui: ^UI, i: u32) -> [2]f32 {
 }
 
 // Whether the open dropdown's popup, the shown tooltip or an open popover
-// sits somewhere other than where its anchor, as scrolled now, puts it.
+// sits more than `slack` px from where its anchor, as scrolled now, puts it
+// (a scroll offset cut to its range can move the anchor by a rounding).
 @(private, optimization_mode = "favor_size")
-overlays_stale :: proc(ui: ^UI) -> bool {
-	off :: proc(ui: ^UI, n: u32, axis: int, pos, size: f32) -> bool {
+overlays_stale :: proc(ui: ^UI, slack: f32 = 0.01) -> bool {
+	off :: proc(ui: ^UI, n: u32, axis: int, pos, size, slack: f32) -> bool {
 		p, s := axis_span(ui.nodes[n].rect, axis)
-		return abs(p - pos) > 0.01 || abs(s - size) > 0.01
+		return abs(p - pos) > slack || abs(s - size) > slack
 	}
 	if d := live(ui, ui.open_dropdown); d != 0 {
 		p := ui.nodes[d].first_child
@@ -763,17 +765,17 @@ overlays_stale :: proc(ui: ^UI) -> bool {
 		if p != 0 && ui.nodes[p].style.display != .None {
 			for axis in 0 ..< 2 {
 				pos, size := popup_span(ui, p, axis, ui.nodes[d].rect)
-				if off(ui, p, axis, pos, size) do return true
+				if off(ui, p, axis, pos, size, slack) do return true
 			}
 		}
 	}
 	if t, o := live(ui, ui.tooltip), live(ui, ui.tip_owner); t != 0 && o != 0 && ui.nodes[t].style.display != .None && out_of_flow(ui.nodes[t].style) {
 		for axis in 0 ..< 2 {
 			pos, size := tooltip_span(ui, t, axis, ui.nodes[o].rect)
-			if off(ui, t, axis, pos, size) do return true
+			if off(ui, t, axis, pos, size, slack) do return true
 		}
 	}
-	return len(ui.popovers) > 0 && popovers_stale(ui)
+	return len(ui.popovers) > 0 && popovers_stale(ui, slack)
 }
 
 // Content may have moved under a still pointer (a scroll that is not the

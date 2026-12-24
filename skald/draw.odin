@@ -216,6 +216,7 @@ group_px :: proc(draw: []Draw_Cmd, info: []Draw_Info, part: [4]int) -> (most: in
 		case Draw_Group:
 			box := intersect(info[k].box, view)
 			if d.filters != nil || box.w <= 0 || box.h <= 0 {
+				for c in draw[k:info[k].end] do if _, is_backdrop := c.(Draw_Backdrop); is_backdrop do return 0
 				k = int(info[k].end)
 				continue
 			}
@@ -378,6 +379,9 @@ raster_part :: proc(canvas: ^raster.Canvas, draw: []Draw_Cmd, info: []Draw_Info,
 			canvas^, clip_at, xf_at = f.under, f.clip_at, f.xf_at
 			depth -= 2 if f.masked else 1
 		case Draw_Backdrop:
+			// (In a filtered group, drawn whole for what it spreads into the
+			// part, one that does not reach it: what is under it is not here.)
+			if !some(cut(pixels(inf.bounds), part)) do continue
 			runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 			raster.filter_backdrop(canvas, &frames[len(frames) - 1].under, raster.Rect{d.rect.x, d.rect.y, d.rect.w, d.rect.h}, d.radii, d.filters)
 		}

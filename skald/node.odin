@@ -1203,11 +1203,11 @@ nest_in :: proc(ui: ^UI, parent: u32) -> (p: u32, moved: bool) {
 	depth := depth_of(ui, parent)
 	if depth < MAX_DEPTH || !holds_app_children(ui, parent) do return parent, false
 	p = parent
-	for depth >= MAX_DEPTH || !holds_app_children(ui, p) {
+	for (.List_Row not_in ui.nodes[p].flags) && (depth >= MAX_DEPTH || !holds_app_children(ui, p)) {
 		p = ui.nodes[p].parent
 		depth -= 1
 	}
-	return p, true
+	return p, p != parent
 }
 
 // Takes what is nested too deep in node `i`, just moved, out of its parents.
@@ -1228,6 +1228,8 @@ unnest :: proc(ui: ^UI, i: u32) {
 			detach(ui, n)
 			append_child(ui, p, n)
 			mark_layout(ui, p)
+			mark_layout_subtree(ui, n) // (it may be beside `i`, not in it)
+			mark_restyle(ui, n)
 			e.depth = depth_of(ui, n)
 		}
 		for c := ui.nodes[n].last_child; c != 0; c = ui.nodes[c].prev_sibling do append(&todo, Entry{c, e.depth + 1})
@@ -1245,7 +1247,7 @@ Unbuilt :: struct {
 @(private)
 build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	parent, before, too_deep := parent, before, false
-	if !is_span(desc.kind) {
+	if !is_span(desc.kind) && desc.kind != .Option {
 		if parent, too_deep = nest_in(ui, parent); too_deep do before = 0
 	}
 	if is_span(desc.kind) {

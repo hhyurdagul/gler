@@ -112,6 +112,7 @@ Fonts :: struct {
 	shaped:        map[Shape_Key]Shaped, // shape.odin
 	no_text:       Shaped, // the shape of ""
 	shape_bytes:   int, // what `shaped` holds (shaped_cost), trimmed at SHAPE_CACHE_BYTES
+	shape_look:    u64, // the frame to look through it again at: what was in use may be no more
 	shape_mark:    int, // ...or, once it was trimmed, at these: what was in use then and some more
 	breaks:        map[string]Text_Breaks, // segmentation per text (shape.odin)
 	break_bytes:   int, // text bytes `breaks` holds
