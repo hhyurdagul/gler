@@ -131,6 +131,7 @@ UI :: struct {
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
 	animations:     [dynamic]Running_Animation, // animation.odin
+	animation_names: map[string]bool, // those Animation_* events told of, kept while the UI is (animation_event_name)
 	anim_base:      map[u32]Style, // cascaded styles of nodes with transitions or animations, by node (finish_style)
 	bg_lists:       [dynamic]Bg_List, // parsed background-* lists (Bg_Ref - 1)
 	pools:          Style_Pools, // large style values, interned (Style holds their indices: style_pool.odin)

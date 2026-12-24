@@ -2,8 +2,34 @@ package skald_tests
 
 import "core:fmt"
 import "core:mem"
+import "core:mem/virtual"
 import "core:testing"
 import sk "../skald"
+
+// An allocator (on `data`, a virtual.Arena) that overwrites what it frees
+// and never reuses it, so what is read after it was freed shows.
+@(private = "file")
+scribbling_proc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old: rawptr, old_size: int, loc := #caller_location) -> (out: []byte, err: mem.Allocator_Error) {
+	size_of_block :: proc(p: rawptr) -> ^int {return ([^]int)(p)[-1:]} // kept before it
+	switch mode {
+	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
+		if size > 0 {
+			head := max(alignment, 16)
+			out = (virtual.arena_alloc((^virtual.Arena)(data), uint(size + head), uint(head)) or_return)[head:]
+			size_of_block(raw_data(out))^ = size
+		}
+		if old != nil {
+			copy(out, ([^]byte)(old)[:size_of_block(old)^])
+			mem.set(old, 0xDD, size_of_block(old)^)
+		}
+		return out, nil
+	case .Free:
+		if old != nil do mem.set(old, 0xDD, size_of_block(old)^)
+		return nil, nil
+	case .Free_All, .Query_Features, .Query_Info:
+	}
+	return nil, .Mode_Not_Implemented
+}
 
 @(private = "file")
 style_of :: proc(ui: ^sk.UI, id: string) -> sk.Style {return sk.computed_style(ui, sk.find(ui, id))}
@@ -80,4 +106,30 @@ review_unlike_paths_do_not_interpolate :: proc(t: ^testing.T) {
 	sk.set_class(ui, a, "b", true)
 	sk.update(ui)
 	testing.expect_value(t, sk.transitions_running(ui, a), 0)
+}
+
+// An Animation_End event's name is promised while the UI is: it was the
+// animation list's, freed with the sheet that named the animation.
+@(test)
+review_animation_event_names_outlive_their_sheet :: proc(t: ^testing.T) {
+	arena: virtual.Arena
+	defer virtual.arena_destroy(&arena)
+	context.allocator = mem.Allocator{scribbling_proc, &arena}
+	ui := new_ui("@keyframes spin { from { width: 1px } to { width: 9px } } #a { animation: spin 100ms 2 }")
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "a"))
+	sk.update(ui)
+	sk.step_clock(ui, 150)
+	sk.update(ui)
+	sk.step_clock(ui, 150)
+	sk.update(ui)
+	// The app replaces the sheet before it reads its events.
+	sk.add_stylesheet(ui, "test.css", "#a { width: 3px }")
+	sk.update(ui)
+	heard := 0
+	for ev in ui.events do if ev.kind == .Animation_End || ev.kind == .Animation_Iteration {
+		heard += 1
+		testing.expect_value(t, ev.text, "spin")
+	}
+	testing.expect_value(t, heard, 2)
 }

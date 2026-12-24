@@ -241,6 +241,8 @@ anim_destroy :: proc(ui: ^UI) {
 	delete(ui.transitions)
 	delete(ui.smooth)
 	delete(ui.animations)
+	for name in ui.animation_names do delete(name, ui.allocator)
+	delete(ui.animation_names)
 	delete(ui.anim_base)
 }
 

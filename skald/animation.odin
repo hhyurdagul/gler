@@ -19,7 +19,8 @@ import css "css"
 // Missing 0% and 100% keyframes use the property's underlying value.
 // Properties that interpolate (see transition.odin) do so like transitions;
 // the others flip half way. Later animations in the list win; a property an
-// animation drives does not transition. No animation events reach the app.
+// animation drives does not transition. The app hears of iterations and ends
+// (Animation_Iteration, Animation_End).
 
 Anim_Direction :: enum u8 {
 	Normal,
@@ -403,6 +404,16 @@ drop_animation :: proc(ui: ^UI, k: int) {
 	unordered_remove(&ui.animations, k)
 }
 
+// An event's copy of animation name `name`: the list that holds it can be
+// swept before the app reads the event, which promises it while the UI is.
+@(private = "file")
+animation_event_name :: proc(ui: ^UI, name: string) -> string {
+	if ui.animation_names == nil do ui.animation_names = make(map[string]bool, ui.allocator)
+	kept, _, new, _ := map_entry(&ui.animation_names, name)
+	if new do kept^ = clone(name, ui.allocator)
+	return kept^
+}
+
 // Progress (0..1, direction applied) at `t` ms after the delay; active =
 // false when the animation has no effect (no fill outside its run); ended
 // once past its active duration. In f64: an endless animation that runs for
@@ -510,12 +521,12 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, hidden: bool
 		if !paused && !ended && elapsed >= i64(delay) && duration > 0 {
 			if iter := int((f64(elapsed) - f64(delay)) / f64(duration)); iter > a.iteration {
 				a.iteration = iter
-				append(&ui.events, Event{kind = .Animation_Iteration, node = a.node, text = a.name, index = iter})
+				append(&ui.events, Event{kind = .Animation_Iteration, node = a.node, text = animation_event_name(ui, a.name), index = iter})
 			}
 		}
 		if ended && !a.ended && !paused {
 			a.ended = true
-			append(&ui.events, Event{kind = .Animation_End, node = a.node, text = a.name})
+			append(&ui.events, Event{kind = .Animation_End, node = a.node, text = animation_event_name(ui, a.name)})
 		} else if !ended {
 			a.ended = false
 		}
