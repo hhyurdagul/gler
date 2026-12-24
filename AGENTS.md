@@ -61,7 +61,8 @@ bytes) and `nix/kbts-shape-faster.patch` (shaping remembers what it looked
 up about characters, classes and coverages, and merges the glyphs a lookup
 visits instead of inserting them in order: a quarter fewer instructions for
 a long document, the same glyphs; it also loads a font and sets up its first
-shaping in half the instructions); `make web` compiles the same patched header. It builds stb_truetype again too, native and
+shaping in half the instructions) and `nix/kbts-null-anchor.patch` (a mark
+on a ligature that has no anchor for it crashed: a Khmer word did); `make web` compiles the same patched header. It builds stb_truetype again too, native and
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app

@@ -1,0 +1,25 @@
+--- a/kb_text_shape.h
++++ b/kb_text_shape.h
+@@ -21213,7 +21213,8 @@
+               LigatureComponentIndexPlusOne = LigatureAttach_Count;
+             }
+ 
+-            if(LigatureComponentIndexPlusOne <= LigatureAttach_Count)
++            // (Skald: a broken font has ligatures without components.)
++            if(LigatureAttach_Count && LigatureComponentIndexPlusOne <= LigatureAttach_Count)
+             {
+               kbts_un AnchorIndex = LigatureComponentIndexPlusOne;
+               if(AnchorIndex)
+@@ -21226,6 +21227,12 @@
+               }
+ 
+               kbts__anchor *LigatureAnchor = kbts__GetLigatureAttachAnchor(Adjust, LigatureAttach, kbts__ReadU16Unaligned(&MarkInfo.Record->Class), AnchorIndex);
++              // Skald: the component takes no mark of this class; the mark stays where it is.
++              if(!LigatureAnchor)
++              {
++                break;
++              }
++
+               kbts_s32 LigatureAnchorX, LigatureAnchorY;
+               kbts__ResolveAnchorXy(Scratchpad, LigatureAnchor, &LigatureAnchorX, &LigatureAnchorY);
+ 

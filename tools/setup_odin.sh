@@ -85,7 +85,7 @@ apply() {
 	for p in "${@:3}"; do patch -p1 <"$repo/nix/$p"; done
 }
 
-apply kb_text_shape kb_text_shape.h kbts-uid-memo.patch kbts-config-script.patch kbts-start-direction.patch kbts-grapheme-zwj.patch kbts-fast-load.patch kbts-shape-faster.patch
+apply kb_text_shape kb_text_shape.h kbts-uid-memo.patch kbts-config-script.patch kbts-start-direction.patch kbts-grapheme-zwj.patch kbts-fast-load.patch kbts-shape-faster.patch kbts-null-anchor.patch
 build kb_text_shape kb_text_shape
 apply stb stb_truetype.h stb-truetype-steep-edge.patch
 build stb stb_truetype

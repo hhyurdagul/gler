@@ -194,8 +194,10 @@
           # and merges. A long document loads in a quarter fewer instructions.
           # It also makes a font's first shape config from its coverage bits a
           # word at a time, and once instead of twice.
-          # The
-          # web build compiles the same patched header. stb_truetype is
+          # nix/kbts-null-anchor.patch: a mark on a ligature whose component
+          # has no anchor for it read through null: the Khmer word "ផ៉ៅ"
+          # ended the app.
+          # The web build compiles the same patched header. stb_truetype is
           # built again (native and wasm32) with
           # nix/stb-truetype-steep-edge.patch: a steep edge ending just right
           # of a pixel's edge inside a scanline rounded its last crossing past
@@ -212,7 +214,7 @@
             mkdir $kb/src
             cp ${pkgs.odin}/share/vendor/kb_text_shape/src/* $kb/src/
             chmod -R u+w $kb/src
-            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && patch -p1 < ${./nix/kbts-fast-load.patch} && patch -p1 < ${./nix/kbts-shape-faster.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
+            (cd $kb/src && patch -p1 < ${./nix/kbts-uid-memo.patch} && patch -p1 < ${./nix/kbts-config-script.patch} && patch -p1 < ${./nix/kbts-start-direction.patch} && patch -p1 < ${./nix/kbts-grapheme-zwj.patch} && patch -p1 < ${./nix/kbts-fast-load.patch} && patch -p1 < ${./nix/kbts-shape-faster.patch} && patch -p1 < ${./nix/kbts-null-anchor.patch} && $CC -O2 -fPIC -c kb_text_shape.c && $AR -rcs ../lib/kb_text_shape.a kb_text_shape.o && rm kb_text_shape.o)
             st=$out/vendor/stb
             rm -rf $st/src $st/lib/stb_truetype.a $st/lib/stb_truetype_wasm.o
             mkdir $st/src
