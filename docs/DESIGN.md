@@ -3088,8 +3088,9 @@ Outside that promise, though public: the fields of `UI` and `Style`,
 and what only a host or a test needs: sockets, `ctl`'s client, `render_gpu`,
 `anim_next_ms`, `ime_area`, `text_input_mode`.
 
-Left before v1: accessibility on Windows and macOS. After it: styling a text
-while it is typed, then Android and iOS.
+Before v1 a person still has to try what only automatic tests have: a screen
+reader (NVDA or Narrator, VoiceOver) and an app in daily use on Windows and
+macOS. After it: styling a text while it is typed, then Android and iOS.
 
 ## Known simplifications
 
