@@ -300,3 +300,27 @@ review_render_svg_in_many_colors_at_once :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A drop shadow at the window's edge is what it is in a larger window: the
+// part of the image its offset moves out still blurs into the window.
+@(test)
+review_render_drop_shadow_at_the_window_edge :: proc(t: ^testing.T) {
+	for shadow in ([]string{"10px 12px 3px #f00", "9px 14px 8px #f00", "-8px -9px 4px #00f", "-12px -8px 9px #00f", "6px 5px 0px #0a0"}) {
+		crop :: proc(shadow: string, window, at: int) -> (ui: ^sk.UI) {
+			ui = new_ui(fmt.tprintf(`:root {{ background: #fff }} #a {{ position: absolute; left: %dpx; top: %dpx; width: 24px; height: 20px; background: #888; filter: drop-shadow(%s) }}`, at, at + 2, shadow), {window, window})
+			sk.mount(ui, sk.col(id = "a"))
+			return
+		}
+		small, large := crop(shadow, 40, 9), crop(shadow, 120, 9 + 40)
+		defer sk.destroy(small)
+		defer sk.destroy(large)
+		a, b := sk.render(small, context.temp_allocator), sk.render(large, context.temp_allocator)
+		worst, at := 0, [2]int{}
+		for y in 0 ..< 40 do for x in 0 ..< 40 {
+			p, q := a.pixels[y * 40 + x], b.pixels[(y + 40) * 120 + x + 40]
+			for c in 0 ..< 4 do if d := abs(int(p[c]) - int(q[c])); d > worst do worst, at = d, {x, y}
+		}
+		testing.expectf(t, worst <= 3, "%s: %v at %v, %v in the larger window", shadow, a.pixels[at.y * 40 + at.x], at, b.pixels[(at.y + 40) * 120 + at.x + 40])
+		if _, ok := gpu_matches_cpu(t, small, shadow); !ok do return
+	}
+}

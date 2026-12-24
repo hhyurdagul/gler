@@ -974,8 +974,8 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 		// A filter pass (gpu.odin Filter_Pass in has_border below
 		// FILTER_MIRROR: mirror at the box in params): a color matrix (rows in fill, stroke,
 		// inner; alpha factor in inner_radii), a Gaussian of sigma stroke.x
-		// along x or y (of the alpha moved by stroke.yz for a shadow, then
-		// colored fill), or the image over its shadow.
+		// along x or y (of the alpha moved by stroke.yz, along that axis, for
+		// a shadow, then colored fill), or the image over its shadow.
 		let t = vec2i(floor(p));
 		let so = vec2i(f.radii.xy); // where `layer` and `backdrop` have their corners
 		let ao = vec2i(f.radii.zw);
@@ -1071,7 +1071,7 @@ fn fs_main(f: Out) -> @location(0) vec4f {
 			dir = vec2i(1, 0);
 		}
 		var shift = vec2i(0);
-		if (which == FILTER_SHADOW_X) {
+		if (which == FILTER_SHADOW_X || which == FILTER_SHADOW_Y) {
 			shift = vec2i(f.stroke.yz);
 		}
 		var acc = vec4f(0.0);

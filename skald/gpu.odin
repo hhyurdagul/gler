@@ -749,8 +749,10 @@ filter_chain :: proc(f: ^raster.Filters, src: Gpu_Ref, region: u32, mirror_edges
 				break
 			}
 			t1, t2, dst := pick_scratch(&taken, region), pick_scratch(&taken, region), pick_scratch(&taken, region)
-			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, shift.x, shift.y, 0}})
-			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, 0, 0}, fill = color})
+			// Each pass moves along its axis: what the other moves out of the
+			// box still blurs into it.
+			filter_pass(fr, box, false, .Shadow_X, cur, cur, t1, {stroke = {op.amount, shift.x, 0, 0}})
+			filter_pass(fr, box, false, .Shadow_Y, t1, t1, t2, {stroke = {op.amount, 0, shift.y, 0}, fill = color})
 			filter_pass(fr, box, mirror_edges, .Over, cur, t2, dst, {})
 			cur = dst
 		case .Brightness, .Contrast, .Grayscale, .Hue_Rotate, .Invert, .Opacity, .Saturate, .Sepia:
