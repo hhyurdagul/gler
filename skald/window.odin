@@ -604,7 +604,10 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 // text it types, if that comes next (take_back_altgr).
 @(private)
 window_wait :: proc(main: ^UI, timeout_ms: i64) -> bool {
-	if main.window.os.gone do main.quit = true // (the app heard of it, and may have refused)
+	if main.window.os.gone { // the app heard of it, and may have refused
+		main.quit = true
+		return any_events(main) // (SDL's wait would never end)
+	}
 	e: SDL.Event
 	if !window_next(main, &e, timeout_ms) do return any_events(main) // time to blink, animate or check
 	ui := main // the window `batch` is of
@@ -1046,7 +1049,8 @@ Asked_State :: struct {
 
 @(private = "file")
 window_asks :: proc(a: ^Asked_State, now, on: bool) {
-	a.at = time.tick_now() if a.on != now && a.on != on else {}
+	if a.on == on do return // (said again: what is to be repeated still is)
+	a.at = time.tick_now() if a.on != now else {}
 	a.on = on
 }
 

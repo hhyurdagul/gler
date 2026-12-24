@@ -267,11 +267,13 @@ record_size :: proc(ui: ^UI) {
 	}
 }
 
-// The user asks to close a further window (its close button is not recorded,
-// nor the system's). Closing the main one ends the app, and the recording.
+// The user asks to close the window (its close button is not recorded, nor the
+// system's). The main one too: the app may refuse, with a question that what
+// is recorded next answers. Not a window the recording has nothing of: a
+// replay may not have it (record_switch).
 @(private)
 record_close :: proc(ui: ^UI) {
-	when SKALD_TOOLING do if ui != ui.main && live_recording(ui) != nil do record_line(ui, "window close")
+	when SKALD_TOOLING do if ui.main.recording != nil && !ui.main.in_command && ui.recorded_size != {} do record_line(ui, "window close")
 }
 
 @(private)

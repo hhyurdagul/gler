@@ -175,7 +175,8 @@ press_pending_keys :: proc(ui: ^UI, p: ^Pending) -> bool {
 
 // Replies to input commands once the app has handled their events. A `key`
 // command with keys left presses them first; when that makes events, the
-// reply (and every one after it) waits for the app again: returns true then.
+// reply (and every one after it) waits for the app again: returns true then,
+// as while windows that would close along are still asked.
 @(private)
 finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 	if len(ui.pending) == 0 do return false
@@ -192,6 +193,7 @@ finish_pending :: proc(ui: ^UI) -> (waiting: bool) {
 			told_drop(ui)
 			if len(ui.events) > 0 do return true
 		}
+		if p.close && ui.closing != nil && !window_going(ui) && !ui.quit do return true // not every window has answered
 		if ui.told.arena == nil {
 			ui.told.nodes, ui.told.arena = snapshot_new(ui)
 			ui.told.frame = ui.frame

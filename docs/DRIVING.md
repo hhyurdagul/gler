@@ -806,7 +806,7 @@ command causes is not recorded twice). The file starts with `size W H`.
 | Other keys | `key KEY...` (one line per run of keys); a printable key typed into an input is recorded only as text |
 | Wheel | `wheel X Y DX DY` (steps at one point in one direction summed: they scroll as their sum does; a step back starts a new line) |
 | Window resize | `size W H` |
-| Closing a window that is not the main one | `@NAME window close` |
+| Closing a window with its close button | `window close` (not for a window that was open before the recording and is not used in it) |
 
 A recording is made in the app's space, as `APP run` (which has no title
 bar) replays it: in a window with Skald's title bar, points move up by the

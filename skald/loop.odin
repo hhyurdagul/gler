@@ -90,10 +90,8 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 	assert(ui == ui.main, "skald: `wait` takes the app's main window")
 	when WINDOW_LOOP_HOSTED do panic("skald: sk.wait blocks, which this platform cannot do; use sk.loop")
 	ui.batched = false
-	for w in ui.windows {
-		close_settle(w)
-		clear_events(w, &w.batch) // the app handled it; what is raised since waits in w.events
-	}
+	close_settle(ui)
+	for w in ui.windows do clear_events(w, &w.batch) // the app handled it; what is raised since waits in w.events
 	windows_reap(ui)
 	for next_events(ui) {
 		for k := 0; k < len(ui.windows); k += 1 { // (a widget may open one)
@@ -102,6 +100,7 @@ wait :: proc(ui: ^UI) -> (more: bool) {
 			if len(w.events) > 0 && (w == ui || !w.quit) && take_batch(w) do ui.batched = true
 		}
 		if ui.batched do return true
+		close_settle(ui) // (one that was asked may be among those:)
 		windows_reap(ui) // closed by a widget
 	}
 	when SKALD_TOOLING {
@@ -282,6 +281,7 @@ poll :: proc(ui: ^UI) -> []Event {
 take_batch :: proc(ui: ^UI) -> bool {
 	ui.altgr = false // the app has its Key events now
 	clear_events(ui, &ui.batch)
+	defer close_told(ui)
 	if ui.widgets > 0 do return widgets_take_batch(ui)
 	ui.batch, ui.events = ui.events, ui.batch
 	when SKALD_TOOLING do if len(ui.pending) > 0 do for ev in ui.batch do log_event(ui, event_text(ui, ev), ev.kind)

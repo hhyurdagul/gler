@@ -105,13 +105,13 @@ app_command_pending :: proc(ui: ^UI) -> ^Pending {
 	return &ui.pending[0]
 }
 
-// `COMMANDS_HELP` and what the app added.
+// `COMMANDS_HELP` and what the app added that works in this window.
 @(private)
 write_help :: proc(b: ^strings.Builder, ui: ^UI) {
 	strings.write_string(b, COMMANDS_HELP)
 	first := true
-	for c in ui.commands {
-		if c.owner != {} && !valid(ui, c.owner) do continue
+	for w, k in ([2]^UI{ui, ui.main}) do if k == 0 || w != ui do for &c in w.commands {
+		if app_command_for(ui, c.name) != &c do continue // (gone, or a widget's of the main window)
 		if first do strings.write_string(b, "this app's own commands:\n")
 		first = false
 		fmt.sbprintf(b, "  %s %s\n", c.name, c.help)
@@ -122,6 +122,6 @@ write_help :: proc(b: ^strings.Builder, ui: ^UI) {
 unknown_command :: proc(ui: ^UI, name: string) -> string {
 	near := Nearest{to = name}
 	for n in COMMAND_NAMES do nearest_try(&near, n)
-	for c in ui.commands do if c.owner == {} || valid(ui, c.owner) do nearest_try(&near, c.name)
+	for w in ([2]^UI{ui, ui.main}) do for &c in w.commands do if app_command_for(ui, c.name) == &c do nearest_try(&near, c.name)
 	return fmt.tprintf("unknown command '%s'%s (send 'help' for the list)", name, nearest_hint(near, ""))
 }

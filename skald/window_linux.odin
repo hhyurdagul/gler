@@ -94,8 +94,8 @@ window_decor_end :: proc(d: Decor_Setup) {
 }
 
 // Whether the Wayland compositor is gone: SDL says so by QUIT, once, and then
-// finds an event in every wait, so an app that refused to close would spin
-// without a window.
+// spins in a wait without an end, so an app that refused to close would never
+// be done, without a window.
 @(private)
 window_server_gone :: proc(ui: ^UI) -> bool {
 	display := SDL.GetPointerProperty(SDL.GetWindowProperties(ui.window.os.handle), SDL.PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nil)

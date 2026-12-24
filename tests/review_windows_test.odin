@@ -128,6 +128,7 @@ posts_of_a_closing_windows_widgets_go_with_it :: proc(t: ^testing.T) {
 		sk.post(l.ui, Msg.Late) // (as its thread may before it is joined here)
 	}))
 	sk.destroy(win)
+	sk.wait(ui) // it goes now
 	testing.expect_value(t, len(ui.posts.queue), 0)
 	testing.expect(t, !ui.posts.waiting)
 }

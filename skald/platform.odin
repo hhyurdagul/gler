@@ -152,21 +152,37 @@ window_title :: proc(ui: ^UI) -> string {
 //		}
 refuse_close :: proc(ui: ^UI) {
 	g := ui.closing
-	if g == nil do return
-	for w in ui.main.windows do if w.closing == g do w.closing = nil
+	if g == nil || ui.close_answer == .Agreed do return
+	for w in ui.main.windows do if w.closing == g {
+		w.closing = nil
+		if w.close_answer != .Asked do continue
+		// It need not hear of it any more.
+		for ev, k in w.events do if ev.kind == .Close_Request {
+			ordered_remove(&w.events, k)
+			break
+		}
+	}
 }
 
 // Closes the window as its close button does, for an app's own "Close": the app
 // gets its Close_Request and may refuse. (`close_window` does not ask.)
 ask_to_close :: proc(ui: ^UI) {
-	close_request(ui)
+	close_begin(ui)
 }
 
 // Ends the app as the system's Quit does, for an app's own: every window gets a
 // Close_Request (`source` .Quit), and one that is refused keeps the app going.
 // (`request_quit` does not ask.)
 ask_to_quit :: proc(ui: ^UI) {
-	close_request(ui.main, .Quit)
+	close_begin(ui.main, .Quit)
+}
+
+// Where a window's answer to its Close_Request stands (UI.closing).
+@(private)
+Close_Answer :: enum u8 {
+	Asked,  // the event waits in `events`
+	Told,   // it is in the batch the app handles: `refuse_close` is a no
+	Agreed, // the app handled it and did not refuse
 }
 
 // The user asked to close the window, or the system to end the app (`why`
@@ -175,10 +191,22 @@ ask_to_quit :: proc(ui: ^UI) {
 // refuses.
 @(private)
 close_request :: proc(ui: ^UI, why := Event_Source.None) {
+	if ui.closing == nil && !ui.quit && !ui.main.quit do record_close(ui)
+	close_begin(ui, why)
+}
+
+// The same when the app asks (what made it ask is in a recording already).
+@(private)
+close_begin :: proc(ui: ^UI, why := Event_Source.None) {
 	if ui.closing != nil || ui.quit || ui.main.quit do return
-	record_close(ui)
-	ui.closing, ui.close_asked = ui, false
-	append(&ui.events, Event{kind = .Close_Request, node = handle(ui, ui.root), source = why})
+	close_ask(ui, ui, why)
+}
+
+// Asks `w` whether it closes, for the closing of `g`.
+@(private)
+close_ask :: proc(w, g: ^UI, why: Event_Source) {
+	w.closing, w.close_answer = g, .Asked
+	append(&w.events, Event{kind = .Close_Request, node = handle(w, w.root), source = why})
 }
 
 // Whether `w` closes with `ui`: every window with the main one, else those
@@ -190,26 +218,30 @@ closes_with :: proc(w, ui: ^UI) -> bool {
 	return false
 }
 
-// The app handled the batch it was given: a close request in it that it did
-// not refuse goes on to the windows that close with this one, then closes it
-// (the main one: the app ends). Called before the batch is cleared.
+// The app gets the batch just made: whether its answer is in it.
+@(private)
+close_told :: proc(ui: ^UI) {
+	if ui.closing == nil || ui.close_answer != .Asked do return
+	for ev in ui.batch do if ev.kind == .Close_Request do ui.close_answer = .Told
+}
+
+// The app handled the batches it was given: a window told of its closing
+// that did not refuse agreed to it. One asked to close for itself then has
+// those that close with it asked, and closes (the main one: the app ends) once
+// all of them agreed, whichever closing they were asked for. Windows that go
+// anyway (close_window) are not waited for.
 @(private)
 close_settle :: proc(ui: ^UI) {
-	g := ui.closing
-	if g == nil do return
-	asked := false
-	for ev in ui.batch do if ev.kind == .Close_Request do asked = true
-	if !asked do return
-	ui.closing = nil
-	if ui == g && !g.close_asked {
-		g.close_asked = true
-		for w in ui.main.windows do if closes_with(w, g) && w.closing == nil && !w.quit {
-			w.closing = g
-			append(&w.events, Event{kind = .Close_Request, node = handle(w, w.root), source = .Quit if g == g.main else .Opener})
+	for w in ui.main.windows do if w.closing != nil && w.close_answer == .Told do w.close_answer = .Agreed
+	for g in ui.main.windows {
+		if g.closing != g || g.close_answer != .Agreed do continue
+		agreed := true
+		for w in ui.main.windows do if closes_with(w, g) && !window_going(w) {
+			if w.closing == nil do close_ask(w, g, .Quit if g == g.main else .Opener)
+			agreed &&= w.close_answer == .Agreed
 		}
+		if agreed do g.quit, g.closing = true, nil
 	}
-	for w in ui.main.windows do if w.closing == g do return // still to answer
-	g.quit = true
 }
 
 // --- Lifecycle: the platform reports these ---

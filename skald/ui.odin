@@ -310,8 +310,8 @@ Loop_State :: struct {
 	file_request: File_Request,  // the file dialog the app waits for (file_dialog.odin)
 	batch:       [dynamic]Event, // what `wait` handed the app and it is handling: `poll` returns it, nothing appends to it
 	quit:        bool,
-	closing:     ^UI,  // a Close_Request event is on its way to the app, or being handled, and not refused: for the closing of this window (itself, its opener, the main one; close_settle)
-	close_asked: bool, // ...of this one: those that close with it were asked too
+	closing:     ^UI,  // the window whose closing this one was asked about by a Close_Request (itself, its opener, the main one) and has not refused; nil: none (close_settle)
+	close_answer: Close_Answer, // ...and what it said
 	early_batches: int,      // how many `wait`s in a row returned events `update` raised, before servicing the loop
 	serviced:    time.Tick, // when the loop was serviced last (next_events)
 }

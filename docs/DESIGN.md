@@ -1340,7 +1340,11 @@ app with one window knows nothing of it.
   (`close_request`), then to those that would close with it, which get a
   Close_Request too (`source` .Opener, or .Quit when the app is to end); all
   close once each let it happen, and one `refuse_close` keeps them all
-  (`UI.closing`, `close_settle`). `close_window` and `request_quit` ask nobody.
+  (`UI.closing`, `close_settle`). Closings may overlap (the app, a document
+  and its tool window asked at once): a window answers for one at a time, one
+  that agreed counts for every closing it is part of, one that refused is asked
+  again for a larger one, and one that goes meanwhile is not waited for.
+  `close_window` and `request_quit` ask nobody.
 - **Handles**: the generations of a window's nodes start at a number of its own
   (`gen_base`), so a node used with another window's `ui` is a stale handle
   there, and asserts, rather than another node.
