@@ -407,6 +407,7 @@ rescroll_whole :: proc(ui: ^UI) {
 @(private)
 rescroll_subtree :: proc(ui: ^UI, c: u32) {
 	// As the whole pass, within the limits it found (layout did not move).
+	if ui.nodes[c].kind == .List do list_seek(ui, c)
 	for axis in 0 ..< 2 do ui.nodes[c].scroll[axis] = clamp(ui.nodes[c].scroll[axis], 0, ui.nodes[c].scroll_max[axis])
 	// Ink is computed as `ink_pass` does: not below a `display: none` box.
 	shown := true
@@ -418,14 +419,17 @@ rescroll_subtree :: proc(ui: ^UI, c: u32) {
 // Moves box `i` to `shift` and its subtree with it. A box whose shift stays
 // (a positioned box whose clip chain passes outside the container that
 // scrolled) keeps its subtree's too: nothing in it moves with that
-// container. Another container that scrolled inside is shifted on its own as
-// well.
+// container. But a sticky box can hold a fixed one of a transformed box
+// around it, which moves on (`stuck`: visit all its subtree). Another
+// container that scrolled inside is shifted on its own as well.
 @(private = "file")
-shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
-	shift := shift
-	if is_sticky(ui, i) do shift = sticky_shift(ui, i, shift)
-	old := ui.nodes[i].scrolled
-	if old == shift do return
+shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool, stuck := false) {
+	shift, stuck := shift, stuck
+	if is_sticky(ui, i) {
+		shift = sticky_shift(ui, i, shift)
+		stuck = true
+	}
+	if ui.nodes[i].scrolled == shift && !stuck do return
 	// As scroll_walk makes it: where arrange left it, shifted.
 	r := ui.nodes[i].box
 	r.x -= shift.x
@@ -435,7 +439,7 @@ shift_box :: proc(ui: ^UI, i: u32, shift: [2]f32, shown: bool) {
 	if c := ui.nodes[i].first_child; c != 0 {
 		flow := content_shift(ui, i)
 		inner := shown && .Undisplayed not_in ui.nodes[i].flags
-		for ; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), inner)
+		for ; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), inner, stuck)
 	}
 	if shown do ink_node(ui, i)
 }

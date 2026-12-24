@@ -205,6 +205,10 @@ grid_minimums_match_chromium :: proc(t: ^testing.T) {
 		{"grid_auto_fill_shrinks", "#r{flex-direction:row;width:123px} #g{display:grid;grid-template-columns:repeat(auto-fill,40px);width:209px}", "r(g(a b c d))", {{"r", {0, 0, 123, 0}}, {"g", {0, 0, 123, 0}}, {"a", {0, 0, 40, 0}}, {"b", {40, 0, 40, 0}}, {"c", {80, 0, 40, 0}}, {"d", {0, 0, 40, 0}}}},
 		{"grid_area_padding", "#g{display:grid;width:400px;grid-template-columns:100px 1fr} #a{padding:10%} #b{margin:10%}", "g(a b\"One\")", {{"g", {0, 0, 400, 80}}, {"a", {0, 0, 100, 80}}, {"b", {130, 30, 240, 20}}}},
 		{"grid_pct_min_width", "#g{display:grid;grid-template-columns:fit-content(60px)} #a{min-width:40%}", "g(a\"incremental\")", {{"g", {0, 0, 780, 20}}, {"a", {0, 0, 60, 20}}}},
+		{"grid_rows_past_max_height", "#o{display:grid;align-items:center} #g{display:grid;grid-auto-rows:minmax(30px,max-content);max-height:72px} #a{height:120px}", "o(g(a b))", {{"o", {0, 0, 780, 72}}, {"g", {0, 0, 780, 72}}, {"a", {0, 0, 780, 120}}, {"b", {0, 120, 780, 30}}}},
+		{"grid_fr_rows_in_max_height", "#o{display:grid;align-items:center} #g{display:grid;grid-template-rows:2fr 2fr;max-height:114px} #a{height:155px}", "o(g(a b))", {{"o", {0, 0, 780, 114}}, {"g", {0, 0, 780, 114}}, {"a", {0, 0, 780, 155}}, {"b", {0, 155, 780, 0}}}},
+		{"grid_pct_rows_in_max_height", "#o{display:grid} #g{display:grid;grid-template-rows:20% auto;max-height:50px}", "o(g(a\"box\"))", {{"o", {0, 0, 780, 20}}, {"g", {0, 0, 780, 20}}, {"a", {0, 0, 780, 4}}}},
+		{"grid_pct_of_area", "#r{flex-direction:row;align-items:flex-start} #g{display:grid;grid-auto-rows:50px} #a{height:50%} #b{height:30%}", "r(g(a(b)))", {{"r", {0, 0, 780, 50}}, {"g", {0, 0, 0, 50}}, {"a", {0, 0, 0, 25}}, {"b", {0, 0, 0, 7.5}}}},
 	})
 }
 
@@ -561,4 +565,22 @@ selecting_in_a_box_that_hides :: proc(t: ^testing.T) {
 	sk.pointer_up(ui, {r.x + 40, r.y + 30})
 	caret, anchor := sk.selection(ui, area)
 	testing.expect(t, caret == 0 && anchor == 0)
+}
+
+// A fixed box in a sticky one belongs to the transformed box around both:
+// it scrolls on while the sticky box stays (debug builds stopped at the
+// difference to a whole pass).
+@(test)
+fixed_box_in_a_stuck_one_scrolls_on :: proc(t: ^testing.T) {
+	ui := new_ui(`#s { height: 100px; overflow: auto } #t { transform: translate(0, 0); height: 500px; flex-shrink: 0 }
+		#k { position: sticky; top: 0; height: 20px } #f { position: fixed; top: 60px; left: 0; width: 10px; height: 10px }`, {200, 200})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "s", children = {sk.col(id = "t", children = {sk.col(id = "k", children = {sk.col(children = {sk.col(id = "f")})})})}))
+	sk.update(ui)
+	for y in ([]f32{30, 50, 10}) {
+		sk.scroll_to(ui, sk.find(ui, "s"), {0, y})
+		sk.update(ui)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "k")).y, 0)
+		testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).y, 60 - y)
+	}
 }
