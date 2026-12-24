@@ -616,7 +616,9 @@ been run.
   drawing procedures rasterize at once on the CPU into its pixels with
   `skald/raster` (`canvas_clear`, `canvas_rect` with radius and border,
   `canvas_line`, `canvas_path` with SVG path data flattened as clip-path's,
-  `canvas_image` of another image, mip chain and all), or the app writes
+  `canvas_image` of another image, mip chain and all, `canvas_text` of a line
+  of text through the same shaping and glyph masks as a text node's), or the
+  app writes
   them itself (`canvas_pixels`, premultiplied, then `canvas_changed`). Each
   is an in-place change as above: the frames after draw again only the boxes
   showing the canvas and upload only the rect it touched, and a canvas

@@ -1,6 +1,7 @@
 package skald
 
 import "core:math"
+import css "css"
 import raster "raster"
 
 // Canvases: images the app draws into. A canvas is a w × h image of pixels
@@ -121,6 +122,73 @@ canvas_image :: proc(c: Canvas, src: string, dest: Rect, opacity: f32 = 1) -> st
 	raster.draw_image(&t, img, raster.Rect(dest), raster.Rect(dest), {}, opacity)
 	canvas_touched(c, raster.Rect(dest))
 	return ""
+}
+
+// Draws one line of `text` in `color`, its font `size` canvas px, with every
+// script and emoji a text node shows (UTF-8; a line break shows nothing).
+// `align` is the point of the text's box (canvas_text_size) that goes to `at`:
+// {0, 0} its top left corner, {0.5, 0.5} its middle, {1, 0.5} the middle of
+// its right edge, as a label left of an axis wants. `family` is a CSS
+// font-family list; "" is the window's.
+//
+// A canvas is pixels: for sharp text on a dense screen make it as much larger
+// (`media_matches` tells its resolution) and let CSS size it. Text to
+// select, or for assistive technology, is a text node beside or over it.
+canvas_text :: proc(c: Canvas, text: string, at: [2]f32, color: Color, size: f32 = 14, align := [2]f32{}, weight: u16 = 400, italic := false, family := "") {
+	t, ok := canvas_target(c)
+	if !ok || text == "" || !(size > 0) do return
+	s := canvas_style(c.ui, size, weight, italic, family)
+	box, ascent := canvas_text_box(c.ui, &s, text)
+	x, y := at.x - align.x * box.x, at.y - align.y * box.y
+	face := style_face(c.ui, &s)
+	draw := make([dynamic]Draw_Cmd, context.temp_allocator)
+	paint_line(c.ui, face, size, text, x, y + ascent, color, 1, &draw, style_run(c.ui, face, &s))
+	for cmd in draw {
+		r: raster.Rect
+		#partial switch d in cmd {
+		case Draw_Glyph:
+			raster.blend_mask(&t, int(d.x), int(d.y), int(d.w), int(d.h), d.alpha, d.color, d.opacity, d.blurred, d.device)
+			r = {f32(d.x), f32(d.y), f32(d.w), f32(d.h)}
+		case Draw_Image: // a color emoji
+			r = raster.Rect(d.dest)
+			raster.draw_image(&t, d.image, r, raster.Rect(d.mask), d.radii, d.opacity)
+		case:
+			continue
+		}
+		canvas_touched(c, r)
+	}
+}
+
+// The size of the box `canvas_text` puts `text` in: its width, and the font's
+// ascent and descent together.
+canvas_text_size :: proc(ui: ^UI, text: string, size: f32 = 14, weight: u16 = 400, italic := false, family := "") -> [2]f32 {
+	s := canvas_style(ui, size, weight, italic, family)
+	box, _ := canvas_text_box(ui, &s, text)
+	return box
+}
+
+@(private = "file")
+canvas_style :: proc(ui: ^UI, size: f32, weight: u16, italic: bool, family: string) -> Style {
+	s := initial_style(.Text)
+	s.font = ui.nodes[ui.root].style.font
+	s.font_size, s.font_weight = size, weight
+	if italic do s.font_style, s.oblique_angle = .Italic, DEFAULT_OBLIQUE
+	if family != "" {
+		value := make([dynamic]Prop_Value, context.temp_allocator)
+		errors := make([dynamic]css.Error, context.temp_allocator)
+		toks := css.tokenize(family, &errors, context.temp_allocator)
+		if parse_font_family(ui, toks[:], &value) == "" do if id, ok := value[0].value.(Keyword); ok do s.font = Font_Id(id)
+	}
+	return s
+}
+
+@(private = "file")
+canvas_text_box :: proc(ui: ^UI, s: ^Style, text: string) -> (box: [2]f32, ascent: f32) {
+	index := style_face(ui, s)
+	face := ui.fonts.faces[index]
+	k := face.em_scale * s.font_size
+	ascent = math.round(face.ascent * k)
+	return {line_width(ui, face, k, text, style_run(ui, index, s).opts), ascent + math.round(-face.descent * k)}, ascent
 }
 
 // The canvas's pixels to write directly: w × h, row-major from the top

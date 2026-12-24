@@ -1,6 +1,7 @@
 package skald_tests
 
 import "core:strings"
+import "core:math"
 import "core:testing"
 import sk "../skald"
 import raster "../skald/raster"
@@ -310,4 +311,40 @@ image_scaled_down_keeps_its_last_row_and_column :: proc(t: ^testing.T) {
 	testing.expectf(t, last_row == {255, 0, 0, 255}, "the last row's cell is %v", last_row)
 	first := slot.pixels[0]
 	testing.expectf(t, first == {255, 255, 255, 255}, "the first cell is %v", first)
+}
+
+// Text drawn in a canvas is what a text node at the same place shows.
+@(test)
+canvas_text_is_text :: proc(t: ^testing.T) {
+	ui := new_ui("col { width: 200px; height: 60px; background: white; } text { position: absolute; left: 10px; top: 20px; font: italic 600 18px Inter; line-height: normal; color: rgb(10, 20, 200); }", {200, 60})
+	defer sk.destroy(ui)
+	BLUE_INK :: sk.Color{10, 20, 200, 255}
+	col := sk.mount(ui, sk.col(children = {sk.text("Wave Ağ 12%")}))
+	node, _ := sk.first_child(ui, col)
+	sk.update(ui)
+	want := sk.render(ui, context.temp_allocator)
+	r := sk.rect(ui, node)
+
+	c, err := sk.add_canvas(ui, "c", 200, 60)
+	testing.expect_value(t, err, "")
+	sk.canvas_clear(c, {255, 255, 255, 255})
+	box := sk.canvas_text_size(ui, "Wave Ağ 12%", 18, 600, true, "Nope, Inter")
+	testing.expect(t, abs(box.x - r.w) < 1 && box.x > 80, "as wide as the node")
+	top := r.y + math.floor((r.h - box.y) / 2) // its half-leading
+	same :: proc(c: sk.Canvas, want: raster.Canvas) -> bool {
+		pixels, _, _ := sk.canvas_pixels(c)
+		for p, k in pixels do if p != want.pixels[k] do return false
+		return true
+	}
+	sk.canvas_text(c, "Wave Ağ 12%", {10, top}, BLUE_INK, 18, weight = 600, italic = true)
+	testing.expect(t, same(c, want), "from its top left corner")
+	sk.canvas_clear(c, {255, 255, 255, 255})
+	sk.canvas_text(c, "Wave Ağ 12%", {10 + box.x, top + box.y / 2}, BLUE_INK, 18, {1, 0.5}, 600, true, "Inter")
+	testing.expect(t, same(c, want), "from the middle of its right edge")
+
+	// Nothing to draw, or nowhere: nothing happens.
+	sk.canvas_text(c, "", {}, BLUE_INK)
+	sk.canvas_text(c, "far", {-5000, 9000}, BLUE_INK)
+	sk.canvas_text(sk.Canvas{}, "none", {}, BLUE_INK)
+	testing.expect(t, same(c, want))
 }
