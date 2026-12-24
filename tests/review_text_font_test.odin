@@ -338,3 +338,23 @@ review_text_brotli_gives_its_codes_back :: proc(t: ^testing.T) {
 	for v, k in out do testing.expect_value(t, int(v), k)
 	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory for a stream of %d", used, len(w.out))
 }
+
+// Names longer than any family's are not read: a 'name' table of a few
+// hundred KB whose records all give its 60 KB of text copied it for each.
+@(test)
+review_text_name_table_of_repeated_long_names :: proc(t: ^testing.T) {
+	RECORDS, TEXT :: 200, 60_000
+	name := synthetic_buf(6 + 12 * (RECORDS + 1) + TEXT)
+	put(&name, 0, RECORDS + 1, 6 + 12 * (RECORDS + 1))
+	for _ in 0 ..< RECORDS do put(&name, 3, 1, 0x409, 1, TEXT, 0)
+	put(&name, 3, 1, 0x409, 1, 6, 0) // then its family
+	letters := [3]int{'F', 'n', 't'}
+	for k in 0 ..< TEXT / 2 do put(&name, letters[k % 3])
+	font := synthetic_glyf_font_with(0x41, {"name"}, {name[:]})
+	ui := new_ui()
+	defer sk.destroy(ui)
+	before := runtime.global_default_temp_allocator_data.arena.total_used
+	testing.expect(t, sk.add_font(ui, "Fnt", font))
+	used := runtime.global_default_temp_allocator_data.arena.total_used - before
+	testing.expectf(t, used < 1 << 20, "%d bytes of temp memory", used)
+}

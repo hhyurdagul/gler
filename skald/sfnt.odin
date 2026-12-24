@@ -1,5 +1,6 @@
 package skald
 
+import "base:runtime"
 import "core:fmt"
 import "core:strings"
 import "core:unicode/utf8"
@@ -281,15 +282,24 @@ sfnt_parse :: proc(data: []byte, index := 0) -> (s: Sfnt, err: string) {
 	return s, ""
 }
 
+// The records of a 'name' table looked at, and the longest name read, in
+// bytes (real fonts have some hundreds, of a few dozen bytes): the records of
+// a small damaged table can each name all of its text.
+@(private)
+SFNT_MAX_NAMES :: 4096
+@(private)
+SFNT_MAX_NAME_BYTES :: 512
+
 // The next record of 'name' table `name` with name id `id`, from record `at`
 // on (advanced past it), as UTF-8 (temp-allocated): Unicode and Windows
 // records are UTF-16, Macintosh Roman ones are read for their ASCII letters;
-// other encodings are skipped. `ok` is false when there are no more.
+// other encodings and longer names (SFNT_MAX_NAME_BYTES) are skipped. `ok` is
+// false when there are no more.
 @(private)
 sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bool) {
 	count := sfnt_u16(name, 2) or_return
 	storage := sfnt_u16(name, 4) or_return
-	for ; at^ < count; at^ += 1 {
+	for ; at^ < min(count, SFNT_MAX_NAMES); at^ += 1 {
 		rec := sfnt_slice(name, 6 + 12 * at^, 12) or_return
 		platform, _ := sfnt_u16(rec, 0)
 		encoding, _ := sfnt_u16(rec, 2)
@@ -297,7 +307,7 @@ sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bo
 		size, _ := sfnt_u16(rec, 8)
 		offset, _ := sfnt_u16(rec, 10)
 		raw, in_table := sfnt_slice(name, storage + offset, size)
-		if name_id != id || !in_table do continue
+		if name_id != id || !in_table || size > SFNT_MAX_NAME_BYTES do continue
 		b := strings.builder_make(0, len(raw), context.temp_allocator)
 		switch {
 		case platform == 0, platform == 3 && (encoding == 0 || encoding == 1 || encoding == 10):
@@ -328,6 +338,7 @@ sfnt_name_next :: proc(name: []byte, id: int, at: ^int) -> (text: string, ok: bo
 // which names a style beyond regular, italic, bold and bold italic too).
 @(private)
 sfnt_names_family :: proc(name: []byte, family: string) -> bool {
+	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
 	for id in ([2]int{16, 1}) {
 		at := 0
 		for text in sfnt_name_next(name, id, &at) do if strings.equal_fold(text, family) do return true
