@@ -230,7 +230,7 @@ shape_features :: proc(ui: ^UI, opts: Shape_Opts) -> []Feature {
 @(private)
 SHAPE_CACHE_MAX :: 4096
 @(private)
-SHAPE_CACHE_BYTES :: 32 << 20
+SHAPE_CACHE_BYTES :: 4 << 20
 // The last entries out of use that bytes alone do not free: a few texts of
 // megabytes, taken up in turns, are not shaped anew at every turn.
 @(private)
@@ -339,7 +339,7 @@ shape_cache_trim :: proc(ui: ^UI) {
 		used: u64,
 		key:  Shape_Key,
 	}
-	if len(f.shaped) > f.shape_limit || f.shape_bytes > SHAPE_CACHE_BYTES {
+	if len(f.shaped) > f.shape_limit || f.shape_bytes > max(f.shape_mark, SHAPE_CACHE_BYTES) {
 		old := make([dynamic]Stale, 0, len(f.shaped), context.temp_allocator)
 		stale := 0 // bytes: a long text in use takes no room from the rest
 		for key, &s in f.shaped do if cache_stale(ui, s.used) {
@@ -354,6 +354,8 @@ shape_cache_trim :: proc(ui: ^UI) {
 			stale -= shaped_cost(&s)
 			shaped_free(ui, key, s)
 		}
+		// (Not looked through again at every update while a long text is in use.)
+		f.shape_mark = f.shape_bytes + SHAPE_CACHE_BYTES / 2
 	}
 	if f.break_bytes > f.break_limit {
 		Stale_Breaks :: struct {
