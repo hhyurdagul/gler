@@ -665,3 +665,16 @@ review_render_image_in_uneven_corners :: proc(t: ^testing.T) {
 		if _, ok := gpu_matches_cpu(t, ui, css, 4); !ok do return
 	}
 }
+
+// The pieces of a border image, and a gradient's tiles in them, meet on whole
+// pixels: with widths like 6.5px (or a scaled window) the page showed through
+// as a grid of light lines.
+@(test)
+review_render_border_image_has_no_seams :: proc(t: ^testing.T) {
+	for v in ([]string{"30% fill / 6.5px", "30% fill / 13% / 2.3px", "30% fill / 6px / 0 round", "30% fill / 6px / 0 repeat", "30% fill / 6.5px / 3.2px round repeat"}) {
+		c := render_of(t, fmt.tprintf("border: 4px solid; border-image: linear-gradient(red, red) %s", v))
+		seams := 0
+		for y in 27 ..< 73 do for x in 32 ..< 108 do if raster.pixel(&c, x, y) != {255, 0, 0, 255} do seams += 1
+		testing.expectf(t, seams == 0, "border-image %s: %d px not covered", v, seams)
+	}
+}
