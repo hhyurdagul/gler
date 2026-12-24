@@ -501,7 +501,7 @@ Line_Mask :: struct {
 @(private)
 line_masks_mark :: proc(ui: ^UI) {
 	f := &ui.fonts
-	for _, &s in f.shaped do for &m in s.masks {
+	for _, s in f.shaped do if s.masks != nil do for &m in s.masks {
 		if m.glyphs == nil || m.key.epoch != f.atlas_epoch do continue
 		size := glyph_size_key(m.key.size)
 		for lm, k in m.glyphs {
@@ -533,6 +533,10 @@ paint_line :: proc(ui: ^UI, face_index: int, size: f32, line: string, x, baselin
 	through &&= glyph_blur_step(blur) == 0
 	if f == nil && len(sh.glyphs) > 0 && !through {
 		key := Line_Masks_Key{x = x, size = size, blur = glyph_blur_step(blur), slant = run.slant, shadow = shadow, epoch = ui.fonts.atlas_epoch}
+		if sh.masks == nil {
+			sh.masks = new([2]Line_Masks, ui.allocator)
+			ui.fonts.shape_bytes += size_of(sh.masks^)
+		}
 		for &m in sh.masks do if m.glyphs != nil && m.key == key {
 			memo, reuse = &m, true
 			break

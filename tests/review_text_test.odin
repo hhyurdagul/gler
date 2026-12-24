@@ -386,7 +386,8 @@ review_text_typing_in_a_long_input_keeps_memory_bounded :: proc(t: ^testing.T) {
 	for key, &s in ui.fonts.shaped {
 		total += len(key.text) + 1 + len(s.edges) * size_of(f32) + len(s.glyphs) * size_of(s.glyphs[0]) + len(s.rtl)
 		if raw_data(s.carets) != raw_data(s.edges) do total += len(s.carets) * size_of(f32)
-		for m in s.masks do total += len(m.glyphs) * size_of(m.glyphs[0])
+		if s.masks != nil do total += size_of(s.masks^)
+		if s.masks != nil do for m in s.masks do total += len(m.glyphs) * size_of(m.glyphs[0])
 	}
 	testing.expect_value(t, ui.fonts.shape_bytes, total)
 }
