@@ -3,6 +3,8 @@ package skald_tests
 import "core:fmt"
 import "core:mem"
 import "core:mem/virtual"
+import "core:slice"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import sk "../skald"
@@ -289,4 +291,26 @@ review_of_type_costs_what_nth_child_does :: proc(t: ^testing.T) {
 		took := fastest_style(selector)
 		testing.expectf(t, took < 3 * plain, "%s took %v, :nth-child() %v", selector, took, plain)
 	}
+}
+
+// Two runs of the same steps raise the same events in the same order.
+@(test)
+review_transition_ends_come_in_a_fixed_order :: proc(t: ^testing.T) {
+	run :: proc() -> []string {
+		ui := new_ui(".r { width: 10px; transition: width 100ms } .on { width: 20px }")
+		defer sk.destroy(ui)
+		list := sk.mount(ui, sk.col(id = "l"))
+		for k in 0 ..< 40 do sk.add(ui, list, sk.col(id = fmt.tprintf("r%d", k), class = "r"))
+		sk.update(ui)
+		for r in sk.children(ui, list) do sk.set_class(ui, r, "on", true)
+		sk.update(ui)
+		sk.step_clock(ui, 200)
+		sk.update(ui)
+		out := make([dynamic]string, context.temp_allocator)
+		for ev in ui.events do if ev.kind == .Transition_End do append(&out, strings.clone(sk.node_id(ui, ev.node), context.temp_allocator))
+		return out[:]
+	}
+	first := run()
+	testing.expect_value(t, len(first), 40)
+	for _ in 0 ..< 4 do testing.expect(t, slice.equal(run(), first), "another order")
 }

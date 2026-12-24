@@ -1117,20 +1117,24 @@ transition_tick :: proc(ui: ^UI) {
 		moves: bool,
 	}
 	nodes := make(map[u32]Ticking, context.temp_allocator)
+	order := make([dynamic]u32, context.temp_allocator) // as met: a map's order changes from run to run, and events follow it
 	for &r in ui.transitions {
-		_, t, _, _ := map_entry(&nodes, r.node.index)
+		_, t, new, _ := map_entry(&nodes, r.node.index)
+		if new do append(&order, r.node.index)
 		prop_incl(&t.props, r.prop)
 		t.moves ||= r.start <= now
 	}
 	for &a in ui.animations {
-		_, t, _, _ := map_entry(&nodes, a.node.index)
+		_, t, new, _ := map_entry(&nodes, a.node.index)
+		if new do append(&order, a.node.index)
 		if kf := find_keyframes(ui, a.name); kf != nil do for w in 0 ..< len(t.props.bits) do t.props.bits[w] |= kf.props.bits[w]
 		t.moves ||= !a.settled && animation_wait_ms(ui, &a, now) == 0
 	}
 	// Every restyle is marked before any node takes the short way: one
 	// inside a marked subtree is left to the restyle.
 	fast := make([dynamic]u32, context.temp_allocator)
-	for i, t in nodes {
+	for i in order {
+		t := nodes[i]
 		if !t.moves do continue
 		if tick_restyles(ui, i, t.props, TICK_REACH) {
 			mark_restyle(ui, i)
