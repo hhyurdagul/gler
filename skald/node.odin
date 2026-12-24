@@ -1095,6 +1095,7 @@ set_node_id :: proc(ui: ^UI, i: u32, id: string) {
 // subtree is built, so a control can name a label built after it.
 @(private)
 build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller_location) -> u32 {
+	mounting := len(ui.mounting) // more than 0 in a widget's on_mount
 	i := build(ui, parent, desc, before)
 	for r in ui.label_refs {
 		l, ok := ui.ids[r.id]
@@ -1103,7 +1104,7 @@ build_desc :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32, loc := #caller
 		else do ui.nodes[r.node].labelled_by = handle(ui, l)
 	}
 	clear(&ui.label_refs)
-	if len(ui.mounting) > 0 do widgets_mounted(ui, loc)
+	if len(ui.mounting) > mounting do widgets_mounted(ui, mounting, loc)
 	return i
 }
 

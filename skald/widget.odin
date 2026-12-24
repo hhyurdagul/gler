@@ -124,16 +124,19 @@ widget_attach :: proc(ui: ^UI, i: u32, d: ^Widget_Desc) {
 	}
 }
 
-// Tells the widgets a mount built that they are there.
+// Tells the widgets a mount built (`ui.mounting` from `from` on) that they
+// are there. One may mount others, which that mount tells: it leaves the list
+// as it found it.
 @(private)
-widgets_mounted :: proc(ui: ^UI, loc := #caller_location) {
-	for len(ui.mounting) > 0 { // one may mount others, whose own come in between
-		node := ui.mounting[0]
-		ordered_remove(&ui.mounting, 0)
+widgets_mounted :: proc(ui: ^UI, from: int, loc := #caller_location) {
+	for k := from; k < len(ui.mounting); k += 1 {
+		node := ui.mounting[k]
+		if !valid(ui, node) do continue // one told before it removed it
 		w := node_ext(ui, node.index).widget
 		w.on_mount(ui, node, w.state)
 		assert(valid(ui, node), "skald: a widget's on_mount removed it", loc)
 	}
+	resize(&ui.mounting, from)
 }
 
 // Frees a widget whose node goes: at once, or once its handler returned.
