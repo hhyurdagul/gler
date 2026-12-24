@@ -160,6 +160,16 @@ pools_init :: proc(ui: ^UI) {
 	pool_init(&p.radii, [4]Length_Pair{}, ui.allocator)
 	pool_init(&p.positions, [2]Bg_Offset{{50, {}}, {50, {}}}, ui.allocator)
 	calc_init(ui)
+	// What grows by `append` later names its allocator now: an app may call
+	// `update` with another one in its context.
+	for x in ([]^List_Index{&p.lists.bg, &p.lists.anim, &p.lists.grid, &p.lists.clip, &p.lists.cursor, &p.lists.contents, &p.lists.counters, &p.lists.quotes, &p.lists.features, &p.lists.variations, &ui.container_queries.name_index}) {
+		x.free = make([dynamic]u32, ui.allocator)
+	}
+	ui.grid_name_free = make([dynamic]u16, ui.allocator)
+	ui.generated.contents = make([dynamic][]Content_Item, ui.allocator)
+	ui.generated.counters = make([dynamic][]Counter_Entry, ui.allocator)
+	ui.generated.quotes = make([dynamic][]string, ui.allocator)
+	ui.container_queries.names = make([dynamic][]string, ui.allocator)
 }
 
 @(private)
