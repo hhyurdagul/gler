@@ -876,3 +876,20 @@ nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
 	sk.remove(ui, kids[0])
 	sk.update(ui)
 }
+
+// A box taken out of a button no longer counts for how far the scroller
+// around it scrolls.
+@(test)
+scroll_extent_without_a_buttons_child :: proc(t: ^testing.T) {
+	ui := new_ui("#s { width: 100px; height: 50px; overflow: auto }", {300, 300})
+	defer sk.destroy(ui)
+	b: sk.Node
+	sk.mount(ui, sk.col(id = "s", children = {sk.button("Go", Msg.Inc, ref = &b)}))
+	child := sk.add(ui, b, sk.text("a text far wider than the box around it", class = "wide"))
+	sk.add_stylesheet(ui, "wide", ".wide { white-space: pre }")
+	sk.scroll_to(ui, sk.find(ui, "s"), {1e6, 0})
+	testing.expect(t, sk.scroll_offset(ui, sk.find(ui, "s")).x > 0)
+	sk.remove(ui, child)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).x, 0)
+}

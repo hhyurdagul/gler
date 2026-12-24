@@ -240,11 +240,12 @@ extent_text :: proc(ui: ^UI, i, s: u32, o: ^Scroll_Extent) {
 	set_bit(ui, i, .Text_Over, s == i || bottom > r.y + r.h || far > r.x + r.w || near < r.x)
 }
 
-// `e`, the scrollable overflow of clipping box `i` (padding box `pb`), grown
+// `e`, the scrollable overflow of clipping box `i`, grown
 // to hold the margin boxes of the children in its flow, all together, and its
 // padding around them (unless box and children have no area).
 @(private)
-flow_extent :: proc(ui: ^UI, i: u32, pb: Rect, e: Scroll_Extent) -> Scroll_Extent {
+flow_extent :: proc(ui: ^UI, i: u32, e: Scroll_Extent) -> Scroll_Extent {
+	pb := padding_of(ui, i, ui.nodes[i].box)
 	near, far := [2]f32{max(f32), max(f32)}, [2]f32{min(f32), min(f32)}
 	pad := ui.nodes[i].edges[PADDING]
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
@@ -279,18 +280,19 @@ scroll_walk :: proc(ui: ^UI, i: u32, shift: [2]f32, extents: []Scroll_Extent, ab
 	r.y -= shift.y
 	ui.nodes[i].rect = r
 	ui.nodes[i].scrolled = shift
-	scroll_limit(ui, i, extents[i], shown)
+	if shown && clips(ui, i) do ui.extents[i] = flow_extent(ui, i, extents[i])
+	scroll_limit(ui, i, shown)
 	if c := ui.nodes[i].first_child; c != 0 {
 		flow := content_shift(ui, i)
 		for ; c != 0; c = ui.nodes[c].next_sibling do scroll_walk(ui, c, child_shift(ui, i, c, flow), extents, shown)
 	}
 }
 
-// How far node `i`, whose descendants overflow to `e`, scrolls: clamps its
-// offset to it. Nothing scrolls that does not clip or show, but a hidden
+// How far node `i` scrolls, by what its content reaches (`extents`): clamps
+// its offset to it. Nothing scrolls that does not clip or show, but a hidden
 // list keeps its place in its rows.
 @(private)
-scroll_limit :: proc(ui: ^UI, i: u32, e: Scroll_Extent, shown: bool) {
+scroll_limit :: proc(ui: ^UI, i: u32, shown: bool) {
 	if !clips(ui, i) || (!shown && ui.nodes[i].kind != .List) {
 		ui.nodes[i].scroll = {}
 		ui.nodes[i].scroll_max = {}
@@ -299,8 +301,7 @@ scroll_limit :: proc(ui: ^UI, i: u32, e: Scroll_Extent, shown: bool) {
 	pb := padding_of(ui, i, ui.nodes[i].box)
 	pad := ui.nodes[i].edges[PADDING]
 	sign := scroll_sign(ui, i)
-	extent := flow_extent(ui, i, pb, e) if shown else {near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
-	ui.extents[i] = extent
+	extent := ui.extents[i] if shown else {near = {pb.x + pb.w, pb.y + pb.h}, far = {pb.x, pb.y}}
 	near, far := extent.near, extent.far
 	if ui.nodes[i].kind == .List {
 		list_seek(ui, i)
@@ -336,10 +337,19 @@ scroll_limit :: proc(ui: ^UI, i: u32, e: Scroll_Extent, shown: bool) {
 @(private)
 scroll_noted :: proc(ui: ^UI) -> bool {
 	if len(ui.rescrolled) > RESCROLL_MAX do return false
-	again := make([dynamic]u32, context.temp_allocator) // clipping boxes to measure again
-	add :: proc(again: ^[dynamic]u32, i: u32) {
-		for a in again do if a == i do return
-		append(again, i)
+	// The clipping boxes to measure again: how far they scroll, and, but for
+	// one only resized itself, what their content reaches.
+	Again :: struct {
+		node:    u32,
+		content: bool,
+	}
+	again := make([dynamic]Again, context.temp_allocator)
+	add :: proc(again: ^[dynamic]Again, i: u32, content := true) {
+		for &a in again do if a.node == i {
+			a.content ||= content
+			return
+		}
+		append(again, Again{i, content})
 	}
 	for m in ui.lay_moved {
 		i := m.node
@@ -348,14 +358,14 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 		r.y -= ui.nodes[i].scrolled.y
 		ui.nodes[i].rect = r
 		if i == ui.root && ui.has_sticky do return false // the window's own sticky boxes
-		if clips(ui, i) do add(&again, i)
+		if clips(ui, i) do add(&again, i, !extent_stands(ui, i, m.was))
 		if o := scroll_owner(ui, i); o != 0 && !extent_keeps(ui, o, i, m.was) do add(&again, o)
 	}
 	for i in ui.lay_marked {
 		f := lay_flags(ui, i)
 		if .Alive not_in ui.nodes[i].flags || f == {} do continue
 		own := f & {.Self, .Style, .Width} != {}
-		if clips(ui, i) && (own || ui.nodes[i].kind == .List) do add(&again, i)
+		if clips(ui, i) && (own || ui.nodes[i].kind == .List) do add(&again, i, f & {.Self, .Style} != {} || !is_container(ui.nodes[i].kind) || ui.nodes[i].kind == .List || has_pct_edges(ui.nodes[i].style))
 		if !own do continue
 		if o := scroll_owner(ui, i); o != 0 {
 			restructured := .Style in f || (.Self in f && is_container(ui.nodes[i].kind)) || has_pct_edges(ui.nodes[i].style)
@@ -365,13 +375,17 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 	for li, &st in ui.lists do if st.goto_row != 0 do add(&again, li)
 	for c in ui.rescrolled do if live(ui, c) != 0 do add(&again, c.index)
 	if len(again) > 32 do return false
-	for i in again {
+	for a in again {
+		i := a.node
 		shown := true
-		for a := i; a != 0; a = ui.nodes[a].parent do shown &&= ui.nodes[a].style.display != .None
-		scroll_limit(ui, i, scroll_extent(ui, i) if shown && clips(ui, i) else {}, shown)
+		for p := i; p != 0; p = ui.nodes[p].parent do shown &&= ui.nodes[p].style.display != .None
+		if shown && clips(ui, i) && (a.content || i not_in ui.extents) {
+			ui.extents[i] = flow_extent(ui, i, scroll_extent(ui, i))
+		}
+		scroll_limit(ui, i, shown)
 	}
 	// Then the shifts: of what these boxes hold, and of what moved.
-	for i in again do shift_children(ui, i, ui.has_sticky)
+	for a in again do shift_children(ui, a.node, ui.has_sticky)
 	for m in ui.lay_moved {
 		shift_noted(ui, m.node)
 		if ui.has_sticky do for c := ui.nodes[m.node].first_child; c != 0; c = ui.nodes[c].next_sibling do if is_sticky(ui, c) do shift_noted(ui, c)
@@ -380,6 +394,24 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 		if .Alive not_in ui.nodes[i].flags || lay_flags(ui, i) & {.Self, .Style, .Ink} == {} do continue
 		shift_noted(ui, i)
 		shift_children(ui, i, ui.has_sticky)
+	}
+	return true
+}
+
+// Whether what the content of clipping box `i` reaches stays as noted though
+// the box itself left `was`: it passes the corners an empty box's starts from
+// (extent_start), and no box in the flow is off its place by a percentage of
+// this one.
+@(private = "file")
+extent_stands :: proc(ui: ^UI, i: u32, was: Rect) -> bool {
+	e, known := ui.extents[i]
+	if !known || !is_container(ui.nodes[i].kind) do return false
+	for r in ([2]Rect{was, ui.nodes[i].box}) {
+		pb := padding_of(ui, i, r)
+		if pb.w <= 0 || pb.h <= 0 || e.near.x >= pb.x + pb.w || e.near.y >= pb.y + pb.h || e.far.x <= pb.x || e.far.y <= pb.y do return false
+	}
+	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if .Layer in ui.nodes[c].flags && ui.nodes[c].style.position == .Relative do return false
 	}
 	return true
 }

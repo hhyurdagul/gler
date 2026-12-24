@@ -275,6 +275,7 @@ layout_check :: proc(ui: ^UI) {
 		line_count:                                         u32,
 		flex_line:                                          u32,
 		bits:                                               Node_Bits, // Clamped, Out_Below, Height_Definite
+		extent:                                             Scroll_Extent,
 	}
 	snap :: proc(ui: ^UI, k: int) -> Kept {
 		n := &ui.nodes[k]
@@ -282,7 +283,7 @@ layout_check :: proc(ui: ^UI) {
 		return {
 			n.rect, n.box, n.ink, n.fit, n.loose_fit, n.content_fit, n.text_size, n.scroll, n.scroll_max, n.scrolled,
 			n.edges[PADDING], n.edges[MARGIN], n.grid_area, x.grid_tracks, x.grid_repeats, x.grid_before, n.text_faces,
-			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite},
+			n.wrap_width, n.line_count, n.flex_line, n.bits & {.Clamped, .Out_Below, .Height_Definite}, ui.extents[u32(k)] if clips(ui, u32(k)) && !hidden(ui, u32(k)) else {},
 		}
 	}
 	runtime.DEFAULT_TEMP_ALLOCATOR_TEMP_GUARD()
@@ -332,6 +333,7 @@ layout_check :: proc(ui: ^UI) {
 		case 1:
 			check(&field, &was, &now, "box", a.box, b.box)
 			check(&field, &was, &now, "rect", a.rect, b.rect)
+			check(&field, &was, &now, "extent", a.extent, b.extent)
 			check(&field, &was, &now, "scroll", a.scroll, b.scroll)
 			check(&field, &was, &now, "scroll_max", a.scroll_max, b.scroll_max)
 			check(&field, &was, &now, "scrolled", a.scrolled, b.scrolled)

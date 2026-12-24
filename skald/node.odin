@@ -1402,9 +1402,10 @@ prepend_child :: proc(ui: ^UI, parent, child: u32) {
 detach :: proc(ui: ^UI, i: u32) {
 	// What scrolls no longer reaches to it, nor to boxes in it that are
 	// placed against one above it.
-	if .Out_Below in ui.nodes[i].bits || out_of_flow(ui.nodes[i].style) do ui.scroll_whole = true
-	ui.tree_gen += 1
+	// (Nor does one whose parent is no container: a mark on that says text.)
 	p := ui.nodes[i].parent
+	if .Out_Below in ui.nodes[i].bits || out_of_flow(ui.nodes[i].style) || (!is_container(ui.nodes[p].kind) && !is_span(ui.nodes[i].kind)) do ui.scroll_whole = true
+	ui.tree_gen += 1
 	prev := ui.nodes[i].prev_sibling
 	next := ui.nodes[i].next_sibling
 	if prev != 0 {
