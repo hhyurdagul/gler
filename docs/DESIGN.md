@@ -260,7 +260,9 @@ Each stage runs only when it is dirty (`UI.dirty`):
   whose shift changed goes to where arrange left it (`box`) less its new
   shift (its ink is kept in the space of `box`: `shown_ink`), and a
   box whose shift stays (a positioned box whose clip chain leaves the
-  container) is skipped with its subtree. The container's own box, its ink
+  container) is skipped with its subtree, unless it holds boxes that follow
+  one outside it (`Out_Below`: positioned, sticky), which can move though it
+  stays. The container's own box, its ink
   (it clips its content) and everything outside stay. Nested containers,
   positioned and fixed boxes and list rows get their shifts from the same
   `child_shift` as the whole pass, and sticky boxes theirs less their
@@ -1600,7 +1602,8 @@ these shortcuts:
   child only when the child is marked, its box moved or resized, its
   percentage paddings or margins follow its parent, or a box above it
   moved while boxes placed out of the flow (against a containing block,
-  an anchor or the window) are below it (`Out_Below`, set by measure).
+  an anchor or the window), or sticky ones, are below it (`Out_Below`, set
+  by measure).
 - A container marked only for something below it measures its marked
   children alone (`measure_marked`): while they ask for the same sizes, its
   own stand and its children keep their places, so neither it nor its
@@ -1620,8 +1623,9 @@ it. Layout notes the nodes marked and the boxes it moved, and the passes
 after arrange follow those notes instead of the tree. The scroll pass
 (`scroll_noted`) measures how far a clipping box scrolls again only when the
 box itself changed, or when a box of its content that moved was, or now
-is, at the edge of what the content reaches (`extent_keeps`); then the noted
-boxes, and what a clipping box whose offset changed holds, are shifted. Ink
+is, at the edge of what the content reaches (`extent_keeps`; one only
+resized keeps what it noted: `extent_stands`); then the noted boxes, and what
+a clipping box whose offset changed holds, are shifted. Ink
 (`ink_noted`) is computed for them and, while theirs changes, for what they
 are in. Past 2,048 notes, or when a change reaches what clips or holds what
 (`position`, `overflow`, `display`, a transform that comes or goes), both
