@@ -7,6 +7,7 @@ import "core:strings"
 import "core:testing"
 import "core:thread"
 import "core:time"
+import "core:unicode/utf8"
 import sk "../skald"
 
 @(private = "file")
@@ -166,6 +167,37 @@ review_system_clear_children_with_a_tooltip_shown :: proc(t: ^testing.T) {
 	sk.mount(ui, sk.text("last"))
 	sk.clear_children(ui, sk.root(ui))
 	testing.expect_value(t, sk.child_count(ui, sk.root(ui)), 0)
+}
+
+// The app takes a span out of the paragraph being edited, or hides one: the
+// caret and the selection stay in the text there is.
+@(test)
+review_system_caret_stays_in_a_paragraph_that_loses_spans :: proc(t: ^testing.T) {
+	for how in 0 ..< 4 {
+		for key in ([]sk.Key{.None, .Backspace, .Left, .Delete, .Up, .Home}) {
+			ui := new_ui(".gone { display: none }")
+			defer sk.destroy(ui)
+			first, last: sk.Node
+			p := sk.mount(ui, sk.para(editable = true, children = {sk.span("één ", ref = &first), sk.span("two three", ref = &last)}))
+			sk.focus(ui, p)
+			sk.set_selection(ui, p, 2, 15)
+			switch how {
+			case 0: sk.remove(ui, last)
+			case 1: sk.set_class(ui, last, "gone", true)
+			case 2: sk.move_node(ui, last, sk.mount(ui, sk.para()))
+			case 3: sk.set_text(ui, first, "日本") // 2 is inside its first character
+			}
+			if key != .None do sk.key_down(ui, key)
+			else do sk.update(ui)
+			text := sk.rich_text(ui, p)
+			caret, anchor := sk.selection(ui, p)
+			testing.expectf(t, caret <= len(text) && anchor <= len(text), "%d %v: %d-%d of %q", how, key, anchor, caret, text)
+			_ = sk.snapshot_text(ui, context.temp_allocator)
+			_ = sk.accessibility_tree(ui)
+			sk.text_input(ui, "x")
+			testing.expectf(t, utf8.valid_string(sk.rich_text(ui, p)), "%d %v: %q", how, key, sk.rich_text(ui, p))
+		}
+	}
 }
 
 // What the UI keeps lives on its own allocator, whatever `context.allocator`

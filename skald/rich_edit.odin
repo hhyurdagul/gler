@@ -707,6 +707,29 @@ preedit_span_drop :: proc(ui: ^UI) {
 	rich_apply(ui, p, segs[:])
 }
 
+// Keeps the caret and the selection of focused paragraph `i` in its text: the
+// app removed, hid or shortened a span of it.
+@(private)
+rich_caret_fixup :: proc(ui: ^UI, i: u32) {
+	if i == 0 || !is_rich(ui, i) do return
+	n := &ui.nodes[i]
+	caret, anchor := int(n.caret), int(n.anchor)
+	// Not inside a character of the text there is now either.
+	snap :: proc(text: string, start: int, at: ^int) {
+		if k := at^ - start; k > 0 && k < len(text) do at^ = start + rune_start(text, k)
+	}
+	snap(n.text, 0, &caret)
+	snap(n.text, 0, &anchor)
+	length := len(n.text)
+	for c := n.first_child; c != 0; c = ui.nodes[c].next_sibling {
+		if !span_shown(ui, c) do continue
+		snap(ui.nodes[c].text, length, &caret)
+		snap(ui.nodes[c].text, length, &anchor)
+		length += len(ui.nodes[c].text)
+	}
+	n.caret, n.anchor = i32(min(caret, length)), i32(min(anchor, length))
+}
+
 // Where the IME composition shows in editable paragraph `i` (focused, with
 // a preedit): in the span typing at the caret goes into (or the one beside
 // it), at byte `at` of its text; the paragraph itself (its own text, "")

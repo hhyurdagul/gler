@@ -599,6 +599,7 @@ update_stages :: proc(ui: ^UI) {
 	} else {
 		restyled = false
 	}
+	rich_caret_fixup(ui, live(ui, ui.focused))
 	if ui.dirty & {.Style, .Nodes, .Layout, .Layout_Nodes} != {} do generate_content(ui)
 	if restyled {
 		perf_add(&ui.perf, .Style, t)
