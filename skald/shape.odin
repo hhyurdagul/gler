@@ -247,20 +247,16 @@ kbts_heap :: proc "c" (data: rawptr, op: ^kbts.allocator_op) {
 
 @(private)
 shaper_init :: proc(face: ^Font_Face) -> bool {
-	font, index, copied := shaper_font_data(face.data, face.start, face.index_in_file, face.heap^)
-	if copied do face.shaper_data = font
+	font, index, made := shaper_font_data(face.data, face.start, face.index_in_file, face.heap^)
 	face.shaper = kb_new(font, index, face.heap)
-	if face.shaper == nil do shaper_free(face)
+	if made do delete(font, face.heap^) // the shaper copied its tables
 	return face.shaper != nil
 }
 
-// Frees the face's shaper and the data it read.
 @(private)
 shaper_free :: proc(face: ^Font_Face) {
 	kb_free(face.shaper)
 	face.shaper = nil
-	delete(face.shaper_data, face.heap^)
-	face.shaper_data = nil
 }
 
 // The shaper of a face loaded lazily (bundled fonts): made at first shaping.

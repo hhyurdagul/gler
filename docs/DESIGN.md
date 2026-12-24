@@ -1651,7 +1651,11 @@ handed to it as a font of its own made of the tables it reads (layout,
 metrics, 'cmap'; `shaper_font_data`), else it shaped without 'cmap' or
 'hmtx' and each glyph came out the missing one, half an em wide.
 Collections whose directories all come first (Noto CJK's) are handed as
-they are. kb_text_shape takes time quadratic in the
+they are. A font is handed so too without what it cannot be trusted with:
+layout tables that do not hold together, a second table of one tag, every
+variation table (Skald moves advances itself, and the shaper checks
+neither their axes nor their indices), and with the one 'cmap' subtable
+Skald reads (for all of Unicode before the BMP's). kb_text_shape takes time quadratic in the
 length of a run (an insertion sort in its lookups), so a run over 1 KB, in
 either direction, is shaped in pieces cut after a space (`shape_split.odin`),
 or where none gives one (text without spaces: CJK, an identifier) before any

@@ -1,0 +1,201 @@
+package skald_tests
+
+import "core:mem"
+import "core:testing"
+import sk "../skald"
+import raster "../skald/raster"
+
+// Damaged and hostile fonts a review of the text code found trouble with, on
+// the builders of fallback_test.odin (a square for one character).
+
+@(private = "file")
+put :: proc(b: ^[dynamic]byte, values: ..int) {
+	for v in values do synthetic_put16(b, v)
+}
+
+@(private = "file")
+Record :: struct {
+	platform, encoding: int,
+	sub:                []byte,
+}
+
+@(private = "file")
+cmap_table_of :: proc(records: []Record) -> []byte {
+	b := synthetic_buf(128)
+	put(&b, 0, len(records))
+	at := 4 + 8 * len(records)
+	for r in records {
+		put(&b, r.platform, r.encoding)
+		synthetic_put32(&b, at)
+		at += len(r.sub)
+	}
+	for r in records do append(&b, ..r.sub)
+	return b[:]
+}
+
+// Format 12 mapping `cp` to glyph 1, claiming `groups` groups.
+@(private = "file")
+cmap12_claiming :: proc(cp, groups: int) -> []byte {
+	b := synthetic_buf(64)
+	put(&b, 12, 0)
+	synthetic_put32(&b, 28)
+	synthetic_put32(&b, 0)
+	synthetic_put32(&b, groups)
+	for v in ([3]int{cp, cp, 1}) do synthetic_put32(&b, v)
+	return b[:]
+}
+
+// Format 4 mapping `cp` to glyph 1.
+@(private = "file")
+cmap4_one :: proc(cp: int) -> []byte {
+	b := synthetic_buf(64)
+	put(&b, 4, 32, 0, 4, 4, 1, 0)
+	put(&b, cp, 0xFFFF, 0)
+	put(&b, cp, 0xFFFF)
+	put(&b, (1 - cp) & 0xFFFF, 1)
+	put(&b, 0, 0)
+	return b[:]
+}
+
+// The dark pixels of `text` drawn in `font` at 40px (0 when it is refused).
+@(private = "file")
+dark_pixels :: proc(font: []byte, text: string) -> (dark: int, loaded: bool) {
+	ui := new_ui(`#root { background: #ffffff } #t { font-family: Fnt; font-size: 40px; color: #000000 }`)
+	defer sk.destroy(ui)
+	loaded = sk.add_font(ui, "Fnt", font)
+	if !loaded do return
+	sk.add_stylesheet(ui, "again.css", `#t { font-family: Fnt }`)
+	sk.mount(ui, sk.col(id = "root", children = {sk.text(text, id = "t")}))
+	c := sk.render(ui)
+	defer raster.destroy_canvas(&c)
+	for p in c.pixels do if p.rgb == {0, 0, 0} do dark += 1
+	return
+}
+
+@(private = "file")
+SQUARE :: 20 * 28 // its pixels at 40px
+
+// A format 12 'cmap' whose group count overflows 32 bits when multiplied by a
+// group's three values: kb_text_shape's check wraps and its search read
+// gigabytes past the font. Such a font is refused, as is any whose
+// subtable does not fit its table.
+@(test)
+review_text_cmap_group_count_past_the_table :: proc(t: ^testing.T) {
+	for groups in ([?]int{0x55555556, 2, 0x7FFFFFFF, 0xFFFFFFFF}) {
+		cmap := cmap_table_of({{3, 10, cmap12_claiming(0x41, groups)}})
+		_, loaded := dark_pixels(synthetic_glyf_font_with(0x41, {"cmap"}, {cmap}), "A")
+		testing.expectf(t, !loaded, "%d groups: the font loads", groups)
+	}
+	dark, _ := dark_pixels(synthetic_glyf_font_with(0x41, {"cmap"}, {cmap_table_of({{3, 10, cmap12_claiming(0x41, 1)}})}), "A")
+	testing.expect_value(t, dark, SQUARE)
+}
+
+// The subtable for all of Unicode is read before the one for the BMP,
+// whichever comes last: a font with (0, 4) and (3, 1) draws its characters
+// past U+FFFF, by the shaper too.
+@(test)
+review_text_cmap_prefers_the_full_unicode_subtable :: proc(t: ^testing.T) {
+	cmap := cmap_table_of({{0, 4, cmap12_claiming(0x1F600, 1)}, {3, 1, cmap4_one(0x41)}})
+	dark, loaded := dark_pixels(synthetic_glyf_font_with(0x41, {"cmap"}, {cmap}), "\U0001F600")
+	testing.expect(t, loaded)
+	testing.expect_value(t, dark, SQUARE)
+}
+
+// 'fvar' of `axes` axes, 'wght' and nameless ones.
+@(private = "file")
+fvar_of :: proc(axes: int) -> []byte {
+	b := synthetic_buf(16 + 20 * axes)
+	put(&b, 1, 0, 16, 2, axes, 20, 0, 0)
+	for k in 0 ..< axes {
+		if k == 0 do append(&b, 'w', 'g', 'h', 't')
+		else do put(&b, 0x6161, 0x6100 + k)
+		for v in ([3]int{400, 400, 900}) do synthetic_put32(&b, v << 16)
+		put(&b, 0, 256)
+	}
+	return b[:]
+}
+
+// `font` with the directory record of tag `from` renamed `to`.
+@(private = "file")
+renamed :: proc(font: []byte, from, to: string) -> []byte {
+	for k in 0 ..< int(font[4]) << 8 | int(font[5]) {
+		rec := font[12 + 16 * k:][:16]
+		if string(rec[:4]) == from do copy(rec[:4], to)
+	}
+	return font
+}
+
+// The first record of a table counts, for the shaper too, which takes the
+// last: a second 'fvar' of 3000 axes made it write past its stack.
+@(test)
+review_text_second_fvar_is_not_the_shapers :: proc(t: ^testing.T) {
+	font := renamed(synthetic_glyf_font_with(0x41, {"fvar", "fvaz"}, {fvar_of(1), fvar_of(3000)}), "fvaz", "fvar")
+	dark, loaded := dark_pixels(font, "A")
+	testing.expect(t, loaded)
+	testing.expect_value(t, dark, SQUARE)
+}
+
+// An 'HVAR' whose data names a region it does not have (kb_text_shape reads
+// it for every glyph, checking no index): gigabytes past the font.
+@(test)
+review_text_hvar_index_outside_its_regions :: proc(t: ^testing.T) {
+	hvar := synthetic_buf(64)
+	put(&hvar, 1, 0)
+	synthetic_put32(&hvar, 20) // ItemVariationStore
+	for _ in 0 ..< 3 do synthetic_put32(&hvar, 0) // no mappings: glyph = inner index
+	put(&hvar, 1) // store format
+	synthetic_put32(&hvar, 12) // region list
+	put(&hvar, 1) // one data set
+	synthetic_put32(&hvar, 22)
+	put(&hvar, 0xFFFF, 0, 0, 0, 0) // 65535 axes, no region
+	put(&hvar, 2, 1, 1, 0xFFFF, 0, 0) // two items of one word: region 65535's
+	dark, loaded := dark_pixels(synthetic_glyf_font_with(0x41, {"fvar", "HVAR"}, {fvar_of(1), hvar[:]}), "A")
+	testing.expect(t, loaded)
+	testing.expect_value(t, dark, SQUARE)
+}
+
+// Apple's signature for TrueType outlines, 'true', is one the shaper does not
+// know: such a font (macOS's older ones) loads and draws.
+@(test)
+review_text_font_with_apples_signature :: proc(t: ^testing.T) {
+	font := synthetic_glyf_font(0x41)
+	copy(font[:4], "true")
+	dark, loaded := dark_pixels(font, "A")
+	testing.expect(t, loaded)
+	testing.expect_value(t, dark, SQUARE)
+}
+
+// The shaper keeps a bit per glyph for each lookup and subtable: a font of
+// 140 KB that names 65535 glyphs and one subtable 30,000 times over took
+// 245 MB. It shapes without that table.
+@(test)
+review_text_layout_table_of_repeated_subtables :: proc(t: ^testing.T) {
+	maxp := synthetic_buf(32)
+	put(&maxp, 1, 0, 0xFFFF)
+	for len(maxp) < 32 do append(&maxp, 0)
+	gsub := synthetic_buf(4096)
+	put(&gsub, 1, 0, 10, 30, 44)
+	put(&gsub, 1)
+	append(&gsub, 'D', 'F', 'L', 'T')
+	put(&gsub, 8, 4, 0, 0, 0xFFFF, 1, 0) // Script, its default LangSys: feature 0
+	put(&gsub, 1)
+	append(&gsub, 'l', 'i', 'g', 'a')
+	put(&gsub, 8, 0, 1, 0) // Feature: lookup 0
+	LOOKUPS, SUBTABLES :: 300, 100
+	put(&gsub, LOOKUPS)
+	for _ in 0 ..< LOOKUPS do put(&gsub, 2 + 2 * LOOKUPS)
+	put(&gsub, 1, 0, SUBTABLES) // single substitution
+	for _ in 0 ..< SUBTABLES do put(&gsub, 6 + 2 * SUBTABLES)
+	put(&gsub, 1, 6, 0, 1, 1, 1) // format 1: coverage at 6 (glyph 1), delta 0
+	loca := make([]byte, 2 * 65536, context.temp_allocator)
+	font := synthetic_glyf_font_with(0x41, {"maxp", "loca", "GSUB"}, {maxp[:], loca, gsub[:]})
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	defer mem.tracking_allocator_destroy(&track)
+	{
+		context.allocator = mem.tracking_allocator(&track)
+		_, loaded := dark_pixels(font, "A")
+		testing.expect(t, loaded)
+	}
+	testing.expectf(t, track.peak_memory_allocated < 40 << 20, "%d bytes", track.peak_memory_allocated)
+}

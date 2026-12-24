@@ -75,7 +75,6 @@ Font_Face :: struct {
 	sbix:      Sbix, // 'sbix' bitmaps (font_sbix.odin)
 	colors:    bit_set[Color_Source], // the color glyph sources the face has
 	data:      []byte, // owned when `owned` is set
-	shaper_data: []byte, // the copy of `data` the shaper reads, when it hides a table or the font is a collection's with shared tables (shaper_font_data); heap-allocated
 	owned:     bool,
 	weight:    u16,
 	stretch:   f32, // percent (font-stretch); 100 = normal
@@ -88,7 +87,7 @@ Font_Face :: struct {
 	em_scale:  f32, // px per font unit at font-size 1px
 	index:     int, // in ui.fonts.faces
 	shaper:    ^kbts.shape_context, // shape.odin
-	heap:      ^runtime.Allocator, // the UI's allocator: the shaper and its data live on it (kbts_heap)
+	heap:      ^runtime.Allocator, // the UI's allocator: the shaper lives on it (kbts_heap)
 }
 
 @(private)
@@ -597,7 +596,7 @@ face_instance :: proc(ui: ^UI, base: int, asked_weight: u16, asked_stretch: f32,
 	v := b^
 	v.owned, v.weight, v.stretch, v.slant, v.base = false, weight, stretch, slant, base
 	v.ital, v.opsz, v.vars = ital, opsz, axes.vars
-	v.shaper, v.shaper_data = nil, nil // made at first use
+	v.shaper = nil // made at first use
 	req := Variation_Request{wght = f32(weight), wdth = stretch, ital = ital, opsz = f32(opsz), settings = variation_settings(ui, axes.vars)}
 	if b.slants != {} do req.slnt = slant
 	v.coords = variation_coords(b.data, b.start, req, ui.allocator)

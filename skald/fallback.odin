@@ -469,8 +469,8 @@ system_font_coverage :: proc(sf: ^System_Font, cmap: []byte, allocator := contex
 // touching ranges merged (`ranges_have` bisects them).
 @(private)
 cmap_ranges :: proc(cmap: []byte, allocator := context.allocator) -> [][2]rune {
-	best, _, _ := cmap_subtables(cmap)
-	if best < 0 do return nil
+	best, symbol, _ := cmap_subtable(cmap)
+	if best < 0 || symbol do return nil
 	best_format, _ := sfnt_u16(cmap, best)
 	// Groups and segments come sorted, and most touch (Noto Sans CJK's 15,000
 	// groups are 2,000 ranges): each is merged into the last range as it
