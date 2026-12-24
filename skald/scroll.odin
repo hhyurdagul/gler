@@ -939,7 +939,7 @@ smooth_scroll_tick :: proc(ui: ^UI) {
 		}
 		// A row asked for in a variable list: its edge as the rows measured now put it.
 		st, is_list := &ui.lists[m.node.index]
-		if m.row > 0 && is_list do ui.smooth[k].to[list_axis(ui, m.node.index)] = list_edge_scroll(ui, m.node.index, st, m.row - 1, m.edge)
+		if m.row > 0 && is_list do m.to[list_axis(ui, m.node.index)] = list_edge_scroll(ui, m.node.index, st, m.row - 1, m.edge)
 		// The content may have shrunk since it started: stay within it.
 		for axis in 0 ..< 2 {
 			ui.smooth[k].to[axis] = clamp(m.to[axis], 0, n.scroll_max[axis])

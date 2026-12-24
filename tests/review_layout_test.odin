@@ -688,3 +688,32 @@ recycling_list_seeks_past_its_old_rows :: proc(t: ^testing.T) {
 		testing.expectf(t, top >= scroll - 1 && top + height <= scroll + 201, "row %d at %v, %v tall, in the view at %v", row, top, height, scroll)
 	}
 }
+
+// A smooth scroll_to_row on a variable list glides to where the row is by
+// the heights measured on the way, not to where the estimates had it (it
+// jumped there at the end).
+@(test)
+smooth_row_seek_follows_the_measured_rows :: proc(t: ^testing.T) {
+	ui := new_ui("#log { flex: 1; scroll-behavior: smooth }", {300, 200})
+	defer sk.destroy(ui)
+	log := sk.mount(ui, sk.list(60, 20, id = "log", options = {.Variable}))
+	fill :: proc(ui: ^sk.UI) {
+		sk.update(ui)
+		for ev in sk.poll(ui) do if ev.kind == .Fill do sk.add(ui, ev.node, sk.text("one\ntwo\nthree"))
+		clear(&ui.events)
+		sk.update(ui)
+	}
+	fill(ui)
+	sk.scroll_to_row(ui, log, 25)
+	last, jump: f32
+	for ms := 0; ms <= 400; ms += 10 {
+		sk.step_clock(ui, 10)
+		fill(ui)
+		at := sk.scroll_offset(ui, log).y
+		if ms >= 280 do jump = max(jump, abs(at - last))
+		last = at
+	}
+	top, height, _ := sk.list_row_span(ui, log, 25)
+	testing.expect(t, abs(f64(last) - (top + height - 200)) < 1)
+	testing.expectf(t, jump < 20, "jumped %v px at the end", jump)
+}
