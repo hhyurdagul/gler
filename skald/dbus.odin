@@ -646,13 +646,6 @@ dbus_r_i32 :: proc(r: ^Dbus_Reader) -> i32 {
 }
 
 @(private)
-dbus_r_bool :: proc(r: ^Dbus_Reader) -> bool {
-	v := dbus_r_u32(r)
-	if v > 1 do r.ok = false
-	return v == 1
-}
-
-@(private)
 dbus_r_f64 :: proc(r: ^Dbus_Reader) -> f64 {
 	return transmute(f64)dbus_r_u64(r)
 }

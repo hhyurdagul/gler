@@ -693,14 +693,8 @@ wheel_turns_add :: proc(a, b: [2]f32) -> bool {
 }
 
 // Scrolls a textarea's text by the wheel's `delta` (window px) along its
-// block axis (across in vertical writing), within its lines. False at the
-// end.
-@(private)
-scroll_textarea :: proc(ui: ^UI, i: u32, delta: [2]f32) -> bool {
-	return scroll_textarea_taking(ui, i, delta) != {}
-}
-
-// ...returning the part of `delta` it took (px of `delta`, per axis).
+// block axis (across in vertical writing), within its lines; returns the
+// part of `delta` it took (none at the end).
 @(private)
 scroll_textarea_taking :: proc(ui: ^UI, i: u32, delta: [2]f32) -> (taken: [2]f32) {
 	axis := textarea_axis(ui, i)

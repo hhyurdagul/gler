@@ -3,7 +3,7 @@ ODIN  ?= odin
 # Always with one trailing slash, whichever way it was given.
 ODIN_ROOT ?= $(shell $(ODIN) root)
 ODIN_ROOT := $(patsubst %/,%,$(ODIN_ROOT))/
-VET   := -vet -strict-style
+VET   := -vet -strict-style -vet-nil-deref -vet-uninitialized
 BUILD := build
 # Set by the Nix dev shell: lets built apps find SDL3 and Vulkan without it.
 comma := ,
@@ -46,7 +46,7 @@ all: check test
 
 check: check-darwin
 	@! grep -rnE 'slice\.(sort|stable_sort|reverse_sort)' skald --include='*.odin' || { echo 'skald/: sort with sort_by or sort_by_ctx (skald/sort.odin), not core:slice: each element type would add its own sort, ~40 KB'; exit 1; }
-	$(ODIN) check skald -no-entry-point $(VET)
+	$(ODIN) check skald -no-entry-point $(VET) -vet-atomic-access
 	$(ODIN) check skald -no-entry-point $(VET) -target:js_wasm32
 	$(ODIN) check skald -no-entry-point $(VET) -target:windows_amd64
 	$(ODIN) check skald/hyphen -no-entry-point $(VET) -target:js_wasm32
