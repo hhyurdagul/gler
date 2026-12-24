@@ -156,6 +156,15 @@ number field (`set_range_value` gives its value and range), and
 `described_by = ID` (`set_described_by`) ties a field to its help or error
 text, which is then its description.
 
+## Assistive technology (Windows)
+
+Apps with a window answer UI Automation by themselves (Narrator, NVDA,
+Accessibility Insights, any `IUIAutomation` client); an element's automation
+id is its node's id. Nothing is built or loaded before a client asks.
+`SKALD_A11Y=0` keeps an app off it. Headless apps and `run` have no window, so
+no client finds them. What each role gives is in `docs/DESIGN.md`,
+"Accessibility".
+
 ## In the browser: `skald.run`
 
 An app built for the web (`make web`) has no socket. The page it runs in

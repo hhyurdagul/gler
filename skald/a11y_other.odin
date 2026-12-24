@@ -1,4 +1,5 @@
 #+build !linux
+#+build !windows
 #+build !js
 package skald
 

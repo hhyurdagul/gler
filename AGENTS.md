@@ -74,7 +74,8 @@ patch of theirs in `nix/`.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps
-every app off (`docs/DRIVING.md`). The test suite unsets `SKALD_A11Y` itself
+every app off (`docs/DRIVING.md`; on Windows it keeps an app off UI
+Automation). The test suite unsets `SKALD_A11Y` itself
 (`tests/machine_test.odin`).
 
 ### Platforms
@@ -83,8 +84,9 @@ Linux (Wayland, X11), macOS, Windows and the web are built and tested in CI:
 `make check test smoke budget web-smoke` on Linux (in the `ci` shell: GPU
 tests on Lavapipe), `make release smoke test` on macOS and Windows (without
 Nix: `tools/setup_odin.sh` prepares Odin; on Windows Git's shell runs the
-Makefile). `make check` type-checks the core for `windows_amd64`, and the
-core, the examples and `tests` for `darwin_arm64`. macOS and Windows have no
+Makefile; its accessibility test needs a desktop session, which CI's runner
+has). `make check` type-checks the core for `windows_amd64`, and the
+core, the examples and `tests` for `darwin_arm64`. macOS has no
 accessibility backend yet. `docs/DESIGN.md` ("Platforms") has the
 table; keep it true when a platform gains or loses something.
 
@@ -190,6 +192,11 @@ the music example's scenarios.
     publishing), `a11y_atspi_iface.odin` (requests, replies),
     `a11y_atspi_events.odin` (signals), `a11y_atspi_defs.odin` (names,
     roles, states, introspection data);
+  - the UI Automation backend (Windows): `a11y_uia.odin` (the window's
+    message, COM objects, publishing, events), `a11y_uia_iface.odin`
+    (elements and patterns), `a11y_uia_text.odin` (text ranges),
+    `a11y_uia_defs.odin` (ids, roles, the DLL's procedures); both backends
+    share `a11y_text.odin`;
   - commands: `commands.odin` (`execute`), `command_args.odin` (words,
     numbers, selectors, paths), `command_reply.odin` (pending replies,
     JSON), `expect.odin` (`expect`, `wait`), `target.odin` (`:text()` and

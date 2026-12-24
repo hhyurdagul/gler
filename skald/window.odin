@@ -38,6 +38,7 @@ Platform_Window :: struct {
 	handle:        ^SDL.Window,
 	gone:          bool, // the compositor went away (window_server_gone): the app ends, whatever it answers
 	shown:         bool,
+	pumping:       bool, // SDL takes the system's messages: what they call runs between the app's turns (window_next)
 	wake_event:    u32,
 	text_input:    Text_Input, // what SDL's text input was started for (Off: stopped)
 	cursor:        Cursor, // shown now (Auto = not set yet)
@@ -513,14 +514,7 @@ pointer_batch_flush :: proc(ui: ^UI, b: ^Pointer_Batch) {
 window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 	if ui.window.os.gone do ui.quit = true // (the app heard of it, and may have refused)
 	e: SDL.Event
-	switch {
-	case timeout_ms == 0:
-		if !SDL.PollEvent(&e) do return len(ui.events) > 0
-	case timeout_ms > 0:
-		if !SDL.WaitEventTimeout(&e, i32(min(timeout_ms, i64(max(i32))))) do return len(ui.events) > 0 // time to blink, animate or check
-	case:
-		if !SDL.WaitEvent(&e) do return len(ui.events) > 0
-	}
+	if !window_next(ui, &e, timeout_ms) do return len(ui.events) > 0 // time to blink, animate or check
 	batch: Pointer_Batch
 	drain: for {
 		#partial switch e.type {
@@ -542,10 +536,24 @@ window_wait :: proc(ui: ^UI, timeout_ms: i64) -> bool {
 				if !ui.altgr || SDL.PeepEvents(&next, 1, .PEEKEVENT, .FIRST, .LAST) != 1 || next.type != .TEXT_INPUT do break drain
 			}
 		}
-		if !SDL.PollEvent(&e) do break
+		if !window_next(ui, &e, 0) do break
 	}
 	pointer_batch_flush(ui, &batch)
 	return len(ui.events) > 0
+}
+
+// SDL's next event, waited for as `window_wait` says; false for none. The
+// system calls into the app from here (assistive technology's requests on
+// Windows: a11y_uia.odin).
+@(private)
+window_next :: proc(ui: ^UI, e: ^SDL.Event, timeout_ms: i64) -> bool {
+	ui.window.os.pumping = true
+	defer ui.window.os.pumping = false
+	switch {
+	case timeout_ms == 0: return SDL.PollEvent(e)
+	case timeout_ms > 0:  return SDL.WaitEventTimeout(e, i32(min(timeout_ms, i64(max(i32)))))
+	}
+	return SDL.WaitEvent(e)
 }
 
 @(private)

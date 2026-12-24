@@ -45,12 +45,11 @@ OS calls outside `sys_*`. What runs where, as of today:
 | Built and tested | yes (CI, `make check test smoke`) | built and driven in headless Chromium, with WebGPU and on the CPU (`make web-smoke`) | yes (CI, `make release smoke test` on macOS 15, arm64) | yes (CI, `make release smoke test` on Windows Server 2025, GPU tests on Chrome's software Vulkan); needs Git's shell and make |
 | Window, GPU, input | SDL3 + wgpu-native (Vulkan) | canvas + WebGPU (the CPU rasterizer and a 2D context without it), DOM pointer (mouse, pen, touch) and key input | SDL3 + wgpu-native (Metal), or the CPU | SDL3 + wgpu-native (Vulkan), or the CPU |
 | Control socket, `--headless`, `ctl` | yes | no (`window.skald.run`) | yes (Unix socket, code shared with Linux) | yes (Unix sockets, Windows 10 version 1803 or later, `socket_windows.odin`) |
-| Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | **none** |
+| Accessibility | AT-SPI2 | mirror DOM | **none** (`a11y_other.odin`) | UI Automation (`a11y_uia*.odin`), driven by a client in CI |
 | System-font fallback | fontconfig's dirs (without a configuration: `/usr/share/fonts`, `~/.local/share/fonts`) | none: only the font list's families | `/System/Library/Fonts`, `/Library/Fonts`, `~/Library/Fonts` | `%WINDIR%\Fonts`, `%LOCALAPPDATA%\Microsoft\Windows\Fonts` |
 | Discrete-GPU driver limiting (`gpu_limit_drivers`) | yes | n/a | no | no |
 
-All of it is built and tested in CI. v1 still needs accessibility on Windows
-and macOS. Pixel output of the CPU rasterizer (screenshots) does not
+All of it is built and tested in CI. v1 still needs accessibility on macOS. Pixel output of the CPU rasterizer (screenshots) does not
 depend on the platform; windows differ by GPU driver within the tolerances
 `render_gpu_matches_cpu` allows.
 
@@ -70,7 +69,7 @@ changes. The pieces:
 | Window | `window.odin`, `web.odin` (+ `window_linux.odin`/`window_other.odin` for SDL's start on Wayland) | `Platform_Window` and the `window_*` procedures below |
 | GPU device request | `gpu_native.odin` (synchronous), `web.odin` (asynchronous) | `gpu_start`/`gpu_init`: instance, adapter, device with its device-lost callback, then the shared `gpu_setup` |
 | GPU driver helpers | `gpu_linux.odin`, `gpu_other.odin` | `gpu_limit_drivers`, `gpu_unlimit_drivers`, `gpu_memory_kib` |
-| Accessibility | `a11y_atspi*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
+| Accessibility | `a11y_atspi*.odin`, `a11y_uia*.odin`, `a11y_web.odin`, `a11y_other.odin` | `A11y_Backend`, `a11y_backend_sync`, `a11y_backend_poll`, `a11y_backend_destroy` |
 | Files, process | `sys_desktop.odin` (+ `font_system.odin`), `sys_web.odin` | the `sys_*` procedures, `HAS_FILES` |
 | Control socket | `socket_posix.odin`, `socket_windows.odin` under the shared `control_socket.odin`, `control_path.odin`, `control_dial.odin` and `fd_watch.odin`; `control_web.odin`, `fd_watch_web.odin` (none) | sockets, polling, the wake pair, the socket's file, its directory and lock; `CONTROL_SUPPORTED` (tooling) |
 
@@ -101,7 +100,7 @@ state and the GPU's recovery counters; the platform's own state is
 | `window_file_dialog(ui) -> string` | `file_dialog` | shows the system's dialog for `ui.file_request`; an error string ends it. Desktop: answers from any thread (`file_dialog_sdl.odin`), so it sets `shown` and `window_file_poll(ui)` (each `update` while it shows) takes the answer, `window_file_forget(ui)` lets go of a dialog nobody waits for. Web: `skald_files_end` brings it |
 | `window_open_url(ui, url) -> bool`, `window_download(name, data) -> string` (web) | `open_url`, `write_file` | open a link; a download in place of a file |
 | `window_clipboard_get() -> string`, `window_clipboard_set(text)` | `clipboard_get/set` while a window is open | the system clipboard (temp-allocated text) |
-| `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI backend (desktop window files) | screen position where known (not on Wayland), keyboard focus |
+| `window_position(ui) -> ([2]f32, bool)`, `window_focused(ui) -> bool` | the AT-SPI and UI Automation backends (desktop window files) | screen position where known (not on Wayland), keyboard focus |
 | `a11y_backend_sync/poll/destroy` | `wait` (after `update`), `destroy` | publish the accessibility tree after each update that changed it, answer assistive technology (true when that made app events), tear down before the window closes |
 
 **The core provides** what the platform calls with what happened, from its
@@ -2781,7 +2780,7 @@ events. What backends share beside the tree is in `a11y_text.odin`:
 the copy of it they published (`A11y_Published`) and a node's text by
 character, word, line and place. Backends (`A11y_Backend`, `a11y_backend_sync` after every update,
 `a11y_backend_poll` in the wait loop): `a11y_atspi*.odin` (Linux),
-`a11y_web.odin` (the browser), `a11y_other.odin` (none).
+`a11y_uia*.odin` (Windows), `a11y_web.odin` (the browser), `a11y_other.odin` (none).
 
 On Linux `a11y_atspi.odin` speaks AT-SPI2 through a small D-Bus client of
 its own (`dbus.odin`: Unix transports, EXTERNAL authentication, the wire
@@ -2877,6 +2876,65 @@ Method calls with a body that does not hold their arguments are answered with
 InvalidArgs, `Properties` takes an empty interface name for all of them, and
 `EditableText.InsertText` counts characters (a length that is a byte count
 inserts all the text, which is never more characters than bytes).
+
+On Windows `a11y_uia.odin` is a UI Automation provider: Narrator, NVDA and
+other clients ask the window for its elements with a message
+(`WM_GETOBJECT`, which the backend hears by wrapping the procedure of SDL's
+window) and call COM objects. Until that message comes the backend only waits:
+no tree, no thread, and `UIAutomationCore.dll` not loaded (its procedures are
+looked up by name, so an app starts where one is missing; without the first
+ones there is no accessibility, without `UiaRaiseNotificationEvent`, before
+Windows 10 1709, no `announce`). `SKALD_A11Y=0` keeps it off. The window is
+the fragment root (its host's element gives it the title bar and the Window
+pattern); each Accessible a client reaches gets one element, kept until its
+node leaves the tree, whose automation id is the node's id and whose runtime
+id is its handle. A row and a live region without a name are named by what
+they show, and plain groups that say nothing are not in the control view.
+Requests are in `a11y_uia_iface.odin`, text in `a11y_uia_text.odin`, ids and
+the table of roles in `a11y_uia_defs.odin`.
+
+Patterns, by role: Invoke (buttons, links, menu items, clickable tree items,
+rows, cells), Toggle (check boxes, switches), Value (fields, set as
+`a11y_set_text` does; a dropdown's choice and a slider's shown value to read),
+RangeValue (sliders to set; progress bars, spin buttons and splitters to
+read), SelectionItem and Selection (options, tabs, radio buttons, tree items,
+table rows and what holds them), ExpandCollapse (dropdowns, submenus,
+disclosures; for a tree item or row only its state, since what a click on one
+does is the app's), ScrollItem (every node), Window (dialogs and popovers:
+Close is Escape) and Text, with the caret's Text2, for fields and texts.
+Ranges move by grapheme, word (with the spaces after it), laid-out line,
+paragraph and document, are found again by their place when the text changes,
+and say where they show line by line. Text attributes other than IsReadOnly,
+the Grid and Table patterns (a table is its rows and cells by role and name)
+and elements inside text (a paragraph's links are its children, not parts of
+its ranges) are not provided.
+
+Threads: `UseComThreading` has COM deliver every call to the UI's thread
+through its message loop, so a call runs while SDL takes messages
+(`window_next` sets `Platform_Window.pumping`) or while clients are told what
+changed (UI Automation takes calls as it waits in there): between the app's
+turns. There the tree is brought up to date first and an action updates the
+UI and wakes the loop, for the app's events. A call that comes at any other
+time reads the tree as it was published, and an action is refused with "retry
+later". A client in the
+app's own process must be on another thread.
+
+Events come from `a11y_diff` of each update, once a client asked and while
+`UiaClientsAreListening`: the properties that changed, ChildrenInvalidated,
+text and caret, selection, live regions, menus, tooltips and dialogs that
+opened, and `announce` as a notification (assertive: ImportantAll, polite:
+All). They are noted when the tree is published and told after the update
+(`uia_tell`), never from inside a request. Focus is told while the window has
+it: the focused node, or its active row (`set_active_row`), whose field keeps
+its text events. Bounds are read, not told.
+
+Clients keep objects longer than nodes and UIs live. An object holds its node
+handle and a small shared record that outlives the UI (`Uia_Link`), on the
+process's heap: once its node or UI is gone every call answers
+UIA_E_ELEMENTNOTAVAILABLE, and `UiaDisconnectProvider` has UI Automation drop
+what it kept. `tests/uia_windows_test.odin` starts the test program again as
+an app with every widget and reads and drives it from outside through
+`IUIAutomation`, as a screen reader does.
 
 ## Driving
 
