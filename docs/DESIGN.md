@@ -2342,8 +2342,8 @@ size. Outlines are border-only rects painted after the node's children.
   symbols, debug info and the stack unwinding tables (`tools/release.ld`:
   0.3 MB nothing reads, as Odin has no exceptions and wgpu-native aborts on
   a panic), and packs the relative relocations (0.5 MB; glibc 2.36 or newer
-  to run, `RELR=0` for older). A release app is about 6.8 MB (`music`
-  7.4 MB): wgpu-native with Rust's runtime about 1.2 MB of code, Skald's own
+  to run, `RELR=0` for older). A release app is about 6.6 MB (`music`
+  7.2 MB): wgpu-native with Rust's runtime about 1.2 MB of code, Skald's own
   about 2.2 MB, Odin's core library about 0.5 MB, the three embedded Inter
   weights about 0.9 MB, kb_text_shape about 0.55 MB (its Unicode tables
   included). Of Skald's own the tooling is about 0.2 MB (0.5 MB with what

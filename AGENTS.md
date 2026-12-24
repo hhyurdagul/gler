@@ -29,7 +29,8 @@ the same v29.0.1.1), so the first `nix develop` compiles Rust for a minute or
 so (on 6 cores). It keeps only what Skald uses: the Vulkan backend, taking
 SPIR-V as it is (`SKALD_WGPU_SPIRV=1`, exported by the shell: the Makefile
 then leaves the shader's text out of apps); it is link-time optimized for size,
-aborts on a panic, and creates devices with wgpu's `Manual` memory hint
+aborts on a panic, comes with a standard library built along for size
+(without backtraces: 0.25 MB), and creates devices with wgpu's `Manual` memory hint
 (GPU memory taken in blocks that start at 256 KiB, double with each block of
 a memory type and stop at 64 MiB, rather than starting at 128 MiB; the C API
 has no field for the hint, so the flake patches the one line, and the 4 MiB
@@ -60,7 +61,7 @@ bytes); `make web` compiles the same patched header. It builds stb_truetype agai
 wasm32, with `nix/stb-truetype-steep-edge.patch` (a steep glyph edge ending
 just right of a pixel's edge inside a scanline failed an assertion and
 aborted the app). A release app
-(`make release`) is about 6.8 MB. macOS uses the prebuilt release.
+(`make release`) is about 6.6 MB. macOS uses the prebuilt release.
 
 On Linux, window apps join the accessibility bus (AT-SPI) by themselves;
 `SKALD_A11Y=1` puts headless apps and `run` on it too, `SKALD_A11Y=0` keeps

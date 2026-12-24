@@ -75,6 +75,8 @@
           # out: 0.9 MB. The shell exports SKALD_WGPU_SPIRV=1 for it
           # (gpu_shader, gpu_wgpu.odin).
           postPatch = (old.postPatch or "") + ''
+            cp -rn ${pkgs.rustPlatform.rustLibSrc}/vendor/* "$cargoDepsCopy"/source-registry-0/
+            chmod -R u+w "$cargoDepsCopy"/source-registry-0
             substituteInPlace Cargo.toml \
               --replace-fail 'crate-type = ["cdylib", "staticlib"]' 'crate-type = ["staticlib"]'
             substituteInPlace src/conv.rs \
@@ -107,6 +109,10 @@
               --replace-fail 'Err(cause) => handle_error_fatal(cause, "wgpuSurfaceGetCurrentTexture"),' 'Err(_) => { surface_texture.status = native::WGPUSurfaceGetCurrentTextureStatus_Lost; surface_texture.texture = std::ptr::null_mut(); }'
           '';
           cargoBuildNoDefaultFeatures = true;
+          # Rust's standard library built along, for size and without what
+          # prints backtraces (Skald's apps carry no symbols for it).
+          cargoBuildFlags = [ "-Zbuild-std=std,panic_abort" "-Zbuild-std-features=optimize_for_size" ];
+          auditable = false;
           cargoBuildFeatures = [ "vulkan" ];
           env = old.env // {
             CARGO_PROFILE_RELEASE_LTO = "fat";
@@ -114,6 +120,8 @@
             CARGO_PROFILE_RELEASE_OPT_LEVEL = "z";
             CARGO_PROFILE_RELEASE_PANIC = "abort";
             RUSTFLAGS = "-C force-unwind-tables=no";
+            RUSTC_BOOTSTRAP = "1"; # build-std is not stable
+            __CARGO_TESTS_ONLY_SRC_ROOT = pkgs.rustPlatform.rustLibSrc;
           };
           doCheck = false; # the crate's tests would build it a second time
           postInstall = ""; # nixpkgs' deletes the static library
