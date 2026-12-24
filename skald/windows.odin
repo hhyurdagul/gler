@@ -20,6 +20,9 @@ import "core:fmt"
 // the main one, which ends the app: each gets a Close_Request first (`source`
 // .Opener, .Quit), and one that is refused keeps them all open.
 //
+// Stylesheets, fonts and images are a window's own: add what it uses to each,
+// as to the first.
+//
 // `config` is as for `create`, but for what belongs to the app, which is as
 // the main window has it whatever `config` says: `headless`, `no_window`,
 // `control`, `no_control`, `commands`, `out_dir`, `quiet`, `gpu`, `titlebar`,
