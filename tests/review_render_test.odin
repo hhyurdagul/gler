@@ -735,3 +735,17 @@ review_render_filters_under_a_transform :: proc(t: ^testing.T) {
 	worst, at := max_diff(&pics[0], &pics[1])
 	testing.expectf(t, worst <= 3, "a blur of 12px at half the size is not one of 6: %d off at (%d, %d)", worst, at % 100, at / 100)
 }
+
+// The middle of a border image tiles at the edges' scale: its rows go on
+// from those of the left and right edges.
+@(test)
+review_render_border_image_middle_lines_up :: proc(t: ^testing.T) {
+	ui := new_ui(`:root { background: #fff } #a { width: 80px; height: 50px; border: 4px solid; border-image: url(rows) 1 2 fill / 6.5px / 0 stretch repeat }`, {80, 50})
+	defer sk.destroy(ui)
+	rows: [8 * 8][4]u8
+	for &p, k in rows do p = {u8(k / 8 * 30), 0, 0, 255}
+	testing.expect_value(t, sk.add_rgba_image(ui, "rows", 8, 8, ([^]u8)(&rows)[:size_of(rows)]), "")
+	sk.mount(ui, sk.col(id = "a"))
+	c := sk.render(ui, context.temp_allocator)
+	for y in 8 ..< 42 do testing.expectf(t, raster.pixel(&c, 2, y) == raster.pixel(&c, 40, y), "row %d: %v at the edge, %v in the middle", y, raster.pixel(&c, 2, y), raster.pixel(&c, 40, y))
+}

@@ -267,8 +267,9 @@ paint_border_image :: proc(ui: ^UI, s: ^Style, r: Rect, border: [4]f32, opacity,
 	ratio :: proc(a, b: f32) -> f32 {return a / b if b > 0 else 0}
 	// An edge's tiles keep the slice's aspect at the edge's width; the
 	// middle scales by the top (else bottom) and left (else right) edges.
-	kx_mid := ratio(w[0], slice[0]) if ratio(w[0], slice[0]) > 0 else ratio(w[2], slice[2])
-	ky_mid := ratio(w[3], slice[3]) if ratio(w[3], slice[3]) > 0 else ratio(w[1], slice[1])
+	kx_mid, ky_mid := ratio(dy[1] - dy[0], slice[0]), ratio(dx[1] - dx[0], slice[3])
+	if kx_mid <= 0 do kx_mid = ratio(dy[3] - dy[2], slice[2])
+	if ky_mid <= 0 do ky_mid = ratio(dx[3] - dx[2], slice[1])
 	rep := s.border_image_repeat
 	for cy in 0 ..< 3 do for cx in 0 ..< 3 {
 		if cx == 1 && cy == 1 && !sizes.slice.fill do continue
