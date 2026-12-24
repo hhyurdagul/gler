@@ -79,16 +79,17 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		o := bi_outsets(ui, s)
 		grow = max(grow, max(o[0], o[1], o[2], o[3]) + INK_SLACK)
 	}
-	for sh in style_shadows(ui, s.shadows) {
+	if s.shadows != 0 do for sh in style_shadows(ui, s.shadows) {
 		// An outer shadow reaches its offset, spread and 3 sigma past the box.
 		if !sh.inset do grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + max(sh.spread, 0) + 1.5 * sh.blur + INK_SLACK)
 	}
-	if shows_text(n.kind) do for sh in style_shadows(ui, s.text_shadows) {
+	texts := shows_text(n.kind)
+	if texts && s.text_shadows != 0 do for sh in style_shadows(ui, s.text_shadows) {
 		// Text shadows reach past the text box (overflowing text widens
 		// x0..x1 below).
 		grow = max(grow, max(abs(sh.offset.x), abs(sh.offset.y)) + 1.5 * sh.blur + INK_SLACK)
 	}
-	if shows_text(n.kind) && has_runs(ui, i) && n.pseudo_els != {} {
+	if texts && n.pseudo_els != {} && has_runs(ui, i) {
 		// Inline ::before/::after boxes (runs.odin): their text shadows, and
 		// their padding and borders, which paint past the line box on its
 		// block sides.
@@ -102,7 +103,7 @@ ink_node :: proc(ui: ^UI, i: u32) -> Rect {
 		}
 	}
 	x0, y0, x1, y1 := r.x - grow, r.y - grow, r.x + r.w + grow, r.y + r.h + grow
-	if shows_text(n.kind) {
+	if texts {
 		// Alignment may push overflowing text either way.
 		// A checkbox's label starts after its indicator; a negative
 		// text-indent pulls the first line out the start side.

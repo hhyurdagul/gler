@@ -448,6 +448,7 @@ gpu_data_rows :: proc(n: int) -> u32 {
 @(private)
 pack_radii :: proc(r: raster.Radii) -> [4]u32 {
 	half :: proc(v: f32) -> u32 {
+		if v <= 0 do return 0 // most are; the conversion is not one instruction
 		return u32(transmute(u16)f16(clamp(v, 0, 65504)))
 	}
 	out: [4]u32
