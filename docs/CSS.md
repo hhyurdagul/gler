@@ -88,7 +88,9 @@ other pseudo-classes (`:dir()`, `:lang()`, `:nth-col()`...).
 Nesting depth is limited: `:not()`, `:is()`, `:where()`, `:has()` and
 `:nth-child(... of ...)` may be nested 128 levels deep, past that the
 selector is an error (this also holds for selectors sent to the app by
-commands). A rule with nothing before its `{` is an "empty selector" error.
+commands). So is one that stands for more than 16 384 compound selectors
+with every nested `&` written out (each level of `& & {` doubles them). A
+rule with nothing before its `{` is an "empty selector" error.
 
 ### Pseudo-elements
 

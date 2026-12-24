@@ -605,3 +605,18 @@ review_failing_combinators_do_not_backtrack :: proc(t: ^testing.T) {
 	testing.expectf(t, took < time.Second, "styling took %v", took)
 	testing.expect_value(t, ui.nodes[last.index].style.width, sk.Length{2, .Px})
 }
+
+// Every level of `& & {` doubles what the selector stands for: 30 of them
+// hung loading the sheet.
+@(test)
+review_doubling_nests_are_an_error :: proc(t: ^testing.T) {
+	b := strings.builder_make(context.temp_allocator)
+	strings.write_string(&b, "col { ")
+	for _ in 0 ..< 26 do strings.write_string(&b, "& & { ")
+	strings.write_string(&b, "width: 1px ")
+	for _ in 0 ..< 27 do strings.write_string(&b, "} ")
+	strings.write_string(&b, "col { &:hover, &:focus { & > &, & + & { width: 2px } } }")
+	ui := new_ui(strings.to_string(b))
+	defer sk.destroy(ui)
+	testing.expect_value(t, len(sk.style_errors(ui)), 1)
+}

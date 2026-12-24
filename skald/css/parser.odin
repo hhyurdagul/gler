@@ -203,6 +203,7 @@ Selector :: struct {
 	pseudo_element: Pseudo_Element,
 	specificity:    u32, // ids << 16 | classes+pseudos << 8 | types (+ pseudo-element)
 	reach:          Selector_Reaches,
+	expanded:       u32,    // its compounds, those of its arguments and of each `&` included
 	text:           string,
 }
 
@@ -214,6 +215,9 @@ Selector :: struct {
 // inside each other, and parenthesized @media / @supports conditions.
 MAX_RULE_DEPTH :: 128
 MAX_NESTING_DEPTH :: 128
+// The most compounds a selector stands for with every `&` written out: each
+// level of `& &` doubles them, and with them the time to match it.
+MAX_SELECTOR_EXPANDED :: 16384
 
 // Parses `source` into rules. Everything, including a copy of the source, is
 // owned by the returned stylesheet; free it with `destroy`.
@@ -1296,6 +1300,14 @@ parse_selector :: proc(p: ^Parser, toks: []Token, relative := false, nested := f
 		inject_at(&compounds, 0, Compound{combinator = .None, fns = amp, line = toks[0].line, col = toks[0].col})
 		add_max(p.nest, &ids, &cls, &types)
 		for a in p.nest do sel.reach += a.reach
+	}
+	sel.expanded = u32(len(compounds))
+	for c in compounds do for f in c.fns do for a in f.args {
+		sel.expanded += a.expanded
+		if sel.expanded > MAX_SELECTOR_EXPANDED {
+			error_at(p, toks[0], "selector stands for too many (at most %d compound selectors with every '&' written out)", MAX_SELECTOR_EXPANDED)
+			return {}, false
+		}
 	}
 	sel.compounds = slice.clone(compounds[:])
 	sel.specificity = min(ids, 255) << 16 | min(cls, 255) << 8 | min(types, 255)
