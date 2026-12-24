@@ -818,18 +818,28 @@ Smooth_Scroll :: struct {
 // content on each axis (0, 0 = the top; `max` past its end clamps to it), at
 // once or as its `scroll-behavior` says (`smooth`: over 300 ms of clock
 // time). Returns true when it moves (or starts to). The app's own scroll:
-// no event.
+// no event. A textarea's text scrolls so too, always at once; it stays
+// there until its caret moves or its text changes.
 scroll_to :: proc(ui: ^UI, node: Node, offset: [2]f32, loc := #caller_location) -> bool {
 	i := index_of(ui, node, loc)
 	update(ui) // the content's extent
 	if !valid(ui, node) do return false // the update removed it
+	if ui.nodes[i].kind == .Textarea {
+		axis := textarea_axis(ui, i)
+		before := node_ext(ui, i).text_scroll.y
+		set_scroll_offset(ui, i, axis, offset[axis])
+		return node_ext(ui, i).text_scroll.y != before
+	}
 	return scroll_programmatic(ui, i, offset)
 }
 
-// How far the scroll container `node` is scrolled: px from the start of its
-// content on each axis.
-scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> [2]f32 {
-	return ui.nodes[index_of(ui, node, loc)].scroll
+// How far the scroll container `node`, or a textarea's text, is scrolled:
+// px from the start of its content on each axis.
+scroll_offset :: proc(ui: ^UI, node: Node, loc := #caller_location) -> (offset: [2]f32) {
+	i := index_of(ui, node, loc)
+	if ui.nodes[i].kind != .Textarea do return ui.nodes[i].scroll
+	offset[textarea_axis(ui, i)] = node_ext(ui, i).text_scroll.y
+	return
 }
 
 // How long a smooth scroll takes, eased in and out.

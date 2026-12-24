@@ -446,6 +446,36 @@ set_text_leaves_nothing_to_undo :: proc(t: ^testing.T) {
 	}
 }
 
+// The app reads and sets how far a textarea's text is scrolled, to come back
+// to the same place in it; the caret takes over once it moves.
+@(test)
+scroll_to_moves_a_textareas_text :: proc(t: ^testing.T) {
+	ui := new_ui(`textarea { height: 100px; padding: 10px; border: none; line-height: 20px } .v { writing-mode: vertical-rl; width: 100px }`)
+	defer sk.destroy(ui)
+	a, v: sk.Node
+	lines := strings.repeat("line\n", 19, context.temp_allocator) // 20 lines, 80px of them in view
+	sk.mount(ui, sk.col(children = {sk.textarea(lines, ref = &a), sk.textarea(lines, class = "v", ref = &v)}))
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
+	testing.expect(t, sk.scroll_to(ui, a, {50, 90}))
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 90})
+	testing.expect(t, !sk.scroll_to(ui, a, {0, 90}))
+	testing.expect(t, sk.scroll_to(ui, a, {0, 9999}))
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 320})
+	sk.scroll_to(ui, v, {60, 10})
+	testing.expect_value(t, sk.scroll_offset(ui, v), [2]f32{60, 0}) // its lines stack from the right
+
+	// With the focus: put back after the caret was placed, it stays.
+	sk.focus(ui, a)
+	sk.set_selection(ui, a, 0, 0)
+	sk.scroll_to(ui, a, {0, 200})
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 200})
+	sk.key_down(ui, .Right)
+	sk.update(ui)
+	testing.expect_value(t, sk.scroll_offset(ui, a), [2]f32{0, 0})
+}
+
 // The app edits a field in place: one undo step each time, also while
 // something else has the focus, no Change event, and the caret and the
 // selection stay with their text.

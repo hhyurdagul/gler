@@ -660,7 +660,7 @@ go); a node scrolled out of view, or outside the window, is `clipped`
 transform moves into the window is not, one moved out is). Rects
 are always in window coordinates. Apps scroll a container themselves with
 `sk.scroll_to(ui, node, offset)` (px from its content's start, clamped;
-`sk.scroll_offset` reads it).
+`sk.scroll_offset` reads it), a textarea's text too.
 
 ### Inputs and selections in `tree`
 
