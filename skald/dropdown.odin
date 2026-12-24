@@ -72,6 +72,7 @@ choose_option :: proc(ui: ^UI, i: u32, index: int) {
 open_dropdown :: proc(ui: ^UI, i: u32) {
 	if live(ui, ui.open_dropdown) == i || .Disabled in ui.nodes[i].flags || len(node_ext(ui, i).options) == 0 do return
 	close_dropdown(ui)
+	if .Alive not_in ui.nodes[i].flags do return // it was in the popup that went
 	options := node_ext(ui, i).options
 	items := make([]Desc, len(options), context.temp_allocator)
 	sel := int(node_ext(ui, i).selected)

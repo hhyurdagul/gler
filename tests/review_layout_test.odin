@@ -920,3 +920,23 @@ fixed_box_in_a_row_that_stays_scrolls_on :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, sk.scroll_offset(ui, sk.find(ui, "s")).y, 100)
 }
+
+// A dropdown an app put into another's open popup goes with that popup when a
+// click opens it (its slot then became its own ancestor, and the walk up from
+// it never ended).
+@(test)
+dropdown_in_an_open_popup_goes_with_it :: proc(t: ^testing.T) {
+	ui := new_ui(".x:has(.y) { width: 10px }", {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.dropdown({"a", "b"}, id = "d"))
+	sk.update(ui)
+	sk.click(ui, sk.find(ui, "d"))
+	sk.update(ui)
+	popup, _ := sk.first_child(ui, sk.find(ui, "d"))
+	box := sk.add(ui, popup, sk.col())
+	inner := sk.add(ui, box, sk.dropdown({"c"}))
+	sk.update(ui)
+	sk.click(ui, inner)
+	sk.update(ui)
+	testing.expect(t, !sk.valid(ui, inner))
+}
