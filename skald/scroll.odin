@@ -579,7 +579,20 @@ rescroll :: proc(ui: ^UI) {
 @(private)
 shift_children :: proc(ui: ^UI, i: u32, stuck := false) {
 	flow := content_shift(ui, i)
-	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do shift_box(ui, c, child_shift(ui, i, c, flow), stuck)
+	n := &ui.nodes // (each field an array of its own: a wheel step goes over thousands)
+	plain := n[i].kind != .Text && n[i].kind != .List
+	for c := n[i].first_child; c != 0; c = n.next_sibling[c] {
+		if !plain || stuck || n.flags[c] & {.Layer, .Undisplayed} != {} {
+			shift_box(ui, c, child_shift(ui, i, c, flow), stuck)
+			continue
+		}
+		// As shift_box, for a box in the flow.
+		r := n.box[c]
+		n.rect[c] = {r.x - flow.x, r.y - flow.y, r.w, r.h}
+		if n.scrolled[c] == flow do continue
+		n.scrolled[c] = flow
+		if n.first_child[c] != 0 do shift_children(ui, c)
+	}
 }
 
 // Moves node `i`, whose box layout moved or which changed, to where the
