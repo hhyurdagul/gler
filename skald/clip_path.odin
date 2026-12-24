@@ -397,7 +397,7 @@ parse_path :: proc(d: string) -> (path: []raster.Path_Seg, err: string) {
 // or edges (temp-allocated), a path's curves within `tol` logical px.
 @(private)
 clip_geometry :: proc(ui: ^UI, i: u32, tol: f32) -> (r: Rect, radii: raster.Radii, edges: [][4]f32, evenodd: bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	sh := &ui.clip_shapes[s.clip_path - 1]
 	box, box_radii := bg_box(ui, ui.nodes[i].rect, s, ui.nodes[i].edges, sh.box)
 	fs := s.font_size

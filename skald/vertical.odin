@@ -277,7 +277,7 @@ layout_window :: proc(ui: ^UI) -> [2]f32 {
 // before layout (see definite_along).
 @(private, optimization_mode = "favor_size")
 cb_along :: proc(ui: ^UI, i: u32, axis: int) -> (f32, bool) {
-	if out_of_flow(&ui.nodes[i].style) {
+	if out_of_flow(ui.nodes[i].style) {
 		cb := containing_block(ui, i)
 		if cb == 0 do return ui.size[axis], true
 		size, ok := definite_along(ui, cb, axis)
@@ -319,7 +319,7 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 		return
 	}
 	if i == ui.root do return ui.size[axis], true
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	cb, has_cb := cb_along(ui, i, axis)
 	ref: f32 = cb if has_cb else -1
 	b := lay_box(ui, i)
@@ -332,7 +332,7 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 			after, has_after := resolve(ui, inset_a, cb)
 			if has_before && has_after do size, ok = cb - before - after - mb - ma, true
 		} else if p := ui.nodes[i].parent; p != 0 && is_container(ui.nodes[p].kind) && !is_grid(ui, p) && ui.nodes[p].kind != .List {
-			ps := &ui.nodes[p].style
+			ps := ui.nodes[p].style
 			if main_axis(ps) == 1 - axis && !wraps(ps) && stretches(ui, i, b, axis) do size, ok = cb - mb - ma, true
 		}
 	}
@@ -354,7 +354,7 @@ definite_along :: proc(ui: ^UI, i: u32, axis: int) -> (size: f32, ok: bool) {
 // later), so the size does not hang on the layout before.
 @(private)
 inline_space :: proc(ui: ^UI, r: u32) -> (room, avail, size, ref: f32, definite: bool) {
-	s := &ui.nodes[r].style
+	s := ui.nodes[r].style
 	size, definite = definite_along(ui, r, 1)
 	cb, has_cb := cb_along(ui, r, 1)
 	ref = cb if has_cb else -1
@@ -462,7 +462,7 @@ layout_ortho :: proc(ui: ^UI, r: u32, final: bool) -> (contribution: f32) {
 			// or, flexed along its block axis to another size than its
 			// pre-pass took, with frames inside: the next run does better.
 			pr := ui.nodes[r].parent
-			rec.main_block = pr != 0 && !out_of_flow(&ui.nodes[r].style) && is_container(ui.nodes[pr].kind) && !is_grid(ui, pr) && ui.nodes[pr].kind != .List && main_axis(&ui.nodes[pr].style) == 0
+			rec.main_block = pr != 0 && !out_of_flow(ui.nodes[r].style) && is_container(ui.nodes[pr].kind) && !is_grid(ui, pr) && ui.nodes[pr].kind != .List && main_axis(ui.nodes[pr].style) == 0
 			if !same_size(rec.used, p.h) || (rec.main_block && ui.lay_frames > frames + 1 && !same_size(rec.block_used, p.w)) do ui.lay_redo = true
 			rec.inline, rec.block, rec.known = p.h, p.w, true
 		}
@@ -509,7 +509,7 @@ ortho_definite :: proc(ui: ^UI, r: u32) -> (ok: bool) {
 @(private = "file")
 ortho_basis :: proc(ui: ^UI, r: u32, axis: int, size, least: f32) -> f32 {
 	size := size
-	s := &ui.nodes[r].style
+	s := ui.nodes[r].style
 	b := lay_box(ui, r)
 	v, ok := box_size(b, s.flex_basis, axis, -1)
 	if !ok && axis == 0 do return size
@@ -572,7 +572,7 @@ V_Frame :: struct {
 @(private)
 frame_of :: proc(ui: ^UI, i: u32, scale: f32) -> (f: V_Frame, ok: bool) {
 	if !vertical_text(ui, i) do return
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	r := ui.nodes[i].rect
 	f.mode, f.orient, f.scale = s.writing_mode, s.text_orientation, scale
 	b, p := &s.border_width, &ui.nodes[i].edges[PADDING]

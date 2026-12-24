@@ -427,7 +427,7 @@ place_overlay :: proc(ui: ^UI, i: u32, p: Open_Popover) {
 			set_span(&ui.nodes[i].rect, axis, pos + scroll_shift(ui, i)[axis], size)
 		}
 		_, size := axis_span(ui.nodes[i].rect, axis)
-		if axis == 0 && !ui.lay_all && (size != old || has_pct_edges(&ui.nodes[i].style)) do lay_add(ui, i, {.Width})
+		if axis == 0 && !ui.lay_all && (size != old || has_pct_edges(ui.nodes[i].style)) do lay_add(ui, i, {.Width})
 		arrange(ui, i, axis)
 	}
 	ui.lay_overlay = was
@@ -438,14 +438,14 @@ place_overlay :: proc(ui: ^UI, i: u32, p: Open_Popover) {
 // sheet put back in the flow).
 @(private)
 placed_popover :: #force_inline proc(ui: ^UI, c: u32) -> bool {
-	return .Open in ui.nodes[c].flags && is_popover(ui.nodes[c].kind) && out_of_flow(&ui.nodes[c].style)
+	return .Open in ui.nodes[c].flags && is_popover(ui.nodes[c].kind) && out_of_flow(ui.nodes[c].style)
 }
 
 // Node `c` is placed once everything else is (place_overlays): its parent's
 // arrange skips it.
 @(private)
 placed_last :: #force_inline proc(ui: ^UI, c: u32) -> bool {
-	return placed_popover(ui, c) || (ui.nodes[c].kind == .Tooltip && out_of_flow(&ui.nodes[c].style) && !is_vertical(ui.nodes[c].style.writing_mode))
+	return placed_popover(ui, c) || (ui.nodes[c].kind == .Tooltip && out_of_flow(ui.nodes[c].style) && !is_vertical(ui.nodes[c].style.writing_mode))
 }
 
 // No `display: none` on node `i` or above it.
@@ -478,7 +478,7 @@ popover_anchor :: proc(ui: ^UI, p: Open_Popover, unscroll: bool) -> Rect {
 @(private = "file", optimization_mode = "favor_size")
 popover_span :: proc(ui: ^UI, p: Open_Popover, axis: int, anchor: Rect) -> (pos, size: f32) {
 	i := live(ui, p.node)
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	win := layout_window(ui)
 	size, _ = measured_sizes(ui, i, axis)
 	b := lay_box(ui, i)

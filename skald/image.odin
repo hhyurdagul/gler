@@ -156,7 +156,7 @@ fit_image :: proc(ui: ^UI, s: ^Style, box: Rect, natural: [2]f32) -> Rect {
 measure_image :: proc(ui: ^UI, i: u32, axis: int) -> f32 {
 	p := ui.nodes[i].image
 	if p == nil || p.w == 0 do return 0
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	b := lay_box(ui, i)
 	edges := edge_sum(b)
 	nat := [2]f32{f32(p.w), f32(p.h)}

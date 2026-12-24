@@ -576,7 +576,11 @@ animation_apply :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: []Ac
 @(private)
 apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Active_Animation) {
 	interpolates := INTERPOLATES
-	base := s^
+	// Copies of the style each keyframe value is computed in, one for each
+	// end: what one property leaves there, no other reads but for `color`
+	// and `font-size`, put back below.
+	sa, sb := s^, s^
+	color, font_size := s.color, s.font_size
 	initial := initial_style(ui.nodes[i].kind)
 	// Keyframe values compute as the element's own: container units find
 	// their containers from its parent up.
@@ -591,9 +595,12 @@ apply_keyframes :: proc(ui: ^UI, i: u32, s: ^Style, parent: ^Style, active: ^Act
 		local: f32 = 1
 		if b.offset > a.offset do local = clamp((progress - a.offset) / (b.offset - a.offset), 0, 1)
 		eased := ease(a.timing if a.has_timing else active.timing, local, active.before)
-		sa, sb := base, base
 		if a.value != nil do apply_specified(ui, &sa, p, a.value, parent, &initial)
 		if b.value != nil do apply_specified(ui, &sb, p, b.value, parent, &initial)
+		defer {
+			sa.color, sb.color = color, color
+			sa.font_size, sb.font_size = font_size, font_size
+		}
 		if prop_has(interpolates, p) {
 			va, ka, oka := anim_get(ui, &sa, p)
 			vb, kb, okb := anim_get(ui, &sb, p)
@@ -636,7 +643,7 @@ animations_left_ms :: proc(ui: ^UI) -> i64 {
 	left: i64
 	for &a in ui.animations {
 		if a.settled || !valid(ui, a.node) do continue
-		s := &ui.nodes[a.node.index].style
+		s := ui.nodes[a.node.index].style
 		count := list_at(anim_counts(ui, s.animation_count), a.slot)
 		if count == INFINITE do continue
 		end := a.start + a.paused_total + list_at(anim_times(ui, s.animation_delay), a.slot) + i64(math.ceil(f32(list_at(anim_times(ui, s.animation_duration), a.slot)) * count))

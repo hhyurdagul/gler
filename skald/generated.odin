@@ -419,7 +419,7 @@ gen_walk :: proc(ui: ^UI, i: u32, st: ^Gen_State) {
 		return
 	}
 	ui.nodes[i].flags -= {.Gen_Cleared}
-	apply_counters(ui, st, &ui.nodes[i].style, ui.nodes[i].parent)
+	apply_counters(ui, st, ui.nodes[i].style, ui.nodes[i].parent)
 	gen_pseudo(ui, i, .Before, st)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do gen_walk(ui, c, st)
 	gen_pseudo(ui, i, .After, st)
@@ -612,11 +612,11 @@ gen_place :: proc(ui: ^UI, i: u32, e: css.Pseudo_Element, want: bool, text, url:
 			st.changed = true
 		}
 	}
-	same := same_layout(ui, &gn.style, ps)
+	same := same_layout(ui, gn.style, ps)
 	if !same do st.changed = true
-	if !same_ink(ui, &gn.style, ps) do ink_moved(ui, g)
+	if !same_ink(ui, gn.style, ps) do ink_moved(ui, g)
 	if !same do gn.edges = {ps.padding, ps.margin} // until layout resolves their percentages
-	gn.style = ps^
+	style_set(ui, g, ps)
 	stacking_sync(ui, g)
 	gn.marks += {.Styled}
 }

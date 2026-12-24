@@ -55,7 +55,7 @@ Node_Data :: struct {
 	classes:      []string,
 	text:         string,
 	action:       Action,
-	style:        Style,
+	style:        ^Style, // shared with the nodes styled alike, never written (style_share.odin)
 	edges:        Box_Edges, // used paddings and margins: the style's with percentages resolved (set by layout)
 	rect:         Rect,   // border box in window coordinates
 	box:          Rect,   // border box as layout arranged it, before scrolling moved it (rect is box less `scrolled`)
@@ -503,17 +503,20 @@ drop_subtree :: proc(ui: ^UI, i: u32, events := true) {
 // Marks node `i`'s subtree for restyling: something its selectors read
 // changed that no narrower restyle below describes. The next `update`
 // recomputes those styles only, and layout only if they changed what
-// layout reads. With :has() in a sheet, the whole tree is restyled; when a
-// selector read `i`'s state from a sibling (`+`, `~`), its parent's subtree.
+// layout reads. When a :has() can read `i` from outside its ancestors, the
+// whole tree is restyled; when a selector read `i`'s state from a sibling
+// (`+`, `~`), its parent's subtree.
 // (A class or state change restyles less, `restyle_by`.)
 @(private)
 restyle :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
 	r := i
-	if .Has in ui.selector_reach {
+	p := ui.nodes[i].parent
+	if ui.style_index.has_any {
 		r = ui.root
-	} else if p := ui.nodes[i].parent; p != 0 && .Child_Siblings in ui.nodes[p].marks {
-		r = p
+	} else {
+		if .Has in ui.selector_reach do restyle_has(ui, p)
+		if p != 0 && .Child_Siblings in ui.nodes[p].marks do r = p
 	}
 	mark_restyle(ui, r)
 }
@@ -563,13 +566,7 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 		mark_restyle(ui, ui.root)
 		return
 	}
-	if inv.has {
-		has := ui.style_index.has
-		here := Invalidation{self = has.self, siblings = has.siblings}
-		for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
-		has.self, has.siblings = false, false
-		restyle_by(ui, ui.root, &has) // the descendants of any of them
-	}
+	if inv.has do restyle_has(ui, ui.nodes[i].parent)
 	if p := ui.nodes[i].parent; inv.siblings && p != 0 && .Child_Siblings in ui.nodes[p].marks {
 		mark_restyle(ui, p)
 		return
@@ -591,16 +588,31 @@ restyle_by :: proc(ui: ^UI, i: u32, inv: ^Invalidation) {
 	if inv.self do mark_self(ui, i)
 }
 
+// Restyles what the :has()s asked of node `i` and its ancestors can change,
+// something inside `i` having changed that they read there.
+@(private)
+restyle_has :: proc(ui: ^UI, i: u32) {
+	has := ui.style_index.has
+	here := Invalidation{self = has.self, siblings = has.siblings}
+	for a := i; a != 0; a = ui.nodes[a].parent do restyle_by(ui, a, &here)
+	has.self, has.siblings = false, false
+	restyle_by(ui, ui.root, &has) // the descendants of any of them
+}
+
 // Node `i`'s children were added, removed or reordered: restyles them all
 // when a selector read their positions or siblings (Child_Positions,
-// Child_Siblings), and `i` when sheets have :empty. (An added node is
+// Child_Siblings), `i` when sheets have :empty, and what a :has() asked of
+// `i` or above it styles (the whole tree as in `restyle`). (An added node is
 // styled anyway.)
 @(private)
 restyle_children :: proc(ui: ^UI, i: u32) {
 	if i == 0 do return
 	if .Has in ui.selector_reach {
-		mark_restyle(ui, ui.root)
-		return
+		if ui.style_index.has_any {
+			mark_restyle(ui, ui.root)
+			return
+		}
+		restyle_has(ui, i)
 	}
 	if ui.nodes[i].marks & {.Child_Positions, .Child_Siblings} != {} && .Restyle not_in ui.nodes[i].marks {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling do if !is_generated(ui, c) do mark_restyle(ui, c)
@@ -1024,7 +1036,7 @@ rect :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Rect {
 // margins are the used ones (percentages resolved by layout).
 computed_style :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style {
 	i := index_of(ui, node, loc)
-	s := ui.nodes[i].style
+	s := ui.nodes[i].style^
 	s.padding, s.margin = ui.nodes[i].edges[PADDING], ui.nodes[i].edges[MARGIN]
 	return s
 }
@@ -1081,11 +1093,11 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 		i = ui.free_list[n - 1]
 		pop(&ui.free_list)
 	} else {
-		append_soa(&ui.nodes, Node_Data{})
+		append_soa(&ui.nodes, Node_Data{style = &NO_STYLE.style})
 		i = u32(len(ui.nodes) - 1)
 	}
 	gen := ui.nodes[i].gen
-	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}}
+	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}, style = &NO_STYLE.style}
 	stacking_sync(ui, i)
 	return i
 }
@@ -1397,6 +1409,7 @@ free_node_data :: proc(ui: ^UI, i: u32) {
 	ui.nodes[i].wrap_memo = ""
 	ui.nodes[i].classes = nil
 	delete(pseudo_entries(ui, i), ui.allocator)
+	style_drop(ui, i)
 	ui.nodes[i].pseudo, ui.nodes[i].pseudo_els = nil, {}
 	ui.nodes[i].bits -= {.Gen_Inline_Before, .Gen_Inline_After}
 }

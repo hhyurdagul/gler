@@ -131,6 +131,7 @@ UI :: struct {
 	paints:         u64, // draw lists built (paint_tree): when a vector image's raster was last drawn (raster.vector_raster)
 	anim_lists:     [dynamic]Anim_List, // parsed transition-* lists (Anim_Ref - 1)
 	transitions:    [dynamic]Running_Transition,
+	styles:         map[u64]^Shared_Block, // the styles nodes share, by hash (style_share.odin)
 	transition_at:  map[u64]int, // where each is in `transitions`, by transition_key
 	animation_at:   map[[2]u32]int, // where each is in `animations`, by node index and slot
 	animations:     [dynamic]Running_Animation, // animation.odin
@@ -395,7 +396,7 @@ create_ui :: proc(config: Config, allocator := context.allocator) -> (^UI, strin
 	ui.bridge_reply = strings.builder_make()
 	pools_init(ui)
 
-	append_soa(&ui.nodes, Node_Data{}) // sentinel
+	append_soa(&ui.nodes, Node_Data{style = &NO_STYLE.style}) // sentinel
 	ui.exts = make([dynamic]Node_Ext)
 	append(&ui.exts, Node_Ext{}) // the zero one, for nodes without
 	ui.ext_free = make([dynamic]u32)
@@ -509,6 +510,7 @@ destroy :: proc(ui: ^UI) {
 	pools_destroy(ui)
 	walk_caches_destroy(ui)
 	delete(ui.nodes)
+	delete(ui.styles)
 	delete(ui.free_list)
 	delete(ui.exts)
 	delete(ui.ext_free)

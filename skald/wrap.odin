@@ -57,7 +57,7 @@ node_line_height :: proc(ui: ^UI, i: u32) -> f32 {
 		lh, _ := run_line_box(ui, i)
 		return lh
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	return line_height_px(ui, ui.fonts.faces[style_face(ui, s)], s, ui.nodes[i].text_faces[:])
 }
 
@@ -132,7 +132,7 @@ WRAP_MEMO_MIN :: 2048
 // incremental layout: a keystroke in a long textarea wraps one paragraph).
 @(private)
 wrap_node :: proc(ui: ^UI, i: u32, width: f32) -> f32 {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	_, face, scale, _ := text_face(ui, s)
 	text := field_text(ui, i)
 	first := len(ui.lines)
@@ -424,7 +424,7 @@ wrap_paragraph :: proc(ui: ^UI, face: ^Font_Face, scale: f32, text: string, p0, 
 // whose top is outside `tops` are left with their range and top alone.
 @(private)
 text_lines :: proc(ui: ^UI, i: u32, tops := [2]f32{-max(f32), max(f32)}) -> (lines: []Text_Line, line_h: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	line_h = node_line_height(ui, i)
 	content := input_content(ui, i)
 	if offset := label_offset(ui, i); offset > 0 {
@@ -529,7 +529,7 @@ clamp_line :: proc(ui: ^UI, i: u32, text: string, l: Line, room: f32) -> (width:
 		for p, k in pieces do spaces += justify_spaces(ui, p.str[:len(p.str) - (len(ELLIPSIS) if k == len(pieces) - 1 else 0)])
 		return w, spaces
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	_, face, scale, _ := text_face(ui, s)
 	opts := shape_opts(ui, face, s)
 	shown := ellipsize(ui, face, s.font_size, text[l.start:l.end], room, opts)
@@ -557,5 +557,5 @@ line_x :: proc(ui: ^UI, i: u32, text: string, line: Text_Line, at: int) -> f32 {
 @(private)
 shown_line :: proc(ui: ^UI, i: u32, line: string, hyphen: bool) -> string {
 	if !hyphen do return line
-	return strings.concatenate({line, hyphen_text(ui.fonts.faces[style_face(ui, &ui.nodes[i].style)])}, context.temp_allocator)
+	return strings.concatenate({line, hyphen_text(ui.fonts.faces[style_face(ui, ui.nodes[i].style)])}, context.temp_allocator)
 }

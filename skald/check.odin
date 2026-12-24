@@ -147,7 +147,7 @@ check_aim :: proc(ui: ^UI, w: ^Check_Walk, i: u32) -> (center: [2]f32, ok: bool)
 // `reachable` has it) and its subtree.
 @(private = "file")
 check_node :: proc(ui: ^UI, w: ^Check_Walk, i: u32, above: Affine, parent_reach: bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if s.display == .None do return
 	// While a dialog is open everything outside it is inert: a person cannot
 	// reach it, so it is neither covered nor a target. Its ancestors stay on

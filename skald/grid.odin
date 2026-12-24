@@ -206,7 +206,7 @@ accommodate :: proc(tracks: []Track_State, items: []Contrib, step: Size_Step, fl
 // size, no gaps).
 @(private)
 size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_content: bool) -> (out: []f32, collapsed: []bool) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	n := a.count
 	narrowest := min_content && axis == 0
 	tracks := make([]Track_State, n, context.temp_allocator)
@@ -242,7 +242,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 		last := first + len(a.list.auto_tracks) * a.repeats
 		used := make([]bool, n, context.temp_allocator)
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			if cs.display == .None || out_of_flow(cs) do continue
 			ga := ui.nodes[c].grid_area[axis]
 			for k in int(ga[0]) ..< int(ga[1]) do if k < n do used[k] = true
@@ -259,7 +259,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	shared: []f32
 	if baseline_axis(ui, i, axis) {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			k := int(ui.nodes[c].grid_area[axis][0])
 			if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) || k < 0 || k >= n do continue
 			if shared == nil do shared = make([]f32, n, context.temp_allocator)
@@ -273,7 +273,7 @@ size_tracks :: proc(ui: ^UI, i: u32, a: ^Grid_Axis, axis: int, avail: f32, min_c
 	// tracks last.
 	contribs := make([dynamic]Contrib, context.temp_allocator)
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None || out_of_flow(cs) do continue
 		ga := ui.nodes[c].grid_area[axis]
 		lo, hi := int(ga[0]), min(int(ga[1]), n)
@@ -477,7 +477,7 @@ grid_replace :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 	moved := was != {axes[0].count, axes[0].before}
 	k := 0
 	for c := ui.nodes[i].first_child; c != 0 && !moved; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		moved = cs.display != .None && !out_of_flow(cs) && cols[k] != ui.nodes[c].grid_area[0]
 		k += 1
 	}
@@ -493,7 +493,7 @@ grid_replace :: proc(ui: ^UI, i: u32, repeats: [2]int) -> (axes: [2]Grid_Axis) {
 // The axes of an already placed grid (the counts grid_place left).
 @(private)
 grid_axes :: proc(ui: ^UI, i: u32) -> (axes: [2]Grid_Axis) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	areas := grid_list(ui, s.grid_areas)
 	for axis in 0 ..< 2 {
 		axes[axis] = init_axis(ui, s, areas, axis, int(node_ext(ui, i).grid_repeats[axis]))
@@ -508,7 +508,7 @@ grid_axes :: proc(ui: ^UI, i: u32) -> (axes: [2]Grid_Axis) {
 @(private)
 track_total :: proc(ui: ^UI, i: u32, axis: int, a: ^Grid_Axis, avail: f32, min_content: bool) -> f32 {
 	sizes, collapsed := size_tracks(ui, i, a, axis, avail, min_content)
-	return sum_tracks(ui, &ui.nodes[i].style, axis, sizes, collapsed, avail)
+	return sum_tracks(ui, ui.nodes[i].style, axis, sizes, collapsed, avail)
 }
 
 @(private)
@@ -527,11 +527,11 @@ sum_tracks :: proc(ui: ^UI, s: ^Style, axis: int, sizes: []f32, collapsed: []boo
 // its area (justify-self / align-self).
 @(private)
 arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	// Percentage paddings and margins are of the items' areas, which the
 	// tracks make without them.
 	if axis == 0 do for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		if !out_of_flow(&ui.nodes[c].style) do lay_reset_edges(ui, c)
+		if !out_of_flow(ui.nodes[c].style) do lay_reset_edges(ui, c)
 	}
 	axes: [2]Grid_Axis
 	repeats := [2]int{int(node_ext(ui, i).grid_repeats[0]), int(node_ext(ui, i).grid_repeats[1])}
@@ -582,7 +582,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 	shared: []f32
 	if baseline_axis(ui, i, axis) {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-			cs := &ui.nodes[c].style
+			cs := ui.nodes[c].style
 			if cs.display == .None || out_of_flow(cs) || !aligns_baseline(cs, s) do continue
 			k0, k1, room := grid_area_span(ui, c, axis, pos, sizes)
 			if k1 <= k0 do continue
@@ -597,7 +597,7 @@ arrange_grid :: proc(ui: ^UI, i: u32, axis: int, origin, avail: f32) {
 		}
 	}
 	for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
-		cs := &ui.nodes[c].style
+		cs := ui.nodes[c].style
 		if cs.display == .None {
 			hide_subtree(ui, c, axis, origin)
 			continue

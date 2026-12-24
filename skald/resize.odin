@@ -21,7 +21,7 @@ Resize_Drag :: struct {
 // Whether node `i` shows a resizer.
 @(private)
 resizable :: proc(ui: ^UI, i: u32) -> bool {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if s.resize == .None || s.display == .None || s.visibility != .Visible do return false
 	return ui.nodes[i].kind == .Textarea || s.overflow != {.Visible, .Visible}
 }
@@ -50,7 +50,7 @@ resizer_at :: proc(ui: ^UI, pos: [2]f32) -> u32 {
 // are its writing mode's (block is horizontal in vertical writing).
 @(private)
 resize_axes :: proc(ui: ^UI, i: u32) -> [2]bool {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	vertical := is_vertical(s.writing_mode)
 	switch s.resize {
 	case .None:       return {}

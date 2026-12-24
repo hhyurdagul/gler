@@ -1007,7 +1007,7 @@ input_content :: proc(ui: ^UI, i: u32) -> Rect {
 // scrolling): right-to-left text that fits sits at the right end.
 @(private)
 input_shift :: proc(ui: ^UI, i: u32, text: string) -> f32 {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if s.text_dir != .Rtl do return 0
 	face := ui.fonts.faces[style_face(ui, s)]
 	w := line_width(ui, face, face.em_scale * s.font_size, text, shape_opts(ui, face, s))
@@ -1027,7 +1027,7 @@ line_opts :: proc(ui: ^UI, face: ^Font_Face, s: ^Style, justify: f32 = 0) -> Sha
 // shown with the hyphen it ends in when `hyphen`, shown_line).
 @(private)
 input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 0, hyphen := false) -> f32 {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	return shape(ui, face, shown_line(ui, i, text, hyphen), line_opts(ui, face, s, justify)).carets[clamp(offset, 0, len(text))] * face.em_scale * s.font_size
 }
@@ -1037,7 +1037,7 @@ input_text_x :: proc(ui: ^UI, i: u32, text: string, offset: int, justify: f32 = 
 // `hyphen`): one span for left-to-right text, more where bidi reorders it.
 @(private)
 text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> [][2]f32 {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	a, b := clamp(from, 0, len(text)), clamp(to, 0, len(text))
@@ -1074,7 +1074,7 @@ text_spans :: proc(ui: ^UI, i: u32, text: string, from, to: int, justify: f32 = 
 // start).
 @(private)
 nearest_offset :: proc(ui: ^UI, i: u32, text: string, x: f32, justify: f32 = 0, hyphen := false, tab_from: f32 = 0) -> int {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	scale := face.em_scale * s.font_size
 	line := shown_line(ui, i, text, hyphen)
@@ -1235,7 +1235,7 @@ scroll_input :: proc(ui: ^UI, i: u32) {
 	text, caret := display_text(ui, i)
 	content := input_content(ui, i)
 	if ui.nodes[i].kind == .Input {
-		fs := &ui.nodes[i].style
+		fs := ui.nodes[i].style
 		face := ui.fonts.faces[style_face(ui, fs)]
 		total := line_width(ui, face, face.em_scale * fs.font_size, text, shape_opts(ui, face, fs))
 		s := node_ext(ui, i).text_scroll.x
@@ -1336,7 +1336,7 @@ line_carets :: proc(ui: ^UI, i: u32, lines: []Text_Line, k: int) -> (carets: []f
 		for b in l.start ..= l.end do carets[b - l.start] = shown_caret_x(ui, i, shown, shown_lines[k], b + gen + (pre if b > caret else 0))
 		return carets, ui.nodes[i].style.text_dir == .Rtl || bidi_levels(value[l.start:l.end], false) != nil
 	}
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	face := ui.fonts.faces[style_face(ui, s)]
 	sh := shape(ui, face, ui.nodes[i].text[lines[k].start:lines[k].end], shape_opts(ui, face, s))
 	return sh.carets, sh.rtl != nil

@@ -33,7 +33,7 @@ out_of_flow :: #force_inline proc(s: ^Style) -> bool {
 containing_block :: proc(ui: ^UI, i: u32) -> u32 {
 	fixed := ui.nodes[i].style.position == .Fixed
 	for a := ui.nodes[i].parent; a != 0; a = ui.nodes[a].parent {
-		s := &ui.nodes[a].style
+		s := ui.nodes[a].style
 		// A box laying out its subtree in a frame of its own contains it.
 		if is_frame_root(ui, a) do return a
 		if is_transformed(ui, s) || s.filter != 0 || s.backdrop_filter != 0 || s.will_change & WILL_CHANGE_BLOCK != 0 || (!fixed && (s.position != .Static || a == ui.root)) do return a
@@ -94,7 +94,7 @@ is_layer :: #force_inline proc(ui: ^UI, i: u32) -> bool {
 // layer (its opacity applies to its own text and box).
 @(private = "file")
 stacking_of :: proc(ui: ^UI, i: u32) -> (flags: Node_Flags) {
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if is_span(ui.nodes[i].kind) {
 		if s.display == .None do flags += {.Undisplayed}
 		return

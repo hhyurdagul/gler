@@ -68,7 +68,8 @@ Style_Index :: struct {
 	rules:      [css.Pseudo_Element]Rule_Index,
 	classes:    map[string]Invalidation,
 	states:     [css.Pseudo]Invalidation,
-	has:        Invalidation, // what the compounds with a :has() style when its answer changes (restyle_by)
+	has:        Invalidation, // what the compounds with a :has() style when its answer changes (restyle_has)
+	has_any:    bool,         // some :has() reads nodes outside the one it is asked of (`Invalidation.has_any`)
 	var_parses: map[u64]Var_Parse, // by var_parse_hash, on ui.allocator
 	var_retired: [dynamic]Var_Parse, // replaced while a cascade may still point into them: freed when it ends
 	var_fonts:  int,                // font families when they were parsed (font-family values resolve against them)
@@ -179,7 +180,7 @@ index_sheets :: proc(ui: ^UI) {
 	}
 	x.rules = {}
 	x.states = {}
-	x.has = {}
+	x.has, x.has_any = {}, false
 	context.allocator = mem.dynamic_arena_allocator(x.arena)
 	x.classes = make(map[string]Invalidation)
 	for &ri in x.rules {
@@ -281,6 +282,7 @@ index_features :: proc(x: ^Style_Index, compounds: []css.Compound, key: Selector
 			if fn.kind == .Has {
 				args_has = .Inside if in_has == .No && has_inside(fn.args) else .Anywhere
 				invalidation_add(&x.has, place, key)
+				x.has_any ||= args_has == .Anywhere
 			}
 			for &a in fn.args do index_features(x, a.compounds, key, args_place, args_has)
 		}

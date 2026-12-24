@@ -382,7 +382,7 @@ container_truth :: proc(ui: ^UI, c: ^css.Cond, ctx: ^Container_Ctx) -> Truth {
 		if ctx.env == nil do ctx.env = &container_measure(ui, ctx.n).env
 		env := ctx.env
 		size := env.size
-		s := &ui.nodes[ctx.n].style
+		s := ui.nodes[ctx.n].style
 		f, _ := container_feature(c.name)
 		vertical := is_vertical(s.writing_mode)
 		now: f64
@@ -484,7 +484,7 @@ style_feature_holds :: proc(ui: ^UI, c: ^css.Cond, n: u32, vars: ^Var_Env) -> bo
 // any container with it.
 @(private)
 container_answers :: proc(ui: ^UI, n: u32, cond: ^css.Condition) -> bool {
-	s := &ui.nodes[n].style
+	s := ui.nodes[n].style
 	if cond.name != "" {
 		found := false
 		for name in container_names(ui, s) do if name == cond.name {
@@ -514,7 +514,7 @@ container_env :: proc(ui: ^UI, n: u32) -> Container_Env {
 		for axis in 0 ..< 2 {
 			env.cq[axis] = ui.size[axis]
 			for a := ui.nodes[n].parent; a != 0; a = ui.nodes[a].parent {
-				s := &ui.nodes[a].style
+				s := ui.nodes[a].style
 				if contained_axes(s.container_type, s.writing_mode) & (1 << u8(axis)) == 0 do continue
 				ra, ea := ui.nodes[a].rect, laid_out_edges(ui, a)
 				env.cq[axis] = max((ra.w - ea.x) if axis == 0 else (ra.h - ea.y), 0)
@@ -573,7 +573,7 @@ container_sync :: proc(ui: ^UI) -> bool {
 		if now == e.env do continue
 		units_moved := false
 		if e.units {
-			s := &ui.nodes[n].style
+			s := ui.nodes[n].style
 			axes := contained_axes(s.container_type, s.writing_mode)
 			for axis in 0 ..< 2 do if axes & (1 << u8(axis)) != 0 && now.size[axis] != e.env.size[axis] do units_moved = true
 		}
@@ -679,7 +679,7 @@ cq_size :: proc(ui: ^UI, axis: int) -> f32 {
 	u.cq_found[axis] = true
 	u.cq_size[axis] = u.viewport[axis]
 	for n := u.cq_from; n != 0; n = ui.nodes[n].parent {
-		s := &ui.nodes[n].style
+		s := ui.nodes[n].style
 		if contained_axes(s.container_type, s.writing_mode) & (1 << u8(axis)) == 0 do continue
 		e := container_measure(ui, n)
 		e.units = true

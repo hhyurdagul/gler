@@ -45,7 +45,7 @@ paint_tree :: proc(ui: ^UI, scale: f32, out: ^[dynamic]Draw_Cmd) {
 // blends: it blends with this context only).
 @(private)
 paint_context :: proc(ui: ^UI, c: u32, scale: f32, out: ^[dynamic]Draw_Cmd, ps: ^Paint_State) {
-	s := &ui.nodes[c].style
+	s := ui.nodes[c].style
 	if s.opacity <= 0 do return
 	layers := scope_layers(ui, c)
 	backdrop := s.backdrop_filter != 0 && s.visibility == .Visible
@@ -259,7 +259,7 @@ paint_node :: proc(ui: ^UI, i: u32, parent_opacity, scale: f32, out: ^[dynamic]D
 		return
 	}
 	// Nothing paints changes nodes: the style is read in place.
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	if is_span(ui.nodes[i].kind) {
 		// Its boxes and text paint with its paragraph's lines (runs.odin);
 		// its outline goes around each of its boxes, over the text.

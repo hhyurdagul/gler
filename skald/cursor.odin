@@ -117,10 +117,10 @@ cursor_spec_at :: proc(ui: ^UI, pos: [2]f32) -> (Cursor, Cursor_Ref) {
 	if n := resizer_at(ui, pos); n != 0 do return resize_cursor(ui, n), 0
 	i := hit_test(ui, pos)
 	if i == 0 do return .Default, 0
-	s := &ui.nodes[i].style
+	s := ui.nodes[i].style
 	// A generated box shows its own cursor (it hits as its element).
 	if g := node_ext(ui, i).gen_node; g != {} {
-		if h := hit_tree(ui, pos); h == g[0] || h == g[1] do s = &ui.nodes[h].style
+		if h := hit_tree(ui, pos); h == g[0] || h == g[1] do s = ui.nodes[h].style
 	}
 	if s.cursor != .Auto do return s.cursor, s.cursor_image
 	if is_field(ui.nodes[i].kind) && .Disabled not_in ui.nodes[i].flags do return .Text, s.cursor_image

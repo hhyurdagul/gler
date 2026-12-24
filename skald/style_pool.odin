@@ -88,7 +88,7 @@ style_records :: proc(ui: ^UI, s: Style) -> Style_Records {
 
 // The records of `node`'s computed style, as of the last `update`.
 computed_records :: proc(ui: ^UI, node: Node, loc := #caller_location) -> Style_Records {
-	return style_records(ui, ui.nodes[index_of(ui, node, loc)].style)
+	return style_records(ui, ui.nodes[index_of(ui, node, loc)].style^)
 }
 
 // Pools swept at fewer records than this are left alone: a sweep walks
@@ -166,6 +166,7 @@ pools_init :: proc(ui: ^UI) {
 		x.free = make([dynamic]u32, ui.allocator)
 	}
 	ui.grid_name_free = make([dynamic]u16, ui.allocator)
+	ui.styles = make(map[u64]^Shared_Block, ui.allocator)
 	ui.style_index.hits = make([dynamic]^Indexed_Selector, ui.allocator)
 	ui.style_index.matches = make([dynamic]Match, ui.allocator)
 	ui.generated.contents = make([dynamic][]Content_Item, ui.allocator)
@@ -420,7 +421,7 @@ pools_sweep :: proc(ui: ^UI) {
 	}
 	for i in 1 ..< len(ui.nodes) {
 		if .Alive not_in ui.nodes[i].flags do continue
-		mark(&m, &ui.nodes[i].style, calcs)
+		mark(&m, ui.nodes[i].style, calcs)
 		for &e in pseudo_entries(ui, u32(i)) do mark(&m, &e.style, calcs)
 	}
 	for _, &s in ui.anim_base do mark(&m, &s, calcs)
