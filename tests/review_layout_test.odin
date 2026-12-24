@@ -524,3 +524,41 @@ variable_list_keeps_a_sought_row_as_the_view_resizes :: proc(t: ^testing.T) {
 	top, height, _ = sk.list_row_span(ui, log, 200)
 	testing.expectf(t, abs(f64(sk.scroll_offset(ui, log).y) - (top + height - 220)) < 1, "the row ends at %v, the view at %v", top + height, sk.scroll_offset(ui, log).y + 220)
 }
+
+// A box not displayed keeps its percentage paddings unresolved: they are of
+// the window for a fixed one, and a resize that leaves its parent alone does
+// not reach it (debug builds stopped at the difference).
+@(test)
+hidden_fixed_box_with_percent_padding :: proc(t: ^testing.T) {
+	ui := new_ui("#p { width: 100px; height: 50px } #f { position: fixed; padding: 3%; display: none } #f.on { display: flex }", {300, 300})
+	defer sk.destroy(ui)
+	sk.mount(ui, sk.col(id = "p", children = {sk.col(id = "f")}))
+	sk.update(ui)
+	sk.set_window_size(ui, {600, 300})
+	sk.update(ui)
+	sk.set_class(ui, sk.find(ui, "f"), "on", true)
+	sk.update(ui)
+	testing.expect_value(t, sk.rect(ui, sk.find(ui, "f")).w, 36)
+}
+
+// A drag selecting in a popover's textarea goes on after the popover closed.
+@(test)
+selecting_in_a_box_that_hides :: proc(t: ^testing.T) {
+	ui := new_ui("", {300, 300})
+	defer sk.destroy(ui)
+	page := sk.mount(ui, sk.text("one\ntwo\nthree\nfour"))
+	area: sk.Node
+	pop := sk.mount(ui, sk.popover(children = {sk.textarea("a\nb\nc", ref = &area)}))
+	sk.open_popover_at(ui, pop, {100, 100})
+	sk.update(ui)
+	r := sk.rect(ui, area)
+	sk.pointer_down(ui, {r.x + 10, r.y + 10})
+	sk.close_popover(ui, pop)
+	sk.set_text(ui, area, "")
+	sk.set_text(ui, page, "one") // fewer lines in all than came before its
+	sk.update(ui)
+	sk.pointer_move(ui, {r.x + 40, r.y + 30})
+	sk.pointer_up(ui, {r.x + 40, r.y + 30})
+	caret, anchor := sk.selection(ui, area)
+	testing.expect(t, caret == 0 && anchor == 0)
+}

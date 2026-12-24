@@ -59,7 +59,7 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true) {
 	if axis == 0 {
 		for c := ui.nodes[i].first_child; c != 0; c = ui.nodes[c].next_sibling {
 			cs := &ui.nodes[c].style
-			if !has_pct_edges(cs) do continue
+			if !has_pct_edges(cs) || cs.display == .None do continue
 			// An absolute or fixed box's percentages are of its containing
 			// block's padding box, not of its parent; a grid item's of its
 			// area (arrange_grid).
