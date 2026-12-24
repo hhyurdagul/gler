@@ -852,7 +852,7 @@ nesting_past_the_limit_goes_beside_the_parent :: proc(t: ^testing.T) {
 	}
 	testing.expect(t, depth(ui, leaf) <= 201)
 	// One description nested as deep.
-	desc := sk.text("in", id = "in")
+	desc := sk.tabs({"One", "Two"}, {sk.col(children = {sk.text("in", id = "in")}), sk.text("two")})
 	for _ in 0 ..< 20_000 {
 		kids := make([]sk.Desc, 1, context.temp_allocator)
 		kids[0] = desc

@@ -385,8 +385,7 @@ scroll_noted :: proc(ui: ^UI) -> bool {
 }
 
 // Whether clipping box `o`'s scrollable overflow stays though node `i`'s box
-// left `was`, or its text changed: neither where it was nor where it is
-// reaches the overflow's edges.
+// left `was`, or its text changed: it moves none of the overflow's edges.
 @(private = "file")
 extent_keeps :: proc(ui: ^UI, o, i: u32, was: Rect) -> bool {
 	if is_span(ui.nodes[i].kind) do return true // part of its paragraph's text
@@ -401,9 +400,17 @@ extent_keeps :: proc(ui: ^UI, o, i: u32, was: Rect) -> bool {
 		extent_text(ui, i, o, &t)
 		if t != e || .Text_Over in ui.nodes[i].bits do return false
 	}
+	// On each side: it was short of the edge, or it still reaches it; and it
+	// does not pass it.
 	b := ui.nodes[i].box
-	return was.x - pad[3] > e.near.x && was.y - pad[0] > e.near.y && was.x + was.w + pad[1] < e.far.x && was.y + was.h + pad[2] < e.far.y &&
-		b.x - pad[3] >= e.near.x && b.y - pad[0] >= e.near.y && b.x + b.w + pad[1] <= e.far.x && b.y + b.h + pad[2] <= e.far.y
+	near, near_was := [2]f32{b.x - pad[3], b.y - pad[0]}, [2]f32{was.x - pad[3], was.y - pad[0]}
+	far, far_was := [2]f32{b.x + b.w + pad[1], b.y + b.h + pad[2]}, [2]f32{was.x + was.w + pad[1], was.y + was.h + pad[2]}
+	for axis in 0 ..< 2 {
+		if near[axis] < e.near[axis] || far[axis] > e.far[axis] do return false
+		if near_was[axis] <= e.near[axis] && near[axis] != e.near[axis] || far_was[axis] >= e.far[axis] && far[axis] != e.far[axis] do return false
+	}
+	// (A box without an area reaches nothing.)
+	return b.w > 0 && b.h > 0
 }
 
 // position: sticky (CSS Positioned Layout 3). A sticky box is laid out in

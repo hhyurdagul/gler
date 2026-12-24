@@ -208,7 +208,7 @@ layout_passes :: proc(ui: ^UI) {
 		lay_set(ui, i, {.Ink})
 		if p := ui.nodes[i].parent; p != 0 do lay_set(ui, p, {.Ink})
 	}
-	if ui.lay_all || ui.lay_ortho || ui.scroll_whole || max(len(ui.lay_marked), len(ui.lay_moved)) > LAY_NOTED_MAX || len(ui.ink_nodes) > INK_NODES_MAX || !scroll_noted(ui) {
+	if ui.lay_all || ui.lay_ortho || ui.scroll_whole || max(len(ui.lay_marked), len(ui.lay_moved)) > min(LAY_NOTED_MAX, len(ui.nodes) / 4 + 64) || len(ui.ink_nodes) > INK_NODES_MAX || !scroll_noted(ui) {
 		scroll_pass(ui)
 		ink_pass(ui, r)
 	} else {
@@ -675,6 +675,7 @@ measure_marked :: proc(ui: ^UI, i: u32, axis: int) -> bool {
 	s := ui.nodes[i].style
 	// (Other widths break lines, and size tracks, otherwise.)
 	loud := axis == 1 && .Loud_X in lay_flags(ui, i) && (wraps(s) || is_grid(ui, i))
+	largest := asks_largest(ui, i, axis)
 	it := marked_children(ui, i)
 	for c in next_marked(ui, &it) {
 		cs := ui.nodes[c].style
@@ -685,13 +686,14 @@ measure_marked :: proc(ui: ^UI, i: u32, axis: int) -> bool {
 		}
 		was := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
 		below := .Out_Below in n.bits
+		held := largest && within_largest(ui, i, c, axis, true)
 		measure(ui, c, axis)
 		lay_set(ui, c, {.Measured})
 		now := [3]f32{n.fit[axis], n.loose_fit[axis], n.content_fit[axis]}
 		if .Style in lay_flags(ui, c) || out_of_flow(cs) || .Popup in n.flags || below != (.Out_Below in n.bits) || has_pct_edges(cs) || aligns_baseline(cs, s) {
 			loud = true
 		} else if transmute([3]u32)was != transmute([3]u32)now {
-			loud ||= was.xy != now.xy || !minimum_unread(ui, i, c, axis)
+			loud ||= !(held && within_largest(ui, i, c, axis, false)) && (was.xy != now.xy || !minimum_unread(ui, i, c, axis))
 		}
 	}
 	if loud {
@@ -701,6 +703,30 @@ measure_marked :: proc(ui: ^UI, i: u32, axis: int) -> bool {
 	it = marked_children(ui, i)
 	for c in next_marked(ui, &it) do ui.nodes[c].lay -= {.Measured}
 	return true
+}
+
+// Whether container `i` asks for its largest item's size along `axis`, its
+// one line's cross axis, and nothing else decides it.
+@(private)
+asks_largest :: proc(ui: ^UI, i: u32, axis: int) -> bool {
+	s := ui.nodes[i].style
+	if is_grid(ui, i) || wraps(s) || main_axis(s) == axis || flexes_along(ui, i, axis) do return false
+	b := lay_box(ui, i)
+	return size_prop(b, axis) == {} && max_prop(b, axis) == {} && aspect_of(b) == 0 && !size_contained(b, axis)
+}
+
+// Whether item `c` of such a container is no larger than its largest one, its
+// margins and its minimum too (`strictly`: smaller, so that one stays when `c`
+// changes). (As measure_box adds the edges: equal sums, equal sizes.)
+@(private)
+within_largest :: proc(ui: ^UI, i, c: u32, axis: int, strictly: bool) -> bool {
+	least, _ := min_contribution(ui, c, axis)
+	b, a := margins(lay_box(ui, c), axis)
+	e := edge_along(lay_box(ui, i), axis)
+	size, minimum := ui.nodes[c].fit[axis] + b + a + e, least + b + a + e
+	n := &ui.nodes[i]
+	if strictly do return size < n.loose_fit[axis] && minimum < n.content_fit[axis]
+	return size <= n.loose_fit[axis] && minimum <= n.content_fit[axis]
 }
 
 // Whether nothing reads the minimum content size of `c`, an item of

@@ -1221,10 +1221,14 @@ scroll_inputs :: proc(ui: ^UI, all := true) {
 		if f := live(ui, ui.focused); f != 0 && is_field(ui.nodes[f].kind) do scroll_input(ui, f)
 		return
 	}
-	for i in 1 ..< u32(len(ui.nodes)) {
-		if .Alive not_in ui.nodes[i].flags || !is_field(ui.nodes[i].kind) do continue
-		scroll_input(ui, i)
+	kept := 0
+	for f in ui.field_nodes {
+		if live(ui, f) == 0 do continue // it went
+		ui.field_nodes[kept] = f
+		kept += 1
+		scroll_input(ui, f.index)
 	}
+	resize(&ui.field_nodes, kept)
 }
 
 // scroll_inputs for field `i`. One that does not show has no lines or box to

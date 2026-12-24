@@ -35,6 +35,10 @@ arrange :: proc(ui: ^UI, i: u32, axis: int, force := true, stands := false) {
 		}
 		return
 	}
+	if ui.nodes[i].first_child == 0 && !is_grid(ui, i) {
+		if axis == 1 do set_bit(ui, i, .Height_Definite, laid_out_definite(ui, i))
+		return
+	}
 	s := ui.nodes[i].style
 	pos, size := axis_span(ui.nodes[i].box, axis)
 	b := lay_box(ui, i)

@@ -2,6 +2,7 @@ package skald
 
 import "base:intrinsics"
 import "core:fmt"
+import "core:slice"
 @(require) import "core:mem" // make_ext checks the zero Node_Ext (CHECKED)
 import "core:strings"
 import css "css"
@@ -1104,6 +1105,7 @@ alloc_node :: proc(ui: ^UI, kind: Kind) -> u32 {
 	gen := ui.nodes[i].gen
 	ui.nodes[i] = Node_Data{gen = gen, kind = kind, flags = {.Alive}, style = &NO_STYLE.style}
 	stacking_sync(ui, i)
+	if is_field(kind) do append(&ui.field_nodes, handle(ui, i))
 	return i
 }
 
@@ -1185,12 +1187,18 @@ depth_of :: proc(ui: ^UI, i: u32) -> (depth: int) {
 	return
 }
 
-// Where a child for `parent` goes: there, or, too deep, beside it.
+// Where a child for `parent` goes: there, or, too deep, in the nearest box
+// above that is not.
 @(private)
 nest_in :: proc(ui: ^UI, parent: u32) -> (p: u32, moved: bool) {
-	above := ui.nodes[parent].parent
-	if above == 0 || depth_of(ui, parent) < MAX_DEPTH || !holds_app_children(ui, parent) || !holds_app_children(ui, above) do return parent, false
-	return above, true
+	depth := depth_of(ui, parent)
+	if depth < MAX_DEPTH || !holds_app_children(ui, parent) do return parent, false
+	p = parent
+	for depth >= MAX_DEPTH || !holds_app_children(ui, p) {
+		p = ui.nodes[p].parent
+		depth -= 1
+	}
+	return p, true
 }
 
 // Takes what is nested too deep in node `i`, just moved, out of its parents.
@@ -1299,7 +1307,7 @@ build :: proc(ui: ^UI, parent: u32, desc: Desc, before: u32 = 0) -> u32 {
 	case .Tabs:        build_tabs(ui, i, desc)
 	case:
 		if ui.building >= MAX_DEPTH && len(desc.children) > 0 {
-			append(&ui.unbuilt, Unbuilt{i, desc.children})
+			append(&ui.unbuilt, Unbuilt{i, slice.clone(desc.children, context.temp_allocator)}) // (they may be on a caller's stack)
 			break
 		}
 		ui.building += 1
